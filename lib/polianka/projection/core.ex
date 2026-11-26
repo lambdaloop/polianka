@@ -74,21 +74,7 @@ defmodule Polianka.Projection.Core do
     sid = s["id"]
     old = Db.get(st, "sessions", sid)
     is_root = if is_root == nil, do: g(Db.get(st, "topics", topic), "root_session") == sid, else: is_root
-
-    f =
-      if is_root or (old != nil and truthy?(old["is_root"])) do
-        f = Enum.reduce(["mode", "format"], f, fn k, f -> if Map.has_key?(f, k), do: Map.put(f, k, nil), else: f end)
-
-        if Map.has_key?(f, "name") do
-          {n, t} = held_name(st, topic, f["name"], f["title"])
-          f = Map.put(f, "name", n)
-          if Map.has_key?(f, "title"), do: Map.put(f, "title", t), else: f
-        else
-          f
-        end
-      else
-        f
-      end
+    f = if is_root or (old != nil and truthy?(old["is_root"])), do: root_fields(st, f, topic), else: f
 
     if old == nil do
       f = Map.put_new(f, "name", por(s["name"], sid))
@@ -109,6 +95,18 @@ defmodule Polianka.Projection.Core do
       Db.update(st, "sessions", sid, fn r ->
         r |> Map.merge(f) |> Map.put("is_root", max(r["is_root"] || 0, bool_int(is_root))) |> Map.put("updated_at", at)
       end)
+    end
+  end
+
+  defp root_fields(st, f, topic) do
+    f = Enum.reduce(["mode", "format"], f, fn k, f -> if Map.has_key?(f, k), do: Map.put(f, k, nil), else: f end)
+
+    if Map.has_key?(f, "name") do
+      {n, t} = held_name(st, topic, f["name"], f["title"])
+      f = Map.put(f, "name", n)
+      if Map.has_key?(f, "title"), do: Map.put(f, "title", t), else: f
+    else
+      f
     end
   end
 
@@ -183,15 +181,21 @@ defmodule Polianka.Projection.Core do
       "root_mode" => p["root_mode"]
     }
 
-    st =
-      if old == nil do
-        Db.replace(st, "topics", Map.merge(new, %{"created_at" => por(t["created_at"], at), "archived" => 0, "ext_stale_since" => nil}))
-      else
-        stale = if old["ext_release"] == p["ext_release"], do: old["ext_stale_since"], else: nil
-        Db.replace(st, "topics", old |> Map.merge(new) |> Map.put("ext_stale_since", stale))
-      end
-
+    st = store_topic(st, old, new, t, p, at)
     st = Db.insert_ignore!(st, "topic_ingest", %{"topic" => tid})
+    hello_root(st, t, {tid, name, title}, at)
+  end
+
+  defp store_topic(st, nil, new, t, _p, at) do
+    Db.replace(st, "topics", Map.merge(new, %{"created_at" => por(t["created_at"], at), "archived" => 0, "ext_stale_since" => nil}))
+  end
+
+  defp store_topic(st, old, new, _t, p, _at) do
+    stale = if old["ext_release"] == p["ext_release"], do: old["ext_stale_since"], else: nil
+    Db.replace(st, "topics", old |> Map.merge(new) |> Map.put("ext_stale_since", stale))
+  end
+
+  defp hello_root(st, t, {tid, name, title}, at) do
     rs = t["root_session"]
 
     cond do
@@ -306,128 +310,87 @@ defmodule Polianka.Projection.Core do
     compactions model thinking completed_at completed_by outcome autonomy_effective)
 
   def session_status(st, ev) do
-    p = ev["payload"]
-    at = ev["received_at"]
     node = ev["node"]
 
     cond do
-      node == nil ->
-        st
+      node == nil -> st
+      not session?(st, node) and not topic?(st, ev) -> st
+      true -> apply_status(st, ev, node)
+    end
+  end
 
-      not session?(st, node) and not topic?(st, ev) ->
-        st
+  defp apply_status(st, ev, node) do
+    p = ev["payload"]
+    at = ev["received_at"]
 
-      true ->
-        {st, cur} =
-          case Db.get(st, "sessions", node) do
-            nil ->
-              st = upsert_session(st, %{"id" => node, "name" => node, "depth" => 1, "kind" => "pi", "status" => por(p["status"], "idle")}, ev["topic"], at)
-              {st, %{"status" => nil, "cost_usd" => 0, "status_detail" => nil, "context_tokens" => nil, "compactions" => nil, "pending_inputs_count" => nil}}
+    {st, cur} =
+      case Db.get(st, "sessions", node) do
+        nil ->
+          st = upsert_session(st, %{"id" => node, "name" => node, "depth" => 1, "kind" => "pi", "status" => por(p["status"], "idle")}, ev["topic"], at)
+          {st, %{"status" => nil, "cost_usd" => 0, "status_detail" => nil, "context_tokens" => nil, "compactions" => nil, "pending_inputs_count" => nil}}
 
-            r ->
-              {st, r}
-          end
+        r ->
+          {st, r}
+      end
 
-        st = cost_on_status(st, ev, cur["cost_usd"])
-        f = Map.take(p, @status_keys)
-        # a complete session stays complete: the host's turn-end idle (or the stop that finalizes it) can land
-        # after session.completed; only real work (a reopen's working) moves it on. Board fields still apply.
-        f = if cur["status"] == "complete" and p["status"] != "working", do: Map.drop(f, ["status", "status_detail"]), else: f
-        f = if truthy?(p["sandbox_state"]), do: Map.put(f, "sandbox_state", p["sandbox_state"]), else: f
+    st = cost_on_status(st, ev, cur["cost_usd"])
+    f = status_fields(p, cur, at)
+    st = Db.update(st, "sessions", node, Map.put(f, "updated_at", at))
+    new = f["status"]
 
-        f =
-          if Map.has_key?(p, "waiting_on") do
-            wo = if is_list(p["waiting_on"]), do: p["waiting_on"] |> Enum.filter(&is_map/1) |> Enum.take(4), else: []
-            Map.put(f, "waiting_on", jd_if(wo))
-          else
-            f
-          end
+    if truthy?(new) and new != cur["status"], do: status_changed(st, node, new, at), else: st
+  end
 
-        f = if is_map(p["access"]), do: Map.put(f, "access", p["access"]), else: f
-        f = coerce_enums(f)
-        f = Enum.reduce(["model", "thinking"], f, fn k, f -> if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f end)
-        f = if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))), do: Map.put(f, "last_activity_at", at), else: f
+  defp status_fields(p, cur, at) do
+    f = Map.take(p, @status_keys)
+    # a complete session stays complete: the host's turn-end idle (or the stop that finalizes it) can land
+    # after session.completed; only real work (a reopen's working) moves it on. Board fields still apply.
+    f = if cur["status"] == "complete" and p["status"] != "working", do: Map.drop(f, ["status", "status_detail"]), else: f
+    f = if truthy?(p["sandbox_state"]), do: Map.put(f, "sandbox_state", p["sandbox_state"]), else: f
 
-        # declared done (hub_status done: true): the whole task is finished and only Lili's complete is left.
-        # A new turn (the session's own turn-start status) clears it; so does false. A complete session never carries it.
-        f =
-          cond do
-            cur["status"] == "complete" -> f
-            p["declared_done"] == true -> Map.put(f, "declared_done_at", at)
-            p["declared_done"] == false or p["turn_start"] == true -> Map.put(f, "declared_done_at", nil)
-            true -> f
-          end
+    f =
+      if Map.has_key?(p, "waiting_on") do
+        wo = if is_list(p["waiting_on"]), do: p["waiting_on"] |> Enum.filter(&is_map/1) |> Enum.take(4), else: []
+        Map.put(f, "waiting_on", jd_if(wo))
+      else
+        f
+      end
 
-        st = Db.update(st, "sessions", node, Map.put(f, "updated_at", at))
-        new = f["status"]
+    f = if is_map(p["access"]), do: Map.put(f, "access", p["access"]), else: f
+    f = coerce_enums(f)
+    f = Enum.reduce(["model", "thinking"], f, fn k, f -> if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f end)
+    f = if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))), do: Map.put(f, "last_activity_at", at), else: f
 
-        if truthy?(new) and new != cur["status"] do
-          st = st |> open_interval(node, new, at) |> Inbox.recompute_node_floors(node, at)
+    # declared done (hub_status done: true): the whole task is finished and only Lili's complete is left.
+    # A new turn (the session's own turn-start status) clears it; so does false. A complete session never carries it.
+    cond do
+      cur["status"] == "complete" -> f
+      p["declared_done"] == true -> Map.put(f, "declared_done_at", at)
+      p["declared_done"] == false or p["turn_start"] == true -> Map.put(f, "declared_done_at", nil)
+      true -> f
+    end
+  end
 
-          st =
-            case new do
-              "working" -> st |> close_reports(node, "session resumed", at) |> resolve_turn_errors(node, "session continued", at)
-              "stopped" -> resolve_turn_errors(st, node, "session stopped", at)
-              _ -> st
-            end
+  defp status_changed(st, node, new, at) do
+    st = st |> open_interval(node, new, at) |> Inbox.recompute_node_floors(node, at)
 
-          case g(Db.get(st, "sessions", node), "parent") do
-            par when par not in [nil, ""] -> Inbox.recompute_node_floors(st, par, at)
-            _ -> st
-          end
-        else
-          st
-        end
+    st =
+      case new do
+        "working" -> st |> close_reports(node, "session resumed", at) |> resolve_turn_errors(node, "session continued", at)
+        "stopped" -> resolve_turn_errors(st, node, "session stopped", at)
+        _ -> st
+      end
+
+    case g(Db.get(st, "sessions", node), "parent") do
+      par when par not in [nil, ""] -> Inbox.recompute_node_floors(st, par, at)
+      _ -> st
     end
   end
 
   def num_eq(a, b) when is_number(a) and is_number(b), do: a == b
   def num_eq(a, b), do: a === b
 
-  def cost_on_status(st, ev, prev_cost) do
-    p = ev["payload"]
-    node = ev["node"]
-
-    if p["cost_usd"] == nil or node == nil do
-      st
-    else
-      c = p["cost_usd"] / 1
-      at = ev["received_at"]
-      prev = (prev_cost || 0) / 1
-      delta = c - prev
-      delta = if delta < -1.0e-9, do: c, else: delta
-      day = String.slice(at, 0, 10)
-
-      st =
-        if abs(delta) > 1.0e-12,
-          do: Db.upsert(st, "cost_daily", %{"day" => day, "node" => node, "topic" => ev["topic"], "delta_usd" => delta}, &%{&1 | "delta_usd" => &1["delta_usd"] + delta}),
-          else: st
-
-      bym = p["cost_by_model"]
-      byp = p["cost_by_purpose"]
-      tok = if is_number(p["tokens"]), do: p["tokens"]
-      last = Map.get(Db.aux(st, :last_cost_sample, %{}), node)
-      t_last = parse_iso(last)
-      t_now = parse_iso(at)
-      row = %{"cost_usd" => c, "cost_by_model" => jd_if(bym), "cost_by_purpose" => jd_if(byp), "tokens" => tok}
-
-      st =
-        if last && t_last && t_now && t_now - t_last < 60 do
-          Db.update(st, "cost_samples", {node, last}, row)
-        else
-          st
-          |> Db.replace("cost_samples", Map.merge(row, %{"node" => node, "topic" => ev["topic"], "ts" => at}))
-          |> Db.update_aux(:last_cost_sample, %{}, fn m -> Map.update(m, node, at, &max(&1, at)) end)
-        end
-
-      sets =
-        [{"cost_by_model", bym}, {"cost_by_purpose", byp}, {"tokens", tok && trunc(tok)}]
-        |> Enum.reject(fn {_, v} -> v == nil end)
-        |> Map.new()
-
-      if sets == %{}, do: st, else: Db.update(st, "sessions", node, sets)
-    end
-  end
+  defdelegate cost_on_status(st, ev, prev_cost), to: Polianka.Projection.Costs
 
   def lifecycle(st, ev) do
     at = ev["received_at"]
@@ -539,32 +502,32 @@ defmodule Polianka.Projection.Core do
         (por(p["ask_ids"], []) || [])
         |> Enum.filter(fn a -> match?(%{"state" => "open"}, Inbox.by_source(st, "ask", a)) end)
 
-      if p["reason"] == "blocked" and open_asks == [] do
-        name = por(p["name"], g(Db.get(st, "sessions", node), "name", node))
-        tk = squash(p["takeaway"])
-        n = String.length(tk)
-
-        takeaway =
-          if tk != "", do: "#{name} is blocked: #{String.slice(tk, 0, 160)}#{if n > 160, do: "…", else: ""}", else: "#{name} is blocked"
-
-        {st, _} =
-          Inbox.create_item(st, ev,
-            source_type: "report",
-            source_id: ev["id"],
-            subkind: "report:blocked",
-            takeaway: takeaway,
-            tier: "now",
-            protected: true,
-            rule: "floor:report.blocked",
-            reason: "#{name} is blocked and needs you",
-            node: node
-          )
-
-        st
-      else
-        st
-      end
+      if p["reason"] == "blocked" and open_asks == [], do: blocked_item(st, ev, p, node), else: st
     end
+  end
+
+  defp blocked_item(st, ev, p, node) do
+    name = por(p["name"], g(Db.get(st, "sessions", node), "name", node))
+    tk = squash(p["takeaway"])
+    n = String.length(tk)
+
+    takeaway =
+      if tk != "", do: "#{name} is blocked: #{String.slice(tk, 0, 160)}#{if n > 160, do: "…", else: ""}", else: "#{name} is blocked"
+
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "report",
+        source_id: ev["id"],
+        subkind: "report:blocked",
+        takeaway: takeaway,
+        tier: "now",
+        protected: true,
+        rule: "floor:report.blocked",
+        reason: "#{name} is blocked and needs you",
+        node: node
+      )
+
+    st
   end
 
   def turn_ended(st, ev) do
@@ -591,57 +554,60 @@ defmodule Polianka.Projection.Core do
     node = ev["node"]
     st = resolve_turn_errors(st, node, "superseded by a newer error", at)
 
-    if Inbox.grouped_turn_error?(p) do
-      gk = "retry:#{por(p["error_class"], "other")}"
-      topic = ev["topic"]
+    if Inbox.grouped_turn_error?(p), do: grouped_turn_error(st, ev, p, at), else: single_turn_error(st, ev, p)
+  end
 
-      exists =
-        Db.first(st, "inbox_items", &(&1["topic"] == topic and &1["source_type"] == "turn_error" and &1["state"] == "open" and &1["group_key"] == gk))
+  defp grouped_turn_error(st, ev, p, at) do
+    gk = "retry:#{por(p["error_class"], "other")}"
+    topic = ev["topic"]
 
-      st =
-        if exists do
-          st
-        else
-          soon = truthy?(p["auto_retrying"])
+    exists =
+      Db.first(st, "inbox_items", &(&1["topic"] == topic and &1["source_type"] == "turn_error" and &1["state"] == "open" and &1["group_key"] == gk))
 
-          {st, _} =
-            Inbox.create_item(st, ev,
-              source_type: "turn_error",
-              source_id: ev["id"],
-              subkind: "turn_error:retrying",
-              takeaway: por(ev["takeaway"], "turn failed"),
-              tier: if(soon, do: "soon", else: "now"),
-              protected: false,
-              rule: if(soon, do: "floor:B.retrying", else: "floor:B.retry_stopped"),
-              reason: if(soon, do: "a transient error; the session is being resumed automatically", else: "automatic retries have stopped"),
-              node: node,
-              group_key: gk
-            )
+    st = if exists, do: st, else: retry_item(st, ev, p, gk)
+    Inbox.refresh_retry_groups(st, topic, at)
+  end
 
-          st
-        end
+  defp retry_item(st, ev, p, gk) do
+    soon = truthy?(p["auto_retrying"])
 
-      Inbox.refresh_retry_groups(st, topic, at)
-    else
-      {tier, prot, rule, reason} = Inbox.floor_for_turn_error(st, node)
-      err = por(p["error"], "")
-      sub = if String.contains?(String.downcase(err), "abort"), do: "aborted", else: "errored"
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "turn_error",
+        source_id: ev["id"],
+        subkind: "turn_error:retrying",
+        takeaway: por(ev["takeaway"], "turn failed"),
+        tier: if(soon, do: "soon", else: "now"),
+        protected: false,
+        rule: if(soon, do: "floor:B.retrying", else: "floor:B.retry_stopped"),
+        reason: if(soon, do: "a transient error; the session is being resumed automatically", else: "automatic retries have stopped"),
+        node: ev["node"],
+        group_key: gk
+      )
 
-      {st, _} =
-        Inbox.create_item(st, ev,
-          source_type: "turn_error",
-          source_id: ev["id"],
-          subkind: "turn_error:#{sub}",
-          takeaway: por(ev["takeaway"], take(por(p["error"], "turn error"), 200)),
-          tier: tier,
-          protected: prot,
-          rule: rule,
-          reason: reason,
-          node: node
-        )
+    st
+  end
 
-      st
-    end
+  defp single_turn_error(st, ev, p) do
+    node = ev["node"]
+    {tier, prot, rule, reason} = Inbox.floor_for_turn_error(st, node)
+    err = por(p["error"], "")
+    sub = if String.contains?(String.downcase(err), "abort"), do: "aborted", else: "errored"
+
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "turn_error",
+        source_id: ev["id"],
+        subkind: "turn_error:#{sub}",
+        takeaway: por(ev["takeaway"], take(por(p["error"], "turn error"), 200)),
+        tier: tier,
+        protected: prot,
+        rule: rule,
+        reason: reason,
+        node: node
+      )
+
+    st
   end
 
   def input_received(st, ev) do
@@ -660,128 +626,7 @@ defmodule Polianka.Projection.Core do
     if p["node"] == nil and p["state"] in ["present", "away"], do: Db.update(st, "topics", ev["topic"], %{"presence" => p["state"]}), else: st
   end
 
-  def insert_post(st, ev, post, result_id \\ nil) do
-    pid = post["id"]
-    node = por(post["node"], ev["node"])
-
-    if not truthy?(pid) or not truthy?(node) do
-      st
-    else
-      st =
-        Db.replace(st, "posts", %{
-          "id" => pid,
-          "node" => node,
-          "topic" => ev["topic"],
-          "event_rowid" => ev["rowid"],
-          "takeaway" => por(post["takeaway"], ev["takeaway"], ""),
-          "text" => post["text"],
-          "level" => por(post["level"], "fyi"),
-          "links" => por(post["links"], %{}),
-          "result_id" => result_id,
-          "studio" => jd_if(post["studio"]),
-          "created_at" => por(post["created_at"], ev["ts"])
-        })
-
-      st = Db.delete_where(st, "attachments", &(&1["post"] == pid))
-
-      st =
-        (por(post["attachments"], []) || [])
-        |> Enum.with_index()
-        |> Enum.reduce(st, fn {a, i}, st ->
-          blob = bare_sha(a["blob"])
-          pb = bare_sha(a["preview_blob"])
-          meta = por(a["meta"], %{})
-          meta = if truthy?(a["name"]), do: Map.put_new(meta, "name", a["name"]), else: meta
-
-          st =
-            Db.replace(st, "attachments", %{
-              "post" => pid,
-              "idx" => i,
-              "blob" => blob,
-              "local_path" => a["local_path"],
-              "kind" => por(a["kind"], "file"),
-              "mime" => a["mime"],
-              "bytes" => a["bytes"],
-              "caption" => a["caption"],
-              "preview_blob" => pb,
-              "meta" => meta
-            })
-
-          Enum.reduce([blob, pb], st, fn b, st ->
-            if truthy?(b), do: Db.insert_ignore!(st, "blob_refs", %{"blob" => b, "ref_type" => "post", "ref_id" => pid}), else: st
-          end)
-        end)
-
-      if post["level"] in ["plan", "scope_change"] do
-        {st, _} =
-          Inbox.create_item(st, ev,
-            source_type: "post",
-            source_id: pid,
-            subkind: "post:#{post["level"]}",
-            takeaway: por(post["takeaway"], ""),
-            tier: "fyi",
-            protected: false,
-            rule: "floor:I15.#{post["level"]}",
-            reason: if(post["level"] == "plan", do: "plan before big work", else: "scope changed"),
-            node: node
-          )
-
-        st
-      else
-        st
-      end
-    end
-  end
-
-  def post_created(st, ev), do: insert_post(st, ev, ev["payload"])
-
-  def result_created(st, ev) do
-    p = ev["payload"]
-    res = por(p["result"], %{})
-    post = por(p["post"], %{})
-    rid = res["id"]
-
-    if not truthy?(rid) do
-      st
-    else
-      st = insert_post(st, ev, post, rid)
-      status = if res["status"] in [nil, "", "unreviewed", "noted"], do: "accepted", else: res["status"]
-
-      st =
-        Db.replace(st, "results", %{
-          "id" => rid,
-          "post" => por(res["post"], post["id"]),
-          "node" => por(res["node"], post["node"], ev["node"]),
-          "topic" => ev["topic"],
-          "claim" => por(res["claim"], ev["takeaway"], ""),
-          "key" => bool_int(res["key"]),
-          "status" => status,
-          "series" => res["series"],
-          "metrics" => por(res["metrics"], %{}),
-          "confidence" => res["confidence"],
-          "provenance" => por(res["provenance"], %{}),
-          "supersedes" => res["supersedes"],
-          "superseded_by" => res["superseded_by"],
-          "review" => jd_if(res["review"]),
-          "reviews" => por(res["reviews"], []),
-          "review_requests" => por(res["review_requests"], []),
-          "thread" => res["thread"],
-          "claim_id" => res["claim_id"],
-          "detail" => Map.take(res, ~w(label version_kind reason title summary method limitations ruled_out state)),
-          "created_at" => por(res["created_at"], ev["ts"]),
-          "updated_at" => ev["received_at"]
-        })
-
-      if truthy?(res["supersedes"]) do
-        sup = res["supersedes"]
-        new_st = if g(Db.get(st, "results", sup), "status") == "rejected", do: "rejected", else: "superseded"
-
-        st
-        |> Db.update("results", sup, %{"superseded_by" => rid, "status" => new_st})
-        |> Inbox.resolve_item("result", sup, "auto_resolved", "source", "superseded", ev["received_at"])
-      else
-        st
-      end
-    end
-  end
+  defdelegate post_created(st, ev), to: Polianka.Projection.Posts
+  defdelegate result_created(st, ev), to: Polianka.Projection.Posts
+  def insert_post(st, ev, post, result_id \\ nil), do: Polianka.Projection.Posts.insert_post(st, ev, post, result_id)
 end
