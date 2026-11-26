@@ -1802,29 +1802,9 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  # messages to read back when recovering n unconfirmed inputs: their replies and notices sit between them
-  def recover_limit(n) when is_integer(n), do: min(max(40, n * 8), 400)
-
+  defdelegate recover_limit(n), to: Polianka.Harness.Jcode.Legacy
   @doc false
-  # inflight inputs not found among the history's recent user messages (each history message matches once)
-  def missing_inputs(inflight, msgs) do
-    users = for %{"role" => "user"} = m <- msgs, t = history_text(m["content"]), t != "", do: t
-    pool = Enum.take(users, -(length(inflight) + 20))
-    {miss, _} =
-      Enum.reduce(inflight, {[], pool}, fn m, {miss, pool} ->
-        t = String.trim(Polianka.ContextRef.strip(msg_text(m) || ""))
-        case Enum.find_index(pool, &(t != "" and String.contains?(&1, t))) do
-          nil -> {[m | miss], pool}
-          i -> {miss, List.delete_at(pool, i)}
-        end
-      end)
-    Enum.reverse(miss)
-  end
-
-  defp history_text(t) when is_binary(t), do: String.trim(Polianka.ContextRef.strip(t))
-  defp history_text(l) when is_list(l),
-    do: l |> Enum.map(fn %{"text" => t} when is_binary(t) -> t; t when is_binary(t) -> t; _ -> "" end) |> Enum.join("\n") |> history_text()
-  defp history_text(_), do: ""
+  defdelegate missing_inputs(inflight, msgs), to: Polianka.Harness.Jcode.Legacy
 
   defp requeue_inputs(d, msgs, how) do
     inflight = Map.get(d, :inflight, [])
