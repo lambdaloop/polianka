@@ -49,6 +49,15 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
 
   def seed_tool_homes(run, sys, _sync) do
     t0 = System.monotonic_time(:millisecond)
+    seed_now(run, sys)
+    System.monotonic_time(:millisecond) - t0
+  rescue
+    e ->
+      Logger.warning("seed_tool_homes #{run}: #{Exception.message(e)}")
+      0
+  end
+
+  defp seed_now(run, sys) do
     env = Map.new(tool_home_env(run))
     home = System.user_home() || "/"
     mix_src = sys["MIX_HOME"] || Path.join(home, ".mix")
@@ -62,12 +71,6 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
 
     if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex,
       do: seed_hex(hex_src, hex)
-
-    System.monotonic_time(:millisecond) - t0
-  rescue
-    e ->
-      Logger.warning("seed_tool_homes #{run}: #{Exception.message(e)}")
-      0
   end
 
   # copied beside and renamed in, so a tool never sees a half-copied MIX_HOME

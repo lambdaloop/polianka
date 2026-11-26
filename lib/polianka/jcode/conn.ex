@@ -135,28 +135,7 @@ defmodule Polianka.Jcode.Conn do
 
     case sync(w, attach) do
       {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
-        tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
-        tools = Hello.with_timeouts(tools, Hello.granted(ok), caps)
-
-        case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
-          {:ok, %{"ev" => "ok"}, w} ->
-            {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
-
-          # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
-          # a token owner whose config is identical, so take the overlay back with the
-          # config sent last time and apply the new one after turn_done.
-          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} ->
-            busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts)
-
-          {:ok, %{"ev" => "error"} = ev, _} ->
-            {:error, {:configure_tools, ev["message"]}}
-
-          {:ok, ev, _} ->
-            {:error, {:configure_tools, ev}}
-
-          err ->
-            err
-        end
+        configure(w, ok, caps, reattach, jsid, sess, opts)
 
       {:ok, %{"ev" => "error", "code" => "unknown_session"}, _} ->
         {:error, :unknown_session}
@@ -166,6 +145,31 @@ defmodule Polianka.Jcode.Conn do
 
       {:ok, ev, _} ->
         {:error, {:attach, ev}}
+
+      err ->
+        err
+    end
+  end
+
+  defp configure(w, ok, caps, reattach, jsid, sess, opts) do
+    tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
+    tools = Hello.with_timeouts(tools, Hello.granted(ok), caps)
+
+    case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
+      {:ok, %{"ev" => "ok"}, w} ->
+        {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
+
+      # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
+      # a token owner whose config is identical, so take the overlay back with the
+      # config sent last time and apply the new one after turn_done.
+      {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} ->
+        busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts)
+
+      {:ok, %{"ev" => "error"} = ev, _} ->
+        {:error, {:configure_tools, ev["message"]}}
+
+      {:ok, ev, _} ->
+        {:error, {:configure_tools, ev}}
 
       err ->
         err

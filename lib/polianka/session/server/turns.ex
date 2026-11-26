@@ -79,54 +79,58 @@ defmodule Polianka.Session.Server.Turns do
     now = {ev["model"], ev["reasoning_effort"]}
 
     case Map.get(d, :model_seen) do
-      # the first served model reaches the session row (no transcript divider): a spawn without a model
-      # showed nothing (or only the planned default) until a switch
-      nil ->
-        d = Map.put(d, :model_seen, now)
-        {m, e} = now
+      nil -> first_model(d, ev, now)
+      ^now -> same_model(d, ev, now)
+      {m0, e0} -> changed_model(d, ev, now, m0, e0)
+    end
+  end
 
-        if is_binary(m) or is_binary(e),
-          do:
-            Fanout.fanout(d, %{
-              "ev" => "model_change",
-              "silent" => true,
-              "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
-              "level" => e,
-              "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"
-            }),
-          else: d
+  # the first served model reaches the session row (no transcript divider): a spawn without a model
+  # showed nothing (or only the planned default) until a switch
+  defp first_model(d, ev, now) do
+    d = Map.put(d, :model_seen, now)
+    {m, e} = now
 
-      # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
-      # recorded or adopted value may have overwritten it since the last change); a silent "applied" event, not a transcript row
-      ^now ->
-        {m, e} = now
+    if is_binary(m) or is_binary(e),
+      do:
+        Fanout.fanout(d, %{
+          "ev" => "model_change",
+          "silent" => true,
+          "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
+          "level" => e,
+          "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"
+        }),
+      else: d
+  end
 
-        if is_binary(e),
-          do:
-            Fanout.fanout(d, %{
-              "ev" => "applied",
-              "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
-              "level" => e,
-              "id" => "#{d.jsid}:applied:#{System.unique_integer([:positive])}"
-            }),
-          else: d
+  # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
+  # recorded or adopted value may have overwritten it since the last change); a silent "applied" event, not a transcript row
+  defp same_model(d, ev, {m, e}) do
+    if is_binary(e),
+      do:
+        Fanout.fanout(d, %{
+          "ev" => "applied",
+          "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
+          "level" => e,
+          "id" => "#{d.jsid}:applied:#{System.unique_integer([:positive])}"
+        }),
+      else: d
+  end
 
-      {m0, e0} ->
-        {m, e} = now
-        d = Map.put(d, :model_seen, now)
-        spec = ToolSetup.model_spec(ev["provider"], m)
-        id = "#{d.jsid}:model:#{System.unique_integer([:positive])}"
+  defp changed_model(d, ev, {m, e} = now, m0, e0) do
+    d = Map.put(d, :model_seen, now)
+    spec = ToolSetup.model_spec(ev["provider"], m)
+    id = "#{d.jsid}:model:#{System.unique_integer([:positive])}"
 
-        cond do
-          m != m0 and is_binary(m) ->
-            Fanout.fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
+    cond do
+      m != m0 and is_binary(m) ->
+        Fanout.fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
 
-          e != e0 and is_binary(e) ->
-            Fanout.fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
+      e != e0 and is_binary(e) ->
+        Fanout.fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
 
-          true ->
-            d
-        end
+      true ->
+        d
     end
   end
 

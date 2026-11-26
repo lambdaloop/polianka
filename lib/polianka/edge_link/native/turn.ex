@@ -152,51 +152,42 @@ defmodule Polianka.EdgeLink.Native.Turn do
     m = id |> to_string() |> String.downcase() |> String.replace(~r{^[^/]*/}, "")
 
     cond do
-      m == "" ->
-        nil
+      m == "" -> nil
+      String.starts_with?(m, "claude") -> claude_window(m)
+      true -> other_window(m)
+    end
+  end
 
-      String.starts_with?(m, "claude") ->
-        case Regex.run(~r/(opus|sonnet|haiku|fable)[-_ ]?(\d+)(?:[-_.](\d+))?/, m) do
-          nil ->
-            200_000
-
-          [_, fam, a | rest] ->
-            b =
-              case rest do
-                [x] when byte_size(x) <= 2 -> String.to_integer(x)
-                _ -> 0
-              end
-
-            ver = String.to_integer(a) * 100 + b
-
-            cond do
-              fam == "haiku" and ver < 500 -> 200_000
-              ver >= 407 -> 1_000_000
-              ver == 406 -> if String.contains?(m, "[1m]"), do: 1_048_576, else: 200_000
-              true -> 200_000
-            end
-        end
-
-      Regex.match?(~r/^gpt-5\.3-codex-spark|^gpt-5(\.\d)?-chat/, m) ->
-        128_000
-
-      Regex.match?(~r/^gpt-5\.([4-9]|\d\d)|^gpt-([6-9]|\d\d)/, m) ->
-        1_000_000
-
-      String.starts_with?(m, "gpt-5") ->
-        272_000
-
-      Regex.match?(~r/^gemini-(2\.0-flash|2\.5|3)/, m) ->
-        1_000_000
-
-      Regex.match?(~r/glm-?(5[.p]?[23])/, m) ->
-        1_000_000
-
-      String.contains?(m, "glm") ->
+  defp claude_window(m) do
+    case Regex.run(~r/(opus|sonnet|haiku|fable)[-_ ]?(\d+)(?:[-_.](\d+))?/, m) do
+      nil ->
         200_000
 
-      true ->
-        nil
+      [_, fam, a | rest] ->
+        b =
+          case rest do
+            [x] when byte_size(x) <= 2 -> String.to_integer(x)
+            _ -> 0
+          end
+
+        claude_by_version(fam, String.to_integer(a) * 100 + b, m)
+    end
+  end
+
+  defp claude_by_version("haiku", ver, _m) when ver < 500, do: 200_000
+  defp claude_by_version(_fam, ver, _m) when ver >= 407, do: 1_000_000
+  defp claude_by_version(_fam, 406, m), do: if(String.contains?(m, "[1m]"), do: 1_048_576, else: 200_000)
+  defp claude_by_version(_fam, _ver, _m), do: 200_000
+
+  defp other_window(m) do
+    cond do
+      Regex.match?(~r/^gpt-5\.3-codex-spark|^gpt-5(\.\d)?-chat/, m) -> 128_000
+      Regex.match?(~r/^gpt-5\.([4-9]|\d\d)|^gpt-([6-9]|\d\d)/, m) -> 1_000_000
+      String.starts_with?(m, "gpt-5") -> 272_000
+      Regex.match?(~r/^gemini-(2\.0-flash|2\.5|3)/, m) -> 1_000_000
+      Regex.match?(~r/glm-?(5[.p]?[23])/, m) -> 1_000_000
+      String.contains?(m, "glm") -> 200_000
+      true -> nil
     end
   end
 
