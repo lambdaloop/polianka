@@ -1,0 +1,2 @@
+# state of Commands.Queue @vsn 1: no parked (held) items, no release marks, no memory of recent answers
+%{vsn: 1, topic: "t", items: [], running: %{}, timer: nil, cell: nil}

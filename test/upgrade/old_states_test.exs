@@ -17,6 +17,21 @@ defmodule Polianka.Upgrade.OldStatesTest do
     assert is_map(:sys.get_state(pid)) and Process.alive?(pid)
   end
 
+  test "Hub v2: held, retrying and task wakes are batched again, wakes in the queue keep reporting" do
+    {:ok, st} = Polianka.Watches.Hub.code_change(2, state("hub_v2.term"), [])
+    for k <- [:pending, :retrying, :tsup], do: refute(Map.has_key?(st, k))
+    assert Map.keys(st.wakes) == ["wake:abc"] and st.wakes["wake:abc"].owner == "s4"
+    assert Map.keys(st.wake_buf) |> Enum.sort() == ["s1", "s2", "s3"]
+    # a held item that is not an outbox row is marked legacy: its projection copy is cleared when it goes out
+    assert [%{legacy: true}, %{wid: "o1"}] = st.wake_buf["s1"].items
+  end
+
+  test "Queue v1: gains the parked, release and answer memory keys and keeps its items" do
+    old = state("queue_v1.term")
+    assert {:ok, st} = Polianka.Commands.Queue.code_change(1, %{old | items: [%{id: "c1"}]}, [])
+    assert st.released == %{} and st.done == %{} and st.items == [%{id: "c1"}] and st.topic == "t"
+  end
+
   test "Watch: old state gains the new fields" do
     {:ok, st} = Polianka.Watches.Watch.code_change(1, state("watch_v1.term"), [])
     assert %{first: false, waiters: []} = st
