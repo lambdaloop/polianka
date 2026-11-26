@@ -82,7 +82,8 @@ defmodule Polianka.Events.ParityTest do
     end)
 
     File.mkdir_p!(Path.dirname(out))
-    line = %{at: DateTime.to_iso8601(DateTime.utc_now()), kind: "replay_on_off", events: n, mismatches: mism, topics: Enum.reverse(per_topic)}
+    at = DateTime.to_iso8601(DateTime.utc_now())
+    line = %{at: at, kind: "replay_on_off", events: n, mismatches: mism, topics: Enum.reverse(per_topic)}
     File.write!(out, Jason.encode!(line) <> "\n", [:append])
     IO.puts("replay of #{n} real events, direct_events off vs on: #{mism} mismatches over 8 topics")
     assert mism == 0
