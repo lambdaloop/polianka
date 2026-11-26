@@ -12,7 +12,7 @@ defmodule Polianka.Commands.Queue do
   every open command again after a restart.
   """
   use GenServer, restart: :temporary
-  alias Polianka.Commands.{Dispatch, Retry}
+  alias Polianka.Commands.{Dispatch, Held, Retry}
 
   @idle_ms 60_000
 
@@ -24,6 +24,9 @@ defmodule Polianka.Commands.Queue do
       GenServer.cast(pid, {:submit, item})
     end
   end
+
+  @doc "The target of `node`'s parked (held) commands is live again: they go out now, wakes merged into one."
+  def release(topic, node), do: with(pid when is_pid(pid) <- whereis(topic), do: GenServer.cast(pid, {:release, node}))
 
   @doc "Expire queued items past their deadline now."
   def sweep(topic), do: with(pid when is_pid(pid) <- whereis(topic), do: GenServer.call(pid, :sweep, 5_000))
@@ -70,22 +73,32 @@ defmodule Polianka.Commands.Queue do
   @doc false
   def cell_spec(topic), do: Supervisor.child_spec({__MODULE__, {topic, :cell}}, id: {:cmd_queue, topic}, restart: :permanent)
 
-  @vsn 1
+  @vsn 2
 
   @impl true
   def init({topic, cell?}) do
     Process.send_after(self(), :sweep, Polianka.Config.get(:cmd_sweep_ms))
-    {:ok, %{topic: topic, items: [], running: %{}, timer: nil, cell: cell?}}
+    {:ok, %{topic: topic, items: [], running: %{}, timer: nil, cell: cell?, released: %{}, done: %{}}}
   end
+
+  @impl true
+  def code_change(1, st, _), do: {:ok, Map.merge(%{released: %{}, done: %{}}, st)}
+  def code_change(_, st, _), do: {:ok, st}
 
   @impl true
   def handle_cast({:submit, item}, st) do
-    if known?(st, item.id), do: {:noreply, retarget(st, item)}, else: {:noreply, pump(%{st | items: st.items ++ [fresh(item)]})}
+    cond do
+      known?(st, item.id) -> {:noreply, retarget(st, item)}
+      done = st.done[item.id] -> {:noreply, answer(st, item, elem(done, 1))}
+      true -> {:noreply, pump(%{st | items: st.items ++ [fresh(item)]})}
+    end
   end
+
+  def handle_cast({:release, node}, st), do: {:noreply, pump(Held.release(st, node, now()))}
 
   @impl true
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
-  def handle_call(:snapshot, _from, st), do: {:reply, Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error])) ++ Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
+  def handle_call(:snapshot, _from, st), do: {:reply, Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error, :held])) ++ Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
 
   @impl true
   def handle_info(:sweep, st) do
@@ -115,11 +128,11 @@ defmodule Polianka.Commands.Queue do
   def handle_info({:DOWN, ref, :process, _, why}, st), do: {:noreply, finished(st, ref, {:error, "native_crash: " <> Exception.format_exit(why)})}
   def handle_info(_, st), do: {:noreply, st}
 
-  defp known?(st, id), do: Enum.any?(st.items, &(&1.id == id)) or Enum.any?(st.running, fn {_, {_, i}} -> i.id == id end)
+  defp known?(st, id), do: Enum.any?(st.items, &(id in Held.ids(&1))) or Enum.any?(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
 
   # a restarted topic server hands over the ids it still has open: the answer now goes to the new server
   defp retarget(st, %{id: id, reply_to: to}) do
-    move = fn i -> if i.id == id, do: %{i | reply_to: to}, else: i end
+    move = fn i -> if id in Held.ids(i), do: Held.retarget(i, id, to), else: i end
     %{st | items: Enum.map(st.items, move), running: Map.new(st.running, fn {n, {r, i}} -> {n, {r, move.(i)}} end)}
   end
 
@@ -140,7 +153,7 @@ defmodule Polianka.Commands.Queue do
   defp pump(st) do
     t = now()
     busy = Map.keys(st.running)
-    heads = st.items |> Retry.order_by(& &1.cmd) |> Enum.uniq_by(&node_of/1) |> Enum.reject(&(node_of(&1) in busy))
+    heads = st.items |> Enum.reject(&Held.parked?/1) |> Retry.order_by(& &1.cmd) |> Enum.uniq_by(&node_of/1) |> Enum.reject(&(node_of(&1) in busy))
     {go, wait} = Enum.split_with(heads, &(&1.next_at <= t))
     st = Enum.reduce(go, st, &launch(&2, &1))
     st = arm(st, wait, t)
@@ -152,7 +165,7 @@ defmodule Polianka.Commands.Queue do
     task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(i.send.(), i.frame) end)
     # an item may bound one attempt (`attempt_ms`): a hung send is killed and counts as a transient `send_timeout`
     if ms = Map.get(i, :attempt_ms), do: Process.send_after(self(), {:attempt_timeout, task.ref, task.pid}, ms)
-    %{st | items: Enum.reject(st.items, &(&1.id == i.id)), running: Map.put(st.running, node_of(i), {task.ref, %{i | attempts: i.attempts + 1}})}
+    %{st | items: Enum.reject(st.items, &(&1.id == i.id)), running: Map.put(st.running, node_of(i), {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now()})})}
   end
 
   defp arm(%{timer: nil} = st, [_ | _] = wait, t) do
@@ -172,6 +185,8 @@ defmodule Polianka.Commands.Queue do
   end
 
   defp settle(st, i, {:ok, reply}), do: report(st, i, {:ok, reply})
+
+  defp settle(st, i, {:error, :held}), do: Held.park(st, i, now())
 
   defp settle(st, i, {:error, err}) do
     case decide(err, i) do
@@ -202,8 +217,15 @@ defmodule Polianka.Commands.Queue do
     st
   end
 
+  # a merged item answers each of its members under the member's own id; `keep` items are remembered for a resubmit
   defp report(st, i, outcome) do
-    GenServer.cast(i.reply_to, {:cmd_result, nil, Map.put(Dispatch.to_result(i.frame, outcome), "id", i.id)})
+    result = Dispatch.to_result(i.frame, outcome)
+    for m <- Held.members(i), do: answer(st, m, result)
+    if Map.get(i, :keep), do: Held.remember(st, Held.ids(i), result), else: st
+  end
+
+  defp answer(st, %{reply_to: to, id: id}, result) do
+    GenServer.cast(to, {:cmd_result, nil, Map.put(result, "id", id)})
     st
   end
 end
