@@ -104,7 +104,8 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       rt
     end
 
-    # answers while the gated job (reap, root start) is still held: a runtime blocked on the reap would not answer before the release
+    # answers while the gated job (reap, root start) is still held:
+    # a runtime blocked on that job would not answer before the release
     defp answers_while_held?(f) do
       task = Task.async(f)
       match?({:ok, _}, Task.yield(task, 10_000)) or (Task.shutdown(task, :brutal_kill) && false)
@@ -112,7 +113,12 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
 
     test "a relaunch whose daemon reap is held answers later and keeps presence_ping and sessions/0 fast", %{tmp_dir: dir} do
       me = self()
-      rt = start_rt(dir, stale_bin?: fn _, _ -> true end, reap: fn run -> send(me, {:reaping, run, self()}); receive do :release -> :ok end end)
+      reap = fn run ->
+        send(me, {:reaping, run, self()})
+        receive do: (:release -> :ok)
+      end
+
+      rt = start_rt(dir, stale_bin?: fn _, _ -> true end, reap: reap)
 
       asker = Task.async(fn -> Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"}) end)
       assert_receive {:reaping, _, reaper}, 10_000
@@ -199,7 +205,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
   describe "ordering behind a starting root" do
     test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
       me = self()
-      # the root start blocks until the test lets it go, so "the root is still starting" holds however slow the handles are
+      # the root start blocks until the test lets it go: "still starting" holds however slow the handles are
       root_start = fn _opts -> send(me, {:root_gate, self()}); receive do :go -> :ok end; send(me, :root_up); Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
       name = :"rt_ord_#{System.unique_integer([:positive])}"
