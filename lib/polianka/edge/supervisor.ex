@@ -33,6 +33,12 @@ defmodule Polianka.Edge.Supervisor do
           []
       end
 
+    # in-node edge: commands, blobs and owner lookups are answered by the core's own stores, no link processes
+    local =
+      if edge? and Polianka.Config.get(:local_edge) and link == [],
+        do: [{Polianka.EdgeLink.Local, local_opts(runtime)}],
+        else: []
+
     # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
     machine =
       if Keyword.get(opts, :edge, false) do
@@ -50,6 +56,7 @@ defmodule Polianka.Edge.Supervisor do
       egress ++
         runtime ++
         link ++
+        local ++
         machine ++
         [
           {DynamicSupervisor,
@@ -57,6 +64,11 @@ defmodule Polianka.Edge.Supervisor do
         ]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  end
+
+  defp local_opts(runtime) do
+    base = [edge: Polianka.Jcode.Daemon.edge_id()]
+    if runtime != [], do: [command_handler: Polianka.Edge.Runtime.handler()] ++ base, else: base
   end
 
   # approval broker (docs/approvals.md §2), edge role only; deps from Actions.Defaults

@@ -24,12 +24,19 @@ defmodule PoliankaWeb.EdgeSocket do
 
   @impl Plug
   def call(%Plug.Conn{path_info: ["ws", "edge"]} = conn, opts) do
+    if enabled?(), do: upgrade(conn, opts), else: conn
+  end
+
+  def call(conn, _opts), do: conn
+
+  # in-node boot (config :local_edge) serves no /ws/edge unless remote edges are allowed
+  def enabled?, do: not Polianka.Config.get(:local_edge) or Polianka.Config.get(:remote_edges)
+
+  defp upgrade(conn, opts) do
     conn
     |> WebSockAdapter.upgrade(PoliankaWeb.EdgeSocket.Conn, Map.new(opts), timeout: :infinity, max_frame_size: 16 * 1_048_576, compress: false)
     |> Plug.Conn.halt()
   end
-
-  def call(conn, _opts), do: conn
 
   def versions do
     v = Polianka.Protocol.proto_version()

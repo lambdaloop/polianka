@@ -47,7 +47,7 @@ defmodule Polianka.Topic.Idle do
   end
 
   defp native_up?(st) do
-    case Polianka.EdgeLink.Core.edges(Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core) do
+    case Polianka.EdgeLink.Hub.edges() do
       %{} = m -> match?(%{up: true}, Map.get(m, st.native))
       _ -> false
     end

@@ -1155,7 +1155,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # the io task, so the tool handler keeps serving other sessions meanwhile; a retry joins the wait.
   defp edge_command(host, idem, cmd, timeout) do
     io({:edge_cmd, host, idem}, {:error, "host #{host} did not answer the command"},
-      fn -> EdgeCore.command(host, idem, cmd, timeout, edge_core()) end, timeout + 5_000)
+      fn -> EdgeCore.command(host, idem, cmd, timeout, edge_core(host)) end, timeout + 5_000)
   end
 
   # The link table is a call into the edge link; io keeps the handler free while it answers.
@@ -1385,7 +1385,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  def edge_core, do: (Polianka.Config.get(:edge_core) || EdgeCore)
+  def edge_core(edge \\ nil), do: Polianka.EdgeLink.Hub.core(edge)
   defp edge_core_name do
     case edge_core() do
       a when is_atom(a) -> a
@@ -1891,7 +1891,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     case msg_host(ctx, sid) do
       nil -> {:ok, :recorded}
       host ->
-        case EdgeCore.command(host, idem, cmd, 86_400_000, edge_core()) do
+        case EdgeCore.command(host, idem, cmd, 86_400_000, edge_core(host)) do
           {:ok, _} -> {:ok, :sent}
           {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
           other -> {:error, "could not reach host #{host}: #{inspect(other)}"}

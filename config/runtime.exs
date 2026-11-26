@@ -86,34 +86,12 @@ end
 
 # Edge link (spec §9): an edge connects to core's /ws/edge with the host pairing token.
 # POLIANKA_CORE_URL (ws://host:port/ws/edge), POLIANKA_EDGE (alias), POLIANKA_EDGE_TOKEN.
-# One machine with both roles: the edge links to its own core over loopback, with a
-# token kept in the data dir (0600) and registered as an ext host token for this edge.
+# One machine with both roles: no link at all (step 21). Session events are written to core.db by the
+# topic writers, commands and blobs go through Polianka.EdgeLink.Local. POLIANKA_REMOTE_EDGES=1 keeps
+# EdgeLink.Core and /ws/edge for edges on other machines.
 if "edge" in roles and "core" in roles and is_nil(System.get_env("POLIANKA_CORE_URL")) and config_env() != :test do
-  data_dir = System.get_env("POLIANKA_DATA", Path.expand("var/data"))
-  port = System.get_env("POLIANKA_PORT", "8452")
-  edge = System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string())
-  token_file = Path.join(data_dir, "edge_token")
-
-  token =
-    case File.read(token_file) do
-      {:ok, t} when byte_size(t) >= 32 ->
-        String.trim(t)
-
-      _ ->
-        File.mkdir_p!(data_dir)
-        t = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-        File.write!(token_file, t)
-        File.chmod!(token_file, 0o600)
-        t
-    end
-
-  config :polianka, :ext_hosts, %{token => edge}
-
-  config :polianka, :edge_link,
-    db: Path.join(data_dir, "edge.db"),
-    url: "ws://127.0.0.1:#{port}/ws/edge",
-    edge: edge,
-    token: token
+  config :polianka, :local_edge, true
+  if System.get_env("POLIANKA_REMOTE_EDGES") in ["1", "true"], do: config(:polianka, remote_edges: true)
 end
 
 if config_env() != :test, do: config(:polianka, export_dir: System.get_env("POLIANKA_EXPORT", Path.expand("var/export")))
