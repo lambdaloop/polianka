@@ -107,35 +107,7 @@ defmodule Polianka.Jobs.Core do
   model). `loaded`: set of jcode-loaded session ids or nil when unknown. Members no longer listed retire.
   """
   def on_sessions(st, owner, sessions, loaded, now) do
-    st =
-      Enum.reduce(sessions, st, fn s, st ->
-        id = s["session_id"]
-        status = swarm_status(s["swarm_status"])
-
-        dead = live?(status) and loaded != nil and not MapSet.member?(loaded, id)
-        {status, reason} = if dead, do: {"cancelled", "no longer loaded by jcode"}, else: {status, nil}
-        revive = loaded != nil and MapSet.member?(loaded, id)
-
-        # jcode-map.ts onSessions: a dead member never seen before is old history, not a job row
-        if dead and st.rows[id] == nil,
-          do: st,
-          else:
-            put(
-              st,
-              %{
-                "id" => id,
-                "kind" => "swarm",
-                "owner" => owner,
-                "parent" => s["parent_session_id"],
-                "name" => s["agent_label"] || s["title"],
-                "model" => s["model"],
-                "status" => status,
-                "reason" => reason
-              },
-              now,
-              revive: revive
-            )
-      end)
+    st = Enum.reduce(sessions, st, &swarm_member(&2, &1, owner, loaded, now))
 
     listed = MapSet.new(sessions, & &1["session_id"])
 
@@ -148,6 +120,35 @@ defmodule Polianka.Jobs.Core do
           do: id
 
     retire(st, gone, "no longer listed by jcode", now)
+  end
+
+  defp swarm_member(st, s, owner, loaded, now) do
+    id = s["session_id"]
+    status = swarm_status(s["swarm_status"])
+
+    dead = live?(status) and loaded != nil and not MapSet.member?(loaded, id)
+    {status, reason} = if dead, do: {"cancelled", "no longer loaded by jcode"}, else: {status, nil}
+    revive = loaded != nil and MapSet.member?(loaded, id)
+
+    # jcode-map.ts onSessions: a dead member never seen before is old history, not a job row
+    if dead and st.rows[id] == nil,
+      do: st,
+      else:
+        put(
+          st,
+          %{
+            "id" => id,
+            "kind" => "swarm",
+            "owner" => owner,
+            "parent" => s["parent_session_id"],
+            "name" => s["agent_label"] || s["title"],
+            "model" => s["model"],
+            "status" => status,
+            "reason" => reason
+          },
+          now,
+          revive: revive
+        )
   end
 
   @doc """

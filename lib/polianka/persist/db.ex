@@ -86,17 +86,8 @@ defmodule Polianka.Persist.Db do
   end
 
   def handle_call({:get, kind, key}, _from, st) do
-    case st.pending do
-      %{{^kind, ^key} => {v, body}} ->
-        {:reply, {:ok, {v, body}}, st}
-
-      %{{^kind, ^key} => :deleted} ->
-        {:reply, :none, st}
-
-      _ ->
-        {r, st} = read(st, kind, key)
-        {:reply, r, st}
-    end
+    {r, st} = lookup(st, kind, key)
+    {:reply, r, st}
   end
 
   def handle_call({:delete, kind, key}, _from, st) do
@@ -106,13 +97,7 @@ defmodule Polianka.Persist.Db do
   end
 
   def handle_call({:list, kind}, _from, st) do
-    st = flush_now(st)
-    st = ensure(st, kind)
-
-    r =
-      with {:ok, rows} <- Sql.all(st.db, "SELECT key FROM #{table(kind)} ORDER BY key"),
-           do: {:ok, Enum.map(rows, fn [k] -> k end)}
-
+    {r, st} = list_keys(st, kind)
     {:reply, r, st}
   end
 
@@ -122,6 +107,26 @@ defmodule Polianka.Persist.Db do
     st = flush_now(st)
     File.rm(dest)
     {:reply, Sqlite3.execute(st.db, "VACUUM INTO '" <> String.replace(dest, "'", "''") <> "'"), st}
+  end
+
+  # a write still waiting for the flush wins over the table
+  defp lookup(st, kind, key) do
+    case st.pending do
+      %{{^kind, ^key} => {v, body}} -> {{:ok, {v, body}}, st}
+      %{{^kind, ^key} => :deleted} -> {:none, st}
+      _ -> read(st, kind, key)
+    end
+  end
+
+  defp list_keys(st, kind) do
+    st = flush_now(st)
+    st = ensure(st, kind)
+
+    r =
+      with {:ok, rows} <- Sql.all(st.db, "SELECT key FROM #{table(kind)} ORDER BY key"),
+           do: {:ok, Enum.map(rows, fn [k] -> k end)}
+
+    {r, st}
   end
 
   @impl true

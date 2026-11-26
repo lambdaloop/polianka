@@ -144,19 +144,7 @@ defmodule Polianka.Egress.Conn do
   defp check(cfg, host, port) do
     p = cfg.policy
 
-    decision =
-      case Policy.decide(p, host, port) do
-        :deny ->
-          case use_grant(cfg, host, port) do
-            {:ok, id} -> {:granted, id}
-            :none -> :deny
-          end
-
-        d ->
-          d
-      end
-
-    case decision do
+    case decide_with_grant(cfg, host, port) do
       :deny ->
         {:deny, host, port, :not_listed}
 
@@ -180,6 +168,20 @@ defmodule Polianka.Egress.Conn do
           if p.mode == :allow_all or match?({:granted, _}, allowed), do: event(cfg, :egress_allowed, host, port, why)
           {:ok, t}
         end
+    end
+  end
+
+  # a denied host may still be covered by a one-off grant held by the listener
+  defp decide_with_grant(cfg, host, port) do
+    case Policy.decide(cfg.policy, host, port) do
+      :deny ->
+        case use_grant(cfg, host, port) do
+          {:ok, id} -> {:granted, id}
+          :none -> :deny
+        end
+
+      d ->
+        d
     end
   end
 
