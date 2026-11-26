@@ -89,7 +89,8 @@ defmodule Polianka.Config.Schema do
     key(:edge_id, :any, nil, :misc, [:test], "edge id"),
     key(:edge_link, :any, nil, :misc, [:test], "edge link"),
     key(:edge_runtime, :any, nil, :misc, [:test], "edge runtime"),
-    key(:effort_defaults, :map, %{}, :misc, [:global, :user], "effort defaults"),
+    key(:effort_defaults, :map, %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}, :models, [:global, :user], "planned thinking level per model family"),
+    key(:repos, :map, %{}, :repos, [:global, :user], "per-repo main_branch, land_check and env_links, keyed by repo path"),
     key(:egress, :bool, false, :features, [:global, :user], "egress"),
     key(:export_dir, :path, nil, :paths, [:global, :user], "export dir"),
     key(:ext_hosts, :map, %{}, :misc, [:global, :user], "ext hosts"),
@@ -183,6 +184,11 @@ defmodule Polianka.Config.Schema do
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
     key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
+    key(:thread_model, :string, "claude-haiku-5-5", :models, [:global, :user], "model for thread titles, descriptions and thinking summaries"),
+    key(:model_catalog, :list, [
+      %{provider: "anthropic", id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
+      %{provider: "openai", id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: 0.0}}
+    ], :models, [:global, :user], "sub-call model catalog with list prices in dollars per million tokens"),
     key(:switch_connect_wait_ms, :ms, 15_000, :timeouts, [:global, :user], "switch connect wait ms"),
     key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
     key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user], "tool deadline ms"),

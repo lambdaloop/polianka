@@ -4,30 +4,31 @@ defmodule Polianka.Jcode.Effort do
   path that sends effort (spawn, switch, restart replay, swarm helpers).
 
   Low is never a default. It reaches the wire only from an explicit pick.
-  The table is overridable with `config :polianka, effort_defaults: %{"haiku-5.5" => "high"}`.
+  The shipped table is the default of config key `effort_defaults`; an override that names an unknown level falls back to it.
   Models whose thinking is always on (jcode `anthropic_thinking_always_on`) cannot take `off`.
   """
 
   alias Polianka.Jcode.Catalog
 
   @levels ~w(off minimal low medium high xhigh max)
-  @table %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}
   @fallback "xhigh"
-  @family ~r/^claude-(opus|sonnet|haiku)-5[-.]5(?!\d)/
-  @always_on ~r/^claude-(opus-5[-.]5|fable-5[-.][12])(?!\d)/
+  @family ~r/^(?:[a-z0-9.-]*anthropic\.)?claude-(opus|sonnet|haiku)-5[-.]5(?!\d)/
+  @always_on ~r/^(?:[a-z0-9.-]*anthropic\.)?claude-(opus-5[-.]5|fable-5[-.][12])(?!\d)/
 
   @doc "Levels Lili can pick (polianka names)."
   def levels, do: @levels
 
   @doc "Per-family planned levels: the shipped table with any `:effort_defaults` override."
   def table do
+    shipped = Polianka.Config.Schema.get(:effort_defaults).default
+
     overrides =
       for {k, v} <- Polianka.Config.get(:effort_defaults),
           to_string(v) in @levels,
           into: %{},
           do: {to_string(k), to_string(v)}
 
-    Map.merge(@table, overrides)
+    Map.merge(shipped, overrides)
   end
 
   @doc "Family key such as \"haiku-5.5\" for a Claude 5.5 model, else nil."
@@ -67,6 +68,12 @@ defmodule Polianka.Jcode.Effort do
       true -> {stored, nil}
     end
   end
+
+  @doc """
+  The wire effort for a model whose caller named none: its family's planned level (config `effort_defaults`),
+  never low. Bedrock, the sidecar and hosted search call this instead of defaulting to low.
+  """
+  def default(model), do: model |> planned() |> wire()
 
   @doc "The jcode reasoning effort sent on the wire for a level."
   def wire("minimal"), do: "low"

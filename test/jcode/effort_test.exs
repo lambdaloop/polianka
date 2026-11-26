@@ -22,6 +22,15 @@ defmodule Polianka.Jcode.EffortTest do
     assert Effort.planned("claude/claude-sonnet-5-5") == "high"
   end
 
+  test "default/1 is the family level on the wire for an unset effort, never low (bedrock, sidecar, hosted search)" do
+    assert Effort.default("bedrock/anthropic.claude-opus-5-5") == Effort.wire("medium")
+    assert Effort.default("claude/claude-sonnet-5-5") == Effort.wire("high")
+    assert Effort.default("claude/claude-haiku-5-5") == Effort.wire("xhigh")
+    assert Effort.default("openai/gpt-5.5") == Effort.wire("xhigh")
+    assert Effort.default(nil) == Effort.wire("xhigh")
+    refute Enum.any?(["claude/claude-opus-5-5", "claude/claude-sonnet-5-5", "x"], &(Effort.default(&1) == "low"))
+  end
+
   test "family and always-on models" do
     assert Effort.family("anthropic/claude-opus-5-5") == "opus-5.5"
     assert Effort.family("claude-haiku-5.5") == "haiku-5.5"

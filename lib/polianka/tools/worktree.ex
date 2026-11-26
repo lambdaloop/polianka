@@ -825,7 +825,7 @@ defmodule Polianka.Tools.Worktree do
   # the main branch: git config polianka.main, else origin/HEAD, else a local main, else master.
   # Never the checked-out branch: the release checkout is detached (spec rule 1).
   defp main_branch(repo) do
-    cfg = case Git.code(repo, ["config", "--get", "polianka.main"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end
+    cfg = Polianka.Config.repo(repo, :main_branch) || (case Git.code(repo, ["config", "--get", "polianka.main"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end)
     head = case Git.code(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
       {:ok, 0, o} -> o |> String.trim() |> String.replace_prefix("origin/", "")
       _ -> ""

@@ -11,17 +11,28 @@ defmodule Polianka.Subcall.Models do
   Prices are $ per million tokens (list prices, for cost accounting only).
   """
 
-  @catalog [
-    %{provider: "anthropic", id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
-    %{provider: "openai", id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: 0.0}}
-  ]
-
   @env %{"anthropic" => "ANTHROPIC_API_KEY", "openai" => "OPENAI_API_KEY"}
   @base %{"anthropic" => "https://api.anthropic.com", "openai" => "https://api.openai.com"}
 
   defp cfg, do: Polianka.Config.get(:subcall)
 
-  def catalog, do: Keyword.get(cfg(), :models, @catalog)
+  def catalog, do: Keyword.get(cfg(), :models, Polianka.Config.get(:model_catalog))
+
+  @doc """
+  The model thread titles, descriptions and thinking summaries run on (config key `thread_model`): that id from
+  `models` when listed, else any Anthropic model re-labelled with the catalog price of the id, else the cheapest.
+  """
+  def thread_model(models) do
+    id = Polianka.Config.get(:thread_model)
+
+    case Enum.find(models, &(&1.id == id)) || Enum.find(models, &(&1.provider == "anthropic")) do
+      nil -> Polianka.Subcall.pick_triage_model(models, nil)
+      %{id: ^id} = m -> m
+      m -> %{m | id: id} |> Map.put(:cost, catalog_cost(id))
+    end
+  end
+
+  defp catalog_cost(id), do: Enum.find_value(Polianka.Config.get(:model_catalog), %{}, &(&1.id == id && &1.cost))
 
   @doc """
   Models whose provider has credentials. With no Anthropic key, the Anthropic models run through
