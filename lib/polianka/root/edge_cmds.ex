@@ -189,68 +189,79 @@ defmodule Polianka.Root.EdgeCmds do
           {:error, "conflict: current_hash #{r.hash}"}
 
         true ->
-          File.mkdir_p!(Path.dirname(r.file))
-          Polianka.Persist.write_plain!(r.file, text)
-          new = hash(text)
-          node = node_of(c, ctx)
-          doc = a["doc"]
-          label = @labels[doc] || doc
-          s = ctx[:session] || %{"id" => node, "topic" => c["topic"]}
-          if doc == "task_card", do: patch_task_json(r.file, text)
-          # R46 (TS root.ts editDoc): Lili's edit of a gated spec re-binds its approval
-          if doc == "build_spec" and is_binary(ctx[:repo]) do
-            try do
-              Polianka.Tools.Files.on_spec_edited(
-                %{repo: ctx[:repo], topic: s["topic"] || c["topic"], session_id: node},
-                r.rel,
-                "human",
-                node
-              )
-            rescue
-              _ -> :not_a_spec
-            end
-          end
-
-          where = if doc == "task_card", do: "in <polianka_task>", else: "at #{r.rel}"
-          {diff, plus, minus} = diff(r.buf || "", text, 60)
-
-          shown =
-            if diff,
-              do: "\n\nHer change (+#{plus} −#{minus} lines):\n```diff\n#{diff}\n```",
-              else: "\n\nHer change: +#{plus} −#{minus} lines (too long to show here; read the file)."
-
-          rule =
-            if plus + minus > 0,
-              do: " If her edit shows a pattern you'll repeat, draft one narrow rule with hub_rule.",
-              else: ""
-
-          note =
-            "[polianka.edit_note] [re: #{doc} #{r.rel}] [polianka] Lili edited your #{label}. Her version is #{where}; follow it.#{shown}#{rule}"
-
-          ctx.send.(node, note)
-
-          ctx.publish.(s, "doc.edited", %{
-            "node" => node,
-            "doc" => doc,
-            "path" => r.rel,
-            "base_hash_before" => r.hash,
-            "base_hash_after" => new,
-            "bytes" => byte_size(text),
-            "actor" => c["actor"] || "human",
-            "via" => c["via"]
-          })
-
-          {:ok,
-           %{
-             "node" => node,
-             "doc" => doc,
-             "path" => r.rel,
-             "base_hash" => new,
-             "hash" => new,
-             "bytes" => byte_size(text)
-           }}
+          write_doc_edit(c, a, ctx, r, text)
       end
     end
+  end
+
+  defp write_doc_edit(c, a, ctx, r, text) do
+    File.mkdir_p!(Path.dirname(r.file))
+    Polianka.Persist.write_plain!(r.file, text)
+    new = hash(text)
+    node = node_of(c, ctx)
+    doc = a["doc"]
+    s = ctx[:session] || %{"id" => node, "topic" => c["topic"]}
+    if doc == "task_card", do: patch_task_json(r.file, text)
+    rebind_spec(c, ctx, r, {doc, s, node})
+
+    ctx.send.(node, edit_note(doc, r, text))
+
+    ctx.publish.(s, "doc.edited", %{
+      "node" => node,
+      "doc" => doc,
+      "path" => r.rel,
+      "base_hash_before" => r.hash,
+      "base_hash_after" => new,
+      "bytes" => byte_size(text),
+      "actor" => c["actor"] || "human",
+      "via" => c["via"]
+    })
+
+    {:ok,
+     %{
+       "node" => node,
+       "doc" => doc,
+       "path" => r.rel,
+       "base_hash" => new,
+       "hash" => new,
+       "bytes" => byte_size(text)
+     }}
+  end
+
+  # R46 (TS root.ts editDoc): Lili's edit of a gated spec re-binds its approval
+  defp rebind_spec(c, ctx, r, {"build_spec", s, node}) do
+    if is_binary(ctx[:repo]) do
+      try do
+        Polianka.Tools.Files.on_spec_edited(
+          %{repo: ctx[:repo], topic: s["topic"] || c["topic"], session_id: node},
+          r.rel,
+          "human",
+          node
+        )
+      rescue
+        _ -> :not_a_spec
+      end
+    end
+  end
+
+  defp rebind_spec(_c, _ctx, _r, _doc), do: nil
+
+  defp edit_note(doc, r, text) do
+    label = @labels[doc] || doc
+    where = if doc == "task_card", do: "in <polianka_task>", else: "at #{r.rel}"
+    {diff, plus, minus} = diff(r.buf || "", text, 60)
+
+    shown =
+      if diff,
+        do: "\n\nHer change (+#{plus} −#{minus} lines):\n```diff\n#{diff}\n```",
+        else: "\n\nHer change: +#{plus} −#{minus} lines (too long to show here; read the file)."
+
+    rule =
+      if plus + minus > 0,
+        do: " If her edit shows a pattern you'll repeat, draft one narrow rule with hub_rule.",
+        else: ""
+
+    "[polianka.edit_note] [re: #{doc} #{r.rel}] [polianka] Lili edited your #{label}. Her version is #{where}; follow it.#{shown}#{rule}"
   end
 
   defp patch_task_json(task_md, text) do
@@ -304,47 +315,51 @@ defmodule Polianka.Root.EdgeCmds do
         {:error, "Can't revert #{sha}: it is not on the current branch."}
 
       true ->
-        {full, _} = git.(repo, ["rev-parse", sha])
-        full = String.trim(full)
-        {subj, _} = git.(repo, ["log", "-1", "--format=%s", full])
-        {out, code} = git.(repo, ["revert", "--no-commit", full])
+        revert_commit(c, ctx, repo, git, sha)
+    end
+  end
 
-        {out, code} =
-          if code == 0, do: git.(repo, ["commit", "-q", "-m", "Revert \"#{String.trim(subj)}\""]), else: {out, code}
+  defp revert_commit(c, ctx, repo, git, sha) do
+    {full, _} = git.(repo, ["rev-parse", sha])
+    full = String.trim(full)
+    {subj, _} = git.(repo, ["log", "-1", "--format=%s", full])
+    {out, code} = git.(repo, ["revert", "--no-commit", full])
 
-        if code != 0 do
-          git.(repo, ["revert", "--abort"])
+    {out, code} =
+      if code == 0, do: git.(repo, ["commit", "-q", "-m", "Revert \"#{String.trim(subj)}\""]), else: {out, code}
 
-          why =
-            cond do
-              out =~ ~r/conflict/i ->
-                "it conflicts with later changes"
+    if code != 0 do
+      git.(repo, ["revert", "--abort"])
+      {:error, "Can't revert #{String.slice(full, 0, 8)}: #{revert_failure(out)}."}
+    else
+      {rs, _} = git.(repo, ["rev-parse", "HEAD"])
+      rs = String.trim(rs)
+      node = c["node"] || get_in(c, ["args", "node"])
+      s = ctx[:session] || %{"id" => node || c["topic"], "topic" => c["topic"]}
 
-              out =~ ~r/local changes|overwritten|uncommitted/i ->
-                "uncommitted changes in the checkout would be overwritten"
+      ctx.publish.(s, "commit.reverted", %{
+        "sha" => full,
+        "revert_sha" => rs,
+        "node" => node,
+        "cmd" => c["id"] || c["cmd_id"],
+        "actor" => c["actor"] || "human",
+        "via" => c["via"]
+      })
 
-              true ->
-                String.slice(String.trim(out), 0, 300)
-            end
+      {:ok, %{"sha" => full, "revert_sha" => rs}}
+    end
+  end
 
-          {:error, "Can't revert #{String.slice(full, 0, 8)}: #{why}."}
-        else
-          {rs, _} = git.(repo, ["rev-parse", "HEAD"])
-          rs = String.trim(rs)
-          node = c["node"] || get_in(c, ["args", "node"])
-          s = ctx[:session] || %{"id" => node || c["topic"], "topic" => c["topic"]}
+  defp revert_failure(out) do
+    cond do
+      out =~ ~r/conflict/i ->
+        "it conflicts with later changes"
 
-          ctx.publish.(s, "commit.reverted", %{
-            "sha" => full,
-            "revert_sha" => rs,
-            "node" => node,
-            "cmd" => c["id"] || c["cmd_id"],
-            "actor" => c["actor"] || "human",
-            "via" => c["via"]
-          })
+      out =~ ~r/local changes|overwritten|uncommitted/i ->
+        "uncommitted changes in the checkout would be overwritten"
 
-          {:ok, %{"sha" => full, "revert_sha" => rs}}
-        end
+      true ->
+        String.slice(String.trim(out), 0, 300)
     end
   end
 
@@ -395,17 +410,8 @@ defmodule Polianka.Root.EdgeCmds do
 
   defp watch_op("check_now", a, hub, _by, _c) do
     case Polianka.Watches.check_now(hub, to_string(a["watch"])) do
-      {:ok, w} ->
-        {:ok,
-         %{
-           "watch" => w["id"],
-           "state" => w["state"],
-           "last_exit" => get_in(w, ["checks", "last_exit"]),
-           "pct" => get_in(w, ["progress", "pct"])
-         }}
-
-      {:error, e} ->
-        {:error, to_string(e)}
+      {:ok, w} -> {:ok, check_now_reply(w)}
+      {:error, e} -> {:error, to_string(e)}
     end
   end
 
@@ -414,6 +420,15 @@ defmodule Polianka.Root.EdgeCmds do
       {:error, e} -> {:error, to_string(e)}
       _ -> {:ok, %{"watch" => a["watch"]}}
     end
+  end
+
+  defp check_now_reply(w) do
+    %{
+      "watch" => w["id"],
+      "state" => w["state"],
+      "last_exit" => get_in(w, ["checks", "last_exit"]),
+      "pct" => get_in(w, ["progress", "pct"])
+    }
   end
 
   # the hub records intent.completed (Topic.Server); the edge tells the owner what Lili decided

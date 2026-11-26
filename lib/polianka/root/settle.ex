@@ -56,34 +56,7 @@ defmodule Polianka.Root.Outstanding do
     watches = l(f, "watches")
     live = live_names(watches)
     guarded_only = watches != [] and live == []
-    jobs = l(f, "jobs")
-    agents = l(f, "agents")
-    children = l(f, "children")
-    waiting = l(f, "waiting")
-    lost = l(f, "lostJobs")
-    intents = l(f, "intents")
-    q = f["queued"] || 0
-
-    reasons =
-      [
-        case live do
-          [] -> nil
-          [w] -> "watch #{w}"
-          ws -> "#{plural(length(ws), "watch", "watches")} (#{first3(ws)})"
-        end,
-        if(jobs != [], do: plural(length(jobs), "running job")),
-        if(agents != [], do: plural(length(agents), "sub-agent")),
-        if(children != [], do: "child #{first3(children)}"),
-        if(waiting != [], do: "waiting on #{first3(waiting)}"),
-        if(lost != [],
-          do:
-            "#{plural(length(lost), "background task")} lost with the host (#{lost |> Enum.take(3) |> Enum.join(", ")})"
-        ),
-        if(intents != [], do: plural(length(intents), "in-flight side effect")),
-        if(f["tool"] not in [nil, ""], do: "#{f["tool"]} in flight"),
-        if(q > 0, do: plural(q, "queued delivery", "queued deliveries"))
-      ]
-      |> Enum.reject(&is_nil/1)
+    reasons = work_reasons(f, live)
 
     {resume, excluded} =
       cond do
@@ -94,6 +67,35 @@ defmodule Polianka.Root.Outstanding do
       end
 
     %{reasons: reasons, watches: live, resume: resume, excluded: excluded}
+  end
+
+  defp work_reasons(f, live) do
+    jobs = l(f, "jobs")
+    agents = l(f, "agents")
+    children = l(f, "children")
+    waiting = l(f, "waiting")
+    lost = l(f, "lostJobs")
+    intents = l(f, "intents")
+    q = f["queued"] || 0
+
+    [
+      case live do
+        [] -> nil
+        [w] -> "watch #{w}"
+        ws -> "#{plural(length(ws), "watch", "watches")} (#{first3(ws)})"
+      end,
+      if(jobs != [], do: plural(length(jobs), "running job")),
+      if(agents != [], do: plural(length(agents), "sub-agent")),
+      if(children != [], do: "child #{first3(children)}"),
+      if(waiting != [], do: "waiting on #{first3(waiting)}"),
+      if(lost != [],
+        do: "#{plural(length(lost), "background task")} lost with the host (#{lost |> Enum.take(3) |> Enum.join(", ")})"
+      ),
+      if(intents != [], do: plural(length(intents), "in-flight side effect")),
+      if(f["tool"] not in [nil, ""], do: "#{f["tool"]} in flight"),
+      if(q > 0, do: plural(q, "queued delivery", "queued deliveries"))
+    ]
+    |> Enum.reject(&is_nil/1)
   end
 
   # watches are either names (strings) or %{"name", "hard"}; hard (guard) watches don't keep a session alive

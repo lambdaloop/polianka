@@ -126,37 +126,41 @@ defmodule Polianka.Root.DevRepo do
         :clean
 
       {num, 0} ->
-        rows = num |> String.split("\n", trim: true) |> Enum.map(&String.split(&1, "\t"))
+        commit_staged(dev, num, reason, nodes, excluded)
 
-        bytes =
-          Enum.reduce(rows, 0, fn [_, _, p | _], acc ->
-            acc +
-              case File.stat(Path.join(dev, p)) do
-                {:ok, s} -> s.size
-                _ -> 0
-              end
-          end)
+      {out, _} ->
+        {:error, String.slice(String.trim(out), 0, 300)}
+    end
+  end
 
-        msg = "polianka: #{reason}" <> if(nodes != [], do: " (#{Enum.join(nodes, ", ")})", else: "")
+  defp commit_staged(dev, num, reason, nodes, excluded) do
+    rows = num |> String.split("\n", trim: true) |> Enum.map(&String.split(&1, "\t"))
 
-        case git(dev, ["commit", "-q", "--no-verify", "-m", msg]) do
-          {_, 0} ->
-            {sha, _} = git(dev, ["rev-parse", "HEAD"])
+    bytes =
+      Enum.reduce(rows, 0, fn [_, _, p | _], acc ->
+        acc +
+          case File.stat(Path.join(dev, p)) do
+            {:ok, s} -> s.size
+            _ -> 0
+          end
+      end)
 
-            {:ok,
-             %{
-               "sha" => String.trim(sha),
-               "files" => length(rows),
-               "bytes" => bytes,
-               "excluded" => excluded,
-               "reason" => reason,
-               "message" => msg,
-               "nodes" => nodes
-             }}
+    msg = "polianka: #{reason}" <> if(nodes != [], do: " (#{Enum.join(nodes, ", ")})", else: "")
 
-          {out, _} ->
-            {:error, String.slice(String.trim(out), 0, 300)}
-        end
+    case git(dev, ["commit", "-q", "--no-verify", "-m", msg]) do
+      {_, 0} ->
+        {sha, _} = git(dev, ["rev-parse", "HEAD"])
+
+        {:ok,
+         %{
+           "sha" => String.trim(sha),
+           "files" => length(rows),
+           "bytes" => bytes,
+           "excluded" => excluded,
+           "reason" => reason,
+           "message" => msg,
+           "nodes" => nodes
+         }}
 
       {out, _} ->
         {:error, String.slice(String.trim(out), 0, 300)}

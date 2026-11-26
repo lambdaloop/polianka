@@ -114,40 +114,46 @@ defmodule Polianka.Root.AuditScan do
       if paths == [] do
         {:ok, cur, nil}
       else
-        rel = Path.join("dev/guards", "#{Text.iso(o.now) |> String.replace(~r/[:.]/, "-")}.patch")
-
-        patch =
-          case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do
-            {:ok, d} -> d
-            _ -> ""
-          end
-
-        abs = Path.join(o.repo, rel)
-        File.mkdir_p(Path.dirname(abs))
-        Polianka.Persist.write_plain(abs, patch)
-
-        case suspects(o.sessions, o.suspect_sids) do
-          # access design case 12: nobody known wrote it (Lili or another tool edited the checkout).
-          # The patch is saved; a card with "Suspects: unknown" is not worth Lili's tap
-          [] ->
-            Logger.info(
-              "audit: tracked files changed with no session suspect: #{Enum.join(paths, ", ")} (patch #{rel})"
-            )
-
-            {:ok, cur, nil}
-
-          suspects ->
-            a = ask(paths, suspects, rel, o.root_sid, o.now)
-            if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
-            # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
-            if n = o[:notify] do
-              text = message(paths, a["id"])
-              for s <- suspects, do: call(n, [s["id"], "polianka.audit", text, %{"ask" => a["id"], "paths" => paths}])
-            end
-
-            {:ok, cur, a}
-        end
+        rel = save_patch(o, paths)
+        report_suspects(o, cur, paths, rel)
       end
+    end
+  end
+
+  defp save_patch(o, paths) do
+    rel = Path.join("dev/guards", "#{Text.iso(o.now) |> String.replace(~r/[:.]/, "-")}.patch")
+
+    patch =
+      case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do
+        {:ok, d} -> d
+        _ -> ""
+      end
+
+    abs = Path.join(o.repo, rel)
+    File.mkdir_p(Path.dirname(abs))
+    Polianka.Persist.write_plain(abs, patch)
+    rel
+  end
+
+  defp report_suspects(o, cur, paths, rel) do
+    case suspects(o.sessions, o.suspect_sids) do
+      # access design case 12: nobody known wrote it (Lili or another tool edited the checkout).
+      # The patch is saved; a card with "Suspects: unknown" is not worth Lili's tap
+      [] ->
+        Logger.info("audit: tracked files changed with no session suspect: #{Enum.join(paths, ", ")} (patch #{rel})")
+
+        {:ok, cur, nil}
+
+      suspects ->
+        a = ask(paths, suspects, rel, o.root_sid, o.now)
+        if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
+        # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
+        if n = o[:notify] do
+          text = message(paths, a["id"])
+          for s <- suspects, do: call(n, [s["id"], "polianka.audit", text, %{"ask" => a["id"], "paths" => paths}])
+        end
+
+        {:ok, cur, a}
     end
   end
 

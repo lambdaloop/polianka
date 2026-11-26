@@ -245,7 +245,6 @@ defmodule Polianka.Root.PromptCompose do
     where = "topic **#{topic.name}**"
     tdir = present(topic[:dir]) || topic.name
     pf = inp[:plan_fyi] || %{}
-    hours = pf[:hours]
     run = inp[:run]
 
     %{
@@ -272,12 +271,22 @@ defmodule Polianka.Root.PromptCompose do
       "model" => inp.model,
       "thinking" => inp.thinking,
       "models" => inp[:models] || "(unknown: use the names Lili gives)",
-      "identity_line" =>
-        if(root?,
-          do: "You are the manager of #{where}, on #{inp.model} · #{inp.thinking}.",
-          else:
-            "You are **#{session.name}**, a #{mode} #{role} session (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
-        ),
+      "identity_line" => identity_line(inp, root?, {mode, role}, {parent_name, where})
+    }
+    |> Map.merge(plan_fyi_vars(pf))
+  end
+
+  defp identity_line(inp, true, _mode_role, {_parent_name, where}),
+    do: "You are the manager of #{where}, on #{inp.model} · #{inp.thinking}."
+
+  defp identity_line(inp, false, {mode, role}, {parent_name, where}) do
+    "You are **#{inp.session.name}**, a #{mode} #{role} session (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
+  end
+
+  defp plan_fyi_vars(pf) do
+    hours = pf[:hours]
+
+    %{
       "plan_fyi_jobs" => nn(pf[:jobs], 5),
       "plan_fyi_lines" => nn(pf[:lines], 300),
       "plan_fyi_spawns" => nn(pf[:spawns], 3),
