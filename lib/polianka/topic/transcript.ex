@@ -102,36 +102,8 @@ defmodule Polianka.Topic.Transcript do
     id = entry["entry_id"]
     cur = get_in(rows, [id, "ord"])
 
-    {ord, rows} =
-      cond do
-        is_integer(cur) and (not is_integer(anchor) or cur > anchor) ->
-          {cur, rows}
-
-        true ->
-          at =
-            if is_integer(anchor) do
-              anchor + 1
-            else
-              Enum.find_value(rest, &get_in(rows, [&1["entry_id"], "ord"])) ||
-                ts_ord(rows, anchor, entry["ts"]) ||
-                unanchored_ord(rows, anchor)
-            end
-
-          {at,
-           Map.new(rows, fn {key, row} ->
-             {key, if(row["ord"] >= at, do: %{row | "ord" => row["ord"] + 1}, else: row)}
-           end)}
-      end
-
-    # A later short snapshot must not replace args recovered by a full-entry pull.
-    entry =
-      case {entry, get_in(rows, [id, "body"])} do
-        {%{"tool" => %{"args_cut" => _}}, %{"tool" => %{"args" => _} = old_tool}} ->
-          if Map.has_key?(old_tool, "args_cut"), do: entry, else: Map.put(entry, "tool", old_tool)
-
-        _ ->
-          entry
-      end
+    {ord, rows} = place(rows, rest, entry, cur, anchor)
+    entry = keep_full_args(entry, get_in(rows, [id, "body"]))
 
     row = %{
       "node" => node,
@@ -145,6 +117,32 @@ defmodule Polianka.Topic.Transcript do
 
     merge(rest, Map.put(rows, id, row), node, ord)
   end
+
+  defp place(rows, _rest, _entry, cur, anchor) when is_integer(cur) and (not is_integer(anchor) or cur > anchor),
+    do: {cur, rows}
+
+  defp place(rows, rest, entry, _cur, anchor) do
+    at =
+      if is_integer(anchor) do
+        anchor + 1
+      else
+        Enum.find_value(rest, &get_in(rows, [&1["entry_id"], "ord"])) ||
+          ts_ord(rows, anchor, entry["ts"]) ||
+          unanchored_ord(rows, anchor)
+      end
+
+    {at,
+     Map.new(rows, fn {key, row} ->
+       {key, if(row["ord"] >= at, do: %{row | "ord" => row["ord"] + 1}, else: row)}
+     end)}
+  end
+
+  # A later short snapshot must not replace args recovered by a full-entry pull.
+  defp keep_full_args(%{"tool" => %{"args_cut" => _}} = entry, %{"tool" => %{"args" => _} = old_tool}) do
+    if Map.has_key?(old_tool, "args_cut"), do: entry, else: Map.put(entry, "tool", old_tool)
+  end
+
+  defp keep_full_args(entry, _old), do: entry
 
   # A new entry without an anchor goes before the first row stamped later than it (both ISO
   # timestamps), so a late-arriving entry (a TUI prompt read from history) lands in time order.

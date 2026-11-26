@@ -30,18 +30,26 @@ defmodule Polianka.EdgeStore do
 
     move_cmd_keys(db)
     incremental_vacuum(db)
-    # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
-    # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
-    {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
-
-    unless Enum.any?(cols, fn [_, n | _] -> n == "acked_at" end),
-      do: Sql.exec!(db, "ALTER TABLE outbox ADD COLUMN acked_at INTEGER")
-
+    add_acked_at(db)
     check_schema_version!(db)
     # Force the exclusive lock now so a second opener fails fast instead of later.
     Sql.exec!(db, "BEGIN IMMEDIATE")
     Sql.exec!(db, "COMMIT")
-    # A fresh file after a delete must not restart seqs below what core already acked.
+    keep_seq_floor(db)
+    db
+  end
+
+  # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
+  # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
+  defp add_acked_at(db) do
+    {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
+
+    unless Enum.any?(cols, fn [_, n | _] -> n == "acked_at" end),
+      do: Sql.exec!(db, "ALTER TABLE outbox ADD COLUMN acked_at INTEGER")
+  end
+
+  # A fresh file after a delete must not restart seqs below what core already acked.
+  defp keep_seq_floor(db) do
     case kv_get(db, "acked") do
       nil ->
         :ok
@@ -50,8 +58,6 @@ defmodule Polianka.EdgeStore do
         {:ok, max} = Sql.one(db, "SELECT coalesce(max(seq), 0) FROM outbox")
         if max < a, do: Sql.exec!(db, "INSERT OR REPLACE INTO sqlite_sequence(name, seq) VALUES ('outbox', #{a})")
     end
-
-    db
   end
 
   @schema_version 1

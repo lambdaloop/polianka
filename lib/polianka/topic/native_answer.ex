@@ -151,76 +151,84 @@ defmodule Polianka.Topic.NativeAnswer do
         {:refused, "review_running", st}
 
       true ->
-        root = Enum.find(rows.("sessions"), &(&1["depth"] in [0, "0"] or &1["parent"] in [nil, ""]))
-        name = review_name(r)
-        sid = "s_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
-        cid = cmd["id"] || sid
-
-        req = %{
-          "id" => cid,
-          "reviewer" => sid,
-          "model" => a["model"],
-          "thinking" => "high",
-          "at" => Write.now_iso(),
-          "state" => "running"
-        }
-
-        task = review_task(r, name, a)
-
-        evs = [
-          Write.build(
-            st,
-            %{
-              type: "session.spawned",
-              node: sid,
-              payload: %{
-                "session" => %{
-                  "id" => sid,
-                  "name" => name,
-                  "parent" => root && root["id"],
-                  "depth" => 1,
-                  "kind" => "jcode",
-                  "status" => "starting",
-                  "role" => "reviewer",
-                  "mode" => "research"
-                }
-              }
-            },
-            "hub"
-          ),
-          Write.build(
-            st,
-            %{
-              type: "result.updated",
-              node: r["node"],
-              payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs ++ [req]}},
-              takeaway: "review requested for #{r["id"]}"
-            },
-            "hub"
-          )
-        ]
-
-        case Write.do_append(st, evs) do
-          {:ok, _, st} ->
-            {:ok, st,
-             Map.merge(cmd, %{
-               "op" => "spawn",
-               "wire" => %{
-                 "session" => sid,
-                 "name" => name,
-                 "role" => "reviewer",
-                 "mode" => "research",
-                 "thinking" => "high",
-                 "model" => a["model"],
-                 "parent" => root && root["id"],
-                 "spawn" => %{"task" => task, "context" => "fresh", "mode" => "research"}
-               }
-             })}
-
-          {:error, e, st} ->
-            {:refused, {:store_unavailable, e}, st}
-        end
+        launch_review(st, cmd, a, r, reqs)
     end
+  end
+
+  defp launch_review(st, cmd, a, r, reqs) do
+    rows = &st.proj_mod.rows(st.proj, &1)
+    root = Enum.find(rows.("sessions"), &(&1["depth"] in [0, "0"] or &1["parent"] in [nil, ""]))
+    name = review_name(r)
+    sid = "s_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
+    req = review_req(cmd["id"] || sid, sid, a)
+    evs = review_events(st, r, root, name, sid, reqs ++ [req])
+
+    case Write.do_append(st, evs) do
+      {:ok, _, st} ->
+        {:ok, st, Map.merge(cmd, %{"op" => "spawn", "wire" => review_wire(r, root, name, sid, a)})}
+
+      {:error, e, st} ->
+        {:refused, {:store_unavailable, e}, st}
+    end
+  end
+
+  defp review_req(cid, sid, a) do
+    %{
+      "id" => cid,
+      "reviewer" => sid,
+      "model" => a["model"],
+      "thinking" => "high",
+      "at" => Write.now_iso(),
+      "state" => "running"
+    }
+  end
+
+  defp review_events(st, r, root, name, sid, reqs) do
+    [
+      Write.build(
+        st,
+        %{
+          type: "session.spawned",
+          node: sid,
+          payload: %{
+            "session" => %{
+              "id" => sid,
+              "name" => name,
+              "parent" => root && root["id"],
+              "depth" => 1,
+              "kind" => "jcode",
+              "status" => "starting",
+              "role" => "reviewer",
+              "mode" => "research"
+            }
+          }
+        },
+        "hub"
+      ),
+      Write.build(
+        st,
+        %{
+          type: "result.updated",
+          node: r["node"],
+          payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs}},
+          takeaway: "review requested for #{r["id"]}"
+        },
+        "hub"
+      )
+    ]
+  end
+
+  defp review_wire(r, root, name, sid, a) do
+    %{
+      "session" => sid,
+      "name" => name,
+      "role" => "reviewer",
+      "mode" => "research",
+      "thinking" => "high",
+      "model" => a["model"],
+      "parent" => root && root["id"],
+      "spawn" => %{"task" => review_task(r, name, a), "context" => "fresh", "mode" => "research"}
+    }
   end
 
   # row 101 (TS root.ts recovery_apply): the recovery checklist "Apply now" re-runs the commit of an

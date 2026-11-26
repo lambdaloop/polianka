@@ -156,39 +156,9 @@ defmodule Polianka.Jcode.Daemon do
     {:ok, my_st} = Bridge.start_time(me)
     mine = "#{me} #{my_st}"
 
-    held =
-      case File.read(lease_path(run)) do
-        {:ok, txt} ->
-          case String.split(String.trim(txt)) do
-            [pid, st, at] ->
-              holder = "#{pid} #{st}"
-
-              fresh =
-                case Integer.parse(at) do
-                  {t, ""} -> System.os_time(:millisecond) - t < ttl
-                  _ -> false
-                end
-
-              holder != mine and fresh and Bridge.start_time(pid) == {:ok, st}
-
-            _ ->
-              false
-          end
-
-        _ ->
-          false
-      end
-
     cond do
-      not held ->
-        case Polianka.Persist.write_plain(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
-          :ok ->
-            :ok
-
-          {:error, e} ->
-            Logger.warning("daemon lease #{run}: #{inspect(e)}")
-            :ok
-        end
+      not lease_held?(run, ttl, mine) ->
+        write_lease(run, mine)
 
       now() > deadline ->
         :timeout
@@ -196,6 +166,38 @@ defmodule Polianka.Jcode.Daemon do
       true ->
         Process.sleep(100)
         acquire_lease(run, ttl, deadline)
+    end
+  end
+
+  # another live process holds a fresh lease
+  defp lease_held?(run, ttl, mine) do
+    case File.read(lease_path(run)) do
+      {:ok, txt} ->
+        case String.split(String.trim(txt)) do
+          [pid, st, at] -> "#{pid} #{st}" != mine and lease_fresh?(at, ttl) and Bridge.start_time(pid) == {:ok, st}
+          _ -> false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp lease_fresh?(at, ttl) do
+    case Integer.parse(at) do
+      {t, ""} -> System.os_time(:millisecond) - t < ttl
+      _ -> false
+    end
+  end
+
+  defp write_lease(run, mine) do
+    case Polianka.Persist.write_plain(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
+      :ok ->
+        :ok
+
+      {:error, e} ->
+        Logger.warning("daemon lease #{run}: #{inspect(e)}")
+        :ok
     end
   end
 
@@ -296,23 +298,24 @@ defmodule Polianka.Jcode.Daemon do
 
     case booted do
       {:ok, tg, t4, res} ->
-        t5 = now()
-
-        log_steps(run, t5 - t0,
-          ghosts_pre: t1 - t0,
-          stop_old: t2 - t1,
-          seed_homes: t3 - t2,
-          gate_wait: tg - t3,
-          spawn: t4 - tg,
-          wait_ready_and_post: t5 - t4
-        )
-
+        log_launch_steps(run, [t0, t1, t2, t3, tg, t4, now()])
         self_test(res, opts)
 
       {:failed, out, code} ->
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
+  end
+
+  defp log_launch_steps(run, [t0, t1, t2, t3, tg, t4, t5]) do
+    log_steps(run, t5 - t0,
+      ghosts_pre: t1 - t0,
+      stop_old: t2 - t1,
+      seed_homes: t3 - t2,
+      gate_wait: tg - t3,
+      spawn: t4 - tg,
+      wait_ready_and_post: t5 - t4
+    )
   end
 
   # Only the bridge may be gone while its server still serves the main
@@ -457,31 +460,8 @@ defmodule Polianka.Jcode.Daemon do
       want = if opts[:sandbox_fs], do: Polianka.Sandbox.build(inp, opts[:sandbox_fs]), else: Polianka.Sandbox.build(inp)
 
       case recorded_sandbox(opts[:run]) do
-        nil ->
-          "no sandbox.json"
-
-        rec ->
-          owner = get_in(rec, ["access", "session"])
-
-          cond do
-            is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] ->
-              nil
-
-            Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) ->
-              "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
-
-            Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) ->
-              "read-only overlays"
-
-            (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] ->
-              "masks #{inspect(miss)}"
-
-            rec["landlock"] == true != want.landlock ->
-              "landlock"
-
-            true ->
-              nil
-          end
+        nil -> "no sandbox.json"
+        rec -> sandbox_diff(rec, want, inp)
       end
     else
       _ -> nil
@@ -490,6 +470,30 @@ defmodule Polianka.Jcode.Daemon do
     e ->
       Logger.warning("daemon ensure #{opts[:run]}: sandbox compare failed: #{Exception.message(e)}")
       nil
+  end
+
+  defp sandbox_diff(rec, want, inp) do
+    owner = get_in(rec, ["access", "session"])
+
+    cond do
+      is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] ->
+        nil
+
+      Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) ->
+        "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
+
+      Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) ->
+        "read-only overlays"
+
+      (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] ->
+        "masks #{inspect(miss)}"
+
+      rec["landlock"] == true != want.landlock ->
+        "landlock"
+
+      true ->
+        nil
+    end
   end
 
   defp recorded_sandbox(run) do
