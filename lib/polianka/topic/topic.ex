@@ -1,6 +1,6 @@
 defmodule Polianka.Topic do
   @moduledoc """
-  Public API of a topic (spec §3.2, §6.1, docs/phase1.md L1c). One `Topic.Supervisor` per topic under
+  Public API of a topic (spec §3.2, §6.1, docs/phase1.md L1c). One `Topic.Cell` per topic under
   `Polianka.Topics` (DynamicSupervisor) runs the topic's single writer, `Topic.Server`.
 
   Every call has an explicit timeout and returns `{:error, :timeout}` (never exits the caller) or
@@ -92,7 +92,7 @@ defmodule Polianka.Topic do
         if errored?(topic) and not Keyword.get(opts, :force, false) do
           {:error, :errored}
         else
-          spec = {Polianka.Topic.Supervisor, Keyword.put(opts, :topic, topic)}
+          spec = {Polianka.Topic.Cell, Keyword.put(opts, :topic, topic)}
 
           case DynamicSupervisor.start_child(Polianka.Topics, spec) do
             {:ok, _sup} -> wait_registered(topic, 50)
