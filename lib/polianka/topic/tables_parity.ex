@@ -5,7 +5,7 @@ defmodule Polianka.Topic.TablesParity do
   `<parity_dir>/tables.jsonl` and counted under `:tables_parity_mismatch`.
 
   The replay costs a whole topic read, so `sample/1` (the periodic hook in `Polianka.Commands.Parity.tick/1`) runs it
-  one tick in 20, in its own process, and only for topics up to 20000 events.
+  one tick in 20, in its own supervised task (`Polianka.Tasks`), and only for topics up to 20000 events.
   """
   alias Polianka.{Counters, Projection, Topic}
   alias Polianka.Topic.Tables
@@ -42,7 +42,7 @@ defmodule Polianka.Topic.TablesParity do
 
   @doc "One in #{@every} calls: replay `topic` in a separate process and log what differs. Always returns `:ok`."
   def sample(topic, roll \\ fn -> :rand.uniform(@every) end) do
-    if roll.() == 1 and small?(topic), do: Task.start(fn -> safely(topic) end)
+    if roll.() == 1 and small?(topic), do: Task.Supervisor.start_child(Polianka.Tasks, fn -> run(topic) end)
     :ok
   end
 
@@ -56,12 +56,6 @@ defmodule Polianka.Topic.TablesParity do
     end
 
     r
-  end
-
-  defp safely(topic) do
-    run(topic)
-  catch
-    _, _ -> :ok
   end
 
   defp small?(topic) do
