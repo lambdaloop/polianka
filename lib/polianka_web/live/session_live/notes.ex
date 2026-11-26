@@ -33,102 +33,110 @@ defmodule PoliankaWeb.SessionLive.Notes do
           (kind == "system" and String.length(text) > 280 and
              not String.starts_with?(text, ["$ ", "retry · ", "error: "])) or
           Enum.any?(~w(handoff kickoff summary task_card), &String.contains?(short, &1)) ->
-        label =
-          if kind in ["compaction", "system"], do: "Context summary",
-            else: @label[short] || cap(short) || "Note"
+        ctx_view(kind, short, text)
 
-        %{kind: :ctx, label: label, text: text, preview: preview(text), chars: String.length(text),
-          sub: cond do
-            kind == "compaction" -> "context compacted"
-            kind == "system" -> "summary"
-            true -> ""
-          end}
-
-      kind == "system" and String.starts_with?(text, "$ ") ->
-        {cmd, out} =
-          case String.split(text, "\n", parts: 2) do
-            [c, o] -> {c, o}
-            [c] -> {c, ""}
-          end
-
-        %{kind: :cmd, label: String.slice(cmd, 2..-1//1), text: out}
-
-      kind == "system" ->
-        cond do
-          m = Regex.run(~r/^retry · ([^:]+): (.*)$/s, text) ->
-            [_, label, raw] = m
-            label = String.trim(label)
-            summ = case Regex.run(~r/^(\d{3})\b/, raw) do
-              [_, code] -> "#{label} (#{code})"
-              _ -> label
-            end
-            minor("retry", "↻", "retried", summ, raw) |> Map.merge(%{exp: true, raw: true})
-
-          m = Regex.run(~r/^error: (.*)$/s, text) ->
-            [_, raw] = m
-            minor("error", "⚠", "error", err_short(raw), raw) |> Map.merge(%{exp: true, raw: true, err: true})
-
-          true ->
-            minor("note", "·", "note", preview(text, 1, 160), text)
-        end
-
-      tv != nil ->
-        tv
-
-      true ->
-        body = Regex.replace(~r/^\[polianka[^\]]*\]\s*/, text, "", global: false)
-
-        cond do
-          String.starts_with?(ct, "polianka.") and redundant(short, body) ->
-            %{kind: :hidden}
-
-          ct == "polianka.lili_note" ->
-            said = case Regex.run(~r/^Lili said to the manager, naming you: "(.*)"\s*$/s, body) do
-              [_, t] -> t
-              _ -> body
-            end
-            %{kind: :trace, who: "manager", text: said, ref: "", said: true}
-
-          m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, body) ->
-            [whole, from] = m
-            rest = String.replace_prefix(body, whole, "")
-            # a relay of Lili's own words stays open; other agent-to-agent messages fold to one line
-            if Regex.match?(~r/^Lili\b/, rest), do: Map.put(note("Message from #{from}", rest), :lili, true), else: msg(from, rest)
-
-          m = short == "msg" && Regex.run(~r/^message from ([^\s(:]{1,80})[^\n:]*:\s*/, body) ->
-            [whole, from] = m
-            msg(from, String.replace_prefix(body, whole, ""))
-
-          short in ["msg", "ask_answer"] ->
-            note(@label[short], body)
-
-          true ->
-            {k, icon, lab} = @minor[short] || @minor[ct] || {"note", "·", if(short == "", do: "note", else: String.replace(short, "_", " "))}
-            body = if ct == "pi-rlm-runtime.message", do: Regex.replace(~r/^Message from [^\n]*:\s*/, body, ""), else: body
-
-            summ =
-              cond do
-                short in ["ledger_delta", "ledger_refresh"] ->
-                  ch = body |> String.split("\n") |> Enum.filter(&Regex.match?(~r/^\s*[+\-−~]\s/u, &1))
-                  first = case ch do
-                    [f | _] -> preview(f |> String.trim_leading() |> String.replace(~r/^[+\-−~ ]+/u, "") |> String.trim(), 1, 110)
-                    _ -> ""
-                  end
-                  head = if short == "ledger_refresh", do: "refreshed after compaction", else: ""
-                  n = if ch != [], do: "#{length(ch)} change#{if length(ch) != 1, do: "s"}", else: ""
-                  case Enum.reject([head, n, first], &(&1 == "")) do
-                    [] -> preview(body, 1, 140)
-                    xs -> Enum.join(xs, " · ")
-                  end
-
-                short == "recovery" -> preview(Regex.replace(~r/^\*\*Recovery — /u, body, "**"), 2, 160)
-                true -> preview(body, 1, 160)
-              end
-
-            minor(k, icon, lab, summ, body)
-        end
+      kind == "system" and String.starts_with?(text, "$ ") -> cmd_view(text)
+      kind == "system" -> system_view(text)
+      tv != nil -> tv
+      true -> note_view(ct, short, Regex.replace(~r/^\[polianka[^\]]*\]\s*/, text, "", global: false))
     end
   end
+
+  defp ctx_view(kind, short, text) do
+    label =
+      if kind in ["compaction", "system"], do: "Context summary",
+        else: @label[short] || cap(short) || "Note"
+
+    %{kind: :ctx, label: label, text: text, preview: preview(text), chars: String.length(text),
+      sub: cond do
+        kind == "compaction" -> "context compacted"
+        kind == "system" -> "summary"
+        true -> ""
+      end}
+  end
+
+  defp cmd_view(text) do
+    {cmd, out} =
+      case String.split(text, "\n", parts: 2) do
+        [c, o] -> {c, o}
+        [c] -> {c, ""}
+      end
+
+    %{kind: :cmd, label: String.slice(cmd, 2..-1//1), text: out}
+  end
+
+  defp system_view(text) do
+    cond do
+      m = Regex.run(~r/^retry · ([^:]+): (.*)$/s, text) ->
+        [_, label, raw] = m
+        label = String.trim(label)
+        summ = case Regex.run(~r/^(\d{3})\b/, raw) do
+          [_, code] -> "#{label} (#{code})"
+          _ -> label
+        end
+        minor("retry", "↻", "retried", summ, raw) |> Map.merge(%{exp: true, raw: true})
+
+      m = Regex.run(~r/^error: (.*)$/s, text) ->
+        [_, raw] = m
+        minor("error", "⚠", "error", err_short(raw), raw) |> Map.merge(%{exp: true, raw: true, err: true})
+
+      true ->
+        minor("note", "·", "note", preview(text, 1, 160), text)
+    end
+  end
+
+  defp note_view(ct, short, body) do
+    cond do
+      String.starts_with?(ct, "polianka.") and redundant(short, body) ->
+        %{kind: :hidden}
+
+      ct == "polianka.lili_note" ->
+        said = case Regex.run(~r/^Lili said to the manager, naming you: "(.*)"\s*$/s, body) do
+          [_, t] -> t
+          _ -> body
+        end
+        %{kind: :trace, who: "manager", text: said, ref: "", said: true}
+
+      m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, body) ->
+        [whole, from] = m
+        rest = String.replace_prefix(body, whole, "")
+        # a relay of Lili's own words stays open; other agent-to-agent messages fold to one line
+        if Regex.match?(~r/^Lili\b/, rest), do: Map.put(note("Message from #{from}", rest), :lili, true), else: msg(from, rest)
+
+      m = short == "msg" && Regex.run(~r/^message from ([^\s(:]{1,80})[^\n:]*:\s*/, body) ->
+        [whole, from] = m
+        msg(from, String.replace_prefix(body, whole, ""))
+
+      short in ["msg", "ask_answer"] ->
+        note(@label[short], body)
+
+      true ->
+        minor_view(ct, short, body)
+    end
+  end
+
+  defp minor_view(ct, short, body) do
+    {k, icon, lab} = @minor[short] || @minor[ct] || {"note", "·", if(short == "", do: "note", else: String.replace(short, "_", " "))}
+    body = if ct == "pi-rlm-runtime.message", do: Regex.replace(~r/^Message from [^\n]*:\s*/, body, ""), else: body
+    minor(k, icon, lab, minor_summary(short, body), body)
+  end
+
+  defp minor_summary(short, body) when short in ["ledger_delta", "ledger_refresh"] do
+    ch = body |> String.split("\n") |> Enum.filter(&Regex.match?(~r/^\s*[+\-−~]\s/u, &1))
+    first = case ch do
+      [f | _] -> preview(f |> String.trim_leading() |> String.replace(~r/^[+\-−~ ]+/u, "") |> String.trim(), 1, 110)
+      _ -> ""
+    end
+    head = if short == "ledger_refresh", do: "refreshed after compaction", else: ""
+    n = if ch != [], do: "#{length(ch)} change#{if length(ch) != 1, do: "s"}", else: ""
+    case Enum.reject([head, n, first], &(&1 == "")) do
+      [] -> preview(body, 1, 140)
+      xs -> Enum.join(xs, " · ")
+    end
+  end
+
+  defp minor_summary("recovery", body), do: preview(Regex.replace(~r/^\*\*Recovery — /u, body, "**"), 2, 160)
+  defp minor_summary(_short, body), do: preview(body, 1, 160)
 
   # ---- jcode harness notifications delivered as user-role messages ----
 
@@ -254,10 +262,11 @@ defmodule PoliankaWeb.SessionLive.Notes do
     # todo nudges may carry a leading "[2026-…] " timestamp
     tt = Regex.replace(~r/^\[\d{4}-\d\d-\d\d[^\]]*\]\s*/, t, "")
 
-    cond do
-      t == "" ->
-        nil
+    if t == "", do: nil, else: harness_a(t, tt) || harness_b(t, tt) || harness_c(t, tt) || harness_d(t, tt)
+  end
 
+  defp harness_a(t, tt) do
+    cond do
       m = Regex.run(~r/^Agent (\S+) finished their work and is ready for more\./, t) ->
         fin = case Regex.run(~r/\nFinal response:\s*\n(.*)/s, t) do
           [_, r] -> " · " <> preview(r, 1, 140)
@@ -285,6 +294,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
         minor("bg", if(err, do: "✕", else: "⚙"), "approved run", "#{id} · #{short(head, 140)}", t)
         |> Map.merge(%{exp: true, err: err})
 
+      true ->
+        nil
+    end
+  end
+
+  defp harness_b(t, tt) do
+    cond do
       m = Regex.run(~r/^You have (\d+) incomplete todos?\. Continue working, or update the todo tool\./, tt) ->
         items = Regex.scan(~r/^- "(.*)"\s*$/m, tt) |> Enum.map(&Enum.at(&1, 1))
         summ = "#{Enum.at(m, 1)} incomplete" <> if(items != [], do: " · " <> Enum.join(items, ", "), else: "")
@@ -295,6 +311,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
         label = if kind == "Broadcast", do: "broadcast", else: "message"
         minor("agent", "✉", label, "#{who} · " <> preview(body, 1, 160), t) |> Map.merge(%{exp: true})
 
+      true ->
+        nil
+    end
+  end
+
+  defp harness_c(_t, tt) do
+    cond do
       # agent-to-agent deliveries (hub_send / contact_parent) reach the session as user rows: fold them
       m = Regex.run(~r/^\[polianka\] message from ([^\s(:]{1,80})[^\n:]*:\s*/, tt) ->
         [whole, from] = m
@@ -314,6 +337,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
         [whole, from] = m
         msg(from |> String.split([" (", ";"]) |> hd() |> String.trim(), String.replace_prefix(tt, whole, ""))
 
+      true ->
+        nil
+    end
+  end
+
+  defp harness_d(t, tt) do
+    cond do
       # every system line the hub injects: [polianka], [polianka action], [polianka answer], [polianka watch] ...
       # every system line the hub injects: [polianka], [polianka action], [polianka watch guard],
       # [polianka.mode], [re: …] [polianka] ... (one classifier, Polianka.Notice)
@@ -463,73 +493,95 @@ defmodule PoliankaWeb.SessionLive.Notes do
   @doc "One-line summary of a tool call's args (the summary row's `.targs`)."
   def tool_key(name, args, summary) do
     name = name || "tool"
-
-    key =
-      if is_map(args) do
-        a = args
-        cond do
-          # jcode tools carry an `intent` argument: the row reads as what the step is for (spec 2.2)
-          is_binary(a["intent"]) and String.trim(a["intent"]) != "" ->
-            first_line(a["intent"])
-
-          name == "bash" or (is_binary(a["command"]) and name != "hub_watch") ->
-            if is_binary(a["command"]), do: "$ " <> first_line(a["command"])
-
-          name in ["ipython", "python"] and is_binary(a["code"]) ->
-            real = a["code"] |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
-            first = first_line(a["code"])
-            if String.starts_with?(first, "%%") do
-              rest = real |> Enum.drop(1) |> List.first("") |> String.trim()
-              if(String.starts_with?(first, "%%bash"), do: "$ ", else: first <> " ") <> rest
-            else
-              first
-            end
-
-          name in ~w(read write edit ls grep find) or (is_binary(a["path"]) and name != "hub_spec") ->
-            path = a["path"] || a["file_path"]
-            if is_binary(path) do
-              k = tail(path)
-              k =
-                if name == "read" and (is_integer(a["offset"]) or is_integer(a["limit"])) do
-                  off = if is_integer(a["offset"]), do: a["offset"], else: 1
-                  k <> ":#{off}" <> if(is_integer(a["limit"]), do: "–#{off + a["limit"] - 1}", else: "")
-                else
-                  k
-                end
-              if is_binary(a["pattern"]), do: k <> " " <> a["pattern"], else: k
-            end
-
-          name in ["contact_parent", "hub_send"] and is_binary(a["message"] || a["text"]) ->
-            msg = a["message"] || a["text"]
-            to = if name == "hub_send", do: a["to"], else: "parent"
-            why = if name == "contact_parent", do: a["reason"], else: a["as"]
-            (if to, do: "→ #{to}", else: "") <>
-              (if why && why != "follow_up", do: " (#{why})", else: "") <>
-              (if to, do: ": ", else: "") <> first_line(msg)
-
-          String.starts_with?(name, "hub_") and is_binary(a["takeaway"]) ->
-            a["takeaway"]
-
-          k = Enum.find(@key_order, &(is_binary(a[&1]) and String.trim(a[&1]) != "")) ->
-            first_line(a[k])
-
-          k = Enum.find(~w(queries urls files paths), &(is_list(a[&1]) and a[&1] != [] and Enum.all?(a[&1], fn x -> is_binary(x) end))) ->
-            v = a[k]
-            hd(v) <> if(length(v) > 1, do: "  (+#{length(v) - 1})", else: "")
-
-          true ->
-            strs =
-              (Enum.filter(@md_keys ++ ~w(question questions query queries), &(is_binary(a[&1]) and String.trim(a[&1]) != "")) |> Enum.map(&a[&1])) ++
-                (a |> Map.values() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")))
-
-            case strs do
-              [s | _] -> first_line(s)
-              [] -> a |> Enum.take(3) |> Enum.map_join(", ", fn {k, v} -> "#{k}: #{chip_val(v)}" end)
-            end
-        end
-      end
-
+    key = if is_map(args), do: args_key(name, args)
     short(key || summary || "")
+  end
+
+  defp args_key(name, a) do
+    cond do
+      # jcode tools carry an `intent` argument: the row reads as what the step is for (spec 2.2)
+      is_binary(a["intent"]) and String.trim(a["intent"]) != "" ->
+        first_line(a["intent"])
+
+      name == "bash" or (is_binary(a["command"]) and name != "hub_watch") ->
+        if is_binary(a["command"]), do: "$ " <> first_line(a["command"])
+
+      name in ["ipython", "python"] and is_binary(a["code"]) ->
+        code_key(a["code"])
+
+      name in ~w(read write edit ls grep find) or (is_binary(a["path"]) and name != "hub_spec") ->
+        path_key(name, a)
+
+      name in ["contact_parent", "hub_send"] and is_binary(a["message"] || a["text"]) ->
+        send_key(name, a)
+
+      String.starts_with?(name, "hub_") and is_binary(a["takeaway"]) ->
+        a["takeaway"]
+
+      true ->
+        generic_key(a)
+    end
+  end
+
+  defp code_key(code) do
+    real = code |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
+    first = first_line(code)
+
+    if String.starts_with?(first, "%%") do
+      rest = real |> Enum.drop(1) |> List.first("") |> String.trim()
+      if(String.starts_with?(first, "%%bash"), do: "$ ", else: first <> " ") <> rest
+    else
+      first
+    end
+  end
+
+  defp path_key(name, a) do
+    path = a["path"] || a["file_path"]
+
+    if is_binary(path) do
+      k = tail(path)
+
+      k =
+        if name == "read" and (is_integer(a["offset"]) or is_integer(a["limit"])) do
+          off = if is_integer(a["offset"]), do: a["offset"], else: 1
+          k <> ":#{off}" <> if(is_integer(a["limit"]), do: "–#{off + a["limit"] - 1}", else: "")
+        else
+          k
+        end
+
+      if is_binary(a["pattern"]), do: k <> " " <> a["pattern"], else: k
+    end
+  end
+
+  defp send_key(name, a) do
+    msg = a["message"] || a["text"]
+    to = if name == "hub_send", do: a["to"], else: "parent"
+    why = if name == "contact_parent", do: a["reason"], else: a["as"]
+
+    (if to, do: "→ #{to}", else: "") <>
+      (if why && why != "follow_up", do: " (#{why})", else: "") <>
+      (if to, do: ": ", else: "") <> first_line(msg)
+  end
+
+  defp generic_key(a) do
+    cond do
+      k = Enum.find(@key_order, &(is_binary(a[&1]) and String.trim(a[&1]) != "")) ->
+        first_line(a[k])
+
+      k = Enum.find(~w(queries urls files paths), &(is_list(a[&1]) and a[&1] != [] and Enum.all?(a[&1], fn x -> is_binary(x) end))) ->
+        v = a[k]
+        hd(v) <> if(length(v) > 1, do: "  (+#{length(v) - 1})", else: "")
+
+      true ->
+        strs =
+          (Enum.filter(@md_keys ++ ~w(question questions query queries), &(is_binary(a[&1]) and String.trim(a[&1]) != "")) |> Enum.map(&a[&1])) ++
+            (a |> Map.values() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")))
+
+        case strs do
+          [s | _] -> first_line(s)
+          [] -> a |> Enum.take(3) |> Enum.map_join(", ", fn {k, v} -> "#{k}: #{chip_val(v)}" end)
+        end
+    end
   end
 
   defp chip_val(v) when is_binary(v), do: v

@@ -124,28 +124,31 @@ defmodule PoliankaWeb.SessionLive.Pending do
           kind != "user" -> {e, {al, used, extra, tail2}}
           d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra, tail}}
           MapSet.member?(before, Model.entry_key(e)) -> {e, {al, used, extra, tail}}
-          true ->
-            text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
-            ms = Model.entry_ms(e)
-
-            hits =
-              Enum.filter(pend, fn p ->
-                is_integer(p[:at]) and not tail and vis0 <= (p[:vis_n] || 0) and not MapSet.member?(used, p.idem) and
-                  (g(e, :idem) == p.idem or Model.pend_landed?(p, text, ms))
-              end)
-
-            case hits do
-              [] -> {e, {al, used, extra, tail}}
-              [h | rest] ->
-                # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
-                used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
-                {Map.put(e, :_dom, Model.pend_dom(h.idem)), {Map.put(al, nat, Model.pend_dom(h.idem)), used, extra ++ Enum.map(rest, &Model.pend_dom(&1.idem)), tail}}
-            end
+          true -> adopt_row(e, nat, {pend, vis0}, {al, used, extra, tail})
         end
       end)
 
     socket = Enum.reduce(extra, assign(socket, pend_alias: alias1), &stream_delete_by_dom_id(&2, :entries, &1))
     {out, socket}
+  end
+
+  defp adopt_row(e, nat, {pend, vis0}, {al, used, extra, tail}) do
+    text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
+    ms = Model.entry_ms(e)
+
+    hits =
+      Enum.filter(pend, fn p ->
+        is_integer(p[:at]) and not tail and vis0 <= (p[:vis_n] || 0) and not MapSet.member?(used, p.idem) and
+          (g(e, :idem) == p.idem or Model.pend_landed?(p, text, ms))
+      end)
+
+    case hits do
+      [] -> {e, {al, used, extra, tail}}
+      [h | rest] ->
+        # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
+        used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
+        {Map.put(e, :_dom, Model.pend_dom(h.idem)), {Map.put(al, nat, Model.pend_dom(h.idem)), used, extra ++ Enum.map(rest, &Model.pend_dom(&1.idem)), tail}}
+    end
   end
 
   # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
