@@ -230,6 +230,8 @@ defmodule Polianka.Config.Schema do
 
   defp declared_6 do
     [
+    key(:root_stale_ms, :ms, 600_000, :timeouts, [:global, :user], "how long a down root release watch may stay stale before the topic is marked stale"),
+    key(:backup_seg_stale_ms, :ms, 600_000, :timeouts, [:global, :user], "how old the last segment export may be before the backup status shows it stale"),
     key(:singleton_call_ms, :ms, 10_000, :timeouts, [:global, :user], "GenServer call timeout of the worktree, persist and build-slot singletons"),
     key(:tables_call_ms, :ms, 5_000, :timeouts, [:global, :user], "call timeout of the topic tables server"),
     key(:git_default_ms, :ms, 30_000, :timeouts, [:global, :user], "default timeout of one git command"),

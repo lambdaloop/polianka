@@ -19,6 +19,7 @@ Read values with `Polianka.Config.get/2`.
 |---|---|---|---|---|
 | `ack_clear_ms` | ms | `5000` | global, user | ack clear ms |
 | `auth_refresh_ms` | ms | `2000` | global, user | auth refresh ms |
+| `backup_seg_stale_ms` | ms | `600000` | global, user | how old the last segment export may be before the backup status shows it stale |
 | `broker_git_ms` | ms | `3000` | global, user | broker git ms |
 | `catalog_refresh_ms` | ms | `4000` | global, user | catalog refresh ms |
 | `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
@@ -48,17 +49,8 @@ Read values with `Polianka.Config.get/2`.
 | `restore_model_wait_ms` | ms | `180000` | global, user | restore model wait ms |
 | `resume_ack_ms` | ms | `40000` | global, user | resume ack ms |
 | `root_retry_ms` | ms | `5000` | global, user | root server resubscribe and flush retry delay |
+| `root_stale_ms` | ms | `600000` | global, user | how long a down root release watch may stay stale before the topic is marked stale |
 | `runtime_call_ms` | ms | `nil` | global, user | runtime call ms |
-| `session_backoff_base_ms` | ms | `250` | test | session backoff base ms |
-| `session_connect_retry_ms` | ms | `2000` | test | session connect retry ms |
-| `session_continue_ms` | ms | `8000` | test | session continue ms |
-| `session_errored_retry_max_ms` | ms | `1800000` | test | session errored retry max ms |
-| `session_errored_retry_ms` | ms | `30000` | test | session errored retry ms |
-| `session_foreign_live_ms` | ms | `5000` | test | session foreign live ms |
-| `session_foreign_stale_ms` | ms | `120000` | test | session foreign stale ms |
-| `session_history_timeout_ms` | ms | `30000` | test | session history timeout ms |
-| `session_launch_retry_ms` | ms | `1500` | test | session launch retry ms |
-| `session_stall_ms` | ms | `120000` | test | session stall ms |
 | `sidebar_retry_ms` | ms | `2000` | global, user | sidebar reload retry delay |
 | `singleton_call_ms` | ms | `10000` | global, user | GenServer call timeout of the worktree, persist and build-slot singletons |
 | `store_call_ms` | ms | `5000` | global, user | default call timeout of the event store |
@@ -69,7 +61,17 @@ Read values with `Polianka.Config.get/2`.
 | `switch_connect_wait_ms` | ms | `15000` | global, user | switch connect wait ms |
 | `switch_reply_ms` | ms | `600` | global, user | switch reply ms |
 | `tables_call_ms` | ms | `5000` | global, user | call timeout of the topic tables server |
+| `test_session_backoff_base_ms` | ms | `250` | test | session backoff base ms |
+| `test_session_connect_retry_ms` | ms | `2000` | test | session connect retry ms |
+| `test_session_continue_ms` | ms | `8000` | test | session continue ms |
+| `test_session_errored_retry_max_ms` | ms | `1800000` | test | session errored retry max ms |
+| `test_session_errored_retry_ms` | ms | `30000` | test | session errored retry ms |
 | `test_session_ev_ms` | ms | `300` | test | session ev ms |
+| `test_session_foreign_live_ms` | ms | `5000` | test | session foreign live ms |
+| `test_session_foreign_stale_ms` | ms | `120000` | test | session foreign stale ms |
+| `test_session_history_timeout_ms` | ms | `30000` | test | session history timeout ms |
+| `test_session_launch_retry_ms` | ms | `1500` | test | session launch retry ms |
+| `test_session_stall_ms` | ms | `120000` | test | session stall ms |
 | `tool_deadline_ms` | ms | `100000` | global, user, topic | tool deadline ms |
 | `tool_progress_ms` | ms | `60000` | global, user, topic | tool_progress heartbeat of a parked tool, ms |
 | `topic_call_ms` | ms | `10000` | global, user | default call timeout of a topic server |
@@ -160,14 +162,13 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `audit_mover` | module | `nil` | test | audit mover |
-| `blob_store` | module | `Polianka.EventStore` | test | blob store |
-| `edge_core` | module | `nil` | test | edge core |
-| `pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | pre approval grant |
 | `test_access_announce` | any | `{Polianka.Edge.Runtime.HostDeps, :emit, []}` | test | mfa that announces access changes |
 | `test_audit_module` | module | `Polianka.Root.Audit` | test | audit module |
+| `test_audit_mover` | module | `nil` | test | audit mover |
+| `test_blob_store` | module | `Polianka.EventStore` | test | blob store |
 | `test_cli_hub` | module | `nil` | test | cli hub |
 | `test_cli_sessions` | module | `Polianka.Sessions` | test | cli sessions |
+| `test_edge_core` | module | `nil` | test | edge core |
 | `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | home topic create |
 | `test_launch_slots` | module | `nil` | test | launch slots |
 | `test_native_command_sender` | module | `nil` | test | native command sender |
@@ -175,6 +176,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_pages_a_command` | module | `nil` | test | pages a command |
 | `test_pages_c_actions` | module | `nil` | test | pages c actions |
 | `test_pagesb_src` | module | `PoliankaWeb.Read` | test | pagesb src |
+| `test_pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | pre approval grant |
 | `test_presence` | module | `PoliankaWeb.Presence` | test | presence |
 | `test_report_seen` | module | `nil` | test | report seen |
 | `test_sandbox_build_caches` | module | `nil` | test | sandbox build caches |

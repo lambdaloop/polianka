@@ -15,7 +15,6 @@ defmodule Polianka.BackupStatus do
   """
 
   @grace_ms 2 * 3_600_000
-  @seg_stale_ms 600_000
   @scan_ms 60_000
 
   defp key(store, what), do: {__MODULE__, store, what}
@@ -92,7 +91,7 @@ defmodule Polianka.BackupStatus do
     limit = schedule_ms(conf.backup_hours)
     snap_stale = stale?(snap && snap.at, limit && limit + @grace_ms, conf.started_at, now)
     seg_at = seg && (seg[:ok_at] || seg[:at])
-    seg_stale = stale?(seg_at, @seg_stale_ms, conf.started_at, now)
+    seg_stale = stale?(seg_at, Polianka.Config.get(:backup_seg_stale_ms), conf.started_at, now)
 
     %{
       dir: conf.dir,
