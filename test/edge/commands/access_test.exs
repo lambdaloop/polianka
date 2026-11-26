@@ -4,7 +4,13 @@ defmodule Polianka.Edge.Commands.AccessTest do
 
   test "grant create needs a class and stamps the actor" do
     assert {:error, "grant: d12_class required"} = Access.grant_plan(%{"args" => %{"op" => "create"}}, "s")
-    {:create, at} = Access.grant_plan(%{"topic" => "t", "args" => %{"op" => "create", "class" => "net", "scope" => %{"h" => 1}, "note" => "n"}}, "s1")
+
+    {:create, at} =
+      Access.grant_plan(
+        %{"topic" => "t", "args" => %{"op" => "create", "class" => "net", "scope" => %{"h" => 1}, "note" => "n"}},
+        "s1"
+      )
+
     assert %{"class" => "net", "topic" => "t", "session" => "s1", "by" => "human", "via" => "web", "allows" => "n"} = at
     refute Map.has_key?(at, "expires_at")
     {:create, at} = Access.grant_plan(%{"actor" => "manager", "op" => "create", "class" => "x"}, nil)

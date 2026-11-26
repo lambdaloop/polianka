@@ -24,7 +24,8 @@ defmodule PoliankaWeb.Actions.Topics do
 
   @doc "Send now (TS /send_now, routes.py:969): end the running step and run the queued messages. Not a Stop."
   @spec send_now(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
-  def send_now(nid, opts \\ []), do: Cmd.node_cmd(nid, "rpc", %{"rpc" => %{"type" => "abort", "send_now" => true}}, opts)
+  def send_now(nid, opts \\ []),
+    do: Cmd.node_cmd(nid, "rpc", %{"rpc" => %{"type" => "abort", "send_now" => true}}, opts)
 
   @doc "Compact the session's context (TS /compact): rpc compact."
   @spec compact(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
@@ -166,21 +167,43 @@ defmodule PoliankaWeb.Actions.Topics do
       base = %{"task" => task, "mode" => mode, "name" => name}
 
       case delegate_problem(tr, base, how, harness) do
-        nil -> delegate_cmd({tid, tr["root_session"], opts}, how, base, extra, {harness, fn -> slug_name(tid, task, opts) end})
-        err -> {:error, {:bad_arg, err}}
+        nil ->
+          delegate_cmd(
+            {tid, tr["root_session"], opts},
+            how,
+            base,
+            extra,
+            {harness, fn -> slug_name(tid, task, opts) end}
+          )
+
+        err ->
+          {:error, {:bad_arg, err}}
       end
     end
   end
 
   defp delegate_problem(tr, %{"task" => task, "mode" => mode, "name" => name}, how, harness) do
     cond do
-      task == "" -> "Write the task first."
-      how not in ~w(manager direct) -> "unknown action #{inspect(how)}"
-      mode not in @modes -> "unknown mode #{inspect(mode)}"
-      harness not in ["", "jcode"] or (harness != "" and how != "direct") -> "Sessions run on jcode."
-      not is_binary(tr["root_session"]) -> "This topic's manager hasn't connected yet."
-      name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) -> "Name: lowercase letters, digits and dashes (max 40)."
-      true -> nil
+      task == "" ->
+        "Write the task first."
+
+      how not in ~w(manager direct) ->
+        "unknown action #{inspect(how)}"
+
+      mode not in @modes ->
+        "unknown mode #{inspect(mode)}"
+
+      harness not in ["", "jcode"] or (harness != "" and how != "direct") ->
+        "Sessions run on jcode."
+
+      not is_binary(tr["root_session"]) ->
+        "This topic's manager hasn't connected yet."
+
+      name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) ->
+        "Name: lowercase letters, digits and dashes (max 40)."
+
+      true ->
+        nil
     end
   end
 
@@ -189,7 +212,13 @@ defmodule PoliankaWeb.Actions.Topics do
 
   defp delegate_cmd({tid, root, opts}, _how, base, extra, {harness, slug}) do
     args =
-      %{"name" => base["name"] || slug.(), "task" => base["task"], "mode" => base["mode"], "context" => "fresh", "harness" => Cmd.blank(harness)}
+      %{
+        "name" => base["name"] || slug.(),
+        "task" => base["task"],
+        "mode" => base["mode"],
+        "context" => "fresh",
+        "harness" => Cmd.blank(harness)
+      }
       |> Map.merge(extra)
       |> Cmd.drop_nil()
 
@@ -201,10 +230,24 @@ defmodule PoliankaWeb.Actions.Topics do
   def spawn(tid, task, opts \\ []), do: delegate(tid, task, Keyword.put(opts, :how, "direct"))
 
   defp slug_name(tid, task, opts) do
-    words = Regex.scan(~r/[a-z0-9]+/, String.downcase(task)) |> List.flatten() |> Enum.reject(&(&1 in @stop)) |> Enum.take(3)
-    base = (if(words == [], do: ["task"], else: words) |> Enum.join("-") |> String.slice(0, 32) |> String.trim("-")) |> then(&if(&1 == "", do: "task", else: &1))
-    taken = case Read.table(tid, "sessions", opts) do {:ok, rs} -> MapSet.new(rs, & &1["name"]); _ -> MapSet.new() end
-    Stream.iterate(2, &(&1 + 1)) |> Enum.reduce_while(base, fn i, n ->
+    words =
+      Regex.scan(~r/[a-z0-9]+/, String.downcase(task)) |> List.flatten() |> Enum.reject(&(&1 in @stop)) |> Enum.take(3)
+
+    base =
+      if(words == [], do: ["task"], else: words)
+      |> Enum.join("-")
+      |> String.slice(0, 32)
+      |> String.trim("-")
+      |> then(&if(&1 == "", do: "task", else: &1))
+
+    taken =
+      case Read.table(tid, "sessions", opts) do
+        {:ok, rs} -> MapSet.new(rs, & &1["name"])
+        _ -> MapSet.new()
+      end
+
+    Stream.iterate(2, &(&1 + 1))
+    |> Enum.reduce_while(base, fn i, n ->
       if MapSet.member?(taken, n), do: {:cont, "#{String.slice(base, 0, 30)}-#{i}"}, else: {:halt, n}
     end)
   end
@@ -213,7 +256,12 @@ defmodule PoliankaWeb.Actions.Topics do
   @spec review_result(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def review_result(rid, status, opts \\ []) do
     if status in ~w(accepted rejected unreview) do
-      args = for k <- [:note, :superseded_by], v = Cmd.blank(opts[k]), into: %{"result" => rid, "status" => status}, do: {to_string(k), v}
+      args =
+        for k <- [:note, :superseded_by],
+            v = Cmd.blank(opts[k]),
+            into: %{"result" => rid, "status" => status},
+            do: {to_string(k), v}
+
       with {:ok, tid} <- Review.result_topic(rid, opts), do: Cmd.root_cmd(tid, "review_result", args, opts)
     else
       {:error, {:bad_arg, "status must be accepted|rejected|unreview"}}

@@ -34,6 +34,7 @@ defmodule Polianka.Guard do
   """
   def decide(policy, tool, input, cwd, fs \\ Paths.os_fs()) do
     p = Policy.coerce(policy)
+
     cond do
       tool == "bash" -> bash(p, input["command"] || "")
       tool in ~w(apply_patch patch) and path_of(input) == nil -> patch(p, input, cwd, fs)
@@ -64,14 +65,28 @@ defmodule Polianka.Guard do
     repo = Paths.real(p.repo, fs)
     rel = Paths.relative(real, repo)
     tmp = Paths.real(p.tmp, fs)
+
     cond do
-      rel && protected?(rel, p) -> {:block, "#{real} is protected (git internals, skills, runtime state or dependencies); never writable"}
-      Paths.inside?(real, tmp) -> :allow
-      rel && Enum.any?(p.scratch, &rel_match?(&1, rel)) -> :allow
-      rel && Enum.any?(p.write, &rel_match?(&1, rel)) -> {:check_tracked, real}
-      Enum.any?(p.data_write, &Policy.glob_match?(&1, real)) -> :allow
-      rel && dev?(rel) -> {:block, "#{real}: dev/ is the topic's state (ledger, specs, sessions); only polianka's tools write it"}
-      true -> {:block, outside(p, abs, real, rel)}
+      rel && protected?(rel, p) ->
+        {:block, "#{real} is protected (git internals, skills, runtime state or dependencies); never writable"}
+
+      Paths.inside?(real, tmp) ->
+        :allow
+
+      rel && Enum.any?(p.scratch, &rel_match?(&1, rel)) ->
+        :allow
+
+      rel && Enum.any?(p.write, &rel_match?(&1, rel)) ->
+        {:check_tracked, real}
+
+      Enum.any?(p.data_write, &Policy.glob_match?(&1, real)) ->
+        :allow
+
+      rel && dev?(rel) ->
+        {:block, "#{real}: dev/ is the topic's state (ledger, specs, sessions); only polianka's tools write it"}
+
+      true ->
+        {:block, outside(p, abs, real, rel)}
     end
   end
 
@@ -82,7 +97,9 @@ defmodule Polianka.Guard do
         String.contains?(rel, "/") -> {"write", hd(String.split(rel, "/")) <> "/**"}
         true -> {"write", rel}
       end
+
     what = if real != abs, do: "#{abs} resolves to #{real}, which is", else: "#{real} is"
+
     "#{what} outside your access (#{Policy.describe(p)}). If the task needs it, ask: " <>
       "hub_access_request{add:{#{key}:[#{inspect(glob)}]}}"
   end
@@ -96,6 +113,7 @@ defmodule Polianka.Guard do
   # that file or everything under that dir
   defp rel_match?(g, rel) do
     g = String.trim_trailing(g, "/")
+
     cond do
       # dev/ is topic state: only an explicit dev/... entry (a worktree) reaches it
       dev?(rel) and not dev?(g) -> false
@@ -109,7 +127,8 @@ defmodule Polianka.Guard do
   defp patch(p, input, cwd, fs) do
     case patch_targets(to_string(input["patch_text"] || input["patch"] || "")) do
       [] ->
-        {:block, "[polianka] Not run: no file paths found in this patch, so it could not be checked. Use *** Update File: / *** Add File: headers or a unified diff with ---/+++ lines."}
+        {:block,
+         "[polianka] Not run: no file paths found in this patch, so it could not be checked. Use *** Update File: / *** Add File: headers or a unified diff with ---/+++ lines."}
 
       paths ->
         rs = Enum.map(paths, &write(p, &1, cwd, fs))
@@ -121,17 +140,23 @@ defmodule Polianka.Guard do
   def patch_targets(text) do
     lines = String.split(text, ~r/\r?\n/)
     file = fn l -> l |> String.replace(~r/^(---|\+\+\+) ?/, "") |> String.split("\t") |> hd() |> String.trim() end
-    strip = fn s, pre -> if String.starts_with?(s, pre), do: binary_part(s, byte_size(pre), byte_size(s) - byte_size(pre)), else: s end
+
+    strip = fn s, pre ->
+      if String.starts_with?(s, pre), do: binary_part(s, byte_size(pre), byte_size(s) - byte_size(pre)), else: s
+    end
 
     lines
     |> Enum.zip(tl(lines) ++ [nil])
     |> Enum.flat_map(fn {l, nxt} ->
       case Regex.run(~r/^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/, l) do
-        [_, f] -> [String.trim(f)]
+        [_, f] ->
+          [String.trim(f)]
+
         nil ->
           if String.starts_with?(l, "---") and is_binary(nxt) and String.starts_with?(nxt, "+++ ") do
             {o, n} = {file.(l), file.(nxt)}
             {o, n} = {strip.(o, "a/"), strip.(n, "b/")}
+
             cond do
               n == "/dev/null" -> [o]
               o == "/dev/null" -> [n]

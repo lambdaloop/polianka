@@ -81,6 +81,7 @@ defmodule PoliankaWeb.StaticZip do
   defp dir(app), do: Application.app_dir(app, "priv/static")
 
   defp compress(bin, :zstd), do: IO.iodata_to_binary(apply(:zstd, :compress, [bin, %{compressionLevel: 19}]))
+
   defp compress(bin, :gzip) do
     z = :zlib.open()
     :ok = :zlib.deflateInit(z, 9, :deflated, 16 + 15, 8, :default)

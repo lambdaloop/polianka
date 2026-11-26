@@ -6,15 +6,19 @@ defmodule Polianka.Commands.StuckTest do
 
   test "non-terminal commands older than 5 min are counted by state, terminal ones are not" do
     old = "2026-01-01T00:00:00Z"
+
     proj =
       Enum.reduce(
-        [ev("command.created", %{"cmd_id" => "a", "op" => "rpc", "target" => "s1"}, old),
-         ev("command.created", %{"cmd_id" => "b", "op" => "rpc", "target" => "s1"}, old),
-         ev("command.result", %{"cmd_id" => "b", "state" => "done"}, old),
-         ev("command.created", %{"cmd_id" => "c", "op" => "rpc", "target" => "s1"}, "2026-01-01T00:09:00Z")],
+        [
+          ev("command.created", %{"cmd_id" => "a", "op" => "rpc", "target" => "s1"}, old),
+          ev("command.created", %{"cmd_id" => "b", "op" => "rpc", "target" => "s1"}, old),
+          ev("command.result", %{"cmd_id" => "b", "state" => "done"}, old),
+          ev("command.created", %{"cmd_id" => "c", "op" => "rpc", "target" => "s1"}, "2026-01-01T00:09:00Z")
+        ],
         Projection.new(),
         fn e, st -> Projection.apply(st, e) end
       )
+
     now = DateTime.to_unix(~U[2026-01-01 00:10:00Z], :millisecond)
     assert %{"queued" => 1} = Stuck.summarize(proj, now)
   end

@@ -30,7 +30,14 @@ defmodule Polianka.Root.Server.Calls do
   def handle({:obligations, fun}, _from, st), do: on_obligations(fun, st)
   def handle({:ledger, lines}, _from, st), do: on_ledger(lines, st)
   def handle({:view, m}, _from, st), do: on_view(m, st)
-  def handle({:root_view, children}, from, st), do: (Timed.view_async(from, fn -> Recovery.view(st, children) end, &run_task/1); {:noreply, st})
+
+  def handle({:root_view, children}, from, st),
+    do:
+      (
+        Timed.view_async(from, fn -> Recovery.view(st, children) end, &run_task/1)
+        {:noreply, st}
+      )
+
   def handle({:answer, ask, text, ans, ctx}, _from, st), do: on_answer(ask, text, ans, ctx, st)
   def handle(:state, _from, st), do: on_state(st)
   def handle(:persist, _from, st), do: on_persist(st)
@@ -39,7 +46,10 @@ defmodule Polianka.Root.Server.Calls do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
     st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
     st = if sid == st.root_sid, do: Outbox.release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
-    st = if sid == st.root_sid and not Map.has_key?(st.timings, "manager_ready"), do: phase(st, "manager_ready"), else: st
+
+    st =
+      if sid == st.root_sid and not Map.has_key?(st.timings, "manager_ready"), do: phase(st, "manager_ready"), else: st
+
     st |> save() |> Outbox.arm_resume() |> Outbox.arm()
   end
 
@@ -55,11 +65,25 @@ defmodule Polianka.Root.Server.Calls do
 
     {plan, res} =
       case t["outcome"] do
-        "errored" -> AutoResume.failed(st.resume, sid, Polianka.EdgeLink.Native.classify_error(t["error"] || "error"), n, Outbox.resume_cfg(st))
-        _ -> {nil, AutoResume.ok(st.resume, sid)}
+        "errored" ->
+          AutoResume.failed(
+            st.resume,
+            sid,
+            Polianka.EdgeLink.Native.classify_error(t["error"] || "error"),
+            n,
+            Outbox.resume_cfg(st)
+          )
+
+        _ ->
+          {nil, AutoResume.ok(st.resume, sid)}
       end
 
-    if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
+    if plan && plan["in_s"],
+      do:
+        Logger.info(
+          "root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}"
+        )
+
     st = %{st | resume: res} |> Sweeps.audit(sid, t["unsandboxed"] == true) |> Sweeps.nudge(sid, t["outcome"])
     # G45/C28: the host's post-turn hook (reviewer settling); never blocks the root
     if f = st.o[:after_turn], do: run_task(fn -> cb(f, [sid, t]) end)
@@ -72,7 +96,11 @@ defmodule Polianka.Root.Server.Calls do
   def on_report(r, st) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
     # a quiet (done/fyi) report stays a card in the manager's next wake batch (fyi: true); needs wakes it
-    {:reply, :ok, st |> Outbox.queue(Items.report(r, now(st), fyi: r["fyi"] == true), "report:#{r["session"]}", true) |> Sweeps.note_report(r) |> save()}
+    {:reply, :ok,
+     st
+     |> Outbox.queue(Items.report(r, now(st), fyi: r["fyi"] == true), "report:#{r["session"]}", true)
+     |> Sweeps.note_report(r)
+     |> save()}
   end
 
   # a stuck proposal the sweep task found: queued for the manager once per key
@@ -82,7 +110,15 @@ defmodule Polianka.Root.Server.Calls do
     if Map.has_key?(seen, key) do
       {:reply, false, st}
     else
-      it = %{"key" => key, "kind" => "line", "needs" => true, "at" => Polianka.Root.Text.iso(now(st)), "line" => line, "item" => %{}}
+      it = %{
+        "key" => key,
+        "kind" => "line",
+        "needs" => true,
+        "at" => Polianka.Root.Text.iso(now(st)),
+        "line" => line,
+        "item" => %{}
+      }
+
       st = %{st | obl: Map.put(st.obl || %{}, "surfaced", Map.put(seen, key, Polianka.Root.Text.iso(now(st))))}
       {:reply, true, st |> Outbox.queue(it, nil, false) |> save()}
     end
@@ -113,8 +149,15 @@ defmodule Polianka.Root.Server.Calls do
   end
 
   def on_line(key, text, needs, st) do
-    it = %{"key" => key, "kind" => "line", "needs" => needs == true, "at" => Polianka.Root.Text.iso(now(st)),
-           "line" => to_string(text), "item" => %{}}
+    it = %{
+      "key" => key,
+      "kind" => "line",
+      "needs" => needs == true,
+      "at" => Polianka.Root.Text.iso(now(st)),
+      "line" => to_string(text),
+      "item" => %{}
+    }
+
     {:reply, :ok, st |> Outbox.queue(it, nil, false) |> save()}
   end
 
@@ -144,7 +187,10 @@ defmodule Polianka.Root.Server.Calls do
     {:reply, :ok, save(%{st | obl: obl})}
   end
 
-  def on_ledger(lines, st), do: {:reply, :ok, save(%{st | ledger: Polianka.Root.Ledger.merge_lines(st.ledger, lines) |> Polianka.Root.Ledger.refold_lines()})}
+  def on_ledger(lines, st),
+    do:
+      {:reply, :ok,
+       save(%{st | ledger: Polianka.Root.Ledger.merge_lines(st.ledger, lines) |> Polianka.Root.Ledger.refold_lines()})}
 
   def on_view(m, st) do
     old = st.view["presence"]
@@ -156,26 +202,46 @@ defmodule Polianka.Root.Server.Calls do
     ask = if ask["session"] in [nil, ""], do: Map.put(ask, "session", st.root_sid), else: ask
     # G32: the guard/module hooks (audit worktree, pre_approval ...) come from the host's :extra MFA
     base = %{root_sid: st.root_sid}
-    base = if f = st.o[:extra], do: Map.put(base, :extra, fn k, a, an -> safe(fn -> cb(f, [k, a, an]) end) end), else: base
+
+    base =
+      if f = st.o[:extra], do: Map.put(base, :extra, fn k, a, an -> safe(fn -> cb(f, [k, a, an]) end) end), else: base
+
     route = AskRouting.route(ask, text, ans, Map.merge(base, ctx))
 
     st =
       case route do
-        {:manager, t, how} -> Outbox.deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
-        {:child, sid, t} -> Outbox.deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
+        {:manager, t, how} ->
+          Outbox.deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
+
+        {:child, sid, t} ->
+          Outbox.deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
+
         # C31: the edge queues it on the session's after-restart inputs (no handler: kept here)
         {:hold, sid, t} ->
           if f = st.o[:handler],
-            do: (run_task(fn -> cb(f, [{:handler, :hold, Map.put(ask, "session", sid), %{"text" => t}}]) end); st),
+            do:
+              (
+                run_task(fn -> cb(f, [{:handler, :hold, Map.put(ask, "session", sid), %{"text" => t}}]) end)
+                st
+              ),
             else: save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
-        {:unknown, sid} -> Logger.info("root #{st.topic}: answer for unknown session #{sid} kept"); st
-        {:handler, _, _, _} = h -> (if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)); st
+
+        {:unknown, sid} ->
+          Logger.info("root #{st.topic}: answer for unknown session #{sid} kept")
+          st
+
+        {:handler, _, _, _} = h ->
+          if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)
+          st
       end
 
     {:reply, route, st}
   end
 
-  def on_state(st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t, :late_done, :wr]), st}
+  def on_state(st),
+    do:
+      {:reply,
+       st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t, :late_done, :wr]), st}
 
   def on_persist(st) do
     st = save(st)

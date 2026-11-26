@@ -16,11 +16,18 @@ defmodule Polianka.EgressTest do
 
   defp start_proxy(ctx, policy, extra \\ []) do
     me = self()
+
     {:ok, pid} =
       Egress.start_session(
-        [run_dir: ctx.dir, supervisor: ctx.sup, session: "s1", policy: policy,
-         on_event: fn ev -> send(me, {:event, ev}) end] ++ extra
+        [
+          run_dir: ctx.dir,
+          supervisor: ctx.sup,
+          session: "s1",
+          policy: policy,
+          on_event: fn ev -> send(me, {:event, ev}) end
+        ] ++ extra
       )
+
     {pid, Egress.sock_path(ctx.dir)}
   end
 
@@ -42,8 +49,12 @@ defmodule Polianka.EgressTest do
 
   defp serve(s, :echo) do
     case :gen_tcp.recv(s, 0) do
-      {:ok, d} -> :gen_tcp.send(s, d); serve(s, :echo)
-      _ -> :ok
+      {:ok, d} ->
+        :gen_tcp.send(s, d)
+        serve(s, :echo)
+
+      _ ->
+        :ok
     end
   end
 
@@ -117,9 +128,11 @@ defmodule Polianka.EgressTest do
 
   test "defaults include model hosts and read-only package hosts" do
     p = Policy.new(%{})
+
     for h <- ~w(api.anthropic.com pypi.org files.pythonhosted.org registry.npmjs.org conda.anaconda.org
                 x.prefix.dev crates.io codeload.github.com huggingface.co cas.hf.co cdn-lfs.huggingface.co),
         do: assert(Policy.decide(p, h, 443) == :allow, h)
+
     assert Policy.decide(p, "upload.pypi.org", 443) == :deny
     assert Policy.decide(Policy.new(%{defaults: false}), "pypi.org", 443) == :deny
   end
@@ -169,7 +182,10 @@ defmodule Polianka.EgressTest do
     {_pid, sock} = start_proxy(ctx, %{}, deny_window: 300)
     {_c, r} = proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
     assert r =~ "403"
-    assert r =~ ~s|polianka: 127.0.0.9 is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs 127.0.0.9>"}.|
+
+    assert r =~
+             ~s|polianka: 127.0.0.9 is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs 127.0.0.9>"}.|
+
     assert_receive {:event, %{type: :egress_denied, host: "127.0.0.9"}}
     for _ <- 1..3, do: proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
     proxy_req(sock, "CONNECT 127.0.0.8:443 HTTP/1.1\r\n\r\n")
@@ -213,10 +229,12 @@ defmodule Polianka.EgressTest do
   test "connections are bounded", ctx do
     port = server(:echo)
     {pid, sock} = start_proxy(ctx, %{allow: ["127.0.0.1:#{port}"]}, max_conns: 2)
+
     for _ <- 1..2 do
       {_c, r} = proxy_req(sock, "CONNECT 127.0.0.1:#{port} HTTP/1.1\r\n\r\n")
       assert r =~ "200"
     end
+
     assert Listener.count(pid) == 2
     {_c, r} = proxy_req(sock, "CONNECT 127.0.0.1:#{port} HTTP/1.1\r\n\r\n")
     assert r =~ "503"
@@ -244,9 +262,11 @@ defmodule Polianka.EgressTest do
     {args, env, prelude} = Egress.sandbox_args(%{}, sock)
     env = Enum.reject(env, fn {k, _} -> Map.has_key?(env_override, k) end) ++ Map.to_list(env_override)
     setenv = Enum.flat_map(env, fn {k, v} -> ["--setenv", k, v] end)
+
     argv =
       ~w(--ro-bind / / --dev /dev --proc /proc --unshare-user --unshare-pid --die-with-parent) ++
         args ++ setenv ++ ["--", "sh", "-c", prelude, "polianka-egress"] ++ cmd
+
     System.cmd("bwrap", argv, stderr_to_stdout: true)
   end
 
@@ -278,6 +298,7 @@ defmodule Polianka.EgressTest do
   @jcode "/groups/karashchuk/home/karashchukl/projects/pi/jcode"
   test "jcode's reqwest honours proxy env (system-proxy feature, no global no_proxy)" do
     cargo = Path.join(@jcode, "Cargo.toml")
+
     if File.exists?(cargo) do
       [line] = cargo |> File.read!() |> String.split("\n") |> Enum.filter(&String.starts_with?(&1, "reqwest ="))
       assert line =~ "system-proxy"

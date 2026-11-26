@@ -23,10 +23,15 @@ defmodule Polianka.Broker.GlueWiringTest do
       Glue.broker_opts(
         name: name,
         data_dir: Path.join(ctx.tmp_dir, "data"),
-        writable_roots: fn "s1" -> [ctx.tmp_dir]; _ -> [] end,
+        writable_roots: fn
+          "s1" -> [ctx.tmp_dir]
+          _ -> []
+        end,
         grants: fn sid, topic -> Glue.broker_grants(Grants.list(gpath), sid, topic) end,
         create_grant: fn sid, gr -> Glue.create_grant(Glue.grant_attrs(sid, gr), gpath) end,
-        emit: fn type, m -> Glue.publish(m[:session], m[:topic], type, Map.new(m, fn {k, v} -> {to_string(k), v} end)) end,
+        emit: fn type, m ->
+          Glue.publish(m[:session], m[:topic], type, Map.new(m, fn {k, v} -> {to_string(k), v} end))
+        end,
         exec: fn argv, _ ->
           send(me, {:exec, argv})
           %{code: 0}
@@ -48,7 +53,8 @@ defmodule Polianka.Broker.GlueWiringTest do
   end
 
   defp args(ctx, extra \\ %{}),
-    do: Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
+    do:
+      Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
 
   test "request → card → once → run → wake with result + result event", ctx do
     {:ok, %{"details" => %{"id" => id}}} = Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx))
@@ -65,17 +71,25 @@ defmodule Polianka.Broker.GlueWiringTest do
     {:ok, %{"details" => %{"id" => id}}} = Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx))
     assert_receive {:card, "ask.created", _, _, _}, 2000
     assert {:ok, :running} = Glue.answer(ctx.b, id, "lili", "topic24")
-    assert_receive {:pub, "s1", "t1", %{"type" => "grant.changed", "payload" => %{"op" => "created", "grant" => gid}}}, 2000
+
+    assert_receive {:pub, "s1", "t1", %{"type" => "grant.changed", "payload" => %{"op" => "created", "grant" => gid}}},
+                   2000
+
     assert [%{"topic" => "t1", "class" => "jobs", "session" => "s1"}] = Grants.list(ctx.gpath)
     assert_receive {:wake, "s1", _}, 2000
 
     assert {:ok, %{"details" => %{"state" => "running"}}} =
              Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx, %{"argv" => ["sbatch", "b.sh"]}))
+
     refute_received {:card, _, _, _, _}
 
     assert :ok = Glue.revoke_grant(gid, nil, nil, ctx.gpath)
-    assert_receive {:pub, "s1", "t1", %{"type" => "grant.changed", "payload" => %{"op" => "revoked", "grant" => ^gid}}}, 2000
+
+    assert_receive {:pub, "s1", "t1", %{"type" => "grant.changed", "payload" => %{"op" => "revoked", "grant" => ^gid}}},
+                   2000
+
     assert Grants.list(ctx.gpath) == []
+
     assert {:ok, %{"details" => %{"state" => "asked"}}} =
              Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx, %{"argv" => ["sbatch", "c.sh"]}))
   end
@@ -111,9 +125,20 @@ defmodule Polianka.Broker.GlueWiringTest do
   test "writable_roots: the daemon's sandbox record (legacy rw), minus its run dir and home, plus private tmp", ctx do
     run = Path.join(ctx.tmp_dir, "run")
     File.mkdir_p!(run)
-    File.write!(Path.join(run, "sandbox.json"),
-      JSON.encode!(%{"rw" => [run, "/repo/a", "/h/home", "/data/x"], "tmp" => %{"host" => "/p/tmp", "inside" => "/tmp"}}))
-    sinfo = fn "s1" -> %{run: run, home: "/h/home"}; _ -> exit(:noproc) end
+
+    File.write!(
+      Path.join(run, "sandbox.json"),
+      JSON.encode!(%{
+        "rw" => [run, "/repo/a", "/h/home", "/data/x"],
+        "tmp" => %{"host" => "/p/tmp", "inside" => "/tmp"}
+      })
+    )
+
+    sinfo = fn
+      "s1" -> %{run: run, home: "/h/home"}
+      _ -> exit(:noproc)
+    end
+
     assert Glue.writable_roots("s1", fn _ -> nil end, sinfo) == ["/repo/a", "/data/x", "/p/tmp"]
     assert Glue.private_tmp("s1", sinfo) == "/p/tmp"
     assert Glue.private_tmp("nope", sinfo) == nil

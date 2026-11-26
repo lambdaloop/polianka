@@ -12,8 +12,13 @@ defmodule PoliankaWeb.RequestLog do
 
     Plug.Conn.register_before_send(conn, fn conn ->
       ms = System.convert_time_unit(System.monotonic_time() - t0, :native, :microsecond) / 1000
+
       Logger.info("#{conn.method} #{conn.request_path} #{conn.status} #{Float.round(ms, 1)}ms",
-        route: conn.request_path, status: conn.status, ms: ms)
+        route: conn.request_path,
+        status: conn.status,
+        ms: ms
+      )
+
       conn
     end)
   end

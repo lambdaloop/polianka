@@ -12,13 +12,41 @@ defmodule PoliankaWeb.PagesHubTest do
     defdelegate pairings_pending, to: PoliankaWeb.Read
     defdelegate pairing(c), to: PoliankaWeb.Read
     defdelegate about, to: PoliankaWeb.Read
-    def topic_settings_row("t1"), do: {:ok, %{"id" => "t1", "name" => "alpha", "title" => "Alpha", "presence" => "away",
-                                               "archived" => 0, "settings" => ~s({"auto_relaunch":true})}}
-    def topic_settings_row("t2"), do: {:ok, %{"id" => "t2", "name" => "jcode", "presence" => "away", "archived" => 0,
-                                               "settings" => %{"project_roots" => [%{"path" => "/groups/karashchuk/home/karashchukl/projects/pi/jcode", "by" => "human", "at" => "x"}]}}}
+
+    def topic_settings_row("t1"),
+      do:
+        {:ok,
+         %{
+           "id" => "t1",
+           "name" => "alpha",
+           "title" => "Alpha",
+           "presence" => "away",
+           "archived" => 0,
+           "settings" => ~s({"auto_relaunch":true})
+         }}
+
+    def topic_settings_row("t2"),
+      do:
+        {:ok,
+         %{
+           "id" => "t2",
+           "name" => "jcode",
+           "presence" => "away",
+           "archived" => 0,
+           "settings" => %{
+             "project_roots" => [
+               %{"path" => "/groups/karashchuk/home/karashchukl/projects/pi/jcode", "by" => "human", "at" => "x"}
+             ]
+           }
+         }}
+
     def archived_topics, do: {:ok, [%{id: "t3", name: "old", title: "Old topic", archived: true}]}
     def table(_, "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
-    def result("r1"), do: {:ok, %{"id" => "r1", "title" => "Speedup 2x", "topic" => "t1", "session" => "n2", "summary" => "it is faster"}}
+
+    def result("r1"),
+      do:
+        {:ok, %{"id" => "r1", "title" => "Speedup 2x", "topic" => "t1", "session" => "n2", "summary" => "it is faster"}}
+
     def result(_), do: {:error, :not_found}
   end
 
@@ -27,24 +55,80 @@ defmodule PoliankaWeb.PagesHubTest do
     defdelegate decide_pair(c, a), to: PoliankaWeb.Actions
     defdelegate add_workstation(a), to: PoliankaWeb.Actions
     defdelegate revoke_workstation(a), to: PoliankaWeb.Actions
-    def topic_settings(tid, patch, _), do: (tell({:settings, tid, patch}); {:ok, "c1"})
-    def set_presence(tid, st, _), do: (tell({:presence, tid, st}); {:ok, "c2"})
-    def archive_topic(tid, _), do: (tell({:archive, tid}); {:ok, %{}})
-    def unarchive_topic(tid, _), do: (tell({:unarchive, tid}); {:ok, %{}})
-    def set_delegation(tid, d, _), do: (tell({:delegation, tid, d}); {:ok, "c3"})
-    def allow_all_actions(tid, w, _), do: (tell({:allow_all, tid, w}); {:ok, "c4"})
-    def set_project_roots(tid, l, _), do: (tell({:roots, tid, l}); {:ok, "c6"})
-    def revoke_policy(pid, opts), do: (tell({:revoke, pid, opts}); {:ok, "c5"})
+
+    def topic_settings(tid, patch, _),
+      do:
+        (
+          tell({:settings, tid, patch})
+          {:ok, "c1"}
+        )
+
+    def set_presence(tid, st, _),
+      do:
+        (
+          tell({:presence, tid, st})
+          {:ok, "c2"}
+        )
+
+    def archive_topic(tid, _),
+      do:
+        (
+          tell({:archive, tid})
+          {:ok, %{}}
+        )
+
+    def unarchive_topic(tid, _),
+      do:
+        (
+          tell({:unarchive, tid})
+          {:ok, %{}}
+        )
+
+    def set_delegation(tid, d, _),
+      do:
+        (
+          tell({:delegation, tid, d})
+          {:ok, "c3"}
+        )
+
+    def allow_all_actions(tid, w, _),
+      do:
+        (
+          tell({:allow_all, tid, w})
+          {:ok, "c4"}
+        )
+
+    def set_project_roots(tid, l, _),
+      do:
+        (
+          tell({:roots, tid, l})
+          {:ok, "c6"}
+        )
+
+    def revoke_policy(pid, opts),
+      do:
+        (
+          tell({:revoke, pid, opts})
+          {:ok, "c5"}
+        )
   end
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
+
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
       on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
     end
+
     :ok
   end
 
@@ -70,7 +154,9 @@ defmodule PoliankaWeb.PagesHubTest do
   end
 
   test "settings: add and revoke a workstation, change password, default models, data saver", %{conn: conn} do
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+    {:ok, v, html} =
+      live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+
     assert html =~ "Signed in as lili"
     assert html =~ ~s(id="paths-in-use")
     v |> element("#add-host") |> render_submit(%{"alias" => "gpu7"})
@@ -81,7 +167,8 @@ defmodule PoliankaWeb.PagesHubTest do
     assert HostStore.check(tok) == :error
     assert v |> element("#add-host") |> render_submit(%{"alias" => "bad name"}) =~ "letters, digits"
 
-    assert v |> element("#pw-form") |> render_submit(%{"old" => "x", "new" => "longenough", "confirm" => "longenough"}) =~ "wrong"
+    assert v |> element("#pw-form") |> render_submit(%{"old" => "x", "new" => "longenough", "confirm" => "longenough"}) =~
+             "wrong"
 
     v |> element("#models-form") |> render_submit(%{"model_build" => "sonnet", "thinking_build" => "high"})
     assert SessionModels.default_for(nil, "build") == {"sonnet", "high"}
@@ -101,7 +188,10 @@ defmodule PoliankaWeb.PagesHubTest do
   test "settings: sign-ins list, sign out other devices revokes them", %{conn: conn} do
     Account.record_login("lili", "s1", "1.1.1.1", "ff")
     Account.record_login("lili", "s2", "2.2.2.2", "phone")
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+
+    {:ok, v, html} =
+      live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+
     assert html =~ "phone" and html =~ "this device"
     v |> element("#revoke-others") |> render_click()
     refute Account.valid?("s2")
@@ -135,8 +225,15 @@ defmodule PoliankaWeb.PagesHubTest do
   test "settings: configuration rows show the winning layer and saving writes the user file", %{conn: conn, tmp_dir: d} do
     f = Path.join(d, "user.toml")
     Application.put_env(:polianka, :config_user_file, f)
-    on_exit(fn -> Application.delete_env(:polianka, :config_user_file); Polianka.Config.reload(project: nil, user: nil) end)
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+
+    on_exit(fn ->
+      Application.delete_env(:polianka, :config_user_file)
+      Polianka.Config.reload(project: nil, user: nil)
+    end)
+
+    {:ok, v, html} =
+      live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+
     assert html =~ ~s(id="cfg-ack_clear_ms")
     refute html =~ ~s(id="cfg-session_stall_ms")
     assert v |> element("#cfg-ack_clear_ms") |> render() =~ ~s(data-source="default")
@@ -144,7 +241,10 @@ defmodule PoliankaWeb.PagesHubTest do
     assert File.read!(f) =~ "ack_clear_ms = 4321"
     assert v |> element("#cfg-ack_clear_ms") |> render() =~ ~s(data-source="user")
     assert render(v) =~ "4321"
-    assert v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => "x"}) =~ "whole number"
+
+    assert v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => "x"}) =~
+             "whole number"
+
     v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => ""})
     refute File.read!(f) =~ "ack_clear_ms"
   end
@@ -211,11 +311,16 @@ defmodule PoliankaWeb.PagesHubTest do
 
     set = %{"delegation" => PoliankaWeb.TopicSettingsLive.delegation_patch(24, false, true)}
     assert %{extra: ["deploy"]} = PoliankaWeb.TopicSettingsLive.delegation_current(set)
-    assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => %{"until" => "2000-01-01T00:00:00Z"}}) == nil
+
+    assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => %{"until" => "2000-01-01T00:00:00Z"}}) ==
+             nil
+
     assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => nil}) == nil
   end
 
-  test "topic settings: manager runs actions without a tap (24 h / 7 d / until revoked), chip with Revoke", %{conn: conn} do
+  test "topic settings: manager runs actions without a tap (24 h / 7 d / until revoked), chip with Revoke", %{
+    conn: conn
+  } do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
     assert html =~ "Manager runs actions without a tap" and html =~ "Off: every action waits for your tap"
     refute html =~ "unsup-24h"
@@ -224,28 +329,76 @@ defmodule PoliankaWeb.PagesHubTest do
 
     future = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
     past = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()
+
     rows = [
-      %{"policy_id" => "L_a", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => future, "created_at" => "2026-11-22T10:00:00Z"},
-      %{"policy_id" => "L_old", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => past, "created_at" => "2026-11-21T10:00:00Z"},
-      %{"policy_id" => "L_rev", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "revoked", "expires_at" => nil, "created_at" => "2026-11-20T10:00:00Z"},
-      %{"policy_id" => "L_one", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-19T10:00:00Z"},
-      %{"policy_id" => "L_up", "d12_class" => "upload", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-18T10:00:00Z"}
+      %{
+        "policy_id" => "L_a",
+        "d12_class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "state" => "open",
+        "expires_at" => future,
+        "created_at" => "2026-11-22T10:00:00Z"
+      },
+      %{
+        "policy_id" => "L_old",
+        "d12_class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "state" => "open",
+        "expires_at" => past,
+        "created_at" => "2026-11-21T10:00:00Z"
+      },
+      %{
+        "policy_id" => "L_rev",
+        "d12_class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "state" => "revoked",
+        "expires_at" => nil,
+        "created_at" => "2026-11-20T10:00:00Z"
+      },
+      %{
+        "policy_id" => "L_one",
+        "d12_class" => "topic_action",
+        "scope" => %{"actions" => ["deploy"]},
+        "state" => "open",
+        "expires_at" => nil,
+        "created_at" => "2026-11-19T10:00:00Z"
+      },
+      %{
+        "policy_id" => "L_up",
+        "d12_class" => "upload",
+        "scope" => %{"actions" => ["*"]},
+        "state" => "open",
+        "expires_at" => nil,
+        "created_at" => "2026-11-18T10:00:00Z"
+      }
     ]
+
     # no expiry: the old grant with a past expires_at stays in force (migration keeps approvals)
     assert [%{policy: "L_a"}, %{policy: "L_old"}] = PoliankaWeb.TopicSettingsLive.unsupervised(rows)
 
     Application.put_env(:polianka, :pages_test_grants, rows)
     on_exit(fn -> Application.delete_env(:polianka, :pages_test_grants) end)
     {:ok, v2, html2} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
-    assert html2 =~ ~s(id="unsup-L_a") and html2 =~ ~s(id="unsup-L_old") and not (html2 =~ "unsup-L_one") and not (html2 =~ "Off: every action")
+
+    assert html2 =~ ~s(id="unsup-L_a") and html2 =~ ~s(id="unsup-L_old") and not (html2 =~ "unsup-L_one") and
+             not (html2 =~ "Off: every action")
+
     v2 |> element("#unsup-stop-L_a") |> render_click()
     assert_received {:revoke, "L_a", [topic: "t1"]}
   end
 
   test "topic settings: one Access panel lists roots and grants with Revoke, no expiry", %{conn: conn} do
     Application.put_env(:polianka, :pages_test_grants, [
-      %{"policy_id" => "L_j", "d12_class" => "jobs", "scope" => %{"pattern" => "login2: bsub bjobs"}, "state" => "open", "created_at" => "2026-11-22T10:00:00Z", "created_by" => "human"}
+      %{
+        "policy_id" => "L_j",
+        "d12_class" => "jobs",
+        "scope" => %{"pattern" => "login2: bsub bjobs"},
+        "state" => "open",
+        "created_at" => "2026-11-22T10:00:00Z",
+        "created_by" => "human"
+      }
     ])
+
     on_exit(fn -> Application.delete_env(:polianka, :pages_test_grants) end)
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t2"})
     assert html =~ "Access for this topic" and html =~ "login2: bsub bjobs" and html =~ "cluster jobs"

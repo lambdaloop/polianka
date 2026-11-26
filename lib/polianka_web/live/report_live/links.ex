@@ -12,14 +12,29 @@ defmodule PoliankaWeb.ReportLive.Links do
   def uses(results, posts) do
     results = Enum.filter(results || [], &is_map/1)
     by = Map.new(results, &{&1["id"], &1})
-    chains = for h <- heads(results), into: %{}, do: (c = chain(by, h); {hd(c)["id"], c})
-    idx = for {cid, c} <- chains, {x, v} <- Enum.with_index(c, 1), into: %{}, do: {x["id"], {cid, v, List.last(c)["node"]}}
+
+    chains =
+      for h <- heads(results),
+          into: %{},
+          do:
+            (
+              c = chain(by, h)
+              {hd(c)["id"], c}
+            )
+
+    idx =
+      for {cid, c} <- chains, {x, v} <- Enum.with_index(c, 1), into: %{}, do: {x["id"], {cid, v, List.last(c)["node"]}}
 
     citers =
-      (for r <- results, do: {r["node"], r["created_at"], text(Map.take(r, ~w(provenance detail claim evidence)))}) ++
-        for p <- Enum.filter(posts || [], &is_map/1), do: {p["node"], p["created_at"], text(Map.take(p, ~w(text takeaway)))}
+      for(r <- results, do: {r["node"], r["created_at"], text(Map.take(r, ~w(provenance detail claim evidence)))}) ++
+        for p <- Enum.filter(posts || [], &is_map/1),
+            do: {p["node"], p["created_at"], text(Map.take(p, ~w(text takeaway)))}
 
-    for {rid, {cid, v, owner}} <- idx, String.length(rid) >= 8, {from, at, t} <- citers, from != nil, from != owner,
+    for {rid, {cid, v, owner}} <- idx,
+        String.length(rid) >= 8,
+        {from, at, t} <- citers,
+        from != nil,
+        from != owner,
         String.contains?(t, rid) do
       {from, cid, v, at}
     end
@@ -31,15 +46,25 @@ defmodule PoliankaWeb.ReportLive.Links do
       cur = length(c)
       d = if is_map(head["detail"]), do: head["detail"], else: %{}
 
-      %{from: from, to: head["node"], claim_id: cid, claim_v: v, cur_v: cur,
-        kind: if(cur > v, do: d["version_kind"] || "revised"), reason: if(cur > v, do: one(d["reason"])),
-        title: title(head), head: head["id"], at: at}
+      %{
+        from: from,
+        to: head["node"],
+        claim_id: cid,
+        claim_v: v,
+        cur_v: cur,
+        kind: if(cur > v, do: d["version_kind"] || "revised"),
+        reason: if(cur > v, do: one(d["reason"])),
+        title: title(head),
+        head: head["id"],
+        at: at
+      }
     end)
     |> Enum.sort_by(&(&1.at || ""), :desc)
   end
 
   @doc "A stale use's one line: \"uses v1 of <title>, now narrowed: <reason>\"."
-  def stale_line(l), do: "uses v#{l.claim_v} of #{l.title}, now v#{l.cur_v} #{l.kind}" <> if(l.reason, do: ": #{l.reason}", else: "")
+  def stale_line(l),
+    do: "uses v#{l.claim_v} of #{l.title}, now v#{l.cur_v} #{l.kind}" <> if(l.reason, do: ": #{l.reason}", else: "")
 
   def stale?(l), do: l.cur_v > l.claim_v
 
@@ -52,8 +77,11 @@ defmodule PoliankaWeb.ReportLive.Links do
   # oldest first, ending at the head
   defp chain(by, h) do
     Stream.unfold({h, MapSet.new()}, fn
-      {nil, _} -> nil
-      {x, seen} -> if MapSet.member?(seen, x["id"]), do: nil, else: {x, {by[x["supersedes"]], MapSet.put(seen, x["id"])}}
+      {nil, _} ->
+        nil
+
+      {x, seen} ->
+        if MapSet.member?(seen, x["id"]), do: nil, else: {x, {by[x["supersedes"]], MapSet.put(seen, x["id"])}}
     end)
     |> Enum.reverse()
   end
@@ -65,6 +93,12 @@ defmodule PoliankaWeb.ReportLive.Links do
 
   defp text(m), do: inspect(m, limit: :infinity, printable_limit: :infinity)
 
-  defp one(s) when is_binary(s), do: (case String.trim(s) |> String.split("\n", parts: 2) do [""|_] -> nil; [l | _] -> l end)
+  defp one(s) when is_binary(s),
+    do:
+      (case String.trim(s) |> String.split("\n", parts: 2) do
+         ["" | _] -> nil
+         [l | _] -> l
+       end)
+
   defp one(_), do: nil
 end

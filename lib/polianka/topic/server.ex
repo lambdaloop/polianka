@@ -21,8 +21,24 @@ defmodule Polianka.Topic.Server do
     @moduledoc false
     @enforce_keys [:topic, :store, :store_name, :proj_mod, :ingest]
     defstruct [
-      :topic, :store, :store_name, :proj_mod, :proj, :ingest, :host, :native, :tools, :audit_next,
-      seq: 0, since_ckpt: 0, commands: %{}, waiters: %{}, snap_sha: %{}, deleted: false, audit_tasks: %{}, vsn: nil
+      :topic,
+      :store,
+      :store_name,
+      :proj_mod,
+      :proj,
+      :ingest,
+      :host,
+      :native,
+      :tools,
+      :audit_next,
+      seq: 0,
+      since_ckpt: 0,
+      commands: %{},
+      waiters: %{},
+      snap_sha: %{},
+      deleted: false,
+      audit_tasks: %{},
+      vsn: nil
     ]
   end
 
@@ -32,7 +48,11 @@ defmodule Polianka.Topic.Server do
 
   def start_link(opts) do
     topic = Keyword.fetch!(opts, :topic)
-    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic), hibernate_after: Polianka.Config.get(:hibernate_after_ms))
+
+    GenServer.start_link(__MODULE__, opts,
+      name: Topic.via(topic),
+      hibernate_after: Polianka.Config.get(:hibernate_after_ms)
+    )
   end
 
   # ---------------------------------------------------------------- init / replay
@@ -71,7 +91,8 @@ defmodule Polianka.Topic.Server do
     Restore.follow(st)
 
     try do
-      {:ok, %{st | tools: Polianka.Topic.Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
+      {:ok,
+       %{st | tools: Polianka.Topic.Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
     catch
       {:store_unavailable, _} = e ->
         Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -155,9 +176,17 @@ defmodule Polianka.Topic.Server do
 
     prev =
       case Restore.safe(fn -> st.store.meta_get(st.store_name, k) end) do
-        {:ok, v} when is_integer(v) -> v
-        {:ok, v} when is_binary(v) -> (case Integer.parse(v) do {n, ""} -> n; _ -> nil end)
-        _ -> nil
+        {:ok, v} when is_integer(v) ->
+          v
+
+        {:ok, v} when is_binary(v) ->
+          case Integer.parse(v) do
+            {n, ""} -> n
+            _ -> nil
+          end
+
+        _ ->
+          nil
       end
 
     Restore.safe(fn -> st.store.meta_put(st.store_name, k, Integer.to_string(st.seq)) end)
@@ -186,20 +215,41 @@ defmodule Polianka.Topic.Server do
   def handle_info({ref, r}, st) when is_reference(ref), do: NativeAnswer.audit_reply(st, ref, r)
   def handle_info({:DOWN, ref, :process, _pid, why}, st), do: down(ref, why, st)
   def handle_info({:await_timeout, id, ref}, st), do: {:noreply, CommandLog.await_timeout(st, id, ref)}
-  def handle_info(:topics_changed, st), do: (Effects.broadcast_topics_changed(System.monotonic_time(:millisecond)); {:noreply, st})
+
+  def handle_info(:topics_changed, st),
+    do:
+      (
+        Effects.broadcast_topics_changed(System.monotonic_time(:millisecond))
+        {:noreply, st}
+      )
+
   # another writer committed to this topic: read what we have not folded, in store order
   def handle_info({:appended, topic, evs}, %{topic: topic} = st), do: {:noreply, appended(st, evs)}
   def handle_info({:appended, _, _}, st), do: {:noreply, st}
+
   def handle_info({:io_done, ref, key, result}, st),
     do: Polianka.Topic.Tools.io_done(ref, key, result, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_info({:io_timeout, ref, key}, st),
     do: Polianka.Topic.Tools.io_timeout(ref, key, st.tools, st, tool_hooks()) |> tools_result()
 
-  def handle_info(:resubscribe, st), do: (Restore.follow(st); {:noreply, Write.catch_up(st)})
+  def handle_info(:resubscribe, st),
+    do:
+      (
+        Restore.follow(st)
+        {:noreply, Write.catch_up(st)}
+      )
+
   def handle_info({:persist_finished, done}, st), do: {:noreply, CommandLog.finish_persist(st, done)}
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
-  def handle_info(:parity_tick, st), do: (Parity.tick(st); {:noreply, CommandLog.resume_open(st)})
+
+  def handle_info(:parity_tick, st),
+    do:
+      (
+        Parity.tick(st)
+        {:noreply, CommandLog.resume_open(st)}
+      )
+
   def handle_info(:resume_open, st), do: {:noreply, CommandLog.resume_open(st)}
   def handle_info(_, st), do: {:noreply, st}
 

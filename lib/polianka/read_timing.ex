@@ -100,7 +100,15 @@ defmodule Polianka.ReadTiming do
 
     lines =
       for {{kind, k}, xs} <- st.samples, p = percentiles(xs), into: "" do
-        JSON.encode!(%{at: at, kind: kind, key: inspect(k), count: p.count, p50_ms: r(p.p50), p99_ms: r(p.p99), max_ms: r(p.max)}) <> "\n"
+        JSON.encode!(%{
+          at: at,
+          kind: kind,
+          key: inspect(k),
+          count: p.count,
+          p50_ms: r(p.p50),
+          p99_ms: r(p.p99),
+          max_ms: r(p.max)
+        }) <> "\n"
       end
 
     Polianka.Persist.append(st.file, lines)

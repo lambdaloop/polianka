@@ -56,7 +56,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   @doc "Stored auto themes as `Threads.themes/1` entries: `%{name, ids, match: nil}`."
   def themes(tid) when is_binary(tid) do
-    for {nm, ids} <- (stored(tid)["themes"] || %{}), do: %{name: nm, ids: MapSet.new(ids), match: nil}
+    for {nm, ids} <- stored(tid)["themes"] || %{}, do: %{name: nm, ids: MapSet.new(ids), match: nil}
   end
 
   def themes(_), do: []
@@ -65,7 +65,9 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   def stored(tid) do
     with :ok <- table() do
       case :ets.lookup(@table, tid) do
-        [{_, v}] -> v
+        [{_, v}] ->
+          v
+
         [] ->
           v = from_file(tid)
           :ets.insert_new(@table, {tid, v})
@@ -141,8 +143,12 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
       d = decide(cs, old, opts[:now] || System.system_time(:second))
 
       cond do
-        d in [:skip, :none] -> d
-        not :ets.insert_new(@table, {{:busy, tid}, true}) -> :none
+        d in [:skip, :none] ->
+          d
+
+        not :ets.insert_new(@table, {{:busy, tid}, true}) ->
+          :none
+
         true ->
           job = fn ->
             try do
@@ -151,7 +157,8 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
                   save(tid, Map.put(rec, "hash", hash(cs)), opts)
                   if line, do: post(tid, manager, line, opts)
 
-                _ -> save(tid, Map.put(old, "at", System.system_time(:second)), opts)
+                _ ->
+                  save(tid, Map.put(old, "at", System.system_time(:second)), opts)
               end
             after
               :ets.delete(@table, {:busy, tid})
@@ -198,8 +205,10 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
       parts = Map.update!(parts, nm, &(&1 ++ left))
       now = System.system_time(:second)
       others = parts |> Map.keys() |> Kernel.--([nm]) |> Enum.sort()
-      {old |> Map.put("themes", themes |> Map.delete(nm) |> Map.merge(parts)) |> Map.merge(%{"at" => now, "big_at" => now}),
-       "Threads: split #{nm} into #{Enum.join([nm | others], ", ")}"}
+
+      {old
+       |> Map.put("themes", themes |> Map.delete(nm) |> Map.merge(parts))
+       |> Map.merge(%{"at" => now, "big_at" => now}), "Threads: split #{nm} into #{Enum.join([nm | others], ", ")}"}
     end
   end
 
@@ -209,13 +218,27 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     with %{} = got <- place(fresh, themes, Map.merge(old["labels"] || %{}, Map.new(cs)), deps) do
       {joined, newn} = Enum.split_with(got, fn {_, {k, _}} -> k == :theme end)
       themes = Enum.reduce(joined, themes, fn {id, {:theme, nm}}, acc -> Map.update(acc, nm, [id], &(&1 ++ [id])) end)
-      pend = Enum.reduce(newn, old["new"] || %{}, fn {id, {:new, nm}}, acc -> Map.update(acc, nm, [id], &Enum.uniq(&1 ++ [id])) end)
+
+      pend =
+        Enum.reduce(newn, old["new"] || %{}, fn {id, {:new, nm}}, acc ->
+          Map.update(acc, nm, [id], &Enum.uniq(&1 ++ [id]))
+        end)
+
       {promote, pend} = Enum.split_with(pend, fn {_, ids} -> length(ids) >= @new_theme_min end)
       themes = Enum.reduce(promote, themes, fn {nm, ids}, acc -> Map.update(acc, nm, ids, &(&1 ++ ids)) end)
       placed = themes |> Enum.flat_map(&elem(&1, 1)) |> MapSet.new()
       seen = Enum.uniq((old["seen"] || []) ++ Enum.map(fresh, &elem(&1, 0))) |> Enum.reject(&MapSet.member?(placed, &1))
       labels = Map.merge(old["labels"] || %{}, Map.new(fresh))
-      rec = Map.merge(old, %{"themes" => themes, "new" => Map.new(pend), "seen" => seen, "labels" => labels, "at" => System.system_time(:second)})
+
+      rec =
+        Map.merge(old, %{
+          "themes" => themes,
+          "new" => Map.new(pend),
+          "seen" => seen,
+          "labels" => labels,
+          "at" => System.system_time(:second)
+        })
+
       up = promote |> Enum.flat_map(&elem(&1, 1)) |> MapSet.new()
       {rec, place_line(joined, promote, Enum.count(newn, fn {id, _} -> not MapSet.member?(up, id) end))}
     end
@@ -223,10 +246,21 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   defp place_line(joined, promote, alone) do
     by = joined |> Enum.frequencies_by(fn {_, {:theme, nm}} -> nm end) |> Enum.sort_by(&(-elem(&1, 1)))
+
     parts =
-      (if by == [], do: [], else: ["#{plural(length(joined), "new session")} joined " <> Enum.map_join(by, ", ", fn {nm, n} -> "#{nm} (#{n})" end)]) ++
+      if(by == [],
+        do: [],
+        else: [
+          "#{plural(length(joined), "new session")} joined " <>
+            Enum.map_join(by, ", ", fn {nm, n} -> "#{nm} (#{n})" end)
+        ]
+      ) ++
         Enum.map(promote, fn {nm, ids} -> "new theme #{nm} (#{length(ids)})" end) ++
-        (if alone > 0, do: ["#{plural(alone, "new session")} stay#{if alone == 1, do: "s"} on #{if alone == 1, do: "its", else: "their"} own"], else: [])
+        if alone > 0,
+          do: [
+            "#{plural(alone, "new session")} stay#{if alone == 1, do: "s"} on #{if alone == 1, do: "its", else: "their"} own"
+          ],
+          else: []
 
     if parts != [], do: "Threads: " <> Enum.join(parts, "; ")
   end
@@ -236,7 +270,9 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   defp post(tid, manager, line, opts) do
     f = opts[:post] || (&Polianka.Edge.Runtime.HostDeps.post/2)
-    if is_binary(manager), do: f.(%{"takeaway" => String.slice(line, 0, 200), "level" => "fyi", "topic" => tid}, manager)
+
+    if is_binary(manager),
+      do: f.(%{"takeaway" => String.slice(line, 0, 200), "level" => "fyi", "topic" => tid}, manager)
   rescue
     _ -> :ok
   end
@@ -244,7 +280,11 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   @doc "Ask the model to group chains (`names:` = current theme names to reuse); `%{theme => [root ids]}` or nil."
   def group(cs, deps \\ []) do
     names = deps[:names] || []
-    hint = if names == [], do: "", else: "\nCurrent theme names (reuse them where they still fit): #{Enum.join(names, "; ")}\n"
+
+    hint =
+      if names == [],
+        do: "",
+        else: "\nCurrent theme names (reuse them where they still fit): #{Enum.join(names, "; ")}\n"
 
     ask(@system <> hint, numbered(cs), 600, deps, &parse(&1, cs))
   end
@@ -261,7 +301,13 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
       themes
       |> Enum.sort()
       |> Enum.map_join("\n", fn {nm, ids} ->
-        eg = ids |> Enum.map(&labels[&1]) |> Enum.reject(&is_nil/1) |> Enum.take(-3) |> Enum.map_join("; ", &String.slice(&1, 0, 80))
+        eg =
+          ids
+          |> Enum.map(&labels[&1])
+          |> Enum.reject(&is_nil/1)
+          |> Enum.take(-3)
+          |> Enum.map_join("; ", &String.slice(&1, 0, 80))
+
         "- #{nm}#{if eg != "", do: " (e.g. " <> eg <> ")"}"
       end)
 
@@ -295,14 +341,21 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   defp ask(system, input, max_tokens, deps, parse) do
     # `ask:` (tests) answers in place of the model
-    if f = deps[:ask], do: (with t when is_binary(t) <- f.(system, input), do: parse.(t)), else: ask_model(system, input, max_tokens, deps, parse)
+    if f = deps[:ask],
+      do: with(t when is_binary(t) <- f.(system, input), do: parse.(t)),
+      else: ask_model(system, input, max_tokens, deps, parse)
   end
 
   defp ask_model(system, input, max_tokens, deps, parse) do
     with m when not is_nil(m) <- model(deps),
-         req = %{model: m, purpose: "thread_themes", max_tokens: max_tokens, timeout_ms: 60_000,
-                 system: system <> "\n" <> Untrusted.rule(),
-                 messages: [Untrusted.wrap(input, source: "thread-list", max: 24_000)]},
+         req = %{
+           model: m,
+           purpose: "thread_themes",
+           max_tokens: max_tokens,
+           timeout_ms: 60_000,
+           system: system <> "\n" <> Untrusted.rule(),
+           messages: [Untrusted.wrap(input, source: "thread-list", max: 24_000)]
+         },
          {:ok, %{text: t}} <- Subcall.run(req, Keyword.drop(deps, [:sync, :names, :now, :post, :ask, :persist])) do
       parse.(t)
     else
@@ -323,7 +376,9 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
           [_, nm, nums] ->
             got = for n <- Regex.scan(~r/\d+/, nums), i = String.to_integer(hd(n)), ids[i], do: ids[i]
             if got == [], do: [], else: [{String.trim(nm), got}]
-          _ -> []
+
+          _ ->
+            []
         end
       end)
       |> Enum.reduce(%{}, fn {nm, got}, acc -> Map.update(acc, nm, got, &(&1 ++ got)) end)
@@ -331,7 +386,11 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     if map_size(m) >= 2, do: m, else: nil
   end
 
-  defp hash(cs), do: :crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(Enum.map(cs, &elem(&1, 0))))) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+  defp hash(cs),
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(Enum.map(cs, &elem(&1, 0)))))
+      |> Base.encode16(case: :lower)
+      |> binary_part(0, 16)
 
   # `persist: false` (tests) keeps the record in ETS only
   defp save(tid, v, opts) do
@@ -368,15 +427,16 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     if :ets.whereis(@table) == :undefined do
       me = self()
 
-      pid = spawn(fn ->
-        try do
-          :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-          send(me, {:tt_table, self()})
-          Process.sleep(:infinity)
-        rescue
-          ArgumentError -> send(me, {:tt_table, self()})
-        end
-      end)
+      pid =
+        spawn(fn ->
+          try do
+            :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+            send(me, {:tt_table, self()})
+            Process.sleep(:infinity)
+          rescue
+            ArgumentError -> send(me, {:tt_table, self()})
+          end
+        end)
 
       receive do
         {:tt_table, ^pid} -> :ok

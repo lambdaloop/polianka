@@ -3,7 +3,13 @@ defmodule PoliankaWeb.DeclaredDoneDotTest do
   use ExUnit.Case, async: true
   alias PoliankaWeb.Sidebar
 
-  defp n(over), do: Map.merge(%{status: "idle", live: false, done: false, unread: nil, kids: [], rep_new: 0, declared_done: false}, over)
+  defp n(over),
+    do:
+      Map.merge(
+        %{status: "idle", live: false, done: false, unread: nil, kids: [], rep_new: 0, declared_done: false},
+        over
+      )
+
   defp html(s), do: Phoenix.LiveViewTest.rendered_to_string(Sidebar.mark(%{n: s, __changed__: nil}))
 
   test "a declared-done session shows a green dot, shapes only" do

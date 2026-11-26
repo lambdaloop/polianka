@@ -45,6 +45,7 @@ defmodule Polianka.Root.AuditScan do
 
   defp covers?(g, p) do
     g = String.trim_leading(to_string(g), "./")
+
     g in ["", ".", "**"] or p == g or String.starts_with?(p, String.trim_trailing(g, "/") <> "/") or
       Polianka.Tools.Files.glob_match(p, g)
   end
@@ -55,6 +56,7 @@ defmodule Polianka.Root.AuditScan do
   """
   def writers(entries, repo) do
     rr = Path.expand(repo) <> "/"
+
     entries
     |> Enum.group_by(& &1["id"])
     |> Enum.map(fn {id, es} ->
@@ -78,10 +80,15 @@ defmodule Polianka.Root.AuditScan do
 
   @doc "The ask.created payload (TS: node = the single suspect, else the root)."
   def ask(paths, suspects, patch_rel, root_sid, now) do
-    node = case suspects do [s] -> s["id"]; _ -> root_sid end
+    node =
+      case suspects do
+        [s] -> s["id"]
+        _ -> root_sid
+      end
+
     id = "audit-" <> Integer.to_string(now, 36) <> "-" <> Integer.to_string(:erlang.phash2(paths), 36)
 
-    Audit.card(paths, Enum.map(suspects, & &1["name"] || &1["id"]), patch_rel, Enum.map(suspects, & &1["id"]))
+    Audit.card(paths, Enum.map(suspects, &(&1["name"] || &1["id"])), patch_rel, Enum.map(suspects, & &1["id"]))
     |> Map.merge(%{"id" => id, "session" => node, "node" => node, "created_at" => Text.iso(now)})
   end
 
@@ -95,7 +102,12 @@ defmodule Polianka.Root.AuditScan do
   end
 
   defp do_scan(o) do
-    with {:ok, out} <- Git.run(o.repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--" | Polianka.GitIgnore.pathspecs()], timeout: @git_ms) do
+    with {:ok, out} <-
+           Git.run(
+             o.repo,
+             ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--" | Polianka.GitIgnore.pathspecs()],
+             timeout: @git_ms
+           ) do
       cur = parse_status(out)
       paths = o.swap.(cur) |> fresh(cur) |> unauthorized(o.sessions)
 
@@ -103,7 +115,13 @@ defmodule Polianka.Root.AuditScan do
         {:ok, cur, nil}
       else
         rel = Path.join("dev/guards", "#{Text.iso(o.now) |> String.replace(~r/[:.]/, "-")}.patch")
-        patch = case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do {:ok, d} -> d; _ -> "" end
+
+        patch =
+          case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do
+            {:ok, d} -> d
+            _ -> ""
+          end
+
         abs = Path.join(o.repo, rel)
         File.mkdir_p(Path.dirname(abs))
         Polianka.Persist.write_plain(abs, patch)
@@ -112,7 +130,10 @@ defmodule Polianka.Root.AuditScan do
           # access design case 12: nobody known wrote it (Lili or another tool edited the checkout).
           # The patch is saved; a card with "Suspects: unknown" is not worth Lili's tap
           [] ->
-            Logger.info("audit: tracked files changed with no session suspect: #{Enum.join(paths, ", ")} (patch #{rel})")
+            Logger.info(
+              "audit: tracked files changed with no session suspect: #{Enum.join(paths, ", ")} (patch #{rel})"
+            )
+
             {:ok, cur, nil}
 
           suspects ->

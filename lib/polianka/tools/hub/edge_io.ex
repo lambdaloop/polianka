@@ -17,8 +17,12 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   # the io task, so the topic keeps serving other sessions meanwhile; a retry joins the wait.
   @doc false
   def edge_command(host, idem_key, cmd, timeout) do
-    io({:edge_cmd, host, idem_key}, {:error, "host #{host} did not answer the command"},
-      fn -> EdgeQueue.enqueue(host, idem_key, cmd, timeout, edge_core()) end, timeout + 5_000)
+    io(
+      {:edge_cmd, host, idem_key},
+      {:error, "host #{host} did not answer the command"},
+      fn -> EdgeQueue.enqueue(host, idem_key, cmd, timeout, edge_core()) end,
+      timeout + 5_000
+    )
   end
 
   # The link table is a call into the edge link; io keeps the handler free while it answers.
@@ -36,12 +40,21 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def deliver(ctx, sid, as, msg) do
     host = msg_host(ctx, sid)
+
     if host == nil do
       {:ok, :recorded}
     else
       # actor "agent": a session's message is never Lili's input (no input.received, no naming relay)
-      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id], "cmd_id" => "msg:" <> ctx.key,
-              "rpc" => %{"type" => as, "message" => msg}}
+      cmd = %{
+        "op" => "rpc",
+        "session" => sid,
+        "topic" => ctx.topic,
+        "actor" => "agent",
+        "from" => ctx[:session_id],
+        "cmd_id" => "msg:" <> ctx.key,
+        "rpc" => %{"type" => as, "message" => msg}
+      }
+
       # durable on core and delivered once; a message waits up to a day for an offline host
       case command(host, "msg:" <> ctx.key, cmd) do
         {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}
@@ -54,6 +67,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def msg_host(ctx, sid) do
     row = Lookup.get(ctx, "sessions", sid)
+
     cond do
       is_binary(row["host"]) and row["host"] != "" -> row["host"]
       not Polianka.Locality.local?(edge_core_name()) -> nil
@@ -93,7 +107,12 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def put_attachment(full) do
     with {:ok, bytes} <- File.read(full),
-         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Polianka.Config.get(:test_blob_store), mime: MIME.from_path(full), origin: "report") do
+         {:ok, sha} <-
+           Polianka.Blobs.put(bytes,
+             store: Polianka.Config.get(:test_blob_store),
+             mime: MIME.from_path(full),
+             origin: "report"
+           ) do
       sha
     else
       _ -> nil
@@ -107,9 +126,15 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def spawn_host(a, ctx) do
     cond do
-      is_binary(a["host"]) and a["host"] != "" -> a["host"]
-      is_binary(ctx[:edge]) -> ctx[:edge]
-      not Polianka.Locality.local?(edge_core_name()) -> nil
+      is_binary(a["host"]) and a["host"] != "" ->
+        a["host"]
+
+      is_binary(ctx[:edge]) ->
+        ctx[:edge]
+
+      not Polianka.Locality.local?(edge_core_name()) ->
+        nil
+
       true ->
         case edge_owner(ctx.session) do
           e when is_binary(e) -> e
@@ -154,7 +179,9 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def edge_cmd(ctx, sid, idem_key, cmd) do
     case msg_host(ctx, sid) do
-      nil -> {:ok, :recorded}
+      nil ->
+        {:ok, :recorded}
+
       host ->
         case EdgeQueue.enqueue(host, idem_key, cmd, 86_400_000, edge_core()) do
           {:ok, _} -> {:ok, :sent}
@@ -171,8 +198,12 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def resume_cmd(ctx, sid, idem_key, cmd) do
     case edge_cmd(ctx, sid, idem_key, cmd) do
-      {:ok, :sent} = ok -> Process.put(:pk_await, [idem_key | Process.get(:pk_await, [])]); ok
-      other -> other
+      {:ok, :sent} = ok ->
+        Process.put(:pk_await, [idem_key | Process.get(:pk_await, [])])
+        ok
+
+      other ->
+        other
     end
   end
 
@@ -184,13 +215,24 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     left = max(deadline - System.monotonic_time(:millisecond), 0)
 
     case EdgeQueue.await(idem_key, left, core) do
-      {:ok, %{"status" => "applied", "result" => %{"accepted" => false} = r}} -> {:error, to_string(r["error"] || "resume failed")}
-      {:ok, %{"status" => "applied"}} -> :ok
-      {:ok, %{"status" => "failed", "result" => r}} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
-      {:ok, %{"status" => "expired"}} -> {:error, "resume failed: the host did not answer"}
+      {:ok, %{"status" => "applied", "result" => %{"accepted" => false} = r}} ->
+        {:error, to_string(r["error"] || "resume failed")}
+
+      {:ok, %{"status" => "applied"}} ->
+        :ok
+
+      {:ok, %{"status" => "failed", "result" => r}} ->
+        {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
+
+      {:ok, %{"status" => "expired"}} ->
+        {:error, "resume failed: the host did not answer"}
+
       # "unknown": the edge restarted while it applied the command; no answer will come, report it at the deadline
-      {:ok, _} -> :pending
-      {:error, :timeout} -> :pending
+      {:ok, _} ->
+        :pending
+
+      {:error, :timeout} ->
+        :pending
     end
   end
 end

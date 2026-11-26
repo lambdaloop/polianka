@@ -139,13 +139,24 @@ defmodule Polianka.HotLoad.Decide do
     t = to_string(text)
 
     cond do
-      level not in [:error, :critical, :alert, :emergency] -> :ignore
-      t =~ ~r/BadFunctionError|:badfun\b|\{:badfun,|bad function/ -> {:fatal, "stale closure (BadFunctionError)"}
-      t =~ ~r/KeyError|:badkey\b|\{:badkey,|key .* not found/ -> {:fatal, "old state shape (KeyError)"}
-      t =~ ~r/BadStructError|:badstruct|BadMapError|:badmap\b/ -> {:fatal, "old state shape (BadStruct/BadMap)"}
-      mods != [] and t =~ ~r/UndefinedFunctionError|:undef\b|FunctionClauseError/ and Enum.any?(mods, &String.contains?(t, name(&1))) ->
+      level not in [:error, :critical, :alert, :emergency] ->
+        :ignore
+
+      t =~ ~r/BadFunctionError|:badfun\b|\{:badfun,|bad function/ ->
+        {:fatal, "stale closure (BadFunctionError)"}
+
+      t =~ ~r/KeyError|:badkey\b|\{:badkey,|key .* not found/ ->
+        {:fatal, "old state shape (KeyError)"}
+
+      t =~ ~r/BadStructError|:badstruct|BadMapError|:badmap\b/ ->
+        {:fatal, "old state shape (BadStruct/BadMap)"}
+
+      mods != [] and t =~ ~r/UndefinedFunctionError|:undef\b|FunctionClauseError/ and
+          Enum.any?(mods, &String.contains?(t, name(&1))) ->
         {:fatal, "reloaded module call failed (undef/function clause)"}
-      true -> :error
+
+      true ->
+        :error
     end
   end
 

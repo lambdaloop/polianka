@@ -6,10 +6,18 @@ defmodule Polianka.Jcode.Daemon.Procs do
 
   def wait(run, deadline, pidfile) do
     cond do
-      Daemon.alive?(run) -> {:ok, :launched}
-      System.monotonic_time(:millisecond) > deadline -> {:error, :daemon_start_timeout}
-      exited?(pidfile) -> {:error, :daemon_exited}
-      true -> Process.sleep(100); wait(run, deadline, pidfile)
+      Daemon.alive?(run) ->
+        {:ok, :launched}
+
+      System.monotonic_time(:millisecond) > deadline ->
+        {:error, :daemon_start_timeout}
+
+      exited?(pidfile) ->
+        {:error, :daemon_exited}
+
+      true ->
+        Process.sleep(100)
+        wait(run, deadline, pidfile)
     end
   end
 
@@ -26,23 +34,34 @@ defmodule Polianka.Jcode.Daemon.Procs do
   # their environment; the server is not in the bridge's process group.
   def procs(run) do
     want = "JCODE_RUNTIME_DIR=" <> run
-    for pid <- File.ls!("/proc"), String.match?(pid, ~r/^\d+$/),
+
+    for pid <- File.ls!("/proc"),
+        String.match?(pid, ~r/^\d+$/),
         {:ok, env} <- [File.read("/proc/#{pid}/environ")],
-        want in String.split(env, <<0>>), do: pid
+        want in String.split(env, <<0>>),
+        do: pid
   end
 
   def main_state(sock) do
     case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false], 1000) do
-      {:ok, s} -> :gen_tcp.close(s); :up
-      {:error, e} when e in [:enoent, :econnrefused] -> :down
-      _ -> :unknown
+      {:ok, s} ->
+        :gen_tcp.close(s)
+        :up
+
+      {:error, e} when e in [:enoent, :econnrefused] ->
+        :down
+
+      _ ->
+        :unknown
     end
   end
 
   @doc "Bridge processes of this run (cmdline has `api-bridge`)."
   def bridge_procs(run) do
-    for pid <- procs(run), {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
-        "api-bridge" in String.split(cmd, <<0>>), do: pid
+    for pid <- procs(run),
+        {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
+        "api-bridge" in String.split(cmd, <<0>>),
+        do: pid
   end
 
   def kill_procs(run, sig) do
@@ -77,11 +96,19 @@ defmodule Polianka.Jcode.Daemon.Procs do
   """
   def edge_procs(root, edge \\ Daemon.edge_id()) do
     root = Path.expand(root)
-    for pid <- File.ls!("/proc"), String.match?(pid, ~r/^\d+$/),
-        env = environ(pid), ("POLIANKA_EDGE=" <> edge) in env,
-        run = Enum.find_value(env, fn "JCODE_RUNTIME_DIR=" <> r -> r; _ -> nil end),
+
+    for pid <- File.ls!("/proc"),
+        String.match?(pid, ~r/^\d+$/),
+        env = environ(pid),
+        ("POLIANKA_EDGE=" <> edge) in env,
+        run =
+          Enum.find_value(env, fn
+            "JCODE_RUNTIME_DIR=" <> r -> r
+            _ -> nil
+          end),
         run != nil and inside?(Path.expand(run), root),
-        {:ok, st} <- [Bridge.start_time(pid)], do: {pid, run, st}
+        {:ok, st} <- [Bridge.start_time(pid)],
+        do: {pid, run, st}
   end
 
   def inside?(path, root), do: path == root or String.starts_with?(path, root <> "/")
@@ -116,14 +143,19 @@ defmodule Polianka.Jcode.Daemon.Procs do
   def kill_cgroup(run), do: Polianka.Safe.run(:daemon_kill_cgroup, fn -> do_kill_cgroup(run) end, [])
 
   def do_kill_cgroup(run) do
-    with {:ok, txt} <- File.read("/proc/self/cgroup"), dir when is_binary(dir) <- cgroup_target(run, txt), true <- File.dir?(dir) do
-      pids = case File.read(Path.join(dir, "cgroup.procs")) do
-        {:ok, b} -> String.split(b)
-        _ -> []
-      end
+    with {:ok, txt} <- File.read("/proc/self/cgroup"),
+         dir when is_binary(dir) <- cgroup_target(run, txt),
+         true <- File.dir?(dir) do
+      pids =
+        case File.read(Path.join(dir, "cgroup.procs")) do
+          {:ok, b} -> String.split(b)
+          _ -> []
+        end
 
       # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
-      if Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true, env: [])
+      if Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [],
+        do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true, env: [])
+
       File.rmdir(dir)
       pids
     else
@@ -143,20 +175,28 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   def norm_masks(l) do
-    for m <- l, is_binary(m), not String.starts_with?(m, "/run/user/"),
+    for m <- l,
+        is_binary(m),
+        not String.starts_with?(m, "/run/user/"),
         do: String.replace(m, ~r{/releases/[^/]+/}, "/releases/*/")
   end
 
   @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
   @doc "Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background jobs, servers."
   def child_procs(run) do
-    bridge = case File.read(Daemon.paths(run).pid) do
-      {:ok, b} -> b |> String.split() |> List.first()
-      _ -> nil
-    end
-    for pid <- procs(run), pid != bridge, {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
-        args = String.split(cmd, <<0>>, trim: true), args != [],
-        not Enum.any?(args, &(Path.basename(&1) in @infra)), do: {pid, Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)}
+    bridge =
+      case File.read(Daemon.paths(run).pid) do
+        {:ok, b} -> b |> String.split() |> List.first()
+        _ -> nil
+      end
+
+    for pid <- procs(run),
+        pid != bridge,
+        {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
+        args = String.split(cmd, <<0>>, trim: true),
+        args != [],
+        not Enum.any?(args, &(Path.basename(&1) in @infra)),
+        do: {pid, Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)}
   rescue
     _ -> []
   end
@@ -217,6 +257,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
 
   def cgroup_move(target) do
     msg = "polianka: daemon stays in the node's cgroup, cannot move into #{target}"
+
     "if mkdir -p #{shq(target)} 2>/dev/null && echo $$ > #{shq(Path.join(target, "cgroup.procs"))}; " <>
       "then :; else rmdir #{shq(target)} 2>/dev/null; echo #{shq(msg)} >&2; fi; "
   end

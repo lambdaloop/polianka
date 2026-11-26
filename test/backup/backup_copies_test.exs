@@ -13,7 +13,21 @@ defmodule Polianka.EventStore.BackupCopiesTest do
   end
 
   defp start(dir, extra) do
-    {:ok, pid} = EventStore.start_link(Keyword.merge([path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000], extra))
+    {:ok, pid} =
+      EventStore.start_link(
+        Keyword.merge(
+          [
+            path: Path.join(dir, "core.db"),
+            name: nil,
+            segment_ms: nil,
+            disk_ms: nil,
+            backup_hour: nil,
+            lock_wait: 2_000
+          ],
+          extra
+        )
+      )
+
     :ok = EventStore.await_ready(pid, 10_000)
     pid
   end
@@ -28,12 +42,22 @@ defmodule Polianka.EventStore.BackupCopiesTest do
   end
 
   test "five same-day copies keep only the newest 2 and that day's pick; older days keep one each" do
-    day = fn d, hours -> for h <- hours, do: copy(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0))) end
+    day = fn d, hours ->
+      for h <- hours, do: copy(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0)))
+    end
+
     all =
       day.(0, [3, 6, 9, 10, 11]) ++
         day.(1, [3, 15]) ++ day.(2, [3]) ++ day.(10, [3, 4]) ++ day.(12, [3]) ++ day.(60, [3])
+
     keep = Backup.keep(all, @now)
-    names = fn d, hs -> for h <- hs, do: "core-#{Calendar.strftime(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0)), "%Y%m%d%H%M")}.db.zst" end
+
+    names = fn d, hs ->
+      for h <- hs,
+          do:
+            "core-#{Calendar.strftime(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0)), "%Y%m%d%H%M")}.db.zst"
+    end
+
     assert Enum.all?(names.(0, [10, 11]), &(&1 in keep))
     assert names.(0, [3]) |> hd() |> then(&(&1 not in keep))
     assert hd(names.(1, [15])) in keep and hd(names.(1, [3])) not in keep
@@ -83,7 +107,11 @@ defmodule Polianka.EventStore.BackupCopiesTest do
             offsets <- list_of({integer(0..(60 * 24 * 60)), boolean()}, max_length: 60),
             max_runs: 200
           ) do
-      cs = offsets |> Enum.uniq_by(&elem(&1, 0)) |> Enum.map(fn {m, man} -> copy(NaiveDateTime.add(@now, -m * 60), man) end)
+      cs =
+        offsets
+        |> Enum.uniq_by(&elem(&1, 0))
+        |> Enum.map(fn {m, man} -> copy(NaiveDateTime.add(@now, -m * 60), man) end)
+
       keep = Backup.keep(cs, @now)
       sched = cs |> Enum.reject(& &1.manual) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime})
       assert MapSet.subset?(keep, MapSet.new(cs, & &1.file))
@@ -92,9 +120,11 @@ defmodule Polianka.EventStore.BackupCopiesTest do
       # each of the last 7 days that has a copy keeps one
       for d <- 0..6 do
         date = Date.add(~D[2026-03-20], -d)
+
         if Enum.any?(cs, &(NaiveDateTime.to_date(&1.stamp) == date)),
           do: assert(Enum.any?(cs, &(&1.file in keep and NaiveDateTime.to_date(&1.stamp) == date)))
       end
+
       # bounded: 2 + 7 + 4 + 5 manual
       assert MapSet.size(keep) <= 18
       # idempotent
@@ -102,10 +132,17 @@ defmodule Polianka.EventStore.BackupCopiesTest do
     end
   end
 
-  test "backup_now writes a compressed manual copy that verifies; a corrupt one is detected and moved aside", %{tmp_dir: dir} do
+  test "backup_now writes a compressed manual copy that verifies; a corrupt one is detected and moved aside", %{
+    tmp_dir: dir
+  } do
     bdir = Path.join(dir, "bk")
     s = start(Path.join(dir, "db"), backup_dir: bdir)
-    for i <- 1..5, do: {:ok, _} = EventStore.append(s, "t", Enum.map(1..100, &%{"type" => "a.x", "payload" => %{"i" => i, "j" => &1}}))
+
+    for i <- 1..5,
+        do:
+          {:ok, _} =
+            EventStore.append(s, "t", Enum.map(1..100, &%{"type" => "a.x", "payload" => %{"i" => i, "j" => &1}}))
+
     assert {:ok, %{file: file, tag: "manual", events: 500}} = EventStore.backup_now(s)
     assert file =~ ~r/core-\d{12}-manual\.db\.zst$/
     assert {:ok, raw} = Backup.verify_copy(file)

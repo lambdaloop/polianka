@@ -155,7 +155,12 @@ defmodule Polianka.Import do
     end
   end
 
-  defp event_row([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, payload], {evs, acc}, dropped, keep) do
+  defp event_row(
+         [rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, payload],
+         {evs, acc},
+         dropped,
+         keep
+       ) do
     cond do
       MapSet.member?(dropped, type) ->
         {evs, %{acc | skipped_dropped: acc.skipped_dropped + 1}}
@@ -235,7 +240,16 @@ defmodule Polianka.Import do
                 _ -> body
               end
 
-            data = %{"node" => node, "entry_id" => entry_id, "ord" => ord, "ts" => ts, "kind" => kind, "role" => role, "body" => body}
+            data = %{
+              "node" => node,
+              "entry_id" => entry_id,
+              "ord" => ord,
+              "ts" => ts,
+              "kind" => kind,
+              "role" => role,
+              "body" => body
+            }
+
             {"transcript_entry", "#{node}/#{entry_id}", node, data}
           end)
 

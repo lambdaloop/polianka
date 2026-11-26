@@ -53,10 +53,17 @@ defmodule PoliankaWeb.BlobController do
   @doc false
   def range([h], size) do
     case Regex.run(~r/\Abytes=\s*(\d*)-(\d*)\s*\z/, h) do
-      [_, "", ""] -> :full
-      [_, "", n] -> suffix(String.to_integer(n), size)
-      [_, a, b] -> span(String.to_integer(a), if(b == "", do: size - 1, else: min(String.to_integer(b), size - 1)), size)
-      nil -> :full
+      [_, "", ""] ->
+        :full
+
+      [_, "", n] ->
+        suffix(String.to_integer(n), size)
+
+      [_, a, b] ->
+        span(String.to_integer(a), if(b == "", do: size - 1, else: min(String.to_integer(b), size - 1)), size)
+
+      nil ->
+        :full
     end
   end
 
@@ -79,7 +86,7 @@ defmodule PoliankaWeb.BlobController do
 
   # the blob file is here, or fetched from the reporting edge (lazy blobs)
   defp ensure_local(sha) do
-    if Blobs.exists?(sha, store: store()), do: :ok, else: (with {:ok, _} <- get_or_fetch(sha), do: :ok)
+    if Blobs.exists?(sha, store: store()), do: :ok, else: with({:ok, _} <- get_or_fetch(sha), do: :ok)
   end
 
   # `text`: a markdown or text attachment as a readable page (markdown rendered, other text in
@@ -89,13 +96,17 @@ defmodule PoliankaWeb.BlobController do
   def derivative(conn, %{"sha" => sha, "kind" => "text"} = p) do
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} <- get_or_fetch(sha),
-         true <- String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
+         true <-
+           String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
       html = text_page(sha, bytes, p["name"])
 
       conn
       |> Plug.Conn.put_resp_header("cache-control", "private, max-age=3600")
       |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
-      |> Plug.Conn.put_resp_header("content-security-policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
+      |> Plug.Conn.put_resp_header(
+        "content-security-policy",
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+      )
       |> Plug.Conn.put_resp_content_type("text/html")
       |> Plug.Conn.send_resp(200, html)
     else
@@ -129,16 +140,37 @@ defmodule PoliankaWeb.BlobController do
   defp text_page(sha, bytes, name) do
     name = name |> to_string() |> String.slice(0, 200)
     cut = byte_size(bytes) > @text_cap
-    text = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
-    md = (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or String.downcase(Path.extname(name)) in [".md", ".markdown"]
+
+    text =
+      if cut,
+        do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(),
+        else: bytes
+
+    md =
+      (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or
+        String.downcase(Path.extname(name)) in [".md", ".markdown"]
+
     body = if md, do: elem(PoliankaWeb.SessionLive.Md.html(text), 1), else: ["<pre>", esc(text), "</pre>"]
     title = esc(if name == "", do: String.slice(sha, 0, 12), else: name)
 
     [
       "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
-      "<title>", title, "</title><style>", @text_css, "</style></head><body><header><b>", title, "</b> <a href=\"/blob/", sha,
-      "\" download=\"", title, "\">download</a></header><main class=\"", if(md, do: "md", else: "txt"), "\">", body,
-      if(cut, do: "<p class=\"cut\">… cut at 2 MB, download for the rest</p>", else: ""), "</main></body></html>"
+      "<title>",
+      title,
+      "</title><style>",
+      @text_css,
+      "</style></head><body><header><b>",
+      title,
+      "</b> <a href=\"/blob/",
+      sha,
+      "\" download=\"",
+      title,
+      "\">download</a></header><main class=\"",
+      if(md, do: "md", else: "txt"),
+      "\">",
+      body,
+      if(cut, do: "<p class=\"cut\">… cut at 2 MB, download for the rest</p>", else: ""),
+      "</main></body></html>"
     ]
   end
 
@@ -149,7 +181,8 @@ defmodule PoliankaWeb.BlobController do
   defp disposition(conn, mime, sha) do
     if mime in @inline,
       do: conn,
-      else: Plug.Conn.put_resp_header(conn, "content-disposition", ~s(attachment; filename="#{String.slice(sha, 0, 12)}"))
+      else:
+        Plug.Conn.put_resp_header(conn, "content-disposition", ~s(attachment; filename="#{String.slice(sha, 0, 12)}"))
   end
 
   # Lazy blobs (§9): an edge event may reference `{sha256, size}` without uploading the bytes.
@@ -160,9 +193,14 @@ defmodule PoliankaWeb.BlobController do
   def get_or_fetch(sha) do
     with {:error, _} = miss <- Blobs.get(sha, store: store()) do
       core = Polianka.EdgeLink.Hub.core()
+
       with pid when pid != nil <- GenServer.whereis(core),
            [_ | _] = edges <- Polianka.EdgeLink.Core.blob_sources(sha, core),
-           true <- Enum.any?(edges, &match?({:ok, _}, Polianka.EdgeLink.Core.fetch_blob(&1, sha, core: core, timeout: @fetch_ms))) do
+           true <-
+             Enum.any?(
+               edges,
+               &match?({:ok, _}, Polianka.EdgeLink.Core.fetch_blob(&1, sha, core: core, timeout: @fetch_ms))
+             ) do
         Blobs.get(sha, store: store())
       else
         _ -> miss
@@ -201,8 +239,10 @@ defmodule PoliankaWeb.BlobController do
   def sniff(<<_::binary-4, "ftyp", _::binary>>), do: "video/mp4"
   def sniff(<<0x1A, 0x45, 0xDF, 0xA3, _::binary>>), do: "video/webm"
   def sniff(<<"%PDF", _::binary>>), do: "application/pdf"
+
   def sniff(bin) when is_binary(bin) do
     head = binary_part(bin, 0, min(byte_size(bin), 512))
+
     cond do
       String.starts_with?(String.trim_leading(head), "<svg") -> "application/octet-stream"
       String.valid?(head) -> "text/plain"

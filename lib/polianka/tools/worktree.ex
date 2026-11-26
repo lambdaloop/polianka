@@ -56,37 +56,67 @@ defmodule Polianka.Tools.Worktree do
 
   # ------------------------------------------------------------------ tool cases (root.ts)
 
-  defp manager?(ctx), do: ctx[:role] in ["manager", "root"] or (ctx[:root_sid] != nil and ctx[:root_sid] == ctx.session_id)
+  defp manager?(ctx),
+    do: ctx[:role] in ["manager", "root"] or (ctx[:root_sid] != nil and ctx[:root_sid] == ctx.session_id)
 
   defp hub_git(ctx, args) do
     unless manager?(ctx), do: Util.fail("refused", "hub_git is the manager's tool; sessions use hub_worktree")
     op = to_string(args["op"] || "read")
 
     case op do
-      "read" -> {GitTool.git_read(ctx, List.wrap(args["args"]) |> Enum.map(&to_string/1)), %{}}
-      "apply" -> {GitTool.git_apply(ctx, Util.s(args["worktree"]), Util.s(args["patch"])), %{}}
+      "read" ->
+        {GitTool.git_read(ctx, List.wrap(args["args"]) |> Enum.map(&to_string/1)), %{}}
+
+      "apply" ->
+        {GitTool.git_apply(ctx, Util.s(args["worktree"]), Util.s(args["patch"])), %{}}
+
       "commit" ->
         w = Trees.git_must(ctx, Util.s(args["worktree"]))
         r = Changes.commit(ctx, w["name"], args["message"], nil)
+
         {if(r.sha,
-            do: "Committed #{Util.short(r.sha)} on #{w["name"]} (#{r.diff_files} files, #{r.diff_lines} lines vs base). Next: hub_git{op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}.",
-            else: "Nothing to commit in #{w["name"]}."), %{}}
+           do:
+             "Committed #{Util.short(r.sha)} on #{w["name"]} (#{r.diff_files} files, #{r.diff_lines} lines vs base). Next: hub_git{op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}.",
+           else: "Nothing to commit in #{w["name"]}."
+         ), %{}}
+
       "land" ->
         w = Trees.git_must(ctx, Util.s(args["worktree"]))
         r = Land.land(ctx, w["name"], args["tests"], args["check"], nil)
+
         {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
          %{"sha" => r.sha, "main" => r.main}}
+
       "merge" ->
-        r = MergeLoop.merge(ctx, %{from: Util.s(args["from"]), into: Util.s(args["into"]), strategy: args["strategy"], message: args["message"], tests: args["tests"], check: args["check"], repo: args["repo"], node: nil})
+        r =
+          MergeLoop.merge(ctx, %{
+            from: Util.s(args["from"]),
+            into: Util.s(args["into"]),
+            strategy: args["strategy"],
+            message: args["message"],
+            tests: args["tests"],
+            check: args["check"],
+            repo: args["repo"],
+            node: nil
+          })
+
         if r.noop do
-          {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).", %{"sha" => r.sha, "noop" => true}}
+          {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).",
+           %{"sha" => r.sha, "noop" => true}}
         else
-          where = if r.checked_out_at, do: " (checked out at #{r.checked_out_at}; fast-forwarded there, its edits kept)", else: ""
+          where =
+            if r.checked_out_at,
+              do: " (checked out at #{r.checked_out_at}; fast-forwarded there, its edits kept)",
+              else: ""
+
           next = if r.main, do: " It is on #{r.into}: deploy it with hub_action deploy #{Util.short(r.sha)}.", else: ""
+
           {"Merged #{r.from} into #{r.into} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{where}.#{next}",
            %{"sha" => r.sha, "noop" => false}}
         end
-      _ -> Util.fail("invalid_args", "op: read|apply|commit|land|merge")
+
+      _ ->
+        Util.fail("invalid_args", "op: read|apply|commit|land|merge")
     end
   end
 
@@ -110,8 +140,18 @@ defmodule Polianka.Tools.Worktree do
   defp wt_create(ctx, args, sid) do
     cwd = ctx[:cwd] || File.cwd!()
     dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
-    w = Lifecycle.create(ctx, %{name: Util.s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
+
+    w =
+      Lifecycle.create(ctx, %{
+        name: Util.s(args["name"]),
+        base: args["base"],
+        purpose: args["purpose"],
+        owner: sid,
+        cwd: dir
+      })
+
     path = w["path"]
+
     {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{Util.short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules, deps and hub/.pixi are linked.#{if w["seeding"], do: " _build is being seeded from a prebuilt build in the background (a few seconds): wait until #{path}/_build/.polianka-seeding is gone before mix compile/test.", else: ""}#{Changes.based_text(w["based_on"])} Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
      w}
   end
@@ -121,20 +161,31 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, name)
     r = Changes.commit(ctx, name, args["message"], sid)
     skip = if r.skipped == [], do: "", else: " Left out untracked tool dirs: #{Enum.join(r.skipped, ", ")}."
-    {if(r.sha, do: "Committed #{Util.short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}.") <> skip <> Changes.overlap_text(r.overlaps), Util.smap(r)}
+
+    {if(r.sha,
+       do: "Committed #{Util.short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).",
+       else: "Nothing to commit in #{name}."
+     ) <> skip <> Changes.overlap_text(r.overlaps), Util.smap(r)}
   end
 
   defp wt_diff(ctx, args, _sid) do
     r = Changes.diff(ctx, Util.s(args["name"]), args["base"])
+
     {"#{r.files} files, #{r.lines} lines#{if r.truncated, do: " (truncated; full diff at #{r.path})", else: ""}\n#{r.text}",
      %{"files" => r.files, "lines" => r.lines, "truncated" => r.truncated, "path" => r.path}}
   end
 
   defp wt_list(ctx, _args, _sid) do
     xs = Changes.list(ctx)
+
     text =
-      if xs == [], do: "no worktrees",
-        else: Enum.map_join(xs, "\n", fn w -> "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["state"], do: " · #{w["state"]}", else: ""}#{if w["present"], do: "", else: " · missing"}" end)
+      if xs == [],
+        do: "no worktrees",
+        else:
+          Enum.map_join(xs, "\n", fn w ->
+            "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["state"], do: " · #{w["state"]}", else: ""}#{if w["present"], do: "", else: " · missing"}"
+          end)
+
     {text, %{"worktrees" => xs}}
   end
 
@@ -143,6 +194,7 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, name)
     r = Land.land(ctx, name, args["tests"], args["check"], sid)
     if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
+
     {"Landed #{name} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{Util.short(r.sha)}); say it is landed in your report.",
      Util.smap(r)}
   end
@@ -150,16 +202,35 @@ defmodule Polianka.Tools.Worktree do
   defp wt_adopt(ctx, args, sid) do
     r = Land.adopt(ctx, %{name: Util.s(args["name"]), purpose: args["purpose"], owner: sid, cwd: args["cwd"]})
     w = r.w
+
     {"Adopted the release checkout's uncommitted work into #{w["name"]} (a new tree at #{w["path"]} on #{w["branch"]}, base #{Util.short(w["base_commit"])}): #{if r.tracked, do: "tracked diff applied", else: "no tracked diff"}, #{length(r.untracked)} untracked file#{Util.pl(length(r.untracked))} copied. The release checkout is unchanged. Commit there with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}.",
      w |> Map.put("untracked", r.untracked) |> Map.put("tracked", r.tracked)}
   end
 
   defp wt_merge(ctx, args, sid) do
     into = Util.s(args["into"] || args["name"])
-    w = Enum.find(Trees.load(ctx), &(&1["name"] == into or &1["branch"] == into)) ||
-          Util.fail("refused", "into must be one of your worktrees (name or branch), e.g. hub_worktree{op:\"merge\", from:\"main\", into:\"<worktree>\"}; merging into main is hub_worktree{op:\"land\"}, other targets are the manager's hub_git merge")
+
+    w =
+      Enum.find(Trees.load(ctx), &(&1["name"] == into or &1["branch"] == into)) ||
+        Util.fail(
+          "refused",
+          "into must be one of your worktrees (name or branch), e.g. hub_worktree{op:\"merge\", from:\"main\", into:\"<worktree>\"}; merging into main is hub_worktree{op:\"land\"}, other targets are the manager's hub_git merge"
+        )
+
     mine(ctx, w["name"])
-    r = MergeLoop.merge(ctx, %{from: Util.s(args["from"]), into: w["name"], strategy: args["strategy"], message: args["message"], tests: args["tests"], check: args["check"], repo: nil, node: sid})
+
+    r =
+      MergeLoop.merge(ctx, %{
+        from: Util.s(args["from"]),
+        into: w["name"],
+        strategy: args["strategy"],
+        message: args["message"],
+        tests: args["tests"],
+        check: args["check"],
+        repo: nil,
+        node: sid
+      })
+
     if r.noop do
       {"#{w["name"]} already contains #{r.from}: nothing to merge.", Util.smap(r)}
     else
@@ -177,6 +248,7 @@ defmodule Polianka.Tools.Worktree do
     name = Util.s(args["name"])
     mine(ctx, name)
     r = Lifecycle.remove(ctx, name, false, sid, args["reason"])
+
     if r.removed do
       {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.", Util.smap(r)}
     else
@@ -185,12 +257,14 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
-
   defp mine(ctx, name) do
     w = Trees.must(ctx, name)
     o = w["owner"]
-    ok = manager?(ctx) or o in [nil, ctx.session_id] or o in List.wrap(ctx[:lineage]) or
-           (is_function(ctx[:descendant?], 1) and ctx.descendant?.(o) == true)
+
+    ok =
+      manager?(ctx) or o in [nil, ctx.session_id] or o in List.wrap(ctx[:lineage]) or
+        (is_function(ctx[:descendant?], 1) and ctx.descendant?.(o) == true)
+
     unless ok, do: Util.fail("refused", "worktree #{name} belongs to #{o}")
     w
   end

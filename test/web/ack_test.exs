@@ -7,7 +7,15 @@ defmodule PoliankaWeb.AckTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule Fake do
-    def models(_), do: {:ok, %{models: [%{"provider" => "openai", "id" => "gpt-5", "name" => "GPT-5"}], default: "openai/gpt-5", default_thinking: "high"}}
+    def models(_),
+      do:
+        {:ok,
+         %{
+           models: [%{"provider" => "openai", "id" => "gpt-5", "name" => "GPT-5"}],
+           default: "openai/gpt-5",
+           default_thinking: "high"
+         }}
+
     def set_model(_, _, _), do: {:ok, "c1"}
     def adopt(_, _), do: {:ok, "c3"}
     def set_access(_, _, _), do: {:ok, "c"}
@@ -18,9 +26,16 @@ defmodule PoliankaWeb.AckTest do
     on_mount PoliankaWeb.Ack
 
     def mount(_p, _s, socket),
-      do: {:ok, assign(socket, flash_msg: nil, node: %{id: "n_1", name: "w", model: "anthropic/claude-opus-4", thinking: "medium", status: "idle"})}
+      do:
+        {:ok,
+         assign(socket,
+           flash_msg: nil,
+           node: %{id: "n_1", name: "w", model: "anthropic/claude-opus-4", thinking: "medium", status: "idle"}
+         )}
 
-    def handle_event("say", _p, socket), do: {:noreply, socket |> assign(flash_msg: "Kept.") |> put_flash(:info, "grant sent")}
+    def handle_event("say", _p, socket),
+      do: {:noreply, socket |> assign(flash_msg: "Kept.") |> put_flash(:info, "grant sent")}
+
     def handle_info({:node, n}, socket), do: {:noreply, assign(socket, node: n)}
     def handle_info(_, socket), do: {:noreply, socket}
 
@@ -37,9 +52,15 @@ defmodule PoliankaWeb.AckTest do
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     :ok
@@ -89,6 +110,7 @@ defmodule PoliankaWeb.AckTest do
 
     assert eventually(fn ->
              h = render(v)
+
              not Enum.any?(["Kept.", "grant sent", "adopted (sent)"], &(h =~ &1)) and
                not has_element?(v, "#ae", "sent") and
                not has_element?(v, "#mstate-n_1", "✓")

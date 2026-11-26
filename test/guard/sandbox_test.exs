@@ -8,18 +8,36 @@ defmodule Polianka.SandboxTest do
     base = Polianka.Guard.Paths.os_realpath(base)
     home = Path.join(base, "home")
     repo = Path.join(base, "repo")
-    for d <- [home, Path.join(home, ".config/polianka"), repo, Path.join(repo, "dev/topics"), Path.join(repo, "src")], do: File.mkdir_p!(d)
+
+    for d <- [home, Path.join(home, ".config/polianka"), repo, Path.join(repo, "dev/topics"), Path.join(repo, "src")],
+        do: File.mkdir_p!(d)
+
     # the jcode home is a symlink (the S11 gotcha)
     real_jh = Path.join(base, "elsewhere/jhome")
     File.mkdir_p!(real_jh)
     File.ln_s!(real_jh, Path.join(home, ".jh"))
     on_exit(fn -> File.rm_rf(base) end)
     l = %{base: base, home: home, repo: repo, real_jh: real_jh}
+
     mk = fn extra ->
-      Sandbox.build(Map.merge(%{session: "s_1", access: %{write: [], data_write: [], commit: false}, repo: repo, cwd: repo,
-                                private_tmp: Path.join(base, "ptmp"), home: home, config_dir: Path.join(home, ".config/polianka"),
-                                host_rw: [Path.join(home, ".jh")], argv: ["jcode", "api-bridge"]}, extra))
+      Sandbox.build(
+        Map.merge(
+          %{
+            session: "s_1",
+            access: %{write: [], data_write: [], commit: false},
+            repo: repo,
+            cwd: repo,
+            private_tmp: Path.join(base, "ptmp"),
+            home: home,
+            config_dir: Path.join(home, ".config/polianka"),
+            host_rw: [Path.join(home, ".jh")],
+            argv: ["jcode", "api-bridge"]
+          },
+          extra
+        )
+      )
     end
+
     {:ok, l: l, mk: mk}
   end
 
@@ -75,7 +93,11 @@ defmodule Polianka.SandboxTest do
     File.mkdir_p!(Path.join(l.repo, ".pi/polianka"))
     assert Path.join(l.repo, ".pi") in mk.(%{access: acc(%{write: ["**"]})}).ro_overlays
     # unless the session's home lives there
-    refute Path.join(l.repo, ".pi") in mk.(%{access: acc(%{write: ["**"]}), host_rw: [Path.join(l.repo, ".pi/sessions/s_1")]}).ro_overlays
+    refute Path.join(l.repo, ".pi") in mk.(%{
+             access: acc(%{write: ["**"]}),
+             host_rw: [Path.join(l.repo, ".pi/sessions/s_1")]
+           }).ro_overlays
+
     assert n.inputs.access["write"] == ["src/calib/**", "README.md", "notebooks/new.ipynb"]
     assert n.argv_sha != mk.(%{}).argv_sha
   end
@@ -99,13 +121,19 @@ defmodule Polianka.SandboxTest do
   end
 
   @tag :bwrap
-  test "bwrap run: write path and scratch writable, rest of the checkout and dev/ read-only, token masked", %{l: l, mk: mk} do
+  test "bwrap run: write path and scratch writable, rest of the checkout and dev/ read-only, token masked", %{
+    l: l,
+    mk: mk
+  } do
     if Sandbox.probe(l.repo).ok do
       File.mkdir_p!(Path.join(l.repo, "src/ok"))
       scratch = Path.join(l.repo, "dev/sessions/me")
       File.write!(Path.join(l.home, ".config/polianka/token"), "SECRET")
-      sh = "touch '#{scratch}/r.json' && touch '#{l.repo}/src/ok/yes' && (touch '#{l.repo}/src/bad' 2>/dev/null && echo WROTE || echo RO) " <>
-           "&& (touch '#{l.repo}/dev/x' 2>/dev/null && echo DEVW || echo DEVRO) && cat '#{l.home}/.config/polianka/token' 2>&1 | head -1"
+
+      sh =
+        "touch '#{scratch}/r.json' && touch '#{l.repo}/src/ok/yes' && (touch '#{l.repo}/src/bad' 2>/dev/null && echo WROTE || echo RO) " <>
+          "&& (touch '#{l.repo}/dev/x' 2>/dev/null && echo DEVW || echo DEVRO) && cat '#{l.home}/.config/polianka/token' 2>&1 | head -1"
+
       s = mk.(%{access: acc(%{write: ["src/ok/**"]}), scratch_dir: scratch, argv: ["sh", "-c", sh]})
       for d <- s.mkdir, do: File.mkdir_p!(d)
       {out, 0} = System.cmd(hd(s.argv), tl(s.argv), stderr_to_stdout: true)
@@ -119,10 +147,17 @@ defmodule Polianka.SandboxTest do
   test "network off, credential masks, landlock wrapper and egress prelude", %{l: l, mk: mk} do
     for d <- [".ssh", ".config/gh"], do: File.mkdir_p!(Path.join(l.home, d))
     File.write!(Path.join(l.home, ".netrc"), "x")
-    s = mk.(%{access: acc(%{write: [Path.join(l.repo, "src") <> "/**"], data_write: [Path.join(l.base, "data") <> "/**"]}),
-              user_home: l.home, landlock: "/opt/polianka-exec",
-              net_args: ["--unshare-net", "--bind", "/r/egress.sock", "/r/egress.sock"],
-              net_env: %{"HTTPS_PROXY" => "http://127.0.0.1:18080"}, prelude: "socat x y & exec \"$@\""})
+
+    s =
+      mk.(%{
+        access: acc(%{write: [Path.join(l.repo, "src") <> "/**"], data_write: [Path.join(l.base, "data") <> "/**"]}),
+        user_home: l.home,
+        landlock: "/opt/polianka-exec",
+        net_args: ["--unshare-net", "--bind", "/r/egress.sock", "/r/egress.sock"],
+        net_env: %{"HTTPS_PROXY" => "http://127.0.0.1:18080"},
+        prelude: "socat x y & exec \"$@\""
+      })
+
     a = s.argv
     refute "--share-net" in s.flags
     assert "--unshare-net" in s.flags
@@ -152,8 +187,12 @@ defmodule Polianka.SandboxTest do
     binds = for {"--bind", n} <- Enum.zip(a, Enum.drop(a, 1) |> Enum.with_index()), do: n
     ti = Enum.find_index(a, &(&1 == "/tmp")) - 2
     assert Enum.slice(a, ti, 3) == ["--bind", Path.join(l.base, "ptmp"), "/tmp"]
-    for {p, idx} <- binds, String.starts_with?(p, "/tmp/"), Enum.at(a, idx + 2) == p,
+
+    for {p, idx} <- binds,
+        String.starts_with?(p, "/tmp/"),
+        Enum.at(a, idx + 2) == p,
         do: assert(idx > ti, "#{p} bound after /tmp")
+
     assert Enum.at(a, Enum.find_index(a, &(&1 == "TMPDIR")) + 1) == "/tmp"
     assert s.effective.tmp == %{host: Path.join(l.base, "ptmp"), inside: "/tmp"}
   end
@@ -166,6 +205,7 @@ defmodule Polianka.SandboxTest do
     assert Polianka.Broker.Glue.map_tmp("/data/x", t) == "/data/x"
     assert Polianka.Broker.Glue.map_tmp("/tmp/x", nil) == "/tmp/x"
   end
+
   test "an unreadable ancestor .git (root-owned 0500 /groups/.git) is no repo: never bound", %{l: l, mk: mk} do
     outside = Path.join(l.base, "groups")
     data = Path.join(outside, "lab/mouse")

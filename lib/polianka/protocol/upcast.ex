@@ -62,7 +62,9 @@ defmodule Polianka.Protocol.Upcast do
 
   defp pause_actor(p) do
     p
-    |> then(fn p -> if Map.get(p, "actor") in @actors or not Map.has_key?(p, "actor"), do: p, else: Map.put(p, "actor", "auto") end)
+    |> then(fn p ->
+      if Map.get(p, "actor") in @actors or not Map.has_key?(p, "actor"), do: p, else: Map.put(p, "actor", "auto")
+    end)
     |> then(fn p -> if Map.get(p, "via") in @vias or not Map.has_key?(p, "via"), do: p, else: Map.delete(p, "via") end)
   end
 

@@ -36,7 +36,14 @@ defmodule PoliankaWeb.ToolCardController do
   end
 
   defp args_of(%{} = a), do: a
-  defp args_of(s) when is_binary(s), do: (case JSON.decode(s) do {:ok, %{} = a} -> a; _ -> %{} end)
+
+  defp args_of(s) when is_binary(s),
+    do:
+      (case JSON.decode(s) do
+         {:ok, %{} = a} -> a
+         _ -> %{}
+       end)
+
   defp args_of(_), do: %{}
 
   @doc false
@@ -64,47 +71,96 @@ defmodule PoliankaWeb.ToolCardController do
   def card(name, nid, a, out, res) when name in ["hub_send", "contact_parent"] do
     tid = topic(nid)
     to = if name == "contact_parent", do: parent_of(tid, nid), else: target(tid, nid, a["to"])
-    label = if name == "contact_parent", do: "to parent" <> if(a["reason"], do: " · #{a["reason"]}", else: ""), else: "message"
+
+    label =
+      if name == "contact_parent",
+        do: "to parent" <> if(a["reason"], do: " · #{a["reason"]}", else: ""),
+        else: "message"
+
     msg = a["message"] || a["text"] || ""
 
-    wrap(name, session_bar(to, a["to"], label) <>
-      kv(Enum.reject([{"as", a["as"]}, {"reason", a["reason"]}], fn {_, v} -> v in [nil, ""] end)) <>
-      ~s(<div class="sc-task"><div class="md">#{md(msg)}</div></div>) <> result(out, res))
+    wrap(
+      name,
+      session_bar(to, a["to"], label) <>
+        kv(Enum.reject([{"as", a["as"]}, {"reason", a["reason"]}], fn {_, v} -> v in [nil, ""] end)) <>
+        ~s(<div class="sc-task"><div class="md">#{md(msg)}</div></div>) <> result(out, res)
+    )
   end
 
   def card("hub_action", nid, a, out, res) do
     tid = topic(nid)
-    run = case Regex.run(~r/\bact_[A-Za-z0-9]+/, out) do [r] -> r; _ -> nil end
-    rows = Enum.reject([{"action", a["name"] || a["action"]}, {"run", run}, {"args", fmt(Map.drop(a, ["name", "action", "intent"]))}], fn {_, v} -> v in [nil, "", "{}"] end)
+
+    run =
+      case Regex.run(~r/\bact_[A-Za-z0-9]+/, out) do
+        [r] -> r
+        _ -> nil
+      end
+
+    rows =
+      Enum.reject(
+        [{"action", a["name"] || a["action"]}, {"run", run}, {"args", fmt(Map.drop(a, ["name", "action", "intent"]))}],
+        fn {_, v} -> v in [nil, "", "{}"] end
+      )
+
     link = action_link(tid, a)
 
-    wrap("hub_action", ~s(<div class="acc-head"><span class="acc-icon">⚙</span>#{link}#{x()}</div>) <> kv(rows) <> result(out, res))
+    wrap(
+      "hub_action",
+      ~s(<div class="acc-head"><span class="acc-icon">⚙</span>#{link}#{x()}</div>) <> kv(rows) <> result(out, res)
+    )
   end
 
   defp spawn_fallback(head, a, out, res) do
     rows =
-      [{"mode", a["mode"]}, {"role", a["role"]}, {"model", a["model"]}, {"thinking", a["thinking"]},
-       {"access", fmt(a["access"])}, {"cwd", a["cwd"]}]
+      [
+        {"mode", a["mode"]},
+        {"role", a["role"]},
+        {"model", a["model"]},
+        {"thinking", a["thinking"]},
+        {"access", fmt(a["access"])},
+        {"cwd", a["cwd"]}
+      ]
       |> Enum.reject(fn {_, v} -> v in [nil, ""] end)
 
     done = List.wrap(a["done_when"]) |> Enum.map(&to_string/1)
 
-    wrap("hub_spawn", head <>
-      ~s(<div class="sc-task" data-sc-task><div class="md">#{md(a["task"] || a["prompt"] || "")}</div></div>) <>
-      if(done != [], do: ~s(<div class="pa-h">Done when</div><ul class="pa-check">) <> Enum.map_join(done, "", &~s(<li><span class="pa-box">☐</span><span>#{esc(&1)}</span></li>)) <> "</ul>", else: "") <>
-      kv(rows) <> result(out, res))
+    wrap(
+      "hub_spawn",
+      head <>
+        ~s(<div class="sc-task" data-sc-task><div class="md">#{md(a["task"] || a["prompt"] || "")}</div></div>) <>
+        if(done != [],
+          do:
+            ~s(<div class="pa-h">Done when</div><ul class="pa-check">) <>
+              Enum.map_join(done, "", &~s(<li><span class="pa-box">☐</span><span>#{esc(&1)}</span></li>)) <> "</ul>",
+          else: ""
+        ) <>
+        kv(rows) <> result(out, res)
+    )
   end
 
   defp action_link(tid, a) do
-    if tid, do: ~s(<a class="acc-name" href="/t/#{esc(tid)}">#{esc(a["name"] || a["action"] || "action")}</a>), else: esc(a["name"] || "action")
+    if tid,
+      do: ~s(<a class="acc-name" href="/t/#{esc(tid)}">#{esc(a["name"] || a["action"] || "action")}</a>),
+      else: esc(a["name"] || "action")
   end
 
   # ---------------------------------------------------------------- lookups
 
-  defp topic(nid), do: (case Read.topic_of(nid) do {:ok, t} -> t; _ -> nil end)
+  defp topic(nid),
+    do:
+      (case Read.topic_of(nid) do
+         {:ok, t} -> t
+         _ -> nil
+       end)
 
   defp sessions(nil), do: []
-  defp sessions(tid), do: (case Read.table(tid, "sessions") do {:ok, l} when is_list(l) -> l; _ -> [] end)
+
+  defp sessions(tid),
+    do:
+      (case Read.table(tid, "sessions") do
+         {:ok, l} when is_list(l) -> l
+         _ -> []
+       end)
 
   @doc false
   def spawned(tid, a, out) do
@@ -141,6 +197,7 @@ defmodule PoliankaWeb.ToolCardController do
         l
         |> Enum.filter(fn r ->
           ac = dec(r["access"])
+
           to_string(r["irreversible_class"]) == "access" and is_map(ac) and ac["op"] == "start" and
             (ac["session"] == sid or r["session"] == sid or get_in(ac, ["proposal", "session"]) == sid)
         end)
@@ -152,28 +209,45 @@ defmodule PoliankaWeb.ToolCardController do
   end
 
   defp dec(%{} = m), do: m
-  defp dec(s) when is_binary(s), do: (case JSON.decode(s) do {:ok, m} -> m; _ -> nil end)
+
+  defp dec(s) when is_binary(s),
+    do:
+      (case JSON.decode(s) do
+         {:ok, m} -> m
+         _ -> nil
+       end)
+
   defp dec(_), do: nil
 
   # ---------------------------------------------------------------- html
 
   defp wrap(name, inner), do: ~s(<div class="sc-pop tc-card pcard" data-tool-card="#{name}">#{inner}</div>)
-  defp x, do: "<button type=\"button\" class=\"sc-x\" data-sc-close aria-label=\"Close\" title=\"Close (Esc)\">✕</button>"
+
+  defp x,
+    do: "<button type=\"button\" class=\"sc-x\" data-sc-close aria-label=\"Close\" title=\"Close (Esc)\">✕</button>"
 
   defp session_bar(nil, name, label),
-    do: ~s(<div class="acc-head"><span class="acc-icon">◈</span><span class="acc-name">#{esc(name || "session")}</span><span class="chip">#{esc(label)}</span><span class="small muted">no session row yet</span>#{x()}</div>)
+    do:
+      ~s(<div class="acc-head"><span class="acc-icon">◈</span><span class="acc-name">#{esc(name || "session")}</span><span class="chip">#{esc(label)}</span><span class="small muted">no session row yet</span>#{x()}</div>)
 
   defp session_bar(s, _name, label) do
     meta = [s["status"], s["model"], s["mode"]] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
+
     ~s(<div class="acc-head"><span class="acc-icon">◈</span><a class="acc-name" href="/n/#{esc(s["id"])}" data-tc-session>#{esc(s["name"] || s["id"])}</a><span class="chip">#{esc(label)}</span><span class="small muted">#{esc(meta)}</span>#{x()}</div>)
   end
 
   defp kv([]), do: ""
-  defp kv(rows), do: ~s(<ul class="pdf-fields">) <> Enum.map_join(rows, "", fn {k, v} -> ~s(<li><span class="pa-k">#{esc(k)}</span> #{esc(v)}</li>) end) <> "</ul>"
+
+  defp kv(rows),
+    do:
+      ~s(<ul class="pdf-fields">) <>
+        Enum.map_join(rows, "", fn {k, v} -> ~s(<li><span class="pa-k">#{esc(k)}</span> #{esc(v)}</li>) end) <> "</ul>"
 
   defp result("", nil), do: ~s(<div class="small muted">no result yet</div>)
+
   defp result(out, res) do
     err = res && get_in(res, ["body", "tool", "is_error"])
+
     ~s(<details class="tc-res#{if err, do: " err", else: ""}"><summary>Result#{if err, do: " (error)", else: ""}</summary><pre class="tres">#{esc(out)}</pre></details>)
   end
 
@@ -181,6 +255,8 @@ defmodule PoliankaWeb.ToolCardController do
   defp fmt(v) when is_binary(v), do: v
   defp fmt(v), do: JSON.encode!(v)
 
-  defp md(t), do: t |> to_string() |> PoliankaWeb.SessionLive.Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+  defp md(t),
+    do: t |> to_string() |> PoliankaWeb.SessionLive.Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+
   defp esc(v), do: v |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end

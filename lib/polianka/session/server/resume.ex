@@ -23,8 +23,11 @@ defmodule Polianka.Session.Server.Resume do
   def queue_resume(d, saved) do
     lost = lost_bg(saved)
     d = %{d | bg: MapSet.new()} |> Map.put(:bg_names, %{})
+
     case resume_note(saved["working"] == true, lost, saved["interrupted"]) do
-      nil -> d
+      nil ->
+        d
+
       text ->
         text = relaunch_text(text, saved["relaunch"])
         Metrics.event(d.id, :resume_queued, %{lost: length(lost)})
@@ -39,8 +42,11 @@ defmodule Polianka.Session.Server.Resume do
 
   @doc false
   def relaunch_text(text, why) when is_binary(why) do
-    String.replace(text, "Your jcode daemon was restarted mid-turn; that turn was cut off.",
-      "Your sandbox was relaunched to apply #{why}; your turn was cut off there and the new access is in effect now.")
+    String.replace(
+      text,
+      "Your jcode daemon was restarted mid-turn; that turn was cut off.",
+      "Your sandbox was relaunched to apply #{why}; your turn was cut off there and the new access is in effect now."
+    )
   end
 
   def relaunch_text(text, _), do: text
@@ -48,25 +54,55 @@ defmodule Polianka.Session.Server.Resume do
   @doc false
   def reconcile_event(d, saved, how) do
     if how == :launched and saved["jsid"] != nil,
-      do: %{"ev" => "subagent_reconcile", "id" => "#{d.jsid}:reconcile:#{d.turns}:#{System.system_time(:millisecond)}",
-            "live" => [], "reason" => "jcode daemon restarted", "at" => DateTime.utc_now() |> DateTime.to_iso8601()}
+      do: %{
+        "ev" => "subagent_reconcile",
+        "id" => "#{d.jsid}:reconcile:#{d.turns}:#{System.system_time(:millisecond)}",
+        "live" => [],
+        "reason" => "jcode daemon restarted",
+        "at" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
   end
 
   @doc false
   def lost_bg(saved) do
     names = saved["bg_names"] || %{}
-    for(t <- saved["bg"] || [], is_binary(t), do: (case names[t] do n when is_binary(n) and n != "" -> n; _ -> t end))
-    |> Enum.uniq() |> Enum.take(12)
+
+    for(
+      t <- saved["bg"] || [],
+      is_binary(t),
+      do:
+        case names[t] do
+          n when is_binary(n) and n != "" -> n
+          _ -> t
+        end
+    )
+    |> Enum.uniq()
+    |> Enum.take(12)
   end
 
   @doc false
   def resume_note(working?, lost, interrupted \\ nil, _dirty \\ []) do
-    tool = case interrupted do %{"tool" => t} when is_binary(t) and t != "" -> t; _ -> nil end
+    tool =
+      case interrupted do
+        %{"tool" => t} when is_binary(t) and t != "" -> t
+        _ -> nil
+      end
+
     parts =
-      [if(working?, do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."),
-       if(working? and tool, do: "It stopped during a `#{tool}` call whose result was lost; check its effect before running it again."),
-       if(lost != [], do: "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly.")]
+      [
+        if(working?,
+          do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."
+        ),
+        if(working? and tool,
+          do: "It stopped during a `#{tool}` call whose result was lost; check its effect before running it again."
+        ),
+        if(lost != [],
+          do:
+            "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly."
+        )
+      ]
       |> Enum.reject(&is_nil/1)
+
     cond do
       parts == [] -> nil
       working? -> "[polianka] " <> Enum.join(parts, " ")
@@ -78,12 +114,16 @@ defmodule Polianka.Session.Server.Resume do
   def dirty_files(_git, nil), do: []
 
   def dirty_files(git, cwd) do
-    case System.cmd("timeout", ["-s", "KILL", "3", git || "git", "-C", cwd, "status", "--porcelain", "--untracked-files=normal"], stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}]) do
+    case System.cmd(
+           "timeout",
+           ["-s", "KILL", "3", git || "git", "-C", cwd, "status", "--porcelain", "--untracked-files=normal"],
+           stderr_to_stdout: true,
+           env: [{"GIT_OPTIONAL_LOCKS", "0"}]
+         ) do
       {out, 0} -> for l <- String.split(out, "\n", trim: true), String.length(l) > 3, do: String.slice(l, 3..-1//1)
       _ -> []
     end
   rescue
     _ -> []
   end
-
 end

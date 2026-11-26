@@ -11,7 +11,9 @@ defmodule Polianka.HotLoad.CommitRefTest do
   defp git!(dir, args) do
     {out, 0} =
       System.cmd("git", ["-c", "user.name=test", "-c", "user.email=test@test", "-c", "commit.gpgsign=false" | args],
-        cd: dir, stderr_to_stdout: true)
+        cd: dir,
+        stderr_to_stdout: true
+      )
 
     String.trim(out)
   end
@@ -46,7 +48,8 @@ defmodule Polianka.HotLoad.CommitRefTest do
       System.cmd("bash", ["scripts/#{script}" | args],
         cd: dir,
         env: [{"PE_BUILD_LOCAL", "off"}, {"HOT_RELOAD_LOG", log}, {"PE_LOCK_WAIT", "5"}],
-        stderr_to_stdout: true)
+        stderr_to_stdout: true
+      )
 
     {rc, out, if(File.exists?(log), do: File.read!(log), else: "")}
   end
@@ -57,7 +60,8 @@ defmodule Polianka.HotLoad.CommitRefTest do
       System.cmd("bash", ["-c", ~s(. scripts/build-env.sh && pe_resolve_commit "$REF")],
         cd: dir,
         env: [{"ROOT", dir}, {"PE_BUILD_LOCAL", "off"}, {"REF", ref}],
-        stderr_to_stdout: true)
+        stderr_to_stdout: true
+      )
 
     {String.trim(out), rc}
   end
@@ -114,7 +118,8 @@ defmodule Polianka.HotLoad.CommitRefTest do
       System.cmd("bash", ["-c", ~s(. scripts/build-env.sh && pe_detach_at "$REF")],
         cd: dir,
         env: [{"ROOT", dir}, {"PE_BUILD_LOCAL", "off"}, {"REF", c1}],
-        stderr_to_stdout: true)
+        stderr_to_stdout: true
+      )
 
     assert git!(dir, ["rev-parse", "--abbrev-ref", "HEAD"]) == "HEAD"
     assert git!(dir, ["rev-parse", "HEAD"]) == c1

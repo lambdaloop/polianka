@@ -3,15 +3,42 @@ defmodule Polianka.Core.ProposalsRevisingTest do
   use ExUnit.Case, async: true
   alias Polianka.Projection.{Db, Proposals}
 
-  defp ev(type, p, ts), do: %{"id" => type <> ts, "type" => type, "topic" => "t", "node" => "mgr", "ts" => ts, "received_at" => ts, "payload" => p}
+  defp ev(type, p, ts),
+    do: %{
+      "id" => type <> ts,
+      "type" => type,
+      "topic" => "t",
+      "node" => "mgr",
+      "ts" => ts,
+      "received_at" => ts,
+      "payload" => p
+    }
 
   setup do
-    st = Proposals.session_proposed(Polianka.Projection.new(), ev("session.proposed", %{"proposal" => "p1", "name" => "w", "parent" => "mgr", "ask" => "a1", "body" => %{}}, "2024-11-20T00:00:00Z"))
+    st =
+      Proposals.session_proposed(
+        Polianka.Projection.new(),
+        ev(
+          "session.proposed",
+          %{"proposal" => "p1", "name" => "w", "parent" => "mgr", "ask" => "a1", "body" => %{}},
+          "2024-11-20T00:00:00Z"
+        )
+      )
+
     %{st: st}
   end
 
   test "Edit locks Start; the lock expires after 10 minutes", %{st: st} do
-    st = Proposals.ask_answered(st, ev("ask.answered", %{"ask" => "a1", "answer" => %{"option" => "edit", "text" => "smaller"}}, "2024-11-20T00:01:00Z"))
+    st =
+      Proposals.ask_answered(
+        st,
+        ev(
+          "ask.answered",
+          %{"ask" => "a1", "answer" => %{"option" => "edit", "text" => "smaller"}},
+          "2024-11-20T00:01:00Z"
+        )
+      )
+
     row = Db.get(st, "proposals", "p1")
     assert row["revising"] == 1
     assert Proposals.revising?(row, "2024-11-20T00:05:00Z")

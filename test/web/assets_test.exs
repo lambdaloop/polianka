@@ -31,7 +31,11 @@ defmodule PoliankaWeb.AssetsTest do
   end
 
   test "every stylesheet and script of the root layout exists in priv/static" do
-    html = Phoenix.LiveViewTest.rendered_to_string(PoliankaWeb.Layouts.root(%{inner_content: "", page_title: "t", __changed__: nil}))
+    html =
+      Phoenix.LiveViewTest.rendered_to_string(
+        PoliankaWeb.Layouts.root(%{inner_content: "", page_title: "t", __changed__: nil})
+      )
+
     for [_, name] <- Regex.scan(~r{/static/([\w.]+)\?vsn=([0-9a-f]+)}, html) |> Enum.map(fn [a, b, _] -> [a, b] end) do
       assert File.regular?(Path.join(Assets.static_dir(), name)), "#{name} missing"
     end

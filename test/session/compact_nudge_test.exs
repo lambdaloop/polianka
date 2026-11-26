@@ -11,6 +11,7 @@ defmodule Polianka.Session.CompactNudgeTest do
       d0 = d(%{compact_at: 1000})
       assert Server.maybe_compact(d0, turn(n)) == d0
     end
+
     refute_received {:"$gen_cast", {:send, %{req: "compact"}}}
   end
 
@@ -20,6 +21,10 @@ defmodule Polianka.Session.CompactNudgeTest do
     {d2, ev} = Server.compaction_frame(d, "error", %{"ev" => "error"})
     assert ev["compaction"] == true
     refute Server.compacting?(d2)
-    assert Polianka.EdgeLink.Native.protocol_events(%{"type" => "turn_failed", "payload" => %{"sid" => "s1", "compaction" => true}}) == []
+
+    assert Polianka.EdgeLink.Native.protocol_events(%{
+             "type" => "turn_failed",
+             "payload" => %{"sid" => "s1", "compaction" => true}
+           }) == []
   end
 end

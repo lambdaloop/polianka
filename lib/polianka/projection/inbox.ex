@@ -36,23 +36,44 @@ defmodule Polianka.Projection.Inbox do
     waiting = session_status(st, asker) == "waiting_ask"
 
     cond do
-      manager_routed?(ask) -> {"fyi", false, "floor:A.manager_route", "your manager answers this"}
-      cls == "sandbox_unavailable" -> {"now", true, "floor:A.sandbox_unavailable", "sandbox unavailable — sessions wait for your choice"}
-      g(warning, "style") == "destructive" or cls == "data_delete" -> destructive_floor(warning)
-      cls == "access" -> access_floor(ask)
-      cls == "action" -> {"now", true, "floor:A.action", "needs you: #{@class_label[cls]}"}
-      cls in ["build_spec", "fix_diff", "treevee_launch"] -> {"soon", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
-      blocking and waiting -> {"now", true, "floor:A.blocking_waiting", "1 session idle on this"}
-      blocking and cls in ["publish", "upload"] -> {"now", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
-      blocking or ask["kind"] == "review" -> {"soon", false, "floor:A.blocking", "the session continues with its meanwhile work"}
-      true -> {"fyi", false, "floor:A.nonblocking", ""}
+      manager_routed?(ask) ->
+        {"fyi", false, "floor:A.manager_route", "your manager answers this"}
+
+      cls == "sandbox_unavailable" ->
+        {"now", true, "floor:A.sandbox_unavailable", "sandbox unavailable — sessions wait for your choice"}
+
+      g(warning, "style") == "destructive" or cls == "data_delete" ->
+        destructive_floor(warning)
+
+      cls == "access" ->
+        access_floor(ask)
+
+      cls == "action" ->
+        {"now", true, "floor:A.action", "needs you: #{@class_label[cls]}"}
+
+      cls in ["build_spec", "fix_diff", "treevee_launch"] ->
+        {"soon", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
+
+      blocking and waiting ->
+        {"now", true, "floor:A.blocking_waiting", "1 session idle on this"}
+
+      blocking and cls in ["publish", "upload"] ->
+        {"now", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
+
+      blocking or ask["kind"] == "review" ->
+        {"soon", false, "floor:A.blocking", "the session continues with its meanwhile work"}
+
+      true ->
+        {"fyi", false, "floor:A.nonblocking", ""}
     end
   end
 
   defp destructive_floor(warning) do
     loses = por(g(warning, "loses"), [])
     files = loses |> Enum.map(&to_int(g(&1, "files"))) |> Enum.sum()
-    {"now", false, "floor:A.destructive", if(truthy?(loses), do: "DESTRUCTIVE: deletes #{files} files", else: "needs you: deletes data")}
+
+    {"now", false, "floor:A.destructive",
+     if(truthy?(loses), do: "DESTRUCTIVE: deletes #{files} files", else: "needs you: deletes data")}
   end
 
   defp access_floor(ask) do
@@ -115,10 +136,24 @@ defmodule Polianka.Projection.Inbox do
       s = Db.get(st, "sessions", node)
 
       cond do
-        not grouped_turn_error?(p) or por(p["error_class"], "other") != cls -> []
-        s == nil or s["status"] in ["stopped", "complete", "archived"] -> []
-        fine_after?(st, node, rid) -> []
-        true -> [%{"node" => node, "name" => s["name"], "auto_retrying" => truthy?(p["auto_retrying"]), "label" => por(p["label"], "error")}]
+        not grouped_turn_error?(p) or por(p["error_class"], "other") != cls ->
+          []
+
+        s == nil or s["status"] in ["stopped", "complete", "archived"] ->
+          []
+
+        fine_after?(st, node, rid) ->
+          []
+
+        true ->
+          [
+            %{
+              "node" => node,
+              "name" => s["name"],
+              "auto_retrying" => truthy?(p["auto_retrying"]),
+              "label" => por(p["label"], "error")
+            }
+          ]
       end
     end)
   end
@@ -150,7 +185,11 @@ defmodule Polianka.Projection.Inbox do
 
         mem ->
           tk = group_takeaway(mem)
-          st = if tk != it["takeaway"], do: Db.update(st, "inbox_items", it["id"], %{"takeaway" => tk, "updated_at" => at}), else: st
+
+          st =
+            if tk != it["takeaway"],
+              do: Db.update(st, "inbox_items", it["id"], %{"takeaway" => tk, "updated_at" => at}),
+              else: st
 
           if Enum.any?(mem, & &1["auto_retrying"]),
             do: st,
@@ -226,7 +265,13 @@ defmodule Polianka.Projection.Inbox do
     else
       r2 =
         if rank(tier) > rank(r["floor_priority"]) do
-          r1 = %{r | "floor_priority" => tier, "default_reason" => reason, "why" => why(por(reason, rule), rule), "updated_at" => at}
+          r1 = %{
+            r
+            | "floor_priority" => tier,
+              "default_reason" => reason,
+              "why" => why(por(reason, rule), rule),
+              "updated_at" => at
+          }
 
           if r["priority"] != nil and rank(r["priority"]) < rank(tier),
             do: %{r1 | "priority" => tier, "moved_from" => nil, "moved_why" => nil},
@@ -235,7 +280,9 @@ defmodule Polianka.Projection.Inbox do
           r
         end
 
-      r3 = if protected and not truthy?(r["protected_now"]), do: %{r2 | "protected_now" => 1, "updated_at" => at}, else: r2
+      r3 =
+        if protected and not truthy?(r["protected_now"]), do: %{r2 | "protected_now" => 1, "updated_at" => at}, else: r2
+
       Db.replace(st, "inbox_items", r3)
     end
   end

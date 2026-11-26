@@ -35,8 +35,18 @@ defmodule PoliankaWeb.Sidebar.Model do
              "_jb" => jb,
              "_offline" => offline,
              "_report" => stamps != nil,
-             "_rev" => Enum.find_value(stamps || [], fn {:revn, n} -> n; _ -> nil end),
-             "_unread" => PoliankaWeb.Unread.state(id, Pages.g(s, :last_turn_at), str(Pages.g(s, :status)) in @running, stamps || [])
+             "_rev" =>
+               Enum.find_value(stamps || [], fn
+                 {:revn, n} -> n
+                 _ -> nil
+               end),
+             "_unread" =>
+               PoliankaWeb.Unread.state(
+                 id,
+                 Pages.g(s, :last_turn_at),
+                 str(Pages.g(s, :status)) in @running,
+                 stamps || []
+               )
            })
          end)}
 
@@ -157,7 +167,11 @@ defmodule PoliankaWeb.Sidebar.Model do
   def active_rows(side) do
     rank = %{"ask" => 0, "report" => 1, "ended" => 1, "working" => 2}
 
-    for t <- side, s <- flatten(t.kids), not Map.get(s, :done, false), {cls, _} = state_word(s), Map.has_key?(rank, cls) do
+    for t <- side,
+        s <- flatten(t.kids),
+        not Map.get(s, :done, false),
+        {cls, _} = state_word(s),
+        Map.has_key?(rank, cls) do
       %{s: s, topic: t.name, cls: cls}
     end
     |> Enum.sort_by(&Map.fetch!(rank, &1.cls))
@@ -330,8 +344,16 @@ defmodule PoliankaWeb.Sidebar.Model do
   # the row says which model runs (or will run): the served/planned one, else jcode's default, never "?"
   @doc false
   def model_tag(s) do
-    m = case blank(Pages.g(s, :model)) do nil -> "default model"; m -> m |> to_string() |> String.split("/") |> List.last() end
-    case blank(Pages.g(s, :thinking)) do nil -> m; t -> "#{m} · #{t}" end
+    m =
+      case blank(Pages.g(s, :model)) do
+        nil -> "default model"
+        m -> m |> to_string() |> String.split("/") |> List.last()
+      end
+
+    case blank(Pages.g(s, :thinking)) do
+      nil -> m
+      t -> "#{m} · #{t}"
+    end
   end
 
   @doc "An allowed access change waits for the session's sandbox relaunch (projection: sandbox.access_pending)."

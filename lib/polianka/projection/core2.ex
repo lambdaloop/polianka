@@ -25,7 +25,11 @@ defmodule Polianka.Projection.Core2 do
   defp ask_row(a, ev, node) do
     cls = a["irreversible_class"]
     qs = a["questions"]
-    sig = Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+
+    sig =
+      Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"])
+      |> Enum.reject(fn {_, v} -> v == nil end)
+      |> Map.new()
 
     row = %{
       "id" => a["id"],
@@ -135,6 +139,7 @@ defmodule Polianka.Projection.Core2 do
 
     if is_binary(aid) and g(Db.get(st, "asks", aid), "status") == "open" do
       ans = %{"option" => p["option"], "actor" => p["actor"] || "manager", "via" => "delegation", "pending" => true}
+
       st
       |> Db.update("asks", aid, %{"status" => "answered", "answer" => ans, "closed_at" => ev["received_at"]})
       |> Inbox.resolve_item("ask", aid, "done", "source", "answered", ev["received_at"])
@@ -149,7 +154,11 @@ defmodule Polianka.Projection.Core2 do
 
     if Db.exists?(st, "asks", aid) do
       st
-      |> Db.update("asks", aid, %{"status" => "cancelled", "cancel_reason" => p["reason"], "closed_at" => ev["received_at"]})
+      |> Db.update("asks", aid, %{
+        "status" => "cancelled",
+        "cancel_reason" => p["reason"],
+        "closed_at" => ev["received_at"]
+      })
       |> Inbox.resolve_item("ask", aid, "auto_resolved", "source", p["reason"], ev["received_at"])
     else
       st
@@ -226,7 +235,14 @@ defmodule Polianka.Projection.Core2 do
 
       st
       |> Db.update("ui_dialogs", did, %{"status" => outcome, "closed_via" => p["via"], "closed_at" => at})
-      |> Inbox.resolve_item("dialog", did, if(outcome == "answered", do: "done", else: "auto_resolved"), "source", outcome, at)
+      |> Inbox.resolve_item(
+        "dialog",
+        did,
+        if(outcome == "answered", do: "done", else: "auto_resolved"),
+        "source",
+        outcome,
+        at
+      )
     else
       st
     end
@@ -235,7 +251,12 @@ defmodule Polianka.Projection.Core2 do
   def guard_decision(st, ev) do
     p = ev["payload"]
     node = por(p["node"], ev["node"])
-    st = if p["decision"] == "observed" and not truthy?(p["ask"]) and p["check"] != "sandbox", do: guard_item(st, ev, p, node), else: st
+
+    st =
+      if p["decision"] == "observed" and not truthy?(p["ask"]) and p["check"] != "sandbox",
+        do: guard_item(st, ev, p, node),
+        else: st
+
     guard_audit(st, ev, p, node)
   end
 
@@ -298,7 +319,10 @@ defmodule Polianka.Projection.Core2 do
         sb = sb_map(sess["sandbox"])
         sb = Map.merge(sb, Map.take(p, ["state", "profile", "reason", "argv_sha"]))
         # a relaunch for an access change applied it: the row stops showing "access pending"
-        sb = if p["reason"] == "access_changed" or is_map_key(p, "access_pending"), do: Map.put(sb, "access_pending", p["access_pending"] == true), else: sb
+        sb =
+          if p["reason"] == "access_changed" or is_map_key(p, "access_pending"),
+            do: Map.put(sb, "access_pending", p["access_pending"] == true),
+            else: sb
 
         sb =
           if truthy?(p["rw_added"]),
@@ -306,7 +330,10 @@ defmodule Polianka.Projection.Core2 do
             else: sb
 
         vals = %{"sandbox" => sb, "sandbox_state" => p["state"]}
-        vals = if is_map(p["effective_access"]), do: Map.put(vals, "effective_access", p["effective_access"]), else: vals
+
+        vals =
+          if is_map(p["effective_access"]), do: Map.put(vals, "effective_access", p["effective_access"]), else: vals
+
         Db.update(st, "sessions", node, vals)
       else
         st
@@ -318,7 +345,8 @@ defmodule Polianka.Projection.Core2 do
       "actor" => "auto",
       "takeaway" => por(ev["takeaway"], p["notice"]),
       "why" => jd_if(p["why"]),
-      "undo" => if(p["state"] == "off", do: %{"op" => "sandbox_ctl", "args" => %{"node" => node, "op" => "on"}}, else: nil)
+      "undo" =>
+        if(p["state"] == "off", do: %{"op" => "sandbox_ctl", "args" => %{"node" => node, "op" => "on"}}, else: nil)
     })
   end
 
@@ -359,9 +387,14 @@ defmodule Polianka.Projection.Core2 do
 
     undo =
       cond do
-        truthy?(p["ask"]) -> %{"op" => "answer_ask", "args" => %{"ask" => p["ask"]}}
-        truthy?(p["ledger_id"]) -> %{"op" => "ledger", "args" => %{"op" => "revert", "entry" => %{"id" => p["ledger_id"]}}}
-        true -> nil
+        truthy?(p["ask"]) ->
+          %{"op" => "answer_ask", "args" => %{"ask" => p["ask"]}}
+
+        truthy?(p["ledger_id"]) ->
+          %{"op" => "ledger", "args" => %{"op" => "revert", "entry" => %{"id" => p["ledger_id"]}}}
+
+        true ->
+          nil
       end
 
     st = audit_g(st, ev, node, "assumption", "auto", p["why"], undo)
@@ -383,7 +416,14 @@ defmodule Polianka.Projection.Core2 do
   end
 
   defp sb_map(%{} = m), do: m
-  defp sb_map(b) when is_binary(b) and b != "", do: (case JSON.decode(b) do {:ok, %{} = m} -> m; _ -> %{} end)
+
+  defp sb_map(b) when is_binary(b) and b != "",
+    do:
+      (case JSON.decode(b) do
+         {:ok, %{} = m} -> m
+         _ -> %{}
+       end)
+
   defp sb_map(_), do: %{}
 
   def access_changed(st, ev) do
@@ -470,7 +510,8 @@ defmodule Polianka.Projection.Core2 do
         st = if truthy?(row["key"]) and row["status"] == "unreviewed", do: key_result_item(st, ev, rid, row), else: st
 
         if truthy?(patch["superseded_by"]) or Map.get(patch, "key", :none) == false or row["status"] == "superseded",
-          do: Inbox.resolve_item(st, "result", rid, "auto_resolved", "source", "superseded or demoted", ev["received_at"]),
+          do:
+            Inbox.resolve_item(st, "result", rid, "auto_resolved", "source", "superseded or demoted", ev["received_at"]),
           else: st
     end
   end

@@ -21,14 +21,23 @@ defmodule PoliankaWeb.Controls.SessionCards do
   alias PoliankaWeb.Components.Data
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, pop: nil, done: MapSet.new())}
+  def mount(socket),
+    do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, pop: nil, done: MapSet.new())}
 
   @impl true
   def update(assigns, socket) do
     # parent re-renders (streaming) must not re-read the tables: load on first mount, a page change or a new `rev`
     key = {Map.get(assigns, :nid), Map.get(assigns, :tid), Map.get(assigns, :rev)}
     stale = Map.get(socket.assigns, :key) != key
-    socket = assign(socket, key: key, nid: Map.get(assigns, :nid), tid: Map.get(assigns, :tid), root: Map.get(assigns, :root, false) == true)
+
+    socket =
+      assign(socket,
+        key: key,
+        nid: Map.get(assigns, :nid),
+        tid: Map.get(assigns, :tid),
+        root: Map.get(assigns, :root, false) == true
+      )
+
     {:ok, if(stale, do: load(socket), else: socket)}
   end
 
@@ -51,7 +60,9 @@ defmodule PoliankaWeb.Controls.SessionCards do
             l
             |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
             |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
-          _ -> []
+
+          _ ->
+            []
         end
 
       ints =
@@ -87,7 +98,14 @@ defmodule PoliankaWeb.Controls.SessionCards do
   # the session it came from, named when shown in a manager (not in the session's own chat)
   defp from_name(a, nid, sess) do
     owner = to_string(g(a, :by_node) || g(a, :node) || "")
-    if owner in ["", to_string(nid)], do: nil, else: (s = sess[owner] || %{}; g(s, :name) || g(s, :title) || owner)
+
+    if owner in ["", to_string(nid)],
+      do: nil,
+      else:
+        (
+          s = sess[owner] || %{}
+          g(s, :name) || g(s, :title) || owner
+        )
   end
 
   @doc "An intent Lili can settle: it ended without a known outcome and nobody gave a verdict."
@@ -96,7 +114,16 @@ defmodule PoliankaWeb.Controls.SessionCards do
   @doc "An answered ask Lili answered on the web (so she can take it back)."
   def withdrawable?(a) do
     ans = g(a, :answer)
-    ans = if is_binary(ans), do: (case JSON.decode(ans) do {:ok, %{} = m} -> m; _ -> %{} end), else: ans || %{}
+
+    ans =
+      if is_binary(ans),
+        do:
+          (case JSON.decode(ans) do
+             {:ok, %{} = m} -> m
+             _ -> %{}
+           end),
+        else: ans || %{}
+
     to_string(g(a, :status)) == "answered" and (g(ans, :via) == "web" or g(a, :answered_via) == "web")
   end
 
@@ -114,7 +141,14 @@ defmodule PoliankaWeb.Controls.SessionCards do
     do: act(socket, :override_assumption, [lid, [topic: socket.assigns.tid, option: o]], "as:" <> lid, "Overridden.")
 
   def handle_event("override", %{"lid" => lid, "text" => t}, socket),
-    do: act(assign(socket, other: nil), :override_assumption, [lid, [topic: socket.assigns.tid, text: t]], "as:" <> lid, "Overridden.")
+    do:
+      act(
+        assign(socket, other: nil),
+        :override_assumption,
+        [lid, [topic: socket.assigns.tid, text: t]],
+        "as:" <> lid,
+        "Overridden."
+      )
 
   def handle_event("other", %{"id" => lid}, socket), do: {:noreply, assign(socket, other: lid)}
   def handle_event("pop", %{"id" => lid}, socket), do: {:noreply, assign(socket, pop: lid)}
@@ -136,8 +170,11 @@ defmodule PoliankaWeb.Controls.SessionCards do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, ass: Enum.reject(assigns.assumptions, &MapSet.member?(assigns.done, "as:#{g(&1, :id)}")),
-      ints: Enum.reject(assigns.intents, &MapSet.member?(assigns.done, "in:#{g(&1, :id)}")))
+    assigns =
+      assign(assigns,
+        ass: Enum.reject(assigns.assumptions, &MapSet.member?(assigns.done, "as:#{g(&1, :id)}")),
+        ints: Enum.reject(assigns.intents, &MapSet.member?(assigns.done, "in:#{g(&1, :id)}"))
+      )
 
     ~H"""
     <div id="sx" class="sx">
@@ -191,17 +228,30 @@ defmodule PoliankaWeb.Controls.SessionCards do
 
   defp fields(a) do
     f = g(a, :fields)
-    if is_binary(f), do: (case JSON.decode(f) do {:ok, %{} = m} -> m; _ -> %{} end), else: f || %{}
+
+    if is_binary(f),
+      do:
+        (case JSON.decode(f) do
+           {:ok, %{} = m} -> m
+           _ -> %{}
+         end),
+      else: f || %{}
   end
 
   defp options(a) do
     case g(fields(a), :options) do
-      l when is_list(l) -> Enum.flat_map(l, fn o -> if is_map(o), do: [o], else: if(is_binary(o), do: [%{"id" => o, "label" => o}], else: []) end)
-      _ -> []
+      l when is_list(l) ->
+        Enum.flat_map(l, fn o ->
+          if is_map(o), do: [o], else: if(is_binary(o), do: [%{"id" => o, "label" => o}], else: [])
+        end)
+
+      _ ->
+        []
     end
   end
 
-  defp chosen?(a, o), do: to_string(g(o, :id)) in (a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true))
+  defp chosen?(a, o),
+    do: to_string(g(o, :id)) in (a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true))
 
   # the question as asked; older entries only have "<labels> — <question>"
   defp question(a) do

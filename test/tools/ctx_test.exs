@@ -20,9 +20,15 @@ defmodule Polianka.Tools.CtxTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 
@@ -47,19 +53,39 @@ defmodule Polianka.Tools.CtxTest do
   test "integration: hub_post over the edge-link loopback lands post.created once", %{tmp_dir: dir} do
     Polianka.Config.put_test(:ext_hosts, %{"tokc" => "edgec"})
     HostAuth.reload()
-    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); HostAuth.reload() end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:ext_hosts)
+      HostAuth.reload()
+    end)
+
     {store, core} = core_node(dir)
     plug = {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000, tool_opts: [timeout: 5_000]]}
     {:ok, web} = Bandit.start_link(plug: plug, port: 0, ip: :loopback, startup_log: false)
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     cl = :"cl_#{System.unique_integer([:positive])}"
-    {:ok, pid} = Client.start_link(name: cl, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tokc", edge: "edgec",
-                                   db: Path.join(dir, "edge.db"), ping_ms: 200, dead_ms: 1_000, backoff_ms: 50, backoff_max_ms: 300)
+
+    {:ok, pid} =
+      Client.start_link(
+        name: cl,
+        url: "ws://127.0.0.1:#{port}/ws/edge",
+        token: "tokc",
+        edge: "edgec",
+        db: Path.join(dir, "edge.db"),
+        ping_ms: 200,
+        dead_ms: 1_000,
+        backoff_ms: 50,
+        backoff_max_ms: 300
+      )
+
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
 
     ctx = Ctx.build(@root, @topic, "/w", nil, client: cl)
-    assert {:ok, %{"details" => %{"queued" => true}}} = Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "edge finding"})
+
+    assert {:ok, %{"details" => %{"queued" => true}}} =
+             Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "edge finding"})
+
     until(fn -> "post.created" in types(store) end)
     # sync round trip (read tool) through tool_req
     assert {:ok, %{"text" => t}} = Polianka.Tools.call(ctx, "hub_watches", %{})

@@ -28,7 +28,9 @@ exclude =
 # session tests fsync on each write), which made 5 s GenServer calls time out. So `tmp` becomes a
 # symlink to local disk, one directory per checkout. A real `tmp` directory is left alone.
 tmp = Path.join(File.cwd!(), "tmp")
-local = Path.join(System.tmp_dir!(), "polianka-exunit-" <> Base.url_encode64(:crypto.hash(:md5, File.cwd!()), padding: false))
+
+local =
+  Path.join(System.tmp_dir!(), "polianka-exunit-" <> Base.url_encode64(:crypto.hash(:md5, File.cwd!()), padding: false))
 
 case File.read_link(tmp) do
   {:ok, ^local} ->
@@ -50,6 +52,7 @@ Application.put_env(:polianka, :actions_call_timeout, 15_000)
 
 # Never run against live data: the data dir must be a fresh temp dir and the endpoint off.
 dd = Application.get_env(:polianka, :data_dir, "")
+
 unless String.starts_with?(dd, System.tmp_dir!()) and
          Application.get_env(:polianka, PoliankaWeb.Endpoint, [])[:server] != true do
   raise "refusing to run tests: data_dir #{inspect(dd)} / endpoint server must be temp and off"

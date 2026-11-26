@@ -9,8 +9,29 @@ defmodule Polianka.Boundary.LedgerEntry do
   alias Polianka.Boundary.Parse
 
   @enforce_keys [:id]
-  defstruct [:id, :topic, :type, :text, :body, :ts, :human_owned, :pinned, :tags, :links, :thread, :scope,
-              :supersedes, :capture, :why, :qid, :supersede_reason, by: %{}, source: %{}, fields: %{}, status: "active"]
+  defstruct [
+    :id,
+    :topic,
+    :type,
+    :text,
+    :body,
+    :ts,
+    :human_owned,
+    :pinned,
+    :tags,
+    :links,
+    :thread,
+    :scope,
+    :supersedes,
+    :capture,
+    :why,
+    :qid,
+    :supersede_reason,
+    by: %{},
+    source: %{},
+    fields: %{},
+    status: "active"
+  ]
 
   @type t :: %__MODULE__{}
 
@@ -33,7 +54,12 @@ defmodule Polianka.Boundary.LedgerEntry do
          {:ok, source} <- map(m, "source"),
          {:ok, fields} <- map(m, "fields") do
       raw = Map.new(@raw, fn k -> {String.to_existing_atom(k), m[k]} end)
-      {:ok, struct!(__MODULE__, Map.merge(raw, %{id: m["id"], by: by, source: source, fields: fields, status: status(m["status"])}))}
+
+      {:ok,
+       struct!(
+         __MODULE__,
+         Map.merge(raw, %{id: m["id"], by: by, source: source, fields: fields, status: status(m["status"])})
+       )}
     end
   end
 

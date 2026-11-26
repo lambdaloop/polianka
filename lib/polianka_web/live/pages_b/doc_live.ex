@@ -29,9 +29,14 @@ defmodule PoliankaWeb.PagesB.DocLive do
 
   def handle_event("save", %{"text" => t}, s) do
     case PagesB.doc_put(s.assigns.nid, s.assigns.doc, t, s.assigns.d["base_hash"], s.assigns.q) do
-      {:ok, _} -> {:noreply, s |> assign(editing: false, flash_msg: "Saved.") |> load()}
-      {:error, %{"error" => "conflict"}} -> {:noreply, assign(s, flash_msg: "The file changed on the workstation; reload before saving.")}
-      {:error, e} -> {:noreply, assign(s, flash_msg: "Save failed: #{e["error"]} #{e["detail"]}")}
+      {:ok, _} ->
+        {:noreply, s |> assign(editing: false, flash_msg: "Saved.") |> load()}
+
+      {:error, %{"error" => "conflict"}} ->
+        {:noreply, assign(s, flash_msg: "The file changed on the workstation; reload before saving.")}
+
+      {:error, e} ->
+        {:noreply, assign(s, flash_msg: "Save failed: #{e["error"]} #{e["detail"]}")}
     end
   end
 

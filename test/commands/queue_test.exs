@@ -6,10 +6,7 @@ defmodule Polianka.Commands.QueueTest do
 
   setup do
     unless Process.whereis(Polianka.Commands.QueueSup),
-      do:
-        start_supervised!(
-          {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one}
-        )
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
 
     {:ok, topic: "q-#{System.unique_integer([:positive])}"}
   end
@@ -119,8 +116,7 @@ defmodule Polianka.Commands.QueueTest do
         extra =
           if k == :old,
             do: %{
-              "created_at" =>
-                DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()
+              "created_at" => DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()
             },
             else: %{}
 
@@ -222,9 +218,7 @@ defmodule Polianka.Commands.QueueTest do
           serve_until_quiet(ids, answer, tries, MapSet.put(done, id))
       after
         6_000 ->
-          flunk(
-            "commands still open: #{inspect(Enum.map(ids, &elem(&1, 0)) -- MapSet.to_list(done))}"
-          )
+          flunk("commands still open: #{inspect(Enum.map(ids, &elem(&1, 0)) -- MapSet.to_list(done))}")
       end
     end
   end
@@ -262,9 +256,7 @@ defmodule Polianka.Commands.QueueTest do
     sorted = Enum.sort(lat)
     p = fn q -> Enum.at(sorted, min(149, trunc(150 * q))) |> Float.round(2) end
 
-    IO.puts(
-      "command queue 30x5: p50 #{p.(0.5)} p95 #{p.(0.95)} p99 #{p.(0.99)} ms (submit to result)"
-    )
+    IO.puts("command queue 30x5: p50 #{p.(0.5)} p95 #{p.(0.95)} p99 #{p.(0.99)} ms (submit to result)")
 
     assert p.(0.99) < 500
   end

@@ -18,11 +18,15 @@ defmodule Polianka.Tools.WorktreeTest do
     start_supervised!(Worktrees)
     on_exit(fn -> File.rm_rf(root) end)
     me = self()
+    # git on NFS under 8-BEAM load can exceed the 10 s default: a budgeted call then replies
+    # "still running" and the test races the create (the land-conflict test did)
     ctx =
-      # git on NFS under 8-BEAM load can exceed the 10 s default: a budgeted call then replies
-      # "still running" and the test races the create (the land-conflict test did)
-      Ctx.build("s1", "t1", repo, "build", wt_root: root, budget_ms: 120_000,
-        emit: fn type, sid, pl, _ -> send(me, {:emit, type, sid, pl["op"]}) end)
+      Ctx.build("s1", "t1", repo, "build",
+        wt_root: root,
+        budget_ms: 120_000,
+        emit: fn type, sid, pl, _ -> send(me, {:emit, type, sid, pl["op"]}) end
+      )
+
     {:ok, root: root, repo: repo, ctx: ctx}
   end
 
@@ -35,6 +39,7 @@ defmodule Polianka.Tools.WorktreeTest do
 
   defp wait_spares(repo, tries \\ 1_200) do
     st = Worktrees.status(repo)
+
     cond do
       Enum.any?(st.spares, fn {_, sp} -> sp.state == :ready end) -> :ok
       tries == 0 -> flunk("no spare")
@@ -47,7 +52,11 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:ok, %{"text" => "no worktrees"}} = wt(ctx, %{"op" => "list"})
   end
 
-  test "create, commit, diff, land: main moves, the release checkout does not, and the worktree is removed", %{ctx: ctx, repo: repo, root: root} do
+  test "create, commit, diff, land: main moves, the release checkout does not, and the worktree is removed", %{
+    ctx: ctx,
+    repo: repo,
+    root: root
+  } do
     assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "create", "name" => "fix1"})
     assert t =~ "Worktree fix1 created at #{Path.join([repo, "dev", "worktrees", "fix1"])} (repo #{repo})"
     path = Path.join([repo, "dev", "worktrees", "fix1"])
@@ -70,7 +79,10 @@ defmodule Polianka.Tools.WorktreeTest do
     git!(repo, ~w(commit -q -m c))
     # land moves the branch only (spec rule 1): the release checkout must be detached, and its files stay as they are
     git!(repo, ~w(checkout -q --detach))
-    assert {:ok, %{"text" => l}} = wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
+
+    assert {:ok, %{"text" => l}} =
+             wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
+
     assert l =~ "Landed fix1 on main"
     assert git!(repo, ~w(log -1 --format=%s main)) == "add b"
     refute File.exists?(Path.join(repo, "b.txt"))
@@ -152,14 +164,31 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e2 =~ "not read-only"
     assert Worktree.git_not_ro(["branch", "-D", "x"])
     refute Worktree.git_not_ro(["-C", "x", "branch", "--list"])
-    for bad <- [["-c", "core.fsmonitor=touch /x", "status"], ["-c", "core.pager=sh", "log"], ["--git-dir=/x", "log"],
-                ["log", "--output=/x"], ["diff", "--ext-diff"], ["show", "--textconv", "HEAD:a"], ["cat-file", "--filters", "HEAD:a"],
-                ["grep", "-Ovim", "x"], ["diff", "--no-index", "/etc/passwd", "a"], ["ls-remote", "--upload-pack=sh", "x"],
-                ["config", "--file=/etc/x", "--get", "a"], ["help", "log"], ["remote", "show", "origin"], ["-C", "x", "-c", "a=b", "log"]] do
+
+    for bad <- [
+          ["-c", "core.fsmonitor=touch /x", "status"],
+          ["-c", "core.pager=sh", "log"],
+          ["--git-dir=/x", "log"],
+          ["log", "--output=/x"],
+          ["diff", "--ext-diff"],
+          ["show", "--textconv", "HEAD:a"],
+          ["cat-file", "--filters", "HEAD:a"],
+          ["grep", "-Ovim", "x"],
+          ["diff", "--no-index", "/etc/passwd", "a"],
+          ["ls-remote", "--upload-pack=sh", "x"],
+          ["config", "--file=/etc/x", "--get", "a"],
+          ["help", "log"],
+          ["remote", "show", "origin"],
+          ["-C", "x", "-c", "a=b", "log"]
+        ] do
       assert Worktree.git_not_ro(bad), inspect(bad)
     end
+
     pwn = Path.join(root, "pwned")
-    assert {:error, e4} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-c", "core.fsmonitor=touch #{pwn}", "status"]})
+
+    assert {:error, e4} =
+             Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-c", "core.fsmonitor=touch #{pwn}", "status"]})
+
     assert e4 =~ "not read-only"
     refute File.exists?(pwn)
     outside = Path.join(root, "outside")
@@ -178,9 +207,15 @@ defmodule Polianka.Tools.WorktreeTest do
     patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+A\n"
     assert {:ok, %{"text" => a}} = Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => patch})
     assert a =~ "Applied to g1"
-    assert {:error, e3} = Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => "--- a/../x\n+++ b/../x\n"})
+
+    assert {:error, e3} =
+             Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => "--- a/../x\n+++ b/../x\n"})
+
     assert e3 =~ "outside the worktree"
-    assert {:ok, %{"text" => c}} = Tools.call(mgr, "hub_git", %{"op" => "commit", "worktree" => "g1", "message" => "cap"})
+
+    assert {:ok, %{"text" => c}} =
+             Tools.call(mgr, "hub_git", %{"op" => "commit", "worktree" => "g1", "message" => "cap"})
+
     assert c =~ "Committed"
     git!(repo, ~w(checkout -q --detach))
     assert {:ok, %{"text" => l}} = Tools.call(mgr, "hub_git", %{"op" => "land", "worktree" => "g1", "tests" => "t"})
@@ -198,7 +233,10 @@ defmodule Polianka.Tools.WorktreeTest do
     git!(repo, ~w(add s.txt))
     git!(repo, ~w(commit -q -m s))
     git!(repo, ~w(checkout -q main))
-    assert {:ok, %{"text" => t}} = Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "side", "into" => "feat", "strategy" => "squash"})
+
+    assert {:ok, %{"text" => t}} =
+             Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "side", "into" => "feat", "strategy" => "squash"})
+
     assert t =~ "Merged side into feat (squash)"
     assert git!(repo, ~w(log -1 --format=%s feat)) == "Squash side into feat"
     assert {:ok, %{"text" => n}} = Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "main", "into" => "feat"})
@@ -207,6 +245,7 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e =~ "tests_required"
     assert File.read!(Path.join([root, "dev", "topics", "t1", "merges.jsonl"])) =~ "squash"
   end
+
   test "build outputs of a tree go to node-local disk and survive its removal", %{ctx: ctx, repo: repo, root: root} do
     System.put_env("PE_BUILD_LOCAL", Path.join(root, "nvme/elixir"))
     on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
@@ -217,10 +256,12 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:ok, %{"text" => _}} = wt(ctx, %{"op" => "create", "name" => "b1"})
     path = Path.join([repo, "dev", "worktrees", "b1"])
     trees = Path.join([root, "nvme", "trees", "repo", "t1", "b1"])
+
     for dir <- ~w(_build target) do
       assert File.read_link!(Path.join(path, dir)) == Path.join(trees, dir)
       assert File.dir?(Path.join(trees, dir))
     end
+
     assert git!(path, ~w(status --porcelain)) == ""
     File.write!(Path.join([trees, "_build", "marker"]), "m")
     assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "remove", "name" => "b1"})

@@ -29,6 +29,7 @@ defmodule Polianka.Edge.Supervisor do
     machine =
       if Keyword.get(opts, :edge, false) do
         cache = Polianka.Config.get(:cache_dir)
+
         [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}] ++
           broker()
       else
@@ -45,8 +46,7 @@ defmodule Polianka.Edge.Supervisor do
         local ++
         machine ++
         [
-          {DynamicSupervisor,
-           name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
+          {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
         ]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)

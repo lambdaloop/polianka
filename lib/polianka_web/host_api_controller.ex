@@ -14,7 +14,9 @@ defmodule PoliankaWeb.HostApiController do
   # ---------------------------------------------------------------- pairing (public)
 
   def pair_start(conn, p) do
-    r = HostStore.start(to_string(p["host_alias"] || ""), str(p["hostname"]), client_ip(conn), header(conn, "user-agent"))
+    r =
+      HostStore.start(to_string(p["host_alias"] || ""), str(p["hostname"]), client_ip(conn), header(conn, "user-agent"))
+
     urls = approve_urls(conn, r["code"])
     json(conn, Map.merge(r, %{"approve_url" => hd(urls), "approve_urls" => urls, "cli" => "open #{hd(urls)}"}))
   rescue
@@ -75,7 +77,8 @@ defmodule PoliankaWeb.HostApiController do
     end
   end
 
-  defp json_body?(b, raw_len), do: is_map(b) and not match?(%Plug.Conn.Unfetched{}, b) and not (b == %{} and raw_len == 0)
+  defp json_body?(b, raw_len),
+    do: is_map(b) and not match?(%Plug.Conn.Unfetched{}, b) and not (b == %{} and raw_len == 0)
 
   defp invalid(detail), do: %{"error" => "invalid_args", "detail" => detail}
 
@@ -89,7 +92,12 @@ defmodule PoliankaWeb.HostApiController do
     Polianka.Persist.write_plain!(Path.join(d, "report.md"), b["report_md"] || "")
     Polianka.Persist.write_plain!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
     extra = %{"feature" => b["feature"], "uploaded_at" => DateTime.to_iso8601(DateTime.utc_now())}
-    Polianka.Persist.write_plain!(Path.join(d, "meta.json"), JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra)))
+
+    Polianka.Persist.write_plain!(
+      Path.join(d, "meta.json"),
+      JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra))
+    )
+
     %{"ok" => true, "path" => "evals/#{topic}/#{run_id}"}
   end
 
@@ -115,5 +123,11 @@ defmodule PoliankaWeb.HostApiController do
   defp str(s), do: to_string(s)
 
   defp to_int(nil), do: 0
-  defp to_int(s), do: (case Integer.parse(s) do {n, _} -> n; _ -> 0 end)
+
+  defp to_int(s),
+    do:
+      (case Integer.parse(s) do
+         {n, _} -> n
+         _ -> 0
+       end)
 end

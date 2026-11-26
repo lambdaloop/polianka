@@ -28,24 +28,32 @@ defmodule Polianka.Edge.Runtime.Models do
 
   # the wire effort of a session: its stored level for its model (Effort.resolve), as jcode names it. Never nil.
   @doc false
-  def launch_effort(s, model \\ nil), do: s["thinking"] |> then(&Effort.resolve(&1, model || s["model"])) |> elem(0) |> Effort.wire()
+  def launch_effort(s, model \\ nil),
+    do: s["thinking"] |> then(&Effort.resolve(&1, model || s["model"])) |> elem(0) |> Effort.wire()
 
   # once per runtime root (marker file): a stored low or none came from jcode's own Opus 5.5 default leaking into the
   # session row, not from a pick, so it is replaced by the planned effort. Picks after the marker are kept.
   @doc false
   def migrate_legacy_effort(st) do
     marker = Path.join(st.root, "effort_migration_v1")
+
     if File.exists?(marker) do
       st
     else
       legacy = for({_, s} <- rows(st), s["thinking"] in ["low", "none"], do: s)
+
       st =
         Enum.reduce(legacy, st, fn s, st ->
           level = Effort.planned(s["model"] || "")
-          Logger.warning("edge runtime: #{s["id"]} stored thinking #{s["thinking"]} replaced by #{level} (legacy leak, once)")
+
+          Logger.warning(
+            "edge runtime: #{s["id"]} stored thinking #{s["thinking"]} replaced by #{level} (legacy leak, once)"
+          )
+
           Runtime.publish(st, s, "session.status", %{"thinking" => level})
           Runtime.update(st, s["id"], %{"thinking" => level})
         end)
+
       File.mkdir_p!(st.root)
       Polianka.Persist.write_plain!(marker, "effort_migration_v1\n")
       st
@@ -58,6 +66,7 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def off_once_ids(st) do
     marker = Path.join(st.root, "effort_migration_v2")
+
     if File.exists?(marker) do
       MapSet.new()
     else
@@ -76,7 +85,10 @@ defmodule Polianka.Edge.Runtime.Models do
         {st, s}
 
       {level, reason} ->
-        Logger.warning("edge runtime: #{s["id"]} thinking #{inspect(s["thinking"])} on #{s["model"]} replaced by #{level} (#{reason})")
+        Logger.warning(
+          "edge runtime: #{s["id"]} thinking #{inspect(s["thinking"])} on #{s["model"]} replaced by #{level} (#{reason})"
+        )
+
         st = if row(st, s["id"]), do: Runtime.update(st, s["id"], %{"thinking" => level}), else: st
         Runtime.publish(st, s, "session.status", %{"thinking" => level})
         {st, Map.put(s, "thinking", level)}
@@ -90,6 +102,7 @@ defmodule Polianka.Edge.Runtime.Models do
   # a spawn's effort: the picked level when valid for its model, else the planned level (never low by default)
   @doc false
   def spawn_effort(s, nil), do: {:ok, Map.put(s, "thinking", Effort.planned(s["model"]))}
+
   def spawn_effort(s, pick) do
     case Effort.resolve(pick, s["model"]) do
       {level, nil} -> {:ok, Map.put(s, "thinking", level)}
@@ -165,7 +178,8 @@ defmodule Polianka.Edge.Runtime.Models do
   end
 
   @doc false
-  def user_jcode_home, do: Polianka.Config.get(:user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
+  def user_jcode_home,
+    do: Polianka.Config.get(:user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
 
   @doc false
   def put_new_blank(s, k, v), do: if(blank_nil(s[k]) || is_nil(v), do: s, else: Map.put(s, k, v))
@@ -176,6 +190,7 @@ defmodule Polianka.Edge.Runtime.Models do
       sec = bin |> String.split(~r/^\s*\[/m) |> Enum.find("", &String.starts_with?(&1, "provider]"))
       m = Regex.run(~r/^\s*default_model\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)
       pr = Regex.run(~r/^\s*default_provider\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)
+
       case {m, pr} do
         {[m], [p]} -> if String.contains?(m, "/"), do: m, else: "#{p}/#{m}"
         {[m], _} -> m
@@ -202,14 +217,18 @@ defmodule Polianka.Edge.Runtime.Models do
       if id in [nil, ""] or not function_exported?(m, :call, 3),
         do: {:ok, {provider, id}},
         else: resolve_short({provider, id}, fn body -> Rpc.call_when_connected(m, sid, body, deadline, true) end)
+
     model_reqs =
       case checked do
         # a model jcode does not list: the session says so and keeps jcode's default, no silent switch
         {:error, why} ->
           model_note(st, s, why)
           []
-        {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
+
+        {:ok, {p, i}} ->
+          if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
       end
+
     # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
     reqs = model_reqs ++ [%{req: "set_reasoning_effort", effort: launch_effort(s)}]
 
@@ -218,8 +237,12 @@ defmodule Polianka.Edge.Runtime.Models do
       if body.req == "set_reasoning_effort", do: log_effort(st, s, body.effort, origin, effort_outcome(res))
 
       case res do
-        :ok -> :ok
-        {:ok, _} -> :ok
+        :ok ->
+          :ok
+
+        {:ok, _} ->
+          :ok
+
         other ->
           if body.req == "set_model",
             do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}"),
@@ -243,13 +266,20 @@ defmodule Polianka.Edge.Runtime.Models do
     {level, reason} = replay_level(s["thinking"], model, off_once?)
     # a replaced stored level is written back, so the row shows the level that is sent
     if reason do
-      Logger.warning("edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{inspect(model)} replaced by #{level} (#{reason})")
+      Logger.warning(
+        "edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{inspect(model)} replaced by #{level} (#{reason})"
+      )
+
       Runtime.publish(st, s, "session.status", %{"thinking" => level})
     end
+
     body = %{req: "set_reasoning_effort", effort: Effort.wire(level)}
     res = Rpc.request_when_connected(Runtime.mod(st), s["id"], body, deadline)
     log_effort(st, Map.put(s, "model", model), body.effort, "replay", effort_outcome(res))
-    if match?({:error, _}, res), do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"), else: :ok
+
+    if match?({:error, _}, res),
+      do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"),
+      else: :ok
   end
 
   # a stored off is replaced once at the first boot after the fix (off_once_ids); Effort.resolve keeps it otherwise
@@ -269,7 +299,12 @@ defmodule Polianka.Edge.Runtime.Models do
   # every effort sent to jcode lands in the hub event log (session.effort): what, why (origin) and the outcome
   @doc false
   def log_effort(st, s, effort, origin, outcome) do
-    Runtime.publish(st, s, "session.effort", reject_nil(%{"effort" => effort, "origin" => origin, "model" => s["model"], "outcome" => outcome}))
+    Runtime.publish(
+      st,
+      s,
+      "session.effort",
+      reject_nil(%{"effort" => effort, "origin" => origin, "model" => s["model"], "outcome" => outcome})
+    )
   end
 
   @doc false
@@ -288,17 +323,34 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def record_choice(st, c, r, live) do
     sid = sid(c)
+
     case choice_for(row(st, sid) || %{}, r) do
-      {:error, e} -> {err(e), st}
+      {:error, e} ->
+        {err(e), st}
+
       {:ok, r} ->
-        choice = reject_nil(%{"model" => r["type"] == "set_model" && model_choice(r) || nil, "thinking" => level_of(r)})
+        choice =
+          reject_nil(%{"model" => (r["type"] == "set_model" && model_choice(r)) || nil, "thinking" => level_of(r)})
+
         case row(st, sid) do
           %{"status" => stt} = s when stt not in @live and choice != %{} ->
             st = Runtime.update(st, sid, choice)
             Runtime.publish(st, s, "session.status", choice)
-            {ok(reject_nil(%{"session" => sid, "applies" => "next_start", "model" => choice["model"], "level" => choice["thinking"]})), st}
-          %{} when choice != %{} -> live.(Runtime.update(st, sid, choice), r)
-          _ -> live.(st, r)
+
+            {ok(
+               reject_nil(%{
+                 "session" => sid,
+                 "applies" => "next_start",
+                 "model" => choice["model"],
+                 "level" => choice["thinking"]
+               })
+             ), st}
+
+          %{} when choice != %{} ->
+            live.(Runtime.update(st, sid, choice), r)
+
+          _ ->
+            live.(st, r)
         end
     end
   end
@@ -309,16 +361,21 @@ defmodule Polianka.Edge.Runtime.Models do
   def choice_for(s, r) do
     model = if(r["type"] == "set_model", do: model_choice(r) || s["model"], else: s["model"])
     pick = level_of(r)
+
     cond do
       pick != nil and pick not in Effort.levels() ->
         {:error, "thinking not applied: #{pick} is not a thinking level (#{Enum.join(Effort.levels(), ", ")})"}
+
       pick == "off" and Effort.always_on?(model) ->
         {:error, "thinking not applied: off is not available on #{model}"}
+
       pick != nil ->
         {:ok, Map.put(r, "origin", "pick")}
+
       r["type"] == "set_model" ->
         {level, _} = Effort.resolve(s["thinking"], model)
         {:ok, Map.merge(r, %{"level" => level, "origin" => "model_switch"})}
+
       true ->
         {:ok, r}
     end
@@ -327,6 +384,7 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def model_choice(%{"modelId" => id} = r) when is_binary(id) and id != "",
     do: if(is_binary(r["provider"]) and r["provider"] != "", do: "#{r["provider"]}/#{id}", else: id)
+
   def model_choice(%{"model" => m}) when is_binary(m) and m != "", do: m
   def model_choice(_), do: nil
 end

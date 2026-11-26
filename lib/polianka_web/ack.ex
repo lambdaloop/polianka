@@ -36,8 +36,12 @@ defmodule PoliankaWeb.Ack do
     pk = {__MODULE__, key}
 
     cond do
-      val in [nil, false, ""] -> Process.delete(pk)
-      Process.get(pk) == val -> :ok
+      val in [nil, false, ""] ->
+        Process.delete(pk)
+
+      Process.get(pk) == val ->
+        :ok
+
       true ->
         Process.put(pk, val)
         Process.send_after(self(), {:ack_clear, key, val}, ms())
@@ -51,7 +55,9 @@ defmodule PoliankaWeb.Ack do
 
   defp info({:ack_clear, :info, v}, socket) do
     Process.delete({__MODULE__, :info})
-    {:halt, if(Phoenix.Flash.get(socket.assigns[:flash] || %{}, :info) == v, do: clear_flash(socket, :info), else: socket)}
+
+    {:halt,
+     if(Phoenix.Flash.get(socket.assigns[:flash] || %{}, :info) == v, do: clear_flash(socket, :info), else: socket)}
   end
 
   defp info(_, socket), do: {:cont, socket}

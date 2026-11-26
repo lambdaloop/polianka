@@ -43,7 +43,12 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     """)
 
     deploy = Path.join(root, "scripts/deploy.sh")
-    File.write!(deploy, "#!/bin/sh\nln -sfn #{new} #{root}/var/releases/current.tmp && mv -T #{root}/var/releases/current.tmp #{root}/var/releases/current\n")
+
+    File.write!(
+      deploy,
+      "#!/bin/sh\nln -sfn #{new} #{root}/var/releases/current.tmp && mv -T #{root}/var/releases/current.tmp #{root}/var/releases/current\n"
+    )
+
     File.chmod!(deploy, 0o755)
 
     for r <- [old, new] do

@@ -54,7 +54,8 @@ defmodule Polianka.Topic.Warmer do
   Run `fun` (in the calling process's mailbox: sends `msg` to self) once `done?/0`,
   polling every `every` ms, at most `max_ms` (then runs anyway).
   """
-  def after_warmup(msg, every \\ 1_000, max_ms \\ 120_000), do: after_warmup(msg, every, max_ms, System.monotonic_time(:millisecond))
+  def after_warmup(msg, every \\ 1_000, max_ms \\ 120_000),
+    do: after_warmup(msg, every, max_ms, System.monotonic_time(:millisecond))
 
   @doc false
   def after_warmup(msg, every, max_ms, t0) do
@@ -74,6 +75,7 @@ defmodule Polianka.Topic.Warmer do
     put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
     settle(opts)
     t0 = System.monotonic_time(:millisecond)
+
     tids =
       case opts[:topics] || recent_topics() do
         tids when is_list(tids) -> tids
@@ -85,11 +87,17 @@ defmodule Polianka.Topic.Warmer do
 
     finish()
 
-    Logger.info("topic warm-up: #{length(tids)} topics in #{System.monotonic_time(:millisecond) - t0} ms after settling #{inspect(stats)}")
+    Logger.info(
+      "topic warm-up: #{length(tids)} topics in #{System.monotonic_time(:millisecond) - t0} ms after settling #{inspect(stats)}"
+    )
   rescue
-    e -> finish(); Logger.warning("topic warm-up failed: #{Exception.message(e)}")
+    e ->
+      finish()
+      Logger.warning("topic warm-up failed: #{Exception.message(e)}")
   catch
-    :exit, r -> finish(); Logger.warning("topic warm-up failed: #{inspect(r)}")
+    :exit, r ->
+      finish()
+      Logger.warning("topic warm-up failed: #{inspect(r)}")
   end
 
   # one at a time by default: each replay is a run of store calls on the single writer
@@ -109,7 +117,10 @@ defmodule Polianka.Topic.Warmer do
           r
         end
       end,
-      max_concurrency: opts[:concurrency], timeout: 120_000, on_timeout: :kill_task, ordered: false
+      max_concurrency: opts[:concurrency],
+      timeout: 120_000,
+      on_timeout: :kill_task,
+      ordered: false
     )
     |> Enum.map(fn r -> put(%{state() | done: state().done + 1}) && r end)
     |> Enum.frequencies_by(fn
@@ -164,7 +175,8 @@ defmodule Polianka.Topic.Warmer do
     store = Polianka.Topic.store_name()
     alias Polianka.EventStore.Reader
 
-    cutoff = DateTime.utc_now() |> DateTime.add(-Polianka.Config.get(:warm_recent_ms), :millisecond) |> DateTime.to_iso8601()
+    cutoff =
+      DateTime.utc_now() |> DateTime.add(-Polianka.Config.get(:warm_recent_ms), :millisecond) |> DateTime.to_iso8601()
 
     with {:ok, rows} <- Reader.q(store, Reader.topics_sql(), [], 60_000) do
       rows

@@ -32,12 +32,24 @@ defmodule Polianka.Intents.Triage do
     c = cmd(rec)
 
     cond do
-      d["idempotent"] == true -> true
-      rec["action"] == "download" -> not Regex.match?(@risky, Regex.replace(~r/\b(?:curl|wget)\b[^|;&\n]*/, c, ""))
-      rec["action"] != "custom" or c == "" -> false
+      d["idempotent"] == true ->
+        true
+
+      rec["action"] == "download" ->
+        not Regex.match?(@risky, Regex.replace(~r/\b(?:curl|wget)\b[^|;&\n]*/, c, ""))
+
+      rec["action"] != "custom" or c == "" ->
+        false
+
       true ->
         segs = c |> String.split(~r/&&|\|\||[;\n]/) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-        segs != [] and Enum.all?(segs, &((Regex.match?(@setup, &1) or Regex.match?(@read, &1) or Regex.match?(~r/^cd\s/, &1)) and not Regex.match?(@risky, &1)))
+
+        segs != [] and
+          Enum.all?(
+            segs,
+            &((Regex.match?(@setup, &1) or Regex.match?(@read, &1) or Regex.match?(~r/^cd\s/, &1)) and
+                not Regex.match?(@risky, &1))
+          )
     end
   end
 
@@ -57,7 +69,13 @@ defmodule Polianka.Intents.Triage do
   @doc "The wake text for whoever has to settle an entry."
   def settle_text(rec, owner_name, for_manager \\ false) do
     d = details(rec)
-    what = (d["cmd"] || d["summary"] || rec["cmd"] || rec["summary"] || rec["action"]) |> to_string() |> String.replace(~r/\s+/, " ") |> trunc(200)
+
+    what =
+      (d["cmd"] || d["summary"] || rec["cmd"] || rec["summary"] || rec["action"])
+      |> to_string()
+      |> String.replace(~r/\s+/, " ")
+      |> trunc(200)
+
     verify = if d["verify_cmd"], do: " Its verify command: `#{trunc(to_string(d["verify_cmd"]), 160)}`.", else: ""
     at = (rec["began_at"] || rec["ts"] || "") |> to_string() |> String.slice(11, 5)
 
@@ -84,19 +102,38 @@ defmodule Polianka.Intents.Triage do
       {kind, reason} = triage(i, owner, now_ms)
       why = %{"summary" => "#{kind}: #{reason}", "by" => "rule", "rule" => "recovery:#{kind}"}
 
-      ev = {"intent.completed", i["node"],
-            %{"intent" => i["id"], "outcome" => "unknown", "verdict" => "unknown", "by" => "recovery",
-              "note" => "#{kind}: #{reason}", "why" => why, "extracted" => %{}}}
+      ev =
+        {"intent.completed", i["node"],
+         %{
+           "intent" => i["id"],
+           "outcome" => "unknown",
+           "verdict" => "unknown",
+           "by" => "recovery",
+           "note" => "#{kind}: #{reason}",
+           "why" => why,
+           "extracted" => %{}
+         }}
 
       acc = %{acc | events: acc.events ++ [ev]}
       summary = trunc(to_string(details(i)["summary"] || cmd(i)), 120)
 
       case kind do
-        :auto -> %{acc | closed: acc.closed ++ ["#{who}: #{i["action"]} \"#{trunc(cmd(i) |> default(summary), 60)}\" closed (#{reason})"]}
+        :auto ->
+          %{
+            acc
+            | closed:
+                acc.closed ++ ["#{who}: #{i["action"]} \"#{trunc(cmd(i) |> default(summary), 60)}\" closed (#{reason})"]
+          }
+
         :owner ->
-          %{acc | handed: acc.handed ++ ["#{who}: #{i["action"]} (#{summary})"],
-                  wakes: Map.update(acc.wakes, i["node"], settle_text(i, who), &(&1 <> "\n\n" <> settle_text(i, who)))}
-        :manager -> %{acc | for_manager: acc.for_manager ++ [settle_text(i, who, true)]}
+          %{
+            acc
+            | handed: acc.handed ++ ["#{who}: #{i["action"]} (#{summary})"],
+              wakes: Map.update(acc.wakes, i["node"], settle_text(i, who), &(&1 <> "\n\n" <> settle_text(i, who)))
+          }
+
+        :manager ->
+          %{acc | for_manager: acc.for_manager ++ [settle_text(i, who, true)]}
       end
     end)
   end

@@ -62,7 +62,9 @@ defmodule Polianka.Projection.Posts do
       })
 
     Enum.reduce([blob, pb], st, fn b, st ->
-      if truthy?(b), do: Db.insert_ignore!(st, "blob_refs", %{"blob" => b, "ref_type" => "post", "ref_id" => pid}), else: st
+      if truthy?(b),
+        do: Db.insert_ignore!(st, "blob_refs", %{"blob" => b, "ref_type" => "post", "ref_id" => pid}),
+        else: st
     end)
   end
 

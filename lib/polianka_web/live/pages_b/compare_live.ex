@@ -11,12 +11,14 @@ defmodule PoliankaWeb.PagesB.CompareLive do
   def mount(params, session, socket) do
     params = ps(params, session)
     ids = (params["r"] || "") |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
     {data, err} =
       case PagesB.compare(ids, params["near"]) do
         {:ok, d} -> {d, nil}
         {:error, :not_found} -> {nil, "No such results."}
         {:error, why} -> {nil, "Compare needs " <> to_string(why) <> " (?r=a,b or ?near=id)."}
       end
+
     {:ok, assign(socket, data: data, load_error: err, page_title: "Compare")}
   end
 

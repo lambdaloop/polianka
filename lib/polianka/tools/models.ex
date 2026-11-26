@@ -41,31 +41,63 @@ defmodule Polianka.Tools.Models do
             [] -> {models, q}
             prov -> {prov, f}
           end
-        _ -> {models, q}
+
+        _ ->
+          {models, q}
       end
-    hits = Enum.filter(pool, &(String.contains?(String.downcase(&1["id"]), frag) or String.contains?(String.downcase(to_string(&1["name"] || "")), frag)))
+
+    hits =
+      Enum.filter(
+        pool,
+        &(String.contains?(String.downcase(&1["id"]), frag) or
+            String.contains?(String.downcase(to_string(&1["name"] || "")), frag))
+      )
+
     if hits == [] do
       {:error, ~s(no available model matches "#{base}")}
     else
       aliases = Enum.reject(hits, &dated?(&1["id"]))
-      best = (if aliases != [], do: aliases, else: hits) |> Enum.sort_by(&natural(&1["id"]), :desc)
+      best = if(aliases != [], do: aliases, else: hits) |> Enum.sort_by(&natural(&1["id"]), :desc)
       top = Enum.filter(best, &(&1["id"] == hd(best)["id"]))
       {:ok, pick.(top), thinking}
     end
   end
 
   # numeric-aware sort key (localeCompare numeric)
-  defp natural(id), do: Regex.split(~r/(\d+)/, id, include_captures: true, trim: true) |> Enum.map(&(case Integer.parse(&1) do {n, ""} -> {0, n}; _ -> {1, &1} end))
+  defp natural(id),
+    do:
+      Regex.split(~r/(\d+)/, id, include_captures: true, trim: true)
+      |> Enum.map(
+        &case Integer.parse(&1) do
+          {n, ""} -> {0, n}
+          _ -> {1, &1}
+        end
+      )
 
   @doc "The compact list \"provider: id, id · provider2: …\" (dated ids dropped when an alias exists)."
   def summary(models, max \\ 30) do
-    models = Enum.filter(models || [], &(is_map(&1) and is_binary(&1["id"]))) |> Enum.uniq_by(&{&1["provider"], &1["id"]})
-    keep = Enum.reject(models, fn m -> dated?(m["id"]) and Enum.any?(models, &(&1["provider"] == m["provider"] and &1["id"] != m["id"] and String.starts_with?(m["id"], &1["id"] <> "-"))) end)
+    models =
+      Enum.filter(models || [], &(is_map(&1) and is_binary(&1["id"]))) |> Enum.uniq_by(&{&1["provider"], &1["id"]})
+
+    keep =
+      Enum.reject(models, fn m ->
+        dated?(m["id"]) and
+          Enum.any?(
+            models,
+            &(&1["provider"] == m["provider"] and &1["id"] != m["id"] and String.starts_with?(m["id"], &1["id"] <> "-"))
+          )
+      end)
+
     if keep == [] do
       "(none reported)"
     else
       shown = Enum.take(keep, max)
-      body = shown |> Enum.chunk_by(& &1["provider"]) |> Enum.map_join(" · ", fn [m | _] = g -> "#{m["provider"]}: " <> Enum.map_join(g, ", ", & &1["id"]) end)
+
+      body =
+        shown
+        |> Enum.chunk_by(& &1["provider"])
+        |> Enum.map_join(" · ", fn [m | _] = g -> "#{m["provider"]}: " <> Enum.map_join(g, ", ", & &1["id"]) end)
+
       if length(keep) > max, do: body <> " … +#{length(keep) - max} more", else: body
     end
   end
@@ -80,6 +112,7 @@ defmodule Polianka.Tools.Models do
   def unknown_model(text, models) do
     {base, _} = split_thinking(String.trim(to_string(text || "")))
     rows = Enum.filter(models || [], &(is_map(&1) and is_binary(&1["id"])))
+
     close =
       rows
       |> Enum.uniq_by(& &1["id"])
@@ -88,6 +121,7 @@ defmodule Polianka.Tools.Models do
       |> Enum.sort_by(fn {score, _} -> score end, :desc)
       |> Enum.take(3)
       |> Enum.map(fn {_, id} -> ~s("#{id}") end)
+
     hint = if close == [], do: "", else: "; did you mean #{Enum.join(close, ", ")}?"
     ~s(unknown model "#{base}"#{hint}; valid: #{summary(rows, 40)})
   end

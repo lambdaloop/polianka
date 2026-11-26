@@ -10,6 +10,7 @@ defmodule Polianka.Commands.AwaitTest do
 
   test "await returns the result broadcast for the command id" do
     id = "c-" <> Integer.to_string(System.unique_integer([:positive]))
+
     spawn(fn ->
       Process.sleep(50)
       Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, %{"id" => id, "status" => "ok"}})
@@ -39,10 +40,14 @@ defmodule Polianka.Commands.AwaitTest do
       {:ok, n} = Agent.start_link(fn -> 0 end)
 
       status = fn _ ->
-        if Agent.get_and_update(n, &{&1, &1 + 1}) >= 2, do: %{"status" => "failed", "result" => %{"error" => "boom"}}, else: %{"status" => "pending"}
+        if Agent.get_and_update(n, &{&1, &1 + 1}) >= 2,
+          do: %{"status" => "failed", "result" => %{"error" => "boom"}},
+          else: %{"status" => "pending"}
       end
 
-      assert {:ok, %{"result" => %{"error" => "boom"}}} = Polianka.Commands.await(nil, "topic:c-reread", 2_000, status: status)
+      assert {:ok, %{"result" => %{"error" => "boom"}}} =
+               Polianka.Commands.await(nil, "topic:c-reread", 2_000, status: status)
+
       assert {:error, :timeout} = Polianka.Commands.await(nil, "topic:c-never", 50, status: fn _ -> nil end)
     end
 

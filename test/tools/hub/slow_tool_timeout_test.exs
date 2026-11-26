@@ -35,7 +35,9 @@ defmodule Polianka.Tools.Hub.SlowToolTimeoutTest do
     try do
       log =
         capture_log(fn ->
-          frame = ToolHost.frame(1, "hub_spawn", %{"task" => "train", "host" => "ws2"}, @root, @topic, %{"edge" => "ws2"})
+          frame =
+            ToolHost.frame(1, "hub_spawn", %{"task" => "train", "host" => "ws2"}, @root, @topic, %{"edge" => "ws2"})
+
           res = ToolHost.handle(frame, timeout: 400)
           assert res["ok"] == false
           assert res["retry"] == true
@@ -65,7 +67,8 @@ defmodule Polianka.Tools.Hub.SlowToolTimeoutTest do
           line <- implicit_calls(ast),
           do: "#{Path.relative_to(f, Path.expand("../../..", __DIR__))}:#{line}"
 
-    assert bad == [], "GenServer.call without a timeout (add one, or :infinity with a comment): " <> Enum.join(bad, ", ")
+    assert bad == [],
+           "GenServer.call without a timeout (add one, or :infinity with a comment): " <> Enum.join(bad, ", ")
   end
 
   # lines of GenServer.call calls with no timeout: 2 args, or 1 when piped into

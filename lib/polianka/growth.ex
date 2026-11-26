@@ -28,13 +28,17 @@ defmodule Polianka.Growth do
   @doc "Bytes under `path` (a file, or a dir summed; symlinks are not followed)."
   def size(path) do
     case File.lstat(path) do
-      {:ok, %{type: :regular, size: s}} -> s
+      {:ok, %{type: :regular, size: s}} ->
+        s
+
       {:ok, %{type: :directory}} ->
         case File.ls(path) do
           {:ok, names} -> names |> Enum.map(&size(Path.join(path, &1))) |> Enum.sum()
           _ -> 0
         end
-      _ -> 0
+
+      _ ->
+        0
     end
   end
 
@@ -73,16 +77,30 @@ defmodule Polianka.Growth do
       grow = d.names |> Enum.map(&(get_in(rates, [&1, :per_day]) || 0)) |> Enum.sum()
       used = if d.total > 0, do: (d.total - d.free) / d.total, else: 0.0
 
-      %{mount: d.mount, total: d.total, free: d.free, used_pct: Float.round(used * 100, 1), alarm: used >= @alarm,
-        grow_per_day: grow, days_left: if(grow > 0, do: Float.round(d.free / grow, 1))}
+      %{
+        mount: d.mount,
+        total: d.total,
+        free: d.free,
+        used_pct: Float.round(used * 100, 1),
+        alarm: used >= @alarm,
+        grow_per_day: grow,
+        days_left: if(grow > 0, do: Float.round(d.free / grow, 1))
+      }
     end
   end
 
   @doc "Health warnings for a report (`%{disks: [...]}`)."
   def warnings(nil), do: []
+
   def warnings(%{disks: ds}) do
-    for d <- ds, d.alarm,
-        do: %{topic: nil, warning: "Disk #{d.mount} is #{d.used_pct}% full" <> if(d.days_left, do: ", full in about #{d.days_left} days.", else: ".")}
+    for d <- ds,
+        d.alarm,
+        do: %{
+          topic: nil,
+          warning:
+            "Disk #{d.mount} is #{d.used_pct}% full" <>
+              if(d.days_left, do: ", full in about #{d.days_left} days.", else: ".")
+        }
   end
 
   @doc "The last report (nil before the first sample)."
@@ -94,10 +112,13 @@ defmodule Polianka.Growth do
       {out, 0} ->
         with [_, line | _] <- String.split(out, "\n", trim: true),
              [_, tot, _used, avail, _pct | mount] <- String.split(line),
-             {t, _} <- Integer.parse(tot), {a, _} <- Integer.parse(avail),
+             {t, _} <- Integer.parse(tot),
+             {a, _} <- Integer.parse(avail),
              do: %{total: t * 1024, free: a * 1024, mount: Enum.join(mount, " ")},
              else: (_ -> nil)
-      _ -> nil
+
+      _ ->
+        nil
     end
   rescue
     _e -> nil

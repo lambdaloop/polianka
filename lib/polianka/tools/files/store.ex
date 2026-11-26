@@ -27,11 +27,14 @@ defmodule Polianka.Tools.Files.Store do
   @doc false
   def read_json(f, default) do
     case File.read(f) do
-      {:ok, b} -> case JSON.decode(b) do
-        {:ok, v} -> v
-        _ -> default
-      end
-      _ -> default
+      {:ok, b} ->
+        case JSON.decode(b) do
+          {:ok, v} -> v
+          _ -> default
+        end
+
+      _ ->
+        default
     end
   end
 
@@ -89,15 +92,23 @@ defmodule Polianka.Tools.Files.Store do
   # checked after resolving symlinks. Returns the resolved path.
   defp allowed_roots(ctx) do
     [ctx[:repo], ctx[:cwd], Path.join([dev_dir(ctx), "sessions", session_dir_name(ctx, ctx.session_id)])]
-    |> Enum.reject(&is_nil/1) |> Enum.map(&Polianka.GitLock.realpath/1) |> Enum.uniq()
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&Polianka.GitLock.realpath/1)
+    |> Enum.uniq()
   end
 
   @doc false
   def contained!(ctx, p, what) do
     r = Polianka.GitLock.realpath(abs(ctx, to_string(p)))
     inside = Enum.any?(allowed_roots(ctx), &(r == &1 or String.starts_with?(r, &1 <> "/")))
+
     unless inside and ".git" not in Path.split(r),
-      do: fail("outside", "#{what} #{p} is outside this session's folders (topic folder or worktree, dev/sessions/<you>); no symlinks out, no .git")
+      do:
+        fail(
+          "outside",
+          "#{what} #{p} is outside this session's folders (topic folder or worktree, dev/sessions/<you>); no symlinks out, no .git"
+        )
+
     r
   end
 
@@ -110,8 +121,21 @@ defmodule Polianka.Tools.Files.Store do
 
   @doc false
   def snapshot(ctx, rel, text, sha) do
-    f = Path.join([topic_dir(ctx), "build", "snapshots", "#{SpecText.slugify(Path.basename(rel, ".md"))}-#{String.slice(sha, 0, 12)}.md"])
-    unless File.exists?(f), do: (File.mkdir_p!(Path.dirname(f)); Polianka.Persist.write_plain!(f, text))
+    f =
+      Path.join([
+        topic_dir(ctx),
+        "build",
+        "snapshots",
+        "#{SpecText.slugify(Path.basename(rel, ".md"))}-#{String.slice(sha, 0, 12)}.md"
+      ])
+
+    unless File.exists?(f),
+      do:
+        (
+          File.mkdir_p!(Path.dirname(f))
+          Polianka.Persist.write_plain!(f, text)
+        )
+
     f
   rescue
     _ -> nil
@@ -119,10 +143,13 @@ defmodule Polianka.Tools.Files.Store do
 
   @doc false
   def read_snap(nil), do: nil
-  def read_snap(f), do: (case File.read(f) do
-    {:ok, t} -> t
-    _ -> nil
-  end)
+
+  def read_snap(f),
+    do:
+      (case File.read(f) do
+         {:ok, t} -> t
+         _ -> nil
+       end)
 
   # ---------------------------------------------------------- git
 
@@ -133,7 +160,13 @@ defmodule Polianka.Tools.Files.Store do
       Polianka.Persist.write_plain!(tmp, input)
 
       try do
-        {out, code} = System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args], cd: dir, stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}])
+        {out, code} =
+          System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args],
+            cd: dir,
+            stderr_to_stdout: true,
+            env: [{"GIT_OPTIONAL_LOCKS", "0"}]
+          )
+
         %{code: code, stdout: out}
       after
         File.rm(tmp)
@@ -151,20 +184,28 @@ defmodule Polianka.Tools.Files.Store do
 
   def toplevel(dir) do
     case git(dir, ["rev-parse", "--show-toplevel"]) do
-      %{code: 0, stdout: o} -> (case String.trim(o) do
-        "" -> nil
-        t -> case File.read_link(t) do
-          _ -> resolve(t)
+      %{code: 0, stdout: o} ->
+        case String.trim(o) do
+          "" ->
+            nil
+
+          t ->
+            case File.read_link(t) do
+              _ -> resolve(t)
+            end
         end
-      end)
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
-  defp resolve(t), do: (case :file.read_link_all(t) do
-    {:ok, l} -> to_string(l)
-    _ -> t
-  end)
+  defp resolve(t),
+    do:
+      (case :file.read_link_all(t) do
+         {:ok, l} -> to_string(l)
+         _ -> t
+       end)
 
   @doc false
   def repo_of(ctx, g), do: (g && g["repo"]) || repo(ctx)
@@ -180,11 +221,14 @@ defmodule Polianka.Tools.Files.Store do
   @doc false
   def branch_name(ctx, g) do
     case git(repo_of(ctx, g), ["rev-parse", "--abbrev-ref", "HEAD"]) do
-      %{code: 0, stdout: o} -> (case String.trim(o) do
-        b when b in ["", "HEAD"] -> nil
-        b -> b
-      end)
-      _ -> nil
+      %{code: 0, stdout: o} ->
+        case String.trim(o) do
+          b when b in ["", "HEAD"] -> nil
+          b -> b
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -202,8 +246,16 @@ defmodule Polianka.Tools.Files.Store do
     node = node || g["owner"]
     sha = (g["spec"] && g["spec"]["sha"]) || (g["submitted"] && g["submitted"]["sha"])
 
-    emit(ctx, "build.gate", node, Map.merge(%{"op" => op, "node" => node, "spec_path" => g["spec_path"], "spec_sha" => sha, "state" => g["state"]}, extra),
-      takeaway || "build gate #{op}: #{g["title"] || g["spec_path"]}")
+    emit(
+      ctx,
+      "build.gate",
+      node,
+      Map.merge(
+        %{"op" => op, "node" => node, "spec_path" => g["spec_path"], "spec_sha" => sha, "state" => g["state"]},
+        extra
+      ),
+      takeaway || "build gate #{op}: #{g["title"] || g["spec_path"]}"
+    )
   end
 
   @doc false
@@ -215,7 +267,13 @@ defmodule Polianka.Tools.Files.Store do
 
     ask =
       draft
-      |> Map.merge(%{"id" => id, "node" => ctx.session_id, "session" => ctx.session_id, "status" => "open", "created_at" => now(ctx)})
+      |> Map.merge(%{
+        "id" => id,
+        "node" => ctx.session_id,
+        "session" => ctx.session_id,
+        "status" => "open",
+        "created_at" => now(ctx)
+      })
 
     emit(ctx, "ask.created", ctx.session_id, ask, ask["takeaway"])
     id
@@ -223,14 +281,17 @@ defmodule Polianka.Tools.Files.Store do
 
   @doc false
   def cancel_ask(_ctx, nil, _), do: :ok
-  def cancel_ask(ctx, id, reason), do: emit(ctx, "ask.cancelled", ctx.session_id, %{"ask" => id, "reason" => reason}, nil)
+
+  def cancel_ask(ctx, id, reason),
+    do: emit(ctx, "ask.cancelled", ctx.session_id, %{"ask" => id, "reason" => reason}, nil)
 
   @doc false
   def present?(ctx), do: if(ctx[:present], do: ctx.present.() != false, else: true)
 
   @doc false
   def auto_add(ctx, rel) do
-    if ctx[:auto_add] && !ctx[:is_root], do: ctx.auto_add.(ctx.session_id, rel, "spec draft #{Path.basename(rel, ".md")}")
+    if ctx[:auto_add] && !ctx[:is_root],
+      do: ctx.auto_add.(ctx.session_id, rel, "spec draft #{Path.basename(rel, ".md")}")
   end
 
   @doc false
@@ -246,6 +307,7 @@ defmodule Polianka.Tools.Files.Store do
       _ -> 0
     end
   end
+
   @doc false
   def session_dir_name(ctx, sid) do
     n = (ctx[:session_name] && ctx.session_name.(sid)) || sid

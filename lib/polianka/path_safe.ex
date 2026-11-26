@@ -12,17 +12,25 @@ defmodule Polianka.PathSafe do
   relative path climbs above `base` (`..` escaping the base is unresolvable).
   """
   def normalize(path, base \\ nil)
+
   def normalize(path, base) when is_binary(path) do
     cond do
-      String.contains?(path, <<0>>) -> :error
-      String.starts_with?(path, "/") -> {:ok, collapse(path)}
+      String.contains?(path, <<0>>) ->
+        :error
+
+      String.starts_with?(path, "/") ->
+        {:ok, collapse(path)}
+
       is_binary(base) and String.starts_with?(base, "/") ->
         b = collapse(base)
         p = collapse(Path.join(b, path))
         if under?(p, b), do: {:ok, p}, else: :error
-      true -> :error
+
+      true ->
+        :error
     end
   end
+
   def normalize(_, _), do: :error
 
   defp collapse(path) do
@@ -35,6 +43,7 @@ defmodule Polianka.PathSafe do
         "..", [_ | t] -> t
         s, acc -> [s | acc]
       end)
+
     "/" <> (segs |> Enum.reverse() |> Enum.join("/"))
   end
 
@@ -43,11 +52,13 @@ defmodule Polianka.PathSafe do
     r = String.trim_trailing(root, "/")
     r == "" or p == r or String.starts_with?(p, r <> "/")
   end
+
   def under?(_, _), do: false
 
   @doc "True when a relative path/glob has a `..`, `.` component misuse or NUL."
   def dotdot?(p) when is_binary(p),
     do: String.contains?(p, <<0>>) or Enum.any?(String.split(p, "/"), &(&1 == ".."))
+
   def dotdot?(_), do: false
 
   @doc "A session name usable as a path component: no /, \\, .., NUL, leading dot; 1..64 bytes."
@@ -55,6 +66,7 @@ defmodule Polianka.PathSafe do
     n != "" and byte_size(n) <= @name_max and not String.starts_with?(n, ".") and
       not String.contains?(n, ["/", "\\", <<0>>, ".."]) and String.printable?(n)
   end
+
   def valid_name?(_), do: false
 
   @doc "Realpath (follows every symlink component). `{:ok, real}` or `:error` for missing paths."
@@ -76,14 +88,19 @@ defmodule Polianka.PathSafe do
   defp resolve(segs, acc, n), do: resolve(segs, acc, n, false)
   defp resolve(_, _, n, _) when n > 40, do: :error
   defp resolve([], acc, _, _), do: {:ok, acc}
+
   defp resolve([s | rest], acc, n, loose) do
     next = Path.join(acc, s)
+
     case File.read_link(next) do
       {:ok, target} ->
         t = if String.starts_with?(target, "/"), do: target, else: Path.join(acc, target)
         {:ok, t} = normalize(t)
         resolve(String.split(t, "/", trim: true) ++ rest, "/", n + 1, loose)
-      {:error, :einval} -> resolve(rest, next, n, loose)
+
+      {:error, :einval} ->
+        resolve(rest, next, n, loose)
+
       {:error, _} ->
         cond do
           File.exists?(next) -> resolve(rest, next, n, loose)

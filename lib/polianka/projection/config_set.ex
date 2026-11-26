@@ -16,7 +16,9 @@ defmodule Polianka.Projection.ConfigSet do
 
     case Config.validate_topic(to_string(p["key"]), p["value"]) do
       {:ok, key} ->
-        Db.update_aux(st, :config, %{}, fn m -> if is_nil(p["value"]), do: Map.delete(m, key), else: Map.put(m, key, p["value"]) end)
+        Db.update_aux(st, :config, %{}, fn m ->
+          if is_nil(p["value"]), do: Map.delete(m, key), else: Map.put(m, key, p["value"])
+        end)
 
       {:error, _} ->
         st

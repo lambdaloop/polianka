@@ -32,7 +32,13 @@ defmodule Polianka.Edge.Runtime.Stale do
 
   @doc false
   def wait_quiet(st, sid, every) do
-    if Launch.run_quiet?(st, sid), do: :ok, else: (Process.sleep(every); wait_quiet(st, sid, every))
+    if Launch.run_quiet?(st, sid),
+      do: :ok,
+      else:
+        (
+          Process.sleep(every)
+          wait_quiet(st, sid, every)
+        )
   end
 
   # queue one live session of a closing topic: it stops when its run's turns are over
@@ -40,9 +46,19 @@ defmodule Polianka.Edge.Runtime.Stale do
   def queue_close(st, sid) do
     s = row(st, sid)
     pending = s["access_pending_restart"] == true
-    st = Runtime.update(st, sid, %{"access_pending_restart" => true, "restart_reason" => "manager_close", "access_now" => nil, "access_boundary" => nil})
+
+    st =
+      Runtime.update(st, sid, %{
+        "access_pending_restart" => true,
+        "restart_reason" => "manager_close",
+        "access_now" => nil,
+        "access_boundary" => nil
+      })
+
     # a waiter of an earlier stale-build queue is reused (access_restart looks at the reason when it fires)
-    if pending and MapSet.member?(Map.get(st, :stale_waiters, MapSet.new()), sid), do: st, else: Sessions.restart_when_idle(st, sid)
+    if pending and MapSet.member?(Map.get(st, :stale_waiters, MapSet.new()), sid),
+      do: st,
+      else: Sessions.restart_when_idle(st, sid)
   end
 
   # The turn is over: stop the session (and, for a child, the other sessions of this topic on its run) so a resume
@@ -56,7 +72,13 @@ defmodule Polianka.Edge.Runtime.Stale do
     opts = Launch.session_opts(st, s)
     dir = opts[:run]
     peers = for {p, ps} <- rows(st), ps["status"] in @live, Launch.run_of(st, ps) == dir, do: p
-    mine = if mgr?, do: [sid], else: Enum.filter(peers, &(row(st, &1)["topic"] == s["topic"] and row(st, &1)["role"] not in ["manager", "root"]))
+
+    mine =
+      if mgr?,
+        do: [sid],
+        else:
+          Enum.filter(peers, &(row(st, &1)["topic"] == s["topic"] and row(st, &1)["role"] not in ["manager", "root"]))
+
     close_group(st, Enum.uniq([sid | mine]), dir, peers, mgr?)
   end
 
@@ -105,9 +127,22 @@ defmodule Polianka.Edge.Runtime.Stale do
     Enum.reduce(mine, st, fn p, acc ->
       ps = row(acc, p)
       # what was parked for it stays in its queue until it is resumed
-      acc = Runtime.update(acc, p, %{"status" => "paused", "status_reason" => "manager_close", "access_pending_restart" => false, "restart_reason" => nil,
-        "access_now" => nil, "access_boundary" => nil})
-      Runtime.publish(acc, ps, "session.paused", %{"reason" => "manager_close", "actor" => "system", "via" => "close_topic"})
+      acc =
+        Runtime.update(acc, p, %{
+          "status" => "paused",
+          "status_reason" => "manager_close",
+          "access_pending_restart" => false,
+          "restart_reason" => nil,
+          "access_now" => nil,
+          "access_boundary" => nil
+        })
+
+      Runtime.publish(acc, ps, "session.paused", %{
+        "reason" => "manager_close",
+        "actor" => "system",
+        "via" => "close_topic"
+      })
+
       acc
     end)
   end
@@ -117,14 +152,36 @@ defmodule Polianka.Edge.Runtime.Stale do
   @doc false
   def resume_closed(st, topic) do
     gap = st.o[:close_resume_gap_ms] || 300
-    st = Enum.reduce(for(s <- Map.values(rows(st)), s["topic"] == topic, s["status"] in @live, s["restart_reason"] == "manager_close", do: s["id"]), st, fn sid, acc ->
-      Runtime.update(acc, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
-    end)
 
-    ids = for s <- Map.values(rows(st)), s["topic"] == topic, s["status"] == "paused", s["status_reason"] == "manager_close", do: s["id"]
+    st =
+      Enum.reduce(
+        for(
+          s <- Map.values(rows(st)),
+          s["topic"] == topic,
+          s["status"] in @live,
+          s["restart_reason"] == "manager_close",
+          do: s["id"]
+        ),
+        st,
+        fn sid, acc ->
+          Runtime.update(acc, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
+        end
+      )
 
-    ids |> Enum.sort() |> Enum.with_index() |> Enum.each(fn {sid, i} ->
-      if i == 0 and gap == 0, do: send(self(), {:resume_closed, sid}), else: Process.send_after(self(), {:resume_closed, sid}, i * gap)
+    ids =
+      for s <- Map.values(rows(st)),
+          s["topic"] == topic,
+          s["status"] == "paused",
+          s["status_reason"] == "manager_close",
+          do: s["id"]
+
+    ids
+    |> Enum.sort()
+    |> Enum.with_index()
+    |> Enum.each(fn {sid, i} ->
+      if i == 0 and gap == 0,
+        do: send(self(), {:resume_closed, sid}),
+        else: Process.send_after(self(), {:resume_closed, sid}, i * gap)
     end)
 
     st
@@ -151,7 +208,13 @@ defmodule Polianka.Edge.Runtime.Stale do
 
   @doc false
   def wait_turns(st, sid, every) do
-    if turns_idle?(st, sid), do: :ok, else: (Process.sleep(every); wait_turns(st, sid, every))
+    if turns_idle?(st, sid),
+      do: :ok,
+      else:
+        (
+          Process.sleep(every)
+          wait_turns(st, sid, every)
+        )
   end
 
   # The topic's manager restarted or was reopened: every child of the topic still on an old jcode build is queued
@@ -167,13 +230,29 @@ defmodule Polianka.Edge.Runtime.Stale do
           s = row(acc, sid)
 
           cond do
-            row["state"] != "stale" -> acc
-            s == nil or s["topic"] != topic or s["status"] not in @live -> acc
-            s["role"] in ["manager", "root"] -> acc
-            s["access_pending_restart"] == true -> acc
+            row["state"] != "stale" ->
+              acc
+
+            s == nil or s["topic"] != topic or s["status"] not in @live ->
+              acc
+
+            s["role"] in ["manager", "root"] ->
+              acc
+
+            s["access_pending_restart"] == true ->
+              acc
+
             true ->
               Logger.info("edge runtime: #{sid} queued for the current jcode build (its topic's manager restarted)")
-              acc = Runtime.update(acc, sid, %{"access_pending_restart" => true, "restart_reason" => "topic_restart", "access_now" => nil, "access_boundary" => nil})
+
+              acc =
+                Runtime.update(acc, sid, %{
+                  "access_pending_restart" => true,
+                  "restart_reason" => "topic_restart",
+                  "access_now" => nil,
+                  "access_boundary" => nil
+                })
+
               Sessions.restart_when_idle(acc, sid)
           end
         end)
@@ -206,9 +285,17 @@ defmodule Polianka.Edge.Runtime.Stale do
             kids = if(stale, do: Builds.blocking_procs(dir), else: [])
             why = Sessions.busy_why(st, sid)
 
-            %{id: sid, role: s["role"], run: dir, launched: launched, busy: why != nil, busy_why: why,
-              kids: length(kids), kid_cmd: kids |> List.first() |> then(&(&1 && elem(&1, 1))),
-              swarm: stale and Launch.swarm?(st, sid)}
+            %{
+              id: sid,
+              role: s["role"],
+              run: dir,
+              launched: launched,
+              busy: why != nil,
+              busy_why: why,
+              kids: length(kids),
+              kid_cmd: kids |> List.first() |> then(&(&1 && elem(&1, 1))),
+              swarm: stale and Launch.swarm?(st, sid)
+            }
           end
 
         send(me, {:builds_looks, Builds.snapshot(probes, bin, cur)})
@@ -256,7 +343,15 @@ defmodule Polianka.Edge.Runtime.Stale do
   @doc false
   def stale_start(st, p, dir, from, to) do
     opts = Launch.session_opts(st, row(st, p))
-    st = Runtime.update(st, p, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
+
+    st =
+      Runtime.update(st, p, %{
+        "access_pending_restart" => false,
+        "restart_reason" => nil,
+        "access_now" => nil,
+        "access_boundary" => nil
+      })
+
     s = row(st, p)
     start = Runtime.start_fun(st.o)
     mgr? = s["role"] in ["manager", "root"]
@@ -267,13 +362,26 @@ defmodule Polianka.Edge.Runtime.Stale do
       if mgr?, do: hold_actions(s["topic"], false)
     end)
 
-    Runtime.publish(st, s, "build.changed", reject_nil(%{"node" => p, "from" => from, "to" => to, "run" => dir, "reason" => "stale_build"}))
+    Runtime.publish(
+      st,
+      s,
+      "build.changed",
+      reject_nil(%{"node" => p, "from" => from, "to" => to, "run" => dir, "reason" => "stale_build"})
+    )
+
     st
   end
 
   @doc false
   def stale_release(st, sid, s) do
-    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
+    st =
+      Runtime.update(st, sid, %{
+        "access_pending_restart" => false,
+        "restart_reason" => nil,
+        "access_now" => nil,
+        "access_boundary" => nil
+      })
+
     if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
     Parked.release_ready(st, sid)
   end
@@ -284,13 +392,24 @@ defmodule Polianka.Edge.Runtime.Stale do
     rel = Map.get(st, :mgr_relaunch, %{})
     a = rel[topic] || %{"n" => 0, "at" => nil}
     backoff = st.o[:mgr_backoff_ms] || @mgr_backoff_ms
+
     cond do
-      a["gave_up"] -> st
+      a["gave_up"] ->
+        st
+
       a["n"] >= length(backoff) + 1 ->
         Logger.error("edge runtime: manager #{s["id"]} of #{topic} still #{why} after #{a["n"]} relaunches; gave up")
-        Runtime.publish(st, s, "session.status", %{"status" => "errored", "status_detail" => "root relaunch gave up (#{why}); use Relaunch"})
+
+        Runtime.publish(st, s, "session.status", %{
+          "status" => "errored",
+          "status_detail" => "root relaunch gave up (#{why}); use Relaunch"
+        })
+
         Map.put(st, :mgr_relaunch, Map.put(rel, topic, Map.put(a, "gave_up", true)))
-      a["at"] && now < a["at"] + Enum.at(backoff, a["n"] - 1) -> st
+
+      a["at"] && now < a["at"] + Enum.at(backoff, a["n"] - 1) ->
+        st
+
       true ->
         Logger.warning("edge runtime: manager #{s["id"]} of #{topic} is #{why}; relaunch #{a["n"] + 1}")
         st = Map.put(st, :mgr_relaunch, Map.put(rel, topic, %{"n" => a["n"] + 1, "at" => now}))
@@ -310,7 +429,10 @@ defmodule Polianka.Edge.Runtime.Stale do
   defp relaunch_probe(st, s) do
     sid = s["id"]
     # B63: background tasks die with the daemon: a manager running some counts as working
-    working = s["status"] in @live and (Sessions.busy?(st, sid) or match?(%{background: [_ | _]}, Answers.safe_info(Runtime.mod(st), sid)))
+    working =
+      s["status"] in @live and
+        (Sessions.busy?(st, sid) or match?(%{background: [_ | _]}, Answers.safe_info(Runtime.mod(st), sid)))
+
     if working do
       :working
     else
@@ -325,6 +447,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   def relaunched(st, {:done, how}, s, by, why) do
     sid = s["id"]
     s = row(st, sid) || s
+
     {applies, st} =
       if how == :working do
         # B68: a deploy approved while the relaunch is pending waits for it instead of dying with it
@@ -334,9 +457,21 @@ defmodule Polianka.Edge.Runtime.Stale do
         {_, st} = Sessions.do_resume(sid, Map.put(s, "status", "stopped"), st)
         {"now", st}
       end
-    st = if st.roots[s["topic"]] in [nil, :errored], do: Roots.ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, row(st, sid)), else: st
+
+    st =
+      if st.roots[s["topic"]] in [nil, :errored],
+        do: Roots.ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, row(st, sid)),
+        else: st
+
     st = queue_topic_stale(st, s["topic"])
-    Runtime.publish(st, row(st, sid) || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
+
+    Runtime.publish(
+      st,
+      row(st, sid) || s,
+      "topic.relaunched",
+      reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies})
+    )
+
     {ok(%{"topic" => s["topic"], "session" => sid, "applies" => applies}), st}
   end
 
@@ -354,13 +489,22 @@ defmodule Polianka.Edge.Runtime.Stale do
     run = opts[:run]
     bin = H.binary(opts[:jcode_bin])
     stale? = st.o[:stale_bin?] || (&H.stale_binary?/2)
-    others_busy = Enum.any?(Map.values(rows(st)), fn o ->
-      o["id"] != s["id"] and o["role"] in ["manager", "root"] and o["status"] in @live and
-        is_binary(run) and Path.expand(o["run"] || Launch.default_run(st)) == Path.expand(run) and Sessions.busy?(st, o["id"])
-    end)
+
+    others_busy =
+      Enum.any?(Map.values(rows(st)), fn o ->
+        o["id"] != s["id"] and o["role"] in ["manager", "root"] and o["status"] in @live and
+          is_binary(run) and Path.expand(o["run"] || Launch.default_run(st)) == Path.expand(run) and
+          Sessions.busy?(st, o["id"])
+      end)
+
     cond do
-      not is_binary(run) or not stale?.(run, bin) -> :fresh
-      others_busy -> Logger.info("edge runtime: #{s["id"]} daemon at #{run} is stale but shared with a busy session; kept"); :kept
+      not is_binary(run) or not stale?.(run, bin) ->
+        :fresh
+
+      others_busy ->
+        Logger.info("edge runtime: #{s["id"]} daemon at #{run} is stale but shared with a busy session; kept")
+        :kept
+
       true ->
         Logger.info("edge runtime: #{s["id"]} daemon at #{run} runs an old jcode binary; replacing it (#{bin})")
         H.note_lost(run, "jcode was updated")
@@ -368,7 +512,9 @@ defmodule Polianka.Edge.Runtime.Stale do
         :replaced
     end
   rescue
-    e -> Logger.warning("edge runtime: #{s["id"]} stale daemon check failed: #{inspect(e)}"); :error
+    e ->
+      Logger.warning("edge runtime: #{s["id"]} stale daemon check failed: #{inspect(e)}")
+      :error
   end
 
   @doc false
@@ -390,8 +536,16 @@ defmodule Polianka.Edge.Runtime.Stale do
 
     if n >= (st.o[:root_budget] || @root_budget) do
       Logger.error("edge runtime: root #{topic} died #{n} times in 60 s (#{inspect(reason, limit: 5)}); errored")
-      for s <- Map.values(rows(st)), s["topic"] == topic, s["role"] in ["manager", "root"],
-          do: Runtime.publish(st, s, "session.status", %{"status" => "errored", "status_detail" => "topic root failed: #{inspect(reason, limit: 5)}"})
+
+      for s <- Map.values(rows(st)),
+          s["topic"] == topic,
+          s["role"] in ["manager", "root"],
+          do:
+            Runtime.publish(st, s, "session.status", %{
+              "status" => "errored",
+              "status_detail" => "topic root failed: #{inspect(reason, limit: 5)}"
+            })
+
       %{st | roots: Map.put(st.roots, topic, :errored)}
     else
       ms = min(30_000, (st.o[:root_backoff_ms] || 500) * Integer.pow(2, n - 1))

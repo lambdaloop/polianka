@@ -25,6 +25,7 @@ defmodule Polianka.Test.FakeHarness do
   def push(h, ev), do: GenServer.call(h, {:push, ev})
   @doc "Start a turn jcode runs on its own without telling the client (until `release/1`)."
   def busy(h, sid), do: GenServer.call(h, {:busy, sid})
+
   @doc "Catalog replies: `%{models:, routes:, refreshed: %{models, routes}, after_auth: routes, refuse_efforts: [..], refuse_models: %{spec => msg}, silent: [req]}`."
   def set_tools(h, cfg), do: GenServer.call(h, {:set_tools, cfg})
   @doc "Refuse the next `n` configure_tools requests."
@@ -40,7 +41,27 @@ defmodule Polianka.Test.FakeHarness do
     me = self()
     spawn_link(fn -> accept(l, me) end)
     caps = Keyword.get(opts, :caps, ["session_tool_reattach", "continue_on_disconnect"])
-    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil, save_busy: Keyword.get(opts, :save_busy, 0), strict_tools: Keyword.get(opts, :strict_tools, false), v2: Keyword.get(opts, :v2, false), ids: MapSet.new(), no_inject: false, seq: Keyword.get(opts, :seq, false), ring_size: Keyword.get(opts, :ring, 1000), ring: [], last_seq: 0}}
+
+    {:ok,
+     %{
+       l: l,
+       caps: caps,
+       clients: [],
+       frames: [],
+       sessions: %{},
+       n: 0,
+       held: nil,
+       current: nil,
+       save_busy: Keyword.get(opts, :save_busy, 0),
+       strict_tools: Keyword.get(opts, :strict_tools, false),
+       v2: Keyword.get(opts, :v2, false),
+       ids: MapSet.new(),
+       no_inject: false,
+       seq: Keyword.get(opts, :seq, false),
+       ring_size: Keyword.get(opts, :ring, 1000),
+       ring: [],
+       last_seq: 0
+     }}
   end
 
   defp accept(l, me) do
@@ -49,13 +70,16 @@ defmodule Polianka.Test.FakeHarness do
         :ok = :gen_tcp.controlling_process(s, me)
         send(me, {:client, s})
         accept(l, me)
-      _ -> :ok
+
+      _ ->
+        :ok
     end
   end
 
   @impl true
   def handle_call({:set_tools, cfg}, _f, st),
     do: {:reply, :ok, Map.put(st, :tools, Map.new(Map.get(st, :tools, %{}), fn {k, _} -> {k, cfg} end))}
+
   def handle_call({:fail_tools, n}, _f, st), do: {:reply, :ok, Map.put(st, :fail_tools, n)}
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
   def handle_call(:seqs, _f, st), do: {:reply, Enum.map(Enum.reverse(st.ring), & &1[:seq]), st}
@@ -64,13 +88,17 @@ defmodule Polianka.Test.FakeHarness do
   def handle_call({:no_inject, on?}, _f, st), do: {:reply, :ok, %{st | no_inject: on?}}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
-  def handle_call({:busy, sid}, _f, st), do: {:reply, :ok, %{put_in(st.sessions[sid].status, "running") | held: {sid, "m0"}}}
+
+  def handle_call({:busy, sid}, _f, st),
+    do: {:reply, :ok, %{put_in(st.sessions[sid].status, "running") | held: {sid, "m0"}}}
+
   def handle_call(:drop, _f, st) do
     Enum.each(st.clients, &:gen_tcp.close/1)
     {:reply, :ok, %{st | clients: [], current: nil}}
   end
 
   def handle_call(:release, _f, %{held: nil} = st), do: {:reply, :none, st}
+
   def handle_call(:release, _f, st) do
     {sid, mid} = st.held
     st = %{st | held: nil}
@@ -101,15 +129,29 @@ defmodule Polianka.Test.FakeHarness do
 
   defp handle(%{"req" => "hello"} = f, s, st) do
     if st.v2 and is_list(f["caps_wanted"]) do
-      reply(s, f, %{ev: "hello_ok", version: 1, server: "fake", capabilities: st.caps, api_minor: 12, granted: f["caps_wanted"]})
+      reply(s, f, %{
+        ev: "hello_ok",
+        version: 1,
+        server: "fake",
+        capabilities: st.caps,
+        api_minor: 12,
+        granted: f["caps_wanted"]
+      })
+
       :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "ready", daemon_epoch: "fake-ep", sessions: [], version: 1}), "\n"])
     else
       reply(s, f, %{ev: "hello_ok", version: 1, server: "fake", capabilities: st.caps})
     end
+
     st
   end
 
-  defp handle(%{"req" => "ping"} = f, s, st), do: (reply(s, f, %{ev: "pong"}); st)
+  defp handle(%{"req" => "ping"} = f, s, st),
+    do:
+      (
+        reply(s, f, %{ev: "pong"})
+        st
+      )
 
   defp handle(%{"req" => "create_session"} = f, s, st) do
     sid = "fake-#{st.n + 1}"
@@ -119,11 +161,14 @@ defmodule Polianka.Test.FakeHarness do
 
   defp handle(%{"req" => "attach_session", "session_id" => sid} = f, s, st) do
     case st.sessions[sid] do
-      nil -> reply(s, f, %{ev: "error", code: "unknown_session", message: "no such session"})
+      nil ->
+        reply(s, f, %{ev: "error", code: "unknown_session", message: "no such session"})
+
       sess ->
         reply(s, f, %{ev: "attached", session: %{session_id: sid, status: sess.status}})
         if st.seq and is_integer(f["resume_after"]), do: replay(st, s, f["resume_after"])
     end
+
     st
   end
 
@@ -131,9 +176,11 @@ defmodule Polianka.Test.FakeHarness do
   defp handle(%{"req" => "set_session_saved", "session_id" => sid} = f, s, st) do
     busy = Map.get(st, :save_busy, 0)
     st = Map.put(st, :save_busy, busy - 1)
+
     if busy > 0 or get_in(st.sessions, [sid, :status]) == "running",
       do: reply(s, f, %{ev: "error", code: "busy", message: "Session is busy"}),
       else: reply(s, f, %{ev: "ok"})
+
     st
   end
 
@@ -141,19 +188,21 @@ defmodule Polianka.Test.FakeHarness do
   defp handle(%{"req" => "configure_tools", "session_id" => sid, "tools" => tools} = f, s, st) do
     prev = get_in(st, [:tools, sid])
     fail = Map.get(st, :fail_tools, 0)
+
     if Map.get(st, :strict_tools) and prev != nil and prev != tools and get_in(st.sessions, [sid, :status]) == "running" do
       reply(s, f, %{ev: "error", code: "internal", message: "Session is busy"})
       st
     else
-    if fail > 0 do
-      reply(s, f, %{ev: "error", code: "internal", message: "configure failed"})
-      Map.put(st, :fail_tools, fail - 1)
-    else
-      reply(s, f, %{ev: "ok"})
-      Map.update(st, :tools, %{sid => tools}, &Map.put(&1, sid, tools))
-    end
+      if fail > 0 do
+        reply(s, f, %{ev: "error", code: "internal", message: "configure failed"})
+        Map.put(st, :fail_tools, fail - 1)
+      else
+        reply(s, f, %{ev: "ok"})
+        Map.update(st, :tools, %{sid => tools}, &Map.put(&1, sid, tools))
+      end
     end
   end
+
   defp handle(%{"req" => "configure_tools"} = f, s, st) do
     reply(s, f, %{ev: "ok"})
     st
@@ -163,25 +212,58 @@ defmodule Polianka.Test.FakeHarness do
   defp handle(%{"req" => "send_message", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st) when is_binary(c) do
     dup = MapSet.member?(ids, c)
     st = %{st | ids: MapSet.put(ids, c)}
-    reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued", duplicate: dup})
+
+    reply(s, f, %{
+      ev: "message_accepted",
+      session_id: f["session_id"],
+      client_msg_id: c,
+      disposition: "queued",
+      duplicate: dup
+    })
+
     injected = Map.get(st, :injected, [])
+
     if st.no_inject or c in injected do
       st
     else
-      :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}), "\n"])
-      accept_message(f["session_id"], f["content"], Map.delete(f, "client_msg_id"), s, Map.put(st, :injected, injected ++ [c]))
+      :gen_tcp.send(s, [
+        JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}),
+        "\n"
+      ])
+
+      accept_message(
+        f["session_id"],
+        f["content"],
+        Map.delete(f, "client_msg_id"),
+        s,
+        Map.put(st, :injected, injected ++ [c])
+      )
     end
   end
 
-  defp handle(%{"req" => "soft_interrupt", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st) when is_binary(c) do
+  defp handle(%{"req" => "soft_interrupt", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st)
+       when is_binary(c) do
     dup = MapSet.member?(ids, c)
     st = %{st | ids: MapSet.put(ids, c)}
-    reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued", duplicate: dup})
+
+    reply(s, f, %{
+      ev: "message_accepted",
+      session_id: f["session_id"],
+      client_msg_id: c,
+      disposition: "queued",
+      duplicate: dup
+    })
+
     injected = Map.get(st, :injected, [])
+
     if st.no_inject or c in injected do
       st
     else
-      :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}), "\n"])
+      :gen_tcp.send(s, [
+        JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}),
+        "\n"
+      ])
+
       Map.put(st, :injected, injected ++ [c])
     end
   end
@@ -196,7 +278,8 @@ defmodule Polianka.Test.FakeHarness do
     end
   end
 
-  defp handle(%{"req" => r} = f, s, st) when r in ~w(list_models get_runtime_info runtime_command notify_auth_changed set_model set_reasoning_effort) do
+  defp handle(%{"req" => r} = f, s, st)
+       when r in ~w(list_models get_runtime_info runtime_command notify_auth_changed set_model set_reasoning_effort) do
     cat = Map.get(st, :catalog, %{})
     if r in Map.get(cat, :silent, []), do: st, else: catalog_reply(r, f, s, st, cat)
   end
@@ -210,6 +293,7 @@ defmodule Polianka.Test.FakeHarness do
     reply(s, f, %{ev: "message_accepted", session_id: sid, message_id: mid})
     st = put_in(st.sessions[sid], %{sess | status: "running", turn: turn})
     st = emit(st, %{ev: "text_delta", session_id: sid, text: "hello"})
+
     if String.starts_with?(String.replace(text, ~r/^\[Lili · [^\]]*\]\n/, ""), "hold") do
       %{st | held: {sid, mid}}
     else
@@ -219,34 +303,63 @@ defmodule Polianka.Test.FakeHarness do
     end
   end
 
-  defp catalog_reply("list_models", f, s, st, cat), do: (reply(s, f, %{ev: "models", models: Map.get(cat, :models, [])}); st)
+  defp catalog_reply("list_models", f, s, st, cat),
+    do:
+      (
+        reply(s, f, %{ev: "models", models: Map.get(cat, :models, [])})
+        st
+      )
+
   defp catalog_reply("get_runtime_info", f, s, st, cat),
-    do: (reply(s, f, %{ev: "runtime_info", session_id: f["session_id"], routes: Map.get(cat, :routes, [])}); st)
+    do:
+      (
+        reply(s, f, %{ev: "runtime_info", session_id: f["session_id"], routes: Map.get(cat, :routes, [])})
+        st
+      )
+
   defp catalog_reply("runtime_command", f, s, st, cat) do
-    reply(s, f, %{ev: "runtime_command_result", session_id: f["session_id"], command: f["command"], data: nil, message: "ok"})
+    reply(s, f, %{
+      ev: "runtime_command_result",
+      session_id: f["session_id"],
+      command: f["command"],
+      data: nil,
+      message: "ok"
+    })
+
     case cat[:refreshed] do
       nil -> st
       new -> Map.put(st, :catalog, cat |> Map.merge(new) |> Map.delete(:refreshed))
     end
   end
+
   defp catalog_reply("notify_auth_changed", f, s, st, cat) do
     reply(s, f, %{ev: "ok"})
+
     case cat[:after_auth] do
       nil -> st
       rs -> Map.put(st, :catalog, Map.put(cat, :routes, rs))
     end
   end
+
   defp catalog_reply("set_model", f, s, st, cat) do
     case Map.get(cat, :refuse_models, %{})[f["model"]] do
       nil -> reply(s, f, %{ev: "ok"})
       msg -> reply(s, f, %{ev: "error", code: "invalid_request", message: msg})
     end
+
     st
   end
+
   defp catalog_reply("set_reasoning_effort", f, s, st, cat) do
     if f["effort"] in Map.get(cat, :refuse_efforts, []),
-      do: reply(s, f, %{ev: "error", code: "invalid_request", message: "invalid_request: effort #{f["effort"]} not supported\ndetail"}),
+      do:
+        reply(s, f, %{
+          ev: "error",
+          code: "invalid_request",
+          message: "invalid_request: effort #{f["effort"]} not supported\ndetail"
+        }),
       else: reply(s, f, %{ev: "ok"})
+
     st
   end
 
@@ -275,6 +388,7 @@ defmodule Polianka.Test.FakeHarness do
       [s | _] -> :gen_tcp.send(s, [JSON.encode!(Map.put(ev, :v, 1)), "\n"])
       [] -> :ok
     end
+
     st
   end
 end

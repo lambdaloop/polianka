@@ -39,8 +39,19 @@ defmodule Polianka.Root.AskRouting do
       # the stored (projected) card has no "audit" key, only gate.module == "audit"
       Polianka.Root.Audit.audit(ask) ->
         moved = extra.(:audit, ask, ans)
-        t = text <> if(ans["option"] in ["revert", "worktree"], do: "\nThe root reverted those files in the checkout.", else: "")
-        t = if moved, do: t <> " The change was moved to worktree #{moved} (dev/worktrees/#{moved}); continue there.", else: t
+
+        t =
+          text <>
+            if(ans["option"] in ["revert", "worktree"],
+              do: "\nThe root reverted those files in the checkout.",
+              else: ""
+            )
+
+        t =
+          if moved,
+            do: t <> " The change was moved to worktree #{moved} (dev/worktrees/#{moved}); continue there.",
+            else: t
+
         {t, false}
 
       is_map(ask["gate"]) and ask["gate"]["module"] ->

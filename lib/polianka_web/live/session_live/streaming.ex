@@ -22,9 +22,14 @@ defmodule PoliankaWeb.SessionLive.Streaming do
 
   def on_stream(socket, ev) do
     case g(ev, :ev) || g(ev, :kind) do
-      "text_delta" -> live_add(socket, to_string(g(ev, :text) || ""))
-      k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] -> live_done(socket)
-      _ -> socket
+      "text_delta" ->
+        live_add(socket, to_string(g(ev, :text) || ""))
+
+      k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] ->
+        live_done(socket)
+
+      _ ->
+        socket
     end
   end
 
@@ -36,12 +41,19 @@ defmodule PoliankaWeb.SessionLive.Streaming do
     # where this draft began: a committed assistant entry past it replaces the draft (no double message)
     socket = if socket.assigns[:live] != :on, do: assign(socket, live_top: socket.assigns[:top]), else: socket
     seq = System.unique_integer([:positive, :monotonic])
-    if socket.assigns[:live] != :on and connected?(socket), do: Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
+
+    if socket.assigns[:live] != :on and connected?(socket),
+      do: Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
 
     socket
     |> stream_insert(:live, %{id: "lc#{seq}", t: t})
-    |> assign(live: :on, live_ms: System.monotonic_time(:millisecond), live_stalled: false, partial: nil,
-      live_len: (socket.assigns[:live_len] || 0) + byte_size(t))
+    |> assign(
+      live: :on,
+      live_ms: System.monotonic_time(:millisecond),
+      live_stalled: false,
+      partial: nil,
+      live_len: (socket.assigns[:live_len] || 0) + byte_size(t)
+    )
   end
 
   # a chunk at byte offset `o` of the current message: drop the part a replay already showed (no doubled text)
@@ -84,10 +96,18 @@ defmodule PoliankaWeb.SessionLive.Streaming do
     atop = socket.assigns[:atop]
 
     cond do
-      socket.assigns[:live] not in [:on, :done] -> socket
-      atop != nil and (top0 == nil or atop > top0) -> live_clear(socket)
-      socket.assigns[:live] == :on -> socket
-      n > @wait_max -> live_clear(socket)
+      socket.assigns[:live] not in [:on, :done] ->
+        socket
+
+      atop != nil and (top0 == nil or atop > top0) ->
+        live_clear(socket)
+
+      socket.assigns[:live] == :on ->
+        socket
+
+      n > @wait_max ->
+        live_clear(socket)
+
       true ->
         if connected?(socket), do: Process.send_after(self(), {:live_wait, socket.assigns.nid, n}, @wait_ms)
         socket
@@ -121,7 +141,10 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
   # {:ext_stream, ...} on "stream:<tid>", which a page from before a hot load may still get) are LiveText's.
   def info({:live, nid, :chunk, t}, socket) when is_binary(t), do: mine(socket, nid, &live_add(&1, t))
-  def info({:live, nid, :chunk, o, t}, socket) when is_binary(t) and is_integer(o), do: mine(socket, nid, &live_chunk(&1, o, t))
+
+  def info({:live, nid, :chunk, o, t}, socket) when is_binary(t) and is_integer(o),
+    do: mine(socket, nid, &live_chunk(&1, o, t))
+
   def info({:live, nid, :reset}, socket), do: mine(socket, nid, &live_clear/1)
   def info({:live, nid, :done}, socket), do: mine(socket, nid, &live_done/1)
   def info({:live_wait, nid, n}, socket), do: mine(socket, nid, &live_wait(&1, n))
@@ -137,7 +160,8 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def info({:stream, _, _}, socket), do: socket
   def info({:ext_stream, _, _}, socket), do: socket
   # live row not stored 30 s on: shown as unconfirmed, not dropped
-  def info({:tool_unconfirmed, cid}, socket), do: live_tool(socket, List.wrap(LiveTools.unconfirmed(socket.assigns[:live_tools], cid)))
+  def info({:tool_unconfirmed, cid}, socket),
+    do: live_tool(socket, List.wrap(LiveTools.unconfirmed(socket.assigns[:live_tools], cid)))
 
   defp mine(socket, nid, f), do: if(nid == socket.assigns.nid, do: f.(socket), else: socket)
 end

@@ -19,7 +19,11 @@ defmodule Polianka.PageCacheReplayTest do
   @topics 6
 
   defp replay_core do
-    [System.get_env("POLIANKA_REPLAY_DIR"), Path.expand("../../dev/data/replay", __DIR__), Path.expand("../../../../../dev/data/replay", __DIR__)]
+    [
+      System.get_env("POLIANKA_REPLAY_DIR"),
+      Path.expand("../../dev/data/replay", __DIR__),
+      Path.expand("../../../../../dev/data/replay", __DIR__)
+    ]
     |> Enum.filter(& &1)
     |> Enum.map(&Path.join(&1, "core.db"))
     |> Enum.find(&File.exists?/1)
@@ -40,7 +44,13 @@ defmodule Polianka.PageCacheReplayTest do
     File.cp!(src, Path.join(dir, "core.db"))
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"pcbench_store_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+
+    {:ok, _} =
+      start_supervised(
+        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: name
+      )
+
     if Process.whereis(Tables) == nil, do: start_supervised!({Tables, nil})
     cfg = Application.get_env(:polianka, Polianka.Topic) |> Keyword.put(:store_name, name)
     Application.put_env(:polianka, Polianka.Topic, cfg)
@@ -53,14 +63,31 @@ defmodule Polianka.PageCacheReplayTest do
 
     out =
       for {tid, last} <- tids do
-        {t_start, _} = :timer.tc(fn -> {:ok, _} = Topic.ensure_started(tid); {:ok, _} = Topic.projection_state(tid) end)
+        {t_start, _} =
+          :timer.tc(fn ->
+            {:ok, _} = Topic.ensure_started(tid)
+            {:ok, _} = Topic.projection_state(tid)
+          end)
+
         {:ok, proj} = Topic.projection_state(tid)
         mism = for t <- Polianka.Projection.Schema.tables(), r = TableSync.parity(proj, t), r != :ok, do: {t, r}
         # the table-backed projection against a plain in-memory fold of every stored event of the topic
-        {map_us, map_dump} = :timer.tc(fn -> name |> stored(tid) |> Polianka.Parity.fold() |> Polianka.Projection.dump() end)
-        same? = Polianka.Parity.canonical_json(Polianka.Projection.dump(proj)) == Polianka.Parity.canonical_json(map_dump)
+        {map_us, map_dump} =
+          :timer.tc(fn -> name |> stored(tid) |> Polianka.Parity.fold() |> Polianka.Projection.dump() end)
+
+        same? =
+          Polianka.Parity.canonical_json(Polianka.Projection.dump(proj)) == Polianka.Parity.canonical_json(map_dump)
+
         mism = if same?, do: mism, else: [{:map_fold, :differs} | mism]
-        sessions = Tables.rows(tid, "sessions") |> then(fn {:ok, r} -> r; r -> r end) |> List.wrap()
+
+        sessions =
+          Tables.rows(tid, "sessions")
+          |> then(fn
+            {:ok, r} -> r
+            r -> r
+          end)
+          |> List.wrap()
+
         root = Enum.find(sessions, &(&1["is_root"] in [1, true])) || List.first(sessions) || %{}
         nid = root["id"]
 

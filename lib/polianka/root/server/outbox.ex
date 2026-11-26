@@ -29,6 +29,7 @@ defmodule Polianka.Root.Server.Outbox do
     cond do
       sent ->
         st = save(%{st | q: q})
+
         receive do
           {:batch_out, b} ->
             {st, text} = with_notices(st, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]")
@@ -38,12 +39,16 @@ defmodule Polianka.Root.Server.Outbox do
           0 -> {true, st}
         end
 
-      st.q.pending != [] and not ready -> {false, retry(%{st | q: q})}
-      true -> {false, arm(%{st | q: q})}
+      st.q.pending != [] and not ready ->
+        {false, retry(%{st | q: q})}
+
+      true ->
+        {false, arm(%{st | q: q})}
     end
   end
 
-  def with_notices(%{notices: n} = st, text) when is_list(n) and n != [], do: {%{st | notices: []}, Enum.join(n, "\n") <> "\n" <> text}
+  def with_notices(%{notices: n} = st, text) when is_list(n) and n != [],
+    do: {%{st | notices: []}, Enum.join(n, "\n") <> "\n" <> text}
 
   def with_notices(st, text), do: {st, text}
 
@@ -72,14 +77,20 @@ defmodule Polianka.Root.Server.Outbox do
         st |> notice_line("manager message not delivered (#{inspect(err, limit: 5)}); kept") |> unsend(id) |> retry()
 
       {{:resume, sid}, r} ->
-        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}"), else: st
+        if r != :ok and not match?({:ok, _}, r),
+          do: notice_line(st, "auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}"),
+          else: st
 
       {{:answer, ask}, r} ->
-        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "answer #{ask} not delivered: #{inspect(r, limit: 5)}"), else: st
+        if r != :ok and not match?({:ok, _}, r),
+          do: notice_line(st, "answer #{ask} not delivered: #{inspect(r, limit: 5)}"),
+          else: st
 
       # R22 late-conversion notice (was unmatched: every one crashed the root server)
       {{:late, sid}, r} ->
-        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "away-assumption notice to #{sid} not delivered: #{inspect(r, limit: 5)}"), else: st
+        if r != :ok and not match?({:ok, _}, r),
+          do: notice_line(st, "away-assumption notice to #{sid} not delivered: #{inspect(r, limit: 5)}"),
+          else: st
 
       {other, r} ->
         Logger.warning("root #{st.topic}: task #{inspect(other)} finished: #{inspect(r, limit: 5)}")
@@ -108,7 +119,14 @@ defmodule Polianka.Root.Server.Outbox do
   def unsend_accepted(st), do: st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
 
   def submit_batch(st, id, text) do
-    case MgrCmd.submit(st.topic, st.root_sid, id, text, st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []}, st.o[:deliver_ms] || 5_000) do
+    case MgrCmd.submit(
+           st.topic,
+           st.root_sid,
+           id,
+           text,
+           st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []},
+           st.o[:deliver_ms] || 5_000
+         ) do
       :ok -> %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}
       _ -> st |> notice_line("manager batch #{id} could not be queued; kept") |> unsend(id) |> retry()
     end
@@ -116,7 +134,12 @@ defmodule Polianka.Root.Server.Outbox do
 
   def subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do
     with f when is_function(f, 1) or is_tuple(f) <- st.o[:subscribe],
-         {:ok, pid} when is_pid(pid) <- (try do cb(f, [sid]) catch _, _ -> nil end) do
+         {:ok, pid} when is_pid(pid) <-
+           (try do
+              cb(f, [sid])
+            catch
+              _, _ -> nil
+            end) do
       %{st | sub: pid, sub_ref: Process.monitor(pid)}
     else
       _ -> st
@@ -170,13 +193,19 @@ defmodule Polianka.Root.Server.Outbox do
     st
   end
 
-
   def ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
 
   # the manager resumes through its queue, so held (and new) items ride in the same turn
   def resume_one(st, sid, s) when sid == st.root_sid do
-    it = %{"key" => "resume:#{sid}", "kind" => "line", "needs" => false, "at" => Polianka.Root.Text.iso(now(st)),
-           "line" => AutoResume.text(s["label"]), "item" => %{}}
+    it = %{
+      "key" => "resume:#{sid}",
+      "kind" => "line",
+      "needs" => false,
+      "at" => Polianka.Root.Text.iso(now(st)),
+      "line" => AutoResume.text(s["label"]),
+      "item" => %{}
+    }
+
     {_, st} = %{st | q: MgrQueue.add(st.q, it)} |> release() |> do_flush(true)
     st
   end

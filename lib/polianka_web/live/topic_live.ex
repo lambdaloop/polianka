@@ -43,8 +43,13 @@ defmodule PoliankaWeb.TopicLive do
       |> assign(ov: ThreadDesc.cached_ov(tid))
       |> load_ov()
 
-    {:ok, assign(socket, page_title: title(socket.assigns.topic, tid), online: online?(tid, g(socket.assigns.topic, :topic)),
-                         stale: stale_of(socket.assigns.topic), flash_msg: nil)}
+    {:ok,
+     assign(socket,
+       page_title: title(socket.assigns.topic, tid),
+       online: online?(tid, g(socket.assigns.topic, :topic)),
+       stale: stale_of(socket.assigns.topic),
+       flash_msg: nil
+     )}
   end
 
   defp title(t, tid), do: Pages.topic_title(t, tid)
@@ -74,13 +79,21 @@ defmodule PoliankaWeb.TopicLive do
         sessions = Overview.sessions(raw)
         ledger_themes = Threads.themes(raw[:themes] || [])
         ThreadThemes.ensure(tid, sessions, mgr, ledger_themes, opts)
-        inbox = case Pages.read(:table, [tid, "inbox_items"]) do {:ok, r} when is_list(r) -> r; _ -> [] end
+
+        inbox =
+          case Pages.read(:table, [tid, "inbox_items"]) do
+            {:ok, r} when is_list(r) -> r
+            _ -> []
+          end
+
         raw = raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox) |> Map.put(:auto_themes, ThreadThemes.themes(tid))
         ov = Overview.build(raw)
         ov = if is_list(ov[:threads]), do: Map.update!(ov, :threads, &ThreadDesc.attach(&1, tid)), else: ov
         ThreadDesc.put_ov(tid, ov)
         ov
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
@@ -90,9 +103,11 @@ defmodule PoliankaWeb.TopicLive do
     if is_list(ov[:threads]), do: ThreadDesc.ensure(socket.assigns.tid, ov.threads)
     {:noreply, assign(socket, ov: ov, ov_pending: false)}
   end
+
   def handle_async(:ov, _, socket), do: {:noreply, assign(socket, :ov_pending, false)}
 
-  defp load_feed(socket, before), do: put_feed(socket, Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]))
+  defp load_feed(socket, before),
+    do: put_feed(socket, Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]))
 
   defp put_feed(socket, res) do
     case res do
@@ -139,10 +154,26 @@ defmodule PoliankaWeb.TopicLive do
   @impl true
   def handle_info({:events, events}, socket) do
     Polianka.Latency.mark(:liveview, events)
-    feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
+    feedy? = Enum.any?(events, &String.starts_with?(to_string(g(&1, :type)), ["post.", "result."]))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
     live = Folded.live?(socket.assigns.tid)
-    socket = if not live and Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree", "session.", "inbox", "proposal.", "ask."]))), do: load_ov(socket), else: socket
+
+    socket =
+      if not live and
+           Enum.any?(
+             events,
+             &String.starts_with?(to_string(g(&1, :type)), [
+               "result.",
+               "ledger.",
+               "report.",
+               "worktree",
+               "session.",
+               "inbox",
+               "proposal.",
+               "ask."
+             ])
+           ), do: load_ov(socket), else: socket
+
     {:noreply, if(live, do: socket, else: refresh_topic(socket))}
   end
 
@@ -164,8 +195,15 @@ defmodule PoliankaWeb.TopicLive do
 
   def handle_info({:thread_desc, name, text}, socket), do: handle_info({:thread_desc, name, text, nil}, socket)
 
-  def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket) when is_list(ths) do
-    ths = Enum.map(ths, fn th -> if to_string(th[:name]) == name, do: th |> Map.put(:desc, text) |> Map.put(:title, title || th[:title]), else: th end)
+  def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket)
+      when is_list(ths) do
+    ths =
+      Enum.map(ths, fn th ->
+        if to_string(th[:name]) == name,
+          do: th |> Map.put(:desc, text) |> Map.put(:title, title || th[:title]),
+          else: th
+      end)
+
     ov = %{ov | threads: ths}
     ThreadDesc.put_ov(socket.assigns.tid, ov)
     {:noreply, assign(socket, :ov, ov)}
@@ -175,7 +213,11 @@ defmodule PoliankaWeb.TopicLive do
 
   defp refresh_topic(socket) do
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
-    assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))
+
+    assign(socket,
+      online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)),
+      stale: stale_of(socket.assigns.topic)
+    )
   end
 
   @doc "Kind of a feed item: a post row carrying a result is a result."
@@ -262,7 +304,12 @@ defmodule PoliankaWeb.TopicLive do
 
   def quiet(threads, now \\ DateTime.utc_now()), do: threads -- moving(threads, now)
 
-  defp recent?(at, now), do: (case ts(at) do %DateTime{} = d -> DateTime.diff(now, d) < @recent_s; _ -> false end)
+  defp recent?(at, now),
+    do:
+      (case ts(at) do
+         %DateTime{} = d -> DateTime.diff(now, d) < @recent_s
+         _ -> false
+       end)
 
   @doc "Threads of the overview, or before it loads, derived from the topic's session rows."
   def threads_of(%{threads: t}, _), do: t
@@ -278,7 +325,16 @@ defmodule PoliankaWeb.TopicLive do
     mv = Enum.count(ov.threads, &(&1.state != :quiet))
     run = Enum.count(sessions, &(state_word(g(&1, :status)) == "Running"))
     w = length(ov.waits)
-    Enum.join(["#{mv} thread#{if mv != 1, do: "s"} moving", w > 0 && "#{w} wait#{if w == 1, do: "s"} on you", "#{run} session#{if run != 1, do: "s"} running"] |> Enum.filter(& &1), " · ")
+
+    Enum.join(
+      [
+        "#{mv} thread#{if mv != 1, do: "s"} moving",
+        w > 0 && "#{w} wait#{if w == 1, do: "s"} on you",
+        "#{run} session#{if run != 1, do: "s"} running"
+      ]
+      |> Enum.filter(& &1),
+      " · "
+    )
   end
 
   attr :it, :map, required: true
@@ -348,7 +404,13 @@ defmodule PoliankaWeb.TopicLive do
     end
   end
 
-  defp ts(s) when is_binary(s), do: (case DateTime.from_iso8601(s) do {:ok, d, _} -> d; _ -> nil end)
+  defp ts(s) when is_binary(s),
+    do:
+      (case DateTime.from_iso8601(s) do
+         {:ok, d, _} -> d
+         _ -> nil
+       end)
+
   defp ts(_), do: nil
 
   defp stale_of(d) do

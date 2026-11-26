@@ -13,7 +13,14 @@ defmodule Polianka.Session.Submit do
   alias Polianka.Session.Server
 
   @ops ~w(send_message steer)
-  @opts [{"cmd_id", :cmd_id}, {"actor", :actor}, {"via", :via}, {"images", :images}, {"reminder", :reminder}, {"after_turn", :after_turn}]
+  @opts [
+    {"cmd_id", :cmd_id},
+    {"actor", :actor},
+    {"via", :via},
+    {"images", :images},
+    {"reminder", :reminder},
+    {"after_turn", :after_turn}
+  ]
 
   def submit(sid, cmd, opts \\ [])
 

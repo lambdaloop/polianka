@@ -27,9 +27,15 @@ defmodule Polianka.Broker.Remote do
 
   defp remote_host(a) do
     cond do
-      m = Regex.run(~r{^([a-z][a-z0-9+.-]*)://([^/\s]+)}i, a) -> [_, sch, host] = m; String.downcase(sch) <> "://" <> host
-      m = Regex.run(~r{^(?:[^@/:\s]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):(?!//)}, a) -> Enum.at(m, 1)
-      true -> nil
+      m = Regex.run(~r{^([a-z][a-z0-9+.-]*)://([^/\s]+)}i, a) ->
+        [_, sch, host] = m
+        String.downcase(sch) <> "://" <> host
+
+      m = Regex.run(~r{^(?:[^@/:\s]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):(?!//)}, a) ->
+        Enum.at(m, 1)
+
+      true ->
+        nil
     end
   end
 

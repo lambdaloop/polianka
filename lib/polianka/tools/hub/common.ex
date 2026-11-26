@@ -98,7 +98,9 @@ defmodule Polianka.Tools.Hub.Common do
   @doc false
   def ledger_why(v) do
     case Polianka.Boundary.Ledger.parse_why(v) do
-      {:ok, s} -> s
+      {:ok, s} ->
+        s
+
       {:error, why} ->
         Polianka.Boundary.rejected(:ledger_why, v, why)
         ""
@@ -123,12 +125,14 @@ defmodule Polianka.Tools.Hub.Common do
       _ -> doc
     end
   end
+
   def stored_doc(_), do: nil
 
   @doc false
   def ancestor?(ctx, anc, sid, n \\ 0)
   def ancestor?(_ctx, _anc, nil, _), do: false
   def ancestor?(_ctx, _anc, _sid, n) when n > 20, do: false
+
   def ancestor?(ctx, anc, sid, n) do
     case Lookup.get(ctx, "sessions", sid)["parent"] do
       ^anc -> true
@@ -163,6 +167,7 @@ defmodule Polianka.Tools.Hub.Common do
   @doc false
   def find_session(ctx, "manager") do
     root = Db.get(ctx.proj, "topics", ctx.topic)["root_session"]
+
     (root && Lookup.get(ctx, "sessions", root)) ||
       Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == "manager"))
   end
@@ -231,13 +236,17 @@ defmodule Polianka.Tools.Hub.Common do
         settled = ctx[:last_settled_at]
         at = h["at"]
         # epoch ms from Session.Server (numeric compare); ISO strings compare as text
-        fresh = cond do
-          is_integer(at) and is_integer(settled) -> at >= settled
-          is_binary(at) and is_binary(settled) -> at >= settled
-          true -> true
-        end
+        fresh =
+          cond do
+            is_integer(at) and is_integer(settled) -> at >= settled
+            is_binary(at) and is_binary(settled) -> at >= settled
+            true -> true
+          end
+
         fresh and Regex.match?(re, t)
-      _ -> false
+
+      _ ->
+        false
     end
   end
 

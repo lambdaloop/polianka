@@ -144,15 +144,20 @@ defmodule PoliankaWeb.Read do
   def tool_call(nid, eid, opts \\ []) do
     t = timeout(opts)
 
-    with {:ok, [[d]]} <- q("SELECT data FROM entities WHERE kind = 'transcript_entry' AND id = ?1", ["#{nid}/#{eid}"], t),
+    with {:ok, [[d]]} <-
+           q("SELECT data FROM entities WHERE kind = 'transcript_entry' AND id = ?1", ["#{nid}/#{eid}"], t),
          %{"kind" => "tool_call"} = e <- d |> JSON.decode!() |> Nodes.clean_entry() do
       cid = get_in(e, ["body", "tool", "call_id"])
 
       res =
         with true <- is_binary(cid),
              {:ok, [[r] | _]} <-
-               q("SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_result' " <>
-                   "AND json_extract(data, '$.body.tool.call_id') = ?2 ORDER BY json_extract(data, '$.ord') DESC LIMIT 1", [nid, cid], t) do
+               q(
+                 "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_result' " <>
+                   "AND json_extract(data, '$.body.tool.call_id') = ?2 ORDER BY json_extract(data, '$.ord') DESC LIMIT 1",
+                 [nid, cid],
+                 t
+               ) do
           r |> JSON.decode!() |> Nodes.clean_entry()
         else
           _ -> nil
@@ -219,8 +224,18 @@ defmodule PoliankaWeb.Read do
   end
 
   def loading(tid) do
-    %{id: tid, slug: nil, title: nil, attention: 0, updated_at: nil, archived: false, online: false, status: nil,
-      cost_usd: 0, root_session: nil, loading: true}
+    %{
+      id: tid,
+      slug: nil,
+      title: nil,
+      attention: 0,
+      updated_at: nil,
+      archived: false,
+      online: false,
+      status: nil,
+      cost_usd: 0,
+      root_session: nil,
+      loading: true
+    }
   end
-
 end

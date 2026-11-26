@@ -45,7 +45,10 @@ defmodule PoliankaWeb.SessionLive.MsgStatus do
         case Data.read(:commands, [socket.assigns.nid, [status: ["all"], ids: idems]]) do
           {:ok, cs} when is_list(cs) ->
             by_idem = Map.new(cs, &{&1["idem_key"], &1["id"]})
-            Phoenix.Component.assign(socket, pending: Enum.map(pend, &if(is_nil(&1[:cid]), do: Map.put(&1, :cid, by_idem[&1.idem]), else: &1)))
+
+            Phoenix.Component.assign(socket,
+              pending: Enum.map(pend, &if(is_nil(&1[:cid]), do: Map.put(&1, :cid, by_idem[&1.idem]), else: &1))
+            )
 
           _ ->
             socket

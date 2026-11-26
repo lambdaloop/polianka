@@ -29,6 +29,8 @@ defmodule Polianka.Broker.GrantKeyGitTest do
     on_exit(fn -> File.rm_rf(dir) end)
     {_, 0} = System.cmd("git", ["-C", dir, "init", "-q"])
     {_, 0} = System.cmd("git", ["-C", dir, "remote", "add", "origin", "https://example.invalid/r.git"])
-    assert Broker.grant_key(%{"class" => "publish", "argv" => ["git", "push"], "cwd" => dir}) == "https://example.invalid/r.git"
+
+    assert Broker.grant_key(%{"class" => "publish", "argv" => ["git", "push"], "cwd" => dir}) ==
+             "https://example.invalid/r.git"
   end
 end

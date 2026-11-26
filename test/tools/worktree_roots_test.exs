@@ -13,23 +13,32 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     prev = Application.get_env(:polianka, :data_dir)
     Application.put_env(:polianka, :data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
+
     on_exit(fn ->
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(base)
     end)
+
     ctx = Ctx.build("s1", "t_roots", repo, "build", wt_root: root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, sib: sib, base: base}
   end
 
   defp init!(r) do
     File.mkdir_p!(r)
-    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: r)
+
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)],
+        do: {_, 0} = System.cmd("git", a, cd: r)
+
     File.write!(Path.join(r, "a.txt"), "a\n")
     {_, 0} = System.cmd("git", ~w(add a.txt), cd: r)
     {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: r)
   end
 
-  test "M2: a sibling repo outside the root folder is bad_repo until its project root is approved", %{ctx: ctx, sib: sib, base: base} do
+  test "M2: a sibling repo outside the root folder is bad_repo until its project root is approved", %{
+    ctx: ctx,
+    sib: sib,
+    base: base
+  } do
     assert {:error, e} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "s1", "repo" => sib})
     assert e =~ "bad_repo"
     Polianka.ProjectRoots.record("t_roots", [%{"path" => Path.join(base, "projects"), "by" => "human", "at" => "x"}])
@@ -42,12 +51,22 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     assert t =~ "created at #{wt} (repo #{sib})"
     refute File.exists?(Path.join([ctx.wt_root, "dev", "worktrees", "s1"]))
     # another topic's roots do not count
-    ctx2 = Ctx.build("s2", "t_other", ctx.cwd, "build", wt_root: ctx.wt_root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
+    ctx2 =
+      Ctx.build("s2", "t_other", ctx.cwd, "build",
+        wt_root: ctx.wt_root,
+        budget_ms: 120_000,
+        emit: fn _, _, _, _ -> :ok end
+      )
+
     assert {:error, e2} = Tools.call(ctx2, "hub_worktree", %{"op" => "create", "name" => "s2", "repo" => sib})
     assert e2 =~ "bad_repo"
   end
 
-  test "the sandbox binds dev/worktrees of the topic repo and approved roots up front", %{ctx: ctx, sib: sib, base: base} do
+  test "the sandbox binds dev/worktrees of the topic repo and approved roots up front", %{
+    ctx: ctx,
+    sib: sib,
+    base: base
+  } do
     Polianka.ProjectRoots.record("t_wtd", [%{"path" => sib, "by" => "human", "at" => "x"}])
     repo = ctx.cwd
     dirs = Polianka.Edge.Runtime.worktree_dirs(%{}, repo, "t_wtd")
@@ -55,7 +74,17 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     # no git repo there, no bind; write: false sessions get none
     assert Polianka.Edge.Runtime.worktree_dirs(%{}, base, nil) == []
     assert Polianka.Edge.Runtime.worktree_dirs(%{"write" => false}, repo, "t_wtd") == []
-    inp = Polianka.Sandbox.Session.input(id: "s9", access: %{}, cwd: repo, run: Path.join(base, "run"), landlock: nil, worktree_dirs: dirs)
+
+    inp =
+      Polianka.Sandbox.Session.input(
+        id: "s9",
+        access: %{},
+        cwd: repo,
+        run: Path.join(base, "run"),
+        landlock: nil,
+        worktree_dirs: dirs
+      )
+
     for d <- dirs do
       assert d in inp.access["write"]
       assert File.dir?(d)

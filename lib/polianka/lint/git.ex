@@ -13,7 +13,10 @@ defmodule Polianka.Lint.Git do
   def changed_files(ref, glob) do
     {out, 0} = System.cmd("git", ["diff", "--name-only", "--diff-filter=AM", base(ref), "--", glob])
     {untracked, 0} = System.cmd("git", ["ls-files", "--others", "--exclude-standard", "--", glob])
-    (String.split(out, "\n", trim: true) ++ String.split(untracked, "\n", trim: true)) |> Enum.uniq() |> Enum.filter(&File.regular?/1)
+
+    (String.split(out, "\n", trim: true) ++ String.split(untracked, "\n", trim: true))
+    |> Enum.uniq()
+    |> Enum.filter(&File.regular?/1)
   end
 
   @doc "Content of `path` at the merge base of `ref`, `nil` when the file did not exist."

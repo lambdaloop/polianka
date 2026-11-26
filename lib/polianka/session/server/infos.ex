@@ -57,16 +57,32 @@ defmodule Polianka.Session.Server.Infos do
     Process.demonitor(ref, [:flush])
     Process.exit(pid, :kill)
     {cid, tt} = Map.pop(tt, ref)
-    Logger.warning("session #{d.id}: tool #{name} still running after #{Gate.tool_deadline_ms()} ms; answered with a timeout")
-    Gate.custom_reply(d, cid, {:error, "#{name} took longer than #{div(Gate.tool_deadline_ms(), 1000)} s and was stopped; it may already have taken effect, check before retrying"})
+
+    Logger.warning(
+      "session #{d.id}: tool #{name} still running after #{Gate.tool_deadline_ms()} ms; answered with a timeout"
+    )
+
+    Gate.custom_reply(
+      d,
+      cid,
+      {:error,
+       "#{name} took longer than #{div(Gate.tool_deadline_ms(), 1000)} s and was stopped; it may already have taken effect, check before retrying"}
+    )
+
     {:keep_state, %{d | tool_tasks: tt}}
   end
 
-  defp tool_deadline({:tool_deadline, kind, ref, _}, d), do: (if kind == :progress, do: Acks.progress(d, ref); :keep_state_and_data)
+  defp tool_deadline({:tool_deadline, kind, ref, _}, d),
+    do:
+      (
+        if kind == :progress, do: Acks.progress(d, ref)
+        :keep_state_and_data
+      )
 
   # ------------------------------------------------------------ jcode frames
 
-  defp jcode({:jcode, _conn, %JcodeFrame{extra: %{"reply_to" => rid}} = f}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
+  defp jcode({:jcode, _conn, %JcodeFrame{extra: %{"reply_to" => rid}} = f}, _st, d)
+       when is_map_key(:erlang.map_get(:jcalls, d), rid) do
     {{pid, ref}, rest} = Map.pop(d.jcalls, rid)
     send(pid, {:jcall_reply, ref, JcodeFrame.to_map(f)})
     {:keep_state, %{d | jcalls: rest}}
@@ -74,13 +90,18 @@ defmodule Polianka.Session.Server.Infos do
 
   # jcode refused our send_message because it is mid-turn (a turn it started itself that we did
   # not see yet): the message goes back to the head of the queue, never fails the caller or the turn
-  defp jcode({:jcode, _conn, %JcodeFrame{ev: "error", extra: %{"reply_to" => rid, "message" => @busy_reply}}}, st, d) when rid != nil do
+  defp jcode({:jcode, _conn, %JcodeFrame{ev: "error", extra: %{"reply_to" => rid, "message" => @busy_reply}}}, st, d)
+       when rid != nil do
     Delivery.busy_rejected(rid, st, d)
   end
 
   defp jcode({:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
     ev = JcodeFrame.to_map(frame)
-    ev |> Frames.frame(st, Frames.frame_in(d, ev, st)) |> SinkHold.settle(Map.get(d, :jcode_seq), st, &Persist.write_state/2) |> Frames.frame_out(ev, st)
+
+    ev
+    |> Frames.frame(st, Frames.frame_in(d, ev, st))
+    |> SinkHold.settle(Map.get(d, :jcode_seq), st, &Persist.write_state/2)
+    |> Frames.frame_out(ev, st)
   end
 
   defp busy_retry(st, d) when st in [:idle, :working] do
@@ -92,7 +113,10 @@ defmodule Polianka.Session.Server.Infos do
   # no history reply in time: gated tool calls run without it
   defp hist_timeout(id, d) do
     if Map.get(d, :hist_req) == id do
-      Logger.warning("session #{d.id}: no get_history reply in #{History.hist_timeout_ms()} ms; gated tools run without it")
+      Logger.warning(
+        "session #{d.id}: no get_history reply in #{History.hist_timeout_ms()} ms; gated tools run without it"
+      )
+
       {:keep_state, d |> Map.put(:hist_req, nil) |> Gate.run_gated()}
     else
       :keep_state_and_data

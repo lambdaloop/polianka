@@ -63,11 +63,12 @@ defmodule PoliankaWeb.SessionLive.Header do
 
     assign(assigns,
       status: if(disp == "starting", do: "working", else: disp),
-      slabel: cond do
-        disp == "complete" -> "✔Completed"
-        disp == "starting" -> "Starting up"
-        true -> disp |> String.replace("_", " ") |> String.capitalize()
-      end,
+      slabel:
+        cond do
+          disp == "complete" -> "✔Completed"
+          disp == "starting" -> "Starting up"
+          true -> disp |> String.replace("_", " ") |> String.capitalize()
+        end,
       cost: shown,
       sigma: roll && cost && roll > cost + 0.005,
       own_cost: cost,
@@ -104,9 +105,28 @@ defmodule PoliankaWeb.SessionLive.Header do
   @doc "The tabs of a session (or, for the manager, its topic): Chat, Overview | Research, Development."
   def sess_tabs(root, tid, nid, _show, on, extra \\ %{}) do
     [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat}] ++
-      if(root && tid, do: [Map.merge(%{id: "sess-tab-ov", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview}, extra[:overview] || %{})], else: []) ++
-      if(root && tid, do: [], else: [Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
-       Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})])
+      if(root && tid,
+        do: [
+          Map.merge(
+            %{id: "sess-tab-ov", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview},
+            extra[:overview] || %{}
+          )
+        ],
+        else: []
+      ) ++
+      if(root && tid,
+        do: [],
+        else: [
+          Map.merge(
+            %{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research},
+            extra[:research] || %{}
+          ),
+          Map.merge(
+            %{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev},
+            extra[:dev] || %{}
+          )
+        ]
+      )
   end
 
   # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
@@ -126,11 +146,14 @@ defmodule PoliankaWeb.SessionLive.Header do
 
     if is_number(used) and is_number(win) and win > 0 do
       pct = round(used * 100 / win)
-      level = cond do
-        pct >= 95 -> " high"
-        pct >= 80 -> " warn"
-        true -> ""
-      end
+
+      level =
+        cond do
+          pct >= 95 -> " high"
+          pct >= 80 -> " warn"
+          true -> ""
+        end
+
       assigns = assign(assigns, used: used, win: win, pct: pct, level: level)
 
       ~H"""
@@ -149,5 +172,12 @@ defmodule PoliankaWeb.SessionLive.Header do
 
   defp trim0(f), do: f |> Float.round(1) |> :erlang.float_to_binary(decimals: 1) |> String.replace_suffix(".0", "")
 
-  defp grp(n), do: n |> round() |> Integer.to_string() |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1,") |> String.reverse()
+  defp grp(n),
+    do:
+      n
+      |> round()
+      |> Integer.to_string()
+      |> String.reverse()
+      |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+      |> String.reverse()
 end

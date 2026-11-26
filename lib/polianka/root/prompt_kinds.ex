@@ -10,10 +10,31 @@ defmodule Polianka.Root.PromptKinds do
   alias Polianka.Root.PromptError
 
   @modes [
-    %{mode: "research", format: "async", default_child_role: "thread", meaning: "questions, experiments, diagnosis, audits; async; never edits tracked code"},
-    %{mode: "ops", format: "async", default_child_role: "operator", meaning: "a conversation around (long-running) jobs: training, moving/converting data, pipelines; confirmed data roots"},
-    %{mode: "build", format: "gated", default_child_role: "builder", meaning: "code changes behind a gate: a small fix (diagnosis + diff) or a full spec"},
-    %{mode: "studio", format: "live", default_child_role: "studio", meaning: "live work with Lili: figures, viewers, curation, design, Q&A, writing"}
+    %{
+      mode: "research",
+      format: "async",
+      default_child_role: "thread",
+      meaning: "questions, experiments, diagnosis, audits; async; never edits tracked code"
+    },
+    %{
+      mode: "ops",
+      format: "async",
+      default_child_role: "operator",
+      meaning:
+        "a conversation around (long-running) jobs: training, moving/converting data, pipelines; confirmed data roots"
+    },
+    %{
+      mode: "build",
+      format: "gated",
+      default_child_role: "builder",
+      meaning: "code changes behind a gate: a small fix (diagnosis + diff) or a full spec"
+    },
+    %{
+      mode: "studio",
+      format: "live",
+      default_child_role: "studio",
+      meaning: "live work with Lili: figures, viewers, curation, design, Q&A, writing"
+    }
   ]
   @mode_names Enum.map(@modes, & &1.mode)
   @roles ~w(manager thread operator builder worker reviewer studio treevee_init)
@@ -25,7 +46,11 @@ defmodule Polianka.Root.PromptKinds do
   @doc "Validate a mode (case/space-insensitive); raises `unknown_mode`."
   def normalize_mode!(m) do
     v = m |> to_s() |> String.trim() |> String.downcase()
-    if mode?(v), do: v, else: raise(PromptError.new("unknown_mode", ~s|unknown mode "#{to_s(m)}" (one of #{Enum.join(@mode_names, ", ")})|))
+
+    if mode?(v),
+      do: v,
+      else:
+        raise(PromptError.new("unknown_mode", ~s|unknown mode "#{to_s(m)}" (one of #{Enum.join(@mode_names, ", ")})|))
   end
 
   def mode_or(m, dflt \\ "research")
@@ -42,7 +67,13 @@ defmodule Polianka.Root.PromptKinds do
     if v in @roles, do: v, else: raise(PromptError.new("unknown_role", ~s|unknown role "#{to_s(r)}"|))
   end
 
-  def mode_info!(m), do: (v = normalize_mode!(m); Enum.find(@modes, &(&1.mode == v)))
+  def mode_info!(m),
+    do:
+      (
+        v = normalize_mode!(m)
+        Enum.find(@modes, &(&1.mode == v))
+      )
+
   def default_child_role!(m), do: mode_info!(m).default_child_role
 
   def allowed_child_roles!(m) do

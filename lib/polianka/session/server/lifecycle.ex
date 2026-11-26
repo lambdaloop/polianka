@@ -21,12 +21,16 @@ defmodule Polianka.Session.Server.Lifecycle do
     conn = d.conn
     args = Connect.connect_args(d)
     wait = d.backoff_ms
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn ->
-      if wait > 0, do: Process.sleep(wait)
-      Connect.connect(%{args | deadline: args.deadline + wait}, conn, me)
-    end)
+
+    task =
+      Task.Supervisor.async_nolink(Polianka.Tasks, fn ->
+        if wait > 0, do: Process.sleep(wait)
+        Connect.connect(%{args | deadline: args.deadline + wait}, conn, me)
+      end)
+
     Process.put(:connect_step, {:start, now()})
     Process.put(:connect_t0, now())
+
     # the chat's "Starting up" row lasts from this connect until connected/3 publishes the settled state: same process, so the order holds
     # the starting publish overwrites an errored status: remember it so the resume says so (connected/3)
     d = if match?({"errored", _}, Map.get(d, :last_status)), do: Map.put(d, :resumed_from_error, true), else: d
@@ -35,7 +39,10 @@ defmodule Polianka.Session.Server.Lifecycle do
     # stall timer, so a connect that is slow but moving is never killed and restarted from scratch (which
     # threw its progress away and looped forever on a busy host). The state timeout is the hard cap.
     {:keep_state, %{d | task: task, backoff_ms: 0},
-     [{:state_timeout, d.connect_ms * 4 + wait, :connect_deadline}, {{:timeout, :connect_stall}, d.connect_ms + wait, :stall}]}
+     [
+       {:state_timeout, d.connect_ms * 4 + wait, :connect_deadline},
+       {{:timeout, :connect_stall}, d.connect_ms + wait, :stall}
+     ]}
   end
 
   # audit R7: errored is not terminal. A transient cause (restart budget, daemon start failures)
@@ -47,23 +54,48 @@ defmodule Polianka.Session.Server.Lifecycle do
     d = Fanout.put_status(d, {"errored", Retry.short_reason(d.why)})
     d = Delivery.reply_waiters(d, {:error, Retry.short_reason(d.why)})
     # C40: the final launch failure reports errored (TS setErrored + errored report), once per errored run
-    d = if match?({:daemon_start, _}, d.why) and Map.get(d, :errored_attempts, 0) == 0,
-          do: Fanout.fanout(d, %{"ev" => "launch_failed", "reason" => inspect(d.why), "name" => Map.get(d, :name),
-                          "role" => d.role && to_string(d.role), "id" => "#{d.id}:launch_failed:#{System.system_time(:millisecond)}"}),
-          else: d
+    d =
+      if match?({:daemon_start, _}, d.why) and Map.get(d, :errored_attempts, 0) == 0,
+        do:
+          Fanout.fanout(d, %{
+            "ev" => "launch_failed",
+            "reason" => inspect(d.why),
+            "name" => Map.get(d, :name),
+            "role" => d.role && to_string(d.role),
+            "id" => "#{d.id}:launch_failed:#{System.system_time(:millisecond)}"
+          }),
+        else: d
+
     errored_plan(d, Retry.retry_plan(d))
   end
 
   defp errored_plan(d, {:stop, why}) do
-    {:keep_state, Fanout.fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => false, "permanent" => why})}
+    {:keep_state,
+     Fanout.fanout(d, %{
+       "ev" => "session_errored",
+       "reason" => inspect(d.why),
+       "status" => "errored",
+       "retry" => false,
+       "permanent" => why
+     })}
   end
 
   defp errored_plan(d, {:retry, ms}) do
     n = Map.get(d, :errored_attempts, 0)
     at = System.system_time(:millisecond) + ms
     Logger.warning("session #{d.id}: errored (#{inspect(d.why)}), retry #{n + 1} in #{ms} ms")
-    d = Fanout.fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => true,
-                    "attempt" => n + 1, "retry_in_ms" => ms, "next_attempt_at" => iso(at)})
+
+    d =
+      Fanout.fanout(d, %{
+        "ev" => "session_errored",
+        "reason" => inspect(d.why),
+        "status" => "errored",
+        "retry" => true,
+        "attempt" => n + 1,
+        "retry_in_ms" => ms,
+        "next_attempt_at" => iso(at)
+      })
+
     {:keep_state, Map.put(d, :next_attempt_at, at), [{{:timeout, :errored_retry}, ms, :retry}]}
   end
 
@@ -72,23 +104,29 @@ defmodule Polianka.Session.Server.Lifecycle do
   def task_result(ref, result, d) do
     Process.demonitor(ref, [:flush])
     d = %{d | task: nil}
+
     case result do
       {:ok, sock, info, how} ->
         :ok = H.adopt(d.conn, sock, info, self())
         Connect.connected(d, info, how)
+
       {:error, {:daemon, why}} ->
         daemon_failed(d, why)
+
       {:error, :no_tool_gate} ->
         Logger.error("session #{d.id}: this jcode build lacks session_tool_gate, parking")
         {:next_state, :errored, %{d | why: {:no_tool_gate, d.jsid}}}
+
       {:error, :unknown_session} when d.adopted ->
         # an adopted session (imported from an older home) keeps its jcode session: never start a fresh one
         Logger.warning("session #{d.id}: adopted jcode session #{d.jsid} is gone, parking (no fresh session)")
         {:next_state, :errored, %{d | why: {:attach_failed, d.jsid}}}
+
       {:error, :unknown_session} ->
         # jcode lost the session (fresh daemon home): start over, report the turn lost
         Persist.write_state(%{d | jsid: nil})
         {:repeat_state, %{d | jsid: nil}}
+
       {:error, why} ->
         Retry.connect_errored(d, {:connect_failed, why})
     end
@@ -102,6 +140,7 @@ defmodule Polianka.Session.Server.Lifecycle do
     cond do
       n >= @max_daemon_starts or Retry.permanent_cause(d) != nil ->
         {:next_state, :errored, %{d | daemon_fails: n, why: {:daemon_start, why}}}
+
       true ->
         {:repeat_state, Map.put(%{d | daemon_fails: n, backoff_ms: Retry.launch_retry_ms()}, :launch_retried, true)}
     end
@@ -111,7 +150,11 @@ defmodule Polianka.Session.Server.Lifecycle do
 
   def connect_deadline(d) do
     if d.task, do: Task.Supervisor.terminate_child(Polianka.Tasks, d.task.pid)
-    Logger.warning("session #{d.id}: connect hard cap hit after step #{inspect(elem(Process.get(:connect_step, {:none, 0}), 0))}")
+
+    Logger.warning(
+      "session #{d.id}: connect hard cap hit after step #{inspect(elem(Process.get(:connect_step, {:none, 0}), 0))}"
+    )
+
     Retry.connect_errored(%{d | task: nil}, :connect_timeout)
   end
 
@@ -128,7 +171,11 @@ defmodule Polianka.Session.Server.Lifecycle do
     {prev, t0} = Process.get(:connect_step, {:start, now()})
     ms = now() - t0
     Process.put(:connect_step, {step, now()})
-    if ms > 2_000, do: Logger.warning("session #{d.id}: connect step #{prev} took #{ms} ms"), else: Logger.debug("session #{d.id}: connect step #{prev} took #{ms} ms")
+
+    if ms > 2_000,
+      do: Logger.warning("session #{d.id}: connect step #{prev} took #{ms} ms"),
+      else: Logger.debug("session #{d.id}: connect step #{prev} took #{ms} ms")
+
     {:keep_state_and_data, [{{:timeout, :connect_stall}, d.connect_ms, :stall}]}
   end
 

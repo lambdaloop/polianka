@@ -7,7 +7,15 @@ defmodule PoliankaWeb.ViewOnlyTest do
   defmodule VRead do
     def node("n1"), do: {:ok, %{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running", "model" => "m"}}
     def node(_), do: {:error, :not_found}
-    def topic("t1"), do: {:ok, %{topic: %{"online" => true}, sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]}}
+
+    def topic("t1"),
+      do:
+        {:ok,
+         %{
+           topic: %{"online" => true},
+           sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]
+         }}
+
     def watches(_), do: {:ok, []}
     def transcript(_, _), do: {:ok, %{entries: [], cursor: nil}}
     def open_asks(_), do: {:ok, []}
@@ -16,9 +24,15 @@ defmodule PoliankaWeb.ViewOnlyTest do
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, VRead)
@@ -32,6 +46,7 @@ defmodule PoliankaWeb.ViewOnlyTest do
   test "hub_view_cookie mints a <=1 h read-only cookie and audits without leaking it" do
     {:ok, [ev], %{"text" => text, "details" => c}} =
       Polianka.Tools.Hub.build("hub_view_cookie", %{"minutes" => 500}, ctx())
+
     assert c["name"] == "_polianka_elixir"
     assert c["base_url"] == "http://127.0.0.1:8442"
     now = System.os_time(:second)

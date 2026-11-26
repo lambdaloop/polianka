@@ -83,7 +83,12 @@ defmodule Polianka.Edge.Runtime.Launch do
     with {:error, e} <- r do
       Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
       # H3: the messages that were to follow the launch stay parked in its queue and go out with its next start
-      TopicEdge.notify(st.inst, s["topic"] || "", me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
+      TopicEdge.notify(
+        st.inst,
+        s["topic"] || "",
+        me,
+        {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}}
+      )
     end
   end
 
@@ -96,6 +101,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     # that arrived while it was starting (queued, flushed on :spawned) lands after it
     if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
       do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+
     TopicEdge.notify(st.inst, s["topic"] || "", me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
     Parked.release(sid)
     :ok
@@ -110,7 +116,11 @@ defmodule Polianka.Edge.Runtime.Launch do
     case fun.() do
       {:error, e} when n < attempts ->
         wait = backoff * n
-        Logger.warning("edge runtime: spawn #{sid} attempt #{n}/#{attempts} failed: #{inspect(e, limit: 10)}; retrying in #{wait} ms")
+
+        Logger.warning(
+          "edge runtime: spawn #{sid} attempt #{n}/#{attempts} failed: #{inspect(e, limit: 10)}; retrying in #{wait} ms"
+        )
+
         Process.sleep(wait)
         launch_retry(sid, fun, attempts, backoff, n + 1)
 
@@ -130,11 +140,25 @@ defmodule Polianka.Edge.Runtime.Launch do
       tree = tree_session?(s, repo)
       branch = if tree, do: "polianka/wt/#{s["topic"]}/#{Path.basename(cwd)}"
       Fs.mkdir_p!(Path.dirname(path))
-      Fs.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, repo: repo, scratch: if(folder, do: "."), ledger: ledger))
+
+      Fs.write!(
+        path,
+        Prompts.task_md(s["name"], s["spawn"],
+          role: s["role"],
+          cwd: cwd,
+          branch: branch,
+          repo: repo,
+          scratch: if(folder, do: "."),
+          ledger: ledger
+        )
+      )
     end
+
     :ok
   rescue
-    e -> Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}"); :ok
+    e ->
+      Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}")
+      :ok
   end
 
   # TS children.ts spawn: the task-relevant ledger slice goes in task.md ("" / nil: none)
@@ -163,17 +187,27 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def workdir(o, root, s) do
     repo = session_repo(o, s)
+
     cond do
-      is_binary(s["cwd"]) -> {:ok, s["cwd"]}
+      is_binary(s["cwd"]) ->
+        {:ok, s["cwd"]}
+
       # a build session gets its own tree of its repo: <repo>/dev/worktrees/<name> on polianka/wt/<topic>/<name>
-      repo && tree_session?(s, repo) -> build_tree(o, repo, s)
+      repo && tree_session?(s, repo) ->
+        build_tree(o, repo, s)
+
       # research, audit and review sessions get no tree: they work in their folder <repo>/dev/sessions/<name>
       repo && s["role"] not in ["manager", "root"] ->
         d = Path.join([repo, "dev/sessions", s["name"] || s["id"]])
         Fs.mkdir_p!(d)
         {:ok, d}
-      repo -> {:ok, repo}
-      o[:cwd] -> {:ok, o[:cwd]}
+
+      repo ->
+        {:ok, repo}
+
+      o[:cwd] ->
+        {:ok, o[:cwd]}
+
       true ->
         d = Path.join([root, "work", s["id"]])
         Fs.mkdir_p!(d)
@@ -209,17 +243,21 @@ defmodule Polianka.Edge.Runtime.Launch do
     name = tree_name(dir, s)
     dest = Path.join(dir, name)
     branch = "polianka/wt/#{s["topic"]}/#{name}"
+
     made =
       cond do
         # a launch that failed after its worktree was made (the cwd was never saved) is retried on the
         # same checkout, not refused with :dest_exists
-        File.exists?(Path.join(dest, ".git")) -> {:ok, dest}
+        File.exists?(Path.join(dest, ".git")) ->
+          {:ok, dest}
+
         true ->
           case o[:worktree] do
             f when is_function(f, 3) -> f.(repo, dest, branch)
             nil -> worktree(repo, dest, branch)
           end
       end
+
     with {:ok, p} <- made do
       Git.write_owner(p, s["id"], s["topic"])
       {:ok, p}
@@ -230,6 +268,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def tree_name(dir, s) do
     name = s["name"]
+
     if is_binary(name) and Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) and
          Git.owner(Path.join(dir, name)) in [nil, s["id"]],
        do: name,
@@ -239,14 +278,18 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def worktree(repo, dest, branch) do
     case Polianka.Worktrees.spawn(repo, dest, branch, owner: Process.whereis(Runtime) || self(), timeout: 180_000) do
-      {:ok, %{path: p}} -> {:ok, p}
+      {:ok, %{path: p}} ->
+        {:ok, p}
+
       {:pending, h} ->
         case Polianka.Worktrees.await(repo, h, 300_000) do
           {:ok, %{path: p}} -> {:ok, p}
           {:ok, _} -> {:ok, dest}
           e -> e
         end
-      e -> e
+
+      e ->
+        e
     end
   end
 
@@ -260,6 +303,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     # manager's provider login, and its own daemon, so its own sandbox and access apply.
     # (Sharing the manager's daemon gave every worker the manager's read-only sandbox.)
     mgr = if s["home"] == nil and s["role"] not in ["manager", "root"], do: legacy_home_layout(st, s["topic"])
+
     {home, run} =
       cond do
         s["home"] -> {s["home"], s["run"] || default_run(st)}
@@ -267,13 +311,21 @@ defmodule Polianka.Edge.Runtime.Launch do
         child?(s) -> child_home(%{"home" => edge_home(st)}, s)
         true -> {o[:home] || Path.join(st.root, "home"), s["run"] || default_run(st)}
       end
+
     Fs.mkdir_p!(home)
     s = if mgr && s["cwd"] == nil && is_binary(mgr["cwd"]), do: Map.put(s, "cwd", mgr["cwd"]), else: s
+
     base = [
-      id: s["id"], topic: s["topic"], role: s["role"], home: home,
-      run: run, jcode_bin: o[:jcode_bin],
-      cwd: s["cwd"], adopted: if(s["adopted"], do: true)
+      id: s["id"],
+      topic: s["topic"],
+      role: s["role"],
+      home: home,
+      run: run,
+      jcode_bin: o[:jcode_bin],
+      cwd: s["cwd"],
+      adopted: if(s["adopted"], do: true)
     ]
+
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
     troot = sbx_root(mgr, s)
     base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base, troot)), else: base
@@ -297,21 +349,38 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   @doc false
   def short_run(home),
-    do: Path.join([System.tmp_dir!(), "pe-edge", :crypto.hash(:sha256, home) |> Base.encode16(case: :lower) |> binary_part(0, 12)])
+    do:
+      Path.join([
+        System.tmp_dir!(),
+        "pe-edge",
+        :crypto.hash(:sha256, home) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+      ])
 
   @doc false
   def seed_home(from, to) do
     for n <- ["auth.json", "openai-auth.json", "config.toml"] do
       src = Path.join(from, n)
       dst = Path.join(to, n)
+
       cond do
-        Fs.exists?(dst) or match?({:ok, _}, Fs.read_link(dst)) -> :ok
-        match?({:ok, _}, Fs.read_link(src)) -> {:ok, target} = Fs.read_link(src); File.ln_s(Path.expand(target, from), dst)
-        n == "config.toml" and Fs.regular?(src) -> File.cp(src, dst)
-        Fs.regular?(src) -> File.ln_s(src, dst)
-        true -> :ok
+        Fs.exists?(dst) or match?({:ok, _}, Fs.read_link(dst)) ->
+          :ok
+
+        match?({:ok, _}, Fs.read_link(src)) ->
+          {:ok, target} = Fs.read_link(src)
+          File.ln_s(Path.expand(target, from), dst)
+
+        n == "config.toml" and Fs.regular?(src) ->
+          File.cp(src, dst)
+
+        Fs.regular?(src) ->
+          File.ln_s(src, dst)
+
+        true ->
+          :ok
       end
     end
+
     :ok
   end
 
@@ -319,11 +388,17 @@ defmodule Polianka.Edge.Runtime.Launch do
   def move_shared_state(from, to, id) do
     old = Path.join(from, "polianka-session.#{id}.json")
     new = Path.join(to, "polianka-session.#{id}.json")
-    with true <- Persist.get(:session_state, new) == %{}, %{"jsid" => jsid} when is_binary(jsid) <- Persist.get(:session_state, old) do
+
+    with true <- Persist.get(:session_state, new) == %{},
+         %{"jsid" => jsid} when is_binary(jsid) <- Persist.get(:session_state, old) do
       Fs.mkdir_p!(Path.join(to, "sessions"))
-      for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
+
+      for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])),
+          do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
+
       Persist.move(:session_state, old, new)
     end
+
     :ok
   end
 
@@ -333,8 +408,11 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def topic_repo(o, st, s) do
     case !o[:repo] && s["role"] not in ["manager", "root"] && legacy_home_layout(st, s["topic"]) do
-      %{"cwd" => cwd} when is_binary(cwd) -> if File.dir?(Path.join(cwd, ".git")), do: Keyword.put(o, :repo, cwd), else: o
-      _ -> o
+      %{"cwd" => cwd} when is_binary(cwd) ->
+        if File.dir?(Path.join(cwd, ".git")), do: Keyword.put(o, :repo, cwd), else: o
+
+      _ ->
+        o
     end
   end
 
@@ -345,6 +423,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def home_of(st, s) do
     mgr = if child?(s), do: legacy_home_layout(st, s["topic"])
+
     cond do
       s["home"] -> s["home"]
       mgr -> child_home_path(mgr["home"], s)
@@ -367,6 +446,7 @@ defmodule Polianka.Edge.Runtime.Launch do
       %{} = s ->
         dir = run_of(st, s)
         peers = for {p, ps} <- rows(st), ps["status"] in @live, run_of(st, ps) == dir, do: p
+
         not Enum.any?(peers, &Sessions.busy?(st, &1)) and Polianka.Jcode.Builds.blocking_procs(dir) == [] and
           not Enum.any?(peers, &swarm?(st, &1))
 
@@ -407,8 +487,15 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def default_run(st) do
     run = st.o[:run] || Path.join(st.root, "run")
-    if byte_size(Path.join(run, "jcode-api.sock")) < 100, do: run,
-      else: Path.join([System.tmp_dir!(), "pe-edge", :crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 12)])
+
+    if byte_size(Path.join(run, "jcode-api.sock")) < 100,
+      do: run,
+      else:
+        Path.join([
+          System.tmp_dir!(),
+          "pe-edge",
+          :crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+        ])
   end
 
   @doc """
@@ -431,18 +518,38 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def sandbox(o, s, base, troot) do
     if Session.enabled?() do
-      access = cond do
-        is_map(s["access"]) -> s["access"]
-        s["role"] in ["manager", "root"] -> %{"write" => false}
-        true -> %{}
-      end
+      access =
+        cond do
+          is_map(s["access"]) -> s["access"]
+          s["role"] in ["manager", "root"] -> %{"write" => false}
+          true -> %{}
+        end
+
       # Rule 1: a write session launches inside the whole topic bounds, so nothing in them is requested
-      access = Bounds.launch_access(access, s["mode"] || get_in(s, ["spawn", "mode"]), s["role"],
-        Bounds.of_topic(s["topic"]), troot, s["cwd"])
-      Session.input(id: s["id"], access: access, repo: troot || s["cwd"], cwd: s["cwd"], home: base[:home],
-        run: base[:run], role: s["role"], name: s["name"], topic_root: troot,
+      access =
+        Bounds.launch_access(
+          access,
+          s["mode"] || get_in(s, ["spawn", "mode"]),
+          s["role"],
+          Bounds.of_topic(s["topic"]),
+          troot,
+          s["cwd"]
+        )
+
+      Session.input(
+        id: s["id"],
+        access: access,
+        repo: troot || s["cwd"],
+        cwd: s["cwd"],
+        home: base[:home],
+        run: base[:run],
+        role: s["role"],
+        name: s["name"],
+        topic_root: troot,
         git_repos: Enum.reject([o[:repo]], &is_nil/1),
-        worktree_dirs: worktree_dirs(access, troot, s["topic"]), worktree_topic: s["topic"])
+        worktree_dirs: worktree_dirs(access, troot, s["topic"]),
+        worktree_topic: s["topic"]
+      )
     end
   end
 
@@ -493,10 +600,12 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def prompt_view(st, s) do
     topic = s["topic"]
+
     case mget(st.mirror, {:view, topic}) do
       {view, at} when is_map(view) ->
         if now() - at > @view_ttl, do: request_view(st, topic)
         with_autonomy(view, st, s)
+
       _ ->
         request_view(st, topic)
         nil
@@ -507,7 +616,12 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def prompt_view_sync(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
-         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, Runtime.root_children(st, s["topic"]), @view_ms) catch :exit, _ -> nil end) do
+         view when is_map(view) <-
+           (try do
+              Polianka.Root.Server.root_view(root, Runtime.root_children(st, s["topic"]), @view_ms)
+            catch
+              :exit, _ -> nil
+            end) do
       mput(st.mirror, {:view, s["topic"]}, {view, now()})
       with_autonomy(view, st, s)
     end
@@ -516,19 +630,28 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def request_view(st, topic) do
     t = now()
+
     case mget(st.mirror, {:view_asked, topic}) do
-      at when is_integer(at) and t - at < @view_ttl -> :ok
+      at when is_integer(at) and t - at < @view_ttl ->
+        :ok
+
       _ ->
         mput(st.mirror, {:view_asked, topic}, t)
         GenServer.cast(st.server, {:view_refresh, topic})
     end
+
     nil
   end
 
   # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
   @doc false
   def with_autonomy(view, st, s) do
-    Map.update(view, "autonomy", %{s["id"] => Sessions.effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], Sessions.effective_autonomy(st, s)))
+    Map.update(
+      view,
+      "autonomy",
+      %{s["id"] => Sessions.effective_autonomy(st, s)},
+      &Map.put(&1 || %{}, s["id"], Sessions.effective_autonomy(st, s))
+    )
   end
 
   # TS index.ts before_agent_start recomposes the manager's prompt each turn. system_prompt_append
@@ -546,6 +669,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def with_prompt_refresh(st, sid, %{"message" => msg} = r) when is_binary(msg) do
     s = row(st, sid)
+
     with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
          dyn when is_binary(dyn) <- dyn_sections(st, s),
          false <- mget(st.mirror, {:dyn_sent, sid}) == dyn_sig(dyn) do
@@ -562,7 +686,12 @@ defmodule Polianka.Edge.Runtime.Launch do
   # the refresh rides as a separate jcode system reminder on the same send (one turn): the model reads
   # it, but it is never part of Lili's message, so her bubble (and the transcript) show only her text
   def put_refresh(r, dyn) do
-    note = Polianka.Notice.compact("[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn)
+    note =
+      Polianka.Notice.compact(
+        "[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <>
+          dyn
+      )
+
     Map.put(r, "reminder", note)
   end
 
@@ -574,15 +703,40 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def system_prompt(st, s) do
     with view when is_map(view) <- prompt_view_sync(st, s),
-         _ = (if manager?(s), do: Polianka.Safe.run(:dyn_sent, fn -> mput(st.mirror, {:dyn_sent, s["id"]}, dyn_sig(PromptsRt.dynamic_for(view, s["id"]))) end, :ok)),
-         read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
-         {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
+         _ =
+           if(manager?(s),
+             do:
+               Polianka.Safe.run(
+                 :dyn_sent,
+                 fn -> mput(st.mirror, {:dyn_sent, s["id"]}, dyn_sig(PromptsRt.dynamic_for(view, s["id"]))) end,
+                 :ok
+               )
+           ),
+         read = fn _ ->
+           if is_binary(s["cwd"]),
+             do:
+               (case File.read(task_md_path(s, s["cwd"])) do
+                  {:ok, t} -> t
+                  _ -> nil
+                end)
+         end,
+         {:ok, text, _} <-
+           (try do
+              Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read))
+            rescue
+              e -> {:error, e}
+            end) do
       text
     else
       {:error, e} ->
-        Logger.warning("edge runtime: prompt compose #{s["id"]}: #{if is_exception(e), do: Exception.message(e), else: inspect(e)}; role prompt used")
+        Logger.warning(
+          "edge runtime: prompt compose #{s["id"]}: #{if is_exception(e), do: Exception.message(e), else: inspect(e)}; role prompt used"
+        )
+
         Prompts.for_role(s["role"], st.o)
-      _ -> Prompts.for_role(s["role"], st.o)
+
+      _ ->
+        Prompts.for_role(s["role"], st.o)
     end
   end
 
@@ -646,7 +800,13 @@ defmodule Polianka.Edge.Runtime.Launch do
     # one source: Polianka.Access (the session's record, sandbox.json, plus its own folders; without a record the
     # defaults cover a session launched before records existed)
     rec = Polianka.Safe.run(:access_read, fn -> Polianka.Access.read(run) end, nil)
-    Polianka.Access.host_roots(rec, %{cwd: cwd, name: s["name"], run: run,
-      topic_root: Polianka.Session.Server.topic_folder(cwd), private_tmp: is_map(sbx) && sbx[:private_tmp] || nil})
+
+    Polianka.Access.host_roots(rec, %{
+      cwd: cwd,
+      name: s["name"],
+      run: run,
+      topic_root: Polianka.Session.Server.topic_folder(cwd),
+      private_tmp: (is_map(sbx) && sbx[:private_tmp]) || nil
+    })
   end
 end

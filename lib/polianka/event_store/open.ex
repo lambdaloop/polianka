@@ -48,8 +48,20 @@ defmodule Polianka.EventStore.Open do
       starting: Keyword.get(opts, :starting, :wait),
       deadline: EventStore.now_ms() + Keyword.get(opts, :lock_wait, 120_000),
       pool_size: Keyword.get(opts, :read_pool, 4),
-      seg: %{last: 0, task: nil, waiters: [], dir: opts[:segments_dir] || Path.join(bdir, "segments"), ms: Keyword.get(opts, :segment_ms, 60_000)},
-      disk: %{mode: :ok, ms: Keyword.get(opts, :disk_ms, 60_000), df: opts[:df] || (&Disk.free/1), free_pct: nil, task: nil},
+      seg: %{
+        last: 0,
+        task: nil,
+        waiters: [],
+        dir: opts[:segments_dir] || Path.join(bdir, "segments"),
+        ms: Keyword.get(opts, :segment_ms, 60_000)
+      },
+      disk: %{
+        mode: :ok,
+        ms: Keyword.get(opts, :disk_ms, 60_000),
+        df: opts[:df] || (&Disk.free/1),
+        free_pct: nil,
+        task: nil
+      },
       backups: %{
         dir: opts[:backups_dir] || Path.join(bdir, "backups"),
         hour: Keyword.get(opts, :backup_hour, 3),
@@ -103,7 +115,12 @@ defmodule Polianka.EventStore.Open do
       Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, why}) end)
       {:stop, why, %{st | pending: []}}
     else
-      Process.send_after(self(), :open_retry, min(Polianka.Config.get(:store_open_retry_ms), max(st.deadline - EventStore.now_ms(), 0)))
+      Process.send_after(
+        self(),
+        :open_retry,
+        min(Polianka.Config.get(:store_open_retry_ms), max(st.deadline - EventStore.now_ms(), 0))
+      )
+
       {:noreply, %{st | last_msg: msg}}
     end
   end
@@ -138,11 +155,13 @@ defmodule Polianka.EventStore.Open do
         Process.unlink(pid)
         ref = Process.monitor(pid)
         Process.exit(pid, :shutdown)
+
         receive do
           {:DOWN, ^ref, _, _, _} -> :ok
         after
           5_000 -> Process.exit(pid, :kill)
         end
+
         %{st | pool: nil}
 
       _ ->
@@ -175,7 +194,10 @@ defmodule Polianka.EventStore.Open do
 
             false ->
               Sqlite3.execute(db, "ROLLBACK")
-              {:retry, "store leased by #{h} pid #{p} since #{since} (heartbeat #{div(EventStore.now_ms() - hb, 1000)} s ago)", db}
+
+              {:retry,
+               "store leased by #{h} pid #{p} since #{since} (heartbeat #{div(EventStore.now_ms() - hb, 1000)} s ago)",
+               db}
           end
 
         _ ->
@@ -195,13 +217,26 @@ defmodule Polianka.EventStore.Open do
     cond do
       # another live store in this BEAM owns the file: never take it, whatever SQLite let through
       is_pid(owner) and owner != self() and Process.alive?(owner) ->
-        Logger.warning("event store #{st.path}: SQLite lock granted while #{inspect(owner)} in this VM owns the store; refusing")
+        Logger.warning(
+          "event store #{st.path}: SQLite lock granted while #{inspect(owner)} in this VM owns the store; refusing"
+        )
+
         false
-      hb == 0 -> {true, "clean shutdown"}
-      EventStore.now_ms() - hb >= st.stale_ms -> {true, "stale"}
-      h == st.host and p == System.pid() -> {true, "earlier incarnation in this OS process"}
-      h == st.host and not pid_alive?(p) -> {true, "holder pid is dead on this host"}
-      true -> false
+
+      hb == 0 ->
+        {true, "clean shutdown"}
+
+      EventStore.now_ms() - hb >= st.stale_ms ->
+        {true, "stale"}
+
+      h == st.host and p == System.pid() ->
+        {true, "earlier incarnation in this OS process"}
+
+      h == st.host and not pid_alive?(p) ->
+        {true, "holder pid is dead on this host"}
+
+      true ->
+        false
     end
   end
 
@@ -223,7 +258,12 @@ defmodule Polianka.EventStore.Open do
     Sqlite3.release(db, s)
     Sql.exec!(db, "COMMIT")
     :global.re_register_name({EventStore, st.path}, self())
-    Polianka.Persist.write_plain(st.path <> ".lease", JSON.encode!(%{host: st.host, os_pid: System.pid(), boot: st.boot, since: since}))
+
+    Polianka.Persist.write_plain(
+      st.path <> ".lease",
+      JSON.encode!(%{host: st.host, os_pid: System.pid(), boot: st.boot, since: since})
+    )
+
     {:ok, prepare(%{st | db: db})}
   end
 
@@ -245,13 +285,21 @@ defmodule Polianka.EventStore.Open do
           "ON CONFLICT (kind, id) DO UPDATE SET topic = excluded.topic, data = excluded.data, updated_ms = excluded.updated_ms",
       ent_del: "DELETE FROM entities WHERE kind = ?1 AND id = ?2",
       ckpt: "INSERT OR REPLACE INTO checkpoints (topic, seq, term, updated_ms) VALUES (?1, ?2, ?3, ?4)",
-      blob: "INSERT OR IGNORE INTO blobs (sha256, bytes, stored_bytes, mime, origin, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+      blob:
+        "INSERT OR IGNORE INTO blobs (sha256, bytes, stored_bytes, mime, origin, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
       meta: "INSERT OR REPLACE INTO meta (k, v) VALUES (?1, ?2)",
       hb: "UPDATE lease SET heartbeat_ms = ?1 WHERE boot = ?2 AND host = ?3 AND os_pid = ?4",
       mine: "SELECT count(*) FROM lease WHERE boot = ?1"
     }
 
-    %{st | stmts: Map.new(sqls, fn {k, q} -> {:ok, s} = Sqlite3.prepare(st.db, q); {k, s} end)}
+    %{
+      st
+      | stmts:
+          Map.new(sqls, fn {k, q} ->
+            {:ok, s} = Sqlite3.prepare(st.db, q)
+            {k, s}
+          end)
+    }
   end
 
   defp host do

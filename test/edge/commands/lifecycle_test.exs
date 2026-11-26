@@ -33,6 +33,7 @@ defmodule Polianka.Edge.Commands.LifecycleTest do
     assert Lifecycle.flag?(%{"now" => true}, "now")
     assert Lifecycle.flag?(%{"args" => %{"resume" => true}}, "resume")
     refute Lifecycle.flag?(%{"now" => "yes"}, "now")
+
     assert %{"cmd" => "c", "op" => "pause", "node" => "w", "affected" => ["w"], "initiator" => "lili"} =
              Lifecycle.control_applied(%{"cmd_id" => "c", "actor" => "lili"}, "pause", "w", ["w"])
   end

@@ -28,14 +28,27 @@ defmodule Polianka.Edge.Runtime.Roots do
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.JobsFeed
   alias Polianka.Edge.Runtime.Stale
-  @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
+
+  @sync_types [
+    "get_available_models",
+    "set_model",
+    "set_thinking_level",
+    "get_state",
+    "get_session_stats",
+    "get_messages",
+    "clear_queue"
+  ]
   @call_ms 5_000
   @live ~w(starting live)
   @root_start_ms 30_000
 
   @doc false
   def manager_of(st, topic),
-    do: Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"]))
+    do:
+      Enum.find(
+        Map.values(rows(st)),
+        &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"])
+      )
 
   # one look per tick at each Elixir-hosted topic's manager: no Session process (supervisor gave up,
   # node restart without adopt) or a session parked :errored counts as dead
@@ -53,9 +66,11 @@ defmodule Polianka.Edge.Runtime.Roots do
       st
     else
       me = self()
+
       Runtime.run(st, fn ->
         send(me, {:root_looks, Tick.looks(m, targets)})
       end)
+
       Map.put(st, :root_probing, t)
     end
   end
@@ -63,7 +78,12 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def apply_root_looks(st, looks) do
     now = System.monotonic_time(:millisecond)
-    for {id, look} <- looks, s = row(st, id), s["status"] in @live, is_binary(s["topic"]), reduce: Map.put(st, :root_probing, nil) do
+
+    for {id, look} <- looks,
+        s = row(st, id),
+        s["status"] in @live,
+        is_binary(s["topic"]),
+        reduce: Map.put(st, :root_probing, nil) do
       st ->
         case Tick.classify(look) do
           :errored -> st |> unslow(s) |> unhealthy(s) |> root_down(s, now) |> Stale.auto_relaunch(s, now, "errored")
@@ -84,11 +104,18 @@ defmodule Polianka.Edge.Runtime.Roots do
     n = Map.get(st, :root_slow, %{}) |> Map.get(topic, 0) |> Kernel.+(1)
     st = Map.update(st, :root_slow, %{topic => n}, &Map.put(&1, topic, n))
     limit = st.o[:mgr_slow_looks] || 10
+
     case Tick.slow_verdict(n, limit) do
       :warn ->
-        Logger.warning("edge runtime: manager #{s["id"]} of #{topic} did not answer its info call (busy); not relaunching")
+        Logger.warning(
+          "edge runtime: manager #{s["id"]} of #{topic} did not answer its info call (busy); not relaunching"
+        )
+
         st
-      :wait -> st
+
+      :wait ->
+        st
+
       :hung ->
         Logger.warning("edge runtime: manager #{s["id"]} of #{topic} unresponsive for #{n} looks")
         st |> root_down(s, now) |> Stale.auto_relaunch(s, now, "unresponsive")
@@ -104,22 +131,30 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def healthy(st, s, now) do
     topic = s["topic"]
+
     case Map.get(st, :mgr_relaunch, %{}) do
       %{^topic => a} ->
         since = a["ok_since"] || now
+
         if now - since >= (st.o[:mgr_healthy_ms] || 600_000),
           do: Map.update!(st, :mgr_relaunch, &Map.delete(&1, topic)),
           else: Map.update!(st, :mgr_relaunch, &Map.put(&1, topic, Map.put(a, "ok_since", since)))
-      _ -> st
+
+      _ ->
+        st
     end
   end
 
   @doc false
   def unhealthy(st, s) do
     topic = s["topic"]
+
     case Map.get(st, :mgr_relaunch, %{}) do
-      %{^topic => %{"ok_since" => _} = a} -> Map.update!(st, :mgr_relaunch, &Map.put(&1, topic, Map.delete(a, "ok_since")))
-      _ -> st
+      %{^topic => %{"ok_since" => _} = a} ->
+        Map.update!(st, :mgr_relaunch, &Map.put(&1, topic, Map.delete(a, "ok_since")))
+
+      _ ->
+        st
     end
   end
 
@@ -131,16 +166,29 @@ defmodule Polianka.Edge.Runtime.Roots do
     down = Map.get(st, :root_down, %{})
     d = down[topic] || %{"at" => now, "iso" => DateTime.utc_now() |> DateTime.to_iso8601(), "sent" => false}
     after_ms = st.o[:stale_after_ms] || Polianka.Root.Stale.stale_after_ms()
+
     d =
       if not d["sent"] and now - d["at"] > after_ms do
         mins = max(1, div(now - d["at"], 60_000))
         text = "#{topic} has sessions but no root for #{mins} min"
-        Runtime.publish(st, s, "topic.stale", %{"kind" => "no_root", "release" => nil, "live" => nil, "topic_name" => topic, "since" => d["iso"],
-                                         "detail" => text, "key" => "no_root:" <> d["iso"], "older" => false, "takeaway" => text})
+
+        Runtime.publish(st, s, "topic.stale", %{
+          "kind" => "no_root",
+          "release" => nil,
+          "live" => nil,
+          "topic_name" => topic,
+          "since" => d["iso"],
+          "detail" => text,
+          "key" => "no_root:" <> d["iso"],
+          "older" => false,
+          "takeaway" => text
+        })
+
         Map.put(d, "sent", true)
       else
         d
       end
+
     Map.put(st, :root_down, Map.put(down, topic, d))
   end
 
@@ -172,7 +220,11 @@ defmodule Polianka.Edge.Runtime.Roots do
     deliver = {Polianka.Edge.Runtime.Roots, :root_deliver, [m]}
     sid = s["id"]
     # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
-    watch = [subscribe: {Polianka.Edge.Runtime.Roots, :root_subscribe, [m]}, idle: {Polianka.Edge.Runtime.Roots, :root_idle, [m, sid]}]
+    watch = [
+      subscribe: {Polianka.Edge.Runtime.Roots, :root_subscribe, [m]},
+      idle: {Polianka.Edge.Runtime.Roots, :root_idle, [m, sid]}
+    ]
+
     repo = host_repo(st, s)
     me = self()
     start = st.o[:root_start] || (&root_start_unlinked/1)
@@ -182,17 +234,35 @@ defmodule Polianka.Edge.Runtime.Roots do
 
     fn ->
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan)
-      obl = [proposals: %{read: {Polianka.Edge.Runtime.Roots, :root_rows, [topic]}, emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}},
-             audit: audit_opt(repo, topic),
-             # C32: post-turn watch nudge from the topic's intents and armed watches
-             nudge: %{intents: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "intents"]},
-                      watches: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "watches"]},
-                      send: {Polianka.Edge.Runtime.Roots, :root_nudge, [m]}},
-             # G45/C28: reviewer sessions settle through the runtime
-             after_turn: {Polianka.Edge.Runtime.Roots, :root_after_turn, [me]}]
-      opts = [inst: inst, topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: Restarts.root_handler(me),
-              emit: {Polianka.Edge.Runtime.Roots, :root_emit, []},
-              extra: {Polianka.Edge.Runtime.Roots, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
+      obl = [
+        proposals: %{
+          read: {Polianka.Edge.Runtime.Roots, :root_rows, [topic]},
+          emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}
+        },
+        audit: audit_opt(repo, topic),
+        # C32: post-turn watch nudge from the topic's intents and armed watches
+        nudge: %{
+          intents: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "intents"]},
+          watches: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "watches"]},
+          send: {Polianka.Edge.Runtime.Roots, :root_nudge, [m]}
+        },
+        # G45/C28: reviewer sessions settle through the runtime
+        after_turn: {Polianka.Edge.Runtime.Roots, :root_after_turn, [me]}
+      ]
+
+      opts =
+        [
+          inst: inst,
+          topic: topic,
+          root_sid: sid,
+          dir: root_dir,
+          repo: repo,
+          deliver: deliver,
+          handler: Restarts.root_handler(me),
+          emit: {Polianka.Edge.Runtime.Roots, :root_emit, []},
+          extra: {Polianka.Edge.Runtime.Roots, :root_extra, [topic, repo]}
+        ] ++ watch ++ obl ++ extra
+
       start.(opts)
     end
   end
@@ -308,7 +378,8 @@ defmodule Polianka.Edge.Runtime.Roots do
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
 
   @doc false
-  def topic_root(st, topic), do: Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+  def topic_root(st, topic),
+    do: Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
 
   @doc false
   def results_of(st, topic) do
@@ -325,6 +396,7 @@ defmodule Polianka.Edge.Runtime.Roots do
       l -> Enum.join(l, ", ")
     end
   end
+
   def series_of(_, _), do: nil
 
   # G45/C28 (TS resultsrt.ts onChildSettled): a reviewer's turn ended; read its report and apply Review.Reviewer's plan
@@ -353,8 +425,14 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def review_report(st, sid, outcome, res) do
     rep = if is_map(res), do: res
+
     with %{"review" => %{} = info} = s <- row(st, sid) do
-      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || Effort.planned(s["model"])}
+      rec = %{
+        "id" => sid,
+        "name" => s["name"] || sid,
+        "model" => s["model"],
+        "thinking" => s["thinking"] || Effort.planned(s["model"])
+      }
 
       case Reviewer.settled(info, rec, outcome, rep, RootText.iso(System.os_time(:millisecond))) do
         :ignore ->
@@ -372,32 +450,73 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def review_action(st, s, info, act) do
     topic = s["topic"]
-    res = Enum.find(results_of(st, topic), &(is_map(&1) and &1["id"] == info["result"])) || %{"id" => info["result"], "node" => info["node"]}
+
+    res =
+      Enum.find(results_of(st, topic), &(is_map(&1) and &1["id"] == info["result"])) ||
+        %{"id" => info["result"], "node" => info["node"]}
+
     owner = %{"id" => res["node"] || info["node"], "topic" => topic}
     m = Runtime.mod(st)
+
     case act do
-      {:nudge, text} -> Runtime.run(st, fn -> m.send_message(s["id"], text) end); st
+      {:nudge, text} ->
+        Runtime.run(st, fn -> m.send_message(s["id"], text) end)
+        st
+
       {:finish, state} ->
         r = Reviewer.finish(res, info["req"], state)
-        Runtime.publish(st, owner, "result.updated", %{"result" => res["id"], "patch" => %{"review_requests" => r["review_requests"] || []}})
+
+        Runtime.publish(st, owner, "result.updated", %{
+          "result" => res["id"],
+          "patch" => %{"review_requests" => r["review_requests"] || []}
+        })
+
         st
+
       {:review, review} ->
         review = Map.put(review, "status_after", res["status"])
-        Runtime.publish(st, owner, "result.reviewed", %{"result" => res["id"], "status" => res["status"], "review" => review,
-                                               "takeaway" => "reviewer #{s["name"]}: #{review["verdict"]}"})
+
+        Runtime.publish(st, owner, "result.reviewed", %{
+          "result" => res["id"],
+          "status" => res["status"],
+          "review" => review,
+          "takeaway" => "reviewer #{s["name"]}: #{review["verdict"]}"
+        })
+
         st
+
       {:post, takeaway, md} ->
         root = topic_root(st, topic)
         by = if md, do: s, else: root || s
-        post = reject_nil(%{"id" => "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "node" => by["id"], "takeaway" => takeaway, "text" => md,
-                            "level" => "fyi", "links" => if(md, do: %{"result" => res["id"]}, else: %{}), "created_at" => RootText.iso(System.os_time(:millisecond)), "attachments" => []})
+
+        post =
+          reject_nil(%{
+            "id" => "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
+            "node" => by["id"],
+            "takeaway" => takeaway,
+            "text" => md,
+            "level" => "fyi",
+            "links" => if(md, do: %{"result" => res["id"]}, else: %{}),
+            "created_at" => RootText.iso(System.os_time(:millisecond)),
+            "attachments" => []
+          })
+
         Runtime.publish(st, by, "post.created", post)
         st
+
       {:root, text} ->
-        if (root = topic_root(st, topic)) && live?(st, root["id"]), do: Runtime.run(st, fn -> m.send_message(root["id"], text) end)
+        if (root = topic_root(st, topic)) && live?(st, root["id"]),
+          do: Runtime.run(st, fn -> m.send_message(root["id"], text) end)
+
         st
-      {:kill, why} -> st |> Runtime.update(s["id"], %{"review" => nil}) |> then(&elem(Commands.run("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
-      _ -> st
+
+      {:kill, why} ->
+        st
+        |> Runtime.update(s["id"], %{"review" => nil})
+        |> then(&elem(Commands.run("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
+
+      _ ->
+        st
     end
   end
 
@@ -417,17 +536,24 @@ defmodule Polianka.Edge.Runtime.Roots do
   # supervisor, linked like the root; a crash there never touches the root or sessions
   @doc false
   def ensure_hosts(st, %{"topic" => topic} = s) do
-    if is_pid(st.hosts[topic]) and Process.alive?(st.hosts[topic]) or st.o[:hosts] == false do
+    if (is_pid(st.hosts[topic]) and Process.alive?(st.hosts[topic])) or st.o[:hosts] == false do
       st
     else
       repo = host_repo(st, s)
-      opts = [inst: st.inst, topic: topic, root: st.root, repo: repo, dev_dir: host_dev_dir(repo, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
+
+      opts =
+        [inst: st.inst, topic: topic, root: st.root, repo: repo, dev_dir: host_dev_dir(repo, s), root_sid: s["id"]] ++
+          (st.o[:host_opts] || [])
+
       case start_hosts(topic, opts) do
         {:ok, pid} ->
           rows = st.o[:watch_rows]
           Runtime.run(st, fn -> restore_watches(topic, rows) end)
           %{st | hosts: Map.put(st.hosts, topic, pid)}
-        e -> Logger.warning("edge runtime: hosts #{topic} not started: #{inspect(e, limit: 5)}"); st
+
+        e ->
+          Logger.warning("edge runtime: hosts #{topic} not started: #{inspect(e, limit: 5)}")
+          st
       end
     end
   end
@@ -448,7 +574,14 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   def host_dev_dir(repo, s) do
     topics = Path.join([repo, "dev", "topics"])
-    dirs = case File.ls(topics), do: ({:ok, l} -> Enum.filter(l, &File.dir?(Path.join(topics, &1))); _ -> [])
+
+    dirs =
+      case File.ls(topics),
+        do: (
+          {:ok, l} -> Enum.filter(l, &File.dir?(Path.join(topics, &1)))
+          _ -> []
+        )
+
     # "pi_name": the slug field adopted managers had before it was renamed
     slug = s["slug"] || s["pi_name"]
 
@@ -463,9 +596,17 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def start_hosts(topic, opts) do
     if is_atom(opts[:inst]) and opts[:inst] != nil do
-      case TopicEdge.start_child(opts[:inst], topic, %{id: :hosts, start: {Hosts, :start_link, [opts]}, type: :supervisor}) do
-        {:ok, pid} -> Process.monitor(pid); {:ok, pid}
-        e -> e
+      case TopicEdge.start_child(opts[:inst], topic, %{
+             id: :hosts,
+             start: {Hosts, :start_link, [opts]},
+             type: :supervisor
+           }) do
+        {:ok, pid} ->
+          Process.monitor(pid)
+          {:ok, pid}
+
+        e ->
+          e
       end
     else
       Hosts.start_link(opts)
@@ -486,18 +627,26 @@ defmodule Polianka.Edge.Runtime.Roots do
     armed = Enum.count(ws || [], &(&1["state"] in ["armed", nil]))
 
     if hub && (ws != [] or gs != [] or wk != []) do
-      r = try do
-        Polianka.Watches.restore(hub, ws || [], gs || [], wk)
-      catch
-        k, e -> {:error, {k, e}}
-      end
-      c = try do
-        Polianka.Watches.carryover(hub)
-      catch
-        _, _ -> nil
-      end
+      r =
+        try do
+          Polianka.Watches.restore(hub, ws || [], gs || [], wk)
+        catch
+          k, e -> {:error, {k, e}}
+        end
+
+      c =
+        try do
+          Polianka.Watches.carryover(hub)
+        catch
+          _, _ -> nil
+        end
+
       counts = if is_map(c), do: Map.take(c, [:started, :converted, :closed, :failed]), else: r
-      Logger.info("edge runtime: watches carried over for #{topic}: #{length(ws || [])} rows (#{armed} live), #{length(gs || [])} guards, #{length(wk)} wakes -> #{inspect(counts)}")
+
+      Logger.info(
+        "edge runtime: watches carried over for #{topic}: #{length(ws || [])} rows (#{armed} live), #{length(gs || [])} guards, #{length(wk)} wakes -> #{inspect(counts)}"
+      )
+
       r
     end
   end
@@ -505,20 +654,29 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def restore_watches(topic, rows, try_n \\ 1) do
     hub = Hosts.watches(topic)
+
     read =
       case rows do
         f when is_function(f, 1) ->
-          with {:ok, w} <- fn_rows(f, "watches"), {:ok, g} <- fn_rows(f, "watch_guards"),
-               {:ok, k} <- fn_rows(f, "watch_wakes"), do: {:ok, {w, g, k}}
-        {w, g} -> {:ok, {w, g, []}}
+          with {:ok, w} <- fn_rows(f, "watches"),
+               {:ok, g} <- fn_rows(f, "watch_guards"),
+               {:ok, k} <- fn_rows(f, "watch_wakes"),
+               do: {:ok, {w, g, k}}
+
+        {w, g} ->
+          {:ok, {w, g, []}}
+
         _ ->
           with {:ok, w} <- topic_rows_strict(topic, "watches"),
                {:ok, g} <- topic_rows_strict(topic, "watch_guards"),
                {:ok, k} <- topic_rows_strict(topic, "watch_wakes"),
                do: {:ok, {w, g, k}}
       end
+
     case read do
-      {:ok, {ws, gs, wk}} -> restore_rows(topic, hub, ws, gs, wk)
+      {:ok, {ws, gs, wk}} ->
+        restore_rows(topic, hub, ws, gs, wk)
+
       e ->
         # the topic is still replaying at boot: never give up silently, a watch that is not
         # restored never checks again
@@ -553,7 +711,11 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def audit_opt(repo, topic) do
     if is_binary(repo) and File.exists?(Path.join(repo, ".git")),
-      do: %{repo: repo, sessions: {Polianka.Edge.Runtime.Roots, :root_access, [topic, repo]}, emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}},
+      do: %{
+        repo: repo,
+        sessions: {Polianka.Edge.Runtime.Roots, :root_access, [topic, repo]},
+        emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}
+      },
       else: nil
   end
 
@@ -566,29 +728,54 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   def root_extra(_topic, repo, :audit, ask, %{"option" => "worktree"}) when is_binary(repo) do
     a = Polianka.Root.Audit.audit(ask) || %{}
-    mover = (Polianka.Config.get(:test_audit_mover) || &audit_move/3)
+    mover = Polianka.Config.get(:test_audit_mover) || (&audit_move/3)
+
     case mover.(repo, a["patch"], List.first(List.wrap(a["suspects"]))) do
-      {:ok, name} -> name
-      e -> Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}"); nil
+      {:ok, name} ->
+        name
+
+      e ->
+        Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}")
+        nil
     end
   end
 
   def root_extra(topic, _repo, :pre_approval, ask, ans) do
     opt = ans["option"]
     act = ask["action"]
-    if is_map(act) and (opt in [nil, "approve", "yes", "edit"]) do
+
+    if is_map(act) and opt in [nil, "approve", "yes", "edit"] do
       cls = to_string(ask["irreversible_class"])
       input = act["input"] || %{}
       pat = input["command"] || input["cmd"] || JSON.encode!(input)
       now = System.system_time(:millisecond)
-      attrs = %{"cls" => cls, "class" => cls, "pattern" => pat, "scope" => %{"class" => cls, "pattern" => pat}, "when" => "session",
-                "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
-                "max_uses" => 1, "uses_left" => 1, "via" => "card", "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
-                "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()}
+
+      attrs = %{
+        "cls" => cls,
+        "class" => cls,
+        "pattern" => pat,
+        "scope" => %{"class" => cls, "pattern" => pat},
+        "when" => "session",
+        "session" => ask["session"],
+        "topic" => topic,
+        "ask" => ask["id"],
+        "by" => ans["by"] || ans["actor"] || "human",
+        "max_uses" => 1,
+        "uses_left" => 1,
+        "via" => "card",
+        "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
+        "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+      }
+
       grant = Polianka.Config.get(:test_pre_approval_grant)
+
       case grant.(attrs) do
-        {:error, _} = e -> Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}"); nil
-        _ -> "Pre-approved: run exactly that command now."
+        {:error, _} = e ->
+          Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}")
+          nil
+
+        _ ->
+          "Pre-approved: run exactly that command now."
       end
     end
   end
@@ -600,14 +787,17 @@ defmodule Polianka.Edge.Runtime.Roots do
   def audit_move(repo, patch_rel, _owner) do
     name = "audit-" <> Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
     dest = Path.join([repo, "dev", "worktrees", name])
+
     with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo) do
       patch = is_binary(patch_rel) && Path.expand(patch_rel, repo)
+
       if patch && File.regular?(patch) do
         case Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000) do
           {:ok, _} -> Polianka.Worktrees.commit(repo, info.path, "Move uncommitted changes out of the checkout")
           e -> Logger.warning("edge runtime: audit move: git apply failed: #{inspect(e, limit: 5)}")
         end
       end
+
       {:ok, name}
     end
   end
@@ -629,12 +819,18 @@ defmodule Polianka.Edge.Runtime.Roots do
       for {sid, s} <- Runtime.sessions(), s["topic"] == topic do
         %{"id" => sid, "name" => s["name"] || sid, "roots" => BrokerGlue.writable_roots(sid)}
       end
+
     # sessions that already ended (done, stopped) drop out of the live registry before the
     # async scan runs: their granted access still counts, from the topic's projected rows
     rows =
       for r <- topic_rows(topic, "sessions"), is_binary(r["id"]) do
-        %{"id" => r["id"], "name" => r["name"] || r["id"], "roots" => Polianka.Access.writable(Polianka.Access.of_row(r))}
+        %{
+          "id" => r["id"],
+          "name" => r["name"] || r["id"],
+          "roots" => Polianka.Access.writable(Polianka.Access.of_row(r))
+        }
       end
+
     Polianka.Root.AuditScan.writers(live ++ rows, repo)
   catch
     _, _ -> []
@@ -654,8 +850,11 @@ defmodule Polianka.Edge.Runtime.Roots do
     topic = s["topic"]
     m = Runtime.mod(st)
     o = st.o
+
     Runtime.run(st, fn ->
-      if feeds = Hosts.feeds(topic), do: DynamicSupervisor.start_child(feeds, {JobsFeed, [sid: s["id"], session: m] ++ (o[:jobs_opts] || [])})
+      if feeds = Hosts.feeds(topic),
+        do: DynamicSupervisor.start_child(feeds, {JobsFeed, [sid: s["id"], session: m] ++ (o[:jobs_opts] || [])})
+
       if hub = Hosts.watches(topic), do: Polianka.Watches.owner_resumed(hub, s["id"])
     end)
   end
@@ -678,7 +877,12 @@ defmodule Polianka.Edge.Runtime.Roots do
   end
 
   @doc false
-  def whereis_session(m, id), do: if(function_exported?(m, :whereis, 1), do: m.whereis(id), else: GenServer.whereis(Polianka.Session.Server.via(id)))
+  def whereis_session(m, id),
+    do:
+      if(function_exported?(m, :whereis, 1),
+        do: m.whereis(id),
+        else: GenServer.whereis(Polianka.Session.Server.via(id))
+      )
 
   @doc "The topic root server for `topic` on this edge, or nil."
   def root(server \\ Runtime, topic) do

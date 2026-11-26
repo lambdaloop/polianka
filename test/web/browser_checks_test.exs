@@ -19,7 +19,9 @@ defmodule PoliankaWeb.BrowserChecksTest do
     ids = Fixtures.seed_topic(transcript: 12, child_status: "working")
     Polianka.Config.put_test(:autologin, "lili")
 
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
         secret_key_base: String.duplicate("k", 64),
         server: true,
@@ -34,7 +36,13 @@ defmodule PoliankaWeb.BrowserChecksTest do
 
   test "web_checks.py cases pass", %{ids: ids, url: url} do
     script = System.get_env("PE_BROWSER_SCRIPT") || Path.expand("../../scripts/web_checks.sh", __DIR__)
-    {out, code} = System.cmd("bash", [script, url, ids.child, ids.topic], stderr_to_stdout: true, env: [{"AWS_SECRET_ACCESS_KEY", nil}])
+
+    {out, code} =
+      System.cmd("bash", [script, url, ids.child, ids.topic],
+        stderr_to_stdout: true,
+        env: [{"AWS_SECRET_ACCESS_KEY", nil}]
+      )
+
     IO.puts(out)
     assert code == 0, out
     refute out =~ "FAIL "

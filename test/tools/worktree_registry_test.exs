@@ -9,17 +9,22 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     base = Path.join(System.tmp_dir!(), "wtr_#{System.unique_integer([:positive])}") |> Path.expand()
     repo = Path.join(base, "repo")
     File.mkdir_p!(repo)
-    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: repo)
+
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)],
+        do: {_, 0} = System.cmd("git", a, cd: repo)
+
     File.write!(Path.join(repo, "a.txt"), "a\n")
     {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
     {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo)
     prev = Application.get_env(:polianka, :data_dir)
     Polianka.Config.put_test(:data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
+
     on_exit(fn ->
       if prev, do: Polianka.Config.put_test(:data_dir, prev), else: Polianka.Config.delete_test(:data_dir)
       File.rm_rf(base)
     end)
+
     # land runs git on NFS under 8-BEAM load: the 10 s default budget replies "still running"
     ctx = Ctx.build("s1", "t_reg", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end, budget_ms: 120_000)
     {:ok, ctx: ctx, repo: repo, base: base}
@@ -46,7 +51,10 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     assert w["purpose"] == "fix"
   end
 
-  test "a not-found name lists the trees here and marks a tree whose branch is merged as landed", %{ctx: ctx, repo: repo} do
+  test "a not-found name lists the trees here and marks a tree whose branch is merged as landed", %{
+    ctx: ctx,
+    repo: repo
+  } do
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "keep"})
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "done"})
     done = Enum.find(Worktree.load(ctx), &(&1["name"] == "done"))
@@ -73,7 +81,10 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     File.write!(Path.join(path, "b.txt"), "b\n")
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "commit", "name" => "report-4a", "message" => "b"})
     {_, 0} = System.cmd("git", ["checkout", "-q", "--detach"], cd: repo)
-    assert {:ok, %{"text" => lt}} = Tools.call(ctx, "hub_worktree", %{"op" => "land", "name" => "report-4a", "tests" => "none"})
+
+    assert {:ok, %{"text" => lt}} =
+             Tools.call(ctx, "hub_worktree", %{"op" => "land", "name" => "report-4a", "tests" => "none"})
+
     assert lt =~ "anded"
     # land moves main only: the detached release checkout keeps its files
     assert {_, 0} = System.cmd("git", ["cat-file", "-e", "main:b.txt"], cd: repo)

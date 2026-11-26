@@ -24,6 +24,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
 
   defp do_cast({:host_note, sid, text, wake?}, st) do
     m = mod(st)
+
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do
       {:noreply, Sessions.hold_input(st, sid, text, true)}
     else
@@ -35,6 +36,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   # (a relaunch already pending for it absorbs this one)
   defp do_cast({:host_relaunch_root, sid, why}, st) do
     topic = (row(st, sid) || %{})["topic"]
+
     case is_binary(topic) && Roots.manager_of(st, topic) do
       %{"access_pending_restart" => true} -> {:noreply, st}
       %{} = s -> {:noreply, elem(Stale.relaunch_manager(st, s, "action", why), 1)}
@@ -46,10 +48,18 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   defp do_cast({:turn_started, sid}, st) do
     case row(st, sid) do
-      %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) -> {:noreply, st}
-      %{"first_turn_at" => t} when is_binary(t) -> {:noreply, update(st, sid, %{"in_turn" => true})}
-      %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})}
-      _ -> {:noreply, st}
+      %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) ->
+        {:noreply, st}
+
+      %{"first_turn_at" => t} when is_binary(t) ->
+        {:noreply, update(st, sid, %{"in_turn" => true})}
+
+      %{} ->
+        {:noreply,
+         update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})}
+
+      _ ->
+        {:noreply, st}
     end
   end
 
@@ -100,10 +110,12 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   # a manager's cached view went stale: rebuild it in a task (never in this process), one at a time per topic
   defp do_cast_3({:view_refresh, topic}, st) do
     root = st.roots[topic]
+
     if is_pid(root) and not MapSet.member?(st.view_busy, topic) do
       children = root_children(st, topic)
       tab = st.mirror
       me = self()
+
       run(st, fn ->
         try do
           case Polianka.Root.Server.root_view(root, children, @view_refresh_ms) do
@@ -116,6 +128,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
           GenServer.cast(me, {:view_done, topic})
         end
       end)
+
       {:noreply, %{st | view_busy: MapSet.put(st.view_busy, topic)}}
     else
       {:noreply, st}
@@ -123,17 +136,25 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   end
 
   defp do_cast_3({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
-  defp do_cast_3({:harness_cursor, sid, seq, epoch}, st), do: {:noreply, if(row(st, sid), do: update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch}), else: st)}
+
+  defp do_cast_3({:harness_cursor, sid, seq, epoch}, st),
+    do: {:noreply, if(row(st, sid), do: update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch}), else: st)}
+
   defp do_cast_3(_m, st), do: {:noreply, st}
 
   defp studio_turn_ended(sid, st) do
     me = self()
+
     case row(st, sid) do
       %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
         background(fn -> finish_studio_turn(me, sid, s["name"] || sid, cwd, open) end)
         {:noreply, update(st, sid, %{"studio_open" => nil})}
-      %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => nil})}
-      _ -> {:noreply, st}
+
+      %{"studio_open" => "pending"} ->
+        {:noreply, update(st, sid, %{"studio_open" => nil})}
+
+      _ ->
+        {:noreply, st}
     end
   end
 

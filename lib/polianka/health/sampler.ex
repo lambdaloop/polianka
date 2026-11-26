@@ -17,8 +17,14 @@ defmodule Polianka.Health.Sampler do
   end
 
   @key {__MODULE__, :rows}
-  @shared [Polianka.EdgeLink.Client, Polianka.EdgeLink.Core, Polianka.EdgeLink.Local, Polianka.EventStore,
-           Polianka.Edge.Runtime, Polianka.Roles]
+  @shared [
+    Polianka.EdgeLink.Client,
+    Polianka.EdgeLink.Core,
+    Polianka.EdgeLink.Local,
+    Polianka.EventStore,
+    Polianka.Edge.Runtime,
+    Polianka.Roles
+  ]
   @defaults [interval_ms: 5_000, queue_limit: 500, window_ms: 30_000, top_cells: 5, extra: []]
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -34,11 +40,22 @@ defmodule Polianka.Health.Sampler do
   @doc "Sample `targets` (`[{name, pid}]`); `over` maps name to the monotonic ms its queue first exceeded the limit."
   def sample(targets, over, now, limit) do
     rows =
-      for {name, pid} <- targets, is_pid(pid), info = Process.info(pid, [:message_queue_len, :memory, :reductions]), info != nil do
+      for {name, pid} <- targets,
+          is_pid(pid),
+          info = Process.info(pid, [:message_queue_len, :memory, :reductions]),
+          info != nil do
         q = info[:message_queue_len]
         since = if q > limit, do: Map.get(over, name, now), else: nil
-        %{name: inspect(name), key: name, queue: q, memory: info[:memory], reductions: info[:reductions],
-          since: since, over_ms: if(since, do: now - since, else: 0)}
+
+        %{
+          name: inspect(name),
+          key: name,
+          queue: q,
+          memory: info[:memory],
+          reductions: info[:reductions],
+          since: since,
+          over_ms: if(since, do: now - since, else: 0)
+        }
       end
 
     {rows, for(%{key: k, since: s} <- rows, s != nil, into: %{}, do: {k, s})}
@@ -58,7 +75,9 @@ defmodule Polianka.Health.Sampler do
         sup -> for {_, pid, _, _} <- DynamicSupervisor.which_children(sup), is_pid(pid), do: {{:session, pid}, pid}
       end
 
-    writers = for [topic, pid] <- Registry.select(Polianka.Registry, [{{{:writer, :"$1"}, :"$2", :_}, [], [[:"$1", :"$2"]]}]), do: {{:writer, topic}, pid}
+    writers =
+      for [topic, pid] <- Registry.select(Polianka.Registry, [{{{:writer, :"$1"}, :"$2", :_}, [], [[:"$1", :"$2"]]}]),
+          do: {{:writer, topic}, pid}
 
     (sessions ++ writers)
     |> Enum.map(fn {k, pid} -> {k, pid, Process.info(pid, :message_queue_len)} end)
@@ -70,18 +89,33 @@ defmodule Polianka.Health.Sampler do
 
   defp largest_cells(n) do
     case Process.whereis(Polianka.Topics) do
-      nil -> []
+      nil ->
+        []
+
       sup ->
         for {_, pid, _, _} <- DynamicSupervisor.which_children(sup), is_pid(pid), m = mem(pid) do
           {{:cell, pid}, pid, m}
         end
     end
-    |> Enum.sort_by(&elem(&1, 2), :desc) |> Enum.take(n) |> Enum.map(fn {k, pid, _} -> {k, pid} end)
+    |> Enum.sort_by(&elem(&1, 2), :desc)
+    |> Enum.take(n)
+    |> Enum.map(fn {k, pid, _} -> {k, pid} end)
   end
 
   defp mem(pid) do
-    kids = try do Supervisor.which_children(pid) catch :exit, _ -> [] end
-    for {_, p, _, _} <- kids, is_pid(p), i = Process.info(p, :memory), i != nil, reduce: 0, do: (acc -> acc + elem(i, 1))
+    kids =
+      try do
+        Supervisor.which_children(pid)
+      catch
+        :exit, _ -> []
+      end
+
+    for {_, p, _, _} <- kids,
+        is_pid(p),
+        i = Process.info(p, :memory),
+        i != nil,
+        reduce: 0,
+        do: (acc -> acc + elem(i, 1))
   end
 
   @impl true
@@ -102,6 +136,7 @@ defmodule Polianka.Health.Sampler do
     now = System.monotonic_time(:millisecond)
     {rows, over} = sample(targets(o[:top_cells], o[:extra]), st.over, now, o[:queue_limit])
     :persistent_term.put(@key, Enum.map(rows, &Map.drop(&1, [:key, :since])))
+
     for r <- rows do
       :telemetry.execute([:polianka, :health, :sample], Map.take(r, [:queue, :memory, :reductions]), %{name: r.name})
     end

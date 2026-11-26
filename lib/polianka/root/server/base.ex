@@ -25,9 +25,16 @@ defmodule Polianka.Root.Server.Base do
   def save(st, clean \\ false) do
     data = %{
       "clean" => clean,
-      "root_sid" => st.root_sid, "pending" => st.q.pending, "inflight" => st.q.inflight, "wakes" => st.wakes,
-      "obligations" => st.obl, "ledger_lines" => st.ledger, "view" => st.view, "held" => st.held,
-      "stale_attempts" => st.watch.attempts, "resume" => st.resume
+      "root_sid" => st.root_sid,
+      "pending" => st.q.pending,
+      "inflight" => st.q.inflight,
+      "wakes" => st.wakes,
+      "obligations" => st.obl,
+      "ledger_lines" => st.ledger,
+      "view" => st.view,
+      "held" => st.held,
+      "stale_attempts" => st.watch.attempts,
+      "resume" => st.resume
     }
 
     # encode here (cheap), write off the call path: a newer save replaces a pending one
@@ -37,7 +44,13 @@ defmodule Polianka.Root.Server.Base do
 
   def now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
 
-  def safe(f), do: (try do f.() catch _, _ -> nil end)
+  def safe(f),
+    do:
+      (try do
+         f.()
+       catch
+         _, _ -> nil
+       end)
 
   # callbacks are funs or {mod, fun, extra_args} (extra args first): an MFA survives hot loads of the
   # module that built it, a closure held in this long-lived state does not (its code gets purged)
@@ -46,7 +59,13 @@ defmodule Polianka.Root.Server.Base do
   def cb(f, args) when is_function(f), do: apply(f, args)
 
   def run_task(f) do
-    Task.Supervisor.start_child(Polianka.Tasks, fn -> try do f.() catch k, e -> Logger.warning("root task #{k}: #{inspect(e, limit: 5)}") end end)
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      try do
+        f.()
+      catch
+        k, e -> Logger.warning("root task #{k}: #{inspect(e, limit: 5)}")
+      end
+    end)
   end
 
   def cb_call({m, f, a}, args), do: apply(m, f, a ++ args)

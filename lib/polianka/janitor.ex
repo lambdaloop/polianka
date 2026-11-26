@@ -43,7 +43,10 @@ defmodule Polianka.Janitor do
 
     tmp = for area <- subdirs(Path.join(root, "tmp")), p <- old(area, tmp_days, now), do: p
     logs = old(Path.join(root, "log"), log_days, now) ++ old(Path.join(root, "parity"), log_days, now)
-    all = Enum.filter(tmp ++ old_releases(root, keep) ++ orphan_builds(root, opts[:worktrees]) ++ logs, &inside?(&1, root))
+
+    all =
+      Enum.filter(tmp ++ old_releases(root, keep) ++ orphan_builds(root, opts[:worktrees]) ++ logs, &inside?(&1, root))
+
     if Keyword.get(opts, :apply, true), do: Enum.each(all, &remove/1)
     %{deleted: all, kept_releases: min(keep, length(entries(Path.join(root, "releases"))))}
   end
@@ -72,7 +75,9 @@ defmodule Polianka.Janitor do
     case File.ls(dir) do
       {:ok, names} ->
         for n <- names, p = Path.join(dir, n), {:ok, st} <- [File.lstat(p, time: :posix)], do: {p, st.mtime}
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -104,6 +109,7 @@ defmodule Polianka.Janitor do
   @impl true
   def handle_info(:sweep, st) do
     cfg = Polianka.Config
+
     o = [
       root: st.root || Path.expand("var"),
       tmp_days: cfg.get(:janitor_tmp_days),
@@ -111,12 +117,14 @@ defmodule Polianka.Janitor do
       keep_releases: cfg.get(:janitor_keep_releases),
       worktrees: st.worktrees || cfg.get(:worktree_root)
     ]
+
     try do
       %{deleted: d} = sweep(o)
       if d != [], do: Logger.info("janitor removed #{length(d)} entries")
     rescue
       e -> Logger.warning("janitor failed: #{Exception.message(e)}")
     end
+
     Process.send_after(self(), :sweep, 24 * 3_600_000)
     {:noreply, st}
   end

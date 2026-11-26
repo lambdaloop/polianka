@@ -43,7 +43,8 @@ defmodule Polianka.Session.Emit do
     end
   end
 
-  defp local(d, %{"ev" => "text_delta"} = ev, _kind), do: d |> Delta.add(Sink.link_event(ev)) |> then(&%{&1 | published: &1.published + 1})
+  defp local(d, %{"ev" => "text_delta"} = ev, _kind),
+    do: d |> Delta.add(Sink.link_event(ev)) |> then(&%{&1 | published: &1.published + 1})
 
   defp local(d, ev, kind) do
     d = Delta.flush(d)
@@ -53,17 +54,24 @@ defmodule Polianka.Session.Emit do
       SinkHold.enqueue(d, ev, :backlog)
     else
       case Local.write(d.id, d.topic, [ev]) do
-        {:ok, _} -> %{d | published: d.published + 1}
+        {:ok, _} ->
+          %{d | published: d.published + 1}
+
         {:error, e} when e in [:not_owner, :bad_event] ->
           Logger.warning("session #{d.id}: #{kind} refused by the store (#{e})")
           %{d | dropped: d.dropped + 1}
-        {:error, e} -> SinkHold.enqueue(d, ev, e)
+
+        {:error, e} ->
+          SinkHold.enqueue(d, ev, e)
       end
     end
   end
 
   # a replayed frame (resume_after) must produce the same row: the id is the frame's seq, the kind and the content
   defp with_id(_d, %{"id" => i} = ev, _kind) when is_binary(i), do: ev
-  defp with_id(d, %{"seq" => s} = ev, kind) when is_integer(s), do: Map.put(ev, "id", "#{d.jsid}:s#{s}:#{kind}:#{:erlang.phash2(ev)}")
+
+  defp with_id(d, %{"seq" => s} = ev, kind) when is_integer(s),
+    do: Map.put(ev, "id", "#{d.jsid}:s#{s}:#{kind}:#{:erlang.phash2(ev)}")
+
   defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Polianka.EdgeLink.Ulid.generate())
 end

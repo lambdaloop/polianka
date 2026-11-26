@@ -79,9 +79,11 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     token = "plk_" <> (:crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false))
 
     {:ok, _} =
-      q("INSERT INTO hosts(alias, token_sha256, hostname, created_at) VALUES(?1, ?2, ?3, ?4) " <>
+      q(
+        "INSERT INTO hosts(alias, token_sha256, hostname, created_at) VALUES(?1, ?2, ?3, ?4) " <>
           "ON CONFLICT(alias) DO UPDATE SET token_sha256 = excluded.token_sha256, revoked_at = NULL, created_at = excluded.created_at",
-        [alias, sha(token), hostname, now_iso()])
+        [alias, sha(token), hostname, now_iso()]
+      )
 
     token
   end
@@ -89,9 +91,11 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
   @doc "Revoke every token of `alias` (store and hub.db ones)."
   def revoke_host(alias) do
     {:ok, _} =
-      q("INSERT INTO hosts(alias, token_sha256, created_at, revoked_at) VALUES(?1, '', ?2, ?2) " <>
+      q(
+        "INSERT INTO hosts(alias, token_sha256, created_at, revoked_at) VALUES(?1, '', ?2, ?2) " <>
           "ON CONFLICT(alias) DO UPDATE SET revoked_at = COALESCE(hosts.revoked_at, excluded.revoked_at)",
-        [alias, now_iso()])
+        [alias, now_iso()]
+      )
 
     true
   end
@@ -108,12 +112,24 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
   def start(host_alias, hostname, client_ip, user_agent \\ nil) do
     alias = String.trim(host_alias || "")
-    unless Regex.match?(@alias_re, alias), do: raise(PairError, code: "invalid_args", detail: "host_alias must be [A-Za-z0-9._-]{1,40}")
-    unless rate_ok(client_ip || "?"), do: raise(PairError, code: "rate_limited", status: 429, detail: "at most #{@start_per_min} pairing requests per minute")
+
+    unless Regex.match?(@alias_re, alias),
+      do: raise(PairError, code: "invalid_args", detail: "host_alias must be [A-Za-z0-9._-]{1,40}")
+
+    unless rate_ok(client_ip || "?"),
+      do:
+        raise(PairError,
+          code: "rate_limited",
+          status: 429,
+          detail: "at most #{@start_per_min} pairing requests per minute"
+        )
+
     expire()
 
     {:ok, [[n]]} = q("SELECT COUNT(*) FROM pairings WHERE state = 'pending'", [])
-    if n >= @max_pending, do: raise(PairError, code: "rate_limited", status: 429, detail: "too many pending pairing requests")
+
+    if n >= @max_pending,
+      do: raise(PairError, code: "rate_limited", status: 429, detail: "too many pending pairing requests")
 
     code =
       Enum.reduce_while(1..10, nil, fn _, _ ->
@@ -128,12 +144,29 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     t = System.os_time(:second)
 
     {:ok, _} =
-      q("INSERT INTO pairings(id, code, poll_sha256, host_alias, hostname, client_ip, user_agent, created_at, expires_at) " <>
+      q(
+        "INSERT INTO pairings(id, code, poll_sha256, host_alias, hostname, client_ip, user_agent, created_at, expires_at) " <>
           "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        [pid, code, sha(secret), alias, blank(String.slice(hostname || "", 0, 120)), client_ip,
-         blank(String.slice(user_agent || "", 0, 200)), iso(t), iso(t + @ttl_s)])
+        [
+          pid,
+          code,
+          sha(secret),
+          alias,
+          blank(String.slice(hostname || "", 0, 120)),
+          client_ip,
+          blank(String.slice(user_agent || "", 0, 200)),
+          iso(t),
+          iso(t + @ttl_s)
+        ]
+      )
 
-    %{"pair_id" => pid, "poll_secret" => secret, "code" => code, "expires_at" => iso(t + @ttl_s), "interval_s" => @interval_s}
+    %{
+      "pair_id" => pid,
+      "poll_secret" => secret,
+      "code" => code,
+      "expires_at" => iso(t + @ttl_s),
+      "interval_s" => @interval_s
+    }
   end
 
   def poll(pair_id, secret) do
@@ -153,11 +186,22 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
           "approved" ->
             had = alias_live?(alias)
             token = add_host(alias, hostname)
-            {:ok, _} = q("UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3", [now_iso(), if(had, do: 1, else: 0), pair_id])
+
+            {:ok, _} =
+              q("UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3", [
+                now_iso(),
+                if(had, do: 1, else: 0),
+                pair_id
+              ])
+
             %{"state" => "claimed", "token" => token, "host_alias" => alias}
 
           "pending" ->
-            %{"state" => st, "interval_s" => @interval_s, "expires_in_s" => max(0, parse(exp) - System.os_time(:second))}
+            %{
+              "state" => st,
+              "interval_s" => @interval_s,
+              "expires_in_s" => max(0, parse(exp) - System.os_time(:second))
+            }
 
           _ ->
             %{"state" => st, "interval_s" => @interval_s}
@@ -179,7 +223,15 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     case q("SELECT id FROM pairings WHERE code = ?1 AND state = 'pending' ORDER BY created_at DESC LIMIT 1", [c]) do
       {:ok, [[id]]} ->
         state = if approve, do: "approved", else: "denied"
-        {:ok, _} = q("UPDATE pairings SET state = ?1, decided_at = ?2, decided_via = ?3 WHERE id = ?4", [state, now_iso(), via, id])
+
+        {:ok, _} =
+          q("UPDATE pairings SET state = ?1, decided_at = ?2, decided_via = ?3 WHERE id = ?4", [
+            state,
+            now_iso(),
+            via,
+            id
+          ])
+
         find(c)
 
       _ ->
@@ -194,7 +246,9 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
   def find(code) do
     expire()
 
-    case q("SELECT #{Enum.join(@cols, ",")} FROM pairings WHERE code = ?1 ORDER BY created_at DESC LIMIT 1", [norm_code(code)]) do
+    case q("SELECT #{Enum.join(@cols, ",")} FROM pairings WHERE code = ?1 ORDER BY created_at DESC LIMIT 1", [
+           norm_code(code)
+         ]) do
       {:ok, [row]} -> row_dict(row)
       _ -> nil
     end
@@ -202,7 +256,10 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
   def pending do
     expire()
-    {:ok, rows} = q("SELECT #{Enum.join(@cols, ",")} FROM pairings WHERE state = 'pending' ORDER BY created_at DESC", [])
+
+    {:ok, rows} =
+      q("SELECT #{Enum.join(@cols, ",")} FROM pairings WHERE state = 'pending' ORDER BY created_at DESC", [])
+
     Enum.map(rows, &row_dict/1)
   end
 
@@ -213,10 +270,15 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
   def norm_code(code) do
     c = String.replace(code || "", ~r/[^A-Za-z0-9]/, "") |> String.upcase()
-    if String.length(c) == 8, do: String.slice(c, 0, 4) <> "-" <> String.slice(c, 4, 4), else: String.upcase(String.trim(code || ""))
+
+    if String.length(c) == 8,
+      do: String.slice(c, 0, 4) <> "-" <> String.slice(c, 4, 4),
+      else: String.upcase(String.trim(code || ""))
   end
 
-  defp expire, do: q("UPDATE pairings SET state = 'expired' WHERE state IN ('pending','approved') AND expires_at < ?1", [now_iso()])
+  defp expire,
+    do:
+      q("UPDATE pairings SET state = 'expired' WHERE state IN ('pending','approved') AND expires_at < ?1", [now_iso()])
 
   @rl {__MODULE__, :starts}
   def reset_rate_limits, do: :persistent_term.put(@rl, %{})

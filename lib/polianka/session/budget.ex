@@ -60,9 +60,11 @@ defmodule Polianka.Session.Budget do
   @impl true
   # a role seen twice means the pair was restarted: a new generation
   def handle_call({:started, pid, role}, _from, st) do
-    st = if MapSet.member?(st.roles, role) or st.gen == 0,
-           do: %{st | gen: st.gen + 1, roles: MapSet.new([role])},
-           else: %{st | roles: MapSet.put(st.roles, role)}
+    st =
+      if MapSet.member?(st.roles, role) or st.gen == 0,
+        do: %{st | gen: st.gen + 1, roles: MapSet.new([role])},
+        else: %{st | roles: MapSet.put(st.roles, role)}
+
     ref = Process.monitor(pid)
     {:reply, :ok, %{st | mons: Map.put(st.mons, ref, {pid, st.gen})}}
   end
@@ -95,7 +97,8 @@ defmodule Polianka.Session.Budget do
       else
         receive do
           {:DOWN, ^ref, :process, _, reason} -> down(st, ref, reason)
-        after 1_000 -> st
+        after
+          1_000 -> st
         end
       end
     end)
@@ -103,9 +106,12 @@ defmodule Polianka.Session.Budget do
 
   defp down(st, ref, reason) do
     case Map.pop(st.mons, ref) do
-      {nil, _} -> st
+      {nil, _} ->
+        st
+
       {{_pid, gen}, mons} ->
         st = %{st | mons: mons}
+
         if failure?(reason) and gen > st.counted,
           do: %{st | fails: [st.now.() | st.fails], counted: gen},
           else: st

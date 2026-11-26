@@ -7,33 +7,81 @@ defmodule PoliankaWeb.CardsExtraTest do
 
   defmodule StubRead do
     def ledger("t1", _opts) do
-      {:ok, [%{"id" => "L1", "type" => "assumption", "status" => "active", "node" => "n1", "text" => "Used 4 GPUs",
-               "fields" => JSON.encode!(%{"options" => [%{"id" => "o8", "label" => "8 GPUs"}]})},
-             %{"id" => "L2", "type" => "assumption", "status" => "active", "node" => "other", "text" => "not mine"},
-             %{"id" => "L3", "type" => "fact", "status" => "active", "node" => "n1", "text" => "a fact"}]}
+      {:ok,
+       [
+         %{
+           "id" => "L1",
+           "type" => "assumption",
+           "status" => "active",
+           "node" => "n1",
+           "text" => "Used 4 GPUs",
+           "fields" => JSON.encode!(%{"options" => [%{"id" => "o8", "label" => "8 GPUs"}]})
+         },
+         %{"id" => "L2", "type" => "assumption", "status" => "active", "node" => "other", "text" => "not mine"},
+         %{"id" => "L3", "type" => "fact", "status" => "active", "node" => "n1", "text" => "a fact"}
+       ]}
     end
 
     def table("t1", "intents") do
-      {:ok, [%{"id" => "I1", "node" => "n1", "action" => "sbatch", "summary" => "train.sh", "outcome" => "unknown"},
-             %{"id" => "I2", "node" => "n1", "action" => "rm", "outcome" => "unknown", "verdict" => "happened"},
-             %{"id" => "I3", "node" => "n1", "action" => "ls", "outcome" => "ok"}]}
+      {:ok,
+       [
+         %{"id" => "I1", "node" => "n1", "action" => "sbatch", "summary" => "train.sh", "outcome" => "unknown"},
+         %{"id" => "I2", "node" => "n1", "action" => "rm", "outcome" => "unknown", "verdict" => "happened"},
+         %{"id" => "I3", "node" => "n1", "action" => "ls", "outcome" => "ok"}
+       ]}
     end
   end
 
   defmodule StubActions do
     defp tell(m), do: send(List.last(Process.get(:"$callers")), m)
-    def keep_assumption(id, o), do: (tell({:keep, id, o}); {:ok, "c"})
-    def override_assumption(id, o), do: (tell({:override, id, o}); {:ok, "c"})
-    def resolve_intent(id, v, o), do: (tell({:intent, id, v, o}); {:ok, "c"})
-    def withdraw_ask(id, o), do: (tell({:withdraw, id, o}); {:ok, "c"})
+
+    def keep_assumption(id, o),
+      do:
+        (
+          tell({:keep, id, o})
+          {:ok, "c"}
+        )
+
+    def override_assumption(id, o),
+      do:
+        (
+          tell({:override, id, o})
+          {:ok, "c"}
+        )
+
+    def resolve_intent(id, v, o),
+      do:
+        (
+          tell({:intent, id, v, o})
+          {:ok, "c"}
+        )
+
+    def withdraw_ask(id, o),
+      do:
+        (
+          tell({:withdraw, id, o})
+          {:ok, "c"}
+        )
+
     def revoke_policy("bad", _o), do: {:error, :not_found}
-    def revoke_policy(id, o), do: (tell({:revoke, id, o}); {:ok, "c"})
+
+    def revoke_policy(id, o),
+      do:
+        (
+          tell({:revoke, id, o})
+          {:ok, "c"}
+        )
   end
 
   setup do
     Polianka.Config.put_test(:test_web_read, StubRead)
     Polianka.Config.put_test(:test_web_actions, StubActions)
-    on_exit(fn -> Polianka.Config.delete_test(:test_web_read); Polianka.Config.delete_test(:test_web_actions) end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:test_web_read)
+      Polianka.Config.delete_test(:test_web_actions)
+    end)
+
     :ok
   end
 
@@ -43,7 +91,8 @@ defmodule PoliankaWeb.CardsExtraTest do
     s
   end
 
-  defp html(s), do: render_component(SessionCards, %{id: "sx", nid: s.assigns.nid, tid: s.assigns.tid, root: s.assigns.root})
+  defp html(s),
+    do: render_component(SessionCards, %{id: "sx", nid: s.assigns.nid, tid: s.assigns.tid, root: s.assigns.root})
 
   test "row 99/100: shows this session's active assumptions and intents in doubt only" do
     h = html(sock(%{nid: "n1", tid: "t1", root: false}))
@@ -101,7 +150,10 @@ defmodule PoliankaWeb.CardsExtraTest do
 
   test "row 94: withdraw button only on an ask answered on the web" do
     base = %{"id" => "a1", "topic" => "t1", "kind" => "question", "status" => "answered", "takeaway" => "Pick one"}
-    web = render_component(&C.ask_outcome/1, a: Map.put(base, "answer", JSON.encode!(%{"via" => "web", "text" => "yes"})))
+
+    web =
+      render_component(&C.ask_outcome/1, a: Map.put(base, "answer", JSON.encode!(%{"via" => "web", "text" => "yes"})))
+
     assert web =~ "Withdraw my answer" and web =~ ~s(phx-target="#sx") and web =~ ~s(phx-value-ask="a1")
     cli = render_component(&C.ask_outcome/1, a: Map.put(base, "answer", %{"via" => "agent", "text" => "yes"}))
     refute cli =~ "Withdraw my answer"
@@ -148,7 +200,11 @@ defmodule PoliankaWeb.ArchiveCompletedTest do
   end
 
   test "archives completed non-manager sessions once, with bulk", c do
-    sess = fn -> {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", []); Map.new(rows, &{&1["id"], &1}) end
+    sess = fn ->
+      {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", [])
+      Map.new(rows, &{&1["id"], &1})
+    end
+
     assert {:ok, %{"archived" => []}} = Actions.Extra.archive_completed(c.topic)
     {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})])
     assert {:ok, %{"archived" => [id]}} = Actions.Extra.archive_completed(c.topic)

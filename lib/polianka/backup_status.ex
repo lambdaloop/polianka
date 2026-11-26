@@ -70,7 +70,14 @@ defmodule Polianka.BackupStatus do
 
   @doc "A blob mirror pass finished (`error` set when the pass crashed)."
   def blob_mirror(dst, copied, failed, error \\ nil),
-    do: :persistent_term.put({__MODULE__, :blob_mirror}, %{at: now_ms(), dst: dst, copied: copied, failed: failed, error: error})
+    do:
+      :persistent_term.put({__MODULE__, :blob_mirror}, %{
+        at: now_ms(),
+        dst: dst,
+        copied: copied,
+        failed: failed,
+        error: error
+      })
 
   @doc "Status map for /health (`nil` when the store never started)."
   def report(store \\ Polianka.EventStore, now \\ nil) do
@@ -97,8 +104,12 @@ defmodule Polianka.BackupStatus do
       dir: conf.dir,
       snapshot: snap && %{at: iso(snap.at), file: snap.file, bytes: snap.bytes},
       backup_hours: conf.backup_hours,
-      segments: %{dir: conf.segments_dir, last_file_at: iso(seg && seg[:at]), last_file: seg && seg[:file],
-        last_ok_at: iso(seg_at)},
+      segments: %{
+        dir: conf.segments_dir,
+        last_file_at: iso(seg && seg[:at]),
+        last_file: seg && seg[:file],
+        last_ok_at: iso(seg_at)
+      },
       blob_mirror: blob_report(),
       record: cached(store, :record, now, fn -> record(conf.segments_dir) end),
       newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
@@ -111,8 +122,13 @@ defmodule Polianka.BackupStatus do
 
   defp cached(store, what, now, fun) do
     case get(store, {:scan, what}) do
-      {t, v} when now - t < @scan_ms -> v
-      _ -> v = fun.(); put(store, {:scan, what}, {now, v}); v
+      {t, v} when now - t < @scan_ms ->
+        v
+
+      _ ->
+        v = fun.()
+        put(store, {:scan, what}, {now, v})
+        v
     end
   end
 
@@ -121,17 +137,33 @@ defmodule Polianka.BackupStatus do
     infos = (File.exists?(dir) && Polianka.EventStore.Segments.infos(dir)) || []
 
     case infos do
-      [] -> nil
+      [] ->
+        nil
+
       l ->
         bytes = Enum.sum(for i <- l, {:ok, %{size: z}} <- [File.stat(Path.join(dir, i.path))], do: z)
-        %{files: length(l), first_rowid: Enum.min(Enum.map(l, & &1.first)), last_rowid: Enum.max(Enum.map(l, & &1.last)), bytes: bytes}
+
+        %{
+          files: length(l),
+          first_rowid: Enum.min(Enum.map(l, & &1.first)),
+          last_rowid: Enum.max(Enum.map(l, & &1.last)),
+          bytes: bytes
+        }
     end
   end
 
   defp drill_report(nil, _now), do: nil
+
   defp drill_report(d, now) do
-    %{at: iso(d["at_ms"]), age_days: Float.round((now - d["at_ms"]) / 86_400_000, 1), ok: d["ok"], copy: d["copy"],
-      events: d["events"], replayed: d["replayed"], problems: d["problems"] || []}
+    %{
+      at: iso(d["at_ms"]),
+      age_days: Float.round((now - d["at_ms"]) / 86_400_000, 1),
+      ok: d["ok"],
+      copy: d["copy"],
+      events: d["events"],
+      replayed: d["replayed"],
+      problems: d["problems"] || []
+    }
   end
 
   defp blob_report do

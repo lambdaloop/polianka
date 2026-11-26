@@ -29,15 +29,42 @@ defmodule Polianka.Actions.Grants do
     cls = Decl.grant_class()
     f = Enum.find_value(grants(st) || [], %{}, fn g -> if g["id"] == id, do: g["fields"] || %{} end)
     any? = @any_action in (get_in(f, ["scope", "actions"]) || [])
-    name = case who(st, sid) do %{name: n} -> n; _ -> sid end
+
+    name =
+      case who(st, sid) do
+        %{name: n} -> n
+        _ -> sid
+      end
+
     # a wildcard grant is "run actions without a tap": the audit line says so (its Undo revokes the grant)
     why =
       if any?,
-        do: "#{name} ran #{summary} unsupervised under the all-actions grant #{id}#{if f["expires_at"], do: " (until #{f["expires_at"]})"}",
+        do:
+          "#{name} ran #{summary} unsupervised under the all-actions grant #{id}#{if f["expires_at"], do: " (until #{f["expires_at"]})"}",
         else: "#{name} ran #{summary} under grant #{id}"
 
-    emit(st, "grant.changed", sid, %{"op" => "used", "grant" => id, "policy" => id, "class" => cls, "d12_class" => cls, "uses" => uses, "node" => sid, "cmd_excerpt" => summary, "why" => why, "unsupervised" => any?},
-      String.slice(if(any?, do: "#{name} ran #{summary} unsupervised (grant #{id})", else: "grant #{id} used: #{summary}"), 0, 120))
+    emit(
+      st,
+      "grant.changed",
+      sid,
+      %{
+        "op" => "used",
+        "grant" => id,
+        "policy" => id,
+        "class" => cls,
+        "d12_class" => cls,
+        "uses" => uses,
+        "node" => sid,
+        "cmd_excerpt" => summary,
+        "why" => why,
+        "unsupervised" => any?
+      },
+      String.slice(
+        if(any?, do: "#{name} ran #{summary} unsupervised (grant #{id})", else: "grant #{id} used: #{summary}"),
+        0,
+        120
+      )
+    )
 
     st
   end
@@ -79,13 +106,27 @@ defmodule Polianka.Actions.Grants do
         scope = %{"actions" => [decl.name]} |> then(&if(mode, do: Map.put(&1, "modes", [mode]), else: &1))
         scope = if values == %{}, do: scope, else: Map.put(scope, "args", Map.new(values, fn {k, x} -> {k, [x]} end))
 
-        %{"cls" => Decl.grant_class(), "scope" => scope, "when" => nil,
-          "note" => trunc("action grant: #{decl.name} #{JSON.encode!(values)} (#{mode || "any"}, until revoked)", 300), "ask" => ask_id, "via" => "card"}
+        %{
+          "cls" => Decl.grant_class(),
+          "scope" => scope,
+          "when" => nil,
+          "note" => trunc("action grant: #{decl.name} #{JSON.encode!(values)} (#{mode || "any"}, until revoked)", 300),
+          "ask" => ask_id,
+          "via" => "card"
+        }
       else
         scope = if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values)
 
-        %{"cls" => Decl.grant_class(), "scope" => scope, "when" => wh, "session" => sid, "ask" => ask_id, "via" => "card", "allows" => describe_grant(scope),
-          "expires_at" => when_expiry(wh, st)}
+        %{
+          "cls" => Decl.grant_class(),
+          "scope" => scope,
+          "when" => wh,
+          "session" => sid,
+          "ask" => ask_id,
+          "via" => "card",
+          "allows" => describe_grant(scope),
+          "expires_at" => when_expiry(wh, st)
+        }
       end
 
     attrs = if Map.get(st, :topic), do: Map.put(attrs, "topic", st.topic), else: attrs
@@ -93,16 +134,23 @@ defmodule Polianka.Actions.Grants do
     try do
       call(st, :create_grant, [attrs])
     rescue
-      e -> call(st, :log, ["action grant: #{Exception.message(e)}"]); nil
+      e ->
+        call(st, :log, ["action grant: #{Exception.message(e)}"])
+        nil
     end
   end
 
   # what the "approved" message says about the grant the answer created
   def grant_note(opt, wh, all?, grant_id, decl, values) do
     cond do
-      opt == "approve_grant" -> " and created a 30-day grant for it"
-      wh -> " and created a standing grant#{if grant_id, do: " #{grant_id}"} (#{when_text(wh)}): #{describe_grant(if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values))}"
-      true -> ""
+      opt == "approve_grant" ->
+        " and created a 30-day grant for it"
+
+      wh ->
+        " and created a standing grant#{if grant_id, do: " #{grant_id}"} (#{when_text(wh)}): #{describe_grant(if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values))}"
+
+      true ->
+        ""
     end
   end
 end

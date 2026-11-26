@@ -114,7 +114,27 @@ defmodule Polianka.Blobs.Derive do
 
   defp convert(src, {:image, w, q}, opts) do
     vf = "scale='min(#{w},iw)':'min(#{w * 4},ih)':force_original_aspect_ratio=decrease"
-    ffmpeg(["-i", src, "-vf", vf, "-frames:v", "1", "-map_metadata", "-1", "-c:v", "libwebp", "-quality", "#{q}", "-f", "webp", "pipe:1"], opts)
+
+    ffmpeg(
+      [
+        "-i",
+        src,
+        "-vf",
+        vf,
+        "-frames:v",
+        "1",
+        "-map_metadata",
+        "-1",
+        "-c:v",
+        "libwebp",
+        "-quality",
+        "#{q}",
+        "-f",
+        "webp",
+        "pipe:1"
+      ],
+      opts
+    )
   end
 
   defp convert(src, {:video, _, _}, opts) do

@@ -40,9 +40,17 @@ defmodule Polianka.Root.MgrQueue do
   @needs_wait_ms 10_000
   defp due_at(q, dflt) do
     all = oldest(q, dflt) + q.group_wait_ms
+
     case Enum.filter(q.pending, & &1["needs"]) do
-      [] -> all
-      needs -> min(all, (needs |> Enum.map(&(Text.parse_iso_ms(&1["at"]) || dflt)) |> Enum.min()) + min(q.group_wait_ms, @needs_wait_ms))
+      [] ->
+        all
+
+      needs ->
+        min(
+          all,
+          (needs |> Enum.map(&(Text.parse_iso_ms(&1["at"]) || dflt)) |> Enum.min()) +
+            min(q.group_wait_ms, @needs_wait_ms)
+        )
     end
   end
 
@@ -53,9 +61,15 @@ defmodule Polianka.Root.MgrQueue do
     now = opts[:now]
 
     cond do
-      q.pending == [] -> {false, q}
-      !opts[:force] and q.group_wait_ms > 0 and due_at(q, 0) > now -> {false, q}
-      !Keyword.get(opts, :ready, true) -> {false, q}
+      q.pending == [] ->
+        {false, q}
+
+      !opts[:force] and q.group_wait_ms > 0 and due_at(q, 0) > now ->
+        {false, q}
+
+      !Keyword.get(opts, :ready, true) ->
+        {false, q}
+
       true ->
         id = opts[:id] || "mq_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
         batch = %{"id" => id, "sent_at" => Text.iso(now), "items" => q.pending}

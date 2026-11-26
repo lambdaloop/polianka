@@ -120,8 +120,7 @@ defmodule Polianka.Jcode.CgroupMove do
         end
       end)
 
-    {:ok,
-     %{entries: Enum.sort_by(entries, & &1.pid), left: Enum.sort_by(left, & &1.pid), roots: roots}}
+    {:ok, %{entries: Enum.sort_by(entries, & &1.pid), left: Enum.sort_by(left, & &1.pid), roots: roots}}
   end
 
   defp entry(pid, i, run, ctx) do
@@ -257,9 +256,7 @@ defmodule Polianka.Jcode.CgroupMove do
       end
     else
       {:error, reason} ->
-        Logger.warning(
-          "cgroup move #{run}: #{inspect(reason)}, #{length(new)} processes stay in the node's cgroup"
-        )
+        Logger.warning("cgroup move #{run}: #{inspect(reason)}, #{length(new)} processes stay in the node's cgroup")
 
         %{acc | refused: acc.refused + length(new)}
     end

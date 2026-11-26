@@ -17,10 +17,30 @@ defmodule PoliankaWeb.ReportLive do
     socket =
       socket
       |> assign(by: by, seen: Seen.get(nid, by), hist: nil, needs_error: nil)
-      |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
-        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, tab: (if is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"), pop: nil, diff: nil, send_error: nil)
+      |> assign(
+        nid: nid,
+        load_error: nil,
+        depth: 1,
+        view: "cards",
+        filter: "all",
+        cap: "8",
+        drawer: nil,
+        ev: MapSet.new(),
+        exp: MapSet.new(),
+        rows: MapSet.new(),
+        figs_all: false,
+        tab: if(is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"),
+        pop: nil,
+        diff: nil,
+        send_error: nil
+      )
       # a cached copy (stale-while-revalidate) paints at once; the connected page swaps in a fresh read
-      |> put_report(PoliankaWeb.SessionLive.memo({:report, nid}, fn -> Pages.read(:report, [nid]) end, scope: &PoliankaWeb.PageWarmer.report_topic/1), nil)
+      |> put_report(
+        PoliankaWeb.SessionLive.memo({:report, nid}, fn -> Pages.read(:report, [nid]) end,
+          scope: &PoliankaWeb.PageWarmer.report_topic/1
+        ),
+        nil
+      )
       |> then(fn s -> if connected?(s), do: start_async(s, :fresh, fn -> Pages.read(:report, [nid]) end), else: s end)
 
     tid = g(socket.assigns.report, :topic)
@@ -38,9 +58,16 @@ defmodule PoliankaWeb.ReportLive do
     s = g(raw, :node) || %{}
     name = s["name"] || nid
 
-    assign(socket, m: m, s: s, name: name, tid: g(raw, :topic), tname: g(raw, :topic_name) || g(raw, :topic),
-      chat: raw |> Model.chat() |> Enum.take(-6), nav: Model.nav(raw, nid),
-      page_title: "#{(m && m.title) || name} · report · polianka")
+    assign(socket,
+      m: m,
+      s: s,
+      name: name,
+      tid: g(raw, :topic),
+      tname: g(raw, :topic_name) || g(raw, :topic),
+      chat: raw |> Model.chat() |> Enum.take(-6),
+      nav: Model.nav(raw, nid),
+      page_title: "#{(m && m.title) || name} · report · polianka"
+    )
   end
 
   defp put_report(socket, res, default) do
@@ -67,14 +94,17 @@ defmodule PoliankaWeb.ReportLive do
   # topic events are coalesced into one refresh, read off-process (start_async supersedes an in-flight
   # read; on error the last good report stays), so clicks never wait behind a read
   def handle_info({:events, evs}, socket) do
-    if live?(socket) || not Enum.any?(List.wrap(evs), &report_event?/1), do: {:noreply, socket}, else: schedule_refresh(socket)
+    if live?(socket) || not Enum.any?(List.wrap(evs), &report_event?/1),
+      do: {:noreply, socket},
+      else: schedule_refresh(socket)
   end
 
   # table-driven refresh (Folded.live?): any folded table can feed the report, presence-only events change none
   def handle_info({:folded, _seq, tables, keys}, socket) do
-    if live?(socket) and PoliankaWeb.Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
-      do: schedule_refresh(socket),
-      else: {:noreply, socket}
+    if live?(socket) and
+         PoliankaWeb.Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
+       do: schedule_refresh(socket),
+       else: {:noreply, socket}
   end
 
   def handle_info(:refresh, socket) do
@@ -119,7 +149,9 @@ defmodule PoliankaWeb.ReportLive do
   defp ui("popnav", %{"d" => d}, s), do: step(s, if(d in ["-1", -1], do: -1, else: 1))
   defp ui("popkey", %{"key" => k}, s), do: popkey(s, k)
   # the full-card popup viewer (feed.js PlkPop): open on a card, page through the visible set, close
-  defp ui("pop", %{"id" => id}, s), do: if(Enum.any?(pseq(Map.put(s.assigns, :pop, nil)), &(&1.id == id)), do: assign(s, pop: id), else: s)
+  defp ui("pop", %{"id" => id}, s),
+    do: if(Enum.any?(pseq(Map.put(s.assigns, :pop, nil)), &(&1.id == id)), do: assign(s, pop: id), else: s)
+
   defp ui(_, _, s), do: s
 
   defp popkey(s, k) do
@@ -147,8 +179,15 @@ defmodule PoliankaWeb.ReportLive do
 
     d =
       case c && PoliankaWeb.ReportLive.Git.show(c["repo"], sha) do
-        {:ok, d} -> Map.put(d, :msg, c["msg"])
-        _ -> %{sha: sha, msg: c && c["msg"], error: "This commit's diff isn't readable here (no repo on this machine, or the commit is gone)."}
+        {:ok, d} ->
+          Map.put(d, :msg, c["msg"])
+
+        _ ->
+          %{
+            sha: sha,
+            msg: c && c["msg"],
+            error: "This commit's diff isn't readable here (no repo on this machine, or the commit is gone)."
+          }
       end
 
     assign(s, diff: d)
@@ -156,14 +195,19 @@ defmodule PoliankaWeb.ReportLive do
 
   defp history_step(s, p) do
     m = s.assigns.m
-    r = case Integer.parse(to_string(p["rev"] || "")) do {i, _} -> i; _ -> nil end
+
+    r =
+      case Integer.parse(to_string(p["rev"] || "")) do
+        {i, _} -> i
+        _ -> nil
+      end
 
     hist =
       cond do
         m == nil -> nil
         r -> r
         s.assigns.hist -> nil
-        true -> m.revisions |> Enum.map(&(&1["rev"])) |> Enum.filter(&is_integer/1) |> Enum.max(fn -> nil end)
+        true -> m.revisions |> Enum.map(& &1["rev"]) |> Enum.filter(&is_integer/1) |> Enum.max(fn -> nil end)
       end
 
     assign(s, hist: hist)
@@ -172,12 +216,26 @@ defmodule PoliankaWeb.ReportLive do
   # a several-question card: answers[qid][option | options[] | text]; blank questions are left out
   defp answer_many(socket, aid, raw, p) do
     answers = for {qid, v} <- raw, v = clean_answer(v), into: %{}, do: {qid, v}
-    key = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+
+    key =
+      "ask:" <>
+        aid <>
+        ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+
     post_answer(socket, aid, %{"answers" => answers}, key, p)
   end
 
   defp answer_one(socket, _aid, "", _p), do: socket
-  defp answer_one(socket, aid, ans, p), do: post_answer(socket, aid, ans, "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false), p)
+
+  defp answer_one(socket, aid, ans, p),
+    do:
+      post_answer(
+        socket,
+        aid,
+        ans,
+        "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false),
+        p
+      )
 
   defp post_answer(socket, aid, body, idem_key, p) do
     t = present(p["topic"]) || socket.assigns.tid
@@ -220,11 +278,15 @@ defmodule PoliankaWeb.ReportLive do
   # a claim popup steps through the claims only (spec 2.1); a post popup through the posts
   def pseq(%{m: m, filter: f} = a) do
     cl = Map.get(m, :cl, [])
-    if a[:pop] && Enum.any?(cl, &(&1.id == a[:pop])), do: cl, else: Enum.uniq_by(cl ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
+
+    if a[:pop] && Enum.any?(cl, &(&1.id == a[:pop])),
+      do: cl,
+      else: Enum.uniq_by(cl ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
   end
 
   defp step(s, k) do
     seq = pseq(s.assigns)
+
     case Enum.find_index(seq, &(&1.id == s.assigns.pop)) do
       nil -> s
       i -> assign(s, pop: Enum.at(seq, max(0, min(i + k, length(seq) - 1))).id)
@@ -236,14 +298,20 @@ defmodule PoliankaWeb.ReportLive do
 
   defp answered(raw, aid) when is_map(raw) do
     k = if Map.has_key?(raw, :asks), do: :asks, else: "asks"
-    Map.update(raw, k, [], fn l -> Enum.map(l || [], &if(to_string(&1["id"]) == aid, do: Map.put(&1, "status", "answered"), else: &1)) end)
+
+    Map.update(raw, k, [], fn l ->
+      Enum.map(l || [], &if(to_string(&1["id"]) == aid, do: Map.put(&1, "status", "answered"), else: &1))
+    end)
   end
 
   defp answered(raw, _), do: raw
 
   defp reviewed(raw, rid, st) when is_map(raw) do
     k = if Map.has_key?(raw, :results), do: :results, else: "results"
-    Map.update(raw, k, [], fn l -> Enum.map(l || [], &if(to_string(&1["id"]) == rid, do: Map.put(&1, "status", st), else: &1)) end)
+
+    Map.update(raw, k, [], fn l ->
+      Enum.map(l || [], &if(to_string(&1["id"]) == rid, do: Map.put(&1, "status", st), else: &1))
+    end)
   end
 
   defp reviewed(raw, _, _), do: raw
@@ -285,8 +353,11 @@ defmodule PoliankaWeb.ReportLive do
   # same tabs as the Chat page (PoliankaWeb.SessionLive.sess_tabs), as in-page buttons, with counts
   defp rp_tabs(s, tid, tab, nid) do
     on = if tab == "dev", do: :dev, else: :research
-    PoliankaWeb.SessionLive.sess_tabs(s["is_root"] in [true, "true", 1], tid, nid, true, on,
-      %{research: %{id: "rp-tab-research", href: nil, click: "tab", value: "research"}, dev: %{id: "rp-tab-dev", href: nil, click: "tab", value: "dev"}})
+
+    PoliankaWeb.SessionLive.sess_tabs(s["is_root"] in [true, "true", 1], tid, nid, true, on, %{
+      research: %{id: "rp-tab-research", href: nil, click: "tab", value: "research"},
+      dev: %{id: "rp-tab-dev", href: nil, click: "tab", value: "dev"}
+    })
   end
 
   defp body(%{m: nil} = assigns) do
@@ -302,11 +373,28 @@ defmodule PoliankaWeb.ReportLive do
     st = assigns.m.status
     n_cl = length(Map.get(m, :cl, []))
     cms = Enum.filter(m.commits, &is_map/1)
-    has_dev = cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or (m[:follow] || []) != [] or m[:change] != nil
+
+    has_dev =
+      cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or
+        (m[:follow] || []) != [] or m[:change] != nil
+
     tabs = n_cl > 0 or has_dev
     tab = if assigns[:tab] == "dev", do: "dev", else: "research"
-    assigns = assign(assigns, strip: strip, rows: rows, tail: tail, any: any, st: st, live: st not in ["complete", "stopped"],
-      n_cl: n_cl, n_cm: length(cms), has_dev: has_dev, tabs: tabs, tab: tab)
+
+    assigns =
+      assign(assigns,
+        strip: strip,
+        rows: rows,
+        tail: tail,
+        any: any,
+        st: st,
+        live: st not in ["complete", "stopped"],
+        n_cl: n_cl,
+        n_cm: length(cms),
+        has_dev: has_dev,
+        tabs: tabs,
+        tab: tab
+      )
 
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
@@ -387,7 +475,11 @@ defmodule PoliankaWeb.ReportLive do
 
   defp clean_answer(%{} = v) do
     opts = for o <- List.wrap(v["options"]), o not in [nil, ""], do: o
-    m = %{"option" => v["option"], "options" => (if opts == [], do: nil, else: opts), "text" => v["text"]} |> Map.reject(fn {_, x} -> x in [nil, ""] end)
+
+    m =
+      %{"option" => v["option"], "options" => if(opts == [], do: nil, else: opts), "text" => v["text"]}
+      |> Map.reject(fn {_, x} -> x in [nil, ""] end)
+
     if m == %{}, do: nil, else: m
   end
 

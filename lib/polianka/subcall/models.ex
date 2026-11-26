@@ -16,7 +16,11 @@ defmodule Polianka.Subcall.Models do
 
   defp cfg, do: Polianka.Config.get(:subcall)
 
-  def catalog, do: Keyword.get_lazy(cfg(), :models, fn -> Enum.map(Polianka.Config.get(:model_catalog), &Map.put(&1, :cost, catalog_cost(&1.provider, &1.id))) end)
+  def catalog,
+    do:
+      Keyword.get_lazy(cfg(), :models, fn ->
+        Enum.map(Polianka.Config.get(:model_catalog), &Map.put(&1, :cost, catalog_cost(&1.provider, &1.id)))
+      end)
 
   @doc """
   The model thread titles, descriptions and thinking summaries run on (config key `thread_model`): that id from
@@ -39,7 +43,8 @@ defmodule Polianka.Subcall.Models do
         write = if provider == "anthropic", do: i * 1.25, else: 0.0
         %{input: i / 1, output: o / 1, cache_read: r / 1, cache_write: write}
 
-      _ -> %{}
+      _ ->
+        %{}
     end
   end
 
@@ -63,7 +68,9 @@ defmodule Polianka.Subcall.Models do
 
   def api_key(provider) do
     case Map.get(Keyword.get(cfg(), :api_keys, %{}), provider) do
-      k when is_binary(k) and k != "" -> k
+      k when is_binary(k) and k != "" ->
+        k
+
       _ ->
         case @env[provider] && System.get_env(@env[provider]) do
           k when is_binary(k) and k != "" -> k

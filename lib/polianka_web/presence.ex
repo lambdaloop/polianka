@@ -27,16 +27,22 @@ defmodule PoliankaWeb.Presence do
 
   @impl true
   def init(opts) do
-    st = %{views: %{}, last_ping: %{},
-           after_s: opts[:web_view_after_s] || Polianka.Config.get(:web_view_after_s),
-           every_s: opts[:ping_every_s] || Polianka.Config.get(:ping_every_s),
-           ping: opts[:ping] || (&__MODULE__.ping/1), auto: Keyword.get(opts, :auto_tick, true)}
+    st = %{
+      views: %{},
+      last_ping: %{},
+      after_s: opts[:web_view_after_s] || Polianka.Config.get(:web_view_after_s),
+      every_s: opts[:ping_every_s] || Polianka.Config.get(:ping_every_s),
+      ping: opts[:ping] || (&__MODULE__.ping/1),
+      auto: Keyword.get(opts, :auto_tick, true)
+    }
+
     if st.auto, do: Process.send_after(self(), :tick, @tick_ms)
     {:ok, st}
   end
 
   @impl true
-  def handle_cast({:visible, node, false, view, _t}, st), do: {:noreply, %{st | views: Map.delete(st.views, {node, view})}}
+  def handle_cast({:visible, node, false, view, _t}, st),
+    do: {:noreply, %{st | views: Map.delete(st.views, {node, view})}}
 
   def handle_cast({:visible, node, true, view, t}, st) do
     views = Map.update(st.views, {node, view}, %{since: t, last_hb: t}, &%{&1 | last_hb: t})
@@ -69,6 +75,7 @@ defmodule PoliankaWeb.Presence do
     {out, lp} =
       Enum.reduce(by_node, {[], st.last_ping}, fn {node, _}, {out, lp} ->
         last = lp[node]
+
         cond do
           last != nil and t - last < st.every_s -> {out, lp}
           st.ping.(node) == :ok -> {[node | out], Map.put(lp, node, t)}
@@ -85,8 +92,14 @@ defmodule PoliankaWeb.Presence do
   def ping(node) do
     with {:ok, tid} <- Read.topic_of(node),
          {:ok, _} <- Read.ensure_topic(tid),
-         {:ok, _} <- Polianka.Topic.command(tid, %{"op" => "presence_ping", "args" => %{"node" => node, "cause" => "web_view"},
-                                                   "node" => node, "actor" => "human", "via" => "web"}) do
+         {:ok, _} <-
+           Polianka.Topic.command(tid, %{
+             "op" => "presence_ping",
+             "args" => %{"node" => node, "cause" => "web_view"},
+             "node" => node,
+             "actor" => "human",
+             "via" => "web"
+           }) do
       :ok
     else
       _ -> :error
@@ -103,7 +116,13 @@ defmodule PoliankaWeb.PresenceController do
   use Phoenix.Controller, formats: []
 
   def visible(conn, %{"nid" => nid} = p) do
-    v = case p["visible"] do b when is_boolean(b) -> b; nil -> true; s -> String.downcase(to_string(s)) in ["true", "1"] end
+    v =
+      case p["visible"] do
+        b when is_boolean(b) -> b
+        nil -> true
+        s -> String.downcase(to_string(s)) in ["true", "1"]
+      end
+
     view = p["view"] || Plug.Conn.get_session(conn, "user") || "web"
     PoliankaWeb.Presence.visible(nid, v, view)
     Plug.Conn.send_resp(conn, 204, "")

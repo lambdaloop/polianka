@@ -8,17 +8,35 @@ defmodule Polianka.Session.StatusEmitTest do
   test "C37: turn transitions map to working / waiting_ask / idle with a detail" do
     assert Server.status_for(d(), %{"ev" => "user", "text" => "go"}) == {"working", "thinking"}
     assert Server.status_for(d(), %{"ev" => "tool_start", "name" => "bash", "call_id" => "c"}) == {"working", "bash"}
+
     assert {"waiting_ask", "waiting for Lili: which one?"} =
-             Server.status_for(d(), %{"ev" => "tool_call", "name" => "polianka_ask", "call_id" => "c", "input" => %{"question" => "which one?"}})
-    assert Server.status_for(d(), %{"ev" => "turn_done", "turn" => %{"last_text" => "built it\nmore"}}) == {"idle", "done: built it"}
+             Server.status_for(d(), %{
+               "ev" => "tool_call",
+               "name" => "polianka_ask",
+               "call_id" => "c",
+               "input" => %{"question" => "which one?"}
+             })
+
+    assert Server.status_for(d(), %{"ev" => "turn_done", "turn" => %{"last_text" => "built it\nmore"}}) ==
+             {"idle", "done: built it"}
+
     assert Server.status_for(Map.put(d(), :on_hold, true), %{"ev" => "turn_done", "turn" => %{}}) == {"idle", "on hold"}
     assert Server.status_for(d(), %{"ev" => "text_delta", "text" => "x"}) == nil
   end
 
   test "C38: a status link event becomes the session row's session.status" do
-    ev = Server.link_event(%{"ev" => "status", "id" => "j1:status:1:1", "status" => "working", "status_detail" => "bash"})
+    ev =
+      Server.link_event(%{"ev" => "status", "id" => "j1:status:1:1", "status" => "working", "status_detail" => "bash"})
+
     ev = put_in(ev, ["payload", "sid"], "s1")
-    assert [%{"type" => "session.status", "node" => "s1", "payload" => %{"status" => "working", "status_detail" => "bash"}}] =
+
+    assert [
+             %{
+               "type" => "session.status",
+               "node" => "s1",
+               "payload" => %{"status" => "working", "status_detail" => "bash"}
+             }
+           ] =
              Native.protocol_events(ev)
   end
 
@@ -27,7 +45,13 @@ defmodule Polianka.Session.StatusEmitTest do
     assert Server.reconcile_event(d(), %{}, :launched) == nil
     ev = Server.reconcile_event(d(), %{"jsid" => "j0"}, :launched)
     le = Server.link_event(ev) |> put_in(["payload", "sid"], "s1")
-    assert [%{"type" => "subagent.reconcile", "payload" => %{"node" => "s1", "live" => [], "reason" => "jcode daemon restarted"}}] =
+
+    assert [
+             %{
+               "type" => "subagent.reconcile",
+               "payload" => %{"node" => "s1", "live" => [], "reason" => "jcode daemon restarted"}
+             }
+           ] =
              Native.protocol_events(le)
   end
 end

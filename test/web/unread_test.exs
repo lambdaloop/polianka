@@ -22,12 +22,19 @@ defmodule PoliankaWeb.UnreadTest do
   end
 
   test "new claims and notes count one each and make the report unread", %{nid: nid} do
-    st = Unread.state(nid, nil, false, [{:item, "2026-02-01T00:00:00Z"}, {:item, "2026-02-02T00:00:00Z"}, {:rev, "2026-02-02T00:00:00Z"}])
+    st =
+      Unread.state(nid, nil, false, [
+        {:item, "2026-02-01T00:00:00Z"},
+        {:item, "2026-02-02T00:00:00Z"},
+        {:rev, "2026-02-02T00:00:00Z"}
+      ])
+
     assert %{kind: :report, n: 2} = st
   end
 
   test "a changed report with no new item still counts as one change", %{nid: nid} do
-    assert %{kind: :report, n: 1} = Unread.state(nid, nil, false, [{:rev, "2026-02-02T00:00:00Z"}, {:rev, "2026-02-03T00:00:00Z"}])
+    assert %{kind: :report, n: 1} =
+             Unread.state(nid, nil, false, [{:rev, "2026-02-02T00:00:00Z"}, {:rev, "2026-02-03T00:00:00Z"}])
   end
 
   test "a turn that ended since the last visit is unseen, unless a new turn is running", %{nid: nid} do
@@ -72,14 +79,26 @@ defmodule PoliankaWeb.UnreadTest do
 
   test "active box rows: ask first, then unseen, then working; idle and done stay out" do
     side = [
-      %{name: "T1", kids: [n(%{id: "a", name: "idle"}), n(%{id: "b", name: "work", status: "working", live: true}),
-                           n(%{id: "c", name: "ended", unread: :ended, turn_at: nil}),
-                           n(%{id: "d", name: "done", done: true})]},
-      %{name: "T2", kids: [n(%{id: "e", name: "ask", status: "needs_you"}),
-                           n(%{id: "f", name: "rep", unread: :report, rep_rev: 4, rep_new: 2})]}
+      %{
+        name: "T1",
+        kids: [
+          n(%{id: "a", name: "idle"}),
+          n(%{id: "b", name: "work", status: "working", live: true}),
+          n(%{id: "c", name: "ended", unread: :ended, turn_at: nil}),
+          n(%{id: "d", name: "done", done: true})
+        ]
+      },
+      %{
+        name: "T2",
+        kids: [
+          n(%{id: "e", name: "ask", status: "needs_you"}),
+          n(%{id: "f", name: "rep", unread: :report, rep_rev: 4, rep_new: 2})
+        ]
+      }
     ]
 
     rows = Sidebar.active_rows(side)
+
     assert Enum.map(rows, & &1.s.name) == ["ask", "ended", "rep", "work"] or
              Enum.map(rows, & &1.s.name) == ["ask", "rep", "ended", "work"]
 
@@ -88,11 +107,19 @@ defmodule PoliankaWeb.UnreadTest do
   end
 
   test "a complete session stays out of the Active box even with a report, an ended turn, an ask or jobs" do
-    side = [%{name: "T", kids: [n(%{id: "r", name: "rep", done: true, status: "complete", unread: :report}),
-                                n(%{id: "e", name: "end", done: true, status: "complete", unread: :ended}),
-                                n(%{id: "a", name: "ask", done: true, status: "needs_you"}),
-                                n(%{id: "w", name: "work", done: true, status: "complete", live: true}),
-                                n(%{id: "o", name: "open", unread: :report})]}]
+    side = [
+      %{
+        name: "T",
+        kids: [
+          n(%{id: "r", name: "rep", done: true, status: "complete", unread: :report}),
+          n(%{id: "e", name: "end", done: true, status: "complete", unread: :ended}),
+          n(%{id: "a", name: "ask", done: true, status: "needs_you"}),
+          n(%{id: "w", name: "work", done: true, status: "complete", live: true}),
+          n(%{id: "o", name: "open", unread: :report})
+        ]
+      }
+    ]
+
     assert Enum.map(Sidebar.active_rows(side), & &1.s.name) == ["open"]
     assert Sidebar.active_counts(Sidebar.active_rows(side)) == {0, 1, 0}
     assert {"done", "done"} = Sidebar.state_word(n(%{done: true, status: "complete", unread: :report}))
@@ -111,6 +138,7 @@ defmodule PoliankaWeb.UnreadTest do
     assert html.(n(%{unread: :report, rep_rev: 4, rep_new: 2})) =~ ~s(rk rep)
     assert html.(n(%{unread: :ended})) =~ ~s(rk ud)
     refute html.(n(%{})) =~ "rk"
+
     for s <- [n(%{status: "needs_you"}), n(%{unread: :report, rep_new: 2}), n(%{unread: :ended})] do
       assert html.(s) |> String.replace(~r/<[^>]*>/, "") |> String.trim() == ""
     end
@@ -133,8 +161,22 @@ defmodule PoliankaWeb.UnreadTest do
   end
 
   test "a topic row renders no circled count: no unseen or needs-you number badge" do
-    topic = %{key: "t1", id: "t1", name: "Topic", kids: [], need: 2, n: 0, n_unseen: 2, n_done: 0, href: "/t/t1", alt: nil,
-              status: "needs_you", manager: nil, unread: :report}
+    topic = %{
+      key: "t1",
+      id: "t1",
+      name: "Topic",
+      kids: [],
+      need: 2,
+      n: 0,
+      n_unseen: 2,
+      n_done: 0,
+      href: "/t/t1",
+      alt: nil,
+      status: "needs_you",
+      manager: nil,
+      unread: :report
+    }
+
     html = render_component(&Sidebar.side/1, side: [topic], cur_topic: nil)
     assert html =~ ~s(class="name">Topic)
     refute html =~ ~r/class="(badge|tb)\b/

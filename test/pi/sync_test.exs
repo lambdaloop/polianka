@@ -11,7 +11,10 @@ defmodule Polianka.Pi.SyncTest do
     System.put_env("PI_CODING_AGENT_DIR", Path.join(root, "agent"))
 
     on_exit(fn ->
-      if old, do: System.put_env("PI_CODING_AGENT_SESSION_DIR", old), else: System.delete_env("PI_CODING_AGENT_SESSION_DIR")
+      if old,
+        do: System.put_env("PI_CODING_AGENT_SESSION_DIR", old),
+        else: System.delete_env("PI_CODING_AGENT_SESSION_DIR")
+
       if old_agent, do: System.put_env("PI_CODING_AGENT_DIR", old_agent), else: System.delete_env("PI_CODING_AGENT_DIR")
       File.rm_rf(root)
     end)
@@ -30,14 +33,59 @@ defmodule Polianka.Pi.SyncTest do
     write_pi(f, [
       %{"type" => "session", "id" => "s", "cwd" => cwd},
       %{"type" => "model_change", "id" => "e1", "parentId" => nil, "provider" => "anthropic", "modelId" => "claude-x"},
-      %{"type" => "custom", "id" => "e2", "parentId" => "e1", "customType" => "polianka.topic", "data" => %{"topic_id" => "t1", "name" => "demo"}},
-      %{"type" => "custom", "id" => "e3", "parentId" => "e2", "customType" => "polianka.root_session_id", "data" => %{"session_id" => "root1"}},
-      %{"type" => "message", "id" => "e4", "parentId" => "e3", "message" => %{"role" => "user", "content" => "hi", "timestamp" => 1_700_000_000_000}},
-      %{"type" => "message", "id" => "e5", "parentId" => "e4",
-        "message" => %{"role" => "assistant", "content" => [%{"type" => "thinking", "thinking" => "hmm"}, %{"type" => "toolCall", "id" => "c:1", "name" => "bash", "arguments" => %{"cmd" => "ls"}}],
-          "usage" => %{"cost" => %{"total" => 0.5}}}},
-      %{"type" => "message", "id" => "e6", "parentId" => "e5", "message" => %{"role" => "toolResult", "toolCallId" => "c:1", "toolName" => "bash", "content" => [%{"type" => "text", "text" => "a.txt"}]}},
-      %{"type" => "message", "id" => "e7", "parentId" => "e6", "message" => %{"role" => "assistant", "content" => [%{"type" => "toolCall", "id" => "c2", "name" => "read", "arguments" => %{}}]}}
+      %{
+        "type" => "custom",
+        "id" => "e2",
+        "parentId" => "e1",
+        "customType" => "polianka.topic",
+        "data" => %{"topic_id" => "t1", "name" => "demo"}
+      },
+      %{
+        "type" => "custom",
+        "id" => "e3",
+        "parentId" => "e2",
+        "customType" => "polianka.root_session_id",
+        "data" => %{"session_id" => "root1"}
+      },
+      %{
+        "type" => "message",
+        "id" => "e4",
+        "parentId" => "e3",
+        "message" => %{"role" => "user", "content" => "hi", "timestamp" => 1_700_000_000_000}
+      },
+      %{
+        "type" => "message",
+        "id" => "e5",
+        "parentId" => "e4",
+        "message" => %{
+          "role" => "assistant",
+          "content" => [
+            %{"type" => "thinking", "thinking" => "hmm"},
+            %{"type" => "toolCall", "id" => "c:1", "name" => "bash", "arguments" => %{"cmd" => "ls"}}
+          ],
+          "usage" => %{"cost" => %{"total" => 0.5}}
+        }
+      },
+      %{
+        "type" => "message",
+        "id" => "e6",
+        "parentId" => "e5",
+        "message" => %{
+          "role" => "toolResult",
+          "toolCallId" => "c:1",
+          "toolName" => "bash",
+          "content" => [%{"type" => "text", "text" => "a.txt"}]
+        }
+      },
+      %{
+        "type" => "message",
+        "id" => "e7",
+        "parentId" => "e6",
+        "message" => %{
+          "role" => "assistant",
+          "content" => [%{"type" => "toolCall", "id" => "c2", "name" => "read", "arguments" => %{}}]
+        }
+      }
     ])
 
     f
@@ -63,7 +111,11 @@ defmodule Polianka.Pi.SyncTest do
   end
 
   test "G60: orphan tool result becomes text, compaction becomes summary" do
-    msgs = Import.to_jcode_messages([%{"role" => "toolResult", "toolCallId" => "x", "toolName" => "bash", "content" => "out"}])
+    msgs =
+      Import.to_jcode_messages([
+        %{"role" => "toolResult", "toolCallId" => "x", "toolName" => "bash", "content" => "out"}
+      ])
+
     assert [%{"role" => "user", "content" => [%{"type" => "text", "text" => "[tool result bash]\nout"}]}] = msgs
   end
 
@@ -78,11 +130,34 @@ defmodule Polianka.Pi.SyncTest do
 
     # pi continues: a model switch, a message with cost
     leaf = Sync.pi_leaf(pf)
-    File.write!(pf, Enum.map_join([
-      %{"type" => "model_change", "id" => "p1", "parentId" => leaf, "provider" => "openai", "modelId" => "gpt-9"},
-      %{"type" => "message", "id" => "p2", "parentId" => "p1", "message" => %{"role" => "user", "content" => "from pi [context-ref: m00012]"}},
-      %{"type" => "message", "id" => "p3", "parentId" => "p2", "message" => %{"role" => "assistant", "content" => [%{"type" => "text", "text" => "ok"}], "usage" => %{"cost" => %{"total" => 0.75}}}}
-    ], "", &(JSON.encode!(&1) <> "\n")), [:append])
+
+    File.write!(
+      pf,
+      Enum.map_join(
+        [
+          %{"type" => "model_change", "id" => "p1", "parentId" => leaf, "provider" => "openai", "modelId" => "gpt-9"},
+          %{
+            "type" => "message",
+            "id" => "p2",
+            "parentId" => "p1",
+            "message" => %{"role" => "user", "content" => "from pi [context-ref: m00012]"}
+          },
+          %{
+            "type" => "message",
+            "id" => "p3",
+            "parentId" => "p2",
+            "message" => %{
+              "role" => "assistant",
+              "content" => [%{"type" => "text", "text" => "ok"}],
+              "usage" => %{"cost" => %{"total" => 0.75}}
+            }
+          }
+        ],
+        "",
+        &(JSON.encode!(&1) <> "\n")
+      ),
+      [:append]
+    )
 
     assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 2
     s = Sync.read_jcode_session(home, sid)
@@ -99,7 +174,17 @@ defmodule Polianka.Pi.SyncTest do
     assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 0
 
     # a pi branch that left the synced tip is not copied
-    File.write!(pf, JSON.encode!(%{"type" => "message", "id" => "q1", "parentId" => "zz", "message" => %{"role" => "user", "content" => "fork"}}) <> "\n", [:append])
+    File.write!(
+      pf,
+      JSON.encode!(%{
+        "type" => "message",
+        "id" => "q1",
+        "parentId" => "zz",
+        "message" => %{"role" => "user", "content" => "fork"}
+      }) <> "\n",
+      [:append]
+    )
+
     assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 0
     assert Import.read_json(identity)["sync"]["pi_leaf"] == "q1"
   end

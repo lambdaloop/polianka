@@ -20,24 +20,46 @@ defmodule Polianka.Studio.Turns do
     after_ = snapshot(repo)
     head_after = head(repo)
     files = if after_ == before, do: [], else: diff_files(repo, before, after_)
+
     if files == [] do
       nil
     else
       msg = fn w -> ["-m", "Checkpoint #{w} turn"] end
-      bc = git!(repo, ["commit-tree", before] ++ (if open["head"], do: ["-p", open["head"]], else: []) ++ msg.("before"))
-      ac = git!(repo, ["commit-tree", after_, "-p", bc] ++ msg.("after") ++ (if head_after, do: ["-m", "head: #{head_after}"], else: []))
+      bc = git!(repo, ["commit-tree", before] ++ if(open["head"], do: ["-p", open["head"]], else: []) ++ msg.("before"))
+
+      ac =
+        git!(
+          repo,
+          ["commit-tree", after_, "-p", bc] ++
+            msg.("after") ++ if(head_after, do: ["-m", "head: #{head_after}"], else: [])
+        )
+
       ns = list(repo, node)
       n = (List.last(ns) || 0) + 1
       ref = "refs/polianka/studio/#{node}/#{n}"
       git!(repo, ["update-ref", ref, ac])
-      for old <- Enum.take(ns, max(0, length(ns) + 1 - @keep)), do: git(repo, ["update-ref", "-d", "refs/polianka/studio/#{node}/#{old}"])
+
+      for old <- Enum.take(ns, max(0, length(ns) + 1 - @keep)),
+          do: git(repo, ["update-ref", "-d", "refs/polianka/studio/#{node}/#{old}"])
+
       {p, _} = git(repo, ["diff", "--no-renames", bc, ac])
       added = Enum.sum(Enum.map(files, & &1["added"]))
       deleted = Enum.sum(Enum.map(files, & &1["deleted"]))
-      %{"op" => "changed", "node" => node, "n" => n, "files" => files, "added" => added, "deleted" => deleted,
-        "head_before" => open["head"], "head_after" => head_after,
-        "commits" => head_after != nil and head_after != open["head"], "ref" => ref,
-        "patch" => String.slice(p, 0, @patch_max), "truncated" => String.length(p) > @patch_max}
+
+      %{
+        "op" => "changed",
+        "node" => node,
+        "n" => n,
+        "files" => files,
+        "added" => added,
+        "deleted" => deleted,
+        "head_before" => open["head"],
+        "head_after" => head_after,
+        "commits" => head_after != nil and head_after != open["head"],
+        "ref" => ref,
+        "patch" => String.slice(p, 0, @patch_max),
+        "truncated" => String.length(p) > @patch_max
+      }
     end
   end
 
@@ -49,16 +71,31 @@ defmodule Polianka.Studio.Turns do
   """
   def undo(repo, node, opts \\ []) do
     case List.last(list(repo, node)) do
-      nil -> {:error, "not_found", "no studio turn to undo"}
+      nil ->
+        {:error, "not_found", "no studio turn to undo"}
+
       n ->
         ref = "refs/polianka/studio/#{node}/#{n}"
         ac = git!(repo, ["rev-parse", ref])
         bc = git!(repo, ["rev-parse", ac <> "^"])
-        head_before = case git(repo, ["rev-parse", "-q", "--verify", bc <> "^"]) do {o, 0} -> String.trim(o); _ -> nil end
+
+        head_before =
+          case git(repo, ["rev-parse", "-q", "--verify", bc <> "^"]) do
+            {o, 0} -> String.trim(o)
+            _ -> nil
+          end
+
         {body, _} = git(repo, ["log", "-1", "--format=%B", ac])
-        head_after = case Regex.run(~r/^head: (\w+)$/m, body) do [_, h] -> h; _ -> nil end
+
+        head_after =
+          case Regex.run(~r/^head: (\w+)$/m, body) do
+            [_, h] -> h
+            _ -> nil
+          end
+
         files = diff_files(repo, bc, ac)
         bad = for f <- files, wt_blob(repo, f["path"]) != blob(repo, ac, f["path"]), do: f["path"]
+
         if bad != [] and not Keyword.get(opts, :force, false) do
           {:error, "conflict", "changed again since that turn: #{Enum.join(bad, ", ")} (force to discard those edits)"}
         else
@@ -68,9 +105,23 @@ defmodule Polianka.Studio.Turns do
           all = restore ++ remove
           if all != [] and head(repo), do: git(repo, ["reset", "-q", "--" | all])
           if restore != [], do: git!(repo, ["restore", "--source=#{bc}", "--worktree", "--" | restore])
-          notes = for p <- remove, {:error, e} <- [File.rm(Path.join(repo, p)) |> ok_enoent()], do: "could not remove #{p}: #{inspect(e)}"
+
+          notes =
+            for p <- remove,
+                {:error, e} <- [File.rm(Path.join(repo, p)) |> ok_enoent()],
+                do: "could not remove #{p}: #{inspect(e)}"
+
           kept = head_after != nil and head_after != head_before
-          notes = if kept, do: notes ++ ["commits made in that turn stay in history (#{String.slice(head_before || "", 0, 8)}..#{String.slice(head_after, 0, 8)}); the files are back to their earlier text as uncommitted edits"], else: notes
+
+          notes =
+            if kept,
+              do:
+                notes ++
+                  [
+                    "commits made in that turn stay in history (#{String.slice(head_before || "", 0, 8)}..#{String.slice(head_after, 0, 8)}); the files are back to their earlier text as uncommitted edits"
+                  ],
+              else: notes
+
           git!(repo, ["update-ref", "refs/polianka/studio-undone/#{node}/#{n}", ac])
           git!(repo, ["update-ref", "-d", ref])
           {:ok, %{"n" => n, "files" => files, "restored" => all, "commits_kept" => kept, "notes" => notes}}
@@ -83,26 +134,41 @@ defmodule Polianka.Studio.Turns do
 
   defp wt_blob(repo, p) do
     abs = Path.join(repo, p)
+
     if File.exists?(abs) or match?({:ok, _}, File.read_link(abs)) do
-      case git(repo, ["hash-object", "--no-filters", "--", p]) do {o, 0} -> String.trim(o); _ -> nil end
+      case git(repo, ["hash-object", "--no-filters", "--", p]) do
+        {o, 0} -> String.trim(o)
+        _ -> nil
+      end
     end
   end
 
   defp blob(repo, c, p) do
-    case git(repo, ["rev-parse", "-q", "--verify", "#{c}:#{p}"]) do {o, 0} -> String.trim(o); _ -> nil end
+    case git(repo, ["rev-parse", "-q", "--verify", "#{c}:#{p}"]) do
+      {o, 0} -> String.trim(o)
+      _ -> nil
+    end
   end
 
   @doc "Turn numbers recorded for `node`, ascending."
   def list(repo, node) do
     {out, _} = git(repo, ["for-each-ref", "--format=%(refname)", "refs/polianka/studio/#{node}/"])
-    out |> String.split("\n", trim: true)
-    |> Enum.flat_map(fn r -> case Integer.parse(Path.basename(r)) do {n, ""} -> [n]; _ -> [] end end)
+
+    out
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(fn r ->
+      case Integer.parse(Path.basename(r)) do
+        {n, ""} -> [n]
+        _ -> []
+      end
+    end)
     |> Enum.sort()
   end
 
   def snapshot(repo) do
     idx = Path.join(System.tmp_dir!(), "polianka-idx-#{System.unique_integer([:positive])}")
     real = git!(repo, ["rev-parse", "--path-format=absolute", "--git-path", "index"])
+
     try do
       if File.exists?(real), do: File.cp!(real, idx)
       env = [{"GIT_INDEX_FILE", idx}, {"GIT_OPTIONAL_LOCKS", "0"}]
@@ -126,16 +192,32 @@ defmodule Polianka.Studio.Turns do
 
   defp diff_files(repo, a, b) do
     {ns, _} = git(repo, ["diff", "--no-renames", "--name-status", a, b])
-    st = for l <- String.split(ns, "\n", trim: true), [s, p] <- [String.split(l, "\t", parts: 2)], into: %{},
-             do: {p, (case s do "T" -> "M"; x -> x end)}
+
+    st =
+      for l <- String.split(ns, "\n", trim: true),
+          [s, p] <- [String.split(l, "\t", parts: 2)],
+          into: %{},
+          do:
+            {p,
+             case s do
+               "T" -> "M"
+               x -> x
+             end}
+
     {num, _} = git(repo, ["diff", "--no-renames", "--numstat", a, b])
+
     for l <- String.split(num, "\n", trim: true), [ad, de, p] <- [String.split(l, "\t", parts: 3)] do
       bin = ad == "-"
       %{"path" => p, "status" => st[p] || "M", "added" => int(ad), "deleted" => int(de), "binary" => bin}
     end
   end
 
-  defp int(s), do: (case Integer.parse(s) do {n, _} -> n; _ -> 0 end)
+  defp int(s),
+    do:
+      (case Integer.parse(s) do
+         {n, _} -> n
+         _ -> 0
+       end)
 
   defp head(repo) do
     case git(repo, ["rev-parse", "-q", "--verify", "HEAD"]) do

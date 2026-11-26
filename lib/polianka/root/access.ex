@@ -14,6 +14,7 @@ defmodule Polianka.Root.Access do
     dw = a["data_write"] || []
     parts = [if(w != [], do: "writes: #{short_list(w)}", else: "read-only")]
     parts = if cwd not in [nil, "", "."], do: ["in: #{cwd}/" | parts], else: parts
+
     parts ++
       if(a["commit"], do: ["commits"], else: []) ++
       ["network: #{a["network"]}"] ++
@@ -33,6 +34,7 @@ defmodule Polianka.Root.Access do
     else
       w = (e["writes"] || []) |> Enum.reject(&(&1["kind"] == "commit")) |> Enum.map(&(&1["entry"] || &1["path"]))
       tmp_inside = get_in(e, ["tmp", "inside"])
+
       own =
         (e["always"] || [])
         |> Enum.filter(&(&1["by"] == "agent"))

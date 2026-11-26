@@ -9,7 +9,11 @@ defmodule Polianka.TopicAccessTest do
   @root "/groups/x/home/y/projects/pi/repo"
 
   defp grant!(path, topic, access, extra \\ %{}) do
-    p = Grants.created_payload(Map.merge(%{"class" => "access", "topic" => topic, "scope" => %{"access" => access}}, extra))
+    p =
+      Grants.created_payload(
+        Map.merge(%{"class" => "access", "topic" => topic, "scope" => %{"access" => access}}, extra)
+      )
+
     Grants.record(path, p)
     p["grant"]
   end
@@ -35,7 +39,15 @@ defmodule Polianka.TopicAccessTest do
   end
 
   test "launch access ignores the topic grant: sessions launch with their own bounds only" do
-    g = %{"jobs" => true, "job_hosts" => ["*"], "network" => "on", "write" => ["/w/**"], "data_write" => ["/data/x/**"], "commit" => true}
+    g = %{
+      "jobs" => true,
+      "job_hosts" => ["*"],
+      "network" => "on",
+      "write" => ["/w/**"],
+      "data_write" => ["/data/x/**"],
+      "commit" => true
+    }
+
     with_g = %{roots: [@root], job_hosts: [], access: g}
     without = %{roots: [@root], job_hosts: []}
 
@@ -75,20 +87,35 @@ defmodule Polianka.TopicAccessTest do
           create_grant: fn _sid, _gr -> :ok end,
           emit: fn _, _ -> :ok end,
           deliver: fn sid, r -> send(me, {:delivered, sid, Glue.result_text(r)}) end,
-          exec: fn argv, _ -> send(me, {:exec, argv}); %{code: 0} end
+          exec: fn argv, _ ->
+            send(me, {:exec, argv})
+            %{code: 0}
+          end
         )
 
       {:ok, pid} = Broker.start_link(opts)
       on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
 
-      %{session_id: "s1", topic: "t1", outbox: fn _ -> :ok end, broker: name, grants_path: gp,
-        emit: fn type, sid, payload, take -> send(me, {:card, type, sid, payload, take}) end}
+      %{
+        session_id: "s1",
+        topic: "t1",
+        outbox: fn _ -> :ok end,
+        broker: name,
+        grants_path: gp,
+        emit: fn type, sid, payload, take -> send(me, {:card, type, sid, payload, take}) end
+      }
     end
 
     defp run(t, ctx, class, argv, extra \\ %{}),
-      do: Polianka.Tools.call(t, "hub_run_approved", Map.merge(%{"argv" => argv, "cwd" => ctx.tmp_dir, "class" => class, "reason" => "r"}, extra))
+      do:
+        Polianka.Tools.call(
+          t,
+          "hub_run_approved",
+          Map.merge(%{"argv" => argv, "cwd" => ctx.tmp_dir, "class" => class, "reason" => "r"}, extra)
+        )
 
-    test "a topic jobs grant routes a covered job to the manager's card: it runs only once the manager allows it; irreversible classes still ask", ctx do
+    test "a topic jobs grant routes a covered job to the manager's card: it runs only once the manager allows it; irreversible classes still ask",
+         ctx do
       gp = Path.join(ctx.tmp_dir, "g.json")
       t = start(ctx, gp)
       # before the grant: a card with no route
@@ -99,7 +126,11 @@ defmodule Polianka.TopicAccessTest do
       # with the grant: the card goes to the manager (once or deny) and nothing runs yet
       grant!(gp, "t1", %{"jobs" => true})
       assert {:ok, %{"details" => %{"state" => "asked"}}} = run(t, ctx, "jobs", ["sbatch", "b.sh"])
-      assert_receive {:card, "ask.created", _, %{"route" => "manager", "argv" => ["sbatch", "b.sh"], "id" => id} = p1, _}, 2000
+
+      assert_receive {:card, "ask.created", _, %{"route" => "manager", "argv" => ["sbatch", "b.sh"], "id" => id} = p1,
+                      _},
+                     2000
+
       assert Enum.map(p1["options"], & &1["id"]) == ["once", "deny"]
       refute_received {:exec, _}
 
@@ -124,7 +155,12 @@ defmodule Polianka.TopicAccessTest do
       assert_receive {:card, "ask.created", _, %{"irreversible_class" => "publish"}, _}, 2000
       assert {:ok, %{"details" => %{"state" => "asked"}}} = run(t, ctx, "upload", ["scp", "f", "h.example:/x"])
       assert_receive {:card, "ask.created", _, %{"irreversible_class" => "upload"}, _}, 2000
-      assert {:ok, %{"details" => %{"state" => "asked"}}} = run(t, ctx, "data_delete", ["rm", "-r", Path.join(ctx.tmp_dir, "x")], %{"paths" => [Path.join(ctx.tmp_dir, "x")]})
+
+      assert {:ok, %{"details" => %{"state" => "asked"}}} =
+               run(t, ctx, "data_delete", ["rm", "-r", Path.join(ctx.tmp_dir, "x")], %{
+                 "paths" => [Path.join(ctx.tmp_dir, "x")]
+               })
+
       assert_receive {:card, "ask.created", _, %{"irreversible_class" => "data_delete"}, _}, 2000
     end
 

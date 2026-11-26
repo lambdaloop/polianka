@@ -22,17 +22,21 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Janitor => "daily sweep of var/; state is its option list",
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
-    Polianka.Compaction => "periodic compaction tick; state is options and a task struct, started by start_child on deploy",
+    Polianka.Compaction =>
+      "periodic compaction tick; state is options and a task struct, started by start_child on deploy",
     Polianka.Topic.Cell.Idle => "idle watcher; state is a small map of counters, read-only",
     Polianka.Health.Sampler => "read-only sampler; state is an options keyword list and a map of names to ms",
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
-    Polianka.Edge.Node.Env => "opens runtime.db and the mirror ETS; state is the db handle, :o (atoms/MFA), root and the table name (audited)",
-    Polianka.Edge.Node.Tick => "30 s ticker; state is the instance name and a base Runtime.State without funs (audited)",
+    Polianka.Edge.Node.Env =>
+      "opens runtime.db and the mirror ETS; state is the db handle, :o (atoms/MFA), root and the table name (audited)",
+    Polianka.Edge.Node.Tick =>
+      "30 s ticker; state is the instance name and a base Runtime.State without funs (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
-    Polianka.Jcode.LaunchGate => "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
+    Polianka.Jcode.LaunchGate =>
+      "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
     Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
     Polianka.Search => "opens search.db and subscribes; state holds no funs",
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
@@ -45,41 +49,59 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.Persist.Latest.Index => "named registry of writer pids; state is %{file => {writer, owner}}, pids only",
-    Polianka.Persist.Db => "owns edge_state.db; state is the sqlite handle, a pending map of binaries, a timer ref and table names, no funs",
+    Polianka.Persist.Db =>
+      "owns edge_state.db; state is the sqlite handle, a pending map of binaries, a timer ref and table names, no funs",
     Polianka.EventStore.ReadPool => "spawns sqlite reader processes",
     Worker => "Polianka.EventStore.ReadPool.Worker (nested defmodule Worker): sqlite reader, no funs",
     Polianka.BuildSlots.TestCache => "opens a named dets table",
     Polianka.SlowLog => "attaches telemetry with &handle_event/4 (external); persistent_term ctx has no funs",
     Polianka.Topic.Server => "needs the topic registry/store; state audited: only data and refs",
-    Polianka.Commands.Queue => "per-topic command queue; items hold the send closure of one attempt (seconds), a badfun needs two loads while an attempt runs, the topic server resubmits open commands on restart",
+    Polianka.Commands.Queue =>
+      "per-topic command queue; items hold the send closure of one attempt (seconds), a badfun needs two loads while an attempt runs, the topic server resubmits open commands on restart",
     Polianka.Edge.Tick.Server => "holds only target pid, message and interval; ticks are plain sends",
-    Polianka.Edge.TopicEdge => "per-topic state (Runtime.State scoped to the topic): pids, maps, io task refs and held inputs as data; funs only live in Polianka.Tasks children (audited, needs the node tree)",
-    Polianka.Edge.SessionTable => "owns the :edge_sessions ETS table and an optional db handle; state is flags and ids only",
-    Polianka.Topic.Writer => "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
-    Polianka.EdgeLink.Local => "in-node command transport; :command_handler is &Runtime.handle/1 (external), running commands are pids and refs",
-    Polianka.Capture => "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
+    Polianka.Edge.TopicEdge =>
+      "per-topic state (Runtime.State scoped to the topic): pids, maps, io task refs and held inputs as data; funs only live in Polianka.Tasks children (audited, needs the node tree)",
+    Polianka.Edge.SessionTable =>
+      "owns the :edge_sessions ETS table and an optional db handle; state is flags and ids only",
+    Polianka.Topic.Writer =>
+      "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
+    Polianka.EdgeLink.Local =>
+      "in-node command transport; :command_handler is &Runtime.handle/1 (external), running commands are pids and refs",
+    Polianka.Capture =>
+      "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs"
   }
 
   defp local_funs(term, path \\ [])
+
   defp local_funs(f, path) when is_function(f) do
     if Function.info(f, :type) == {:type, :external}, do: [], else: [{Enum.reverse(path), f}]
   end
-  defp local_funs(%{} = m, path), do: Enum.flat_map(Map.to_list(m), fn {k, v} -> local_funs(k, path) ++ local_funs(v, [k | path]) end)
-  defp local_funs(l, path) when is_list(l), do: l |> Enum.with_index() |> Enum.flat_map(fn {v, i} -> local_funs(v, [i | path]) end)
+
+  defp local_funs(%{} = m, path),
+    do: Enum.flat_map(Map.to_list(m), fn {k, v} -> local_funs(k, path) ++ local_funs(v, [k | path]) end)
+
+  defp local_funs(l, path) when is_list(l),
+    do: l |> Enum.with_index() |> Enum.flat_map(fn {v, i} -> local_funs(v, [i | path]) end)
+
   defp local_funs(t, path) when is_tuple(t), do: local_funs(Tuple.to_list(t), path)
   defp local_funs(_, _), do: []
 
   # run init/1 in a throwaway process (it may trap exits, send itself messages, start timers)
   defp init_state(mod, arg) do
-    task = Task.async(fn ->
-      r = mod.init(arg)
-      st = case r do
-        {:ok, st} -> st
-        {:ok, st, _} -> st
-        other -> flunk("#{inspect(mod)}.init returned #{inspect(other)}")
-      end
-      st
-    end)
+    task =
+      Task.async(fn ->
+        r = mod.init(arg)
+
+        st =
+          case r do
+            {:ok, st} -> st
+            {:ok, st, _} -> st
+            other -> flunk("#{inspect(mod)}.init returned #{inspect(other)}")
+          end
+
+        st
+      end)
+
     Task.await(task, 10_000)
   end
 
@@ -116,9 +138,15 @@ defmodule Polianka.HotLoad.StateShapeTest do
   end
 
   test "default callbacks are external captures" do
-    for f <- [&Polianka.Egress.Listener.ignore_event/1, &Polianka.Jobs.noop_emit/4, &Polianka.Jobs.now_ms/0,
-              &Polianka.Broker.ok2/2, &Polianka.Broker.none1/1, &Polianka.Session.Budget.now/0,
-              &Polianka.ExportView.topic_rows/2],
+    for f <- [
+          &Polianka.Egress.Listener.ignore_event/1,
+          &Polianka.Jobs.noop_emit/4,
+          &Polianka.Jobs.now_ms/0,
+          &Polianka.Broker.ok2/2,
+          &Polianka.Broker.none1/1,
+          &Polianka.Session.Budget.now/0,
+          &Polianka.ExportView.topic_rows/2
+        ],
         do: assert(Function.info(f, :type) == {:type, :external})
   end
 
@@ -129,21 +157,36 @@ defmodule Polianka.HotLoad.StateShapeTest do
 
   # known pre-existing failure: PageCache and PageWarmer lack an audit row (fails alone)
   test "every long-lived process in lib/ is checked or a documented exception" do
-    checked = MapSet.new([Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
-      Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
-      Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Actions.Server,
-      Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub, Polianka.Config.Loader])
+    checked =
+      MapSet.new([
+        Polianka.Broker,
+        Polianka.Session.Budget,
+        Polianka.ExportView,
+        Polianka.BuildSlots.Pool,
+        Polianka.EventStore.Watch,
+        Polianka.EventStore.BlobMirror,
+        Polianka.Root.DevRepo,
+        Polianka.Jobs,
+        Polianka.Actions.Server,
+        Polianka.Root.Server,
+        Polianka.Watches.Watch,
+        Polianka.Watches.Hub,
+        Polianka.Config.Loader
+      ])
 
     found =
       for f <- Path.wildcard(Path.join(@lib, "**/*.ex")),
           src = File.read!(f),
-          [_, mod] <- Regex.scan(~r/defmodule\s+([\w.]+)\s+do(?:(?!defmodule).)*?(?:use GenServer|@behaviour :gen_statem)/s, src),
+          [_, mod] <-
+            Regex.scan(~r/defmodule\s+([\w.]+)\s+do(?:(?!defmodule).)*?(?:use GenServer|@behaviour :gen_statem)/s, src),
           do: Module.concat([mod])
 
     missing = Enum.reject(found, &(&1 in checked or Map.has_key?(@exceptions, &1)))
     assert found != []
     stale = Map.keys(@exceptions) -- found
     assert stale == [], "exceptions for modules that are not processes: #{inspect(stale)}"
-    assert missing == [], "unaudited processes: #{inspect(missing)} (add a case or an exception + docs/hot-load-audit.md row)"
+
+    assert missing == [],
+           "unaudited processes: #{inspect(missing)} (add a case or an exception + docs/hot-load-audit.md row)"
   end
 end

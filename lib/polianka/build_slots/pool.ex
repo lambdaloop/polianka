@@ -36,10 +36,12 @@ defmodule Polianka.BuildSlots.Pool do
       for n <- 1..opts[:k], into: %{} do
         dir = Path.join(root, "slot-#{n}")
         File.mkdir_p!(dir)
-        commit = case File.read(dir <> ".commit") do
-          {:ok, c} -> String.trim(c)
-          _ -> nil
-        end
+
+        commit =
+          case File.read(dir <> ".commit") do
+            {:ok, c} -> String.trim(c)
+            _ -> nil
+          end
 
         {n, %{slot: n, dir: dir, commit: commit, lease: nil}}
       end
@@ -96,7 +98,13 @@ defmodule Polianka.BuildSlots.Pool do
         id = make_ref()
         mref = Process.monitor(owner)
         slot = st.slots[n]
-        st = %{st | slots: Map.put(st.slots, n, %{slot | lease: id}), leases: Map.put(st.leases, id, %{slot: n, mref: mref, owner: owner})}
+
+        st = %{
+          st
+          | slots: Map.put(st.slots, n, %{slot | lease: id}),
+            leases: Map.put(st.leases, id, %{slot: n, mref: mref, owner: owner})
+        }
+
         {:ok, %{id: id, pool: self(), slot: n, dir: slot.dir, commit: slot.commit}, st}
     end
   end

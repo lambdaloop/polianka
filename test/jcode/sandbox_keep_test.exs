@@ -15,18 +15,33 @@ defmodule Polianka.Jcode.SandboxKeepTest do
   test "processes of the run other than the daemon count as the session's; the daemon does not" do
     run = Path.join(System.tmp_dir!(), "pe-keep-#{System.unique_integer([:positive])}")
     File.mkdir_p!(run)
-    port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, args: ["-c", "exec sleep 30"], env: [{~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}]])
+
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        :binary,
+        args: ["-c", "exec sleep 30"],
+        env: [{~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}]
+      ])
+
     {:os_pid, pid} = Port.info(port, :os_pid)
-    on_exit(fn -> System.cmd("kill", ["-9", to_string(pid)]); File.rm_rf(run) end)
+
+    on_exit(fn ->
+      System.cmd("kill", ["-9", to_string(pid)])
+      File.rm_rf(run)
+    end)
+
     # the sh -> sleep exec changes the cmdline, and /proc/<pid>/environ reads empty mid-exec
     Polianka.TestWait.until(fn -> match?([{_, "sleep 30"}], Daemon.child_procs(run)) end, 20_000)
     assert [{_, "sleep 30"}] = Daemon.child_procs(run)
     # note_lost scans /proc for the run's processes; a scan that races a dying process under load
     # records nothing, so ask again until the note file exists
-    Polianka.TestWait.until(fn ->
-      Daemon.note_lost(run, "its sandbox changed (masks)")
-      File.exists?(Path.join(run, "relaunch-note.json"))
-    end, 20_000)
+    Polianka.TestWait.until(
+      fn ->
+        Daemon.note_lost(run, "its sandbox changed (masks)")
+        File.exists?(Path.join(run, "relaunch-note.json"))
+      end,
+      20_000
+    )
 
     note = Daemon.take_lost_note(run)
     assert note["procs"] == ["sleep 30"]

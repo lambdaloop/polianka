@@ -57,7 +57,11 @@ defmodule PoliankaWeb.RouteSmokeTest do
   defp logged_in, do: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})
 
   defp routes do
-    for r <- Phoenix.Router.routes(PoliankaWeb.Router), r.path not in @skip_forward, not String.starts_with?(r.path, @skip_prefix), r.verb != :*, do: r
+    for r <- Phoenix.Router.routes(PoliankaWeb.Router),
+        r.path not in @skip_forward,
+        not String.starts_with?(r.path, @skip_prefix),
+        r.verb != :*,
+        do: r
   end
 
   test "the router has routes to smoke (guards against the list going empty)" do
@@ -68,7 +72,10 @@ defmodule PoliankaWeb.RouteSmokeTest do
   @external_resource @route_pin
 
   test "the router's route list equals the pinned list (a removed route fails here)" do
-    now = for(r <- Phoenix.Router.routes(PoliankaWeb.Router), do: "#{r.verb |> to_string() |> String.upcase()} #{r.path}") |> Enum.uniq() |> Enum.sort()
+    now =
+      for(r <- Phoenix.Router.routes(PoliankaWeb.Router), do: "#{r.verb |> to_string() |> String.upcase()} #{r.path}")
+      |> Enum.uniq()
+      |> Enum.sort()
 
     if System.get_env("UPDATE_GOLDEN") in ["1", "true"] do
       File.mkdir_p!(Path.dirname(@route_pin))
@@ -116,7 +123,10 @@ defmodule PoliankaWeb.RouteSmokeTest do
 
   defp probe(%{verb: verb}, path) do
     conn = dispatch(logged_in(), @endpoint, verb, path, %{})
-    if conn.status in extra_ok(path) ++ [200, 201, 204, 301, 302, 303, 400, 401, 403, 404, 405, 409, 413, 415, 422], do: :ok, else: {:status, conn.status}
+
+    if conn.status in (extra_ok(path) ++ [200, 201, 204, 301, 302, 303, 400, 401, 403, 404, 405, 409, 413, 415, 422]),
+      do: :ok,
+      else: {:status, conn.status}
   end
 
   # search has no index in the test core: 503 is its documented answer

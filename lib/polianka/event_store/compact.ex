@@ -45,7 +45,8 @@ defmodule Polianka.EventStore.Compact do
   `covered` the rowid up to which segment files cover the record (`covered/1`).
   """
   def plan(read, covered, after_rowid \\ 0, limit \\ @batch) do
-    sql = "SELECT e.rowid FROM events e WHERE e.rowid > ?1 AND e.rowid <= ?2 AND #{guards("e")} ORDER BY e.rowid LIMIT ?3"
+    sql =
+      "SELECT e.rowid FROM events e WHERE e.rowid > ?1 AND e.rowid <= ?2 AND #{guards("e")} ORDER BY e.rowid LIMIT ?3"
 
     case covered && read.(sql, [after_rowid, covered, limit]) do
       {:ok, rows} -> {:ok, Enum.map(rows, &hd/1)}
@@ -57,6 +58,7 @@ defmodule Polianka.EventStore.Compact do
   @doc "Writer side: delete the rows of `rowids` that still pass every guard. `{:ok, deleted}`."
   def delete(db, rowids) when rowids != [] do
     marks = Enum.map_join(1..length(rowids), ",", &"?#{&1}")
+
     with {:ok, _} <- Sql.all(db, "DELETE FROM events WHERE rowid IN (#{marks}) AND #{guards("events")}", rowids) do
       Sql.one(db, "SELECT changes()")
     end

@@ -10,7 +10,12 @@ defmodule Polianka.Root.PromptLibraryTest do
     File.mkdir_p!(dir)
     File.cp_r!(Path.join(@fx, "prompts"), Path.join(dir, "shipped"))
     File.cp_r!(Path.join(@fx, "folder_repo"), Path.join(dir, "repo"))
-    on_exit(fn -> File.chmod(Path.join(dir, "repo/dev/prompts/manager.md"), 0o644); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      File.chmod(Path.join(dir, "repo/dev/prompts/manager.md"), 0o644)
+      File.rm_rf(dir)
+    end)
+
     %{dir: dir, opts: [shipped_dir: Path.join(dir, "shipped"), repo: Path.join(dir, "repo")]}
   end
 
@@ -36,7 +41,11 @@ defmodule Polianka.Root.PromptLibraryTest do
     assert :erts_debug.same(:persistent_term.get(key), before)
 
     # a changed file still reloads
-    File.write!(Path.join(opts[:repo], "dev/prompts/extra.md"), File.read!(Path.join(opts[:repo], "dev/prompts/base.md")))
+    File.write!(
+      Path.join(opts[:repo], "dev/prompts/extra.md"),
+      File.read!(Path.join(opts[:repo], "dev/prompts/base.md"))
+    )
+
     PromptCompose.cached_library(opts)
     refute :erts_debug.same(:persistent_term.get(key), before)
     :persistent_term.erase(key)

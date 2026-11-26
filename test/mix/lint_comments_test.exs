@@ -3,7 +3,14 @@ defmodule Mix.Tasks.Lint.CommentsTest do
   alias Mix.Tasks.Lint.Comments
 
   test "provenance comments are hits" do
-    for l <- ["  # ported from TS abc1234", "# G12 fix", "x = 1 # (Lili, 24 Nov)", "# 2026-11-25 added", "# access-v2-fix", "# see r_01abcdef"] do
+    for l <- [
+          "  # ported from TS abc1234",
+          "# G12 fix",
+          "x = 1 # (Lili, 24 Nov)",
+          "# 2026-11-25 added",
+          "# access-v2-fix",
+          "# see r_01abcdef"
+        ] do
       assert Comments.hit?(l), l
     end
   end

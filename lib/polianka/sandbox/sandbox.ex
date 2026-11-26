@@ -39,7 +39,12 @@ defmodule Polianka.Sandbox do
       realpath: fn p -> if File.exists?(p), do: Polianka.Guard.Paths.os_realpath(p), else: nil end,
       dir?: &File.dir?/1,
       symlink?: fn p -> match?({:ok, %{type: :symlink}}, File.lstat(p)) end,
-      read: fn p -> case File.read(p) do {:ok, b} -> b; _ -> nil end end,
+      read: fn p ->
+        case File.read(p) do
+          {:ok, b} -> b
+          _ -> nil
+        end
+      end,
       # a `.git` this user cannot open (e.g. a root-owned 0500 /groups/.git) is no repo:
       # binding or Landlock-adding it makes the sandbox fail to start
       usable?: fn p -> if File.dir?(p), do: match?({:ok, _}, File.ls(p)), else: File.exists?(p) end
@@ -49,8 +54,11 @@ defmodule Polianka.Sandbox do
   @doc "Realpath of a path that may not exist yet: resolve the deepest existing ancestor."
   def realpath_loose(p, fs) do
     abs = Path.expand(p)
+
     case fs.realpath.(abs) do
-      r when is_binary(r) -> r
+      r when is_binary(r) ->
+        r
+
       nil ->
         parent = Path.dirname(abs)
         if parent == abs, do: abs, else: Path.join(realpath_loose(parent, fs), Path.basename(abs))
@@ -62,24 +70,34 @@ defmodule Polianka.Sandbox do
     # a relative entry is relative to the session's checkout: its working dir when that is a
     # checkout root (a worktree of the repo), else the topic repo root. A cwd that is a plain
     # subdirectory (a session folder) must not re-root "lib/**" under it (access-v2-fix shape 7)
-    abs = cond do
-      String.starts_with?(entry, "/") -> entry
-      entry == "**" -> repo
-      true -> Path.join(rel_base(cwd, repo, fs), entry)
-    end
+    abs =
+      cond do
+        String.starts_with?(entry, "/") -> entry
+        entry == "**" -> repo
+        true -> Path.join(rel_base(cwd, repo, fs), entry)
+      end
+
     case Regex.run(~r/[*?\[{]/, abs, return: :index) do
       [{i, _}] ->
         head = binary_part(abs, 0, i)
+
         case :binary.matches(head, "/") do
-          [] -> "/"
-          ms -> {pos, _} = List.last(ms); if pos == 0, do: "/", else: binary_part(abs, 0, pos)
+          [] ->
+            "/"
+
+          ms ->
+            {pos, _} = List.last(ms)
+            if pos == 0, do: "/", else: binary_part(abs, 0, pos)
         end
-      nil -> if fs.realpath.(abs), do: abs, else: Path.dirname(abs)
+
+      nil ->
+        if fs.realpath.(abs), do: abs, else: Path.dirname(abs)
     end
   end
 
   @doc false
   def rel_base(nil, repo, _fs), do: repo
+
   def rel_base(cwd, repo, fs) do
     if cwd == repo or fs.realpath.(Path.join(cwd, ".git")) != nil, do: cwd, else: repo
   end
@@ -87,16 +105,25 @@ defmodule Polianka.Sandbox do
   @doc "Git dirs of a repo: `<r>/.git`, or for a linked worktree its gitdir plus the common dir."
   def git_dirs_of(r, fs) do
     dotgit = Path.join(r, ".git")
+
     cond do
-      not usable_git?(dotgit, fs) -> []
-      fs.dir?.(dotgit) -> [fs.realpath.(dotgit)]
+      not usable_git?(dotgit, fs) ->
+        []
+
+      fs.dir?.(dotgit) ->
+        [fs.realpath.(dotgit)]
+
       true ->
         with b when is_binary(b) <- fs.read.(dotgit),
              [_, gd] <- Regex.run(~r/^gitdir:\s*(.+)$/m, b),
              gd when is_binary(gd) <- fs.realpath.(Path.expand(String.trim(gd), r)) do
-          common = with c when is_binary(c) <- fs.read.(Path.join(gd, "commondir")),
-                        c when is_binary(c) <- fs.realpath.(Path.expand(String.trim(c), gd)),
-                        true <- c != gd, do: [c], else: (_ -> [])
+          common =
+            with c when is_binary(c) <- fs.read.(Path.join(gd, "commondir")),
+                 c when is_binary(c) <- fs.realpath.(Path.expand(String.trim(c), gd)),
+                 true <- c != gd,
+                 do: [c],
+                 else: (_ -> [])
+
           [gd | common]
         else
           _ -> []
@@ -124,9 +151,13 @@ defmodule Polianka.Sandbox do
     case GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
       prefix when is_binary(prefix) ->
         dirs = GitDirs.branch_dirs(common, prefix)
-        [gd | Enum.flat_map(dirs, fn d ->
-          with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
-        end)]
+
+        [
+          gd
+          | Enum.flat_map(dirs, fn d ->
+              with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
+            end)
+        ]
 
       _ ->
         [gd]
@@ -162,44 +193,107 @@ defmodule Polianka.Sandbox do
     # Every session gets its private tmp at /tmp (Lili: "every session should have /tmp");
     # writable paths that live under the host /tmp are bound again on top of it.
     always =
-      (if inp[:scratch_dir], do: [%{path: realpath_loose(inp.scratch_dir, fs), kind: :scratch, by: :agent, why: "its scratch folder"}], else: []) ++
-      (if inp[:worktrees_dir], do: [%{path: realpath_loose(inp.worktrees_dir, fs), kind: :worktrees, by: :agent, why: "dev/worktrees (own worktrees writable without a restart)"}], else: []) ++
-      [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp, mounted at /tmp"}] ++
-      for(f <- host_rw, do: %{path: f, kind: :host, by: :host, why: "jcode home / runtime dir (written by the daemon)"})
+      if(inp[:scratch_dir],
+        do: [%{path: realpath_loose(inp.scratch_dir, fs), kind: :scratch, by: :agent, why: "its scratch folder"}],
+        else: []
+      ) ++
+        if(inp[:worktrees_dir],
+          do: [
+            %{
+              path: realpath_loose(inp.worktrees_dir, fs),
+              kind: :worktrees,
+              by: :agent,
+              why: "dev/worktrees (own worktrees writable without a restart)"
+            }
+          ],
+          else: []
+        ) ++
+        [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp, mounted at /tmp"}] ++
+        for(
+          f <- host_rw,
+          do: %{path: f, kind: :host, by: :host, why: "jcode home / runtime dir (written by the daemon)"}
+        )
+
     always = always ++ build_caches(inp, [repo, cwd] ++ for(w <- writes, w.kind == :write, do: w.path), fs)
     uniq = Enum.uniq(for x <- writes ++ Enum.reject(always, &(&1.kind == :tmp)), do: x.path)
-    writable = uniq |> Enum.reject(fn c -> Enum.any?(uniq, &(&1 != c and inside?(c, &1))) end) |> Enum.sort_by(&String.length/1)
-    %{schema: "polianka.effective_access/1", root: repo, cwd: cwd, writes: writes, always: always, readonly: [],
-      writable: writable, tmp: %{host: tmp, inside: "/tmp"},
-      network: acc["network"] || "on", jobs: acc["jobs"] == true, commit: acc["commit"] == true}
+
+    writable =
+      uniq |> Enum.reject(fn c -> Enum.any?(uniq, &(&1 != c and inside?(c, &1))) end) |> Enum.sort_by(&String.length/1)
+
+    %{
+      schema: "polianka.effective_access/1",
+      root: repo,
+      cwd: cwd,
+      writes: writes,
+      always: always,
+      readonly: [],
+      writable: writable,
+      tmp: %{host: tmp, inside: "/tmp"},
+      network: acc["network"] || "on",
+      jobs: acc["jobs"] == true,
+      commit: acc["commit"] == true
+    }
   end
 
   defp grant_writes(acc, repo, cwd, fs) do
-    for(w <- acc["write"], do: %{path: realpath_loose(bind_of(w, repo, fs, cwd), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}) ++
-    for(w <- acc["data_write"], do: %{path: realpath_loose(bind_of(w, repo, fs, cwd), fs), kind: :data_write, entry: w, by: :agent, why: "data_write #{w}"})
+    for(
+      w <- acc["write"],
+      do: %{path: realpath_loose(bind_of(w, repo, fs, cwd), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}
+    ) ++
+      for(
+        w <- acc["data_write"],
+        do: %{
+          path: realpath_loose(bind_of(w, repo, fs, cwd), fs),
+          kind: :data_write,
+          entry: w,
+          by: :agent,
+          why: "data_write #{w}"
+        }
+      )
   end
 
   defp commit_repos_for(inp, acc, repo, home, writes, fs) do
-    commit_repo = case Map.fetch(inp, :commit_repo) do
-      :error -> repo
-      {:ok, nil} -> nil
-      {:ok, r} -> realpath_loose(r, fs)
-    end
+    commit_repo =
+      case Map.fetch(inp, :commit_repo) do
+        :error -> repo
+        {:ok, nil} -> nil
+        {:ok, r} -> realpath_loose(r, fs)
+      end
+
     commit_repos =
       if acc["commit"],
         do: Enum.uniq(for(r <- (inp[:commit_repos] || []) ++ List.wrap(commit_repo), do: realpath_loose(r, fs))),
         else: []
+
     # commit: true covers the repo of every write grant too (lib/** of another repo commits there),
     # and a linked worktree's gitdir plus its common dir (git_dirs_of/2)
     if acc["commit"],
-      do: Enum.uniq(commit_repos ++ for(w <- writes, w.kind == :write, r = enclosing_repo(w.path, home, fs), r != nil, do: r)),
+      do:
+        Enum.uniq(
+          commit_repos ++ for(w <- writes, w.kind == :write, r = enclosing_repo(w.path, home, fs), r != nil, do: r)
+        ),
       else: []
   end
 
   defp extra_writes(inp, commit_repos, repo, fs) do
-    for(r <- commit_repos, gd <- commit_paths_of(r, fs), uniq: true,
-        do: %{path: gd, kind: :commit, entry: rel(r, repo), repo: r, by: :agent, why: "commit: #{rel(r, repo)} (its tree, the shared objects and its topic's refs; main and other topics stay read-only)"}) ++
-    for(w <- inp[:extra_rw] || [], do: %{path: realpath_loose(w, fs), kind: :user_extra, entry: w, by: :agent, why: "sandbox.extra_rw"})
+    for(
+      r <- commit_repos,
+      gd <- commit_paths_of(r, fs),
+      uniq: true,
+      do: %{
+        path: gd,
+        kind: :commit,
+        entry: rel(r, repo),
+        repo: r,
+        by: :agent,
+        why:
+          "commit: #{rel(r, repo)} (its tree, the shared objects and its topic's refs; main and other topics stay read-only)"
+      }
+    ) ++
+      for(
+        w <- inp[:extra_rw] || [],
+        do: %{path: realpath_loose(w, fs), kind: :user_extra, entry: w, by: :agent, why: "sandbox.extra_rw"}
+      )
   end
 
   @doc """
@@ -217,11 +311,17 @@ defmodule Polianka.Sandbox do
   replaces the names; `[]` disables.
   """
   def build_caches(inp, roots, fs) do
-    names = Map.get_lazy(inp, :build_caches, fn -> (Polianka.Config.get(:test_sandbox_build_caches) || @build_caches) end)
+    names = Map.get_lazy(inp, :build_caches, fn -> Polianka.Config.get(:test_sandbox_build_caches) || @build_caches end)
     {own, others} = Enum.split(roots, 2)
     roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
-    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c),
-        inside?(c, r) or local_build?(r, n, c, fs), uniq: true,
+
+    for r <- roots,
+        n <- names,
+        c = fs.realpath.(Path.join(r, n)),
+        c != nil,
+        fs.dir?.(c),
+        inside?(c, r) or local_build?(r, n, c, fs),
+        uniq: true,
         do: %{path: c, kind: :cache, by: :agent, why: "build cache #{n} (the session runs code here)"}
   end
 
@@ -264,34 +364,73 @@ defmodule Polianka.Sandbox do
     {ro, skipped, regrant} = resolve_overlays(overlays, skipped, rw, eff, fs)
     tmp = eff.tmp.host
     over_tmp = eff.tmp.inside == "/tmp"
-    skipped = if over_tmp, do: skipped, else: skipped ++ [%{path: "/tmp", reason: "essential paths under /tmp; private tmp bound at its own path"}]
+
+    skipped =
+      if over_tmp,
+        do: skipped,
+        else: skipped ++ [%{path: "/tmp", reason: "essential paths under /tmp; private tmp bound at its own path"}]
+
     {mkdir, own, rebind} = plan_dirs(inp, {rw, ro}, host_paths, tmp, mkdir, fs)
     binds = base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp)
     {binds, skipped} = config_mask(binds, skipped, rw, config, fs)
-    render(inp, %{acc: acc, eff: eff, rw: rw, ro: ro, binds: binds, skipped: skipped, mkdir: mkdir, own: own,
-                  over_tmp: over_tmp, tmp: tmp, repo: repo, dev: dev, cwd: cwd}, fs)
+
+    render(
+      inp,
+      %{
+        acc: acc,
+        eff: eff,
+        rw: rw,
+        ro: ro,
+        binds: binds,
+        skipped: skipped,
+        mkdir: mkdir,
+        own: own,
+        over_tmp: over_tmp,
+        tmp: tmp,
+        repo: repo,
+        dev: dev,
+        cwd: cwd
+      },
+      fs
+    )
   end
 
   defp overlay_plan(inp, acc, eff, {repo, dev, cwd}, {host_paths, commit_dirs, commit_repos}, fs) do
     overlays =
       for(n <- @dev_root_state, do: {Path.join(dev, n), "root-owned state in dev/"}) ++
-      (if Enum.any?(acc["write"], &(not String.starts_with?(&1, "/") and (&1 == "dev" or String.starts_with?(&1, "dev/")))),
-         do: [], else: [{dev, "topic dev/ (polianka tools only)"}])
+        if Enum.any?(
+             acc["write"],
+             &(not String.starts_with?(&1, "/") and (&1 == "dev" or String.starts_with?(&1, "dev/")))
+           ), do: [], else: [{dev, "topic dev/ (polianka tools only)"}]
+
     need_rw = [eff.tmp.host | host_paths]
+
     {overlays, skipped} =
       Enum.reduce(Enum.uniq([repo, cwd]), {overlays, []}, fn d, {o, s} ->
         pi = Path.join(d, ".pi")
+
         if Enum.any?(need_rw, &inside?(&1, pi)),
           do: {o, s ++ [%{path: pi, reason: "holds the session's home; left writable"}]},
           else: {o ++ [{pi, "root-owned runtime state (.pi/)"}], s}
       end)
-    overlays = overlays ++ for(gd <- commit_dirs, n <- ["hooks", "config"], do: {Path.join(gd, n), "git hooks/config (never writable)"})
-    overlays = overlays ++
-      for g <- Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))]),
-          g not in commit_repos,
-          dg = fs.realpath.(Path.join(g, ".git")),
-          not (dg != nil and dg in commit_dirs),
-          do: {Path.join(g, ".git"), if(acc["commit"], do: "git internals (not this session's repo)", else: "git internals (no commit access)")}
+
+    overlays =
+      overlays ++
+        for(gd <- commit_dirs, n <- ["hooks", "config"], do: {Path.join(gd, n), "git hooks/config (never writable)"})
+
+    overlays =
+      overlays ++
+        for g <- Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))]),
+            g not in commit_repos,
+            dg = fs.realpath.(Path.join(g, ".git")),
+            not (dg != nil and dg in commit_dirs),
+            do:
+              {Path.join(g, ".git"),
+               if(acc["commit"],
+                 do: "git internals (not this session's repo)",
+                 else: "git internals (no commit access)"
+               )}
+
     {overlays ++ for(o <- inp[:extra_ro] || [], do: {realpath_loose(o, fs), "sandbox.extra_ro"}), skipped}
   end
 
@@ -303,6 +442,7 @@ defmodule Polianka.Sandbox do
           r -> if Enum.any?(rw, fn {w, _} -> inside?(r, w) end), do: {ro ++ [{r, why}], s}, else: {ro, s}
         end
       end)
+
     ro = Enum.uniq_by(ro, &elem(&1, 0))
     # granted access is the only rule: an overlay never covers a grant. A grant that is the
     # overlay itself drops it; a grant inside an overlay is bound again on top of it
@@ -320,54 +460,114 @@ defmodule Polianka.Sandbox do
   end
 
   defp base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp) do
-    [%{op: "ro-bind", src: "/", dst: "/", why: "whole FS read-only"},
-     %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs and ttys"},
-     %{op: "tmpfs", dst: "/dev/shm", why: "private /dev/shm (semaphores, multiprocessing)"},
-     %{op: "proc", dst: "/proc"}] ++
-    for({p, why} <- rw, not inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
-    [if(over_tmp, do: %{op: "bind", src: tmp, dst: "/tmp", why: "private /tmp"}, else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"})] ++
-    for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
-    for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
-    for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"}) ++
-    for(g <- regrant, do: %{op: "bind", src: g, dst: g, why: "granted (over a read-only overlay)"})
+    [
+      %{op: "ro-bind", src: "/", dst: "/", why: "whole FS read-only"},
+      %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs and ttys"},
+      %{op: "tmpfs", dst: "/dev/shm", why: "private /dev/shm (semaphores, multiprocessing)"},
+      %{op: "proc", dst: "/proc"}
+    ] ++
+      for({p, why} <- rw, not inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
+      [
+        if(over_tmp,
+          do: %{op: "bind", src: tmp, dst: "/tmp", why: "private /tmp"},
+          else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"}
+        )
+      ] ++
+      for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
+      for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
+      for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"}) ++
+      for(g <- regrant, do: %{op: "bind", src: g, dst: g, why: "granted (over a read-only overlay)"})
   end
 
   defp config_mask(binds, skipped, rw, config, fs) do
     cond do
       Enum.any?(rw, fn {p, _} -> inside?(p, config) or inside?(config, p) end) ->
         {binds, skipped ++ [%{path: config, reason: "granted writable (no mask)"}]}
-      fs.realpath.(config) -> {binds ++ [%{op: "tmpfs", dst: config, perms: "0000", why: "token mask (EACCES)"}], skipped}
-      true -> {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
+
+      fs.realpath.(config) ->
+        {binds ++ [%{op: "tmpfs", dst: config, perms: "0000", why: "token mask (EACCES)"}], skipped}
+
+      true ->
+        {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
     end
   end
 
   defp render(inp, c, fs) do
-    %{acc: acc, eff: eff, rw: rw, ro: ro, binds: binds, skipped: skipped, mkdir: mkdir, own: own,
-      over_tmp: over_tmp, tmp: tmp, repo: repo, dev: dev, cwd: cwd} = c
-    flags = net_flags(@flags, inp[:net_args]) ++ if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
+    %{
+      acc: acc,
+      eff: eff,
+      rw: rw,
+      ro: ro,
+      binds: binds,
+      skipped: skipped,
+      mkdir: mkdir,
+      own: own,
+      over_tmp: over_tmp,
+      tmp: tmp,
+      repo: repo,
+      dev: dev,
+      cwd: cwd
+    } = c
+
+    flags =
+      net_flags(@flags, inp[:net_args]) ++
+        if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
+
     argv = [inp[:bwrap] || "bwrap" | Enum.flat_map(binds, &bind_argv/1)] ++ flags ++ ["--chdir", cwd]
     t = if over_tmp, do: "/tmp", else: tmp
     caches = for a <- eff.always, a.kind == :cache, do: a.path
-    profile = if Enum.any?(rw, fn {p, _} -> p not in caches and inside?(p, repo) and not inside?(p, dev) and not Enum.any?(own, &inside?(p, &1)) end),
-                do: "code_rw", else: "code_ro"
-    env = Map.merge(Map.merge(inp[:net_env] || %{}, inp[:setenv] || %{}), %{
-      "POLIANKA_SANDBOX" => profile, "TMPDIR" => t, "XDG_CACHE_HOME" => "#{t}/.cache", "npm_config_cache" => "#{t}/.cache/npm",
-      "PIP_CACHE_DIR" => "#{t}/.cache/pip", "UV_CACHE_DIR" => "#{t}/.cache/uv", "PIXI_CACHE_DIR" => "#{t}/.cache/pixi",
-      "RATTLER_CACHE_DIR" => "#{t}/.cache/rattler", "PYTHONPYCACHEPREFIX" => "#{t}/pycache", "MPLCONFIGDIR" => "#{t}/.cache/matplotlib"
-    })
+
+    profile =
+      if Enum.any?(rw, fn {p, _} ->
+           p not in caches and inside?(p, repo) and not inside?(p, dev) and not Enum.any?(own, &inside?(p, &1))
+         end), do: "code_rw", else: "code_ro"
+
+    env =
+      Map.merge(Map.merge(inp[:net_env] || %{}, inp[:setenv] || %{}), %{
+        "POLIANKA_SANDBOX" => profile,
+        "TMPDIR" => t,
+        "XDG_CACHE_HOME" => "#{t}/.cache",
+        "npm_config_cache" => "#{t}/.cache/npm",
+        "PIP_CACHE_DIR" => "#{t}/.cache/pip",
+        "UV_CACHE_DIR" => "#{t}/.cache/uv",
+        "PIXI_CACHE_DIR" => "#{t}/.cache/pixi",
+        "RATTLER_CACHE_DIR" => "#{t}/.cache/rattler",
+        "PYTHONPYCACHEPREFIX" => "#{t}/pycache",
+        "MPLCONFIGDIR" => "#{t}/.cache/matplotlib"
+      })
+
     {binds1, hidden} = secret_masks(inp, binds, fs)
     {binds2, masked} = cred_masks(inp, fs)
     argv = argv ++ Enum.flat_map(binds1 ++ binds2, &bind_argv/1)
     binds = binds ++ binds1 ++ binds2
     masked = Enum.uniq(hidden ++ masked)
-    argv = argv ++ Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
-      Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
-      ["--" | landlock_argv(inp, eff, t) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
+
+    argv =
+      argv ++
+        Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
+        Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
+        ["--" | landlock_argv(inp, eff, t) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
+
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
-    %{schema: "polianka.sandbox/1", session: inp[:session], profile: profile, state: "on", binds: binds, flags: flags,
-      argv: argv, argv_sha: sha, rw: for({p, _} <- rw, do: p), ro_overlays: for({p, _} <- ro, do: p), mkdir: mkdir,
-      skipped: skipped, masked: masked, landlock: inp[:landlock] != nil, effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
-      inputs: %{repo: repo, dev: dev, cwd: cwd, access: acc}}
+
+    %{
+      schema: "polianka.sandbox/1",
+      session: inp[:session],
+      profile: profile,
+      state: "on",
+      binds: binds,
+      flags: flags,
+      argv: argv,
+      argv_sha: sha,
+      rw: for({p, _} <- rw, do: p),
+      ro_overlays: for({p, _} <- ro, do: p),
+      mkdir: mkdir,
+      skipped: skipped,
+      masked: masked,
+      landlock: inp[:landlock] != nil,
+      effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
+      inputs: %{repo: repo, dev: dev, cwd: cwd, access: acc}
+    }
   end
 
   @doc """
@@ -402,27 +602,55 @@ defmodule Polianka.Sandbox do
     dirs = Enum.reject(dirs, fn d -> Enum.any?(dirs, &(&1 != d and inside?(d, &1))) end)
     files = Enum.reject(paths, fn f -> f in dirs or fs.dir?.(f) or Enum.any?(dirs, &inside?(f, &1)) end)
     under = fn p -> Enum.any?(dirs, &inside?(p, &1)) end
-    kept = (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
-      [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
+
+    kept =
+      (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
+        [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
+
     # 0111: nothing listable or readable (EACCES, not an empty folder), but the
     # replayed/kept binds below stay reachable by their full path; 0000 when none
-    needs_x = fn d -> Enum.any?(binds, &(&1.op in ["bind", "ro-bind"] and inside?(&1.dst, d))) or
-                       Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d))) end
+    needs_x = fn d ->
+      Enum.any?(binds, &(&1.op in ["bind", "ro-bind"] and inside?(&1.dst, d))) or
+        Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d)))
+    end
+
     masks =
-      for(d <- dirs, do: %{op: "tmpfs", dst: d, perms: if(needs_x.(d), do: "0111", else: "0000"), why: "hub secrets masked (R1, EACCES)"}) ++
-      for(f <- files, do: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"})
+      for(
+        d <- dirs,
+        do: %{
+          op: "tmpfs",
+          dst: d,
+          perms: if(needs_x.(d), do: "0111", else: "0000"),
+          why: "hub secrets masked (R1, EACCES)"
+        }
+      ) ++
+        for(f <- files, do: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"})
+
     replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
+
     keep =
-      for k <- kept, is_binary(k), String.starts_with?(k, "/"), r = fs.realpath.(k), under.(r),
-          not Enum.any?(replay, &(inside?(r, &1.dst))), uniq: true,
+      for k <- kept,
+          is_binary(k),
+          String.starts_with?(k, "/"),
+          r = fs.realpath.(k),
+          under.(r),
+          not Enum.any?(replay, &inside?(r, &1.dst)),
+          uniq: true,
           do: %{op: "ro-bind", src: r, dst: r, why: "needed inside a masked dir (read-only)"}
+
     {masks ++ keep ++ replay, dirs ++ files}
   end
 
   defp default_secret_paths(inp, home) do
     rel = System.get_env("RELEASE_ROOT")
     rt = inp[:runtime_dir] || System.get_env("XDG_RUNTIME_DIR")
-    socks = if rt && File.dir?(rt), do: for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)), else: []
+
+    socks =
+      if rt && File.dir?(rt),
+        do:
+          for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)),
+        else: []
+
     [rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ socks
   end
 
@@ -436,11 +664,17 @@ defmodule Polianka.Sandbox do
   def cred_masks(inp, fs \\ real_fs()) do
     home = inp[:user_home] || System.user_home!()
     paths = inp[:cred_masks] || Enum.map(~w(.ssh .config/gh .git-credentials .netrc), &Path.join(home, &1))
+
     Enum.reduce(paths, {[], []}, fn p, {b, m} ->
       cond do
-        fs.realpath.(p) == nil -> {b, m}
-        File.dir?(p) -> {b ++ [%{op: "tmpfs", dst: p, perms: "0000", why: "credentials masked (push via broker, EACCES)"}], m ++ [p]}
-        true -> {b ++ [%{op: "ro-bind", src: "/dev/null", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
+        fs.realpath.(p) == nil ->
+          {b, m}
+
+        File.dir?(p) ->
+          {b ++ [%{op: "tmpfs", dst: p, perms: "0000", why: "credentials masked (push via broker, EACCES)"}], m ++ [p]}
+
+        true ->
+          {b ++ [%{op: "ro-bind", src: "/dev/null", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
       end
     end)
   end
@@ -453,13 +687,18 @@ defmodule Polianka.Sandbox do
   """
   def landlock_argv(inp, eff, tmp) do
     case inp[:landlock] do
-      nil -> []
+      nil ->
+        []
+
       bin ->
         all = eff.writes ++ eff.always
         data = for w <- all, w.kind == :data_write, do: w.path
         rw = Enum.uniq(for(w <- all, w.kind != :data_write, do: w.path) ++ [tmp])
         noexec = if eff.jobs, do: [], else: inp[:jobs_bin_dirs] || []
-        [bin] ++ Enum.flat_map(rw, &["--rw", &1]) ++ Enum.flat_map(Enum.uniq(data) -- rw, &["--nodelete", &1]) ++
+
+        [bin] ++
+          Enum.flat_map(rw, &["--rw", &1]) ++
+          Enum.flat_map(Enum.uniq(data) -- rw, &["--nodelete", &1]) ++
           Enum.flat_map(noexec, &["--noexec", &1]) ++
           Enum.flat_map(deny_tcp(inp), &["--deny-tcp-connect", to_string(&1)]) ++ ["--"]
     end
@@ -473,7 +712,8 @@ defmodule Polianka.Sandbox do
   `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
   """
   def deny_tcp(inp) do
-    inp[:deny_tcp] || Polianka.Config.get(:sandbox_deny_tcp) || Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
+    inp[:deny_tcp] || Polianka.Config.get(:sandbox_deny_tcp) ||
+      Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
   end
 
   @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."
@@ -490,9 +730,15 @@ defmodule Polianka.Sandbox do
 
   @doc "Readable bind table."
   def describe(spec) do
-    lines = ["profile #{spec.profile} · #{spec.argv_sha}"] ++
-      for(b <- spec.binds, do: "#{String.pad_trailing(b.op, 9)} #{if b[:src] && b.src != b.dst, do: "#{b.src} → ", else: ""}#{b.dst}#{if b[:why], do: "   # #{b.why}", else: ""}") ++
-      for(s <- spec.skipped, do: "skipped   #{s.path}   # #{s.reason}")
+    lines =
+      ["profile #{spec.profile} · #{spec.argv_sha}"] ++
+        for(
+          b <- spec.binds,
+          do:
+            "#{String.pad_trailing(b.op, 9)} #{if b[:src] && b.src != b.dst, do: "#{b.src} → ", else: ""}#{b.dst}#{if b[:why], do: "   # #{b.why}", else: ""}"
+        ) ++
+        for(s <- spec.skipped, do: "skipped   #{s.path}   # #{s.reason}")
+
     Enum.join(lines, "\n")
   end
 
@@ -500,18 +746,28 @@ defmodule Polianka.Sandbox do
   def probe(repo, bwrap \\ "bwrap") do
     base = ~w(--ro-bind / / --dev /dev --proc /proc --unshare-user)
     run = fn args -> System.cmd("timeout", ["5", bwrap | args], stderr_to_stdout: true, env: []) end
+
     case Polianka.Safe.run(:sandbox_probe, fn -> run.(["--version"]) end, {"", 127}) do
       {v, 0} ->
         case run.(base ++ ["--unshare-pid", "true"]) do
           {_, 0} ->
             probe_file = Path.join(realpath_loose(repo, real_fs()), ".polianka_probe")
+
             case run.(base ++ ["sh", "-c", "touch '#{probe_file}'"]) do
-              {_, 0} -> File.rm(probe_file); %{ok: false, version: String.trim(v), reason: :probe_failed}
-              _ -> %{ok: true, version: String.trim(v), reason: nil}
+              {_, 0} ->
+                File.rm(probe_file)
+                %{ok: false, version: String.trim(v), reason: :probe_failed}
+
+              _ ->
+                %{ok: true, version: String.trim(v), reason: nil}
             end
-          {e, _} -> %{ok: false, version: String.trim(v), reason: :userns_denied, stderr: e}
+
+          {e, _} ->
+            %{ok: false, version: String.trim(v), reason: :userns_denied, stderr: e}
         end
-      _ -> %{ok: false, version: nil, reason: :bwrap_missing}
+
+      _ ->
+        %{ok: false, version: nil, reason: :bwrap_missing}
     end
   end
 

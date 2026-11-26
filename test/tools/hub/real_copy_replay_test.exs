@@ -25,7 +25,11 @@ defmodule Polianka.Tools.Hub.RealCopyReplayTest do
 
     sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE type = 'topic.hello' ORDER BY rowid"
     {:ok, rows} = Reader.q(store, sql, [], 60_000)
-    roots = rows |> Enum.map(&Reader.decode/1) |> Map.new(fn ev -> {ev["topic"], get_in(ev, ["payload", "topic", "root_session"])} end)
+
+    roots =
+      rows
+      |> Enum.map(&Reader.decode/1)
+      |> Map.new(fn ev -> {ev["topic"], get_in(ev, ["payload", "topic", "root_session"])} end)
 
     n_rebuilt = Indexes.rebuild(store)
     IO.puts("replay copy: #{map_size(roots)} topics, indexes rebuilt from #{inspect(n_rebuilt)} events")
@@ -40,7 +44,11 @@ defmodule Polianka.Tools.Hub.RealCopyReplayTest do
     bad = for {t, tool, r} <- results, not (is_map(r) and Map.has_key?(r, "ok")), do: {t, tool, r}
     timeouts = for {t, tool, %{"retry" => true} = r} <- results, do: {t, tool, r}
     oks = Enum.count(results, fn {_, _, r} -> r["ok"] == true end)
-    IO.puts("replay copy: #{length(results)} tool calls, #{oks} ok, #{length(results) - oks} error replies, #{length(bad)} malformed, #{length(timeouts)} timeouts")
+
+    IO.puts(
+      "replay copy: #{length(results)} tool calls, #{oks} ok, #{length(results) - oks} error replies, #{length(bad)} malformed, #{length(timeouts)} timeouts"
+    )
+
     assert bad == []
     assert timeouts == []
     assert oks > 0

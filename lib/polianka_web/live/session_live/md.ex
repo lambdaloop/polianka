@@ -164,8 +164,13 @@ defmodule PoliankaWeb.SessionLive.Md do
     cond do
       String.trim(l) == "" ->
         case rest do
-          [n | _] -> if indent(n) > ind and String.trim(n) != "", do: take_cont(rest, ind, ["" | acc]), else: {Enum.reverse(acc), lines}
-          [] -> {Enum.reverse(acc), rest}
+          [n | _] ->
+            if indent(n) > ind and String.trim(n) != "",
+              do: take_cont(rest, ind, ["" | acc]),
+              else: {Enum.reverse(acc), lines}
+
+          [] ->
+            {Enum.reverse(acc), rest}
         end
 
       lead > ind and lead >= 2 ->
@@ -209,7 +214,8 @@ defmodule PoliankaWeb.SessionLive.Md do
     {more, cb} = table_more(id, nr, lim)
     foot = ~s(<div class="tfoot"><span class="tinfo">#{nr} row#{if nr != 1, do: "s"}</span></div>)
 
-    {~s(<div class="ptable md" data-ptable="md">#{cb}<div class="tscroll"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{trs}</tbody></table></div>#{more}#{foot}</div>), rest}
+    {~s(<div class="ptable md" data-ptable="md">#{cb}<div class="tscroll"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{trs}</tbody></table></div>#{more}#{foot}</div>),
+     rest}
   end
 
   defp plain_cell(s), do: s |> String.replace(~r/[`*_~]/, "") |> String.trim()
@@ -231,7 +237,15 @@ defmodule PoliankaWeb.SessionLive.Md do
       r
       |> Enum.with_index()
       |> Enum.map_join(fn {c, j} ->
-        ds = if Enum.at(num, j), do: (case PoliankaWeb.Ptable.num_value(plain_cell(c)) do nil -> ""; v -> ~s( data-sort="#{v}") end), else: ""
+        ds =
+          if Enum.at(num, j),
+            do:
+              (case PoliankaWeb.Ptable.num_value(plain_cell(c)) do
+                 nil -> ""
+                 v -> ~s( data-sort="#{v}")
+               end),
+            else: ""
+
         "<td#{cls.(j)}#{ds}>#{inline(c)}</td>"
       end)
 
@@ -239,8 +253,9 @@ defmodule PoliankaWeb.SessionLive.Md do
   end
 
   defp table_more(id, nr, lim) when lim > 0,
-    do: {~s(<label for="#{id}" class="tmore"><span class="m">+#{nr - lim} more rows</span><span class="l">fewer rows</span></label>),
-         ~s(<input type="checkbox" class="tmore-cb" id="#{id}" hidden>)}
+    do:
+      {~s(<label for="#{id}" class="tmore"><span class="m">+#{nr - lim} more rows</span><span class="l">fewer rows</span></label>),
+       ~s(<input type="checkbox" class="tmore-cb" id="#{id}" hidden>)}
 
   defp table_more(_id, _nr, _lim), do: {"", ""}
 
@@ -261,7 +276,10 @@ defmodule PoliankaWeb.SessionLive.Md do
   # split a row on unescaped pipes outside code spans (`a | b` stays one cell; \| is a literal pipe)
   defp cells(row) do
     row = row |> String.trim() |> String.trim_leading("|")
-    row = if String.ends_with?(row, "|") and not String.ends_with?(row, "\\|"), do: String.slice(row, 0..-2//1), else: row
+
+    row =
+      if String.ends_with?(row, "|") and not String.ends_with?(row, "\\|"), do: String.slice(row, 0..-2//1), else: row
+
     split_cells(String.graphemes(row), nil, "", [])
   end
 
@@ -304,7 +322,9 @@ defmodule PoliankaWeb.SessionLive.Md do
       |> links()
       |> then(&Regex.split(~r/<a\s[^>]*>.*?<\/a>/s, &1, include_captures: true))
       |> Enum.reduce({[], []}, fn part, {out, as} ->
-        if String.starts_with?(part, "<a "), do: {["\u0002#{length(as)}\u0002" | out], as ++ [part]}, else: {[part | out], as}
+        if String.starts_with?(part, "<a "),
+          do: {["\u0002#{length(as)}\u0002" | out], as ++ [part]},
+          else: {[part | out], as}
       end)
       |> then(fn {out, as} -> {out |> Enum.reverse() |> Enum.join(), as} end)
 
@@ -316,7 +336,9 @@ defmodule PoliankaWeb.SessionLive.Md do
     |> then(&Regex.replace(~r/(?<![\w])_(?=\S)(.+?)(?<=\S)_(?![\w])/s, &1, "<em>\\1</em>"))
     |> then(&Regex.replace(~r/~~(?=\S)(.+?)(?<=\S)~~/s, &1, "<del>\\1</del>"))
     |> then(fn t ->
-      Regex.replace(~r/\x{0}(\d+)\x{0}/u, t, fn _, i -> "<code>" <> esc(Enum.at(codes, String.to_integer(i))) <> "</code>" end)
+      Regex.replace(~r/\x{0}(\d+)\x{0}/u, t, fn _, i ->
+        "<code>" <> esc(Enum.at(codes, String.to_integer(i))) <> "</code>"
+      end)
     end)
     |> then(&Regex.replace(~r/\x{2}(\d+)\x{2}/u, &1, fn _, i -> Enum.at(anchors, String.to_integer(i)) end))
     |> String.replace("\u0001", "_")

@@ -39,12 +39,15 @@ defmodule Mix.Tasks.Polianka.Gen do
     catalog = Map.reject(catalog, fn {t, _} -> t in drop.events end)
     op_meta = Map.reject(op_meta, fn {o, _} -> o in drop.ops end)
 
-    for {t, m} <- catalog, not Map.has_key?(defs, m["payload"]),
+    for {t, m} <- catalog,
+        not Map.has_key?(defs, m["payload"]),
         do: Mix.raise("catalog #{t}: unknown payload #{m["payload"]}")
 
     defs = prune_definitions(defs, catalog, src, drop)
 
-    for {name, d} <- defs, ref <- refs(d), not Map.has_key?(defs, ref),
+    for {name, d} <- defs,
+        ref <- refs(d),
+        not Map.has_key?(defs, ref),
         do: Mix.raise("#{name} references dropped or unknown definition #{ref}")
 
     bundle = %{"definitions" => defs, "x-event-catalog" => catalog, "x-op-meta" => op_meta, "x-proto" => proto}
@@ -85,7 +88,12 @@ defmodule Mix.Tasks.Polianka.Gen do
   end
 
   defp rewrite(%{"$ref" => r} = m) when is_binary(r),
-    do: Map.new(m, fn {"$ref", r} -> {"$ref", r |> String.split("#/definitions/") |> List.last()}; {k, v} -> {k, rewrite(v)} end)
+    do:
+      Map.new(m, fn
+        {"$ref", r} -> {"$ref", r |> String.split("#/definitions/") |> List.last()}
+        {k, v} -> {k, rewrite(v)}
+      end)
+
   defp rewrite(m) when is_map(m), do: Map.new(m, fn {k, v} -> {k, rewrite(v)} end)
   defp rewrite(l) when is_list(l), do: Enum.map(l, &rewrite/1)
   defp rewrite(x), do: x
@@ -99,13 +107,22 @@ defmodule Mix.Tasks.Polianka.Gen do
 
   # Deterministic JSON: sorted keys, two-space indent.
   defp pretty(t, ind \\ "")
-  defp pretty(m, ind) when is_map(m) and map_size(m) == 0, do: (_ = ind; "{}")
+
+  defp pretty(m, ind) when is_map(m) and map_size(m) == 0,
+    do:
+      (
+        _ = ind
+        "{}"
+      )
+
   defp pretty(m, ind) when is_map(m) do
     i2 = ind <> "  "
     body = m |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {k, v} -> i2 <> JSON.encode!(k) <> ": " <> pretty(v, i2) end)
     "{\n" <> Enum.join(body, ",\n") <> "\n" <> ind <> "}"
   end
+
   defp pretty([], _), do: "[]"
+
   defp pretty(l, ind) when is_list(l) do
     if Enum.all?(l, &(not is_map(&1) and not is_list(&1))) do
       JSON.encode!(l)
@@ -114,6 +131,7 @@ defmodule Mix.Tasks.Polianka.Gen do
       "[\n" <> Enum.map_join(l, ",\n", &(i2 <> pretty(&1, i2))) <> "\n" <> ind <> "]"
     end
   end
+
   defp pretty(x, _), do: JSON.encode!(x)
 
   defp generated(catalog, op_meta, proto, def_names, hash, drop) do

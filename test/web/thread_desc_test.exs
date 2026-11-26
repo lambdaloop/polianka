@@ -27,7 +27,9 @@ defmodule PoliankaWeb.TopicLive.ThreadDescTest do
   end
 
   test "parse_out splits the title line from the description" do
-    assert {"Overview thread freshness", "Threads now refresh."} = ThreadDesc.parse_out("TITLE: Overview thread freshness.\nThreads now refresh.")
+    assert {"Overview thread freshness", "Threads now refresh."} =
+             ThreadDesc.parse_out("TITLE: Overview thread freshness.\nThreads now refresh.")
+
     assert {nil, "Just text here."} = ThreadDesc.parse_out("Just text here.")
     assert nil == ThreadDesc.parse_out("  ")
   end

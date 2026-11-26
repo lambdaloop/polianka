@@ -49,10 +49,17 @@ defmodule Polianka.Worktrees.Migrate do
     base = %{path: t.path, branch: t.branch, to_path: to_path, to_branch: to_branch}
 
     cond do
-      merged?(repo, main, t.branch) and clean?(t) -> Map.merge(base, %{action: :remove, reason: "landed and clean"})
-      MapSet.member?(taken, to_path) or File.exists?(to_path) -> Map.merge(base, %{action: :skip, reason: "#{to_path} exists"})
-      branch?(repo, to_branch) -> Map.merge(base, %{action: :skip, reason: "branch #{to_branch} exists"})
-      true -> Map.merge(base, %{action: :move, reason: "unlanded or dirty work is kept"})
+      merged?(repo, main, t.branch) and clean?(t) ->
+        Map.merge(base, %{action: :remove, reason: "landed and clean"})
+
+      MapSet.member?(taken, to_path) or File.exists?(to_path) ->
+        Map.merge(base, %{action: :skip, reason: "#{to_path} exists"})
+
+      branch?(repo, to_branch) ->
+        Map.merge(base, %{action: :skip, reason: "branch #{to_branch} exists"})
+
+      true ->
+        Map.merge(base, %{action: :move, reason: "unlanded or dirty work is kept"})
     end
   end
 
@@ -89,11 +96,14 @@ defmodule Polianka.Worktrees.Migrate do
   end
 
   defp merged?(_repo, nil, _branch), do: false
-  defp merged?(repo, main, branch), do: match?({:ok, _}, Git.run(repo, ["merge-base", "--is-ancestor", branch, main], lock: false))
+
+  defp merged?(repo, main, branch),
+    do: match?({:ok, _}, Git.run(repo, ["merge-base", "--is-ancestor", branch, main], lock: false))
 
   defp clean?(t) do
     not File.exists?(t.path) or match?({:ok, ""}, Git.run(t.path, ["status", "--porcelain"], lock: false))
   end
 
-  defp branch?(repo, b), do: match?({:ok, _}, Git.run(repo, ["rev-parse", "--verify", "-q", "refs/heads/" <> b], lock: false))
+  defp branch?(repo, b),
+    do: match?({:ok, _}, Git.run(repo, ["rev-parse", "--verify", "-q", "refs/heads/" <> b], lock: false))
 end

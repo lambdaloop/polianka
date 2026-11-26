@@ -41,8 +41,12 @@ defmodule Polianka.ProjectRoots do
 
   @doc "Approved root paths from topic settings (Lili's entries only, valid paths only)."
   def paths(settings) when is_map(settings) do
-    for e <- List.wrap(settings["project_roots"]), is_map(e), e["by"] == "human",
-        {:ok, p} <- [validate(e["path"])], uniq: true, do: p
+    for e <- List.wrap(settings["project_roots"]),
+        is_map(e),
+        e["by"] == "human",
+        {:ok, p} <- [validate(e["path"])],
+        uniq: true,
+        do: p
   end
 
   def paths(_), do: []
@@ -50,16 +54,29 @@ defmodule Polianka.ProjectRoots do
   @doc "A path Lili may approve as a root: absolute, normalised, no `..`, at least 3 levels deep, not live state."
   def validate(p) when is_binary(p) do
     p = String.trim(p)
+
     cond do
-      not String.starts_with?(p, "/") -> {:error, "a root is an absolute path"}
-      PathSafe.dotdot?(p) or String.contains?(p, ["*", "?", "[", "{"]) -> {:error, "no .. or wildcards in a root"}
+      not String.starts_with?(p, "/") ->
+        {:error, "a root is an absolute path"}
+
+      PathSafe.dotdot?(p) or String.contains?(p, ["*", "?", "[", "{"]) ->
+        {:error, "no .. or wildcards in a root"}
+
       true ->
         n = Path.expand(p)
+
         cond do
-          length(Path.split(n)) < 4 -> {:error, "#{n} is too wide for a project root"}
-          n == Path.expand(System.user_home() || "/nonexistent") -> {:error, "the home folder is too wide for a project root"}
-          blocked?(n) or Enum.any?(blocklist(), &PathSafe.under?(&1, n)) -> {:error, "#{n} holds live state (core.db, auth, builds): never a project root"}
-          true -> {:ok, n}
+          length(Path.split(n)) < 4 ->
+            {:error, "#{n} is too wide for a project root"}
+
+          n == Path.expand(System.user_home() || "/nonexistent") ->
+            {:error, "the home folder is too wide for a project root"}
+
+          blocked?(n) or Enum.any?(blocklist(), &PathSafe.under?(&1, n)) ->
+            {:error, "#{n} holds live state (core.db, auth, builds): never a project root"}
+
+          true ->
+            {:ok, n}
         end
     end
   end
@@ -91,6 +108,7 @@ defmodule Polianka.ProjectRoots do
   def glob_dir(g, base) do
     lit = g |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
     lit = String.replace_prefix(lit, "./", "")
+
     cond do
       PathSafe.dotdot?(g) -> nil
       String.starts_with?(lit, "/") -> Path.expand(lit)
@@ -113,15 +131,29 @@ defmodule Polianka.ProjectRoots do
     writes = List.wrap(add["write"])
     commit = add["commit"] == true or opts[:commit] == true
     wt_only = writes != [] and Enum.all?(writes, &worktree_dir?(glob_dir(&1, base), roots, base))
+
     cond do
-      roots == [] and not wt_only -> {:error, "no approved project root"}
-      List.wrap(add["data_write"]) != [] -> {:error, "data areas stay Lili's"}
-      add["network"] not in [nil, "off"] -> {:error, "network widening stays Lili's"}
-      add["jobs"] == true or List.wrap(add["job_hosts"]) != [] -> {:error, "jobs stay Lili's"}
+      roots == [] and not wt_only ->
+        {:error, "no approved project root"}
+
+      List.wrap(add["data_write"]) != [] ->
+        {:error, "data areas stay Lili's"}
+
+      add["network"] not in [nil, "off"] ->
+        {:error, "network widening stays Lili's"}
+
+      add["jobs"] == true or List.wrap(add["job_hosts"]) != [] ->
+        {:error, "jobs stay Lili's"}
+
       (bad = Enum.reject(writes, &rooted?(glob_dir(&1, base), roots, base, commit))) != [] ->
-        {:error, "#{hd(bad)} is outside the approved project roots#{if git?(glob_dir(hd(bad), base)), do: " (git internals need commit)", else: ""}"}
-      roots == [] -> {:ok, "inside the topic's worktree dirs"}
-      true -> {:ok, "inside approved project roots #{Enum.join(roots, ", ")}"}
+        {:error,
+         "#{hd(bad)} is outside the approved project roots#{if git?(glob_dir(hd(bad), base)), do: " (git internals need commit)", else: ""}"}
+
+      roots == [] ->
+        {:ok, "inside the topic's worktree dirs"}
+
+      true ->
+        {:ok, "inside approved project roots #{Enum.join(roots, ", ")}"}
     end
   end
 
@@ -133,18 +165,22 @@ defmodule Polianka.ProjectRoots do
 
   @doc "`dir` is inside a root (git internals only with `commit`) or a topic worktree dir."
   def rooted?(dir, roots, base, commit \\ true)
+
   def rooted?(dir, roots, base, commit) when is_binary(dir) do
     worktree_dir?(dir, roots, base) or (inside?(dir, roots) and (commit or not git?(dir)))
   end
+
   def rooted?(_, _, _, _), do: false
 
   @doc "Worktree dirs: `<root>/dev/worktrees/**` of each root and `<base>/dev/worktrees/**` of the topic folder."
   def worktree_dir?(dir, roots, base) when is_binary(dir) do
     b = if is_binary(base) and String.starts_with?(base, "/"), do: [Path.expand(base)], else: []
     wts = Enum.map(roots ++ b, &Path.join(&1, "dev/worktrees"))
+
     not PathSafe.dotdot?(dir) and String.starts_with?(dir, "/") and not blocked?(Path.expand(dir)) and
       Enum.any?(wts, &PathSafe.under?(Path.expand(dir), &1))
   end
+
   def worktree_dir?(_, _, _), do: false
 
   defp git?(dir) when is_binary(dir), do: Regex.match?(~r{(^|/)\.git(/|$)}, dir)
@@ -155,6 +191,7 @@ defmodule Polianka.ProjectRoots do
   @doc "Live state a root never covers. Uses `Polianka.Access.blocked?/1` when that module exists."
   def blocked?(p) when is_binary(p) do
     mod = Polianka.Access
+
     if Code.ensure_loaded?(mod) and function_exported?(mod, :blocked?, 1) do
       apply(mod, :blocked?, [p]) == true
     else
@@ -168,7 +205,13 @@ defmodule Polianka.ProjectRoots do
   def blocklist do
     home = System.user_home() || "/nonexistent"
     data = Polianka.Config.get(:live_data_dir)
-    [data, Path.join(home, ".jcode/builds"), Path.join(home, ".local/state/polianka"), Path.join(home, ".config/systemd")]
+
+    [
+      data,
+      Path.join(home, ".jcode/builds"),
+      Path.join(home, ".local/state/polianka"),
+      Path.join(home, ".config/systemd")
+    ]
   end
 
   # ------------------------------------------------------------------ edge projection

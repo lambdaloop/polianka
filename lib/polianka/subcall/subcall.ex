@@ -46,7 +46,8 @@ defmodule Polianka.Subcall do
     end
   end
 
-  def resolve_model(_, m), do: {:error, %Error{code: :no_model, message: "sub-call model #{inspect(m)} is not available"}}
+  def resolve_model(_, m),
+    do: {:error, %Error{code: :no_model, message: "sub-call model #{inspect(m)} is not available"}}
 
   @doc "Cost in USD: the provider-reported total when present, else catalog price × tokens ($/Mtok)."
   def cost_of(model, u) do
@@ -56,6 +57,7 @@ defmodule Polianka.Subcall do
       t
     else
       c = Map.get(model, :cost) || %{}
+
       ((c[:input] || 0) * u.input + (c[:output] || 0) * u.output + (c[:cache_read] || 0) * u.cache_read +
          (c[:cache_write] || 0) * u.cache_write) / 1.0e6
     end
@@ -101,8 +103,22 @@ defmodule Polianka.Subcall do
         |> put_if(:reasoning, req[:reasoning])
         |> put_if(:temperature, req[:temperature])
 
-      attempt(1, retries, %{model: model, context: context, opts: opts, transport: transport, timeout: timeout,
-        req: req, now: now, sleep: sleep, t0: t0}, zero_usage())
+      attempt(
+        1,
+        retries,
+        %{
+          model: model,
+          context: context,
+          opts: opts,
+          transport: transport,
+          timeout: timeout,
+          req: req,
+          now: now,
+          sleep: sleep,
+          t0: t0
+        },
+        zero_usage()
+      )
     end
   end
 
@@ -132,8 +148,16 @@ defmodule Polianka.Subcall do
           fail(n, retries, c, usage, %Error{code: code, message: res[:error_message] || "sub-call #{stop}"})
         else
           {:ok,
-           %{text: text_of(res), usage: usage, cost_usd: cost_of(c.model, usage), model: label(c.model),
-             purpose: c.req[:purpose], attempts: n, latency_ms: c.now.() - c.t0, stop_reason: stop}}
+           %{
+             text: text_of(res),
+             usage: usage,
+             cost_usd: cost_of(c.model, usage),
+             model: label(c.model),
+             purpose: c.req[:purpose],
+             attempts: n,
+             latency_ms: c.now.() - c.t0,
+             stop_reason: stop
+           }}
         end
 
       {:timeout} ->
@@ -148,25 +172,30 @@ defmodule Polianka.Subcall do
     err = %{err | attempts: n, usage: usage}
 
     cond do
-      err.code == :aborted -> {:error, err}
+      err.code == :aborted ->
+        {:error, err}
+
       n <= retries ->
         c.sleep.(c.req[:retry_delay_ms] || 1000)
         attempt(n + 1, retries, c, usage)
-      true -> {:error, err}
+
+      true ->
+        {:error, err}
     end
   end
 
   # The transport runs in its own process so a hung HTTP client can be killed at the deadline.
   defp once(c) do
-    task = Task.async(fn ->
-      try do
-        c.transport.(c.model, c.context, c.opts)
-      rescue
-        e -> {:error, Exception.message(e)}
-      catch
-        k, v -> {:error, "#{k}: #{inspect(v)}"}
-      end
-    end)
+    task =
+      Task.async(fn ->
+        try do
+          c.transport.(c.model, c.context, c.opts)
+        rescue
+          e -> {:error, Exception.message(e)}
+        catch
+          k, v -> {:error, "#{k}: #{inspect(v)}"}
+        end
+      end)
 
     case Task.yield(task, c.timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, {:ok, res}} when is_map(res) -> {:ok, res}
@@ -179,7 +208,10 @@ defmodule Polianka.Subcall do
   end
 
   defp text_of(%{content: content}) when is_list(content),
-    do: content |> Enum.filter(&(to_string(&1[:type] || &1["type"]) == "text")) |> Enum.map_join("", &(&1[:text] || &1["text"] || ""))
+    do:
+      content
+      |> Enum.filter(&(to_string(&1[:type] || &1["type"]) == "text"))
+      |> Enum.map_join("", &(&1[:text] || &1["text"] || ""))
 
   defp text_of(%{text: t}) when is_binary(t), do: t
   defp text_of(_), do: ""
@@ -234,19 +266,35 @@ defmodule Polianka.Subcall do
     c = :binary.at(src, i)
 
     cond do
-      in_str and esc -> scan(src, start, i + 1, depth, true, false)
-      in_str and c == ?\\ -> scan(src, start, i + 1, depth, true, true)
-      in_str and c == ?" -> scan(src, start, i + 1, depth, false, false)
-      in_str -> scan(src, start, i + 1, depth, true, false)
-      c == ?" -> scan(src, start, i + 1, depth, true, false)
-      c == ?{ -> scan(src, start, i + 1, depth + 1, false, false)
+      in_str and esc ->
+        scan(src, start, i + 1, depth, true, false)
+
+      in_str and c == ?\\ ->
+        scan(src, start, i + 1, depth, true, true)
+
+      in_str and c == ?" ->
+        scan(src, start, i + 1, depth, false, false)
+
+      in_str ->
+        scan(src, start, i + 1, depth, true, false)
+
+      c == ?" ->
+        scan(src, start, i + 1, depth, true, false)
+
+      c == ?{ ->
+        scan(src, start, i + 1, depth + 1, false, false)
+
       c == ?} and depth == 1 ->
         case JSON.decode(binary_part(src, start, i + 1 - start)) do
           {:ok, v} -> {:ok, v}
           {:error, e} -> {:error, "bad JSON: #{inspect(e)}"}
         end
-      c == ?} -> scan(src, start, i + 1, depth - 1, false, false)
-      true -> scan(src, start, i + 1, depth, false, false)
+
+      c == ?} ->
+        scan(src, start, i + 1, depth - 1, false, false)
+
+      true ->
+        scan(src, start, i + 1, depth, false, false)
     end
   end
 

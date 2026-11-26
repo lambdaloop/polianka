@@ -10,11 +10,25 @@ defmodule Polianka.Session.Server.Connect do
   alias Polianka.Session.Server.{Delivery, Fanout, History, Msg, Persist, Resume, Retry, ToolSetup, Turns}
 
   def connect_args(d) do
-    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: H.binary(d.jcode_bin), jsid: d.jsid,
-      client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
-      owner_token: Server.owner_token(d.home), sandbox: d.sandbox, resume_after: Map.get(d, :jcode_seq), ping: Acks.v2?(d),
+    %{
+      id: d.id,
+      home: d.home,
+      run: d.run,
+      cwd: d.cwd,
+      jcode_bin: H.binary(d.jcode_bin),
+      jsid: d.jsid,
+      client: d.client,
+      policy: d.policy,
+      role: d.role,
+      deadline: now() + d.connect_ms - 500,
+      connect_ms: d.connect_ms,
+      owner_token: Server.owner_token(d.home),
+      sandbox: d.sandbox,
+      resume_after: Map.get(d, :jcode_seq),
+      ping: Acks.v2?(d),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (H.stale_sandbox/1)
-      respec: to_string(d.role) not in ["manager", "root"]}
+      respec: to_string(d.role) not in ["manager", "root"]
+    }
   end
 
   @doc """
@@ -24,12 +38,23 @@ defmodule Polianka.Session.Server.Connect do
   """
   def sandbox_input(opts) do
     case opts[:sandbox] do
-      %{} = m -> m
-      false -> nil
+      %{} = m ->
+        m
+
+      false ->
+        nil
+
       v when v == true or v == nil ->
         if v == true or Polianka.Sandbox.Session.enabled?() do
-          Polianka.Sandbox.Session.input(id: opts[:id], access: opts[:access], repo: opts[:repo], cwd: opts[:cwd],
-            home: opts[:home], run: opts[:run], git_repos: opts[:git_repos])
+          Polianka.Sandbox.Session.input(
+            id: opts[:id],
+            access: opts[:access],
+            repo: opts[:repo],
+            cwd: opts[:cwd],
+            home: opts[:home],
+            run: opts[:run],
+            git_repos: opts[:git_repos]
+          )
         end
     end
   end
@@ -41,9 +66,19 @@ defmodule Polianka.Session.Server.Connect do
         # the daemon is up: the handshake gets its own full window, not what the launch left over
         if is_pid(owner), do: send(owner, {:connect_step, :daemon})
         deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
-        opts = [socket: H.api_socket(a.run), deadline: deadline, jsid: a.jsid, cwd: a.cwd,
-                tools: ToolSetup.tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
-                prev_tools: ToolSetup.read_tools(a.home, a.id), resume_after: a[:resume_after]]
+
+        opts = [
+          socket: H.api_socket(a.run),
+          deadline: deadline,
+          jsid: a.jsid,
+          cwd: a.cwd,
+          tools: ToolSetup.tools(a.policy, a[:role], a[:sandbox] != nil),
+          owner_token: a.owner_token,
+          client: a.client,
+          prev_tools: ToolSetup.read_tools(a.home, a.id),
+          resume_after: a[:resume_after]
+        ]
+
         with {:ok, sock, info} <- H.handshake(opts),
              :ok <- ToolSetup.tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
@@ -51,7 +86,9 @@ defmodule Polianka.Session.Server.Connect do
           _ = owner
           {:ok, sock, info, how}
         end
-      err -> {:error, {:daemon, err}}
+
+      err ->
+        {:error, {:daemon, err}}
     end
   catch
     kind, why -> {:error, {:daemon, {kind, why}}}
@@ -69,6 +106,7 @@ defmodule Polianka.Session.Server.Connect do
       MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
         not live_swarm?(d) and H.child_procs(d.run) == []
     end
+
     # a kernel, background job or server the session started still runs in this daemon: keep it
     if d.jsid != nil and H.stale_binary?(d.run, bin) and quiet.() do
       Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
@@ -112,6 +150,7 @@ defmodule Polianka.Session.Server.Connect do
 
   def topic_folder(cwd) do
     dir = Path.expand(cwd)
+
     cond do
       File.regular?(Path.join([dir, ".pi", "hub.json"])) -> dir
       Path.dirname(dir) == dir -> nil
@@ -125,7 +164,11 @@ defmodule Polianka.Session.Server.Connect do
     t0 = Process.get(:connect_t0, t)
     {daemon_ms, hs_ms} = if step == :daemon, do: {t - t0, now() - t}, else: {now() - t0, 0}
     lvl = if now() - t0 > 2_000, do: :warning, else: :info
-    Logger.log(lvl, "session #{id}: connected in #{now() - t0} ms (daemon #{daemon_ms}, handshake #{hs_ms}, #{inspect(how)})")
+
+    Logger.log(
+      lvl,
+      "session #{id}: connected in #{now() - t0} ms (daemon #{daemon_ms}, handshake #{hs_ms}, #{inspect(how)})"
+    )
   end
 
   def connected(d, info, how) do
@@ -133,7 +176,12 @@ defmodule Polianka.Session.Server.Connect do
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
     was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
     saved = Persist.read_state(d) || %{}
-    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0) |> Map.put(:resumed_from_error, nil)
+
+    d =
+      %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0}
+      |> Map.put(:errored_attempts, 0)
+      |> Map.put(:resumed_from_error, nil)
+
     log_attach(d, info, how, saved)
     d = relaunch_notes(d, info, how, saved)
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
@@ -148,11 +196,21 @@ defmodule Polianka.Session.Server.Connect do
 
   defp log_attach(d, info, how, saved) do
     if Map.get(info, :sent_tools), do: ToolSetup.write_tools(d.home, d.id, info.sent_tools)
-    if Map.get(info, :rebound_prev), do: Logger.info("session #{d.id}: busy reattach took tools back with the previous config; new config after the turn")
+
+    if Map.get(info, :rebound_prev),
+      do:
+        Logger.info(
+          "session #{d.id}: busy reattach took tools back with the previous config; new config after the turn"
+        )
+
     if why = Map.get(info, :rebind_failed) do
-      Logger.error("session #{d.id}: busy reattach could not take the tools back (#{why}); hub tools fail until the turn ends, then the config is applied again")
+      Logger.error(
+        "session #{d.id}: busy reattach could not take the tools back (#{why}); hub tools fail until the turn ends, then the config is applied again"
+      )
+
       Metrics.event(d.id, :tools_rebind_failed, %{why: why})
     end
+
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
     log_connected(d.id, how)
   end
@@ -161,11 +219,25 @@ defmodule Polianka.Session.Server.Connect do
     # daemon died with a turn in flight: that turn is lost, say so once. An intended relaunch (an
     # access grant) is not a failure: the resume note below continues the turn.
     relaunch = if is_binary(saved["relaunch"]), do: saved["relaunch"]
-    if relaunch, do: Logger.info("session #{d.id}: relaunched on purpose (#{relaunch}); resuming#{if saved["working"], do: " the cut turn", else: ""}")
+
+    if relaunch,
+      do:
+        Logger.info(
+          "session #{d.id}: relaunched on purpose (#{relaunch}); resuming#{if saved["working"], do: " the cut turn", else: ""}"
+        )
+
     d = d |> Map.put(:relaunch, nil) |> Acks.connected(info)
-    d = if Resume.lost_turn?(saved, how),
-          do: Fanout.fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
-          else: d
+
+    d =
+      if Resume.lost_turn?(saved, how),
+        do:
+          Fanout.fanout(d, %{
+            "ev" => "turn_failed",
+            "reason" => "daemon restarted",
+            "id" => "#{info.jsid}:turn_failed:#{d.turns}"
+          }),
+        else: d
+
     d = if how == :launched and saved["jsid"] != nil, do: Resume.queue_resume(d, saved), else: d
     d = if how in [:launched, :respec], do: Turns.lost_notice(d, H.take_lost_note(d.run)), else: d
     # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
@@ -180,8 +252,14 @@ defmodule Polianka.Session.Server.Connect do
     d = if Map.get(d, :inflight, []) != [] and (how == :launched or not busy), do: Msg.recover_inputs(d), else: d
     # R13: one recovery note for watchers
     if saved["jsid"] != nil and saved["clean"] != true,
-          do: Fanout.fanout(d, %{"ev" => "recovery_briefing", "daemon" => to_string(how), "interrupted" => saved["interrupted"],
-                          "inflight" => length(Map.get(d, :inflight, [])), "id" => "#{info.jsid}:recovery:#{d.turns}"}),
-          else: d
+      do:
+        Fanout.fanout(d, %{
+          "ev" => "recovery_briefing",
+          "daemon" => to_string(how),
+          "interrupted" => saved["interrupted"],
+          "inflight" => length(Map.get(d, :inflight, [])),
+          "id" => "#{info.jsid}:recovery:#{d.turns}"
+        }),
+      else: d
   end
 end

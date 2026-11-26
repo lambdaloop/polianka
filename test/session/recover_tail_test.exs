@@ -15,31 +15,49 @@ defmodule Polianka.Session.RecoverTailTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, id: id, h: h, home: home, run: run, base: base}
   end
 
   # a wait that succeeds returns at once; the bound only matters on a loaded machine
   defp wait(f, ms \\ 30_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
 
-  test "unacknowledged inputs are sent again after a relaunch, without reading the jcode history", %{id: id, h: h, home: home, run: run, base: base} do
+  test "unacknowledged inputs are sent again after a relaunch, without reading the jcode history", %{
+    id: id,
+    h: h,
+    home: home,
+    run: run,
+    base: base
+  } do
     state = %{"id" => id, "jsid" => "fake-1", "inflight" => [%{"text" => "first ask"}, %{"text" => "second ask"}]}
     File.write!(Path.join(home, "polianka-session.#{id}.json"), JSON.encode!(state))
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> reqs(h, "send_message") != [] end)
     wait(fn -> Server.info(id).status == :idle and length(reqs(h, "send_message")) == 2 end)
     assert reqs(h, "peek_session") == [] and reqs(h, "get_history") == []
-    assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) |> Enum.map(&String.replace(&1, ~r/^\[Lili · [^\]]*\]\n/, "")) == ["first ask", "second ask"]
+
+    assert for(%{"content" => c} <- reqs(h, "send_message"), do: c)
+           |> Enum.map(&String.replace(&1, ~r/^\[Lili · [^\]]*\]\n/, "")) == ["first ask", "second ask"]
   end
 end

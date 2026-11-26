@@ -78,7 +78,10 @@ defmodule Polianka.Replay.WatchWakesReplayTest do
           left = length(WakeRows.load(cfg))
           assert left == 0, "#{topic}: #{left} wake rows still open"
           assert wakes == Enum.uniq(wakes), "#{topic}: a wake was sent twice"
-          assert length(wakes) >= length(owners), "#{topic}: #{length(wakes)} wakes for #{length(owners)} owners with open rows"
+
+          assert length(wakes) >= length(owners),
+                 "#{topic}: #{length(wakes)} wakes for #{length(owners)} owners with open rows"
+
           delivered = length(wakes)
 
           %{

@@ -33,7 +33,13 @@ defmodule PoliankaWeb.Actions.Review do
   @spec keep_assumption(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def keep_assumption(lid, opts \\ []) do
     with {:ok, t} <- Cmd.ledger_target(lid, opts),
-         do: Cmd.ledger_cmd(t["topic"], "append", Map.merge(%{"kind" => "status", "target" => lid, "op" => "confirm"}, Cmd.by_human()), opts)
+         do:
+           Cmd.ledger_cmd(
+             t["topic"],
+             "append",
+             Map.merge(%{"kind" => "status", "target" => lid, "op" => "confirm"}, Cmd.by_human()),
+             opts
+           )
   end
 
   @doc "Override an assumption (TS /override): an agreement superseding it, from `option:` (its id) or `text:`. Needs `topic:`."
@@ -55,9 +61,18 @@ defmodule PoliankaWeb.Actions.Review do
       else
         text = String.slice(text, 0, 300)
 
-        e = %{"kind" => "entry", "type" => "agreement", "topic" => t["topic"], "text" => text, "supersedes" => lid,
-              "status" => "active", "links" => [%{"kind" => "ledger", "ref" => lid}],
-              "fields" => %{"decision" => text, "decided_by" => "human", "option" => opt}} |> Map.merge(Cmd.by_human())
+        e =
+          %{
+            "kind" => "entry",
+            "type" => "agreement",
+            "topic" => t["topic"],
+            "text" => text,
+            "supersedes" => lid,
+            "status" => "active",
+            "links" => [%{"kind" => "ledger", "ref" => lid}],
+            "fields" => %{"decision" => text, "decided_by" => "human", "option" => opt}
+          }
+          |> Map.merge(Cmd.by_human())
 
         Cmd.ledger_cmd(t["topic"], "supersede", e, opts)
       end
@@ -76,10 +91,23 @@ defmodule PoliankaWeb.Actions.Review do
         f = Cmd.fields(t)
         f = if t["type"] == "policy" and Map.has_key?(f, "verbatim"), do: Map.put(f, "verbatim", text), else: f
 
-        e = %{"kind" => "entry", "type" => t["type"], "topic" => t["topic"], "text" => text,
-              "body" => if(opts[:body] != nil, do: opts[:body], else: t["body"]), "tags" => Cmd.dec(t["tags"]) || [],
-              "links" => Cmd.dec(t["links"]) || [], "thread" => t["thread"], "scope" => Cmd.dec(t["scope"]), "fields" => f,
-              "supersedes" => eid, "supersede_reason" => Cmd.blank(opts[:reason]), "status" => "active"} |> Map.merge(Cmd.by_human())
+        e =
+          %{
+            "kind" => "entry",
+            "type" => t["type"],
+            "topic" => t["topic"],
+            "text" => text,
+            "body" => if(opts[:body] != nil, do: opts[:body], else: t["body"]),
+            "tags" => Cmd.dec(t["tags"]) || [],
+            "links" => Cmd.dec(t["links"]) || [],
+            "thread" => t["thread"],
+            "scope" => Cmd.dec(t["scope"]),
+            "fields" => f,
+            "supersedes" => eid,
+            "supersede_reason" => Cmd.blank(opts[:reason]),
+            "status" => "active"
+          }
+          |> Map.merge(Cmd.by_human())
 
         Cmd.ledger_cmd(t["topic"], "supersede", e, opts)
       end
@@ -105,13 +133,20 @@ defmodule PoliankaWeb.Actions.Review do
     with {:ok, t} <- Cmd.ledger_target(pid, opts) do
       if Cmd.fields(t)["role"] == "grant" or t["role"] == "grant",
         do: Cmd.root_cmd(t["topic"], "grant", %{"op" => "revoke", "policy" => pid}, opts),
-        else: Cmd.ledger_cmd(t["topic"], "revert", %{"kind" => "status", "target" => pid, "op" => "revert", "note" => Cmd.blank(opts[:note])}, opts)
+        else:
+          Cmd.ledger_cmd(
+            t["topic"],
+            "revert",
+            %{"kind" => "status", "target" => pid, "op" => "revert", "note" => Cmd.blank(opts[:note])},
+            opts
+          )
     end
   end
 
   @doc "Reset a guard group (TS /api/topics/{tid}/guards/{group}/reset): `watch_ctl {guard, op: reset_guard}` to the root."
   @spec reset_guard(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
-  def reset_guard(tid, group, opts \\ []), do: Cmd.root_cmd(tid, "watch_ctl", %{"guard" => group, "op" => "reset_guard"}, opts)
+  def reset_guard(tid, group, opts \\ []),
+    do: Cmd.root_cmd(tid, "watch_ctl", %{"guard" => group, "op" => "reset_guard"}, opts)
 
   @doc "Resolve an intent (TS /api/intents/{iid}/resolve): verdict happened | did_not_happen | unknown; to its owner, else the root. Needs `topic:`."
   @spec resolve_intent(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
@@ -119,7 +154,14 @@ defmodule PoliankaWeb.Actions.Review do
     with {:ok, tid} <- Cmd.need_topic(opts), {:ok, i} <- Cmd.find_row(tid, "intents", iid, opts) do
       if verdict in ~w(happened did_not_happen unknown) do
         with {:ok, node} <- Cmd.owner_or_root(tid, i["node"], opts),
-             do: Cmd.cmd(tid, node, "intent_resolve", %{"intent" => iid, "verdict" => verdict, "note" => opts[:note] || ""}, opts)
+             do:
+               Cmd.cmd(
+                 tid,
+                 node,
+                 "intent_resolve",
+                 %{"intent" => iid, "verdict" => verdict, "note" => opts[:note] || ""},
+                 opts
+               )
       else
         {:error, {:bad_arg, "verdict must be happened|did_not_happen|unknown"}}
       end
@@ -133,13 +175,27 @@ defmodule PoliankaWeb.Actions.Review do
     type = Cmd.blank(opts[:type]) || "fact"
 
     cond do
-      text == "" or String.length(text) > 300 -> {:error, {:bad_arg, "text must be 1–300 chars (move detail to body)"}}
-      type not in @ledger_types -> {:error, {:bad_arg, "type must be " <> Enum.join(@ledger_types, "|")}}
+      text == "" or String.length(text) > 300 ->
+        {:error, {:bad_arg, "text must be 1–300 chars (move detail to body)"}}
+
+      type not in @ledger_types ->
+        {:error, {:bad_arg, "type must be " <> Enum.join(@ledger_types, "|")}}
+
       true ->
         f = if type == "policy", do: %{"effect" => "prefer", "match" => %{}}, else: %{}
 
-        e = %{"kind" => "entry", "type" => type, "topic" => tid, "text" => text, "body" => Cmd.blank(opts[:body]), "tags" => [],
-              "status" => "active", "fields" => f} |> Map.merge(Cmd.by_human())
+        e =
+          %{
+            "kind" => "entry",
+            "type" => type,
+            "topic" => tid,
+            "text" => text,
+            "body" => Cmd.blank(opts[:body]),
+            "tags" => [],
+            "status" => "active",
+            "fields" => f
+          }
+          |> Map.merge(Cmd.by_human())
 
         Cmd.ledger_cmd(tid, "append", e, opts)
     end
@@ -154,11 +210,16 @@ defmodule PoliankaWeb.Actions.Review do
   @spec edit_watch(String.t(), map, keyword) :: PoliankaWeb.Actions.cmd_result()
   def edit_watch(wid, patch, opts \\ []) when is_map(patch) do
     p = for {k, v} <- patch, k in ~w(every timeout max_runtime), v = Cmd.blank(v), into: %{}, do: {k, v}
-    if p == %{}, do: {:error, {:bad_arg, "nothing to change"}}, else: watch_ctl(wid, %{"op" => "edit", "patch" => p}, opts)
+
+    if p == %{},
+      do: {:error, {:bad_arg, "nothing to change"}},
+      else: watch_ctl(wid, %{"op" => "edit", "patch" => p}, opts)
   end
 
   defp watch_ctl(wid, args, opts) do
-    with {:ok, tid} <- Cmd.need_topic(opts), {:ok, ws} <- Read.table(tid, "watches", opts), {:ok, root} <- Cmd.root_of(tid, opts) do
+    with {:ok, tid} <- Cmd.need_topic(opts),
+         {:ok, ws} <- Read.table(tid, "watches", opts),
+         {:ok, root} <- Cmd.root_of(tid, opts) do
       owner = Enum.find_value(ws, &(&1["id"] == wid && &1["owner"])) || root
       Cmd.cmd(tid, owner, "watch_ctl", Map.put(args, "watch", wid), opts)
     end
@@ -169,13 +230,23 @@ defmodule PoliankaWeb.Actions.Review do
   def continue_inbox(iid, opts \\ []) do
     with {:ok, tid} <- Cmd.need_topic(opts), {:ok, it} <- Cmd.find_row(tid, "inbox_items", iid, opts) do
       cond do
-        it["source_type"] != "turn_error" or not is_binary(it["node"]) -> {:error, {:bad_arg, "not a stopped turn"}}
-        it["state"] != "open" -> {:error, {:refused, "the session already carried on; nothing was sent"}}
+        it["source_type"] != "turn_error" or not is_binary(it["node"]) ->
+          {:error, {:bad_arg, "not a stopped turn"}}
+
+        it["state"] != "open" ->
+          {:error, {:refused, "the session already carried on; nothing was sent"}}
+
         true ->
           label = Cmd.blank(it["takeaway"]) || "an error"
           text = :io_lib.format(@continue_text, [label]) |> IO.iodata_to_binary()
-          Cmd.cmd(tid, it["node"], "rpc", %{"rpc" => %{"type" => "follow_up", "message" => text}},
-            Keyword.put(opts, :idem_key, "continue:#{iid}:#{it["node"]}"))
+
+          Cmd.cmd(
+            tid,
+            it["node"],
+            "rpc",
+            %{"rpc" => %{"type" => "follow_up", "message" => text}},
+            Keyword.put(opts, :idem_key, "continue:#{iid}:#{it["node"]}")
+          )
       end
     end
   end
@@ -186,7 +257,11 @@ defmodule PoliankaWeb.Actions.Review do
     with {:ok, tid} <- Cmd.need_topic(opts), {:ok, it} <- Cmd.find_row(tid, "inbox_items", iid, opts) do
       if it["source_type"] == "ask" and it["state"] == "open",
         do: {:error, {:refused, "open asks can be snoozed but not dismissed"}},
-        else: (PoliankaWeb.InboxLive.Human.dismiss(iid); {:ok, iid})
+        else:
+          (
+            PoliankaWeb.InboxLive.Human.dismiss(iid)
+            {:ok, iid}
+          )
     end
   end
 
@@ -197,7 +272,11 @@ defmodule PoliankaWeb.Actions.Review do
 
     with {:ok, tid} <- Cmd.need_topic(opts), {:ok, _} <- Cmd.find_row(tid, "inbox_items", iid, opts) do
       if is_number(h) and h > 0,
-        do: (PoliankaWeb.InboxLive.Human.snooze(iid, System.os_time(:second) + round(h * 3600)); {:ok, iid}),
+        do:
+          (
+            PoliankaWeb.InboxLive.Human.snooze(iid, System.os_time(:second) + round(h * 3600))
+            {:ok, iid}
+          ),
         else: {:error, {:bad_arg, "hours must be a positive number"}}
     end
   end

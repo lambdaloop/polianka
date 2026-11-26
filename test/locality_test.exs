@@ -5,13 +5,26 @@ defmodule Polianka.LocalityTest do
   alias Polianka.EdgeLink.{Core, Client}
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_locality_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :locality_topic_store
-    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
-    Application.put_env(:polianka, Polianka.Topic, store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+
+    start_supervised!(
+      {Polianka.EventStore,
+       path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore,
+      store_name: store,
+      projection: Polianka.Projection,
+      blobs: Polianka.Blobs
+    )
+
     on_exit(fn -> File.rm_rf(dir) end)
     %{store: store, dir: dir}
   end
@@ -22,7 +35,12 @@ defmodule Polianka.LocalityTest do
   end
 
   defp topic do
-    {:ok, r} = Topic.create("Locality #{System.unique_integer([:positive])}", host: "edge-a", command: fn _, _, _ -> {:ok, "pending"} end)
+    {:ok, r} =
+      Topic.create("Locality #{System.unique_integer([:positive])}",
+        host: "edge-a",
+        command: fn _, _, _ -> {:ok, "pending"} end
+      )
+
     r
   end
 
@@ -32,26 +50,54 @@ defmodule Polianka.LocalityTest do
     Polianka.Topic.HostAuth.reload()
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: Process.whereis(ctx.store))
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)
+
+    {:ok, web} =
+      Bandit.start_link(
+        plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]},
+        port: 0,
+        ip: :loopback,
+        startup_log: false
+      )
+
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     name = :"cl_#{System.unique_integer([:positive])}"
-    {:ok, pid} = Client.start_link(name: name, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1",
-                                   db: Path.join(ctx.dir, "edge-#{name}.db"), ping_ms: 200, dead_ms: 1_000, backoff_ms: 50, backoff_max_ms: 300)
+
+    {:ok, pid} =
+      Client.start_link(
+        name: name,
+        url: "ws://127.0.0.1:#{port}/ws/edge",
+        token: "tok1",
+        edge: "edge1",
+        db: Path.join(ctx.dir, "edge-#{name}.db"),
+        ping_ms: 200,
+        dead_ms: 1_000,
+        backoff_ms: 50,
+        backoff_max_ms: 300
+      )
+
     Process.unlink(pid)
+
     on_exit(fn ->
       if Process.alive?(pid), do: GenServer.stop(pid)
       Polianka.Config.delete_test(:ext_hosts)
       Polianka.Topic.HostAuth.reload()
     end)
+
     wait(fn -> Client.status(name).up end)
     name
   end
 
   defp wait(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); wait(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        wait(f, ms - 20)
     end
   end
 

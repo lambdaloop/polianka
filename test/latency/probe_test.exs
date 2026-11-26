@@ -27,11 +27,18 @@ defmodule Polianka.Latency.ProbeTest do
     n = String.to_integer(System.get_env("LAT_SESSIONS", "30"))
     secs = String.to_integer(System.get_env("LAT_SECS", "4"))
     dir = Fixtures.tmp_dir!("pe_lat")
-    store = Polianka.EventStore  # Topic.Server only follows the default store channel
+    # Topic.Server only follows the default store channel
+    store = Polianka.EventStore
 
     {:ok, _} =
       start_supervised(
-        {EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 5_000},
+        {EventStore,
+         path: Path.join(dir, "core.db"),
+         name: store,
+         segment_ms: :off,
+         disk_ms: :off,
+         backup_hour: :off,
+         lock_wait: 5_000},
         id: store
       )
 
@@ -39,22 +46,40 @@ defmodule Polianka.Latency.ProbeTest do
     Application.put_env(:polianka, Polianka.Topic, cfg)
     Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     HostAuth.reload()
-    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); HostAuth.reload() end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:ext_hosts)
+      HostAuth.reload()
+    end)
 
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"lat_core_#{System.unique_integer([:positive])}"
     {:ok, _} = start_supervised({Core, name: core, store: store}, id: core)
-    {:ok, web} = Bandit.start_link(
+
+    {:ok, web} =
+      Bandit.start_link(
         plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 30_000]},
-        port: 0, ip: :loopback, startup_log: false
+        port: 0,
+        ip: :loopback,
+        startup_log: false
       )
+
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
 
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     cname = :"lat_cl_#{System.unique_integer([:positive])}"
+
     {:ok, cl} =
-      Client.start_link(name: cname, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1",
-        db: Path.join(dir, "edge.db"), ping_ms: 1_000, dead_ms: 10_000)
+      Client.start_link(
+        name: cname,
+        url: "ws://127.0.0.1:#{port}/ws/edge",
+        token: "tok1",
+        edge: "edge1",
+        db: Path.join(dir, "edge.db"),
+        ping_ms: 1_000,
+        dead_ms: 10_000
+      )
+
     Process.unlink(cl)
     on_exit(fn -> if Process.alive?(cl), do: GenServer.stop(cl) end)
     until(fn -> Client.status(cname).up end)
@@ -103,7 +128,13 @@ defmodule Polianka.Latency.ProbeTest do
 
     {:ok, _} =
       start_supervised(
-        {EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 5_000},
+        {EventStore,
+         path: Path.join(dir, "core.db"),
+         name: store,
+         segment_ms: :off,
+         disk_ms: :off,
+         backup_hour: :off,
+         lock_wait: 5_000},
         id: store
       )
 
@@ -162,7 +193,10 @@ defmodule Polianka.Latency.ProbeTest do
   defp loop(c, sid, topic, stop_at, k) do
     if System.monotonic_time(:millisecond) < stop_at do
       Client.publish(c, sid, topic, %{"type" => "text_delta", "payload" => %{"text" => "tok#{k} "}})
-      if rem(k, 20) == 0, do: Client.publish(c, sid, topic, %{"type" => "tool.call", "payload" => %{"name" => "bash", "n" => k}})
+
+      if rem(k, 20) == 0,
+        do: Client.publish(c, sid, topic, %{"type" => "tool.call", "payload" => %{"name" => "bash", "n" => k}})
+
       Process.sleep(50)
       loop(c, sid, topic, stop_at, k + 1)
     end
@@ -175,7 +209,9 @@ defmodule Polianka.Latency.ProbeTest do
       n
     else
       receive do
-        {:events, evs} -> Latency.mark(:liveview, evs); drain(until_ms, n + length(evs))
+        {:events, evs} ->
+          Latency.mark(:liveview, evs)
+          drain(until_ms, n + length(evs))
       after
         min(left, 500) -> if(n > 0 and left < 2_500, do: n, else: drain(until_ms, n))
       end
@@ -184,9 +220,15 @@ defmodule Polianka.Latency.ProbeTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 end

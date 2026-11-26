@@ -93,8 +93,7 @@ defmodule Polianka.Egress.Listener do
     }
 
     grants =
-      for raw <- opts.policy.grants, g = normalize_grant(Map.put_new(raw, :scope, :topic)), into: %{},
-        do: {g.id, g}
+      for raw <- opts.policy.grants, g = normalize_grant(Map.put_new(raw, :scope, :topic)), into: %{}, do: {g.id, g}
 
     me = self()
     acceptor = spawn_link(fn -> accept_loop(ls, me) end)

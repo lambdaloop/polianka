@@ -49,9 +49,18 @@ defmodule Polianka.Tools.Worktree.Trees do
           name = String.replace_prefix(t.branch, prefix, "")
           info = Map.get(owners, real(t.path)) || %{}
 
-          %{"name" => name, "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => info["session"],
-            "purpose" => info["purpose"], "created_at" => info["created"], "base_commit" => nil,
-            "landed" => MapSet.member?(merged, t.branch), "prunable" => t.prunable}
+          %{
+            "name" => name,
+            "path" => t.path,
+            "branch" => t.branch,
+            "repo" => repo,
+            "owner" => info["session"],
+            "purpose" => info["purpose"],
+            "created_at" => info["created"],
+            "base_commit" => nil,
+            "landed" => MapSet.member?(merged, t.branch),
+            "prunable" => t.prunable
+          }
         end
 
       {repo, rows, all}
@@ -90,8 +99,11 @@ defmodule Polianka.Tools.Worktree.Trees do
   def merged_branches(repo) do
     with m when is_binary(m) <- main_branch(repo),
          {:ok, o} <-
-           Git.run(repo, ["for-each-ref", "--merged=refs/heads/#{m}", "--format=%(refname:short)", "refs/heads/polianka/wt/"],
-             timeout: 30_000) do
+           Git.run(
+             repo,
+             ["for-each-ref", "--merged=refs/heads/#{m}", "--format=%(refname:short)", "refs/heads/polianka/wt/"],
+             timeout: 30_000
+           ) do
       MapSet.new(String.split(o, "\n", trim: true))
     else
       _ -> MapSet.new()
@@ -121,7 +133,8 @@ defmodule Polianka.Tools.Worktree.Trees do
   def must(ctx, name), do: with_base(get(ctx, name)) || not_found(ctx, name)
 
   @doc false
-  def git_must(ctx, name), do: (name != "" && with_base(get(ctx, name))) || not_found(ctx, name, " hub_git never writes main.")
+  def git_must(ctx, name),
+    do: (name != "" && with_base(get(ctx, name))) || not_found(ctx, name, " hub_git never writes main.")
 
   # the fork point of a tree: its base at create, or the merge-base with main for a tree found in git
   defp with_base(nil), do: nil
@@ -139,11 +152,19 @@ defmodule Polianka.Tools.Worktree.Trees do
   defp not_found(ctx, name, extra \\ "") do
     named = for w <- load(ctx), do: if(w["landed"], do: "#{w["name"]} (landed)", else: w["name"])
     have = if named == [], do: "none", else: Enum.join(named, ", ")
-    hint = if Enum.any?(named, &String.ends_with?(&1, "(landed)")), do: " (landed = its branch is merged into main)", else: ""
+
+    hint =
+      if Enum.any?(named, &String.ends_with?(&1, "(landed)")),
+        do: " (landed = its branch is merged into main)",
+        else: ""
+
     shown = if name == "", do: "(none)", else: name
 
-    Util.fail("not_found", "no worktree named #{shown} in this topic. Trees here: #{have}#{hint}.#{extra} " <>
-      "List them with hub_worktree{op:\"list\"}; make one with hub_worktree{op:\"create\"}.")
+    Util.fail(
+      "not_found",
+      "no worktree named #{shown} in this topic. Trees here: #{have}#{hint}.#{extra} " <>
+        "List them with hub_worktree{op:\"list\"}; make one with hub_worktree{op:\"create\"}."
+    )
   end
 
   @doc false
@@ -151,8 +172,20 @@ defmodule Polianka.Tools.Worktree.Trees do
 
   @doc false
   def payload(w, op, extra \\ %{}) do
-    Map.merge(%{"op" => op, "name" => w["name"], "path" => w["path"], "branch" => w["branch"], "base_commit" => w["base_commit"],
-      "node" => w["owner"], "purpose" => w["purpose"], "diff_lines" => w["diff_lines"] || 0, "diff_files" => w["diff_files"] || 0}, extra)
+    Map.merge(
+      %{
+        "op" => op,
+        "name" => w["name"],
+        "path" => w["path"],
+        "branch" => w["branch"],
+        "base_commit" => w["base_commit"],
+        "node" => w["owner"],
+        "purpose" => w["purpose"],
+        "diff_lines" => w["diff_lines"] || 0,
+        "diff_files" => w["diff_files"] || 0
+      },
+      extra
+    )
   end
 
   @doc false
@@ -170,7 +203,9 @@ defmodule Polianka.Tools.Worktree.Trees do
       {:ok, out} ->
         cd = String.trim(out)
         if Path.basename(cd) == ".git", do: Path.dirname(cd), else: toplevel(dir)
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
@@ -201,9 +236,24 @@ defmodule Polianka.Tools.Worktree.Trees do
     unless File.dir?(from), do: Util.fail("bad_repo", "#{from} is not a directory")
     roots = [root | Enum.map(project_roots(ctx), &real/1)]
     inside = fn p -> Enum.any?(roots, fn r -> p == r or String.starts_with?(p, r <> "/") end) end
-    unless inside.(real(from)), do: Util.fail("bad_repo", "#{from} is outside the root folder (#{root}) and the topic's approved project roots")
-    top = main_checkout(from) || Util.fail("not_a_git_repo", "#{from} is not inside a git repo; worktrees need one. Run from the repo's folder or pass repo:<dir inside the repo>")
-    unless inside.(real(top)), do: Util.fail("bad_repo", "the git repo of #{from} is #{top}, outside the root folder (#{root}) and the topic's approved project roots")
+
+    unless inside.(real(from)),
+      do: Util.fail("bad_repo", "#{from} is outside the root folder (#{root}) and the topic's approved project roots")
+
+    top =
+      main_checkout(from) ||
+        Util.fail(
+          "not_a_git_repo",
+          "#{from} is not inside a git repo; worktrees need one. Run from the repo's folder or pass repo:<dir inside the repo>"
+        )
+
+    unless inside.(real(top)),
+      do:
+        Util.fail(
+          "bad_repo",
+          "the git repo of #{from} is #{top}, outside the root folder (#{root}) and the topic's approved project roots"
+        )
+
     top
   end
 
@@ -243,15 +293,28 @@ defmodule Polianka.Tools.Worktree.Trees do
   # Never the checked-out branch: the release checkout is detached (spec rule 1).
   @doc false
   def main_branch(repo) do
-    cfg = Polianka.Config.repo(repo, :main_branch) || (case Git.code(repo, ["config", "--get", "polianka.main"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end)
-    head = case Git.code(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
-      {:ok, 0, o} -> o |> String.trim() |> String.replace_prefix("origin/", "")
-      _ -> ""
-    end
+    cfg =
+      Polianka.Config.repo(repo, :main_branch) ||
+        case Git.code(repo, ["config", "--get", "polianka.main"]) do
+          {:ok, 0, o} -> String.trim(o)
+          _ -> ""
+        end
+
+    head =
+      case Git.code(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+        {:ok, 0, o} -> o |> String.trim() |> String.replace_prefix("origin/", "")
+        _ -> ""
+      end
+
     Enum.find([cfg, head, "main", "master"], &(&1 != "" and branch_exists?(repo, &1)))
   end
 
-  defp host_name, do: (case :inet.gethostname() do {:ok, h} -> to_string(h); _ -> "" end)
+  defp host_name,
+    do:
+      (case :inet.gethostname() do
+         {:ok, h} -> to_string(h)
+         _ -> ""
+       end)
 
   @doc false
   # worktree.ts landOwnerDead: the owner is a pid on this host that no longer exists. Unreadable or
@@ -273,28 +336,51 @@ defmodule Polianka.Tools.Worktree.Trees do
   def with_land_lock(ctx, fun) do
     lock = Path.join(dev(ctx), ".land.lock")
     File.mkdir_p!(dev(ctx))
+
     take = fn ->
       case File.mkdir(lock) do
-        :ok -> Polianka.Persist.write_plain(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"); true
-        _ -> false
+        :ok ->
+          Polianka.Persist.write_plain(
+            Path.join(lock, "owner"),
+            "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"
+          )
+
+          true
+
+        _ ->
+          false
       end
     end
+
     # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
     wait = fn wait, left ->
       if take.() do
         :ok
       else
-        age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
+        age =
+          case File.stat(lock, time: :posix) do
+            {:ok, st} -> System.os_time(:second) - st.mtime
+            _ -> 0
+          end
+
         if age > 600 or land_owner_dead?(lock) do
           File.rm_rf(lock)
           if take.(), do: :ok, else: :busy
         else
-          if left <= 0, do: :busy, else: (Process.sleep(250); wait.(wait, left - 250))
+          if left <= 0,
+            do: :busy,
+            else:
+              (
+                Process.sleep(250)
+                wait.(wait, left - 250)
+              )
         end
       end
     end
+
     if wait.(wait, 180_000) == :busy,
       do: Util.fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
+
     try do
       fun.()
     after
@@ -309,8 +395,15 @@ defmodule Polianka.Tools.Worktree.Trees do
 
     kids =
       case File.ls(r) do
-        {:ok, xs} -> for d <- xs, not String.starts_with?(d, "."), d not in ["dev", "node_modules"], File.exists?(Path.join([r, d, ".git"])), do: Path.join(r, d)
-        _ -> []
+        {:ok, xs} ->
+          for d <- xs,
+              not String.starts_with?(d, "."),
+              d not in ["dev", "node_modules"],
+              File.exists?(Path.join([r, d, ".git"])),
+              do: Path.join(r, d)
+
+        _ ->
+          []
       end
 
     (running ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()

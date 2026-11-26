@@ -20,7 +20,10 @@ defmodule Mix.Tasks.Lint.Comments do
     {opts, _, _} = OptionParser.parse(args, strict: [since: :string])
     since = Keyword.get(opts, :since, "main")
 
-    hits = for {path, text} <- Polianka.Lint.Git.added_lines(since, "*.ex") ++ Polianka.Lint.Git.added_lines(since, "*.exs"), hit?(text), do: "#{path}: #{String.trim(text)}"
+    hits =
+      for {path, text} <- Polianka.Lint.Git.added_lines(since, "*.ex") ++ Polianka.Lint.Git.added_lines(since, "*.exs"),
+          hit?(text),
+          do: "#{path}: #{String.trim(text)}"
 
     for h <- hits, do: Mix.shell().info(h)
     Mix.shell().info("lint.comments: #{length(hits)} added comment line(s) narrate provenance (advisory)")

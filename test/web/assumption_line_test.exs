@@ -1,16 +1,37 @@
 defmodule PoliankaWeb.AssumptionLineTest do
   use ExUnit.Case, async: true
-    alias PoliankaWeb.Controls.SessionCards
+  alias PoliankaWeb.Controls.SessionCards
 
   defp html(a, pop) do
-    SessionCards.render(%{assumptions: [a], intents: [], done: MapSet.new(), msg: nil, other: nil, pop: pop, myself: nil, __changed__: nil})
+    SessionCards.render(%{
+      assumptions: [a],
+      intents: [],
+      done: MapSet.new(),
+      msg: nil,
+      other: nil,
+      pop: pop,
+      myself: nil,
+      __changed__: nil
+    })
     |> Phoenix.HTML.Safe.to_iodata()
     |> IO.iodata_to_binary()
   end
 
-  @a %{"id" => "L1", "type" => "assumption", "text" => "Opus — which model?",
-    "fields" => %{"chosen" => "opus", "question" => "which model?", "body" => "cost matters", "allow_free_text" => true,
-      "options" => [%{"id" => "opus", "label" => "Opus", "consequence" => "slower"}, %{"id" => "sonnet", "label" => "Sonnet"}]}}
+  @a %{
+    "id" => "L1",
+    "type" => "assumption",
+    "text" => "Opus — which model?",
+    "fields" => %{
+      "chosen" => "opus",
+      "question" => "which model?",
+      "body" => "cost matters",
+      "allow_free_text" => true,
+      "options" => [
+        %{"id" => "opus", "label" => "Opus", "consequence" => "slower"},
+        %{"id" => "sonnet", "label" => "Sonnet"}
+      ]
+    }
+  }
 
   test "an assumption made while Lili was away is one muted line with ✓, never a card" do
     h = html(@a, nil)
@@ -42,7 +63,11 @@ defmodule PoliankaWeb.AssumptionLineTest do
   end
 
   test "an assumption shows only in its session and that session's manager, named in the manager" do
-    sess = %{"c" => %{"id" => "c", "name" => "child", "parent" => "b"}, "b" => %{"id" => "b", "name" => "builder", "parent" => nil}}
+    sess = %{
+      "c" => %{"id" => "c", "name" => "child", "parent" => "b"},
+      "b" => %{"id" => "b", "name" => "builder", "parent" => nil}
+    }
+
     a = %{"by_node" => "c"}
     assert SessionCards.assumption_here?(a, "c", false, sess)
     assert SessionCards.assumption_here?(a, "b", false, sess)
@@ -63,11 +88,23 @@ defmodule PoliankaWeb.AssumptionLineTest do
   end
 
   test "an assumption kept (✓) or overridden leaves the feed; others stay" do
-    ev = fn rowid, type, p -> %{"rowid" => rowid, "type" => type, "takeaway" => "t#{rowid}", "payload" => p, "node" => "n"} end
+    ev = fn rowid, type, p ->
+      %{"rowid" => rowid, "type" => type, "takeaway" => "t#{rowid}", "payload" => p, "node" => "n"}
+    end
+
     made = &ev.(&1, "assumption.made", %{"ledger_id" => &2, "session" => "n"})
-    events = [made.(1, "L1"), made.(2, "L2"), made.(3, "L3"),
+
+    events = [
+      made.(1, "L1"),
+      made.(2, "L2"),
+      made.(3, "L3"),
       ev.(4, "ledger.appended", %{"kind" => "status", "status" => %{"target" => "L1", "op" => "confirm"}}),
-      ev.(5, "ledger.appended", %{"kind" => "entry", "entry" => %{"id" => "L9", "type" => "agreement", "supersedes" => "L2"}})]
+      ev.(5, "ledger.appended", %{
+        "kind" => "entry",
+        "entry" => %{"id" => "L9", "type" => "agreement", "supersedes" => "L2"}
+      })
+    ]
+
     d = PoliankaWeb.Read.PagesC.build(events, %{}, nil)
     texts = Enum.map(d.behavior, & &1["text"])
     assert "t3" in texts

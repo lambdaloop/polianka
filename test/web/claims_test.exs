@@ -8,24 +8,64 @@ defmodule PoliankaWeb.ClaimsTest do
     old = %{"id" => "r1", "claim" => "first", "created_at" => "2026-11-21T08:00:00Z"}
     mid = %{"id" => "r2", "claim" => "second", "created_at" => "2026-11-21T09:00:00Z"}
 
-    head = %{"id" => "r3", "claim" => "third", "created_at" => "2026-11-21T10:00:00Z", "older" => [mid, old],
-             "detail" => %{"version_kind" => "narrowed", "reason" => "only holds for 6 cameras", "title" => "Six cameras win",
-                           "limitations" => ["one rig", ""], "state" => "ruled_out"}}
+    head = %{
+      "id" => "r3",
+      "claim" => "third",
+      "created_at" => "2026-11-21T10:00:00Z",
+      "older" => [mid, old],
+      "detail" => %{
+        "version_kind" => "narrowed",
+        "reason" => "only holds for 6 cameras",
+        "title" => "Six cameras win",
+        "limitations" => ["one rig", ""],
+        "state" => "ruled_out"
+      }
+    }
 
     c = Model.claim_of(head)
     assert c.title == "Six cameras win" and c.v == 3 and c.limitations == ["one rig"]
-    assert [%{v: 1, kind: nil}, %{v: 2, kind: "revised", reason: "migrated"}, %{v: 3, kind: "narrowed", reason: "only holds for 6 cameras"}] = c.versions
+
+    assert [
+             %{v: 1, kind: nil},
+             %{v: 2, kind: "revised", reason: "migrated"},
+             %{v: 3, kind: "narrowed", reason: "only holds for 6 cameras"}
+           ] = c.versions
+
     assert c.state == "ruled_out" and c.reason == "only holds for 6 cameras"
   end
 
   defp it(id, cl, opts \\ []) do
-    %{id: id, cl: Map.merge(%{title: "t#{id}", summary: nil, method: nil, limitations: [], ruled_out: [], label: nil, state: "current", reason: nil, v: 1, versions: []}, cl),
-      imgs: opts[:imgs] || [], vids: opts[:vids] || [], thumb: opts[:thumb], key: opts[:key] || false, new: false,
-      at: "2026-11-21T10:00:00Z", status: "accepted"}
+    %{
+      id: id,
+      cl:
+        Map.merge(
+          %{
+            title: "t#{id}",
+            summary: nil,
+            method: nil,
+            limitations: [],
+            ruled_out: [],
+            label: nil,
+            state: "current",
+            reason: nil,
+            v: 1,
+            versions: []
+          },
+          cl
+        ),
+      imgs: opts[:imgs] || [],
+      vids: opts[:vids] || [],
+      thumb: opts[:thumb],
+      key: opts[:key] || false,
+      new: false,
+      at: "2026-11-21T10:00:00Z",
+      status: "accepted"
+    }
   end
 
   test "claims list: key claim with a figure shows a carousel, ruled out is struck with its reason, video does not autoplay" do
     th = %{src: "/blob/x/d/thumb480", view: "/blob/x/d/view1600", full: "/blob/x", caption: nil, video: false}
+
     cl = [
       it("k", %{title: "key one", v: 2}, key: true, thumb: th, imgs: [%{}]),
       it("o", %{title: "gone", state: "ruled_out", reason: "jitter persists"}),
@@ -46,7 +86,12 @@ defmodule PoliankaWeb.ClaimsTest do
   end
 
   test "popup figures are one carousel row of thumbnails, images then videos, each opening the lightbox" do
-    it = %{takeaway: "t", imgs: [%{"blob" => "a1", "caption" => "first"}, %{"blob" => "a2"}], vids: [%{"blob" => "v1", "caption" => "clip"}]}
+    it = %{
+      takeaway: "t",
+      imgs: [%{"blob" => "a1", "caption" => "first"}, %{"blob" => "a2"}],
+      vids: [%{"blob" => "v1", "caption" => "clip"}]
+    }
+
     html = render_component(&Components.carousel/1, it: it)
     assert html =~ ~s(class="p-car")
     assert length(Regex.scan(~r/class="pc-t/, html)) == 3

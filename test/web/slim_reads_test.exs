@@ -4,7 +4,16 @@ defmodule PoliankaWeb.SlimReadsTest do
 
   test "slim_ask keeps only the report fields and cuts answered bodies" do
     long = String.duplicate("x", 5_000)
-    a = %{"id" => "a1", "status" => "answered", "body" => long, "takeaway" => "t", "junk" => long, "answer" => %{"text" => "y"}}
+
+    a = %{
+      "id" => "a1",
+      "status" => "answered",
+      "body" => long,
+      "takeaway" => "t",
+      "junk" => long,
+      "answer" => %{"text" => "y"}
+    }
+
     s = Read.slim_ask(a)
     refute Map.has_key?(s, "junk")
     assert String.length(s["body"]) < 1_600

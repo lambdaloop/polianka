@@ -9,14 +9,31 @@ defmodule Polianka.ReducerCoverageTest do
   alias Polianka.Protocol.Upcast
 
   defp ev(type, payload, extra \\ %{}) do
-    Map.merge(%{"id" => "e_" <> Integer.to_string(System.unique_integer([:positive])), "topic" => "t_1", "seq" => nil,
-      "node" => "s_1", "gen" => 1, "ts" => "2026-11-10T00:00:00.000Z", "received_at" => "2026-11-10T00:00:00.000Z",
-      "type" => type, "class" => nil, "takeaway" => nil, "origin" => "ext", "v" => 2, "payload" => payload}, extra)
+    Map.merge(
+      %{
+        "id" => "e_" <> Integer.to_string(System.unique_integer([:positive])),
+        "topic" => "t_1",
+        "seq" => nil,
+        "node" => "s_1",
+        "gen" => 1,
+        "ts" => "2026-11-10T00:00:00.000Z",
+        "received_at" => "2026-11-10T00:00:00.000Z",
+        "type" => type,
+        "class" => nil,
+        "takeaway" => nil,
+        "origin" => "ext",
+        "v" => 2,
+        "payload" => payload
+      },
+      extra
+    )
   end
 
   defp base(settings \\ %{}) do
     Projection.new()
-    |> Projection.apply(ev("topic.hello", %{"topic" => %{"id" => "t_1", "name" => "t", "settings" => settings}, "gen" => 1}))
+    |> Projection.apply(
+      ev("topic.hello", %{"topic" => %{"id" => "t_1", "name" => "t", "settings" => settings}, "gen" => 1})
+    )
     |> Projection.apply(ev("session.spawned", %{"session" => %{"id" => "s_1", "topic" => "t_1", "name" => "w"}}))
   end
 
@@ -33,13 +50,24 @@ defmodule Polianka.ReducerCoverageTest do
       base()
       |> Projection.apply(ev("turn.started", %{}, %{"ts" => "2026-11-10T00:00:00.000Z"}))
       |> Projection.apply(ev("turn.ended", %{"quiet" => true}, %{"ts" => "2026-11-10T00:00:30.000Z"}))
+
     [q] = Projection.rows(st, "quiet_turns")
     assert q["node"] == "s_1"
     assert q["started_at"] =~ "2026-11-10T00:00:00"
   end
 
   test "ui.dialog_opened opens a dialog and an inbox item, ui.dialog_closed resolves both" do
-    st = base() |> Projection.apply(ev("ui.dialog_opened", %{"dialog_id" => "d1", "method" => "confirm", "title" => "Sure?", "remote_answerable" => true}))
+    st =
+      base()
+      |> Projection.apply(
+        ev("ui.dialog_opened", %{
+          "dialog_id" => "d1",
+          "method" => "confirm",
+          "title" => "Sure?",
+          "remote_answerable" => true
+        })
+      )
+
     assert %{"status" => "open", "method" => "confirm"} = row(st, "ui_dialogs", "dialog_id", "d1")
     assert Enum.any?(Projection.rows(st, "inbox_items"), &(&1["source_type"] == "dialog" and &1["source_id"] == "d1"))
 
@@ -61,7 +89,15 @@ defmodule Polianka.ReducerCoverageTest do
   end
 
   test "drift.flagged opens a flag only for topics with drift_flags on, drift.cleared closes it" do
-    flag = ev("drift.flagged", %{"flag_id" => "f1", "severity" => "high", "by" => "rule", "heuristics" => ["repeat_calls"], "reason" => "loop"})
+    flag =
+      ev("drift.flagged", %{
+        "flag_id" => "f1",
+        "severity" => "high",
+        "by" => "rule",
+        "heuristics" => ["repeat_calls"],
+        "reason" => "loop"
+      })
+
     off = Projection.apply(base(), flag)
     assert Projection.rows(off, "drift_flags") == []
 
@@ -90,16 +126,22 @@ defmodule Polianka.ReducerCoverageTest do
 
     test "ledger.appended: unknown link kinds become file and keep the original" do
       p = %{"entry" => %{"links" => [%{"kind" => "ref", "path" => "x"}, %{"kind" => "result"}]}}
-      assert %{"entry" => %{"links" => [%{"kind" => "file", "orig_kind" => "ref"}, %{"kind" => "result"}]}} = Upcast.upcast("ledger.appended", p, 1)
+
+      assert %{"entry" => %{"links" => [%{"kind" => "file", "orig_kind" => "ref"}, %{"kind" => "result"}]}} =
+               Upcast.upcast("ledger.appended", p, 1)
     end
 
     test "result.created: unknown attachment kinds become file" do
       p = %{"post" => %{"attachments" => [%{"kind" => "text"}, %{"kind" => "image"}]}}
-      assert %{"post" => %{"attachments" => [%{"kind" => "file", "orig_kind" => "text"}, %{"kind" => "image"}]}} = Upcast.upcast("result.created", p, 1)
+
+      assert %{"post" => %{"attachments" => [%{"kind" => "file", "orig_kind" => "text"}, %{"kind" => "image"}]}} =
+               Upcast.upcast("result.created", p, 1)
     end
 
     test "ui.dialog_opened: a custom method renders as input" do
-      assert %{"method" => "input", "orig_method" => "custom"} = Upcast.upcast("ui.dialog_opened", %{"method" => "custom"}, 1)
+      assert %{"method" => "input", "orig_method" => "custom"} =
+               Upcast.upcast("ui.dialog_opened", %{"method" => "custom"}, 1)
+
       assert %{"method" => "select"} = Upcast.upcast("ui.dialog_opened", %{"method" => "select"}, 1)
     end
 

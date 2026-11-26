@@ -7,7 +7,14 @@ defmodule Polianka.EventStore.CompactionTest do
 
   defp start(dir) do
     {:ok, pid} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     pid
   end
@@ -80,7 +87,14 @@ defmodule Polianka.EventStore.CompactionTest do
     db = Path.join(dir, "core.db")
     s = start(dir)
     big = String.duplicate("x", 3_000)
-    {:ok, _} = EventStore.append(s, "t", Enum.map(1..40, &%{"type" => "node.snapshot", "node" => "n", "payload" => %{"i" => &1, "b" => big <> "#{&1}"}}))
+
+    {:ok, _} =
+      EventStore.append(
+        s,
+        "t",
+        Enum.map(1..40, &%{"type" => "node.snapshot", "node" => "n", "payload" => %{"i" => &1, "b" => big <> "#{&1}"}})
+      )
+
     :ok = EventStore.checkpoint_put(s, "t", 40, %{})
     {:ok, _} = EventStore.export_segments(s)
     {:ok, _} = EventStore.append(s, "t", [snap("n", 41)])
@@ -89,8 +103,17 @@ defmodule Polianka.EventStore.CompactionTest do
     Polianka.EventStore.Sql.exec!(c, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM")
     Exqlite.Sqlite3.close(c)
     s = start(dir)
-    size = fn -> {:ok, [[n]]} = EventStore.pool_read(s, "SELECT page_count FROM pragma_page_count", [], 5_000); n end
-    free = fn -> {:ok, [[n]]} = EventStore.pool_read(s, "PRAGMA freelist_count", [], 5_000); n end
+
+    size = fn ->
+      {:ok, [[n]]} = EventStore.pool_read(s, "SELECT page_count FROM pragma_page_count", [], 5_000)
+      n
+    end
+
+    free = fn ->
+      {:ok, [[n]]} = EventStore.pool_read(s, "PRAGMA freelist_count", [], 5_000)
+      n
+    end
+
     before = size.()
     assert %{deleted: 39} = Compaction.run(s, EventStore.info(s).segments_dir, true)
     assert free.() == 0 and size.() < before

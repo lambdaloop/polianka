@@ -21,6 +21,7 @@ defmodule Polianka.Tools.Hub do
   @doc "Builds the events and reply of one hub tool call (the family modules under `Polianka.Tools.Hub`)."
   def build(tool, _args, _ctx) when tool in @edge_only,
     do: {:error, "#{tool}: handled on the edge (Polianka.Tools callbacks), not by core"}
+
   def build("hub_post", a, ctx), do: Ledger.hub_post(a, ctx)
   def build("hub_result", a, ctx), do: Ledger.hub_result(a, ctx)
   def build("hub_status", %ToolCall.HubStatus{} = a, ctx), do: Ledger.hub_status(a, ctx)
@@ -48,7 +49,10 @@ defmodule Polianka.Tools.Hub do
   def build("hub_list", a, ctx), do: Lifecycle.hub_list(a, ctx)
   def build("hub_view_cookie", a, ctx), do: Lifecycle.hub_view_cookie(a, ctx)
   def build("hub_access", a, ctx), do: AccessRequests.hub_access(a, ctx)
-  def build(tool, a, ctx) when tool in ~w(hub_watch hub_unwatch hub_watches intent_begin intent_end), do: WatchIntent.build(tool, a, ctx)
+
+  def build(tool, a, ctx) when tool in ~w(hub_watch hub_unwatch hub_watches intent_begin intent_end),
+    do: WatchIntent.build(tool, a, ctx)
+
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
 
   defdelegate ctx(arg1, arg2, arg3), to: Polianka.Tools.Hub.Common

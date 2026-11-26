@@ -23,14 +23,21 @@ defmodule PoliankaWeb.SessionLive.Refresh do
 
     socket
     |> refresh_node()
-    |> Transcript.apply_page(Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]), fn e -> top == nil or (g(e, :ord) || 0) > top end)
+    |> Transcript.apply_page(Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]), fn e ->
+      top == nil or (g(e, :ord) || 0) > top
+    end)
     |> Transcript.load_asks()
     |> Pending.load_cmds()
   end
 
   def on_events(socket, evs) do
     nid = socket.assigns.nid
-    mine = Enum.filter(List.wrap(evs), fn e -> n = g(e, :node) || g(e, :nid); n == nil or to_string(n) == nid end)
+
+    mine =
+      Enum.filter(List.wrap(evs), fn e ->
+        n = g(e, :node) || g(e, :nid)
+        n == nil or to_string(n) == nid
+      end)
 
     socket = if Enum.any?(List.wrap(evs), &Model.job_event?/1), do: schedule_jobs(socket), else: socket
     socket = mark_delivered(socket, mine)
@@ -52,7 +59,8 @@ defmodule PoliankaWeb.SessionLive.Refresh do
     end
   end
 
-  defp own_refresh_due(socket, fl), do: assign(socket, ev_due: true, ev_fl: Model.merge_flags(socket.assigns[:ev_fl], fl))
+  defp own_refresh_due(socket, fl),
+    do: assign(socket, ev_due: true, ev_fl: Model.merge_flags(socket.assigns[:ev_fl], fl))
 
   defp own_refresh_now(socket, fl) do
     if connected?(socket), do: Process.send_after(self(), :ev_flush, Model.ev_ms())
@@ -99,7 +107,9 @@ defmodule PoliankaWeb.SessionLive.Refresh do
   end
 
   def refresh_jobs(socket) do
-    if socket.assigns[:jobs_dlg] == nil and socket.assigns[:node] != nil, do: refresh_badge(socket), else: refresh_jobs_full(socket)
+    if socket.assigns[:jobs_dlg] == nil and socket.assigns[:node] != nil,
+      do: refresh_badge(socket),
+      else: refresh_jobs_full(socket)
   end
 
   # no dialog open: only the badge, from the slim memoized topic read (Jobs.pop reads the whole topic)
@@ -119,7 +129,10 @@ defmodule PoliankaWeb.SessionLive.Refresh do
         jb = j.badge
         jobs = (jb && jb.n) || socket.assigns[:jobs] || 0
         socket = assign(socket, jb: jb, jobs: jobs)
-        if socket.assigns[:jobs_dlg], do: assign(socket, :jobs_dlg, %{jobs: j, now: PoliankaWeb.Read.Jobs.now_s()}), else: socket
+
+        if socket.assigns[:jobs_dlg],
+          do: assign(socket, :jobs_dlg, %{jobs: j, now: PoliankaWeb.Read.Jobs.now_s()}),
+          else: socket
 
       _ ->
         socket
@@ -147,6 +160,8 @@ defmodule PoliankaWeb.SessionLive.Refresh do
 
   def info({:late, _, _}, socket), do: socket
 
-  def info({:root_asks, nid}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node), do: Transcript.load_asks(socket)
+  def info({:root_asks, nid}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
+    do: Transcript.load_asks(socket)
+
   def info({:root_asks, _}, socket), do: socket
 end

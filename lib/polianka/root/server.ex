@@ -43,7 +43,6 @@ defmodule Polianka.Root.Server do
   # TS mgrqueue groupWaitMs: what collects within 60 s wakes the manager once
   @group_wait_ms 60_000
 
-
   # ------------------------------------------------------------ API
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -68,16 +67,20 @@ defmodule Polianka.Root.Server do
   @doc "`sid` ended or was removed: nothing is owed to or by it."
   def forget(s, sid), do: GenServer.call(s, {:obl, :forget, [sid]}, @call_ms)
   @doc "`sid` waits on `targets` (session ids; spawn/hub_status waiting_on)."
-  def declare_waiting(s, sid, targets), do: GenServer.call(s, {:obl, :declare_waiting, [sid, List.wrap(targets)]}, @call_ms)
+  def declare_waiting(s, sid, targets),
+    do: GenServer.call(s, {:obl, :declare_waiting, [sid, List.wrap(targets)]}, @call_ms)
+
   @doc "Children (session maps `id status name pending_inputs run`) the overdue sweep looks at."
   def put_obligation_children(s, kids), do: put_view(s, %{"obligation_children" => Obligations.children(kids)})
   def append_ledger(s, lines), do: GenServer.call(s, {:ledger, List.wrap(lines)}, @call_ms)
   @doc "Merge prompt-view fields (topic, presence, autonomy, actions, tv, models_line, root_model ...)."
   def put_view(s, map), do: GenServer.call(s, {:view, map}, @call_ms)
+
   @doc "The root state view `Polianka.Root.PromptsRt` / `Prompts.compose/3` take; `children` from the caller's registry."
   def root_view(s, children \\ [], timeout \\ @call_ms), do: GenServer.call(s, {:root_view, children}, timeout)
   @doc "Route Lili's answer (`AskRouting.route/4`) and carry it out. ctx: children, manager_idle."
   def deliver_answer(s, ask, text, ans, ctx \\ %{}), do: GenServer.call(s, {:answer, ask, text, ans, ctx}, @call_ms)
+
   @doc """
   A session's turn ended (`outcome` done | errored | aborted, `error`, `name`, `stopped_by`, `last_text`).
   Errored: classify, schedule an auto-resume with backoff (persisted, re-armed after a restart) and
@@ -87,6 +90,7 @@ defmodule Polianka.Root.Server do
   def turn_ended(s, sid, t), do: GenServer.call(s, {:turn_ended, sid, t}, @call_ms)
   @doc "`sid` started a turn some other way: drop its pending auto-resume (keep the failure count)."
   def turn_started(s, sid), do: GenServer.cast(s, {:turn_started, sid})
+
   @doc "A child report (`session name reason takeaway next retrying`): queue a wake when it needs the manager, else drop the earlier one."
   def report(s, r), do: GenServer.call(s, {:report, r}, @call_ms)
   @doc "An action outcome (`id name status summary`) for the manager (coalesced)."
@@ -174,7 +178,8 @@ defmodule Polianka.Root.Server do
   @impl true
   def handle_cast({:turn_started, sid}, st), do: {:noreply, Calls.turn_started(sid, st)}
 
-  def handle_cast({:cmd_result, nil, frame}, st), do: {:noreply, st |> Outbox.finish_cmd(MgrCmd.result(st.tasks, frame))}
+  def handle_cast({:cmd_result, nil, frame}, st),
+    do: {:noreply, st |> Outbox.finish_cmd(MgrCmd.result(st.tasks, frame))}
 
   @impl true
   def handle_info(msg, st), do: Infos.handle(msg, st)
@@ -185,6 +190,7 @@ defmodule Polianka.Root.Server do
     _ = Latest.flush(st.wr)
     :ok
   end
+
   def terminate(_r, _st), do: :ok
 
   @impl true
@@ -194,7 +200,6 @@ defmodule Polianka.Root.Server do
     m = st |> Map.drop([:__struct__]) |> Map.put_new(:held, []) |> Map.put(:vsn, 2)
     {:ok, struct(State, m)}
   end
-
 
   @doc false
   def no_deliver(_sid, _text, _how), do: {:error, :no_deliver}

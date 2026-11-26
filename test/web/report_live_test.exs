@@ -7,10 +7,20 @@ defmodule PoliankaWeb.ReportLiveTest do
   @sha String.duplicate("ab", 32)
 
   defp raw do
-    blk = fn id, kind, body, pos -> %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => 1, "pos" => pos} end
+    blk = fn id, kind, body, pos ->
+      %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => 1, "pos" => pos}
+    end
 
     %{
-      report: %{"session" => "s1", "rev" => 3, "variant" => "full", "title" => "T", "subtitle" => "Sub", "result" => "It works", "updated_at" => "2026-11-21T10:20:00Z"},
+      report: %{
+        "session" => "s1",
+        "rev" => 3,
+        "variant" => "full",
+        "title" => "T",
+        "subtitle" => "Sub",
+        "result" => "It works",
+        "updated_at" => "2026-11-21T10:20:00Z"
+      },
       blocks: [
         blk.("now", "now", %{"doing" => "testing", "next" => "ship", "done_when" => [["a", true], ["b", false]]}, 0),
         blk.("c1", "claim", %{"text" => "X is faster", "label" => "inferred", "confidence" => "high"}, 1),
@@ -25,11 +35,42 @@ defmodule PoliankaWeb.ReportLiveTest do
       ],
       node: %{"id" => "s1", "name" => "sess", "cost_usd" => 1.5, "status" => "idle"},
       posts: [
-        %{"id" => "p1", "node" => "s1", "takeaway" => "a milestone", "text" => "body", "level" => "milestone", "created_at" => "2026-11-21T09:00:00Z"},
-        %{"id" => "p2", "node" => "s1", "takeaway" => "res post", "level" => "fyi", "created_at" => "2026-11-21T09:30:00Z"}
+        %{
+          "id" => "p1",
+          "node" => "s1",
+          "takeaway" => "a milestone",
+          "text" => "body",
+          "level" => "milestone",
+          "created_at" => "2026-11-21T09:00:00Z"
+        },
+        %{
+          "id" => "p2",
+          "node" => "s1",
+          "takeaway" => "res post",
+          "level" => "fyi",
+          "created_at" => "2026-11-21T09:30:00Z"
+        }
       ],
-      results: [%{"id" => "r1", "post" => "p2", "node" => "s1", "claim" => "key claim", "key" => 1, "status" => "accepted", "created_at" => "2026-11-21T09:30:00Z"}],
-      attachments: [%{"post" => "p1", "idx" => 0, "blob" => "sha256:" <> String.duplicate("cd", 32), "kind" => "image", "mime" => "image/png"}],
+      results: [
+        %{
+          "id" => "r1",
+          "post" => "p2",
+          "node" => "s1",
+          "claim" => "key claim",
+          "key" => 1,
+          "status" => "accepted",
+          "created_at" => "2026-11-21T09:30:00Z"
+        }
+      ],
+      attachments: [
+        %{
+          "post" => "p1",
+          "idx" => 0,
+          "blob" => "sha256:" <> String.duplicate("cd", 32),
+          "kind" => "image",
+          "mime" => "image/png"
+        }
+      ],
       revisions: [%{"rev" => 3}, %{"rev" => 2}]
     }
   end
@@ -39,7 +80,11 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert m.title == "T" and m.result == "It works" and m.rev == 3
     assert m.pinned == []
     # claims-only: the cited key result and the post with a figure are claims; the feed keeps no posts
-    assert [%{id: "r1", kind: "result", key: true, cl: %{title: "key claim", state: "current", v: 1}}, %{id: "p1", imgs: [_], cl: %{from_post: true}}] = m.cl
+    assert [
+             %{id: "r1", kind: "result", key: true, cl: %{title: "key claim", state: "current", v: 1}},
+             %{id: "p1", imgs: [_], cl: %{from_post: true}}
+           ] = m.cl
+
     assert m.feed == []
     assert m.now.n_done == 1 and m.now.doing == "testing"
     assert [%{mark: "inferred", confidence: "high"}] = m.claims
@@ -67,12 +112,21 @@ defmodule PoliankaWeb.ReportLiveTest do
   defp refute_hero(html), do: not (html =~ "f-hero")
 
   test "layout caps cards and sends the rest to the sheet" do
-    items = for i <- 1..10, do: %{id: "p#{i}", at: "2026-11-21T0#{rem(i, 10)}:00:00Z", kind: "post", level: "fyi", new: false, figures: []}
+    items =
+      for i <- 1..10,
+          do: %{
+            id: "p#{i}",
+            at: "2026-11-21T0#{rem(i, 10)}:00:00Z",
+            kind: "post",
+            level: "fyi",
+            new: false,
+            figures: []
+          }
+
     {rows, tail, any} = Components.layout(items, "cards", "all", "8")
     assert tail == 2 and any == 10 and Enum.count(rows, &elem(&1, 1)) == 8
   end
 end
-
 
 defmodule PoliankaWeb.ReportLivePopTest do
   use ExUnit.Case, async: false
@@ -84,35 +138,155 @@ defmodule PoliankaWeb.ReportLivePopTest do
   defmodule FakeRead do
     @sha String.duplicate("ab", 32)
     def report(_nid) do
-      blk = fn id, kind, body, pos -> %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => 1, "pos" => pos} end
-      figs = for i <- 1..3, do: blk.("f#{i}", "figure", %{"blob" => "sha256:" <> String.duplicate("#{i}a", 32), "caption" => "fig #{i}"}, 10 + i)
+      blk = fn id, kind, body, pos ->
+        %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => 1, "pos" => pos}
+      end
+
+      figs =
+        for i <- 1..3,
+            do:
+              blk.(
+                "f#{i}",
+                "figure",
+                %{"blob" => "sha256:" <> String.duplicate("#{i}a", 32), "caption" => "fig #{i}"},
+                10 + i
+              )
 
       {:ok,
        %{
-         report: %{"session" => "s1", "rev" => 3, "variant" => "full", "title" => "T", "updated_at" => "2026-11-21T10:20:00Z"},
-         blocks: [
-           blk.("c1", "claim", %{"text" => "X is faster", "label" => "inferred", "confidence" => "high"}, 1),
-           blk.("t1", "table", %{"title" => "nums", "columns" => ["k", "v"], "rows" => for(i <- 1..12, do: ["r#{i}", i])}, 3)
-         ] ++ figs,
+         report: %{
+           "session" => "s1",
+           "rev" => 3,
+           "variant" => "full",
+           "title" => "T",
+           "updated_at" => "2026-11-21T10:20:00Z"
+         },
+         blocks:
+           [
+             blk.("c1", "claim", %{"text" => "X is faster", "label" => "inferred", "confidence" => "high"}, 1),
+             blk.(
+               "t1",
+               "table",
+               %{"title" => "nums", "columns" => ["k", "v"], "rows" => for(i <- 1..12, do: ["r#{i}", i])},
+               3
+             )
+           ] ++ figs,
          node: %{"id" => "s1", "name" => "sess", "status" => "idle"},
          posts: [
-           %{"id" => "p1", "node" => "s1", "takeaway" => "a milestone", "text" => "milestone body", "level" => "milestone", "created_at" => "2026-11-21T09:00:00Z"},
-           %{"id" => "p3", "node" => "s1", "takeaway" => "one liner", "text" => "hidden line text", "level" => "fyi", "created_at" => "2026-11-21T08:00:00Z"},
-           %{"id" => "p2", "node" => "s1", "takeaway" => "res post", "level" => "fyi", "created_at" => "2026-11-21T09:30:00Z"},
-           %{"id" => "p4", "node" => "s1", "takeaway" => "two figs", "level" => "fyi", "created_at" => "2026-11-21T07:00:00Z"},
-           %{"id" => "p5", "node" => "s1", "takeaway" => "plain claim", "level" => "fyi", "created_at" => "2026-11-21T06:00:00Z"}
+           %{
+             "id" => "p1",
+             "node" => "s1",
+             "takeaway" => "a milestone",
+             "text" => "milestone body",
+             "level" => "milestone",
+             "created_at" => "2026-11-21T09:00:00Z"
+           },
+           %{
+             "id" => "p3",
+             "node" => "s1",
+             "takeaway" => "one liner",
+             "text" => "hidden line text",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T08:00:00Z"
+           },
+           %{
+             "id" => "p2",
+             "node" => "s1",
+             "takeaway" => "res post",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T09:30:00Z"
+           },
+           %{
+             "id" => "p4",
+             "node" => "s1",
+             "takeaway" => "two figs",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T07:00:00Z"
+           },
+           %{
+             "id" => "p5",
+             "node" => "s1",
+             "takeaway" => "plain claim",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T06:00:00Z"
+           }
          ],
-         results: [%{"id" => "r1", "post" => "p2", "node" => "s1", "claim" => "key claim", "key" => 1, "status" => "accepted", "created_at" => "2026-11-21T09:30:00Z",
-                     "confidence" => "med", "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}},
-                   %{"id" => "r2", "post" => "p5", "node" => "s1", "claim" => "plain claim", "key" => 0, "status" => "accepted", "created_at" => "2026-11-21T06:00:00Z",
-                     "confidence" => "med", "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}}],
+         results: [
+           %{
+             "id" => "r1",
+             "post" => "p2",
+             "node" => "s1",
+             "claim" => "key claim",
+             "key" => 1,
+             "status" => "accepted",
+             "created_at" => "2026-11-21T09:30:00Z",
+             "confidence" => "med",
+             "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}
+           },
+           %{
+             "id" => "r2",
+             "post" => "p5",
+             "node" => "s1",
+             "claim" => "plain claim",
+             "key" => 0,
+             "status" => "accepted",
+             "created_at" => "2026-11-21T06:00:00Z",
+             "confidence" => "med",
+             "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}
+           }
+         ],
          attachments:
-           [%{"post" => "p5", "idx" => 0, "kind" => "table", "meta" => %{"table" => %{"title" => "timings", "columns" => [%{"name" => "step"}, %{"name" => "s", "unit" => "s", "better" => "lower"}],
-                "rows" => for(i <- 1..7, do: ["step#{i}", i * 1.5])}}},
-            %{"post" => "p5", "idx" => 1, "kind" => "markdown", "blob" => "sha256:" <> String.duplicate("ee", 32), "name" => "notes.md", "bytes" => 4096},
-            %{"post" => "p5", "idx" => 2, "kind" => "file", "blob" => "sha256:" <> String.duplicate("ef", 32), "name" => "run.bin"}] ++
-           for(i <- 0..2, do: %{"post" => "p1", "idx" => i, "blob" => "sha256:" <> String.duplicate("c#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "pf#{i}"}) ++
-             for(i <- 0..1, do: %{"post" => "p4", "idx" => i, "blob" => "sha256:" <> String.duplicate("d#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "q#{i}"}),
+           [
+             %{
+               "post" => "p5",
+               "idx" => 0,
+               "kind" => "table",
+               "meta" => %{
+                 "table" => %{
+                   "title" => "timings",
+                   "columns" => [%{"name" => "step"}, %{"name" => "s", "unit" => "s", "better" => "lower"}],
+                   "rows" => for(i <- 1..7, do: ["step#{i}", i * 1.5])
+                 }
+               }
+             },
+             %{
+               "post" => "p5",
+               "idx" => 1,
+               "kind" => "markdown",
+               "blob" => "sha256:" <> String.duplicate("ee", 32),
+               "name" => "notes.md",
+               "bytes" => 4096
+             },
+             %{
+               "post" => "p5",
+               "idx" => 2,
+               "kind" => "file",
+               "blob" => "sha256:" <> String.duplicate("ef", 32),
+               "name" => "run.bin"
+             }
+           ] ++
+             for(
+               i <- 0..2,
+               do: %{
+                 "post" => "p1",
+                 "idx" => i,
+                 "blob" => "sha256:" <> String.duplicate("c#{i}", 32),
+                 "kind" => "image",
+                 "mime" => "image/png",
+                 "caption" => "pf#{i}"
+               }
+             ) ++
+             for(
+               i <- 0..1,
+               do: %{
+                 "post" => "p4",
+                 "idx" => i,
+                 "blob" => "sha256:" <> String.duplicate("d#{i}", 32),
+                 "kind" => "image",
+                 "mime" => "image/png",
+                 "caption" => "q#{i}"
+               }
+             ),
          revisions: [%{"rev" => 3}]
        }}
     end
@@ -122,8 +296,14 @@ defmodule PoliankaWeb.ReportLivePopTest do
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
 
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
@@ -232,7 +412,6 @@ defmodule PoliankaWeb.ReportLivePopTest do
   end
 end
 
-
 defmodule PoliankaWeb.ReportLiveSeenTest do
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
@@ -244,11 +423,19 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
 
   defmodule Read do
     def report(_nid) do
-      blk = fn id, kind, body, rev -> %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => rev, "pos" => 0} end
+      blk = fn id, kind, body, rev ->
+        %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => rev, "pos" => 0}
+      end
 
       {:ok,
        %{
-         report: %{"session" => "s1", "rev" => 3, "variant" => "full", "title" => "T", "updated_at" => "2026-11-21T10:20:00Z"},
+         report: %{
+           "session" => "s1",
+           "rev" => 3,
+           "variant" => "full",
+           "title" => "T",
+           "updated_at" => "2026-11-21T10:20:00Z"
+         },
          blocks: [
            blk.("c1", "claim", %{"text" => "old finding"}, 1),
            blk.("c2", "claim", %{"text" => "new finding", "result" => "rx", "confidence" => "high"}, 3),
@@ -258,33 +445,98 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
          node: %{"id" => "s1", "name" => "sess", "status" => "idle"},
          topic: "t1",
          posts: [
-           %{"id" => "p1", "node" => "s1", "takeaway" => "old post", "level" => "fyi", "created_at" => "2026-11-21T08:00:00Z"},
-           %{"id" => "p2", "node" => "s1", "takeaway" => "fresh post", "level" => "fyi", "created_at" => "2026-11-21T10:00:00Z"}
+           %{
+             "id" => "p1",
+             "node" => "s1",
+             "takeaway" => "old post",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T08:00:00Z"
+           },
+           %{
+             "id" => "p2",
+             "node" => "s1",
+             "takeaway" => "fresh post",
+             "level" => "fyi",
+             "created_at" => "2026-11-21T10:00:00Z"
+           }
          ],
          results: [],
-         asks: [%{"id" => "a1", "node" => "s1", "takeaway" => "Which db?", "status" => "open", "question" => "Which db?",
-                  "options" => [%{"id" => "pg", "label" => "Postgres"}], "created_at" => "2026-11-21T10:00:00Z"}],
+         asks: [
+           %{
+             "id" => "a1",
+             "node" => "s1",
+             "takeaway" => "Which db?",
+             "status" => "open",
+             "question" => "Which db?",
+             "options" => [%{"id" => "pg", "label" => "Postgres"}],
+             "created_at" => "2026-11-21T10:00:00Z"
+           }
+         ],
          revisions: [
-           %{"rev" => 2, "diff_line" => "+x1", "at" => "2026-11-21T09:00:00Z", "changed" => ["x1"],
-             "report" => %{"blocks" => [%{"id" => "x1", "kind" => "text", "md" => "old note"}, %{"id" => "gone1", "kind" => "claim", "text" => "dropped"}]}},
-           %{"rev" => 3, "diff_line" => "+c2 +d1 -gone1", "note" => "found it", "at" => "2026-11-21T10:20:00Z", "changed" => ["c2", "d1"],
-             "report" => %{"blocks" => [%{"id" => "x1", "kind" => "text", "md" => "old note"}, %{"id" => "c2", "kind" => "claim", "text" => "new finding"},
-                                        %{"id" => "d1", "kind" => "decision", "title" => "pick a db"}]}}
+           %{
+             "rev" => 2,
+             "diff_line" => "+x1",
+             "at" => "2026-11-21T09:00:00Z",
+             "changed" => ["x1"],
+             "report" => %{
+               "blocks" => [
+                 %{"id" => "x1", "kind" => "text", "md" => "old note"},
+                 %{"id" => "gone1", "kind" => "claim", "text" => "dropped"}
+               ]
+             }
+           },
+           %{
+             "rev" => 3,
+             "diff_line" => "+c2 +d1 -gone1",
+             "note" => "found it",
+             "at" => "2026-11-21T10:20:00Z",
+             "changed" => ["c2", "d1"],
+             "report" => %{
+               "blocks" => [
+                 %{"id" => "x1", "kind" => "text", "md" => "old note"},
+                 %{"id" => "c2", "kind" => "claim", "text" => "new finding"},
+                 %{"id" => "d1", "kind" => "decision", "title" => "pick a db"}
+               ]
+             }
+           }
          ]
        }}
     end
   end
 
   defmodule Acts do
-    def send(nid, text, opts), do: (Kernel.send(:report_test, {:send, nid, text, opts}); {:ok, %{}})
-    def answer_ask(aid, ans, opts), do: (Kernel.send(:report_test, {:answer, aid, ans, opts}); {:ok, %{}})
-    def review_result(rid, st, opts), do: (Kernel.send(:report_test, {:review, rid, st, opts}); {:ok, %{}})
+    def send(nid, text, opts),
+      do:
+        (
+          Kernel.send(:report_test, {:send, nid, text, opts})
+          {:ok, %{}}
+        )
+
+    def answer_ask(aid, ans, opts),
+      do:
+        (
+          Kernel.send(:report_test, {:answer, aid, ans, opts})
+          {:ok, %{}}
+        )
+
+    def review_result(rid, st, opts),
+      do:
+        (
+          Kernel.send(:report_test, {:review, rid, st, opts})
+          {:ok, %{}}
+        )
   end
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
 
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
@@ -299,14 +551,17 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     envs = [test_web_read: Read, test_web_actions: Acts, test_report_seen: Seen.Mem, report_seen_ms: 20]
     for {k, v} <- envs, do: Application.put_env(:polianka, k, v)
     Seen.Mem.reset()
+
     on_exit(fn ->
       for k <- [:test_web_read, :test_web_actions, :test_report_seen, :report_seen_ms],
           do: Application.delete_env(:polianka, k)
     end)
+
     :ok
   end
 
-  defp open(user \\ "lili"), do: live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1", "user" => user})
+  defp open(user \\ "lili"),
+    do: live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1", "user" => user})
 
   test "nothing is flagged new since a last visit (removed in 97e8e9e)" do
     {:ok, raw} = Read.report("s1")
@@ -367,12 +622,31 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
   end
 
   test "chat report card: alert tier is a primary card with thumbnail; done shows Mark complete" do
-    blocked = PoliankaWeb.ReportCard.item(%{"session" => "s9", "name" => "w", "reason" => "blocked", "takeaway" => "Stuck on auth", "at" => "2026-11-21T10:00:00Z"})
+    blocked =
+      PoliankaWeb.ReportCard.item(%{
+        "session" => "s9",
+        "name" => "w",
+        "reason" => "blocked",
+        "takeaway" => "Stuck on auth",
+        "at" => "2026-11-21T10:00:00Z"
+      })
+
     blocked = put_in(blocked.rep[:thumb], %{"blob" => "abc", "derivs" => %{"thumb480" => "abc/d/thumb480"}})
     assigns = %{it: blocked}
     html = rendered_to_string(~H'<Components.chat_item it={@it} from="w" />')
-    assert html =~ "r-alert" and html =~ "⚠" and html =~ "Stuck on auth" and html =~ "/blob/abc/d/thumb480" and html =~ "rx-menu" and html =~ "Open full report"
-    done = PoliankaWeb.ReportCard.item(%{"session" => "s9", "name" => "w", "reason" => "done", "takeaway" => "Shipped", "at" => "2026-11-21T10:00:00Z"})
+
+    assert html =~ "r-alert" and html =~ "⚠" and html =~ "Stuck on auth" and html =~ "/blob/abc/d/thumb480" and
+             html =~ "rx-menu" and html =~ "Open full report"
+
+    done =
+      PoliankaWeb.ReportCard.item(%{
+        "session" => "s9",
+        "name" => "w",
+        "reason" => "done",
+        "takeaway" => "Shipped",
+        "at" => "2026-11-21T10:00:00Z"
+      })
+
     assigns = %{it: done}
     html = rendered_to_string(~H"<Components.chat_item it={@it} />")
     assert html =~ ~s(phx-click="complete") and html =~ ~s(phx-value-node="s9") and not (html =~ "r-alert")

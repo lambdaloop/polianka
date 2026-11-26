@@ -72,20 +72,40 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def wait_up(m, sid, every, deadline) do
     cond do
-      Answers.safe_info(m, sid) != nil -> true
-      System.monotonic_time(:millisecond) > deadline -> false
-      true -> Process.sleep(every); wait_up(m, sid, every, deadline)
+      Answers.safe_info(m, sid) != nil ->
+        true
+
+      System.monotonic_time(:millisecond) > deadline ->
+        false
+
+      true ->
+        Process.sleep(every)
+        wait_up(m, sid, every, deadline)
     end
   end
 
   @doc false
   def set_access(st, sid, s, acc, widened?, c) do
     acc = keep_cwd(acc, s["access"])
-    ch = AccessApply.change(Map.put(s, "id", sid), acc, live: s["status"] in @live, widened: widened?,
-           actor: c["actor"], via: c["via"], added_before: (row(st, sid) || %{})["access_added"] || [])
+
+    ch =
+      AccessApply.change(Map.put(s, "id", sid), acc,
+        live: s["status"] in @live,
+        widened: widened?,
+        actor: c["actor"],
+        via: c["via"],
+        added_before: (row(st, sid) || %{})["access_added"] || []
+      )
+
     st = Runtime.update(st, sid, ch.fields)
     Runtime.publish(st, s, "session.access_changed", ch.event)
-    st = case ch.action do {:relaunch_when_idle, ^sid} -> restart_when_idle(st, sid); :next_start -> st end
+
+    st =
+      case ch.action do
+        {:relaunch_when_idle, ^sid} -> restart_when_idle(st, sid)
+        :next_start -> st
+      end
+
     {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => ch.event["applies"]}), st}
   end
 
@@ -116,16 +136,31 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def poll_start(server, sid, reply, deadline) do
     left = deadline - System.monotonic_time(:millisecond)
     {m, status} = Router.call(server, {:sid, sid}, {:start_view, sid}, @call_ms)
+
     cond do
-      not (Code.ensure_loaded?(m) and function_exported?(m, :resume_wait, 2)) -> reply
-      status == "failed" -> err("resume failed: the session could not be started")
-      left <= 0 -> Map.put(reply, "starting", true)
+      not (Code.ensure_loaded?(m) and function_exported?(m, :resume_wait, 2)) ->
+        reply
+
+      status == "failed" ->
+        err("resume failed: the session could not be started")
+
+      left <= 0 ->
+        Map.put(reply, "starting", true)
+
       true ->
         case m.resume_wait(sid, left) do
-          :ok -> reply
-          {:ok, :starting} -> Map.put(reply, "starting", true)
-          {:error, "session not running"} -> Process.sleep(min(200, max(left, 1))); poll_start(server, sid, reply, deadline)
-          {:error, why} -> err("resume failed: #{why}")
+          :ok ->
+            reply
+
+          {:ok, :starting} ->
+            Map.put(reply, "starting", true)
+
+          {:error, "session not running"} ->
+            Process.sleep(min(200, max(left, 1)))
+            poll_start(server, sid, reply, deadline)
+
+          {:error, why} ->
+            err("resume failed: #{why}")
         end
     end
   end
@@ -145,33 +180,45 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def start_resume(sid, s0, st, extra) do
     # H3: messages parked by an earlier failed launch are still in the session's queue and go first (released below)
     case s0 do
-      nil -> {err("resume: unknown session #{inspect(sid)}"), st}
+      nil ->
+        {err("resume: unknown session #{inspect(sid)}"), st}
+
       %{"cwd" => _} = s ->
         m = Runtime.mod(st)
         start = Runtime.start_fun(st.o)
         kick = kickoff?(s)
         st = Enum.reduce(extra, st, &Parked.park(&2, sid, &1))
+
         Runtime.run(st, fn ->
           # session setup (child home, policy, sandbox) is file work: it runs in the task, not the runtime
           opts = Launch.session_opts(st, s)
+
           r =
             case start.(Launch.with_prompt(opts, st, s)) do
               {:error, {:already_started, _}} -> m.resume(sid)
               r -> r
             end
+
           # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
           if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
           Parked.release(sid)
           r
         end)
+
         st = Runtime.update(st, sid, %{"status" => "live"})
         Runtime.publish(st, s, "session.resumed", %{"reason" => "resumed"})
         Roots.attached(st, row(st, sid))
         # a reopened or restarted manager brings its topic's children onto the current jcode build
-        st = if s["role"] in ["manager", "root"], do: st |> Stale.resume_closed(s["topic"]) |> Stale.queue_topic_stale(s["topic"]), else: st
+        st =
+          if s["role"] in ["manager", "root"],
+            do: st |> Stale.resume_closed(s["topic"]) |> Stale.queue_topic_stale(s["topic"]),
+            else: st
+
         {ok(%{"session" => sid}), st}
+
       s ->
-        {ok(%{"session" => sid}), Launch.launch(Runtime.update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
+        {ok(%{"session" => sid}),
+         Launch.launch(Runtime.update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
     end
   end
 
@@ -190,8 +237,16 @@ defmodule Polianka.Edge.Runtime.Sessions do
     inst = st1.inst
     # the command waits in the session's queue (ordered with every later message) until the launch is over
     send_live = fn s -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end
-    Answers.deliver(st1, sid(c), fn -> Polianka.Edge.LaunchWait.run(fn -> Runtime.session_row(inst, s0["id"]) end, send_live) end, on_fail: Runtime.delivery_failed(st1, s0, c, cid))
-    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
+
+    Answers.deliver(
+      st1,
+      sid(c),
+      fn -> Polianka.Edge.LaunchWait.run(fn -> Runtime.session_row(inst, s0["id"]) end, send_live) end,
+      on_fail: Runtime.delivery_failed(st1, s0, c, cid)
+    )
+
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}),
+     human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
@@ -200,15 +255,24 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
     {rn, st1} = Notes.with_notes(st, sid(c), Launch.with_prompt_refresh(st, sid(c), r))
-    case Answers.with_live(c, st1, fn s -> Answers.deliver(st1, sid(c), fn -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end, on_fail: Runtime.delivery_failed(st1, s, c, cid)) end) do
+
+    case Answers.with_live(c, st1, fn s ->
+           Answers.deliver(st1, sid(c), fn -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end,
+             on_fail: Runtime.delivery_failed(st1, s, c, cid)
+           )
+         end) do
       {%{"accepted" => true} = reply, st1} ->
         reply = busy_reply(reply, st1, sid(c))
         # a message to a busy session is shown queued, whether it steers at the next tool step or waits for
         # the turn to end: it is never silently "delivered" while it only sits in jcode's queue
         how = if reply["queued"], do: "queued"
         {reply, human_control(input_events(st1, sid(c), r, c, cid, how), sid(c), r, c)}
-      {_, _} = res when st1 != st -> put_elem(res, 1, st)
-      res -> res
+
+      {_, _} = res when st1 != st ->
+        put_elem(res, 1, st)
+
+      res ->
+        res
     end
   end
 
@@ -221,25 +285,32 @@ defmodule Polianka.Edge.Runtime.Sessions do
       %{busy: why} when is_binary(why) ->
         name = get_in(row(st, sid), ["name"]) || sid
         Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
-      _ -> reply
+
+      _ ->
+        reply
     end
   end
 
   @doc false
   def message_starts?(st, sid, r, c) do
     s = row(st, sid)
+
     is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
-      ((s["status"] in ["failed", "paused"] and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
+      ((s["status"] in ["failed", "paused"] and human_actor?(c)) or
+         (s["status"] == "paused" and s["status_reason"] == "settled"))
   end
 
   @doc false
   def start_for_message(st, sid, r, c, cid) do
     s = row(st, sid)
-    detail = cond do
-      s["status"] == "failed" -> "its host had stopped: starting it now"
-      s["status_reason"] == "settled" -> "session finished before a restart: starting it now"
-      true -> "session was stopped: resuming it with this message"
-    end
+
+    detail =
+      cond do
+        s["status"] == "failed" -> "its host had stopped: starting it now"
+        s["status_reason"] == "settled" -> "session finished before a restart: starting it now"
+        true -> "session was stopped: resuming it with this message"
+      end
+
     note_human(st, sid, r, c)
     {_, st} = do_resume(sid, s, st, [r["message"]])
     st = input_events(st, sid, r, c, cid)
@@ -277,7 +348,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
     case row(st, sid) do
       %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
         if studio?(s) and s["studio_open"] == nil and st.o[:studio] != false, do: cwd
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
@@ -291,7 +364,10 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   # a session that never ran a turn gets its task card again on restart (TS children.ts retryStart / resume)
-  def kickoff?(s), do: s["first_turn_at"] in [nil, ""] and (s["cost_usd"] || 0) == 0 and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""]
+  def kickoff?(s),
+    do:
+      s["first_turn_at"] in [nil, ""] and (s["cost_usd"] || 0) == 0 and is_map(s["spawn"]) and
+        s["spawn"]["task"] not in [nil, ""]
 
   # a session that does not answer within 250 ms counts as busy: its stop waits for the turn end (wait_idle)
   # instead of holding the runtime for the 5 s default
@@ -339,7 +415,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
     Enum.reduce(descendants(st, sid), {[], st}, fn k, {done, st} ->
       if k["status"] in @live and not is_map(k["completing"]) do
         a = %{"when" => when_, "children" => "keep", "parent_completed" => sid}
-        {r, st} = Commands.run("complete_session", Map.merge(Map.delete(c, "_defer"), %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
+
+        {r, st} =
+          Commands.run(
+            "complete_session",
+            Map.merge(Map.delete(c, "_defer"), %{"session" => k["id"], "node" => k["id"], "args" => a}),
+            st
+          )
+
         {if(r["pending"], do: done, else: done ++ [k["id"]]), st}
       else
         {done, st}
@@ -351,21 +434,37 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def finalize_stop(st, op, s, comp, reason) do
     sid = s["id"]
+
     {status, type, p} =
       if op == "kill",
         do: {"killed", "session.stopped", %{"reason" => reason || "killed"}},
         else: {"completed", "session.completed", Map.take(comp, ~w(outcome parent_completed))}
+
     st = Runtime.update(st, sid, %{"status" => status, "completing" => nil, "stopping" => true})
     # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
     if comp["quiet"] != true, do: Runtime.publish(st, s, type, p)
-    st = if op == "kill", do: st,
-           else: Notes.session_delta(st, s, "✔ #{s["name"] || sid} complete" <> if(is_binary(comp["outcome"]) and comp["outcome"] != "", do: ": " <> String.slice(comp["outcome"], 0, 300), else: ""))
+
+    st =
+      if op == "kill",
+        do: st,
+        else:
+          Notes.session_delta(
+            st,
+            s,
+            "✔ #{s["name"] || sid} complete" <>
+              if(is_binary(comp["outcome"]) and comp["outcome"] != "",
+                do: ": " <> String.slice(comp["outcome"], 0, 300),
+                else: ""
+              )
+          )
+
     # the session's watches end with it (unless registered with on_owner_end: keep)
     topic = s["topic"]
     Runtime.run(st, fn -> if hub = Hosts.watches(topic), do: Polianka.Watches.owner_ended(hub, sid, status) end)
     # the stop (terminate writes the session to disk) and the tmp cleanup run off this process; stop_done/2 follows
     me = self()
     stop = Runtime.stop_fun(st.o)
+
     Runtime.run(st, fn ->
       try do
         stop.(sid)
@@ -374,6 +473,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
         send(me, {:stop_done, sid})
       end
     end)
+
     {status, st}
   end
 
@@ -394,8 +494,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def finalize_pending(st, sid) do
     case row(st, sid) do
-      %{"completing" => %{} = comp, "status" => s0} = s when s0 in @live -> elem(finalize_stop(st, "complete_session", s, comp, nil), 1)
-      _ -> st
+      %{"completing" => %{} = comp, "status" => s0} = s when s0 in @live ->
+        elem(finalize_stop(st, "complete_session", s, comp, nil), 1)
+
+      _ ->
+        st
     end
   end
 
@@ -407,18 +510,37 @@ defmodule Polianka.Edge.Runtime.Sessions do
     human? = c["actor"] in [nil, "human", "lili"]
     s = row(st, sid)
     send_now? = r["send_now"] == true
+
     case r["type"] do
       "abort" when human? and not send_now? ->
         if match?(%{status: :working}, Answers.safe_info(Runtime.mod(st), sid)) do
-          by = reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => c["cmd_id"] || c["id"]})
-          Runtime.publish(st, s, "control.applied", %{"cmd" => by["cmd"], "op" => "abort", "node" => sid, "affected" => [sid], "initiator" => c["actor"], "stopped_by" => by})
+          by =
+            reject_nil(%{
+              "by" => "lili",
+              "via" => c["via"],
+              "at" => System.os_time(:millisecond),
+              "cmd" => c["cmd_id"] || c["id"]
+            })
+
+          Runtime.publish(st, s, "control.applied", %{
+            "cmd" => by["cmd"],
+            "op" => "abort",
+            "node" => sid,
+            "affected" => [sid],
+            "initiator" => c["actor"],
+            "stopped_by" => by
+          })
+
           Runtime.update(st, sid, %{"stopped_by" => by})
         else
           st
         end
+
       t when human? and t in ["prompt", "follow_up", "steer", nil] ->
         if s["stopped_by"], do: flush_held(Runtime.update(st, sid, %{"stopped_by" => nil}), sid), else: st
-      _ -> st
+
+      _ ->
+        st
     end
   end
 
@@ -426,13 +548,24 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def note_human(st, sid, r, c) do
     m = Runtime.mod(st)
-    if is_map(row(st, sid)) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
+
+    if is_map(row(st, sid)) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and
+         is_binary(r["message"]) and
          c["actor"] in [nil, "human", "lili"] do
       # a cast when possible: a busy session server must not stall the runtime (and every send behind it)
       cond do
-        function_exported?(m, :note_human_async, 2) -> m.note_human_async(sid, r["message"])
-        function_exported?(m, :note_human, 2) -> try do m.note_human(sid, r["message"]) catch _, _ -> :error end
-        true -> :ok
+        function_exported?(m, :note_human_async, 2) ->
+          m.note_human_async(sid, r["message"])
+
+        function_exported?(m, :note_human, 2) ->
+          try do
+            m.note_human(sid, r["message"])
+          catch
+            _, _ -> :error
+          end
+
+        true ->
+          :ok
       end
     end
   end
@@ -451,7 +584,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def input_publish(st, sid, r, c, cid, how) do
     s = row(st, sid)
-    if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
+
+    if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) &&
+         c["actor"] in [nil, "human", "lili"] do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       received = Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]})
       delivered = Map.merge(base, %{"how" => how || if(held?(st, sid), do: "held", else: r["type"] || "prompt")})
@@ -478,19 +613,36 @@ defmodule Polianka.Edge.Runtime.Sessions do
     key = if cid, do: to_string(cid)
 
     cond do
-      root == nil or s["role"] in ["manager", "root"] -> st
-      text == "" or trace_hidden?(text) -> st
-      key != nil and key in (root["trace_seen"] || []) -> st
+      root == nil or s["role"] in ["manager", "root"] ->
+        st
+
+      text == "" or trace_hidden?(text) ->
+        st
+
+      key != nil and key in (root["trace_seen"] || []) ->
+        st
+
       true ->
         name = (s["name"] || s["id"]) |> to_string() |> String.replace(~r/\s+/u, "-")
         said = if String.length(text) > @trace_chars, do: String.slice(text, 0, @trace_chars) <> "…", else: text
         line = ~s(trace: Lili → #{name} "#{said}") <> if(key, do: " [#{key}]", else: "")
         at = DateTime.utc_now() |> DateTime.to_iso8601()
-        row = %{"id" => "tr_" <> (key || Integer.to_string(System.unique_integer([:positive]))), "custom_type" => "polianka.trace", "text" => line, "ts" => at, "ref" => s["id"]}
+
+        row = %{
+          "id" => "tr_" <> (key || Integer.to_string(System.unique_integer([:positive]))),
+          "custom_type" => "polianka.trace",
+          "text" => line,
+          "ts" => at,
+          "ref" => s["id"]
+        }
+
         pub = fn -> Runtime.publish(st, root, "custom", row) end
         if is_function(st.o[:publish], 3) or st.o[:deliver] == :inline, do: pub.(), else: Runtime.background(pub)
         st = Notes.add_note(st, root["id"], "trace", line)
-        if key, do: Runtime.update(st, root["id"], %{"trace_seen" => Enum.take((root["trace_seen"] || []) ++ [key], -200)}), else: st
+
+        if key,
+          do: Runtime.update(st, root["id"], %{"trace_seen" => Enum.take((root["trace_seen"] || []) ++ [key], -200)}),
+          else: st
     end
   end
 
@@ -502,8 +654,16 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def note_named(st, mgr, text) do
     gist = text |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 140)
+
     for id <- named_children(st, mgr["topic"], mgr["id"], text),
-        do: Runtime.host_note(st, Runtime.mod(st), id, ~s([polianka] Lili said to the manager, naming you: "#{gist}"), false)
+        do:
+          Runtime.host_note(
+            st,
+            Runtime.mod(st),
+            id,
+            ~s([polianka] Lili said to the manager, naming you: "#{gist}"),
+            false
+          )
   end
 
   @doc false
@@ -513,7 +673,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 
   @doc false
-  def named_children(st, topic, mgr_id, text), do: Confirm.named_children(Map.values(rows(st)), topic, mgr_id, text, @live)
+  def named_children(st, topic, mgr_id, text),
+    do: Confirm.named_children(Map.values(rows(st)), topic, mgr_id, text, @live)
 
   @doc false
   def pause_one(st, sid, reason, c, extra) do
@@ -529,7 +690,18 @@ defmodule Polianka.Edge.Runtime.Sessions do
     from = get_in(st.autonomy, ["topics", topic])
     st = %{st | autonomy: Map.update(st.autonomy, "topics", %{topic => lv}, &Map.put(&1, topic, lv))}
     save_autonomy(st)
-    p = %{"node" => nil, "scope" => "topic", "topic" => topic, "from" => from, "to" => lv, "effective" => lv || "assume", "actor" => c["actor"], "via" => c["via"]}
+
+    p = %{
+      "node" => nil,
+      "scope" => "topic",
+      "topic" => topic,
+      "from" => from,
+      "to" => lv,
+      "effective" => lv || "assume",
+      "actor" => c["actor"],
+      "via" => c["via"]
+    }
+
     p = if why, do: Map.put(p, "why", %{"summary" => why, "by" => "human"}), else: p
     Runtime.publish(st, %{"id" => topic, "topic" => topic}, "autonomy.changed", p)
     st
@@ -539,13 +711,20 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def save_autonomy(st) do
     # the topic edge holds only its own topic's slice; the Env process merges it into the node's blob and index
-    for t <- Enum.uniq([st.topic | Autonomy.topics(st.autonomy)]), do: :ok = Env.put_autonomy(st.inst, t, Autonomy.slice(st.autonomy, t))
+    for t <- Enum.uniq([st.topic | Autonomy.topics(st.autonomy)]),
+        do: :ok = Env.put_autonomy(st.inst, t, Autonomy.slice(st.autonomy, t))
+
     :ok
   end
 
   @doc false
   def load_autonomy(db) do
-    slices = for t <- EdgeStore.kv_get(db, "autonomy_topics") || [], sl = EdgeStore.kv_get(db, Autonomy.key(t)), into: %{}, do: {t, sl}
+    slices =
+      for t <- EdgeStore.kv_get(db, "autonomy_topics") || [],
+          sl = EdgeStore.kv_get(db, Autonomy.key(t)),
+          into: %{},
+          do: {t, sl}
+
     Autonomy.merge(EdgeStore.kv_get(db, "autonomy") || %{}, slices)
   end
 
@@ -586,32 +765,60 @@ defmodule Polianka.Edge.Runtime.Sessions do
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
     s = row(st, sid)
-    Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})")
+
+    Logger.info(
+      "edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})"
+    )
+
     cond do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
       s["restart_reason"] in @stale_reasons ->
         build_every = st.o[:build_poll_ms] || 5_000
-        wait = if s["restart_reason"] in ["topic_restart", "manager_close"], do: &Stale.wait_turns/3, else: &Stale.wait_quiet/3
+
+        wait =
+          if s["restart_reason"] in ["topic_restart", "manager_close"],
+            do: &Stale.wait_turns/3,
+            else: &Stale.wait_quiet/3
 
         Runtime.run(st, fn ->
           wait.(st, sid, build_every)
           Logger.info("edge runtime: #{sid} is idle, relaunching onto the current jcode build")
           send(me, {:access_restart, sid})
         end)
+
       s["access_boundary"] == true and boundary_api?(m) ->
         cap = st.o[:boundary_wait_ms] || 30 * 60_000
+
         Runtime.run(st, fn ->
-          r = try do m.at_tool_boundary(sid, {Polianka.Edge.Runtime.Sessions, :boundary_reached, [me, sid]}) catch k, e -> Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}"); :now end
+          r =
+            try do
+              m.at_tool_boundary(sid, {Polianka.Edge.Runtime.Sessions, :boundary_reached, [me, sid]})
+            catch
+              k, e ->
+                Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}")
+                :now
+            end
+
           Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
           # a tool still running after the cap: fall back to waiting for idle, never cut it
-          if r == :pending, do: Process.send_after(me, {:access_restart_idle, sid}, cap), else: send(me, {:access_boundary_hit, sid})
+          if r == :pending,
+            do: Process.send_after(me, {:access_restart_idle, sid}, cap),
+            else: send(me, {:access_boundary_hit, sid})
         end)
+
       s["access_now"] == true and not boundary_api?(m) ->
         Runtime.run(st, fn -> send(me, {:access_restart, sid}) end)
+
       true ->
-        Runtime.run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
+        Runtime.run(st, fn ->
+          wait_idle(m, sid, every, :infinity)
+          send(me, {:access_restart, sid})
+        end)
     end
-    if s["restart_reason"] in @stale_reasons, do: Map.update(st, :stale_waiters, MapSet.new([sid]), &MapSet.put(&1, sid)), else: st
+
+    if s["restart_reason"] in @stale_reasons,
+      do: Map.update(st, :stale_waiters, MapSet.new([sid]), &MapSet.put(&1, sid)),
+      else: st
   end
 
   @doc false
@@ -627,9 +834,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
     me = self()
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
+
     if row(st, sid)["access_pending_restart"] == true do
-      Runtime.run(st, fn -> wait_no_background(m, sid, every); send(me, {:access_restart, sid}) end)
+      Runtime.run(st, fn ->
+        wait_no_background(m, sid, every)
+        send(me, {:access_restart, sid})
+      end)
     end
+
     st
   end
 
@@ -638,9 +850,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
     me = self()
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
+
     if row(st, sid)["access_pending_restart"] == true do
-      Runtime.run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
+      Runtime.run(st, fn ->
+        wait_idle(m, sid, every, :infinity)
+        send(me, {:access_restart, sid})
+      end)
     end
+
     st
   end
 
@@ -654,8 +871,17 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def wait_no_background(m, sid, every) do
     case Answers.safe_info(m, sid) do
-      %{} = i -> if background?(i), do: (Process.sleep(every); wait_no_background(m, sid, every)), else: :ok
-      _ -> :ok
+      %{} = i ->
+        if background?(i),
+          do:
+            (
+              Process.sleep(every)
+              wait_no_background(m, sid, every)
+            ),
+          else: :ok
+
+      _ ->
+        :ok
     end
   end
 
@@ -665,8 +891,15 @@ defmodule Polianka.Edge.Runtime.Sessions do
       # B63: background tasks run inside the daemon: a session running some is busy
       %{} = i ->
         if busy_info?(i) and (deadline == :infinity or System.monotonic_time(:millisecond) < deadline),
-          do: (Process.sleep(every); wait_idle(m, sid, every, deadline)), else: :ok
-      _ -> :ok
+          do:
+            (
+              Process.sleep(every)
+              wait_idle(m, sid, every, deadline)
+            ),
+          else: :ok
+
+      _ ->
+        :ok
     end
   end
 end

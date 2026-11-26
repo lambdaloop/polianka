@@ -4,8 +4,10 @@ defmodule Polianka.Root.ServerTest do
 
   setup_all do
     unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
+
     unless Process.whereis(Polianka.Commands.QueueSup),
       do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+
     :ok
   end
 
@@ -14,20 +16,35 @@ defmodule Polianka.Root.ServerTest do
     dir = Path.join(System.tmp_dir!(), "root-srv-#{System.unique_integer([:positive])}")
     # a command queue is per topic and keeps a hung send running: every test starts with a fresh one
     stop_queue()
-    on_exit(fn -> stop_queue(); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      stop_queue()
+      File.rm_rf(dir)
+    end)
+
     %{dir: dir}
   end
 
   defp stop_queue do
-    if pid = Polianka.Commands.Queue.whereis("t"), do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid)
+    if pid = Polianka.Commands.Queue.whereis("t"),
+      do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid)
   end
 
-  defp item(key, needs \\ true), do: %{"key" => key, "kind" => "report", "needs" => needs, "line" => "#{key} blocked", "item" => %{"name" => key}}
+  defp item(key, needs \\ true),
+    do: %{"key" => key, "kind" => "report", "needs" => needs, "line" => "#{key} blocked", "item" => %{"name" => key}}
 
-  defp deliver_to(pid), do: fn sid, text, how -> send(pid, {:delivered, sid, text, how}); :ok end
+  defp deliver_to(pid),
+    do: fn sid, text, how ->
+      send(pid, {:delivered, sid, text, how})
+      :ok
+    end
 
   defp start(dir, extra) do
-    {:ok, pid} = Server.start_link(Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0], extra))
+    {:ok, pid} =
+      Server.start_link(
+        Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0], extra)
+      )
+
     Process.unlink(pid)
     pid
   end
@@ -40,9 +57,19 @@ defmodule Polianka.Root.ServerTest do
 
   test "R22: overriding an assumption tells the session that made it", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
-    a = %{"id" => "L1", "type" => "assumption", "text" => "Assumed Postgres — which db", "by" => %{"node" => "kid1"},
-          "fields" => %{"meanwhile" => "wiring the schema"}}
-    ap = fn e -> send(s, {:appended, "t", [%{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => e}}]}) end
+
+    a = %{
+      "id" => "L1",
+      "type" => "assumption",
+      "text" => "Assumed Postgres — which db",
+      "by" => %{"node" => "kid1"},
+      "fields" => %{"meanwhile" => "wiring the schema"}
+    }
+
+    ap = fn e ->
+      send(s, {:appended, "t", [%{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => e}}]})
+    end
+
     ap.(a)
     ap.(%{"id" => "L2", "type" => "agreement", "text" => "use sqlite", "supersedes" => "L1"})
     assert_receive {:delivered, "kid1", text, "steer"}, 2_000
@@ -87,7 +114,9 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "a settled manager turn exports nothing to pi (jcode → pi was removed); a stray export timer is harmless", %{dir: dir} do
+  test "a settled manager turn exports nothing to pi (jcode → pi was removed); a stray export timer is harmless", %{
+    dir: dir
+  } do
     me = self()
     s = start(dir, deliver: deliver_to(me), pi_export: fn -> send(me, :exported) end, export_ms: 50)
     send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
@@ -105,7 +134,13 @@ defmodule Polianka.Root.ServerTest do
 
   test "session crash after accept: the batch is not sent again (the session keeps it), a turn confirms it", %{dir: dir} do
     me = self()
-    sub = fn "mgr" -> p = Sess.start(); send(me, {:subscribed, p}); {:ok, p} end
+
+    sub = fn "mgr" ->
+      p = Sess.start()
+      send(me, {:subscribed, p})
+      {:ok, p}
+    end
+
     s = start(dir, deliver: deliver_to(me), subscribe: sub, retry_ms: 50, idle: fn -> true end)
     assert_receive {:subscribed, p1}, 2_000
     :ok = Server.enqueue(s, item("a"))
@@ -165,7 +200,11 @@ defmodule Polianka.Root.ServerTest do
   test "killed mid-queue: the unconfirmed batch is re-sent exactly once after restart", %{dir: dir} do
     me = self()
     # first incarnation: the delivery hangs (pi never consumed it), then the server is killed
-    hang = fn sid, text, _ -> send(me, {:hung, sid, text}); Process.sleep(:infinity) end
+    hang = fn sid, text, _ ->
+      send(me, {:hung, sid, text})
+      Process.sleep(:infinity)
+    end
+
     s1 = start(dir, deliver: hang, deliver_ms: 60_000, group_wait_ms: 100)
     :ok = Server.enqueue(s1, item("a"))
     :ok = Server.enqueue(s1, item("b", false))
@@ -185,6 +224,7 @@ defmodule Polianka.Root.ServerTest do
     after
       300 -> :ok
     end
+
     refute_receive {:delivered, _, _, _}, 300
     eventually(fn -> saved(dir)["inflight"] != [] and Enum.all?(saved(dir)["inflight"], & &1["accepted"]) end)
     send(s2, {:session_event, "mgr", %{"ev" => "turn_done"}})
@@ -200,12 +240,20 @@ defmodule Polianka.Root.ServerTest do
   test "a failed or timed-out delivery keeps the batch and retries", %{dir: dir} do
     me = self()
     n = :counters.new(1, [])
+
     flaky = fn sid, text, how ->
       :counters.add(n, 1, 1)
+
       case :counters.get(n, 1) do
-        1 -> throw(:boom)
-        2 -> Process.sleep(:infinity)
-        _ -> send(me, {:delivered, sid, text, how}); :ok
+        1 ->
+          throw(:boom)
+
+        2 ->
+          Process.sleep(:infinity)
+
+        _ ->
+          send(me, {:delivered, sid, text, how})
+          :ok
       end
     end
 
@@ -244,7 +292,13 @@ defmodule Polianka.Root.ServerTest do
     s = start(dir, deliver: deliver_to(self()))
     assert Server.record_wake(s, "report", "x") == 1
     :ok = Server.append_ledger(s, [%{"id" => "T1"}])
-    :ok = Server.update_obligations(s, &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-01-01T00:00:00Z", "text" => "hi"}]))
+
+    :ok =
+      Server.update_obligations(
+        s,
+        &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-01-01T00:00:00Z", "text" => "hi"}])
+      )
+
     :ok = Server.put_view(s, %{"presence" => %{"present" => true}})
     Process.exit(s, :kill)
 
@@ -259,7 +313,12 @@ defmodule Polianka.Root.ServerTest do
 
   test "C30: an unsandboxed turn is audited despite the throttle; a sandboxed one is deferred", %{dir: dir} do
     me = self()
-    sess = fn -> send(me, :audit_scan); [] end
+
+    sess = fn ->
+      send(me, :audit_scan)
+      []
+    end
+
     s = start(dir, deliver: deliver_to(me), audit: %{repo: Path.join(dir, "norepo"), sessions: sess})
     Server.turn_ended(s, "c1", %{"outcome" => "done"})
     assert_receive :audit_scan, 2_000
@@ -273,7 +332,18 @@ defmodule Polianka.Root.ServerTest do
 
   test "C32: a done turn that began a job with no watch is nudged once per run", %{dir: dir} do
     me = self()
-    ints = fn _sid -> [%{"id" => "i9", "node" => "c1", "action" => "compute_submit", "began_at" => DateTime.utc_now() |> DateTime.to_iso8601()}] end
+
+    ints = fn _sid ->
+      [
+        %{
+          "id" => "i9",
+          "node" => "c1",
+          "action" => "compute_submit",
+          "began_at" => DateTime.utc_now() |> DateTime.to_iso8601()
+        }
+      ]
+    end
+
     nudge = %{intents: ints, watches: fn _ -> [] end, send: fn sid, text -> send(me, {:nudge, sid, text}) end}
     s = start(dir, deliver: deliver_to(me), nudge: nudge)
     :ok = Server.turn_started(s, "c1")
@@ -299,15 +369,28 @@ defmodule Polianka.Root.ServerTest do
     me = self()
     s = start(dir, deliver: deliver_to(me))
     began = DateTime.utc_now() |> DateTime.to_iso8601()
-    :ok = Server.put_view(s, %{"obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
-                               "intents" => [
-                                 %{"id" => "i1", "node" => "c1", "action" => "custom", "cmd" => "ls data", "began_at" => began},
-                                 %{"id" => "i2", "node" => "c1", "action" => "submit", "cmd" => "sbatch train.sh", "began_at" => began},
-                                 %{"id" => "i3", "node" => "mgr", "action" => "publish", "cmd" => "git push", "began_at" => began}]})
+
+    :ok =
+      Server.put_view(s, %{
+        "obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
+        "intents" => [
+          %{"id" => "i1", "node" => "c1", "action" => "custom", "cmd" => "ls data", "began_at" => began},
+          %{"id" => "i2", "node" => "c1", "action" => "submit", "cmd" => "sbatch train.sh", "began_at" => began},
+          %{"id" => "i3", "node" => "mgr", "action" => "publish", "cmd" => "git push", "began_at" => began}
+        ]
+      })
+
     Process.exit(s, :kill)
     emit = fn type, node, p -> send(me, {:emit, type, node, p}) end
     s = start(dir, deliver: deliver_to(me), emit: emit)
-    for id <- ~w(i1 i2 i3), do: assert_receive({:emit, "intent.completed", _, %{"intent" => ^id, "outcome" => "unknown", "by" => "recovery"}}, 2_000)
+
+    for id <- ~w(i1 i2 i3),
+        do:
+          assert_receive(
+            {:emit, "intent.completed", _, %{"intent" => ^id, "outcome" => "unknown", "by" => "recovery"}},
+            2_000
+          )
+
     assert_receive {:delivered, "c1", wake, _}, 2_000
     assert wake =~ "intent i2"
     assert_receive {:emit, "recovery.briefing", "mgr", %{"briefing_md" => md, "in_doubt" => 3}}, 2_000
@@ -320,9 +403,19 @@ defmodule Polianka.Root.ServerTest do
   test "a restart emits recovery.briefing and tells the manager who waits on whom (R13)", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me))
-    :ok = Server.update_obligations(s, &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-01-01T00:00:00Z", "text" => "need review"}]))
-    :ok = Server.put_view(s, %{"obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
-                               "asks" => [%{"id" => "a1"}]})
+
+    :ok =
+      Server.update_obligations(
+        s,
+        &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-01-01T00:00:00Z", "text" => "need review"}])
+      )
+
+    :ok =
+      Server.put_view(s, %{
+        "obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
+        "asks" => [%{"id" => "a1"}]
+      })
+
     Process.exit(s, :kill)
     emit = fn type, node, p -> send(me, {:emit, type, node, p}) end
     s = start(dir, deliver: deliver_to(me), emit: emit)
@@ -348,15 +441,25 @@ defmodule Polianka.Root.ServerTest do
 
     assert {:manager, "ok", "steer"} = Server.deliver_answer(s, %{"id" => "a1"}, "ok", %{}, %{manager_idle: false})
     assert_receive {:delivered, "mgr", "ok", "steer"}, 1_000
-    assert {:child, "c1", _} = Server.deliver_answer(s, %{"id" => "a2", "session" => "c1"}, "yes", %{}, %{children: %{"c1" => %{}}})
+
+    assert {:child, "c1", _} =
+             Server.deliver_answer(s, %{"id" => "a2", "session" => "c1"}, "yes", %{}, %{children: %{"c1" => %{}}})
+
     assert_receive {:delivered, "c1", "yes", "follow_up"}, 1_000
+
     assert {:hold, "c2", "t\nX"} =
-             Server.deliver_answer(s, %{"id" => "a3", "session" => "c2", "gate" => %{"module" => "m"}}, "t", %{},
-               %{children: %{"c2" => %{"restart_pending" => true}}, extra: fn :module_gate, _, _ -> "X" end})
+             Server.deliver_answer(s, %{"id" => "a3", "session" => "c2", "gate" => %{"module" => "m"}}, "t", %{}, %{
+               children: %{"c2" => %{"restart_pending" => true}},
+               extra: fn :module_gate, _, _ -> "X" end
+             })
+
     # C31: with a handler, the held answer goes to the edge (the session's after-restart inputs)
     assert_receive {:handled, :hold}, 1_000
     assert Server.state(s).held == []
-    assert {:handler, :actions, _, _} = Server.deliver_answer(s, %{"id" => "a4", "irreversible_class" => "action"}, "t", %{})
+
+    assert {:handler, :actions, _, _} =
+             Server.deliver_answer(s, %{"id" => "a4", "irreversible_class" => "action"}, "t", %{})
+
     assert_receive {:handled, :actions}, 1_000
     assert {:unknown, "zz"} = Server.deliver_answer(s, %{"id" => "a5", "session" => "zz"}, "t", %{})
     GenServer.stop(s)
@@ -366,18 +469,36 @@ defmodule Polianka.Root.ServerTest do
     me = self()
     s = start(dir, deliver: deliver_to(me), extra: {__MODULE__, :extra_hook, [me]})
     ask = %{"id" => "p1", "session" => "c1", "irreversible_class" => "publish", "action" => %{"tool" => "bash"}}
-    assert {:child, "c1", "ok\nPRE"} = Server.deliver_answer(s, ask, "ok", %{"option" => "approve"}, %{children: %{"c1" => %{}}})
+
+    assert {:child, "c1", "ok\nPRE"} =
+             Server.deliver_answer(s, ask, "ok", %{"option" => "approve"}, %{children: %{"c1" => %{}}})
+
     assert_receive {:hook, :pre_approval, "p1"}
     GenServer.stop(s)
   end
 
-  def extra_hook(me, kind, ask, _ans), do: (send(me, {:hook, kind, ask["id"]}); "PRE")
+  def extra_hook(me, kind, ask, _ans),
+    do:
+      (
+        send(me, {:hook, kind, ask["id"]})
+        "PRE"
+      )
 
   test "overdue obligations owed by the manager wake it once", %{dir: dir} do
     now = 1_795_176_000_000
     s = start(dir, deliver: deliver_to(self()), now: fn -> now end, sweep_ms: 50)
-    :ok = Server.update_obligations(s, &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-11-20T11:00:00.000Z", "text" => "hello"}]))
-    :ok = Server.put_view(s, %{"obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}]})
+
+    :ok =
+      Server.update_obligations(
+        s,
+        &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-11-20T11:00:00.000Z", "text" => "hello"}])
+      )
+
+    :ok =
+      Server.put_view(s, %{
+        "obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}]
+      })
+
     assert_receive {:delivered, "mgr", text, _}, 2_000
     assert text =~ "alpha waits on you · 1h"
     refute_receive {:delivered, _, _, _}, 300
@@ -415,8 +536,13 @@ defmodule Polianka.Root.ServerTest do
   test "H13: a needs item is due after at most 10 s even with a 60 s group window; fyi waits the whole window" do
     at = "2026-01-01T00:00:00Z"
     base = Polianka.Root.Text.parse_iso_ms(at)
-    needs = MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "a", "at" => at, "needs" => true, "line" => "l"})
-    fyi = MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "b", "at" => at, "needs" => false, "line" => "l"})
+
+    needs =
+      MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "a", "at" => at, "needs" => true, "line" => "l"})
+
+    fyi =
+      MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "b", "at" => at, "needs" => false, "line" => "l"})
+
     assert MgrQueue.next_due(needs, base) == base + 10_000
     assert MgrQueue.next_due(fyi, base) == base + 60_000
     assert {false, _} = MgrQueue.flush(needs, now: base + 5_000, send: fn _ -> :ok end)
@@ -426,7 +552,9 @@ defmodule Polianka.Root.ServerTest do
 
   test "MgrQueue.flush keeps the batch when send throws or exits" do
     for bad <- [fn _ -> throw(:x) end, fn _ -> exit(:y) end, fn _ -> raise "z" end] do
-      q = MgrQueue.new() |> MgrQueue.add(%{"key" => "a", "at" => "2026-01-01T00:00:00Z", "needs" => true, "line" => "l"})
+      q =
+        MgrQueue.new() |> MgrQueue.add(%{"key" => "a", "at" => "2026-01-01T00:00:00Z", "needs" => true, "line" => "l"})
+
       assert {false, q} = MgrQueue.flush(q, now: 0, send: bad)
       assert Enum.map(q.pending, & &1["key"]) == ["a"] and q.inflight == []
     end
@@ -434,14 +562,26 @@ defmodule Polianka.Root.ServerTest do
 
   defp eventually(f, n \\ 50) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("condition not met")
-      true -> Process.sleep(40); eventually(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(40)
+        eventually(f, n - 1)
     end
   end
 
   test "a shutdown through the runtime link saves a clean marker; a crash does not", %{dir: dir} do
-    parent = spawn(fn -> receive do :never -> :ok end end)
+    parent =
+      spawn(fn ->
+        receive do
+          :never -> :ok
+        end
+      end)
+
     s = start(dir, [])
     _ = Server.state(s)
     ref = Process.monitor(s)
@@ -461,7 +601,14 @@ defmodule Polianka.Root.ServerTest do
     s = start(dir, deliver: deliver_to(self()))
     :sys.suspend(s)
     t0 = System.monotonic_time(:millisecond)
-    r = try do Server.turn_started(s, "kid1") catch :exit, why -> {:exit, why} end
+
+    r =
+      try do
+        Server.turn_started(s, "kid1")
+      catch
+        :exit, why -> {:exit, why}
+      end
+
     dt = System.monotonic_time(:millisecond) - t0
     :sys.resume(s)
     IO.puts("latency root turn_started with a busy root: #{dt} ms")
@@ -472,5 +619,4 @@ defmodule Polianka.Root.ServerTest do
     assert Map.has_key?(Map.get(:sys.get_state(s), :runs) || %{}, "kid1")
     GenServer.stop(s)
   end
-
 end

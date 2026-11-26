@@ -16,7 +16,8 @@ defmodule PoliankaWeb.Controls.AccessEditor do
   alias PoliankaWeb.Actions.Access
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, error: nil, confirm: nil, done: false, notify: nil, ask: nil, node: nil, open: false)}
+  def mount(socket),
+    do: {:ok, assign(socket, error: nil, confirm: nil, done: false, notify: nil, ask: nil, node: nil, open: false)}
 
   @impl true
   def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
@@ -29,7 +30,8 @@ defmodule PoliankaWeb.Controls.AccessEditor do
   end
 
   @impl true
-  def handle_event("toggle", _p, socket), do: {:noreply, assign(socket, open: not socket.assigns.open, error: nil, confirm: nil)}
+  def handle_event("toggle", _p, socket),
+    do: {:noreply, assign(socket, open: not socket.assigns.open, error: nil, confirm: nil)}
 
   def handle_event("save", p, socket) do
     a = socket.assigns
@@ -48,7 +50,11 @@ defmodule PoliankaWeb.Controls.AccessEditor do
     case res do
       {:ok, _} ->
         if is_pid(a.notify), do: send(a.notify, {:control_done, fun, id})
-        {:noreply, socket |> assign(done: true, open: false, error: nil, confirm: nil, acc: acc) |> PoliankaWeb.Ack.later(:done, false)}
+
+        {:noreply,
+         socket
+         |> assign(done: true, open: false, error: nil, confirm: nil, acc: acc)
+         |> PoliankaWeb.Ack.later(:done, false)}
 
       {:error, {:confirm_needed, msg, _}} ->
         {:noreply, assign(socket, confirm: msg, acc: acc, error: nil)}
@@ -61,9 +67,13 @@ defmodule PoliankaWeb.Controls.AccessEditor do
   @doc false
   def from_form(p) do
     Access.normalize(%{
-      "read" => p["read"] || "**", "write" => p["write"] || "", "data_write" => p["data_write"] || "",
-      "job_hosts" => p["job_hosts"] || "", "network" => p["network"] || "off",
-      "commit" => p["commit"] == "true", "jobs" => p["jobs"] == "true",
+      "read" => p["read"] || "**",
+      "write" => p["write"] || "",
+      "data_write" => p["data_write"] || "",
+      "job_hosts" => p["job_hosts"] || "",
+      "network" => p["network"] || "off",
+      "commit" => p["commit"] == "true",
+      "jobs" => p["jobs"] == "true",
       "notes" => p["notes"]
     })
   end
@@ -73,7 +83,13 @@ defmodule PoliankaWeb.Controls.AccessEditor do
     f["access"] || get(ask, :access) || f["proposed"]
   end
 
-  defp decode(v) when is_binary(v), do: (case JSON.decode(v) do {:ok, x} -> x; _ -> nil end)
+  defp decode(v) when is_binary(v),
+    do:
+      (case JSON.decode(v) do
+         {:ok, x} -> x
+         _ -> nil
+       end)
+
   defp decode(v), do: v
 
   defp lines(l), do: Enum.join(l || [], "\n")

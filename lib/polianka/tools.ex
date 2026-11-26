@@ -86,8 +86,11 @@ defmodule Polianka.Tools do
   defp with_catalog(ctx, name, args) when name in ["hub_spawn", "hub_send"] do
     model = if is_binary(args["model"]), do: String.trim(args["model"]), else: ""
     foreign = (args["harness"] || "jcode") != "jcode" and String.contains?(model, "/")
+
     cond do
-      model == "" or foreign or not is_function(ctx[:catalog], 0) -> {:ok, ctx}
+      model == "" or foreign or not is_function(ctx[:catalog], 0) ->
+        {:ok, ctx}
+
       true ->
         case ctx[:catalog].() do
           {:ok, [_ | _] = rows} -> {:ok, Map.put(ctx, :models, rows)}
@@ -116,9 +119,15 @@ defmodule Polianka.Tools do
     t = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
 
     cond do
-      t == "" -> {:error, "hub_note: text is required"}
-      String.length(t) > 200 -> {:error, "hub_note: text is #{String.length(t)} chars; keep it to one line of 200 or less (a finding with evidence is a hub_claim)"}
-      true -> {:ok, "hub_post", %{"takeaway" => t, "level" => "fyi"}, nil}
+      t == "" ->
+        {:error, "hub_note: text is required"}
+
+      String.length(t) > 200 ->
+        {:error,
+         "hub_note: text is #{String.length(t)} chars; keep it to one line of 200 or less (a finding with evidence is a hub_claim)"}
+
+      true ->
+        {:ok, "hub_post", %{"takeaway" => t, "level" => "fyi"}, nil}
     end
   end
 
@@ -141,7 +150,9 @@ defmodule Polianka.Tools do
       media == [] and tables == [] and not md and not metrics ->
         a = %{"takeaway" => String.slice(text, 0, 200), "level" => "fyi"}
         a = if is_binary(args["summary"]) and args["summary"] != "", do: Map.put(a, "text", args["summary"]), else: a
-        {:ok, "hub_post", a, "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim."}
+
+        {:ok, "hub_post", a,
+         "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim."}
 
       true ->
         {:ok, "hub_result", claim_result_args(args, text, media, revises, reason), nil}
@@ -153,9 +164,28 @@ defmodule Polianka.Tools do
 
     %{"claim" => text, "attachments" => media, "title" => text}
     |> Map.merge(Map.take(args, ~w(summary method limitations tables markdown metrics label confidence)))
-    |> then(&if(is_binary(revises) and revises != "", do: Map.merge(&1, %{"claim_id" => revises, "version_kind" => args["change"] || "revised", "reason" => reason}), else: &1))
-    |> then(&if(ru, do: Map.merge(&1, %{"state" => "ruled_out", "reason" => if(reason == "", do: String.slice(text, 0, 160), else: reason)}), else: &1))
-    |> then(&if(is_list(args["refs"]) and args["refs"] != [], do: Map.put(&1, "evidence", Enum.map(args["refs"], fn r -> %{"type" => "result", "ref" => to_string(r)} end)), else: &1))
+    |> then(
+      &if(is_binary(revises) and revises != "",
+        do: Map.merge(&1, %{"claim_id" => revises, "version_kind" => args["change"] || "revised", "reason" => reason}),
+        else: &1
+      )
+    )
+    |> then(
+      &if(ru,
+        do:
+          Map.merge(&1, %{
+            "state" => "ruled_out",
+            "reason" => if(reason == "", do: String.slice(text, 0, 160), else: reason)
+          }),
+        else: &1
+      )
+    )
+    |> then(
+      &if(is_list(args["refs"]) and args["refs"] != [],
+        do: Map.put(&1, "evidence", Enum.map(args["refs"], fn r -> %{"type" => "result", "ref" => to_string(r)} end)),
+        else: &1
+      )
+    )
   end
 
   defp add_hint({:ok, %{"text" => t} = r}, hint) when is_binary(hint), do: {:ok, %{r | "text" => t <> " " <> hint}}
@@ -199,7 +229,10 @@ defmodule Polianka.Tools do
   defp route(ctx, "hub_watch", args, req), do: route_watch(ctx, args, req)
   defp route(%{watches: hub}, "hub_watches", args, _req) when hub != nil, do: route_watches(hub, args)
   defp route(%{actions: srv} = ctx, "hub_action", args, req) when srv != nil, do: route_action(srv, ctx, args, req)
-  defp route(%{actions: srv} = ctx, "hub_action_cancel", args, _req) when srv != nil, do: route_action_cancel(srv, ctx, args)
+
+  defp route(%{actions: srv} = ctx, "hub_action_cancel", args, _req) when srv != nil,
+    do: route_action_cancel(srv, ctx, args)
+
   defp route(ctx, "hub_run_approved", args, _req), do: route_run_approved(ctx, args)
   defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
   defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix", "hub_studio"], do: route_files(ctx, name, args)
@@ -213,7 +246,16 @@ defmodule Polianka.Tools do
 
   # the topic's Watches hub on this edge (Polianka.Edge.Runtime.Hosts): register + first check
   defp route_watch_hub(hub, ctx, args, req) do
-    host(fn -> Polianka.Watches.register(hub, args, %{owner: ctx.session_id, node: ctx.session_id, tool_call: ctx[:call_id] || req["req_id"]}) end, "hub_watch")
+    host(
+      fn ->
+        Polianka.Watches.register(hub, args, %{
+          owner: ctx.session_id,
+          node: ctx.session_id,
+          tool_call: ctx[:call_id] || req["req_id"]
+        })
+      end,
+      "hub_watch"
+    )
   end
 
   defp route_watch(ctx, args, req) do
@@ -223,7 +265,10 @@ defmodule Polianka.Tools do
   defp route_watches(hub, args) do
     case args["reset_guard"] do
       g when is_binary(g) and g != "" ->
-        host(fn -> Polianka.Watches.reset_guard(hub, g, %{"kind" => "manager", "reason" => args["note"]}) end, "hub_watches")
+        host(
+          fn -> Polianka.Watches.reset_guard(hub, g, %{"kind" => "manager", "reason" => args["note"]}) end,
+          "hub_watches"
+        )
 
       _ ->
         host(fn -> {:ok, Polianka.Watches.list_text(hub), %{}} end, "hub_watches")
@@ -233,7 +278,10 @@ defmodule Polianka.Tools do
   # the topic's Actions.Server (Polianka.Edge.Runtime.Hosts); the tool call id is the
   # idempotency key, so a retried call never queues or runs twice
   defp route_action(srv, ctx, args, req) do
-    host(fn -> Polianka.Actions.Server.request(srv, ctx.session_id, args, ctx[:call_id] || req["req_id"]) end, "hub_action")
+    host(
+      fn -> Polianka.Actions.Server.request(srv, ctx.session_id, args, ctx[:call_id] || req["req_id"]) end,
+      "hub_action"
+    )
   end
 
   defp route_action_cancel(srv, ctx, args) do

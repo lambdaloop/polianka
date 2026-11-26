@@ -30,7 +30,17 @@ defmodule Polianka.Session.HarnessV2Test do
 
   defp wait(f, ms \\ 10_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    _ = Stream.repeatedly(fn -> f.() end) |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+
+    _ =
+      Stream.repeatedly(fn -> f.() end)
+      |> Enum.find(fn v ->
+        v ||
+          (
+            Process.sleep(20)
+            System.monotonic_time(:millisecond) > deadline
+          )
+      end)
+
     f.() || flunk("timed out")
   end
 
@@ -55,7 +65,8 @@ defmodule Polianka.Session.HarnessV2Test do
     wait(fn -> server_pid(id) not in [nil, pid] and status(id) == :idle end)
   end
 
-  test "restart between accepted and injected: the unacked input is resent by id and delivered once", %{id: id, h: h} = c do
+  test "restart between accepted and injected: the unacked input is resent by id and delivered once",
+       %{id: id, h: h} = c do
     boot(c)
     FakeHarness.no_inject(h, true)
     :ok = Server.send_message(id, "only once", cmd_id: "r1")
@@ -96,7 +107,15 @@ defmodule Polianka.Session.HarnessV2Test do
 
   test "a wake is acked after delivery and a repeated wake_requested never delivers twice", %{id: id, h: h} = c do
     boot(c)
-    ev = %{"ev" => "wake_requested", "session_id" => "fake-1", "wake_id" => "w1", "notification" => "wake up", "reason" => "test"}
+
+    ev = %{
+      "ev" => "wake_requested",
+      "session_id" => "fake-1",
+      "wake_id" => "w1",
+      "notification" => "wake up",
+      "reason" => "test"
+    }
+
     send(server_pid(id), {:jcode, nil, frame(ev)})
     wait(fn -> reqs(h, "wake_ack") |> Enum.any?(&(&1["wake_id"] == "w1")) end)
     assert FakeHarness.injected(h) == ["wake:w1"]
@@ -144,15 +163,32 @@ defmodule Polianka.Session.HarnessV2Test do
   test "a parked tool task sends tool_progress while it runs and its result still arrives", %{id: id, h: h, opts: opts} do
     Application.put_env(:polianka, :tool_progress_ms, 50)
     Application.put_env(:polianka, :tool_deadline_ms, 200)
+
     on_exit(fn ->
       Application.delete_env(:polianka, :tool_progress_ms)
       Application.delete_env(:polianka, :tool_deadline_ms)
     end)
+
     # scaled 1:1000 from five minutes of tool with a beat every 60 s
-    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(320); :ok end}
+    ctx = %{
+      session_id: id,
+      topic: "t1",
+      cwd: "/w",
+      outbox: fn _ ->
+        Process.sleep(320)
+        :ok
+      end
+    }
+
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
     wait(fn -> status(id) == :idle end)
-    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "p1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})})
+
+    send(
+      server_pid(id),
+      {:jcode, nil,
+       frame(%{"ev" => "tool_call", "call_id" => "p1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})}
+    )
+
     r = wait(fn -> Enum.find(reqs(h, "tool_result"), &(&1["call_id"] == "p1")) end)
     refute r["error"]
     beats = reqs(h, "tool_progress") |> Enum.filter(&(&1["call_id"] == "p1"))

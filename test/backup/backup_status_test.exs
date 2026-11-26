@@ -12,8 +12,12 @@ defmodule Polianka.BackupStatusTest do
   end
 
   defp conf(root, store, hours \\ [3, 9, 15, 21]) do
-    BackupStatus.configure(store, %{dir: root, backups_dir: Path.join(root, "backups"),
-      segments_dir: Path.join(root, "segments"), backup_hours: hours})
+    BackupStatus.configure(store, %{
+      dir: root,
+      backups_dir: Path.join(root, "backups"),
+      segments_dir: Path.join(root, "segments"),
+      backup_hours: hours
+    })
   end
 
   test "schedule gap" do
@@ -80,11 +84,28 @@ defmodule Polianka.BackupStatusTest do
 
   test "event store records segments and snapshots; health includes backup", %{root: root} do
     name = :"bk_es_#{System.unique_integer([:positive])}"
-    {:ok, pid} = Polianka.EventStore.start_link(name: name, path: Path.join(root, "db/core.db"),
-      backup_dir: root, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+
+    {:ok, pid} =
+      Polianka.EventStore.start_link(
+        name: name,
+        path: Path.join(root, "db/core.db"),
+        backup_dir: root,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil
+      )
+
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
-    ev = %{"type" => "note", "class" => "fact", "node" => "n1", "ts" => "2026-11-20T10:00:00.000Z", "payload" => %{"x" => 1}}
+
+    ev = %{
+      "type" => "note",
+      "class" => "fact",
+      "node" => "n1",
+      "ts" => "2026-11-20T10:00:00.000Z",
+      "payload" => %{"x" => 1}
+    }
+
     {:ok, _} = Polianka.EventStore.append(name, "t", [ev])
     {:ok, _} = Polianka.EventStore.export_segments(name)
     r = BackupStatus.report(name)
@@ -102,7 +123,10 @@ defmodule Polianka.BackupStatusTest do
     File.mkdir_p!(Path.join(src, "ab"))
     File.write!(Path.join([src, "ab", "cdef"]), "blob")
     name = :"bk_bm_#{System.unique_integer([:positive])}"
-    {:ok, _} = Polianka.EventStore.BlobMirror.start_link(name: name, src: src, dst: Path.join(root, "dst"), first_ms: 3_600_000)
+
+    {:ok, _} =
+      Polianka.EventStore.BlobMirror.start_link(name: name, src: src, dst: Path.join(root, "dst"), first_ms: 3_600_000)
+
     {:ok, 1, 0} = Polianka.EventStore.BlobMirror.sync(name)
     b = :persistent_term.get({BackupStatus, :blob_mirror})
     assert b.copied == 1 and b.failed == 0 and b.dst == Path.join(root, "dst")

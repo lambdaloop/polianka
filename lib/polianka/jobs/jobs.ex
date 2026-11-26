@@ -17,8 +17,23 @@ defmodule Polianka.Jobs do
     # msg_sent, resolve, jsid)
     @enforce_keys [:node, :jobs]
     defstruct [
-      :node, :home, :tmp, :emit, :on_rows, :now, :resolve, :jsid, :jobs, :live,
-      resync_ms: 10_000, tail_ms: 5_000, env: %{}, prints: %{}, reconciled_at: 0, msg_seen: %{}, msg_sent: MapSet.new()
+      :node,
+      :home,
+      :tmp,
+      :emit,
+      :on_rows,
+      :now,
+      :resolve,
+      :jsid,
+      :jobs,
+      :live,
+      resync_ms: 10_000,
+      tail_ms: 5_000,
+      env: %{},
+      prints: %{},
+      reconciled_at: 0,
+      msg_seen: %{},
+      msg_sent: MapSet.new()
     ]
   end
 
@@ -88,7 +103,14 @@ defmodule Polianka.Jobs do
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Core.rows(st.jobs), st}
-  def handle_call(:resync, _f, st), do: (st = do_resync(st); {:reply, Core.rows(st.jobs), st})
+
+  def handle_call(:resync, _f, st),
+    do:
+      (
+        st = do_resync(st)
+        {:reply, Core.rows(st.jobs), st}
+      )
+
   def handle_call({:pull, id, opts}, _f, st), do: {:reply, do_pull(st, id, opts), st}
 
   @impl true
@@ -117,8 +139,14 @@ defmodule Polianka.Jobs do
     members =
       Sources.swarm_members(st.home, st.env)
       |> Enum.filter(&(&1["report_back_to_session_id"] in me and &1["session_id"] not in me))
-      |> Enum.map(&%{"session_id" => &1["session_id"], "parent_session_id" => st.node, "swarm_status" => &1["status"],
-                     "agent_label" => &1["task_label"] || &1["friendly_name"]})
+      |> Enum.map(
+        &%{
+          "session_id" => &1["session_id"],
+          "parent_session_id" => st.node,
+          "swarm_status" => &1["status"],
+          "agent_label" => &1["task_label"] || &1["friendly_name"]
+        }
+      )
 
     jobs = Core.on_sessions(st.jobs, st.node, members, loaded, t)
 
@@ -186,6 +214,7 @@ defmodule Polianka.Jobs do
         sent =
           Enum.reduce(ms, st.msg_sent, fn m, sent ->
             key = {hid, m["entry_id"]}
+
             if MapSet.member?(sent, key) do
               sent
             else
@@ -200,17 +229,36 @@ defmodule Polianka.Jobs do
   end
 
   defp do_pull(st, hid, opts) do
-    {kind, id} = case String.split(to_string(hid), ":", parts: 2) do [k, i] -> {k, i}; _ -> {nil, hid} end
+    {kind, id} =
+      case String.split(to_string(hid), ":", parts: 2) do
+        [k, i] -> {k, i}
+        _ -> {nil, hid}
+      end
+
     row = Enum.find(Core.rows(st.jobs), &(&1["id"] == id and (kind == nil or &1["kind"] == kind)))
 
     cond do
-      row == nil -> {:error, :no_such_subagent}
+      row == nil ->
+        {:error, :no_such_subagent}
+
       row["kind"] == "bg" ->
         path = Path.join([st.tmp, "jcode-bg-tasks", id <> ".output"])
-        log = if Regex.match?(~r/^[A-Za-z0-9_-]{1,64}$/, id), do: Polianka.Watches.Core.read_log_tail(path, 20_000), else: ""
+
+        log =
+          if Regex.match?(~r/^[A-Za-z0-9_-]{1,64}$/, id),
+            do: Polianka.Watches.Core.read_log_tail(path, 20_000),
+            else: ""
+
         {:ok, %{"kind" => "task", "log" => log, "path" => path, "bytes" => byte_size(log), "status" => row["status"]}}
+
       true ->
-        page = Polianka.Root.EdgeCmds.page(Transcript.entries(Transcript.messages(st.home, id)), opts[:since], opts[:max_bytes] || 256 * 1024)
+        page =
+          Polianka.Root.EdgeCmds.page(
+            Transcript.entries(Transcript.messages(st.home, id)),
+            opts[:since],
+            opts[:max_bytes] || 256 * 1024
+          )
+
         {:ok, Map.merge(page, %{"kind" => "agent", "status" => row["status"]})}
     end
   end
@@ -226,7 +274,13 @@ defmodule Polianka.Jobs do
 
     st =
       if live != st.live or t - st.reconciled_at >= 300_000 do
-        st.emit.("subagent.reconcile", st.node, %{"node" => st.node, "live" => live, "at" => t, "reason" => "no longer running in jcode"}, nil)
+        st.emit.(
+          "subagent.reconcile",
+          st.node,
+          %{"node" => st.node, "live" => live, "at" => t, "reason" => "no longer running in jcode"},
+          nil
+        )
+
         %{st | live: live, reconciled_at: t}
       else
         st

@@ -7,37 +7,90 @@ defmodule PoliankaWeb.PagesTest do
 
   defmodule FakeRead do
     def topics,
-      do: {:ok, [%{id: "t1", slug: "alpha", title: "Alpha", attention: 2, updated_at: nil, archived: false},
-                 %{id: "t2", slug: "beta", title: "Beta", attention: 0, updated_at: nil, archived: false},
-                 %{id: "t3", slug: "old", title: "Old", attention: 0, archived: true}]}
+      do:
+        {:ok,
+         [
+           %{id: "t1", slug: "alpha", title: "Alpha", attention: 2, updated_at: nil, archived: false},
+           %{id: "t2", slug: "beta", title: "Beta", attention: 0, updated_at: nil, archived: false},
+           %{id: "t3", slug: "old", title: "Old", attention: 0, archived: true}
+         ]}
 
     def topic("slow"), do: Process.sleep(5_000)
 
     def topic(tid),
-      do: {:ok, %{topic: %{"id" => tid, "title" => "Alpha"}, manager: "n1",
-                  sessions: [%{id: "n1", name: "manager", status: "idle"},
-                             %{id: "n2", name: "worker", parent: "n1", status: "running", mode: "studio"}]}}
+      do:
+        {:ok,
+         %{
+           topic: %{"id" => tid, "title" => "Alpha"},
+           manager: "n1",
+           sessions: [
+             %{id: "n1", name: "manager", status: "idle"},
+             %{id: "n2", name: "worker", parent: "n1", status: "running", mode: "studio"}
+           ]
+         }}
 
-    def feed(_tid, _opts), do: {:ok, %{items: [%{"id" => "p1", "text" => "hello feed"}, %{"id" => "p2", "result" => %{"id" => "r1", "claim" => "speedup 2x"}}], cursor: nil}}
+    def feed(_tid, _opts),
+      do:
+        {:ok,
+         %{
+           items: [
+             %{"id" => "p1", "text" => "hello feed"},
+             %{"id" => "p2", "result" => %{"id" => "r1", "claim" => "speedup 2x"}}
+           ],
+           cursor: nil
+         }}
 
     def results(_),
-      do: {:ok, [%{id: "r1", status: "proposed", claim: "speedup 2x", node_name: "worker"},
-                 %{id: "r2", status: "rejected", claim: "bad one"}]}
+      do:
+        {:ok,
+         [
+           %{id: "r1", status: "proposed", claim: "speedup 2x", node_name: "worker"},
+           %{id: "r2", status: "rejected", claim: "bad one"}
+         ]}
 
     def ledger(_),
-      do: {:ok, [%{id: "e1", status: "proposed", type: "fact", text: "uses sqlite"},
-                 %{id: "e2", status: "active", type: "policy", text: "no force push", by_kind: "human"}]}
+      do:
+        {:ok,
+         [
+           %{id: "e1", status: "proposed", type: "fact", text: "uses sqlite"},
+           %{id: "e2", status: "active", type: "policy", text: "no force push", by_kind: "human"}
+         ]}
 
     def watches(_), do: {:ok, [%{id: "w1", name: "train-job", state: "armed", pct: 42.0}]}
     def node(nid), do: {:ok, %{id: nid, name: "worker", topic: "t1"}}
-    def report(_), do: {:ok, %{report: %{"title" => "Worker report"}, blocks: [%{"id" => "b1", "title" => "Findings", "text" => "it works"}]}}
+
+    def report(_),
+      do:
+        {:ok,
+         %{
+           report: %{"title" => "Worker report"},
+           blocks: [%{"id" => "b1", "title" => "Findings", "text" => "it works"}]
+         }}
   end
 
   defmodule FakeActions do
     defp tell(m), do: send(Application.get_env(:polianka, :pages_test_pid), m)
-    def reject_result(rid, reason, [topic: "t1", idem_key: _]), do: (tell({:reject, rid, reason}); {:ok, "c1"})
-    def confirm_ledger(eid, [topic: "t1", idem_key: _]), do: (tell({:confirm, eid}); {:ok, "c2"})
-    def check_watch(wid, [topic: "t1", idem_key: _]), do: (tell({:check, wid}); {:error, :offline})
+
+    def reject_result(rid, reason, topic: "t1", idem_key: _),
+      do:
+        (
+          tell({:reject, rid, reason})
+          {:ok, "c1"}
+        )
+
+    def confirm_ledger(eid, topic: "t1", idem_key: _),
+      do:
+        (
+          tell({:confirm, eid})
+          {:ok, "c2"}
+        )
+
+    def check_watch(wid, topic: "t1", idem_key: _),
+      do:
+        (
+          tell({:check, wid})
+          {:error, :offline}
+        )
   end
 
   setup_all do
@@ -127,12 +180,24 @@ defmodule PoliankaWeb.PagesDirectTest do
     Polianka.Config.put_test(:test_web_read, FakeRead)
     Polianka.Config.put_test(:test_web_actions, FakeActions)
     Application.put_env(:polianka, :pages_test_pid, self())
-    on_exit(fn -> Polianka.Config.delete_test(:test_web_read); Polianka.Config.delete_test(:test_web_actions) end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:test_web_read)
+      Polianka.Config.delete_test(:test_web_actions)
+    end)
   end
 
   defp sock, do: %Phoenix.LiveView.Socket{private: %{live_temp: %{}, lifecycle: %Phoenix.LiveView.Lifecycle{}}}
-  defp mount(mod, params), do: (({:ok, s} = mod.mount(params, %{}, sock())); s)
-  defp html(mod, s), do: Phoenix.LiveViewTest.rendered_to_string(mod.render(Map.merge(%{side: nil, cur_topic: nil}, s.assigns)))
+
+  defp mount(mod, params),
+    do:
+      (
+        {:ok, s} = mod.mount(params, %{}, sock())
+        s
+      )
+
+  defp html(mod, s),
+    do: Phoenix.LiveViewTest.rendered_to_string(mod.render(Map.merge(%{side: nil, cur_topic: nil}, s.assigns)))
 
   test "home: attention first, archived hidden" do
     s = mount(PoliankaWeb.HomeLive, %{})
@@ -164,7 +229,9 @@ defmodule PoliankaWeb.PagesDirectTest do
     {:noreply, s} = PoliankaWeb.ResultsLive.handle_event("reject", %{"rid" => "r1", "reason" => " nope "}, s)
     assert_received {:reject, "r1", "nope"}
     assert s.assigns.flash_msg == "Rejected."
-    assert html(PoliankaWeb.ResultsLive, mount(PoliankaWeb.ResultsLive, %{"tid" => "t1", "tab" => "rejected"})) =~ "bad one"
+
+    assert html(PoliankaWeb.ResultsLive, mount(PoliankaWeb.ResultsLive, %{"tid" => "t1", "tab" => "rejected"})) =~
+             "bad one"
   end
 
   test "ledger: proposals, groups, confirm" do

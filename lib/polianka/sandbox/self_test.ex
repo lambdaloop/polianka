@@ -22,8 +22,13 @@ defmodule Polianka.Sandbox.SelfTest do
     # data_write paths are create-and-append only (Landlock --nodelete): the probe must not delete
     # there, or it fails on a sandbox that works as granted (access-v2-fix shape 4b)
     nodel = for w <- Map.get(spec.effective || %{}, :writes, []), is_map(w), w[:kind] == :data_write, do: w[:path]
-    rw = for p <- spec.rw, is_binary(p), File.dir?(p),
-             do: %{name: "write " <> p, kind: if(p in nodel, do: :append, else: :write), path: p}
+
+    rw =
+      for p <- spec.rw,
+          is_binary(p),
+          File.dir?(p),
+          do: %{name: "write " <> p, kind: if(p in nodel, do: :append, else: :write), path: p}
+
     tmp = spec.effective[:tmp]
     cwd = spec.inputs[:cwd]
 
@@ -44,6 +49,7 @@ defmodule Polianka.Sandbox.SelfTest do
         rw = Enum.filter(spec.rw, &is_binary/1)
         ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
         inside = fn paths -> for p <- paths, Polianka.Guard.Paths.inside?(gd, p), do: String.length(p) end
+
         case {inside.(rw), inside.(ro)} do
           {[], _} -> false
           {_, []} -> true
@@ -59,14 +65,24 @@ defmodule Polianka.Sandbox.SelfTest do
   def script(checks) do
     Enum.map_join(checks, "\n", fn c ->
       name = sh(c.name)
+
       body =
         case c.kind do
-          :write -> "f=#{sh(c.path)}/.polianka-probe-$$; : > \"$f\" && rm -f \"$f\""
+          :write ->
+            "f=#{sh(c.path)}/.polianka-probe-$$; : > \"$f\" && rm -f \"$f\""
+
           # one stable probe file, appended to: needs no delete right, never piles up
-          :append -> "f=#{sh(c.path)}/.polianka-probe; : >> \"$f\""
-          :proc -> "echo probe > /proc/self/comm"
-          :git -> "d=$(git -C #{sh(c.path)} rev-parse --absolute-git-dir) && : > \"$d/polianka-probe\" && rm -f \"$d/polianka-probe\""
-          :gpu -> "test -r #{sh(c.path)} && test -w #{sh(c.path)}"
+          :append ->
+            "f=#{sh(c.path)}/.polianka-probe; : >> \"$f\""
+
+          :proc ->
+            "echo probe > /proc/self/comm"
+
+          :git ->
+            "d=$(git -C #{sh(c.path)} rev-parse --absolute-git-dir) && : > \"$d/polianka-probe\" && rm -f \"$d/polianka-probe\""
+
+          :gpu ->
+            "test -r #{sh(c.path)} && test -w #{sh(c.path)}"
         end
 
       "if err=$( { #{body}; } 2>&1 ); then echo ok #{name}; else echo \"fail #{String.replace(name, "'", "")}: $err\" | tr '\\n' ' '; echo; fi"
@@ -79,11 +95,20 @@ defmodule Polianka.Sandbox.SelfTest do
   def parse(out) do
     for line <- String.split(to_string(out), "\n", trim: true) do
       case line do
-        "ok " <> name -> %{name: name |> String.trim("'"), ok: true, error: nil}
+        "ok " <> name ->
+          %{name: name |> String.trim("'"), ok: true, error: nil}
+
         "fail " <> rest ->
-          {name, err} = case String.split(rest, ": ", parts: 2) do [n, e] -> {n, e}; [n] -> {n, ""} end
+          {name, err} =
+            case String.split(rest, ": ", parts: 2) do
+              [n, e] -> {n, e}
+              [n] -> {n, ""}
+            end
+
           %{name: String.trim(name, "'"), ok: false, error: String.trim(err)}
-        _ -> %{name: line, ok: false, error: "unexpected probe output"}
+
+        _ ->
+          %{name: line, ok: false, error: "unexpected probe output"}
       end
     end
   end
@@ -91,9 +116,12 @@ defmodule Polianka.Sandbox.SelfTest do
   @doc "The manager line for failed results, or nil when all passed."
   def message(results, session_name, profile \\ nil) do
     case Enum.reject(results, & &1.ok) do
-      [] -> nil
+      [] ->
+        nil
+
       bad ->
         list = Enum.map_join(bad, "; ", &"#{&1.name} (#{&1.error})")
+
         "[polianka sandbox self-test] #{session_name || "a session"}'s sandbox#{profile && " (#{profile})"} failed its launch probe: #{list}. " <>
           "This is a hub bug, not a missing grant: do not tell the session to request access for it."
     end
@@ -105,9 +133,17 @@ defmodule Polianka.Sandbox.SelfTest do
   """
   def run(inp, fs \\ nil) do
     inp = Map.new(inp)
-    base = if fs, do: Polianka.Sandbox.build(Map.put(inp, :argv, []), fs), else: Polianka.Sandbox.build(Map.put(inp, :argv, []))
+
+    base =
+      if fs,
+        do: Polianka.Sandbox.build(Map.put(inp, :argv, []), fs),
+        else: Polianka.Sandbox.build(Map.put(inp, :argv, []))
+
     probe = ["sh", "-c", script(checks(base))]
-    spec = Map.put(inp, :argv, probe) |> then(&if fs, do: Polianka.Sandbox.build(&1, fs), else: Polianka.Sandbox.build(&1))
+
+    spec =
+      Map.put(inp, :argv, probe) |> then(&if fs, do: Polianka.Sandbox.build(&1, fs), else: Polianka.Sandbox.build(&1))
+
     [exe | args] = spec.argv
 
     task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true, env: []) end)
@@ -130,8 +166,12 @@ defmodule Polianka.Sandbox.SelfTest do
     case run(inp, fs) do
       {:ok, results} ->
         case message(results, inp[:name] || inp[:session], inp[:profile]) do
-          nil -> :ok
-          text -> notify(inp[:session], text); {:failed, results}
+          nil ->
+            :ok
+
+          text ->
+            notify(inp[:session], text)
+            {:failed, results}
         end
 
       {:error, why} ->

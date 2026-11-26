@@ -23,7 +23,9 @@ defmodule PoliankaWeb.HomeLive.Pages do
 
   # a read module without the opts arity (test stubs) gets the plain call
   defp call(mod, fun, [_, opts] = args) when is_list(opts) do
-    if Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2), do: call(mod, fun, Enum.take(args, 1)), else: call_(mod, fun, args)
+    if Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2),
+      do: call(mod, fun, Enum.take(args, 1)),
+      else: call_(mod, fun, args)
   end
 
   defp call(mod, fun, args), do: call_(mod, fun, args)

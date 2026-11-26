@@ -9,7 +9,14 @@ defmodule Polianka.EventStore.PayloadZstdTest do
 
   defp start(dir, name \\ "core.db") do
     {:ok, pid} =
-      EventStore.start_link(path: Path.join(dir, name), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, name),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     pid
   end
@@ -29,7 +36,9 @@ defmodule Polianka.EventStore.PayloadZstdTest do
     s = start(dir)
     {:ok, _} = EventStore.append(s, @topic, [big()])
     :ok = Flags.set(:payload_zstd, @topic, true, s)
-    {:ok, _} = EventStore.append(s, @topic, [big(), %{"type" => "a.x", "payload" => %{"small" => 1}}, big("session.spawned")])
+
+    {:ok, _} =
+      EventStore.append(s, @topic, [big(), %{"type" => "a.x", "payload" => %{"small" => 1}}, big("session.spawned")])
 
     assert [[nil], ["z"], [nil], [nil]] = raw(s, "SELECT enc FROM events WHERE topic = '#{@topic}' ORDER BY seq")
     [[blob]] = raw(s, "SELECT payload FROM events WHERE topic = '#{@topic}' AND enc = 'z'")
@@ -44,7 +53,15 @@ defmodule Polianka.EventStore.PayloadZstdTest do
     pairs =
       {:big, 300}
       |> Parity.events()
-      |> Enum.map(fn {t, e} -> {t, Map.update(Map.put_new(e, "payload", %{}), "payload", %{}, &if(is_map(&1), do: Map.put(&1, "pad", @pad), else: &1))} end)
+      |> Enum.map(fn {t, e} ->
+        {t,
+         Map.update(
+           Map.put_new(e, "payload", %{}),
+           "payload",
+           %{},
+           &if(is_map(&1), do: Map.put(&1, "pad", @pad), else: &1)
+         )}
+      end)
       |> Enum.with_index()
       |> Enum.map(fn {{t, e}, i} -> {t, Map.put(e, "id", "e_#{i}")} end)
 
@@ -57,7 +74,16 @@ defmodule Polianka.EventStore.PayloadZstdTest do
     s_on = start(dir, "on.db")
     for t <- Enum.uniq(for({t, _} <- pairs, do: t)), do: :ok = Flags.set(:payload_zstd, t, true, s_on)
     on = load.(s_on)
-    strip = fn l -> for r <- l, do: (case r do {:ok, evs} -> Enum.map(evs, &Map.delete(&1, "rowid")); e -> e end) end
+
+    strip = fn l ->
+      for r <- l,
+          do:
+            (case r do
+               {:ok, evs} -> Enum.map(evs, &Map.delete(&1, "rowid"))
+               e -> e
+             end)
+    end
+
     assert strip.(off) == strip.(on)
     assert [[n]] = raw(s_on, "SELECT count(*) FROM events WHERE enc = 'z'")
     assert n > 100

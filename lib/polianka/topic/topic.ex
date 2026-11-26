@@ -151,7 +151,11 @@ defmodule Polianka.Topic do
     :persistent_term.put({__MODULE__, :starts, topic}, Enum.take(starts, 6))
 
     if length(starts) > 5 do
-      :persistent_term.put({__MODULE__, :errored, topic}, %{reason: :restart_budget, at: DateTime.utc_now() |> DateTime.to_iso8601()})
+      :persistent_term.put({__MODULE__, :errored, topic}, %{
+        reason: :restart_budget,
+        at: DateTime.utc_now() |> DateTime.to_iso8601()
+      })
+
       :errored
     else
       :ok
@@ -167,9 +171,13 @@ defmodule Polianka.Topic do
   def projection_state(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :projection, timeout)
   def rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table}, timeout)
   @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
-  def slim_rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table, :slim}, timeout)
+  def slim_rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)),
+    do: cached(topic, {:rows, table, :slim}, timeout)
+
   @doc "One row by primary key ({:ok, nil} when absent)."
-  def row(topic, table, key, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:row, table, key}, timeout)
+  def row(topic, table, key, timeout \\ Polianka.Config.get(:topic_call_ms)),
+    do: cached(topic, {:row, table, key}, timeout)
+
   def info(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :info, timeout)
 
   @doc """
@@ -184,7 +192,8 @@ defmodule Polianka.Topic do
     call(topic, {:await_command, id, timeout}, timeout + 1_000)
   end
 
-  def get_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:get_command, id}, timeout)
+  def get_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)),
+    do: call(topic, {:get_command, id}, timeout)
 
   # Reads come straight from the topic's tables (`Polianka.Topic.Tables`, no call into the server). A miss means the
   # table is not ready: the server is still restoring (the call waits in its mailbox until init is done, then the

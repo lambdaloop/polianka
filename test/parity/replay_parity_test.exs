@@ -34,12 +34,7 @@ defmodule Polianka.ReplayParityTest do
 
     {:ok, _} =
       start_supervised(
-        {EventStore,
-         path: Path.join(dir, "core.db"),
-         name: name,
-         segment_ms: :off,
-         disk_ms: :off,
-         backup_hour: :off},
+        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
         id: name
       )
 

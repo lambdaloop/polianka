@@ -11,7 +11,7 @@ defmodule Polianka.Topic.TablesPropertyTest do
   property "write-through ETS equals a map model after any put/delete sequence" do
     op = tuple({member_of([:put, :del]), integer(1..8), integer(0..99)})
 
-    check all ops <- list_of(op, max_length: 60), max_runs: 50 do
+    check all(ops <- list_of(op, max_length: 60), max_runs: 50) do
       topic = "t_prop_#{System.unique_integer([:positive])}"
       Tables.rebuild(topic, [], 0)
 
@@ -19,8 +19,13 @@ defmodule Polianka.Topic.TablesPropertyTest do
         ops
         |> Enum.with_index(1)
         |> Enum.reduce(%{}, fn
-          {{:put, k, v}, i}, m -> Tables.write(topic, [{"inbox_items", k, {:put, %{"id" => k, "v" => v}}}], i); Map.put(m, k, %{"id" => k, "v" => v})
-          {{:del, k, _}, i}, m -> Tables.write(topic, [{"inbox_items", k, :delete}], i); Map.delete(m, k)
+          {{:put, k, v}, i}, m ->
+            Tables.write(topic, [{"inbox_items", k, {:put, %{"id" => k, "v" => v}}}], i)
+            Map.put(m, k, %{"id" => k, "v" => v})
+
+          {{:del, k, _}, i}, m ->
+            Tables.write(topic, [{"inbox_items", k, :delete}], i)
+            Map.delete(m, k)
         end)
 
       {:ok, rows} = Tables.rows(topic, "inbox_items")

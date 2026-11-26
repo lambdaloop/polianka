@@ -27,7 +27,7 @@ defmodule Polianka.Pi.Sync do
       end
 
     {msgs, _seen, meta} =
-      Enum.reduce(journal, {Enum.reverse(messages), MapSet.new(messages, &(&1["id"])), %{}}, fn e, {acc, seen, meta} ->
+      Enum.reduce(journal, {Enum.reverse(messages), MapSet.new(messages, & &1["id"]), %{}}, fn e, {acc, seen, meta} ->
         meta = if is_map(e["meta"]), do: e["meta"], else: meta
 
         {acc, seen} =
@@ -92,9 +92,15 @@ defmodule Polianka.Pi.Sync do
       es
       |> Enum.drop(from)
       |> Enum.reduce({nil, nil, nil}, fn
-        %{"type" => "model_change", "provider" => p, "modelId" => m}, {_, _, t} when is_binary(p) and p != "" and is_binary(m) and m != "" -> {p, m, t}
-        %{"type" => "thinking_level_change", "thinkingLevel" => t}, {p, m, _} when is_binary(t) and t != "" -> {p, m, t}
-        _, acc -> acc
+        %{"type" => "model_change", "provider" => p, "modelId" => m}, {_, _, t}
+        when is_binary(p) and p != "" and is_binary(m) and m != "" ->
+          {p, m, t}
+
+        %{"type" => "thinking_level_change", "thinkingLevel" => t}, {p, m, _} when is_binary(t) and t != "" ->
+          {p, m, t}
+
+        _, acc ->
+          acc
       end)
 
     if p && id, do: if(th, do: %{"provider" => p, "id" => id, "thinking" => th}, else: %{"provider" => p, "id" => id})
@@ -120,14 +126,28 @@ defmodule Polianka.Pi.Sync do
         [m]
 
       %{"type" => "message", "message" => %{"role" => "bashExecution"} = m} ->
-        if m["excludeFromContext"], do: [],
-          else: [%{"role" => "user", "content" => [%{"type" => "text", "text" => "Ran `#{m["command"]}`\n#{m["output"] || ""}"}], "timestamp" => m["timestamp"]}]
+        if m["excludeFromContext"],
+          do: [],
+          else: [
+            %{
+              "role" => "user",
+              "content" => [%{"type" => "text", "text" => "Ran `#{m["command"]}`\n#{m["output"] || ""}"}],
+              "timestamp" => m["timestamp"]
+            }
+          ]
 
-      %{"type" => "message", "message" => %{"role" => r, "content" => c} = m} when r != "system" and (is_binary(c) or is_list(c)) ->
+      %{"type" => "message", "message" => %{"role" => r, "content" => c} = m}
+      when r != "system" and (is_binary(c) or is_list(c)) ->
         [%{"role" => "user", "content" => c, "timestamp" => m["timestamp"]}]
 
       %{"type" => "custom_message", "content" => c} = e ->
-        [%{"role" => "user", "content" => if(is_binary(c), do: [%{"type" => "text", "text" => c}], else: c), "timestamp" => e["timestamp"]}]
+        [
+          %{
+            "role" => "user",
+            "content" => if(is_binary(c), do: [%{"type" => "text", "text" => c}], else: c),
+            "timestamp" => e["timestamp"]
+          }
+        ]
 
       %{"type" => t, "summary" => s} when t in ["compaction", "branch_summary"] and is_binary(s) and s != "" ->
         [%{"role" => "user", "content" => [%{"type" => "text", "text" => "<summary>\n#{s}\n</summary>"}]}]
@@ -139,11 +159,12 @@ defmodule Polianka.Pi.Sync do
 
   @doc "Strip the `[context-ref: mNNNN]` labels jcode adds for the model."
   def strip_refs(t) do
-    t |> String.replace(~r/\s*(?:\[context-ref: m\d+\]\s*)+$/, "") |> String.replace(~r/[ \t]*\[context-ref: m\d+\]/, "")
+    t
+    |> String.replace(~r/\s*(?:\[context-ref: m\d+\]\s*)+$/, "")
+    |> String.replace(~r/[ \t]*\[context-ref: m\d+\]/, "")
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
-
 
   defp import_messages(o, pf, sync) do
     leaf = pi_leaf(pf)
@@ -172,7 +193,12 @@ defmodule Polianka.Pi.Sync do
       cf = Path.join(o.home, "polianka-cost.json")
       saved = Import.read_json(cf) || %{}
       by = saved["byModel"] || %{}
-      saved = saved |> Map.put("total", num(saved["total"]) + delta) |> Map.put("byModel", Map.put(by, "pi/earlier", num(by["pi/earlier"]) + delta))
+
+      saved =
+        saved
+        |> Map.put("total", num(saved["total"]) + delta)
+        |> Map.put("byModel", Map.put(by, "pi/earlier", num(by["pi/earlier"]) + delta))
+
       Import.write_atomic(cf, JSON.encode!(saved))
       pi_cost
     else

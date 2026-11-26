@@ -7,9 +7,18 @@ defmodule PoliankaWeb.BlobStreamTest do
   setup do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blobstream")
     name = :blob_stream_store
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
     Polianka.Config.put_test(:test_blob_store, name)
-    on_exit(fn -> Polianka.Config.delete_test(:test_blob_store); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:test_blob_store)
+      File.rm_rf(dir)
+    end)
+
     %{store: name, dir: dir}
   end
 
@@ -72,7 +81,10 @@ defmodule PoliankaWeb.BlobStreamTest do
 
   test "riff_fix: pipe-written WebP gets its RIFF size, trailing bytes dropped; other data untouched" do
     vp8 = <<"VP8 ", 5::little-32, "abcde", 0>>
-    assert Derive.riff_fix(<<"RIFF", 0::32, "WEBP", vp8::binary, 18::little-32>>) == <<"RIFF", 18::little-32, "WEBP", vp8::binary>>
+
+    assert Derive.riff_fix(<<"RIFF", 0::32, "WEBP", vp8::binary, 18::little-32>>) ==
+             <<"RIFF", 18::little-32, "WEBP", vp8::binary>>
+
     assert Derive.riff_fix("not webp") == "not webp"
   end
 
@@ -80,7 +92,10 @@ defmodule PoliankaWeb.BlobStreamTest do
     {:ok, keep} = Blobs.put("referenced", store: s)
     {:ok, pinned} = Blobs.put("pinned", store: s)
     {:ok, orphan} = Blobs.put("orphan", store: s)
-    {:ok, _} = EventStore.append(s, "t", [%{"id" => "e1", "type" => "post.created", "payload" => %{"blob" => "sha256:" <> keep}}])
+
+    {:ok, _} =
+      EventStore.append(s, "t", [%{"id" => "e1", "type" => "post.created", "payload" => %{"blob" => "sha256:" <> keep}}])
+
     opts = [store: s, data_dir: dir, min_age_days: 0]
     Gc.pin([pinned], opts)
 
@@ -106,7 +121,11 @@ defmodule PoliankaWeb.BlobStreamTest do
   test "vega-lite attachments render as chart islands" do
     html =
       Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1,
-        a: %{"blob" => "sha256:" <> String.duplicate("a", 64), "mime" => "application/vnd.vegalite.v5+json", "kind" => "plot"}
+        a: %{
+          "blob" => "sha256:" <> String.duplicate("a", 64),
+          "mime" => "application/vnd.vegalite.v5+json",
+          "kind" => "plot"
+        }
       )
 
     assert html =~ ~s(data-vega="/blob/#{String.duplicate("a", 64)}")

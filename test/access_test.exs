@@ -7,15 +7,33 @@ defmodule Polianka.AccessTest do
 
   defp spec(o \\ %{}) do
     %{
-      profile: "bwrap", ro_overlays: ["/r/.git/hooks"], masked: ["/home/u/.ssh"], landlock: false, argv_sha: "abc",
+      profile: "bwrap",
+      ro_overlays: ["/r/.git/hooks"],
+      masked: ["/home/u/.ssh"],
+      landlock: false,
+      argv_sha: "abc",
       session: "s1",
-      inputs: %{access: Map.merge(%{"write" => ["src/**"], "data_write" => ["/data/x"], "network" => "hub-only", "commit" => true}, o)},
+      inputs: %{
+        access:
+          Map.merge(%{"write" => ["src/**"], "data_write" => ["/data/x"], "network" => "hub-only", "commit" => true}, o)
+      },
       effective: %{
-        root: "/r", cwd: "/r",
-        writes: [%{path: "/r/src", kind: :write, entry: "src/**"}, %{path: "/r/.git", kind: :commit, entry: nil},
-                 %{path: "/data/x", kind: :data_write, entry: "/data/x"}],
-        always: [%{path: "/r/scratch", kind: :scratch}, %{path: "/run/s1/tmp", kind: :tmp}, %{path: "/run/s1", kind: :host}],
-        tmp: %{host: "/run/s1/tmp", inside: "/tmp"}, network: "hub-only", jobs: false, commit: true
+        root: "/r",
+        cwd: "/r",
+        writes: [
+          %{path: "/r/src", kind: :write, entry: "src/**"},
+          %{path: "/r/.git", kind: :commit, entry: nil},
+          %{path: "/data/x", kind: :data_write, entry: "/data/x"}
+        ],
+        always: [
+          %{path: "/r/scratch", kind: :scratch},
+          %{path: "/run/s1/tmp", kind: :tmp},
+          %{path: "/run/s1", kind: :host}
+        ],
+        tmp: %{host: "/run/s1/tmp", inside: "/tmp"},
+        network: "hub-only",
+        jobs: false,
+        commit: true
       }
     }
   end
@@ -65,7 +83,12 @@ defmodule Polianka.AccessTest do
     assert Access.within?(Access.for_spawn(%{"write" => ["src/a/**"], "network" => "off"}, "/r"), parent)
     w = Access.widening(Access.for_spawn(%{"write" => ["lib/**"], "jobs" => true, "network" => "on"}, "/r"), parent)
     assert "writes: /r/lib" in w and "jobs: on" in w and "network: on" in w
-    refute Access.within?(Access.for_spawn(%{"data_write" => ["/data/x/sub"], "write" => [], "network" => "off"}, "/r") |> Map.put("rw", ["/data/x/sub"]), parent)
+
+    refute Access.within?(
+             Access.for_spawn(%{"data_write" => ["/data/x/sub"], "write" => [], "network" => "off"}, "/r")
+             |> Map.put("rw", ["/data/x/sub"]),
+             parent
+           )
   end
 
   test "read/of: sandbox.json record, legacy file, registry fallback, unknown", ctx do
@@ -73,13 +96,26 @@ defmodule Polianka.AccessTest do
     File.mkdir_p!(run)
     rec = Access.from_spec(spec())
     File.write!(Path.join(run, "sandbox.json"), JSON.encode!(%{"rw" => [], "access" => rec}))
-    info = fn "s1" -> %{run: run, home: "/h"}; _ -> exit(:noproc) end
-    reg = fn "s2" -> %{"cwd" => "/w", "access" => %{"write" => ["a"]}}; _ -> nil end
+
+    info = fn
+      "s1" -> %{run: run, home: "/h"}
+      _ -> exit(:noproc)
+    end
+
+    reg = fn
+      "s2" -> %{"cwd" => "/w", "access" => %{"write" => ["a"]}}
+      _ -> nil
+    end
+
     assert Access.of("s1", info: info, registry: reg) == rec
     assert Access.of("s2", info: info, registry: reg)["rw"] == ["/w/a"]
     assert Access.of("s3", info: info, registry: reg)["source"] == "none"
 
-    File.write!(Path.join(run, "sandbox.json"), JSON.encode!(%{"rw" => [run, "/a", "/h"], "tmp" => %{"host" => "/t", "inside" => "/tmp"}}))
+    File.write!(
+      Path.join(run, "sandbox.json"),
+      JSON.encode!(%{"rw" => [run, "/a", "/h"], "tmp" => %{"host" => "/t", "inside" => "/tmp"}})
+    )
+
     l = Access.of("s1", info: info, registry: reg)
     assert l["rw"] == ["/a"] and Access.tmp_host(l) == "/t"
   end
@@ -104,8 +140,16 @@ defmodule Polianka.AccessTest do
 
   test "Starts: parent record decides within_parent; old rows keep declared access" do
     parent = Access.from_spec(spec())
-    assert {:ok, "within_parent"} = Starts.without_card(%{"write" => ["src/x/**"], "network" => "off"}, "research", nil, parent, %{root: "/r"})
-    assert {:card, _} = Starts.without_card(%{"write" => ["/etc/**"], "network" => "off"}, "research", nil, parent, %{root: "/r", auto_approve: false})
+
+    assert {:ok, "within_parent"} =
+             Starts.without_card(%{"write" => ["src/x/**"], "network" => "off"}, "research", nil, parent, %{root: "/r"})
+
+    assert {:card, _} =
+             Starts.without_card(%{"write" => ["/etc/**"], "network" => "off"}, "research", nil, parent, %{
+               root: "/r",
+               auto_approve: false
+             })
+
     assert Starts.parent_access(%{"effective_access" => parent, "access" => %{}}) == parent
     assert Starts.parent_access(%{"access" => %{"write" => ["a"]}}) == %{"write" => ["a"]}
   end

@@ -24,12 +24,31 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   import PoliankaWeb.Controls.Helpers
   alias Phoenix.LiveView.JS
 
-  @labels %{"working" => "working", "idle" => "idle", "complete" => "complete", "stopped" => "stopped",
-            "dead" => "stopped", "asking" => "waiting for you"}
+  @labels %{
+    "working" => "working",
+    "idle" => "idle",
+    "complete" => "complete",
+    "stopped" => "stopped",
+    "dead" => "stopped",
+    "asking" => "waiting for you"
+  }
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, show: true, completing: false, error: nil, last: nil, renaming: false, note: nil, live_kids: [], outcome: "", notify: nil, on_close: nil)}
+    do:
+      {:ok,
+       assign(socket,
+         show: true,
+         completing: false,
+         error: nil,
+         last: nil,
+         renaming: false,
+         note: nil,
+         live_kids: [],
+         outcome: "",
+         notify: nil,
+         on_close: nil
+       )}
 
   @impl true
   def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
@@ -59,7 +78,9 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
   @simple_ops ~w(abort resume kill reopen archive unarchive delete pause clear_queue send_now)
 
-  defp plan(op, _p, mod, nid, _tid) when op in @simple_ops, do: {op_atom(op), nid, fn -> apply(mod, op_atom(op), [nid]) end}
+  defp plan(op, _p, mod, nid, _tid) when op in @simple_ops,
+    do: {op_atom(op), nid, fn -> apply(mod, op_atom(op), [nid]) end}
+
   defp plan("relaunch", _p, mod, nid, tid), do: {:relaunch_root, nid, fn -> mod.relaunch_root(tid) end}
   defp plan("handoff", p, mod, nid, _tid), do: {:handoff, nid, fn -> mod.handoff(nid, p["when"] || "after_task") end}
   # manager (root) only: topic-wide ops
@@ -75,15 +96,29 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     mod = if function_exported?(mod, :archive_completed, 2), do: mod, else: PoliankaWeb.Actions.Extra
 
     case safe(fn -> mod.archive_completed(tid, []) end) do
-      {:ok, r} -> {:noreply, socket |> assign(error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r)) |> PoliankaWeb.Ack.later(:note)}
-      {:error, r} -> {:noreply, assign(socket, error: err_text(r), note: nil)}
+      {:ok, r} ->
+        {:noreply,
+         socket |> assign(error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r)) |> PoliankaWeb.Ack.later(:note)}
+
+      {:error, r} ->
+        {:noreply, assign(socket, error: err_text(r), note: nil)}
     end
   end
 
   # literal atoms: String.to_existing_atom/1 crashed the LiveView on a fresh node, before the
   # Actions module (which defines these function names) was loaded
-  @ops %{"abort" => :abort, "resume" => :resume, "kill" => :kill, "reopen" => :reopen, "archive" => :archive,
-         "unarchive" => :unarchive, "delete" => :delete_session, "pause" => :pause, "clear_queue" => :clear_queue, "send_now" => :send_now}
+  @ops %{
+    "abort" => :abort,
+    "resume" => :resume,
+    "kill" => :kill,
+    "reopen" => :reopen,
+    "archive" => :archive,
+    "unarchive" => :unarchive,
+    "delete" => :delete_session,
+    "pause" => :pause,
+    "clear_queue" => :clear_queue,
+    "send_now" => :send_now
+  }
   defp op_atom(op), do: Map.fetch!(@ops, op)
 
   defp done(socket, fun, id, res) do
@@ -108,7 +143,10 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     archived = get(n, :archived_at) not in [nil, ""]
 
     assign(assigns,
-      nid: get(n, :id), name: get(n, :name) || get(n, :id), status: status, mode: get(n, :mode),
+      nid: get(n, :id),
+      name: get(n, :name) || get(n, :id),
+      status: status,
+      mode: get(n, :mode),
       label: String.capitalize(Map.get(@labels, ds, ds)),
       can_stop: status == "working" and get(n, :topic_online) != false,
       can_resume: sess? and status in ~w(stopped dead crashed offline errored failed),
@@ -119,7 +157,9 @@ defmodule PoliankaWeb.Controls.SessionMenu do
       can_delete: not root and archived and status in ~w(complete stopped),
       can_pause: not proc and status in ~w(working idle asking),
       can_send_now: not proc and status == "working",
-      can_relaunch: topic?, can_rename: topic?, can_topic: topic?,
+      can_relaunch: topic?,
+      can_rename: topic?,
+      can_topic: topic?,
       root: root,
       can_archive: sess? and status not in ~w(working asking),
       close: assigns.on_close || JS.push("close", target: assigns.myself),

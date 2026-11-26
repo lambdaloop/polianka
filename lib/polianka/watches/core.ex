@@ -4,7 +4,13 @@ defmodule Polianka.Watches.Core do
   side-effect classification, progress + ETA, digests and wake texts. No processes, no clock: `now` is in ms.
   """
 
-  @type result :: %{exit: integer() | nil, stdout: String.t(), stderr: String.t(), ms: non_neg_integer(), error: boolean()}
+  @type result :: %{
+          exit: integer() | nil,
+          stdout: String.t(),
+          stderr: String.t(),
+          ms: non_neg_integer(),
+          error: boolean()
+        }
 
   @default_infra ~r/NODE_FAIL|node[ _-]fail(?:ure)?|\bPREEMPT(?:ED|ION)?\b|requeued|Connection (?:refused|reset by peer|timed out)|ssh: connect to host|Could not resolve host|No route to host|Host is unreachable|Temporary failure in name resolution|slurmstepd: error: \*\*\* .*(?:NODE|PREEMPT)/i
   def default_infra_re, do: @default_infra
@@ -138,8 +144,10 @@ defmodule Polianka.Watches.Core do
     {~r/\b(tee)\b(?!\s+\/(dev\/null|tmp\/))/, "tee into a file"},
     {~r/\b(bsub|sbatch|qsub|srun|bkill|scancel|qdel)\b/, "compute_submit / job control"},
     {~r/\bgit\s+(push|commit|reset|checkout|clean|rebase|merge|tag)\b/, "git changes"},
-    {~r/\b(scp|rsync|rclone|sftp)\b|\b(aws\s+s3\s+(cp|sync|mv|rm)|gsutil\s+(cp|mv|rm|rsync))\b|\bcurl\b[^|]*\s(-T|--upload-file|-F|--data|-d)\b/, "upload"},
-    {~r/\b(npm|pip|pixi|conda|uv)\s+(install|publish|add|remove)\b|\btwine\s+upload\b|\bgh\s+release\b/, "install/publish"},
+    {~r/\b(scp|rsync|rclone|sftp)\b|\b(aws\s+s3\s+(cp|sync|mv|rm)|gsutil\s+(cp|mv|rm|rsync))\b|\bcurl\b[^|]*\s(-T|--upload-file|-F|--data|-d)\b/,
+     "upload"},
+    {~r/\b(npm|pip|pixi|conda|uv)\s+(install|publish|add|remove)\b|\btwine\s+upload\b|\bgh\s+release\b/,
+     "install/publish"},
     {~r/\b(kill|pkill|killall)\b/, "process control"},
     {~r/\bsed\s+-i\b|\bperl\s+-i\b/, "in-place edit"}
   ]
@@ -155,14 +163,23 @@ defmodule Polianka.Watches.Core do
   defp expand_kind(%{"kind" => "job"} = s, bad), do: expand_job(s, bad)
   defp expand_kind(%{"kind" => "timer"} = s, bad), do: expand_timer(s, bad)
   defp expand_kind(%{"kind" => "file"} = s, bad), do: expand_file(s, bad)
-  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"], do: bad.("kind: job, timer, file or check (default)")
+
+  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"],
+    do: bad.("kind: job, timer, file or check (default)")
+
   defp expand_kind(s, _bad), do: s
 
   defp expand_job(s, bad) do
     ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
-    unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)), do: bad.("jobs: one or more LSF job ids (digits) are required for kind job")
+
+    unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)),
+      do: bad.("jobs: one or more LSF job ids (digits) are required for kind job")
+
     host = s["host"]
-    if host != nil and not (is_binary(host) and Regex.match?(~r/^[A-Za-z0-9.-]+$/, host)), do: bad.("host: a plain host name")
+
+    if host != nil and not (is_binary(host) and Regex.match?(~r/^[A-Za-z0-9.-]+$/, host)),
+      do: bad.("host: a plain host name")
+
     q = "bjobs -a -noheader -o 'jobid stat' #{Enum.join(ids, " ")} 2>&1"
     q = if host, do: ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 #{host} "#{q}" 2>&1), else: q
 
@@ -208,7 +225,10 @@ defmodule Polianka.Watches.Core do
   # in the file's last 64 KB
   defp expand_file(s, bad) do
     path = s["path"]
-    unless is_binary(path) and path != "" and not String.contains?(path, ["'", "\n"]), do: bad.("path: the file to wait for (no quotes)")
+
+    unless is_binary(path) and path != "" and not String.contains?(path, ["'", "\n"]),
+      do: bad.("path: the file to wait for (no quotes)")
+
     q = "'#{path}'"
 
     {check, done, fail} =
@@ -218,10 +238,12 @@ defmodule Polianka.Watches.Core do
            "^exit code 0$", "^exit code ([1-9]\\d*|)$"}
 
         is_binary(s["contains"]) ->
-          {~s{if [ -e #{q} ]; then echo "file present"; tail -c 65536 #{q}; else echo "file missing: #{path}"; fi}, s["contains"], nil}
+          {~s{if [ -e #{q} ]; then echo "file present"; tail -c 65536 #{q}; else echo "file missing: #{path}"; fi},
+           s["contains"], nil}
 
         true ->
-          {~s{if [ -e #{q} ]; then echo "file present: $(stat -c %s #{q}) bytes"; else echo "file missing: #{path}"; fi}, "^file present", nil}
+          {~s{if [ -e #{q} ]; then echo "file present: $(stat -c %s #{q}) bytes"; else echo "file missing: #{path}"; fi},
+           "^file present", nil}
       end
 
     Map.merge(
@@ -281,7 +303,9 @@ defmodule Polianka.Watches.Core do
   end
 
   defp required_fields(s, bad) do
-    unless is_binary(s["name"]) and Regex.match?(~r/^[a-z0-9][a-z0-9-]{0,39}$/, s["name"]), do: bad.("name: slug [a-z0-9-]{1,40}")
+    unless is_binary(s["name"]) and Regex.match?(~r/^[a-z0-9][a-z0-9-]{0,39}$/, s["name"]),
+      do: bad.("name: slug [a-z0-9-]{1,40}")
+
     unless is_binary(s["check"]) and s["check"] != "", do: bad.("check: a read-only shell command is required")
     unless is_map(s["done_when"]), do: bad.("done_when: required ({regex?, exit_code?, json?})")
     unless is_binary(s["wake"]) and s["wake"] != "", do: bad.("wake: required — what you should do when woken")
@@ -307,7 +331,10 @@ defmodule Polianka.Watches.Core do
     # a done/fail regex that matches empty output fires on any check: almost always a quoting or templating slip
     for k <- ["done_when", "fail_when"], c = s[k], is_map(c), is_binary(c["regex"]) do
       if Regex.match?(Regex.compile!(c["regex"], "m"), ""),
-        do: bad.("#{k}.regex #{inspect(c["regex"])} matches empty output, so it would fire on every check; use a regex that needs real text")
+        do:
+          bad.(
+            "#{k}.regex #{inspect(c["regex"])} matches empty output, so it would fire on every check; use a regex that needs real text"
+          )
     end
   end
 
@@ -342,7 +369,10 @@ defmodule Polianka.Watches.Core do
         ],
         v not in [nil, false, ""] do
       if why = side_effect_reason(v),
-        do: bad.("check_has_side_effects: #{k} (#{why}) — checks must be read-only; put actions in your turn, not in the watch")
+        do:
+          bad.(
+            "check_has_side_effects: #{k} (#{why}) — checks must be read-only; put actions in your turn, not in the watch"
+          )
     end
   end
 
@@ -365,9 +395,30 @@ defmodule Polianka.Watches.Core do
       "spec" => s,
       "state" => "armed",
       "alerts" => fresh_alerts(),
-      "checks" => %{"count" => 0, "last_at" => nil, "last_exit" => nil, "last_ms" => nil, "next_at" => now + round(s["every"] * 1000), "interval_s" => s["every"], "backoff_s" => 0, "last_excerpt" => nil},
-      "progress" => %{"pct" => nil, "cur" => nil, "total" => nil, "label" => nil, "samples" => [], "eta" => nil, "rate_per_h" => nil},
-      "log" => %{"path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
+      "checks" => %{
+        "count" => 0,
+        "last_at" => nil,
+        "last_exit" => nil,
+        "last_ms" => nil,
+        "next_at" => now + round(s["every"] * 1000),
+        "interval_s" => s["every"],
+        "backoff_s" => 0,
+        "last_excerpt" => nil
+      },
+      "progress" => %{
+        "pct" => nil,
+        "cur" => nil,
+        "total" => nil,
+        "label" => nil,
+        "samples" => [],
+        "eta" => nil,
+        "rate_per_h" => nil
+      },
+      "log" => %{
+        "path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]),
+        "size" => nil,
+        "grew_at" => iso(now)
+      },
       "last_digest" => nil,
       "last_event" => nil,
       "owner_history" => [],
@@ -409,9 +460,31 @@ defmodule Polianka.Watches.Core do
       "spec" => spec,
       "state" => row["state"] || "armed",
       "alerts" => alerts,
-      "checks" => %{"count" => 0, "last_at" => row["last_check_at"], "last_exit" => nil, "last_ms" => nil, "next_at" => now + :rand.uniform(5000) - 1, "interval_s" => every, "backoff_s" => 0, "last_excerpt" => nil},
-      "progress" => %{"pct" => row["pct"], "cur" => nil, "total" => nil, "label" => nil, "samples" => [], "eta" => row["eta"], "rate_per_h" => nil, "last_emitted_pct" => row["pct"]},
-      "log" => %{"path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
+      "checks" => %{
+        "count" => 0,
+        "last_at" => row["last_check_at"],
+        "last_exit" => nil,
+        "last_ms" => nil,
+        "next_at" => now + :rand.uniform(5000) - 1,
+        "interval_s" => every,
+        "backoff_s" => 0,
+        "last_excerpt" => nil
+      },
+      "progress" => %{
+        "pct" => row["pct"],
+        "cur" => nil,
+        "total" => nil,
+        "label" => nil,
+        "samples" => [],
+        "eta" => row["eta"],
+        "rate_per_h" => nil,
+        "last_emitted_pct" => row["pct"]
+      },
+      "log" => %{
+        "path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]),
+        "size" => nil,
+        "grew_at" => iso(now)
+      },
       "last_digest" => row["last_digest"],
       "last_event" => if(row["last_kind"], do: %{"kind" => row["last_kind"], "at" => row["updated_at"]}),
       "owner_history" => decode(row["owner_history"]) || [],
@@ -423,10 +496,13 @@ defmodule Polianka.Watches.Core do
       "idle_next_at" => if(is_map(spec["idle_when"]), do: now + round((spec["idle_when"]["every"] || every) * 1000)),
       "paused_s" => 0
     }
-    |> resume(case decode(row["checkpoint"]) do
-      c when is_map(c) -> c
-      _ -> nil
-    end, now)
+    |> resume(
+      case decode(row["checkpoint"]) do
+        c when is_map(c) -> c
+        _ -> nil
+      end,
+      now
+    )
     |> keep_held(row)
   end
 
@@ -449,7 +525,10 @@ defmodule Polianka.Watches.Core do
 
     norm =
       try do
-        {:ok, normalize(Map.merge(%{"name" => w["name"], "owner" => w["owner"]}, spec), min_every: Keyword.get(opts, :min_every, 15))}
+        {:ok,
+         normalize(Map.merge(%{"name" => w["name"], "owner" => w["owner"]}, spec),
+           min_every: Keyword.get(opts, :min_every, 15)
+         )}
       rescue
         e in ArgumentError -> {:error, e.message}
       end
@@ -488,12 +567,20 @@ defmodule Polianka.Watches.Core do
   defp resume(w, c, now) do
     down = max(now - (c["at"] || now), 0)
     shift = fn x -> if is_integer(x), do: x + down, else: x end
-    checks = Map.merge(w["checks"], Map.take(c["checks"] || %{}, ["count", "last_at", "last_exit", "last_ms", "backoff_s", "last_excerpt"]))
+
+    checks =
+      Map.merge(
+        w["checks"],
+        Map.take(c["checks"] || %{}, ["count", "last_at", "last_exit", "last_ms", "backoff_s", "last_excerpt"])
+      )
+
     log = Map.merge(w["log"], Map.take(c["log"] || %{}, ["size"]))
-    log = case parse_iso((c["log"] || %{})["grew_at"]) do
-      g when is_integer(g) -> Map.put(log, "grew_at", iso(g + down))
-      _ -> log
-    end
+
+    log =
+      case parse_iso((c["log"] || %{})["grew_at"]) do
+        g when is_integer(g) -> Map.put(log, "grew_at", iso(g + down))
+        _ -> log
+      end
 
     w
     |> Map.put("checks", checks)
@@ -558,9 +645,11 @@ defmodule Polianka.Watches.Core do
         {:error, "missing"}
 
       r ->
-        if Enum.any?(roots, fn root -> (rr = is_binary(root) && real.(Path.expand(root))) && Polianka.Guard.Paths.inside?(r, rr) end),
-          do: {:ok, r},
-          else: {:error, "outside the session's folders"}
+        if Enum.any?(roots, fn root ->
+             (rr = is_binary(root) && real.(Path.expand(root))) && Polianka.Guard.Paths.inside?(r, rr)
+           end),
+           do: {:ok, r},
+           else: {:error, "outside the session's folders"}
     end
   end
 
@@ -602,7 +691,15 @@ defmodule Polianka.Watches.Core do
           do: Enum.take(samples ++ [[iso(now), pct]], -50),
           else: samples
 
-      p = Map.merge(p, %{"pct" => pct, "cur" => num(g["cur"]), "total" => num(g["total"]), "label" => blank_nil(g["label"]), "samples" => samples})
+      p =
+        Map.merge(p, %{
+          "pct" => pct,
+          "cur" => num(g["cur"]),
+          "total" => num(g["total"]),
+          "label" => blank_nil(g["label"]),
+          "samples" => samples
+        })
+
       p = eta(p, samples, now, pct)
       last_pct = p["last_emitted_pct"]
       last_at = parse_iso(p["last_emitted_at"]) || 0
@@ -612,7 +709,8 @@ defmodule Polianka.Watches.Core do
         eta_s = if p["eta"], do: " · ETA #{String.slice(p["eta"], 11, 5)}Z", else: ""
 
         {Map.put(w, "progress", p),
-         {%{"watch" => w["id"], "kind" => "progress", "digest" => nil, "pct" => pct, "eta" => p["eta"]}, "watch #{w["name"]}: #{fmt_num(pct)}%#{eta_s}"}}
+         {%{"watch" => w["id"], "kind" => "progress", "digest" => nil, "pct" => pct, "eta" => p["eta"]},
+          "watch #{w["name"]}: #{fmt_num(pct)}%#{eta_s}"}}
       else
         {Map.put(w, "progress", p), nil}
       end
@@ -635,9 +733,14 @@ defmodule Polianka.Watches.Core do
 
   defp pct_of(g) do
     cond do
-      blank_nil(g["pct"]) != nil -> num(g["pct"])
-      blank_nil(g["cur"]) != nil and blank_nil(g["total"]) != nil and (num(g["total"]) || 0) > 0 -> 100 * num(g["cur"]) / num(g["total"])
-      true -> nil
+      blank_nil(g["pct"]) != nil ->
+        num(g["pct"])
+
+      blank_nil(g["cur"]) != nil and blank_nil(g["total"]) != nil and (num(g["total"]) || 0) > 0 ->
+        100 * num(g["cur"]) / num(g["total"])
+
+      true ->
+        nil
     end
   end
 
@@ -667,7 +770,11 @@ defmodule Polianka.Watches.Core do
       ys = Enum.map(win, fn [_, y] -> y end)
       mx = Enum.sum(xs) / length(xs)
       my = Enum.sum(ys) / length(ys)
-      {num, den} = Enum.zip(xs, ys) |> Enum.reduce({0, 0}, fn {x, y}, {a, b} -> {a + (x - mx) * (y - my), b + (x - mx) * (x - mx)} end)
+
+      {num, den} =
+        Enum.zip(xs, ys)
+        |> Enum.reduce({0, 0}, fn {x, y}, {a, b} -> {a + (x - mx) * (y - my), b + (x - mx) * (x - mx)} end)
+
       slope = if den != 0, do: num / den, else: 0
 
       Map.merge(p, %{
@@ -700,23 +807,42 @@ defmodule Polianka.Watches.Core do
     end
   end
 
-  @counters %{"oom" => "out of memory|OOM|CUDA out of memory", "nan" => "\\bnan\\b", "traceback" => "^Traceback", "error" => "\\berror\\b", "killed" => "\\bkilled\\b"}
+  @counters %{
+    "oom" => "out of memory|OOM|CUDA out of memory",
+    "nan" => "\\bnan\\b",
+    "traceback" => "^Traceback",
+    "error" => "\\berror\\b",
+    "killed" => "\\bkilled\\b"
+  }
 
   def digest(w, kind, r, trigger, now, owner_name) do
     ran = fmt_dur((now - parse_iso(w["created_at"])) / 1000)
-    header = truncate("[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{progress_text(w["progress"])} · checks #{w["checks"]["count"]} · owner #{owner_name}]", 200)
+
+    header =
+      truncate(
+        "[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{progress_text(w["progress"])} · checks #{w["checks"]["count"]} · owner #{owner_name}]",
+        200
+      )
+
     trig = truncate("#{trigger}#{if r, do: " (check exit #{inspect_exit(r.exit)})", else: ""}", 200)
     hint = (r && error_hint(r.stderr)) || ""
     log_tail = read_log_tail(log_file(w), 64 * 1024)
     cnt = log_counts(w, log_tail)
     co = check_output(r)
     log_part = log_part(w, log_tail)
-    out = [header, trig, hint, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
+
+    out =
+      [header, trig, hint, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")]
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join("\n")
 
     if byte_size(out) > 2048 do
       fixed = [header, trig, hint, cnt, co] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
       room = max(0, 2048 - byte_size(fixed) - 20)
-      if log_part != "", do: "#{fixed}\n--- log tail ---\n#{tail_bytes(log_part, room)}", else: binary_slice(fixed, 0, 2048)
+
+      if log_part != "",
+        do: "#{fixed}\n--- log tail ---\n#{tail_bytes(log_part, room)}",
+        else: binary_slice(fixed, 0, 2048)
     else
       out
     end
@@ -724,7 +850,9 @@ defmodule Polianka.Watches.Core do
 
   defp progress_text(p) do
     if p["pct"] != nil,
-      do: " · #{p["pct"]}%" <> if(p["cur"] != nil and p["total"] != nil, do: " (#{p["label"] || ""}#{p["cur"]}/#{p["total"]})", else: ""),
+      do:
+        " · #{p["pct"]}%" <>
+          if(p["cur"] != nil and p["total"] != nil, do: " (#{p["label"] || ""}#{p["cur"]}/#{p["total"]})", else: ""),
       else: ""
   end
 
@@ -777,18 +905,27 @@ defmodule Polianka.Watches.Core do
           ["Guard '#{gname}' hard-stopped (runaway): do not resubmit; the manager clears it after a diagnosis."]
 
         guard && guard["state"] == "tripped" ->
-          ["Guard '#{gname}' tripped (advisory, not a block): diagnose before resubmitting; it clears on the next success, after a cooldown, or when you record a fact/dead_end."]
+          [
+            "Guard '#{gname}' tripped (advisory, not a block): diagnose before resubmitting; it clears on the next success, after a cooldown, or when you record a fact/dead_end."
+          ]
 
         guard && guard["failures_in_a_row"] > 0 ->
-          ["Guard '#{gname}': #{guard["failures_in_a_row"]} failed in a row (advisory trip at #{guard["threshold"]}; nobody has to reset it)."]
+          [
+            "Guard '#{gname}': #{guard["failures_in_a_row"]} failed in a row (advisory trip at #{guard["threshold"]}; nobody has to reset it)."
+          ]
 
         true ->
           []
       end
 
-    (["[polianka watch] #{w["name"]} — #{head} (#{w["id"]}, owner #{owner_name})#{if note, do: " #{note}", else: ""}", ~s(Your wake note: "#{w["spec"]["wake"]}")] ++
+    ([
+       "[polianka watch] #{w["name"]} — #{head} (#{w["id"]}, owner #{owner_name})#{if note, do: " #{note}", else: ""}",
+       ~s(Your wake note: "#{w["spec"]["wake"]}")
+     ] ++
        if(kind in ["failed", "error", "stalled", "idle"],
-         do: ["This is an infrastructure event; decide whether it's an infra failure (OOM, node, quota) or a code/data failure before acting."],
+         do: [
+           "This is an infrastructure event; decide whether it's an infra failure (OOM, node, quota) or a code/data failure before acting."
+         ],
          else: []
        ) ++ ["Digest:", digest] ++ guard_line)
     |> Enum.join("\n")

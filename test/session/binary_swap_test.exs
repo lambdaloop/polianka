@@ -51,6 +51,7 @@ defmodule Polianka.Session.BinarySwapTest do
     v2 = fake_bin(base, "v2", hsock)
     link = Path.join(base, "jcode")
     File.ln_s!(v1, link)
+
     on_exit(fn ->
       Application.delete_env(:polianka, :jcode_bin)
       Supervisor.stop(id)
@@ -58,17 +59,20 @@ defmodule Polianka.Session.BinarySwapTest do
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     opts = [id: id, home: home, run: run, cwd: base, policy: %{}, jcode_bin: link, bin_check_ms: 100]
     {:ok, id: id, h: h, base: base, run: run, v1: v1, v2: v2, link: link, opts: opts}
   end
 
   defp fake_bin(base, name, hsock) do
     bin = Path.join(base, "jcode-#{name}")
+
     File.write!(bin, """
     #!/bin/sh
     echo #{name} >> #{base}/launches
     exec python3 #{base}/relay.py "$4" #{hsock}
     """)
+
     File.chmod!(bin, 0o755)
     bin
   end
@@ -79,21 +83,43 @@ defmodule Polianka.Session.BinarySwapTest do
     File.rename!(tmp, link)
   end
 
-  defp launches(base), do: (case File.read(Path.join(base, "launches")) do {:ok, s} -> String.split(s); _ -> [] end)
+  defp launches(base),
+    do:
+      (case File.read(Path.join(base, "launches")) do
+         {:ok, s} -> String.split(s)
+         _ -> []
+       end)
 
   defp wait(f, ms \\ 10_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp info(id), do: (try do Server.info(id) catch _, _ -> %{status: nil, swaps: nil} end)
+  defp info(id),
+    do:
+      (try do
+         Server.info(id)
+       catch
+         _, _ -> %{status: nil, swaps: nil}
+       end)
+
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
+
   defp jcode(id, ev) do
     {:ok, f} = Polianka.Boundary.JcodeFrame.parse(ev)
     send(server_pid(id), {:jcode, self(), f})
   end
+
   defp count(h, req), do: Enum.count(FakeHarness.frames(h), &(&1["req"] == req))
 
   test "idle session swaps to the repointed symlink, keeps jsid and tools, no restart", c do
@@ -153,10 +179,20 @@ defmodule Polianka.Session.BinarySwapTest do
     jsid = info(c.id).jsid
     dir = Path.join([c.opts[:home], "state", "swarm"])
     File.mkdir_p!(dir)
+
     snap = fn st ->
-      File.write!(Path.join(dir, "session_#{jsid}.json"), JSON.encode!(%{"updated_at_unix_ms" => 1, "members" => [
-        %{"session_id" => jsid, "status" => "ready"}, %{"session_id" => "session_w1", "status" => st, "is_headless" => true}]}))
+      File.write!(
+        Path.join(dir, "session_#{jsid}.json"),
+        JSON.encode!(%{
+          "updated_at_unix_ms" => 1,
+          "members" => [
+            %{"session_id" => jsid, "status" => "ready"},
+            %{"session_id" => "session_w1", "status" => st, "is_headless" => true}
+          ]
+        })
+      )
     end
+
     snap.("running")
     repoint(c.link, c.v2)
     Server.check_binary(c.id)
@@ -171,22 +207,44 @@ defmodule Polianka.Session.BinarySwapTest do
   test "not while a background task runs: the swap waits for it to finish", c do
     {:ok, _} = Supervisor.start(c.opts)
     wait(fn -> info(c.id).status == :idle end)
-    jcode(c.id, %{"ev" => "background_progress", "task_id" => "bg7", "label" => "bash", "summary" => "started", "done" => false})
+
+    jcode(c.id, %{
+      "ev" => "background_progress",
+      "task_id" => "bg7",
+      "label" => "bash",
+      "summary" => "started",
+      "done" => false
+    })
+
     wait(fn -> info(c.id).background == ["bg7"] end)
     repoint(c.link, c.v2)
     Process.sleep(400)
     assert info(c.id).swaps == 0 and info(c.id).status == :idle
-    jcode(c.id, %{"ev" => "background_progress", "task_id" => "bg7", "label" => "bash", "summary" => "done", "done" => true})
+
+    jcode(c.id, %{
+      "ev" => "background_progress",
+      "task_id" => "bg7",
+      "label" => "bash",
+      "summary" => "done",
+      "done" => true
+    })
+
     wait(fn -> info(c.id).swaps == 1 and info(c.id).status == :idle end)
     assert info(c.id).background == []
   end
 
-  test "a wake naming the task also clears it" , c do
+  test "a wake naming the task also clears it", c do
     {:ok, _} = Supervisor.start(c.opts)
     wait(fn -> info(c.id).status == :idle end)
     jcode(c.id, %{"ev" => "background_progress", "task_id" => "bg9", "summary" => "started", "done" => false})
     wait(fn -> info(c.id).background == ["bg9"] end)
-    jcode(c.id, %{"ev" => "wake_requested", "reason" => "background", "notification" => "**Background task** `bg9` · completed"})
+
+    jcode(c.id, %{
+      "ev" => "wake_requested",
+      "reason" => "background",
+      "notification" => "**Background task** `bg9` · completed"
+    })
+
     wait(fn -> info(c.id).background == [] end)
   end
 

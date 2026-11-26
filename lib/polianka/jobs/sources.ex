@@ -97,9 +97,14 @@ defmodule Polianka.Jobs.Sources do
   @doc "A live host process whose environment has JCODE_HOME=<home> (or no readable env: trust the pid)."
   def home_pid_alive?(home, pid) when is_integer(pid) and pid > 0 do
     case File.read("/proc/#{pid}/environ") do
-      {:ok, env} -> String.contains?(env, "JCODE_HOME=" <> home <> <<0>>) or String.ends_with?(env, "JCODE_HOME=" <> home)
-      {:error, :enoent} -> false
-      _ -> pid_alive?(pid)
+      {:ok, env} ->
+        String.contains?(env, "JCODE_HOME=" <> home <> <<0>>) or String.ends_with?(env, "JCODE_HOME=" <> home)
+
+      {:error, :enoent} ->
+        false
+
+      _ ->
+        pid_alive?(pid)
     end
   end
 

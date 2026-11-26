@@ -49,10 +49,14 @@ defmodule PoliankaWeb.SessionLive.Composer do
         socket |> assign(send_error: nil) |> push_event("sent", ev)
 
       {:error, :empty_message, socket} ->
-        socket |> Pending.err("Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.") |> push_event("send_failed", ev)
+        socket
+        |> Pending.err("Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.")
+        |> push_event("send_failed", ev)
 
       {:error, reason, socket} ->
-        socket |> Pending.err("Not sent (#{Model.fmt(reason)}): your draft is kept, try again.") |> push_event("send_failed", ev)
+        socket
+        |> Pending.err("Not sent (#{Model.fmt(reason)}): your draft is kept, try again.")
+        |> push_event("send_failed", ev)
     end
   end
 
@@ -79,14 +83,19 @@ defmodule PoliankaWeb.SessionLive.Composer do
 
   defp discard(idem, socket) do
     pend = Enum.reject(socket.assigns[:pending] || [], &(&1.idem == idem))
-    socket |> assign(pending: pend) |> stream_delete_by_dom_id(:entries, Model.pend_dom(idem)) |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})
+
+    socket
+    |> assign(pending: pend)
+    |> stream_delete_by_dom_id(:entries, Model.pend_dom(idem))
+    |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})
   end
 
   # 87 / 130: after a reload or reconnect the browser hands back what it sent but never saw in the
   # transcript; those already in show up as done, the rest come back as unconfirmed bubbles with Resend
   defp restore(items, socket) do
     items =
-      for %{"idem" => i, "text" => t} = it <- Enum.take(items, 20), is_binary(i) and is_binary(t) and t != "",
+      for %{"idem" => i, "text" => t} = it <- Enum.take(items, 20),
+          is_binary(i) and is_binary(t) and t != "",
           not Enum.any?(socket.assigns[:pending] || [], &(&1.idem == i)),
           do: Model.restore_item(it)
 

@@ -16,16 +16,25 @@ defmodule Polianka.Edge.Commands.AsksTest do
     a = %{"irreversible_class" => "access", "option" => "allow"}
     assert {:error, "refused: access_needs_lili"} = Asks.decide(%{"actor" => "agent"}, a, false)
     assert :answer = Asks.decide(%{"actor" => "lili"}, a, false)
-    assert :answer = Asks.decide(%{"actor" => "agent"}, Map.merge(a, %{"actor" => "manager", "via" => "delegation"}), false)
+
+    assert :answer =
+             Asks.decide(%{"actor" => "agent"}, Map.merge(a, %{"actor" => "manager", "via" => "delegation"}), false)
   end
 
   test "project root auto answer applies to access cards" do
-    a = %{"irreversible_class" => "access", "option" => "allow", "actor" => Polianka.ProjectRoots.auto_by(), "via" => "project_root"}
+    a = %{
+      "irreversible_class" => "access",
+      "option" => "allow",
+      "actor" => Polianka.ProjectRoots.auto_by(),
+      "via" => "project_root"
+    }
+
     assert :answer = Asks.decide(%{"actor" => "core"}, a, false)
   end
 
   test "an action card with an unknown option is invalid" do
-    assert {:error, "invalid_args: option must be one of" <> _} = Asks.decide(%{"actor" => "lili"}, %{"irreversible_class" => "action", "option" => "nope"}, false)
+    assert {:error, "invalid_args: option must be one of" <> _} =
+             Asks.decide(%{"actor" => "lili"}, %{"irreversible_class" => "action", "option" => "nope"}, false)
   end
 
   test "broker cards are answered by the broker" do

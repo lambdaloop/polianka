@@ -14,16 +14,20 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
       send(:persistent_term.get({__MODULE__, :test}), {:fake, {:send_message, id, text}})
       :ok
     end
+
     def send_message(id, text, _opts), do: send_message(id, text)
     def note_human(_id, _text), do: :ok
     def info(id), do: info(id, 5_000)
+
     def info(_id, timeout) do
       if :persistent_term.get({__MODULE__, :slow}, false) do
         Process.sleep(min(timeout, 3_000))
         if timeout < 3_000, do: exit({:timeout, {GenServer, :call, [self(), :info, timeout]}})
       end
+
       %{status: :idle}
     end
+
     def request(_, _), do: :ok
   end
 
@@ -32,10 +36,12 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     use GenServer
     def start_link, do: GenServer.start_link(__MODULE__, nil)
     def init(_), do: {:ok, nil}
+
     def handle_call({:pub, _sid, _topic, ev}, _from, s) do
       Process.sleep(2_000)
       {:reply, {:ok, ev["id"]}, s}
     end
+
     def handle_cast(_msg, s), do: {:noreply, s}
   end
 
@@ -44,6 +50,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     use GenServer
     def start_link, do: GenServer.start_link(__MODULE__, nil)
     def init(_), do: {:ok, nil}
+
     def handle_call({:root_view, _children}, _from, s) do
       Process.sleep(750)
       {:reply, %{}, s}
@@ -83,7 +90,8 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     {:ok, root} = SlowRoot.start_link()
     Runtime.replace_topic_state(rt, "t1", fn st -> %{st | roots: Map.put(st.roots, "t1", root)} end)
 
-    {dt, r} = timed("manager message ack with 750 ms view", fn -> Runtime.handle(rt, prompt("m1", "status?", "mg-1")) end)
+    {dt, r} =
+      timed("manager message ack with 750 ms view", fn -> Runtime.handle(rt, prompt("m1", "status?", "mg-1")) end)
 
     assert r["accepted"] == true
     assert dt < 200
@@ -99,7 +107,14 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
 
     log =
       capture_log(fn ->
-        Runtime.handle(rt, %{"op" => "rpc", "session" => "h1", "actor" => "human", "via" => "web", "id" => "ab-1", "rpc" => %{"type" => "abort"}})
+        Runtime.handle(rt, %{
+          "op" => "rpc",
+          "session" => "h1",
+          "actor" => "human",
+          "via" => "web",
+          "id" => "ab-1",
+          "rpc" => %{"type" => "abort"}
+        })
       end)
 
     assert log =~ "slow call: rpc/abort"
@@ -108,7 +123,14 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   test "every runtime callback runs in a telemetry span tagged with its message", %{tmp_dir: dir} do
     me = self()
     id = "span-#{System.unique_integer([:positive])}"
-    :telemetry.attach(id, [:polianka, :edge, :runtime, :msg, :stop], fn _e, m, meta, _ -> send(me, {:span, meta.tag, m.duration}) end, nil)
+
+    :telemetry.attach(
+      id,
+      [:polianka, :edge, :runtime, :msg, :stop],
+      fn _e, m, meta, _ -> send(me, {:span, meta.tag, m.duration}) end,
+      nil
+    )
+
     on_exit(fn -> :telemetry.detach(id) end)
     rt = start_rt(dir, unique(), [])
     Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
@@ -123,10 +145,17 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # the scope needs the session's folder (cwd); the spawn in this test does not set one
-    Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &Map.put(&1, "cwd", dir)); st end)
+    Runtime.replace_topic_state(rt, "t1", fn st ->
+      SessionTable.update(st.stab_pid, st.stab, "h1", &Map.put(&1, "cwd", dir))
+      st
+    end)
+
     :persistent_term.put({FakeSession, :slow}, true)
 
-    {dt, reply} = timed("owner scope read with a slow session server", fn -> Router.call(rt, {:sid, "h1"}, {:host_scope, "h1"}, 10_000) end)
+    {dt, reply} =
+      timed("owner scope read with a slow session server", fn ->
+        Router.call(rt, {:sid, "h1"}, {:host_scope, "h1"}, 10_000)
+      end)
 
     assert match?({:ok, %{roots: _}}, reply) or match?({:error, _}, reply)
     assert dt < 1_500
@@ -158,15 +187,24 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   test "turn updates on a large session table stay fast", %{tmp_dir: dir} do
     rt = start_rt(dir, unique(), [])
     big = String.duplicate("x", 30_000)
+
     for i <- 1..12 do
       Runtime.handle(rt, spawn_op("b#{i}", "t#{i}", "worker", big))
       assert_receive {:fake, {:send_message, _, _}}, 2_000
     end
+
     for i <- 1..12, do: wait_live(rt, "b#{i}")
 
     {dt, _} =
       timed("60 turn starts and ends with 12 large sessions", fn ->
-        for _ <- 1..5, i <- 1..12, do: (Router.cast(rt, {:sid, "b#{i}"}, {:turn_started, "b#{i}"}); Router.cast(rt, {:sid, "b#{i}"}, {:turn_ended, "b#{i}"}))
+        for _ <- 1..5,
+            i <- 1..12,
+            do:
+              (
+                Router.cast(rt, {:sid, "b#{i}"}, {:turn_started, "b#{i}"})
+                Router.cast(rt, {:sid, "b#{i}"}, {:turn_ended, "b#{i}"})
+              )
+
         Runtime.sessions(rt)
       end)
 
@@ -174,13 +212,20 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   end
 
   test "a resume with slow session setup does not hold the runtime", %{tmp_dir: dir} do
-    slow_prep = fn _s -> if :persistent_term.get({__MODULE__, :prep_slow}, false), do: Process.sleep(2_000), else: :ok end
+    slow_prep = fn _s ->
+      if :persistent_term.get({__MODULE__, :prep_slow}, false), do: Process.sleep(2_000), else: :ok
+    end
+
     rt = start_rt(dir, unique(), session_prep: slow_prep)
     Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # a stopped session with a folder: resume runs the session setup (session_opts) on its way back to live
-    Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped"))); st end)
+    Runtime.replace_topic_state(rt, "t1", fn st ->
+      SessionTable.update(st.stab_pid, st.stab, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped")))
+      st
+    end)
+
     :persistent_term.put({__MODULE__, :prep_slow}, true)
     on_exit(fn -> :persistent_term.erase({__MODULE__, :prep_slow}) end)
 
@@ -194,33 +239,64 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
 
   defp start_rt(dir, name, extra) do
     me = self()
+
     {:ok, pid} =
       Runtime.start_link(
         Keyword.merge(
-          [name: name, root: Path.join(dir, "rt"), edge: "edgeh", link: nil,
-           start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end, session: FakeSession],
+          [
+            name: name,
+            root: Path.join(dir, "rt"),
+            edge: "edgeh",
+            link: nil,
+            start: fn o ->
+              send(me, {:start, o})
+              {:ok, self()}
+            end,
+            stop: fn _ -> :ok end,
+            session: FakeSession
+          ],
           extra
         )
       )
+
     pid
   end
 
   defp unique, do: :"rt_lat_#{System.unique_integer([:positive])}"
 
   defp spawn_op(sid, topic, role, task \\ "do") do
-    %{"op" => "spawn", "session" => sid, "topic" => topic, "role" => role, "name" => sid,
-      "spawn" => %{"task" => task, "done_when" => "d"}}
+    %{
+      "op" => "spawn",
+      "session" => sid,
+      "topic" => topic,
+      "role" => role,
+      "name" => sid,
+      "spawn" => %{"task" => task, "done_when" => "d"}
+    }
   end
 
   defp prompt(sid, text, id) do
-    %{"op" => "rpc", "session" => sid, "actor" => "human", "via" => "web", "id" => id, "rpc" => %{"type" => "prompt", "message" => text}}
+    %{
+      "op" => "rpc",
+      "session" => sid,
+      "actor" => "human",
+      "via" => "web",
+      "id" => id,
+      "rpc" => %{"type" => "prompt", "message" => text}
+    }
   end
 
   defp wait_live(rt, sid, n \\ 100) do
     case Runtime.sessions(rt)[sid] do
-      %{"status" => "live"} -> :ok
-      _ when n > 0 -> Process.sleep(20); wait_live(rt, sid, n - 1)
-      other -> flunk("#{sid} never went live: #{inspect(other)}")
+      %{"status" => "live"} ->
+        :ok
+
+      _ when n > 0 ->
+        Process.sleep(20)
+        wait_live(rt, sid, n - 1)
+
+      other ->
+        flunk("#{sid} never went live: #{inspect(other)}")
     end
   end
 

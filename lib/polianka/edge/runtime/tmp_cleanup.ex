@@ -78,9 +78,16 @@ defmodule Polianka.Edge.Runtime.TmpCleanup do
     for run <- runs, reduce: [] do
       acc ->
         case clean(run) do
-          {:ok, p} -> Logger.info("session tmp deleted (#{why}): #{p}"); [p | acc]
-          :absent -> acc
-          {:skip, r} -> Logger.warning("session tmp kept (#{why}) #{run}: #{inspect(r)}"); acc
+          {:ok, p} ->
+            Logger.info("session tmp deleted (#{why}): #{p}")
+            [p | acc]
+
+          :absent ->
+            acc
+
+          {:skip, r} ->
+            Logger.warning("session tmp kept (#{why}) #{run}: #{inspect(r)}")
+            acc
         end
     end
   end

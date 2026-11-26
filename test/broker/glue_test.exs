@@ -41,10 +41,12 @@ defmodule Polianka.Broker.GlueTest do
   end
 
   defp args(ctx, extra \\ %{}),
-    do: Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
+    do:
+      Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
 
   test "request → card → answer once → runs once (idempotent on ask id)", ctx do
     {b, t} = start(ctx)
+
     assert {:ok, %{"text" => "Waiting for Lili's approval" <> _, "details" => %{"id" => id, "state" => "asked"}}} =
              Polianka.Tools.call(t, "hub_run_approved", args(ctx))
 
@@ -68,6 +70,7 @@ defmodule Polianka.Broker.GlueTest do
   test "identical pending request attaches", ctx do
     {_b, t} = start(ctx)
     {:ok, %{"details" => %{"id" => id}}} = Polianka.Tools.call(t, "hub_run_approved", args(ctx))
+
     assert {:ok, %{"text" => "Same request already waiting" <> _, "details" => %{"id" => ^id}}} =
              Polianka.Tools.call(t, "hub_run_approved", args(ctx))
   end
@@ -90,6 +93,7 @@ defmodule Polianka.Broker.GlueTest do
     # the grant is per topic: the same request from another topic asks again
     assert {:ok, %{"details" => %{"state" => "asked"}}} =
              Polianka.Tools.call(%{t | topic: "t2"}, "hub_run_approved", args(ctx, %{"argv" => ["sbatch", "third.sh"]}))
+
     assert_receive {:card, "ask.created", _, %{"topic" => "t2"}, _}, 2000
   end
 
@@ -105,6 +109,7 @@ defmodule Polianka.Broker.GlueTest do
   test "refusal and missing broker are errors", ctx do
     {_b, t} = start(ctx)
     assert {:error, "refused: " <> _} = Polianka.Tools.call(t, "hub_run_approved", args(ctx, %{"cwd" => "/etc"}))
+
     assert {:error, "hub_run_approved: broker not running" <> _} =
              Polianka.Tools.call(%{t | broker: :no_such_broker}, "hub_run_approved", args(ctx))
   end
@@ -113,11 +118,13 @@ defmodule Polianka.Broker.GlueTest do
     assert Glue.broker_ask?(%{"id" => "brabc", "irreversible_class" => "publish"})
     refute Glue.broker_ask?(%{"id" => "a1", "irreversible_class" => "access"})
     now = 1_000_000
+
     gs = [
       Glue.grant_attrs("s1", %{class: "jobs", pattern: "*", ttl_ms: 10}, now),
       %{"cls" => "action", "scope" => %{}},
       Glue.grant_attrs("s2", %{class: "jobs", pattern: "*"}, now)
     ]
+
     assert Glue.broker_grants(gs, "s1", now) == [%{class: "jobs", pattern: "*"}]
     # grants never expire: a ttl on an old grant is ignored
     assert Glue.broker_grants(gs, "s1", now + 10) == [%{class: "jobs", pattern: "*"}]

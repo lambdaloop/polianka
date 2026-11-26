@@ -5,14 +5,25 @@ defmodule PoliankaWeb.BlobControllerTest do
   setup do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blob")
     name = :blob_test_store
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
     Polianka.Config.put_test(:test_blob_store, name)
-    on_exit(fn -> Polianka.Config.delete_test(:test_blob_store); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      Polianka.Config.delete_test(:test_blob_store)
+      File.rm_rf(dir)
+    end)
+
     %{store: name}
   end
 
   defp get(path, session \\ %{"user" => "lili"}) do
-    Plug.Test.conn(:get, path) |> Plug.Test.init_test_session(session) |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
+    Plug.Test.conn(:get, path)
+    |> Plug.Test.init_test_session(session)
+    |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
   end
 
   test "serves blob bytes with their mime, needs a login, derivatives fall back to the image", %{store: s} do
@@ -61,9 +72,21 @@ defmodule PoliankaWeb.BlobControllerTest do
 
     defp report(core, edge, seq, bytes) do
       sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
-      ev = %{"id" => "ev_#{edge}_#{seq}", "type" => "report.figure", "ts" => "2024-11-20T00:00:00Z",
-             "payload" => %{"figures" => [%{"sha256" => sha, "size" => byte_size(bytes)}]}}
-      {:ok, ^seq, []} = Polianka.EdgeLink.Core.events(edge, [%{"seq" => seq, "sid" => "s_#{edge}", "topic" => "tp_b", "ev" => ev}], core)
+
+      ev = %{
+        "id" => "ev_#{edge}_#{seq}",
+        "type" => "report.figure",
+        "ts" => "2024-11-20T00:00:00Z",
+        "payload" => %{"figures" => [%{"sha256" => sha, "size" => byte_size(bytes)}]}
+      }
+
+      {:ok, ^seq, []} =
+        Polianka.EdgeLink.Core.events(
+          edge,
+          [%{"seq" => seq, "sid" => "s_#{edge}", "topic" => "tp_b", "ev" => ev}],
+          core
+        )
+
       sha
     end
 
@@ -77,13 +100,17 @@ defmodule PoliankaWeb.BlobControllerTest do
     defp serve(core, name, blobs) do
       receive do
         {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}} ->
-          f = case blobs[sha] do
-            nil -> %{"ref" => ref, "sha256" => sha, "error" => "enoent"}
-            b -> %{"ref" => ref, "sha256" => sha, "data" => Base.encode64(b)}
-          end
+          f =
+            case blobs[sha] do
+              nil -> %{"ref" => ref, "sha256" => sha, "error" => "enoent"}
+              b -> %{"ref" => ref, "sha256" => sha, "data" => Base.encode64(b)}
+            end
+
           Polianka.EdgeLink.Core.blob_reply(name, f, core)
           serve(core, name, blobs)
-        _ -> serve(core, name, blobs)
+
+        _ ->
+          serve(core, name, blobs)
       end
     end
 
@@ -106,9 +133,21 @@ defmodule PoliankaWeb.BlobControllerTest do
       sha = :crypto.hash(:sha256, png) |> Base.encode16(case: :lower)
       edge(core, "ws3", %{sha => png})
       edge(core, "ws4", %{})
-      ev = %{"id" => "p_ws3_1", "type" => "post", "ts" => "2024-11-20T00:00:00Z",
-             "payload" => %{"attachments" => [%{"blob" => "sha256:" <> sha, "bytes" => byte_size(png), "kind" => "image", "mime" => "image/png"}]}}
-      {:ok, 1, []} = Polianka.EdgeLink.Core.events("ws3", [%{"seq" => 1, "sid" => "s_ws3", "topic" => "tp_b", "ev" => ev}], core)
+
+      ev = %{
+        "id" => "p_ws3_1",
+        "type" => "post",
+        "ts" => "2024-11-20T00:00:00Z",
+        "payload" => %{
+          "attachments" => [
+            %{"blob" => "sha256:" <> sha, "bytes" => byte_size(png), "kind" => "image", "mime" => "image/png"}
+          ]
+        }
+      }
+
+      {:ok, 1, []} =
+        Polianka.EdgeLink.Core.events("ws3", [%{"seq" => 1, "sid" => "s_ws3", "topic" => "tp_b", "ev" => ev}], core)
+
       assert Polianka.EdgeLink.Core.blob_source(sha, core) == "ws3"
       c = get("/blob/#{sha}/d/thumb480")
       assert c.status in [200, 302]

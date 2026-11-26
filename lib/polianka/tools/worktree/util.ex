@@ -39,8 +39,14 @@ defmodule Polianka.Tools.Worktree.Util do
   @doc false
   def count(repo, range) do
     case Git.run(repo, ["rev-list", "--count", range]) do
-      {:ok, o} -> case Integer.parse(String.trim(o)) do {n, _} -> n; _ -> 0 end
-      _ -> 0
+      {:ok, o} ->
+        case Integer.parse(String.trim(o)) do
+          {n, _} -> n
+          _ -> 0
+        end
+
+      _ ->
+        0
     end
   end
 
@@ -54,12 +60,21 @@ defmodule Polianka.Tools.Worktree.Util do
 
   @doc false
   def parse_shortstat(s) do
-    n = fn re -> case Regex.run(re, s) do [_, d] -> String.to_integer(d); _ -> 0 end end
+    n = fn re ->
+      case Regex.run(re, s) do
+        [_, d] -> String.to_integer(d)
+        _ -> 0
+      end
+    end
+
     %{files: n.(~r/(\d+) files? changed/), ins: n.(~r/(\d+) insertions?\(\+\)/), del: n.(~r/(\d+) deletions?\(-\)/)}
   end
 
   @doc false
-  def slug?(s, max), do: is_binary(s) and s != "" and String.length(s) <= max and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, s) and not String.contains?(s, "..")
+  def slug?(s, max),
+    do:
+      is_binary(s) and s != "" and String.length(s) <= max and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, s) and
+        not String.contains?(s, "..")
 
   @doc false
   def detail({:exit, c, out}) do
@@ -68,9 +83,12 @@ defmodule Polianka.Tools.Worktree.Util do
       text -> text
     end
   end
+
   def detail(:timeout), do: "timed out"
+
   def detail(:lock_timeout),
     do: "another git operation still holds this checkout's lock (waited 60 s); retry in a moment"
+
   def detail(other), do: "git failed: #{inspect(other, limit: 10)}"
 
   @doc false

@@ -11,9 +11,26 @@ defmodule Polianka.Access.Record do
   alias Polianka.Access.Policy
 
   @v 2
-  defstruct write: [], nodelete: [], tmp: nil, ro: [], masked: [], network: "off", commit: false,
-            commit_dirs: [], jobs: false, job_hosts: [], egress_hosts: [], data_write: [], host: [],
-            source: "none", argv_sha: nil, root: nil, cwd: nil, session: nil, profile: nil, landlock: false
+  defstruct write: [],
+            nodelete: [],
+            tmp: nil,
+            ro: [],
+            masked: [],
+            network: "off",
+            commit: false,
+            commit_dirs: [],
+            jobs: false,
+            job_hosts: [],
+            egress_hosts: [],
+            data_write: [],
+            host: [],
+            source: "none",
+            argv_sha: nil,
+            root: nil,
+            cwd: nil,
+            session: nil,
+            profile: nil,
+            landlock: false
 
   @type t :: %__MODULE__{}
 
@@ -21,8 +38,18 @@ defmodule Polianka.Access.Record do
 
   @doc "A record from a `polianka.access/1` map (string keys); nil for anything else."
   def from_map(%{"access_schema" => "polianka.access/1"} = m) do
-    lists = %{write: "rw", nodelete: "nodelete", ro: "ro", masked: "masked", commit_dirs: "commit_dirs",
-              job_hosts: "job_hosts", egress_hosts: "egress_hosts", data_write: "data_write", host: "host"}
+    lists = %{
+      write: "rw",
+      nodelete: "nodelete",
+      ro: "ro",
+      masked: "masked",
+      commit_dirs: "commit_dirs",
+      job_hosts: "job_hosts",
+      egress_hosts: "egress_hosts",
+      data_write: "data_write",
+      host: "host"
+    }
+
     plain = ~w(tmp argv_sha root cwd session profile)a
 
     fields =
@@ -32,7 +59,9 @@ defmodule Polianka.Access.Record do
     struct!(__MODULE__, fields)
     |> Map.merge(%{
       network: if(Policy.level?(m["network"]), do: m["network"], else: "on"),
-      commit: m["commit"] == true, jobs: m["jobs"] == true, landlock: m["landlock"] == true,
+      commit: m["commit"] == true,
+      jobs: m["jobs"] == true,
+      landlock: m["landlock"] == true,
       source: m["source"] || "none"
     })
   end
@@ -42,11 +71,28 @@ defmodule Polianka.Access.Record do
   @doc "The `polianka.access/1` map of a record (what `Polianka.Access` functions take)."
   def to_map(%__MODULE__{} = r) do
     %{
-      "access_schema" => Polianka.Access.schema(), "record_v" => @v, "source" => r.source, "session" => r.session,
-      "profile" => r.profile, "rw" => r.write, "nodelete" => r.nodelete, "tmp" => r.tmp, "host" => r.host, "ro" => r.ro,
-      "masked" => r.masked, "landlock" => r.landlock, "argv_sha" => r.argv_sha, "root" => r.root, "cwd" => r.cwd,
-      "network" => r.network, "commit" => r.commit, "commit_dirs" => r.commit_dirs, "jobs" => r.jobs,
-      "job_hosts" => r.job_hosts, "egress_hosts" => r.egress_hosts, "data_write" => r.data_write
+      "access_schema" => Polianka.Access.schema(),
+      "record_v" => @v,
+      "source" => r.source,
+      "session" => r.session,
+      "profile" => r.profile,
+      "rw" => r.write,
+      "nodelete" => r.nodelete,
+      "tmp" => r.tmp,
+      "host" => r.host,
+      "ro" => r.ro,
+      "masked" => r.masked,
+      "landlock" => r.landlock,
+      "argv_sha" => r.argv_sha,
+      "root" => r.root,
+      "cwd" => r.cwd,
+      "network" => r.network,
+      "commit" => r.commit,
+      "commit_dirs" => r.commit_dirs,
+      "jobs" => r.jobs,
+      "job_hosts" => r.job_hosts,
+      "egress_hosts" => r.egress_hosts,
+      "data_write" => r.data_write
     }
   end
 

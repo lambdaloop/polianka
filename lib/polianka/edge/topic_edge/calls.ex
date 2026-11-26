@@ -38,15 +38,22 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
   defp do_call({:live_session, cmd}, _f, st) do
     sid = sid(cmd)
+
     reply =
       case row(st, sid) do
-        nil -> {:error, err("unknown session #{inspect(sid)}")}
+        nil ->
+          {:error, err("unknown session #{inspect(sid)}")}
+
         # a model / thinking choice for a session not running is recorded for its next start
         %{"status" => s} when s not in @live ->
           if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], Roots.sync_rpc(cmd)),
-            do: :record, else: {:error, err("session #{sid} is #{s}")}
-        _ -> {:ok, sid, mod(st), row(st, sid)}
+            do: :record,
+            else: {:error, err("session #{sid} is #{s}")}
+
+        _ ->
+          {:ok, sid, mod(st), row(st, sid)}
       end
+
     {:reply, reply, st}
   end
 
@@ -69,11 +76,14 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   defp do_call_2({:host_who, sid}, _f, st) do
     reply =
       case row(st, sid) do
-        nil -> nil
+        nil ->
+          nil
+
         s ->
           mode = s["mode"] || get_in(s, ["spawn", "mode"]) || "build"
           %{name: s["name"] || sid, mode: mode, manager: s["role"] in ["manager", "root"], topic: s["topic"]}
       end
+
     {:reply, reply, st}
   end
 
@@ -92,8 +102,11 @@ defmodule Polianka.Edge.TopicEdge.Calls do
       case row(st, o) do
         %{"status" => s, "parent" => p} when s not in @live and is_binary(p) ->
           if Roots.live?(st, p), do: {p, "stopped"}, else: {o, nil}
-        _ -> {o, nil}
+
+        _ ->
+          {o, nil}
       end
+
     {:reply, reply, st}
   end
 
@@ -107,10 +120,17 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     s = row(st, sid)
     id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
     seen = (s && s["custom_seen"]) || []
+
     cond do
-      s == nil -> {:reply, {:error, :unknown_session}, st}
-      id in seen -> {:reply, {:ok, %{"msg_id" => id, "dup" => true}}, st}
-      not Roots.live?(st, sid) -> {:reply, {:error, :not_live}, st}
+      s == nil ->
+        {:reply, {:error, :unknown_session}, st}
+
+      id in seen ->
+        {:reply, {:ok, %{"msg_id" => id, "dup" => true}}, st}
+
+      not Roots.live?(st, sid) ->
+        {:reply, {:error, :not_live}, st}
+
       true ->
         m = mod(st)
         ct = to_string(f["customType"] || f["custom_type"] || "polianka")
@@ -118,8 +138,17 @@ defmodule Polianka.Edge.TopicEdge.Calls do
         run(st, fn -> Host.custom_send(m, sid, text, f["triggerTurn"] != false) end)
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
-        publish(st, s, "input.delivered", reject_nil(%{"msg_id" => id, "cmd_id" => f["cmd_id"], "at" => at}) |> Map.put("how", if(f["triggerTurn"] == false, do: "no_reply", else: "steer")))
-        {:reply, {:ok, %{"msg_id" => id, "at" => at}}, update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
+
+        publish(
+          st,
+          s,
+          "input.delivered",
+          reject_nil(%{"msg_id" => id, "cmd_id" => f["cmd_id"], "at" => at})
+          |> Map.put("how", if(f["triggerTurn"] == false, do: "no_reply", else: "steer"))
+        )
+
+        {:reply, {:ok, %{"msg_id" => id, "at" => at}},
+         update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
     end
   end
 
@@ -133,6 +162,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     {reply, st} = Defer.start(st, fn -> {:done, Launch.host_scope(st, o)} end, {Launch, :host_scoped, []})
     Defer.settle(reply, st, from)
   end
+
   # while the topic's root (and with it the hosts) is starting, the caller waits for the start instead of reading nil
   defp do_call_3_2({:hosts, topic}, from, st), do: Roots.hosts_call(st, topic, from)
 
@@ -140,21 +170,56 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   # same name+parent is reused (working, "starting") instead of a new node
   defp do_call_3_2({:register_process, spec}, _f, st) do
     parent = spec["parent"]
-    prev = Enum.find(Map.values(rows(st)), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
+
+    prev =
+      Enum.find(
+        Map.values(rows(st)),
+        &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent)
+      )
+
     case prev do
       %{} = s ->
-        s = Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]}) |> Map.delete("stopped_at")
+        s =
+          Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
+          |> Map.delete("stopped_at")
+
         st = put(st, s)
-        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
+
+        publish(st, s, "session.status", %{
+          "status" => "working",
+          "status_detail" => "starting",
+          "process" => spec["process"]
+        })
+
         {:reply, s["id"], st}
+
       nil ->
         topic = get_in(row(st, parent), ["topic"]) || spec["topic"]
         id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-        s = %{"id" => id, "kind" => "process", "role" => "process", "name" => spec["name"], "mode" => spec["mode"],
-              "parent" => parent, "topic" => topic, "status" => "working", "status_detail" => "starting",
-              "process" => spec["process"]}
+
+        s = %{
+          "id" => id,
+          "kind" => "process",
+          "role" => "process",
+          "name" => spec["name"],
+          "mode" => spec["mode"],
+          "parent" => parent,
+          "topic" => topic,
+          "status" => "working",
+          "status_detail" => "starting",
+          "process" => spec["process"]
+        }
+
         st = put(st, s)
-        publish(st, s, "session.spawned", %{"session" => s, "task_card_ref" => nil, "task_excerpt" => nil, "actor" => "human", "via" => "treevee"})
+
+        publish(st, s, "session.spawned", %{
+          "session" => s,
+          "task_card_ref" => nil,
+          "task_excerpt" => nil,
+          "actor" => "human",
+          "via" => "treevee"
+        })
+
         publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting"})
         {:reply, id, st}
     end
@@ -170,12 +235,19 @@ defmodule Polianka.Edge.TopicEdge.Calls do
       %{"kind" => "process"} = s ->
         detail = detail && String.slice(to_string(detail), 0, 120)
         attrs = %{"status" => status, "status_detail" => detail}
-        attrs = if status == "stopped", do: Map.put(attrs, "stopped_at", DateTime.utc_now() |> DateTime.to_iso8601()), else: attrs
+
+        attrs =
+          if status == "stopped",
+            do: Map.put(attrs, "stopped_at", DateTime.utc_now() |> DateTime.to_iso8601()),
+            else: attrs
+
         attrs = if is_map(proc), do: Map.put(attrs, "process", Map.merge(s["process"] || %{}, proc)), else: attrs
         st = update(st, sid, attrs)
         publish(st, s, "session.status", attrs)
         {:reply, :ok, st}
-      _ -> {:reply, {:error, :unknown}, st}
+
+      _ ->
+        {:reply, {:error, :unknown}, st}
     end
   end
 

@@ -17,7 +17,9 @@ defmodule Polianka.Session.Server.Persist do
 
   def read_state(d) do
     case read_json(state_file(d)) do
-      %{} = m -> m
+      %{} = m ->
+        m
+
       nil ->
         case read_json(legacy_file(d)) do
           %{"id" => id} = m when id == d.id -> m
@@ -27,17 +29,32 @@ defmodule Polianka.Session.Server.Persist do
     end
   end
 
-  def read_json(f), do: (case Polianka.Persist.get(:session_state, f) do m when m == %{} -> nil; m -> m end)
+  def read_json(f),
+    do:
+      (case Polianka.Persist.get(:session_state, f) do
+         m when m == %{} -> nil
+         m -> m
+       end)
 
   # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
   # edge.db is the outbox now).
   def recover(d) do
     case read_state(d) do
       %{} = s ->
-        %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m)),
-              turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
+        %{
+          d
+          | jsid: s["jsid"],
+            follow_ups:
+              :queue.from_list(
+                for(m <- s["follow_ups"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m)
+              ),
+            turns: s["turns"] || 0,
+            bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))
+        }
         |> restore_maps(s)
-      nil -> d
+
+      nil ->
+        d
     end
   end
 
@@ -47,7 +64,10 @@ defmodule Polianka.Session.Server.Persist do
   def restore_maps(d, s) do
     d
     |> Map.put(:dirty_resumed, s["dirty_resumed"])
-    |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), Msg.replayable?(m), do: m))
+    |> Map.put(
+      :inflight,
+      for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), Msg.replayable?(m), do: m)
+    )
     |> Map.put(:bg_names, map_or(s["bg_names"], %{}))
     |> Map.put(:errored_attempts, if(is_integer(s["errored_attempts"]), do: s["errored_attempts"], else: 0))
     |> Map.put(:interrupted, map_or(s["interrupted"], nil))
@@ -61,18 +81,34 @@ defmodule Polianka.Session.Server.Persist do
   # inputs and the command dedupe set depend on it).
   def write_state(d, state \\ nil) do
     Acks.cursor(d)
+
     data = %{
-      id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
-      bg: Enum.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
+      id: d.id,
+      jsid: d.jsid,
+      working: state in [:working, :waiting_ask],
+      follow_ups: :queue.to_list(d.follow_ups),
+      turns: d.turns,
+      bg: Enum.to_list(d.bg),
+      bg_names: Map.get(d, :bg_names, %{}),
+      dirty_resumed: Map.get(d, :dirty_resumed),
       cost: cost_state(Map.get(d, :turn)),
-      inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
-      interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked), harness: Acks.persist(d),
+      inflight: Map.get(d, :inflight, []),
+      errored_attempts: Map.get(d, :errored_attempts, 0),
+      interrupted: Map.get(d, :interrupted),
+      clean: Map.get(d, :clean_exit, false),
+      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000),
+      adopt_checked: Map.get(d, :adopt_checked),
+      harness: Acks.persist(d),
       relaunch: Map.get(d, :relaunch)
     }
+
     case Polianka.Persist.put(:session_state, state_file(d), data) do
-      :ok -> :ok
-      e -> Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
+      :ok ->
+        :ok
+
+      e ->
+        Logger.error("session #{d.id}: state write failed: #{inspect(e)}")
+        e
     end
   end
 
@@ -81,15 +117,28 @@ defmodule Polianka.Session.Server.Persist do
   def cost_state(nil), do: nil
 
   def cost_state(%Turn{cost: c} = t) do
-    %{"total" => c.total, "by_model" => c.by_model, "unpriced" => c.unpriced, "tokens" => c.tokens,
-      "model" => t.model, "provider" => t.provider}
+    %{
+      "total" => c.total,
+      "by_model" => c.by_model,
+      "unpriced" => c.unpriced,
+      "tokens" => c.tokens,
+      "model" => t.model,
+      "provider" => t.provider
+    }
   end
 
   @doc false
   def seed_cost(d, %{} = s) do
     num = fn v -> if is_number(v), do: v, else: 0 end
     nums = fn m -> if is_map(m), do: for({k, v} <- m, is_number(v), into: %{}, do: {k, v}), else: %{} end
-    c = %Polianka.EdgeLink.Native.Cost{total: num.(s["total"]) / 1, by_model: nums.(s["by_model"]), unpriced: nums.(s["unpriced"]), tokens: num.(s["tokens"])}
+
+    c = %Polianka.EdgeLink.Native.Cost{
+      total: num.(s["total"]) / 1,
+      by_model: nums.(s["by_model"]),
+      unpriced: nums.(s["unpriced"]),
+      tokens: num.(s["tokens"])
+    }
+
     t = Turn.new(model: s["model"], provider: s["provider"])
     Map.put(d, :turn, %{t | cost: c, cost_at_start: c.total, tokens_at_start: c.tokens})
   end

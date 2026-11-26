@@ -29,7 +29,11 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   defp live(st), do: trows(st) |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
 
   @doc "The edge crashed and restarted: start the topic's root (and with it the hosts) again."
-  def recover(st), do: Enum.reduce(live(st), st, fn s, st -> if s["role"] in ["manager", "root"], do: Roots.ensure_root(st, s), else: st end)
+  def recover(st),
+    do:
+      Enum.reduce(live(st), st, fn s, st ->
+        if s["role"] in ["manager", "root"], do: Roots.ensure_root(st, s), else: st
+      end)
 
   # reattach the live sessions and relaunch the half-spawned ones, once no topic root is still starting
   # (with the async-io flag off the roots are already up here)
@@ -72,6 +76,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   defp boot_reattach(st, ready, once_off) do
     o = st.o
     boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
+
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       # prompts (root view call + prompt files) are built here, off the runtime process
       specs = Enum.map(ready, &Launch.with_prompt(Launch.session_opts(st, &1), st, &1))
@@ -79,7 +84,12 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       Logger.info("edge runtime: reattached #{length(r.started)} sessions")
       # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
       ready
-      |> Task.async_stream(&Models.replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: 60_000, on_timeout: :kill_task, ordered: false)
+      |> Task.async_stream(&Models.replay_effort(st, &1, MapSet.member?(once_off, &1["id"])),
+        max_concurrency: 5,
+        timeout: 60_000,
+        on_timeout: :kill_task,
+        ordered: false
+      )
       |> Stream.run()
     end)
   end

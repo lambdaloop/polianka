@@ -34,9 +34,7 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
     unless Process.whereis(Polianka.PubSub),
       do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
-    start_supervised!(
-      {EventStore, path: path, name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
-    )
+    start_supervised!({EventStore, path: path, name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
 
     prev = Application.get_env(:polianka, Polianka.Topic)
 
@@ -129,9 +127,7 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
       warm_ms = System.monotonic_time(:millisecond) - t1
       diffs = for t <- tids, print_fingerprint(t) != base[t], do: t
 
-      IO.puts(
-        "cycle #{cycle}: restart of #{length(tids) - 1} topics #{warm_ms} ms, parity diffs #{length(diffs)}"
-      )
+      IO.puts("cycle #{cycle}: restart of #{length(tids) - 1} topics #{warm_ms} ms, parity diffs #{length(diffs)}")
 
       assert diffs == []
     end

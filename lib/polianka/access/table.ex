@@ -15,9 +15,17 @@ defmodule Polianka.Access.Table do
   """
 
   @grant_classes %{
-    "jobs" => "cluster jobs", "network" => "network", "upload" => "upload", "publish" => "publish",
-    "data_delete" => "delete data", "access" => "access", "topic_action" => "deploy / actions",
-    "project_action" => "deploy / actions", "write" => "write", "data_write" => "write data", "commit" => "commit"
+    "jobs" => "cluster jobs",
+    "network" => "network",
+    "upload" => "upload",
+    "publish" => "publish",
+    "data_delete" => "delete data",
+    "access" => "access",
+    "topic_action" => "deploy / actions",
+    "project_action" => "deploy / actions",
+    "write" => "write",
+    "data_write" => "write data",
+    "commit" => "commit"
   }
 
   @doc "All rows of the topic: roots first, then grants (newest first), then the delegation."
@@ -30,14 +38,29 @@ defmodule Polianka.Access.Table do
 
   defp roots(settings) do
     for e <- List.wrap(settings["project_roots"]), is_map(e), e["by"] == "human", is_binary(e["path"]) do
-      %{kind: :root, class: "write", what: e["path"] <> "/**", by: "human", since: e["at"], until: nil, revoke: e["path"]}
+      %{
+        kind: :root,
+        class: "write",
+        what: e["path"] <> "/**",
+        by: "human",
+        since: e["at"],
+        until: nil,
+        revoke: e["path"]
+      }
     end
   end
 
   defp grant_rows(grants) do
     for r <- List.wrap(grants), is_map(r), r["state"] == "open" do
-      %{kind: :grant, class: class_label(r["d12_class"]), what: what(r), by: r["created_by"] || "human",
-        since: r["created_at"], until: nil, revoke: r["policy_id"]}
+      %{
+        kind: :grant,
+        class: class_label(r["d12_class"]),
+        what: what(r),
+        by: r["created_by"] || "human",
+        since: r["created_at"],
+        until: nil,
+        revoke: r["policy_id"]
+      }
     end
     |> Enum.sort_by(&to_string(&1.since), :desc)
   end
@@ -55,9 +78,20 @@ defmodule Polianka.Access.Table do
   end
 
   defp delegation(settings, now) do
-    with %{"until" => u} = d <- settings["delegation"], {:ok, t, _} <- DateTime.from_iso8601(to_string(u)), :gt <- DateTime.compare(t, now) do
-      [%{kind: :delegation, class: "manager decides", what: Enum.join(List.wrap(d["classes"]), ", "), by: "human",
-         since: d["at"], until: u, revoke: nil}]
+    with %{"until" => u} = d <- settings["delegation"],
+         {:ok, t, _} <- DateTime.from_iso8601(to_string(u)),
+         :gt <- DateTime.compare(t, now) do
+      [
+        %{
+          kind: :delegation,
+          class: "manager decides",
+          what: Enum.join(List.wrap(d["classes"]), ", "),
+          by: "human",
+          since: d["at"],
+          until: u,
+          revoke: nil
+        }
+      ]
     else
       _ -> []
     end

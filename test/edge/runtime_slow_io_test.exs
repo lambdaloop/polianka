@@ -61,15 +61,45 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
   describe "root start off the runtime process" do
     test "a held root start does not stall presence_ping or sessions/0, hosts callers wait for it", %{tmp_dir: dir} do
       me = self()
-      root_start = fn _opts -> send(me, {:root_gate, self()}); receive do :go -> :ok end; Agent.start(fn -> :root end) end
+
+      root_start = fn _opts ->
+        send(me, {:root_gate, self()})
+
+        receive do
+          :go -> :ok
+        end
+
+        Agent.start(fn -> :root end)
+      end
+
       # credo:disable-for-next-line
       name = :"rt_io_#{System.unique_integer([:positive])}"
 
       {:ok, rt} =
-        Runtime.start_link(root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, root_start: root_start, hosts: false,
-          start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end)
+        Runtime.start_link(
+          root: Path.join(dir, "rt"),
+          name: name,
+          edge: "e",
+          link: nil,
+          session: FakeSession,
+          root_start: root_start,
+          hosts: false,
+          start: fn o ->
+            send(me, {:start, o})
+            {:ok, self()}
+          end,
+          stop: fn _ -> :ok end
+        )
 
-      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
+      Runtime.handle(rt, %{
+        "op" => "spawn",
+        "session" => "m1",
+        "topic" => "t1",
+        "role" => "manager",
+        "name" => "m1",
+        "spawn" => %{"task" => "do", "done_when" => "d"}
+      })
+
       assert_receive {:root_gate, gate}, 10_000
       assert Slow.running?(Runtime.topic_state(rt, "t1"), {:root, "t1"})
 
@@ -93,13 +123,34 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
 
       {:ok, rt} =
         Runtime.start_link(
-          [root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, hosts: false,
-           root_start: fn _ -> Agent.start(fn -> :root end) end,
-           start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end,
-           stop: fn id -> send(me, {:stop, id}); :ok end] ++ extra
+          [
+            root: Path.join(dir, "rt"),
+            name: name,
+            edge: "e",
+            link: nil,
+            session: FakeSession,
+            hosts: false,
+            root_start: fn _ -> Agent.start(fn -> :root end) end,
+            start: fn o ->
+              send(me, {:start, o[:id] || o})
+              {:ok, self()}
+            end,
+            stop: fn id ->
+              send(me, {:stop, id})
+              :ok
+            end
+          ] ++ extra
         )
 
-      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
+      Runtime.handle(rt, %{
+        "op" => "spawn",
+        "session" => "m1",
+        "topic" => "t1",
+        "role" => "manager",
+        "name" => "m1",
+        "spawn" => %{"task" => "do", "done_when" => "d"}
+      })
+
       assert_receive {:start, _}, 2_000
       rt
     end
@@ -111,8 +162,11 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       match?({:ok, _}, Task.yield(task, 10_000)) or (Task.shutdown(task, :brutal_kill) && false)
     end
 
-    test "a relaunch whose daemon reap is held answers later and keeps presence_ping and sessions/0 fast", %{tmp_dir: dir} do
+    test "a relaunch whose daemon reap is held answers later and keeps presence_ping and sessions/0 fast", %{
+      tmp_dir: dir
+    } do
       me = self()
+
       reap = fn run ->
         send(me, {:reaping, run, self()})
         receive do: (:release -> :ok)
@@ -138,27 +192,53 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       rt = start_rt(dir, [])
       root = Path.join(dir, "out")
 
-      r = Runtime.handle(rt, %{"op" => "write_files", "root" => root, "files" => [%{"path" => "a/b.md", "text" => "hi"}, %{"path" => "c.md", "text" => "yo"}]})
+      r =
+        Runtime.handle(rt, %{
+          "op" => "write_files",
+          "root" => root,
+          "files" => [%{"path" => "a/b.md", "text" => "hi"}, %{"path" => "c.md", "text" => "yo"}]
+        })
+
       assert r["accepted"] == true
       assert r["written"] == ["a/b.md", "c.md"]
       assert File.read!(Path.join(root, "a/b.md")) == "hi"
 
-      bad = Runtime.handle(rt, %{"op" => "write_files", "root" => root, "files" => [%{"path" => "../x", "text" => "no"}]})
+      bad =
+        Runtime.handle(rt, %{"op" => "write_files", "root" => root, "files" => [%{"path" => "../x", "text" => "no"}]})
+
       assert bad["accepted"] == false
-      blocked = Runtime.handle(rt, %{"op" => "write_files", "root" => Path.join(root, "c.md"), "files" => [%{"path" => "d.md", "text" => "no"}]})
+
+      blocked =
+        Runtime.handle(rt, %{
+          "op" => "write_files",
+          "root" => Path.join(root, "c.md"),
+          "files" => [%{"path" => "d.md", "text" => "no"}]
+        })
+
       assert blocked["accepted"] == false
       assert blocked["error"] =~ "write_files"
     end
 
     test "topic_settings answers at once and the caches are written once, in order", %{tmp_dir: dir} do
       rt = start_rt(dir, [])
-      for n <- 1..5, do: Runtime.handle(rt, %{"op" => "topic_settings", "topic" => "t1", "args" => %{"patch" => %{"llm_ranking" => rem(n, 2) == 1}}})
+
+      for n <- 1..5,
+          do:
+            Runtime.handle(rt, %{
+              "op" => "topic_settings",
+              "topic" => "t1",
+              "args" => %{"patch" => %{"llm_ranking" => rem(n, 2) == 1}}
+            })
+
       st = Runtime.topic_state(rt, "t1")
       assert st.topic_settings["t1"]["llm_ranking"] == true
-      Enum.each(1..100, fn _ -> if Slow.running?(Runtime.topic_state(rt, "t1"), {:cont, {:settings_flush, "t1"}}), do: Process.sleep(20) end)
+
+      Enum.each(1..100, fn _ ->
+        if Slow.running?(Runtime.topic_state(rt, "t1"), {:cont, {:settings_flush, "t1"}}), do: Process.sleep(20)
+      end)
+
       assert Polianka.EdgeStore.kv_get(Runtime.topic_state(rt, "t1").db, "topic_settings")["t1"]["llm_ranking"] == true
     end
-
   end
 
   describe "Defer" do
@@ -190,7 +270,9 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
     end
 
     test "without the _defer mark a command runs its job inline" do
-      assert {%{"res" => {:done, 7}, "tag" => :i}, %{}} = Defer.run(%{}, %{}, fn -> {:done, 7} end, {__MODULE__, :answer, [:i]}, 1_000)
+      assert {%{"res" => {:done, 7}, "tag" => :i}, %{}} =
+               Defer.run(%{}, %{}, fn -> {:done, 7} end, {__MODULE__, :answer, [:i]}, 1_000)
+
       assert {%{"res" => {:error, _}}, _} = Defer.run(%{}, %{}, fn -> raise "x" end, {__MODULE__, :answer, [:i]}, 1_000)
     end
 
@@ -206,16 +288,55 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
     test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
       me = self()
       # the root start blocks until the test lets it go: "still starting" holds however slow the handles are
-      root_start = fn _opts -> send(me, {:root_gate, self()}); receive do :go -> :ok end; send(me, :root_up); Agent.start(fn -> :root end) end
+      root_start = fn _opts ->
+        send(me, {:root_gate, self()})
+
+        receive do
+          :go -> :ok
+        end
+
+        send(me, :root_up)
+        Agent.start(fn -> :root end)
+      end
+
       # credo:disable-for-next-line
       name = :"rt_ord_#{System.unique_integer([:positive])}"
 
       {:ok, rt} =
-        Runtime.start_link(root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, root_start: root_start, hosts: false,
-          start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end, stop: fn _ -> :ok end)
+        Runtime.start_link(
+          root: Path.join(dir, "rt"),
+          name: name,
+          edge: "e",
+          link: nil,
+          session: FakeSession,
+          root_start: root_start,
+          hosts: false,
+          start: fn o ->
+            send(me, {:start, o[:id] || o})
+            {:ok, self()}
+          end,
+          stop: fn _ -> :ok end
+        )
 
-      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
-      Runtime.handle(rt, %{"op" => "spawn", "session" => "c1", "topic" => "t1", "role" => "child", "name" => "c1", "parent" => "m1", "spawn" => %{"task" => "x", "done_when" => "d"}})
+      Runtime.handle(rt, %{
+        "op" => "spawn",
+        "session" => "m1",
+        "topic" => "t1",
+        "role" => "manager",
+        "name" => "m1",
+        "spawn" => %{"task" => "do", "done_when" => "d"}
+      })
+
+      Runtime.handle(rt, %{
+        "op" => "spawn",
+        "session" => "c1",
+        "topic" => "t1",
+        "role" => "child",
+        "name" => "c1",
+        "parent" => "m1",
+        "spawn" => %{"task" => "x", "done_when" => "d"}
+      })
+
       assert_receive {:root_gate, gate}, 10_000
       refute_received :root_up
       # the manager may launch at once (its own start is not behind the root), the child must not
@@ -223,7 +344,12 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       send(gate, :go)
       assert_receive :root_up, 10_000
       assert_receive {:start, "c1"}, 10_000
-      assert Enum.any?(1..500, fn _ -> Process.sleep(20); is_pid(Runtime.topic_state(rt, "t1").roots["t1"]) end)
+
+      assert Enum.any?(1..500, fn _ ->
+               Process.sleep(20)
+               is_pid(Runtime.topic_state(rt, "t1").roots["t1"])
+             end)
+
       assert Map.has_key?(Runtime.sessions(rt), "c1")
     end
   end

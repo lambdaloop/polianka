@@ -12,8 +12,20 @@ defmodule Polianka.Edge.SteerQueueTest do
   defmodule Fake do
     @moduledoc false
     # `info` reports what the test set: idle, busy in a turn, a tool in flight
-    def send_message(id, text, _opts \\ []), do: (note({:send_message, id, text}); :ok)
-    def steer(id, text, _opts \\ []), do: (note({:steer, id, text}); :ok)
+    def send_message(id, text, _opts \\ []),
+      do:
+        (
+          note({:send_message, id, text})
+          :ok
+        )
+
+    def steer(id, text, _opts \\ []),
+      do:
+        (
+          note({:steer, id, text})
+          :ok
+        )
+
     def note_human(_id, _text), do: :ok
     def note_human_async(_id, _text), do: :ok
     def request(_, _), do: :ok
@@ -32,26 +44,49 @@ defmodule Polianka.Edge.SteerQueueTest do
 
     {:ok, _} =
       Runtime.start_link(
-        name: rt, root: Path.join(dir, "rt"), edge: "eq", link: nil,
-        start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end, session: Fake,
+        name: rt,
+        root: Path.join(dir, "rt"),
+        edge: "eq",
+        link: nil,
+        start: fn o ->
+          send(me, {:start, o})
+          {:ok, self()}
+        end,
+        stop: fn _ -> :ok end,
+        session: Fake,
         publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end
       )
 
-    Runtime.handle(rt, %{"op" => "spawn", "session" => "q1", "topic" => "t1", "role" => "worker", "name" => "w", "spawn" => %{"task" => "do", "done_when" => "d"}})
+    Runtime.handle(rt, %{
+      "op" => "spawn",
+      "session" => "q1",
+      "topic" => "t1",
+      "role" => "worker",
+      "name" => "w",
+      "spawn" => %{"task" => "do", "done_when" => "d"}
+    })
+
     assert_receive {:fake, {:send_message, "q1", _}}, 5_000
     {:ok, rt: rt}
   end
 
   defp web_send(rt, id, text, extra \\ %{}) do
     rpc = Map.merge(%{"type" => "prompt", "message" => text, "streamingBehavior" => "steer"}, extra)
+
     Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => id, "rpc" => rpc})
   end
 
   defp wait_live(rt, sid, n \\ 100) do
     case Runtime.sessions(rt)[sid] do
-      %{"status" => "live"} -> :ok
-      _ when n > 0 -> Process.sleep(20); wait_live(rt, sid, n - 1)
-      other -> flunk("#{sid} never went live: #{inspect(other)}")
+      %{"status" => "live"} ->
+        :ok
+
+      _ when n > 0 ->
+        Process.sleep(20)
+        wait_live(rt, sid, n - 1)
+
+      other ->
+        flunk("#{sid} never went live: #{inspect(other)}")
     end
   end
 
@@ -116,11 +151,29 @@ defmodule Polianka.Edge.SteerQueueTest do
     test "a model switch is queued and applied when the runtime is free", %{rt: rt} do
       Polianka.Config.put_test(:runtime_call_ms, 150)
       :sys.suspend(edge(rt))
-      r = Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw1",
-                               "rpc" => %{"type" => "set_model", "provider" => "p", "modelId" => "m-x"}})
+
+      r =
+        Runtime.handle(rt, %{
+          "op" => "rpc",
+          "session" => "q1",
+          "actor" => "human",
+          "via" => "web",
+          "id" => "sw1",
+          "rpc" => %{"type" => "set_model", "provider" => "p", "modelId" => "m-x"}
+        })
+
       assert %{"accepted" => true, "queued" => true} = r
-      r2 = Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw2",
-                                "rpc" => %{"type" => "set_thinking_level", "level" => "high"}})
+
+      r2 =
+        Runtime.handle(rt, %{
+          "op" => "rpc",
+          "session" => "q1",
+          "actor" => "human",
+          "via" => "web",
+          "id" => "sw2",
+          "rpc" => %{"type" => "set_thinking_level", "level" => "high"}
+        })
+
       assert %{"accepted" => true, "queued" => true} = r2
       :sys.resume(edge(rt))
       s = Runtime.sessions(rt)["q1"]
@@ -139,8 +192,18 @@ defmodule Polianka.Edge.SteerQueueTest do
   test "a message during a model switch goes through while the switch is in flight", %{rt: rt} do
     Polianka.Config.put_test(:runtime_call_ms, 150)
     # the switch waits on a busy session; a message sent meanwhile must not wait behind it
-    sw = Task.async(fn -> Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw3",
-                                               "rpc" => %{"type" => "set_thinking_level", "level" => "low"}}) end)
+    sw =
+      Task.async(fn ->
+        Runtime.handle(rt, %{
+          "op" => "rpc",
+          "session" => "q1",
+          "actor" => "human",
+          "via" => "web",
+          "id" => "sw3",
+          "rpc" => %{"type" => "set_thinking_level", "level" => "low"}
+        })
+      end)
+
     r = web_send(rt, "ms1", "during the switch")
     assert %{"accepted" => true} = r
     assert_receive {:fake, {:steer, "q1", "during the switch"}}, 2_000

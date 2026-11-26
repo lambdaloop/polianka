@@ -65,13 +65,13 @@ defmodule PoliankaWeb.CardPop do
         items = Enum.map(l, &PoliankaWeb.ReportCard.item/1)
 
         Enum.find(items, &(&1.id == id)) ||
-          (with t when is_integer(t) <- ms(p["at"]),
-                {d, it} <- items |> Enum.map(&{dist(ms(&1.at), t), &1}) |> Enum.min_by(&elem(&1, 0), fn -> nil end),
-                true <- d <= 600_000 do
-             %{it | id: id}
-           else
-             _ -> nil
-           end)
+          with t when is_integer(t) <- ms(p["at"]),
+               {d, it} <- items |> Enum.map(&{dist(ms(&1.at), t), &1}) |> Enum.min_by(&elem(&1, 0), fn -> nil end),
+               true <- d <= 600_000 do
+            %{it | id: id}
+          else
+            _ -> nil
+          end
 
       _ ->
         nil
@@ -89,8 +89,14 @@ defmodule PoliankaWeb.CardPop do
 
   def ms(s) when is_binary(s) and s != "" do
     case Integer.parse(s) do
-      {n, ""} -> ms(n)
-      _ -> case DateTime.from_iso8601(s) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end
+      {n, ""} ->
+        ms(n)
+
+      _ ->
+        case DateTime.from_iso8601(s) do
+          {:ok, d, _} -> DateTime.to_unix(d, :millisecond)
+          _ -> nil
+        end
     end
   end
 

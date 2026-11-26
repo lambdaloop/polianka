@@ -47,7 +47,8 @@ defmodule Polianka.Topic.CellTest do
   defp cell_of(server) do
     Enum.find_value(DynamicSupervisor.which_children(Polianka.Topics), fn {_, sup, _, _} ->
       if is_pid(sup) and
-           Enum.any?(Supervisor.which_children(sup), fn {_, p, _, _} -> p == server end), do: sup
+           Enum.any?(Supervisor.which_children(sup), fn {_, p, _, _} -> p == server end),
+         do: sup
     end)
   end
 
@@ -127,9 +128,7 @@ defmodule Polianka.Topic.CellTest do
     assert length(lat) > 3
     p99 = Enum.at(lat, min(length(lat) - 1, trunc(length(lat) * 0.99)))
 
-    IO.puts(
-      "slow cell blocked 2 s: other cells append p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29"
-    )
+    IO.puts("slow cell blocked 2 s: other cells append p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29")
 
     assert p99 < 300
     # the slow one answers again afterwards and is the same pid

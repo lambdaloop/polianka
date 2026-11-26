@@ -29,8 +29,16 @@ defmodule Polianka.Search do
     @moduledoc false
     @enforce_keys [:db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill]
     defstruct [
-      :db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill,
-      task: nil, ttask: nil, subscribed: false
+      :db,
+      :path,
+      :store,
+      :backfill,
+      :transcript_ms,
+      :want_sub,
+      :want_backfill,
+      task: nil,
+      ttask: nil,
+      subscribed: false
     ]
   end
 
@@ -47,9 +55,21 @@ defmodule Polianka.Search do
   # transcript entries carry their text (~1.5 KiB average): smaller pages
   @tpage 200
   @inactive ~w(superseded reverted rejected expired)
-  @kind_weight %{"ledger" => 1.6, "result" => 1.5, "msg_user" => 1.4, "ask" => 1.3, "post" => 1.2, "briefing" => 1.2,
-                 "proposal" => 1.2, "report" => 1.2, "grant" => 1.0, "msg_agent" => 1.0, "tool" => 0.8, "watch" => 0.6,
-                 "session" => 0.8}
+  @kind_weight %{
+    "ledger" => 1.6,
+    "result" => 1.5,
+    "msg_user" => 1.4,
+    "ask" => 1.3,
+    "post" => 1.2,
+    "briefing" => 1.2,
+    "proposal" => 1.2,
+    "report" => 1.2,
+    "grant" => 1.0,
+    "msg_agent" => 1.0,
+    "tool" => 0.8,
+    "watch" => 0.6,
+    "session" => 0.8
+  }
 
   @kinds ~w(post result ask ledger report msg_user msg_agent tool briefing proposal watch grant session)
   def kinds, do: @kinds
@@ -93,8 +113,17 @@ defmodule Polianka.Search do
 
     Stream.repeatedly(fn ->
       case status(server) do
-        {:ok, %{backfill: :done}} -> true
-        _ -> if System.monotonic_time(:millisecond) > deadline, do: false, else: (Process.sleep(20); nil)
+        {:ok, %{backfill: :done}} ->
+          true
+
+        _ ->
+          if System.monotonic_time(:millisecond) > deadline,
+            do: false,
+            else:
+              (
+                Process.sleep(20)
+                nil
+              )
       end
     end)
     |> Enum.find(&is_boolean/1)
@@ -165,7 +194,10 @@ defmodule Polianka.Search do
   defp try_open(path) do
     with {:ok, db} <- Sqlite3.open(path) do
       try do
-        Sql.exec!(db, "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000")
+        Sql.exec!(
+          db,
+          "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000"
+        )
 
         case Sql.one(db, "PRAGMA user_version") do
           {:ok, @schema_version} -> :ok
@@ -221,12 +253,17 @@ defmodule Polianka.Search do
   end
 
   defp meta_put(db, k, v),
-    do: Sql.all(db, "INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [k, to_string(v)])
+    do:
+      Sql.all(db, "INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [
+        k,
+        to_string(v)
+      ])
 
   @impl true
   def handle_call({:search, q, opts}, _from, st), do: {:reply, {:ok, do_search(st.db, q, opts)}, st}
 
-  def handle_call({:index, events}, _from, st), do: {:reply, apply_ops(st.db, Enum.flat_map(events, &Indexer.event/1)), st}
+  def handle_call({:index, events}, _from, st),
+    do: {:reply, apply_ops(st.db, Enum.flat_map(events, &Indexer.event/1)), st}
 
   # a page from the backfill / transcript task, with the cursor to persist in the same transaction
   def handle_call({:page, ops, cursor_key, cursor}, _from, st),
@@ -368,7 +405,8 @@ defmodule Polianka.Search do
     # `+kind`: walk the rowid range (primary key) from the cursor. With the (kind, topic)
     # index SQLite instead read every transcript entry (data included) into a temp
     # b-tree to sort by rowid on every page: 1-2 s holding the store writer at boot.
-    sql = "SELECT rowid, topic, data FROM entities WHERE +kind = 'transcript_entry' AND rowid > ?1 ORDER BY rowid LIMIT ?2"
+    sql =
+      "SELECT rowid, topic, data FROM entities WHERE +kind = 'transcript_entry' AND rowid > ?1 ORDER BY rowid LIMIT ?2"
 
     case Reader.q(store, sql, [after_rowid, @tpage], 30_000) do
       {:ok, []} ->
@@ -420,12 +458,16 @@ defmodule Polianka.Search do
   end
 
   defp op(db, {:put, d}) do
-    Sql.all(db, """
-    INSERT INTO docs(doc_id, kind, topic, node, author, ts, title, body, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
-    ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, body = excluded.body, ts = excluded.ts,
-      topic = coalesce(excluded.topic, docs.topic), node = coalesce(excluded.node, docs.node),
-      status = coalesce(docs.status, excluded.status)
-    """, [d.id, d.kind, str(d.topic), str(d.node), d.author, to_string(d.ts), d.title, d.body, d.status])
+    Sql.all(
+      db,
+      """
+      INSERT INTO docs(doc_id, kind, topic, node, author, ts, title, body, status) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+      ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, body = excluded.body, ts = excluded.ts,
+        topic = coalesce(excluded.topic, docs.topic), node = coalesce(excluded.node, docs.node),
+        status = coalesce(docs.status, excluded.status)
+      """,
+      [d.id, d.kind, str(d.topic), str(d.node), d.author, to_string(d.ts), d.title, d.body, d.status]
+    )
     |> ok!()
   end
 
@@ -433,7 +475,9 @@ defmodule Polianka.Search do
     do: Sql.all(db, "UPDATE docs SET status = ?1 WHERE doc_id = ?2", [status, id]) |> ok!()
 
   defp op(db, {:append, id, text, status}),
-    do: Sql.all(db, "UPDATE docs SET body = body || ?1, status = ?2 WHERE doc_id = ?3", [Indexer.norm(text), status, id]) |> ok!()
+    do:
+      Sql.all(db, "UPDATE docs SET body = body || ?1, status = ?2 WHERE doc_id = ?3", [Indexer.norm(text), status, id])
+      |> ok!()
 
   defp op(_, _), do: :ok
 
@@ -484,7 +528,10 @@ defmodule Polianka.Search do
         {v, c}, {w, a} -> {[c | w], a ++ [v]}
       end)
 
-    {where, args} = if kinds != [], do: {["d.kind IN (#{Enum.map_join(kinds, ",", fn _ -> "?" end)})" | where], args ++ kinds}, else: {where, args}
+    {where, args} =
+      if kinds != [],
+        do: {["d.kind IN (#{Enum.map_join(kinds, ",", fn _ -> "?" end)})" | where], args ++ kinds},
+        else: {where, args}
 
     where =
       if p.status in [nil, ""] and not truthy?(opts[:include_inactive]),
@@ -526,7 +573,18 @@ defmodule Polianka.Search do
     case Sql.all(db, sql, [expr | args]) do
       {:ok, rows} ->
         Enum.reduce(rows, acc, fn [rid, id, k, t, n, a, ts, ti, s, sc, sn], acc ->
-          Map.put_new(acc, rid, %{doc_id: id, kind: k, topic: t, node: n, author: a, ts: ts, title: ti, status: s, score: sc, snippet: sn})
+          Map.put_new(acc, rid, %{
+            doc_id: id,
+            kind: k,
+            topic: t,
+            node: n,
+            author: a,
+            ts: ts,
+            title: ti,
+            status: s,
+            score: sc,
+            snippet: sn
+          })
         end)
 
       _ ->

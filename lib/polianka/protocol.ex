@@ -12,9 +12,9 @@ defmodule Polianka.Protocol do
   @bundle_path Path.join([__DIR__, "..", "..", "priv", "protocol", "bundle.json"]) |> Path.expand()
   @external_resource @bundle_path
   # Missing only before the first `mix polianka.gen` (bootstrap).
-  @defs (if File.exists?(@bundle_path),
-           do: @bundle_path |> File.read!() |> JSON.decode!() |> Map.fetch!("definitions"),
-           else: %{})
+  @defs if File.exists?(@bundle_path),
+          do: @bundle_path |> File.read!() |> JSON.decode!() |> Map.fetch!("definitions"),
+          else: %{}
 
   def definitions, do: @defs
   def definition(name), do: Map.fetch!(@defs, name)
@@ -89,9 +89,15 @@ defmodule Polianka.Protocol do
 
   defp check(s, v, p) when is_map(s) do
     Enum.flat_map(s, fn
-      {"type", t} -> type(t, v, p)
-      {"enum", e} -> if v in e, do: [], else: ["#{p}: #{inspect(v)} not in enum"]
-      {"const", c} -> if v == c, do: [], else: ["#{p}: expected #{inspect(c)}"]
+      {"type", t} ->
+        type(t, v, p)
+
+      {"enum", e} ->
+        if v in e, do: [], else: ["#{p}: #{inspect(v)} not in enum"]
+
+      {"const", c} ->
+        if v == c, do: [], else: ["#{p}: expected #{inspect(c)}"]
+
       {"properties", props} when is_map(v) ->
         Enum.flat_map(props, fn {k, ps} ->
           case Map.fetch(v, k) do
@@ -99,21 +105,28 @@ defmodule Polianka.Protocol do
             :error -> []
           end
         end)
+
       {"required", req} when is_map(v) ->
         for k <- req, not Map.has_key?(v, k), do: "#{p}: missing #{k}"
+
       {"additionalProperties", ap} when is_map(v) and ap != true ->
         known = Map.get(s, "properties", %{})
         for {k, x} <- v, not Map.has_key?(known, k), e <- check(ap, x, "#{p}.#{k}"), do: e
+
       {"items", is} when is_list(v) and is_map(is) ->
         v |> Enum.with_index() |> Enum.flat_map(fn {x, i} -> check(is, x, "#{p}[#{i}]") end)
+
       {"anyOf", alts} ->
         if Enum.any?(alts, &(check(&1, v, p) == [])), do: [], else: ["#{p}: matches no anyOf branch"]
+
       {"oneOf", alts} ->
         case Enum.count(alts, &(check(&1, v, p) == [])) do
           1 -> []
           n -> ["#{p}: matches #{n} oneOf branches"]
         end
-      _ -> []
+
+      _ ->
+        []
     end)
   end
 

@@ -19,7 +19,9 @@ defmodule PoliankaWeb.CacheHitTest do
   end
 
   test "no cache fields: nothing shown" do
-    assert SessionLive.cache_stat(SessionLive.cache_track(%{}, [e("c", 3, %{"cost_usd" => 0.1, "total_tokens" => 100})])) == nil
+    assert SessionLive.cache_stat(
+             SessionLive.cache_track(%{}, [e("c", 3, %{"cost_usd" => 0.1, "total_tokens" => 100})])
+           ) == nil
   end
 
   test "a re-delivered entry is counted once" do

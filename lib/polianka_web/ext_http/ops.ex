@@ -16,13 +16,27 @@ defmodule PoliankaWeb.ExtHttp.Ops do
       live = live_sessions(tid)
 
       if stop == nil and live != [] do
-        {:error, 409, %{"error" => "live_sessions", "detail" => "#{length(live)} session(s) still running", "live" => Enum.map(live, & &1["name"])}}
+        {:error, 409,
+         %{
+           "error" => "live_sessions",
+           "detail" => "#{length(live)} session(s) still running",
+           "live" => Enum.map(live, & &1["name"])
+         }}
       else
         cmds = if stop && live != [], do: close_topic(tid, actor, via), else: []
 
-        with :ok <- if(t["archived"] in [1, true], do: :ok,
-                       else: append(tid, nil, "topic.archived", %{"topic" => tid, "stop_sessions" => stop == true, "actor" => actor, "via" => via},
-                         "topic #{t["name"]} archived")) do
+        with :ok <-
+               if(t["archived"] in [1, true],
+                 do: :ok,
+                 else:
+                   append(
+                     tid,
+                     nil,
+                     "topic.archived",
+                     %{"topic" => tid, "stop_sessions" => stop == true, "actor" => actor, "via" => via},
+                     "topic #{t["name"]} archived"
+                   )
+               ) do
           {:ok, %{"topic" => tid, "archived" => true, "stopped" => cmds}}
         end
       end
@@ -31,9 +45,18 @@ defmodule PoliankaWeb.ExtHttp.Ops do
 
   def unarchive_topic(tid, actor, via) do
     with {:ok, t} <- topic(tid),
-         :ok <- if(t["archived"] in [1, true],
-                  do: append(tid, nil, "topic.unarchived", %{"topic" => tid, "actor" => actor, "via" => via}, "topic #{t["name"]} unarchived"),
-                  else: :ok) do
+         :ok <-
+           if(t["archived"] in [1, true],
+             do:
+               append(
+                 tid,
+                 nil,
+                 "topic.unarchived",
+                 %{"topic" => tid, "actor" => actor, "via" => via},
+                 "topic #{t["name"]} unarchived"
+               ),
+             else: :ok
+           ) do
       {:ok, %{"topic" => tid, "archived" => false}}
     end
   end
@@ -58,8 +81,13 @@ defmodule PoliankaWeb.ExtHttp.Ops do
 
   defp live_sessions(tid) do
     case Read.table(tid, "sessions", timeout: @t) do
-      {:ok, rows} -> rows |> Enum.filter(&(&1["is_root"] not in [1, true] and &1["status"] in @live)) |> Enum.sort_by(&(&1["created_at"] || ""))
-      _ -> []
+      {:ok, rows} ->
+        rows
+        |> Enum.filter(&(&1["is_root"] not in [1, true] and &1["status"] in @live))
+        |> Enum.sort_by(&(&1["created_at"] || ""))
+
+      _ ->
+        []
     end
   end
 

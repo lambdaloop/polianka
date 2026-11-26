@@ -16,11 +16,24 @@ defmodule Polianka.Root.Server.Sweeps do
     v = Recovery.obl_view(st)
 
     case Obligations.take_overdue(v, now(st)) do
-      {[], _} -> st
+      {[], _} ->
+        st
+
       {over, store} ->
-        lines = Enum.map(over, &"- #{&1["owner_name"]} waits on you · #{Obligations.age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}")
-        item = %{"key" => "overdue", "kind" => "ledger", "needs" => true, "at" => Polianka.Root.Text.iso(now(st)),
-                 "line" => "Overdue, waiting on you:\n" <> Enum.join(lines, "\n")}
+        lines =
+          Enum.map(
+            over,
+            &"- #{&1["owner_name"]} waits on you · #{Obligations.age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}"
+          )
+
+        item = %{
+          "key" => "overdue",
+          "kind" => "ledger",
+          "needs" => true,
+          "at" => Polianka.Root.Text.iso(now(st)),
+          "line" => "Overdue, waiting on you:\n" <> Enum.join(lines, "\n")
+        }
+
         {_, _, recs} = Wakes.record(st.wakes, "overdue", Enum.map_join(over, ", ", & &1["id"]), now(st))
         %{st | obl: store, wakes: recs, q: MgrQueue.add(st.q, item)} |> save()
     end
@@ -35,9 +48,14 @@ defmodule Polianka.Root.Server.Sweeps do
 
     obl =
       cond do
-        r["retrying"] == true and r["reason"] == "errored" -> obl
-        r["reason"] in ["blocked", "errored", "aborted"] or r["next"] == "manager" -> Obligations.note_needs(obl, r, now(st))
-        true -> Obligations.clear_needs(obl, sid)
+        r["retrying"] == true and r["reason"] == "errored" ->
+          obl
+
+        r["reason"] in ["blocked", "errored", "aborted"] or r["next"] == "manager" ->
+          Obligations.note_needs(obl, r, now(st))
+
+        true ->
+          Obligations.clear_needs(obl, sid)
       end
 
     %{st | obl: obl}
@@ -61,15 +79,20 @@ defmodule Polianka.Root.Server.Sweeps do
 
         st
 
-      _ -> st
+      _ ->
+        st
     end
   end
 
   # C32 (TS children.ts post-turn watchNudge): o[:nudge] = %{intents: f(node), watches: f(node),
   # send: f(sid, text)}; a done turn whose run began a job intent with no watch gets one nudge per run
   def nudge(st, sid, "done") do
-    with %{} = o <- st.o[:nudge], {start, false} <- Map.get(Map.get(st, :runs) || %{}, sid, {0, false}),
-         text when is_binary(text) <- safe(fn -> Polianka.Watches.Nudge.text(List.wrap(cb(o.intents, [sid])), List.wrap(cb(o.watches, [sid])), sid, start) end) do
+    with %{} = o <- st.o[:nudge],
+         {start, false} <- Map.get(Map.get(st, :runs) || %{}, sid, {0, false}),
+         text when is_binary(text) <-
+           safe(fn ->
+             Polianka.Watches.Nudge.text(List.wrap(cb(o.intents, [sid])), List.wrap(cb(o.watches, [sid])), sid, start)
+           end) do
       run_task(fn -> cb(o.send, [sid, text]) end)
       Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {start, true}))
     else
@@ -90,10 +113,14 @@ defmodule Polianka.Root.Server.Sweeps do
     throttle = Polianka.Root.AuditScan.throttle_ms()
 
     cond do
-      is_map(a) and (unsandboxed? or n - last >= throttle) -> audit_now(st, sid, a, n)
+      is_map(a) and (unsandboxed? or n - last >= throttle) ->
+        audit_now(st, sid, a, n)
+
       is_map(a) and Map.get(st, :audit_t) == nil ->
         Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last))))
-      true -> st
+
+      true ->
+        st
     end
   end
 
@@ -102,8 +129,15 @@ defmodule Polianka.Root.Server.Sweeps do
     root = st.root_sid
 
     run_task(fn ->
-      o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
-            swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
+      o = %{
+        repo: a.repo,
+        sessions: cb(a.sessions, []),
+        suspect_sids: [sid],
+        root_sid: root,
+        now: n,
+        emit: a[:emit],
+        swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)
+      }
 
       case Polianka.Root.AuditScan.scan(o) do
         {:ok, _, nil} -> :ok
@@ -118,14 +152,21 @@ defmodule Polianka.Root.Server.Sweeps do
   def stale_tick(st) do
     case st.o[:release] do
       %{live: live} = rel ->
-        {d, w} = Stale.tick(st.watch, %{now: now(st), live: safe(live), auto: Map.get(rel, :auto, true), gate: rel[:gate] && safe(rel[:gate]) || %{idle: true, why: nil}})
+        {d, w} =
+          Stale.tick(st.watch, %{
+            now: now(st),
+            live: safe(live),
+            auto: Map.get(rel, :auto, true),
+            gate: (rel[:gate] && safe(rel[:gate])) || %{idle: true, why: nil}
+          })
+
         if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
         save(%{st | watch: w})
 
-      _ -> st
+      _ ->
+        st
     end
   end
-
 
   # R13: presence no longer changes anything; every sweep converts asks open for 10 min
   def late_conversion(st, _old, _new), do: st
@@ -139,7 +180,7 @@ defmodule Polianka.Root.Server.Sweeps do
         n = now(st)
         me = self()
         # ids handed to a conversion task: a sweep before its events are readable must not convert twice
-        done = (Map.get(st, :late_done) || MapSet.new())
+        done = Map.get(st, :late_done) || MapSet.new()
 
         run_task(fn ->
           asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
@@ -152,7 +193,8 @@ defmodule Polianka.Root.Server.Sweeps do
 
         st
 
-      _ -> st
+      _ ->
+        st
     end
   end
 
@@ -172,14 +214,18 @@ defmodule Polianka.Root.Server.Sweeps do
       if Polianka.Locality.core_pubsub?() && Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok,
         do: Process.put(:obl_followed, true)
     end
+
     st
   end
 
   def obligation_kids(%{read: read}, root) do
     case cb_call(read, ["sessions"]) do
       rows when is_list(rows) ->
-        rows |> Enum.filter(&(is_map(&1) and &1["id"] != root and &1["status"] not in ["complete", "stopped", "killed"]))
-      _ -> nil
+        rows
+        |> Enum.filter(&(is_map(&1) and &1["id"] != root and &1["status"] not in ["complete", "stopped", "killed"]))
+
+      _ ->
+        nil
     end
   rescue
     _ -> nil

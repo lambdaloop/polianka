@@ -35,9 +35,16 @@ defmodule Polianka.Jcode.HarnessReplayTest do
     v2 =
       Enum.reduce(received, Projection.new(), fn {c, e}, st ->
         node = e["payload"]["node"]
+
         frames =
           [%{"ev" => "message_accepted", "client_msg_id" => c, "disposition" => "turn"}] ++
-            if(MapSet.member?(delivered, c), do: [%{"ev" => "message_injected", "client_msg_id" => c, "turn_id" => "t"}, %{"ev" => "message_accepted", "client_msg_id" => c, "duplicate" => true}], else: [])
+            if(MapSet.member?(delivered, c),
+              do: [
+                %{"ev" => "message_injected", "client_msg_id" => c, "turn_id" => "t"},
+                %{"ev" => "message_accepted", "client_msg_id" => c, "duplicate" => true}
+              ],
+              else: []
+            )
 
         Enum.reduce(frames, st, fn f, acc ->
           case Acks.result(%{d | id: node}, f) do
@@ -63,8 +70,16 @@ defmodule Polianka.Jcode.HarnessReplayTest do
     dup = %{"ev" => "message_accepted", "client_msg_id" => "x", "duplicate" => true}
     assert Acks.result(d, dup) == nil
 
-    summary = %{"step" => 19, "replay" => "core.db copy", "commands" => length(received), "delivered_in_history" => MapSet.size(delivered),
-                "sessions" => map_size(by_node), "mismatches" => length(mismatches), "resent_by_id" => length(open), "sample" => Enum.take(mismatches, 5)}
+    summary = %{
+      "step" => 19,
+      "replay" => "core.db copy",
+      "commands" => length(received),
+      "delivered_in_history" => MapSet.size(delivered),
+      "sessions" => map_size(by_node),
+      "mismatches" => length(mismatches),
+      "resent_by_id" => length(open),
+      "sample" => Enum.take(mismatches, 5)
+    }
 
     File.mkdir_p!("var/parity")
     File.write!("var/parity/harness.jsonl", JSON.encode!(summary) <> "\n", [:append])

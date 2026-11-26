@@ -11,8 +11,17 @@ defmodule PoliankaWeb.InboxLive do
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.InboxLive.Human
 
-  @kind %{"ask" => "Question", "turn_error" => "Error", "result" => "Result to review", "ledger" => "Note",
-          "proposal" => "Suggestion", "watch" => "Job", "dialog" => "Question", "guard" => "Check", "report" => "Blocked"}
+  @kind %{
+    "ask" => "Question",
+    "turn_error" => "Error",
+    "result" => "Result to review",
+    "ledger" => "Note",
+    "proposal" => "Suggestion",
+    "watch" => "Job",
+    "dialog" => "Question",
+    "guard" => "Check",
+    "report" => "Blocked"
+  }
   @folded_tables ~w(inbox_items asks sessions topics)
   @rank %{"now" => 3, "soon" => 2, "fyi" => 1}
 
@@ -92,11 +101,16 @@ defmodule PoliankaWeb.InboxLive do
   """
   def sections(items, asks, snames, now \\ System.os_time(:second)) do
     by = Enum.group_by(items, & &1["type"])
+
     answered =
       asks
-      |> Enum.filter(&(&1["status"] == "answered" and recent?(&1["closed_at"] || &1["created_at"], now) and not approval?(&1)))
+      |> Enum.filter(
+        &(&1["status"] == "answered" and recent?(&1["closed_at"] || &1["created_at"], now) and not approval?(&1))
+      )
       |> Enum.sort_by(&(&1["closed_at"] || ""), :desc)
-      |> Enum.map(&%{id: &1["id"], take: &1["takeaway"], ans: answer_label(&1), node: &1["node"], name: snames[&1["node"]]})
+      |> Enum.map(
+        &%{id: &1["id"], take: &1["takeaway"], ans: answer_label(&1), node: &1["node"], name: snames[&1["node"]]}
+      )
 
     %{
       items: items,
@@ -113,7 +127,9 @@ defmodule PoliankaWeb.InboxLive do
   def visible(rows, human, now \\ System.os_time(:second)) do
     rows
     |> Enum.filter(&(&1["state"] == "open" and not Human.hidden?(human, &1["id"], now)))
-    |> Enum.sort_by(&{-Map.get(@rank, &1["floor_priority"] || &1["priority"], 0), -(&1["score"] || 0), &1["created_at"] || ""})
+    |> Enum.sort_by(
+      &{-Map.get(@rank, &1["floor_priority"] || &1["priority"], 0), -(&1["score"] || 0), &1["created_at"] || ""}
+    )
   end
 
   @irreversible ~w(data_delete publish upload)
@@ -121,10 +137,16 @@ defmodule PoliankaWeb.InboxLive do
   @doc "Card type from the event, not the agent: :decide | :approve | :problem | :assumed | nil (not blocking)."
   def card_type(it, ask \\ nil)
   def card_type(%{"subkind" => "ledger:assumption"}, _), do: :assumed
-  def card_type(%{"source_type" => t}, ask) when t in ["ask", "dialog"], do: if(approval?(ask), do: :approve, else: :decide)
+
+  def card_type(%{"source_type" => t}, ask) when t in ["ask", "dialog"],
+    do: if(approval?(ask), do: :approve, else: :decide)
+
   def card_type(%{"source_type" => t}, _) when t in ["proposal", "ledger"], do: :approve
   def card_type(%{"source_type" => t}, _) when t in ["turn_error", "guard", "report"], do: :problem
-  def card_type(%{"source_type" => "watch", "subkind" => s}, _) when s in ~w(watch:failed watch:stalled watch:error watch:guard), do: :problem
+
+  def card_type(%{"source_type" => "watch", "subkind" => s}, _)
+      when s in ~w(watch:failed watch:stalled watch:error watch:guard), do: :problem
+
   def card_type(_, _), do: nil
 
   @doc "An approval (session start, access, roots, a run or deploy, a spec or fix review); irreversible gates stay Decide."
@@ -169,6 +191,7 @@ defmodule PoliankaWeb.InboxLive do
   defp answer_label(a) do
     ans = a["answer"]
     o = is_map(ans) && ans["option"]
+
     cond do
       is_binary(o) -> Enum.find_value(List.wrap(a["options"]), o, &(&1["id"] == o && (&1["label"] || o)))
       is_map(ans) and is_binary(ans["text"]) -> ans["text"]
@@ -181,13 +204,20 @@ defmodule PoliankaWeb.InboxLive do
   def problems(items) do
     items
     |> Enum.group_by(&{&1["source_type"], signature(&1["takeaway"])})
-    |> Enum.map(fn {_, [h | _] = ms} -> %{id: h["id"], head: h, members: ms, ids: Enum.map_join(ms, ",", & &1["id"])} end)
+    |> Enum.map(fn {_, [h | _] = ms} ->
+      %{id: h["id"], head: h, members: ms, ids: Enum.map_join(ms, ",", & &1["id"])}
+    end)
     |> Enum.sort_by(&Enum.find_index(items, fn i -> i["id"] == &1.id end))
   end
 
   @doc "An error signature: lowercased, ids, hex and numbers masked."
   def signature(t) do
-    to_string(t) |> String.downcase() |> String.replace(~r/\b[0-9a-z]*\d[0-9a-z_-]*\b/, "#") |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 80)
+    to_string(t)
+    |> String.downcase()
+    |> String.replace(~r/\b[0-9a-z]*\d[0-9a-z_-]*\b/, "#")
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
+    |> String.slice(0, 80)
   end
 
   defp recent?(iso, now) when is_binary(iso) do
@@ -200,7 +230,8 @@ defmodule PoliankaWeb.InboxLive do
   defp recent?(_, _), do: false
 
   @doc "An assumption made for a decided-while-away (or timed-out) ask: ✓ keeps it as Lili's answer."
-  def assumption?(it), do: it["source_type"] == "ledger" and it["subkind"] == "ledger:assumption" and is_binary(it["source_id"])
+  def assumption?(it),
+    do: it["source_type"] == "ledger" and it["subkind"] == "ledger:assumption" and is_binary(it["source_id"])
 
   def kind(%{"subkind" => "ledger:assumption"}), do: "Assumed"
   def kind(it), do: Map.get(@kind, it["source_type"], String.replace(to_string(it["source_type"]), "_", " "))
@@ -209,9 +240,14 @@ defmodule PoliankaWeb.InboxLive do
   def handle_event(ev, %{"iid" => iids, "tid" => tid} = p, socket) when ev in ~w(dismiss snooze continue) do
     {fun, ok} =
       case ev do
-        "dismiss" -> {fn iid -> {:dismiss_inbox, [iid, [topic: tid]]} end, "Dismissed."}
-        "snooze" -> {fn iid -> {:snooze_inbox, [iid, [topic: tid, hours: hours(p["hours"])]]} end, "Snoozed."}
-        "continue" -> {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
+        "dismiss" ->
+          {fn iid -> {:dismiss_inbox, [iid, [topic: tid]]} end, "Dismissed."}
+
+        "snooze" ->
+          {fn iid -> {:snooze_inbox, [iid, [topic: tid, hours: hours(p["hours"])]]} end, "Snoozed."}
+
+        "continue" ->
+          {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
       end
 
     msgs = for iid <- String.split(iids, ",", trim: true), do: run(fun.(iid), ok)
@@ -219,7 +255,9 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   def handle_event("answer", %{"aid" => aid, "option" => o} = p, socket) do
-    msg = run({:answer_ask, [aid, %{"option" => o}, [topic: p["tid"], idem_key: "needs-answer:#{aid}:#{o}"]]}, "Answered.")
+    msg =
+      run({:answer_ask, [aid, %{"option" => o}, [topic: p["tid"], idem_key: "needs-answer:#{aid}:#{o}"]]}, "Answered.")
+
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 
@@ -256,7 +294,12 @@ defmodule PoliankaWeb.InboxLive do
     msgs =
       for it <- rows, a = it["ask"], is_map(a), a["id"] in aids, o = allow_option(a), o != nil do
         sha = if o == "start", do: start_sha(a)
-        run({:answer_ask, [a["id"], %{"option" => o, "sha" => sha}, [topic: it["topic"], idem_key: "needs-allow:#{a["id"]}:#{o}"]]}, "Allowed.")
+
+        run(
+          {:answer_ask,
+           [a["id"], %{"option" => o, "sha" => sha}, [topic: it["topic"], idem_key: "needs-allow:#{a["id"]}:#{o}"]]},
+          "Allowed."
+        )
       end
 
     case msgs do

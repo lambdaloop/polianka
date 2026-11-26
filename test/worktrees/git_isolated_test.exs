@@ -17,7 +17,9 @@ defmodule Polianka.Worktrees.GitIsolatedTest do
   end
 
   test "a second death is reported as a failed call, not a crash" do
-    capture_log(fn -> assert {:ok, "git call died: :epipe", 127} = Git.exec_isolated(fn -> exit(:epipe) end, [timeout: 1000], 2) end)
+    capture_log(fn ->
+      assert {:ok, "git call died: :epipe", 127} = Git.exec_isolated(fn -> exit(:epipe) end, [timeout: 1000], 2)
+    end)
   end
 
   test "real git still works through the isolated runner" do

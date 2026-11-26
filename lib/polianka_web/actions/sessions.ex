@@ -45,12 +45,21 @@ defmodule PoliankaWeb.Actions.Sessions do
     with {:ok, ask} <- Read.ask(aid, opts) do
       args =
         case answer do
-          %{} = m -> m |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"]) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
+          %{} = m ->
+            m
+            |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"])
+            |> Map.reject(fn {_, v} -> v in [nil, ""] end)
+
           s when is_binary(s) ->
             # TS: a typed answer that names no option is free text only when the card allows it
             case option_id(opts_of(ask), s) do
-              nil -> if opts_of(ask) != [] and ask["allow_free_text"] in [false, 0], do: %{"option" => s}, else: %{"text" => s}
-              id -> %{"option" => id}
+              nil ->
+                if opts_of(ask) != [] and ask["allow_free_text"] in [false, 0],
+                  do: %{"option" => s},
+                  else: %{"text" => s}
+
+              id ->
+                %{"option" => id}
             end
         end
 
@@ -60,11 +69,22 @@ defmodule PoliankaWeb.Actions.Sessions do
       args = if args["access"], do: Map.put(args, "access", Access.arg(args["access"])), else: args
 
       cond do
-        ask["status"] != "open" -> {:error, :not_open}
-        Map.drop(args, ["sha"]) == %{} -> {:error, {:bad_arg, "option or text required"}}
-        Map.has_key?(args, "access") and args["access"] == nil -> {:error, {:bad_arg, "access must be an Access object"}}
-        access? and args["option"] == "edit" and args["access"] == nil -> {:error, {:bad_arg, "option edit needs the edited access"}}
-        match?({:error, _}, Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))) ->
+        ask["status"] != "open" ->
+          {:error, :not_open}
+
+        Map.drop(args, ["sha"]) == %{} ->
+          {:error, {:bad_arg, "option or text required"}}
+
+        Map.has_key?(args, "access") and args["access"] == nil ->
+          {:error, {:bad_arg, "access must be an Access object"}}
+
+        access? and args["option"] == "edit" and args["access"] == nil ->
+          {:error, {:bad_arg, "option edit needs the edited access"}}
+
+        match?(
+          {:error, _},
+          Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))
+        ) ->
           {:error, e} = Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))
           {:error, {:bad_arg, e}}
 
@@ -103,14 +123,36 @@ defmodule PoliankaWeb.Actions.Sessions do
   # option buttons send a bare option/text, which AnswerCheck refuses ("answers: {q1: ..} required for a
   # question set"). A one-question set is that answer for its only question; a bigger set needs `answers`.
   defp wrap_question_set(ask, args) do
-    qs = ask["questions"] |> then(&if(is_binary(&1), do: (case JSON.decode(&1) do {:ok, l} -> l; _ -> [] end), else: &1)) |> List.wrap()
+    qs =
+      ask["questions"]
+      |> then(
+        &if(is_binary(&1),
+          do:
+            case JSON.decode(&1) do
+              {:ok, l} -> l
+              _ -> []
+            end,
+          else: &1
+        )
+      )
+      |> List.wrap()
 
     case qs do
       [%{} = q] when not is_map_key(args, "answers") and (is_map_key(args, "option") or is_map_key(args, "text")) ->
-        qopts = case q["options"] do l when is_list(l) -> l; _ -> [] end
+        qopts =
+          case q["options"] do
+            l when is_list(l) -> l
+            _ -> []
+          end
+
         {opt, text} = {args["option"], args["text"]}
         opt = if opt, do: option_id(qopts, to_string(opt)) || opt
-        a = if q["multi"] in [true, 1], do: %{"options" => List.wrap(opt), "text" => text}, else: %{"option" => opt, "text" => text}
+
+        a =
+          if q["multi"] in [true, 1],
+            do: %{"options" => List.wrap(opt), "text" => text},
+            else: %{"option" => opt, "text" => text}
+
         a = Map.reject(a, fn {_, v} -> v in [nil, []] end)
         args |> Map.drop(["option", "text"]) |> Map.put("answers", %{to_string(q["id"]) => a})
 
@@ -121,9 +163,17 @@ defmodule PoliankaWeb.Actions.Sessions do
 
   defp opts_of(ask) do
     case ask["options"] do
-      b when is_binary(b) -> (case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end)
-      l when is_list(l) -> l
-      _ -> []
+      b when is_binary(b) ->
+        case JSON.decode(b) do
+          {:ok, l} when is_list(l) -> l
+          _ -> []
+        end
+
+      l when is_list(l) ->
+        l
+
+      _ ->
+        []
     end
   end
 
@@ -172,12 +222,14 @@ defmodule PoliankaWeb.Actions.Sessions do
 
   @doc "Adopt a manager proposal (`pr_...`). Needs `topic:` opt."
   @spec adopt(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
-  def adopt(pid, opts \\ []), do: Cmd.root_cmd(opts[:topic], "proposal_resolve", %{"proposal" => pid, "outcome" => "adopted"}, opts)
+  def adopt(pid, opts \\ []),
+    do: Cmd.root_cmd(opts[:topic], "proposal_resolve", %{"proposal" => pid, "outcome" => "adopted"}, opts)
 
   @spec resume(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def resume(nid, opts \\ []) do
     args = %{"node" => nid, "reason" => opts[:reason] || "manual"}
     args = if(opts[:idle], do: Map.put(args, "idle", true), else: args)
+
     with {:ok, tid} <- Read.topic_of(nid, Read.timeout(opts)),
          {:ok, id} <- Cmd.cmd(tid, nid, "resume", args, opts),
          do: await_resume(tid, id, Keyword.get(opts, :resume_wait_ms, 45_000))
@@ -283,14 +335,25 @@ defmodule PoliankaWeb.Actions.Sessions do
         "type" => "session.deleted",
         "node" => nid,
         "takeaway" => "session #{s["name"] || nid} deleted",
-        "payload" => %{"node" => nid, "topic" => tid, "sessions" => ids, "name" => s["name"], "actor" => "human", "via" => "web"}
+        "payload" => %{
+          "node" => nid,
+          "topic" => tid,
+          "sessions" => ids,
+          "name" => s["name"],
+          "actor" => "human",
+          "via" => "web"
+        }
       }
 
       case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
         {:ok, _} ->
           {:ok, %{"node" => nid, "deleted" => true, "sessions" => ids, "topic" => tid}}
-        {:error, e} -> {:error, e}
-        other -> {:error, other}
+
+        {:error, e} ->
+          {:error, e}
+
+        other ->
+          {:error, other}
       end
     end
   end
@@ -304,9 +367,13 @@ defmodule PoliankaWeb.Actions.Sessions do
     kids = Enum.group_by(rows, & &1["parent"])
 
     Stream.unfold([nid], fn
-      [] -> nil
+      [] ->
+        nil
+
       [h | t] ->
-        ks = for k <- Map.get(kids, h, []), k["archived_at"] not in [nil, ""], k["is_root"] not in [true, 1], do: k["id"]
+        ks =
+          for k <- Map.get(kids, h, []), k["archived_at"] not in [nil, ""], k["is_root"] not in [true, 1], do: k["id"]
+
         {ks, ks ++ t}
     end)
     |> Enum.flat_map(& &1)
@@ -322,9 +389,16 @@ defmodule PoliankaWeb.Actions.Sessions do
   def recovery_latest(tid, opts \\ []) do
     with {:ok, ev} <- Recovery.latest_event(tid, "recovery.briefing") do
       case ev do
-        nil -> {:ok, nil}
+        nil ->
+          {:ok, nil}
+
         ev ->
-          sessions = case Read.table(tid, "sessions", opts) do {:ok, l} -> Map.new(l, &{&1["id"], &1}); _ -> %{} end
+          sessions =
+            case Read.table(tid, "sessions", opts) do
+              {:ok, l} -> Map.new(l, &{&1["id"], &1})
+              _ -> %{}
+            end
+
           p = if is_map(ev["payload"]), do: ev["payload"], else: %{}
 
           items =
@@ -337,7 +411,10 @@ defmodule PoliankaWeb.Actions.Sessions do
               end
             end
 
-          {:ok, p |> Map.merge(%{"event_id" => ev["id"], "ts" => ev["ts"], "takeaway" => ev["takeaway"]}) |> then(&if(p["items"], do: Map.put(&1, "items", items), else: &1))}
+          {:ok,
+           p
+           |> Map.merge(%{"event_id" => ev["id"], "ts" => ev["ts"], "takeaway" => ev["takeaway"]})
+           |> then(&if(p["items"], do: Map.put(&1, "items", items), else: &1))}
       end
     end
   end

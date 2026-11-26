@@ -40,27 +40,38 @@ defmodule Polianka.Application do
       if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
         [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
 
-    children = [
-      {Registry, keys: :unique, name: Polianka.Registry},
-      aux_spec(),
-      {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
-      Polianka.Jcode.LaunchGate,
-      %{
-        id: Polianka.Roles,
-        type: :supervisor,
-        start: {Supervisor, :start_link, [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
-      }
-    ] ++
-      if(roles != [],
-        do: [
-          Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive,
-          Polianka.Health.Sampler
-        ],
-        else: []
-      ) ++
-      if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
+    children =
+      [
+        {Registry, keys: :unique, name: Polianka.Registry},
+        aux_spec(),
+        {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
+        Polianka.Jcode.LaunchGate,
+        %{
+          id: Polianka.Roles,
+          type: :supervisor,
+          start:
+            {Supervisor, :start_link,
+             [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
+        }
+      ] ++
+        if(roles != [],
+          do: [
+            Polianka.Telemetry,
+            Polianka.SlowLog,
+            Polianka.ReadTiming,
+            Polianka.Health.Alive,
+            Polianka.Health.Sampler
+          ],
+          else: []
+        ) ++
+        if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.
-    Supervisor.start_link(children, strategy: :rest_for_one, name: Polianka.Supervisor, max_restarts: 3, max_seconds: 60)
+    Supervisor.start_link(children,
+      strategy: :rest_for_one,
+      name: Polianka.Supervisor,
+      max_restarts: 3,
+      max_seconds: 60
+    )
   end
 end

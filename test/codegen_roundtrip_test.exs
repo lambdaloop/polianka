@@ -35,10 +35,19 @@ defmodule Polianka.CodegenRoundtripTest do
   test "upcasters fix each drift seen in the TS rows" do
     alias Polianka.Protocol.Upcast, as: U
     assert %{"tools_used" => []} = U.upcast("turn.ended", %{"outcome" => "ok", "tools_used" => %{}})
-    assert %{"actor" => "auto"} = p = U.upcast("session.paused", %{"actor" => nil, "via" => nil, "reason" => "root_exit"})
+
+    assert %{"actor" => "auto"} =
+             p = U.upcast("session.paused", %{"actor" => nil, "via" => nil, "reason" => "root_exit"})
+
     refute Map.has_key?(p, "via")
+
     assert %{"kind" => "file", "orig_kind" => "ref"} =
-             hd(U.upcast("ledger.appended", %{"entry" => %{"links" => [%{"kind" => "ref", "ref" => "x"}]}})["entry"]["links"])
+             hd(
+               U.upcast("ledger.appended", %{"entry" => %{"links" => [%{"kind" => "ref", "ref" => "x"}]}})["entry"][
+                 "links"
+               ]
+             )
+
     assert %{"tool" => ""} = U.upcast("guard.decision", %{"tool" => nil})
     assert %{"method" => "input", "orig_method" => "custom"} = U.upcast("ui.dialog_opened", %{"method" => "custom"})
     v2 = %{"tools_used" => %{}}
@@ -47,6 +56,7 @@ defmodule Polianka.CodegenRoundtripTest do
 
   # default run: the 10 newest rows per type; `--include slow` checks @per_type
   unless File.exists?(@db), do: @tag(skip: "no hub.db copy at #{@db} (decompress a backup there to run)")
+
   test "the newest rows of every catalogued event type validate and round-trip" do
     check_copy(10)
   end

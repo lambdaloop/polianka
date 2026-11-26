@@ -38,9 +38,18 @@ defmodule Polianka.Edge.Commands.Access do
 
     if is_binary(cls) and is_map(a["scope"] || %{}) do
       {:create,
-       reject_nil(%{"class" => cls, "scope" => a["scope"] || %{}, "topic" => c["topic"], "session" => a["session"] || sid,
-         "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]), "via" => a["via"] || "web", "when" => a["when"],
-         "expires_at" => a["expires_at"], "allows" => a["allows"] || a["note"], "note" => a["note"]})}
+       reject_nil(%{
+         "class" => cls,
+         "scope" => a["scope"] || %{},
+         "topic" => c["topic"],
+         "session" => a["session"] || sid,
+         "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]),
+         "via" => a["via"] || "web",
+         "when" => a["when"],
+         "expires_at" => a["expires_at"],
+         "allows" => a["allows"] || a["note"],
+         "note" => a["note"]
+       })}
     else
       {:error, "grant: d12_class required"}
     end
@@ -81,15 +90,28 @@ defmodule Polianka.Edge.Commands.Access do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
     acc = a["access"] || c["access"]
+
     case row(st, sid) do
-      nil -> {err("set_access: unknown session #{inspect(sid)}"), st}
-      %{"role" => r} when r in ["manager", "root"] -> {err("set_access: the manager's access is fixed (read-only)"), st}
-      _ when not is_map(acc) -> {err("set_access: access must be an Access object"), st}
+      nil ->
+        {err("set_access: unknown session #{inspect(sid)}"), st}
+
+      %{"role" => r} when r in ["manager", "root"] ->
+        {err("set_access: the manager's access is fixed (read-only)"), st}
+
+      _ when not is_map(acc) ->
+        {err("set_access: access must be an Access object"), st}
+
       # TS accessrt.ts cmdSet: narrowing applies at once, widening needs confirm_widen
       s ->
         widens = PoliankaWeb.Actions.Access.widens(s["access"], acc)
+
         if widens != [] and (a["confirm_widen"] || c["confirm_widen"]) != true and c["internal"] != true,
-          do: {Map.put(err("confirm_needed: this widens access (restarts the session at the end of its turn)"), "widens", widens), st},
+          do:
+            {Map.put(
+               err("confirm_needed: this widens access (restarts the session at the end of its turn)"),
+               "widens",
+               widens
+             ), st},
           else: Sessions.set_access(st, sid, s, acc, widens != [], c)
     end
   end
@@ -101,16 +123,24 @@ defmodule Polianka.Edge.Commands.Access do
     sid = a["node"] || sid(c)
     entry = a["entry"]
     note = a["note"] || "added by polianka"
+
     case row(st, sid) do
-      nil -> {err("auto_add: unknown session #{inspect(sid)}"), st}
-      %{"role" => r} when r in ["manager", "root"] -> {ok(%{"text" => nil}), st}
+      nil ->
+        {err("auto_add: unknown session #{inspect(sid)}"), st}
+
+      %{"role" => r} when r in ["manager", "root"] ->
+        {ok(%{"text" => nil}), st}
+
       s ->
         cur = s["access"] || %{}
         next = Access.auto_add_next(cur, entry, note)
+
         if PoliankaWeb.Actions.Access.widens(cur, next) == [] do
           {ok(%{"text" => nil}), st}
         else
-          {r, st} = Sessions.set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
+          {r, st} =
+            Sessions.set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
+
           restart = r["applies"] == "next_turn"
           {Map.put(r, "text", Access.auto_add_text(entry, note, restart)), st}
         end
@@ -120,9 +150,14 @@ defmodule Polianka.Edge.Commands.Access do
   # standing grants (TS guard.grantCmd): create / revoke on this edge's broker grant projection
   defp do_grant("grant", c, st) do
     path = st.o[:grants_path] || Polianka.Broker.Grants.path()
+
     case Access.grant_plan(c, sid(c)) do
-      {:error, msg} -> {err(msg), st}
-      {:create, attrs} -> {ok(%{"grant" => BrokerGlue.create_grant(attrs, path)}), st}
+      {:error, msg} ->
+        {err(msg), st}
+
+      {:create, attrs} ->
+        {ok(%{"grant" => BrokerGlue.create_grant(attrs, path)}), st}
+
       {:revoke, gid} ->
         BrokerGlue.revoke_grant(gid, sid(c), c["topic"], path)
         {ok(%{"grant" => gid, "revoked" => true}), st}
@@ -134,7 +169,13 @@ defmodule Polianka.Edge.Commands.Access do
   defp do_write_files("write_files", c, st) do
     root = c["root"]
     files = c["files"] || []
-    bad = Enum.find(files, fn f -> not is_binary(f["path"]) or Path.type(f["path"]) != :relative or ".." in Path.split(f["path"]) or not is_binary(f["text"]) end)
+
+    bad =
+      Enum.find(files, fn f ->
+        not is_binary(f["path"]) or Path.type(f["path"]) != :relative or ".." in Path.split(f["path"]) or
+          not is_binary(f["text"])
+      end)
+
     cond do
       not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
       bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
@@ -146,8 +187,11 @@ defmodule Polianka.Edge.Commands.Access do
   defp write_all(root, files) do
     Enum.reduce_while(files, :ok, fn f, :ok ->
       dest = Path.join(root, f["path"])
-      with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- Polianka.Persist.write_plain(dest, f["text"]),
-           do: {:cont, :ok}, else: (e -> {:halt, e})
+
+      with :ok <- File.mkdir_p(Path.dirname(dest)),
+           :ok <- Polianka.Persist.write_plain(dest, f["text"]),
+           do: {:cont, :ok},
+           else: (e -> {:halt, e})
     end)
   end
 
@@ -159,8 +203,11 @@ defmodule Polianka.Edge.Commands.Access do
   defp do_topic_settings("topic_settings", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || (row(st, sid(c)) || %{})["topic"]
     patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
+
     case AccessEnvelope.check(topic, patch, @topic_keys) do
-      {:error, msg} -> {err("topic_settings: " <> msg), st}
+      {:error, msg} ->
+        {err("topic_settings: " <> msg), st}
+
       :ok ->
         all = Map.get(st, :topic_settings, %{})
         cur = all[topic] || %{}
@@ -168,8 +215,14 @@ defmodule Polianka.Edge.Commands.Access do
         all = Map.put(all, topic, Map.merge(cur, patch))
         st = Map.put(st, :topic_settings, all)
         st = SettingsCache.put(st, topic, all, patch)
-        Runtime.publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
-          reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]}))
+
+        Runtime.publish(
+          st,
+          %{"id" => topic, "topic" => topic},
+          "topic.settings_changed",
+          reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]})
+        )
+
         {ok(%{"topic" => topic, "settings" => all[topic]}), st}
     end
   end

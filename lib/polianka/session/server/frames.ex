@@ -19,19 +19,40 @@ defmodule Polianka.Session.Server.Frames do
   @human_gated ~w(hub_session hub_delegate)
 
   def frame_in(d, ev, st) do
-    d = ToolTrack.note_tool(%{d | events: d.events + 1}, ev) |> History.foreign_activity(ev, st) |> Delivery.demote_steers(ev) |> Turns.turn_notes(ev) |> Turns.track_turn_end(ev, st) |> Acks.seq(ev)
+    d =
+      ToolTrack.note_tool(%{d | events: d.events + 1}, ev)
+      |> History.foreign_activity(ev, st)
+      |> Delivery.demote_steers(ev)
+      |> Turns.turn_notes(ev)
+      |> Turns.track_turn_end(ev, st)
+      |> Acks.seq(ev)
+
     if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> Fanout.fanout(%{"ev" => "stream_resumed"}), else: d
   end
 
-  def frame_out({:keep_state, d2}, ev, st), do: (d2 = ToolTrack.boundary_check(d2, ev); {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st)})
-  def frame_out({:next_state, s2, d2}, ev, _st), do: (d2 = ToolTrack.boundary_check(d2, ev); {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2)})
+  def frame_out({:keep_state, d2}, ev, st),
+    do:
+      (
+        d2 = ToolTrack.boundary_check(d2, ev)
+        {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st)}
+      )
+
+  def frame_out({:next_state, s2, d2}, ev, _st),
+    do:
+      (
+        d2 = ToolTrack.boundary_check(d2, ev)
+        {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2)}
+      )
 
   # one clause per event kind, falling back to `reply_frame/3` (replies to our own requests)
   def frame(%{"ev" => "tool_call"} = ev, st, d), do: tool_call(ev, st, d)
   def frame(%{"ev" => "soft_interrupt_injected"} = ev, st, d), do: soft_interrupt(ev, st, d)
   def frame(%{"ev" => "message_accepted"} = ev, st, d), do: message_accepted(ev, st, d)
   def frame(%{"ev" => "turn_done"} = ev, st, d), do: turn_done(ev, st, d)
-  def frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid), do: background_progress(ev, tid, st, d)
+
+  def frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid),
+    do: background_progress(ev, tid, st, d)
+
   def frame(%{"ev" => "wake_requested"} = ev, st, d), do: wake_requested(ev, st, d)
   def frame(%{"ev" => "session_status"} = ev, st, d), do: session_status(ev, st, d)
   def frame(%{"ev" => "text_delta"} = ev, st, d), do: text_delta(ev, st, d)
@@ -42,14 +63,23 @@ defmodule Polianka.Session.Server.Frames do
 
   # ------------------------------------------------------------ tool calls
 
-  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _} = ev, st, %{on_hold: true} = d), do: hold_gate(ev, st, d)
-  defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => name} = ev, st, %{on_hold: true} = d) when name not in @ask_tools, do: hold_tool(ev, st, d)
-  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when :erlang.map_get(:boundary, d) != nil, do: boundary_gate(d)
-  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _, "input" => _} = ev, st, d), do: gate_call(ev, st, d)
-  defp tool_call(%{"ev" => "tool_call", "name" => name, "call_id" => _} = ev, st, d) when name in @ask_tools, do: ask_call(ev, st, d)
+  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _} = ev, st, %{on_hold: true} = d),
+    do: hold_gate(ev, st, d)
+
+  defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => name} = ev, st, %{on_hold: true} = d)
+       when name not in @ask_tools, do: hold_tool(ev, st, d)
+
+  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when :erlang.map_get(:boundary, d) != nil,
+    do: boundary_gate(d)
+
+  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _, "input" => _} = ev, st, d),
+    do: gate_call(ev, st, d)
+
+  defp tool_call(%{"ev" => "tool_call", "name" => name, "call_id" => _} = ev, st, d) when name in @ask_tools,
+    do: ask_call(ev, st, d)
+
   defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => _} = ev, st, d), do: custom_call(ev, st, d)
   defp tool_call(ev, st, d), do: reply_frame(ev, st, d)
-
 
   # J36 (TS jcode-host held): on hold, the gate and custom tools refuse so the turn ends
   defp hold_gate(%{"call_id" => cid} = ev, _st, d) do
@@ -70,20 +100,32 @@ defmodule Polianka.Session.Server.Frames do
     t0 = System.monotonic_time(:microsecond)
     {policy, cwd} = {d.policy, d.cwd}
     studio? = inp["tool"] in @studio_edit_tools and Process.whereis(Polianka.Edge.Runtime) != nil
+
     case Gate.safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
-      {:block, _} = dec -> {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
-      dec when dec == :allow and not studio? -> {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
+      {:block, _} = dec ->
+        {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
+
+      dec when dec == :allow and not studio? ->
+        {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
+
       dec ->
         me = self()
         {git, id} = {d.git, d.id}
+
         Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          dec = case dec do
-            {:check_tracked, path} -> Gate.safe_decide(fn -> Guard.decide_tracked(policy, path, Gate.git_tracked(git, path)) end)
-            x -> x
-          end
+          dec =
+            case dec do
+              {:check_tracked, path} ->
+                Gate.safe_decide(fn -> Guard.decide_tracked(policy, path, Gate.git_tracked(git, path)) end)
+
+              x ->
+                x
+            end
+
           if dec == :allow and studio?, do: Gate.studio_checkpoint(id)
           send(me, {:gate_done, cid, t0, dec, Gate.gate_info(inp)})
         end)
+
         {:keep_state, d}
     end
   end
@@ -96,14 +138,19 @@ defmodule Polianka.Session.Server.Frames do
 
   defp custom_call(%{"call_id" => cid, "name" => name} = ev, _st, d) do
     cond do
-      Polianka.Tools.Defs.get(name) == nil -> Gate.unknown_tool(d, cid, name)
+      Polianka.Tools.Defs.get(name) == nil ->
+        Gate.unknown_tool(d, cid, name)
+
       # gates on Lili's latest words: read the history first, a TUI prompt typed mid-turn counts (TS ensureHuman)
       name in @human_gated ->
         d2 = if Map.get(d, :hist_req) == nil, do: History.request_history(d), else: d
+
         if Map.get(d2, :hist_req) != nil,
           do: {:keep_state, Map.update(d2, :gated, [{cid, name, ev["input"]}], &(&1 ++ [{cid, name, ev["input"]}]))},
           else: {:keep_state, Gate.run_custom(d2, cid, name, ev["input"])}
-      true -> {:keep_state, Gate.run_custom(d, cid, name, ev["input"])}
+
+      true ->
+        {:keep_state, Gate.run_custom(d, cid, name, ev["input"])}
     end
   end
 
@@ -113,16 +160,27 @@ defmodule Polianka.Session.Server.Frames do
   defp soft_interrupt(ev, st, d) do
     ids = List.wrap(ev["client_ids"])
     {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
-    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> acc |> Delivery.dlog("injected", m) |> Msg.inflight_ack(m) |> Msg.user_event(m) end)
+
+    d =
+      Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc ->
+        acc |> Delivery.dlog("injected", m) |> Msg.inflight_ack(m) |> Msg.user_event(m)
+      end)
+
     if hit != [], do: Persist.write_state(d, st)
     {:keep_state, if(hit == [], do: d, else: Delivery.queue_update(d))}
   end
 
   defp message_accepted(ev, _st, d) do
-    d = case :queue.out(d.accept_q) do
-      {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
-      {:empty, _} -> d
-    end
+    d =
+      case :queue.out(d.accept_q) do
+        {{:value, from}, q} ->
+          :gen_statem.reply(from, :ok)
+          %{d | accept_q: q}
+
+        {:empty, _} ->
+          d
+      end
+
     d = d |> Delivery.ack_result(ev) |> Delivery.accepted_ack()
     {:keep_state, Fanout.fanout(d, Map.put_new(ev, "id", "#{d.jsid}:accepted:#{d.turns}:#{ev["message_id"] || ""}"))}
   end
@@ -131,17 +189,27 @@ defmodule Polianka.Session.Server.Frames do
     d = Fanout.fanout(%{d | turns: d.turns + 1}, Map.put_new(ev, "id", "#{d.jsid}:turn_done:#{d.turns + 1}"))
     # messages typed in a TUI during a foreign turn
     d = if Map.get(d, :foreign_turn), do: d |> Map.put(:foreign_turn, false) |> History.request_history(), else: d
-    d = case d.pending_tools do
-      nil -> d
-      tools ->
-        # persisted only once jcode accepted it (the reply, below): a refused config is retried
-        case History.safe_request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools}) do
-          {:ok, rid} -> %{d | pending_tools: nil} |> Map.put(:tools_req_id, rid) |> Map.put(:tools_req_cfg, tools)
-          err ->
-            Logger.warning("session #{d.id}: configure_tools after the turn not sent (#{inspect(err)}); retried after the next turn")
-            d
-        end
-    end
+
+    d =
+      case d.pending_tools do
+        nil ->
+          d
+
+        tools ->
+          # persisted only once jcode accepted it (the reply, below): a refused config is retried
+          case History.safe_request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools}) do
+            {:ok, rid} ->
+              %{d | pending_tools: nil} |> Map.put(:tools_req_id, rid) |> Map.put(:tools_req_cfg, tools)
+
+            err ->
+              Logger.warning(
+                "session #{d.id}: configure_tools after the turn not sent (#{inspect(err)}); retried after the next turn"
+              )
+
+              d
+          end
+      end
+
     Delivery.after_turn(d)
   end
 
@@ -150,7 +218,12 @@ defmodule Polianka.Session.Server.Frames do
     changed = bg != d.bg
     name = ev["display_name"] || ev["name"] || ev["label"]
     names = Map.get(d, :bg_names, %{})
-    names = if ev["done"] == true or not is_binary(name), do: Map.take(names, MapSet.to_list(bg)), else: Map.put(names, tid, name)
+
+    names =
+      if ev["done"] == true or not is_binary(name),
+        do: Map.take(names, MapSet.to_list(bg)),
+        else: Map.put(names, tid, name)
+
     d = Fanout.fanout(Map.put(%{d | bg: bg}, :bg_names, names), ev)
     if changed, do: Persist.write_state(d, st)
     {:keep_state, d}
@@ -162,7 +235,14 @@ defmodule Polianka.Session.Server.Frames do
     note = ev["notification"] || ""
     d = Fanout.fanout(%{d | bg: MapSet.reject(d.bg, &String.contains?(note, &1))}, ev)
     d = if Acks.wake_queued?(d, ev), do: d, else: %{d | follow_ups: :queue.in(Acks.wake_msg(d, ev), d.follow_ups)}
-    if st == :idle, do: Delivery.kick_follow_up(d), else: (Persist.write_state(d, st); {:keep_state, d})
+
+    if st == :idle,
+      do: Delivery.kick_follow_up(d),
+      else:
+        (
+          Persist.write_state(d, st)
+          {:keep_state, d}
+        )
   end
 
   # A turn we did not start (a TUI attached to the same daemon): fetch the history so the
@@ -195,8 +275,14 @@ defmodule Polianka.Session.Server.Frames do
   defp text_done(ev, _st, d) do
     text = Polianka.ContextRef.strip(ev["text"] || IO.iodata_to_binary(d.text))
     d = Map.put(d, :ctx_held, "")
-    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-    {:keep_state, Fanout.fanout(%{d | text: []}, ev |> Map.put("text", text) |> Map.put_new("id", "#{d.jsid}:text:#{h}"))}
+
+    h =
+      :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text])
+      |> Base.encode16(case: :lower)
+      |> binary_part(0, 16)
+
+    {:keep_state,
+     Fanout.fanout(%{d | text: []}, ev |> Map.put("text", text) |> Map.put_new("id", "#{d.jsid}:text:#{h}"))}
   end
 
   defp tool_done(%{"call_id" => cid} = ev, _st, d) do
@@ -214,12 +300,26 @@ defmodule Polianka.Session.Server.Frames do
 
   defp reply_frame(%{"reply_to" => _} = ev, st, d), do: replied(ev, st, d)
   defp reply_frame(%{"ev" => "frame_dropped"} = ev, _st, d), do: dropped(ev, d)
-  defp reply_frame(ev, _st, d), do: {:keep_state, if(Acks.quiet?(ev), do: d, else: d |> Delivery.ack_result(ev) |> Acks.track(ev) |> Fanout.fanout(ev))}
 
-  defp replied(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:tools_req_id, d), do: tools_reply(ev, d)
-  defp replied(%{"ev" => e, "reply_to" => r} = ev, _st, d) when e in ["error", "frame_dropped"] and r != nil and r == :erlang.map_get(:hist_req, d), do: hist_failed(e, ev, d)
-  defp replied(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:save_req, d), do: save_reply(ev, d)
-  defp replied(%{"ev" => n, "reply_to" => r} = ev, st, d) when r != nil and n in ["history", "error", "frame_dropped"] and r == :erlang.map_get(:adopt_req, d), do: adopt_reply(n, ev, st, d)
+  defp reply_frame(ev, _st, d),
+    do:
+      {:keep_state,
+       if(Acks.quiet?(ev), do: d, else: d |> Delivery.ack_result(ev) |> Acks.track(ev) |> Fanout.fanout(ev))}
+
+  defp replied(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:tools_req_id, d),
+    do: tools_reply(ev, d)
+
+  defp replied(%{"ev" => e, "reply_to" => r} = ev, _st, d)
+       when e in ["error", "frame_dropped"] and r != nil and r == :erlang.map_get(:hist_req, d),
+       do: hist_failed(e, ev, d)
+
+  defp replied(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:save_req, d),
+    do: save_reply(ev, d)
+
+  defp replied(%{"ev" => n, "reply_to" => r} = ev, st, d)
+       when r != nil and n in ["history", "error", "frame_dropped"] and r == :erlang.map_get(:adopt_req, d),
+       do: adopt_reply(n, ev, st, d)
+
   defp replied(%{"ev" => "frame_dropped", "reply_to" => r}, _st, d) when r != nil, do: hist_dropped(r, d)
   defp replied(%{"ev" => "frame_dropped"} = ev, _st, d), do: dropped(ev, d)
   defp replied(%{"ev" => "error"} = ev, :working, d), do: working_reply(ev, d)
@@ -229,12 +329,16 @@ defmodule Polianka.Session.Server.Frames do
   # configure_tools sent at turn_done: persist only an accepted config, else retry after the next turn
   defp tools_reply(ev, d) do
     {tools, d} = {d.tools_req_cfg, %{d | tools_req_id: nil, tools_req_cfg: nil}}
+
     if ev["ev"] == "ok" do
       ToolSetup.write_tools(d.home, d.id, tools)
       Metrics.event(d.id, :tools_reconfigured, %{})
       {:keep_state, d}
     else
-      Logger.warning("session #{d.id}: configure_tools refused (#{inspect(ev["message"] || ev["ev"])}); retried after the next turn")
+      Logger.warning(
+        "session #{d.id}: configure_tools refused (#{inspect(ev["message"] || ev["ev"])}); retried after the next turn"
+      )
+
       Metrics.event(d.id, :tools_reconfigure_failed, %{})
       {:keep_state, %{d | pending_tools: d.pending_tools || tools}}
     end
@@ -243,22 +347,32 @@ defmodule Polianka.Session.Server.Frames do
   # the history read for human-gated calls failed or was too big: run them without it. A too-big
   # history is not read again for gated calls for a while (it was re-downloaded on every call).
   defp hist_failed(e, ev, d) do
-    d = if e == "frame_dropped" do
-      Logger.warning("session #{d.id}: jcode history over the frame cap (#{ev["bytes"]} bytes); gated tools run without it for #{div(@hist_big_ms, 60_000)} min")
-      Map.put(d, :hist_too_big, System.monotonic_time(:millisecond))
-    else
-      Logger.warning("session #{d.id}: get_history failed (#{inspect(ev["message"])}); gated tools run without it")
-      d
-    end
+    d =
+      if e == "frame_dropped" do
+        Logger.warning(
+          "session #{d.id}: jcode history over the frame cap (#{ev["bytes"]} bytes); gated tools run without it for #{div(@hist_big_ms, 60_000)} min"
+        )
+
+        Map.put(d, :hist_too_big, System.monotonic_time(:millisecond))
+      else
+        Logger.warning("session #{d.id}: get_history failed (#{inspect(ev["message"])}); gated tools run without it")
+        d
+      end
+
     {:keep_state, d |> Map.put(:hist_req, nil) |> Gate.run_gated()}
   end
 
   # J47: set_session_saved reply; jcode refuses while a turn runs, retried when it ends
   defp save_reply(ev, d) do
     d = Map.put(d, :save_req, nil)
+
     cond do
-      ev["ev"] != "error" -> {:keep_state, d |> Map.put(:saved_jsid, d.jsid) |> Map.put(:save_pending, nil)}
-      Regex.match?(~r/busy/i, to_string(ev["message"])) -> {:keep_state, Map.put(d, :save_pending, true)}
+      ev["ev"] != "error" ->
+        {:keep_state, d |> Map.put(:saved_jsid, d.jsid) |> Map.put(:save_pending, nil)}
+
+      Regex.match?(~r/busy/i, to_string(ev["message"])) ->
+        {:keep_state, Map.put(d, :save_pending, true)}
+
       true ->
         Logger.warning("session #{d.id}: set_session_saved failed: #{ev["message"]}")
         {:keep_state, Map.put(d, :save_pending, nil)}
@@ -270,10 +384,22 @@ defmodule Polianka.Session.Server.Frames do
   # an adopted session's first history: resume a last turn that failed under the TS host
   defp adopt_reply(ev_name, ev, st, d) do
     d = d |> Map.put(:adopt_req, nil) |> Map.put(:adopt_checked, true)
-    d = if ev_name == "history" and History.unanswered?(ev["messages"] || []),
-          do: %{d | follow_ups: :queue.in(%{"text" => @adopt_resume, "actor" => "system", "resume" => true}, d.follow_ups)},
-          else: d
-    if st == :idle, do: Delivery.kick_follow_up(d), else: (Persist.write_state(d, st); {:keep_state, d})
+
+    d =
+      if ev_name == "history" and History.unanswered?(ev["messages"] || []),
+        do: %{
+          d
+          | follow_ups: :queue.in(%{"text" => @adopt_resume, "actor" => "system", "resume" => true}, d.follow_ups)
+        },
+        else: d
+
+    if st == :idle,
+      do: Delivery.kick_follow_up(d),
+      else:
+        (
+          Persist.write_state(d, st)
+          {:keep_state, d}
+        )
   end
 
   defp hist_dropped(r, d) do
@@ -286,8 +412,15 @@ defmodule Polianka.Session.Server.Frames do
   # a tool_call too big to read: jcode waits for its result, so answer it with an error
   defp dropped(%{"orig_ev" => "tool_call", "call_id" => cid} = ev, d) when is_binary(cid) do
     Logger.warning("session #{d.id}: tool_call #{cid} over the frame cap (#{ev["bytes"]} bytes) answered with an error")
-    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "",
-      error: "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"})
+
+    H.cast(d.conn, %{
+      req: "tool_result",
+      session_id: d.jsid,
+      call_id: cid,
+      output: "",
+      error: "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"
+    })
+
     {:keep_state, d}
   end
 
@@ -304,6 +437,8 @@ defmodule Polianka.Session.Server.Frames do
   end
 
   defp history_reply(r, ev, d) do
-    if r == Map.get(d, :hist_req), do: {:keep_state, History.foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> Gate.run_gated()}, else: {:keep_state, d}
+    if r == Map.get(d, :hist_req),
+      do: {:keep_state, History.foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> Gate.run_gated()},
+      else: {:keep_state, d}
   end
 end

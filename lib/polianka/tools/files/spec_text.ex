@@ -23,19 +23,38 @@ defmodule Polianka.Tools.Files.SpecText do
     s = String.trim(v)
 
     cond do
-      s in ["", "null", "~"] -> nil
-      s in ["true", "false"] -> s == "true"
-      Regex.match?(~r/^-?\d+(\.\d+)?$/, s) -> if String.contains?(s, "."), do: String.to_float(s), else: String.to_integer(s)
+      s in ["", "null", "~"] ->
+        nil
+
+      s in ["true", "false"] ->
+        s == "true"
+
+      Regex.match?(~r/^-?\d+(\.\d+)?$/, s) ->
+        if String.contains?(s, "."), do: String.to_float(s), else: String.to_integer(s)
+
       String.starts_with?(s, "{") and String.ends_with?(s, "}") ->
-        s |> String.slice(1..-2//1) |> String.split(",") |> Enum.reduce(%{}, fn kv, acc ->
+        s
+        |> String.slice(1..-2//1)
+        |> String.split(",")
+        |> Enum.reduce(%{}, fn kv, acc ->
           case :binary.match(kv, ":") do
-            {i, _} when i > 0 -> Map.put(acc, String.trim(binary_part(kv, 0, i)), parse_scalar(binary_part(kv, i + 1, byte_size(kv) - i - 1)))
-            _ -> acc
+            {i, _} when i > 0 ->
+              Map.put(
+                acc,
+                String.trim(binary_part(kv, 0, i)),
+                parse_scalar(binary_part(kv, i + 1, byte_size(kv) - i - 1))
+              )
+
+            _ ->
+              acc
           end
         end)
+
       String.starts_with?(s, "[") and String.ends_with?(s, "]") ->
         s |> String.slice(1..-2//1) |> String.split(",") |> Enum.map(&parse_scalar/1) |> Enum.reject(&is_nil/1)
-      true -> String.replace(s, ~r/^["']|["']$/, "")
+
+      true ->
+        String.replace(s, ~r/^["']|["']$/, "")
     end
   end
 
@@ -46,7 +65,10 @@ defmodule Polianka.Tools.Files.SpecText do
         _ -> {item |> String.trim() |> String.split(~r/\s+/) |> List.first() |> Kernel.||(""), false}
       end
 
-    tok = if bt, do: tok, else: tok |> String.replace(~r/[:,;]$/, "") |> String.replace(~r/^\*\*(?=[^*])|(?<=[^*\/])\*\*$/, "")
+    tok =
+      if bt,
+        do: tok,
+        else: tok |> String.replace(~r/[:,;]$/, "") |> String.replace(~r/^\*\*(?=[^*])|(?<=[^*\/])\*\*$/, "")
 
     cond do
       tok == "" or Regex.match?(~r/\s/, tok) -> nil
@@ -61,10 +83,22 @@ defmodule Polianka.Tools.Files.SpecText do
     {sections, order, title} = split_sections(body, if(is_binary(front["title"]), do: front["title"], else: nil))
     find = fn name -> Enum.find(order, &(String.downcase(&1) == String.downcase(name))) end
     bullets = fn sec -> bullets_of(sections, sec) end
-    gate_files = bullets.(find.("Files and interfaces")) |> Enum.map(&file_of_bullet/1) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    gate_files =
+      bullets.(find.("Files and interfaces")) |> Enum.map(&file_of_bullet/1) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
     acceptance = bullets.(find.("Acceptance tests"))
     errors = section_errors(sections, find) ++ list_errors(find, gate_files, acceptance)
-    %{front: front, title: title, sections: sections, order: order, gate_files: gate_files, acceptance: acceptance, errors: errors}
+
+    %{
+      front: front,
+      title: title,
+      sections: sections,
+      order: order,
+      gate_files: gate_files,
+      acceptance: acceptance,
+      errors: errors
+    }
   end
 
   defp split_front(norm) do
@@ -75,7 +109,9 @@ defmodule Polianka.Tools.Files.SpecText do
   end
 
   defp front_map(fm) do
-    fm |> String.split("\n") |> Enum.reduce(%{}, fn line, acc ->
+    fm
+    |> String.split("\n")
+    |> Enum.reduce(%{}, fn line, acc ->
       case Regex.run(~r/^([A-Za-z_][\w-]*):\s*(.*)$/, line) do
         [_, k, v] -> Map.put(acc, k, parse_scalar(v))
         _ -> acc
@@ -120,9 +156,15 @@ defmodule Polianka.Tools.Files.SpecText do
       k = find.(s)
 
       cond do
-        is_nil(k) or String.trim(sections[k]) == "" -> ["missing section \"## #{s}\" (or it is empty)"]
-        Regex.match?(~r/^\s*[-*]\s*…\s*$/u, String.trim(sections[k])) or String.contains?(sections[k], "path/to/file.py") -> ["\"## #{s}\" still has the skeleton placeholder"]
-        true -> []
+        is_nil(k) or String.trim(sections[k]) == "" ->
+          ["missing section \"## #{s}\" (or it is empty)"]
+
+        Regex.match?(~r/^\s*[-*]\s*…\s*$/u, String.trim(sections[k])) or
+            String.contains?(sections[k], "path/to/file.py") ->
+          ["\"## #{s}\" still has the skeleton placeholder"]
+
+        true ->
+          []
       end
     end)
   end
@@ -130,7 +172,9 @@ defmodule Polianka.Tools.Files.SpecText do
   defp bullets_of(_sections, nil), do: []
 
   defp bullets_of(sections, sec) do
-    sections[sec] |> String.split("\n") |> Enum.flat_map(fn l ->
+    sections[sec]
+    |> String.split("\n")
+    |> Enum.flat_map(fn l ->
       case Regex.run(~r/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/, l) do
         [_, x] when x != "" -> [x]
         _ -> []
@@ -139,8 +183,14 @@ defmodule Polianka.Tools.Files.SpecText do
   end
 
   defp list_errors(find, gate_files, acceptance) do
-    if(find.("Files and interfaces") && gate_files == [], do: ["\"## Files and interfaces\" lists no paths (one bullet per file or glob, e.g. \"- `src/x.py` — new CLI\")"], else: []) ++
-      if(find.("Acceptance tests") && acceptance == [], do: ["\"## Acceptance tests\" needs at least one runnable item (a bullet)"], else: [])
+    if(find.("Files and interfaces") && gate_files == [],
+      do: ["\"## Files and interfaces\" lists no paths (one bullet per file or glob, e.g. \"- `src/x.py` — new CLI\")"],
+      else: []
+    ) ++
+      if(find.("Acceptance tests") && acceptance == [],
+        do: ["\"## Acceptance tests\" needs at least one runnable item (a bullet)"],
+        else: []
+      )
   end
 
   @doc false
@@ -152,7 +202,12 @@ defmodule Polianka.Tools.Files.SpecText do
 
   @doc false
   def slugify(s) do
-    s |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.replace(~r/^-+|-+$/, "") |> String.slice(0, 48) |> then(&if(&1 == "", do: "spec", else: &1))
+    s
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.replace(~r/^-+|-+$/, "")
+    |> String.slice(0, 48)
+    |> then(&if(&1 == "", do: "spec", else: &1))
   end
 
   # glob matching (guards/zones.ts globMatch: ** any depth, * within a segment, ? one char)
@@ -173,8 +228,12 @@ defmodule Polianka.Tools.Files.SpecText do
 
   def glob_covers(g, o) do
     cond do
-      g == o -> true
-      not wild?(o) -> glob_match(o, g)
+      g == o ->
+        true
+
+      not wild?(o) ->
+        glob_match(o, g)
+
       true ->
         gp = String.replace(g, ~r/\/\*\*$/, "")
         String.ends_with?(g, "/**") and (o == gp or String.starts_with?(o, gp <> "/"))
@@ -193,7 +252,13 @@ defmodule Polianka.Tools.Files.SpecText do
   end
 
   def line_delta(a, b) do
-    norm = fn t -> normalize_spec(t) |> String.split("\n") |> Enum.map(&String.trim_trailing/1) |> Enum.filter(&(String.trim(&1) != "")) end
+    norm = fn t ->
+      normalize_spec(t)
+      |> String.split("\n")
+      |> Enum.map(&String.trim_trailing/1)
+      |> Enum.filter(&(String.trim(&1) != ""))
+    end
+
     aa = norm.(a)
     bb = norm.(b)
     {take(bb, Enum.frequencies(aa)), take(aa, Enum.frequencies(bb))}

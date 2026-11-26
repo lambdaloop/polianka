@@ -20,10 +20,18 @@ defmodule Polianka.Tools.Hub.Starts do
   @doc "Start without a card? `o`: %{auto_approve: bool, root: folder, extra_roots: [abs], mounts: [abs], autostart: bool}"
   def without_card(acc, mode, role, parent_access, o \\ %{}) do
     cond do
-      o[:autostart] == true -> {:ok, "test_autostart"}
-      is_map(parent_access) and parent_within?(acc, parent_access, o) -> {:ok, "within_parent"}
-      o[:auto_approve] == false -> {:card, ["auto-approve is off for this topic"]}
-      rooted_start?(acc, mode, role, o) -> {:ok, "project_root"}
+      o[:autostart] == true ->
+        {:ok, "test_autostart"}
+
+      is_map(parent_access) and parent_within?(acc, parent_access, o) ->
+        {:ok, "within_parent"}
+
+      o[:auto_approve] == false ->
+        {:card, ["auto-approve is off for this topic"]}
+
+      rooted_start?(acc, mode, role, o) ->
+        {:ok, "project_root"}
+
       true ->
         case routine(acc, mode, role, o[:root] || "/", o) do
           {true, _} -> {:ok, "auto_approve_start"}
@@ -42,8 +50,12 @@ defmodule Polianka.Tools.Hub.Starts do
     tpl = Access.template_for(mode || "research", role)
     writes = acc["write"] || []
     base = o[:root]
+
     (roots != [] or writes != []) and is_list(writes) and
-      match?({:ok, _}, Polianka.ProjectRoots.routine_access(Map.delete(acc, "network"), roots, base, commit: acc["commit"] == true)) and
+      match?(
+        {:ok, _},
+        Polianka.ProjectRoots.routine_access(Map.delete(acc, "network"), roots, base, commit: acc["commit"] == true)
+      ) and
       (rank(acc["network"]) <= rank(tpl["network"]) or o[:task_wants_network] == true) and
       not (acc["jobs"] == true and tpl["jobs"] != true)
   end
@@ -51,6 +63,7 @@ defmodule Polianka.Tools.Hub.Starts do
   @doc "What `next` adds over `prev` (TS widening); `any` false = within."
   def widening(prev, next) do
     p = prev || Access.template_for("research", nil)
+
     w = %{
       "write" => Enum.reject(next["write"] || [], &glob_covered?(&1, p["write"] || [])),
       "data_write" => Enum.reject(next["data_write"] || [], &glob_covered?(&1, p["data_write"] || [])),
@@ -59,6 +72,7 @@ defmodule Polianka.Tools.Hub.Starts do
       "jobs" => next["jobs"] == true and p["jobs"] != true,
       "job_hosts" => Enum.reject(next["job_hosts"] || [], &(&1 in (p["job_hosts"] || [])))
     }
+
     any = w["write"] != [] or w["data_write"] != [] or w["commit"] or w["network"] or w["jobs"] or w["job_hosts"] != []
     Map.put(w, "any", any)
   end
@@ -91,7 +105,7 @@ defmodule Polianka.Tools.Hub.Starts do
   def glob_covered?(p, roots) do
     # F41: an entry with ".." is covered only after lexical normalization; one that climbs
     # out of the root is never covered (and routine/5 then refuses it)
-    case (if Polianka.PathSafe.dotdot?(p), do: Polianka.Tools.Hub.SpawnPlan.norm_path(p), else: {:ok, p}) do
+    case if Polianka.PathSafe.dotdot?(p), do: Polianka.Tools.Hub.SpawnPlan.norm_path(p), else: {:ok, p} do
       {:ok, n} -> covered?(n, roots)
       :error -> false
     end
@@ -107,18 +121,25 @@ defmodule Polianka.Tools.Hub.Starts do
 
     Enum.any?(roots, fn r ->
       cond do
-        r == p or r == "**" -> r == p or not String.starts_with?(p, "/")
+        r == p or r == "**" ->
+          r == p or not String.starts_with?(p, "/")
+
         Regex.match?(@glob, r) ->
-          String.ends_with?(r, "/**") and (fn pre, ps -> ps == pre or String.starts_with?(ps, pre <> "/") end).(String.slice(r, 0..-4//1), stat.(p))
-        true -> (ps = stat.(p)) == r or String.starts_with?(ps, r <> "/")
+          String.ends_with?(r, "/**") and
+            (fn pre, ps -> ps == pre or String.starts_with?(ps, pre <> "/") end).(String.slice(r, 0..-4//1), stat.(p))
+
+        true ->
+          (ps = stat.(p)) == r or String.starts_with?(ps, r <> "/")
       end
     end)
   end
 
   @doc "hub.json routine_roots → usable absolute folders (≥ 3 levels, no `..`, no globs; never home or a mount)."
   def routine_roots(raw, home, mounts \\ [])
+
   def routine_roots(raw, home, mounts) when is_list(raw) do
     home = home && String.trim_trailing(home, "/")
+
     raw
     |> Enum.map(&(to_string(&1 || "") |> String.trim() |> String.trim_trailing("/")))
     |> Enum.filter(fn p ->
@@ -127,11 +148,14 @@ defmodule Polianka.Tools.Hub.Starts do
     end)
     |> Enum.uniq()
   end
+
   def routine_roots(_, _, _), do: []
 
   defp glob_prefix(g) do
     case Regex.run(@glob, g, return: :index) do
-      nil -> g
+      nil ->
+        g
+
       [{i, _}] ->
         case :binary.matches(binary_part(g, 0, i), "/") |> List.last() do
           {j, _} when j > 0 -> binary_part(g, 0, j)
@@ -142,35 +166,72 @@ defmodule Polianka.Tools.Hub.Starts do
 
   defp write_problem(g, root, extra, commit \\ false) do
     r = String.trim_trailing(root, "/")
+
     cond do
-      g in ["", "**", "*", "/", "."] -> "write \"#{g}\" is the whole checkout"
-      String.contains?(g, "..") -> "write #{g}: no .."
-      String.starts_with?(g, "/") and Regex.match?(@shared_tmp, g) -> nil
+      g in ["", "**", "*", "/", "."] ->
+        "write \"#{g}\" is the whole checkout"
+
+      String.contains?(g, "..") ->
+        "write #{g}: no .."
+
+      String.starts_with?(g, "/") and Regex.match?(@shared_tmp, g) ->
+        nil
+
       String.starts_with?(g, "/") and Enum.any?(extra, &(g == &1 or String.starts_with?(g, &1 <> "/"))) ->
         if Regex.match?(~r{(^|/)\.git(/|$)}, g), do: "write #{g}: protected (git internals)"
-      String.starts_with?(g, "/") and g != r and not String.starts_with?(g, r <> "/") -> "write #{g} is outside the topic root"
-      String.starts_with?(g, "/") and g == r -> "write #{g} is the whole checkout"
-      true -> rel_problem(g, if(String.starts_with?(g, "/"), do: String.replace_prefix(g, r <> "/", ""), else: g), commit)
+
+      String.starts_with?(g, "/") and g != r and not String.starts_with?(g, r <> "/") ->
+        "write #{g} is outside the topic root"
+
+      String.starts_with?(g, "/") and g == r ->
+        "write #{g} is the whole checkout"
+
+      true ->
+        rel_problem(g, if(String.starts_with?(g, "/"), do: String.replace_prefix(g, r <> "/", ""), else: g), commit)
     end
   end
 
   defp rel_problem(g, rel, commit) do
     pre = rel |> glob_prefix() |> String.trim_trailing("/")
+
     cond do
       # with commit, the checkout's own .git is part of committing (rule: commits need no ask)
-      commit and Regex.match?(@git_top, rel) -> nil
-      String.starts_with?(g, "~") or String.starts_with?(g, "$") -> "write #{g}: no ~ or variables"
-      pre == "" and Regex.match?(@glob, rel) -> "write #{g}: a glob with no directory prefix covers the whole checkout"
-      Enum.any?(@protected, &Regex.match?(&1, rel)) -> "write #{g}: protected (git internals, runtime state, config, dependencies)"
-      Regex.match?(~r{^dev(/|$)}, rel) and not Enum.any?(@dev_ok, &Regex.match?(&1, if(String.ends_with?(rel, "/"), do: rel, else: rel <> "/"))) ->
+      commit and Regex.match?(@git_top, rel) ->
+        nil
+
+      String.starts_with?(g, "~") or String.starts_with?(g, "$") ->
+        "write #{g}: no ~ or variables"
+
+      pre == "" and Regex.match?(@glob, rel) ->
+        "write #{g}: a glob with no directory prefix covers the whole checkout"
+
+      Enum.any?(@protected, &Regex.match?(&1, rel)) ->
+        "write #{g}: protected (git internals, runtime state, config, dependencies)"
+
+      Regex.match?(~r{^dev(/|$)}, rel) and
+          not Enum.any?(@dev_ok, &Regex.match?(&1, if(String.ends_with?(rel, "/"), do: rel, else: rel <> "/"))) ->
         "write #{g}: dev/ is polianka's state (only specs, worktrees and session folders)"
-      true -> nil
+
+      true ->
+        nil
     end
   end
 
   defp data_problem(p, mounts) do
-    s = case String.trim_trailing(p, "/"), do: ("" -> "/"; x -> x)
-    pre = case s |> glob_prefix() |> String.trim_trailing("/"), do: ("" -> "/"; x -> x)
+    s =
+      case String.trim_trailing(p, "/"),
+        do: (
+          "" -> "/"
+          x -> x
+        )
+
+    pre =
+      case s |> glob_prefix() |> String.trim_trailing("/"),
+        do: (
+          "" -> "/"
+          x -> x
+        )
+
     cond do
       not String.starts_with?(pre, "/") -> "data path #{p} must be absolute"
       pre == "/" or pre in mounts or length(String.split(pre, "/", trim: true)) < 2 -> "data path #{p} is too broad"
@@ -180,7 +241,10 @@ defmodule Polianka.Tools.Hub.Starts do
 
   defp data_outside(p, root, extra) do
     r = String.trim_trailing(root, "/")
-    if Enum.any?([r | extra], &(p == &1 or String.starts_with?(p, &1 <> "/"))), do: nil, else: "data path #{p} is outside the topic root"
+
+    if Enum.any?([r | extra], &(p == &1 or String.starts_with?(p, &1 <> "/"))),
+      do: nil,
+      else: "data path #{p} is outside the topic root"
   end
 
   defp work_product?(g, root) do
@@ -202,14 +266,18 @@ defmodule Polianka.Tools.Hub.Starts do
 
     rs =
       cond do
-        role == "reviewer" -> if writes != [], do: ["a reviewer is read-only by template; it asks for writes (#{hd(writes)})"], else: []
+        role == "reviewer" ->
+          if writes != [], do: ["a reviewer is read-only by template; it asks for writes (#{hd(writes)})"], else: []
+
         mode == "research" ->
           Enum.flat_map(writes, fn g ->
             if work_product?(g, root) or in_extra.(g),
               do: List.wrap(write_problem(g, root, extra)),
               else: ["research is read-only by template; it asks for writes (#{g})"]
           end)
-        true -> Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra, acc["commit"] == true)))
+
+        true ->
+          Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra, acc["commit"] == true)))
       end
 
     may_write = mode != "research" and role != "reviewer"
@@ -219,15 +287,33 @@ defmodule Polianka.Tools.Hub.Starts do
 
     rs =
       rs ++
-        if(tpl["commit"] != true and acc["commit"] == true and not (may_write and writes != []), do: ["commits are not in this mode's template"], else: []) ++
-        if(tpl["jobs"] != true and not jobs_ok and acc["jobs"] == true and (role == "reviewer" or hosts != []), do: ["cluster jobs are not in this mode's template"], else: []) ++
+        if(tpl["commit"] != true and acc["commit"] == true and not (may_write and writes != []),
+          do: ["commits are not in this mode's template"],
+          else: []
+        ) ++
+        if(tpl["jobs"] != true and not jobs_ok and acc["jobs"] == true and (role == "reviewer" or hosts != []),
+          do: ["cluster jobs are not in this mode's template"],
+          else: []
+        ) ++
         if(hosts != [] and tpl["jobs"] != true and not jobs_ok, do: ["job hosts without jobs"], else: []) ++
         cond do
-          mode != "ops" and dw != [] -> ["data writes are an ops template feature"]
-          true -> Enum.flat_map(dw, &List.wrap(data_problem(&1, mounts) || (if o[:data_outside_root_ok], do: nil, else: data_outside(&1, root, extra))))
+          mode != "ops" and dw != [] ->
+            ["data writes are an ops template feature"]
+
+          true ->
+            Enum.flat_map(
+              dw,
+              &List.wrap(
+                data_problem(&1, mounts) || if(o[:data_outside_root_ok], do: nil, else: data_outside(&1, root, extra))
+              )
+            )
         end ++
         if(rank(acc["network"]) > rank(tpl["network"]) and o[:task_wants_network] != true,
-          do: ["network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"], else: [])
+          do: [
+            "network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"
+          ],
+          else: []
+        )
 
     {rs == [], rs}
   end

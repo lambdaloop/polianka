@@ -6,6 +6,7 @@ defmodule Polianka.Projection.Signals do
   @loop_heur ["repeat_calls", "repeat_errors"]
 
   defp drift_on(_st, nil), do: false
+
   defp drift_on(st, topic) do
     case Db.get(st, "topics", topic) do
       %{"settings" => s} when is_map(s) -> s["drift_flags"] == true
@@ -34,10 +35,22 @@ defmodule Polianka.Projection.Signals do
     by = por(p["by"], "model")
     st = if by == "rule", do: replace_rule_flags(st, ev, node), else: st
     heur = por(p["heuristics"], [])
-    st = Db.replace(st, "drift_flags", %{
-      "id" => fid, "node" => node, "topic" => ev["topic"], "severity" => por(p["severity"], "low"), "by" => by,
-      "reason" => p["reason"], "detail" => p["detail"], "since" => p["since"], "heuristics" => heur,
-      "state" => "open", "opened_at" => ev["ts"], "event_rowid" => ev["rowid"]})
+
+    st =
+      Db.replace(st, "drift_flags", %{
+        "id" => fid,
+        "node" => node,
+        "topic" => ev["topic"],
+        "severity" => por(p["severity"], "low"),
+        "by" => by,
+        "reason" => p["reason"],
+        "detail" => p["detail"],
+        "since" => p["since"],
+        "heuristics" => heur,
+        "state" => "open",
+        "opened_at" => ev["ts"],
+        "event_rowid" => ev["rowid"]
+      })
 
     if by == "rule" and p["severity"] == "high", do: high_flag_item(st, ev, p, {fid, node}, heur), else: st
   end
@@ -54,25 +67,41 @@ defmodule Polianka.Projection.Signals do
   end
 
   defp high_flag_item(st, ev, p, {fid, node}, heur) do
-    name = case Db.get(st, "sessions", node) do
-      %{"name" => n} when n != nil -> n
-      _ -> node
-    end
+    name =
+      case Db.get(st, "sessions", node) do
+        %{"name" => n} when n != nil -> n
+        _ -> node
+      end
+
     {_, what} = label(heur)
     first = List.first(por(p["heuristics"], ["flag"]))
-    {st, _} = Inbox.create_item(st, ev, source_type: "drift", source_id: fid, subkind: "drift:#{first}",
-      takeaway: String.slice("#{name} is #{what}: #{por(p["detail"], p["reason"], "")}", 0, 220), tier: "soon",
-      protected: false, rule: "floor:A4.drift_high", reason: "#{name} may be #{what}", node: node)
+
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "drift",
+        source_id: fid,
+        subkind: "drift:#{first}",
+        takeaway: String.slice("#{name} is #{what}: #{por(p["detail"], p["reason"], "")}", 0, 220),
+        tier: "soon",
+        protected: false,
+        rule: "floor:A4.drift_high",
+        reason: "#{name} may be #{what}",
+        node: node
+      )
+
     st
   end
 
   def drift_cleared(st, ev) do
     p = ev["payload"] || %{}
     fid = p["flag_id"]
+
     if truthy?(fid) and Db.exists?(st, "drift_flags", fid) do
       st
       |> Db.update("drift_flags", fid, fn r ->
-        if r["state"] == "open", do: %{r | "state" => "cleared", "cleared_at" => ev["ts"], "cleared_reason" => p["reason"]}, else: r
+        if r["state"] == "open",
+          do: %{r | "state" => "cleared", "cleared_at" => ev["ts"], "cleared_reason" => p["reason"]},
+          else: r
       end)
       |> Inbox.resolve_item("drift", fid, "auto_resolved", "source", por(p["reason"], "cleared"), ev["received_at"])
     else
@@ -90,6 +119,7 @@ defmodule Polianka.Projection.Signals do
   def after_turn_ended(st, ev) do
     p = ev["payload"] || %{}
     node = ev["node"]
+
     if not truthy?(node) or not (truthy?(p["quiet"]) or p["turn_kind"] == "housekeeping") do
       st
     else
@@ -97,23 +127,34 @@ defmodule Polianka.Projection.Signals do
       fin = parse_iso(ev["ts"]) || 0
       start = if sts, do: parse_iso(sts), else: nil
       start = if start == nil or start > fin, do: fin - num(p["duration_s"]), else: start
-      Db.replace(st, "quiet_turns", %{"node" => node, "started_at" => iso(start), "ended_at" => iso(fin + 1), "event_rowid" => ev["rowid"]})
+
+      Db.replace(st, "quiet_turns", %{
+        "node" => node,
+        "started_at" => iso(start),
+        "ended_at" => iso(fin + 1),
+        "event_rowid" => ev["rowid"]
+      })
     end
   end
 
   defp num(x) when is_number(x), do: x * 1.0
+
   defp num(x) when is_binary(x) do
     case Float.parse(x) do
       {f, _} -> f
       _ -> 0.0
     end
   end
+
   defp num(_), do: 0.0
 
   def after_session_reported(st, ev) do
     p = ev["payload"] || %{}
+
     if truthy?(p["quiet"]) and truthy?(p["session"]) and truthy?(p["at"]) do
-      {st, _} = Db.insert_ignore(st, "quiet_reports", %{"session" => p["session"], "at" => p["at"], "event_id" => ev["id"]})
+      {st, _} =
+        Db.insert_ignore(st, "quiet_reports", %{"session" => p["session"], "at" => p["at"], "event_id" => ev["id"]})
+
       st
     else
       st

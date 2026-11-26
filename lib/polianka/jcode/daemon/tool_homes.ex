@@ -12,8 +12,13 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   """
   def tool_home_env(run) do
     t = Path.join(run, "tmp")
-    [{"MIX_HOME", Path.join(t, "mix")}, {"HEX_HOME", Path.join(t, "hex")},
-     {"REBAR_CACHE_DIR", Path.join(t, "rebar3")}, {"npm_config_cache", Path.join(t, ".cache/npm")}]
+
+    [
+      {"MIX_HOME", Path.join(t, "mix")},
+      {"HEX_HOME", Path.join(t, "hex")},
+      {"REBAR_CACHE_DIR", Path.join(t, "rebar3")},
+      {"npm_config_cache", Path.join(t, ".cache/npm")}
+    ]
   end
 
   @doc """
@@ -54,8 +59,10 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
     copy_mix(mix_src, mix)
     Fs.mkdir_p(mix)
     Fs.mkdir_p(hex)
+
     if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex,
       do: seed_hex(hex_src, hex)
+
     System.monotonic_time(:millisecond) - t0
   rescue
     e ->
@@ -68,6 +75,7 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
     if Fs.dir?(mix_src) and not Fs.exists?(mix) and Path.expand(mix_src) != mix do
       tmp = mix <> ".seeding"
       File.rm_rf(tmp)
+
       with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true, env: []),
            do: Fs.rename(tmp, mix)
     end
@@ -76,11 +84,13 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   def seed_hex(hex_src, hex) do
     t0 = System.monotonic_time(:millisecond)
     for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
+
     for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
       dst = Path.join([hex, "packages", repo])
       File.mkdir_p(dst)
       for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
     end
+
     Polianka.Persist.write_plain(Path.join(hex, ".seeded"), hex_src)
     ms = System.monotonic_time(:millisecond) - t0
     if ms > 500, do: Logger.info("seed_tool_homes #{hex}: hex links took #{ms} ms")
@@ -89,7 +99,12 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
     e -> Logger.warning("seed_tool_homes #{hex}: #{Exception.message(e)}")
   end
 
-  def ls(d), do: (case File.ls(d) do {:ok, l} -> Enum.sort(l); _ -> [] end)
+  def ls(d),
+    do:
+      (case File.ls(d) do
+         {:ok, l} -> Enum.sort(l)
+         _ -> []
+       end)
 
   @doc "GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it."
   def git_ceiling(root) do
@@ -114,9 +129,13 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   """
   def inherited_jcode_vars(env, sys \\ System.get_env()) do
     set = MapSet.new(env, &elem(&1, 0))
-    for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not String.starts_with?(k, "JCODE_OPENAI_COMPAT_"),
+
+    for {k, _} <- sys,
+        String.starts_with?(k, "JCODE_"),
+        not String.starts_with?(k, "JCODE_OPENAI_COMPAT_"),
         not MapSet.member?(set, k),
-        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
+        Regex.match?(~r/^[A-Z0-9_]+$/, k),
+        do: k
   end
 
   @doc """
@@ -125,7 +144,11 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   """
   def node_vars(env, sys \\ System.get_env()) do
     set = MapSet.new(env, &elem(&1, 0))
-    for {k, _} <- sys, String.starts_with?(k, ["POLIANKA_", "RELEASE_"]), not MapSet.member?(set, k),
-        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
+
+    for {k, _} <- sys,
+        String.starts_with?(k, ["POLIANKA_", "RELEASE_"]),
+        not MapSet.member?(set, k),
+        Regex.match?(~r/^[A-Z0-9_]+$/, k),
+        do: k
   end
 end

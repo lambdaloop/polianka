@@ -95,8 +95,12 @@ defmodule Polianka.Egress.Conn do
   defp host_port(t, default) do
     {h, p} =
       case Regex.run(~r/^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/, t) do
-        [_, h] -> {h, nil}
-        [_, h, p] -> {h, p}
+        [_, h] ->
+          {h, nil}
+
+        [_, h, p] ->
+          {h, p}
+
         nil ->
           case String.split(t, ":") do
             [h] -> {h, nil}
@@ -105,7 +109,7 @@ defmodule Polianka.Egress.Conn do
           end
       end
 
-    port = if p, do: Integer.parse(p), else: (default && {default, ""})
+    port = if p, do: Integer.parse(p), else: default && {default, ""}
 
     cond do
       h == nil or not Regex.match?(~r/^[A-Za-z0-9.\-:]{1,253}$/, h) -> {:bad, "bad host"}
@@ -116,7 +120,8 @@ defmodule Polianka.Egress.Conn do
 
   @doc "403 body shown to the client (and thus the model)."
   def deny_body(host),
-    do: ~s|polianka: #{host} is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs #{host}>"}.\n|
+    do:
+      ~s|polianka: #{host} is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs #{host}>"}.\n|
 
   defp deny_note(%{listener: l}, host) when is_pid(l) do
     GenServer.call(l, {:deny_note, host}, 5_000)
@@ -163,6 +168,7 @@ defmodule Polianka.Egress.Conn do
 
       allowed ->
         why = if allowed == :allow, do: :listed, else: allowed
+
         res =
           cond do
             p.mode == :allow_all -> {:ok, host}
@@ -217,8 +223,11 @@ defmodule Polianka.Egress.Conn do
         :inet.setopts(u, active: :once)
         loop(c, u, idle)
 
-      {:tcp_closed, _} -> done(c, u)
-      {:tcp_error, _, _} -> done(c, u)
+      {:tcp_closed, _} ->
+        done(c, u)
+
+      {:tcp_error, _, _} ->
+        done(c, u)
     after
       idle -> done(c, u)
     end
@@ -230,7 +239,11 @@ defmodule Polianka.Egress.Conn do
   end
 
   defp reply(c, code, msg, body) do
-    :gen_tcp.send(c, "HTTP/1.1 #{code} #{msg}\r\nContent-Type: text/plain\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n#{body}")
+    :gen_tcp.send(
+      c,
+      "HTTP/1.1 #{code} #{msg}\r\nContent-Type: text/plain\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n#{body}"
+    )
+
     # Half-close and drain briefly so unread request bytes do not turn the close into an RST.
     :gen_tcp.shutdown(c, :write)
     :inet.setopts(c, packet: :raw)

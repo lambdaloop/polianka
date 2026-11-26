@@ -24,7 +24,9 @@ defmodule Polianka.Persist.VarCopyTest do
 
     sessions = Persist.list(:session_state, Path.join(d, "home"))
     assert Enum.map(sessions, &Path.basename/1) == ["polianka-session.s1.json", "polianka-session.s2.json"]
-    assert %{"jsid" => "session_x", "seen_cmds" => ["c1", "c2"], "follow_ups" => ["next"]} = Persist.get(:session_state, hd(sessions))
+
+    assert %{"jsid" => "session_x", "seen_cmds" => ["c1", "c2"], "follow_ups" => ["next"]} =
+             Persist.get(:session_state, hd(sessions))
   end
 
   test "old files are renamed, kept, and a second read is a no-op", %{d: d} do

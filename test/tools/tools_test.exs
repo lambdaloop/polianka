@@ -59,26 +59,42 @@ defmodule Polianka.ToolsTest do
     end
 
     test "a claim with no evidence is stored as a note and says so" do
-      assert {:ok, "hub_post", %{"takeaway" => "k=6 wins"}, hint} = Tools.canonical("hub_claim", %{"text" => "k=6 wins"})
+      assert {:ok, "hub_post", %{"takeaway" => "k=6 wins"}, hint} =
+               Tools.canonical("hub_claim", %{"text" => "k=6 wins"})
+
       assert hint =~ "stored as a note"
     end
 
     test "a claim with evidence becomes hub_result; revises and ruled_out map to the claim fields" do
       assert {:ok, "hub_result", a, nil} =
-               Tools.canonical("hub_claim", %{"text" => "k=6 wins", "media" => [%{"path" => "a.png"}], "revises" => "r_1", "change" => "narrowed", "reason" => "only 3D", "refs" => ["r_9"]})
+               Tools.canonical("hub_claim", %{
+                 "text" => "k=6 wins",
+                 "media" => [%{"path" => "a.png"}],
+                 "revises" => "r_1",
+                 "change" => "narrowed",
+                 "reason" => "only 3D",
+                 "refs" => ["r_9"]
+               })
 
       assert a["claim_id"] == "r_1" and a["version_kind"] == "narrowed" and a["reason"] == "only 3D"
       assert a["title"] == "k=6 wins" and a["attachments"] == [%{"path" => "a.png"}]
       assert a["evidence"] == [%{"type" => "result", "ref" => "r_9"}]
 
       assert {:ok, "hub_result", b, nil} =
-               Tools.canonical("hub_claim", %{"text" => "PCA fails", "markdown" => "# why", "ruled_out" => true, "reason" => "no separation"})
+               Tools.canonical("hub_claim", %{
+                 "text" => "PCA fails",
+                 "markdown" => "# why",
+                 "ruled_out" => true,
+                 "reason" => "no separation"
+               })
 
       assert b["state"] == "ruled_out" and b["reason"] == "no separation"
     end
 
     test "revises needs a reason; text is required" do
-      assert {:error, "hub_claim: reason is required" <> _} = Tools.canonical("hub_claim", %{"text" => "x", "revises" => "r_1", "media" => [1]})
+      assert {:error, "hub_claim: reason is required" <> _} =
+               Tools.canonical("hub_claim", %{"text" => "x", "revises" => "r_1", "media" => [1]})
+
       assert {:error, "hub_claim: text is required"} = Tools.canonical("hub_claim", %{})
     end
 
@@ -108,18 +124,59 @@ defmodule Polianka.ToolsTest do
       File.write!(Path.join(cfg, "token"), "secret")
       File.ln_s!(Path.join(cfg, "token"), Path.join(d, "sneaky.txt"))
       me = self()
-      put = fn b -> send(me, {:blob, b}); {:ok, %{"sha256" => "abc", "size" => byte_size(b)}} end
+
+      put = fn b ->
+        send(me, {:blob, b})
+        {:ok, %{"sha256" => "abc", "size" => byte_size(b)}}
+      end
+
       c = ctx(%{cwd: d, config_dir: cfg, put_blob: put})
 
-      assert {:ok, _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "@plot.png", "caption" => "c"}, %{"url" => "https://e.x"}]})
+      assert {:ok, _} =
+               Tools.call(c, "hub_post", %{
+                 "takeaway" => "x",
+                 "level" => "fyi",
+                 "attachments" => [%{"path" => "@plot.png", "caption" => "c"}, %{"url" => "https://e.x"}]
+               })
+
       assert_received {:blob, "PNG"}
       assert_received {:outbox, f}
-      assert [%{"blob" => "sha256:abc", "kind" => "image", "mime" => "image/png", "bytes" => 3, "name" => "plot.png", "local_path" => lp}, %{"kind" => "link"}] = f["args"]["attachments"]
+
+      assert [
+               %{
+                 "blob" => "sha256:abc",
+                 "kind" => "image",
+                 "mime" => "image/png",
+                 "bytes" => 3,
+                 "name" => "plot.png",
+                 "local_path" => lp
+               },
+               %{"kind" => "link"}
+             ] = f["args"]["attachments"]
+
       assert lp == Path.join(d, "plot.png")
 
-      assert {:error, "attachment_refused:" <> _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "sneaky.txt"}]})
-      assert {:error, "attachment_refused:" <> _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => Path.join(cfg, "token")}]})
-      assert {:error, "attachment_missing:nope.png"} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "nope.png"}]})
+      assert {:error, "attachment_refused:" <> _} =
+               Tools.call(c, "hub_post", %{
+                 "takeaway" => "x",
+                 "level" => "fyi",
+                 "attachments" => [%{"path" => "sneaky.txt"}]
+               })
+
+      assert {:error, "attachment_refused:" <> _} =
+               Tools.call(c, "hub_post", %{
+                 "takeaway" => "x",
+                 "level" => "fyi",
+                 "attachments" => [%{"path" => Path.join(cfg, "token")}]
+               })
+
+      assert {:error, "attachment_missing:nope.png"} =
+               Tools.call(c, "hub_post", %{
+                 "takeaway" => "x",
+                 "level" => "fyi",
+                 "attachments" => [%{"path" => "nope.png"}]
+               })
+
       refute_received {:outbox, _}
     end
 
@@ -224,19 +281,46 @@ defmodule Polianka.ToolsTest do
     test "hub_spawn and hub_send check a named model against jcode's list before anything starts" do
       me = self()
       list = [%{"provider" => "anthropic", "id" => "claude-sonnet-5-5"}]
-      c = ctx(%{catalog: fn -> {:ok, list} end, core: fn req, _ -> send(me, {:core, req}); {:ok, %{}} end})
+
+      c =
+        ctx(%{
+          catalog: fn -> {:ok, list} end,
+          core: fn req, _ ->
+            send(me, {:core, req})
+            {:ok, %{}}
+          end
+        })
+
       assert {:ok, _} = Tools.call(c, "hub_spawn", %{"name" => "kid", "task" => "t", "model" => "sonnet"})
       assert_received {:core, %{"models" => ^list}}
 
-      c2 = ctx(%{catalog: fn -> {:error, "jcode did not list its models"} end, core: fn _, _ -> send(me, :core_called); {:ok, %{}} end})
+      c2 =
+        ctx(%{
+          catalog: fn -> {:error, "jcode did not list its models"} end,
+          core: fn _, _ ->
+            send(me, :core_called)
+            {:ok, %{}}
+          end
+        })
+
       assert {:error, "hub_spawn: cannot check model \"sonnet\": jcode did not list its models; nothing was started"} =
                Tools.call(c2, "hub_spawn", %{"name" => "kid", "task" => "t", "model" => "sonnet"})
+
       assert {:error, "hub_send: cannot check model \"sonnet\": jcode did not list its models; nothing was sent"} =
                Tools.call(c2, "hub_send", %{"to" => "kid", "text" => "hi", "model" => "sonnet"})
+
       refute_received :core_called
 
       # no model named: jcode is not asked, the default applies as before
-      c3 = ctx(%{catalog: fn -> send(me, :catalog_called); {:ok, list} end, core: fn _, _ -> {:ok, %{}} end})
+      c3 =
+        ctx(%{
+          catalog: fn ->
+            send(me, :catalog_called)
+            {:ok, list}
+          end,
+          core: fn _, _ -> {:ok, %{}} end
+        })
+
       assert {:ok, _} = Tools.call(c3, "hub_spawn", %{"name" => "kid", "task" => "t"})
       refute_received :catalog_called
     end
@@ -269,32 +353,60 @@ defmodule Polianka.ToolsTest do
 
     test "hub_send and contact_parent go through core synchronously; queued only without core" do
       me = self()
-      c = ctx(%{core: fn %{"tool" => t} = f, _ -> send(me, {:core, f}); {:ok, %{"text" => "Delivered to kid.", "to" => t}} end})
+
+      c =
+        ctx(%{
+          core: fn %{"tool" => t} = f, _ ->
+            send(me, {:core, f})
+            {:ok, %{"text" => "Delivered to kid.", "to" => t}}
+          end
+        })
+
       assert {:ok, %{"text" => "Delivered to kid."}} = Tools.call(c, "hub_send", %{"to" => "kid", "text" => "hi"})
       assert_received {:core, %{"tool" => "hub_send"}}
       refute_received {:outbox, _}
       c2 = ctx(%{core: fn _, _ -> {:error, "unknown target nobody"} end})
-      assert {:error, "hub_send: unknown target nobody"} = Tools.call(c2, "hub_send", %{"to" => "nobody", "text" => "hi"})
-      assert {:ok, %{"text" => "Delivered to kid."}} = Tools.call(c, "contact_parent", %{"reason" => "done", "message" => "x"})
-      assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(ctx(), "hub_send", %{"to" => "kid", "text" => "hi"})
+
+      assert {:error, "hub_send: unknown target nobody"} =
+               Tools.call(c2, "hub_send", %{"to" => "nobody", "text" => "hi"})
+
+      assert {:ok, %{"text" => "Delivered to kid."}} =
+               Tools.call(c, "contact_parent", %{"reason" => "done", "message" => "x"})
+
+      assert {:ok, %{"details" => %{"queued" => true}}} =
+               Tools.call(ctx(), "hub_send", %{"to" => "kid", "text" => "hi"})
+
       c3 = ctx(%{core: fn _, _ -> {:error, :offline} end})
       assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(c3, "hub_send", %{"to" => "kid", "text" => "hi"})
     end
 
     test "lifecycle tools are answered by core with the turn's actor and Lili's words" do
       me = self()
-      c = ctx(%{actor: "human", last_human: %{"text" => "done"}, core: fn f, _ -> send(me, {:core, f}); {:ok, %{"text" => "Stopped kid."}} end})
+
+      c =
+        ctx(%{
+          actor: "human",
+          last_human: %{"text" => "done"},
+          core: fn f, _ ->
+            send(me, {:core, f})
+            {:ok, %{"text" => "Stopped kid."}}
+          end
+        })
+
       for {t, a} <- [{"hub_kill", %{"id" => "kid"}}, {"hub_session", %{"op" => "complete", "name" => "kid"}}] do
         assert {:ok, %{"text" => "Stopped kid."}} = Tools.call(c, t, a)
         assert_received {:core, %{"tool" => ^t, "actor" => "human", "last_human" => %{"text" => "done"}}}
       end
+
       refute_received {:outbox, _}
       assert {:error, "hub_kill: core unavailable" <> _} = Tools.call(ctx(), "hub_kill", %{"id" => "kid"})
       refute_received {:outbox, _}
     end
 
     test "edge-only tools with no route here are refused, not queued" do
-      assert {:error, "hub_action_cancel: not available on this host yet" <> _} = Tools.call(ctx(), "hub_action_cancel", %{"id" => "x", "reason" => "x"})
+      assert {:error, "hub_action_cancel: not available on this host yet" <> _} =
+               Tools.call(ctx(), "hub_action_cancel", %{"id" => "x", "reason" => "x"})
+
       refute_received {:outbox, _}
     end
   end

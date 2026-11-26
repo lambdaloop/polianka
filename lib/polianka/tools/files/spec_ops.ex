@@ -42,7 +42,18 @@ defmodule Polianka.Tools.Files.SpecOps do
   defp op_submit(ctx, args) do
     s = ctx.session_id
     spec_path = submit_path(ctx, args, s)
-    r = submit(ctx, %{path: spec_path, owner: s, revise: args["revise"] == true, label: args["label"], est_lines: args["est_lines"], title: args["title"], amend: args["amend"]})
+
+    r =
+      submit(ctx, %{
+        path: spec_path,
+        owner: s,
+        revise: args["revise"] == true,
+        label: args["label"],
+        est_lines: args["est_lines"],
+        title: args["title"],
+        amend: args["amend"]
+      })
+
     if r[:supersede_ask], do: Store.cancel_ask(ctx, r.supersede_ask, "superseded")
     submit_reply(ctx, r, spec_path, args)
   end
@@ -53,7 +64,9 @@ defmodule Polianka.Tools.Files.SpecOps do
         p
 
       _ ->
-        if Store.blank?(args["title"]), do: throw_invalid("submit needs path (dev/specs/<task>.md) or, for a small fix, a title")
+        if Store.blank?(args["title"]),
+          do: throw_invalid("submit needs path (dev/specs/<task>.md) or, for a small fix, a title")
+
         d = draft(ctx, %{title: to_string(args["title"]), owner: s})
         Store.auto_add(ctx, d.spec_path)
         d.spec_path
@@ -61,12 +74,20 @@ defmodule Polianka.Tools.Files.SpecOps do
   end
 
   defp op_tasks(ctx, args) do
-    r = Tasks.register_tasks(ctx, %{spec_path: to_string(args["path"]), path: args["tasks_path"], tasks: args["tasks"], node: ctx.session_id})
+    r =
+      Tasks.register_tasks(ctx, %{
+        spec_path: to_string(args["path"]),
+        path: args["tasks_path"],
+        tasks: args["tasks"],
+        node: ctx.session_id
+      })
+
     ids = Enum.map_join(r["tasks"], ", ", & &1["id"])
 
     text =
       if r["ok"],
-        do: "Registered #{length(r["tasks"])} task(s): #{ids}#{if r["warnings"] != [], do: "\nWarnings: #{Enum.join(r["warnings"], "; ")}", else: ""}",
+        do:
+          "Registered #{length(r["tasks"])} task(s): #{ids}#{if r["warnings"] != [], do: "\nWarnings: #{Enum.join(r["warnings"], "; ")}", else: ""}",
         else: "Not registered: #{Enum.join(r["errors"], "; ")}"
 
     {:ok, %{"text" => text, "details" => r}}
@@ -78,7 +99,8 @@ defmodule Polianka.Tools.Files.SpecOps do
     text =
       if r["ok"],
         do: "Summary checked: matches the spec (commit #{r["commit"] || "-"}).",
-        else: "Summary mismatch: #{r["why"]}#{if r["outside"] != [], do: "; outside the spec: #{Enum.join(r["outside"], ", ")}", else: ""}"
+        else:
+          "Summary mismatch: #{r["why"]}#{if r["outside"] != [], do: "; outside the spec: #{Enum.join(r["outside"], ", ")}", else: ""}"
 
     {:ok, %{"text" => text, "details" => r}}
   end
@@ -113,7 +135,8 @@ defmodule Polianka.Tools.Files.SpecOps do
   defp reply_approved(r, spec_path) do
     {:ok,
      %{
-       "text" => "Already approved: #{spec_path} has not changed since Lili approved it (#{length(r.gate_files)} files). Carry on; no new approval is needed.",
+       "text" =>
+         "Already approved: #{spec_path} has not changed since Lili approved it (#{length(r.gate_files)} files). Carry on; no new approval is needed.",
        "details" => %{"noop" => "approved", "sha" => r.sha, "gate_files" => r.gate_files}
      }}
   end
@@ -123,7 +146,8 @@ defmodule Polianka.Tools.Files.SpecOps do
 
     {:ok,
      %{
-       "text" => "Ask #{r.existing_ask} for this exact spec text is still open; no second ask was created. #{if p, do: "End your turn now; her answer arrives as a message.", else: "She is away; do only unblocked work."}",
+       "text" =>
+         "Ask #{r.existing_ask} for this exact spec text is still open; no second ask was created. #{if p, do: "End your turn now; her answer arrives as a message.", else: "She is away; do only unblocked work."}",
        "details" => %{"ask" => r.existing_ask, "sha" => r.sha, "noop" => "pending", "terminate" => p}
      }}
   end
@@ -163,7 +187,10 @@ defmodule Polianka.Tools.Files.SpecOps do
     title = if title == "" and a[:path], do: Path.basename(a[:path], ".md"), else: title
     if title == "", do: Store.fail("invalid", "give a title or a path (dev/specs/<task>.md)")
     rel = Store.rel(ctx, a[:path] || "dev/specs/#{SpecText.slugify(title)}.md")
-    unless Regex.match?(~r/^dev\/specs\/[^\/]+\.md$/, rel), do: Store.fail("bad_path", "specs live in dev/specs/<task>.md (got #{rel})")
+
+    unless Regex.match?(~r/^dev\/specs\/[^\/]+\.md$/, rel),
+      do: Store.fail("bad_path", "specs live in dev/specs/<task>.md (got #{rel})")
+
     existing = Store.get(ctx, rel)
 
     if existing && existing["owner"] && existing["owner"] != a.owner && existing["state"] != "done",
@@ -187,9 +214,20 @@ defmodule Polianka.Tools.Files.SpecOps do
         %{existing | "owner" => existing["owner"] || a.owner} |> Map.put("repo", existing["repo"] || grepo)
       else
         %{
-          "spec_path" => rel, "owner" => a.owner, "state" => "drafting", "title" => title, "spec" => nil, "gate_files" => [],
-          "repo" => grepo, "branch" => Store.branch_name(ctx, %{"repo" => grepo}), "commit_policy" => ctx[:commit_policy] || "current_branch",
-          "diff_budget" => @default_budget, "last_diff" => nil, "submitted" => nil, "summary" => nil, "sessions" => [a.owner],
+          "spec_path" => rel,
+          "owner" => a.owner,
+          "state" => "drafting",
+          "title" => title,
+          "spec" => nil,
+          "gate_files" => [],
+          "repo" => grepo,
+          "branch" => Store.branch_name(ctx, %{"repo" => grepo}),
+          "commit_policy" => ctx[:commit_policy] || "current_branch",
+          "diff_budget" => @default_budget,
+          "last_diff" => nil,
+          "submitted" => nil,
+          "summary" => nil,
+          "sessions" => [a.owner],
           "suggestion" => a[:suggestion]
         }
       end
@@ -210,7 +248,10 @@ defmodule Polianka.Tools.Files.SpecOps do
     p = SpecText.parse_spec(text)
     est = if is_number(a[:est_lines]), do: a[:est_lines], else: nil
     fast = String.downcase(to_string(a[:label] || "")) == "fix" or (est != nil and est < @small_fix_lines)
-    if p.errors != [] and not fast, do: Store.fail("invalid_spec", "fix the spec, then submit again: #{Enum.join(p.errors, "; ")}")
+
+    if p.errors != [] and not fast,
+      do: Store.fail("invalid_spec", "fix the spec, then submit again: #{Enum.join(p.errors, "; ")}")
+
     sha = SpecText.spec_sha(text)
     title = p.title || g["title"] || Path.basename(rel, ".md")
     spec = g["spec"]
@@ -226,6 +267,7 @@ defmodule Polianka.Tools.Files.SpecOps do
       true ->
         pending_open = !!(sub && sub["ask"] && open_ask?(ctx, sub["ask"]))
         supersede = if pending_open and sub["sha"] != sha, do: sub["ask"], else: nil
+
         submit_new(ctx, g, %{rel: rel, text: text, p: p, sha: sha, title: title, fast: fast, est: est, a: a})
         |> Map.put(:supersede_ask, supersede)
     end
@@ -237,11 +279,14 @@ defmodule Polianka.Tools.Files.SpecOps do
     la = g["last_approved"]
     base = g["spec"] || la
     prev_text = Store.read_snap((g["spec"] && g["spec"]["snap"]) || (la && la["snap"]))
-    prev_files = cond do
-      g["spec"] -> g["gate_files"]
-      prev_text -> SpecText.parse_spec(prev_text).gate_files
-      true -> g["gate_files"]
-    end
+
+    prev_files =
+      cond do
+        g["spec"] -> g["gate_files"]
+        prev_text -> SpecText.parse_spec(prev_text).gate_files
+        true -> g["gate_files"]
+      end
+
     widened = if base && p.errors == [], do: SpecText.widened_files(prev_files, p.gate_files), else: []
     note = String.trim(to_string(a[:amend] || ""))
 
@@ -251,18 +296,36 @@ defmodule Polianka.Tools.Files.SpecOps do
 
       # An amend (agent note, fast spec or text-only edit) never widens gate files: widening needs a new approval.
       base && base["sha"] != sha && widened == [] && (g["spec"] != nil or prev_text != nil) ->
-        Tasks.amend(ctx, g, %{text: text, p: p, sha: sha, note: if(note != "", do: note, else: "text-only revision, no new files"), kind: if(note != "", do: "requested", else: "auto"), owner: a.owner})
+        Tasks.amend(ctx, g, %{
+          text: text,
+          p: p,
+          sha: sha,
+          note: if(note != "", do: note, else: "text-only revision, no new files"),
+          kind: if(note != "", do: "requested", else: "auto"),
+          owner: a.owner
+        })
 
       true ->
         submit_review(ctx, g, s, %{base: base, prev_text: prev_text, prev_files: prev_files, widened: widened})
     end
   end
 
-  defp submit_review(ctx, g, %{rel: rel, text: text, p: p, sha: sha, title: title, a: a}, %{base: base, prev_text: prev_text, prev_files: prev_files, widened: widened}) do
+  defp submit_review(ctx, g, %{rel: rel, text: text, p: p, sha: sha, title: title, a: a}, %{
+         base: base,
+         prev_text: prev_text,
+         prev_files: prev_files,
+         widened: widened
+       }) do
     delta =
       if base && prev_text do
         {added, removed} = SpecText.line_delta(prev_text, text)
-        %{"added" => added, "removed" => removed, "added_files" => widened, "removed_files" => Enum.reject(prev_files, &(&1 in p.gate_files))}
+
+        %{
+          "added" => added,
+          "removed" => removed,
+          "added_files" => widened,
+          "removed_files" => Enum.reject(prev_files, &(&1 in p.gate_files))
+        }
       end
 
     if p.errors != [], do: Store.fail("invalid_spec", "fix the spec, then submit again: #{Enum.join(p.errors, "; ")}")
@@ -270,22 +333,41 @@ defmodule Polianka.Tools.Files.SpecOps do
     snap = Store.snapshot(ctx, rel, text, sha)
     g = submitted_gate(ctx, g, %{p: p, sha: sha, title: title, revise: revise, snap: snap})
     Store.put(ctx, g)
-    Store.emit_gate(ctx, "spec_submitted", g, a.owner, %{"by" => a.owner, "spec_sha" => sha, "revise" => revise, "gate_files" => p.gate_files}, "build spec submitted: #{title}")
+
+    Store.emit_gate(
+      ctx,
+      "spec_submitted",
+      g,
+      a.owner,
+      %{"by" => a.owner, "spec_sha" => sha, "revise" => revise, "gate_files" => p.gate_files},
+      "build spec submitted: #{title}"
+    )
+
     ask = review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: a.owner, delta: delta})
     %{ask: ask, sha: sha, gate_files: p.gate_files, title: title}
   end
 
   defp submitted_gate(ctx, g, %{p: p, sha: sha, title: title, revise: revise, snap: snap}) do
     budget = if is_map(p.front["diff_budget"]), do: p.front["diff_budget"], else: %{}
-    policy = if to_string(p.front["commit_policy"]) in ~w(current_branch branch_per_task none), do: p.front["commit_policy"], else: g["commit_policy"]
+
+    policy =
+      if to_string(p.front["commit_policy"]) in ~w(current_branch branch_per_task none),
+        do: p.front["commit_policy"],
+        else: g["commit_policy"]
+
     keep = revise and g["spec"] != nil
     db = g["diff_budget"] || %{}
 
     Map.merge(g, %{
-      "title" => title, "state" => if(keep, do: g["state"], else: "submitted"),
+      "title" => title,
+      "state" => if(keep, do: g["state"], else: "submitted"),
       "gate_files" => if(keep, do: g["gate_files"], else: p.gate_files),
-      "diff_budget" => %{"lines" => num(budget["lines"]) || db["lines"] || 1500, "files" => num(budget["files"]) || db["files"] || 30},
-      "commit_policy" => policy, "submitted" => %{"sha" => sha, "ask" => nil, "at" => Store.now(ctx), "revise" => revise, "snap" => snap},
+      "diff_budget" => %{
+        "lines" => num(budget["lines"]) || db["lines"] || 1500,
+        "files" => num(budget["files"]) || db["files"] || 30
+      },
+      "commit_policy" => policy,
+      "submitted" => %{"sha" => sha, "ask" => nil, "at" => Store.now(ctx), "revise" => revise, "snap" => snap},
       "suggestion" => p.front["suggestion"] || g["suggestion"]
     })
   end
@@ -293,14 +375,37 @@ defmodule Polianka.Tools.Files.SpecOps do
   defp review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: owner, delta: delta}) do
     %{
       "kind" => "review",
-      "takeaway" => String.slice("#{if delta, do: "Approve spec change", else: "Approve build spec"}: #{title}", 0, 120),
-      "body" => ask_body(%{rel: rel, sha: sha, files: p.gate_files, changes: SpecText.section(p, "changes") || "", revise: revise, owner: owner, delta: delta, fast: nil}),
+      "takeaway" =>
+        String.slice("#{if delta, do: "Approve spec change", else: "Approve build spec"}: #{title}", 0, 120),
+      "body" =>
+        ask_body(%{
+          rel: rel,
+          sha: sha,
+          files: p.gate_files,
+          changes: SpecText.section(p, "changes") || "",
+          revise: revise,
+          owner: owner,
+          delta: delta,
+          fast: nil
+        }),
       "options" => [
-        %{"id" => "approve", "label" => "Approve", "consequence" => "the builder gets write access to the checkout; only the listed files may change"},
-        %{"id" => "edit", "label" => "Approve with edits", "consequence" => "your text is appended under ## Approval notes, then approved"},
+        %{
+          "id" => "approve",
+          "label" => "Approve",
+          "consequence" => "the builder gets write access to the checkout; only the listed files may change"
+        },
+        %{
+          "id" => "edit",
+          "label" => "Approve with edits",
+          "consequence" => "your text is appended under ## Approval notes, then approved"
+        },
         %{"id" => "reject", "label" => "Reject", "consequence" => "back to drafting; your reason goes to the builder"}
       ],
-      "recommended" => "approve", "allow_free_text" => true, "blocking" => true, "auto_assume" => false, "irreversible_class" => "build_spec",
+      "recommended" => "approve",
+      "allow_free_text" => true,
+      "blocking" => true,
+      "auto_assume" => false,
+      "irreversible_class" => "build_spec",
       "gate" => %{"module" => "spec", "spec_path" => rel, "spec_sha" => sha, "revise" => revise},
       "meanwhile" => "the builder waits; nothing in the checkout changes"
     }
@@ -315,22 +420,39 @@ defmodule Polianka.Tools.Files.SpecOps do
 
     head =
       cond do
-        a.fast -> "**Small fix (#{if a.fast.label == "fix", do: "labelled fix", else: "about #{a.fast.est} lines"}), started without waiting for approval.** Reject it if this needs a full spec.\n\n"
-        a.revise -> "**Revised spec** (the current approval stays until you approve this one).\n\n"
-        true -> ""
+        a.fast ->
+          "**Small fix (#{if a.fast.label == "fix", do: "labelled fix", else: "about #{a.fast.est} lines"}), started without waiting for approval.** Reject it if this needs a full spec.\n\n"
+
+        a.revise ->
+          "**Revised spec** (the current approval stays until you approve this one).\n\n"
+
+        true ->
+          ""
       end
 
     n = length(a.files)
-    files = if n > 0, do: "Files it may change (#{n}):\n#{a.files |> Enum.take(10) |> Enum.map_join("\n", &"- `#{&1}`")}#{if n > 10, do: "\n- … #{n - 10} more", else: ""}\n\n", else: ""
+
+    files =
+      if n > 0,
+        do:
+          "Files it may change (#{n}):\n#{a.files |> Enum.take(10) |> Enum.map_join("\n", &"- `#{&1}`")}#{if n > 10, do: "\n- … #{n - 10} more", else: ""}\n\n",
+        else: ""
+
     dl = delta_text(a.delta)
 
     tail = "**[Open the full spec](#{link})** · `#{a.rel}` (sha #{String.slice(a.sha, 0, 12)})"
     room = @ask_body_max - String.length(head) - String.length(dl) - String.length(files) - String.length(tail) - 40
-    ch = if Regex.match?(~r/^[-*]\s*…\s*$/u, String.trim(a.changes)), do: "", else: a.changes |> String.trim() |> String.replace(~r/\n{2,}/, "\n")
+
+    ch =
+      if Regex.match?(~r/^[-*]\s*…\s*$/u, String.trim(a.changes)),
+        do: "",
+        else: a.changes |> String.trim() |> String.replace(~r/\n{2,}/, "\n")
 
     changes =
       if room > 120 and ch != "" do
-        if String.length(ch) > room, do: (String.slice(ch, 0, room) |> String.replace(~r/\s+\S*$/, "")) <> " …\n\n", else: ch <> "\n\n"
+        if String.length(ch) > room,
+          do: (String.slice(ch, 0, room) |> String.replace(~r/\s+\S*$/, "")) <> " …\n\n",
+          else: ch <> "\n\n"
       else
         ""
       end
@@ -339,15 +461,24 @@ defmodule Polianka.Tools.Files.SpecOps do
 
     if String.length(body) <= @ask_body_max,
       do: body,
-      else: (String.slice(head <> dl, 0, max(0, @ask_body_max - String.length(tail) - 2)) |> String.trim_trailing()) <> "\n\n" <> tail
+      else:
+        (String.slice(head <> dl, 0, max(0, @ask_body_max - String.length(tail) - 2)) |> String.trim_trailing()) <>
+          "\n\n" <> tail
   end
 
   defp delta_text(nil), do: ""
 
   defp delta_text(d) do
     clip = fn l -> if String.length(l) > 110, do: String.slice(l, 0, 107) <> "…", else: l end
-    nf = if d["added_files"] != [], do: "; new files: #{d["added_files"] |> Enum.take(6) |> Enum.map_join(", ", &"`#{&1}`")}", else: ""
-    lines = Enum.map(Enum.take(d["removed"], 6), &"− #{clip.(&1)}") ++ Enum.map(Enum.take(d["added"], 8), &"+ #{clip.(&1)}")
+
+    nf =
+      if d["added_files"] != [],
+        do: "; new files: #{d["added_files"] |> Enum.take(6) |> Enum.map_join(", ", &"`#{&1}`")}",
+        else: ""
+
+    lines =
+      Enum.map(Enum.take(d["removed"], 6), &"− #{clip.(&1)}") ++ Enum.map(Enum.take(d["added"], 8), &"+ #{clip.(&1)}")
+
     "**Changed since you approved it** (+#{length(d["added"])} −#{length(d["removed"])} lines#{nf}):\n#{Enum.join(lines, "\n")}#{if length(d["added"]) > 8 or length(d["removed"]) > 6, do: "\n…", else: ""}\n\n"
   end
 
@@ -358,30 +489,78 @@ defmodule Polianka.Tools.Files.SpecOps do
 
     g =
       Map.merge(g, %{
-        "title" => s.title, "state" => "approved", "gate_files" => files, "submitted" => nil, "diff_budget" => @small_fix_budget,
+        "title" => s.title,
+        "state" => "approved",
+        "gate_files" => files,
+        "submitted" => nil,
+        "diff_budget" => @small_fix_budget,
         "fast" => %{"label" => label, "est_lines" => s.est, "at" => at},
-        "spec" => %{"sha" => s.sha, "base_commit" => Store.head(ctx, g), "approved_at" => at, "ask" => nil, "agreement" => nil, "rebound" => [], "auto" => true}
+        "spec" => %{
+          "sha" => s.sha,
+          "base_commit" => Store.head(ctx, g),
+          "approved_at" => at,
+          "ask" => nil,
+          "agreement" => nil,
+          "rebound" => [],
+          "auto" => true
+        }
       })
 
     g = Map.put(g, "branch", g["branch"] || Store.branch_name(ctx, g))
     Store.put(ctx, g)
     decl = if label == "fix", do: "labelled fix", else: "about #{s.est} lines"
 
-    Store.emit_gate(ctx, "spec_approved", g, s.a.owner,
-      %{"by" => "builder", "fast" => true, "label" => label, "est_lines" => s.est, "spec_sha" => s.sha, "gate_files" => files, "base_commit" => g["spec"]["base_commit"],
-        "why" => %{"summary" => "small fix declared by the builder (#{decl}); no approval asked, Lili can reject it", "by" => "agent", "rule" => "small_fix"}},
-      "small fix started without approval: #{s.title}")
+    Store.emit_gate(
+      ctx,
+      "spec_approved",
+      g,
+      s.a.owner,
+      %{
+        "by" => "builder",
+        "fast" => true,
+        "label" => label,
+        "est_lines" => s.est,
+        "spec_sha" => s.sha,
+        "gate_files" => files,
+        "base_commit" => g["spec"]["base_commit"],
+        "why" => %{
+          "summary" => "small fix declared by the builder (#{decl}); no approval asked, Lili can reject it",
+          "by" => "agent",
+          "rule" => "small_fix"
+        }
+      },
+      "small fix started without approval: #{s.title}"
+    )
 
     changes = SpecText.section(s.p, "changes") || String.replace(s.text, ~r/^---[\s\S]*?---\n/, "")
 
     ask = %{
-      "kind" => "review", "takeaway" => String.slice("Small fix started: #{s.title}", 0, 120),
-      "body" => ask_body(%{rel: g["spec_path"], sha: s.sha, files: if(s.p.errors != [], do: [], else: s.p.gate_files), changes: changes, revise: false, owner: s.a.owner, delta: nil, fast: %{label: label, est: s.est}}),
+      "kind" => "review",
+      "takeaway" => String.slice("Small fix started: #{s.title}", 0, 120),
+      "body" =>
+        ask_body(%{
+          rel: g["spec_path"],
+          sha: s.sha,
+          files: if(s.p.errors != [], do: [], else: s.p.gate_files),
+          changes: changes,
+          revise: false,
+          owner: s.a.owner,
+          delta: nil,
+          fast: %{label: label, est: s.est}
+        }),
       "options" => [
         %{"id" => "approve", "label" => "Fine as a small fix", "consequence" => "nothing changes"},
-        %{"id" => "reject", "label" => "Needs a full spec", "consequence" => "the approval is withdrawn; the builder writes and submits a full spec"}
+        %{
+          "id" => "reject",
+          "label" => "Needs a full spec",
+          "consequence" => "the approval is withdrawn; the builder writes and submits a full spec"
+        }
       ],
-      "recommended" => "approve", "allow_free_text" => true, "blocking" => false, "auto_assume" => false, "irreversible_class" => nil,
+      "recommended" => "approve",
+      "allow_free_text" => true,
+      "blocking" => false,
+      "auto_assume" => false,
+      "irreversible_class" => nil,
       "gate" => %{"module" => "spec", "spec_path" => g["spec_path"], "spec_sha" => s.sha, "fast" => true},
       "meanwhile" => "the builder continues; it is already approved"
     }

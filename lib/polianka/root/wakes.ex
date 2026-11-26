@@ -17,7 +17,10 @@ defmodule Polianka.Root.Wakes do
       |> Enum.take(-200)
 
     n = count(recs, now)
-    log = "manager wake ##{n} in 14h (budget #{@budget}) · #{source}: #{Text.js_slice(detail, 120)}#{if n > @budget, do: " · OVER BUDGET", else: ""}"
+
+    log =
+      "manager wake ##{n} in 14h (budget #{@budget}) · #{source}: #{Text.js_slice(detail, 120)}#{if n > @budget, do: " · OVER BUDGET", else: ""}"
+
     {n, log, recs}
   end
 

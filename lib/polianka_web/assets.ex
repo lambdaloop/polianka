@@ -36,7 +36,13 @@ defmodule PoliankaWeb.Assets do
   @doc "Static files that are looked at by name (every file under priv/static, relative path)."
   def names do
     dir = static_dir()
-    dir |> Path.join("**") |> Path.wildcard() |> Enum.filter(&File.regular?/1) |> Enum.map(&Path.relative_to(&1, dir)) |> Enum.sort()
+
+    dir
+    |> Path.join("**")
+    |> Path.wildcard()
+    |> Enum.filter(&File.regular?/1)
+    |> Enum.map(&Path.relative_to(&1, dir))
+    |> Enum.sort()
   end
 
   @doc "Forget the hashes of `names` (`:all` = every file) and tell the open pages. Returns the new urls."

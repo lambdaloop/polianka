@@ -14,7 +14,10 @@ defmodule PoliankaWeb.LoginController do
     case res do
       {:limited, wait} ->
         secs = div(wait + 999, 1000)
-        conn |> put_resp_header("retry-after", Integer.to_string(secs)) |> put_status(429)
+
+        conn
+        |> put_resp_header("retry-after", Integer.to_string(secs))
+        |> put_status(429)
         |> form("Too many failed sign-ins for this user from this address. Try again in #{secs} s.")
 
       {:ok, user} ->

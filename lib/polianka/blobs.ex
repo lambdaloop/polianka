@@ -61,7 +61,9 @@ defmodule Polianka.Blobs do
     with :ok <- File.mkdir_p(dir), :ok <- Fsync.write_sync(tmp, z), :ok <- Polianka.Persist.rename(tmp, path) do
       :ok
     else
-      e -> File.rm(tmp); e
+      e ->
+        File.rm(tmp)
+        e
     end
   end
 
@@ -94,7 +96,8 @@ defmodule Polianka.Blobs do
          :ok <- File.mkdir_p(Path.dirname(tmp)),
          {:ok, fd} <- :file.open(tmp, [:write, :raw, :binary]),
          {:ok, z} <- :zstd.context(:compress) do
-      {:ok, %{sha: sha, dir: dir, tmp: tmp, fd: fd, z: z, h: :crypto.hash_init(:sha256), bytes: 0, stored: 0, head: <<>>}}
+      {:ok,
+       %{sha: sha, dir: dir, tmp: tmp, fd: fd, z: z, h: :crypto.hash_init(:sha256), bytes: 0, stored: 0, head: <<>>}}
     end
   end
 
@@ -103,8 +106,19 @@ defmodule Polianka.Blobs do
     out = IO.iodata_to_binary(out)
 
     with :ok <- :file.write(w.fd, out) do
-      head = if byte_size(w.head) < 512, do: binary_part(w.head <> data, 0, min(512, byte_size(w.head) + byte_size(data))), else: w.head
-      {:ok, %{w | h: :crypto.hash_update(w.h, data), bytes: w.bytes + byte_size(data), stored: w.stored + byte_size(out), head: head}}
+      head =
+        if byte_size(w.head) < 512,
+          do: binary_part(w.head <> data, 0, min(512, byte_size(w.head) + byte_size(data))),
+          else: w.head
+
+      {:ok,
+       %{
+         w
+         | h: :crypto.hash_update(w.h, data),
+           bytes: w.bytes + byte_size(data),
+           stored: w.stored + byte_size(out),
+           head: head
+       }}
     end
   end
 
@@ -121,12 +135,21 @@ defmodule Polianka.Blobs do
          :ok <- File.mkdir_p(Path.dirname(path)),
          :ok <- Polianka.Persist.rename(w.tmp, path),
          _ <- Fsync.sync_dir(Path.dirname(path)),
-         mime = (if is_function(mime, 1), do: mime.(w.head), else: mime),
-         :ok <- EventStore.blob_index(opts[:store] || EventStore, %{sha256: sha, bytes: w.bytes, stored_bytes: w.stored + byte_size(out),
-                                                                     mime: mime, origin: opts[:origin] || "elixir", created_at: opts[:created_at]}) do
+         mime = if(is_function(mime, 1), do: mime.(w.head), else: mime),
+         :ok <-
+           EventStore.blob_index(opts[:store] || EventStore, %{
+             sha256: sha,
+             bytes: w.bytes,
+             stored_bytes: w.stored + byte_size(out),
+             mime: mime,
+             origin: opts[:origin] || "elixir",
+             created_at: opts[:created_at]
+           }) do
       {:ok, sha}
     else
-      e -> abort_stream(w); e
+      e ->
+        abort_stream(w)
+        e
     end
   end
 
@@ -177,7 +200,9 @@ defmodule Polianka.Blobs do
       Polianka.Persist.rename!(tmp, dst)
       {:ok, dst, File.stat!(dst).size}
     rescue
-      e -> File.rm(tmp); {:error, e}
+      e ->
+        File.rm(tmp)
+        {:error, e}
     after
       :zstd.close(ctx)
     end
@@ -185,13 +210,23 @@ defmodule Polianka.Blobs do
 
   defp pump(inp, out, ctx) do
     case :file.read(inp, @chunk) do
-      :eof -> drain(out, ctx, :zstd.stream(ctx, <<>>))
-      {:ok, data} -> drain(out, ctx, :zstd.stream(ctx, data)); pump(inp, out, ctx)
+      :eof ->
+        drain(out, ctx, :zstd.stream(ctx, <<>>))
+
+      {:ok, data} ->
+        drain(out, ctx, :zstd.stream(ctx, data))
+        pump(inp, out, ctx)
     end
   end
 
   # `{:continue, rest, out}`: the output buffer filled before the input was consumed
-  defp drain(out, ctx, {:continue, rest, o}), do: (:ok = :file.write(out, o); drain(out, ctx, :zstd.stream(ctx, rest)))
+  defp drain(out, ctx, {:continue, rest, o}),
+    do:
+      (
+        :ok = :file.write(out, o)
+        drain(out, ctx, :zstd.stream(ctx, rest))
+      )
+
   defp drain(out, _ctx, {_, o}), do: :ok = :file.write(out, o)
 
   defp dir(store, opts) do

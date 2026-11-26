@@ -40,8 +40,14 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
     {:ok, jobs} =
       Polianka.Jobs.start_link(
-        Keyword.merge([node: sid, emit: &HostDeps.emit/4, on_rows: {__MODULE__, :work_update, [o[:runtime] || Polianka.Edge.Runtime, sid]}],
-          Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]) ++ resolve_opt(o, m, sid))
+        Keyword.merge(
+          [
+            node: sid,
+            emit: &HostDeps.emit/4,
+            on_rows: {__MODULE__, :work_update, [o[:runtime] || Polianka.Edge.Runtime, sid]}
+          ],
+          Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]) ++ resolve_opt(o, m, sid)
+        )
       )
 
     {:ok, %State{sid: sid, jobs: jobs}}
@@ -64,14 +70,25 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
   @doc false
   def paths(m, sid) do
-    info = try do m.info(sid) catch :exit, _ -> nil end
+    info =
+      try do
+        m.info(sid)
+      catch
+        :exit, _ -> nil
+      end
 
     case info do
       %{} = i ->
         home = i[:home] || i["home"]
         run = i[:run] || i["run"]
         tmp = Polianka.Broker.Glue.private_tmp(sid, fn _ -> i end) || (run && Path.join(run, "tmp"))
-        %{home: home, tmp: tmp, jsid: i[:jsid] || i["jsid"], env: if(home, do: %{"JCODE_STATE_DIR" => Path.join(home, "state")}, else: nil)}
+
+        %{
+          home: home,
+          tmp: tmp,
+          jsid: i[:jsid] || i["jsid"],
+          env: if(home, do: %{"JCODE_STATE_DIR" => Path.join(home, "state")}, else: nil)
+        }
 
       _ ->
         nil
@@ -80,7 +97,11 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
   @doc "C39: running agent / job names of the host rows, sent to the runtime as the session's work snapshot."
   def work_update(runtime, sid, rows) do
-    names = fn k -> for(r <- rows, r["kind"] == k, r["status"] == "running", r["deleted"] != true, do: to_string(r["name"])) |> Enum.take(12) end
+    names = fn k ->
+      for(r <- rows, r["kind"] == k, r["status"] == "running", r["deleted"] != true, do: to_string(r["name"]))
+      |> Enum.take(12)
+    end
+
     Polianka.Edge.Runtime.work(runtime, sid, %{"agents" => names.("agent"), "jobs" => names.("task")})
   end
 

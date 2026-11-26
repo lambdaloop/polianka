@@ -35,6 +35,7 @@ defmodule Polianka.Edge.SessionTable do
   end
 
   def get(nil, _sid), do: nil
+
   def get(tab, sid) do
     case :ets.lookup(tab, sid) do
       [{_, r}] -> r
@@ -45,13 +46,15 @@ defmodule Polianka.Edge.SessionTable do
   end
 
   def all(nil), do: %{}
+
   def all(tab) do
     Map.new(:ets.tab2list(tab))
   rescue
     ArgumentError -> %{}
   end
 
-  def sessions(tab, topic), do: for({_, %{} = r} <- :ets.tab2list(tab), (r["topic"] || "") == (topic || ""), into: %{}, do: {r["id"], r})
+  def sessions(tab, topic),
+    do: for({_, %{} = r} <- :ets.tab2list(tab), (r["topic"] || "") == (topic || ""), into: %{}, do: {r["id"], r})
 
   @doc "Write a row; returns `:ok` after the ETS row is visible."
   def put(pid, row), do: GenServer.call(pid, {:put, row}, 5_000)
@@ -73,7 +76,8 @@ defmodule Polianka.Edge.SessionTable do
       ids when is_list(ids) ->
         {for(id <- ids, is_map(r = EdgeStore.kv_get(db, "s:" <> id)), into: %{}, do: {id, r}), false}
 
-      _ -> {EdgeStore.kv_get(db, "sessions") || %{}, true}
+      _ ->
+        {EdgeStore.kv_get(db, "sessions") || %{}, true}
     end
   end
 
@@ -90,6 +94,7 @@ defmodule Polianka.Edge.SessionTable do
     tab = Keyword.fetch!(opts, :table)
     :ets.new(tab, [:named_table, :public, :set, read_concurrency: true])
     db = opts[:db] || if(opts[:inst], do: Polianka.Edge.Node.Env.get(opts[:inst]).db)
+
     {rows, legacy?} =
       cond do
         is_map(opts[:rows]) -> {opts[:rows], true}
@@ -98,7 +103,14 @@ defmodule Polianka.Edge.SessionTable do
       end
 
     Enum.each(rows, fn {sid, r} -> :ets.insert(tab, {sid, r}) end)
-    st = %State{tab: tab, db: db, dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()), index?: legacy?}
+
+    st = %State{
+      tab: tab,
+      db: db,
+      dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()),
+      index?: legacy?
+    }
+
     {:ok, if(legacy?, do: arm(st), else: st)}
   end
 
@@ -127,6 +139,7 @@ defmodule Polianka.Edge.SessionTable do
   defp arm(st), do: st
 
   defp flush_now(%{db: nil} = st), do: st
+
   defp flush_now(%{dirty: d, index?: i} = st) do
     if MapSet.size(d) == 0 and not i do
       st
@@ -135,8 +148,12 @@ defmodule Polianka.Edge.SessionTable do
       pairs = if i, do: [{"session_index", Enum.map(:ets.tab2list(st.tab), &elem(&1, 0))} | rows], else: rows
 
       case EdgeStore.kv_put_many(st.db, pairs) do
-        :ok -> %{st | dirty: MapSet.new(), index?: false}
-        {:error, e} -> Logger.error("session table: rows not saved, retrying: #{inspect(e)}"); arm(st)
+        :ok ->
+          %{st | dirty: MapSet.new(), index?: false}
+
+        {:error, e} ->
+          Logger.error("session table: rows not saved, retrying: #{inspect(e)}")
+          arm(st)
       end
     end
   end

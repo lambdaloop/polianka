@@ -20,6 +20,7 @@ defmodule Polianka.Root.Stale do
   # node path.dirname: trailing separators ignored, "." for no directory
   defp dirname(p) do
     t = String.replace(p, ~r/(?<=.)\/+$/, "")
+
     case Path.dirname(t) do
       "" -> "."
       d -> d
@@ -36,10 +37,18 @@ defmodule Polianka.Root.Stale do
     busy = Enum.find(sessions, &(&1["runActive"] || &1["status"] in @busy_status || (&1["bg"] || 0) > 0))
 
     cond do
-      v["relaunching"] -> no.("a relaunch is already running")
-      v["runActive"] -> no.("the manager is in a turn")
-      v["piIdle"] == false -> no.("pi is busy")
-      asks > 0 -> no.("#{asks} open ask#{if asks == 1, do: "", else: "s"}")
+      v["relaunching"] ->
+        no.("a relaunch is already running")
+
+      v["runActive"] ->
+        no.("the manager is in a turn")
+
+      v["piIdle"] == false ->
+        no.("pi is busy")
+
+      asks > 0 ->
+        no.("#{asks} open ask#{if asks == 1, do: "", else: "s"}")
+
       busy ->
         what =
           cond do
@@ -50,10 +59,17 @@ defmodule Polianka.Root.Stale do
 
         no.("#{busy["name"]} is #{what}")
 
-      intents > 0 -> no.("#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"}")
-      (v["queued"] || 0) > 0 -> no.("manager messages are still queued")
-      (v["actionsBusy"] || 0) > 0 -> no.("an action (deploy…) is running")
-      true -> %{idle: true, why: nil}
+      intents > 0 ->
+        no.("#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"}")
+
+      (v["queued"] || 0) > 0 ->
+        no.("manager messages are still queued")
+
+      (v["actionsBusy"] || 0) > 0 ->
+        no.("an action (deploy…) is running")
+
+      true ->
+        %{idle: true, why: nil}
     end
   end
 
@@ -98,22 +114,36 @@ defmodule Polianka.Root.Stale do
     mine = w.mine
 
     cond do
-      mine in [nil, ""] or live in [nil, ""] -> {%{kind: "off"}, %{w | stale_since: 0}}
-      live == mine -> {%{kind: "current"}, %{w | stale_since: 0, seen_live: live}}
+      mine in [nil, ""] or live in [nil, ""] ->
+        {%{kind: "off"}, %{w | stale_since: 0}}
+
+      live == mine ->
+        {%{kind: "current"}, %{w | stale_since: 0, seen_live: live}}
+
       true ->
         w = if w.stale_since == 0, do: %{w | stale_since: now}, else: w
         w = if w.seen_live != live, do: %{w | seen_live: live, seen_at: now}, else: w
         a = w.attempts[live]
 
         cond do
-          now - w.seen_at < (w.settle_ms || @settle_ms) -> {%{kind: "settling", live: live}, w}
-          Map.get(ctx, :auto, true) == false -> {%{kind: "stale_noauto", live: live}, w}
-          a && a["n"] > length(@backoff_ms) -> {%{kind: "gave_up", live: live}, w}
-          a && now < a["at"] + Enum.at(@backoff_ms, a["n"] - 1) -> {%{kind: "backoff", live: live, until: a["at"] + Enum.at(@backoff_ms, a["n"] - 1)}, w}
+          now - w.seen_at < (w.settle_ms || @settle_ms) ->
+            {%{kind: "settling", live: live}, w}
+
+          Map.get(ctx, :auto, true) == false ->
+            {%{kind: "stale_noauto", live: live}, w}
+
+          a && a["n"] > length(@backoff_ms) ->
+            {%{kind: "gave_up", live: live}, w}
+
+          a && now < a["at"] + Enum.at(@backoff_ms, a["n"] - 1) ->
+            {%{kind: "backoff", live: live, until: a["at"] + Enum.at(@backoff_ms, a["n"] - 1)}, w}
+
           true ->
             g = ctx[:gate] || %{idle: true, why: nil}
+
             if g.idle do
-              {%{kind: "relaunch", live: live}, %{w | attempts: Map.put(w.attempts, live, %{"n" => ((a && a["n"]) || 0) + 1, "at" => now})}}
+              {%{kind: "relaunch", live: live},
+               %{w | attempts: Map.put(w.attempts, live, %{"n" => ((a && a["n"]) || 0) + 1, "at" => now})}}
             else
               {%{kind: "busy", live: live, why: g[:why] || "busy"}, w}
             end

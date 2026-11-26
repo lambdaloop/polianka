@@ -12,11 +12,13 @@ defmodule PoliankaWeb.AttachTest do
     d = Fixtures.tmp_dir!("pe_att")
     Polianka.Config.put_test(:upload_dir, d)
     Polianka.Config.put_test(:test_blob_store, Fixtures.store())
+
     on_exit(fn ->
       Polianka.Config.delete_test(:upload_dir)
       Polianka.Config.delete_test(:test_blob_store)
       File.rm_rf(d)
     end)
+
     {:ok, Fixtures.seed_topic()}
   end
 
@@ -29,7 +31,8 @@ defmodule PoliankaWeb.AttachTest do
   defp patch(uid, off, body) do
     Plug.Test.conn(:patch, "/api/uploads/#{uid}", body)
     |> Plug.Conn.put_req_header("upload-offset", to_string(off))
-    |> Map.put(:path_params, %{"uid" => uid}) |> Map.put(:params, %{"uid" => uid})
+    |> Map.put(:path_params, %{"uid" => uid})
+    |> Map.put(:params, %{"uid" => uid})
     |> UploadController.call(:chunk)
   end
 

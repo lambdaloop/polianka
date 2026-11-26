@@ -26,7 +26,13 @@ defmodule Polianka.Projection.Costs do
     day = String.slice(ev["received_at"], 0, 10)
 
     if abs(delta) > 1.0e-12,
-      do: Db.upsert(st, "cost_daily", %{"day" => day, "node" => node, "topic" => ev["topic"], "delta_usd" => delta}, &%{&1 | "delta_usd" => &1["delta_usd"] + delta}),
+      do:
+        Db.upsert(
+          st,
+          "cost_daily",
+          %{"day" => day, "node" => node, "topic" => ev["topic"], "delta_usd" => delta},
+          &%{&1 | "delta_usd" => &1["delta_usd"] + delta}
+        ),
       else: st
   end
 
@@ -37,7 +43,13 @@ defmodule Polianka.Projection.Costs do
     last = Map.get(Db.aux(st, :last_cost_sample, %{}), node)
     t_last = parse_iso(last)
     t_now = parse_iso(at)
-    row = %{"cost_usd" => c, "cost_by_model" => jd_if(p["cost_by_model"]), "cost_by_purpose" => jd_if(p["cost_by_purpose"]), "tokens" => tok}
+
+    row = %{
+      "cost_usd" => c,
+      "cost_by_model" => jd_if(p["cost_by_model"]),
+      "cost_by_purpose" => jd_if(p["cost_by_purpose"]),
+      "tokens" => tok
+    }
 
     if last && t_last && t_now && t_now - t_last < 60 do
       Db.update(st, "cost_samples", {node, last}, row)

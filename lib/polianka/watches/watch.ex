@@ -46,7 +46,9 @@ defmodule Polianka.Watches.Watch do
   defp acquire1(st) do
     GenServer.call(st.hub, :acquire, Polianka.Config.get(:watch_hub_ms))
   catch
-    :exit, _ -> (GenServer.cast(st.hub, {:release, self()}); false)
+    :exit, _ ->
+      GenServer.cast(st.hub, {:release, self()})
+      false
   end
 
   defp schedule(st) do
@@ -93,7 +95,13 @@ defmodule Polianka.Watches.Watch do
     {w, fx} = Step.run(Map.merge(st.w, wlog), obs, t)
     # each reuse is logged in the feed, and the quiet note is stored on the record (also when it clears)
     if reuse || get_in(w, ["alerts", "scope"]) != prev do
-      st.cfg.emit.("watch.registered", w["owner"], w, reuse && "watch #{w["name"]}: owner scope reused (#{reuse.why}); the check ran in the scope read at #{Core.iso(reuse.since)}")
+      st.cfg.emit.(
+        "watch.registered",
+        w["owner"],
+        w,
+        reuse &&
+          "watch #{w["name"]}: owner scope reused (#{reuse.why}); the check ran in the scope read at #{Core.iso(reuse.since)}"
+      )
     end
 
     st = apply_effects(Map.put(%{st | w: w, last: obs.result, probe: nil}, :good_scope, good), fx, t)
@@ -118,6 +126,7 @@ defmodule Polianka.Watches.Watch do
 
     try do
       spec = Core.normalize(Map.merge(st.w["spec"], ch), min_every: st.cfg.min_every)
+
       w =
         st.w
         |> Map.put("spec", spec)
@@ -136,7 +145,14 @@ defmodule Polianka.Watches.Watch do
 
   defp remove(st, reason, by) do
     w = finish(st.w, "removed", reason, now(st))
-    st.cfg.emit.("watch.removed", w["owner"], %{"watch" => w["id"], "reason" => reason, "by" => by}, "watch #{w["name"]} removed")
+
+    st.cfg.emit.(
+      "watch.removed",
+      w["owner"],
+      %{"watch" => w["id"], "reason" => reason, "by" => by},
+      "watch #{w["name"]} removed"
+    )
+
     GenServer.cast(st.hub, {:untrack, w["id"]})
     w
   end
@@ -151,7 +167,13 @@ defmodule Polianka.Watches.Watch do
   @impl true
   def handle_info(:check, st), do: {:noreply, try_probe(%{st | tref: nil}, :check)}
   def handle_info(:check_now, st), do: {:noreply, if(st.waiters != [], do: try_probe(st, :check_now), else: st)}
-  def handle_info({ref, res}, %{probe: %Task{ref: ref}} = st), do: (Process.demonitor(ref, [:flush]); probed(st, res))
+
+  def handle_info({ref, res}, %{probe: %Task{ref: ref}} = st),
+    do:
+      (
+        Process.demonitor(ref, [:flush])
+        probed(st, res)
+      )
 
   # the hub delivered the legacy held wakes of this watch: the registered row no longer carries them
   def handle_info(:reannounce, st) do
@@ -206,7 +228,11 @@ defmodule Polianka.Watches.Watch do
         {sc, at} = good
 
         if t - at <= @scope_reuse_ms do
-          note = %{"note" => "scope reused: #{why}. Checks run in the scope read at #{Core.iso(at)}, for up to 10 min.", "since" => Core.iso(at)}
+          note = %{
+            "note" => "scope reused: #{why}. Checks run in the scope read at #{Core.iso(at)}, for up to 10 min.",
+            "since" => Core.iso(at)
+          }
+
           {sc, note, good, %{why: why, since: at}}
         else
           {{:error, "#{why}; the last good scope is over 10 min old"}, nil, good, nil}
@@ -233,7 +259,10 @@ defmodule Polianka.Watches.Watch do
     case if(st.w["spec"]["kind"] == "job" and cmd == st.w["spec"]["check"], do: :hub, else: st.scope) do
       :hub ->
         if st.cfg.sandboxed,
-          do: Map.get(st.cfg, :run_sandboxed, &Polianka.Watches.Runner.run/5).(cmd, cwd, timeout_ms, env(st.w), sandbox: true),
+          do:
+            Map.get(st.cfg, :run_sandboxed, &Polianka.Watches.Runner.run/5).(cmd, cwd, timeout_ms, env(st.w),
+              sandbox: true
+            ),
           else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
 
       %{sandbox: inp} when is_map(inp) ->
@@ -291,7 +320,14 @@ defmodule Polianka.Watches.Watch do
     Enum.reduce(fx, st, fn
       {:recovered}, st ->
         w = st.w
-        st.cfg.emit.("watch.event", w["owner"], %{"watch" => w["id"], "kind" => "recovered", "digest" => nil, "pct" => nil, "eta" => nil}, "watch #{w["name"]}: check recovered")
+
+        st.cfg.emit.(
+          "watch.event",
+          w["owner"],
+          %{"watch" => w["id"], "kind" => "recovered", "digest" => nil, "pct" => nil, "eta" => nil},
+          "watch #{w["name"]}: check recovered"
+        )
+
         st
 
       {:progress, p, tk}, st ->
@@ -314,7 +350,9 @@ defmodule Polianka.Watches.Watch do
     st
   end
 
-  defp finish(w, state, reason, t), do: Map.merge(w, %{"state" => state, "ended_at" => Core.iso(t), "end_reason" => reason, "updated_at" => Core.iso(t)})
+  defp finish(w, state, reason, t),
+    do:
+      Map.merge(w, %{"state" => state, "ended_at" => Core.iso(t), "end_reason" => reason, "updated_at" => Core.iso(t)})
 
   defp event(st, kind, r, trigger, t) do
     w = st.w

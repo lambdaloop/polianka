@@ -25,11 +25,19 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     # PoliankaWeb.Actions.set_project_roots: validate, then the topic_settings command, here delivered to the edge runtime
     def set_project_roots(tid, list, opts) do
       bad = Enum.find(list, &(not (is_map(&1) and match?({:ok, _}, Polianka.ProjectRoots.validate(&1["path"])))))
+
       if bad do
         {:error, {:bad_arg, "project_roots"}}
       else
-        c = %{"op" => "topic_settings", "topic" => tid, "args" => %{"patch" => %{"project_roots" => list}},
-              "actor" => "human", "via" => "web", "idem_key" => opts[:idem_key]}
+        c = %{
+          "op" => "topic_settings",
+          "topic" => tid,
+          "args" => %{"patch" => %{"project_roots" => list}},
+          "actor" => "human",
+          "via" => "web",
+          "idem_key" => opts[:idem_key]
+        }
+
         r = Runtime.handle(cfg().rt, c)
         send(cfg().test, {:edge_reply, r})
         {:ok, "c1"}
@@ -47,22 +55,33 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
+
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
       on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
     end
+
     :ok
   end
 
   setup %{tmp_dir: dir} do
-    for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
+    for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}],
+        Process.whereis(name) == nil,
         do: start_supervised!(spec)
+
     old = Application.get_env(:polianka, :data_dir)
     Application.put_env(:polianka, :data_dir, Path.join(dir, "data"))
     Application.put_env(:polianka, :test_web_read, Bridge)
     Application.put_env(:polianka, :test_web_actions, Bridge)
+
     on_exit(fn ->
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
       Application.delete_env(:polianka, :test_web_read)
@@ -80,9 +99,21 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
 
     # edge: the real runtime, its publish captured
     rt = :"rt#{System.unique_integer([:positive])}"
-    start_supervised!({Runtime, [name: rt, root: Path.join(dir, "edge"), edge: "ws1", session: __MODULE__,
-                                 start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,
-                                 publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end]}, id: rt)
+
+    start_supervised!(
+      {Runtime,
+       [
+         name: rt,
+         root: Path.join(dir, "edge"),
+         edge: "ws1",
+         session: __MODULE__,
+         start: fn _ -> {:ok, self()} end,
+         stop: fn _ -> :ok end,
+         publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end
+       ]},
+      id: rt
+    )
+
     :persistent_term.put({Bridge, :cfg}, %{rt: rt, test: me})
     %{folder: folder, conn: build_conn()}
   end
@@ -92,7 +123,10 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
   defp call(n, tool, args, from), do: ToolHost.call(@topic, n, tool, args, from)
   defp text(r), do: r["text"] || get_in(r, ["result", "text"]) || inspect(r)
 
-  test "a root approved on the settings page is stored and then auto-approves a write request inside it", %{folder: folder, conn: conn} do
+  test "a root approved on the settings page is stored and then auto-approves a write request inside it", %{
+    folder: folder,
+    conn: conn
+  } do
     assert call(1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     kid = sid(1)
@@ -108,16 +142,26 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     refute_received {:edge_reply, _}
 
     v |> element("#roots-form") |> render_submit(%{"path" => "  " <> folder <> "  "})
-    assert_receive {:edge_reply, %{"settings" => %{"project_roots" => [%{"path" => ^folder, "by" => "human"}]} = stored}}
+
+    assert_receive {:edge_reply,
+                    %{"settings" => %{"project_roots" => [%{"path" => ^folder, "by" => "human"}]} = stored}}
+
     # the edge stored it and recorded its projection (edge-side readers: actions, worktrees)
     # (the roots file is written by the settings cache job, a moment after the reply)
     wait_roots = fn wait_roots, n ->
       cond do
-        Polianka.ProjectRoots.for_topic(@topic) == [folder] -> :ok
-        n == 0 -> flunk("roots file not written: " <> inspect(Polianka.ProjectRoots.for_topic(@topic)))
-        true -> Process.sleep(20); wait_roots.(wait_roots, n - 1)
+        Polianka.ProjectRoots.for_topic(@topic) == [folder] ->
+          :ok
+
+        n == 0 ->
+          flunk("roots file not written: " <> inspect(Polianka.ProjectRoots.for_topic(@topic)))
+
+        true ->
+          Process.sleep(20)
+          wait_roots.(wait_roots, n - 1)
       end
     end
+
     wait_roots.(wait_roots, 100)
     assert_receive {:pub, _, @topic, %{"type" => "topic.settings_changed", "payload" => %{"patch" => patch}} = ev}
     assert patch == %{"project_roots" => stored["project_roots"]}
@@ -128,11 +172,29 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
 
     # core applies the edge's event; the next request inside the root is allowed at once
     {:ok, _} = Polianka.Topic.append(@topic, [Map.merge(%{"id" => "ev_set", "ts" => "2024-11-21T00:00:00Z"}, ev)])
-    r = call(3, "hub_access_request", %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"}, kid)
+
+    r =
+      call(
+        3,
+        "hub_access_request",
+        %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"},
+        kid
+      )
+
     assert r["ok"], inspect(r)
     assert text(r) =~ "Allowed at once"
     id = "a_" <> String.downcase(req(3))
-    assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => ^id, "option" => "allow", "args" => %{"actor" => "auto (project root)"}}}}
+
+    assert_receive {:pushed,
+                    %{
+                      "cmd" => %{
+                        "op" => "answer_ask",
+                        "ask" => ^id,
+                        "option" => "allow",
+                        "args" => %{"actor" => "auto (project root)"}
+                      }
+                    }}
+
     # outside the root it stays Lili's
     assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
   end

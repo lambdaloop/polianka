@@ -42,7 +42,13 @@ defmodule PoliankaWeb.CostLive do
   @impl true
   def render(assigns) do
     sessions = g(assigns.topic, :sessions) || []
-    assigns = assign(assigns, rows: rows(sessions), models: by_model(sessions), total: TopicLive.cost(g(assigns.topic, :topic) || %{}, sessions))
+
+    assigns =
+      assign(assigns,
+        rows: rows(sessions),
+        models: by_model(sessions),
+        total: TopicLive.cost(g(assigns.topic, :topic) || %{}, sessions)
+      )
 
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>

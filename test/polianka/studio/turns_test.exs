@@ -7,9 +7,12 @@ defmodule Polianka.Studio.TurnsTest do
     File.mkdir_p!(repo)
     on_exit(fn -> File.rm_rf(repo) end)
     g = fn args -> {_, 0} = System.cmd("git", args, cd: repo, stderr_to_stdout: true) end
-    g.(["init", "-q"]); g.(["config", "user.email", "t@t"]); g.(["config", "user.name", "t"])
+    g.(["init", "-q"])
+    g.(["config", "user.email", "t@t"])
+    g.(["config", "user.name", "t"])
     File.write!(Path.join(repo, "a.txt"), "one\n")
-    g.(["add", "."]); g.(["commit", "-qm", "init"])
+    g.(["add", "."])
+    g.(["commit", "-qm", "init"])
     {:ok, repo: repo}
   end
 
@@ -20,9 +23,12 @@ defmodule Polianka.Studio.TurnsTest do
     File.write!(Path.join(repo, "b.txt"), "new\n")
     t = Turns.finish(repo, "s1", open)
     assert t["op"] == "changed" and t["n"] == 1 and t["ref"] == "refs/polianka/studio/s1/1"
+
     assert Enum.sort_by(t["files"], & &1["path"]) == [
              %{"path" => "a.txt", "status" => "M", "added" => 1, "deleted" => 0, "binary" => false},
-             %{"path" => "b.txt", "status" => "A", "added" => 1, "deleted" => 0, "binary" => false}]
+             %{"path" => "b.txt", "status" => "A", "added" => 1, "deleted" => 0, "binary" => false}
+           ]
+
     assert t["added"] == 2 and t["commits"] == false and t["patch"] =~ "+two"
     assert Turns.list(repo, "s1") == [1]
     {st, 0} = System.cmd("git", ["status", "--porcelain"], cd: repo)

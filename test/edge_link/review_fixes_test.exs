@@ -43,7 +43,17 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
   setup ctx do
     dir = Path.join(System.tmp_dir!(), "pe-lrf-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
     File.mkdir_p!(dir)
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
+
+    {:ok, store} =
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: :off,
+        disk_ms: :off,
+        backup_hour: :off,
+        lock_wait: 2_000
+      )
+
     on_exit(fn -> File.rm_rf(dir) end)
     Map.merge(ctx, %{store: store, dir: dir})
   end
@@ -51,21 +61,43 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
   defp web(ctx) do
     Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     HostAuth.reload()
+
     on_exit(fn ->
       Polianka.Config.delete_test(:ext_hosts)
       HostAuth.reload()
     end)
+
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: ctx.store)
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)
+
+    {:ok, web} =
+      Bandit.start_link(
+        plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]},
+        port: 0,
+        ip: :loopback,
+        startup_log: false
+      )
+
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     Map.merge(ctx, %{core: core, port: port})
   end
 
   defp client(ctx, extra \\ []) do
     name = :"cl_#{System.unique_integer([:positive])}"
-    opts = [name: name, url: "ws://127.0.0.1:#{ctx.port}/ws/edge", token: "tok1", edge: "edge1", db: Path.join(ctx.dir, "edge.db"),
-            ping_ms: 200, dead_ms: 1_000, backoff_ms: 50, backoff_max_ms: 300] ++ extra
+
+    opts =
+      [
+        name: name,
+        url: "ws://127.0.0.1:#{ctx.port}/ws/edge",
+        token: "tok1",
+        edge: "edge1",
+        db: Path.join(ctx.dir, "edge.db"),
+        ping_ms: 200,
+        dead_ms: 1_000,
+        backoff_ms: 50,
+        backoff_max_ms: 300
+      ] ++ extra
+
     {:ok, pid} = Client.start_link(opts)
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
@@ -74,14 +106,22 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 
-  defp item(n, topic, sid \\ "s1"), do: %{"seq" => n, "sid" => sid, "topic" => topic, "ev" => %{"type" => "note", "payload" => %{"n" => n}}}
-  defp ns(store, topic), do: (for e <- elem(EventStore.read(store, topic, 0, 1000), 1), do: e["payload"]["n"])
+  defp item(n, topic, sid \\ "s1"),
+    do: %{"seq" => n, "sid" => sid, "topic" => topic, "ev" => %{"type" => "note", "payload" => %{"n" => n}}}
+
+  defp ns(store, topic), do: for(e <- elem(EventStore.read(store, topic, 0, 1000), 1), do: e["payload"]["n"])
 
   # ---------------------------------------------------------------- B2
 
@@ -92,11 +132,14 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
       :ok = EventStore.meta_put(ctx.store, "edge_seq:edge1", "2")
       Flaky.mode(flaky, unquote(mode))
       core = :"core_#{System.unique_integer([:positive])}"
-      log = capture_log(fn ->
-        {:ok, _} = Core.start_link(name: core, store: flaky)
-        assert {:error, {:store, _}} = Core.register("edge1", self(), core)
-        assert {:error, {:store, _}} = Core.events("edge1", [item(3, "ta")], core)
-      end)
+
+      log =
+        capture_log(fn ->
+          {:ok, _} = Core.start_link(name: core, store: flaky)
+          assert {:error, {:store, _}} = Core.register("edge1", self(), core)
+          assert {:error, {:store, _}} = Core.events("edge1", [item(3, "ta")], core)
+        end)
+
       assert log =~ "register refused"
       st = :sys.get_state(core)
       assert st.policy == nil
@@ -115,6 +158,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     {:ok, flaky} = Flaky.start_link(ctx.store)
     Flaky.mode(flaky, :starting)
     ctx = web(%{ctx | store: flaky})
+
     capture_log(fn ->
       c = client(ctx)
       for n <- 1..3, do: Client.publish(c, "s1", "tb", %{"type" => "note", "payload" => %{"n" => n}})
@@ -124,6 +168,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
       Flaky.mode(flaky, :ok)
       until(fn -> Client.status(c).up and Client.status(c).acked == 3 end)
     end)
+
     assert ns(flaky, "tb") == [1, 2, 3]
   end
 
@@ -155,7 +200,15 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     EdgeStore.applied_put(db, "k1", %{"status" => "started", "at" => 1})
     EdgeStore.close(db)
     me = self()
-    c = client(ctx, command_handler: fn cmd -> send(me, {:applied, cmd}); "ok" end)
+
+    c =
+      client(ctx,
+        command_handler: fn cmd ->
+          send(me, {:applied, cmd})
+          "ok"
+        end
+      )
+
     until(fn -> Client.status(c).up end)
     {:ok, "pending"} = Core.command("edge1", "k1", %{"op" => "abort"}, 60_000, ctx.core)
     until(fn -> Core.command_status("k1", ctx.core)["status"] == "unknown" end)
@@ -175,7 +228,15 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     ctx = web(ctx)
     me = self()
     path = Path.join(ctx.dir, "edge.db")
-    c = client(ctx, command_handler: fn _ -> send(me, :in_handler); receive(do: (:go -> "ok")) end)
+
+    c =
+      client(ctx,
+        command_handler: fn _ ->
+          send(me, :in_handler)
+          receive(do: (:go -> "ok"))
+        end
+      )
+
     until(fn -> Client.status(c).up end)
     {:ok, "pending"} = Core.command("edge1", "k9", %{"op" => "x"}, 60_000, ctx.core)
     assert_receive :in_handler, 2_000
@@ -204,12 +265,19 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     GenServer.stop(ctx.core)
     {:ok, _} = Core.start_link(name: ctx.core, store: ctx.store)
 
-    log = capture_log(fn ->
-      c = client(ctx)
-      until(fn -> st = Client.status(c); st.up and st.acked == 3 and st.outbox == 0 end)
-      assert Client.status(c).banner =~ "Core lost acked events (core ack 1 < edge ack 3; 0 not recoverable)"
-      GenServer.stop(c)
-    end)
+    log =
+      capture_log(fn ->
+        c = client(ctx)
+
+        until(fn ->
+          st = Client.status(c)
+          st.up and st.acked == 3 and st.outbox == 0
+        end)
+
+        assert Client.status(c).banner =~ "Core lost acked events (core ack 1 < edge ack 3; 0 not recoverable)"
+        GenServer.stop(c)
+      end)
+
     assert log =~ "CORE ACK WENT BACKWARDS"
     assert {:ok, "3"} = EventStore.meta_get(ctx.store, "edge_seq:edge1")
     # ids dedupe: re-sent rows did not duplicate what core still had

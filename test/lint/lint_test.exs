@@ -14,7 +14,12 @@ defmodule Polianka.LintTest do
     end
     """
 
-    assert [{:ledger_to_string, _, 2, _}, {:ledger_to_string, _, 3, _}, {:ledger_to_string, _, 4, _}, {:ledger_to_string, _, 5, _}] =
+    assert [
+             {:ledger_to_string, _, 2, _},
+             {:ledger_to_string, _, 3, _},
+             {:ledger_to_string, _, 4, _},
+             {:ledger_to_string, _, 5, _}
+           ] =
              Lint.scan_source(src, "fx.ex")
   end
 
@@ -49,7 +54,9 @@ defmodule Polianka.LintTest do
   end
 
   test "a local defp g/2 is a finding" do
-    src = "defmodule G do\n  defp g(m, k), do: m[k]\n  defp g(m, k) when is_map(m), do: m[k]\n  defp h(a, b), do: {a, b}\nend\n"
+    src =
+      "defmodule G do\n  defp g(m, k), do: m[k]\n  defp g(m, k) when is_map(m), do: m[k]\n  defp h(a, b), do: {a, b}\nend\n"
+
     assert [{:local_g, "fx.ex", 2, _}, {:local_g, "fx.ex", 3, _}] = Lint.scan_source(src, "fx.ex")
   end
 

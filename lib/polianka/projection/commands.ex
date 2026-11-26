@@ -7,8 +7,19 @@ defmodule Polianka.Projection.Commands do
   import Polianka.Projection.Util
   alias Polianka.Projection.Db
 
-  @rank %{"queued" => 0, "starting" => 1, "restarting" => 1, "held" => 1, "sent" => 2, "injected" => 3,
-          "delivered" => 3, "done" => 4, "failed" => 4, "expired" => 4, "cancelled" => 4}
+  @rank %{
+    "queued" => 0,
+    "starting" => 1,
+    "restarting" => 1,
+    "held" => 1,
+    "sent" => 2,
+    "injected" => 3,
+    "delivered" => 3,
+    "done" => 4,
+    "failed" => 4,
+    "expired" => 4,
+    "cancelled" => 4
+  }
 
   def rank(state), do: Map.get(@rank, state, 0)
 
@@ -18,9 +29,15 @@ defmodule Polianka.Projection.Commands do
     if truthy?(p["cmd_id"]) do
       {st, _} =
         Db.insert_ignore(st, "commands", %{
-          "id" => p["cmd_id"], "topic" => ev["topic"], "op" => p["op"], "target" => p["target"],
-          "actor" => p["actor"], "via" => p["via"], "state" => "queued",
-          "created_at" => ev["ts"], "updated_at" => ev["ts"]
+          "id" => p["cmd_id"],
+          "topic" => ev["topic"],
+          "op" => p["op"],
+          "target" => p["target"],
+          "actor" => p["actor"],
+          "via" => p["via"],
+          "state" => "queued",
+          "created_at" => ev["ts"],
+          "updated_at" => ev["ts"]
         })
 
       st

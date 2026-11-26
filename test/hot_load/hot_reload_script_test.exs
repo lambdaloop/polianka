@@ -13,7 +13,8 @@ defmodule Polianka.HotLoad.ScriptTest do
     {out, rc} =
       System.cmd("bash", ["scripts/hot-reload.sh", "--watch-seconds", "1", "--dry-run-watch", ev],
         env: [{"HOT_RELOAD_SIM_HEALTH", health}, {"HOT_RELOAD_WATCH_STEP", "0"}, {"HOT_RELOAD_LOG", log}],
-        stderr_to_stdout: true)
+        stderr_to_stdout: true
+      )
 
     {rc, out, File.read!(log)}
   end

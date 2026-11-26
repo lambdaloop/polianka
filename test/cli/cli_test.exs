@@ -28,7 +28,9 @@ defmodule Polianka.CLITest do
   end
 
   test "topic new creates a native topic on the given or default edge" do
-    assert {:print, "created topic t-my thing on e9 (manager s_m)" <> _} = CLI.run(["topic", "new", "my", "--host", "e9", "thing"], Api)
+    assert {:print, "created topic t-my thing on e9 (manager s_m)" <> _} =
+             CLI.run(["topic", "new", "my", "--host", "e9", "thing"], Api)
+
     assert {:print, "created topic t-x on " <> _} = CLI.run(["topic", "new", "x"], Api)
     assert {:error, "usage:" <> _} = CLI.run(["topic", "new"], Api)
   end
@@ -45,6 +47,7 @@ defmodule Polianka.CLITest do
     args=$(printf '%s' "$b64" | base64 -d)
     printf 'exec\\necho\\nGOT\\n%s\\n' "$args"
     """)
+
     File.chmod!(fake, 0o755)
     bin = Path.expand("bin/polianka")
     {out, 0} = System.cmd(bin, ["topic", "my topic"], env: [{"POLIANKA_RELEASE", fake}])

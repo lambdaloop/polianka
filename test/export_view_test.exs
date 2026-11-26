@@ -9,9 +9,13 @@ defmodule Polianka.ExportViewTest do
       %{"id" => "L-1", "type" => "fact", "text" => "Restart takes 74 s\nmore", "pinned" => 1},
       %{"id" => "L-2", "type" => "fact", "text" => "old", "status" => "superseded"}
     ],
-    "results" => [%{"id" => "r_1", "node" => "s1", "claim" => "p99 0.07 ms", "key" => 1, "created_at" => "2026-11-21T20:00:00Z"}],
+    "results" => [
+      %{"id" => "r_1", "node" => "s1", "claim" => "p99 0.07 ms", "key" => 1, "created_at" => "2026-11-21T20:00:00Z"}
+    ],
     "reports" => [%{"session" => "s1", "title" => "Spike", "result" => "all pass"}],
-    "report_blocks" => [%{"session" => "s1", "kind" => "text", "pos" => 1, "body" => ~s({"title":"Why","md":"because"})}]
+    "report_blocks" => [
+      %{"session" => "s1", "kind" => "text", "pos" => 1, "body" => ~s({"title":"Why","md":"because"})}
+    ]
   }
 
   defp rows(_topic, t), do: {:ok, Map.get(@tables, t, [])}
@@ -31,7 +35,12 @@ defmodule Polianka.ExportViewTest do
   @tag :tmp_dir
   test "appends are debounced into one render per topic", %{tmp_dir: dir} do
     me = self()
-    rows = fn topic, t -> (t == "topics" && send(me, {:rendered, topic})); rows(topic, t) end
+
+    rows = fn topic, t ->
+      t == "topics" && send(me, {:rendered, topic})
+      rows(topic, t)
+    end
+
     # A debounce far longer than the test: the timer never fires on its own, so the check is the
     # state (one pending timer for five appends), not wall-clock timing under suite load.
     {:ok, pid} = ExportView.start_link(name: :ev_test, dir: dir, subscribe: false, debounce_ms: 600_000, rows: rows)

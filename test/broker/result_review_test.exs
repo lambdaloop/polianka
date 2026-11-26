@@ -7,21 +7,65 @@ defmodule Polianka.Broker.ResultReviewTest do
 
   # a topic with one key result r1 (and its ledger result entry), built through the real projection
   defp proj(extra \\ []) do
-    result = %{"id" => "r1", "node" => "s1", "topic" => "t1", "claim" => "X is 3", "key" => true, "status" => "accepted",
-               "reviews" => [], "metrics" => %{}, "created_at" => @now, "updated_at" => @now}
-    le = %{"id" => "L1", "type" => "result", "text" => "X is 3", "status" => "active", "ts" => @now, "topic" => "t1",
-           "by" => %{"kind" => "agent", "node" => "s1"}, "links" => [%{"kind" => "result", "ref" => "r1"}], "tags" => [],
-           "fields" => %{"result" => "r1", "review_status" => "accepted"}}
-    evs = [%{"type" => "ledger.appended", "topic" => "t1", "node" => "s1", "payload" => %{"kind" => "entry", "entry" => le}},
-           %{"type" => "result.created", "topic" => "t1", "node" => "s1", "payload" => %{"result" => result, "post" => %{"id" => "p1"}}}] ++ extra
+    result = %{
+      "id" => "r1",
+      "node" => "s1",
+      "topic" => "t1",
+      "claim" => "X is 3",
+      "key" => true,
+      "status" => "accepted",
+      "reviews" => [],
+      "metrics" => %{},
+      "created_at" => @now,
+      "updated_at" => @now
+    }
+
+    le = %{
+      "id" => "L1",
+      "type" => "result",
+      "text" => "X is 3",
+      "status" => "active",
+      "ts" => @now,
+      "topic" => "t1",
+      "by" => %{"kind" => "agent", "node" => "s1"},
+      "links" => [%{"kind" => "result", "ref" => "r1"}],
+      "tags" => [],
+      "fields" => %{"result" => "r1", "review_status" => "accepted"}
+    }
+
+    evs =
+      [
+        %{
+          "type" => "ledger.appended",
+          "topic" => "t1",
+          "node" => "s1",
+          "payload" => %{"kind" => "entry", "entry" => le}
+        },
+        %{
+          "type" => "result.created",
+          "topic" => "t1",
+          "node" => "s1",
+          "payload" => %{"result" => result, "post" => %{"id" => "p1"}}
+        }
+      ] ++ extra
+
     Enum.reduce(evs, Projection.new(), &Projection.apply(&2, &1))
   end
 
   defp run(st, args, actor \\ "human") do
-    ResultReview.review(%{"op" => "review_result", "actor" => actor, "via" => "web", "args" => args}, &Projection.rows(st, &1), @now)
+    ResultReview.review(
+      %{"op" => "review_result", "actor" => actor, "via" => "web", "args" => args},
+      &Projection.rows(st, &1),
+      @now
+    )
   end
 
-  defp fold(st, evs), do: Enum.reduce(evs, st, fn e, s -> Projection.apply(s, %{"type" => e.type, "topic" => "t1", "node" => e.node, "payload" => e.payload, "ts" => @now}) end)
+  defp fold(st, evs),
+    do:
+      Enum.reduce(evs, st, fn e, s ->
+        Projection.apply(s, %{"type" => e.type, "topic" => "t1", "node" => e.node, "payload" => e.payload, "ts" => @now})
+      end)
+
   defp row(st, t, id), do: Enum.find(Projection.rows(st, t), &(&1["id"] == id))
 
   test "accept pins a ledger fact, records result.reviewed and tells the owner" do

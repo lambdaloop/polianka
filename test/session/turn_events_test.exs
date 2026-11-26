@@ -15,11 +15,13 @@ defmodule Polianka.Session.TurnEventsTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> status(id) == :idle end)
     :ok = Server.subscribe(id)
@@ -28,30 +30,55 @@ defmodule Polianka.Session.TurnEventsTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp push(h, ev), do: FakeHarness.push(h, Map.put(ev, "session_id", "fake-1"))
 
   defp turn_end(id) do
     receive do
       {:session_event, ^id, %{"ev" => e, "turn" => t}} when e in ~w(turn_done turn_failed turn_stopped) -> t
-    after 3_000 -> flunk("no turn end")
+    after
+      3_000 -> flunk("no turn end")
     end
   end
 
-  test "a user row with a command id says whether it opens the turn; Native turns it into turn.started (message read)", %{id: id, h: h} do
+  test "a user row with a command id says whether it opens the turn; Native turns it into turn.started (message read)",
+       %{id: id, h: h} do
     :ok = Server.send_message(id, "hold on", cmd_id: "cmd-first", actor: "human")
-    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "hold on", "cmd_id" => "cmd-first", "new_turn" => true} = first}, 2_000
+
+    assert_receive {:session_event, ^id,
+                    %{"ev" => "user", "text" => "hold on", "cmd_id" => "cmd-first", "new_turn" => true} = first},
+                   2_000
+
     :ok = Server.steer(id, "second", cmd_id: "cmd-steer", actor: "human")
     wait(fn -> reqs(h, "soft_interrupt") != [] end)
     [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
     push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "point" => "after_tool"})
-    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "second", "cmd_id" => "cmd-steer", "new_turn" => false} = steer}, 2_000
+
+    assert_receive {:session_event, ^id,
+                    %{"ev" => "user", "text" => "second", "cmd_id" => "cmd-steer", "new_turn" => false} = steer},
+                   2_000
+
     :ok = FakeHarness.release(h)
     wait(fn -> status(id) == :idle end)
 
@@ -73,7 +100,7 @@ defmodule Polianka.Session.TurnEventsTest do
     assert_receive {:session_event, ^id, %{"ev" => "queue_update", "steering" => []}}, 2_000
     :ok = FakeHarness.release(h)
     wait(fn -> status(id) == :idle end)
-    assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on"]
+    assert for(%{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on"]
   end
 
   test "J2: a steer not injected by the turn end is cancelled and sent as the next message", %{id: id, h: h} do
@@ -84,7 +111,7 @@ defmodule Polianka.Session.TurnEventsTest do
     :ok = FakeHarness.release(h)
     Polianka.TestWait.until(fn -> reqs(h, "cancel_soft_interrupts") != [] end)
     assert [%{"client_ids" => [^cid]}] = reqs(h, "cancel_soft_interrupts")
-    assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
+    assert for(%{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go right"}}, 2_000
   end
 
@@ -137,24 +164,55 @@ defmodule Polianka.Session.TurnEventsTest do
 
   test "J13/J14: model and thinking switches emit model_change", %{id: id, h: h} do
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+
     # the first served model reaches the session row silently (no transcript divider)
-    assert_receive {:session_event, ^id, %{"ev" => "model_change", "silent" => true, "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}}, 2_000
+    assert_receive {:session_event, ^id,
+                    %{
+                      "ev" => "model_change",
+                      "silent" => true,
+                      "model" => "anthropic/claude-sonnet-4-6",
+                      "level" => "low"
+                    }},
+                   2_000
+
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+
     # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
     # recorded or adopted value may have overwritten it since the last change)
-    assert_receive {:session_event, ^id, %{"ev" => "applied", "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}}, 2_000
+    assert_receive {:session_event, ^id,
+                    %{"ev" => "applied", "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}},
+                   2_000
+
     refute_receive {:session_event, ^id, %{"ev" => "model_change"}}, 300
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "low"})
-    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "anthropic/claude-opus-4-7", "model" => "anthropic/claude-opus-4-7"}}, 2_000
+
+    assert_receive {:session_event, ^id,
+                    %{
+                      "ev" => "model_change",
+                      "text" => "anthropic/claude-opus-4-7",
+                      "model" => "anthropic/claude-opus-4-7"
+                    }},
+                   2_000
+
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "high"})
-    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "thinking: high", "level" => "high"}}, 2_000
+
+    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "thinking: high", "level" => "high"}},
+                   2_000
   end
 
   test "J22: session info carries context usage from token_usage", %{id: id, h: h} do
     assert Server.info(id).context == nil
     :ok = Server.send_message(id, "hold on")
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-5"})
-    push(h, %{"ev" => "token_usage", "input" => 1000, "cache_read_input" => 9000, "cache_creation_input" => 0, "output" => 10})
+
+    push(h, %{
+      "ev" => "token_usage",
+      "input" => 1000,
+      "cache_read_input" => 9000,
+      "cache_creation_input" => 0,
+      "output" => 10
+    })
+
     wait(fn -> Server.info(id).context != nil end)
     assert %{"tokens" => 10_000, "contextWindow" => 200_000, "percent" => 5.0} = Server.info(id).context
     :ok = FakeHarness.release(h)
@@ -182,13 +240,20 @@ defmodule Polianka.Session.TurnEventsTest do
   end
 
   test "hub_session waits for jcode's history so a TUI prompt typed mid-turn counts", %{h: h} do
-    push(h, %{"ev" => "tool_call", "name" => "hub_session", "call_id" => "c1", "input" => %{"op" => "complete", "name" => "kid"}})
+    push(h, %{
+      "ev" => "tool_call",
+      "name" => "hub_session",
+      "call_id" => "c1",
+      "input" => %{"op" => "complete", "name" => "kid"}
+    })
+
     wait(fn -> reqs(h, "get_history") != [] end)
     [%{"id" => rid}] = reqs(h, "get_history")
     Process.sleep(100)
     assert reqs(h, "tool_result") == []
-    push(h, %{"ev" => "history", "reply_to" => rid,
-              "messages" => [%{"role" => "user", "content" => "mark stuff done"}]})
+
+    push(h, %{"ev" => "history", "reply_to" => rid, "messages" => [%{"role" => "user", "content" => "mark stuff done"}]})
+
     wait(fn -> Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == "c1")) end)
   end
 
@@ -203,8 +268,15 @@ defmodule Polianka.Session.TurnEventsTest do
     assert at >= (Map.get(d, :last_settled_at) || 0)
   end
 
-  defp hub_call(h, cid), do:
-    push(h, %{"ev" => "tool_call", "name" => "hub_session", "call_id" => cid, "input" => %{"op" => "complete", "name" => "kid"}})
+  defp hub_call(h, cid),
+    do:
+      push(h, %{
+        "ev" => "tool_call",
+        "name" => "hub_session",
+        "call_id" => cid,
+        "input" => %{"op" => "complete", "name" => "kid"}
+      })
+
   defp result?(h, cid), do: Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == cid))
 
   test "a get_history error reply releases the gated call", %{h: h} do

@@ -6,8 +6,11 @@ defmodule PoliankaWeb.TopicSettingsLive do
   alias PoliankaWeb.{ConfigRows, SessionModels}
   alias PoliankaWeb.HomeLive.Pages
 
-  @switches [{"auto_approve_starts", "Auto-approve session starts"}, {"auto_relaunch", "Relaunch crashed sessions automatically"},
-             {"llm_ranking", "Rank the ledger with the LLM"}]
+  @switches [
+    {"auto_approve_starts", "Auto-approve session starts"},
+    {"auto_relaunch", "Relaunch crashed sessions automatically"},
+    {"llm_ranking", "Rank the ledger with the LLM"}
+  ]
 
   @default_classes ~w(access upload publish data_delete)
   @max_hours 24 * 7
@@ -19,7 +22,11 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def delegation_patch(hours, spec, deploy, now \\ DateTime.utc_now()) do
     hours = hours |> max(1) |> min(@max_hours)
     classes = @default_classes ++ if(spec, do: ["build_spec"], else: []) ++ if(deploy, do: ["action"], else: [])
-    %{"classes" => classes, "until" => now |> DateTime.add(hours * 3600) |> DateTime.truncate(:second) |> DateTime.to_iso8601()}
+
+    %{
+      "classes" => classes,
+      "until" => now |> DateTime.add(hours * 3600) |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+    }
   end
 
   @doc "The live delegation (TS delegation.current): nil when never set, stopped or expired."
@@ -28,7 +35,12 @@ defmodule PoliankaWeb.TopicSettingsLive do
          {:ok, t, _} <- DateTime.from_iso8601(to_string(u)),
          :gt <- DateTime.compare(t, now) do
       classes = Enum.filter(d["classes"] || @default_classes, &is_binary/1)
-      %{until: u, until_hm: Calendar.strftime(t, "%a %H:%M"), extra: for(c <- classes, c not in @default_classes, do: @class_label[c] || c)}
+
+      %{
+        until: u,
+        until_hm: Calendar.strftime(t, "%a %H:%M"),
+        extra: for(c <- classes, c not in @default_classes, do: @class_label[c] || c)
+      }
     else
       _ -> nil
     end
@@ -44,24 +56,51 @@ defmodule PoliankaWeb.TopicSettingsLive do
   defp load(s) do
     s = Pages.assign_read(s, :row, :topic_settings_row, [s.assigns.tid], nil)
     s = Pages.assign_read(s, :grants, :table, [s.assigns.tid, "grants"], [])
-    assign(s, models: SessionModels.get(s.assigns.tid), global: SessionModels.get(nil), config: ConfigRows.rows(s.assigns.tid))
+
+    assign(s,
+      models: SessionModels.get(s.assigns.tid),
+      global: SessionModels.get(nil),
+      config: ConfigRows.rows(s.assigns.tid)
+    )
   end
 
   defp settings(nil), do: %{}
+
   defp settings(r) do
     case r["settings"] do
-      %{} = m -> m
-      b when is_binary(b) -> (case JSON.decode(b) do {:ok, %{} = m} -> m; _ -> %{} end)
-      _ -> %{}
+      %{} = m ->
+        m
+
+      b when is_binary(b) ->
+        case JSON.decode(b) do
+          {:ok, %{} = m} -> m
+          _ -> %{}
+        end
+
+      _ ->
+        %{}
     end
   end
 
-  defp say(s, r, ok), do: s |> assign(:flash_msg, case r do {:ok, _} -> ok; :ok -> ok; {:error, m} -> Pages.format_err(m) end) |> load()
+  defp say(s, r, ok),
+    do:
+      s
+      |> assign(
+        :flash_msg,
+        case r do
+          {:ok, _} -> ok
+          :ok -> ok
+          {:error, m} -> Pages.format_err(m)
+        end
+      )
+      |> load()
 
   @impl true
   def handle_event("toggle", %{"key" => k}, s) do
     on = settings(s.assigns.row)[k] == true
-    {:noreply, say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")}
+
+    {:noreply,
+     say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")}
   end
 
   def handle_event("models", params, s) do
@@ -70,7 +109,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
   end
 
   def handle_event("delegation", %{"stop" => _}, s),
-    do: {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")}
+    do:
+      {:noreply,
+       say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")}
 
   def handle_event("delegation", %{"hours" => h} = p, s), do: delegate(s, h, p)
 
@@ -78,11 +119,23 @@ defmodule PoliankaWeb.TopicSettingsLive do
     do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
 
   def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
-    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem_key: Pages.idem_key()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
+    do:
+      {:noreply,
+       say(
+         s,
+         Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem_key: Pages.idem_key()]]),
+         "The manager runs actions without a tap (#{unsup_label(w)})."
+       )}
 
   def handle_event("roots", %{"remove" => p}, s) do
     list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
-    {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root removed: #{p}.")}
+
+    {:noreply,
+     say(
+       s,
+       Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]),
+       "Project root removed: #{p}."
+     )}
   end
 
   def handle_event("roots", %{"path" => p}, s), do: add_root(s, p)
@@ -92,17 +145,28 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("revoke", %{"kind" => "delegation"}, s), do: handle_event("delegation", %{"stop" => "1"}, s)
 
   def handle_event("presence", %{"state" => st}, s),
-    do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem_key: Pages.idem_key()]]), "Presence: #{st}.")}
+    do:
+      {:noreply,
+       say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem_key: Pages.idem_key()]]), "Presence: #{st}.")}
 
-  def handle_event("archive", _, s), do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
-  def handle_event("unarchive", _, s), do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
+  def handle_event("archive", _, s),
+    do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
+
+  def handle_event("unarchive", _, s),
+    do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
 
   # 59 (TS delegation.py + /api/topics/{tid}/delegation): "Manager decides routine cards" for 1..168 h; spec/deploy opt-in; stop clears
   defp delegate(s, h, p) do
     case Integer.parse(to_string(h)) do
       {n, ""} when n in 1..@max_hours ->
         d = delegation_patch(n, on?(p["spec"]), on?(p["deploy"]))
-        {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, d, [idem_key: Pages.idem_key()]]), "Manager decides routine cards for #{n} h.")}
+
+        {:noreply,
+         say(
+           s,
+           Pages.action(:set_delegation, [s.assigns.tid, d, [idem_key: Pages.idem_key()]]),
+           "Manager decides routine cards for #{n} h."
+         )}
 
       _ ->
         {:noreply, assign(s, :flash_msg, "hours must be 1..#{@max_hours}")}
@@ -113,8 +177,16 @@ defmodule PoliankaWeb.TopicSettingsLive do
     at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 
     case Polianka.ProjectRoots.add(settings(s.assigns.row)["project_roots"], p, at) do
-      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root approved: #{String.trim(p)}.")}
-      {:error, m} -> {:noreply, assign(s, :flash_msg, m)}
+      {:ok, list} ->
+        {:noreply,
+         say(
+           s,
+           Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]),
+           "Project root approved: #{String.trim(p)}."
+         )}
+
+      {:error, m} ->
+        {:noreply, assign(s, :flash_msg, m)}
     end
   end
 
@@ -122,11 +194,17 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   @doc "Open wildcard `topic_action` grants (the manager may run any action without a tap), newest first, with a readable expiry."
   def unsupervised(rows, _now \\ DateTime.utc_now()) do
-    for r <- List.wrap(rows), is_map(r), to_string(Pages.g(r, :state)) == "open",
+    for r <- List.wrap(rows),
+        is_map(r),
+        to_string(Pages.g(r, :state)) == "open",
         to_string(Pages.g(r, :d12_class)) in ~w(topic_action project_action),
         "*" in List.wrap((Pages.g(r, :scope) || %{})["actions"]),
         into: [] do
-      %{policy: Pages.g(r, :policy_id), until: expiry_text(Pages.g(r, :expires_at)), created_at: to_string(Pages.g(r, :created_at))}
+      %{
+        policy: Pages.g(r, :policy_id),
+        until: expiry_text(Pages.g(r, :expires_at)),
+        created_at: to_string(Pages.g(r, :created_at))
+      }
     end
     |> Enum.sort_by(& &1.created_at, :desc)
   end
@@ -141,11 +219,19 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @impl true
   def render(assigns) do
     set = settings(assigns.row)
-    assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set),
-                      unsup: unsupervised(assigns[:grants]),
-                      access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
-                      roots: Polianka.ProjectRoots.paths(set),
-                      root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) -- Polianka.ProjectRoots.paths(set))
+
+    assigns =
+      assign(assigns,
+        set: set,
+        switches: @switches,
+        dg: delegation_current(set),
+        unsup: unsupervised(assigns[:grants]),
+        access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
+        roots: Polianka.ProjectRoots.paths(set),
+        root_hints:
+          Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) --
+            Polianka.ProjectRoots.paths(set)
+      )
 
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>

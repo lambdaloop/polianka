@@ -39,7 +39,13 @@ defmodule Polianka.Jcode.Daemon.Bridge do
 
   def wait_gone(stamped, deadline) do
     alive = for {p, st} <- stamped, start_time(p) == {:ok, st}, do: p
-    if alive != [] and Daemon.now() < deadline, do: (Process.sleep(50); wait_gone(stamped, deadline))
+
+    if alive != [] and Daemon.now() < deadline,
+      do:
+        (
+          Process.sleep(50)
+          wait_gone(stamped, deadline)
+        )
   end
 
   @doc "True when the recorded bridge pid still runs and is the same process (start time matches)."
@@ -77,8 +83,12 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   # the command name may itself contain ")": split at the last one
   def rsplit(_, stat) do
     case :binary.matches(stat, ")") do
-      [] -> :error
-      ms -> {pos, 1} = List.last(ms); [binary_part(stat, 0, pos), binary_part(stat, pos + 1, byte_size(stat) - pos - 1)]
+      [] ->
+        :error
+
+      ms ->
+        {pos, 1} = List.last(ms)
+        [binary_part(stat, 0, pos), binary_part(stat, pos + 1, byte_size(stat) - pos - 1)]
     end
   end
 
@@ -88,6 +98,7 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   """
   def listeners(sock, opts \\ []) do
     proc = opts[:proc] || "/proc"
+
     case listen_inodes(sock, proc) do
       [] -> []
       inodes -> socket_pids(MapSet.new(inodes), proc)
@@ -98,10 +109,15 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   def listen_inodes(sock, proc \\ "/proc") do
     case File.read(Path.join(proc, "net/unix")) do
       {:ok, txt} ->
-        for line <- tl(String.split(txt, "\n")), [_num, _ref, _proto, flags, _type, "01", inode, path] <-
+        for line <- tl(String.split(txt, "\n")),
+            [_num, _ref, _proto, flags, _type, "01", inode, path] <-
               [String.split(line, " ", trim: true, parts: 8) |> Enum.map(&String.trim/1)],
-            path == sock, listening_flags?(flags), do: inode
-      _ -> []
+            path == sock,
+            listening_flags?(flags),
+            do: inode
+
+      _ ->
+        []
     end
   end
 
@@ -114,12 +130,22 @@ defmodule Polianka.Jcode.Daemon.Bridge do
 
   def socket_pids(inodes, proc, pids \\ nil) do
     links = MapSet.new(inodes, &"socket:[#{&1}]")
-    for pid <- pids || (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
+
+    for pid <-
+          pids ||
+            (case File.ls(proc) do
+               {:ok, l} -> l
+               _ -> []
+             end),
+        String.match?(pid, ~r/^\d+$/),
         {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
-        Enum.any?(fds, fn fd -> case File.read_link(Path.join([proc, pid, "fd", fd])) do
-          {:ok, l} -> MapSet.member?(links, l)
-          _ -> false
-        end end), do: pid
+        Enum.any?(fds, fn fd ->
+          case File.read_link(Path.join([proc, pid, "fd", fd])) do
+            {:ok, l} -> MapSet.member?(links, l)
+            _ -> false
+          end
+        end),
+        do: pid
   end
 
   @doc "True when a pid outside our daemon's processes listens on the main socket (cheap: no /proc-wide scan in the normal case)."
@@ -132,10 +158,14 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   # seconds on a busy host, which used to sit on every spawn's connect path).
   def unowned_listeners(run, opts) do
     proc = opts[:proc] || "/proc"
+
     case listen_inodes(Daemon.paths(run).main, proc) do
-      [] -> []
+      [] ->
+        []
+
       inodes ->
         tree = own_tree(run, proc)
+
         if tree != [] and covered?(inodes, tree, proc) do
           []
         else
@@ -156,18 +186,33 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   end
 
   def descendants(_pid, _proc, depth) when depth > 6, do: []
+
   def descendants(pid, proc, depth) do
-    tasks = case Fs.ls(Path.join([proc, pid, "task"])) do {:ok, l} -> l; _ -> [] end
-    kids = for t <- tasks, {:ok, txt} <- [Fs.read(Path.join([proc, pid, "task", t, "children"]))], k <- String.split(txt), do: k
+    tasks =
+      case Fs.ls(Path.join([proc, pid, "task"])) do
+        {:ok, l} -> l
+        _ -> []
+      end
+
+    kids =
+      for t <- tasks,
+          {:ok, txt} <- [Fs.read(Path.join([proc, pid, "task", t, "children"]))],
+          k <- String.split(txt),
+          do: k
+
     kids = Enum.uniq(kids)
     kids ++ Enum.flat_map(kids, &descendants(&1, proc, depth + 1))
   end
 
   # every listening inode is held by a process of our tree
   def covered?(inodes, tree, proc) do
-    held = for pid <- tree, {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
-               fd <- fds, {:ok, "socket:[" <> rest} <- [Fs.read_link(Path.join([proc, pid, "fd", fd]))],
-               do: String.trim_trailing(rest, "]")
+    held =
+      for pid <- tree,
+          {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
+          fd <- fds,
+          {:ok, "socket:[" <> rest} <- [Fs.read_link(Path.join([proc, pid, "fd", fd]))],
+          do: String.trim_trailing(rest, "]")
+
     Enum.all?(inodes, &(&1 in held))
   end
 
@@ -180,14 +225,22 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   """
   def kill_ghosts(run, opts \\ []) do
     main = Daemon.paths(run).main
+
     case unowned_listeners(run, opts) do
-      [] -> []
+      [] ->
+        []
+
       ghosts ->
         ours = Procs.procs(run)
         want = "JCODE_RUNTIME_DIR=" <> run
         killed = term_kill(Procs.stamp(ghosts -- ours), &(want not in &1), opts[:term_ms] || 2000)
         lost = ours != [] and Procs.main_state(main) == :down
-        Logger.warning("daemon #{run}: killed ghost listeners #{inspect(killed)} on #{main}" <> if(lost, do: "; our server lost the path, killing it", else: ""))
+
+        Logger.warning(
+          "daemon #{run}: killed ghost listeners #{inspect(killed)} on #{main}" <>
+            if(lost, do: "; our server lost the path, killing it", else: "")
+        )
+
         if lost, do: Procs.kill_procs(run, "KILL")
         killed
     end

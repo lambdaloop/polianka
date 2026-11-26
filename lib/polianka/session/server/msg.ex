@@ -35,7 +35,9 @@ defmodule Polianka.Session.Server.Msg do
   def put_images(msg, nil), do: msg
 
   def put_images(msg, []), do: msg
-  def put_images(msg, imgs) when is_list(imgs), do: Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "images", imgs)
+
+  def put_images(msg, imgs) when is_list(imgs),
+    do: Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "images", imgs)
 
   def msg_text(%{"text" => t}), do: t
   def msg_text(t), do: t
@@ -53,11 +55,18 @@ defmodule Polianka.Session.Server.Msg do
 
   @doc "`[Lili · 2026-11-23 21:49Z]`: the marker the agent sees on every message Lili sends."
   def lili_header(at \\ nil) do
-    t = case at && DateTime.from_iso8601(at) do {:ok, dt, _} -> dt; _ -> DateTime.utc_now() end
+    t =
+      case at && DateTime.from_iso8601(at) do
+        {:ok, dt, _} -> dt
+        _ -> DateTime.utc_now()
+      end
+
     "[Lili · " <> Calendar.strftime(t, "%Y-%m-%d %H:%MZ") <> "]"
   end
 
-  def stamp_human(%{"actor" => a} = m) when a in ["human", "lili"], do: Map.put_new(m, "at", DateTime.utc_now() |> DateTime.to_iso8601())
+  def stamp_human(%{"actor" => a} = m) when a in ["human", "lili"],
+    do: Map.put_new(m, "at", DateTime.utc_now() |> DateTime.to_iso8601())
+
   def stamp_human(m), do: m
 
   # D1/F3: only what a person (or a session) wrote is worth sending again after a crash: system
@@ -76,6 +85,7 @@ defmodule Polianka.Session.Server.Msg do
 
   def inflight_ack(d, msg) do
     inflight = Map.get(d, :inflight, [])
+
     case Enum.find_index(inflight, &(&1 == msg)) do
       nil -> d
       i -> Map.put(d, :inflight, List.delete_at(inflight, i))
@@ -90,15 +100,30 @@ defmodule Polianka.Session.Server.Msg do
 
   def requeue_inputs(d) do
     inflight = Map.get(d, :inflight, [])
-    marked = Enum.map(inflight, fn m when is_map(m) -> Map.put(m, "recovered", true); t -> %{"text" => t, "recovered" => true} end)
+
+    marked =
+      Enum.map(inflight, fn
+        m when is_map(m) -> Map.put(m, "recovered", true)
+        t -> %{"text" => t, "recovered" => true}
+      end)
+
     # a resume note queued at connect stays first
     {lead, rest} = Enum.split_while(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
     d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, [])
+
     if inflight != [] do
       Metrics.event(d.id, :inputs_recovered, %{resent: length(inflight), delivered: 0})
       sample = Enum.map(inflight, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
       Logger.warning("session #{d.id}: #{length(inflight)} unacknowledged inputs sent again: #{inspect(sample)}")
-      Fanout.fanout(d, %{"ev" => "inputs_recovered", "resent" => length(inflight), "delivered" => 0, "how" => "unacked", "reason" => "not acknowledged", "texts" => sample})
+
+      Fanout.fanout(d, %{
+        "ev" => "inputs_recovered",
+        "resent" => length(inflight),
+        "delivered" => 0,
+        "how" => "unacked",
+        "reason" => "not acknowledged",
+        "texts" => sample
+      })
     else
       d
     end
@@ -108,16 +133,27 @@ defmodule Polianka.Session.Server.Msg do
   # per turn and text so a re-emit after restart dedups in core.
   def user_event(d, msg) do
     text = Polianka.ContextRef.strip(msg_text(msg))
+
     # H10: the command id keeps two identical texts sent in one turn as separate rows (a re-emit of the same command still dedups)
     cid = if is_map(msg) and is_binary(msg["cmd_id"]), do: msg["cmd_id"], else: ""
-    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text, 0, cid]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+
+    h =
+      :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text, 0, cid])
+      |> Base.encode16(case: :lower)
+      |> binary_part(0, 16)
+
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Polianka.Tools.HumanInput.note_send(Map.get(d, :own_sent, []), text))
     actor = if is_map(msg), do: msg["actor"]
     # A turn Lili started stays hers: notices and steers injected later don't take it over.
     turn_actor = if actor == "human" or Map.get(d, :turn_actor) == "human", do: "human", else: actor || "agent"
     d = d |> Map.put(:turn_actor, turn_actor) |> bump_seq()
-    d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
+
+    d =
+      if actor == "human",
+        do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}),
+        else: d
+
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
     ev = if is_map(msg) and is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
     Fanout.fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))

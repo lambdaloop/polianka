@@ -45,8 +45,17 @@ defmodule Polianka.SlowLog do
   require Logger
 
   @kinds [
-    :gate, :commit, :git, :turn_call, :topic_rows, :page_read,
-    :lv_mount, :lv_event, :lc_event, :runtime_msg, :root_call
+    :gate,
+    :commit,
+    :git,
+    :turn_call,
+    :topic_rows,
+    :page_read,
+    :lv_mount,
+    :lv_event,
+    :lc_event,
+    :runtime_msg,
+    :root_call
   ]
   @events %{
     [:polianka, :guard, :gate] => :gate,
@@ -61,8 +70,19 @@ defmodule Polianka.SlowLog do
     [:phoenix, :live_view, :handle_event, :stop] => :lv_event,
     [:phoenix, :live_component, :handle_event, :stop] => :lc_event
   }
-  @thresholds %{gate: 50, commit: 500, git: 2_000, turn_call: 1_000, topic_rows: 50, page_read: 200,
-                lv_mount: 200, lv_event: 200, lc_event: 200, runtime_msg: 1_000, root_call: 100}
+  @thresholds %{
+    gate: 50,
+    commit: 500,
+    git: 2_000,
+    turn_call: 1_000,
+    topic_rows: 50,
+    page_read: 200,
+    lv_mount: 200,
+    lv_event: 200,
+    lc_event: 200,
+    runtime_msg: 1_000,
+    root_call: 100
+  }
   @max_bytes 5 * 1024 * 1024
   @keep 2
 
@@ -104,29 +124,52 @@ defmodule Polianka.SlowLog do
     :persistent_term.put({__MODULE__, name}, ctx)
     hid = {__MODULE__, name}
     :telemetry.attach_many(hid, Map.keys(@events), &__MODULE__.handle_event/4, ctx)
-    size = case File.stat(file) do {:ok, %{size: s}} -> s; _ -> 0 end
-    {:ok, %State{file: file, size: size, max: opts[:max_bytes] || @max_bytes, keep: opts[:keep] || @keep, hid: hid, name: name}}
+
+    size =
+      case File.stat(file) do
+        {:ok, %{size: s}} -> s
+        _ -> 0
+      end
+
+    {:ok,
+     %State{
+       file: file,
+       size: size,
+       max: opts[:max_bytes] || @max_bytes,
+       keep: opts[:keep] || @keep,
+       hid: hid,
+       name: name
+     }}
   end
 
   @doc false
   def handle_event(event, meas, meta, %{counters: c, name: name, th: th}) do
     kind = Map.fetch!(@events, event)
-    ms = case meas do
-      %{ms: ms} when is_number(ms) -> ms
-      %{us: us} when is_number(us) -> us / 1000
-      %{duration: d} when is_integer(d) -> System.convert_time_unit(d, :native, :microsecond) / 1000
-      _ -> 0
-    end
+
+    ms =
+      case meas do
+        %{ms: ms} when is_number(ms) -> ms
+        %{us: us} when is_number(us) -> us / 1000
+        %{duration: d} when is_integer(d) -> System.convert_time_unit(d, :native, :microsecond) / 1000
+        _ -> 0
+      end
+
     if ms > th[kind] do
       :counters.add(c, index(kind), 1)
       GenServer.cast(name, {:slow, kind, ms, slim_meta(kind, meta)})
     end
+
     :ok
   end
 
   # LiveView metadata carries the whole socket: keep only what names the call
   defp slim_meta(kind, meta) when kind in [:lv_mount, :lv_event, :lc_event] and is_map(meta) do
-    view = case meta[:socket] do %{view: v} -> v; _ -> nil end
+    view =
+      case meta[:socket] do
+        %{view: v} -> v
+        _ -> nil
+      end
+
     %{view: view, event: meta[:event], component: meta[:component]}
     |> Map.reject(fn {_, v} -> is_nil(v) end)
   end
@@ -138,14 +181,24 @@ defmodule Polianka.SlowLog do
 
   @impl true
   def handle_cast({:slow, kind, ms, meta}, st) do
-    line = JSON.encode!(%{
-      at: DateTime.utc_now() |> DateTime.to_iso8601(), kind: kind, ms: Float.round(ms / 1, 1),
-      threshold_ms: :persistent_term.get({__MODULE__, st.name}).th[kind], meta: safe_meta(meta)
-    }) <> "\n"
+    line =
+      JSON.encode!(%{
+        at: DateTime.utc_now() |> DateTime.to_iso8601(),
+        kind: kind,
+        ms: Float.round(ms / 1, 1),
+        threshold_ms: :persistent_term.get({__MODULE__, st.name}).th[kind],
+        meta: safe_meta(meta)
+      }) <> "\n"
+
     st = maybe_rotate(st, byte_size(line))
+
     case Polianka.Persist.append(st.file, line) do
-      :ok -> {:noreply, %{st | size: st.size + byte_size(line)}}
-      {:error, e} -> Logger.warning("slow log: write failed: #{inspect(e)}"); {:noreply, st}
+      :ok ->
+        {:noreply, %{st | size: st.size + byte_size(line)}}
+
+      {:error, e} ->
+        Logger.warning("slow log: write failed: #{inspect(e)}")
+        {:noreply, st}
     end
   end
 

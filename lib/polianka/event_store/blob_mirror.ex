@@ -97,8 +97,12 @@ defmodule Polianka.EventStore.BlobMirror do
   defp list(src) do
     case File.ls(src) do
       {:ok, ds} ->
-        for d <- ds, byte_size(d) == 2, {:ok, fs} <- [File.ls(Path.join(src, d))],
-            f <- fs, not String.contains?(f, ".tmp"), do: Path.join(d, f)
+        for d <- ds,
+            byte_size(d) == 2,
+            {:ok, fs} <- [File.ls(Path.join(src, d))],
+            f <- fs,
+            not String.contains?(f, ".tmp"),
+            do: Path.join(d, f)
 
       _ ->
         []

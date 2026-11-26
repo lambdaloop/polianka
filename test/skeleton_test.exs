@@ -11,13 +11,20 @@ defmodule Polianka.SkeletonTest do
   end
 
   defp start_core do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        server: false, secret_key_base: String.duplicate("k", 64)))
+        server: false,
+        secret_key_base: String.duplicate("k", 64)
+      )
+    )
+
     # LiveView test files start a bare endpoint and may leave it running
     # (a supervisor ignores exit signals from non-parents: stop it synchronously)
     if pid = Process.whereis(PoliankaWeb.Endpoint), do: Supervisor.stop(pid)
     {:ok, _} = Supervisor.start_child(Polianka.Roles, Polianka.Core.Supervisor)
+
     on_exit(fn ->
       Supervisor.terminate_child(Polianka.Roles, Polianka.Core.Supervisor)
       Supervisor.delete_child(Polianka.Roles, Polianka.Core.Supervisor)
@@ -30,7 +37,11 @@ defmodule Polianka.SkeletonTest do
     # an abnormal stop: the process (a supervisor here) shuts its children down, then exits :crash
     spawn(fn -> catch_exit(GenServer.stop(pid, :crash, 5000)) end)
     assert_receive {:DOWN, ^ref, _, _, _}, 1000
-    Enum.find_value(1..50, fn _ -> Process.sleep(10); (p = whereis(name)) && p != pid && p end)
+
+    Enum.find_value(1..50, fn _ ->
+      Process.sleep(10)
+      (p = whereis(name)) && p != pid && p
+    end)
   end
 
   # Phoenix.PubSub registers its name on an ETS table, so find it as a bus child
@@ -103,18 +114,22 @@ defmodule Polianka.SkeletonTest do
     assert (e2 = Process.whereis(Polianka.Edge.Supervisor)) && e2 != edge
     assert Process.whereis(Polianka.Sessions)
   end
+
   test "role edge adds the worktree pools and build slots, and core the indexes" do
     cache = Path.join(System.tmp_dir!(), "pe-skel-cache-#{System.unique_integer([:positive])}")
     Application.put_env(:polianka, :cache_dir, cache)
+
     restart_edge = fn edge ->
       :ok = Supervisor.terminate_child(Polianka.Roles, Polianka.Edge.Supervisor)
       :ok = Supervisor.delete_child(Polianka.Roles, Polianka.Edge.Supervisor)
       {:ok, _} = Supervisor.start_child(Polianka.Roles, {Polianka.Edge.Supervisor, edge: edge})
     end
+
     on_exit(fn ->
       restart_edge.(false)
       Application.delete_env(:polianka, :cache_dir)
     end)
+
     restart_edge.(true)
     assert Process.whereis(Polianka.Worktrees)
     assert Process.whereis(Polianka.BuildSlots)
@@ -125,7 +140,14 @@ defmodule Polianka.SkeletonTest do
 
   test "role edge with a runtime config starts the edge runtime before the link, which gets its command handler" do
     Application.put_env(:polianka, :edge_runtime, root: "/tmp/pe-rt-unused")
-    Application.put_env(:polianka, :edge_link, db: "/tmp/pe-edge-unused.db", url: "ws://127.0.0.1:1/ws/edge", edge: "e", token: "t")
+
+    Application.put_env(:polianka, :edge_link,
+      db: "/tmp/pe-edge-unused.db",
+      url: "ws://127.0.0.1:1/ws/edge",
+      edge: "e",
+      token: "t"
+    )
+
     on_exit(fn ->
       Application.delete_env(:polianka, :edge_runtime)
       Application.delete_env(:polianka, :edge_link)

@@ -17,14 +17,42 @@ defmodule Polianka.Jcode.RealDaemonTest do
     home = Path.join(dir, "home")
     File.mkdir_p!(run)
     File.mkdir_p!(home)
-    on_exit(fn -> stop(run); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      stop(run)
+      File.rm_rf(dir)
+    end)
 
     assert {:ok, _} = Daemon.ensure(run: run, home: home, cwd: dir, jcode_bin: @bin, ping: true)
     assert Ping.run(run, 10_000) == :up
 
-    {:ok, s} = :gen_tcp.connect({:local, Daemon.paths(run).api}, 0, [:binary, active: false, packet: :line, buffer: 1_048_576], 5000)
-    hello = %{v: 1, id: 1, req: "hello", min_version: 1, max_version: 1, client: "polianka-elixir/test",
-              caps_wanted: ["ready", "lifetime", "idempotent_create", "msg_ids", "tool_timeouts", "call_ids_v2", "wake_ack", "event_seq"]}
+    {:ok, s} =
+      :gen_tcp.connect(
+        {:local, Daemon.paths(run).api},
+        0,
+        [:binary, active: false, packet: :line, buffer: 1_048_576],
+        5000
+      )
+
+    hello = %{
+      v: 1,
+      id: 1,
+      req: "hello",
+      min_version: 1,
+      max_version: 1,
+      client: "polianka-elixir/test",
+      caps_wanted: [
+        "ready",
+        "lifetime",
+        "idempotent_create",
+        "msg_ids",
+        "tool_timeouts",
+        "call_ids_v2",
+        "wake_ack",
+        "event_seq"
+      ]
+    }
+
     :ok = :gen_tcp.send(s, JSON.encode!(hello) <> "\n")
     {:ok, line} = :gen_tcp.recv(s, 0, 5000)
     ok = JSON.decode!(line)

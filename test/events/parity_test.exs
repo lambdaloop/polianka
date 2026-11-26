@@ -34,7 +34,14 @@ defmodule Polianka.Events.ParityTest do
     store = Polianka.EventStore
 
     {:ok, _} =
-      start_supervised({EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 5_000}, id: store)
+      start_supervised(
+        {EventStore,
+         path: Path.join(dir, "core.db"),
+         name: store,
+         segment_ms: :off,
+         disk_ms: :off,
+         backup_hour: :off,
+         lock_wait: 5_000}, id: store)
 
     old = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, store))
@@ -56,7 +63,18 @@ defmodule Polianka.Events.ParityTest do
 
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     cname = :"par_cl_#{System.unique_integer([:positive])}"
-    {:ok, cl} = Client.start_link(name: cname, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1", db: Path.join(dir, "edge.db"), ping_ms: 1_000, dead_ms: 10_000)
+
+    {:ok, cl} =
+      Client.start_link(
+        name: cname,
+        url: "ws://127.0.0.1:#{port}/ws/edge",
+        token: "tok1",
+        edge: "edge1",
+        db: Path.join(dir, "edge.db"),
+        ping_ms: 1_000,
+        dead_ms: 10_000
+      )
+
     Process.unlink(cl)
     on_exit(fn -> if Process.alive?(cl), do: GenServer.stop(cl) end)
     until(fn -> Client.status(cname).up end)
@@ -76,10 +94,12 @@ defmodule Polianka.Events.ParityTest do
     until(fn -> committed(store, "on", tag) >= n end, 60_000)
 
     edge = Polianka.Jcode.Daemon.edge_id()
-    {mism, per_topic} = Enum.reduce(0..7, {0, []}, fn k, {m, acc} ->
-      {d, line} = compare(store, tag, k, edge)
-      {m + d, [line | acc]}
-    end)
+
+    {mism, per_topic} =
+      Enum.reduce(0..7, {0, []}, fn k, {m, acc} ->
+        {d, line} = compare(store, tag, k, edge)
+        {m + d, [line | acc]}
+      end)
 
     File.mkdir_p!(Path.dirname(out))
     at = DateTime.to_iso8601(DateTime.utc_now())
@@ -127,9 +147,15 @@ defmodule Polianka.Events.ParityTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 end

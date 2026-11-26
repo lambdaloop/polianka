@@ -99,17 +99,29 @@ defmodule Polianka.Broker.Grants do
   match every topic, like a ledger policy without a topic scope.
   """
   def action_grants(topic, path \\ path()) do
-    for g <- list(path), f = g["fields"] || %{}, Polianka.Actions.Decl.action_grant_class?(f["d12_class"] || f["class"] || g["class"]),
+    for g <- list(path),
+        f = g["fields"] || %{},
+        Polianka.Actions.Decl.action_grant_class?(f["d12_class"] || f["class"] || g["class"]),
         g["topic"] in [nil, topic] do
-      %{"id" => g["id"] || g["grant"], "status" => nil, "source_by" => g["by"] || f["by"] || "human",
-        "fields" => f |> Map.put("role", "grant") |> Map.put("d12_class", f["d12_class"] || f["class"] || g["class"])}
+      %{
+        "id" => g["id"] || g["grant"],
+        "status" => nil,
+        "source_by" => g["by"] || f["by"] || "human",
+        "fields" => f |> Map.put("role", "grant") |> Map.put("d12_class", f["d12_class"] || f["class"] || g["class"])
+      }
     end
   end
 
   @doc "`grant.changed` created payload for a broker topic24 approval."
   def created_payload(attrs) do
     c = attrs["class"] || attrs["cls"]
-    scope = Map.merge(attrs["scope"] || %{}, Map.reject(%{"class" => c, "pattern" => attrs["pattern"], "topic" => attrs["topic"]}, fn {_, v} -> v == nil end))
+
+    scope =
+      Map.merge(
+        attrs["scope"] || %{},
+        Map.reject(%{"class" => c, "pattern" => attrs["pattern"], "topic" => attrs["topic"]}, fn {_, v} -> v == nil end)
+      )
+
     gid = attrs["grant"] || "gr_" <> (:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false))
 
     %{

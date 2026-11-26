@@ -15,7 +15,14 @@ defmodule Polianka.Projection.Proposals do
 
   def diff_stats(a, b) do
     {la, lb} = {lines(a), lines(b)}
-    m = List.myers_difference(la, lb) |> Enum.reduce(0, fn {:eq, x}, n -> n + length(x); _, n -> n end)
+
+    m =
+      List.myers_difference(la, lb)
+      |> Enum.reduce(0, fn
+        {:eq, x}, n -> n + length(x)
+        _, n -> n
+      end)
+
     %{"plus" => length(lb) - m, "minus" => length(la) - m}
   end
 
@@ -78,7 +85,16 @@ defmodule Polianka.Projection.Proposals do
       if Enum.any?(vers, &(&1["version"] == ver)) do
         st
       else
-        v = %{"version" => ver, "sha" => p["sha"], "body" => body, "ts" => ev["ts"], "at" => ev["received_at"], "changed" => [], "diff_stats" => %{}}
+        v = %{
+          "version" => ver,
+          "sha" => p["sha"],
+          "body" => body,
+          "ts" => ev["ts"],
+          "at" => ev["received_at"],
+          "changed" => [],
+          "diff_stats" => %{}
+        }
+
         vers = sort_vers(vers ++ [v])
 
         if row == nil,
@@ -120,7 +136,10 @@ defmodule Polianka.Projection.Proposals do
       changed = por(p["changed"], changed_fields(g(prev || %{}, "body"), body))
 
       stats =
-        por(p["diff_stats"], if(prev, do: %{"task" => diff_stats(g(Map.get(prev, "body", %{}), "task_md"), body["task_md"])}, else: %{}))
+        por(
+          p["diff_stats"],
+          if(prev, do: %{"task" => diff_stats(g(Map.get(prev, "body", %{}), "task_md"), body["task_md"])}, else: %{})
+        )
 
       sort_vers(
         vers ++
@@ -217,7 +236,10 @@ defmodule Polianka.Projection.Proposals do
     p = ev["payload"] || %{}
     ans = p["answer"]
     opt = if is_map(ans), do: ans["option"] || ans["id"], else: ans
-    row = is_binary(p["ask"]) && Db.first(st, "proposals", &(&1["ask"] == p["ask"] and &1["state"] == "open" and &1["kind"] == "session"))
+
+    row =
+      is_binary(p["ask"]) &&
+        Db.first(st, "proposals", &(&1["ask"] == p["ask"] and &1["state"] == "open" and &1["kind"] == "session"))
 
     if is_map(row) and opt == "edit",
       do: Db.update(st, "proposals", row["id"], %{"revising" => 1, "revising_at" => ev["received_at"] || ev["ts"]}),
@@ -235,12 +257,14 @@ defmodule Polianka.Projection.Proposals do
 
   defp ms(nil), do: nil
   defp ms(%DateTime{} = d), do: DateTime.to_unix(d, :millisecond)
+
   defp ms(s) when is_binary(s) do
     case DateTime.from_iso8601(s) do
       {:ok, d, _} -> DateTime.to_unix(d, :millisecond)
       _ -> nil
     end
   end
+
   defp ms(_), do: nil
 
   @doc "turn.ended wrapper tail (run after the core reducer)."
@@ -248,7 +272,10 @@ defmodule Polianka.Projection.Proposals do
     node = ev["node"]
 
     if truthy?(node),
-      do: Db.update_where(st, "proposals", &(&1["node"] == node and &1["kind"] == "session" and &1["revising"] == 1), %{"revising" => 0}),
+      do:
+        Db.update_where(st, "proposals", &(&1["node"] == node and &1["kind"] == "session" and &1["revising"] == 1), %{
+          "revising" => 0
+        }),
       else: st
   end
 end

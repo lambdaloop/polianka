@@ -20,7 +20,7 @@ defmodule Polianka.Tools.Hub.Inline do
   @doc "Validated tables from args (`table` single, `tables` list; at most 8). Raises ArgumentError."
   def tables(a) do
     out =
-      (if a["table"] != nil, do: [norm_table(a["table"], "table")], else: []) ++
+      if(a["table"] != nil, do: [norm_table(a["table"], "table")], else: []) ++
         case a["tables"] do
           nil -> []
           l when is_list(l) -> l |> Enum.with_index() |> Enum.map(fn {t, i} -> norm_table(t, "tables[#{i}]") end)
@@ -34,18 +34,27 @@ defmodule Polianka.Tools.Hub.Inline do
   defp norm_table(r, label) when is_map(r) do
     rows = r["rows"]
     unless is_list(rows), do: raise(ArgumentError, "#{label}.rows: an array of rows (arrays or objects)")
-    if length(rows) > @max_rows, do: raise(ArgumentError, "#{label}.rows: at most #{@max_rows} (write a CSV/parquet and attach it)")
+
+    if length(rows) > @max_rows,
+      do: raise(ArgumentError, "#{label}.rows: at most #{@max_rows} (write a CSV/parquet and attach it)")
 
     cols = norm_columns(r["columns"], rows, label)
 
     if length(cols) > @max_cols, do: raise(ArgumentError, "#{label}.columns: at most #{@max_cols}")
     names = Enum.map(cols, & &1["name"])
-    if d = names -- Enum.uniq(names) |> List.first(), do: raise(ArgumentError, "#{label}.columns: duplicate name #{inspect(d)}")
+
+    if d = (names -- Enum.uniq(names)) |> List.first(),
+      do: raise(ArgumentError, "#{label}.columns: duplicate name #{inspect(d)}")
+
     n = length(cols)
 
     rows = norm_rows(rows, names, n, label)
 
-    title = if r["title"] == nil, do: nil, else: r["title"] |> to_string() |> String.trim() |> String.slice(0, 200) |> nilify()
+    title =
+      if r["title"] == nil,
+        do: nil,
+        else: r["title"] |> to_string() |> String.trim() |> String.slice(0, 200) |> nilify()
+
     note = if r["note"] == nil, do: nil, else: r["note"] |> to_string() |> String.slice(0, 2000) |> nilify()
     %{"title" => title, "columns" => cols, "rows" => rows, "note" => note, "highlight" => r["highlight"] != false}
   end
@@ -92,13 +101,17 @@ defmodule Polianka.Tools.Hub.Inline do
   end
 
   defp col(%{"name" => name} = o, i) when is_binary(name) do
-    if String.trim(name) == "", do: raise(ArgumentError, "table.columns[#{i}]: a name or {name, unit?, format?, better?}")
+    if String.trim(name) == "",
+      do: raise(ArgumentError, "table.columns[#{i}]: a name or {name, unit?, format?, better?}")
+
     c = %{"name" => String.trim(name)}
     c = if o["unit"] not in [nil, ""], do: Map.put(c, "unit", o["unit"] |> to_string() |> String.slice(0, 20)), else: c
 
     c =
       if o["format"] not in [nil, ""] do
-        unless Regex.match?(@format, to_string(o["format"])), do: raise(ArgumentError, "table.columns[#{i}].format: one of .3f .1% .2e ,d .3g (got #{o["format"]})")
+        unless Regex.match?(@format, to_string(o["format"])),
+          do: raise(ArgumentError, "table.columns[#{i}].format: one of .3f .1% .2e ,d .3g (got #{o["format"]})")
+
         Map.put(c, "format", to_string(o["format"]))
       else
         c
@@ -128,6 +141,7 @@ defmodule Polianka.Tools.Hub.Inline do
   end
 
   defp csv_field(nil), do: ""
+
   defp csv_field(v) do
     s = to_string(v)
     if String.match?(s, ~r/[",\n\r]/), do: ~s("#{String.replace(s, "\"", "\"\"")}"), else: s
@@ -156,9 +170,29 @@ defmodule Polianka.Tools.Hub.Inline do
       name = "#{stem}-#{i}#{if t["title"], do: "-" <> slug(t["title"], 40), else: ""}.csv"
       data = csv(t)
       sha = store(data, "text/csv", opts)
-      meta = %{"title" => t["title"], "columns" => t["columns"], "total_rows" => length(t["rows"]), "note" => t["note"], "highlight" => t["highlight"]}
-      meta = if length(t["rows"]) <= @inline_rows and byte_size(JSON.encode!(t["rows"])) <= @inline_bytes, do: Map.put(meta, "rows", t["rows"]), else: meta
-      %{"blob" => "sha256:#{sha}", "kind" => "table", "mime" => "text/csv", "bytes" => byte_size(data), "caption" => t["title"], "name" => name, "meta" => %{"table" => meta}}
+
+      meta = %{
+        "title" => t["title"],
+        "columns" => t["columns"],
+        "total_rows" => length(t["rows"]),
+        "note" => t["note"],
+        "highlight" => t["highlight"]
+      }
+
+      meta =
+        if length(t["rows"]) <= @inline_rows and byte_size(JSON.encode!(t["rows"])) <= @inline_bytes,
+          do: Map.put(meta, "rows", t["rows"]),
+          else: meta
+
+      %{
+        "blob" => "sha256:#{sha}",
+        "kind" => "table",
+        "mime" => "text/csv",
+        "bytes" => byte_size(data),
+        "caption" => t["title"],
+        "name" => name,
+        "meta" => %{"table" => meta}
+      }
     end)
   end
 
@@ -190,14 +224,28 @@ defmodule Polianka.Tools.Hub.Inline do
         f = Regex.run(~r/^\s{0,3}(`{3,}|~{3,})/, ln)
 
         cond do
-          f && fence == nil -> {h, p, String.first(Enum.at(f, 1))}
-          f != nil and String.first(Enum.at(f, 1)) == fence and Regex.match?(~r/^\s{0,3}(`{3,}|~{3,})\s*$/, ln) -> {h, p, nil}
-          f || fence -> {h, p, fence}
+          f && fence == nil ->
+            {h, p, String.first(Enum.at(f, 1))}
+
+          f != nil and String.first(Enum.at(f, 1)) == fence and Regex.match?(~r/^\s{0,3}(`{3,}|~{3,})\s*$/, ln) ->
+            {h, p, nil}
+
+          f || fence ->
+            {h, p, fence}
+
           m = Regex.run(~r/^\s{0,3}(\#{1,6})\s+(.+?)\s*#*\s*$/, ln) ->
             [_, l, t] = m
-            {if(length(h) < 40, do: h ++ [%{"l" => String.length(l), "t" => t |> strip() |> String.slice(0, 120)}], else: h), p, fence}
-          String.trim(ln) != "" -> {h, p ++ [ln], fence}
-          true -> {h, p, fence}
+
+            {if(length(h) < 40,
+               do: h ++ [%{"l" => String.length(l), "t" => t |> strip() |> String.slice(0, 120)}],
+               else: h
+             ), p, fence}
+
+          String.trim(ln) != "" ->
+            {h, p ++ [ln], fence}
+
+          true ->
+            {h, p, fence}
         end
       end)
 
@@ -210,17 +258,33 @@ defmodule Polianka.Tools.Hub.Inline do
         if Regex.match?(~r/^\s*(\|[-: |]+\||[-*_]{3,}\s*$)/, ln) do
           {:cont, acc}
         else
-          s = ln |> String.replace(~r/^\s*([>*+-]|\d+\.)\s+/, "") |> String.replace(~r/^\|/, "") |> String.replace("|", " · ") |> strip()
+          s =
+            ln
+            |> String.replace(~r/^\s*([>*+-]|\d+\.)\s+/, "")
+            |> String.replace(~r/^\|/, "")
+            |> String.replace("|", " · ")
+            |> strip()
+
           acc = if s == "", do: acc, else: if(acc == "", do: s, else: acc <> "\n" <> s)
           if String.length(acc) > 320, do: {:halt, acc}, else: {:cont, acc}
         end
       end)
 
-    %{"title" => String.slice(t, 0, 200), "words" => words, "headings" => heads, "preview" => String.slice(preview, 0, 360)}
+    %{
+      "title" => String.slice(t, 0, 200),
+      "words" => words,
+      "headings" => heads,
+      "preview" => String.slice(preview, 0, 360)
+    }
   end
 
   defp strip(s),
-    do: s |> String.replace(~r/!\[([^\]]*)\]\([^)]*\)/, "\\1") |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1") |> String.replace(~r/[`*_~]+/, "") |> String.trim()
+    do:
+      s
+      |> String.replace(~r/!\[([^\]]*)\]\([^)]*\)/, "\\1")
+      |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1")
+      |> String.replace(~r/[`*_~]+/, "")
+      |> String.trim()
 
   @doc "Markdown attachments; `doc` keys versions by topic + slug (same title posted again is the next version)."
   def markdown_attachments(snips, stem, topic, opts \\ []) do
@@ -229,7 +293,10 @@ defmodule Polianka.Tools.Hub.Inline do
     |> Enum.map_reduce(MapSet.new(), fn {s, i}, used ->
       body = String.replace(s["body"], ~r/\r\n?/, "\n")
       body = if String.ends_with?(body, "\n"), do: body, else: body <> "\n"
-      body = if s["title"] && not Regex.match?(~r/^\s*#\s/, body), do: "# #{String.trim(s["title"])}\n\n" <> body, else: body
+
+      body =
+        if s["title"] && not Regex.match?(~r/^\s*#\s/, body), do: "# #{String.trim(s["title"])}\n\n" <> body, else: body
+
       meta = md_meta(body, s["title"])
       h = List.first(meta["headings"])
       base = slug(s["title"] || (h && h["l"] <= 2 && h["t"]) || "", 48)
@@ -239,8 +306,16 @@ defmodule Polianka.Tools.Hub.Inline do
       sha = store(body, "text/markdown", opts)
       doc = Path.join(["dev", "topics", to_string(topic), "notes", name])
       meta = Map.merge(meta, %{"doc" => doc, "path" => doc})
-      {%{"blob" => "sha256:#{sha}", "kind" => "markdown", "mime" => "text/markdown", "bytes" => byte_size(body), "caption" => meta["title"], "name" => name, "meta" => meta},
-       MapSet.put(used, base)}
+
+      {%{
+         "blob" => "sha256:#{sha}",
+         "kind" => "markdown",
+         "mime" => "text/markdown",
+         "bytes" => byte_size(body),
+         "caption" => meta["title"],
+         "name" => name,
+         "meta" => meta
+       }, MapSet.put(used, base)}
     end)
     |> elem(0)
   end
@@ -249,11 +324,19 @@ defmodule Polianka.Tools.Hub.Inline do
   def markdown_preview(atts) do
     atts
     |> Enum.filter(&(&1["kind"] == "markdown"))
-    |> Enum.map_join("\n\n", fn a -> "📝 #{a["meta"]["title"]} · #{a["meta"]["words"]} words\n#{a["meta"]["preview"]}" end)
+    |> Enum.map_join("\n\n", fn a ->
+      "📝 #{a["meta"]["title"]} · #{a["meta"]["words"]} words\n#{a["meta"]["preview"]}"
+    end)
   end
 
   defp slug(s, n) do
-    s |> to_string() |> String.downcase() |> :unicode.characters_to_nfkd_binary() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-") |> String.slice(0, n)
+    s
+    |> to_string()
+    |> String.downcase()
+    |> :unicode.characters_to_nfkd_binary()
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.trim("-")
+    |> String.slice(0, n)
   end
 
   defp store(data, mime, opts) do

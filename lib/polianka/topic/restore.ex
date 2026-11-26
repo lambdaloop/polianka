@@ -83,10 +83,18 @@ defmodule Polianka.Topic.Restore do
     v1 = read_checkpoint(st, st.topic)
 
     case {v2, v1} do
-      {{s2, %{v: 2} = t}, {s1, _}} when s2 >= s1 -> from_v2(st, tid, s2, t)
-      {{s2, %{v: 2} = t}, nil} -> from_v2(st, tid, s2, t)
-      {_, {s1, t}} -> {s1, t, if(is_map(t[:proj]), do: TableSync.import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
-      {_, nil} -> {0, %{}, Polianka.Projection.new_store(tid)}
+      {{s2, %{v: 2} = t}, {s1, _}} when s2 >= s1 ->
+        from_v2(st, tid, s2, t)
+
+      {{s2, %{v: 2} = t}, nil} ->
+        from_v2(st, tid, s2, t)
+
+      {_, {s1, t}} ->
+        {s1, t,
+         if(is_map(t[:proj]), do: TableSync.import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
+
+      {_, nil} ->
+        {0, %{}, Polianka.Projection.new_store(tid)}
     end
   end
 
@@ -102,8 +110,10 @@ defmodule Polianka.Topic.Restore do
       e -> throw({:store_unavailable, e})
     end
   end
+
   @doc "Checkpoint row of the projection of `topic` (the bare topic key is the one of vsn <= 3)."
   def ckpt_key(topic), do: "ckpt2:" <> topic
+
   defp replay(st, after_seq) do
     evs =
       case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 250) end) do
@@ -124,18 +134,30 @@ defmodule Polianka.Topic.Restore do
 
   def fold(ev, st) do
     Polianka.Core.Indexes.note(st.topic, [ev])
-    st = %{st | proj: TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq), commands: fold_command(st.commands, ev)}
+
+    st = %{
+      st
+      | proj: TableSync.fold(st, ev),
+        seq: max(st.seq, ev["seq"] || st.seq),
+        commands: fold_command(st.commands, ev)
+    }
 
     case ev do
-      %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
+      %{"origin" => "ext", "ext_seq" => n} when is_integer(n) ->
+        %{st | ingest: Ingest.note(st.ingest, n)}
+
       # a hello routes commands to the edge when it is native, otherwise the topic has no edge
       %{"type" => "topic.hello", "payload" => %{"host" => h} = p} ->
         if p["native"] == true,
           do: %{st | host: h, native: p["edge"] || h},
           else: %{st | host: h, native: nil}
+
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
-      %{"type" => "topic.deleted"} -> %{st | deleted: true}
-      _ -> st
+      %{"type" => "topic.deleted"} ->
+        %{st | deleted: true}
+
+      _ ->
+        st
     end
   end
 
@@ -155,9 +177,15 @@ defmodule Polianka.Topic.Restore do
 
   # the command log is the record: commands fold from command.created / command.result, and the delivery of a
   # command (input.delivered, control.applied, the user row that carries its id) is recorded on it
-  def fold_command(cmds, %{"type" => "input.delivered", "payload" => p}), do: put_delivered(cmds, p["cmd_id"] || p["cmd"], p)
-  def fold_command(cmds, %{"type" => "control.applied", "payload" => p}), do: put_delivered(cmds, p["cmd"], Map.put(p, "applied", true))
-  def fold_command(cmds, %{"type" => "user", "payload" => %{"cmd_id" => cid} = p}) when is_binary(cid), do: put_injected(cmds, cid, p)
+  def fold_command(cmds, %{"type" => "input.delivered", "payload" => p}),
+    do: put_delivered(cmds, p["cmd_id"] || p["cmd"], p)
+
+  def fold_command(cmds, %{"type" => "control.applied", "payload" => p}),
+    do: put_delivered(cmds, p["cmd"], Map.put(p, "applied", true))
+
+  def fold_command(cmds, %{"type" => "user", "payload" => %{"cmd_id" => cid} = p}) when is_binary(cid),
+    do: put_injected(cmds, cid, p)
+
   def fold_command(cmds, ev), do: Shadow.fold(cmds, ev)
 
   @waiting_hows ~w(queued restarting starting held)
@@ -171,7 +199,8 @@ defmodule Polianka.Topic.Restore do
           Map.put(cmds, cid, Map.put(c, "delivered", p))
         end
 
-      _ -> cmds
+      _ ->
+        cmds
     end
   end
 

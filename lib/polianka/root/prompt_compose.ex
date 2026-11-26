@@ -44,9 +44,12 @@ defmodule Polianka.Root.PromptCompose do
     lib = %{empty_library() | shipped: shipped}
 
     case Keyword.get(opts, :repo) do
-      nil -> lib
+      nil ->
+        lib
+
       repo ->
         pdir = Path.join([repo, "dev", "prompts"])
+
         Enum.reduce(walk(pdir), lib, fn id, l ->
           case read_md(pdir, id) do
             {:ok, t} -> add_folder(l, id, t)
@@ -58,8 +61,11 @@ defmodule Polianka.Root.PromptCompose do
 
   defp read_md(dir, id) do
     f = Path.join(dir, id <> ".md")
+
     case File.read(f) do
-      {:ok, t} -> {:ok, t}
+      {:ok, t} ->
+        {:ok, t}
+
       {:error, why} ->
         Logger.warning("prompt library: #{f} unreadable (#{:file.format_error(why)}); skipped")
         {:error, :file.format_error(why)}
@@ -86,7 +92,14 @@ defmodule Polianka.Root.PromptCompose do
           lib
         else
           sig = signature(opts)
-          if sig == sig0, do: (:atomics.put(at, 1, t); lib), else: load_cached(key, opts, t)
+
+          if sig == sig0,
+            do:
+              (
+                :atomics.put(at, 1, t)
+                lib
+              ),
+            else: load_cached(key, opts, t)
         end
 
       _ ->
@@ -113,6 +126,7 @@ defmodule Polianka.Root.PromptCompose do
 
     for d <- dirs, id <- walk(d) do
       f = Path.join(d, id <> ".md")
+
       case :file.read_file_info(f, [:raw, {:time, :posix}]) do
         {:ok, {:file_info, size, _, _, _, mtime, _, _, _, _, _, _, _, _}} -> {f, size, mtime}
         _ -> {f, nil, nil}
@@ -127,6 +141,7 @@ defmodule Polianka.Root.PromptCompose do
         |> Enum.flat_map(fn n ->
           r = if rel == "", do: n, else: "#{rel}/#{n}"
           full = Path.join(dir, r)
+
           cond do
             Fs.dir?(full) -> walk(dir, r)
             Fs.regular?(full) and String.ends_with?(n, ".md") -> [String.slice(r, 0..-4//1)]
@@ -143,7 +158,10 @@ defmodule Polianka.Root.PromptCompose do
   # ------------------------------------------------------------------ composition
   @doc "Ids of the polianka_role layers present in `files` (mode file for the mode's main role + role file)."
   def role_layer_ids(files, mode, role) do
-    ids = if mode && role == PromptKinds.default_child_role!(mode) && Map.has_key?(files, "modes/#{mode}"), do: ["modes/#{mode}"], else: []
+    ids =
+      if mode && role == PromptKinds.default_child_role!(mode) && Map.has_key?(files, "modes/#{mode}"),
+        do: ["modes/#{mode}"],
+        else: []
 
     cands =
       cond do
@@ -171,31 +189,49 @@ defmodule Polianka.Root.PromptCompose do
     task = if root?, do: nil, else: ext[:polianka_task]
 
     all = %{
-      "polianka_base" => base_text, "polianka_asks" => asks, "polianka_role" => role_text,
-      "polianka_overview" => if(root?, do: ext[:polianka_overview]), "polianka_ledger_card" => ext[:polianka_ledger_card],
-      "polianka_task" => task, "polianka_presence" => ext[:polianka_presence]
+      "polianka_base" => base_text,
+      "polianka_asks" => asks,
+      "polianka_role" => role_text,
+      "polianka_overview" => if(root?, do: ext[:polianka_overview]),
+      "polianka_ledger_card" => ext[:polianka_ledger_card],
+      "polianka_task" => task,
+      "polianka_presence" => ext[:polianka_presence]
     }
 
     sections = for k <- @section_order, (v = all[k]) not in [nil, ""], do: {k, v}
 
     bytes = byte_size(base_text <> role_text <> (task || ""))
-    warnings = lib.warnings ++ if(bytes > @oversize, do: ["prompt is #{round(bytes / 1024)} KB (> 40 KB): base+role+task"], else: [])
+
+    warnings =
+      lib.warnings ++
+        if(bytes > @oversize, do: ["prompt is #{round(bytes / 1024)} KB (> 40 KB): base+role+task"], else: [])
+
     record = prompt_record(inp, lib.shipped[sl_role], {layers, base_text, role_text, task}, {mode, role, bytes})
     %{sections: sections, record: record, warnings: warnings}
   end
 
   defp checked_role!(inp, root?, mode) do
-    role = cond do
-      root? -> "manager"
-      inp[:role] != nil -> PromptKinds.normalize_role!(inp[:role])
-      true -> PromptKinds.default_child_role!(mode)
-    end
+    role =
+      cond do
+        root? -> "manager"
+        inp[:role] != nil -> PromptKinds.normalize_role!(inp[:role])
+        true -> PromptKinds.default_child_role!(mode)
+      end
 
     if inp[:role] != nil and root? and PromptKinds.normalize_role!(inp[:role]) != "manager",
-      do: raise(PromptError.new("role_not_allowed", "role #{inp[:role]} is not allowed for the topic root (manager only)"))
+      do:
+        raise(
+          PromptError.new("role_not_allowed", "role #{inp[:role]} is not allowed for the topic root (manager only)")
+        )
 
     unless PromptKinds.role_allowed?(mode, role, root?),
-      do: raise(PromptError.new("role_not_allowed", "role #{role} is not allowed for a #{if root?, do: "root", else: "child"} in mode #{mode || "null"}"))
+      do:
+        raise(
+          PromptError.new(
+            "role_not_allowed",
+            "role #{role} is not allowed for a #{if root?, do: "root", else: "child"} in mode #{mode || "null"}"
+          )
+        )
 
     role
   end
@@ -213,21 +249,38 @@ defmodule Polianka.Root.PromptCompose do
     run = inp[:run]
 
     %{
-      "project" => topic.name, "topic_name" => topic.name, "topic_title" => topic[:title] || topic.name,
-      "session_name" => session.name, "parent_name" => parent_name, "depth" => inp.depth, "max_depth" => inp.max_depth,
-      "mode" => mode || "none (topic manager)", "role" => role,
-      "repo" => paths.repo, "dev" => dev,
-      "session_dir" => paths[:session_dir] || "#{dev}/sessions/#{if root?, do: present(topic[:dir]) || session.name, else: session.name}",
-      "cwd" => paths[:cwd] || paths.repo, "topic_dir" => "#{dev}/topics/#{tdir}",
-      "commit_policy" => inp[:commit_policy] || "current_branch", "access" => inp[:access] || "read-only",
-      "run_name" => run && run.name, "run_dir" => run && "#{dev}/treevee/#{run.name}",
-      "model" => inp.model, "thinking" => inp.thinking, "models" => inp[:models] || "(unknown: use the names Lili gives)",
+      "project" => topic.name,
+      "topic_name" => topic.name,
+      "topic_title" => topic[:title] || topic.name,
+      "session_name" => session.name,
+      "parent_name" => parent_name,
+      "depth" => inp.depth,
+      "max_depth" => inp.max_depth,
+      "mode" => mode || "none (topic manager)",
+      "role" => role,
+      "repo" => paths.repo,
+      "dev" => dev,
+      "session_dir" =>
+        paths[:session_dir] ||
+          "#{dev}/sessions/#{if root?, do: present(topic[:dir]) || session.name, else: session.name}",
+      "cwd" => paths[:cwd] || paths.repo,
+      "topic_dir" => "#{dev}/topics/#{tdir}",
+      "commit_policy" => inp[:commit_policy] || "current_branch",
+      "access" => inp[:access] || "read-only",
+      "run_name" => run && run.name,
+      "run_dir" => run && "#{dev}/treevee/#{run.name}",
+      "model" => inp.model,
+      "thinking" => inp.thinking,
+      "models" => inp[:models] || "(unknown: use the names Lili gives)",
       "identity_line" =>
         if(root?,
           do: "You are the manager of #{where}, on #{inp.model} · #{inp.thinking}.",
-          else: "You are **#{session.name}**, a #{mode} #{role} session (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
+          else:
+            "You are **#{session.name}**, a #{mode} #{role} session (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
         ),
-      "plan_fyi_jobs" => nn(pf[:jobs], 5), "plan_fyi_lines" => nn(pf[:lines], 300), "plan_fyi_spawns" => nn(pf[:spawns], 3),
+      "plan_fyi_jobs" => nn(pf[:jobs], 5),
+      "plan_fyi_lines" => nn(pf[:lines], 300),
+      "plan_fyi_spawns" => nn(pf[:spawns], 3),
       "plan_fyi_hours" => if(is_number(hours), do: "#{num(hours)} h", else: nn(hours, "an hour"))
     }
   end
@@ -235,7 +288,8 @@ defmodule Polianka.Root.PromptCompose do
   # layers accumulate in order through an agent-free reducer
   defp use_layer(f, layers, vars) do
     layer =
-      if f.src == "shipped", do: %{id: f.id, src: "shipped", version: f.version, sha256: f.sha256},
+      if f.src == "shipped",
+        do: %{id: f.id, src: "shipped", version: f.version, sha256: f.sha256},
         else: %{id: f.id, src: "folder", path: f.path, sha256: f.sha256}
 
     {String.trim_trailing(PromptFile.render!(f.body, vars, f.id)), layers ++ [layer]}
@@ -258,12 +312,20 @@ defmodule Polianka.Root.PromptCompose do
     {fb, layers} = folder_block(List.wrap(lib.folder["base"]), layers, vars)
     base_text = base_text <> fb
     sess = if root?, do: nil, else: lib.shipped["session"]
-    {base_text, layers} = if sess, do: (fn {t, l} -> {base_text <> "\n\n" <> t, l} end).(use_layer(sess, layers, vars)), else: {base_text, layers}
+
+    {base_text, layers} =
+      if sess,
+        do: (fn {t, l} -> {base_text <> "\n\n" <> t, l} end).(use_layer(sess, layers, vars)),
+        else: {base_text, layers}
+
     {asks, layers} = if f = lib.shipped["asks"], do: use_layer(f, layers, vars), else: {nil, layers}
 
     {sl_ids, sl_role} = role_layer_ids(lib.shipped, mode, role)
     if sl_role == nil, do: raise(PromptError.new("no_prompt_for", "no_prompt_for(#{mode || "null"},#{role})"))
-    role_ids = if root? and inp[:explore] && Map.has_key?(lib.shipped, "cycles"), do: sl_ids ++ ["cycles"], else: sl_ids
+
+    role_ids =
+      if (root? and inp[:explore]) && Map.has_key?(lib.shipped, "cycles"), do: sl_ids ++ ["cycles"], else: sl_ids
+
     {role_texts, layers} = use_all(Enum.map(role_ids, &lib.shipped[&1]), layers, vars)
     {pl_ids, _} = role_layer_ids(lib.folder, mode, role)
     {fr, layers} = folder_block(Enum.map(pl_ids, &lib.folder[&1]), layers, vars)
@@ -272,9 +334,13 @@ defmodule Polianka.Root.PromptCompose do
 
   defp prompt_record(inp, role_file, {layers, base_text, role_text, task}, {mode, role, bytes}) do
     folder_layers = Enum.filter(layers, &(&1.src == "folder"))
+
     label =
       "#{role_file.id}@v#{role_file.version}" <>
-        if(folder_layers == [], do: "", else: "+f:" <> String.slice(PromptFile.sha256hex(Enum.map_join(folder_layers, "\n", & &1.sha256)), 0, 6))
+        if(folder_layers == [],
+          do: "",
+          else: "+f:" <> String.slice(PromptFile.sha256hex(Enum.map_join(folder_layers, "\n", & &1.sha256)), 0, 6)
+        )
 
     %{
       schema: "polianka.prompt/1",

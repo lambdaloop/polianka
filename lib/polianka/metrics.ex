@@ -12,9 +12,11 @@ defmodule Polianka.Metrics do
   end
 
   def enable(on \\ true), do: :persistent_term.put({__MODULE__, :on}, on)
+
   defp put(row) do
     if :persistent_term.get({__MODULE__, :on}, false) and :ets.info(:pe_metrics, :size) < @cap,
-      do: :ets.insert(:pe_metrics, row), else: :ok
+      do: :ets.insert(:pe_metrics, row),
+      else: :ok
   end
 
   # :telemetry events are always emitted (cheap; no handler = no cost beyond an ETS lookup);
@@ -28,8 +30,13 @@ defmodule Polianka.Metrics do
     :telemetry.execute([:polianka, :session, :event], %{count: 1}, %{what: what})
     put({{:event, sid}, what, data, System.os_time(:millisecond)})
   end
-  def stream(sid, %{"ev" => ev} = e) when ev in ["text_delta"], do: put({{:text, sid}, e["text"], 0, System.os_time(:millisecond)})
-  def stream(sid, %{"ev" => ev} = e), do: put({{:ev, sid}, ev, Map.delete(e, "session_id"), System.os_time(:millisecond)})
+
+  def stream(sid, %{"ev" => ev} = e) when ev in ["text_delta"],
+    do: put({{:text, sid}, e["text"], 0, System.os_time(:millisecond)})
+
+  def stream(sid, %{"ev" => ev} = e),
+    do: put({{:ev, sid}, ev, Map.delete(e, "session_id"), System.os_time(:millisecond)})
+
   def stream(_, _), do: :ok
   def all(key), do: :ets.lookup(:pe_metrics, key)
   def gate_us(sid), do: for({_, _, us, _} <- all({:gate, sid}), do: us)
@@ -39,6 +46,7 @@ defmodule Polianka.Metrics do
 
   def pct(list, p) do
     s = Enum.sort(list)
+
     case s do
       [] -> nil
       _ -> Enum.at(s, min(length(s) - 1, trunc(Float.ceil(p / 100 * length(s))) - 1))

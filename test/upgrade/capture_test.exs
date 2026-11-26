@@ -20,7 +20,11 @@ defmodule Polianka.Upgrade.CaptureTest do
 
   defp write!(file, mod, pid) do
     state = pid |> :sys.get_state() |> scrub()
-    body = "# state of #{inspect(mod)} captured by mix upgrade.capture\n" <> inspect(state, limit: :infinity, printable_limit: :infinity, pretty: true) <> "\n"
+
+    body =
+      "# state of #{inspect(mod)} captured by mix upgrade.capture\n" <>
+        inspect(state, limit: :infinity, printable_limit: :infinity, pretty: true) <> "\n"
+
     File.mkdir_p!(@dir)
     File.write!(Path.join(@dir, file), body)
     assert {_, _} = Code.eval_string(body)
@@ -32,7 +36,12 @@ defmodule Polianka.Upgrade.CaptureTest do
   end
 
   test "Root.Server" do
-    pid = start_supervised!({Polianka.Root.Server, [dir: Fixtures.tmp_dir!("cap_root"), topic: "cap-root-#{System.unique_integer([:positive])}"]})
+    pid =
+      start_supervised!(
+        {Polianka.Root.Server,
+         [dir: Fixtures.tmp_dir!("cap_root"), topic: "cap-root-#{System.unique_integer([:positive])}"]}
+      )
+
     write!("root_server_v2.term", Polianka.Root.Server, pid)
   end
 end

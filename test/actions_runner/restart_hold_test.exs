@@ -18,12 +18,19 @@ defmodule Polianka.ActionsRestartHoldTest do
       note: fn sid, text, wake -> send(me, {:note, sid, text, wake}) end,
       manager_line: fn sid, text -> send(me, {:mgr, sid, text}) end,
       post: fn _, _ -> "p_1" end,
-      who: fn "s1" -> %{name: "worker-1", mode: "build"}; _ -> nil end,
+      who: fn
+        "s1" -> %{name: "worker-1", mode: "build"}
+        _ -> nil
+      end,
       restart_root: fn sid, why -> send(me, {:restart_root, sid, why}) end,
       env: fn -> [] end
     }
 
-    {:ok, pid} = Server.start_link([repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps] ++ opts)
+    {:ok, pid} =
+      Server.start_link(
+        [repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps] ++ opts
+      )
+
     pid
   end
 
@@ -52,7 +59,13 @@ defmodule Polianka.ActionsRestartHoldTest do
 
   test "B63: a good restart_root run relaunches the root once, hosts with it; a failed one does not", %{tmp_dir: dir} do
     hub(dir, %{
-      "deploy" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto", "restart_root" => true, "restart_hosts" => "all"},
+      "deploy" => %{
+        "run" => "echo {msg}",
+        "args" => %{"msg" => %{"pattern" => "[a-z]+"}},
+        "approve" => "auto",
+        "restart_root" => true,
+        "restart_hosts" => "all"
+      },
       "bad" => %{"run" => "false", "approve" => "auto", "restart_root" => true}
     })
 
@@ -61,14 +74,18 @@ defmodule Polianka.ActionsRestartHoldTest do
     wait_note("s1", ~r/deploy hi ✓/)
     assert_receive {:restart_root, "s1", "action deploy"}, 2_000
     refute_receive {:restart_root, _, _}, 100
-    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "session hosts restart once, with the root relaunch"
+
+    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~
+             "session hosts restart once, with the root relaunch"
 
     {:ok, _} = Server.request(s, "s1", %{"name" => "bad"})
     wait_note("s1", ~r/bad ✗/)
     refute_receive {:restart_root, _, _}, 100
   end
 
-  test "B68: a deploy approved during the root relaunch is held, survives the restart and runs after it", %{tmp_dir: dir} do
+  test "B68: a deploy approved during the root relaunch is held, survives the restart and runs after it", %{
+    tmp_dir: dir
+  } do
     hub(dir, %{
       "deploy" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto"},
       "ship" => %{"run" => "echo shipped", "approve" => "ask"}
@@ -78,7 +95,9 @@ defmodule Polianka.ActionsRestartHoldTest do
     Server.hold(s, true)
 
     # auto request during the relaunch: queued behind the restart, not started
-    assert {:ok, %{text: text, details: %{"queued" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"msg" => "one"}})
+    assert {:ok, %{text: text, details: %{"queued" => _}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"msg" => "one"}})
+
     assert text =~ "the root is restarting"
     assert wait_note("s1", ~r/root is restarting right now/) =~ "starts right after the restart"
     refute_receive {:mgr, _, _}, 50
@@ -99,7 +118,10 @@ defmodule Polianka.ActionsRestartHoldTest do
   end
 
   test "B68: a relaunch that did not happen releases the held run (hold false)", %{tmp_dir: dir} do
-    hub(dir, %{"deploy" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto"}})
+    hub(dir, %{
+      "deploy" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto"}
+    })
+
     s = start(dir)
     Server.hold(s, true)
     {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"msg" => "two"}})

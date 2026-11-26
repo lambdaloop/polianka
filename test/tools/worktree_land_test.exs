@@ -81,7 +81,10 @@ defmodule Polianka.Tools.WorktreeLandTest do
     File.mkdir_p!(Path.join(repo, "dev"))
     File.write!(Path.join(repo, "dev/note.txt"), "scratch\n")
     # the tree itself appears as untracked under dev/worktrees; the rest of the release status must not change
-    status = fn -> git!(repo, ["status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)dev/worktrees"]) end
+    status = fn ->
+      git!(repo, ["status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)dev/worktrees"])
+    end
+
     status_before = status.()
     head_before = git!(repo, ~w(rev-parse HEAD))
 

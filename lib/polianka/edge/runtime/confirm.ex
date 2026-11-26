@@ -15,14 +15,20 @@ defmodule Polianka.Edge.Runtime.Confirm do
 
   @doc "The `waiting` part of an accepted-but-queued reply: why it waits and until when (the message deadline)."
   def waiting(reason) do
-    until = DateTime.utc_now() |> DateTime.add(Polianka.Commands.Retry.deadline_ms("rpc"), :millisecond) |> DateTime.to_iso8601()
+    until =
+      DateTime.utc_now()
+      |> DateTime.add(Polianka.Commands.Retry.deadline_ms("rpc"), :millisecond)
+      |> DateTime.to_iso8601()
+
     %{"waiting" => %{"reason" => reason, "until" => until}}
   end
 
   @doc "input.delivered payload for an agent's command, or nil when there is nothing to confirm."
   def delivered(s, r, c, cid, how) do
     if s && is_binary(cid) && is_binary(r["message"]),
-      do: %{"node" => s["id"], "cmd_id" => cid, "via" => c["via"], "how" => how || "sent"} |> Map.reject(fn {_, v} -> is_nil(v) end)
+      do:
+        %{"node" => s["id"], "cmd_id" => cid, "via" => c["via"], "how" => how || "sent"}
+        |> Map.reject(fn {_, v} -> is_nil(v) end)
   end
 
   @doc "An answer that would create a standing grant (TS asks.ts:410)."
@@ -35,8 +41,12 @@ defmodule Polianka.Edge.Runtime.Confirm do
 
   @doc "Live sessions of the topic (not the manager) whose name the text mentions."
   def named_children(sessions, topic, mgr_id, text, live) do
-    for s <- sessions, s["topic"] == topic, s["id"] != mgr_id, s["status"] in live,
-        is_binary(s["name"]), String.length(s["name"]) >= 4,
+    for s <- sessions,
+        s["topic"] == topic,
+        s["id"] != mgr_id,
+        s["status"] in live,
+        is_binary(s["name"]),
+        String.length(s["name"]) >= 4,
         Regex.match?(~r/(^|[^\w-])#{Regex.escape(s["name"])}($|[^\w-])/iu, text),
         do: s["id"]
   end

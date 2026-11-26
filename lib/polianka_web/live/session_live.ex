@@ -21,7 +21,20 @@ defmodule PoliankaWeb.SessionLive do
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.SessionLive.Cards
-  alias PoliankaWeb.SessionLive.{Commands, Composer, Header, Load, Model, Panels, Pending, Refresh, Streaming, Transcript}
+
+  alias PoliankaWeb.SessionLive.{
+    Commands,
+    Composer,
+    Header,
+    Load,
+    Model,
+    Panels,
+    Pending,
+    Refresh,
+    Streaming,
+    Transcript
+  }
+
   import Data, only: [g: 2]
 
   @impl true
@@ -84,7 +97,8 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:pend_check, nid, idem}, socket), do: {:noreply, Pending.check(socket, nid, idem)}
 
   # the header's job count follows job events (sub-agents, bg tasks, watches) and a slow tick for age-based states
-  def handle_info(:jobs_refresh, socket), do: {:noreply, socket |> assign(:jobs_pending, false) |> Refresh.refresh_jobs()}
+  def handle_info(:jobs_refresh, socket),
+    do: {:noreply, socket |> assign(:jobs_pending, false) |> Refresh.refresh_jobs()}
 
   def handle_info(:jobs_tick, socket) do
     Process.send_after(self(), :jobs_tick, @jobs_tick_ms)

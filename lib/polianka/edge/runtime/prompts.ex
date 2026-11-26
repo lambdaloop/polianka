@@ -53,11 +53,20 @@ defmodule Polianka.Edge.Runtime.Prompts do
   """
   def compose(st, sid, opts \\ []) do
     alias Polianka.Root.{PromptCompose, PromptsRt}
-    dir = opts[:prompts_dir] || Polianka.Config.get(:prompts_dir) || raise(Polianka.Root.PromptError.new("no_prompts_dir", "no :prompts_dir configured"))
+
+    dir =
+      opts[:prompts_dir] || Polianka.Config.get(:prompts_dir) ||
+        raise(Polianka.Root.PromptError.new("no_prompts_dir", "no :prompts_dir configured"))
+
     repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
     lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
     c = PromptsRt.compose_for(st, lib, sid, Keyword.take(opts, [:read_task, :over]))
-    {:ok, c.sections |> Enum.reject(&(elem(&1, 1) in [nil, ""])) |> Enum.map(fn {k, v} -> "<#{k}>\n#{v}\n</#{k}>" end) |> Enum.join("\n\n"), c}
+
+    {:ok,
+     c.sections
+     |> Enum.reject(&(elem(&1, 1) in [nil, ""]))
+     |> Enum.map(fn {k, v} -> "<#{k}>\n#{v}\n</#{k}>" end)
+     |> Enum.join("\n\n"), c}
   rescue
     e in Polianka.Root.PromptError -> {:error, e}
   end
@@ -101,22 +110,35 @@ defmodule Polianka.Edge.Runtime.Prompts do
     spawn = if is_map(spawn), do: spawn, else: %{}
     scratch = opts[:scratch] || "dev/sessions/#{name}"
     str = fn v -> if is_binary(v), do: v, else: JSON.encode!(v) end
-    done = case spawn["done_when"] do
-      l when is_list(l) and l != [] -> ["## Done when" | Enum.map(l, &"- #{str.(&1)}")] |> Enum.join("\n")
-      v when v in [nil, "", []] -> nil
-      v -> "## Done when\n" <> str.(v)
-    end
-    dnt = if opts[:role] == "reviewer",
-      do: "## do_not_trust\n" <> ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
-            "The reviewed work's own report, captions and claims: check the artifacts yourself.")
-    wt = cond do
-      is_binary(opts[:branch]) and is_binary(opts[:cwd]) ->
-        "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`, a tree of the repo `#{opts[:repo] || "?"}`: edit, test and commit there (do not create another worktree)."
-      is_binary(opts[:repo]) and is_binary(opts[:cwd]) ->
-        "## Checkout\nNo checkout: this session has no worktree and edits nothing in the repo. Its folder is `#{opts[:cwd]}` (write your files there); the repo `#{opts[:repo]}` is read only."
-      true -> nil
-    end
+
+    done =
+      case spawn["done_when"] do
+        l when is_list(l) and l != [] -> ["## Done when" | Enum.map(l, &"- #{str.(&1)}")] |> Enum.join("\n")
+        v when v in [nil, "", []] -> nil
+        v -> "## Done when\n" <> str.(v)
+      end
+
+    dnt =
+      if opts[:role] == "reviewer",
+        do:
+          "## do_not_trust\n" <>
+            ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
+               "The reviewed work's own report, captions and claims: check the artifacts yourself.")
+
+    wt =
+      cond do
+        is_binary(opts[:branch]) and is_binary(opts[:cwd]) ->
+          "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`, a tree of the repo `#{opts[:repo] || "?"}`: edit, test and commit there (do not create another worktree)."
+
+        is_binary(opts[:repo]) and is_binary(opts[:cwd]) ->
+          "## Checkout\nNo checkout: this session has no worktree and edits nothing in the repo. Its folder is `#{opts[:cwd]}` (write your files there); the repo `#{opts[:repo]}` is read only."
+
+        true ->
+          nil
+      end
+
     ledger = if opts[:ledger] not in [nil, ""], do: "## Relevant ledger entries\n" <> opts[:ledger]
+
     [
       "# Task card — #{name}",
       spawn["task"] not in [nil, ""] && "## Task\n" <> str.(spawn["task"]),
@@ -125,7 +147,8 @@ defmodule Polianka.Edge.Runtime.Prompts do
       spawn["access"] not in [nil, ""] && "## Access\n" <> str.(spawn["access"]),
       dnt,
       "## When finished\nMake sure your report has its result line (report_update), then call contact_parent with reason \"done\" and stop. report.json is derived from your report; write #{scratch}/report.json yourself only if your role asks for fields the report lacks.#{if done != nil, do: "\nBefore that, close each Done when item you met: report_update set on id now with done_when items {text, need, state: done, evidence} (a claim id, commit sha or job id), or state dropped with a note. The page ticks only items you close."}",
-      wt, ledger
+      wt,
+      ledger
     ]
     |> Enum.filter(&is_binary/1)
     |> Enum.join("\n\n")
@@ -138,6 +161,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
   """
   def answer_text(args) do
     ask = args["ask"] || "?"
+
     body =
       cond do
         is_binary(args["option"]) -> "Lili chose #{args["option"]}"
@@ -154,14 +178,28 @@ defmodule Polianka.Edge.Runtime.Prompts do
   @doc "Lili's delegate request for the topic manager (TS root.ts delegateText)."
   def delegate_text(%{task: task} = r) do
     quoted = task |> String.split("\n") |> Enum.map_join("\n", &("> " <> &1))
-    req = "Requested: mode #{r.mode} · name #{r[:name] || "(pick one)"} · model #{r[:model] || "default"} · thinking #{r[:thinking] || "default"}."
-    args = ~s(mode:"#{r.mode}") <> if(r[:name], do: ~s(, name:"#{r.name}"), else: "") <>
-      if(r[:model], do: ~s(, model:"#{r.model}"), else: "") <> if(r[:thinking], do: ~s(, thinking:"#{r.thinking}"), else: "")
-    Enum.join([
-      "[polianka delegate] Lili asks you to delegate this task (from the #{r[:via] || "web"}):", "", quoted, "", req,
-      "Do this now: write a good task card (goal, context/links, done criteria, budget, write paths if known, first step) and call hub_spawn with #{args} and that card as the task (pick a readable slug name if none was given).",
-      "If it duplicates a live session, send it there with hub_send instead and say so. Don't do the work yourself.",
-      "Then reply in one or two lines with hub_note: the session name, its mode and model, and its first step."
-    ], "\n")
+
+    req =
+      "Requested: mode #{r.mode} · name #{r[:name] || "(pick one)"} · model #{r[:model] || "default"} · thinking #{r[:thinking] || "default"}."
+
+    args =
+      ~s(mode:"#{r.mode}") <>
+        if(r[:name], do: ~s(, name:"#{r.name}"), else: "") <>
+        if(r[:model], do: ~s(, model:"#{r.model}"), else: "") <>
+        if(r[:thinking], do: ~s(, thinking:"#{r.thinking}"), else: "")
+
+    Enum.join(
+      [
+        "[polianka delegate] Lili asks you to delegate this task (from the #{r[:via] || "web"}):",
+        "",
+        quoted,
+        "",
+        req,
+        "Do this now: write a good task card (goal, context/links, done criteria, budget, write paths if known, first step) and call hub_spawn with #{args} and that card as the task (pick a readable slug name if none was given).",
+        "If it duplicates a live session, send it there with hub_send instead and say so. Don't do the work yourself.",
+        "Then reply in one or two lines with hub_note: the session name, its mode and model, and its first step."
+      ],
+      "\n"
+    )
   end
 end

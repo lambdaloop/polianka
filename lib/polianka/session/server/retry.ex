@@ -40,6 +40,7 @@ defmodule Polianka.Session.Server.Retry do
         a when is_atom(a) and a != nil -> Atom.to_string(a)
         other -> inspect(other, limit: 8)
       end
+
     if String.length(t) > 200, do: String.slice(t, 0, 199) <> "…", else: t
   end
 
@@ -54,23 +55,30 @@ defmodule Polianka.Session.Server.Retry do
         if n == 0 and transient_connect?(d),
           do: {:retry, Polianka.Config.get(:test_session_connect_retry_ms)},
           else: {:retry, errored_delay(n)}
-      why -> {:stop, why}
+
+      why ->
+        {:stop, why}
     end
   end
 
   @doc false
   # exponential backoff from :test_session_errored_retry_ms (30 s) to
   # :test_session_errored_retry_max_ms (30 min), +-20 % jitter
-  def errored_delay(n, base \\ Polianka.Config.get(:test_session_errored_retry_ms),
-                    cap \\ Polianka.Config.get(:test_session_errored_retry_max_ms)) do
+  def errored_delay(
+        n,
+        base \\ Polianka.Config.get(:test_session_errored_retry_ms),
+        cap \\ Polianka.Config.get(:test_session_errored_retry_max_ms)
+      ) do
     raw = min(base * Integer.pow(2, min(n, 20)), cap)
     min(max(round(raw * (0.8 + :rand.uniform() * 0.4)), 1), cap)
   end
 
   def permanent_cause(%{why: {:attach_failed, _}}), do: "attach_failed"
   def permanent_cause(%{why: {:no_tool_gate, _}}), do: "no_tool_gate"
+
   def permanent_cause(d) do
     bin = H.binary(d.jcode_bin)
+
     cond do
       sandbox_refused?(d.role, d.sandbox) -> "sandbox_required"
       not is_binary(bin) or not executable?(bin) -> "missing_binary"

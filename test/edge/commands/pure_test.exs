@@ -3,7 +3,9 @@ defmodule Polianka.Edge.CommandsPureTest do
   alias Polianka.Edge.Commands.{Autonomy, Message, Model}
 
   test "message normalize finds the rpc and stamps a human abort" do
-    assert {%{"type" => "prompt", "message" => "hi"}, "c1"} = Message.normalize(%{"id" => "c1", "rpc" => %{"type" => "prompt", "message" => "hi"}}, 5)
+    assert {%{"type" => "prompt", "message" => "hi"}, "c1"} =
+             Message.normalize(%{"id" => "c1", "rpc" => %{"type" => "prompt", "message" => "hi"}}, 5)
+
     {r, "c2"} = Message.normalize(%{"cmd_id" => "c2", "via" => "web", "args" => %{"type" => "abort"}}, 7)
     assert r["stopped_by"] == %{"by" => "lili", "via" => "web", "at" => 7, "cmd" => "c2"}
     {r, _} = Message.normalize(%{"actor" => "agent", "rpc" => %{"type" => "abort"}}, 7)
@@ -13,7 +15,11 @@ defmodule Polianka.Edge.CommandsPureTest do
   end
 
   test "model request" do
-    assert Model.request("set_model", %{"args" => %{"a" => 1}, "model" => "m"}) == %{"a" => 1, "model" => "m", "type" => "set_model"}
+    assert Model.request("set_model", %{"args" => %{"a" => 1}, "model" => "m"}) == %{
+             "a" => 1,
+             "model" => "m",
+             "type" => "set_model"
+           }
   end
 
   test "autonomy plan" do
@@ -24,8 +30,11 @@ defmodule Polianka.Edge.CommandsPureTest do
   end
 
   test "autonomy session events add control.applied only for hold" do
-    assert [{"session.status", _}, {"autonomy.changed", %{"to" => "ask"}}] = Autonomy.session_events(%{}, "s", nil, "ask", "ask")
-    assert [_, _, {"control.applied", %{"op" => "hold", "affected" => ["s"]}}] = Autonomy.session_events(%{"id" => "c"}, "s", nil, "hold", "hold")
+    assert [{"session.status", _}, {"autonomy.changed", %{"to" => "ask"}}] =
+             Autonomy.session_events(%{}, "s", nil, "ask", "ask")
+
+    assert [_, _, {"control.applied", %{"op" => "hold", "affected" => ["s"]}}] =
+             Autonomy.session_events(%{"id" => "c"}, "s", nil, "hold", "hold")
   end
 
   test "autonomy per-topic slices round-trip over the legacy blob" do
@@ -36,7 +45,9 @@ defmodule Polianka.Edge.CommandsPureTest do
     slices = Map.new(Autonomy.topics(auto), &{&1, Autonomy.slice(auto, &1)})
     assert Autonomy.merge(%{}, slices) == auto
     # a slice wins over a stale blob
-    assert %{"topics" => %{"a" => "ask"}} = Autonomy.merge(%{"topics" => %{"a" => "hold"}}, %{"a" => %{"level" => "ask"}})
+    assert %{"topics" => %{"a" => "ask"}} =
+             Autonomy.merge(%{"topics" => %{"a" => "hold"}}, %{"a" => %{"level" => "ask"}})
+
     assert Autonomy.key("a") == "autonomy:a"
   end
 end

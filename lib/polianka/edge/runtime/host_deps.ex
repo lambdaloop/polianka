@@ -89,6 +89,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
          pid when is_pid(pid) <- Polianka.Locality.root_server(t) do
       needs = Regex.match?(~r/fail|reject|not run|error|denied|timed out/i, to_string(text))
       key = "line:#{sid}:" <> (:crypto.hash(:sha, to_string(text)) |> Base.encode16(case: :lower) |> binary_part(0, 8))
+
       try do
         Polianka.Root.Server.line(pid, key, text, needs)
       catch

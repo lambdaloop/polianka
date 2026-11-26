@@ -43,7 +43,13 @@ defmodule PoliankaWeb.ReadTest do
 
   test "topic sessions carry their latest post/result takeaway", c do
     ev =
-      Fixtures.ev(c.child, "post.created", %{"id" => "p_last", "node" => c.child, "takeaway" => "Latest news", "text" => "x", "level" => "info"})
+      Fixtures.ev(c.child, "post.created", %{
+        "id" => "p_last",
+        "node" => c.child,
+        "takeaway" => "Latest news",
+        "text" => "x",
+        "level" => "info"
+      })
       |> Map.put("takeaway", "Latest news\nmore")
 
     {:ok, _} = Read.topic(c.topic)
@@ -74,7 +80,9 @@ defmodule PoliankaWeb.ReadTest do
   end
 
   test "media, feed kinds, result node_name, report title", c do
-    assert {:ok, [%{"name" => "plot.png", "mime" => "image/png", "url" => "/blob/" <> _, "result_id" => rid}]} = Read.media(c.topic)
+    assert {:ok, [%{"name" => "plot.png", "mime" => "image/png", "url" => "/blob/" <> _, "result_id" => rid}]} =
+             Read.media(c.topic)
+
     assert rid == c.result
     assert {:ok, %{items: items}} = Read.feed(c.topic)
     assert Enum.any?(items, &(&1["kind"] == "result" and &1["claim"] == "It works"))
@@ -108,7 +116,6 @@ defmodule PoliankaWeb.ReadTest do
       :sys.resume(store)
     end
   end
-
 
   test "J62: a runtime_info push marks the session's catalog stale, at most every 5 s" do
     nid = "j62-#{System.unique_integer([:positive])}"

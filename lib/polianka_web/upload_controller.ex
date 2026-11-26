@@ -4,7 +4,21 @@ defmodule PoliankaWeb.UploadController do
   alias PoliankaWeb.Uploads
 
   def create(conn, p) do
-    n = case p["bytes"] do i when is_integer(i) -> i; s when is_binary(s) -> (case Integer.parse(s) do {i, ""} -> i; _ -> 0 end); _ -> 0 end
+    n =
+      case p["bytes"] do
+        i when is_integer(i) ->
+          i
+
+        s when is_binary(s) ->
+          case Integer.parse(s) do
+            {i, ""} -> i
+            _ -> 0
+          end
+
+        _ ->
+          0
+      end
+
     sha = String.downcase(to_string(p["sha256"] || ""))
 
     case Uploads.offer(sha, n, p["mime"], p["name"]) do
@@ -38,9 +52,14 @@ defmodule PoliankaWeb.UploadController do
 
   defp read_all(conn, acc) do
     case Plug.Conn.read_body(conn, length: Uploads.max_chunk() + 1) do
-      {:ok, d, conn} -> if byte_size(acc) + byte_size(d) > Uploads.max_chunk(), do: :too_large, else: {:ok, acc <> d, conn}
-      {:more, _, _} -> :too_large
-      {:error, _} -> {:ok, acc, conn}
+      {:ok, d, conn} ->
+        if byte_size(acc) + byte_size(d) > Uploads.max_chunk(), do: :too_large, else: {:ok, acc <> d, conn}
+
+      {:more, _, _} ->
+        :too_large
+
+      {:error, _} ->
+        {:ok, acc, conn}
     end
   end
 

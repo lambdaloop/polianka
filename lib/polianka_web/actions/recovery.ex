@@ -7,7 +7,9 @@ defmodule PoliankaWeb.Actions.Recovery do
 
   def latest_event(tid, type) do
     case Polianka.Config.get(:test_recovery_latest_event) do
-      f when is_function(f, 2) -> f.(tid, type)
+      f when is_function(f, 2) ->
+        f.(tid, type)
+
       _ ->
         alias Polianka.EventStore.{Reader, Sql}
         cols = Enum.join(Sql.event_cols(), ", ")
@@ -32,7 +34,10 @@ defmodule PoliankaWeb.Actions.Recovery do
   @spec recovery_row(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def recovery_row(nid, action, opts \\ [])
   def recovery_row(nid, "resume", opts), do: Cmd.node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery"}, opts)
-  def recovery_row(nid, "resume_idle", opts), do: Cmd.node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery", "idle" => true}, opts)
+
+  def recovery_row(nid, "resume_idle", opts),
+    do: Cmd.node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery", "idle" => true}, opts)
+
   def recovery_row(nid, "kill", opts), do: Cmd.node_cmd(nid, "kill", %{"node" => nid}, opts)
   def recovery_row(_, _, _), do: {:error, {:bad_arg, "action: resume|resume_idle|kill"}}
 
@@ -44,7 +49,7 @@ defmodule PoliankaWeb.Actions.Recovery do
   def recovery_apply(tid, kind, ref, opts \\ [])
 
   def recovery_apply(tid, "fix", ref, opts) when is_binary(tid) and is_binary(ref) and ref != "" do
-    with {:ok, node} <- (if is_binary(opts[:node]), do: {:ok, opts[:node]}, else: Cmd.root_of(tid, opts)),
+    with {:ok, node} <- if(is_binary(opts[:node]), do: {:ok, opts[:node]}, else: Cmd.root_of(tid, opts)),
          do: Cmd.cmd(tid, node, "recovery_apply", %{"node" => node, "kind" => "fix", "ref" => ref}, opts)
   end
 
@@ -59,7 +64,12 @@ defmodule PoliankaWeb.Actions.Recovery do
   @spec confirm_ledger(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def confirm_ledger(eid, opts \\ []),
     do:
-      Cmd.root_cmd(opts[:topic], "ledger", %{"op" => "append", "entry" => %{"kind" => "status", "target" => eid, "op" => "confirm"}}, opts)
+      Cmd.root_cmd(
+        opts[:topic],
+        "ledger",
+        %{"op" => "append", "entry" => %{"kind" => "status", "target" => eid, "op" => "confirm"}},
+        opts
+      )
 
   @doc "Check a watch now. Needs `topic:` opt; addressed to the watch owner (else root)."
   @spec check_watch(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
@@ -78,16 +88,30 @@ defmodule PoliankaWeb.Actions.Recovery do
   # used by Read.models/2: rpc get_available_models to the session itself (TS answers a jcode child from its own host,
   # a pi child from the root registry), else the root; waits for the answer. A done command carries it under "data".
   def list_models(tid, refresh, t, node \\ nil) do
-    rpc = if refresh, do: %{"type" => "get_available_models", "refresh" => true}, else: %{"type" => "get_available_models"}
-    sent = if is_binary(node), do: Cmd.cmd(tid, node, "rpc", %{"rpc" => rpc}, timeout: t), else: Cmd.root_cmd(tid, "rpc", %{"rpc" => rpc}, timeout: t)
+    rpc =
+      if refresh, do: %{"type" => "get_available_models", "refresh" => true}, else: %{"type" => "get_available_models"}
+
+    sent =
+      if is_binary(node),
+        do: Cmd.cmd(tid, node, "rpc", %{"rpc" => rpc}, timeout: t),
+        else: Cmd.root_cmd(tid, "rpc", %{"rpc" => rpc}, timeout: t)
 
     with {:ok, id} <- sent do
       case Cmd.safe(fn -> Polianka.Commands.await(tid, id, t) end) do
-        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, Sessions.catalog_of(c["data"]) || Sessions.catalog_of(c["result"]) || []}
-        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || :no_answer}
-        {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
-        {:error, e} -> {:error, e}
-        other -> {:error, other}
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
+          {:ok, Sessions.catalog_of(c["data"]) || Sessions.catalog_of(c["result"]) || []}
+
+        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] ->
+          {:error, c["error"] || :no_answer}
+
+        {:ok, %{} = c} ->
+          {:error, c["error"] || c["status"]}
+
+        {:error, e} ->
+          {:error, e}
+
+        other ->
+          {:error, other}
       end
     end
   end

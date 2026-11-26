@@ -147,12 +147,19 @@ defmodule Mix.Tasks.Polianka.StateShapes do
   defp problem(_name, {vsn, fields}, {vsn, fields}), do: []
 
   defp problem(name, {vsn, fields}, {vsn, old_fields}) do
-    ["#{name}: state fields changed (#{diff(old_fields, fields)}) without a @vsn bump (still vsn #{vsn}); bump @vsn, then run mix polianka.state_shapes --update"]
+    [
+      "#{name}: state fields changed (#{diff(old_fields, fields)}) without a @vsn bump (still vsn #{vsn}); bump @vsn, then run mix polianka.state_shapes --update"
+    ]
   end
 
-  defp problem(name, nil, _snapshot), do: ["#{name}: in the snapshot but no longer in lib; run mix polianka.state_shapes --update"]
-  defp problem(name, _current, nil), do: ["#{name}: new module with @vsn not in the snapshot; run mix polianka.state_shapes --update"]
-  defp problem(name, _current, _snapshot), do: ["#{name}: @vsn or state shape differs from the snapshot; run mix polianka.state_shapes --update"]
+  defp problem(name, nil, _snapshot),
+    do: ["#{name}: in the snapshot but no longer in lib; run mix polianka.state_shapes --update"]
+
+  defp problem(name, _current, nil),
+    do: ["#{name}: new module with @vsn not in the snapshot; run mix polianka.state_shapes --update"]
+
+  defp problem(name, _current, _snapshot),
+    do: ["#{name}: @vsn or state shape differs from the snapshot; run mix polianka.state_shapes --update"]
 
   defp diff(old, new) do
     old = old || []

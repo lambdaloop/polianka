@@ -37,10 +37,29 @@ defmodule Polianka.MockContractsTest do
     end)
 
     {:ok, _} =
-      Runtime.start_link(name: rt, root: Path.join(dir, "rt"), edge: "edgem", link: me, link_mod: Polianka.EdgeLinkMock,
-        start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end, session: DeadSession)
+      Runtime.start_link(
+        name: rt,
+        root: Path.join(dir, "rt"),
+        edge: "edgem",
+        link: me,
+        link_mod: Polianka.EdgeLinkMock,
+        start: fn o ->
+          send(me, {:start, o})
+          {:ok, self()}
+        end,
+        stop: fn _ -> :ok end,
+        session: DeadSession
+      )
 
-    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "worker", "name" => "w", "spawn" => nil})
+    Runtime.handle(rt, %{
+      "op" => "spawn",
+      "session" => "m1",
+      "topic" => "t1",
+      "role" => "worker",
+      "name" => "w",
+      "spawn" => nil
+    })
+
     assert_receive {:start, _}, 5_000
     assert_receive {:published, ^me, "m1", "t1", %{"type" => type, "node" => "m1"}}, 5_000
     assert is_binary(type)

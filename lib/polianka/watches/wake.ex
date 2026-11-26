@@ -30,7 +30,7 @@ defmodule Polianka.Watches.Wake do
   @doc "Command id of a batch: `wake:<key>` (the idem_key), the same batch always maps to the same id."
   def command_id(items) do
     k = items |> Enum.map(&inspect(Map.get(&1, :wid) || {&1.id, &1.kind, &1[:at]})) |> Enum.sort() |> Enum.join(",")
-    "wake:" <> hash(k) |> binary_part(0, 21)
+    ("wake:" <> hash(k)) |> binary_part(0, 21)
   end
 
   defp hash(k), do: Base.encode16(:crypto.hash(:sha256, k), case: :lower)
@@ -44,9 +44,16 @@ defmodule Polianka.Watches.Wake do
 
   @doc "The send command for an owner."
   def command(owner, text, details, steer, id) do
-    %{"id" => id, "op" => "send", "target" => owner, "node" => owner, "class" => if(steer, do: "steer", else: "follow_up"),
-      "args" => %{"text" => text, "watch_ids" => details["watches"], "details" => details}, "idem_key" => id,
-      "created_at" => DateTime.to_iso8601(DateTime.utc_now())}
+    %{
+      "id" => id,
+      "op" => "send",
+      "target" => owner,
+      "node" => owner,
+      "class" => if(steer, do: "steer", else: "follow_up"),
+      "args" => %{"text" => text, "watch_ids" => details["watches"], "details" => details},
+      "idem_key" => id,
+      "created_at" => DateTime.to_iso8601(DateTime.utc_now())
+    }
   end
 
   @doc """
@@ -90,7 +97,14 @@ defmodule Polianka.Watches.Wake do
     members = Enum.flat_map(items, &Held.members/1)
     id = "wakes:" <> hash(members |> Enum.map(& &1.id) |> Enum.sort() |> Enum.join(","))
     pick = fn k -> Enum.flat_map(args, &(&1["details"][k] || [])) end
-    details = %{"watches" => pick.("watches"), "kinds" => pick.("kinds"), "cmd_id" => id, "cmd_ids" => Enum.map(members, & &1.id)}
+
+    details = %{
+      "watches" => pick.("watches"),
+      "kinds" => pick.("kinds"),
+      "cmd_id" => id,
+      "cmd_ids" => Enum.map(members, & &1.id)
+    }
+
     cmd = command(first.cmd["target"], Enum.map_join(args, "\n\n", & &1["text"]), details, false, id)
     Map.put(item(cmd, wake, first.reply_to, attempt_ms), :members, members)
   end

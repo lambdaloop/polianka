@@ -149,6 +149,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   defp nowait_done({:ok, _}, _w, _tries, st), do: st
+
   defp nowait_done({:error, e}, {:write, sid, _, _, _}, _tries, st) when e in [:not_owner, :bad_event] do
     Logger.warning("writer #{st.topic}: event of #{sid} refused: #{e}")
     st
@@ -189,11 +190,13 @@ defmodule Polianka.Topic.Writer do
     {st, live} =
       Enum.reduce(batch, {st, []}, fn {from, {:write, sid, edge, evs, dl}} = c, {st, live} ->
         # a caller whose deadline passed has given up (and keeps the events): do not spend the store's time on it
-        with true <- dl == 0 or dl > System.monotonic_time(:millisecond) || {:error, :timeout},
+        with true <- (dl == 0 or dl > System.monotonic_time(:millisecond)) || {:error, :timeout},
              {:ok, st} <- owner(st, sid, edge) do
           {st, [{from, stamp(evs, sid, edge), dl} | live]}
         else
-          {:error, e} -> GenServer.reply(elem(c, 0), {:error, e}); {st, live}
+          {:error, e} ->
+            GenServer.reply(elem(c, 0), {:error, e})
+            {st, live}
         end
       end)
 
@@ -211,8 +214,12 @@ defmodule Polianka.Topic.Writer do
     left = live |> Enum.map(&elem(&1, 2)) |> Enum.min() |> Kernel.-(System.monotonic_time(:millisecond)) |> max(1)
 
     case EventStore.append(Topic.store_name(), topic, all, left) do
-      {:ok, _} -> reply_ok(topic, live, all)
-      {:error, :bad_event} -> each(topic, live)
+      {:ok, _} ->
+        reply_ok(topic, live, all)
+
+      {:error, :bad_event} ->
+        each(topic, live)
+
       {:error, e} ->
         Enum.each(live, fn {from, _, _} -> GenServer.reply(from, {:error, e}) end)
         []
@@ -231,8 +238,14 @@ defmodule Polianka.Topic.Writer do
       left = max(dl - System.monotonic_time(:millisecond), 1)
 
       case EventStore.append(Topic.store_name(), topic, evs, left) do
-        {:ok, _} -> Latency.mark(:commit, evs); GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])}); [{topic, evs}]
-        {:error, e} -> GenServer.reply(from, {:error, e}); []
+        {:ok, _} ->
+          Latency.mark(:commit, evs)
+          GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])})
+          [{topic, evs}]
+
+        {:error, e} ->
+          GenServer.reply(from, {:error, e})
+          []
       end
     end)
   end
@@ -257,10 +270,18 @@ defmodule Polianka.Topic.Writer do
       {:ok, st}
     else
       case EventStore.entity_get(Topic.store_name(), "session_owner", sid) do
-        %{"edge" => ^edge} -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
-        %{"edge" => _} -> {:error, :not_owner}
-        nil -> claim(st, sid, edge)
-        other -> Logger.warning("writer #{st.topic}: owner lookup of #{sid}: #{inspect(other)}"); {:error, :store}
+        %{"edge" => ^edge} ->
+          {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
+
+        %{"edge" => _} ->
+          {:error, :not_owner}
+
+        nil ->
+          claim(st, sid, edge)
+
+        other ->
+          Logger.warning("writer #{st.topic}: owner lookup of #{sid}: #{inspect(other)}")
+          {:error, :store}
       end
     end
   end
@@ -269,8 +290,12 @@ defmodule Polianka.Topic.Writer do
     row = %{"edge" => edge, "at" => System.os_time(:millisecond)}
 
     case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, row) do
-      ok when ok == :ok or elem(ok, 0) == :ok -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
-      other -> Logger.warning("writer #{st.topic}: owner claim of #{sid}: #{inspect(other)}"); {:error, :store}
+      ok when ok == :ok or elem(ok, 0) == :ok ->
+        {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
+
+      other ->
+        Logger.warning("writer #{st.topic}: owner claim of #{sid}: #{inspect(other)}")
+        {:error, :store}
     end
   end
 end

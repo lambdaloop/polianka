@@ -112,6 +112,7 @@ defmodule PoliankaWeb.Read.Timeline do
       _ -> b
     end
   end
+
   defp decode_answer(v), do: v
 
   defp map_answer(a, m) do
@@ -150,13 +151,24 @@ defmodule PoliankaWeb.Read.Timeline do
   end
 
   defp set_lines(a, answers) do
-    qs = case decode_answer(g(a, :questions)) do l when is_list(l) -> l; _ -> [] end
+    qs =
+      case decode_answer(g(a, :questions)) do
+        l when is_list(l) -> l
+        _ -> []
+      end
+
     qs = if qs == [], do: Enum.map(answers, fn {k, _} -> %{"id" => to_string(k)} end), else: qs
 
     Enum.map(qs, fn q ->
       qid = to_string(g(q, :id))
       s = Map.get(answers, qid) || Map.get(answers, String.to_atom(qid)) || %{}
-      os = case g(q, :options) do l when is_list(l) -> l; _ -> [] end
+
+      os =
+        case g(q, :options) do
+          l when is_list(l) -> l
+          _ -> []
+        end
+
       txt = if is_map(s), do: option_text(os, s), else: label_of(os, to_string(s))
       {to_string(g(q, :question) || qid), txt}
     end)
@@ -187,9 +199,17 @@ defmodule PoliankaWeb.Read.Timeline do
 
   defp opts(a) do
     case g(a, :options) do
-      l when is_list(l) -> l
-      b when is_binary(b) -> case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end
-      _ -> []
+      l when is_list(l) ->
+        l
+
+      b when is_binary(b) ->
+        case JSON.decode(b) do
+          {:ok, l} when is_list(l) -> l
+          _ -> []
+        end
+
+      _ ->
+        []
     end
   end
 
@@ -204,6 +224,7 @@ defmodule PoliankaWeb.Read.Timeline do
     asks
     |> Enum.reduce(%{}, fn a, acc ->
       id = to_string(g(a, :id))
+
       case acc do
         %{^id => b} -> if decided_at(a) >= decided_at(b), do: Map.put(acc, id, a), else: acc
         _ -> Map.put(acc, id, a)
@@ -213,7 +234,10 @@ defmodule PoliankaWeb.Read.Timeline do
   end
 
   defp created(a), do: to_string(g(a, :created_at) || "")
-  defp decided_at(a), do: to_string(g(a, :closed_at) || g(a, :answered_at) || g(a, :updated_at) || g(a, :created_at) || "")
+
+  defp decided_at(a),
+    do: to_string(g(a, :closed_at) || g(a, :answered_at) || g(a, :updated_at) || g(a, :created_at) || "")
+
   # ---- inline chat cards (TS web/timeline.py card_events + anchor) ----------------------------
 
   @doc """
@@ -223,22 +247,52 @@ defmodule PoliankaWeb.Read.Timeline do
   session and ✔ lines of its children (asks keep their own box there).
   """
   def cards(nid, tid, root?, read \\ &Data.read/2) do
-    tab = fn t -> case is_binary(tid) && read.(:table, [tid, t]) do {:ok, l} when is_list(l) -> l; _ -> [] end end
+    tab = fn t ->
+      case is_binary(tid) && read.(:table, [tid, t]) do
+        {:ok, l} when is_list(l) -> l
+        _ -> []
+      end
+    end
+
     sessions = tab.("sessions")
     names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
     from = fn id -> id && names[to_string(id)] end
     # a session's own turn reports (the manager chat already has them as polianka.report entries)
-    reports = if root?, do: [], else: (case read.(:reported, [nid]) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+    reports =
+      if root?,
+        do: [],
+        else:
+          (case read.(:reported, [nid]) do
+             {:ok, l} when is_list(l) -> l
+             _ -> []
+           end)
+
     posts = if reports == [] or root?, do: [], else: tab.("posts") ++ tab.("results")
 
     # the manager chat shows every session's claims, notes and key results at their time; a session's own
     # page shows each of its posts and results as a card at its time
     items =
-      if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), all: true, notes: true),
+      if root?,
+        do:
+          PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"),
+            all: true,
+            notes: true
+          ),
         else: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
 
-    build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions,
-      reports: reports, posts: posts, items: items}, from)
+    build_cards(
+      nid,
+      root?,
+      %{
+        asks: if(root?, do: tab.("asks"), else: []),
+        grants: tab.("grants"),
+        sessions: sessions,
+        reports: reports,
+        posts: posts,
+        items: items
+      },
+      from
+    )
   end
 
   @doc false
@@ -246,15 +300,22 @@ defmodule PoliankaWeb.Read.Timeline do
     archived = for s <- sessions, g(s, :archived_at) not in [nil, ""], into: MapSet.new(), do: to_string(g(s, :id))
 
     ask_cards =
-      for a <- dedupe(asks), src = to_string(g(a, :node) || g(a, :session)), src != nid or root?, not MapSet.member?(archived, src) do
+      for a <- dedupe(asks),
+          src = to_string(g(a, :node) || g(a, :session)),
+          src != nid or root?,
+          not MapSet.member?(archived, src) do
         card(:ask, g(a, :id), g(a, :created_at), a, from.(src))
       end
 
     grant_cards = Enum.flat_map(grants, &grant_cards(&1, nid, root?, from))
 
     done_cards =
-      for s <- sessions, sid = to_string(g(s, :id)), sid != nid, g(s, :completed_at) not in [nil, ""],
-          not MapSet.member?(archived, sid), root? or to_string(g(s, :parent)) == nid do
+      for s <- sessions,
+          sid = to_string(g(s, :id)),
+          sid != nid,
+          g(s, :completed_at) not in [nil, ""],
+          not MapSet.member?(archived, sid),
+          root? or to_string(g(s, :parent)) == nid do
         card(:done, sid, g(s, :completed_at), s, from.(sid))
       end
 
@@ -273,7 +334,10 @@ defmodule PoliankaWeb.Read.Timeline do
       end
 
     change_cards =
-      for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src), row = claim_change(it) do
+      for it <- src[:items] || [],
+          src = to_string(it[:node] || ""),
+          not MapSet.member?(archived, src),
+          row = claim_change(it) do
         card(:note, "#{it.id}-v#{row.v}", row.at, row, from.(src))
       end
 
@@ -289,7 +353,11 @@ defmodule PoliankaWeb.Read.Timeline do
     if root? or gs == nid do
       id = g(gr, :policy_id) || g(gr, :grant_id)
       made = card(:grant, "#{id}-c", g(gr, :created_at), Map.put(gr, :op, "created"), from.(gs))
-      rev = g(gr, :revoked_at) not in [nil, ""] && card(:grant, "#{id}-r", g(gr, :revoked_at), Map.put(gr, :op, "revoked"), from.(gs))
+
+      rev =
+        g(gr, :revoked_at) not in [nil, ""] &&
+          card(:grant, "#{id}-r", g(gr, :revoked_at), Map.put(gr, :op, "revoked"), from.(gs))
+
       if rev, do: [made, rev], else: [made]
     else
       []
@@ -306,14 +374,28 @@ defmodule PoliankaWeb.Read.Timeline do
     if last.kind in ~w(narrowed retracted) and last.at not in [nil, ""] do
       why = if is_binary(last.reason) and last.reason not in ["", "migrated"], do: " (#{last.reason})", else: ""
       text = "claim #{last.kind}: #{cl.title}#{why}"
-      %{id: it.id <> "-change", node: it[:node], at: last.at, v: last.v, takeaway: text, text: text, kind: "post", level: "fyi", key: false}
+
+      %{
+        id: it.id <> "-change",
+        node: it[:node],
+        at: last.at,
+        v: last.v,
+        takeaway: text,
+        text: text,
+        kind: "post",
+        level: "fyi",
+        key: false
+      }
     end
   end
 
   def claim_change(_), do: nil
 
   @doc "A post with no figure, table, video or file (any level, old milestones included): a muted one-line note (claims-only mapping)."
-  def note?(it), do: it[:kind] == "post" and it[:key] != true and (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
+  def note?(it),
+    do:
+      it[:kind] == "post" and it[:key] != true and
+        (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
 
   # consecutive updates of one kind (a run of hot-reloads) show as one line with the latest text and a count
   defp collapse_updates(cards) do
@@ -326,7 +408,8 @@ defmodule PoliankaWeb.Read.Timeline do
           [c, p | rest]
         end
 
-      c, acc -> [c | acc]
+      c, acc ->
+        [c | acc]
     end)
     |> Enum.reverse()
   end
@@ -336,10 +419,20 @@ defmodule PoliankaWeb.Read.Timeline do
   already made (same normalised title).
   """
   def report_rows(nid, reports, posts) do
-    seen = for p <- posts, to_string(g(p, :node) || g(p, :session) || nid) == nid, k = PoliankaWeb.ReportCard.key(g(p, :takeaway) || g(p, :claim) || ""), k != "", into: MapSet.new(), do: k
+    seen =
+      for p <- posts,
+          to_string(g(p, :node) || g(p, :session) || nid) == nid,
+          k = PoliankaWeb.ReportCard.key(g(p, :takeaway) || g(p, :claim) || ""),
+          k != "",
+          into: MapSet.new(),
+          do: k
 
-    for r <- reports, is_map(r), tk = to_string(g(r, :takeaway) || ""), String.trim(tk) != "",
-        not MapSet.member?(seen, PoliankaWeb.ReportCard.key(tk)), do: r
+    for r <- reports,
+        is_map(r),
+        tk = to_string(g(r, :takeaway) || ""),
+        String.trim(tk) != "",
+        not MapSet.member?(seen, PoliankaWeb.ReportCard.key(tk)),
+        do: r
   end
 
   defp card(type, id, ts, row, from),
@@ -363,8 +456,16 @@ defmodule PoliankaWeb.Read.Timeline do
     ets = for e <- entries, t = ets(e), do: tkey(t)
     lo = if opts[:complete] or ets == [], do: nil, else: Enum.min(ets)
     hi = if opts[:newest] != false or ets == [], do: nil, else: Enum.max(ets)
-    {old_open, cards} = Enum.split_with(cards, fn c -> opts[:open_last] == true and lo != nil and tkey(c.ts) < lo and open_card?(c) end)
-    cards = Enum.filter(cards, fn c -> k = tkey(c.ts); (lo == nil or k >= lo) and (hi == nil or k <= hi) end)
+
+    {old_open, cards} =
+      Enum.split_with(cards, fn c -> opts[:open_last] == true and lo != nil and tkey(c.ts) < lo and open_card?(c) end)
+
+    cards =
+      Enum.filter(cards, fn c ->
+        k = tkey(c.ts)
+        (lo == nil or k >= lo) and (hi == nil or k <= hi)
+      end)
+
     merged = if cards == [], do: entries, else: interleave(entries, Enum.sort_by(cards, &tkey(&1.ts)), [])
     merged ++ Enum.sort_by(old_open, &tkey(&1.ts))
   end
@@ -385,7 +486,10 @@ defmodule PoliankaWeb.Read.Timeline do
   defp place(%{_card: :report, row: r} = c, acc) do
     tk = norm(g(r, :takeaway))
     prev = Enum.find(acc, &(g(&1, :kind) != "card"))
-    if tk != "" and prev != nil and String.contains?(norm(texts(prev)), String.slice(tk, 0, 80)), do: acc, else: [c | acc]
+
+    if tk != "" and prev != nil and String.contains?(norm(texts(prev)), String.slice(tk, 0, 80)),
+      do: acc,
+      else: [c | acc]
   end
 
   defp place(c, acc), do: [c | acc]
@@ -406,11 +510,19 @@ defmodule PoliankaWeb.Read.Timeline do
 
   def tkey(s) when is_binary(s) do
     case DateTime.from_iso8601(s) do
-      {:ok, dt, _} -> DateTime.to_unix(dt, :microsecond) / 1_000_000
+      {:ok, dt, _} ->
+        DateTime.to_unix(dt, :microsecond) / 1_000_000
+
       _ ->
         case NaiveDateTime.from_iso8601(s) do
-          {:ok, n} -> DateTime.from_naive!(n, "Etc/UTC") |> DateTime.to_unix(:microsecond) |> Kernel./(1_000_000)
-          _ -> case Float.parse(s) do {f, _} -> tkey(f); :error -> 0 end
+          {:ok, n} ->
+            DateTime.from_naive!(n, "Etc/UTC") |> DateTime.to_unix(:microsecond) |> Kernel./(1_000_000)
+
+          _ ->
+            case Float.parse(s) do
+              {f, _} -> tkey(f)
+              :error -> 0
+            end
         end
     end
   end
@@ -425,5 +537,4 @@ defmodule PoliankaWeb.Read.Timeline do
     via = g(gr, :via)
     {verb, String.slice(what, 0, 160), via && to_string(via)}
   end
-
 end

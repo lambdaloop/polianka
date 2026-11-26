@@ -44,8 +44,18 @@ defmodule Polianka.Broker do
     @moduledoc false
     @enforce_keys [:dir]
     defstruct [
-      :dir, :deliver, :grants, :roots, :timeout_ms, :exec, :create_grant, :emit, :home,
-      recs: %{}, tasks: %{}, approving: %{}
+      :dir,
+      :deliver,
+      :grants,
+      :roots,
+      :timeout_ms,
+      :exec,
+      :create_grant,
+      :emit,
+      :home,
+      recs: %{},
+      tasks: %{},
+      approving: %{}
     ]
   end
 
@@ -142,12 +152,24 @@ defmodule Polianka.Broker do
     end
   end
 
-  defp real(p), do: (case Polianka.PathSafe.realpath_loose(Path.expand(p)) do {:ok, r} -> r; :error -> "/nonexistent/\0" end)
-  defp outside_paths(paths, roots), do: Enum.reject(paths, fn p -> Enum.any?(real_roots(roots), &inside?(real(p), &1)) end)
+  defp real(p),
+    do:
+      (case Polianka.PathSafe.realpath_loose(Path.expand(p)) do
+         {:ok, r} -> r
+         :error -> "/nonexistent/\0"
+       end)
+
+  defp outside_paths(paths, roots),
+    do: Enum.reject(paths, fn p -> Enum.any?(real_roots(roots), &inside?(real(p), &1)) end)
 
   defp real_roots(roots), do: Enum.map(roots, &real/1)
   # data_delete removes the link itself, not its target: resolve the parent, keep the last component
-  defp real_parent(p), do: (p = Path.expand(p); if(p == "/", do: "/", else: Path.join(real(Path.dirname(p)), Path.basename(p))))
+  defp real_parent(p),
+    do:
+      (
+        p = Path.expand(p)
+        if(p == "/", do: "/", else: Path.join(real(Path.dirname(p)), Path.basename(p)))
+      )
 
   defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
 
@@ -226,16 +248,29 @@ defmodule Polianka.Broker do
     Enum.any?(grants, fn gr ->
       to_string(gr[:class]) == r["class"] and
         case {r["class"], gr[:pattern]} do
-          {"publish", p} when p in [nil, ""] -> git_push?(r["argv"])
-          {_, p} when p in [nil, ""] -> false
-          {"jobs", p} -> jobs_match?(to_string(p), r["argv"], line)
-          {"publish", p} -> git_push?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+          {"publish", p} when p in [nil, ""] ->
+            git_push?(r["argv"])
+
+          {_, p} when p in [nil, ""] ->
+            false
+
+          {"jobs", p} ->
+            jobs_match?(to_string(p), r["argv"], line)
+
+          {"publish", p} ->
+            git_push?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+
           {"data_delete", p} ->
             root = to_string(p)
+
             rm?(r["argv"]) and r["paths"] != [] and Enum.all?(r["paths"], &inside?(&1, root)) and
               outside_targets(r["argv"], r["cwd"], [root]) == []
-          {"upload", p} -> upload_tool?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
-          {_, p} -> glob_match?(to_string(p), line)
+
+          {"upload", p} ->
+            upload_tool?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+
+          {_, p} ->
+            glob_match?(to_string(p), line)
         end
     end)
   end
@@ -253,14 +288,19 @@ defmodule Polianka.Broker do
   @ssh_arg_flags ~w(-o -i -p -l -J -F -E -L -R -D -b -c -m -S -w -B)
   defp ssh_target([f, _ | rest]) when f in @ssh_arg_flags, do: ssh_target(rest)
   defp ssh_target(["-" <> _ | rest]), do: ssh_target(rest)
+
   defp ssh_target([host | cmd]) do
     host = host |> String.split("@") |> List.last()
-    prog = case cmd do
-      [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> Path.basename()
-      [] -> ""
-    end
+
+    prog =
+      case cmd do
+        [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> Path.basename()
+        [] -> ""
+      end
+
     {host, prog}
   end
+
   defp ssh_target([]), do: {"", ""}
 
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
@@ -289,6 +329,7 @@ defmodule Polianka.Broker do
   defp git_push?([c | rest]) do
     Path.basename(c) == "git" and git_sub(rest) == "push"
   end
+
   defp git_push?(_), do: false
   defp git_sub([f, _ | rest]) when f in ["-C", "-c", "--git-dir", "--work-tree"], do: git_sub(rest)
   defp git_sub(["-" <> _ | rest]), do: git_sub(rest)
@@ -298,15 +339,23 @@ defmodule Polianka.Broker do
   @doc "The pattern a topic24 grant stores for this request (and is matched against)."
   def grant_key(%{"class" => "publish"} = r), do: Polianka.Broker.Remote.remote_url(r["argv"], r["cwd"])
   def grant_key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
+
   def grant_key(%{"class" => "jobs"} = r) do
     {host, prog} = jobs_target(r["argv"])
+
     cond do
-      host == "" or prog == "" -> "*"
+      host == "" or prog == "" ->
+        "*"
+
       # a topic grant for one LSF command covers the host's LSF commands (bsub bjobs bkill bpeek ...)
-      prog in ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod) -> hd(Polianka.Access.job_patterns(%{"job_hosts" => [host]}))
-      true -> "#{host}: #{prog}"
+      prog in ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod) ->
+        hd(Polianka.Access.job_patterns(%{"job_hosts" => [host]}))
+
+      true ->
+        "#{host}: #{prog}"
     end
   end
+
   def grant_key(%{"class" => "upload"} = r), do: upload_dest(r["argv"]) || "*"
 
   defdelegate upload_dest(argv), to: Polianka.Broker.Remote
@@ -347,7 +396,20 @@ defmodule Polianka.Broker do
           match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
           do: p
 
-    ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"] ++
+    [
+      "bwrap",
+      "--die-with-parent",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev-bind",
+      "/dev",
+      "/dev",
+      "--tmpfs",
+      "/dev/shm",
+      "--proc",
+      "/proc"
+    ] ++
       extra ++
       Enum.flat_map(binds, &["--bind", &1, &1]) ++
       Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
@@ -470,7 +532,13 @@ defmodule Polianka.Broker do
     case st.recs[id] do
       %{"state" => "asked"} = rec ->
         st.emit.("broker.denied", %{id: id, session: rec["session"], topic: rec["topic"]})
-        rec = Map.merge(rec, %{"state" => "denied", "result" => %{"exit" => nil, "output_tail" => "denied by Lili, not run", "ms" => nil}})
+
+        rec =
+          Map.merge(rec, %{
+            "state" => "denied",
+            "result" => %{"exit" => nil, "output_tail" => "denied by Lili, not run", "ms" => nil}
+          })
+
         st = put(st, rec)
         denied = Map.put(result(rec), :denied, true)
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], denied)
@@ -487,7 +555,8 @@ defmodule Polianka.Broker do
   defp find_open(st, session, r) do
     Enum.find_value(st.recs, fn {_, rec} ->
       if rec["state"] in ["asked", "started"] and rec["session"] == session and
-           rec["topic"] == r["topic"] and rec["class"] == r["class"] and rec["argv"] == r["argv"] and rec["cwd"] == r["cwd"],
+           rec["topic"] == r["topic"] and rec["class"] == r["class"] and rec["argv"] == r["argv"] and
+           rec["cwd"] == r["cwd"],
          do: rec
     end)
   end
@@ -567,8 +636,14 @@ defmodule Polianka.Broker do
       spawn_monitor(fn ->
         if grant, do: create_grant.(session, grant)
 
-        emit.("broker.approved", %{id: id, session: session, topic: rec["topic"],
-                                   approver: approver, option: option, grant: grant})
+        emit.("broker.approved", %{
+          id: id,
+          session: session,
+          topic: rec["topic"],
+          approver: approver,
+          option: option,
+          grant: grant
+        })
 
         send(parent, {:approve_done, id})
       end)
@@ -712,8 +787,7 @@ defmodule Polianka.Broker do
           topic: rec["topic"],
           exit: res.exit,
           ms: res.ms,
-          output_sha256:
-            :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
+          output_sha256: :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
         })
 
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))

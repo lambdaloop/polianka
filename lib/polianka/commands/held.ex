@@ -45,7 +45,11 @@ defmodule Polianka.Commands.Held do
         first = hd(many)
         m = first.merge.(many)
         oldest = Enum.min_by(many, &(&1.born - &1.age_ms))
-        [Map.merge(m, %{attempts: 0, next_at: first.next_at, born: oldest.born, age_ms: oldest.age_ms, last_error: nil}) | rest]
+
+        [
+          Map.merge(m, %{attempts: 0, next_at: first.next_at, born: oldest.born, age_ms: oldest.age_ms, last_error: nil})
+          | rest
+        ]
 
       _ ->
         items
@@ -56,7 +60,9 @@ defmodule Polianka.Commands.Held do
   def members(i), do: Map.get(i, :members) || [%{id: i.id, reply_to: Map.get(i, :reply_to)}]
 
   @doc "Point the answer of `id` (the item or one of its members) at `to`."
-  def retarget(%{members: ms} = i, id, to), do: %{i | members: Enum.map(ms, &if(&1.id == id, do: %{&1 | reply_to: to}, else: &1))}
+  def retarget(%{members: ms} = i, id, to),
+    do: %{i | members: Enum.map(ms, &if(&1.id == id, do: %{&1 | reply_to: to}, else: &1))}
+
   def retarget(i, _, to), do: %{i | reply_to: to}
 
   @doc "Keep the answer for `id` (newest `#{@done_max}` kept) so a resubmitted id is answered, not sent again."

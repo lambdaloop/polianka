@@ -18,12 +18,14 @@ defmodule Polianka.Core.Supervisor do
     children = [
       # layered config files (user, project): loaded at boot, reloaded on a changed mtime
       Polianka.Config.Loader,
-      {Polianka.EventStore,
-       path: Path.join(data, "core.db"),
-       backups_dir: backups,
-       # per-minute segment exports go with the backups (another filesystem than core.db, §6.3)
-       segments_dir: Polianka.Config.get(:segments_dir),
-       backup_hours: Polianka.Config.get(:backup_hours)},
+      {
+        Polianka.EventStore,
+        # per-minute segment exports go with the backups (another filesystem than core.db, §6.3)
+        path: Path.join(data, "core.db"),
+        backups_dir: backups,
+        segments_dir: Polianka.Config.get(:segments_dir),
+        backup_hours: Polianka.Config.get(:backup_hours)
+      },
       # copies new content-addressed blob files to the backup filesystem
       blob_mirror(data, backups),
       # probes the writer every 5 s; /health turns not-ok when it stops answering
@@ -35,17 +37,24 @@ defmodule Polianka.Core.Supervisor do
       # run in the topic servers (Polianka.Tools.Dispatch).
       {Polianka.Core.Bus, [export_view(), search(), capture()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
-      Polianka.Core.Indexes, Polianka.Topic.Tables,
+      Polianka.Core.Indexes,
+      Polianka.Topic.Tables,
       if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core),
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
       Polianka.Janitor,
       Polianka.Drill,
-      Polianka.Growth, Polianka.Compaction,
+      Polianka.Growth,
+      Polianka.Compaction,
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,
-        start: {Supervisor, :start_link, [[PoliankaWeb.Endpoint], [strategy: :one_for_one, name: PoliankaWeb.Supervisor, max_restarts: 3, max_seconds: 5]]}
+        start:
+          {Supervisor, :start_link,
+           [
+             [PoliankaWeb.Endpoint],
+             [strategy: :one_for_one, name: PoliankaWeb.Supervisor, max_restarts: 3, max_seconds: 5]
+           ]}
       }
     ]
 

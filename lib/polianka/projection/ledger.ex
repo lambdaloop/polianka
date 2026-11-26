@@ -179,7 +179,11 @@ defmodule Polianka.Projection.Ledger do
 
   defp entry_via(st, ev, e, by) do
     eid = e.id
-    revert = %{"op" => "ledger", "args" => %{"op" => "revert", "entry" => %{"kind" => "status", "op" => "revert", "target" => eid}}}
+
+    revert = %{
+      "op" => "ledger",
+      "args" => %{"op" => "revert", "entry" => %{"kind" => "status", "op" => "revert", "target" => eid}}
+    }
 
     case by["via"] do
       "result_accept" ->
@@ -266,13 +270,23 @@ defmodule Polianka.Projection.Ledger do
 
   defp status_op(st, ev, s, op, by, tgt, row, at) do
     case op do
-      op when op in ["revert", "expire", "reject"] -> close_entry(st, op, tgt, row, at)
-      "confirm" -> confirm_entry(st, ev, by, tgt, row, at)
+      op when op in ["revert", "expire", "reject"] ->
+        close_entry(st, op, tgt, row, at)
+
+      "confirm" ->
+        confirm_entry(st, ev, by, tgt, row, at)
+
       op when op in ["pin", "unpin"] ->
         Db.update(st, "ledger_entries", tgt, %{"pinned" => if(op == "pin", do: 1, else: 0), "updated_at" => at})
-      "review" -> review_entry(st, s, tgt, row, at)
-      "use" -> use_entry(st, ev, s, tgt, row, at)
-      _ -> st
+
+      "review" ->
+        review_entry(st, s, tgt, row, at)
+
+      "use" ->
+        use_entry(st, ev, s, tgt, row, at)
+
+      _ ->
+        st
     end
   end
 
@@ -284,7 +298,10 @@ defmodule Polianka.Projection.Ledger do
     st = if op == "revert", do: Inbox.resolve_item(st, "ledger", tgt, "done", "source", "reverted", at), else: st
 
     Db.update(st, "grants", tgt, fn g ->
-      Map.merge(g, %{"state" => if(op == "revert", do: "revoked", else: "expired"), "revoked_at" => por(g["revoked_at"], at)})
+      Map.merge(g, %{
+        "state" => if(op == "revert", do: "revoked", else: "expired"),
+        "revoked_at" => por(g["revoked_at"], at)
+      })
       |> Map.put("revoked_at", if(g["revoked_at"] == nil, do: at, else: g["revoked_at"]))
     end)
   end
@@ -292,7 +309,9 @@ defmodule Polianka.Projection.Ledger do
   defp reopen_superseded(st, tgt, row) do
     if truthy?(row["supersedes"]) and row["status"] == "active" do
       other =
-        Db.where(st, "ledger_entries", fn r -> r["supersedes"] == row["supersedes"] and r["status"] == "active" and r["id"] != tgt end)
+        Db.where(st, "ledger_entries", fn r ->
+          r["supersedes"] == row["supersedes"] and r["status"] == "active" and r["id"] != tgt
+        end)
 
       if other == [] do
         Db.update(st, "ledger_entries", row["supersedes"], fn r ->
@@ -366,10 +385,17 @@ defmodule Polianka.Projection.Ledger do
       "used" ->
         st
         |> Db.update("grants", pid, %{"last_used_at" => ev["ts"]})
-        |> audit(ev, ev["node"], "grant_use", "agent", p["why"], %{"op" => "grant", "args" => %{"op" => "revoke", "policy" => pid}})
+        |> audit(ev, ev["node"], "grant_use", "agent", p["why"], %{
+          "op" => "grant",
+          "args" => %{"op" => "revoke", "policy" => pid}
+        })
 
       op when op in ["revoked", "expired"] ->
-        Db.update(st, "grants", pid, %{"state" => op, "revoked_at" => ev["ts"], "revoked_via" => por(p["via"], "revoke")})
+        Db.update(st, "grants", pid, %{
+          "state" => op,
+          "revoked_at" => ev["ts"],
+          "revoked_via" => por(p["via"], "revoke")
+        })
 
       _ ->
         st
@@ -461,8 +487,12 @@ defmodule Polianka.Projection.Ledger do
 
   defp proposal_reason(kind, body) do
     cond do
-      kind == "build_suggestion" and truthy?(g(body, "graduated_from")) -> "graduated from #{body["graduated_from"]}"
-      kind == "graduate" -> "Retired: graduation is now a build suggestion."
+      kind == "build_suggestion" and truthy?(g(body, "graduated_from")) ->
+        "graduated from #{body["graduated_from"]}"
+
+      kind == "graduate" ->
+        "Retired: graduation is now a build suggestion."
+
       true ->
         Map.get(
           %{
@@ -497,12 +527,18 @@ defmodule Polianka.Projection.Ledger do
       %{"state" => "open"} ->
         st
         |> Db.update("proposals", prev, fn r ->
-          Map.merge(r, %{"state" => "resolved", "outcome" => "superseded", "target" => pid,
-                         "note" => "superseded by #{pid}", "resolved_at" => ev["ts"]})
+          Map.merge(r, %{
+            "state" => "resolved",
+            "outcome" => "superseded",
+            "target" => pid,
+            "note" => "superseded by #{pid}",
+            "resolved_at" => ev["ts"]
+          })
         end)
         |> Inbox.resolve_item("proposal", prev, "done", "source", "superseded", ev["received_at"])
 
-      _ -> st
+      _ ->
+        st
     end
   end
 

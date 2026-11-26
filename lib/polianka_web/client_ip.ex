@@ -22,7 +22,8 @@ defmodule PoliankaWeb.ClientIp do
 
   @doc "X-Forwarded-Host / -Proto from a trusted proxy, else nil."
   def forwarded(conn, h) do
-    if trusted_proxy?(conn), do: conn |> get_req_header(h) |> List.first() |> then(&(&1 && (&1 |> String.split(",") |> hd() |> String.trim())))
+    if trusted_proxy?(conn),
+      do: conn |> get_req_header(h) |> List.first() |> then(&(&1 && &1 |> String.split(",") |> hd() |> String.trim()))
   end
 
   def https?(conn), do: conn.scheme == :https or forwarded(conn, "x-forwarded-proto") == "https"

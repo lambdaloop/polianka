@@ -6,15 +6,23 @@ defmodule PoliankaWeb.Components.Jobs do
   use Phoenix.Component
   alias PoliankaWeb.Read.Jobs
 
-  @stat %{"running" => "running", "idle" => "waiting for its helpers", "done" => "done", "failed" => "failed",
-    "cancelled" => "stopped", "stale" => "last seen running (workstation offline)"}
+  @stat %{
+    "running" => "running",
+    "idle" => "waiting for its helpers",
+    "done" => "done",
+    "failed" => "failed",
+    "cancelled" => "stopped",
+    "stale" => "last seen running (workstation offline)"
+  }
 
   def stat_label(r), do: Map.get(@stat, r["dot"] || "", r["dot"] || to_string(r["status"] || ""))
 
   @doc "The badge of a sidebar node: its `jb` (Read.Jobs badge) or, from an older model, one built from `jobs` count."
   def of(n) when is_map(n) do
     case n[:jb] do
-      %{} = b -> b
+      %{} = b ->
+        b
+
       _ ->
         case n[:jobs] || 0 do
           k when is_integer(k) and k > 0 -> %{n: k, text: "⧗", tip: "#{k} job(s) running", head: "#{k} job(s) running"}
@@ -72,7 +80,9 @@ defmodule PoliankaWeb.Components.Jobs do
         fold:
           [{c.n_finished_jobs, "finished today"}, {c.n_watches_done, "watches done"}]
           |> Enum.reject(fn {n, _} -> n == 0 end)
-          |> Enum.map_join(" · ", fn {n, w} -> if(w == "watches done" and n == 1, do: "1 watch done", else: "#{n} #{w}") end)
+          |> Enum.map_join(" · ", fn {n, w} ->
+            if(w == "watches done" and n == 1, do: "1 watch done", else: "#{n} #{w}")
+          end)
       )
 
     ~H"""
@@ -148,5 +158,4 @@ defmodule PoliankaWeb.Components.Jobs do
     </a>
     """
   end
-
 end

@@ -15,7 +15,8 @@ defmodule Polianka.Edge.Node.Boot do
   @boot_roots 4
   @settle_ms 120_000
 
-  def child_spec(arg), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, restart: :transient, type: :worker}
+  def child_spec(arg),
+    do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, restart: :transient, type: :worker}
 
   def start_link({inst, _opts}) do
     pids = prepare(inst)

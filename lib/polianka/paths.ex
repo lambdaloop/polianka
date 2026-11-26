@@ -11,7 +11,11 @@ defmodule Polianka.Paths do
 
   @doc "A topic root's jcode home for a folder and slug: `<state>/jcode/<sha256(folder \\0 slug)[0,16]>`."
   def root_home(folder, slug, state \\ state_dir()) do
-    h = :crypto.hash(:sha256, [Polianka.GitLock.realpath(folder), 0, slug]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    h =
+      :crypto.hash(:sha256, [Polianka.GitLock.realpath(folder), 0, slug])
+      |> Base.encode16(case: :lower)
+      |> binary_part(0, 16)
+
     Path.join([state, "jcode", h])
   end
 end

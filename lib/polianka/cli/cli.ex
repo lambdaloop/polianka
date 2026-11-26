@@ -28,7 +28,12 @@ defmodule Polianka.CLI do
         a when is_list(a) -> {a, nil}
       end
 
-    env = case b64 |> Base.decode64!() |> JSON.decode!() do %{"env" => %{} = e} -> e; _ -> %{} end
+    env =
+      case b64 |> Base.decode64!() |> JSON.decode!() do
+        %{"env" => %{} = e} -> e
+        _ -> %{}
+      end
+
     IO.write(format(run(argv, nil, cwd, env)))
   end
 
@@ -65,15 +70,31 @@ defmodule Polianka.CLI do
   def run(argv, api, cwd, env) do
     api = api || Polianka.Config.get(:test_cli_sessions)
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
+
     case argv do
-      ["topic", "new" | rest] -> new_topic(api, rest)
-      ["topic" | name] when not legacy? and length(name) <= 1 -> run(["topic", "open" | name], api, cwd, env)
-      ["topic"] -> manager(api, nil)
-      ["topic", name] -> manager(api, name)
-      ["attach", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, with_name(sid, jcode(path))}
-      ["socket", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:print, path}
-      ["topics"] -> with {:ok, l} <- safe(fn -> {:ok, api.list_topics()} end), do: {:print, table(l)}
-      _ -> {:error, usage()}
+      ["topic", "new" | rest] ->
+        new_topic(api, rest)
+
+      ["topic" | name] when not legacy? and length(name) <= 1 ->
+        run(["topic", "open" | name], api, cwd, env)
+
+      ["topic"] ->
+        manager(api, nil)
+
+      ["topic", name] ->
+        manager(api, name)
+
+      ["attach", sid] ->
+        with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, with_name(sid, jcode(path))}
+
+      ["socket", sid] ->
+        with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:print, path}
+
+      ["topics"] ->
+        with {:ok, l} <- safe(fn -> {:ok, api.list_topics()} end), do: {:print, table(l)}
+
+      _ ->
+        {:error, usage()}
     end
   end
 
@@ -137,7 +158,12 @@ defmodule Polianka.CLI do
   def jcode(path), do: [System.get_env("PE_JCODE_BIN") || "jcode", "--socket", path]
 
   defp table([]), do: "(no topics)"
-  defp table(l), do: Enum.map_join(l, "\n", fn t -> "#{t[:id] || t["id"]}\t#{t[:state] || t["state"]}\t#{t[:title] || t["title"]}" end)
 
-  def usage, do: "usage: polianka topic open [slug] | topic close [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
+  defp table(l),
+    do:
+      Enum.map_join(l, "\n", fn t -> "#{t[:id] || t["id"]}\t#{t[:state] || t["state"]}\t#{t[:title] || t["title"]}" end)
+
+  def usage,
+    do:
+      "usage: polianka topic open [slug] | topic close [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end

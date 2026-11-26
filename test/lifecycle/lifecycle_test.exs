@@ -7,7 +7,14 @@ defmodule Polianka.LifecycleTest do
 
   defp start(dir) do
     {:ok, pid} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     pid
   end
@@ -15,7 +22,14 @@ defmodule Polianka.LifecycleTest do
   defp ev(type, payload \\ %{}), do: %{"type" => type, "payload" => payload}
 
   defp seed(s) do
-    {:ok, _} = EventStore.append(s, "t1", [ev("msg.user", %{"text" => "hi"}), ev("msg.delta", %{"d" => "a"}), ev("msg.delta", %{"d" => "b"}), ev("msg.done")])
+    {:ok, _} =
+      EventStore.append(s, "t1", [
+        ev("msg.user", %{"text" => "hi"}),
+        ev("msg.delta", %{"d" => "a"}),
+        ev("msg.delta", %{"d" => "b"}),
+        ev("msg.done")
+      ])
+
     {:ok, _} = EventStore.append(s, "t2", [ev("msg.user"), ev("run.status", %{"s" => 1})])
   end
 
@@ -39,7 +53,9 @@ defmodule Polianka.LifecycleTest do
     {:ok, sa} = Blobs.put("AAA", store: s)
     sb = :crypto.hash(:sha256, "BBB") |> Base.encode16(case: :lower)
 
-    assert {:error, {:not_in_blobs, ["b.txt"]}} = Lifecycle.remove_scratch(scratch, [{"a.png", sa}, {"b.txt", sb}], store: s)
+    assert {:error, {:not_in_blobs, ["b.txt"]}} =
+             Lifecycle.remove_scratch(scratch, [{"a.png", sa}, {"b.txt", sb}], store: s)
+
     assert File.exists?(scratch)
     {:ok, ^sb} = Blobs.put("BBB", store: s)
     assert :ok = Lifecycle.remove_scratch(scratch, [{"a.png", sa}, {"b.txt", sb}], store: s)
@@ -81,7 +97,9 @@ defmodule Polianka.LifecycleTest do
     seed(s)
     GenServer.stop(s)
 
-    assert {:ok, %{path: path, count: 4}} = Lifecycle.archive_topic(Path.join(dir, "core.db"), "t1", Path.join(dir, "archive"))
+    assert {:ok, %{path: path, count: 4}} =
+             Lifecycle.archive_topic(Path.join(dir, "core.db"), "t1", Path.join(dir, "archive"))
+
     assert Enum.map(Lifecycle.read_archive(path), & &1["seq"]) == [1, 2, 3, 4]
 
     s = start(dir)

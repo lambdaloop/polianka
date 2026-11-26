@@ -20,7 +20,10 @@ defmodule Polianka.ActionsRunnerTest do
           emit: fn t, n, p, tk -> send(me, {:ev, t, n, p, tk}) end,
           note: fn sid, text, wake -> send(me, {:note, sid, text, wake}) end,
           manager_line: fn sid, text -> send(me, {:mgr, sid, text}) end,
-          post: fn attrs, s -> send(me, {:post, attrs, s}); "p_1" end,
+          post: fn attrs, s ->
+            send(me, {:post, attrs, s})
+            "p_1"
+          end,
           who: fn
             "s1" -> %{name: "worker-1", mode: "build"}
             "s2" -> %{name: "worker-2", mode: "build"}
@@ -34,7 +37,16 @@ defmodule Polianka.ActionsRunnerTest do
         extra
       )
 
-    {:ok, pid} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps, handoff_poll_ms: 100)
+    {:ok, pid} =
+      Server.start_link(
+        repo: dir,
+        rt_dir: Path.join(dir, "rt"),
+        dev_dir: Path.join(dir, "dev"),
+        root_sid: "root",
+        deps: deps,
+        handoff_poll_ms: 100
+      )
+
     pid
   end
 
@@ -51,7 +63,13 @@ defmodule Polianka.ActionsRunnerTest do
   # ------------------------------------------------------------------ declarations
 
   test "parses, validates args, refuses unknown keys" do
-    {:ok, d} = Decl.parse_action("echo", %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto"})
+    {:ok, d} =
+      Decl.parse_action("echo", %{
+        "run" => "echo {msg}",
+        "args" => %{"msg" => %{"pattern" => "[a-z]+"}},
+        "approve" => "auto"
+      })
+
     assert {:ok, %{"msg" => "hi"}} = Decl.validate_args(d, %{"msg" => "hi"})
     assert {:error, [_]} = Decl.validate_args(d, %{"msg" => "HI; rm"})
     assert {:error, [m]} = Decl.validate_args(d, %{"msg" => "a", "x" => "1"})
@@ -63,7 +81,15 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "runner: echo ok, timeout, failing health with rollback", %{tmp_dir: dir} do
     log = Path.join(dir, "r.log")
-    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+
+    deps = %{
+      exec: &Runner.default_exec/2,
+      sleep: fn _ -> :ok end,
+      now: fn -> System.system_time(:millisecond) end,
+      log: Runner.log_sink(log),
+      cwd: dir,
+      env: nil
+    }
 
     {:ok, d} = Decl.parse_action("e", %{"run" => "echo hello", "health" => "true"})
     r = Runner.run(d, %{}, deps)
@@ -74,7 +100,15 @@ defmodule Polianka.ActionsRunnerTest do
     r = Runner.run(d, %{}, deps)
     assert r.outcome == "failed" and hd(r.steps).note =~ "timed out"
 
-    {:ok, d} = Decl.parse_action("h", %{"run" => "rm -f flag", "health" => "test -f flag", "health_retries" => 1, "health_interval_s" => 0, "rollback" => "touch flag"})
+    {:ok, d} =
+      Decl.parse_action("h", %{
+        "run" => "rm -f flag",
+        "health" => "test -f flag",
+        "health_retries" => 1,
+        "health_interval_s" => 0,
+        "rollback" => "touch flag"
+      })
+
     r = Runner.run(d, %{}, deps)
     assert r.outcome == "rolled_back" and r.failed_at == "health"
     assert Runner.outcome_line("h", r, true) =~ "✗ health failed → rolled back"
@@ -99,7 +133,16 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "runner: the health check after a rollback tests the previous ref, not the failed one", %{tmp_dir: dir} do
     log = Path.join(dir, "r.log")
-    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+
+    deps = %{
+      exec: &Runner.default_exec/2,
+      sleep: fn _ -> :ok end,
+      now: fn -> System.system_time(:millisecond) end,
+      log: Runner.log_sink(log),
+      cwd: dir,
+      env: nil
+    }
+
     File.write!(Path.join(dir, "live"), "aaa1111\n")
     File.write!(Path.join(dir, "set.sh"), "echo $1 > live\n")
     File.write!(Path.join(dir, "check.sh"), "test \"$(cat live)\" = \"$1\" && test \"$1\" != bad0000\n")
@@ -122,13 +165,32 @@ defmodule Polianka.ActionsRunnerTest do
   # ------------------------------------------------------------------ server
 
   test "auto action runs, logs, posts and records intents", %{tmp_dir: dir} do
-    hub(dir, %{"echo" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto", "health" => "true", "restart_hosts" => "all"}})
+    hub(dir, %{
+      "echo" => %{
+        "run" => "echo {msg}",
+        "args" => %{"msg" => %{"pattern" => "[a-z]+"}},
+        "approve" => "auto",
+        "health" => "true",
+        "restart_hosts" => "all"
+      }
+    })
+
     s = start(dir)
     assert {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "echo", "args" => %{"msg" => "hi"}})
-    assert_receive {:ev, "intent.recorded", "s1", %{"action" => "custom", "auto" => false, "details" => %{"cmd" => "echo hi", "cmd_hash" => "sha1:" <> _}}, _}
+
+    assert_receive {:ev, "intent.recorded", "s1",
+                    %{
+                      "action" => "custom",
+                      "auto" => false,
+                      "details" => %{"cmd" => "echo hi", "cmd_hash" => "sha1:" <> _}
+                    }, _}
+
     text = wait_note("s1", ~r/echo hi ✓ healthy/)
     assert text =~ "(post p_1)"
-    assert_receive {:ev, "intent.completed", "s1", %{"outcome" => "ok", "exit" => nil, "extracted" => %{}, "note" => nil}, _}
+
+    assert_receive {:ev, "intent.completed", "s1",
+                    %{"outcome" => "ok", "exit" => nil, "extracted" => %{}, "note" => nil}, _}
+
     assert_receive {:post, %{"level" => "milestone", "attachments" => [%{"caption" => "log " <> ^id}]}, "s1"}
     log = File.read!(Path.join([dir, "dev/actions", id <> ".log"]))
     assert log =~ "# echo hi · requested by worker-1 (build) · approved: auto"
@@ -149,7 +211,10 @@ defmodule Polianka.ActionsRunnerTest do
   test "ask mode opens a card; approve runs it; reject tells the requester", %{tmp_dir: dir} do
     hub(dir, %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}})
     s = start(dir)
-    assert {:ok, %{details: %{"ask" => a}, terminate: true}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"})
+
+    assert {:ok, %{details: %{"ask" => a}, terminate: true}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"})
+
     assert_receive {:ev, "ask.created", "s1", ask, "Run deploy ext?"}
     assert ask["irreversible_class"] == "action" and ask["auto_assume"] == false
     assert Enum.map(ask["options"], & &1["id"]) == ~w(approve grant_topic grant_all_topic reject)
@@ -157,12 +222,15 @@ defmodule Polianka.ActionsRunnerTest do
     assert ask["action_req"]["decl_hash"] |> is_binary()
 
     # duplicate request points at the card
-    assert {:ok, %{details: %{"ask" => ^a, "duplicate" => true}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+    assert {:ok, %{details: %{"ask" => ^a, "duplicate" => true}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
 
     :ok = Server.answer(s, a, %{"by" => "human", "option" => "approve"})
     wait_note("s1", ~r/deploy ext ✓ done/)
 
-    assert {:ok, %{details: %{"ask" => b}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "hub"}})
+    assert {:ok, %{details: %{"ask" => b}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "hub"}})
+
     :ok = Server.answer(s, b, %{"by" => "human", "option" => "reject", "text" => "not now"})
     assert wait_note("s1", ~r/Lili rejected/) =~ "\"not now\""
   end
@@ -178,18 +246,41 @@ defmodule Polianka.ActionsRunnerTest do
   end
 
   test "standing grant covers a request and emits grant.changed used", %{tmp_dir: dir} do
-    hub(dir, %{"deploy" => %{"run" => "echo d {target}", "args" => %{"target" => %{"enum" => ["ext"]}}, "approve" => "grant"}})
-    g = %{"id" => "L_g1", "status" => "active", "source_by" => "human", "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}}
+    hub(dir, %{
+      "deploy" => %{"run" => "echo d {target}", "args" => %{"target" => %{"enum" => ["ext"]}}, "approve" => "grant"}
+    })
+
+    g = %{
+      "id" => "L_g1",
+      "status" => "active",
+      "source_by" => "human",
+      "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}
+    }
+
     s = start(dir, %{grants: fn -> [g] end})
-    assert {:ok, %{details: %{"grant" => "L_g1"}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
-    assert_receive {:ev, "grant.changed", "s1", %{"op" => "used", "grant" => "L_g1", "class" => "topic_action", "uses" => 1}, "grant L_g1 used: deploy ext"}
+
+    assert {:ok, %{details: %{"grant" => "L_g1"}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+
+    assert_receive {:ev, "grant.changed", "s1",
+                    %{"op" => "used", "grant" => "L_g1", "class" => "topic_action", "uses" => 1},
+                    "grant L_g1 used: deploy ext"}
+
     wait_note("s1", ~r/✓ done/)
   end
 
   test "grant option on the card creates a grant", %{tmp_dir: dir} do
     hub(dir, %{"x" => %{"run" => "true"}})
     me = self()
-    s = start(dir, %{create_grant: fn attrs -> send(me, {:grant, attrs}); "L_new" end})
+
+    s =
+      start(dir, %{
+        create_grant: fn attrs ->
+          send(me, {:grant, attrs})
+          "L_new"
+        end
+      })
+
     {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
     :ok = Server.answer(s, a, %{"by" => "human", "option" => "grant_24h"})
     assert_receive {:grant, %{"when" => "24h", "scope" => %{"actions" => ["x"]}, "expires_at" => nil}}
@@ -197,28 +288,72 @@ defmodule Polianka.ActionsRunnerTest do
     assert t =~ "standing grant L_new (this topic, until revoked): run x"
   end
 
-  test "all-actions grant options create a wildcard grant with the no expiry (legacy 7 d answer included)", %{tmp_dir: dir} do
+  test "all-actions grant options create a wildcard grant with the no expiry (legacy 7 d answer included)", %{
+    tmp_dir: dir
+  } do
     hub(dir, %{"x" => %{"run" => "true"}})
     me = self()
-    s = start(dir, %{create_grant: fn attrs -> send(me, {:grant, attrs}); "L_all" end})
+
+    s =
+      start(dir, %{
+        create_grant: fn attrs ->
+          send(me, {:grant, attrs})
+          "L_all"
+        end
+      })
+
     {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
     :ok = Server.answer(s, a, %{"by" => "human", "option" => "grant_all_7d"})
-    assert_receive {:grant, %{"when" => "7d", "scope" => %{"actions" => ["*"]} = sc, "expires_at" => nil, "allows" => "run any action without asking"}}
+
+    assert_receive {:grant,
+                    %{
+                      "when" => "7d",
+                      "scope" => %{"actions" => ["*"]} = sc,
+                      "expires_at" => nil,
+                      "allows" => "run any action without asking"
+                    }}
+
     refute Map.has_key?(sc, "args")
     assert_receive {:note, "s1", _t, false}
 
-    s2 = start(dir, %{create_grant: fn attrs -> send(me, {:grant2, attrs}); "L_all2" end})
+    s2 =
+      start(dir, %{
+        create_grant: fn attrs ->
+          send(me, {:grant2, attrs})
+          "L_all2"
+        end
+      })
+
     {:ok, %{details: %{"ask" => b}}} = Server.request(s2, "s1", %{"name" => "x"})
     :ok = Server.answer(s2, b, %{"by" => "human", "option" => "grant_all_topic"})
     assert_receive {:grant2, %{"when" => "topic", "scope" => %{"actions" => ["*"]}, "expires_at" => nil}}
   end
 
   test "a wildcard human grant runs any action with no card, unsupervised and logged", %{tmp_dir: dir} do
-    hub(dir, %{"deploy" => %{"run" => "echo d {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}, "approve" => "grant"}, "other" => %{"run" => "echo o", "approve" => "grant"}})
-    g = %{"id" => "L_w", "status" => "active", "source_by" => "human", "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}}}
+    hub(dir, %{
+      "deploy" => %{
+        "run" => "echo d {target}",
+        "args" => %{"target" => %{"enum" => ["ext", "hub"]}},
+        "approve" => "grant"
+      },
+      "other" => %{"run" => "echo o", "approve" => "grant"}
+    })
+
+    g = %{
+      "id" => "L_w",
+      "status" => "active",
+      "source_by" => "human",
+      "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}}
+    }
+
     s = start(dir, %{grants: fn -> [g] end})
-    assert {:ok, %{details: %{"grant" => "L_w"}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "hub"}})
-    assert_receive {:ev, "grant.changed", "s1", %{"op" => "used", "grant" => "L_w", "unsupervised" => true, "why" => why}, _}
+
+    assert {:ok, %{details: %{"grant" => "L_w"}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "hub"}})
+
+    assert_receive {:ev, "grant.changed", "s1",
+                    %{"op" => "used", "grant" => "L_w", "unsupervised" => true, "why" => why}, _}
+
     assert why =~ "unsupervised"
     wait_note("s1", ~r/deploy hub ✓ done/)
     assert {:ok, %{details: %{"grant" => "L_w"}}} = Server.request(s, "s1", %{"name" => "other"})
@@ -231,10 +366,20 @@ defmodule Polianka.ActionsRunnerTest do
   end
 
   test "same args join the live run; other args queue and drain", %{tmp_dir: dir} do
-    hub(dir, %{"slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 5}}, "approve" => "auto"}})
+    hub(dir, %{
+      "slow" => %{
+        "run" => "sleep {n}",
+        "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 5}},
+        "approve" => "auto"
+      }
+    })
+
     s = start(dir)
     {:ok, %{details: %{"run" => r1}}} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => 1}})
-    assert {:ok, %{details: %{"run" => ^r1, "joined" => true}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 1}})
+
+    assert {:ok, %{details: %{"run" => ^r1, "joined" => true}}} =
+             Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 1}})
+
     assert {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 0}})
     wait_note("s1", ~r/slow 1 ✓ done/)
     wait_note("s2", ~r/slow 1 ✓ done/)
@@ -260,15 +405,20 @@ defmodule Polianka.ActionsRunnerTest do
     assert length(Server.snapshot(s).runs) == 1
   end
 
-  test "a run that handed its outcome over (hot reload falling back to a restart) reports the finisher's verdict after the root restart", %{tmp_dir: dir} do
+  test "a run that handed its outcome over (hot reload falling back to a restart) reports the finisher's verdict after the root restart",
+       %{tmp_dir: dir} do
     hub(dir, %{"reload" => %{"run" => "sleep 30", "approve" => "auto"}})
     me = self()
 
-    s = start(dir, %{exec: fn _argv, o ->
-      {_, res} = List.keyfind(o.env, "POLIANKA_ACTION_RESULT", 0)
-      File.write!(res, ~s({"state":"restarting","at":"x"}))
-      send(me, {:executing, res}); Process.sleep(:infinity)
-    end})
+    s =
+      start(dir, %{
+        exec: fn _argv, o ->
+          {_, res} = List.keyfind(o.env, "POLIANKA_ACTION_RESULT", 0)
+          File.write!(res, ~s({"state":"restarting","at":"x"}))
+          send(me, {:executing, res})
+          Process.sleep(:infinity)
+        end
+      })
 
     {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "reload"})
     assert_receive {:executing, res}, 5_000
@@ -292,7 +442,16 @@ defmodule Polianka.ActionsRunnerTest do
     hub(dir, %{"slow" => %{"run" => "sleep 30", "approve" => "auto"}})
     marker = Path.join(dir, "ran")
     me = self()
-    s = start(dir, %{exec: fn _argv, _o -> File.write!(marker, "x", [:append]); send(me, :executing); Process.sleep(:infinity) end})
+
+    s =
+      start(dir, %{
+        exec: fn _argv, _o ->
+          File.write!(marker, "x", [:append])
+          send(me, :executing)
+          Process.sleep(:infinity)
+        end
+      })
+
     {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "slow"})
     assert_receive :executing, 5_000
     Process.unlink(s)
@@ -312,20 +471,37 @@ defmodule Polianka.ActionsRunnerTest do
     s = start(dir)
     {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
     assert {:error, "refused", _} = Server.cancel(s, "s2", %{"id" => a, "reason" => "r"})
-    assert {:ok, %{details: %{status: "cancelled"}}} = Server.cancel(s, "s1", %{"id" => a, "reason" => "changed my mind"})
+
+    assert {:ok, %{details: %{status: "cancelled"}}} =
+             Server.cancel(s, "s1", %{"id" => a, "reason" => "changed my mind"})
+
     assert_receive {:ev, "ask.cancelled", _, %{"ask" => ^a, "reason" => "withdrawn by worker-1: changed my mind"}, _}
   end
+
   # ------------------------------------------------------------------ review round 2
 
   test "timeout kills the whole process group, grandchildren included", %{tmp_dir: dir} do
     File.write!(Path.join(dir, "spawn.sh"), "sleep 300 &\necho $! > #{dir}/gc.pid\nwait\n")
     log = Path.join(dir, "g.log")
-    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+
+    deps = %{
+      exec: &Runner.default_exec/2,
+      sleep: fn _ -> :ok end,
+      now: fn -> System.system_time(:millisecond) end,
+      log: Runner.log_sink(log),
+      cwd: dir,
+      env: nil
+    }
+
     {:ok, d} = Decl.parse_action("g", %{"run" => "sh spawn.sh", "timeout_s" => 1})
     r = Runner.run(d, %{}, deps)
     assert r.outcome == "failed" and hd(r.steps).note =~ "timed out"
     pid = File.read!(Path.join(dir, "gc.pid")) |> String.trim()
-    Polianka.TestWait.until(fn -> {_, code} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true); code != 0 end)
+
+    Polianka.TestWait.until(fn ->
+      {_, code} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true)
+      code != 0
+    end)
   end
 
   test "only a human answer with a known option counts", %{tmp_dir: dir} do
@@ -343,7 +519,15 @@ defmodule Polianka.ActionsRunnerTest do
   test "args with spaces and shell syntax stay one argv word", %{tmp_dir: dir} do
     hub(dir, %{"say" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[ -~]+"}}, "approve" => "auto"}})
     me = self()
-    s = start(dir, %{exec: fn argv, _o -> send(me, {:argv, argv}); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+
+    s =
+      start(dir, %{
+        exec: fn argv, _o ->
+          send(me, {:argv, argv})
+          %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil}
+        end
+      })
+
     evil = "a b; rm -rf / $(id) `x`"
     {:ok, _} = Server.request(s, "s1", %{"name" => "say", "args" => %{"msg" => evil}})
     assert_receive {:argv, ["echo", ^evil]}, 5_000
@@ -351,7 +535,14 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "an agent-sourced grant does not cover; a card opens", %{tmp_dir: dir} do
     hub(dir, %{"deploy" => %{"run" => "echo d", "approve" => "grant"}})
-    g = %{"id" => "L_g1", "status" => "active", "source_by" => "agent", "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}}
+
+    g = %{
+      "id" => "L_g1",
+      "status" => "active",
+      "source_by" => "agent",
+      "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}
+    }
+
     s = start(dir, %{grants: fn -> [g] end})
     assert {:ok, %{details: %{"ask" => _}}} = Server.request(s, "s1", %{"name" => "deploy"})
   end
@@ -360,22 +551,53 @@ defmodule Polianka.ActionsRunnerTest do
     hub(dir, %{"x" => %{"run" => "true", "approve" => "auto"}})
     me = self()
     file = Path.join(dir, "rt/actions.json")
-    s = start(dir, %{exec: fn _, _ -> send(me, {:saved, Polianka.Persist.get(:actions_state, file)}); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+
+    s =
+      start(dir, %{
+        exec: fn _, _ ->
+          send(me, {:saved, Polianka.Persist.get(:actions_state, file)})
+          %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil}
+        end
+      })
+
     {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "x"}, "k1")
     assert_receive {:saved, %{"runs" => [%{"id" => ^id, "state" => "running"}]}}, 5_000
     wait_note("s1", ~r/✓ done/)
   end
 
   test "restart: same idempotency key reports unknown, queued run dropped", %{tmp_dir: dir} do
-    hub(dir, %{"slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 9}}, "approve" => "auto"}})
+    hub(dir, %{
+      "slow" => %{
+        "run" => "sleep {n}",
+        "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 9}},
+        "approve" => "auto"
+      }
+    })
+
     me = self()
-    s = start(dir, %{exec: fn _, _ -> send(me, :executing); Process.sleep(:infinity) end})
+
+    s =
+      start(dir, %{
+        exec: fn _, _ ->
+          send(me, :executing)
+          Process.sleep(:infinity)
+        end
+      })
+
     {:ok, _} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => 1}}, "k1")
     assert_receive :executing, 5_000
     {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 2}}, "k2")
     Process.unlink(s)
     Process.exit(s, :kill)
-    s2 = start(dir, %{exec: fn _, _ -> send(me, :ran_again); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+
+    s2 =
+      start(dir, %{
+        exec: fn _, _ ->
+          send(me, :ran_again)
+          %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil}
+        end
+      })
+
     wait_note("s2", ~r/did NOT run/)
     assert Server.snapshot(s2).queued == []
     # k1 finished its call before the kill so its reply replays; a key still pending would say unknown
@@ -385,7 +607,12 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "pending idempotency key after a crash reports unknown, never re-runs", %{tmp_dir: dir} do
     File.mkdir_p!(Path.join(dir, "rt"))
-    File.write!(Path.join(dir, "rt/actions.json"), JSON.encode!(%{"runs" => [], "queued" => [], "keys" => [["k9", "pending"]]}))
+
+    File.write!(
+      Path.join(dir, "rt/actions.json"),
+      JSON.encode!(%{"runs" => [], "queued" => [], "keys" => [["k9", "pending"]]})
+    )
+
     hub(dir, %{"x" => %{"run" => "true", "approve" => "auto"}})
     s = start(dir)
     assert {:error, "unknown", m} = Server.request(s, "s1", %{"name" => "x"}, "k9")
@@ -405,19 +632,35 @@ defmodule Polianka.ActionsRunnerTest do
   defp sh!(dir, cmd), do: {_, 0} = System.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true)
 
   test "deploy: a feature-branch commit is refused even when it is checked out; main ships", %{tmp_dir: dir} do
-    sh!(dir, "git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m a && git checkout -q -b feat && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m b")
-    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    sh!(
+      dir,
+      "git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m a && git checkout -q -b feat && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m b"
+    )
+
+    hub(dir, %{
+      "deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}
+    })
+
     # real git under 8-BEAM load: the default 2 s git timeout is too short for the ancestry check
     s = start(dir, %{git: &Polianka.Actions.Defaults.git(&1, &2, 30_000)})
-    assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}, "__landed_ok" => true}, "kd")
+
+    assert {:error, "refused", m} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}, "__landed_ok" => true}, "kd")
+
     assert m =~ ~r/deploy refused: feat \([0-9a-f]{10}\) is not on main/
     assert Server.snapshot(s).runs == []
-    assert {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "main"}})
+
+    assert {:ok, %{details: %{"run" => _}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "main"}})
+
     wait_note("s1", ~r/deploy main ✓ done/)
   end
 
   test "deploy: a git call that cannot run refuses instead of shipping an unchecked ref", %{tmp_dir: dir} do
-    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    hub(dir, %{
+      "deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}
+    })
+
     s = start(dir, %{git: fn _, _ -> {"", :error} end})
     assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}}, "kd")
     assert m =~ "could not check in time"
@@ -425,7 +668,10 @@ defmodule Polianka.ActionsRunnerTest do
   end
 
   test "deploy: a slow landed check refuses instead of blocking the server", %{tmp_dir: dir} do
-    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    hub(dir, %{
+      "deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}
+    })
+
     s = start(dir, %{git: fn _, _ -> Process.sleep(10_000) end, landed_ms: 300})
     me = self()
     spawn(fn -> send(me, {:r, Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "x"}})}) end)
@@ -436,7 +682,13 @@ defmodule Polianka.ActionsRunnerTest do
   end
 
   test "stderr capture is capped at 1 MB", %{tmp_dir: dir} do
-    r = Runner.default_exec(["sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x >&2; echo out"], %{cwd: dir, timeout_ms: 10_000, env: nil})
+    r =
+      Runner.default_exec(["sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x >&2; echo out"], %{
+        cwd: dir,
+        timeout_ms: 10_000,
+        env: nil
+      })
+
     assert r.code == 0 and r.stdout =~ "out"
     assert byte_size(r.stderr) <= 1_048_576
   end
@@ -447,7 +699,11 @@ defmodule Polianka.ActionsRunnerTest do
     d = Polianka.Actions.Defaults.refresh(stale, __MODULE__)
     assert Function.info(d.now_ms, :type) == {:type, :external}
     assert d.emit == (&IO.puts/2)
-    assert Function.info(Server.code_change(1, %{deps: %{}}, nil) |> elem(1) |> Map.get(:deps) |> Map.get(:sleep), :type) == {:type, :external}
+
+    assert Function.info(
+             Server.code_change(1, %{deps: %{}}, nil) |> elem(1) |> Map.get(:deps) |> Map.get(:sleep),
+             :type
+           ) == {:type, :external}
   end
 
   test "code_change migrates v1 state" do
@@ -456,16 +712,43 @@ defmodule Polianka.ActionsRunnerTest do
     assert st.tasks == %{} and st.live == %{} and st.grant_uses == %{} and is_function(st.deps.exec, 2)
   end
 
-  test "settings all-actions grant in the edge projection lets the manager run an ask action with no card", %{tmp_dir: dir} do
+  test "settings all-actions grant in the edge projection lets the manager run an ask action with no card", %{
+    tmp_dir: dir
+  } do
     hub(dir, %{"hot-reload-polianka-elixir" => %{"run" => "echo hr", "approve" => "ask", "modes" => ["manager"]}})
     path = Path.join(dir, "broker_grants.json")
     exp = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
     # exactly what the edge runtime's grant cmd records for the topic setting
-    p = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T1", "by" => "human",
-          "via" => "settings", "when" => "24h", "expires_at" => exp, "allows" => "run any action without asking"})
+    p =
+      Polianka.Broker.Grants.created_payload(%{
+        "class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "topic" => "T1",
+        "by" => "human",
+        "via" => "settings",
+        "when" => "24h",
+        "expires_at" => exp,
+        "allows" => "run any action without asking"
+      })
+
     Polianka.Broker.Grants.record(path, p)
-    other = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T2", "by" => "human"})
-    agent = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T3", "by" => "agent"})
+
+    other =
+      Polianka.Broker.Grants.created_payload(%{
+        "class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "topic" => "T2",
+        "by" => "human"
+      })
+
+    agent =
+      Polianka.Broker.Grants.created_payload(%{
+        "class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "topic" => "T3",
+        "by" => "agent"
+      })
+
     Polianka.Broker.Grants.record(path, other)
     Polianka.Broker.Grants.record(path, agent)
     gid = p["grant"]
@@ -473,17 +756,47 @@ defmodule Polianka.ActionsRunnerTest do
 
     me = self()
 
-    {:ok, s} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", topic: "T1",
-      deps: %{emit: fn t, n, pl, tk -> send(me, {:ev, t, n, pl, tk}) end, note: fn sid, x, w -> send(me, {:note, sid, x, w}) end,
-              manager_line: fn _, _ -> :ok end, post: fn _, _ -> "p" end, who: fn _ -> nil end, env: fn -> [] end, grants: grants})
+    {:ok, s} =
+      Server.start_link(
+        repo: dir,
+        rt_dir: Path.join(dir, "rt"),
+        dev_dir: Path.join(dir, "dev"),
+        root_sid: "root",
+        topic: "T1",
+        deps: %{
+          emit: fn t, n, pl, tk -> send(me, {:ev, t, n, pl, tk}) end,
+          note: fn sid, x, w -> send(me, {:note, sid, x, w}) end,
+          manager_line: fn _, _ -> :ok end,
+          post: fn _, _ -> "p" end,
+          who: fn _ -> nil end,
+          env: fn -> [] end,
+          grants: grants
+        }
+      )
+
     assert {:ok, %{details: %{"grant" => ^gid}}} = Server.request(s, "root", %{"name" => "hot-reload-polianka-elixir"})
     assert Server.snapshot(s).cards == %{}
 
     # another topic's grant, or one not made by a human, does not cover it
     for topic <- ["T2x", "T3"] do
-      {:ok, s2} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt_" <> topic), dev_dir: Path.join(dir, "dev"), root_sid: "root", topic: topic,
-        deps: %{emit: fn _, _, _, _ -> :ok end, note: fn _, _, _ -> :ok end, manager_line: fn _, _ -> :ok end, post: fn _, _ -> nil end,
-                who: fn _ -> nil end, env: fn -> [] end, grants: grants})
+      {:ok, s2} =
+        Server.start_link(
+          repo: dir,
+          rt_dir: Path.join(dir, "rt_" <> topic),
+          dev_dir: Path.join(dir, "dev"),
+          root_sid: "root",
+          topic: topic,
+          deps: %{
+            emit: fn _, _, _, _ -> :ok end,
+            note: fn _, _, _ -> :ok end,
+            manager_line: fn _, _ -> :ok end,
+            post: fn _, _ -> nil end,
+            who: fn _ -> nil end,
+            env: fn -> [] end,
+            grants: grants
+          }
+        )
+
       assert {:ok, %{details: %{"ask" => _}}} = Server.request(s2, "root", %{"name" => "hot-reload-polianka-elixir"})
     end
 
@@ -491,5 +804,4 @@ defmodule Polianka.ActionsRunnerTest do
     Polianka.Broker.Grants.record(path, Polianka.Broker.Grants.revoked_payload(gid))
     assert Polianka.Broker.Grants.action_grants("T1", path) == []
   end
-
 end

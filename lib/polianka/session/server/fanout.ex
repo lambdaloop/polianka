@@ -17,13 +17,26 @@ defmodule Polianka.Session.Server.Fanout do
     key = ToolSetup.call_key(d, cid)
     q = inp["question"] || inp["title"] || inp["takeaway"] || "a question"
     opts = for o <- List.wrap(inp["options"]), o = opt(o), o != nil, do: o
-    %{"id" => Server.ask_card_id(key), "node" => d.id, "session" => d.id, "status" => "open", "kind" => "question",
-      "takeaway" => trunc_line(to_string(q), 200), "body" => inp["body"] || inp["context"], "options" => opts,
-      "allow_free_text" => true, "blocking" => true, "call_id" => key, "tool" => ev["name"]}
+
+    %{
+      "id" => Server.ask_card_id(key),
+      "node" => d.id,
+      "session" => d.id,
+      "status" => "open",
+      "kind" => "question",
+      "takeaway" => trunc_line(to_string(q), 200),
+      "body" => inp["body"] || inp["context"],
+      "options" => opts,
+      "allow_free_text" => true,
+      "blocking" => true,
+      "call_id" => key,
+      "tool" => ev["name"]
+    }
     |> Map.reject(fn {_, v} -> v in [nil, []] end)
   end
 
   def opt(o) when is_binary(o), do: %{"id" => o, "label" => o}
+
   def opt(%{} = o) do
     l = o["label"] || o["id"] || o["value"]
     if is_binary(l), do: %{"id" => to_string(o["id"] || l), "label" => l}
@@ -53,7 +66,10 @@ defmodule Polianka.Session.Server.Fanout do
     # live view of the node page (text deltas, tool events, ...); best effort, never blocks
     # a text delta that went to the link is relayed to the page by core (once, coalesced)
     relayed = ev["ev"] == "text_delta" and d.published > n
-    if not relayed and Polianka.Locality.core_pubsub?(), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
+
+    if not relayed and Polianka.Locality.core_pubsub?(),
+      do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
+
     d
   end
 
@@ -64,12 +80,22 @@ defmodule Polianka.Session.Server.Fanout do
       %Polianka.EdgeLink.Native.Turn{} = t ->
         case Polianka.EdgeLink.Native.Turn.context_due(t, Map.get(d, :ctx_last), System.monotonic_time(:millisecond)) do
           {c, last} ->
-            ev = %{"ev" => "context", "id" => "#{d.jsid}:context:#{System.system_time(:millisecond)}",
-                   "tokens" => c["tokens"], "context_window" => c["context_window"], "cost" => Polianka.EdgeLink.Native.Cost.stats(t.cost)}
+            ev = %{
+              "ev" => "context",
+              "id" => "#{d.jsid}:context:#{System.system_time(:millisecond)}",
+              "tokens" => c["tokens"],
+              "context_window" => c["context_window"],
+              "cost" => Polianka.EdgeLink.Native.Cost.stats(t.cost)
+            }
+
             d |> Map.put(:ctx_last, last) |> publish(ev)
-          nil -> d
+
+          nil ->
+            d
         end
-      _ -> d
+
+      _ ->
+        d
     end
   end
 
@@ -79,7 +105,9 @@ defmodule Polianka.Session.Server.Fanout do
   # Tools.SessionStatus at each turn transition and published only when it changes
   def emit_status(d, ev) do
     case status_for(d, ev) do
-      nil -> d
+      nil ->
+        d
+
       sd ->
         if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd, ev["ev"] == "user")
     end
@@ -88,14 +116,25 @@ defmodule Polianka.Session.Server.Fanout do
   # turn_start: this status opens a new turn (the user event), so a declared-done flag no longer holds
   def put_status(d, {st, det} = sd, turn_start \\ false) do
     n = Map.get(d, :status_seq, 0) + 1
+
     # the boot token keeps ids unique across a restart of this server (status_seq restarts at 0; the hub drops a repeated id)
     boot = Map.get(d, :status_boot) || System.os_time(:nanosecond)
     d = Map.put(d, :status_boot, boot)
     # C38: the board field this session knows (cost/context ride on turn.ended, posts/waits come from core,
     # autonomy from the runtime)
-    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{boot}.#{n}", "status" => st, "status_detail" => det,
-                     "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")}
-                   |> then(fn e -> if turn_start, do: Map.put(e, "turn_start", true), else: e end))
+    d =
+      publish(
+        d,
+        %{
+          "ev" => "status",
+          "id" => "#{d.jsid}:status:#{d.turns}:#{boot}.#{n}",
+          "status" => st,
+          "status_detail" => det,
+          "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")
+        }
+        |> then(fn e -> if turn_start, do: Map.put(e, "turn_start", true), else: e end)
+      )
+
     d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)
   end
 
@@ -104,18 +143,26 @@ defmodule Polianka.Session.Server.Fanout do
   def status_for(d, %{"ev" => kind} = ev) do
     alias Polianka.Tools.SessionStatus
     rec = %{"status" => "idle", "stopped_by" => ev["stopped_by"]}
+
     cond do
-      kind == "user" -> SessionStatus.compute(rec, %{"active" => true, "detail" => "thinking"})
+      kind == "user" ->
+        SessionStatus.compute(rec, %{"active" => true, "detail" => "thinking"})
+
       kind == "tool_call" and ev["name"] in @ask_tools ->
         q = get_in(ev, ["input", "question"]) || get_in(ev, ["input", "title"]) || "a question"
         SessionStatus.compute(rec, %{"blocking_asks" => [%{"takeaway" => trunc_line(q, 100)}]})
-      kind == "tool_start" and is_binary(ev["name"]) -> SessionStatus.compute(rec, %{"active" => true, "detail" => ev["name"]})
+
+      kind == "tool_start" and is_binary(ev["name"]) ->
+        SessionStatus.compute(rec, %{"active" => true, "detail" => ev["name"]})
+
       kind in ~w(turn_done turn_failed turn_stopped) ->
         t = if is_map(ev["turn"]), do: ev["turn"], else: %{}
         take = if is_binary(t["last_text"]) and String.trim(t["last_text"]) != "", do: trunc_line(t["last_text"], 100)
         rt = %{"last_takeaway" => take, "autonomy" => if(Map.get(d, :on_hold) == true, do: "hold")}
         SessionStatus.compute(Map.put(rec, "stopped_by", t["stopped_by"]), rt)
-      true -> nil
+
+      true ->
+        nil
     end
   end
 

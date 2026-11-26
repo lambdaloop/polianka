@@ -25,7 +25,10 @@ defmodule Polianka.Worktrees.GitLockTest do
 
     on_exit(fn ->
       System.delete_env("PE_GIT_BIN")
-      for {k, v} <- prev, do: if(v == nil, do: Application.delete_env(:polianka, k), else: Application.put_env(:polianka, k, v))
+
+      for {k, v} <- prev,
+          do: if(v == nil, do: Application.delete_env(:polianka, k), else: Application.put_env(:polianka, k, v))
+
       File.rm_rf(tmp)
     end)
 
@@ -36,9 +39,15 @@ defmodule Polianka.Worktrees.GitLockTest do
 
   defp eventually(f, ms) do
     cond do
-      f.() -> true
-      ms <= 0 -> false
-      true -> Process.sleep(25); eventually(f, ms - 25)
+      f.() ->
+        true
+
+      ms <= 0 ->
+        false
+
+      true ->
+        Process.sleep(25)
+        eventually(f, ms - 25)
     end
   end
 
@@ -65,7 +74,10 @@ defmodule Polianka.Worktrees.GitLockTest do
   test "stale lock: kept while a live process holds it open", %{repo: repo, lock: lock} do
     File.write!(lock, "")
     age!(lock, 120)
-    port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, args: ["-c", "exec 3<\"$0\"; echo ok; exec sleep 5", lock]])
+
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [:binary, args: ["-c", "exec 3<\"$0\"; echo ok; exec sleep 5", lock]])
+
     assert_receive {^port, {:data, "ok\n"}}, 2_000
     assert eventually(fn -> GitLock.held?(lock, repo) end, 1_000)
     assert GitLock.clear_stale(repo) == {:kept, :held}
@@ -99,7 +111,7 @@ defmodule Polianka.Worktrees.GitLockTest do
     t1 = Task.async(fn -> work.(repo, 1) end)
     t2 = Task.async(fn -> work.(alias_path, 2) end)
     Task.await_many([t1, t2])
-    ev = for _ <- 1..4, do: (receive do: (m -> m))
+    ev = for _ <- 1..4, do: receive(do: (m -> m))
     # in, out, in, out: never two inside at once
     assert [{:in, a, _}, {:out, a, o1}, {:in, b, i2}, {:out, b, _}] = ev
     assert a != b and i2 >= o1
@@ -163,7 +175,9 @@ defmodule Polianka.Worktrees.GitLockTest do
     # the real merge under 8-BEAM load can take longer than the 3 s default
     assert eventually(fn -> File.exists?(Path.join(repo, ".git/MERGE_HEAD")) and File.exists?(lock) end, 30_000)
     Process.exit(task, :kill)
-    assert eventually(fn -> consistent?(repo, lock) end, 30_000), inspect(System.cmd(@real_git, ["-C", repo, "status", "--porcelain"]))
+
+    assert eventually(fn -> consistent?(repo, lock) end, 30_000),
+           inspect(System.cmd(@real_git, ["-C", repo, "status", "--porcelain"]))
   end
 
   test "a timed-out write recovers the checkout before returning", %{repo: repo, tmp: tmp, g: g, lock: lock} do

@@ -38,10 +38,11 @@ defmodule PoliankaWeb.JobSheet do
 
   @doc false
   def params_hook(params, _uri, socket) do
-    jid = case params["job"] do
-      j when is_binary(j) and j != "" -> j
-      _ -> nil
-    end
+    jid =
+      case params["job"] do
+        j when is_binary(j) and j != "" -> j
+        _ -> nil
+      end
 
     socket = Phoenix.Component.assign(socket, :job_sheet, jid)
     {:cont, schedule(socket)}
@@ -83,8 +84,20 @@ defmodule PoliankaWeb.JobSheet do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, job: nil, tail: nil, tail_src: nil, tail_err: nil, loaded: false, loading: false, full: false,
-      msg: nil, nid: nil, jid: nil, now: Jobs.now_s())}
+    {:ok,
+     assign(socket,
+       job: nil,
+       tail: nil,
+       tail_src: nil,
+       tail_err: nil,
+       loaded: false,
+       loading: false,
+       full: false,
+       msg: nil,
+       nid: nil,
+       jid: nil,
+       now: Jobs.now_s()
+     )}
   end
 
   @impl true
@@ -139,9 +152,13 @@ defmodule PoliankaWeb.JobSheet do
   end
 
   defp tail_err(:no_output), do: "No output captured for this job."
+
   defp tail_err(why) do
     w = Pages.format_err(why)
-    if w =~ "unsupported host_cmd", do: "Live output is not available from this session's host yet.", else: "Output unavailable: " <> w
+
+    if w =~ "unsupported host_cmd",
+      do: "Live output is not available from this session's host yet.",
+      else: "Output unavailable: " <> w
   end
 
   @impl true
@@ -152,7 +169,9 @@ defmodule PoliankaWeb.JobSheet do
 
     msg =
       case Pages.action(:job_stop, [nid, jid, [idem_key: Pages.idem_key()]]) do
-        {:ok, _} -> "Stop sent."
+        {:ok, _} ->
+          "Stop sent."
+
         {:error, why} ->
           w = Pages.format_err(why)
           "Stop failed: " <> if(w =~ "unsupported host_cmd", do: "this session's host cannot stop jobs yet.", else: w)
@@ -173,10 +192,12 @@ defmodule PoliankaWeb.JobSheet do
   def meta(job, now) do
     st = if job["live"], do: "running", else: job["status"] || job["dot"]
     el = job["elapsed_s"] && Jobs.fmt_dur(job["elapsed_s"])
-    out = case Jobs.since(job["last_out_at"], now) do
-      nil -> nil
-      s -> "last output #{Jobs.fmt_dur(s)} ago"
-    end
+
+    out =
+      case Jobs.since(job["last_out_at"], now) do
+        nil -> nil
+        s -> "last output #{Jobs.fmt_dur(s)} ago"
+      end
 
     [kind_label(job["kind"]), Enum.join(Enum.reject([st, el], &(&1 in [nil, ""])), " "), out]
     |> Enum.reject(&(&1 in [nil, ""]))

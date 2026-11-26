@@ -69,8 +69,14 @@ defmodule Polianka.Tools.Hub.CrossTopicTest do
 
   test "contact_parent reaches a parent that lives in another topic" do
     # a session of topic A whose parent is the root of topic B (a moved session keeps its parent id)
-    moved = %{"id" => "moved_ev", "type" => "session.spawned", "ts" => "2024-11-20T00:00:01Z", "node" => "s_moved",
-              "payload" => %{"session" => %{"id" => "s_moved", "name" => "moved", "parent" => @rb, "topic" => @ta}}}
+    moved = %{
+      "id" => "moved_ev",
+      "type" => "session.spawned",
+      "ts" => "2024-11-20T00:00:01Z",
+      "node" => "s_moved",
+      "payload" => %{"session" => %{"id" => "s_moved", "name" => "moved", "parent" => @rb, "topic" => @ta}}
+    }
+
     {:ok, _} = Topic.append(@ta, [moved])
     r = call(9, @ta, "contact_parent", %{"message" => "hello", "reason" => "message"}, "s_moved")
     assert r["ok"], inspect(r)

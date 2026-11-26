@@ -137,8 +137,7 @@ defmodule Polianka.Jcode.Builds do
           live: length(rows),
           stale: counts["stale"] || 0,
           unknown: counts["unknown"] || 0,
-          stale_sessions:
-            for(r <- rows, r["state"] == "stale", do: String.slice(r["session"], 0, 8)),
+          stale_sessions: for(r <- rows, r["state"] == "stale", do: String.slice(r["session"], 0, 8)),
           # what holds each stale session: a turn, a child process, a swarm helper (the action of its row)
           blocked:
             for(

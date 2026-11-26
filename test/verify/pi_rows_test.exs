@@ -9,7 +9,10 @@ defmodule Polianka.Verify.PiRowsTest do
 
   test "G59 G60: pi tool results import to jcode" do
     assert [%{"role" => "user", "content" => [%{"type" => "text", "text" => "[tool result bash]\nout"}]}] =
-             Import.to_jcode_messages([%{"role" => "toolResult", "toolCallId" => "x", "toolName" => "bash", "content" => "out"}])
+             Import.to_jcode_messages([
+               %{"role" => "toolResult", "toolCallId" => "x", "toolName" => "bash", "content" => "out"}
+             ])
+
     assert String.starts_with?(Import.new_session_id(), "session_pi_")
   end
 end

@@ -15,11 +15,13 @@ defmodule Polianka.Session.QueueOrderTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> status(id) == :idle end)
     :ok = Server.subscribe(id)
@@ -28,12 +30,27 @@ defmodule Polianka.Session.QueueOrderTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp sent(h), do: for(%{"content" => c} <- reqs(h, "send_message"), do: c)
   defp softs(h), do: for(%{"content" => c} <- reqs(h, "soft_interrupt"), do: c)
@@ -56,7 +73,10 @@ defmodule Polianka.Session.QueueOrderTest do
     wait(fn -> sent(h) != [] end)
     :ok = FakeHarness.release(h)
     wait(fn -> status(id) == :idle end)
-    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "follow_up" => ["queued"], "held" => "stopped"}}, 2_000
+
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "follow_up" => ["queued"], "held" => "stopped"}},
+                   2_000
+
     Process.sleep(100)
     assert sent(h) == ["hold one"]
     :ok = Server.send_message(id, "after")

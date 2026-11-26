@@ -8,9 +8,21 @@ defmodule Polianka.EdgeLink.NativeGuardTest do
     gi = %{"tool" => "bash", "tool_call_id" => "tc1", "cmd" => "git push origin master"}
     ev = Server.guard_decision_event("s_1", gi, "git push needs Lili")
     assert [e] = Native.protocol_events(Server.link_event(ev))
-    assert %{"type" => "guard.decision", "node" => "s_1", "takeaway" => "blocked bash: git push needs Lili",
-             "payload" => %{"tool" => "bash", "tool_call_id" => "tc1", "check" => "policy", "decision" => "blocked",
-                            "cmd_excerpt" => "git push origin master", "why" => %{"by" => "rule"}}} = e
+
+    assert %{
+             "type" => "guard.decision",
+             "node" => "s_1",
+             "takeaway" => "blocked bash: git push needs Lili",
+             "payload" => %{
+               "tool" => "bash",
+               "tool_call_id" => "tc1",
+               "check" => "policy",
+               "decision" => "blocked",
+               "cmd_excerpt" => "git push origin master",
+               "why" => %{"by" => "rule"}
+             }
+           } = e
+
     assert "guard.decision:s_1:guard:" <> _ = e["id"]
   end
 

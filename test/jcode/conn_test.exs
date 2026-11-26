@@ -44,7 +44,13 @@ defmodule Polianka.Jcode.ConnTest do
     assert st.buf == "" and st.skip.bytes > Conn.max_line()
     {:noreply, st} = Conn.handle_info({:tcp, sock, String.duplicate("y", 1000)}, st)
     {:noreply, st} = Conn.handle_info({:tcp, sock, ~s(yy"}\n{"ev":"pong"}\n)}, st)
-    assert_receive {:jcode, _, %Polianka.Boundary.JcodeFrame{ev: "frame_dropped", extra: %{"orig_ev" => "history", "reply_to" => 7, "bytes" => b}}}
+
+    assert_receive {:jcode, _,
+                    %Polianka.Boundary.JcodeFrame{
+                      ev: "frame_dropped",
+                      extra: %{"orig_ev" => "history", "reply_to" => 7, "bytes" => b}
+                    }}
+
     assert b > Conn.max_line() + 1000
     assert_receive {:jcode, _, %Polianka.Boundary.JcodeFrame{ev: "pong"}}
     assert st.skip == nil and st.buf == ""
@@ -57,7 +63,13 @@ defmodule Polianka.Jcode.ConnTest do
     big = ~s({"ev":"tool_call","call_id":"cX","input":") <> String.duplicate("x", Conn.max_line() + 10)
     {:noreply, st} = Conn.handle_info({:tcp, sock, big}, st)
     {:noreply, _} = Conn.handle_info({:tcp, sock, ~s("}\n)}, st)
-    assert_receive {:jcode, _, %Polianka.Boundary.JcodeFrame{ev: "frame_dropped", extra: %{"orig_ev" => "tool_call", "call_id" => "cX"}}}
+
+    assert_receive {:jcode, _,
+                    %Polianka.Boundary.JcodeFrame{
+                      ev: "frame_dropped",
+                      extra: %{"orig_ev" => "tool_call", "call_id" => "cX"}
+                    }}
+
     :gen_udp.close(sock)
   end
 end

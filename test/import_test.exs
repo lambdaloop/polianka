@@ -9,7 +9,9 @@ defmodule Polianka.ImportTest do
   @hub Path.expand("../var/import/hub.db", __DIR__)
 
   defp store(dir) do
-    {:ok, s} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+    {:ok, s} =
+      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+
     s
   end
 
@@ -44,7 +46,16 @@ defmodule Polianka.ImportTest do
     ]
 
     for {id, t, seq, node, type, p} <- rows,
-        do: exec(db, "INSERT INTO events VALUES(?1,?2,?3,?4,'g',?5,?5,?6,'infra',NULL,'ext',?7)", [id, t, seq, node, "2026-01-01T00:00:00Z", type, p])
+        do:
+          exec(db, "INSERT INTO events VALUES(?1,?2,?3,?4,'g',?5,?5,?6,'infra',NULL,'ext',?7)", [
+            id,
+            t,
+            seq,
+            node,
+            "2026-01-01T00:00:00Z",
+            type,
+            p
+          ])
 
     exec(db, "INSERT INTO transcript_entries VALUES('n1','x1',1,'ts','msg','user','{\"text\":\"hi\"}')")
     blob = "blob bytes"
@@ -58,7 +69,9 @@ defmodule Polianka.ImportTest do
     {path, db, sha, blob}
   end
 
-  test "imports events, last snapshot only, drops §4.2 types, upcasts, transcript, blobs; delta resumes", %{tmp_dir: dir} do
+  test "imports events, last snapshot only, drops §4.2 types, upcasts, transcript, blobs; delta resumes", %{
+    tmp_dir: dir
+  } do
     {hub, _, sha, blob} = fake_hub(dir)
     s = store(Path.join(dir, "out"))
     assert {:ok, st} = Import.run(hub, s)
@@ -92,16 +105,17 @@ defmodule Polianka.ImportTest do
 
     {:ok, db} = Sqlite3.open(hub)
 
-    :ok = Sqlite3.execute(db, """
-    CREATE TABLE topic_ingest (
-      topic TEXT PRIMARY KEY, contiguous_high INTEGER NOT NULL, max_seen INTEGER NOT NULL,
-      gaps TEXT NOT NULL DEFAULT '[]', last_event_at TEXT
-    );
-    INSERT INTO topic_ingest VALUES ('t1', 5, 8, '[[4,5]]', NULL);
-    INSERT INTO topic_ingest VALUES ('t2', 1, 1, '[]', NULL);
-    INSERT INTO events VALUES ('e6','t1',7,'n1','g','ts','ts','session.created','infra',NULL,'ext','{}');
-    INSERT INTO events VALUES ('e8','t1',9,'n1','g','ts','ts','session.created','infra',NULL,'hub','{}');
-    """)
+    :ok =
+      Sqlite3.execute(db, """
+      CREATE TABLE topic_ingest (
+        topic TEXT PRIMARY KEY, contiguous_high INTEGER NOT NULL, max_seen INTEGER NOT NULL,
+        gaps TEXT NOT NULL DEFAULT '[]', last_event_at TEXT
+      );
+      INSERT INTO topic_ingest VALUES ('t1', 5, 8, '[[4,5]]', NULL);
+      INSERT INTO topic_ingest VALUES ('t2', 1, 1, '[]', NULL);
+      INSERT INTO events VALUES ('e6','t1',7,'n1','g','ts','ts','session.created','infra',NULL,'ext','{}');
+      INSERT INTO events VALUES ('e8','t1',9,'n1','g','ts','ts','session.created','infra',NULL,'hub','{}');
+      """)
 
     exec(db, "INSERT INTO events VALUES ('e7','t1',8,'n1','g','ts','ts',?1,'infra',NULL,'ext','{}')", [
       hd(Polianka.Protocol.Generated.dropped_events())
@@ -110,6 +124,7 @@ defmodule Polianka.ImportTest do
     Sqlite3.close(db)
 
     assert {:ok, %{events: 2, skipped_dropped: 1}} = Import.run(hub, s, blobs: false)
+
     assert {4, %Ingest{ch: 5, max_seen: 8, above: above, gap_since: nil} = cursor} =
              Reader.checkpoint_get(s, "ingest:t1")
 
@@ -131,7 +146,11 @@ defmodule Polianka.ImportTest do
     assert {:ok, %{transcript: 1}} = Import.run(hub, s, blobs: false)
 
     {:ok, db} = Sqlite3.open(hub)
-    exec(db, "UPDATE transcript_entries SET ord = 2, body = ?1 WHERE node = 'n1' AND entry_id = 'x1'", [~s({"text":"edited"})])
+
+    exec(db, "UPDATE transcript_entries SET ord = 2, body = ?1 WHERE node = 'n1' AND entry_id = 'x1'", [
+      ~s({"text":"edited"})
+    ])
+
     exec(db, "INSERT INTO transcript_entries VALUES('n1','x0',1,'ts','msg','user','{}')")
     Sqlite3.close(db)
 

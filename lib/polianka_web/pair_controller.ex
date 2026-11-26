@@ -30,10 +30,16 @@ defmodule PoliankaWeb.PairController do
     match = code && HostStore.find(code)
     # the matched request first, then the rest of the queue
     pending = HostStore.pending()
-    pending = if match && match["state"] == "pending", do: [match | Enum.reject(pending, &(&1["id"] == match["id"]))], else: pending
+
+    pending =
+      if match && match["state"] == "pending",
+        do: [match | Enum.reject(pending, &(&1["id"] == match["id"]))],
+        else: pending
+
     csrf = Plug.CSRFProtection.get_csrf_token()
 
     notes = notes(code, match, done, err)
+
     cards =
       case pending do
         [] -> ~s|<p class="muted">No pending pairing requests.</p>|
@@ -69,7 +75,8 @@ defmodule PoliankaWeb.PairController do
 
   defp notes(code, match, done, err) do
     [
-      done && ~s|<p class="ok">Request #{esc(done)}.#{if done == "approved", do: " The host picks up its token on its next poll.", else: ""}</p>|,
+      done &&
+        ~s|<p class="ok">Request #{esc(done)}.#{if done == "approved", do: " The host picks up its token on its next poll.", else: ""}</p>|,
       err && ~s|<p class="warn">#{esc(err)}</p>|,
       code && !match && ~s|<p class="warn">No pairing request with code <code>#{esc(code)}</code>.</p>|,
       match && match["state"] != "pending" && !done &&
@@ -80,7 +87,12 @@ defmodule PoliankaWeb.PairController do
 
   defp card(p, match, csrf) do
     cls = if match && match["id"] == p["id"], do: " pair-match", else: ""
-    warn = if p["alias_has_token"], do: ~s|<p class="small warn">Host #{esc(p["host_alias"])} already has a token: approving replaces it (the old token stops working).</p>|, else: ""
+
+    warn =
+      if p["alias_has_token"],
+        do:
+          ~s|<p class="small warn">Host #{esc(p["host_alias"])} already has a token: approving replaces it (the old token stops working).</p>|,
+        else: ""
 
     """
     <div class="card pair-req#{cls}" id="pair-#{esc(p["id"])}">

@@ -19,10 +19,22 @@ defmodule PoliankaWeb.PagesA.BuildLive do
   @impl true
   def handle_event("revert", %{"sha" => sha}, socket) do
     tid = socket.assigns.tid
-    {:noreply, Common.act(socket, "Revert of #{R.short(sha)} sent.", fn -> Common.actions().revert_commit(tid, sha, idem_key: "revert-#{sha}") end)}
+
+    {:noreply,
+     Common.act(socket, "Revert of #{R.short(sha)} sent.", fn ->
+       Common.actions().revert_commit(tid, sha, idem_key: "revert-#{sha}")
+     end)}
   end
 
-  @empty %{gates: [], open_gates: [], closed_gates: [], worktrees: [], removed_worktrees: [], suggestions: [], resolved_suggestions: []}
+  @empty %{
+    gates: [],
+    open_gates: [],
+    closed_gates: [],
+    worktrees: [],
+    removed_worktrees: [],
+    suggestions: [],
+    resolved_suggestions: []
+  }
 
   @impl true
   def render(assigns) do

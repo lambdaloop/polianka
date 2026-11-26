@@ -93,7 +93,8 @@ defmodule Polianka.Topic.Transcript do
   end
 
   @doc false
-  def forget(node), do: Process.put({__MODULE__, :cache}, List.keydelete(Process.get({__MODULE__, :cache}, []), node, 0))
+  def forget(node),
+    do: Process.put({__MODULE__, :cache}, List.keydelete(Process.get({__MODULE__, :cache}, []), node, 0))
 
   defp merge([], rows, _node, anchor), do: {rows, anchor}
 
@@ -116,9 +117,10 @@ defmodule Polianka.Topic.Transcript do
                 unanchored_ord(rows, anchor)
             end
 
-          {at, Map.new(rows, fn {key, row} ->
-            {key, if(row["ord"] >= at, do: %{row | "ord" => row["ord"] + 1}, else: row)}
-          end)}
+          {at,
+           Map.new(rows, fn {key, row} ->
+             {key, if(row["ord"] >= at, do: %{row | "ord" => row["ord"] + 1}, else: row)}
+           end)}
       end
 
     # A later short snapshot must not replace args recovered by a full-entry pull.
@@ -127,17 +129,27 @@ defmodule Polianka.Topic.Transcript do
         {%{"tool" => %{"args_cut" => _}}, %{"tool" => %{"args" => _} = old_tool}} ->
           if Map.has_key?(old_tool, "args_cut"), do: entry, else: Map.put(entry, "tool", old_tool)
 
-        _ -> entry
+        _ ->
+          entry
       end
 
-    row = %{"node" => node, "entry_id" => id, "ord" => ord, "ts" => entry["ts"] || "",
-      "kind" => entry["kind"] || "system", "role" => entry["role"], "body" => entry}
+    row = %{
+      "node" => node,
+      "entry_id" => id,
+      "ord" => ord,
+      "ts" => entry["ts"] || "",
+      "kind" => entry["kind"] || "system",
+      "role" => entry["role"],
+      "body" => entry
+    }
+
     merge(rest, Map.put(rows, id, row), node, ord)
   end
 
   # A new entry without an anchor goes before the first row stamped later than it (both ISO
   # timestamps), so a late-arriving entry (a TUI prompt read from history) lands in time order.
   defp ts_ord(_rows, :start, _ts), do: nil
+
   defp ts_ord(rows, _anchor, ts) do
     if iso?(ts) do
       rows

@@ -12,7 +12,9 @@ defmodule Polianka.EdgeLink.NativeTurnStartTest do
   end
 
   test "an ordinary status has no turn_start key" do
-    assert [%{"type" => "session.status", "payload" => p}] = evs(%{"ev" => "status", "status" => "idle", "status_detail" => "finished"})
+    assert [%{"type" => "session.status", "payload" => p}] =
+             evs(%{"ev" => "status", "status" => "idle", "status_detail" => "finished"})
+
     refute Map.has_key?(p, "turn_start")
   end
 end

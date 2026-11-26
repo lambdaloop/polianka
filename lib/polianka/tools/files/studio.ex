@@ -12,9 +12,24 @@ defmodule Polianka.Tools.Files.Studio do
   defp studio_file(ctx, set), do: Path.join([Store.topic_dir(ctx), "studio", "#{set}.json"])
 
   defp studio_emit(ctx, op, s, v, extra \\ %{}, takeaway \\ nil) do
-    Store.emit(ctx, "studio.version", s["session"],
-      Map.merge(%{"op" => op, "set" => s["set"], "v" => v && v["v"], "session" => s["session"], "post" => v && v["post"], "path" => v && v["path"], "files" => (v && v["files"]) || []}, extra),
-      takeaway || "#{s["set"]} v#{(v && v["v"]) || "?"} #{op}")
+    Store.emit(
+      ctx,
+      "studio.version",
+      s["session"],
+      Map.merge(
+        %{
+          "op" => op,
+          "set" => s["set"],
+          "v" => v && v["v"],
+          "session" => s["session"],
+          "post" => v && v["post"],
+          "path" => v && v["path"],
+          "files" => (v && v["files"]) || []
+        },
+        extra
+      ),
+      takeaway || "#{s["set"]} v#{(v && v["v"]) || "?"} #{op}"
+    )
   end
 
   @doc false
@@ -24,26 +39,33 @@ defmodule Polianka.Tools.Files.Studio do
       Store.locked(studio_file(ctx, set), fn -> studio_discard(ctx, set, args) end)
     else
       r = Store.locked(studio_file(ctx, studio_set!(args["set"])), fn -> studio_version(ctx, args) end)
-      {:ok, %{"text" => "Posted #{args["set"]} v#{r.v}#{if r.notes != [], do: " (#{Enum.join(r.notes, "; ")})", else: ""}. Lili picks a version on the web; keep iterating only if asked.",
-              "details" => %{"v" => r.v, "post" => r.post_draft}}}
+
+      {:ok,
+       %{
+         "text" =>
+           "Posted #{args["set"]} v#{r.v}#{if r.notes != [], do: " (#{Enum.join(r.notes, "; ")})", else: ""}. Lili picks a version on the web; keep iterating only if asked.",
+         "details" => %{"v" => r.v, "post" => r.post_draft}
+       }}
     end
   end
 
   defp studio_set!(set) do
-    unless is_binary(set) and String.length(set) <= 48 and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, set) and not String.contains?(set, ".."),
-      do: Store.fail("bad_name", "set: a slug (a-z, 0-9, . _ -)")
+    unless is_binary(set) and String.length(set) <= 48 and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, set) and
+             not String.contains?(set, ".."),
+           do: Store.fail("bad_name", "set: a slug (a-z, 0-9, . _ -)")
+
     set
   end
 
   defp studio_discard(ctx, set, args) do
-      s = Store.read_json(studio_file(ctx, set), nil) || Store.fail("not_found", "no studio set #{set}")
-      v = args["v"]
-      ver = Enum.find(s["versions"], &(&1["v"] == v)) || Store.fail("not_found", "no v#{v} in #{set}")
-      ver = Map.put(ver, "discarded", true)
-      s = %{s | "versions" => Enum.map(s["versions"], &if(&1["v"] == v, do: ver, else: &1))}
-      Store.write_json(studio_file(ctx, set), s)
-      studio_emit(ctx, "discarded", s, ver)
-      {:ok, %{"text" => "Discarded #{set} v#{v}.", "details" => ver}}
+    s = Store.read_json(studio_file(ctx, set), nil) || Store.fail("not_found", "no studio set #{set}")
+    v = args["v"]
+    ver = Enum.find(s["versions"], &(&1["v"] == v)) || Store.fail("not_found", "no v#{v} in #{set}")
+    ver = Map.put(ver, "discarded", true)
+    s = %{s | "versions" => Enum.map(s["versions"], &if(&1["v"] == v, do: ver, else: &1))}
+    Store.write_json(studio_file(ctx, set), s)
+    studio_emit(ctx, "discarded", s, ver)
+    {:ok, %{"text" => "Discarded #{set} v#{v}.", "details" => ver}}
   end
 
   defp studio_version(ctx, a) do
@@ -59,27 +81,60 @@ defmodule Polianka.Tools.Files.Studio do
     File.mkdir_p!(dest_dir)
     {out, src} = copy_sources(ctx, srcs, real, dest_dir, v)
     {params_rel, notes} = copy_params(ctx, srcs, real, dest_dir, v)
-    ver = %{"v" => v, "post" => nil, "path" => hd(out), "files" => out, "src" => src, "note" => a["note"], "at" => Store.now(ctx), "params" => params_rel}
+
+    ver = %{
+      "v" => v,
+      "post" => nil,
+      "path" => hd(out),
+      "files" => out,
+      "src" => src,
+      "note" => a["note"],
+      "at" => Store.now(ctx),
+      "params" => params_rel
+    }
+
     post_version(ctx, %{set: set, s: s, ver: ver, out: out, src: src, notes: notes})
   end
 
   defp open_set(ctx, set, sid) do
     s = Store.read_json(studio_file(ctx, set), nil)
-    if s && s["session"] != sid, do: Store.fail("set_taken", "studio set #{set} belongs to another session (#{s["session"]}); pick another set name")
+
+    if s && s["session"] != sid,
+      do:
+        Store.fail("set_taken", "studio set #{set} belongs to another session (#{s["session"]}); pick another set name")
+
     if s && s["state"] == "closed", do: Store.fail("closed", "studio set #{set} is closed")
-    s || %{"schema" => "polianka.studio_set/2", "set" => set, "session" => sid, "mode" => ctx[:mode] || "studio", "versions" => [], "picked" => nil, "state" => "open"}
+
+    s ||
+      %{
+        "schema" => "polianka.studio_set/2",
+        "set" => set,
+        "session" => sid,
+        "mode" => ctx[:mode] || "studio",
+        "versions" => [],
+        "picked" => nil,
+        "state" => "open"
+      }
   end
 
   defp copy_sources(ctx, srcs, real, dest_dir, v) do
-    srcs |> Enum.with_index() |> Enum.map(fn {f, i} ->
+    srcs
+    |> Enum.with_index()
+    |> Enum.map(fn {f, i} ->
       ab = real[f]
       ext = Path.extname(ab)
       dest = Path.join(dest_dir, if(i == 0, do: "v#{v}#{ext}", else: "v#{v}-#{i + 1}#{ext}"))
       same = Polianka.GitLock.realpath(dest) == ab
-      if File.exists?(dest) and not same, do: Store.fail("immutable", "studio versions are immutable; #{Store.rel(ctx, dest)} exists — post a new version")
+
+      if File.exists?(dest) and not same,
+        do:
+          Store.fail("immutable", "studio versions are immutable; #{Store.rel(ctx, dest)} exists — post a new version")
+
       unless same, do: File.cp!(ab, dest)
       r = Store.rel(ctx, Store.abs(ctx, f))
-      {Store.rel(ctx, dest), if(String.starts_with?(r, "/") or r == "dev" or String.starts_with?(r, "dev/"), do: nil, else: r)}
+
+      {Store.rel(ctx, dest),
+       if(String.starts_with?(r, "/") or r == "dev" or String.starts_with?(r, "dev/"), do: nil, else: r)}
     end)
     |> Enum.unzip()
   end
@@ -97,8 +152,12 @@ defmodule Polianka.Tools.Files.Studio do
         d = Path.join(dest_dir, "v#{v}.params.json")
         if Path.expand(params) != Path.expand(d), do: File.cp!(params, d)
         {Store.rel(ctx, d), []}
-      Enum.all?(srcs, &Regex.match?(@text_ext, &1)) -> {nil, []}
-      true -> {nil, ["params missing (no <name>.params.json next to the artifact)"]}
+
+      Enum.all?(srcs, &Regex.match?(@text_ext, &1)) ->
+        {nil, []}
+
+      true ->
+        {nil, ["params missing (no <name>.params.json next to the artifact)"]}
     end
   end
 
@@ -108,14 +167,29 @@ defmodule Polianka.Tools.Files.Studio do
     from = Enum.reject(src, &is_nil/1)
 
     draft = %{
-      "node" => ctx.session_id, "takeaway" => String.slice("#{set} v#{v}#{if note, do: ": #{note}", else: ""}", 0, 120),
-      "text" => "Version #{v} of #{set}#{if from != [], do: " (#{Enum.join(from, ", ")})", else: ""}.#{if note, do: "\n\n#{note}", else: ""}",
-      "attachments" => Enum.map(out, &%{"path" => &1}), "studio" => %{"set" => set, "v" => v, "path" => hd(out)}
+      "node" => ctx.session_id,
+      "takeaway" => String.slice("#{set} v#{v}#{if note, do: ": #{note}", else: ""}", 0, 120),
+      "text" =>
+        "Version #{v} of #{set}#{if from != [], do: " (#{Enum.join(from, ", ")})", else: ""}.#{if note, do: "\n\n#{note}", else: ""}",
+      "attachments" => Enum.map(out, &%{"path" => &1}),
+      "studio" => %{"set" => set, "v" => v, "path" => hd(out)}
     }
 
     # the runtime's post (core §5 Post.studio): a post.created event with a minted id
     post_id = "p" <> Store.new_id(ctx)
-    Store.emit(ctx, "post.created", ctx.session_id, Map.merge(draft, %{"id" => post_id, "level" => "fyi", "attachments" => Enum.map(out, &%{"local_path" => &1, "kind" => "file", "name" => Path.basename(&1)})}), draft["takeaway"])
+
+    Store.emit(
+      ctx,
+      "post.created",
+      ctx.session_id,
+      Map.merge(draft, %{
+        "id" => post_id,
+        "level" => "fyi",
+        "attachments" => Enum.map(out, &%{"local_path" => &1, "kind" => "file", "name" => Path.basename(&1)})
+      }),
+      draft["takeaway"]
+    )
+
     ver = %{ver | "post" => post_id}
     s = %{s | "versions" => s["versions"] ++ [ver]}
     Store.write_json(studio_file(ctx, set), s)

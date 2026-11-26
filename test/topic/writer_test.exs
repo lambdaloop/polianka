@@ -15,7 +15,11 @@ defmodule Polianka.Topic.WriterTest do
 
     dir = Path.join(System.tmp_dir!(), "pe_writer_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
     prev = Application.get_env(:polianka, Polianka.Topic)
     cfg = [store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs]
     Application.put_env(:polianka, Polianka.Topic, cfg)
@@ -64,7 +68,11 @@ defmodule Polianka.Topic.WriterTest do
 
     assert length(lat) > 3
     p99 = Enum.at(lat, min(length(lat) - 1, trunc(length(lat) * 0.99)))
-    IO.puts("slow writer blocked 2 s: other writers commit p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29")
+
+    IO.puts(
+      "slow writer blocked 2 s: other writers commit p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29"
+    )
+
     assert p99 < 300
 
     # the blocked caller got its answer within the 2 s deadline (an error, or ok if it got through in time)

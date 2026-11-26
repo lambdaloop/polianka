@@ -40,8 +40,11 @@ defmodule Polianka.CLI.Open do
   @doc "The topic's human name (its `topics` row), nil when unknown: what pjcode and the TUI show, never the id."
   def topic_name(tid) when is_binary(tid) do
     case Polianka.Topic.rows(tid, "topics", 2_000) do
-      {:ok, l} when is_list(l) -> Enum.find_value(l, &(&1["id"] == tid && is_binary(&1["name"]) && &1["name"] != "" && &1["name"]))
-      _ -> nil
+      {:ok, l} when is_list(l) ->
+        Enum.find_value(l, &(&1["id"] == tid && is_binary(&1["name"]) && &1["name"] != "" && &1["name"]))
+
+      _ ->
+        nil
     end
   rescue
     _ -> nil
@@ -61,8 +64,12 @@ defmodule Polianka.CLI.Open do
     api = opts[:api] || __MODULE__
 
     cond do
-      not is_binary(cwd) or cwd == "" -> {:error, "no working directory"}
-      slug != nil and not Regex.match?(@slug, slug) -> {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
+      not is_binary(cwd) or cwd == "" ->
+        {:error, "no working directory"}
+
+      slug != nil and not Regex.match?(@slug, slug) ->
+        {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
+
       true ->
         case find(api, slug, cwd, opts) do
           {:ok, mgr} -> live(api, mgr, slug, false, opts)
@@ -77,10 +84,20 @@ defmodule Polianka.CLI.Open do
   def argv(%{home: home, run: run, jsid: jsid} = r, env \\ %{}) do
     bin = channel_bin(env["JCODE_BIN"] || env["POLIANKA_JCODE_BIN"] || env["PE_JCODE_BIN"] || "jcode")
 
-    ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]),
-     "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]), "JCODE_SESSION_LABEL=" <> (r[:name] || r[:slug] || r[:topic]),
-     "JCODE_EXTERNAL_SERVER=1",
-     bin, "--no-update", "--socket", Path.join(run, "jcode.sock"), "--resume", jsid]
+    [
+      "env",
+      "JCODE_HOME=" <> home,
+      "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]),
+      "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]),
+      "JCODE_SESSION_LABEL=" <> (r[:name] || r[:slug] || r[:topic]),
+      "JCODE_EXTERNAL_SERVER=1",
+      bin,
+      "--no-update",
+      "--socket",
+      Path.join(run, "jcode.sock"),
+      "--resume",
+      jsid
+    ]
   end
 
   @doc """
@@ -93,26 +110,48 @@ defmodule Polianka.CLI.Open do
     api = opts[:api] || __MODULE__
 
     cond do
-      not is_binary(cwd) or cwd == "" -> {:error, "polianka: no working directory"}
-      slug != nil and not Regex.match?(@slug, slug) -> {:error, "polianka: bad topic slug #{inspect(slug)}"}
+      not is_binary(cwd) or cwd == "" ->
+        {:error, "polianka: no working directory"}
+
+      slug != nil and not Regex.match?(@slug, slug) ->
+        {:error, "polianka: bad topic slug #{inspect(slug)}"}
+
       true ->
         case find(api, slug, cwd, opts) do
           {:ok, %{"topic" => topic} = mgr} when is_binary(topic) ->
             # now: the TUI has quit, so nothing waits: turns are interrupted and every process of the topic is killed
-            c = %{"op" => "close_topic", "topic" => topic, "now" => true, "args" => %{"topic" => topic, "now" => true}, "actor" => "lili", "via" => "cli"}
+            c = %{
+              "op" => "close_topic",
+              "topic" => topic,
+              "now" => true,
+              "args" => %{"topic" => topic, "now" => true},
+              "actor" => "lili",
+              "via" => "cli"
+            }
 
             case api.handle(c) do
-              %{"accepted" => false} = r -> {:error, "polianka: could not close topic: #{r["error"]}"}
+              %{"accepted" => false} = r ->
+                {:error, "polianka: could not close topic: #{r["error"]}"}
+
               %{"closed" => [_ | _] = q} = r ->
                 left = if r["left_procs"] in [nil, 0], do: "", else: "; #{r["left_procs"]} process(es) still running"
-                {:print, "closed topic #{slug || display(api, mgr)}: #{length(q)} session(s) stopped#{left}; open it again to resume them on the current jcode build"}
 
-              %{"queued" => [_ | _] = q} -> {:print, "closing topic #{slug || display(api, mgr)}: #{length(q)} session(s) stop when their turn ends; open it again to resume them on the current jcode build"}
-              _ -> {:print, "topic #{slug || display(api, mgr)} has no live session"}
+                {:print,
+                 "closed topic #{slug || display(api, mgr)}: #{length(q)} session(s) stopped#{left}; open it again to resume them on the current jcode build"}
+
+              %{"queued" => [_ | _] = q} ->
+                {:print,
+                 "closing topic #{slug || display(api, mgr)}: #{length(q)} session(s) stop when their turn ends; open it again to resume them on the current jcode build"}
+
+              _ ->
+                {:print, "topic #{slug || display(api, mgr)} has no live session"}
             end
 
-          {:error, _} = e -> e
-          _ -> {:error, "polianka: no topic in #{cwd} to close"}
+          {:error, _} = e ->
+            e
+
+          _ ->
+            {:error, "polianka: no topic in #{cwd} to close"}
         end
     end
   rescue
@@ -124,7 +163,8 @@ defmodule Polianka.CLI.Open do
   @doc "CLI verb: `{:exec, argv}` or `{:error, msg}`."
   def run(slug, cwd, env \\ %{}, opts \\ []) do
     case resolve(slug, cwd, opts) do
-      {:ok, r} -> {:exec, argv(r, env)}
+      {:ok, r} ->
+        {:exec, argv(r, env)}
 
       {:error, msg} ->
         {:error, "polianka: " <> msg}
@@ -151,13 +191,23 @@ defmodule Polianka.CLI.Open do
   """
   def list(cwd, opts \\ []) do
     api = opts[:api] || __MODULE__
-    mgrs = for s <- api.sessions(), s["role"] in ["manager", "root"], s["cwd"] == cwd,
-               s["status"] not in ["complete", "killed", "dead", "released"], do: s
+
+    mgrs =
+      for s <- api.sessions(),
+          s["role"] in ["manager", "root"],
+          s["cwd"] == cwd,
+          s["status"] not in ["complete", "killed", "dead", "released"],
+          do: s
 
     elixir =
       for m <- mgrs do
-        %{slug: display(api, m), topic: m["topic"], status: m["status"] || "",
-          updated: to_string(m["updated_at"] || m["started_at"] || ""), host: "elixir"}
+        %{
+          slug: display(api, m),
+          topic: m["topic"],
+          status: m["status"] || "",
+          updated: to_string(m["updated_at"] || m["started_at"] || ""),
+          host: "elixir"
+        }
       end
 
     elixir |> Enum.uniq_by(& &1.slug) |> Enum.sort_by(&{&1.updated, &1.slug}, :desc)
@@ -175,9 +225,22 @@ defmodule Polianka.CLI.Open do
   # ------------------------------------------------------------ find
 
   defp find(api, slug, cwd, _opts) do
-    mgrs = for s <- api.sessions(), s["role"] in ["manager", "root"], s["status"] not in ["complete", "killed", "dead", "released"], do: s
+    mgrs =
+      for s <- api.sessions(),
+          s["role"] in ["manager", "root"],
+          s["status"] not in ["complete", "killed", "dead", "released"],
+          do: s
+
     here = Enum.filter(mgrs, &(&1["cwd"] == cwd))
-    here = if slug, do: Enum.filter(here, &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug)), else: here
+
+    here =
+      if slug,
+        do:
+          Enum.filter(
+            here,
+            &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug)
+          ),
+        else: here
 
     cond do
       match?([_], here) ->
@@ -193,8 +256,10 @@ defmodule Polianka.CLI.Open do
 
   defp display(api, mgr) do
     named = if function_exported?(api, :topic_name, 1), do: api.topic_name(mgr["topic"])
+
     [mgr["slug"], named && slugify(named), slug_of(mgr["topic"])]
-    |> Enum.find(&(is_binary(&1) and &1 != "" and not String.match?(&1, ~r/^t_[0-9A-Z]{20,}$/))) || mgr["name"] || mgr["topic"]
+    |> Enum.find(&(is_binary(&1) and &1 != "" and not String.match?(&1, ~r/^t_[0-9A-Z]{20,}$/))) || mgr["name"] ||
+      mgr["topic"]
   end
 
   # the TUI footer's label: the topic's own name as written ("jcode"), else its display slug
@@ -206,8 +271,11 @@ defmodule Polianka.CLI.Open do
   @doc "Env for a TUI attached to any session of a topic (children too): `POLIANKA_TOPIC_NAME=<name>`, or [] if unknown."
   def name_env(sid, api \\ __MODULE__) do
     case Enum.find(api.sessions(), &(&1["id"] == sid)) do
-      %{"topic" => t} = s when is_binary(t) -> ["POLIANKA_TOPIC_NAME=" <> human(api, s), "JCODE_SESSION_LABEL=" <> human(api, s)]
-      _ -> []
+      %{"topic" => t} = s when is_binary(t) ->
+        ["POLIANKA_TOPIC_NAME=" <> human(api, s), "JCODE_SESSION_LABEL=" <> human(api, s)]
+
+      _ ->
+        []
     end
   rescue
     _ -> []
@@ -215,7 +283,8 @@ defmodule Polianka.CLI.Open do
     :exit, _ -> []
   end
 
-  defp slugify(n), do: n |> String.replace(~r/[^A-Za-z0-9]+/, "-") |> String.trim("-") |> String.downcase() |> String.slice(0, 40)
+  defp slugify(n),
+    do: n |> String.replace(~r/[^A-Za-z0-9]+/, "-") |> String.trim("-") |> String.downcase() |> String.slice(0, 40)
 
   # native ids are `<slug>-<6 hex>` (Topic.Create)
   defp slug_of(t) when is_binary(t), do: String.replace(t, ~r/-[0-9a-f]{6}$/, "")
@@ -233,16 +302,36 @@ defmodule Polianka.CLI.Open do
       jsid = i[:jsid] || mgr["jsid"]
 
       if Enum.all?([home, run, jsid], &is_binary/1),
-        do: {:ok, %{slug: slug || display(api, mgr), name: human(api, mgr, slug), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
-        else: {:error, "manager #{sid} has no jcode session yet (home #{inspect(home)}, run #{inspect(run)}); try again shortly"}
+        do:
+          {:ok,
+           %{
+             slug: slug || display(api, mgr),
+             name: human(api, mgr, slug),
+             topic: mgr["topic"],
+             manager: sid,
+             home: home,
+             run: run,
+             jsid: jsid,
+             created: created
+           }},
+        else:
+          {:error,
+           "manager #{sid} has no jcode session yet (home #{inspect(home)}, run #{inspect(run)}); try again shortly"}
     end
   end
 
   defp ensure_live(_api, %{"status" => s}) when s in @live, do: :ok
 
   defp ensure_live(api, mgr) do
-    c = %{"op" => "resume", "session" => mgr["id"], "topic" => mgr["topic"], "args" => %{"node" => mgr["id"], "reason" => "manual"},
-          "actor" => "lili", "via" => "cli", "wait_ms" => 60_000}
+    c = %{
+      "op" => "resume",
+      "session" => mgr["id"],
+      "topic" => mgr["topic"],
+      "args" => %{"node" => mgr["id"], "reason" => "manual"},
+      "actor" => "lili",
+      "via" => "cli",
+      "wait_ms" => 60_000
+    }
 
     case api.handle(c) do
       %{"accepted" => false} = r -> {:error, "could not start manager #{mgr["id"]}: #{r["error"]}"}
@@ -254,9 +343,15 @@ defmodule Polianka.CLI.Open do
     i = api.info(sid) || %{}
 
     cond do
-      is_binary(i[:jsid]) -> {:ok, i}
-      System.monotonic_time(:millisecond) > dl -> {:ok, i}
-      true -> Process.sleep(250); await_jsid(api, sid, dl)
+      is_binary(i[:jsid]) ->
+        {:ok, i}
+
+      System.monotonic_time(:millisecond) > dl ->
+        {:ok, i}
+
+      true ->
+        Process.sleep(250)
+        await_jsid(api, sid, dl)
     end
   end
 

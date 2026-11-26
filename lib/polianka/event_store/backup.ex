@@ -93,7 +93,10 @@ defmodule Polianka.EventStore.Backup do
         else
           hi = min(b.last + @rows, b.max)
 
-          case run(st.db, "INSERT INTO bk.#{table} SELECT * FROM main.#{table} WHERE rowid > ?1 AND rowid <= ?2", [b.last, hi]) do
+          case run(st.db, "INSERT INTO bk.#{table} SELECT * FROM main.#{table} WHERE rowid > ?1 AND rowid <= ?2", [
+                 b.last,
+                 hi
+               ]) do
             :ok ->
               send(self(), {:backup_step, b.ref})
               %{st | backup: %{b | last: hi, steps: b.steps + 1}}
@@ -121,7 +124,8 @@ defmodule Polianka.EventStore.Backup do
   defp final(st, b) do
     stmts = [
       {"INSERT INTO bk.events SELECT * FROM main.events WHERE rowid > ?1", [b.max_ev]},
-      {"INSERT OR REPLACE INTO bk.entities SELECT * FROM main.entities WHERE rowid > ?1 OR updated_ms >= ?2", [b.max_ent, b.t0]},
+      {"INSERT OR REPLACE INTO bk.entities SELECT * FROM main.entities WHERE rowid > ?1 OR updated_ms >= ?2",
+       [b.max_ent, b.t0]},
       {"INSERT INTO bk.checkpoints SELECT * FROM main.checkpoints", []},
       {"INSERT INTO bk.blobs SELECT * FROM main.blobs", []},
       {"INSERT INTO bk.meta SELECT * FROM main.meta", []},
@@ -138,7 +142,9 @@ defmodule Polianka.EventStore.Backup do
              :ok <- Sqlite3.execute(st.db, "COMMIT") do
           {:ok, n}
         else
-          e -> Sqlite3.execute(st.db, "ROLLBACK"); e
+          e ->
+            Sqlite3.execute(st.db, "ROLLBACK")
+            e
         end
       end
 
@@ -242,8 +248,12 @@ defmodule Polianka.EventStore.Backup do
     File.rm(b.tmp)
 
     case File.stat(b.final) do
-      {:ok, %{size: bytes}} -> edge_state_copy(b.final); finish(st, b, bytes)
-      e -> fail(st, b, e)
+      {:ok, %{size: bytes}} ->
+        edge_state_copy(b.final)
+        finish(st, b, bytes)
+
+      e ->
+        fail(st, b, e)
     end
   end
 
@@ -280,7 +290,10 @@ defmodule Polianka.EventStore.Backup do
       %{st | backup: nil}
     else
       n = st.backups.retry + 1
-      if n <= @max_retries, do: Process.send_after(self(), :backup_retry, min(60_000 * Integer.pow(2, n - 1), 3_600_000))
+
+      if n <= @max_retries,
+        do: Process.send_after(self(), :backup_retry, min(60_000 * Integer.pow(2, n - 1), 3_600_000))
+
       %{st | backup: nil, backups: %{st.backups | retry: n}}
     end
   end
@@ -298,7 +311,15 @@ defmodule Polianka.EventStore.Backup do
   def parse(name) do
     with [_, st, man, zst] <- Regex.run(@name, name, capture: :all) |> pad(),
          <<y::binary-4, mo::binary-2, d::binary-2, h::binary-2, mi::binary-2>> <- st,
-         {:ok, ndt} <- NaiveDateTime.new(String.to_integer(y), String.to_integer(mo), String.to_integer(d), String.to_integer(h), String.to_integer(mi), 0) do
+         {:ok, ndt} <-
+           NaiveDateTime.new(
+             String.to_integer(y),
+             String.to_integer(mo),
+             String.to_integer(d),
+             String.to_integer(h),
+             String.to_integer(mi),
+             0
+           ) do
       %{file: name, stamp: ndt, manual: man == "-manual", zst: zst == ".zst"}
     else
       _ -> nil
@@ -311,8 +332,11 @@ defmodule Polianka.EventStore.Backup do
   @doc "Copies in `dir` (parsed names), newest first."
   def copies(dir) do
     case File.ls(dir) do
-      {:ok, names} -> names |> Enum.map(&parse/1) |> Enum.reject(&is_nil/1) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime})
-      _ -> []
+      {:ok, names} ->
+        names |> Enum.map(&parse/1) |> Enum.reject(&is_nil/1) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime})
+
+      _ ->
+        []
     end
   end
 
@@ -336,9 +360,22 @@ defmodule Polianka.EventStore.Backup do
 
   # drop the oldest kept copies until the rest fits `max_bytes`; the newest 2 scheduled copies stay
   defp cap(keep, good, dir, max_bytes) do
-    size = fn c -> case File.stat(Path.join(dir, c.file)) do {:ok, %{size: n}} -> n; _ -> 0 end end
+    size = fn c ->
+      case File.stat(Path.join(dir, c.file)) do
+        {:ok, %{size: n}} -> n
+        _ -> 0
+      end
+    end
+
     kept = Enum.filter(good, &(&1.file in keep))
-    pinned = good |> Enum.reject(& &1.manual) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime}) |> Enum.take(2) |> MapSet.new(& &1.file)
+
+    pinned =
+      good
+      |> Enum.reject(& &1.manual)
+      |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime})
+      |> Enum.take(2)
+      |> MapSet.new(& &1.file)
+
     droppable = kept |> Enum.reject(&(&1.file in pinned)) |> Enum.sort_by(& &1.stamp, {:asc, NaiveDateTime})
     over = kept |> Enum.map(size) |> Enum.sum() |> Kernel.-(max_bytes)
 
@@ -376,11 +413,14 @@ defmodule Polianka.EventStore.Backup do
   @doc "Cheap check: a `.zst` file starts with a readable zstd frame, a plain `.db` with the SQLite header."
   def header_ok?(path) do
     case File.open(path, [:read, :binary], &IO.binread(&1, 64)) do
-      {:ok, <<"SQLite format 3", 0, _::binary>>} -> not String.ends_with?(path, ".zst")
+      {:ok, <<"SQLite format 3", 0, _::binary>>} ->
+        not String.ends_with?(path, ".zst")
+
       {:ok, bin} when is_binary(bin) and byte_size(bin) > 8 ->
         String.ends_with?(path, ".zst") and match?({:ok, _}, safe_header(bin))
 
-      _ -> false
+      _ ->
+        false
     end
   end
 

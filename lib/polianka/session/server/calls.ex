@@ -30,11 +30,16 @@ defmodule Polianka.Session.Server.Calls do
   def cast(:check_binary, _st, _d), do: :keep_state_and_data
   def cast({:set_held, h}, _st, d), do: {:keep_state, Map.put(d, :on_hold, h)}
   def cast({:note_human, text}, _st, d), do: {:keep_state, note_human(d, text)}
+
   def cast({:jcall_drop, ref}, _st, d),
     do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
 
   defp note_human(d, text) do
-    h = %{"text" => Polianka.Tools.HumanInput.norm(Polianka.ContextRef.strip(text)), "at" => System.system_time(:millisecond)}
+    h = %{
+      "text" => Polianka.Tools.HumanInput.norm(Polianka.ContextRef.strip(text)),
+      "at" => System.system_time(:millisecond)
+    }
+
     Map.put(d, :last_human, h)
   end
 
@@ -49,6 +54,7 @@ defmodule Polianka.Session.Server.Calls do
 
   defp answer(from, text, ref, :waiting_ask, %{ask: cid} = d) do
     key = ToolSetup.call_key(d, cid)
+
     if ref != nil and to_string(ref) in [cid, key, Server.ask_card_id(key)] do
       answer(from, text, :waiting_ask, d)
     else
@@ -87,10 +93,16 @@ defmodule Polianka.Session.Server.Calls do
     d = if by, do: Map.put(d, :stop_by, by), else: d
     # J10/B27 (TS noteStop): what is queued when Lili stops the turn waits for her; what she sends
     # after the Stop goes out when the turn ends
-    d = if body[:req] == "cancel", do: Map.put(d, :stop_mark, :queue.len(d.follow_ups) + length(Map.get(d, :steers, []))), else: d
+    d =
+      if body[:req] == "cancel",
+        do: Map.put(d, :stop_mark, :queue.len(d.follow_ups) + length(Map.get(d, :steers, []))),
+        else: d
+
     # a bare cancel_soft_interrupts (clear queue) drops the steers it cancels
-    d = if body[:req] == "cancel_soft_interrupts" and not Map.has_key?(body, :client_ids) and Map.get(d, :steers, []) != [],
-          do: Delivery.queue_update(Map.put(d, :steers, [])), else: d
+    d =
+      if body[:req] == "cancel_soft_interrupts" and not Map.has_key?(body, :client_ids) and
+           Map.get(d, :steers, []) != [], do: Delivery.queue_update(Map.put(d, :steers, [])), else: d
+
     {:keep_state, d, [{:reply, from, :ok}]}
   end
 
@@ -98,10 +110,17 @@ defmodule Polianka.Session.Server.Calls do
 
   # synchronous request (call/3): pending replies live outside the struct (hot loads keep working)
   defp jcall({pid, _} = from, body, ref, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
-    body = if Map.has_key?(body, :session_id), do: Map.reject(body, fn {k, v} -> k == :session_id and v == nil end), else: Map.put(body, :session_id, d.jsid)
+    body =
+      if Map.has_key?(body, :session_id),
+        do: Map.reject(body, fn {k, v} -> k == :session_id and v == nil end),
+        else: Map.put(body, :session_id, d.jsid)
+
     case H.request(d.conn, body) do
-      {:ok, rid} -> {:keep_state, Map.put(d, :jcalls, Map.put(Map.get(d, :jcalls, %{}), rid, {pid, ref})), [{:reply, from, :ok}]}
-      {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
+      {:ok, rid} ->
+        {:keep_state, Map.put(d, :jcalls, Map.put(Map.get(d, :jcalls, %{}), rid, {pid, ref})), [{:reply, from, :ok}]}
+
+      {:error, e} ->
+        {:keep_state_and_data, [{:reply, from, {:error, e}}]}
     end
   end
 
@@ -122,21 +141,33 @@ defmodule Polianka.Session.Server.Calls do
   # ------------------------------------------------------------ info / subscribe
 
   defp info(from, st, d) do
-    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :cwd, :sandbox, :published, :dropped, :swaps, :adopted])
-        |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
-                       follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
-                       next_attempt_at: Map.get(d, :next_attempt_at), errored_attempts: Map.get(d, :errored_attempts, 0),
-                       inflight: length(Map.get(d, :inflight, [])),
-                       background: Enum.to_list(d.bg), daemon_bin: H.launched_binary_id(d.run), busy: Delivery.busy_why(st, d)})
-        |> Map.merge(Turns.usage_info(Map.get(d, :turn)))
-        |> Map.put(:context, Turns.context_usage(Map.get(d, :turn)))
-        |> Map.put(:steering, length(Map.get(d, :steers, [])))
-        |> Map.put(:compactions, Map.get(d, :compactions, 0))
-        |> Map.put(:stalled, Map.get(d, :stalled, false))
-        |> then(fn i -> case Map.get(d, :model_seen) do
-             {m, e} -> i |> Map.put(:model, m) |> Map.put(:thinking, e)
-             _ -> i
-           end end)
+    i =
+      Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :cwd, :sandbox, :published, :dropped, :swaps, :adopted])
+      |> Map.merge(%{
+        status: st,
+        guard: Guard.version(),
+        reattach: d.info[:reattach] || false,
+        follow_ups: :queue.len(d.follow_ups),
+        errored: d.why && inspect(d.why),
+        next_attempt_at: Map.get(d, :next_attempt_at),
+        errored_attempts: Map.get(d, :errored_attempts, 0),
+        inflight: length(Map.get(d, :inflight, [])),
+        background: Enum.to_list(d.bg),
+        daemon_bin: H.launched_binary_id(d.run),
+        busy: Delivery.busy_why(st, d)
+      })
+      |> Map.merge(Turns.usage_info(Map.get(d, :turn)))
+      |> Map.put(:context, Turns.context_usage(Map.get(d, :turn)))
+      |> Map.put(:steering, length(Map.get(d, :steers, [])))
+      |> Map.put(:compactions, Map.get(d, :compactions, 0))
+      |> Map.put(:stalled, Map.get(d, :stalled, false))
+      |> then(fn i ->
+        case Map.get(d, :model_seen) do
+          {m, e} -> i |> Map.put(:model, m) |> Map.put(:thinking, e)
+          _ -> i
+        end
+      end)
+
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 

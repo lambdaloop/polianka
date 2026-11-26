@@ -12,6 +12,7 @@ defmodule PoliankaWeb.PagesB.DiffLive do
     p = ps(params, session)
     sha = p["sha"]
     s = assign(socket, page_title: "Diff", lines: nil, total: 0, wd: nil, load_error: nil)
+
     {:ok,
      case {PagesB.blob(sha), p["vs"]} do
        {{:ok, new}, vs} when is_binary(vs) and vs != "" ->
@@ -19,8 +20,13 @@ defmodule PoliankaWeb.PagesB.DiffLive do
            {:ok, old} -> assign(s, wd: PagesB.word_diff(old, new))
            _ -> assign(s, load_error: "Older version not found.")
          end
-       {{:ok, t}, _} -> {l, n} = PagesB.diff_lines(t); assign(s, lines: l, total: n)
-       _ -> assign(s, load_error: "Diff not found.")
+
+       {{:ok, t}, _} ->
+         {l, n} = PagesB.diff_lines(t)
+         assign(s, lines: l, total: n)
+
+       _ ->
+         assign(s, load_error: "Diff not found.")
      end}
   end
 

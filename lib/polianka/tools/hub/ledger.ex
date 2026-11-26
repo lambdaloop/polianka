@@ -72,19 +72,51 @@ defmodule Polianka.Tools.Hub.Ledger do
 
     events =
       case Report.set_now(stored_doc(cur), p["status_detail"], p["next_step"]) do
-        nil -> events
+        nil ->
+          events
+
         doc ->
           doc = Map.put(doc, "updated_at", ctx.ts)
-          events ++ [ev(ctx, 2, "report.updated", %{"session" => ctx.session, "rev" => doc["rev"] || cur["rev"], "minor" => true,
-                    "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}], "diff_line" => "now changed", "changed_blocks" => ["now"], "figure_ids" => [], "report" => doc}, "now changed")]
+
+          events ++
+            [
+              ev(
+                ctx,
+                2,
+                "report.updated",
+                %{
+                  "session" => ctx.session,
+                  "rev" => doc["rev"] || cur["rev"],
+                  "minor" => true,
+                  "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}],
+                  "diff_line" => "now changed",
+                  "changed_blocks" => ["now"],
+                  "figure_ids" => [],
+                  "report" => doc
+                },
+                "now changed"
+              )
+            ]
       end
 
     events =
       if blank?(a.surprise),
         do: events,
-        else: events ++ [ev(ctx, 1, "post.created", post(ctx, %{"takeaway" => a.surprise, "level" => "surprise"}, oid(ctx, "p")), a.surprise)]
+        else:
+          events ++
+            [
+              ev(
+                ctx,
+                1,
+                "post.created",
+                post(ctx, %{"takeaway" => a.surprise, "level" => "surprise"}, oid(ctx, "p")),
+                a.surprise
+              )
+            ]
 
-    ok(events, if(a.quiet, do: "ok", else: "Status set: #{p["status_detail"] || p["next_step"] || "working"}."), %{"status" => p})
+    ok(events, if(a.quiet, do: "ok", else: "Status set: #{p["status_detail"] || p["next_step"] || "working"}."), %{
+      "status" => p
+    })
   end
 
   # hub_suggest (root.ts:4995, build/suggest.ts fileSuggestion): proposal.created + the
@@ -94,34 +126,89 @@ defmodule Polianka.Tools.Hub.Ledger do
     me = Lookup.get(ctx, "sessions", ctx.session)
     mode = mode_or(me["mode"])
     title = String.trim(to_string(a["title"] || ""))
+
     errs =
-      [if(title == "" or String.length(title) > 120 or String.contains?(title, "\n"), do: "title: one line, at most 120 chars"),
-       if(blank?(a["what"]), do: "what: describe the code change"),
-       if(blank?(a["why"]), do: "why: say why it should be built"),
-       if(not blank?(a["worktree"]) and not blank?(a["patch"]), do: "give either worktree or patch, not both")] |> Enum.reject(&is_nil/1)
+      [
+        if(title == "" or String.length(title) > 120 or String.contains?(title, "\n"),
+          do: "title: one line, at most 120 chars"
+        ),
+        if(blank?(a["what"]), do: "what: describe the code change"),
+        if(blank?(a["why"]), do: "why: say why it should be built"),
+        if(not blank?(a["worktree"]) and not blank?(a["patch"]), do: "give either worktree or patch, not both")
+      ]
+      |> Enum.reject(&is_nil/1)
+
     cond do
-      not root?(ctx) and mode not in ["research", "studio"] -> {:error, "hub_suggest: wrong_kind: hub_suggest is for research and studio sessions (you are #{mode}); build sessions change code through their spec"}
-      errs != [] -> {:error, "hub_suggest: invalid: #{Enum.join(errs, "; ")}"}
-      not blank?(a["worktree"]) -> {:error, "hub_suggest: worktree patches are not available on this host yet; pass the diff as patch"}
+      not root?(ctx) and mode not in ["research", "studio"] ->
+        {:error,
+         "hub_suggest: wrong_kind: hub_suggest is for research and studio sessions (you are #{mode}); build sessions change code through their spec"}
+
+      errs != [] ->
+        {:error, "hub_suggest: invalid: #{Enum.join(errs, "; ")}"}
+
+      not blank?(a["worktree"]) ->
+        {:error, "hub_suggest: worktree patches are not available on this host yet; pass the diff as patch"}
+
       true ->
         id = oid(ctx, "pr")
-        patch = if blank?(a["patch"]), do: nil, else: (if String.ends_with?(a["patch"], "\n"), do: a["patch"], else: a["patch"] <> "\n")
+
+        patch =
+          if blank?(a["patch"]),
+            do: nil,
+            else: if(String.ends_with?(a["patch"], "\n"), do: a["patch"], else: a["patch"] <> "\n")
+
         md = "dev/suggestions/#{id}.md"
         pp = patch && "dev/suggestions/#{id}.patch"
         stats = patch && patch_stats(patch)
-        evidence = Enum.map(List.wrap(a["evidence"]), fn e when is_binary(e) -> %{"ref" => e}; e -> %{"ref" => to_string(e["ref"]), "note" => e["note"]} end)
-        body = %{"title" => title, "what" => String.trim(a["what"]), "why" => String.trim(a["why"]), "evidence" => evidence, "path" => md, "patch_path" => pp,
-                 "patch_stats" => stats, "patch" => patch && byte_size(patch) <= 256 * 1024 && patch || nil, "patch_truncated" => !!(patch && byte_size(patch) > 256 * 1024),
-                 "worktree" => nil, "base_commit" => nil, "from_node" => ctx.session, "mode" => mode, "graduated_from" => a["graduated_from"]}
-        files = [%{"path" => md, "text" => render_suggestion(id, body, ctx.ts)}] ++ if(patch, do: [%{"path" => pp, "text" => patch}], else: [])
+
+        evidence =
+          Enum.map(List.wrap(a["evidence"]), fn
+            e when is_binary(e) -> %{"ref" => e}
+            e -> %{"ref" => to_string(e["ref"]), "note" => e["note"]}
+          end)
+
+        body = %{
+          "title" => title,
+          "what" => String.trim(a["what"]),
+          "why" => String.trim(a["why"]),
+          "evidence" => evidence,
+          "path" => md,
+          "patch_path" => pp,
+          "patch_stats" => stats,
+          "patch" => (patch && byte_size(patch) <= 256 * 1024 && patch) || nil,
+          "patch_truncated" => !!(patch && byte_size(patch) > 256 * 1024),
+          "worktree" => nil,
+          "base_commit" => nil,
+          "from_node" => ctx.session,
+          "mode" => mode,
+          "graduated_from" => a["graduated_from"]
+        }
+
+        files =
+          [%{"path" => md, "text" => render_suggestion(id, body, ctx.ts)}] ++
+            if(patch, do: [%{"path" => pp, "text" => patch}], else: [])
+
         root = Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd
         cmd = %{"op" => "write_files", "session" => ctx.session, "topic" => ctx.topic, "root" => root, "files" => files}
+
         case edge_cmd(ctx, ctx.session, "sug:" <> ctx.key, cmd) do
           {:ok, _} ->
-            ok([ev(ctx, 0, "proposal.created", %{"proposal" => id, "kind" => "build_suggestion", "body" => body}, "build suggestion: #{title}")],
-               "Build suggestion #{id} filed (#{md}#{if pp, do: ", patch #{pp}", else: ""}). Lili decides whether to build it.",
-               %{"proposal" => id, "path" => md, "patch_path" => pp})
-          {:error, e} -> {:error, "hub_suggest: #{e}"}
+            ok(
+              [
+                ev(
+                  ctx,
+                  0,
+                  "proposal.created",
+                  %{"proposal" => id, "kind" => "build_suggestion", "body" => body},
+                  "build suggestion: #{title}"
+                )
+              ],
+              "Build suggestion #{id} filed (#{md}#{if pp, do: ", patch #{pp}", else: ""}). Lili decides whether to build it.",
+              %{"proposal" => id, "path" => md, "patch_path" => pp}
+            )
+
+          {:error, e} ->
+            {:error, "hub_suggest: #{e}"}
         end
     end
   end
@@ -130,18 +217,42 @@ defmodule Polianka.Tools.Hub.Ledger do
   @doc false
   def ledger_append(a, ctx) do
     cond do
-      a["type"] not in @ledger_types -> {:error, "ledger_append: type must be one of #{Enum.join(@ledger_types, ", ")}"}
-      blank?(a["text"]) -> {:error, "ledger_append: text is required"}
+      a["type"] not in @ledger_types ->
+        {:error, "ledger_append: type must be one of #{Enum.join(@ledger_types, ", ")}"}
+
+      blank?(a["text"]) ->
+        {:error, "ledger_append: text is required"}
+
       true ->
         active = Lookup.active_ledger(ctx)
 
         case Polianka.Root.Ledger.duplicate_of(active, a["type"], a["text"]) do
-          {:duplicate, id} -> ok([], "Ledger: duplicate of #{id}; not recorded.", %{"id" => id, "duplicate" => true})
+          {:duplicate, id} ->
+            ok([], "Ledger: duplicate of #{id}; not recorded.", %{"id" => id, "duplicate" => true})
+
           near ->
-            e = ledger_entry(ctx, oid(ctx, "L"), Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields)))
+            e =
+              ledger_entry(
+                ctx,
+                oid(ctx, "L"),
+                Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields))
+              )
+
             warn = with {:near, id, _} <- near, do: " (similar to #{id}; consider ledger_supersede)", else: (_ -> "")
-            ok([ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
-               "Ledger #{e["type"]} #{e["id"]} recorded.#{warn}", %{"id" => e["id"]})
+
+            ok(
+              [
+                ev(
+                  ctx,
+                  0,
+                  "ledger.appended",
+                  %{"kind" => "entry", "entry" => e},
+                  "#{e["type"]} #{e["id"]}: #{e["text"]}"
+                )
+              ],
+              "Ledger #{e["type"]} #{e["id"]} recorded.#{warn}",
+              %{"id" => e["id"]}
+            )
         end
     end
   end
@@ -151,13 +262,27 @@ defmodule Polianka.Tools.Hub.Ledger do
     old = Lookup.get(ctx, "ledger_entries", a["id"])
 
     cond do
-      old == nil -> {:error, "ledger_supersede: unknown entry #{a["id"]}"}
-      old["status"] != "active" -> {:error, "ledger_supersede: #{a["id"]} is #{old["status"]}"}
+      old == nil ->
+        {:error, "ledger_supersede: unknown entry #{a["id"]}"}
+
+      old["status"] != "active" ->
+        {:error, "ledger_supersede: #{a["id"]} is #{old["status"]}"}
+
       true ->
         new = Map.merge(%{"type" => old["type"], "tags" => old["tags"], "thread" => old["thread"]}, a["entry"] || %{})
-        e = ledger_entry(ctx, oid(ctx, "L"), Map.merge(new, %{"supersedes" => a["id"], "supersede_reason" => a["reason"]}))
-        ok([ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
-           "Ledger #{e["id"]} supersedes #{a["id"]}.", %{"id" => e["id"], "supersedes" => a["id"]})
+
+        e =
+          ledger_entry(
+            ctx,
+            oid(ctx, "L"),
+            Map.merge(new, %{"supersedes" => a["id"], "supersede_reason" => a["reason"]})
+          )
+
+        ok(
+          [ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
+          "Ledger #{e["id"]} supersedes #{a["id"]}.",
+          %{"id" => e["id"], "supersedes" => a["id"]}
+        )
     end
   end
 
@@ -166,9 +291,21 @@ defmodule Polianka.Tools.Hub.Ledger do
     if blank?(a["text"]) do
       {:error, "hub_rule: text is required"}
     else
-      e = ledger_entry(ctx, oid(ctx, "L"), %{"type" => "policy", "text" => a["text"], "level" => a["level"], "why" => a["why"],
-            "scope" => if(a["modes"], do: %{"modes" => a["modes"]}), "fields" => %{"role" => "rule", "source_ref" => a["source_ref"]}})
-      ok([ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "policy #{e["id"]}: #{e["text"]}")], "Rule #{e["id"]} recorded.", %{"id" => e["id"]})
+      e =
+        ledger_entry(ctx, oid(ctx, "L"), %{
+          "type" => "policy",
+          "text" => a["text"],
+          "level" => a["level"],
+          "why" => a["why"],
+          "scope" => if(a["modes"], do: %{"modes" => a["modes"]}),
+          "fields" => %{"role" => "rule", "source_ref" => a["source_ref"]}
+        })
+
+      ok(
+        [ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "policy #{e["id"]}: #{e["text"]}")],
+        "Rule #{e["id"]} recorded.",
+        %{"id" => e["id"]}
+      )
     end
   end
 
@@ -177,46 +314,74 @@ defmodule Polianka.Tools.Hub.Ledger do
     rows =
       Db.where(ctx.proj, "ledger_entries", fn e -> e["topic"] == ctx.topic end)
       |> filter_in("type", a["types"])
-      |> filter_in("status", a["status"] && List.wrap(a["status"]) || ["active"])
+      |> filter_in("status", (a["status"] && List.wrap(a["status"])) || ["active"])
       |> Enum.filter(fn e -> a["tags"] == nil or Enum.any?(List.wrap(a["tags"]), &(&1 in (e["tags"] || []))) end)
-      |> Enum.filter(fn e -> a["text"] == nil or String.contains?(String.downcase(e["text"] || ""), String.downcase(a["text"])) end)
+      |> Enum.filter(fn e ->
+        a["text"] == nil or String.contains?(String.downcase(e["text"] || ""), String.downcase(a["text"]))
+      end)
       |> Enum.filter(fn e -> a["ids"] == nil or e["id"] in a["ids"] end)
       |> Enum.filter(fn e -> a["thread"] == nil or e["thread"] == a["thread"] end)
-      |> Enum.filter(fn e -> a["pinned"] == nil or (e["pinned"] == 1) == a["pinned"] end)
+      |> Enum.filter(fn e -> a["pinned"] == nil or e["pinned"] == 1 == a["pinned"] end)
       |> Enum.sort_by(& &1["event_rowid"])
       |> Enum.take(-(a["limit"] || 50))
       |> Enum.map(&Map.take(&1, ~w(id type text status thread tags pinned ts)))
 
-    ok([], rows |> Enum.map(&"#{&1["id"]} [#{&1["type"]}] #{&1["text"]}") |> Enum.join("\n") |> default("(no entries)"), %{"entries" => rows})
+    ok(
+      [],
+      rows |> Enum.map(&"#{&1["id"]} [#{&1["type"]}] #{&1["text"]}") |> Enum.join("\n") |> default("(no entries)"),
+      %{"entries" => rows}
+    )
   end
 
   @doc false
   def hub_result_update(a, ctx) do
     case Lookup.get(ctx, "results", a["result"]) do
-      nil -> {:error, "hub_result_update: unknown result #{a["result"]}"}
+      nil ->
+        {:error, "hub_result_update: unknown result #{a["result"]}"}
+
       r ->
         patch = Map.take(a, ~w(key series thread)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-        if patch == %{}, do: {:error, "hub_result_update: nothing to change"},
-          else: ok([ev(ctx, 0, "result.updated", %{"result" => r["id"], "patch" => patch, "reason" => a["reason"]})], "Result #{r["id"]} updated.", %{"result" => r["id"], "patch" => patch})
+
+        if patch == %{},
+          do: {:error, "hub_result_update: nothing to change"},
+          else:
+            ok(
+              [ev(ctx, 0, "result.updated", %{"result" => r["id"], "patch" => patch, "reason" => a["reason"]})],
+              "Result #{r["id"]} updated.",
+              %{"result" => r["id"], "patch" => patch}
+            )
     end
   end
 
   @doc false
   def hub_results(a, ctx) do
-    rs = Db.where(ctx.proj, "results", &(&1["topic"] == ctx.topic))
-         |> filter_in("status", a["status"] && List.wrap(a["status"]))
-         |> Enum.filter(&(a["key"] == nil or (&1["key"] == 1) == a["key"]))
-         |> Enum.filter(&(a["series"] == nil or &1["series"] == a["series"]))
-         |> Enum.sort_by(& &1["created_at"]) |> Enum.take(-(a["limit"] || 20))
-         |> Enum.map(&Map.take(&1, ~w(id claim key status series thread)))
-    ok([], rs |> Enum.map(&"#{&1["id"]} [#{&1["status"]}] #{&1["claim"]}") |> Enum.join("\n") |> default("No results."), %{"results" => rs})
+    rs =
+      Db.where(ctx.proj, "results", &(&1["topic"] == ctx.topic))
+      |> filter_in("status", a["status"] && List.wrap(a["status"]))
+      |> Enum.filter(&(a["key"] == nil or &1["key"] == 1 == a["key"]))
+      |> Enum.filter(&(a["series"] == nil or &1["series"] == a["series"]))
+      |> Enum.sort_by(& &1["created_at"])
+      |> Enum.take(-(a["limit"] || 20))
+      |> Enum.map(&Map.take(&1, ~w(id claim key status series thread)))
+
+    ok(
+      [],
+      rs |> Enum.map(&"#{&1["id"]} [#{&1["status"]}] #{&1["claim"]}") |> Enum.join("\n") |> default("No results."),
+      %{"results" => rs}
+    )
   end
 
   defp post(ctx, a, id) do
     links = a["link_to"] || %{}
+
     %{
-      "id" => id, "node" => ctx.session, "takeaway" => trunc(String.trim(a["takeaway"]), 300), "text" => a["text"],
-      "level" => a["level"] || "fyi", "links" => links, "created_at" => ctx.ts,
+      "id" => id,
+      "node" => ctx.session,
+      "takeaway" => trunc(String.trim(a["takeaway"]), 300),
+      "text" => a["text"],
+      "level" => a["level"] || "fyi",
+      "links" => links,
+      "created_at" => ctx.ts,
       "attachments" => Enum.map(List.wrap(a["attachments"]), &attachment/1)
     }
     |> then(fn p -> if a["to_topic"] == true, do: Map.put(p, "to_topic", true), else: p end)
@@ -225,58 +390,123 @@ defmodule Polianka.Tools.Hub.Ledger do
   defp patch_stats(patch) do
     lines = String.split(patch, "\n")
     files = lines |> Enum.filter(&String.starts_with?(&1, "+++ ")) |> length()
-    changed = Enum.count(lines, &((String.starts_with?(&1, "+") and not String.starts_with?(&1, "+++")) or (String.starts_with?(&1, "-") and not String.starts_with?(&1, "---"))))
+
+    changed =
+      Enum.count(
+        lines,
+        &((String.starts_with?(&1, "+") and not String.starts_with?(&1, "+++")) or
+            (String.starts_with?(&1, "-") and not String.starts_with?(&1, "---")))
+      )
+
     %{"files" => files, "lines" => changed}
   end
 
   defp render_suggestion(id, b, at) do
-    fm = [
-      "proposal: #{id}", "kind: build_suggestion", "title: #{JSON.encode!(b["title"])}", "from_node: #{b["from_node"]}", "mode: #{b["mode"]}",
-      b["graduated_from"] && "graduated_from: #{b["graduated_from"]}", "created_at: #{at}"
-    ] |> Enum.reject(&is_nil/1) |> Enum.join("\n")
-    ev = if b["evidence"] == [], do: "- (none given)", else: Enum.map_join(b["evidence"], "\n", &"- #{&1["ref"]}#{if &1["note"], do: " — #{&1["note"]}", else: ""}")
-    patch = if b["patch_path"], do: "[`#{Path.basename(b["patch_path"])}`](#{Path.basename(b["patch_path"])}) — #{b["patch_stats"]["files"]} file(s), #{b["patch_stats"]["lines"]} changed line(s)", else: "(no patch)"
+    fm =
+      [
+        "proposal: #{id}",
+        "kind: build_suggestion",
+        "title: #{JSON.encode!(b["title"])}",
+        "from_node: #{b["from_node"]}",
+        "mode: #{b["mode"]}",
+        b["graduated_from"] && "graduated_from: #{b["graduated_from"]}",
+        "created_at: #{at}"
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join("\n")
+
+    ev =
+      if b["evidence"] == [],
+        do: "- (none given)",
+        else: Enum.map_join(b["evidence"], "\n", &"- #{&1["ref"]}#{if &1["note"], do: " — #{&1["note"]}", else: ""}")
+
+    patch =
+      if b["patch_path"],
+        do:
+          "[`#{Path.basename(b["patch_path"])}`](#{Path.basename(b["patch_path"])}) — #{b["patch_stats"]["files"]} file(s), #{b["patch_stats"]["lines"]} changed line(s)",
+        else: "(no patch)"
+
     "---\n#{fm}\n---\n# #{b["title"]}\n\n## What\n#{b["what"]}\n\n## Why\n#{b["why"]}\n\n## Evidence\n#{ev}\n\n## Patch\n#{patch}\n"
   end
 
   defp build_result(a, ctx, claim, rid, inl, preview) do
-        key = a["key"] == true or (a["supersedes"] != nil and Lookup.get(ctx, "results", a["supersedes"])["key"] == 1)
-        post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
-                           "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
-        post = Map.update!(post, "attachments", &(inl ++ &1))
+    key = a["key"] == true or (a["supersedes"] != nil and Lookup.get(ctx, "results", a["supersedes"])["key"] == 1)
 
-        claim_fields =
-          Map.take(a, ~w(label confidence evidence claim_id version_kind reason title summary method limitations ruled_out state))
-          |> Enum.reject(fn {_, v} -> v in [nil, "", []] end)
-          |> Map.new()
-          |> Map.put_new("claim_id", rid)
+    post =
+      post(
+        ctx,
+        %{
+          "takeaway" => claim,
+          "text" => a["text"],
+          "level" => if(key, do: "milestone", else: "fyi"),
+          "link_to" => %{"result" => rid},
+          "attachments" => a["attachments"]
+        },
+        oid(ctx, "p")
+      )
 
-        result =
-          Map.merge(claim_fields, %{
-            "id" => rid, "post" => post["id"], "node" => ctx.session, "created_at" => ctx.ts, "updated_at" => ctx.ts,
-            "claim" => claim, "key" => key, "status" => "accepted", "thread" => a["thread"], "series" => a["series"],
-            "metrics" => a["metrics"] || %{}, "supersedes" => a["supersedes"], "superseded_by" => nil,
-            "provenance" => %{}, "review" => nil, "reviews" => []
-          })
+    post = Map.update!(post, "attachments", &(inl ++ &1))
 
-        prev_entry = a["supersedes"] && Lookup.active_result_entry(ctx, a["supersedes"])
+    claim_fields =
+      Map.take(
+        a,
+        ~w(label confidence evidence claim_id version_kind reason title summary method limitations ruled_out state)
+      )
+      |> Enum.reject(fn {_, v} -> v in [nil, "", []] end)
+      |> Map.new()
+      |> Map.put_new("claim_id", rid)
 
-        entry =
-          ledger_entry(ctx, oid(ctx, "L"), %{
-            "type" => "result", "text" => trunc(claim, 300), "links" => [%{"kind" => "result", "ref" => rid}],
-            "thread" => a["thread"], "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
-          })
-          |> then(fn e -> if prev_entry, do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}), else: e end)
+    result =
+      Map.merge(claim_fields, %{
+        "id" => rid,
+        "post" => post["id"],
+        "node" => ctx.session,
+        "created_at" => ctx.ts,
+        "updated_at" => ctx.ts,
+        "claim" => claim,
+        "key" => key,
+        "status" => "accepted",
+        "thread" => a["thread"],
+        "series" => a["series"],
+        "metrics" => a["metrics"] || %{},
+        "supersedes" => a["supersedes"],
+        "superseded_by" => nil,
+        "provenance" => %{},
+        "review" => nil,
+        "reviews" => []
+      })
 
-        ok(
-          [
-            ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => entry}, "result #{entry["id"]}: #{entry["text"]}"),
-            ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
-            status_note(ctx, 2, claim)
-          ],
-          "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
-          %{"result" => rid, "post" => post["id"], "key" => key}
-        )
+    prev_entry = a["supersedes"] && Lookup.active_result_entry(ctx, a["supersedes"])
+
+    entry =
+      ledger_entry(ctx, oid(ctx, "L"), %{
+        "type" => "result",
+        "text" => trunc(claim, 300),
+        "links" => [%{"kind" => "result", "ref" => rid}],
+        "thread" => a["thread"],
+        "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
+      })
+      |> then(fn e ->
+        if prev_entry,
+          do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}),
+          else: e
+      end)
+
+    ok(
+      [
+        ev(
+          ctx,
+          0,
+          "ledger.appended",
+          %{"kind" => "entry", "entry" => entry},
+          "result #{entry["id"]}: #{entry["text"]}"
+        ),
+        ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
+        status_note(ctx, 2, claim)
+      ],
+      "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
+      %{"result" => rid, "post" => post["id"], "key" => key}
+    )
   end
 
   # Claim versions (spec 1.3): claim_id names a claim (its first result id);
@@ -286,14 +516,29 @@ defmodule Polianka.Tools.Hub.Ledger do
     kind = a["version_kind"]
 
     cond do
-      not blank?(cid) and claim_head(ctx.proj, to_string(cid)) == nil -> "unknown claim #{cid} in claim_id"
-      not blank?(cid) and blank?(kind) -> "version_kind is required with claim_id (#{Enum.join(@version_kinds, " | ")})"
-      not blank?(kind) and kind not in @version_kinds -> "version_kind must be one of #{Enum.join(@version_kinds, " | ")}"
-      not blank?(kind) and blank?(cid) and blank?(a["supersedes"]) -> "version_kind needs claim_id"
-      not blank?(kind) and blank?(a["reason"]) -> "reason is required with version_kind"
-      a["state"] not in [nil, "", "current", "ruled_out"] -> "state must be current or ruled_out"
-      a["state"] == "ruled_out" and blank?(a["reason"]) -> "reason is required with state ruled_out"
-      true -> nil
+      not blank?(cid) and claim_head(ctx.proj, to_string(cid)) == nil ->
+        "unknown claim #{cid} in claim_id"
+
+      not blank?(cid) and blank?(kind) ->
+        "version_kind is required with claim_id (#{Enum.join(@version_kinds, " | ")})"
+
+      not blank?(kind) and kind not in @version_kinds ->
+        "version_kind must be one of #{Enum.join(@version_kinds, " | ")}"
+
+      not blank?(kind) and blank?(cid) and blank?(a["supersedes"]) ->
+        "version_kind needs claim_id"
+
+      not blank?(kind) and blank?(a["reason"]) ->
+        "reason is required with version_kind"
+
+      a["state"] not in [nil, "", "current", "ruled_out"] ->
+        "state must be current or ruled_out"
+
+      a["state"] == "ruled_out" and blank?(a["reason"]) ->
+        "reason is required with state ruled_out"
+
+      true ->
+        nil
     end
   end
 

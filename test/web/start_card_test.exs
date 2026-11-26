@@ -21,7 +21,9 @@ defmodule PoliankaWeb.StartCardTest do
       test "#{c["name"]}" do
         assert SC.line(@c["access"], @c["mode"]) == @c["line"]
         assert SC.parts(@c["access"], @c["mode"]) == @c["parts"]
-        assert Enum.map(SC.risks(@c["access"], @c["mode"]), & &1.k) |> Enum.uniq() |> Enum.sort() == Enum.sort(@c["risks"])
+
+        assert Enum.map(SC.risks(@c["access"], @c["mode"]), & &1.k) |> Enum.uniq() |> Enum.sort() ==
+                 Enum.sort(@c["risks"])
       end
     end
   end
@@ -90,7 +92,7 @@ defmodule PoliankaWeb.StartCardTest do
 
   test "Elixir core start asks carry the bare proposal id (revised v2 card renders, no crash)" do
     a = open_ask("a_01M7KKGMDHZ5BZYA1K421DJGZA")
-    ac = a["access"] |> then(&(if is_binary(&1), do: JSON.decode!(&1), else: &1))
+    ac = a["access"] |> then(&if is_binary(&1), do: JSON.decode!(&1), else: &1)
     pid = ac["proposal"]["id"]
     bare = Map.put(a, "access", Map.put(Map.drop(ac, ["proposal"]), "proposal", pid))
     assert SC.prop_ref(bare["access"]) == %{"id" => pid, "version" => nil, "sha" => nil}
@@ -100,6 +102,8 @@ defmodule PoliankaWeb.StartCardTest do
     h = render(v)
     assert h =~ "data-sc-answer=\"start\""
     assert SC.prop_ref(%{"proposal" => nil}) == nil
-    assert SC.view(Map.put(bare, "access", Map.put(bare["access"], "proposal", "p_missing")), proposal: nil).id == bare["id"]
+
+    assert SC.view(Map.put(bare, "access", Map.put(bare["access"], "proposal", "p_missing")), proposal: nil).id ==
+             bare["id"]
   end
 end

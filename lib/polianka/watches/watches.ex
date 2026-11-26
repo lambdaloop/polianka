@@ -41,7 +41,8 @@ defmodule Polianka.Watches do
   @doc "opts: `name:` (hub name, required), `cfg:` map overriding defaults."
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts)
 
-  def child_spec(opts), do: %{id: {__MODULE__, opts[:name]}, start: {__MODULE__, :start_link, [opts]}, type: :supervisor}
+  def child_spec(opts),
+    do: %{id: {__MODULE__, opts[:name]}, start: {__MODULE__, :start_link, [opts]}, type: :supervisor}
 
   @impl true
   def init(opts) do
@@ -81,11 +82,20 @@ defmodule Polianka.Watches do
         warnings = if(advisory, do: [advisory], else: []) ++ first_check_warnings(w, r)
 
         lines =
-          [~s(Watch #{w["id"]} "#{w["name"]}" armed: every #{Core.fmt_dur(w["spec"]["every"])}, first check exit #{r.exit || "null"} → "#{excerpt}".)] ++
-            if(matched, do: ["The first check already matched: watch is #{w["state"]} (#{w["end_reason"]})."], else: []) ++ warnings
+          [
+            ~s(Watch #{w["id"]} "#{w["name"]}" armed: every #{Core.fmt_dur(w["spec"]["every"])}, first check exit #{r.exit || "null"} → "#{excerpt}".)
+          ] ++
+            if(matched, do: ["The first check already matched: watch is #{w["state"]} (#{w["end_reason"]})."], else: []) ++
+            warnings
 
         {:ok, Enum.join(lines, "\n"),
-         %{"id" => w["id"], "name" => w["name"], "next_check_at" => Core.iso(w["checks"]["next_at"]), "first_check" => %{"exit_code" => r.exit, "ms" => r.ms, "excerpt" => excerpt, "matched" => matched}, "warnings" => warnings}}
+         %{
+           "id" => w["id"],
+           "name" => w["name"],
+           "next_check_at" => Core.iso(w["checks"]["next_at"]),
+           "first_check" => %{"exit_code" => r.exit, "ms" => r.ms, "excerpt" => excerpt, "matched" => matched},
+           "warnings" => warnings
+         }}
     end
   end
 
@@ -97,9 +107,13 @@ defmodule Polianka.Watches do
 
     broken =
       cond do
-        hint -> [hint]
+        hint ->
+          [hint]
+
         r.exit in [126, 127] or out =~ ~r/command not found|No such file or directory|Permission denied/ ->
-          ["The check command looks broken (exit #{r.exit || "null"}: #{Core.truncate(String.trim(r.stderr || ""), 160)}); a path or command your session sees may be missing from the sandbox the check runs in. Fix it with hub_watch edit or remove and re-register."]
+          [
+            "The check command looks broken (exit #{r.exit || "null"}: #{Core.truncate(String.trim(r.stderr || ""), 160)}); a path or command your session sees may be missing from the sandbox the check runs in. Fix it with hub_watch edit or remove and re-register."
+          ]
 
         true ->
           []
@@ -107,26 +121,49 @@ defmodule Polianka.Watches do
 
     fired =
       if w["state"] == "failed",
-        do: ["fail_when matched on the very first check (#{w["end_reason"]}). If the job has not really failed, the fail_when rule is wrong: re-register with a narrower one."],
+        do: [
+          "fail_when matched on the very first check (#{w["end_reason"]}). If the job has not really failed, the fail_when rule is wrong: re-register with a narrower one."
+        ],
         else: []
 
     broken ++ fired
   end
 
   @doc "Re-arm watches, guards and undelivered wakes (`watch_wakes` outbox rows) from the projection after a restart."
-  def restore(hub, rows, guard_rows \\ [], wake_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows}, 5_000)
+  def restore(hub, rows, guard_rows \\ [], wake_rows \\ []),
+    do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows}, 5_000)
 
   @doc "Counts (and ids) of the last restore's carryover: started / converted / closed / failed."
   def carryover(hub), do: GenServer.call(hub, :carryover, 5_000)
 
-  def get(hub, id_or_name), do: with(pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}, 5_000), do: GenServer.call(pid, :get, 5_000))
+  def get(hub, id_or_name),
+    do:
+      with(
+        pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}, 5_000),
+        do: GenServer.call(pid, :get, 5_000)
+      )
 
-  def list(hub), do: hub |> GenServer.call(:armed, 5_000) |> Enum.flat_map(fn {_, pid} -> try do [GenServer.call(pid, :get, 5_000)] catch :exit, _ -> [] end end)
+  def list(hub),
+    do:
+      hub
+      |> GenServer.call(:armed, 5_000)
+      |> Enum.flat_map(fn {_, pid} ->
+        try do
+          [GenServer.call(pid, :get, 5_000)]
+        catch
+          :exit, _ -> []
+        end
+      end)
 
   def list_text(hub) do
     case list(hub) do
-      [] -> "No armed watches."
-      ws -> Enum.map_join(ws, "\n", fn w -> "#{w["name"]} (#{w["id"]}) every #{Core.fmt_dur(w["spec"]["every"])} · checks #{w["checks"]["count"]}#{if w["progress"]["pct"], do: " · #{w["progress"]["pct"]}%", else: ""}" end)
+      [] ->
+        "No armed watches."
+
+      ws ->
+        Enum.map_join(ws, "\n", fn w ->
+          "#{w["name"]} (#{w["id"]}) every #{Core.fmt_dur(w["spec"]["every"])} · checks #{w["checks"]["count"]}#{if w["progress"]["pct"], do: " · #{w["progress"]["pct"]}%", else: ""}"
+        end)
     end
   end
 

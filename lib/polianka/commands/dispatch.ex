@@ -15,12 +15,17 @@ defmodule Polianka.Commands.Dispatch do
   def edge_answer(other, _frame), do: other
 
   defp queued_reply do
-    %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}
+    %{
+      "accepted" => true,
+      "queued" => true,
+      "detail" => "queued: the edge has not confirmed yet, it applies the message in order"
+    }
   end
 
   @doc "The `:cmd_result` frame the topic server expects for an attempt outcome."
   def to_result(_, {:ok, r}) when is_map(r), do: %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
   def to_result(_, {:ok, r}), do: %{"ok" => true, "data" => r}
+
   def to_result(frame, {:error, "timeout"} = e) do
     case edge_answer(e, frame) do
       {:ok, r} -> to_result(frame, {:ok, r})
@@ -41,7 +46,7 @@ defmodule Polianka.Commands.Dispatch do
   def run(cmd, sender, opts \\ []) do
     sleep = opts[:sleep] || (&Process.sleep/1)
     t0 = opts[:now] || System.monotonic_time(:millisecond)
-    loop(cmd, sender, sleep, t0, opts[:clock] || (fn -> System.monotonic_time(:millisecond) end), 1)
+    loop(cmd, sender, sleep, t0, opts[:clock] || fn -> System.monotonic_time(:millisecond) end, 1)
   end
 
   defp loop(cmd, sender, sleep, t0, clock, n) do
@@ -51,8 +56,12 @@ defmodule Polianka.Commands.Dispatch do
 
       {:error, err} ->
         case Retry.decide(err, n, clock.() - t0, cmd["op"]) do
-          {:retry, ms} -> sleep.(ms); loop(cmd, sender, sleep, t0, clock, n + 1)
-          kind -> {:error, kind, err, n}
+          {:retry, ms} ->
+            sleep.(ms)
+            loop(cmd, sender, sleep, t0, clock, n + 1)
+
+          kind ->
+            {:error, kind, err, n}
         end
     end
   end

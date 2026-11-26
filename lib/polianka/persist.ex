@@ -49,7 +49,8 @@ defmodule Polianka.Persist do
   end
 
   @doc "The kind named `name`; raises when undeclared."
-  def kind!(name), do: Enum.find(kinds(), &(&1.name == name)) || raise(ArgumentError, "unknown persist kind #{inspect(name)}")
+  def kind!(name),
+    do: Enum.find(kinds(), &(&1.name == name)) || raise(ArgumentError, "unknown persist kind #{inspect(name)}")
 
   @doc false
   def decode_json_map(bin) do
@@ -166,8 +167,12 @@ defmodule Polianka.Persist do
     k = kind!(kind)
 
     case get(kind, from) do
-      v when v == k.default -> :none
-      v -> :ok = put(kind, to, v); delete(kind, from)
+      v when v == k.default ->
+        :none
+
+      v ->
+        :ok = put(kind, to, v)
+        delete(kind, from)
     end
   end
 

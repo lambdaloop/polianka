@@ -10,9 +10,18 @@ defmodule PoliankaWeb.ReportLive.Model do
   @key_findings 3
 
   def status_label(st) do
-    %{"needs_you" => "needs you", "errored" => "error", "working" => "working", "waiting_watch" => "waiting on a job",
-      "claimed" => "in a terminal", "idle" => "idle", "paused" => "paused", "stopped" => "stopped", "complete" => "complete",
-      "waiting_ask" => "needs you"}[st] || st
+    %{
+      "needs_you" => "needs you",
+      "errored" => "error",
+      "working" => "working",
+      "waiting_watch" => "waiting on a job",
+      "claimed" => "in a terminal",
+      "idle" => "idle",
+      "paused" => "paused",
+      "stopped" => "stopped",
+      "complete" => "complete",
+      "waiting_ask" => "needs you"
+    }[st] || st
   end
 
   @doc "Page model of `raw` (Read.report/2 value) or nil when there is nothing to show."
@@ -25,16 +34,35 @@ defmodule PoliankaWeb.ReportLive.Model do
     att_by = atts |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
     posts_all = Util.get(raw, :posts) || []
     post_by = Map.new(posts_all, &{&1["id"], &1})
-    allres = (Util.get(raw, :results) || []) |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc) |> Enum.map(&Feed.result(&1, post_by, att_by))
+
+    allres =
+      (Util.get(raw, :results) || [])
+      |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)
+      |> Enum.map(&Feed.result(&1, post_by, att_by))
+
     res_posts = MapSet.new(allres, & &1["post"])
 
     posts = plain_posts(posts_all, res_posts, att_by)
 
     results = Feed.heads(allres)
     asks = (Util.get(raw, :asks) || []) |> Enum.sort_by(&(&1["created_at"] || ""), :desc) |> Enum.map(&Footer.ask/1)
-    actions = (Util.get(raw, :intents) || []) |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc) |> Enum.map(&Dev.action/1)
+
+    actions =
+      (Util.get(raw, :intents) || [])
+      |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc)
+      |> Enum.map(&Dev.action/1)
+
     commits = Dev.derived_commits(raw)
-    reported = Dev.reported(PoliankaWeb.Read.Timeline.report_rows(nid, Util.get(raw, :reported) || [], posts_all ++ (Util.get(raw, :results) || [])))
+
+    reported =
+      Dev.reported(
+        PoliankaWeb.Read.Timeline.report_rows(
+          nid,
+          Util.get(raw, :reported) || [],
+          posts_all ++ (Util.get(raw, :results) || [])
+        )
+      )
+
     derived_figs0 = Feed.derive_figs(allres, posts)
 
     head =
@@ -43,16 +71,27 @@ defmodule PoliankaWeb.ReportLive.Model do
           rep_head(raw, rep)
 
         Enum.any?([results, posts, asks, actions, commits, reported], &(&1 != [])) ->
-          stamps = Enum.take(Enum.map(reported, & &1.at), 1) ++ Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
-          %{rev: 0, updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
+          stamps =
+            Enum.take(Enum.map(reported, & &1.at), 1) ++
+              Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
+
+          %{
+            rev: 0,
+            updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
             variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
-            doc: %{"result" => Feed.fallback_answer(results, reported)}, fallback: true}
+            doc: %{"result" => Feed.fallback_answer(results, reported)},
+            fallback: true
+          }
 
         true ->
           nil
       end
 
-    if head, do: model(head, raw, s, nid, results, posts, asks, actions, commits, reported, derived_figs0, allres) |> mark(seen || %{}), else: nil
+    if head,
+      do:
+        model(head, raw, s, nid, results, posts, asks, actions, commits, reported, derived_figs0, allres)
+        |> mark(seen || %{}),
+      else: nil
   end
 
   def build(_, _, _), do: nil
@@ -63,15 +102,34 @@ defmodule PoliankaWeb.ReportLive.Model do
     |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)
     |> Enum.map(fn p ->
       a = Map.get(att_by, p["id"], [])
-      %{"id" => p["id"], "takeaway" => Util.one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
-        "created_at" => p["created_at"], "attachments" => a, "figs" => Enum.filter(a, &Feed.fig_kind/1)}
+
+      %{
+        "id" => p["id"],
+        "takeaway" => Util.one(p["takeaway"]),
+        "text" => String.trim(p["text"] || ""),
+        "level" => p["level"],
+        "created_at" => p["created_at"],
+        "attachments" => a,
+        "figs" => Enum.filter(a, &Feed.fig_kind/1)
+      }
     end)
   end
 
   defp rep_head(raw, rep) do
     doc = if is_map(rep["report"]), do: rep["report"], else: %{}
-    doc = Map.merge(%{"title" => rep["title"], "subtitle" => rep["subtitle"], "result" => rep["result"]}, doc, fn _k, a, b -> b || a end)
-    doc = if doc["blocks"] in [nil, []], do: Map.put(doc, "blocks", Enum.map(Util.get(raw, :blocks) || [], &block_of/1)), else: doc
+
+    doc =
+      Map.merge(%{"title" => rep["title"], "subtitle" => rep["subtitle"], "result" => rep["result"]}, doc, fn _k,
+                                                                                                              a,
+                                                                                                              b ->
+        b || a
+      end)
+
+    doc =
+      if doc["blocks"] in [nil, []],
+        do: Map.put(doc, "blocks", Enum.map(Util.get(raw, :blocks) || [], &block_of/1)),
+        else: doc
+
     %{rev: rep["rev"] || 0, updated_at: rep["updated_at"], variant: rep["variant"], doc: doc, fallback: false}
   end
 
@@ -79,9 +137,23 @@ defmodule PoliankaWeb.ReportLive.Model do
     doc = h.doc
     raw = Map.put(raw, :links, Footer.links(raw))
 
-    %{h: h, raw: raw, s: s, nid: nid, doc: doc, blocks: Enum.filter(doc["blocks"] || [], &is_map/1), results: results, posts: posts,
-      asks: asks, actions: actions, commits0: commits0, reported: reported, out_figs: out_figs, allres: allres,
-      light: (doc["variant"] || h.variant) == "light"}
+    %{
+      h: h,
+      raw: raw,
+      s: s,
+      nid: nid,
+      doc: doc,
+      blocks: Enum.filter(doc["blocks"] || [], &is_map/1),
+      results: results,
+      posts: posts,
+      asks: asks,
+      actions: actions,
+      commits0: commits0,
+      reported: reported,
+      out_figs: out_figs,
+      allres: allres,
+      light: (doc["variant"] || h.variant) == "light"
+    }
     |> with_figures()
     |> with_claims()
     |> with_commits()
@@ -108,10 +180,21 @@ defmodule PoliankaWeb.ReportLive.Model do
     results = c.results
     own_res = MapSet.new(Enum.flat_map(results, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)]))
     res_by = Map.new(c.allres, &{&1["id"], &1})
-    claims = by(c, ["claim"]) |> Enum.reject(&MapSet.member?(own_res, &1["result"])) |> Enum.map(&Feed.claim(&1, res_by))
-    key_res = Enum.filter(results, &(&1["key"] in [true, 1] and &1["status"] != "rejected")) |> then(&if(&1 == [], do: Enum.take(results, 1), else: &1))
+
+    claims =
+      by(c, ["claim"]) |> Enum.reject(&MapSet.member?(own_res, &1["result"])) |> Enum.map(&Feed.claim(&1, res_by))
+
+    key_res =
+      Enum.filter(results, &(&1["key"] in [true, 1] and &1["status"] != "rejected"))
+      |> then(&if(&1 == [], do: Enum.take(results, 1), else: &1))
+
     key_shown = results != [] and (c.h.fallback or Enum.any?(results, &(&1["key"] in [true, 1])))
-    shown_res = if key_shown, do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])), else: MapSet.new()
+
+    shown_res =
+      if key_shown,
+        do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])),
+        else: MapSet.new()
+
     key = claims |> Enum.reject(&(&1.result && MapSet.member?(shown_res, &1.result.id))) |> Enum.take(@key_findings)
     Map.merge(c, %{claims: claims, key: key})
   end
@@ -119,8 +202,17 @@ defmodule PoliankaWeb.ReportLive.Model do
   defp with_commits(c) do
     bcommits = Enum.flat_map(by(c, ["commits"]), &Util.items/1)
     have = Enum.map_join(bcommits, " ", fn i -> if is_map(i), do: "#{i["sha"]} #{i["msg"]}", else: to_string(i) end)
-    extra = Enum.reject(c.commits0, fn x -> String.contains?(have, String.slice(x["sha"] || "", 0, 7)) or (x["msg"] && String.contains?(have, x["msg"])) end)
-    commits = for x <- bcommits ++ extra, do: if(is_map(x), do: Map.put(x, "led", Dev.led_to(x, c.results)), else: %{"msg" => to_string(x), "led" => []})
+
+    extra =
+      Enum.reject(c.commits0, fn x ->
+        String.contains?(have, String.slice(x["sha"] || "", 0, 7)) or (x["msg"] && String.contains?(have, x["msg"]))
+      end)
+
+    commits =
+      for x <- bcommits ++ extra,
+          do:
+            if(is_map(x), do: Map.put(x, "led", Dev.led_to(x, c.results)), else: %{"msg" => to_string(x), "led" => []})
+
     checks = Enum.filter(Util.get(c.raw, :checks) || [], &is_map/1)
     Map.merge(c, %{commits: Dev.attach_checks(commits, checks), checks: checks})
   end
@@ -134,13 +226,28 @@ defmodule PoliankaWeb.ReportLive.Model do
     decisions =
       for b <- by(c, ["decision"]) do
         a = asks_by[b["ask"]]
-        %{id: b["id"], ask: b["ask"], title: Util.one(b["title"]) || (a && a["takeaway"]) || "a decision", status: (a && a["status"]) || "unknown", rev: Util.int(b["rev"])}
+
+        %{
+          id: b["id"],
+          ask: b["ask"],
+          title: Util.one(b["title"]) || (a && a["takeaway"]) || "a decision",
+          status: (a && a["status"]) || "unknown",
+          rev: Util.int(b["rev"])
+        }
       end
 
     Map.merge(c, %{
-      now_b: now_b, dw: Dev.done_when(now_b, Util.get(c.raw, :task)), decisions: decisions, notes: notes, tables: by(c, ["table"]),
-      assumptions: by(c, ["assumptions"]), notdone: Enum.flat_map(by(c, ["notdone"]), &Util.items/1),
-      risks: devl.(:risks), follow: devl.(:follow), change: devl.(:change) |> List.first(), why: devl.(:why) |> List.first()
+      now_b: now_b,
+      dw: Dev.done_when(now_b, Util.get(c.raw, :task)),
+      decisions: decisions,
+      notes: notes,
+      tables: by(c, ["table"]),
+      assumptions: by(c, ["assumptions"]),
+      notdone: Enum.flat_map(by(c, ["notdone"]), &Util.items/1),
+      risks: devl.(:risks),
+      follow: devl.(:follow),
+      change: devl.(:change) |> List.first(),
+      why: devl.(:why) |> List.first()
     })
   end
 
@@ -149,8 +256,13 @@ defmodule PoliankaWeb.ReportLive.Model do
     res_line = Util.one(doc["result"])
     res_c = Enum.find(c.claims, &(res_line && &1.text == res_line && &1.confidence))
     conf = (res_c || Enum.find(c.claims, & &1.confidence) || %{}) |> Map.get(:confidence)
-    fitems = (Feed.feed_items(c.posts, c.results) ++ Enum.map(c.reported, &PoliankaWeb.ReportCard.item(&1.raw))) |> Enum.sort_by(&{&1.at, &1.id}, :desc)
+
+    fitems =
+      (Feed.feed_items(c.posts, c.results) ++ Enum.map(c.reported, &PoliankaWeb.ReportCard.item(&1.raw)))
+      |> Enum.sort_by(&{&1.at, &1.id}, :desc)
+
     pins = Feed.pinned_ids(fitems, doc)
+
     # claims-only (Lili 01:22): evidence → claim, no evidence → note, deploy notices → update rows; the answer cites claims
     ans_ids = Feed.answer_ids(doc, fitems)
     {clitems, nitems, fitems} = Feed.classify(fitems, ans_ids)
@@ -163,17 +275,24 @@ defmodule PoliankaWeb.ReportLive.Model do
     n = fn kind -> Enum.count(c.fitems, &(&1.kind == kind)) end
 
     chips = %{
-      "commits" => {"commits", Enum.count(c.commits, &(not is_map(&1)))}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(c.asks)},
-      "actions" => {"actions", length(c.actions)}, "reports" => {"reports to manager", n.("report")},
+      "commits" => {"commits", Enum.count(c.commits, &(not is_map(&1)))},
+      "deploys" => {"deploys", length(deploys)},
+      "asks" => {"asks", length(c.asks)},
+      "actions" => {"actions", length(c.actions)},
+      "reports" => {"reports to manager", n.("report")},
       "assumptions" => {"assumptions", c.assumptions |> Enum.map(&length(Util.items(&1))) |> Enum.sum()},
-      "notdone" => {"not done", if(c.clitems != [], do: 0, else: length(c.notdone))}, "now" => {"done when", 0},
-      "findings" => {"findings", length(c.claims)}, "numbers" => {"numbers", length(c.tables)}, "notes" => {"notes", length(c.notes)},
+      "notdone" => {"not done", if(c.clitems != [], do: 0, else: length(c.notdone))},
+      "now" => {"done when", 0},
+      "findings" => {"findings", length(c.claims)},
+      "numbers" => {"numbers", length(c.tables)},
+      "notes" => {"notes", length(c.notes)},
       "open" => {"decisions", length(c.decisions)}
     }
 
     order =
-      if c.light, do: ~w(commits deploys asks actions reports assumptions notdone now findings numbers notes open),
-      else: ~w(asks actions reports commits deploys assumptions notdone now findings numbers notes open)
+      if c.light,
+        do: ~w(commits deploys asks actions reports assumptions notdone now findings numbers notes open),
+        else: ~w(asks actions reports commits deploys assumptions notdone now findings numbers notes open)
 
     more = for k <- order, {l, n} = chips[k], n not in [0, nil], do: %{id: k, label: l, n: n, amber: k == "notdone"}
     Map.merge(c, %{deploys: deploys, more: more})
@@ -184,13 +303,24 @@ defmodule PoliankaWeb.ReportLive.Model do
     disp = PoliankaWeb.Sidebar.disp(c.s)
     n_open = Enum.count(c.asks, &(&1.status in [nil, "open"]))
     res_at = Revs.result_at(revs, c.result) || c.h.updated_at
-    newest = Enum.max([nil | Enum.map(c.allres, & &1["created_at"]) ++ Enum.map(c.commits, & &1["at"])] |> Enum.reject(&(&1 in [nil, ""])), fn -> nil end)
+
+    newest =
+      Enum.max(
+        [nil | Enum.map(c.allres, & &1["created_at"]) ++ Enum.map(c.commits, & &1["at"])]
+        |> Enum.reject(&(&1 in [nil, ""])),
+        fn -> nil end
+      )
+
     stamps = [c.h.updated_at, c.s["last_activity_at"], c.s["last_turn_at"], newest | Enum.map(c.reported, & &1.at)]
     as_of = Enum.max(stamps |> Enum.reject(&(&1 in [nil, ""])), fn -> nil end)
     last_reason = c.reported |> List.first() |> then(&(&1 && &1.reason))
 
     Map.merge(c, %{
-      revs: revs, disp: disp, as_of: as_of, result_at: res_at, state: state_word(disp, n_open, last_reason),
+      revs: revs,
+      disp: disp,
+      as_of: as_of,
+      result_at: res_at,
+      state: state_word(disp, n_open, last_reason),
       stale: !!(c.result && res_at && newest && newest > res_at)
     })
   end
@@ -199,30 +329,87 @@ defmodule PoliankaWeb.ReportLive.Model do
     s = c.s
     names = Map.new(Enum.filter(Util.get(c.raw, :sessions) || [], &is_map/1), &{&1["id"], &1["name"] || &1["id"]})
     used_by = (Util.get(c.raw, :links) || []) |> Enum.group_by(& &1.head)
-    cl = for(it <- c.clitems, do: put_in(it.cl[:used_by], for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}")))
-    now = c.now_b && %{doing: Util.one(c.now_b["doing"]), next: Util.one(c.now_b["next"]), done_when: c.dw, n_done: Enum.count(c.dw, &(&1["state"] == "done"))}
+
+    cl =
+      for(
+        it <- c.clitems,
+        do:
+          put_in(
+            it.cl[:used_by],
+            for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}")
+          )
+      )
+
+    now =
+      c.now_b &&
+        %{
+          doing: Util.one(c.now_b["doing"]),
+          next: Util.one(c.now_b["next"]),
+          done_when: c.dw,
+          n_done: Enum.count(c.dw, &(&1["state"] == "done"))
+        }
 
     %{
-      sid: c.nid, rev: c.h.rev, light: c.light, fallback: c.h.fallback,
+      sid: c.nid,
+      rev: c.h.rev,
+      light: c.light,
+      fallback: c.h.fallback,
       title: c.doc["title"] || s["name"] || c.nid,
-      subtitle: c.doc["subtitle"] || (if s["title"] && s["title"] != s["name"], do: s["title"]),
-      result: c.result, updated_at: c.h.updated_at || "", status: c.disp, state: c.state,
-      as_of: c.as_of, result_at: c.result_at, stale: c.stale, cost: s["cost_usd"], confidence: c.confidence,
-      mode: s["mode"], n_changed: length(c.blocks), n_revs: length(c.revs), revisions: c.revs,
-      figures: c.figures, extra_figures: c.extra_figures, cl: cl, notes_l: c.nitems,
-      feed: Enum.reject(c.fitems, &(&1.id in c.pins)), pinned: Enum.filter(c.fitems, &(&1.id in c.pins)),
-      n_feed_posts: Enum.count(c.fitems, &(&1.kind == "post")), n_feed_results: Enum.count(c.fitems, &(&1.kind == "result")),
-      n_feed_reports: Enum.count(c.fitems, &(&1.kind == "report")), now: now
+      subtitle: c.doc["subtitle"] || if(s["title"] && s["title"] != s["name"], do: s["title"]),
+      result: c.result,
+      updated_at: c.h.updated_at || "",
+      status: c.disp,
+      state: c.state,
+      as_of: c.as_of,
+      result_at: c.result_at,
+      stale: c.stale,
+      cost: s["cost_usd"],
+      confidence: c.confidence,
+      mode: s["mode"],
+      n_changed: length(c.blocks),
+      n_revs: length(c.revs),
+      revisions: c.revs,
+      figures: c.figures,
+      extra_figures: c.extra_figures,
+      cl: cl,
+      notes_l: c.nitems,
+      feed: Enum.reject(c.fitems, &(&1.id in c.pins)),
+      pinned: Enum.filter(c.fitems, &(&1.id in c.pins)),
+      n_feed_posts: Enum.count(c.fitems, &(&1.kind == "post")),
+      n_feed_results: Enum.count(c.fitems, &(&1.kind == "result")),
+      n_feed_reports: Enum.count(c.fitems, &(&1.kind == "report")),
+      now: now
     }
   end
 
   defp body_fields(c) do
     %{
-      claims: c.claims, key: c.key, tables: c.tables, assumptions: Enum.flat_map(c.assumptions, &Util.items/1), notdone: c.notdone,
-      commits: c.commits, checks: c.checks, done_when: c.dw, access_now: Dev.access_now(c.dw, Util.get(c.raw, :worktrees) || []),
-      decisions: c.decisions, notes: c.notes, more: c.more, asks: c.asks, actions: c.actions, deploys: c.deploys,
-      reported: c.reported, blocks: c.blocks, changed: MapSet.new(c.blocks, &(&1["id"])), seen_rev: nil, n_new: 0, footer: Footer.footer(c.raw),
-      task: Dev.task_line(Util.get(c.raw, :task)), risks: c.risks, follow: c.follow, change: c.change, why: c.why
+      claims: c.claims,
+      key: c.key,
+      tables: c.tables,
+      assumptions: Enum.flat_map(c.assumptions, &Util.items/1),
+      notdone: c.notdone,
+      commits: c.commits,
+      checks: c.checks,
+      done_when: c.dw,
+      access_now: Dev.access_now(c.dw, Util.get(c.raw, :worktrees) || []),
+      decisions: c.decisions,
+      notes: c.notes,
+      more: c.more,
+      asks: c.asks,
+      actions: c.actions,
+      deploys: c.deploys,
+      reported: c.reported,
+      blocks: c.blocks,
+      changed: MapSet.new(c.blocks, & &1["id"]),
+      seen_rev: nil,
+      n_new: 0,
+      footer: Footer.footer(c.raw),
+      task: Dev.task_line(Util.get(c.raw, :task)),
+      risks: c.risks,
+      follow: c.follow,
+      change: c.change,
+      why: c.why
     }
   end
 
@@ -251,8 +438,18 @@ defmodule PoliankaWeb.ReportLive.Model do
     off = &Map.put(&1, :new, false)
     nochg = &Map.put(&1, :chg, false)
 
-    %{m | changed: MapSet.new(), seen_rev: nil, n_changed: 0, feed: Enum.map(m.feed, off), pinned: Enum.map(m.pinned, off),
-      decisions: Enum.map(m.decisions, nochg), claims: Enum.map(m.claims, nochg), key: Enum.map(m.key, nochg), n_new: 0}
+    %{
+      m
+      | changed: MapSet.new(),
+        seen_rev: nil,
+        n_changed: 0,
+        feed: Enum.map(m.feed, off),
+        pinned: Enum.map(m.pinned, off),
+        decisions: Enum.map(m.decisions, nochg),
+        claims: Enum.map(m.claims, nochg),
+        key: Enum.map(m.key, nochg),
+        n_new: 0
+    }
   end
 
   @doc "Is block (map with \"id\") new to this viewer?"
@@ -267,7 +464,9 @@ defmodule PoliankaWeb.ReportLive.Model do
   defp block_of(%{"kind" => nil} = b), do: block_of(Map.delete(b, "kind"))
 
   defp block_of(b) when not is_map_key(b, "kind") do
-    md = [b["title"] && "**#{b["title"]}**", b["text"] || b["md"]] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n")
+    md =
+      [b["title"] && "**#{b["title"]}**", b["text"] || b["md"]] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n")
+
     %{"id" => b["block_id"] || b["id"], "kind" => "text", "rev" => b["rev"], "md" => md}
   end
 
@@ -282,8 +481,10 @@ defmodule PoliankaWeb.ReportLive.Model do
   become muted `note` lines and only Lili's own text stays a "you" bubble.
   """
   def chat(raw) do
-    for e <- Util.get(raw, :chat) || [], body = if(is_map(e["body"]), do: e["body"], else: %{}),
-        text = to_string(body["text"] || e["text"] || ""), String.trim(text) != "",
+    for e <- Util.get(raw, :chat) || [],
+        body = if(is_map(e["body"]), do: e["body"], else: %{}),
+        text = to_string(body["text"] || e["text"] || ""),
+        String.trim(text) != "",
         m <- chat_rows(e["kind"] == "user", text, body, e["entry_id"] || e["id"], e["ts"] || body["ts"]) do
       m
     end
@@ -304,7 +505,11 @@ defmodule PoliankaWeb.ReportLive.Model do
 
     order =
       try do
-        %{id: Util.get(raw, :topic)} |> PoliankaWeb.Sidebar.model_topic(mgr, ss) |> Map.get(:kids, []) |> PoliankaWeb.Sidebar.flatten() |> Enum.map(& &1.id)
+        %{id: Util.get(raw, :topic)}
+        |> PoliankaWeb.Sidebar.model_topic(mgr, ss)
+        |> Map.get(:kids, [])
+        |> PoliankaWeb.Sidebar.flatten()
+        |> Enum.map(& &1.id)
       rescue
         _ -> ss |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
       end

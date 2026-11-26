@@ -16,7 +16,10 @@ defmodule Polianka.Topic.TableSyncTest do
     name = :"tsync_store_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      start_supervised({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+      start_supervised(
+        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: name
+      )
 
     saved = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(saved, :store_name, name))
@@ -25,7 +28,9 @@ defmodule Polianka.Topic.TableSyncTest do
   end
 
   defp feed(store, topic) do
-    for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+    for {t, e} <- Parity.events(:small),
+        t == Parity.topic_a(),
+        do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
   end
 
   defp wait(f), do: Polianka.TestWait.until(f, 5_000)
@@ -51,7 +56,10 @@ defmodule Polianka.Topic.TableSyncTest do
     {:ok, before} = Tables.rows(topic, "sessions")
     pid = Topic.whereis(topic)
     Process.exit(pid, :kill)
-    assert {:ok, ^before} = Tables.rows(topic, "sessions") |> then(fn r -> if r == :miss, do: {:ok, before}, else: r end)
+
+    assert {:ok, ^before} =
+             Tables.rows(topic, "sessions") |> then(fn r -> if r == :miss, do: {:ok, before}, else: r end)
+
     assert wait(fn -> (p = Topic.whereis(topic)) && p != pid end)
     {:ok, st} = Topic.projection_state(topic)
     assert wait(fn -> Tables.ready?(topic) end)
@@ -79,9 +87,15 @@ defmodule Polianka.Topic.TableSyncTest do
   test "a plain map projection is folded with apply/2 and written nowhere" do
     topic = "t_ts_map_#{System.unique_integer([:positive])}"
     evs = for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: e
-    st = Enum.reduce(Enum.with_index(evs, 1), %{topic: topic, proj_mod: Projection, proj: Projection.new(), seq: 0}, fn {ev, i}, st ->
-      %{st | proj: TableSync.fold(st, Map.put(ev, "seq", i)), seq: i}
-    end)
+
+    st =
+      Enum.reduce(
+        Enum.with_index(evs, 1),
+        %{topic: topic, proj_mod: Projection, proj: Projection.new(), seq: 0},
+        fn {ev, i}, st ->
+          %{st | proj: TableSync.fold(st, Map.put(ev, "seq", i)), seq: i}
+        end
+      )
 
     assert Projection.rows(st.proj, "sessions") != []
     refute Tables.ready?(topic)

@@ -14,22 +14,39 @@ defmodule Polianka.Session.SandboxRequiredTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, id: id, home: home, run: run, h: h, opts: [id: id, home: home, run: run, cwd: base, policy: %{}]}
   end
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   test "J39: a child never starts without a sandbox when it is required", %{id: id, h: h, opts: opts} do
     Application.put_env(:polianka, :require_child_sandbox, true)
     on_exit(fn -> Application.delete_env(:polianka, :require_child_sandbox) end)
@@ -59,7 +76,12 @@ defmodule Polianka.Session.SandboxRequiredTest do
 
   test "J45: a daemon with session_tool_gate connects", %{id: id, run: run, h: h, opts: opts} do
     FakeHarness.stop(h)
-    {:ok, h2} = FakeHarness.start(Daemon.paths(run).api, caps: ["session_tool_reattach", "continue_on_disconnect", "session_tool_gate"])
+
+    {:ok, h2} =
+      FakeHarness.start(Daemon.paths(run).api,
+        caps: ["session_tool_reattach", "continue_on_disconnect", "session_tool_gate"]
+      )
+
     on_exit(fn -> if Process.alive?(h2), do: FakeHarness.stop(h2) end)
     Application.put_env(:polianka, :require_tool_gate, true)
     on_exit(fn -> Application.delete_env(:polianka, :require_tool_gate) end)

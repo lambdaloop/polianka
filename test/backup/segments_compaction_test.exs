@@ -6,7 +6,16 @@ defmodule Polianka.EventStore.SegmentsCompactionTest do
   @moduletag :tmp_dir
 
   defp start(dir) do
-    {:ok, pid} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    {:ok, pid} =
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
+
     :ok = EventStore.await_ready(pid, 10_000)
     pid
   end
@@ -27,7 +36,11 @@ defmodule Polianka.EventStore.SegmentsCompactionTest do
     |> Enum.each(fn {chunk, st} ->
       f = hd(hd(chunk))
       l = hd(List.last(chunk))
-      File.write!(Path.join(seg, "#{st}-#{f}-#{l}.jsonl.zst"), EventStore.zstd(Enum.map(chunk, fn r -> [JSON.encode!(Map.new(Enum.zip(Sql.event_cols(), r))), ?\n] end)))
+
+      File.write!(
+        Path.join(seg, "#{st}-#{f}-#{l}.jsonl.zst"),
+        EventStore.zstd(Enum.map(chunk, fn r -> [JSON.encode!(Map.new(Enum.zip(Sql.event_cols(), r))), ?\n] end))
+      )
     end)
 
     {a, seg}
@@ -57,7 +70,10 @@ defmodule Polianka.EventStore.SegmentsCompactionTest do
   test "dry run changes nothing", %{tmp_dir: dir} do
     {_a, seg} = fixture(dir)
     names = File.ls!(seg)
-    assert {:ok, [%{applied: false}, %{applied: false}]} = Segments.compact_days(seg, today: ~D[2026-02-01], apply: false)
+
+    assert {:ok, [%{applied: false}, %{applied: false}]} =
+             Segments.compact_days(seg, today: ~D[2026-02-01], apply: false)
+
     assert File.ls!(seg) == names
   end
 

@@ -78,12 +78,16 @@ defmodule Polianka.Tools.Ctx do
   @doc false
   def outbox(f, client) do
     cond do
-      alive?(client) -> Client.queue_tool(client, f)
+      alive?(client) ->
+        Client.queue_tool(client, f)
+
       core_local?() ->
         # no edge link (core-only): answer locally, off the caller
         Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> Dispatch.handle(f) end)
         :ok
-      true -> {:error, "no edge link"}
+
+      true ->
+        {:error, "no edge link"}
     end
   end
 
@@ -95,14 +99,19 @@ defmodule Polianka.Tools.Ctx do
           {:ok, res} -> res_data(res)
           e -> e
         end
-      core_local?() -> res_data(Dispatch.handle(f, timeout: t))
-      true -> {:error, :offline}
+
+      core_local?() ->
+        res_data(Dispatch.handle(f, timeout: t))
+
+      true ->
+        {:error, :offline}
     end
   end
 
   @doc "ToolResFrame -> the `:core` callback result (`{:ok, data} | {:error, text}`)."
   def res_data(%{"ok" => true} = r) do
     d = r["details"] || %{}
+
     cond do
       d == %{} -> {:ok, r["text"] || ""}
       is_binary(r["text"]) -> {:ok, Map.put(d, "text", r["text"])}

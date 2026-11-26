@@ -10,48 +10,179 @@ defmodule PoliankaWeb.AuditUITest do
     def topic(tid), do: {:ok, %{topic: %{"id" => tid}, manager: "n1", sessions: []}}
 
     def table("t1", "inbox_items"),
-      do: {:ok, [%{"id" => "i1", "state" => "open", "source_type" => "turn_error", "node" => "n2", "takeaway" => "rate limit", "priority" => "now"},
-                 %{"id" => "i2", "state" => "open", "source_type" => "ask", "node" => "n2", "takeaway" => "which gpu?", "priority" => "soon"},
-                 %{"id" => "i3", "state" => "closed", "source_type" => "result", "takeaway" => "gone"},
-                 %{"id" => "i4", "state" => "open", "source_type" => "ask", "source_id" => "a4", "node" => "n2", "takeaway" => "run deploy?"},
-                 %{"id" => "i5", "state" => "open", "source_type" => "ask", "source_id" => "a5", "node" => "n2", "takeaway" => "which loss?"},
-                 %{"id" => "i6", "state" => "open", "source_type" => "post", "takeaway" => "fyi only"}]}
+      do:
+        {:ok,
+         [
+           %{
+             "id" => "i1",
+             "state" => "open",
+             "source_type" => "turn_error",
+             "node" => "n2",
+             "takeaway" => "rate limit",
+             "priority" => "now"
+           },
+           %{
+             "id" => "i2",
+             "state" => "open",
+             "source_type" => "ask",
+             "node" => "n2",
+             "takeaway" => "which gpu?",
+             "priority" => "soon"
+           },
+           %{"id" => "i3", "state" => "closed", "source_type" => "result", "takeaway" => "gone"},
+           %{
+             "id" => "i4",
+             "state" => "open",
+             "source_type" => "ask",
+             "source_id" => "a4",
+             "node" => "n2",
+             "takeaway" => "run deploy?"
+           },
+           %{
+             "id" => "i5",
+             "state" => "open",
+             "source_type" => "ask",
+             "source_id" => "a5",
+             "node" => "n2",
+             "takeaway" => "which loss?"
+           },
+           %{"id" => "i6", "state" => "open", "source_type" => "post", "takeaway" => "fyi only"}
+         ]}
 
     def table("t1", "asks"),
-      do: {:ok, [%{"id" => "a4", "status" => "open", "kind" => "question", "gate" => %{"actions" => ["run"]},
-                   "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "deny", "label" => "Deny"}]},
-                 %{"id" => "a5", "status" => "open", "kind" => "question", "body" => "mse is faster", "recommended" => "mse",
-                   "options" => [%{"id" => "mse", "label" => "MSE"}, %{"id" => "l1", "label" => "L1"}]},
-                 %{"id" => "a6", "status" => "answered", "kind" => "question", "takeaway" => "batch size?", "node" => "n2",
-                   "closed_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "answer" => %{"option" => "b64"},
-                   "options" => [%{"id" => "b64", "label" => "64"}]}]}
+      do:
+        {:ok,
+         [
+           %{
+             "id" => "a4",
+             "status" => "open",
+             "kind" => "question",
+             "gate" => %{"actions" => ["run"]},
+             "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "deny", "label" => "Deny"}]
+           },
+           %{
+             "id" => "a5",
+             "status" => "open",
+             "kind" => "question",
+             "body" => "mse is faster",
+             "recommended" => "mse",
+             "options" => [%{"id" => "mse", "label" => "MSE"}, %{"id" => "l1", "label" => "L1"}]
+           },
+           %{
+             "id" => "a6",
+             "status" => "answered",
+             "kind" => "question",
+             "takeaway" => "batch size?",
+             "node" => "n2",
+             "closed_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+             "answer" => %{"option" => "b64"},
+             "options" => [%{"id" => "b64", "label" => "64"}]
+           }
+         ]}
 
     def table("t1", "sessions"), do: {:ok, [%{"id" => "n2", "name" => "trainer"}]}
 
     def results(_),
-      do: {:ok, [%{id: "r1", status: "proposed", claim: "speedup 2x"}, %{id: "r2", status: "accepted", claim: "ok one"}]}
+      do:
+        {:ok, [%{id: "r1", status: "proposed", claim: "speedup 2x"}, %{id: "r2", status: "accepted", claim: "ok one"}]}
 
     def ledger(_),
-      do: {:ok, [%{id: "e1", status: "proposed", type: "fact", text: "uses sqlite"},
-                 %{id: "e2", status: "active", type: "policy", text: "no force push"}]}
+      do:
+        {:ok,
+         [
+           %{id: "e1", status: "proposed", type: "fact", text: "uses sqlite"},
+           %{id: "e2", status: "active", type: "policy", text: "no force push"}
+         ]}
 
     def watches(_), do: {:ok, [%{id: "w1", name: "train-job", state: "armed"}]}
   end
 
   defmodule FakeActions do
     defp tell(m), do: send(Application.get_env(:polianka, :pages_test_pid), m)
-    def accept_result(rid, o), do: (tell({:accept, rid, o[:topic]}); {:ok, "c"})
-    def request_review(rid, _), do: (tell({:rreview, rid}); {:ok, "c"})
-    def review_result(rid, st, _), do: (tell({:review, rid, st}); {:ok, "c"})
-    def add_ledger(tid, text, o), do: (tell({:add, tid, text, o[:type], o[:body]}); {:ok, "c"})
-    def supersede_ledger(eid, text, _), do: (tell({:supersede, eid, text}); {:ok, "c"})
-    def ledger_status(eid, op, _), do: (tell({:lstatus, eid, op}); {:ok, "c"})
-    def remove_watch(wid, _), do: (tell({:remove, wid}); {:ok, "c"})
-    def edit_watch(wid, patch, _), do: (tell({:edit, wid, patch}); {:error, :offline})
-    def continue_inbox(iid, o), do: (tell({:continue, iid, o[:topic]}); {:ok, "c"})
-    def dismiss_inbox(iid, _), do: (tell({:dismiss, iid}); {:ok, "c"})
-    def snooze_inbox(iid, o), do: (tell({:snooze, iid, o[:hours]}); {:ok, "c"})
-    def answer_ask(aid, ans, o), do: (tell({:answer, aid, ans["option"], o[:topic]}); {:ok, "c"})
+
+    def accept_result(rid, o),
+      do:
+        (
+          tell({:accept, rid, o[:topic]})
+          {:ok, "c"}
+        )
+
+    def request_review(rid, _),
+      do:
+        (
+          tell({:rreview, rid})
+          {:ok, "c"}
+        )
+
+    def review_result(rid, st, _),
+      do:
+        (
+          tell({:review, rid, st})
+          {:ok, "c"}
+        )
+
+    def add_ledger(tid, text, o),
+      do:
+        (
+          tell({:add, tid, text, o[:type], o[:body]})
+          {:ok, "c"}
+        )
+
+    def supersede_ledger(eid, text, _),
+      do:
+        (
+          tell({:supersede, eid, text})
+          {:ok, "c"}
+        )
+
+    def ledger_status(eid, op, _),
+      do:
+        (
+          tell({:lstatus, eid, op})
+          {:ok, "c"}
+        )
+
+    def remove_watch(wid, _),
+      do:
+        (
+          tell({:remove, wid})
+          {:ok, "c"}
+        )
+
+    def edit_watch(wid, patch, _),
+      do:
+        (
+          tell({:edit, wid, patch})
+          {:error, :offline}
+        )
+
+    def continue_inbox(iid, o),
+      do:
+        (
+          tell({:continue, iid, o[:topic]})
+          {:ok, "c"}
+        )
+
+    def dismiss_inbox(iid, _),
+      do:
+        (
+          tell({:dismiss, iid})
+          {:ok, "c"}
+        )
+
+    def snooze_inbox(iid, o),
+      do:
+        (
+          tell({:snooze, iid, o[:hours]})
+          {:ok, "c"}
+        )
+
+    def answer_ask(aid, ans, o),
+      do:
+        (
+          tell({:answer, aid, ans["option"], o[:topic]})
+          {:ok, "c"}
+        )
   end
 
   setup_all do

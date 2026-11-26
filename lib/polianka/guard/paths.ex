@@ -16,13 +16,16 @@ defmodule Polianka.Guard.Paths do
         String.starts_with?(path, "~/") and home -> Path.join(home, String.slice(path, 2..-1//1))
         true -> path
       end
+
     Path.expand(path, cwd || "/")
   end
 
   @doc "Real path of `abs`: realpath of the longest existing prefix plus the rest."
   def real(abs, fs) do
     case fs.realpath.(abs) do
-      r when is_binary(r) -> r
+      r when is_binary(r) ->
+        r
+
       nil ->
         parent = Path.dirname(abs)
         if parent == abs, do: abs, else: Path.join(real(parent, fs), Path.basename(abs))
@@ -49,8 +52,10 @@ defmodule Polianka.Guard.Paths do
   defp resolve([], acc, _), do: acc
   defp resolve(_, _acc, 0), do: nil
   defp resolve(["/" | rest], _acc, n), do: resolve(rest, "/", n)
+
   defp resolve([seg | rest], acc, n) do
     p = Path.join(acc, seg)
+
     case File.read_link(p) do
       {:ok, target} -> resolve(Path.split(Path.expand(target, acc)) ++ rest, "/", n - 1)
       _ -> resolve(rest, p, n)

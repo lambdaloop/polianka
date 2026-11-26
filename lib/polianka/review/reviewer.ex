@@ -22,10 +22,19 @@ defmodule Polianka.Review.Reviewer do
   def name(r) do
     base =
       r["series"] ||
-        (to_string(r["claim"]) |> String.downcase() |> String.replace(~r/[^a-z0-9 ]/, "") |> String.split() |> Enum.take(3) |> Enum.join("-"))
+        to_string(r["claim"])
+        |> String.downcase()
+        |> String.replace(~r/[^a-z0-9 ]/, "")
+        |> String.split()
+        |> Enum.take(3)
+        |> Enum.join("-")
 
     base = if base in [nil, ""], do: "result", else: base
-    ("review-" <> base) |> String.slice(0, 34) |> String.trim_trailing("-") |> Kernel.<>("-" <> String.downcase(String.slice(r["id"], -4, 4)))
+
+    ("review-" <> base)
+    |> String.slice(0, 34)
+    |> String.trim_trailing("-")
+    |> Kernel.<>("-" <> String.downcase(String.slice(r["id"], -4, 4)))
   end
 
   @doc """
@@ -38,8 +47,25 @@ defmodule Polianka.Review.Reviewer do
     else
       pick = pick_model(ctx[:producer_model], ctx[:model], ctx[:cands] || [])
       n = name(r)
-      spawn = %{"name" => n, "task" => task(r, n, ctx), "mode" => "research", "role" => "reviewer", "model" => pick.model, "thinking" => "high", "context" => "fresh", "title" => "review #{r["id"]}"}
-      {:ok, %{spawn: spawn, model: pick.model, same_vendor: pick.same_vendor, request: %{"model" => pick.model, "thinking" => "high", "state" => "running"}}}
+
+      spawn = %{
+        "name" => n,
+        "task" => task(r, n, ctx),
+        "mode" => "research",
+        "role" => "reviewer",
+        "model" => pick.model,
+        "thinking" => "high",
+        "context" => "fresh",
+        "title" => "review #{r["id"]}"
+      }
+
+      {:ok,
+       %{
+         spawn: spawn,
+         model: pick.model,
+         same_vendor: pick.same_vendor,
+         request: %{"model" => pick.model, "thinking" => "high", "state" => "running"}
+       }}
     end
   end
 
@@ -53,7 +79,10 @@ defmodule Polianka.Review.Reviewer do
         "You are an independent REVIEWER for one result card. You did not produce it; its author cannot see your work.",
         ~s<Result #{r["id"]}: "#{r["claim"]}"  (key=#{r["key"]}, by session #{ctx[:producer_name]}, #{ctx[:producer_mode] || "manager"})>,
         "Producer model: #{ctx[:producer_model]} #{ctx[:thinking]}",
-        "Evidence: #{case r["attachments"] do [_ | _] = a -> Enum.join(a, ", "); _ -> "none" end}",
+        "Evidence: #{case r["attachments"] do
+          [_ | _] = a -> Enum.join(a, ", ")
+          _ -> "none"
+        end}",
         "Provenance: cmd `#{prov["cmd"] || "unknown"}` · cwd #{prov["cwd"] || "?"} · commit #{prov["commit"] || "?"}#{if auto["dirty"], do: " (dirty, patch: #{auto["patch"] || "?"})", else: ""}"
       ] ++
         if(w = auto["worktree"], do: ["Worktree: #{w["branch"]}@#{w["head"]} (base #{w["base_commit"]})"], else: []) ++
@@ -74,7 +103,10 @@ defmodule Polianka.Review.Reviewer do
     )
   end
 
-  def valid?(rep, result), do: is_map(rep) and rep["result"] == result and rep["verdict"] in @verdicts and is_list(rep["items"]) and is_binary(rep["summary"])
+  def valid?(rep, result),
+    do:
+      is_map(rep) and rep["result"] == result and rep["verdict"] in @verdicts and is_list(rep["items"]) and
+        is_binary(rep["summary"])
 
   @doc """
   The reviewer session settled. `info` = %{"result", "req", "attempts"}; `rec` = reviewer session
@@ -93,18 +125,44 @@ defmodule Polianka.Review.Reviewer do
 
       if info["attempts"] <= 1 do
         {info,
-         [{:nudge, "[polianka] Write dev/sessions/#{rec["name"]}/report.json per the schema in your task card (schema polianka.review_report/1, result #{res}, verdict, reproduced, items, summary), then end your turn."}]}
+         [
+           {:nudge,
+            "[polianka] Write dev/sessions/#{rec["name"]}/report.json per the schema in your task card (schema polianka.review_report/1, result #{res}, verdict, reproduced, items, summary), then end your turn."}
+         ]}
       else
-        {nil, [{:finish, "failed"}, {:post, "Reviewer #{rec["name"]} failed to write a valid report for #{res}", nil}, {:kill, "review failed"}]}
+        {nil,
+         [
+           {:finish, "failed"},
+           {:post, "Reviewer #{rec["name"]} failed to write a valid report for #{res}", nil},
+           {:kill, "review failed"}
+         ]}
       end
     else
-      review = %{"by" => rec["id"], "verdict" => rep["verdict"], "note" => rep["summary"], "at" => now, "reproduced" => rep["reproduced"], "model" => rec["model"], "thinking" => rec["thinking"]}
+      review = %{
+        "by" => rec["id"],
+        "verdict" => rep["verdict"],
+        "note" => rep["summary"],
+        "at" => now,
+        "reproduced" => rep["reproduced"],
+        "model" => rec["model"],
+        "thinking" => rec["thinking"]
+      }
 
       md =
         Enum.join(
-          ["**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{rep["reproduced"] || "?"})", "", rep["summary"], ""] ++
+          [
+            "**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{rep["reproduced"] || "?"})",
+            "",
+            rep["summary"],
+            ""
+          ] ++
             Enum.map(rep["items"], fn it ->
-              ev = case it["evidence"] do [_ | _] = e -> " (#{Enum.join(e, ", ")})"; _ -> "" end
+              ev =
+                case it["evidence"] do
+                  [_ | _] = e -> " (#{Enum.join(e, ", ")})"
+                  _ -> ""
+                end
+
               "- [#{it["severity"]}] #{it["claim_part"]}: #{it["finding"]}#{ev}"
             end),
           "\n"
@@ -115,7 +173,8 @@ defmodule Polianka.Review.Reviewer do
          {:review, review},
          {:finish, "done"},
          {:post, "Review #{res}: #{rep["verdict"]} — #{String.slice(rep["summary"], 0, 90)}", md},
-         {:root, "[polianka] Reviewer #{rec["name"]} (#{rec["model"]} #{rec["thinking"]}) verdict on #{res}: #{rep["verdict"]} — #{rep["summary"]}. Lili decides the status."},
+         {:root,
+          "[polianka] Reviewer #{rec["name"]} (#{rec["model"]} #{rec["thinking"]}) verdict on #{res}: #{rep["verdict"]} — #{rep["summary"]}. Lili decides the status."},
          {:kill, "review_done"}
        ]}
     end
@@ -128,5 +187,12 @@ defmodule Polianka.Review.Reviewer do
     if match?(%{"by" => "human"}, r["review"]), do: r, else: Map.put(r, "review", review)
   end
 
-  def finish(r, req, state), do: Map.update(r, "review_requests", [], &Enum.map(&1, fn q -> if q["id"] == req, do: Map.put(q, "state", state), else: q end))
+  def finish(r, req, state),
+    do:
+      Map.update(
+        r,
+        "review_requests",
+        [],
+        &Enum.map(&1, fn q -> if q["id"] == req, do: Map.put(q, "state", state), else: q end)
+      )
 end

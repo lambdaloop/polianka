@@ -5,7 +5,8 @@ defmodule Polianka.Root.MgrQueueTest do
   @at "2026-01-01T00:00:00Z"
   @base 1_767_225_600_000
 
-  defp it(key, needs \\ false), do: %{"key" => key, "kind" => "report", "at" => @at, "needs" => needs, "line" => "#{key} line"}
+  defp it(key, needs \\ false),
+    do: %{"key" => key, "kind" => "report", "at" => @at, "needs" => needs, "line" => "#{key} line"}
 
   test "grouping: a plain item waits the whole window, a needs item at most 10 s" do
     q = MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(it("a")) |> MgrQueue.add(it("b", true))

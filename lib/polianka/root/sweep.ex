@@ -26,7 +26,12 @@ defmodule Polianka.Root.Sweep do
     asks = Map.new(asks || [], &{&1["id"], &1})
     seen = MapSet.new(seen)
 
-    for p <- proposals || [], p["state"] == "open", start_card?(p), d <- decide(p, asks[p["ask"]], now), not seen?(d, seen), do: d
+    for p <- proposals || [],
+        p["state"] == "open",
+        start_card?(p),
+        d <- decide(p, asks[p["ask"]], now),
+        not seen?(d, seen),
+        do: d
   end
 
   # Only session proposals carry a Start card in Needs you. Build suggestions, skills, rules etc. are fyi
@@ -43,21 +48,37 @@ defmodule Polianka.Root.Sweep do
 
     cond do
       ask != nil and ask["status"] in ["cancelled", "expired", "superseded"] ->
-        [{:resolve, p, %{"proposal" => p["id"], "outcome" => "cancelled", "by" => "system",
-                         "via" => "start card #{ask["status"]}", "ask" => ask["id"], "name" => p["name"], "version" => p["version"]}}]
+        [
+          {:resolve, p,
+           %{
+             "proposal" => p["id"],
+             "outcome" => "cancelled",
+             "by" => "system",
+             "via" => "start card #{ask["status"]}",
+             "ask" => ask["id"],
+             "name" => p["name"],
+             "version" => p["version"]
+           }}
+        ]
 
-      ask != nil and ask["status"] in ["answered", "closed"] and age.(ask["closed_at"] || ask["created_at"]) > @start_stuck_ms ->
+      ask != nil and ask["status"] in ["answered", "closed"] and
+          age.(ask["closed_at"] || ask["created_at"]) > @start_stuck_ms ->
         # TS proposals.ts start(): nothing was started, so the proposal keeps a fresh Start card
         # (the old one is used up) and the manager hears about it once
-        [{:reopen, p, ask},
-         {:resurface, p, "proposal:#{p["id"]}:start",
-          "Proposal #{name} is stuck: its Start card was answered #{ago(age.(ask["closed_at"] || ask["created_at"]))} ago but no session started. A fresh Start card is open for Lili; re-propose it or cancel it if it is no longer wanted."}]
+        [
+          {:reopen, p, ask},
+          {:resurface, p, "proposal:#{p["id"]}:start",
+           "Proposal #{name} is stuck: its Start card was answered #{ago(age.(ask["closed_at"] || ask["created_at"]))} ago but no session started. A fresh Start card is open for Lili; re-propose it or cancel it if it is no longer wanted."}
+        ]
 
       age.(p["created_at"]) > @open_stuck_ms ->
-        [{:resurface, p, "proposal:#{p["id"]}:open",
-          "Proposal #{name} has been open #{ago(age.(p["created_at"]))} without a decision."}]
+        [
+          {:resurface, p, "proposal:#{p["id"]}:open",
+           "Proposal #{name} has been open #{ago(age.(p["created_at"]))} without a decision."}
+        ]
 
-      true -> []
+      true ->
+        []
     end
   end
 
@@ -73,9 +94,16 @@ defmodule Polianka.Root.Sweep do
     have = MapSet.new(asks || [], & &1["id"])
 
     Enum.reduce(plan, {0, []}, fn
-      {:resolve, p, payload}, {n, ls} -> call(emit, ["session.proposal_resolved", p["node"], payload]); {n + 1, ls}
-      {:reopen, p, ask}, {n, ls} -> reopen(o, p, ask, have); {n, ls}
-      {:resurface, _p, key, line}, {n, ls} -> {n, ls ++ [%{"key" => key, "line" => line}]}
+      {:resolve, p, payload}, {n, ls} ->
+        call(emit, ["session.proposal_resolved", p["node"], payload])
+        {n + 1, ls}
+
+      {:reopen, p, ask}, {n, ls} ->
+        reopen(o, p, ask, have)
+        {n, ls}
+
+      {:resurface, _p, key, line}, {n, ls} ->
+        {n, ls ++ [%{"key" => key, "line" => line}]}
     end)
   end
 
@@ -92,11 +120,25 @@ defmodule Polianka.Root.Sweep do
       |> Map.take(keep)
       |> Enum.reject(fn {_, v} -> v == nil end)
       |> Map.new()
-      |> Map.merge(%{"id" => new_id, "status" => "open", "created_at" => now_iso, "reopened_from" => ask["id"],
-                     "proposal" => p["id"]})
+      |> Map.merge(%{
+        "id" => new_id,
+        "status" => "open",
+        "created_at" => now_iso,
+        "reopened_from" => ask["id"],
+        "proposal" => p["id"]
+      })
 
-    rev = %{"proposal" => p["id"], "version" => p["version"], "sha" => p["current_sha"], "parent" => p["node"],
-            "name" => p["name"], "ask" => new_id, "body" => p["body"] || %{}, "changed" => [], "reopened" => true}
+    rev = %{
+      "proposal" => p["id"],
+      "version" => p["version"],
+      "sha" => p["current_sha"],
+      "parent" => p["node"],
+      "name" => p["name"],
+      "ask" => new_id,
+      "body" => p["body"] || %{},
+      "changed" => [],
+      "reopened" => true
+    }
 
     {card, rev}
   end
@@ -107,7 +149,11 @@ defmodule Polianka.Root.Sweep do
   id) and only one Start card is ever open (robustness audit section 6).
   """
   def reopen_id(p, ask) do
-    h = :crypto.hash(:sha256, "#{p["id"]}\0#{ask["id"]}") |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 26)
+    h =
+      :crypto.hash(:sha256, "#{p["id"]}\0#{ask["id"]}")
+      |> Base.encode32(case: :lower, padding: false)
+      |> binary_part(0, 26)
+
     "a_r" <> h
   end
 

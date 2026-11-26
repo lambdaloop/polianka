@@ -9,7 +9,11 @@ defmodule PoliankaWeb.SettingsLive do
   @impl true
   def mount(_params, session, socket) do
     user = session["user"] || socket.assigns[:current_user]
-    {:ok, socket |> assign(user: user, me: session["live_socket_id"], flash_msg: nil, token: nil, page_title: "Settings") |> load()}
+
+    {:ok,
+     socket
+     |> assign(user: user, me: session["live_socket_id"], flash_msg: nil, token: nil, page_title: "Settings")
+     |> load()}
   end
 
   defp load(s) do
@@ -17,35 +21,74 @@ defmodule PoliankaWeb.SettingsLive do
     |> Pages.assign_read(:workstations, :workstations, [], [])
     |> Pages.assign_read(:pending, :pairings_pending, [], [])
     |> Pages.assign_read(:about, :about, [], nil)
-    |> assign(flags: Polianka.Flags.all(), config: ConfigRows.grouped(ConfigRows.rows()), config_errors: Polianka.Config.errors(), logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
-              data_saver: ds_mode(HubSettings.get("data_saver:" <> to_string(s.assigns.user), "auto")))
+    |> assign(
+      flags: Polianka.Flags.all(),
+      config: ConfigRows.grouped(ConfigRows.rows()),
+      config_errors: Polianka.Config.errors(),
+      logins: Account.logins(s.assigns.user),
+      models: SessionModels.get(nil),
+      data_saver: ds_mode(HubSettings.get("data_saver:" <> to_string(s.assigns.user), "auto"))
+    )
   end
 
   defp say(s, m), do: s |> assign(:flash_msg, m) |> load()
 
   @impl true
   def handle_event("password", %{"old" => o, "new" => n, "confirm" => c}, s) do
-    {:noreply, say(s, case Account.change_password(s.assigns.user, o, n, c) do :ok -> "Password changed."; {:error, m} -> m end)}
+    {:noreply,
+     say(
+       s,
+       case Account.change_password(s.assigns.user, o, n, c) do
+         :ok -> "Password changed."
+         {:error, m} -> m
+       end
+     )}
   end
 
-  def handle_event("revoke_login", %{"id" => id}, s), do: (Account.revoke(s.assigns.user, id); {:noreply, say(s, "Signed out that device.")})
-  def handle_event("revoke_others", _, s), do: (Account.revoke_all(s.assigns.user, s.assigns.me); {:noreply, say(s, "Signed out every other device.")})
+  def handle_event("revoke_login", %{"id" => id}, s),
+    do:
+      (
+        Account.revoke(s.assigns.user, id)
+        {:noreply, say(s, "Signed out that device.")}
+      )
+
+  def handle_event("revoke_others", _, s),
+    do:
+      (
+        Account.revoke_all(s.assigns.user, s.assigns.me)
+        {:noreply, say(s, "Signed out every other device.")}
+      )
 
   def handle_event("add_host", %{"alias" => a}, s) do
     case Pages.action(:add_workstation, [a]) do
-      {:ok, tok} -> {:noreply, s |> assign(token: %{alias: String.trim(a), token: tok}) |> say("Token minted: copy it now, it is shown once.")}
-      {:error, m} -> {:noreply, say(s, Pages.format_err(m))}
+      {:ok, tok} ->
+        {:noreply,
+         s |> assign(token: %{alias: String.trim(a), token: tok}) |> say("Token minted: copy it now, it is shown once.")}
+
+      {:error, m} ->
+        {:noreply, say(s, Pages.format_err(m))}
     end
   end
 
   def handle_event("revoke_host", %{"alias" => a}, s) do
-    {:noreply, say(s, case Pages.action(:revoke_workstation, [a]) do {:ok, _} -> "Revoked #{a}."; {:error, m} -> Pages.format_err(m) end)}
+    {:noreply,
+     say(
+       s,
+       case Pages.action(:revoke_workstation, [a]) do
+         {:ok, _} -> "Revoked #{a}."
+         {:error, m} -> Pages.format_err(m)
+       end
+     )}
   end
 
   def handle_event("models", params, s) do
     case SessionModels.parse_form(params) do
-      {:ok, m} -> SessionModels.put(nil, m); {:noreply, say(s, "Default models saved.")}
-      {:error, m} -> {:noreply, say(s, m)}
+      {:ok, m} ->
+        SessionModels.put(nil, m)
+        {:noreply, say(s, "Default models saved.")}
+
+      {:error, m} ->
+        {:noreply, say(s, m)}
     end
   end
 

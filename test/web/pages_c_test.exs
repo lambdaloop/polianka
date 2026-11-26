@@ -7,20 +7,57 @@ defmodule PoliankaWeb.PagesCTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule FakeRead do
-    def topic("t1"), do: {:ok, %{topic: %{"id" => "t1", "title" => "Alpha", "online" => 1},
-      sessions: [%{"id" => "n1", "name" => "mgr", "title" => "Manager", "created_at" => "2026-01-01T00:00:00Z",
-                   "prompt" => ~s({"template_hash":"abc123def4567890","label":"manager v3","layers":["base","mgr"]})},
-                 %{"id" => "n2", "name" => "res", "created_at" => "2026-01-02T00:00:00Z",
-                   "prompt" => %{"template_hash" => "abc123def4567890"}},
-                 %{"id" => "n3", "name" => "old", "created_at" => "2025-01-01T00:00:00Z", "prompt" => nil}], manager: "n1"}}
+    def topic("t1"),
+      do:
+        {:ok,
+         %{
+           topic: %{"id" => "t1", "title" => "Alpha", "online" => 1},
+           sessions: [
+             %{
+               "id" => "n1",
+               "name" => "mgr",
+               "title" => "Manager",
+               "created_at" => "2026-01-01T00:00:00Z",
+               "prompt" => ~s({"template_hash":"abc123def4567890","label":"manager v3","layers":["base","mgr"]})
+             },
+             %{
+               "id" => "n2",
+               "name" => "res",
+               "created_at" => "2026-01-02T00:00:00Z",
+               "prompt" => %{"template_hash" => "abc123def4567890"}
+             },
+             %{"id" => "n3", "name" => "old", "created_at" => "2025-01-01T00:00:00Z", "prompt" => nil}
+           ],
+           manager: "n1"
+         }}
+
     def topic(_), do: {:error, :not_found}
     def topics, do: {:ok, [%{"id" => "t1"}]}
+
     def table("t1", "subagents") do
       now = DateTime.utc_now() |> DateTime.to_iso8601()
-      {:ok, [%{"id" => "s1", "node" => "n1", "status" => "done", "description" => "old job", "started_at" => "2026-01-01T00:00:00Z"},
-             %{"id" => "bg:s2", "node" => "n1", "status" => "running", "description" => "build docs", "started_at" => now, "last_activity_at" => now},
-             %{"id" => "s3", "node" => "n2", "status" => "failed", "description" => "gone", "deleted" => 1}]}
+
+      {:ok,
+       [
+         %{
+           "id" => "s1",
+           "node" => "n1",
+           "status" => "done",
+           "description" => "old job",
+           "started_at" => "2026-01-01T00:00:00Z"
+         },
+         %{
+           "id" => "bg:s2",
+           "node" => "n1",
+           "status" => "running",
+           "description" => "build docs",
+           "started_at" => now,
+           "last_activity_at" => now
+         },
+         %{"id" => "s3", "node" => "n2", "status" => "failed", "description" => "gone", "deleted" => 1}
+       ]}
     end
+
     def table(_, _), do: {:ok, []}
     def workstations, do: {:ok, [%{"alias" => "ws1", "status" => "online"}]}
     def pairings_pending, do: {:ok, [%{"code" => "PC1", "alias" => "laptop"}]}
@@ -28,22 +65,61 @@ defmodule PoliankaWeb.PagesCTest do
 
   defmodule FakeActs do
     defp tell(m), do: send(Application.get_env(:polianka, :pages_test_pid), m)
-    def add_host(a), do: (tell({:add, a}); {:ok, a})
-    def revoke_host(a), do: (tell({:revoke, a}); {:ok, a})
-    def decide_pair(c, ok), do: (tell({:pair, c, ok}); {:ok, c})
-    def backup, do: (tell(:backup); {:ok, "/tmp/b.db"})
-    def revoke_sessions(us), do: (tell({:revoke_sessions, us}); {:ok, 3})
+
+    def add_host(a),
+      do:
+        (
+          tell({:add, a})
+          {:ok, a}
+        )
+
+    def revoke_host(a),
+      do:
+        (
+          tell({:revoke, a})
+          {:ok, a}
+        )
+
+    def decide_pair(c, ok),
+      do:
+        (
+          tell({:pair, c, ok})
+          {:ok, c}
+        )
+
+    def backup,
+      do:
+        (
+          tell(:backup)
+          {:ok, "/tmp/b.db"}
+        )
+
+    def revoke_sessions(us),
+      do:
+        (
+          tell({:revoke_sessions, us})
+          {:ok, 3}
+        )
+
     def reload_users, do: {:ok, 2}
   end
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
+
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
       on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
     end
+
     :ok
   end
 
@@ -51,8 +127,16 @@ defmodule PoliankaWeb.PagesCTest do
     dir = Path.join(System.tmp_dir!(), "ppagesc-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     old = Application.get_env(:polianka, :data_dir)
-    envs = [data_dir: dir, test_web_read: FakeRead, test_pages_c_actions: FakeActs, pages_test_pid: self(),
-            test_pages_c_users: ["lili", "bob"], test_pages_c_store_info: %{"events" => 42}]
+
+    envs = [
+      data_dir: dir,
+      test_web_read: FakeRead,
+      test_pages_c_actions: FakeActs,
+      pages_test_pid: self(),
+      test_pages_c_users: ["lili", "bob"],
+      test_pages_c_store_info: %{"events" => 42}
+    ]
+
     for {k, v} <- envs, do: Application.put_env(:polianka, k, v)
 
     on_exit(fn ->
@@ -101,7 +185,18 @@ defmodule PoliankaWeb.PagesCTest do
   end
 
   defp ev(rowid, type, take, payload \\ %{}, extra \\ %{}),
-    do: Map.merge(%{"rowid" => rowid, "type" => type, "takeaway" => take, "node" => "n1", "class" => "behavior", "payload" => payload}, extra)
+    do:
+      Map.merge(
+        %{
+          "rowid" => rowid,
+          "type" => type,
+          "takeaway" => take,
+          "node" => "n1",
+          "class" => "behavior",
+          "payload" => payload
+        },
+        extra
+      )
 
   test "56: digest build groups, pairs asks, collapses watches, caps fyi" do
     evs = [
@@ -134,11 +229,17 @@ defmodule PoliankaWeb.PagesCTest do
 
   test "56: digest page renders and mark-read advances the marker", %{conn: conn} do
     me = self()
+
     Polianka.Config.put_test(:test_pages_c_events, fn tid, since, _ ->
       send(me, {:since, since})
       {:ok, if(since, do: [], else: [ev(5, "result.created", "big win")] |> Enum.map(&Map.put(&1, "topic", tid)))}
     end)
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.DigestLive, session: %{"tid" => "t1", "user" => "u#{System.unique_integer([:positive])}"})
+
+    {:ok, v, html} =
+      live_isolated(conn, PoliankaWeb.DigestLive,
+        session: %{"tid" => "t1", "user" => "u#{System.unique_integer([:positive])}"}
+      )
+
     assert html =~ "big win" and html =~ "Manager"
     assert v |> element("#mark-seen") |> render_click() =~ "Nothing new"
     assert_received {:since, 5}

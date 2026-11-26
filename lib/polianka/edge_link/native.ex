@@ -39,9 +39,16 @@ defmodule Polianka.EdgeLink.Native do
 
   defp entries("user", p, id, ts) when is_binary(id), do: user_entry(p, id, ts)
   defp entries("text_done", p, id, ts) when is_binary(id), do: text_done_entry(p, id, ts)
-  defp entries("tool_start", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "", do: tool_start_entry(p, c, ts)
-  defp entries("tool_exec", %{"call_id" => c, "input" => i} = p, _id, ts) when is_binary(c) and c != "" and i != nil, do: tool_exec_entry(p, c, ts)
-  defp entries("tool_done", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "", do: tool_done_entries(p, c, ts)
+
+  defp entries("tool_start", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "",
+    do: tool_start_entry(p, c, ts)
+
+  defp entries("tool_exec", %{"call_id" => c, "input" => i} = p, _id, ts) when is_binary(c) and c != "" and i != nil,
+    do: tool_exec_entry(p, c, ts)
+
+  defp entries("tool_done", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "",
+    do: tool_done_entries(p, c, ts)
+
   defp entries("turn_failed", p, id, ts) when is_binary(id), do: turn_failed_entry(p, id, ts)
   defp entries("thinking", p, id, ts) when is_binary(id), do: thinking_entry(p, id, ts)
   defp entries("model_change", %{"silent" => true}, _id, _ts), do: []
@@ -53,15 +60,31 @@ defmodule Polianka.EdgeLink.Native do
   # provenance: only an actor of human/lili makes this Lili's bubble; "src" marks a native row so a
   # missing actor means "not proven human" rather than "legacy, guess from the text"
   defp user_entry(p, id, ts) do
-    e = entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"]), "src" => "native"})
-        |> maybe("actor", p["actor"]) |> maybe("via", p["via"])
+    e =
+      entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"]), "src" => "native"})
+      |> maybe("actor", p["actor"])
+      |> maybe("via", p["via"])
+
     [if(p["cmd_id"], do: Map.put(e, "cmd_id", p["cmd_id"]), else: e)]
   end
 
   defp text_done_entry(p, id, ts) do
     case text(p["text"]) do
-      "" -> []
-      t -> [entry("a:" <> id, "assistant_text", "assistant", ts, %{"text" => t} |> maybe("message_id", p["message_id"]) |> maybe("usage", is_map(p["usage"]) && p["usage"] || nil))]
+      "" ->
+        []
+
+      t ->
+        [
+          entry(
+            "a:" <> id,
+            "assistant_text",
+            "assistant",
+            ts,
+            %{"text" => t}
+            |> maybe("message_id", p["message_id"])
+            |> maybe("usage", (is_map(p["usage"]) && p["usage"]) || nil)
+          )
+        ]
     end
   end
 
@@ -79,10 +102,16 @@ defmodule Polianka.EdgeLink.Native do
     call = %{"name" => p["name"], "call_id" => c} |> Map.merge(tool_args(p["name"], p["input"]))
     out = text(p["output"])
     out = if byte_size(out) > 8000, do: cap(out, 8000), else: out
-    res = maybe(%{"name" => p["name"], "call_id" => c, "output" => out}, "error", p["error"]) |> maybe("diff", edit_diff(p))
+
+    res =
+      maybe(%{"name" => p["name"], "call_id" => c, "output" => out}, "error", p["error"]) |> maybe("diff", edit_diff(p))
+
     [
       entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => call}),
-      entry("tr:" <> c, "tool_result", "tool", ts, %{"text" => if(p["error"], do: text(p["error"]), else: out), "tool" => res})
+      entry("tr:" <> c, "tool_result", "tool", ts, %{
+        "text" => if(p["error"], do: text(p["error"]), else: out),
+        "tool" => res
+      })
     ]
   end
 
@@ -93,8 +122,18 @@ defmodule Polianka.EdgeLink.Native do
     info = classify_error(err)
     plan = if is_map(t["auto_resume"]), do: t["auto_resume"], else: %{}
     tail = if plan["in_s"], do: " · auto-retry in #{Polianka.Wake.AutoResume.in_text(plan["in_s"])}", else: ""
-    [entry("err:" <> id, "error", "system", ts, %{"text" => "Turn failed (#{info.label}): #{err}#{tail}",
-       "error" => %{"message" => err, "error_class" => info.cls, "retryable" => info.retryable, "auto_resume" => plan["in_s"] && plan}})]
+
+    [
+      entry("err:" <> id, "error", "system", ts, %{
+        "text" => "Turn failed (#{info.label}): #{err}#{tail}",
+        "error" => %{
+          "message" => err,
+          "error_class" => info.cls,
+          "retryable" => info.retryable,
+          "auto_resume" => plan["in_s"] && plan
+        }
+      })
+    ]
   end
 
   # J16: the assistant's reasoning of one step (closed at its text / tool / turn end)
@@ -115,7 +154,15 @@ defmodule Polianka.EdgeLink.Native do
 
   # J29: a root-injected custom message (entry c_<msg_id>, as TS jcode-map custom)
   defp custom_entry(p, mid, ts),
-    do: [entry("c_" <> mid, "custom", nil, ts, %{"text" => text(p["text"]), "custom_type" => p["custom_type"]} |> maybe("ref", p["ref"]))]
+    do: [
+      entry(
+        "c_" <> mid,
+        "custom",
+        nil,
+        ts,
+        %{"text" => text(p["text"]), "custom_type" => p["custom_type"]} |> maybe("ref", p["ref"])
+      )
+    ]
 
   # B88 (TS transcript.ts toolCallInfo/capArgs): write/edit args keep 256 kB, other tools 16 kB per
   # string and 50 array items; `args_cut` maps the dotted path of each cut value to its line / item count
@@ -128,7 +175,14 @@ defmodule Polianka.EdgeLink.Native do
 
     case p["input"] do
       %{} = input ->
-        t = maybe(t, "intent", is_binary(input["intent"]) && (if byte_size(input["intent"]) > 500, do: cap(input["intent"], 500), else: input["intent"]) || nil)
+        t =
+          maybe(
+            t,
+            "intent",
+            (is_binary(input["intent"]) &&
+               if(byte_size(input["intent"]) > 500, do: cap(input["intent"], 500), else: input["intent"])) || nil
+          )
+
         json = JSON.encode!(input)
         if byte_size(json) <= 2048, do: Map.put(t, "args", input), else: Map.put(t, "args_summary", cap(json, 2048))
 
@@ -141,6 +195,7 @@ defmodule Polianka.EdgeLink.Native do
   end
 
   def tool_args(_name, nil), do: %{}
+
   def tool_args(name, args) do
     max = if name in ["write", "edit"], do: @write_str_max, else: @arg_str_max
     {v, cut} = cap_args(args, 0, max, %{}, "")
@@ -150,19 +205,31 @@ defmodule Polianka.EdgeLink.Native do
   defp cap_args(v, _d, max, cut, path) when is_binary(v) do
     if byte_size(v) <= max, do: {v, cut}, else: {cap(v, max), Map.put(cut, path, length(String.split(v, "\n")))}
   end
+
   defp cap_args(v, d, _max, cut, _path) when (is_map(v) or is_list(v)) and d > 6, do: {"…", cut}
+
   defp cap_args(v, d, max, cut, path) when is_list(v) do
     {out, cut} =
-      v |> Enum.take(@arg_array_max) |> Enum.with_index()
+      v
+      |> Enum.take(@arg_array_max)
+      |> Enum.with_index()
       |> Enum.map_reduce(cut, fn {x, i}, c -> cap_args(x, d + 1, max, c, at(path, i)) end)
+
     if length(v) > @arg_array_max,
       do: {out ++ ["… #{length(v) - @arg_array_max} more"], Map.put(cut, path, length(v))},
       else: {out, cut}
   end
+
   defp cap_args(v, d, max, cut, path) when is_map(v) do
-    {kv, cut} = Enum.map_reduce(v, cut, fn {k, x}, c -> {y, c} = cap_args(x, d + 1, max, c, at(path, k)); {{k, y}, c} end)
+    {kv, cut} =
+      Enum.map_reduce(v, cut, fn {k, x}, c ->
+        {y, c} = cap_args(x, d + 1, max, c, at(path, k))
+        {{k, y}, c}
+      end)
+
     {Map.new(kv), cut}
   end
+
   defp cap_args(v, _d, _max, cut, _path), do: {v, cut}
 
   defp at("", k), do: to_string(k)
@@ -179,7 +246,7 @@ defmodule Polianka.EdgeLink.Native do
   # an edit's context diff (pi: details.diff), capped like write args
   defp edit_diff(p) do
     d = p["diff"] || (is_map(p["details"]) && p["details"]["diff"]) || nil
-    if is_binary(d) and d != "", do: (if byte_size(d) > @write_str_max, do: cap(d, @write_str_max), else: d)
+    if is_binary(d) and d != "", do: if(byte_size(d) > @write_str_max, do: cap(d, @write_str_max), else: d)
   end
 
   defp entry(id, kind, role, ts, extra),
@@ -210,7 +277,9 @@ defmodule Polianka.EdgeLink.Native do
     |> Enum.each(fn
       {sid, list} when is_binary(sid) ->
         case Enum.flat_map(list, &entries/1) do
-          [] -> :ok
+          [] ->
+            :ok
+
           es ->
             # a tool_call entry from tool_start and tool_done of one batch: keep the last
             es = es |> Enum.reverse() |> Enum.uniq_by(& &1["entry_id"]) |> Enum.reverse()
@@ -218,13 +287,19 @@ defmodule Polianka.EdgeLink.Native do
             broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
         end
 
-        for %{"type" => "compaction"} = ev <- list, do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
+        for %{"type" => "compaction"} = ev <- list,
+            do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
 
         case Enum.flat_map(list, &protocol_events/1) do
-          [] -> :ok
-          pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
+          [] ->
+            :ok
+
+          pes ->
+            {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
         end
-      _ -> :ok
+
+      _ ->
+        :ok
     end)
   end
 
@@ -237,15 +312,21 @@ defmodule Polianka.EdgeLink.Native do
     Enum.flat_map(pes, fn
       %{"type" => "session.reported", "payload" => %{"reason" => r} = pl} = ev when r != "waiting" ->
         with proj when proj != nil <- proj_fun.(),
-             {:ok, [_ | _] = evs} <- Polianka.Tools.Hub.session_report(proj, topic, pl["session"], r, pl["takeaway"], ev["ts"], ev["id"]) do
+             {:ok, [_ | _] = evs} <-
+               Polianka.Tools.Hub.session_report(proj, topic, pl["session"], r, pl["takeaway"], ev["ts"], ev["id"]) do
           Enum.map(evs, fn
-            %{"type" => "session.reported"} = e -> %{e | "payload" => Map.merge(Map.take(pl, ~w(waiting_for stopped_by at)), e["payload"])}
-            e -> e
+            %{"type" => "session.reported"} = e ->
+              %{e | "payload" => Map.merge(Map.take(pl, ~w(waiting_for stopped_by at)), e["payload"])}
+
+            e ->
+              e
           end)
         else
           _ -> [ev]
         end
-      ev -> [ev]
+
+      ev ->
+        [ev]
     end)
   rescue
     _ -> pes
@@ -271,12 +352,14 @@ defmodule Polianka.EdgeLink.Native do
   end
 
   @doc "Relay a live (coalesced) text delta of session `sid` to its page."
-  def relay_delta(sid, _topic, %{"type" => "text_delta", "payload" => %{"text" => t}}) when is_binary(sid) and is_binary(t),
-    do: broadcast("node:" <> sid, {:stream, sid, %{"ev" => "text_delta", "text" => t}})
+  def relay_delta(sid, _topic, %{"type" => "text_delta", "payload" => %{"text" => t}})
+      when is_binary(sid) and is_binary(t),
+      do: broadcast("node:" <> sid, {:stream, sid, %{"ev" => "text_delta", "text" => t}})
 
   # a live tool event (I11): the raw session event, same shape as a same-node `{:stream, sid, ev}`
-  def relay_delta(sid, _topic, %{"type" => k, "payload" => %{} = p}) when is_binary(sid) and k in ~w(tool_start tool_exec tool_done),
-    do: broadcast("node:" <> sid, {:stream, sid, Map.put(p, "ev", k)})
+  def relay_delta(sid, _topic, %{"type" => k, "payload" => %{} = p})
+      when is_binary(sid) and k in ~w(tool_start tool_exec tool_done),
+      do: broadcast("node:" <> sid, {:stream, sid, Map.put(p, "ev", k)})
 
   def relay_delta(_, _, _), do: :ok
 
@@ -302,17 +385,20 @@ defmodule Polianka.EdgeLink.Native do
   def protocol_events(%{"type" => "launch_failed", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid),
     do: pe_launch_failed(sid, p, ev)
 
-  def protocol_events(%{"type" => "context", "payload" => %{"sid" => sid, "tokens" => tok} = p} = ev) when is_binary(sid) and is_number(tok),
-    do: pe_context(sid, tok, p, ev)
+  def protocol_events(%{"type" => "context", "payload" => %{"sid" => sid, "tokens" => tok} = p} = ev)
+      when is_binary(sid) and is_number(tok),
+      do: pe_context(sid, tok, p, ev)
 
   def protocol_events(%{"type" => "queue_update", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid),
     do: pe_queue_update(sid, p, ev)
 
-  def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev) when type in ~w(model_change applied) and is_binary(sid),
-    do: pe_model(sid, p, ev)
+  def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev)
+      when type in ~w(model_change applied) and is_binary(sid),
+      do: pe_model(sid, p, ev)
 
-  def protocol_events(%{"type" => "status", "payload" => %{"sid" => sid, "status" => s} = p} = ev) when is_binary(sid) and is_binary(s),
-    do: pe_status(sid, s, p, ev)
+  def protocol_events(%{"type" => "status", "payload" => %{"sid" => sid, "status" => s} = p} = ev)
+      when is_binary(sid) and is_binary(s),
+      do: pe_status(sid, s, p, ev)
 
   def protocol_events(%{"type" => "subagent_reconcile", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid),
     do: pe_reconcile(sid, p, ev)
@@ -332,7 +418,14 @@ defmodule Polianka.EdgeLink.Native do
     at = ts(ev, p)
     base = %{"node" => sid, "ts" => at}
     plan = if is_map(t["auto_resume"]), do: t["auto_resume"], else: nil
-    ended = Map.merge(base, %{"type" => "turn.ended", "id" => pid("turn.ended", id), "payload" => ended_payload(t, outcome, error, plan)})
+
+    ended =
+      Map.merge(base, %{
+        "type" => "turn.ended",
+        "id" => pid("turn.ended", id),
+        "payload" => ended_payload(t, outcome, error, plan)
+      })
+
     errs = turn_error_events(base, id, outcome, error, plan, t)
     [ended | errs] ++ settle_report(sid, id, at, outcome, t, p) ++ turn_cost_events(base, id, t)
   end
@@ -353,37 +446,72 @@ defmodule Polianka.EdgeLink.Native do
       |> maybe("stopped_by", t["stopped_by"])
       |> maybe("interrupted_by", t["interrupted_by"])
       |> maybe("retried", t["retried"])
-      |> then(fn pl -> if t["quiet"] == true, do: Map.merge(pl, %{"quiet" => true, "turn_kind" => "housekeeping"}), else: pl end)
+      |> then(fn pl ->
+        if t["quiet"] == true, do: Map.merge(pl, %{"quiet" => true, "turn_kind" => "housekeeping"}), else: pl
+      end)
 
     payload = if error, do: Map.put(payload, "error_class", classify_error(error).cls), else: payload
     # the auto-resume plan (`Root.Server.turn_ended/3`) under turn.auto_resume: while a resume is
     # scheduled the error stays hub-only until notify; without a plan it reaches Lili at once
-    if plan && plan["in_s"], do: Map.put(payload, "auto_resume", %{"attempt" => (plan["attempts"] || 0) + 1, "in_s" => plan["in_s"], "max" => plan["max"]}), else: payload
+    if plan && plan["in_s"],
+      do:
+        Map.put(payload, "auto_resume", %{
+          "attempt" => (plan["attempts"] || 0) + 1,
+          "in_s" => plan["in_s"],
+          "max" => plan["max"]
+        }),
+      else: payload
   end
 
   defp turn_error_events(base, id, outcome, error, plan, t) do
     if outcome == "errored" and (plan == nil or plan["notify"] != false) do
       info = classify_error(error)
       at = base["ts"]
-      [Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate("turn failed: #{error}", 120),
-         "payload" => %{"error" => error, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
-                        "auto_retrying" => (plan && plan["auto_retrying"]) == true, "attempts" => (plan && plan["attempts"]) || 0,
-                        "since" => (plan && plan["since"]) || at, "retried" => (is_map(t["retried"]) && t["retried"]["count"]) || 0}})]
+
+      [
+        Map.merge(base, %{
+          "type" => "turn.error",
+          "id" => pid("turn.error", id),
+          "takeaway" => truncate("turn failed: #{error}", 120),
+          "payload" => %{
+            "error" => error,
+            "retryable" => info.retryable,
+            "error_class" => info.cls,
+            "label" => info.label,
+            "auto_retrying" => (plan && plan["auto_retrying"]) == true,
+            "attempts" => (plan && plan["attempts"]) || 0,
+            "since" => (plan && plan["since"]) || at,
+            "retried" => (is_map(t["retried"]) && t["retried"]["count"]) || 0
+          }
+        })
+      ]
     else
       []
     end
   end
 
   defp turn_cost_events(base, id, t) do
-    ctx = case t["context"] do
-      %{"tokens" => tok} = c -> %{"context_tokens" => tok, "context_window" => c["context_window"]}
-      _ -> %{}
-    end
+    ctx =
+      case t["context"] do
+        %{"tokens" => tok} = c -> %{"context_tokens" => tok, "context_window" => c["context_window"]}
+        _ -> %{}
+      end
+
     case t["cost"] do
       %{"cost_usd" => c} = cm when is_number(c) ->
-        [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => Map.merge(Map.take(cm, ~w(cost_usd cost_by_model tokens)), ctx)})]
-      _ when ctx != %{} -> [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => ctx})]
-      _ -> []
+        [
+          Map.merge(base, %{
+            "type" => "session.status",
+            "id" => pid("session.status", id),
+            "payload" => Map.merge(Map.take(cm, ~w(cost_usd cost_by_model tokens)), ctx)
+          })
+        ]
+
+      _ when ctx != %{} ->
+        [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => ctx})]
+
+      _ ->
+        []
     end
   end
 
@@ -394,29 +522,70 @@ defmodule Polianka.EdgeLink.Native do
     err = "launch failed: #{text(p["reason"])}"
     info = classify_error(err)
     base = %{"node" => sid, "ts" => at}
-    terr = Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate(err, 120),
-             "payload" => %{"error" => err, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
-                            "auto_retrying" => false, "attempts" => 0, "since" => at, "retried" => 0}})
-    rep = Map.merge(base, %{"type" => "session.reported", "id" => pid("session.reported", id),
-            "payload" => %{"session" => sid, "reason" => "errored", "takeaway" => truncate(err, 400), "ask_ids" => [], "at" => at} |> maybe("name", p["name"])})
+
+    terr =
+      Map.merge(base, %{
+        "type" => "turn.error",
+        "id" => pid("turn.error", id),
+        "takeaway" => truncate(err, 120),
+        "payload" => %{
+          "error" => err,
+          "retryable" => info.retryable,
+          "error_class" => info.cls,
+          "label" => info.label,
+          "auto_retrying" => false,
+          "attempts" => 0,
+          "since" => at,
+          "retried" => 0
+        }
+      })
+
+    rep =
+      Map.merge(base, %{
+        "type" => "session.reported",
+        "id" => pid("session.reported", id),
+        "payload" =>
+          %{"session" => sid, "reason" => "errored", "takeaway" => truncate(err, 400), "ask_ids" => [], "at" => at}
+          |> maybe("name", p["name"])
+      })
+
     if p["role"] in ["root", "manager"], do: [terr], else: [terr, rep]
   end
 
   # a working session's context usage (and running cost) between turn ends, throttled by Session.Server
   defp pe_context(sid, tok, p, ev) do
     pl = %{"context_tokens" => tok} |> maybe("context_window", p["context_window"])
-    pl = case p["cost"] do
-      %{"cost_usd" => c} = cm when is_number(c) -> Map.merge(pl, Map.take(cm, ~w(cost_usd cost_by_model tokens)))
-      _ -> pl
-    end
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
+
+    pl =
+      case p["cost"] do
+        %{"cost_usd" => c} = cm when is_number(c) -> Map.merge(pl, Map.take(cm, ~w(cost_usd cost_by_model tokens)))
+        _ -> pl
+      end
+
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "session.status",
+        "id" => pid("session.status", ev["id"] || p["id"]),
+        "payload" => pl
+      }
+    ]
   end
 
   # J9: pending inputs (steers awaiting injection + queued follow-ups)
   defp pe_queue_update(sid, p, ev) do
     n = length(List.wrap(p["steering"])) + length(List.wrap(p["follow_up"]))
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]),
-       "payload" => %{"pending_inputs_count" => n}}]
+
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "session.status",
+        "id" => pid("session.status", ev["id"] || p["id"]),
+        "payload" => %{"pending_inputs_count" => n}
+      }
+    ]
   end
 
   # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row;
@@ -425,24 +594,65 @@ defmodule Polianka.EdgeLink.Native do
   # a jcode default (e.g. low for Opus 5.5) must not overwrite what the hub sent and replays on restart.
   defp pe_model(sid, p, ev) do
     pl = %{} |> maybe("model", p["model"])
-    status = if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
-    effort = if is_binary(p["level"]),
-      do: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.effort", "id" => pid("session.effort", ev["id"] || p["id"]),
-             "payload" => %{"effort" => p["level"], "model" => p["model"], "origin" => "jcode", "outcome" => "reported"}}],
-      else: []
+
+    status =
+      if pl == %{},
+        do: [],
+        else: [
+          %{
+            "node" => sid,
+            "ts" => ts(ev, p),
+            "type" => "session.status",
+            "id" => pid("session.status", ev["id"] || p["id"]),
+            "payload" => pl
+          }
+        ]
+
+    effort =
+      if is_binary(p["level"]),
+        do: [
+          %{
+            "node" => sid,
+            "ts" => ts(ev, p),
+            "type" => "session.effort",
+            "id" => pid("session.effort", ev["id"] || p["id"]),
+            "payload" => %{"effort" => p["level"], "model" => p["model"], "origin" => "jcode", "outcome" => "reported"}
+          }
+        ],
+        else: []
+
     status ++ effort
   end
 
   # C37/C38: the session's run status (Session.Server emit_status via Tools.SessionStatus)
   defp pe_status(sid, s, p, ev) do
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]),
-       "payload" => %{"status" => s, "status_detail" => p["status_detail"]} |> maybe("turn_start", p["turn_start"])}]
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "session.status",
+        "id" => pid("session.status", ev["id"] || p["id"]),
+        "payload" => %{"status" => s, "status_detail" => p["status_detail"]} |> maybe("turn_start", p["turn_start"])
+      }
+    ]
   end
 
   # C20: a relaunched daemon's bg tasks / swarm members are gone (subagent.reconcile live=[])
   defp pe_reconcile(sid, p, ev) do
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "subagent.reconcile", "id" => pid("subagent.reconcile", ev["id"] || p["id"]),
-       "payload" => %{"node" => sid, "live" => List.wrap(p["live"]), "at" => p["at"] || ts(ev, p), "reason" => p["reason"]}}]
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "subagent.reconcile",
+        "id" => pid("subagent.reconcile", ev["id"] || p["id"]),
+        "payload" => %{
+          "node" => sid,
+          "live" => List.wrap(p["live"]),
+          "at" => p["at"] || ts(ev, p),
+          "reason" => p["reason"]
+        }
+      }
+    ]
   end
 
   # X7 (TS guardrt emitDecision, root holdOrReadOnly): a blocked tool-gate call
@@ -450,21 +660,57 @@ defmodule Polianka.EdgeLink.Native do
     tool = if is_binary(p["tool"]), do: p["tool"], else: ""
     reason = text(p["reason"] || "blocked")
     check = p["check"] || "policy"
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "guard.decision", "id" => pid("guard.decision", ev["id"] || p["id"]),
-       "takeaway" => truncate("blocked #{tool}: #{reason}", 200),
-       "payload" => %{"node" => sid, "tool" => tool, "tool_call_id" => p["tool_call_id"], "check" => check, "class" => nil,
-                     "targets" => [], "decision" => p["decision"] || "blocked", "ask" => nil, "cmd_excerpt" => p["cmd_excerpt"] || "",
-                     "why" => %{"summary" => truncate(reason, 300), "by" => "rule", "rule" => check}}}]
+
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "guard.decision",
+        "id" => pid("guard.decision", ev["id"] || p["id"]),
+        "takeaway" => truncate("blocked #{tool}: #{reason}", 200),
+        "payload" => %{
+          "node" => sid,
+          "tool" => tool,
+          "tool_call_id" => p["tool_call_id"],
+          "check" => check,
+          "class" => nil,
+          "targets" => [],
+          "decision" => p["decision"] || "blocked",
+          "ask" => nil,
+          "cmd_excerpt" => p["cmd_excerpt"] || "",
+          "why" => %{"summary" => truncate(reason, 300), "by" => "rule", "rule" => check}
+        }
+      }
+    ]
   end
 
   # J2: the session injected Lili's message into its turn (the `user` row carrying her cmd_id): the
   # command is delivered whatever "queued"/"held" mark the edge wrote or has yet to write
-  defp injected_events(%{"type" => "user", "payload" => %{"sid" => sid, "cmd_id" => cid} = p} = ev) when is_binary(sid) and is_binary(cid) do
-    [%{"node" => sid, "ts" => ts(ev, p), "type" => "input.delivered", "id" => pid("input.delivered", "injected:" <> cid),
-       "payload" => %{"node" => sid, "cmd_id" => cid, "how" => "injected", "at" => ts(ev, p)}},
-     # the agent has the message in its turn: that is what `read` means (`new_turn` false = a steer into a running turn)
-     %{"node" => sid, "ts" => ts(ev, p), "type" => "turn.started", "id" => pid("turn.started", "input:" <> cid),
-       "payload" => %{"node" => sid, "cmd_id" => cid, "input_id" => cid, "at" => ts(ev, p), "new_turn" => p["new_turn"] != false}}]
+  defp injected_events(%{"type" => "user", "payload" => %{"sid" => sid, "cmd_id" => cid} = p} = ev)
+       when is_binary(sid) and is_binary(cid) do
+    [
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "input.delivered",
+        "id" => pid("input.delivered", "injected:" <> cid),
+        "payload" => %{"node" => sid, "cmd_id" => cid, "how" => "injected", "at" => ts(ev, p)}
+      },
+      # the agent has the message in its turn: that is what `read` means (`new_turn` false = a steer into a running turn)
+      %{
+        "node" => sid,
+        "ts" => ts(ev, p),
+        "type" => "turn.started",
+        "id" => pid("turn.started", "input:" <> cid),
+        "payload" => %{
+          "node" => sid,
+          "cmd_id" => cid,
+          "input_id" => cid,
+          "at" => ts(ev, p),
+          "new_turn" => p["new_turn"] != false
+        }
+      }
+    ]
   end
 
   defp injected_events(_), do: []
@@ -474,22 +720,35 @@ defmodule Polianka.EdgeLink.Native do
   # else the outcome; never after a send-now interruption
   defp settle_report(sid, id, at, outcome, t, p) do
     contacted = Enum.any?(t["tools_used"] || [], &(&1 in ["contact_parent", "session_report"]))
-    why = if outcome == "done", do: (if t["quiet"] == true, do: "nothing (housekeeping)", else: Polianka.Root.Settle.waiting_why(settle_input(t)))
-    reason = cond do
-      not is_map(p["turn"]) -> nil
-      # an auto-resume is scheduled: the session is not settled yet
-      is_map(t["auto_resume"]) and t["auto_resume"]["in_s"] != nil -> nil
-      contacted or t["interrupted_by"] != nil or t["role"] in ["root", "manager"] -> nil
-      why != nil -> "waiting"
-      outcome in ~w(done errored aborted) -> outcome
-      true -> nil
-    end
+
+    why =
+      if outcome == "done",
+        do:
+          if(t["quiet"] == true, do: "nothing (housekeeping)", else: Polianka.Root.Settle.waiting_why(settle_input(t)))
+
+    reason =
+      cond do
+        not is_map(p["turn"]) -> nil
+        # an auto-resume is scheduled: the session is not settled yet
+        is_map(t["auto_resume"]) and t["auto_resume"]["in_s"] != nil -> nil
+        contacted or t["interrupted_by"] != nil or t["role"] in ["root", "manager"] -> nil
+        why != nil -> "waiting"
+        outcome in ~w(done errored aborted) -> outcome
+        true -> nil
+      end
+
     if reason do
-      tk = if outcome == "errored",
-             do: (if Turn.generic?(t["error"]), do: nil, else: t["error"]) || Turn.reason_text(p, "turn end"),
-             else: t["last_text"] || ""
-      pl = %{"session" => sid, "reason" => reason, "takeaway" => truncate(to_string(tk), 400), "ask_ids" => [], "at" => at}
-           |> maybe("waiting_for", why) |> maybe("name", t["name"]) |> maybe("stopped_by", t["stopped_by"])
+      tk =
+        if outcome == "errored",
+          do: if(Turn.generic?(t["error"]), do: nil, else: t["error"]) || Turn.reason_text(p, "turn end"),
+          else: t["last_text"] || ""
+
+      pl =
+        %{"session" => sid, "reason" => reason, "takeaway" => truncate(to_string(tk), 400), "ask_ids" => [], "at" => at}
+        |> maybe("waiting_for", why)
+        |> maybe("name", t["name"])
+        |> maybe("stopped_by", t["stopped_by"])
+
       [%{"node" => sid, "ts" => at, "type" => "session.reported", "id" => pid("session.reported", id), "payload" => pl}]
     else
       []
@@ -499,8 +758,15 @@ defmodule Polianka.EdgeLink.Native do
   # D65 signals carried on turn.settle (Session.Server.settle_signals/2) + the final text
   defp settle_input(t) do
     sg = if is_map(t["settle"]), do: t["settle"], else: %{}
-    %{"finalReport" => sg["final_report"] == true, "watches" => sg["watches"], "asks" => sg["asks"], "kids" => sg["kids"],
-      "replies" => sg["replies"], "text" => t["last_text"]}
+
+    %{
+      "finalReport" => sg["final_report"] == true,
+      "watches" => sg["watches"],
+      "asks" => sg["asks"],
+      "kids" => sg["kids"],
+      "replies" => sg["replies"],
+      "text" => t["last_text"]
+    }
   end
 
   defp outcome("turn_stopped", _), do: "aborted"
@@ -518,20 +784,26 @@ defmodule Polianka.EdgeLink.Native do
 
   # runtime/errors.ts RULES, in order
   @error_rules [
-    {~r/context[_ ](length|window|overflow)|prompt is too long|too many tokens|maximum context|exceeds the (context|limit)|input is too long/i, "context", "context length", false},
-    {~r/insufficient_quota|quota exceeded|out of budget|billing|usage limit (reached|exceeded)|monthly usage limit|available balance/i, "quota", "usage limit", false},
+    {~r/context[_ ](length|window|overflow)|prompt is too long|too many tokens|maximum context|exceeds the (context|limit)|input is too long/i,
+     "context", "context length", false},
+    {~r/insufficient_quota|quota exceeded|out of budget|billing|usage limit (reached|exceeded)|monthly usage limit|available balance/i,
+     "quota", "usage limit", false},
     {~r/\b429\b|rate[_ -]?limit|too many requests|resourceexhausted/i, "rate_limit", "rate limit", true},
     {~r/\b529\b|overloaded/i, "overloaded", "overloaded", true},
-    {~r/\b40[13]\b|unauthori[sz]ed|authentication|invalid[_ ]api[_ ]key|oauth|forbidden|permission[_ ]denied/i, "auth", "authentication", false},
+    {~r/\b40[13]\b|unauthori[sz]ed|authentication|invalid[_ ]api[_ ]key|oauth|forbidden|permission[_ ]denied/i, "auth",
+     "authentication", false},
     {~r/\b(400|413|422)\b|invalid[_ ]request|bad request/i, "bad_request", "bad request", false},
-    {~r/\b5\d\d\b|internal.?error|server.?error|bad gateway|service.?(is.?)?(temporarily.?)?unavailable|gateway timeout|provider returned (an )?error|upstream.?(request failed|connect)|unable to forward/i, "server", "server error", true},
-    {~r/EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EPIPE|socket hang up|connection.?(error|lost|refused)|other side closed|fetch failed|getaddrinfo|network|WebSocket|terminated|stream (was interrupted|ended|disconnected)|ended without|cut short/i, "network", "network", true},
+    {~r/\b5\d\d\b|internal.?error|server.?error|bad gateway|service.?(is.?)?(temporarily.?)?unavailable|gateway timeout|provider returned (an )?error|upstream.?(request failed|connect)|unable to forward/i,
+     "server", "server error", true},
+    {~r/EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EPIPE|socket hang up|connection.?(error|lost|refused)|other side closed|fetch failed|getaddrinfo|network|WebSocket|terminated|stream (was interrupted|ended|disconnected)|ended without|cut short/i,
+     "network", "network", true},
     {~r/timed out|timeout/i, "timeout", "timeout", true}
   ]
 
   @doc "TS classifyError: `%{cls, label, retryable}` for an error message."
   def classify_error(e) do
     e = text(e)
+
     Enum.find_value(@error_rules, %{cls: "other", label: "error", retryable: false}, fn {re, cls, label, r} ->
       if Regex.match?(re, e), do: %{cls: cls, label: label, retryable: r}
     end)

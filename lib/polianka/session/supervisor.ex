@@ -20,7 +20,12 @@ defmodule Polianka.Session.Supervisor do
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session_sup, id}}}
 
   def child_spec(opts),
-    do: %{id: {:session_sup, opts[:id]}, start: {__MODULE__, :start_link, [opts]}, restart: :transient, type: :supervisor}
+    do: %{
+      id: {:session_sup, opts[:id]},
+      start: {__MODULE__, :start_link, [opts]},
+      restart: :transient,
+      type: :supervisor
+    }
 
   @doc "Start a session under `Polianka.Sessions`."
   def start(opts), do: DynamicSupervisor.start_child(Polianka.Sessions, {__MODULE__, opts})
@@ -44,9 +49,14 @@ defmodule Polianka.Session.Supervisor do
   def init(opts) do
     children = [
       {Budget, id: opts[:id]},
-      %{id: :pair, start: {Supervisor, :start_link, [pair(opts), [strategy: :one_for_all, max_restarts: 20, max_seconds: 10]]},
-        type: :supervisor, restart: :permanent}
+      %{
+        id: :pair,
+        start: {Supervisor, :start_link, [pair(opts), [strategy: :one_for_all, max_restarts: 20, max_seconds: 10]]},
+        type: :supervisor,
+        restart: :permanent
+      }
     ]
+
     # Session.Budget (5 / 60 s, then errored, with reconnect backoff) is the
     # real budget; this modest intensity only catches a loop it misses.
     Supervisor.init(children, strategy: :rest_for_one, max_restarts: 20, max_seconds: 10)

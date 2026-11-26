@@ -21,9 +21,16 @@ defmodule Polianka.Session.Delta do
   @doc "Publish what is waiting (the `:flush_delta` timer, or before any stored event so the order holds)."
   def flush(d) do
     case Map.get(d, :delta, "") do
-      "" -> d
+      "" ->
+        d
+
       t ->
-        Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, %{"ev" => "text_delta", "text" => t}})
+        Phoenix.PubSub.broadcast(
+          Polianka.PubSub,
+          "node:" <> d.id,
+          {:stream, d.id, %{"ev" => "text_delta", "text" => t}}
+        )
+
         Map.put(d, :delta, "")
     end
   end

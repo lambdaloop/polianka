@@ -16,6 +16,7 @@ defmodule PoliankaWeb.Components.Data do
       {bounded(mod_for(fun), fun, args), %{read: fun, via: :data}}
     end)
   end
+
   # the bubble-state read lives in its own module unless the configured read module (a test stub) has it
   defp mod_for(:message_status) do
     mod = read_mod()
@@ -38,7 +39,10 @@ defmodule PoliankaWeb.Components.Data do
   end
 
   defp safe_apply(mod, fun, args) do
-    args = if match?([_, o] when is_list(o), args) and Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2), do: Enum.take(args, 1), else: args
+    args =
+      if match?([_, o] when is_list(o), args) and Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2),
+        do: Enum.take(args, 1),
+        else: args
 
     if Code.ensure_loaded?(mod) and function_exported?(mod, fun, length(args)) do
       case apply(mod, fun, args) do

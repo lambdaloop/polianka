@@ -22,9 +22,22 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
   end
 
   test "row 10: job_row shows the last line and the quiet marker" do
-    job = %{"jid" => "n_1", "kind" => "agent", "name" => "w", "live" => true, "quiet" => true,
-            "last_line" => "compiling deps", "dot" => "running", "status" => "running",
-            "last_out_at" => iso(900), "eta" => nil, "pct" => nil, "elapsed_s" => 10, "alert" => false}
+    job = %{
+      "jid" => "n_1",
+      "kind" => "agent",
+      "name" => "w",
+      "live" => true,
+      "quiet" => true,
+      "last_line" => "compiling deps",
+      "dot" => "running",
+      "status" => "running",
+      "last_out_at" => iso(900),
+      "eta" => nil,
+      "pct" => nil,
+      "elapsed_s" => 10,
+      "alert" => false
+    }
+
     html = render_component(&PoliankaWeb.Components.Jobs.job_row/1, job: job, nid: "n_1", now: @now)
     assert html =~ "compiling deps"
     assert html =~ "quiet"
@@ -82,9 +95,11 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
 
   test "row 26: a df check that exits once is retried and succeeds" do
     {:ok, a} = Agent.start_link(fn -> 0 end)
+
     df = fn _ ->
       if Agent.get_and_update(a, &{&1, &1 + 1}) == 0, do: exit(:epipe), else: {:ok, %{size: 10, avail: 5}}
     end
+
     assert {:ok, %{size: 10}} = Disk.safe_df(df, "/tmp", 2)
   end
 
@@ -112,14 +127,50 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
 
   describe "row 6: sidebar keeps completed sessions folded away" do
     defp sess_n(key, done, extra \\ %{}) do
-      Map.merge(%{id: key, key: key, name: key, href: "/s/" <> key, status: "idle", kids: [], done: done, live: false, unread: nil}, extra)
+      Map.merge(
+        %{
+          id: key,
+          key: key,
+          name: key,
+          href: "/s/" <> key,
+          status: "idle",
+          kids: [],
+          done: done,
+          live: false,
+          unread: nil
+        },
+        extra
+      )
     end
 
     defp topic_n(kids, extra \\ %{}) do
       Map.merge(
-        %{id: "t1", key: "t:t1", kind: "topic", name: "Topic one", href: "/t/t1", alt: nil, manager: nil, status: "idle", online: true,
-          attention: false, cost: 0, at: 0, kids: kids, n: length(kids), n_done: Enum.count(kids, & &1.done), need: 0, n_unseen: 0,
-          unread: nil, fail: 0, running: 0, hot: false, newest: 0, rel_stale: nil, level: 0},
+        %{
+          id: "t1",
+          key: "t:t1",
+          kind: "topic",
+          name: "Topic one",
+          href: "/t/t1",
+          alt: nil,
+          manager: nil,
+          status: "idle",
+          online: true,
+          attention: false,
+          cost: 0,
+          at: 0,
+          kids: kids,
+          n: length(kids),
+          n_done: Enum.count(kids, & &1.done),
+          need: 0,
+          n_unseen: 0,
+          unread: nil,
+          fail: 0,
+          running: 0,
+          hot: false,
+          newest: 0,
+          rel_stale: nil,
+          level: 0
+        },
         extra
       )
     end

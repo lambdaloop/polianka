@@ -11,7 +11,13 @@ defmodule PoliankaWeb.PagesB.MetricsLive do
   def mount(params, session, socket) do
     params = ps(params, session)
     scope = params["scope"] || "hub"
-    days = case Integer.parse(params["days"] || "14") do {n, _} when n in 1..90 -> n; _ -> 14 end
+
+    days =
+      case Integer.parse(params["days"] || "14") do
+        {n, _} when n in 1..90 -> n
+        _ -> 14
+      end
+
     {:ok, m} = PagesB.metrics(scope, days)
     {:ok, assign(socket, scope: scope, days: days, scopes: PagesB.scopes(), m: m, page_title: "Metrics")}
   end

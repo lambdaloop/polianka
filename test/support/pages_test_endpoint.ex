@@ -3,9 +3,14 @@ defmodule PoliankaWeb.PagesTestEndpoint do
   # Start the endpoint (server: false) for LiveViewTest if the app tree hasn't.
   def ensure do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
         Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-          secret_key_base: String.duplicate("k", 64), server: false))
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
 
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)

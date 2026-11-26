@@ -15,7 +15,13 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     a = Map.get(att_by, r["post"], [])
     st = r["status"]
     word = if st in ["rejected", "superseded"], do: st, else: "accepted"
-    Map.merge(r, %{"word" => word, "post_text" => String.trim((p && p["text"]) || ""), "attachments" => a, "figs" => Enum.filter(a, &fig_kind/1)})
+
+    Map.merge(r, %{
+      "word" => word,
+      "post_text" => String.trim((p && p["text"]) || ""),
+      "attachments" => a,
+      "figs" => Enum.filter(a, &fig_kind/1)
+    })
   end
 
   @doc """
@@ -43,11 +49,15 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     t = c |> to_string() |> String.split("\n") |> hd()
     t = Regex.replace(~r/^\s*v\d{1,2}\b\s*[:·—–-]?\s*/iu, t, "")
     t = Regex.replace(~r/\s*\(v\d{1,2}\)\s*$/iu, t, "")
-    first = case Regex.run(~r/^(.{20,}?[.!?;])(\s|$)/u, t) do
-      [_, s, _] -> s
-      _ -> t
-    end
+
+    first =
+      case Regex.run(~r/^(.{20,}?[.!?;])(\s|$)/u, t) do
+        [_, s, _] -> s
+        _ -> t
+      end
+
     first = first |> String.trim_trailing(";") |> String.trim()
+
     if String.length(first) > 150 do
       cut = first |> String.slice(0, 150) |> String.replace(~r/\s+\S*$/u, "")
       cut <> "…"
@@ -78,17 +88,34 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     full = Util.one(r["claim"])
     title = Util.one(d["title"]) || plain_title(full)
 
-    %{title: title, summary: d["summary"] || (if full && title != full, do: full), full: full, method: d["method"], limitations: list.("limitations"),
-      ruled_out: list.("ruled_out"), label: d["label"], state: if(out?, do: "ruled_out", else: "current"),
-      reason: if(out?, do: d["reason"]), v: length(chain), versions: versions}
+    %{
+      title: title,
+      summary: d["summary"] || if(full && title != full, do: full),
+      full: full,
+      method: d["method"],
+      limitations: list.("limitations"),
+      ruled_out: list.("ruled_out"),
+      label: d["label"],
+      state: if(out?, do: "ruled_out", else: "current"),
+      reason: if(out?, do: d["reason"]),
+      v: length(chain),
+      versions: versions
+    }
   end
 
   def heads(results) do
     results = infer_chains(results)
     by_id = Map.new(results, &{&1["id"], &1})
-    chain = fn r -> Stream.unfold({r["supersedes"], MapSet.new()}, fn {cur, seen} ->
-      if Map.has_key?(by_id, cur) and not MapSet.member?(seen, cur), do: {by_id[cur], {by_id[cur]["supersedes"], MapSet.put(seen, cur)}}, else: nil
-    end) |> Enum.to_list() end
+
+    chain = fn r ->
+      Stream.unfold({r["supersedes"], MapSet.new()}, fn {cur, seen} ->
+        if Map.has_key?(by_id, cur) and not MapSet.member?(seen, cur),
+          do: {by_id[cur], {by_id[cur]["supersedes"], MapSet.put(seen, cur)}},
+          else: nil
+      end)
+      |> Enum.to_list()
+    end
+
     under = results |> Enum.flat_map(chain) |> MapSet.new(& &1["id"])
     for r <- results, not MapSet.member?(under, r["id"]), do: Map.put(r, "older", chain.(r))
   end
@@ -114,7 +141,9 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
         r =
           if p do
             d = if is_map(r["detail"]), do: r["detail"], else: %{}
-            r |> Map.put("supersedes", p["id"])
+
+            r
+            |> Map.put("supersedes", p["id"])
             |> Map.put("detail", Map.merge(%{"version_kind" => "revised", "reason" => "migrated (v#{n} in text)"}, d))
           else
             r
@@ -145,10 +174,18 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     meta = if is_map(a["meta"]), do: a["meta"], else: %{}
 
     cond do
-      !blob -> nil
-      mime != "" and String.starts_with?(mime, "video/") -> "video"
-      mime != "" -> if String.starts_with?(mime, "image/") and mime != "image/svg+xml", do: "image"
-      a["kind"] == "video" -> "video"
+      !blob ->
+        nil
+
+      mime != "" and String.starts_with?(mime, "video/") ->
+        "video"
+
+      mime != "" ->
+        if String.starts_with?(mime, "image/") and mime != "image/svg+xml", do: "image"
+
+      a["kind"] == "video" ->
+        "video"
+
       true ->
         name = String.downcase(meta["name"] || a["name"] || a["local_path"] || "")
         if a["kind"] in @fig_kinds and (name == "" or String.ends_with?(name, @raster)), do: "image"
@@ -168,8 +205,11 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   @doc "Result metrics `%{name => %{value, better?} | number}` as display chips, in name order."
   def metrics(m) when is_map(m) and map_size(m) > 0 do
     for {k, v} <- Enum.sort_by(m, &to_string(elem(&1, 0))), {val, better} = metric_val(v), val != nil do
-      %{name: String.replace(to_string(k), "_", " "), text: PoliankaWeb.Ptable.fmt_cell(val, nil),
-        arrow: %{"higher" => "↑", "lower" => "↓"}[better]}
+      %{
+        name: String.replace(to_string(k), "_", " "),
+        text: PoliankaWeb.Ptable.fmt_cell(val, nil),
+        arrow: %{"higher" => "↑", "lower" => "↓"}[better]
+      }
     end
   end
 
@@ -181,11 +221,28 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
 
   def thumb(figs) do
     case Enum.find(figs, &(&1["fig"] == "image")) do
-      %{"blob" => b} = a -> %{src: "/blob/#{b}/d/thumb480", full: "/blob/#{b}", view: "/blob/#{b}/d/view1600", caption: a["caption"] || "", video: false}
+      %{"blob" => b} = a ->
+        %{
+          src: "/blob/#{b}/d/thumb480",
+          full: "/blob/#{b}",
+          view: "/blob/#{b}/d/view1600",
+          caption: a["caption"] || "",
+          video: false
+        }
+
       nil ->
         case Enum.find(figs, &(&1["fig"] == "video" and &1["preview_blob"])) do
-          nil -> nil
-          a -> %{src: "/blob/#{bare(a["preview_blob"])}/d/thumb480", full: "/blob/#{a["blob"]}", view: nil, caption: a["caption"] || "", video: true}
+          nil ->
+            nil
+
+          a ->
+            %{
+              src: "/blob/#{bare(a["preview_blob"])}/d/thumb480",
+              full: "/blob/#{a["blob"]}",
+              view: nil,
+              caption: a["caption"] || "",
+              video: true
+            }
         end
     end
   end
@@ -193,22 +250,47 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   def fig_block(b) do
     sha = bare(b["blob"])
     kind = if sha, do: fig_kind(%{"blob" => sha, "kind" => "image", "name" => b["attachment"]})
-    %{id: b["id"], blob: if(kind == "image", do: sha), file: if(sha && is_nil(kind), do: sha), attachment: b["attachment"],
-      caption: Util.one(b["caption"]), made_by: Util.one(b["made_by"]), sha: sha}
+
+    %{
+      id: b["id"],
+      blob: if(kind == "image", do: sha),
+      file: if(sha && is_nil(kind), do: sha),
+      attachment: b["attachment"],
+      caption: Util.one(b["caption"]),
+      made_by: Util.one(b["made_by"]),
+      sha: sha
+    }
   end
 
   def derive_figs(allres, posts) do
     rank = fn r -> if r["key"] in [true, 1] and r["status"] != "rejected", do: 0, else: 1 end
+
     srcs =
       Enum.map(Enum.sort_by(allres, rank), &{"res", &1["id"], &1["claim"], &1["figs"]}) ++
-        Enum.map(Enum.sort_by(posts, &if(&1["level"] in ~w(plan scope_change), do: 0, else: 1)), &{"post", &1["id"], &1["takeaway"], &1["figs"]})
+        Enum.map(
+          Enum.sort_by(posts, &if(&1["level"] in ~w(plan scope_change), do: 0, else: 1)),
+          &{"post", &1["id"], &1["takeaway"], &1["figs"]}
+        )
 
     {figs, _} =
       Enum.reduce(srcs, {[], MapSet.new()}, fn {_k, _id, cap, fs}, acc ->
         Enum.reduce(fs, acc, fn a, {l, seen} ->
           b = bare(a["blob"])
-          if fig_kind(a) != "image" or MapSet.member?(seen, b), do: {l, seen},
-          else: {l ++ [%{blob: b, sha: b, file: nil, attachment: nil, caption: Util.one(a["caption"]) || Util.one(cap), made_by: nil}], MapSet.put(seen, b)}
+
+          if fig_kind(a) != "image" or MapSet.member?(seen, b),
+            do: {l, seen},
+            else:
+              {l ++
+                 [
+                   %{
+                     blob: b,
+                     sha: b,
+                     file: nil,
+                     attachment: nil,
+                     caption: Util.one(a["caption"]) || Util.one(cap),
+                     made_by: nil
+                   }
+                 ], MapSet.put(seen, b)}
         end)
       end)
 
@@ -233,13 +315,27 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
 
     ps =
-      for p <- posts_all, only != nil or opts[:notes] == true or Map.get(att_by, p["id"], []) != [], not MapSet.member?(res_posts, p["id"]) do
+      for p <- posts_all,
+          only != nil or opts[:notes] == true or Map.get(att_by, p["id"], []) != [],
+          not MapSet.member?(res_posts, p["id"]) do
         a = Map.get(att_by, p["id"], [])
-        %{"id" => p["id"], "takeaway" => Util.one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
-          "created_at" => p["created_at"], "attachments" => a}
+
+        %{
+          "id" => p["id"],
+          "takeaway" => Util.one(p["takeaway"]),
+          "text" => String.trim(p["text"] || ""),
+          "level" => p["level"],
+          "created_at" => p["created_at"],
+          "attachments" => a
+        }
       end
 
-    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], only != nil or opts[:all] == true or r["key"] in [true, 1], do: r
+    rs =
+      for r <- heads(allres),
+          r["status"] not in ["superseded", "rejected"],
+          only != nil or opts[:all] == true or r["key"] in [true, 1],
+          do: r
+
     for it <- feed_items(ps, rs), do: it |> Map.put(:node, node[it.id]) |> then(&Map.put(&1, :upd, update_row(&1)))
   end
 
@@ -247,19 +343,51 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     ps =
       for p <- posts do
         {f, t, o, d} = parts(p["attachments"])
-        %{id: p["id"], kind: "post", level: p["level"], key: false, at: p["created_at"] || "", takeaway: p["takeaway"], text: p["text"],
-          figures: f, tables: t, files: o, docs: d, status: nil, older_items: [], supersedes: 0, metrics: [], confidence: nil}
+
+        %{
+          id: p["id"],
+          kind: "post",
+          level: p["level"],
+          key: false,
+          at: p["created_at"] || "",
+          takeaway: p["takeaway"],
+          text: p["text"],
+          figures: f,
+          tables: t,
+          files: o,
+          docs: d,
+          status: nil,
+          older_items: [],
+          supersedes: 0,
+          metrics: [],
+          confidence: nil
+        }
       end
 
     rs =
       for r <- results do
         {f, t, o, d} = parts(r["attachments"])
         key = r["key"] in [true, 1] and r["status"] != "rejected"
-        %{id: r["id"], kind: "result", level: if(key, do: "key", else: "result"), key: key, at: r["created_at"] || "",
-          takeaway: Util.one(r["claim"]), text: r["post_text"], figures: f, tables: t, files: o, docs: d, status: r["word"],
-          metrics: metrics(r["metrics"]), confidence: @conf[r["confidence"]],
-          supersedes: length(r["older"]), older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
-          cl: claim_of(r)}
+
+        %{
+          id: r["id"],
+          kind: "result",
+          level: if(key, do: "key", else: "result"),
+          key: key,
+          at: r["created_at"] || "",
+          takeaway: Util.one(r["claim"]),
+          text: r["post_text"],
+          figures: f,
+          tables: t,
+          files: o,
+          docs: d,
+          status: r["word"],
+          metrics: metrics(r["metrics"]),
+          confidence: @conf[r["confidence"]],
+          supersedes: length(r["older"]),
+          older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
+          cl: claim_of(r)
+        }
       end
 
     (ps ++ rs)
@@ -297,7 +425,8 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   def evidence?(it), do: Enum.any?([it[:figures], it[:tables], it[:files], it[:docs]], &(&1 not in [nil, [], 0]))
 
   # a hub action line ("deploy 3a6c597 ✓ healthy (42s)") is an update too, not a claim
-  def update_post?(it), do: is_binary(it.takeaway) and (Regex.match?(@update_re, it.takeaway) or Regex.match?(@outline_re, it.takeaway))
+  def update_post?(it),
+    do: is_binary(it.takeaway) and (Regex.match?(@update_re, it.takeaway) or Regex.match?(@outline_re, it.takeaway))
 
   @doc """
   The one-line form of an update post (hub-written deploy / hot-reload / restart): `%{text, bad, n, kind}`, or nil.
@@ -309,7 +438,12 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
 
       case Regex.run(@outline_re, t) do
         [_, title, mark, state, secs] ->
-          %{text: Enum.join(Enum.reject([String.trim(title), state, secs], &(&1 == "")), " · "), bad: mark == "✗", n: 1, kind: kind}
+          %{
+            text: Enum.join(Enum.reject([String.trim(title), state, secs], &(&1 == "")), " · "),
+            bad: mark == "✗",
+            n: 1,
+            kind: kind
+          }
 
         _ ->
           %{text: t, bad: Regex.match?(~r/✗|fail|rolled back/i, t), n: 1, kind: kind}
@@ -319,19 +453,36 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
 
   def update_row(_), do: nil
 
-  defp note(it, kind), do: %{id: it.id, at: it.at, text: it.takeaway || Util.one(it[:text]) || "", kind: kind, from: it.kind}
+  defp note(it, kind),
+    do: %{id: it.id, at: it.at, text: it.takeaway || Util.one(it[:text]) || "", kind: kind, from: it.kind}
 
   defp as_claim(it, answer?) do
     cl =
       if it.kind == "result" do
         c = it.cl
-        if it.status in ["rejected", "retracted"], do: %{c | state: "ruled_out", reason: c.reason || "retracted"}, else: c
+
+        if it.status in ["rejected", "retracted"],
+          do: %{c | state: "ruled_out", reason: c.reason || "retracted"},
+          else: c
       else
         full = Util.one(it.takeaway)
         title = plain_title(full) || full || ""
         body = Util.one(it.text)
-        %{title: title, summary: (if full && full != title, do: full) || body, full: full, method: nil, limitations: [], ruled_out: [],
-          label: nil, state: "current", reason: nil, v: 1, versions: [], from_post: true}
+
+        %{
+          title: title,
+          summary: if(full && full != title, do: full) || body,
+          full: full,
+          method: nil,
+          limitations: [],
+          ruled_out: [],
+          label: nil,
+          state: "current",
+          reason: nil,
+          v: 1,
+          versions: [],
+          from_post: true
+        }
       end
 
     %{it | key: answer?} |> Map.put(:cl, cl)
@@ -357,8 +508,13 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
 
   def pinned_ids(items, doc) do
     have = MapSet.new(items, & &1.id)
-    pin = (doc["pin"] || []) |> List.wrap() |> Enum.filter(&(is_binary(&1) and MapSet.member?(have, &1))) |> Enum.take(3)
-    if pin != [], do: pin, else: items |> Enum.filter(&(&1.kind == "result" and &1.key)) |> Enum.map(& &1.id) |> Enum.take(3)
+
+    pin =
+      (doc["pin"] || []) |> List.wrap() |> Enum.filter(&(is_binary(&1) and MapSet.member?(have, &1))) |> Enum.take(3)
+
+    if pin != [],
+      do: pin,
+      else: items |> Enum.filter(&(&1.kind == "result" and &1.key)) |> Enum.map(& &1.id) |> Enum.take(3)
   end
 
   def claim(b, res_by) do
@@ -372,7 +528,14 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
         true -> %{id: rid, status: "unknown", word: "result not on the hub yet"}
       end
 
-    %{id: b["id"], text: Util.one(b["text"]), label: lab, mark: if(lab in ~w(inferred speculative), do: lab),
-      confidence: @conf[b["confidence"]], evidence: Enum.filter(b["evidence"] || [], &is_map/1), result: rs}
+    %{
+      id: b["id"],
+      text: Util.one(b["text"]),
+      label: lab,
+      mark: if(lab in ~w(inferred speculative), do: lab),
+      confidence: @conf[b["confidence"]],
+      evidence: Enum.filter(b["evidence"] || [], &is_map/1),
+      result: rs
+    }
   end
 end

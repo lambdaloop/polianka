@@ -24,7 +24,9 @@ defmodule Polianka.Edge.Runtime.Notes do
   @doc false
   def add_note(st, sid, kind, text) do
     case row(st, sid) do
-      nil -> st
+      nil ->
+        st
+
       s ->
         text = if String.length(text) > @note_chars, do: String.slice(text, 0, @note_chars - 1) <> "…", else: text
         notes = Enum.take((s["notes"] || []) ++ [%{"kind" => kind, "text" => text}], -@note_max)
@@ -46,13 +48,16 @@ defmodule Polianka.Edge.Runtime.Notes do
         else
           st
         end
-      _ -> st
+
+      _ ->
+        st
     end
   end
 
   @doc false
   def session_delta(st, s, text) do
     me = s["id"]
+
     case Roots.topic_root(st, s["topic"]) do
       %{"id" => rid} when rid != me -> add_note(st, rid, "polianka.session_delta", text)
       _ -> st
@@ -63,12 +68,19 @@ defmodule Polianka.Edge.Runtime.Notes do
   def ledger_delta(st, topic, author, payload) do
     line =
       case payload do
-        %{"kind" => "entry", "entry" => e} -> "+ #{e["type"]} [#{e["id"]}] #{String.slice(to_string(e["text"]), 0, 300)}"
-        %{"kind" => "status", "status" => %{"target" => t} = x} -> "- [#{t}] no longer applies (#{x["op"]})"
-        _ -> nil
+        %{"kind" => "entry", "entry" => e} ->
+          "+ #{e["type"]} [#{e["id"]}] #{String.slice(to_string(e["text"]), 0, 300)}"
+
+        %{"kind" => "status", "status" => %{"target" => t} = x} ->
+          "- [#{t}] no longer applies (#{x["op"]})"
+
+        _ ->
+          nil
       end
+
     if line do
       text = "[polianka] Ledger update (binding like your ledger card):\n" <> line
+
       for {id, s} <- rows(st), s["topic"] == topic, id != author, s["status"] in @live, reduce: st do
         st -> add_note(st, id, "polianka.ledger_delta", text)
       end
@@ -81,10 +93,14 @@ defmodule Polianka.Edge.Runtime.Notes do
   def notes_prefix(notes), do: notes |> Enum.map(& &1["text"]) |> Polianka.Notice.join()
 
   @doc false
-  def with_notes(st, sid, %{"message" => msg} = r) when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
+  def with_notes(st, sid, %{"message" => msg} = r)
+      when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
     case row(st, sid) do
-      %{"notes" => [_ | _] = notes} -> {Map.put(r, "message", notes_prefix(notes) <> "\n\n" <> msg), Runtime.update(st, sid, %{"notes" => []})}
-      _ -> {r, st}
+      %{"notes" => [_ | _] = notes} ->
+        {Map.put(r, "message", notes_prefix(notes) <> "\n\n" <> msg), Runtime.update(st, sid, %{"notes" => []})}
+
+      _ ->
+        {r, st}
     end
   end
 

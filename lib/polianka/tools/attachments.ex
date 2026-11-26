@@ -10,13 +10,23 @@ defmodule Polianka.Tools.Attachments do
   @max_blob 50 * 1024 * 1024
 
   @kinds %{
-    ".png" => {"image", "image/png"}, ".jpg" => {"image", "image/jpeg"}, ".jpeg" => {"image", "image/jpeg"},
-    ".gif" => {"image", "image/gif"}, ".webp" => {"image", "image/webp"}, ".svg" => {"image", "image/svg+xml"},
-    ".mp4" => {"video", "video/mp4"}, ".webm" => {"video", "video/webm"}, ".mov" => {"video", "video/quicktime"},
-    ".csv" => {"table", "text/csv"}, ".tsv" => {"table", "text/tab-separated-values"},
+    ".png" => {"image", "image/png"},
+    ".jpg" => {"image", "image/jpeg"},
+    ".jpeg" => {"image", "image/jpeg"},
+    ".gif" => {"image", "image/gif"},
+    ".webp" => {"image", "image/webp"},
+    ".svg" => {"image", "image/svg+xml"},
+    ".mp4" => {"video", "video/mp4"},
+    ".webm" => {"video", "video/webm"},
+    ".mov" => {"video", "video/quicktime"},
+    ".csv" => {"table", "text/csv"},
+    ".tsv" => {"table", "text/tab-separated-values"},
     ".parquet" => {"table", "application/vnd.apache.parquet"},
-    ".diff" => {"diff", "text/x-diff"}, ".patch" => {"diff", "text/x-diff"},
-    ".html" => {"html", "text/html"}, ".htm" => {"html", "text/html"}, ".md" => {"markdown", "text/markdown"}
+    ".diff" => {"diff", "text/x-diff"},
+    ".patch" => {"diff", "text/x-diff"},
+    ".html" => {"html", "text/html"},
+    ".htm" => {"html", "text/html"},
+    ".md" => {"markdown", "text/markdown"}
   }
 
   @spec prepare(map, map) :: {:ok, map} | {:error, String.t()}
@@ -94,7 +104,9 @@ defmodule Polianka.Tools.Attachments do
   end
 
   defp in_config_dir?(ctx, real) do
-    dir = ctx[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
+    dir =
+      ctx[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
+
     c = realpath(Path.expand(dir))
     real == c or String.starts_with?(real, c <> "/")
   end

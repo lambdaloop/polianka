@@ -10,7 +10,11 @@ defmodule Polianka.EventStore.RobustnessTest do
   @tb 1_000 * @gb
 
   defp opts(dir, extra),
-    do: Keyword.merge([path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000], extra)
+    do:
+      Keyword.merge(
+        [path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000],
+        extra
+      )
 
   defp start(dir, extra \\ []) do
     {:ok, pid} = EventStore.start_link(opts(dir, extra))
@@ -22,6 +26,7 @@ defmodule Polianka.EventStore.RobustnessTest do
 
   defp with_db(path, fun) do
     {:ok, db} = Sqlite3.open(path)
+
     try do
       fun.(db)
     after
@@ -77,7 +82,11 @@ defmodule Polianka.EventStore.RobustnessTest do
     GenServer.stop(s)
     # what a kill -9 leaves behind: a fresh heartbeat from a pid that is gone
     with_db(Path.join(dir, "core.db"), fn db ->
-      :ok = Sqlite3.execute(db, "UPDATE lease SET host = '#{h}', os_pid = '#{pid}', boot = 'dead', heartbeat_ms = #{EventStore.now_ms()}")
+      :ok =
+        Sqlite3.execute(
+          db,
+          "UPDATE lease SET host = '#{h}', os_pid = '#{pid}', boot = 'dead', heartbeat_ms = #{EventStore.now_ms()}"
+        )
     end)
   end
 
@@ -110,7 +119,13 @@ defmodule Polianka.EventStore.RobustnessTest do
     Process.sleep(:infinity)
     """
 
-    port = Port.open({:spawn_executable, System.find_executable("elixir")}, [:binary, :exit_status, args: Enum.flat_map(paths, &["-pa", &1]) ++ ["-e", script]])
+    port =
+      Port.open({:spawn_executable, System.find_executable("elixir")}, [
+        :binary,
+        :exit_status,
+        args: Enum.flat_map(paths, &["-pa", &1]) ++ ["-e", script]
+      ])
+
     os_pid = wait_ready(port, "")
     {_, 0} = System.cmd("kill", ["-9", os_pid])
     assert_receive {^port, {:exit_status, _}}, 10_000
@@ -142,7 +157,10 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "a payload that does not encode is refused in the caller; the store keeps working", %{tmp_dir: dir} do
     s = start(dir)
     assert {:error, :bad_event} = EventStore.append(s, "t", [ev("a.x", %{"pid" => self()})])
-    assert {:error, :bad_event} = EventStore.append_raw(s, [%{"topic" => "t", "type" => "a.x", "payload" => %{"f" => {1, 2}}}])
+
+    assert {:error, :bad_event} =
+             EventStore.append_raw(s, [%{"topic" => "t", "type" => "a.x", "payload" => %{"f" => {1, 2}}}])
+
     assert {:ok, [1]} = EventStore.append(s, "t", [ev("a.x")])
   end
 
@@ -158,7 +176,12 @@ defmodule Polianka.EventStore.RobustnessTest do
         fn -> EventStore.append_raw(s, [%{"topic" => "t", "seq" => 1, "type" => "a.x", "payload" => %{}}]) end,
         fn -> EventStore.append(s, "v", [ev("a.x"), ev("a.y")]) end
       ]
-      |> Enum.map(fn f -> Task.async(fn -> send(me, :sent); f.() end) end)
+      |> Enum.map(fn f ->
+        Task.async(fn ->
+          send(me, :sent)
+          f.()
+        end)
+      end)
 
     for _ <- tasks, do: assert_receive(:sent)
     Process.sleep(50)
@@ -219,7 +242,9 @@ defmodule Polianka.EventStore.RobustnessTest do
     assert {:error, {:bad_df, _}} = Disk.parse_df("df: /nope: No such file or directory\n")
   end
 
-  test "fake df through the store: 4.3 % of 200 TB ok; 10 GB free low, spawns, segments and backups stop", %{tmp_dir: dir} do
+  test "fake df through the store: 4.3 % of 200 TB ok; 10 GB free low, spawns, segments and backups stop", %{
+    tmp_dir: dir
+  } do
     df = fn _ -> {:ok, %{size: 200 * @tb, avail: round(200 * @tb * 0.043)}} end
     s = start(dir, df: df)
     assert {:ok, %{pct: 4.3}} = EventStore.check_disk(s)
@@ -270,11 +295,17 @@ defmodule Polianka.EventStore.RobustnessTest do
       end
 
     # time the writer call alone (no decode) for the worst page of a topic stream and of :all
-    stream_sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE topic = ?3 AND seq > ?1 ORDER BY seq LIMIT ?2"
+    stream_sql =
+      "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE topic = ?3 AND seq > ?1 ORDER BY seq LIMIT ?2"
+
     {w1, {:ok, r}} = :timer.tc(fn -> Reader.q(s, stream_sql, [28_000, 1_000, "big"], 10_000) end)
     assert length(r) == 1_000
     worst = Enum.max([w1 | times])
-    IO.puts("\n[read pages] read/4 #{inspect(Enum.map(times, &div(&1, 1000)))} ms; stream page #{div(w1, 1000)} ms; worst #{div(worst, 1000)} ms")
+
+    IO.puts(
+      "\n[read pages] read/4 #{inspect(Enum.map(times, &div(&1, 1000)))} ms; stream page #{div(w1, 1000)} ms; worst #{div(worst, 1000)} ms"
+    )
+
     assert worst < 500_000
 
     n = :counters.new(1, [])
@@ -296,11 +327,22 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "ext_seq is stored, indexed and last_ext_seq/2 returns the max", %{tmp_dir: dir} do
     s = start(dir)
     assert Reader.last_ext_seq(s, "t") == 0
-    {:ok, _} = EventStore.append(s, "t", [Map.put(ev("a.x"), "ext_seq", 7), Map.put(ev("a.y"), "ext_seq", 9), ev("a.z")])
+
+    {:ok, _} =
+      EventStore.append(s, "t", [Map.put(ev("a.x"), "ext_seq", 7), Map.put(ev("a.y"), "ext_seq", 9), ev("a.z")])
+
     assert EventStore.last_ext_seq(s, "t") == 9
     assert {:ok, [_, %{"ext_seq" => 9}, e3]} = Reader.read(s, "t", 0, 10)
     refute Map.has_key?(e3, "ext_seq")
-    {:ok, plan} = Reader.q(s, "EXPLAIN QUERY PLAN SELECT max(ext_seq) FROM events WHERE topic = ?1 AND ext_seq IS NOT NULL", ["t"], 5_000)
+
+    {:ok, plan} =
+      Reader.q(
+        s,
+        "EXPLAIN QUERY PLAN SELECT max(ext_seq) FROM events WHERE topic = ?1 AND ext_seq IS NOT NULL",
+        ["t"],
+        5_000
+      )
+
     assert inspect(plan) =~ "events_ext_seq"
   end
 end

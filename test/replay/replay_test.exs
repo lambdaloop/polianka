@@ -15,7 +15,11 @@ defmodule Polianka.ReplayTest do
   @moduletag :replay
   # the checkout's own dev/data/replay, else the main checkout's when this is a worktree under dev/worktrees/<name>
   defp dir do
-    [System.get_env("POLIANKA_REPLAY_DIR"), Path.expand("../../dev/data/replay", __DIR__), Path.expand("../../../../../dev/data/replay", __DIR__)]
+    [
+      System.get_env("POLIANKA_REPLAY_DIR"),
+      Path.expand("../../dev/data/replay", __DIR__),
+      Path.expand("../../../../../dev/data/replay", __DIR__)
+    ]
     |> Enum.filter(& &1)
     |> Enum.find(&File.dir?/1)
   end

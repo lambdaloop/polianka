@@ -15,22 +15,36 @@ defmodule Polianka.Edge.TopicEdge.Infos do
   defp do_info({:studio_turn, sid, name, t}, st) do
     if s = row(st, sid) do
       n = length(t["files"])
-      publish(st, s, "studio.turn", Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}"))
+
+      publish(
+        st,
+        s,
+        "studio.turn",
+        Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}")
+      )
     end
+
     {:noreply, st}
   end
 
   # credo:disable-for-next-line
   defp do_info({:spawned, sid, attrs}, st) do
     # paused/stopped while it was starting: that wins over the late "live"
-    attrs = if attrs["status"] == "live" and get_in(row(st, sid), ["status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
+    attrs =
+      if attrs["status"] == "live" and get_in(row(st, sid), ["status"]) in ["paused", "stopped", "complete", "archived"],
+        do: Map.delete(attrs, "status"),
+        else: attrs
+
     st = update(st, sid, attrs)
     s = row(st, sid)
     # live is not yet connected: the session server publishes its state on connect (its "starting" came with
     # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: Roots.attached(st, s)
-    if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
+
+    if s && attrs["status"] == "failed",
+      do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
+
     {:noreply, st}
   end
 
@@ -42,7 +56,8 @@ defmodule Polianka.Edge.TopicEdge.Infos do
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
   defp do_info_2({:EXIT, pid, reason}, st) do
     case Enum.find(st.roots, fn {_, p} -> p == pid end) do
-      {topic, _} -> {:noreply, Stale.root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
+      {topic, _} ->
+        {:noreply, Stale.root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
 
       nil ->
         case Enum.find(st.hosts, fn {_, p} -> p == pid end) do
@@ -55,10 +70,23 @@ defmodule Polianka.Edge.TopicEdge.Infos do
   defp do_info_2(msg, st), do: do_info_2_2(msg, st)
 
   defp do_info_2_2({:restart_hosts, topic}, st),
-    do: {:noreply, Enum.find_value(Map.values(trows(st)), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && Roots.ensure_hosts(st, &1)))}
+    do:
+      {:noreply,
+       Enum.find_value(
+         Map.values(trows(st)),
+         st,
+         &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live &&
+             Roots.ensure_hosts(st, &1))
+       )}
 
   defp do_info_2_2({:restart_root, topic}, st),
-    do: {:noreply, Enum.find_value(Map.values(trows(st)), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1)))}
+    do:
+      {:noreply,
+       Enum.find_value(
+         Map.values(trows(st)),
+         st,
+         &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1))
+       )}
 
   defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Restarts.access_restart(st, sid)}
   defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, Sessions.boundary_hit(st, sid)}
@@ -114,15 +142,25 @@ defmodule Polianka.Edge.TopicEdge.Infos do
     case row(st, sid) do
       %{"status" => "live"} = s ->
         done = st.respec.done
+
         cond do
-          s["access_pending_restart"] == true -> {:noreply, st}
+          s["access_pending_restart"] == true ->
+            {:noreply, st}
+
           # the same mismatch right after a relaunch for it: the compare is wrong, not the sandbox;
           # never loop relaunching a working session
           Map.get(done, sid) == cause ->
-            Logger.warning("edge runtime: #{sid} sandbox still differs after a relaunch (#{cause}); not relaunching again")
+            Logger.warning(
+              "edge runtime: #{sid} sandbox still differs after a relaunch (#{cause}); not relaunching again"
+            )
+
             {:noreply, put_in(st.respec.seen[sid], System.monotonic_time(:millisecond) + 86_400_000)}
+
           true ->
-            Logger.info("edge runtime: #{sid} sandbox is stale (#{cause}); relaunching its daemon at the next tool call")
+            Logger.info(
+              "edge runtime: #{sid} sandbox is stale (#{cause}); relaunching its daemon at the next tool call"
+            )
+
             st = put_in(st.respec.done[sid], cause)
             st = put_in(st.respec.seen[sid], System.monotonic_time(:millisecond))
             # nobody asked for this relaunch: it waits until the session is idle (no turn, no background
@@ -130,7 +168,9 @@ defmodule Polianka.Edge.TopicEdge.Infos do
             st = update(st, sid, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
             {:noreply, Sessions.restart_when_idle(st, sid)}
         end
-      _ -> {:noreply, st}
+
+      _ ->
+        {:noreply, st}
     end
   end
 

@@ -14,7 +14,14 @@ defmodule PoliankaWeb.ResultsLive do
 
     {:ok,
      socket
-     |> assign(tid: tid, tab: tab(Pages.param(params, session, "tab")), load_error: nil, rejecting: nil, flash_msg: nil, page_title: "Results")
+     |> assign(
+       tid: tid,
+       tab: tab(Pages.param(params, session, "tab")),
+       load_error: nil,
+       rejecting: nil,
+       flash_msg: nil,
+       page_title: "Results"
+     )
      |> load()}
   end
 
@@ -25,7 +32,10 @@ defmodule PoliankaWeb.ResultsLive do
   defp load(socket), do: Pages.assign_read(socket, :results, :results, [socket.assigns.tid], [])
 
   def visible(rows, "all"), do: rows
-  def visible(rows, "review"), do: Enum.filter(rows, &(g(&1, :status) in ["proposed", "new", "review", "pending", "needs_review", nil]))
+
+  def visible(rows, "review"),
+    do: Enum.filter(rows, &(g(&1, :status) in ["proposed", "new", "review", "pending", "needs_review", nil]))
+
   def visible(rows, tab), do: Enum.filter(rows, &(g(&1, :status) == tab))
 
   @impl true

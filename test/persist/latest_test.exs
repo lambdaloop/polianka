@@ -23,6 +23,7 @@ defmodule Polianka.Persist.LatestTest do
       spawn(fn ->
         w = Latest.new(file, :test)
         send(parent, {:writer, w})
+
         receive do
           :never -> :ok
         end
@@ -42,6 +43,7 @@ defmodule Polianka.Persist.LatestTest do
       spawn(fn ->
         _ = Latest.new(file, :test)
         send(parent, :ready)
+
         receive do
           :stop -> :ok
         end

@@ -21,7 +21,7 @@ defmodule Polianka.GitLock do
 
   defmodule State do
     @moduledoc false
-    defstruct [ops: %{}, mons: %{}, recovering: %{}]
+    defstruct ops: %{}, mons: %{}, recovering: %{}
   end
 
   require Logger
@@ -68,15 +68,25 @@ defmodule Polianka.GitLock do
 
   defp acquire(id, deadline) do
     cond do
-      :global.set_lock(id, [node()], 0) -> true
-      System.monotonic_time(:millisecond) >= deadline -> false
-      true -> Process.sleep(20); acquire(id, deadline)
+      :global.set_lock(id, [node()], 0) ->
+        true
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(20)
+        acquire(id, deadline)
     end
   end
 
   @doc "`<gitdir>/index.lock` for a checkout (main or linked worktree), or nil."
   def index_lock(dir) do
-    case git_dir(dir), do: (nil -> nil; gd -> Path.join(gd, "index.lock"))
+    case git_dir(dir),
+      do: (
+        nil -> nil
+        gd -> Path.join(gd, "index.lock")
+      )
   end
 
   @doc "The git dir of a checkout: `<dir>/.git` or the `gitdir:` target of a linked worktree."
@@ -343,7 +353,11 @@ defmodule Polianka.GitLock do
     Enum.each(stuck |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), &recover/1)
 
     # 3. recoveries already running
-    wait_until(fn -> not Enum.any?(Map.keys(st.recovering), &Process.alive?/1) end, System.monotonic_time(:millisecond) + g + 1_000)
+    wait_until(
+      fn -> not Enum.any?(Map.keys(st.recovering), &Process.alive?/1) end,
+      System.monotonic_time(:millisecond) + g + 1_000
+    )
+
     :ok
   end
 
@@ -357,9 +371,15 @@ defmodule Polianka.GitLock do
 
   defp wait_until(f, deadline) do
     cond do
-      f.() -> :ok
-      System.monotonic_time(:millisecond) >= deadline -> :timeout
-      true -> Process.sleep(50); wait_until(f, deadline)
+      f.() ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        :timeout
+
+      true ->
+        Process.sleep(50)
+        wait_until(f, deadline)
     end
   end
 end

@@ -12,24 +12,42 @@ defmodule Polianka.FaultTest do
   @store :fault_test_store
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
     dir = Path.join(System.tmp_dir!(), "pe_fault_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
 
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
 
     prev = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs)
-    on_exit(fn -> if prev, do: Application.put_env(:polianka, Polianka.Topic, prev), else: Application.delete_env(:polianka, Polianka.Topic) end)
+
+    Application.put_env(:polianka, Polianka.Topic,
+      store: EventStore,
+      store_name: @store,
+      projection: Polianka.Projection,
+      blobs: Polianka.Blobs
+    )
+
+    on_exit(fn ->
+      if prev,
+        do: Application.put_env(:polianka, Polianka.Topic, prev),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
+
     :ok
   end
 
   setup ctx do
     Counters.reset()
     on_exit(fn -> Application.delete_env(:polianka, :test_disk_writer) end)
-    {:ok, topic: "t_fault_#{ctx.test |> to_string() |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 10)}"}
+
+    {:ok,
+     topic: "t_fault_#{ctx.test |> to_string() |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 10)}"}
   end
 
   defp eventually(f, n \\ 100) do

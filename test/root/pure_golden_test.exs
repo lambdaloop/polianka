@@ -20,13 +20,21 @@ defmodule Polianka.Root.PureGoldenTest do
   end
 
   test "outstanding_work" do
-    got = Enum.map(@inp["outstanding"], &(Outstanding.outstanding_work(&1) |> Map.put(:in_process, Outstanding.in_process_work(&1)) |> j()))
+    got =
+      Enum.map(
+        @inp["outstanding"],
+        &(Outstanding.outstanding_work(&1) |> Map.put(:in_process, Outstanding.in_process_work(&1)) |> j())
+      )
+
     assert got == @exp["outstanding"]
   end
 
   test "idle_gate, relaunch_outcome, release_id_of, age_text" do
     assert Enum.map(@inp["idle_gate"], &j(Stale.idle_gate(&1))) == @exp["idle_gate"]
-    assert Enum.map(@inp["relaunch_outcome"], fn [p, m] -> j(Stale.relaunch_outcome(p, m)) end) == @exp["relaunch_outcome"]
+
+    assert Enum.map(@inp["relaunch_outcome"], fn [p, m] -> j(Stale.relaunch_outcome(p, m)) end) ==
+             @exp["relaunch_outcome"]
+
     assert Enum.map(@inp["release_id"], &Stale.release_id_of/1) == @exp["release_id"]
     assert Enum.map(@inp["age_text"], &Obligations.age_text/1) == @exp["age_text"]
   end
@@ -39,8 +47,21 @@ defmodule Polianka.Root.PureGoldenTest do
         {trace, _} =
           Enum.map_reduce(sc["ticks"], w0, fn t, w ->
             g = t["gate"] || %{"idle" => true, "why" => nil}
-            {d, w} = Stale.tick(w, %{now: t["now"], live: t["live"], auto: sc["auto"] != false, gate: %{idle: g["idle"], why: g["why"]}})
-            {j(%{d: d, stale: Stale.stale?(w, t["now"]), stale_for: Stale.stale_for_ms(w, t["now"]), attempts: w.attempts}), w}
+
+            {d, w} =
+              Stale.tick(w, %{
+                now: t["now"],
+                live: t["live"],
+                auto: sc["auto"] != false,
+                gate: %{idle: g["idle"], why: g["why"]}
+              })
+
+            {j(%{
+               d: d,
+               stale: Stale.stale?(w, t["now"]),
+               stale_for: Stale.stale_for_ms(w, t["now"]),
+               attempts: w.attempts
+             }), w}
           end)
 
         trace

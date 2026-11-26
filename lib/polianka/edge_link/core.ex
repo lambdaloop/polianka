@@ -40,6 +40,7 @@ defmodule Polianka.EdgeLink.Core do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   def register(edge, pid, core \\ __MODULE__), do: call(core, {:register, edge, pid})
+
   @doc """
   `register/3` with what the edge said in its hello: `"host_id"` (its machine) and `"blob_dir"`.
   An edge on core's machine has its blobs read from that dir (`Polianka.Locality.blob_dir/1`).
@@ -47,7 +48,9 @@ defmodule Polianka.EdgeLink.Core do
   def register(edge, pid, core, info), do: call(core, {:register, edge, pid, info})
   def events(edge, items, core \\ __MODULE__), do: call(core, {:events, edge, items})
   @doc "Like `events/3` but returns at once: the `ack` frame arrives at `reply_to` as `{:edge_push, frame}`."
-  def events_async(edge, items, reply_to, core \\ __MODULE__), do: GenServer.cast(core, {:events, edge, items, reply_to})
+  def events_async(edge, items, reply_to, core \\ __MODULE__),
+    do: GenServer.cast(core, {:events, edge, items, reply_to})
+
   def check(edge, f, core \\ __MODULE__), do: call(core, {:check, edge, f})
 
   @doc "Queue a command for `edge`; delivered exactly once, not applied after `ttl_ms`."
@@ -55,6 +58,7 @@ defmodule Polianka.EdgeLink.Core do
   def command_status(idem_key, core \\ __MODULE__), do: call(core, {:command_status, idem_key})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
   def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
+
   def owner(sid, core \\ __MODULE__) do
     case mirror(core) do
       %{store: store} ->
@@ -70,6 +74,7 @@ defmodule Polianka.EdgeLink.Core do
         call(core, {:owner, sid})
     end
   end
+
   @doc "`%{edge => %{up: bool, since: ms}}` for the partition banner (\"ws1 offline since ...\")."
   def edges(core \\ __MODULE__) do
     case mirror(core) do
@@ -139,10 +144,18 @@ defmodule Polianka.EdgeLink.Core do
     with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, CmdLog.frame(cmds)})
   end
 
-  defp broadcast_result(id, done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
+  defp broadcast_result(id, done),
+    do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
 
   defp new_cmd(edge, idem_key, cmd, ttl),
-    do: %{"edge" => edge, "id" => idem_key, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
+    do: %{
+      "edge" => edge,
+      "id" => idem_key,
+      "cmd" => cmd,
+      "created_ms" => now(),
+      "expires_at" => now() + ttl,
+      "status" => "pending"
+    }
 
   @doc """
   Make the blob `sha` available in core: `{:ok, sha}` at once if core has it, otherwise fetch it
@@ -183,8 +196,10 @@ defmodule Polianka.EdgeLink.Core do
             Polianka.Tools.to_res_frame(frame["req_id"], {:error, "core tools unavailable: #{inspect(r, limit: 5)}"})
             |> Map.put("retry", true)
         end
+
       send(reply_to, {:edge_push, res})
     end
+
     Polianka.Bg.start("core tool push", run)
     :ok
   end
@@ -216,7 +231,20 @@ defmodule Polianka.EdgeLink.Core do
   defmodule State do
     @moduledoc false
     @enforce_keys [:store, :blob_opts]
-    defstruct [:store, :blob_opts, :policy, :retry_ms, vsn: 3, seqs: %{}, conns: %{}, status: %{}, blobs: %{}, edge_info: %{}, cmds: %{}, cmd_loaded: []]
+    defstruct [
+      :store,
+      :blob_opts,
+      :policy,
+      :retry_ms,
+      vsn: 3,
+      seqs: %{},
+      conns: %{},
+      status: %{},
+      blobs: %{},
+      edge_info: %{},
+      cmds: %{},
+      cmd_loaded: []
+    ]
   end
 
   @impl true
@@ -236,7 +264,12 @@ defmodule Polianka.EdgeLink.Core do
   def code_change(_old, %State{} = st, _extra), do: {:ok, open_mirror(%{st | vsn: @vsn})}
 
   def code_change(_old, %{} = st, _extra) do
-    old = st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, Polianka.Config.get(:edge_link_retry_ms)) |> Map.put_new(:blob_opts, store: st.store)
+    old =
+      st
+      |> Map.put(:vsn, @vsn)
+      |> Map.put_new(:retry_ms, Polianka.Config.get(:edge_link_retry_ms))
+      |> Map.put_new(:blob_opts, store: st.store)
+
     {:ok, State |> struct(old) |> open_mirror()}
   end
 
@@ -263,13 +296,25 @@ defmodule Polianka.EdgeLink.Core do
          {:ok, last, st} <- last_seq(st, edge),
          {:ok, st} <- ensure_loaded(st, edge) do
       case st.conns[edge] do
-        {old, ref} when old != pid -> Process.demonitor(ref, [:flush]); send(old, :superseded)
-        _ -> :ok
+        {old, ref} when old != pid ->
+          Process.demonitor(ref, [:flush])
+          send(old, :superseded)
+
+        _ ->
+          :ok
       end
+
       ref = Process.monitor(pid)
       info = if is_map(info), do: Map.take(info, ["host_id", "blob_dir"]), else: %{}
       st = Map.update(st, :edge_info, %{edge => info}, &Map.put(&1, edge, info))
-      st = publish(%{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})})
+
+      st =
+        publish(%{
+          st
+          | conns: Map.put(st.conns, edge, {pid, ref}),
+            status: Map.put(st.status, edge, %{up: true, since: now()})
+        })
+
       {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
     else
       {:error, e} ->
@@ -303,10 +348,12 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   defp call_blob_source(sha, st) do
-    r = case EventStore.entity_get(st.store, "blob_src", sha) do
-      %{"edge" => e} -> e
-      _ -> nil
-    end
+    r =
+      case EventStore.entity_get(st.store, "blob_src", sha) do
+        %{"edge" => e} -> e
+        _ -> nil
+      end
+
     {:reply, r, st}
   rescue
     _ -> {:reply, nil, st}
@@ -330,7 +377,9 @@ defmodule Polianka.EdgeLink.Core do
 
   defp call_request_blob(edge, sha, t, from, st) do
     case st.conns[edge] do
-      nil -> {:reply, {:error, {:offline, edge}}, st}
+      nil ->
+        {:reply, {:error, {:offline, edge}}, st}
+
       {pid, _} ->
         ref = Polianka.EdgeLink.Ulid.generate()
         timer = Process.send_after(self(), {:blob_timeout, sha, ref}, t)
@@ -339,6 +388,7 @@ defmodule Polianka.EdgeLink.Core do
           nil -> send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
           dir -> blob_read_local(dir, edge, sha, ref, st.blob_opts)
         end
+
         {:noreply, put_in(st.blobs[sha], %{ref: ref, edge: edge, waiters: [from], timer: timer})}
     end
   end
@@ -351,6 +401,7 @@ defmodule Polianka.EdgeLink.Core do
       {:ok, last, st} ->
         note_blobs(st, edge, items, last)
         {new_last, nacks} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, st)
+
         st =
           if new_last != last do
             :ok = EventStore.meta_put(st.store, "edge_seq:" <> edge, Integer.to_string(new_last))
@@ -358,6 +409,7 @@ defmodule Polianka.EdgeLink.Core do
           else
             st
           end
+
         {{:ok, new_last, nacks}, st}
     end
   rescue
@@ -388,16 +440,20 @@ defmodule Polianka.EdgeLink.Core do
           r =
             with nil <- f["error"] && {:error, {:edge, f["error"]}},
                  {:ok, bytes} <- (is_binary(f["data"]) && Base.decode64(f["data"])) || {:error, :bad_frame},
-                 true <- (:crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)) == sha || {:error, :hash_mismatch} do
+                 true <- :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) == sha || {:error, :hash_mismatch} do
               Polianka.Blobs.put_hashed(sha, bytes, bopts)
             else
               :error -> {:error, :bad_frame}
               e -> e
             end
+
           send(me, {:blob_done, sha, ref, r})
         end)
+
         {:noreply, st}
-      _ -> {:noreply, st}
+
+      _ ->
+        {:noreply, st}
     end
   end
 
@@ -409,8 +465,15 @@ defmodule Polianka.EdgeLink.Core do
   def handle_info({:DOWN, ref, :process, _, _}, st) do
     case Enum.find(st.conns, fn {_, {_, r}} -> r == ref end) do
       {edge, _} ->
-        {:noreply, publish(%{st | conns: Map.delete(st.conns, edge), status: Map.put(st.status, edge, %{up: false, since: now()})})}
-      nil -> {:noreply, st}
+        {:noreply,
+         publish(%{
+           st
+           | conns: Map.delete(st.conns, edge),
+             status: Map.put(st.status, edge, %{up: false, since: now()})
+         })}
+
+      nil ->
+        {:noreply, st}
     end
   end
 
@@ -480,16 +543,20 @@ defmodule Polianka.EdgeLink.Core do
         Process.cancel_timer(t)
         for from <- w, do: GenServer.reply(from, r)
         %{st | blobs: Map.delete(st.blobs, sha)}
-      _ -> st
+
+      _ ->
+        st
     end
   end
 
   # Remember which edge holds each blob its new events reference, so a later reader (blob
   # controller, report figures) knows whom to `fetch_blob/3` from. First reporter wins.
   defp note_blobs(st, edge, items, last) do
-    for %{"seq" => n, "ev" => ev} when is_integer(n) and n > last <- items, sha <- blob_refs(ev, []) |> Enum.uniq(),
+    for %{"seq" => n, "ev" => ev} when is_integer(n) and n > last <- items,
+        sha <- blob_refs(ev, []) |> Enum.uniq(),
         EventStore.entity_get(st.store, "blob_src", sha) == nil,
         do: EventStore.entity_put(st.store, "blob_src", sha, "edge:" <> edge, %{"edge" => edge, "at" => now()})
+
     :ok
   rescue
     e -> Logger.warning("edge #{edge}: blob refs not recorded: #{Exception.message(e)}")
@@ -497,9 +564,11 @@ defmodule Polianka.EdgeLink.Core do
 
   defp blob_refs(%{"sha256" => sha, "size" => n} = m, acc) when is_binary(sha) and is_integer(n),
     do: blob_refs(Map.drop(m, ["sha256"]), [sha | acc])
+
   # attachments (report figures, post files) reference their upload as `"blob" => "sha256:<hex>"`
   defp blob_refs(%{"blob" => "sha256:" <> sha} = m, acc) when byte_size(sha) == 64,
     do: blob_refs(Map.delete(m, "blob"), [sha | acc])
+
   defp blob_refs(m, acc) when is_map(m), do: Enum.reduce(Map.values(m), acc, &blob_refs/2)
   defp blob_refs(l, acc) when is_list(l), do: Enum.reduce(l, acc, &blob_refs/2)
   defp blob_refs(_, acc), do: acc
@@ -520,9 +589,14 @@ defmodule Polianka.EdgeLink.Core do
   defp plan([%{"seq" => n, "sid" => sid, "topic" => topic, "ev" => ev} | rest], edge, pos, ops, st)
        when n == pos + 1 and is_binary(sid) and is_binary(topic) and is_map(ev) do
     owner = owner_of(st, sid)
+
     cond do
-      owner == nil and set_owner(st, sid, edge) != :ok -> Enum.reverse(ops)
-      owner not in [nil, edge] -> plan(rest, edge, n, [{:nack, n, "not_owner"} | ops], st)
+      owner == nil and set_owner(st, sid, edge) != :ok ->
+        Enum.reverse(ops)
+
+      owner not in [nil, edge] ->
+        plan(rest, edge, n, [{:nack, n, "not_owner"} | ops], st)
+
       true ->
         ev = Map.put_new(ev, "node", edge)
         ev = if is_map(ev["payload"]), do: update_in(ev["payload"], &Map.put_new(&1, "sid", sid)), else: ev
@@ -543,10 +617,12 @@ defmodule Polianka.EdgeLink.Core do
 
   defp run_ops([{:append, _, topic, _} | _] = ops, edge, last, nacks, st) do
     {run, rest} = Enum.split_while(ops, &match?({:append, _, ^topic, _}, &1))
+
     case append_run(st, topic, run) do
       {:ok, run_nacks} ->
         {:append, n, _, _} = List.last(run)
         run_ops(rest, edge, n, Enum.reverse(run_nacks, nacks), st)
+
       {:error, n_ok, run_nacks, e} ->
         Logger.warning("edge #{edge} after seq #{n_ok || last}: store #{inspect(e)}, holding")
         {n_ok || last, Enum.reverse(Enum.reverse(run_nacks, nacks))}
@@ -555,12 +631,23 @@ defmodule Polianka.EdgeLink.Core do
 
   defp append_run(st, topic, run) do
     evs = Enum.map(run, &elem(&1, 3))
+
     case EventStore.append(st.store, topic, evs) do
-      {:ok, _} -> Polianka.Latency.mark(:commit, evs); project(st, topic, evs); note_results(topic, evs); {:ok, []}
+      {:ok, _} ->
+        Polianka.Latency.mark(:commit, evs)
+        project(st, topic, evs)
+        note_results(topic, evs)
+        {:ok, []}
+
       # one bad event fails the whole call: retry the run one by one to nack just that one
-      {:error, :bad_event} when length(run) > 1 -> append_each(st, topic, run, nil, [])
-      {:error, :bad_event} -> {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}
-      {:error, e} -> {:error, nil, [], e}
+      {:error, :bad_event} when length(run) > 1 ->
+        append_each(st, topic, run, nil, [])
+
+      {:error, :bad_event} ->
+        {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}
+
+      {:error, e} ->
+        {:error, nil, [], e}
     end
   end
 
@@ -578,9 +665,16 @@ defmodule Polianka.EdgeLink.Core do
 
   defp append_each(st, topic, [{:append, n, _, ev} | rest], n_ok, nacks) do
     case EventStore.append(st.store, topic, [ev]) do
-      {:ok, _} -> project(st, topic, [ev]); note_results(topic, [ev]); append_each(st, topic, rest, n, nacks)
-      {:error, :bad_event} -> append_each(st, topic, rest, n, [%{"seq" => n, "reason" => "bad_event"} | nacks])
-      {:error, e} -> {:error, n_ok, Enum.reverse(nacks), e}
+      {:ok, _} ->
+        project(st, topic, [ev])
+        note_results(topic, [ev])
+        append_each(st, topic, rest, n, nacks)
+
+      {:error, :bad_event} ->
+        append_each(st, topic, rest, n, [%{"seq" => n, "reason" => "bad_event"} | nacks])
+
+      {:error, e} ->
+        {:error, n_ok, Enum.reverse(nacks), e}
     end
   end
 
@@ -588,21 +682,35 @@ defmodule Polianka.EdgeLink.Core do
   # :starting, store down) must never become a cached 0 that wedges the link on a gap.
   defp last_seq(st, edge) do
     case st.seqs do
-      %{^edge => n} -> {:ok, n, st}
+      %{^edge => n} ->
+        {:ok, n, st}
+
       _ ->
         case EventStore.meta_get(st.store, "edge_seq:" <> edge) do
-          {:ok, v} when is_binary(v) -> n = String.to_integer(v); {:ok, n, %{st | seqs: Map.put(st.seqs, edge, n)}}
-          {:ok, nil} -> {:ok, 0, %{st | seqs: Map.put(st.seqs, edge, 0)}}
-          {:error, e} -> {:error, e}
-          other -> {:error, other}
+          {:ok, v} when is_binary(v) ->
+            n = String.to_integer(v)
+            {:ok, n, %{st | seqs: Map.put(st.seqs, edge, n)}}
+
+          {:ok, nil} ->
+            {:ok, 0, %{st | seqs: Map.put(st.seqs, edge, 0)}}
+
+          {:error, e} ->
+            {:error, e}
+
+          other ->
+            {:error, other}
         end
     end
   end
 
   defp load_policy(st) do
     case EventStore.meta_get(st.store, "edge_policy", 5_000) do
-      {:ok, v} when is_binary(v) -> %{st | policy: JSON.decode!(v), retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
-      {:ok, nil} -> %{st | policy: %{}, retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
+      {:ok, v} when is_binary(v) ->
+        %{st | policy: JSON.decode!(v), retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
+
+      {:ok, nil} ->
+        %{st | policy: %{}, retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
+
       e ->
         Logger.warning("edge link: policy unavailable (#{inspect(e)}), retrying in #{st.retry_ms} ms")
         Process.send_after(self(), :load_policy, st.retry_ms)
@@ -619,7 +727,10 @@ defmodule Polianka.EdgeLink.Core do
       err -> raise MatchError, term: err
     end
   end
-  defp set_owner(st, sid, edge), do: EventStore.entity_put(st.store, "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => now()}) |> ok()
+
+  defp set_owner(st, sid, edge),
+    do: EventStore.entity_put(st.store, "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => now()}) |> ok()
+
   defp ok({:ok, _}), do: :ok
   defp ok(o), do: o
 

@@ -9,7 +9,8 @@ defmodule PoliankaWeb.Read.MessageStatus do
     q = if opts[:ids], do: %{"node" => nid, "ids" => opts[:ids]}, else: %{"node" => nid}
 
     with {:ok, tid} <- Read.topic_of(nid, t),
-         {:ok, %{"message_status" => rows}} <- Read.safe_call(fn -> Polianka.Topic.call(tid, {:query, "message_status", q}, t) end) do
+         {:ok, %{"message_status" => rows}} <-
+           Read.safe_call(fn -> Polianka.Topic.call(tid, {:query, "message_status", q}, t) end) do
       {:ok, rows}
     end
   end

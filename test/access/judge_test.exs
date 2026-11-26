@@ -11,7 +11,15 @@ defmodule Polianka.Access.JudgeTest do
   # a session whose enforced record writes the repo `pe` and its own worktree dir (cases 1, 2, 4, 11, 21)
   defp rec(dir, o \\ %{}) do
     Map.merge(
-      Access.from_declared(%{"write" => [Path.join(dir, "pe"), Path.join(dir, "pi/dev/worktrees")], "commit" => true, "network" => "hub-only"}, dir, dir),
+      Access.from_declared(
+        %{
+          "write" => [Path.join(dir, "pe"), Path.join(dir, "pi/dev/worktrees")],
+          "commit" => true,
+          "network" => "hub-only"
+        },
+        dir,
+        dir
+      ),
       o
     )
   end
@@ -48,8 +56,23 @@ defmodule Polianka.Access.JudgeTest do
 
   test "what the record lacks is still missing: outside paths, commit, network, jobs", %{tmp_dir: d} do
     r = %{rec(d) | "commit" => false}
-    m = Judge.missing(r, %{"write" => ["/etc/x"], "commit" => true, "network" => "on", "jobs" => true, "job_hosts" => ["login2"]}, d)
-    assert m == %{"write" => ["/etc/x"], "data_write" => [], "job_hosts" => ["login2"], "commit" => true, "jobs" => true, "network" => "on"}
+
+    m =
+      Judge.missing(
+        r,
+        %{"write" => ["/etc/x"], "commit" => true, "network" => "on", "jobs" => true, "job_hosts" => ["login2"]},
+        d
+      )
+
+    assert m == %{
+             "write" => ["/etc/x"],
+             "data_write" => [],
+             "job_hosts" => ["login2"],
+             "commit" => true,
+             "jobs" => true,
+             "network" => "on"
+           }
+
     refute Judge.covered?(m)
     # network hub-only is not enough for on, but is enough for hub-only
     assert Judge.missing(rec(d), %{"network" => "hub-only"}, d)["network"] == nil
@@ -66,7 +89,15 @@ defmodule Polianka.Access.JudgeTest do
   test "the declared access also counts (a listed entry is covered before the sandbox restarts)", %{tmp_dir: d} do
     r = Access.none()
     cur = %{"write" => ["/x/y"], "commit" => true, "job_hosts" => ["login2"], "network" => "on"}
-    m = Judge.missing(r, %{"write" => ["/x/y"], "commit" => true, "job_hosts" => ["login2"], "network" => "hub-only"}, d, cur)
+
+    m =
+      Judge.missing(
+        r,
+        %{"write" => ["/x/y"], "commit" => true, "job_hosts" => ["login2"], "network" => "hub-only"},
+        d,
+        cur
+      )
+
     assert Judge.covered?(m)
   end
 

@@ -139,18 +139,29 @@ defmodule Polianka.Projection.Core do
   defp session?(st, id), do: id != nil and Db.exists?(st, "sessions", id)
 
   def audit(st, ev, vals) do
-    Db.insert_ignore!(st, "audit_rows", Map.merge(%{"event_rowid" => ev["rowid"], "topic" => ev["topic"], "ts" => ev["ts"]}, vals))
+    Db.insert_ignore!(
+      st,
+      "audit_rows",
+      Map.merge(%{"event_rowid" => ev["rowid"], "topic" => ev["topic"], "ts" => ev["ts"]}, vals)
+    )
   end
 
   defp resolve_node_items(st, node, type, pred, reason, at) do
     st
-    |> Db.where("inbox_items", fn i -> i["node"] == node and i["source_type"] == type and i["state"] == "open" and pred.(i) end)
+    |> Db.where("inbox_items", fn i ->
+      i["node"] == node and i["source_type"] == type and i["state"] == "open" and pred.(i)
+    end)
     |> Enum.sort_by(& &1["id"])
-    |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, type, it["source_id"], "auto_resolved", "source", reason, at) end)
+    |> Enum.reduce(st, fn it, st ->
+      Inbox.resolve_item(st, type, it["source_id"], "auto_resolved", "source", reason, at)
+    end)
   end
 
   defp ungrouped(i), do: i["group_key"] == nil
-  def resolve_turn_errors(st, node, reason, at), do: resolve_node_items(st, node, "turn_error", &ungrouped/1, reason, at)
+
+  def resolve_turn_errors(st, node, reason, at),
+    do: resolve_node_items(st, node, "turn_error", &ungrouped/1, reason, at)
+
   def close_reports(st, node, reason, at), do: resolve_node_items(st, node, "report", fn _ -> true end, reason, at)
 
   # ------------------------------------------------------------- reducers
@@ -187,7 +198,11 @@ defmodule Polianka.Projection.Core do
   end
 
   defp store_topic(st, nil, new, t, _p, at) do
-    Db.replace(st, "topics", Map.merge(new, %{"created_at" => por(t["created_at"], at), "archived" => 0, "ext_stale_since" => nil}))
+    Db.replace(
+      st,
+      "topics",
+      Map.merge(new, %{"created_at" => por(t["created_at"], at), "archived" => 0, "ext_stale_since" => nil})
+    )
   end
 
   defp store_topic(st, old, new, _t, p, _at) do
@@ -237,7 +252,13 @@ defmodule Polianka.Projection.Core do
         st
 
       true ->
-        st = Db.update(st, "topics", tid, %{"online" => 0, "offline_reason" => g(ev["payload"], "reason"), "updated_at" => at})
+        st =
+          Db.update(st, "topics", tid, %{
+            "online" => 0,
+            "offline_reason" => g(ev["payload"], "reason"),
+            "updated_at" => at
+          })
+
         nodes = st |> Db.where("sessions", &(&1["topic"] == tid)) |> Enum.map(& &1["id"])
         st = Enum.reduce(nodes, st, &close_open_interval(&2, &1, at))
 
@@ -326,8 +347,23 @@ defmodule Polianka.Projection.Core do
     {st, cur} =
       case Db.get(st, "sessions", node) do
         nil ->
-          st = upsert_session(st, %{"id" => node, "name" => node, "depth" => 1, "kind" => "pi", "status" => por(p["status"], "idle")}, ev["topic"], at)
-          {st, %{"status" => nil, "cost_usd" => 0, "status_detail" => nil, "context_tokens" => nil, "compactions" => nil, "pending_inputs_count" => nil}}
+          st =
+            upsert_session(
+              st,
+              %{"id" => node, "name" => node, "depth" => 1, "kind" => "pi", "status" => por(p["status"], "idle")},
+              ev["topic"],
+              at
+            )
+
+          {st,
+           %{
+             "status" => nil,
+             "cost_usd" => 0,
+             "status_detail" => nil,
+             "context_tokens" => nil,
+             "compactions" => nil,
+             "pending_inputs_count" => nil
+           }}
 
         r ->
           {st, r}
@@ -345,7 +381,9 @@ defmodule Polianka.Projection.Core do
     f = Map.take(p, @status_keys)
     # a complete session stays complete: the host's turn-end idle (or the stop that finalizes it) can land
     # after session.completed; only real work (a reopen's working) moves it on. Board fields still apply.
-    f = if cur["status"] == "complete" and p["status"] != "working", do: Map.drop(f, ["status", "status_detail"]), else: f
+    f =
+      if cur["status"] == "complete" and p["status"] != "working", do: Map.drop(f, ["status", "status_detail"]), else: f
+
     f = if truthy?(p["sandbox_state"]), do: Map.put(f, "sandbox_state", p["sandbox_state"]), else: f
 
     f =
@@ -358,8 +396,16 @@ defmodule Polianka.Projection.Core do
 
     f = if is_map(p["access"]), do: Map.put(f, "access", p["access"]), else: f
     f = coerce_enums(f)
-    f = Enum.reduce(["model", "thinking"], f, fn k, f -> if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f end)
-    f = if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))), do: Map.put(f, "last_activity_at", at), else: f
+
+    f =
+      Enum.reduce(["model", "thinking"], f, fn k, f ->
+        if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f
+      end)
+
+    f =
+      if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))),
+        do: Map.put(f, "last_activity_at", at),
+        else: f
 
     # declared done (hub_status done: true): the whole task is finished and only Lili's complete is left.
     # A new turn (the session's own turn-start status) clears it; so does false. A complete session never carries it.
@@ -376,9 +422,14 @@ defmodule Polianka.Projection.Core do
 
     st =
       case new do
-        "working" -> st |> close_reports(node, "session resumed", at) |> resolve_turn_errors(node, "session continued", at)
-        "stopped" -> resolve_turn_errors(st, node, "session stopped", at)
-        _ -> st
+        "working" ->
+          st |> close_reports(node, "session resumed", at) |> resolve_turn_errors(node, "session continued", at)
+
+        "stopped" ->
+          resolve_turn_errors(st, node, "session stopped", at)
+
+        _ ->
+          st
       end
 
     case g(Db.get(st, "sessions", node), "parent") do
@@ -408,7 +459,14 @@ defmodule Polianka.Projection.Core do
 
       true ->
         s = if ev["type"] == "session.paused", do: "paused", else: "stopped"
-        st = Db.update(st, "sessions", node, %{"status" => s, "status_reason" => ev["payload"]["reason"], "updated_at" => at})
+
+        st =
+          Db.update(st, "sessions", node, %{
+            "status" => s,
+            "status_reason" => ev["payload"]["reason"],
+            "updated_at" => at
+          })
+
         st = open_interval(st, node, s, at)
         if s == "stopped", do: resolve_turn_errors(st, node, "session stopped", at), else: st
     end
@@ -418,7 +476,9 @@ defmodule Polianka.Projection.Core do
     st
     |> Db.where("inbox_items", &(&1["node"] == node and &1["state"] == "open"))
     |> Enum.sort_by(& &1["id"])
-    |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, it["source_type"], it["source_id"], "auto_resolved", "source", reason, at) end)
+    |> Enum.reduce(st, fn it, st ->
+      Inbox.resolve_item(st, it["source_type"], it["source_id"], "auto_resolved", "source", reason, at)
+    end)
   end
 
   def completed(st, ev) do
@@ -512,7 +572,9 @@ defmodule Polianka.Projection.Core do
     n = String.length(tk)
 
     takeaway =
-      if tk != "", do: "#{name} is blocked: #{String.slice(tk, 0, 160)}#{if n > 160, do: "…", else: ""}", else: "#{name} is blocked"
+      if tk != "",
+        do: "#{name} is blocked: #{String.slice(tk, 0, 160)}#{if n > 160, do: "…", else: ""}",
+        else: "#{name} is blocked"
 
     {st, _} =
       Inbox.create_item(st, ev,
@@ -538,7 +600,12 @@ defmodule Polianka.Projection.Core do
     if node == nil do
       st
     else
-      st = Db.update(st, "sessions", node, %{"last_turn_outcome" => p["outcome"], "last_turn_at" => ev["ts"], "last_activity_at" => at})
+      st =
+        Db.update(st, "sessions", node, %{
+          "last_turn_outcome" => p["outcome"],
+          "last_turn_at" => ev["ts"],
+          "last_activity_at" => at
+        })
 
       if p["outcome"] in ["errored", "aborted"] do
         st
@@ -562,7 +629,11 @@ defmodule Polianka.Projection.Core do
     topic = ev["topic"]
 
     exists =
-      Db.first(st, "inbox_items", &(&1["topic"] == topic and &1["source_type"] == "turn_error" and &1["state"] == "open" and &1["group_key"] == gk))
+      Db.first(
+        st,
+        "inbox_items",
+        &(&1["topic"] == topic and &1["source_type"] == "turn_error" and &1["state"] == "open" and &1["group_key"] == gk)
+      )
 
     st = if exists, do: st, else: retry_item(st, ev, p, gk)
     Inbox.refresh_retry_groups(st, topic, at)
@@ -580,7 +651,11 @@ defmodule Polianka.Projection.Core do
         tier: if(soon, do: "soon", else: "now"),
         protected: false,
         rule: if(soon, do: "floor:B.retrying", else: "floor:B.retry_stopped"),
-        reason: if(soon, do: "a transient error; the session is being resumed automatically", else: "automatic retries have stopped"),
+        reason:
+          if(soon,
+            do: "a transient error; the session is being resumed automatically",
+            else: "automatic retries have stopped"
+          ),
         node: ev["node"],
         group_key: gk
       )
@@ -612,9 +687,14 @@ defmodule Polianka.Projection.Core do
 
   def input_received(st, ev) do
     node = por(ev["payload"]["node"], ev["node"])
+
     if truthy?(node) and ev["payload"]["actor"] == "human" do
       # Lili wrote to it: a declared-done flag no longer holds
-      st = if g(Db.get(st, "sessions", node), "declared_done_at"), do: Db.update(st, "sessions", node, %{"declared_done_at" => nil}), else: st
+      st =
+        if g(Db.get(st, "sessions", node), "declared_done_at"),
+          do: Db.update(st, "sessions", node, %{"declared_done_at" => nil}),
+          else: st
+
       close_reports(st, node, "answered", ev["received_at"])
     else
       st
@@ -623,7 +703,10 @@ defmodule Polianka.Projection.Core do
 
   def presence_changed(st, ev) do
     p = ev["payload"]
-    if p["node"] == nil and p["state"] in ["present", "away"], do: Db.update(st, "topics", ev["topic"], %{"presence" => p["state"]}), else: st
+
+    if p["node"] == nil and p["state"] in ["present", "away"],
+      do: Db.update(st, "topics", ev["topic"], %{"presence" => p["state"]}),
+      else: st
   end
 
   defdelegate post_created(st, ev), to: Polianka.Projection.Posts

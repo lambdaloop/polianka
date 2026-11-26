@@ -60,8 +60,10 @@ defmodule Polianka.Access.Judge do
   end
 
   @doc "Is nothing of `add` missing?"
-  def covered?(m), do: (m["write"] || []) == [] and (m["data_write"] || []) == [] and (m["job_hosts"] || []) == [] and
-                      m["commit"] != true and m["jobs"] != true and m["network"] == nil
+  def covered?(m),
+    do:
+      (m["write"] || []) == [] and (m["data_write"] || []) == [] and (m["job_hosts"] || []) == [] and
+        m["commit"] != true and m["jobs"] != true and m["network"] == nil
 
   @doc "One plain line per requested entry saying why the record already allows it."
   def explain(rec, add, cwd) do

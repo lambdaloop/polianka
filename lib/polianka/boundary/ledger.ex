@@ -38,7 +38,13 @@ defmodule Polianka.Boundary.Ledger do
   when present. Reads a bare string, a legacy `[text, done]` pair or `[text]`, and an item map.
   """
   @spec parse_done_when(term()) :: {:ok, %{required(String.t()) => term()}} | {:error, error()}
-  def parse_done_when([t, d | _]), do: with({:ok, text} <- raw_text(t), do: {:ok, %{"text" => text, "state" => if(d in [nil, false, 0], do: "open", else: "done")}})
+  def parse_done_when([t, d | _]),
+    do:
+      with(
+        {:ok, text} <- raw_text(t),
+        do: {:ok, %{"text" => text, "state" => if(d in [nil, false, 0], do: "open", else: "done")}}
+      )
+
   def parse_done_when([t]), do: with({:ok, text} <- raw_text(t), do: {:ok, %{"text" => text, "state" => "open"}})
 
   def parse_done_when(%{} = m) when not is_struct(m) do

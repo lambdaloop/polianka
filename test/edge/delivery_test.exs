@@ -12,8 +12,11 @@ defmodule Polianka.Edge.DeliveryTest do
     # like Session.Server: down -> exit :noproc; a cmd id is taken once
     def send(a, {cid, msg}) do
       unless Agent.get(a, & &1.up), do: exit({:noproc, {:gen_statem, :call, [:x]}})
+
       Agent.get_and_update(a, fn s ->
-        if MapSet.member?(s.seen, cid), do: {:ok, s}, else: {:ok, %{s | got: [msg | s.got], seen: MapSet.put(s.seen, cid)}}
+        if MapSet.member?(s.seen, cid),
+          do: {:ok, s},
+          else: {:ok, %{s | got: [msg | s.got], seen: MapSet.put(s.seen, cid)}}
       end)
     end
   end
@@ -26,7 +29,17 @@ defmodule Polianka.Edge.DeliveryTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    _ = Stream.repeatedly(f) |> Enum.find(fn v -> v || (Process.sleep(10); System.monotonic_time(:millisecond) > deadline) end)
+
+    _ =
+      Stream.repeatedly(f)
+      |> Enum.find(fn v ->
+        v ||
+          (
+            Process.sleep(10)
+            System.monotonic_time(:millisecond) > deadline
+          )
+      end)
+
     f.() || flunk("timed out")
   end
 
@@ -42,7 +55,14 @@ defmodule Polianka.Edge.DeliveryTest do
   test "{:error, :errored} is retried, other errors give up and do not block the next message", %{a: a, sid: sid} do
     me = self()
     n = :counters.new(1, [])
-    Delivery.deliver(sid, fn -> :counters.add(n, 1, 1); if :counters.get(n, 1) < 3, do: {:error, :errored}, else: Sink.send(a, {"c1", "one"}) end, base_ms: 1)
+
+    Delivery.deliver(
+      sid,
+      fn ->
+        :counters.add(n, 1, 1)
+        if :counters.get(n, 1) < 3, do: {:error, :errored}, else: Sink.send(a, {"c1", "one"})
+      end, base_ms: 1)
+
     Delivery.deliver(sid, fn -> {:error, :bad_request} end, on_fail: fn r -> send(me, {:failed, r}) end)
     Delivery.deliver(sid, fn -> Sink.send(a, {"c3", "three"}) end)
     assert_receive {:failed, "dead after 1 attempts: bad_request"}, 2_000
@@ -50,13 +70,23 @@ defmodule Polianka.Edge.DeliveryTest do
   end
 
   test "stress: 300 messages across server outages arrive exactly once, in order", %{a: a, sid: sid} do
-    flapper = spawn(fn -> Enum.each(1..12, fn i -> Process.sleep(7); Sink.set_up(a, rem(i, 2) == 0) end); Sink.set_up(a, true) end)
+    flapper =
+      spawn(fn ->
+        Enum.each(1..12, fn i ->
+          Process.sleep(7)
+          Sink.set_up(a, rem(i, 2) == 0)
+        end)
+
+        Sink.set_up(a, true)
+      end)
+
     for i <- 1..300 do
       # a flaky caller re-sends some commands (a host that died before answering): dedup by cmd id
       Delivery.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
       if rem(i, 50) == 0, do: Delivery.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
       if rem(i, 25) == 0, do: Process.sleep(3)
     end
+
     ref = Process.monitor(flapper)
     assert_receive {:DOWN, ^ref, _, _, _}, 2_000
     wait(fn -> length(Sink.got(a)) == 300 end, 10_000)

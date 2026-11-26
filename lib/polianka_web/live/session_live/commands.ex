@@ -33,17 +33,30 @@ defmodule PoliankaWeb.SessionLive.Commands do
   # a several-question card: answers[qid][option | options[] | text]; blank questions are left out (skipped when the card allows)
   defp answers(aid, raw, p, socket) do
     answers = for {qid, v} <- raw, v = Model.clean_answer(v), into: %{}, do: {qid, v}
-    idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+
+    idem =
+      "ask:" <>
+        aid <>
+        ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+
     send_answer(socket, aid, %{"answers" => answers}, idem, p)
   end
 
   defp send_answer(socket, aid, body, idem, p) do
     node = Model.present(p["node"]) || socket.assigns.nid
-    opts = [idem_key: idem, node: node] ++ List.wrap(if t = Model.present(p["topic"]) || Model.topic_id(socket.assigns.node), do: {:topic, t})
+
+    opts =
+      [idem_key: idem, node: node] ++
+        List.wrap(if t = Model.present(p["topic"]) || Model.topic_id(socket.assigns.node), do: {:topic, t})
 
     case Data.act(:answer_ask, [aid, body, opts]) do
       {:ok, _} ->
-        asks = Enum.map(socket.assigns.asks, &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, "answered"), else: &1))
+        asks =
+          Enum.map(
+            socket.assigns.asks,
+            &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, "answered"), else: &1)
+          )
+
         assign(socket, asks: asks)
 
       {:error, r} ->
@@ -70,7 +83,11 @@ defmodule PoliankaWeb.SessionLive.Commands do
   defp unsup_grant(w, socket) do
     tid = Model.topic_id(socket.assigns.node)
 
-    case Data.act(:allow_all_actions, [tid, w, [idem_key: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]]) do
+    case Data.act(:allow_all_actions, [
+           tid,
+           w,
+           [idem_key: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]
+         ]) do
       {:error, r} -> Pending.err(socket, "Grant not created (#{Model.fmt(r)}).")
       _ -> socket |> assign(send_error: nil) |> put_flash(:info, "Manager may run actions without asking (#{w}).")
     end

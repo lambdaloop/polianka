@@ -46,19 +46,25 @@ defmodule Polianka.Session.Server do
   # counted by its budget) instead of taking the node down
   @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
 
-
   # ------------------------------------------------------------ API
 
   def child_spec(opts),
     do: %{id: :server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
 
-  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, hibernate_after: Polianka.Config.get(:hibernate_after_ms))
+  def start_link(opts),
+    do:
+      :gen_statem.start_link(via(opts[:id]), __MODULE__, opts,
+        hibernate_after: Polianka.Config.get(:hibernate_after_ms)
+      )
+
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
   defdelegate submit(id, cmd), to: Polianka.Session.Submit
 
-  def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+  def send_message(id, text),
+    do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
   def send_message(id, text, opts) when is_binary(text) do
     msg = %{"text" => text}
@@ -66,11 +72,15 @@ defmodule Polianka.Session.Server do
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
     msg = Msg.put_images(msg, opts[:images]) |> Msg.stamp_human()
-    msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
+
+    msg =
+      if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
+
     msg = if opts[:after_turn], do: Map.put(msg, "after_turn", true), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
+
   def answer(id, text), do: timed(id, :answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
 
   @doc """
@@ -81,7 +91,8 @@ defmodule Polianka.Session.Server do
   def answer(id, text, ref), do: timed(id, :answer, fn -> :gen_statem.call(via(id), {:answer, text, ref}, 5_000) end)
 
   @doc false
-  def ask_card_id(key), do: "aq-" <> (:crypto.hash(:sha256, key) |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 16))
+  def ask_card_id(key),
+    do: "aq-" <> (:crypto.hash(:sha256, key) |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 16))
 
   @doc """
   Check now whether the configured jcode binary changed (§8). The daemon is
@@ -94,12 +105,17 @@ defmodule Polianka.Session.Server do
   # turn-path calls report their duration for Polianka.SlowLog (> 1 s is logged)
   defp timed(id, call, f) do
     t0 = System.monotonic_time(:millisecond)
+
     try do
       f.()
     after
-      :telemetry.execute([:polianka, :turn_call], %{ms: System.monotonic_time(:millisecond) - t0}, %{call: call, session: id})
+      :telemetry.execute([:polianka, :turn_call], %{ms: System.monotonic_time(:millisecond) - t0}, %{
+        call: call,
+        session: id
+      })
     end
   end
+
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
 
   @doc """
@@ -115,6 +131,7 @@ defmodule Polianka.Session.Server do
     :exit, {:timeout, _} -> {:ok, :starting}
     :exit, {why, _} -> {:error, "session stopped while starting: #{Retry.short_reason(why)}"}
   end
+
   def info(id, timeout \\ 5_000), do: :gen_statem.call(via(id), :info, timeout)
   @doc "Send a raw jcode request for this session (`%{req: \"cancel\"}`, `set_model`, `soft_interrupt`, ...)."
   def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
@@ -126,15 +143,20 @@ defmodule Polianka.Session.Server do
   """
   def call(id, body, timeout \\ 3_000) do
     ref = make_ref()
+
     case :gen_statem.call(via(id), {:jcall, body, ref}, 5_000) do
       :ok ->
         receive do
           {:jcall_reply, ^ref, %{"ev" => "error"} = f} -> {:error, f["message"] || f["code"] || "error"}
           {:jcall_reply, ^ref, f} -> {:ok, f}
         after
-          timeout -> :gen_statem.cast(via(id), {:jcall_drop, ref}); {:error, :timeout}
+          timeout ->
+            :gen_statem.cast(via(id), {:jcall_drop, ref})
+            {:error, :timeout}
         end
-      other -> other
+
+      other ->
+        other
     end
   catch
     :exit, e -> {:error, {:unavailable, e}}
@@ -182,10 +204,14 @@ defmodule Polianka.Session.Server do
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
     msg = Msg.put_images(msg, opts[:images]) |> Msg.stamp_human()
-    msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
+
+    msg =
+      if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
+
     msg = if map_size(msg) == 1, do: text, else: msg
     :gen_statem.call(via(id), {:steer, msg}, 15_000)
   end
+
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
   @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
@@ -203,8 +229,11 @@ defmodule Polianka.Session.Server do
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
   def owner_token(home) do
     f = Path.join(home, "polianka-owner-token")
+
     case Fs.read(f) do
-      {:ok, t} when byte_size(t) == 32 -> t
+      {:ok, t} when byte_size(t) == 32 ->
+        t
+
       _ ->
         t = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false) |> binary_part(0, 32)
         Fs.mkdir_p!(home)
@@ -230,23 +259,43 @@ defmodule Polianka.Session.Server do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
-    Process.flag(:max_heap_size, %{size: opts[:max_heap_words] || max_heap_words(opts[:role]), kill: true, error_logger: true})
+
+    Process.flag(:max_heap_size, %{
+      size: opts[:max_heap_words] || max_heap_words(opts[:role]),
+      kill: true,
+      error_logger: true
+    })
+
     d = %Data{
-      id: opts[:id], home: opts[:home], run: opts[:run], cwd: opts[:cwd], jcode_bin: opts[:jcode_bin],
-      policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
-      conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
-      topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
-      role: opts[:role], tool_ctx: opts[:tool_ctx], adopted: opts[:adopted] == true,
+      id: opts[:id],
+      home: opts[:home],
+      run: opts[:run],
+      cwd: opts[:cwd],
+      jcode_bin: opts[:jcode_bin],
+      policy: opts[:policy] || %{},
+      git: opts[:git] || "git",
+      client: opts[:client],
+      conn: opts[:conn] || conn_name(opts[:id]),
+      connect_ms: opts[:connect_ms] || @connect_ms,
+      topic: opts[:topic] || opts[:id],
+      link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
+      role: opts[:role],
+      tool_ctx: opts[:tool_ctx],
+      adopted: opts[:adopted] == true,
       sandbox: Connect.sandbox_input(opts),
       bin_check_ms: opts[:bin_check_ms] || Polianka.Config.get(:jcode_bin_check_ms)
     }
+
     d = Persist.recover(d)
     Budget.started(d.id, self(), :server)
+
     case Budget.check(d.id) do
       # recent failures (e.g. a daemon that drops the socket right after
       # adopt): back off before reconnecting, so the budget is spent over
       # seconds, not in a tight loop
-      :ok -> {:ok, :connecting, %{d | backoff_ms: Retry.backoff(length(Budget.failures(d.id)))}}
+      :ok ->
+        {:ok, :connecting, %{d | backoff_ms: Retry.backoff(length(Budget.failures(d.id)))}}
+
       :exhausted ->
         Logger.error("session #{d.id}: #{Budget.max()} failures in #{Budget.window_s()} s, errored")
         {:ok, :errored, %{d | why: :restart_budget}}
@@ -336,19 +385,36 @@ defmodule Polianka.Session.Server do
     # the connect task is async_nolink: without this a stopped server leaves it running, still
     # holding the H.ensure lock/lease the next server for this session waits on
     case d do
-      %{task: %Task{pid: pid}} when is_pid(pid) -> (try do Task.Supervisor.terminate_child(Polianka.Tasks, pid) catch :exit, _ -> :ok end)
-      _ -> :ok
+      %{task: %Task{pid: pid}} when is_pid(pid) ->
+        try do
+          Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+        catch
+          :exit, _ -> :ok
+        end
+
+      _ ->
+        :ok
     end
+
     if d.jsid do
       # C40: what was cut off, for the resume note after a restart
-      d = if st in [:working, :waiting_ask] do
-            {cid, t} = Enum.at(Map.to_list(d.tool_in), -1) || {nil, %{name: nil}}
-            Map.put(d, :interrupted, %{"mid_turn" => true, "tool" => t.name, "tool_call_id" => cid, "since" => iso(System.os_time(:millisecond))})
-          else
-            d
-          end
+      d =
+        if st in [:working, :waiting_ask] do
+          {cid, t} = Enum.at(Map.to_list(d.tool_in), -1) || {nil, %{name: nil}}
+
+          Map.put(d, :interrupted, %{
+            "mid_turn" => true,
+            "tool" => t.name,
+            "tool_call_id" => cid,
+            "since" => iso(System.os_time(:millisecond))
+          })
+        else
+          d
+        end
+
       Persist.write_state(Map.put(d, :clean_exit, reason in [:normal, :shutdown] or match?({:shutdown, _}, reason)), st)
     end
+
     :ok
   end
 
@@ -381,6 +447,11 @@ defmodule Polianka.Session.Server do
   end
 
   defp subs_list(%{} = m), do: Map.values(m)
-  defp subs_list(l) when is_list(l), do: Enum.flat_map(l, fn %{} = m -> Map.values(m); p -> [p] end)
 
+  defp subs_list(l) when is_list(l),
+    do:
+      Enum.flat_map(l, fn
+        %{} = m -> Map.values(m)
+        p -> [p]
+      end)
 end

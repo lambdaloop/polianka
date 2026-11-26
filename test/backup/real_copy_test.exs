@@ -63,7 +63,10 @@ defmodule Polianka.RealCopyTest do
 
     :ok =
       Reader.stream(src, :all, fn ev ->
-        :ets.insert(:samples, {ev["type"], byte_size(JSON.encode!(ev["payload"])), ev["topic"], ev["ts"], ev["payload"]})
+        :ets.insert(
+          :samples,
+          {ev["type"], byte_size(JSON.encode!(ev["payload"])), ev["topic"], ev["ts"], ev["payload"]}
+        )
       end)
 
     stop(src)
@@ -216,7 +219,9 @@ defmodule Polianka.RealCopyTest do
         lines
         |> Enum.with_index()
         |> Enum.map(fn {l, i} ->
-          p = if pad?, do: Map.put(l["payload"], "_pad", String.duplicate("round trip padding ", 80)), else: l["payload"]
+          p =
+            if pad?, do: Map.put(l["payload"], "_pad", String.duplicate("round trip padding ", 80)), else: l["payload"]
+
           # a node of its own per event: the dedupe flag must not drop any of them here
           {l["topic"], %{"type" => l["type"], "ts" => l["ts"], "node" => "rt#{i}", "payload" => p}}
         end)
@@ -248,7 +253,10 @@ defmodule Polianka.RealCopyTest do
       assert bad == []
     end
 
-    out("roundtrip_types", %{fixture_types: fixture |> Enum.map(& &1["type"]) |> Enum.uniq() |> Enum.sort(), all_types: types})
+    out("roundtrip_types", %{
+      fixture_types: fixture |> Enum.map(& &1["type"]) |> Enum.uniq() |> Enum.sort(),
+      all_types: types
+    })
   end
 
   # ---------------------------------------------------------------- restore drill
@@ -285,9 +293,19 @@ defmodule Polianka.RealCopyTest do
       |> Enum.with_index()
 
     for {from, i} <- chunks do
-      {:ok, rows} = reader.("SELECT #{cols} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid", [from, min(from + chunk, max_rowid)])
+      {:ok, rows} =
+        reader.("SELECT #{cols} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid", [
+          from,
+          min(from + chunk, max_rowid)
+        ])
+
       last? = i == length(chunks) - 1
-      stamp = if last?, do: Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M"), else: "202601#{String.pad_leading("#{1 + div(i, 2)}", 2, "0")}#{String.pad_leading("#{rem(i, 2)}", 2, "0")}00"
+
+      stamp =
+        if last?,
+          do: Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M"),
+          else: "202601#{String.pad_leading("#{1 + div(i, 2)}", 2, "0")}#{String.pad_leading("#{rem(i, 2)}", 2, "0")}00"
+
       {:ok, _, _} = Segments.write(seg, rows, fn f, l -> "#{stamp}-#{f}-#{l}.jsonl.zst" end)
     end
 
@@ -305,7 +323,13 @@ defmodule Polianka.RealCopyTest do
       t = System.monotonic_time(:millisecond)
 
       res =
-        Drill.run(%{backups_dir: Path.dirname(copy_file), segments_dir: seg, mirror_dir: m, scratch: Path.join(fresh("drill_scratch"), "s"), live: fn sql, p -> EventStore.pool_read(live, sql, p, 120_000) end})
+        Drill.run(%{
+          backups_dir: Path.dirname(copy_file),
+          segments_dir: seg,
+          mirror_dir: m,
+          scratch: Path.join(fresh("drill_scratch"), "s"),
+          live: fn sql, p -> EventStore.pool_read(live, sql, p, 120_000) end
+        })
 
       {res, System.monotonic_time(:millisecond) - t}
     end
@@ -323,7 +347,11 @@ defmodule Polianka.RealCopyTest do
     # segments alone into an empty store: equal to the live copy
     empty = start(Path.join(fresh("drill_empty"), "core.db"))
     {:ok, rs} = Segments.restore(seg, empty)
-    sums = fn s -> EventStore.pool_read(s, "SELECT count(*), sum(rowid), sum(seq), max(rowid) FROM events", [], 120_000) end
+
+    sums = fn s ->
+      EventStore.pool_read(s, "SELECT count(*), sum(rowid), sum(seq), max(rowid) FROM events", [], 120_000)
+    end
+
     {:ok, live_sums} = sums.(live)
     {:ok, empty_sums} = sums.(empty)
     summary_equal = Segments.summary(live) == Segments.summary(empty)
@@ -343,7 +371,18 @@ defmodule Polianka.RealCopyTest do
       segment_files_after: Enum.map(infos, &Map.take(&1, [:kind, :date, :first, :last])),
       segment_prep_ms: seg_ms,
       coverage: Map.take(cov, [:ok, :files, :rows, :uncovered]),
-      drill: Map.take(res, [:ok, :events, :max_rowid, :replayed, :restored_rowid, :parity, :blobs_checked, :blobs_missing, :problems]),
+      drill:
+        Map.take(res, [
+          :ok,
+          :events,
+          :max_rowid,
+          :replayed,
+          :restored_rowid,
+          :parity,
+          :blobs_checked,
+          :blobs_missing,
+          :problems
+        ]),
       drill_ms: drill_ms,
       drill_without_mirror: Map.take(res_nomirror, [:ok, :blobs_checked, :blobs_missing]),
       segments_only_restore: %{events: rs.events, live: live_sums, restored: empty_sums, summary_equal: summary_equal}
@@ -436,13 +475,25 @@ defmodule Polianka.RealCopyTest do
       |> String.replace("@schema_version 2", "@schema_version 1")
       |> String.replace("prefix = '3');", "prefix = '2 3 4');")
       |> String.replace("tri USING fts5(title, doc_id,", "tri USING fts5(title, body,")
-      |> String.replace("INSERT INTO tri(rowid, title, doc_id) VALUES (new.rowid, new.title, new.doc_id)", "INSERT INTO tri(rowid, title, body) VALUES (new.rowid, new.title, new.body)")
-      |> String.replace("INSERT INTO tri(tri, rowid, title, doc_id) VALUES ('delete', old.rowid, old.title, old.doc_id)", "INSERT INTO tri(tri, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body)")
+      |> String.replace(
+        "INSERT INTO tri(rowid, title, doc_id) VALUES (new.rowid, new.title, new.doc_id)",
+        "INSERT INTO tri(rowid, title, body) VALUES (new.rowid, new.title, new.body)"
+      )
+      |> String.replace(
+        "INSERT INTO tri(tri, rowid, title, doc_id) VALUES ('delete', old.rowid, old.title, old.doc_id)",
+        "INSERT INTO tri(tri, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body)"
+      )
       |> String.replace("AFTER UPDATE OF title, body, doc_id ON docs", "AFTER UPDATE OF title, body ON docs")
 
     unless Code.ensure_loaded?(Polianka.SearchV1Bench), do: Code.compile_string(old_src)
     assert old_src != src
-    unless Process.whereis(Polianka.PubSub), do: (fn -> {:ok, pid} = Phoenix.PubSub.Supervisor.start_link(name: Polianka.PubSub); Process.unlink(pid) end).()
+
+    unless Process.whereis(Polianka.PubSub),
+      do:
+        (fn ->
+           {:ok, pid} = Phoenix.PubSub.Supervisor.start_link(name: Polianka.PubSub)
+           Process.unlink(pid)
+         end).()
 
     db = Path.join(fresh("search_core"), "core.db")
     File.cp!(copy_db(), db)
@@ -469,7 +520,10 @@ defmodule Polianka.RealCopyTest do
     {:ok, docs} = Sql.all(rdb, "SELECT doc_id, title, body FROM docs WHERE title != '' ORDER BY rowid")
     ndocs = length(docs)
     pick = fn n -> docs |> Enum.take_every(max(div(ndocs, n), 1)) |> Enum.take(n) end
-    words = fn text -> text |> String.split(~r/[^[:alnum:]_]+/u, trim: true) |> Enum.filter(&(String.length(&1) >= 5)) end
+
+    words = fn text ->
+      text |> String.split(~r/[^[:alnum:]_]+/u, trim: true) |> Enum.filter(&(String.length(&1) >= 5))
+    end
 
     word_qs = pick.(60) |> Enum.flat_map(fn [_, t, _] -> Enum.take(words.(t), 1) end)
     body_qs = pick.(60) |> Enum.flat_map(fn [_, _, b] -> Enum.take(words.(String.slice(b, 0, 400)), 1) end)
@@ -496,7 +550,13 @@ defmodule Polianka.RealCopyTest do
         t = System.monotonic_time(:microsecond)
         r = mod.search(q, server: pid, limit: 20, timeout: 60_000)
         us = System.monotonic_time(:microsecond) - t
-        n = case r do {:ok, %{total: n}} -> n; _ -> -1 end
+
+        n =
+          case r do
+            {:ok, %{total: n}} -> n
+            _ -> -1
+          end
+
         {us, n}
       end
     end
@@ -504,7 +564,12 @@ defmodule Polianka.RealCopyTest do
     pct = fn xs, p -> xs |> Enum.sort() |> Enum.at(min(trunc(length(xs) * p), length(xs) - 1)) end
 
     # warm both, then measure
-    for {_, qs} <- groups, do: (time.(Polianka.Search, lean, qs); time.(Polianka.SearchV1Bench, old, qs))
+    for {_, qs} <- groups,
+        do:
+          (
+            time.(Polianka.Search, lean, qs)
+            time.(Polianka.SearchV1Bench, old, qs)
+          )
 
     lat =
       for {g, qs} <- groups do
@@ -557,7 +622,13 @@ defmodule Polianka.RealCopyTest do
       Stream.iterate(0, &(&1 + 20_000))
       |> Enum.take_while(&(&1 < max_rowid))
       |> Enum.reduce(%{rows: 0, raw_json: 0, text_zst: 0, stored_zst: 0, stored_raw: 0}, fn from, acc ->
-        {:ok, rows} = EventStore.pool_read(store, "SELECT #{Enum.join(cols, ", ")} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid", [from, from + 20_000], 120_000)
+        {:ok, rows} =
+          EventStore.pool_read(
+            store,
+            "SELECT #{Enum.join(cols, ", ")} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid",
+            [from, from + 20_000],
+            120_000
+          )
 
         text =
           Enum.map(rows, fn r ->

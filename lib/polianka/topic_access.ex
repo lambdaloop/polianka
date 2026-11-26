@@ -27,7 +27,9 @@ defmodule Polianka.TopicAccess do
   def adds(topic, path \\ Grants.path())
 
   def adds(topic, path) when is_binary(topic) do
-    for g <- Grants.list(path), to_string(g["class"] || g["cls"]) == @class, g["topic"] == topic,
+    for g <- Grants.list(path),
+        to_string(g["class"] || g["cls"]) == @class,
+        g["topic"] == topic,
         is_map(a = get_in(g, ["scope", "access"])),
         do: normalize(a)
   end
@@ -50,15 +52,21 @@ defmodule Polianka.TopicAccess do
   end
 
   @doc "A delta with nothing in it."
-  def blank, do: %{"write" => [], "data_write" => [], "job_hosts" => [], "commit" => false, "jobs" => false, "network" => nil}
+  def blank,
+    do: %{"write" => [], "data_write" => [], "job_hosts" => [], "commit" => false, "jobs" => false, "network" => nil}
 
   @doc "Union of two deltas: lists joined, flags OR-ed, the wider network."
   def merge(x, y) do
     l = fn k -> Enum.uniq(List.wrap(x[k]) ++ List.wrap(y[k])) end
 
-    %{"write" => l.("write"), "data_write" => l.("data_write"), "job_hosts" => l.("job_hosts"),
-      "commit" => x["commit"] == true or y["commit"] == true, "jobs" => x["jobs"] == true or y["jobs"] == true,
-      "network" => wider(x["network"], y["network"])}
+    %{
+      "write" => l.("write"),
+      "data_write" => l.("data_write"),
+      "job_hosts" => l.("job_hosts"),
+      "commit" => x["commit"] == true or y["commit"] == true,
+      "jobs" => x["jobs"] == true or y["jobs"] == true,
+      "network" => wider(x["network"], y["network"])
+    }
   end
 
   @doc "The wider of two network settings (nil, off, hub-only, on)."

@@ -6,13 +6,31 @@ defmodule PoliankaWeb.JobSheetTest do
   defmodule StubRead do
     def node("n1"), do: {:ok, %{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}}
     def node(_), do: {:error, :not_found}
-    def topic("t1"), do: {:ok, %{topic: %{"online" => true}, sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]}}
+
+    def topic("t1"),
+      do:
+        {:ok,
+         %{
+           topic: %{"online" => true},
+           sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]
+         }}
+
     def watches("t1"), do: {:ok, []}
 
     def table("t1", "subagents") do
       now = System.os_time(:second)
-      {:ok, [%{"id" => "bg:7", "node" => "n1", "kind" => "task", "name" => "pytest", "status" => "running",
-               "started_at" => PoliankaWeb.JobSheetTest.iso_pub(now - 3600)}]}
+
+      {:ok,
+       [
+         %{
+           "id" => "bg:7",
+           "node" => "n1",
+           "kind" => "task",
+           "name" => "pytest",
+           "status" => "running",
+           "started_at" => PoliankaWeb.JobSheetTest.iso_pub(now - 3600)
+         }
+       ]}
     end
   end
 
@@ -20,11 +38,18 @@ defmodule PoliankaWeb.JobSheetTest do
 
   defmodule StubActions do
     defp tell(m), do: send(:persistent_term.get(:js_test_pid), m)
+
     def job_tail(nid, job, lines, _opts) do
       tell({:tail, nid, job["jid"], lines})
       {:ok, %{lines: ["collected 12 items", "test_a.py ....  [ 40%]"], source: "host"}}
     end
-    def job_stop(nid, jid, _opts), do: (tell({:stop, nid, jid}); {:ok, "c1"})
+
+    def job_stop(nid, jid, _opts),
+      do:
+        (
+          tell({:stop, nid, jid})
+          {:ok, "c1"}
+        )
   end
 
   defmodule Host do
@@ -35,17 +60,25 @@ defmodule PoliankaWeb.JobSheetTest do
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, StubRead)
     Application.put_env(:polianka, :test_web_actions, StubActions)
+
     on_exit(fn ->
       Application.delete_env(:polianka, :test_web_read)
       Application.delete_env(:polianka, :test_web_actions)
     end)
+
     :ok
   end
 

@@ -36,7 +36,9 @@ defmodule Polianka.EdgeLink.Native.Cost do
   @doc "USD cost of one call's tokens (multiplier applied), or nil when unpriced."
   def call_cost(provider, model, t, opts \\ []) do
     case price(provider, model) do
-      nil -> nil
+      nil ->
+        nil
+
       {pi, po, pc} ->
         anthropic = provider == "anthropic" or String.starts_with?(to_string(model), "claude-")
         split = anthropic or t.cache_write > 0 or t.cache_read > t.input
@@ -49,12 +51,27 @@ defmodule Polianka.EdgeLink.Native.Cost do
 
   @doc "Account one `token_usage` frame priced as `provider/model`."
   def observe(%__MODULE__{} = c, f, provider, model, opts \\ []) do
-    n = fn k -> case f[k] do v when is_number(v) -> v; _ -> 0 end end
-    t = %{input: n.("input"), output: n.("output"), cache_read: n.("cache_read_input"), cache_write: n.("cache_creation_input")}
+    n = fn k ->
+      case f[k] do
+        v when is_number(v) -> v
+        _ -> 0
+      end
+    end
+
+    t = %{
+      input: n.("input"),
+      output: n.("output"),
+      cache_read: n.("cache_read_input"),
+      cache_write: n.("cache_creation_input")
+    }
+
     provider = provider || provider_of(model)
     key = "#{provider}/#{model}"
     l = c.last
-    same = l != nil and l.key == key and l.input == t.input and l.cache_read == t.cache_read and l.cache_write == t.cache_write and t.output >= l.output
+
+    same =
+      l != nil and l.key == key and l.input == t.input and l.cache_read == t.cache_read and
+        l.cache_write == t.cache_write and t.output >= l.output
 
     if same and t.output == l.output do
       c
@@ -62,8 +79,9 @@ defmodule Polianka.EdgeLink.Native.Cost do
       usage = call_cost(provider, model, t, opts)
       all = t.input + t.output + t.cache_read + t.cache_write
       ntok = if same, do: t.output - l.output, else: all
-      delta = if same and usage && l.usage, do: usage - l.usage, else: usage
+      delta = if (same and usage) && l.usage, do: usage - l.usage, else: usage
       c = %{c | last: Map.merge(t, %{key: key, usage: usage}), tokens: c.tokens + ntok}
+
       if delta == nil,
         do: %{c | unpriced: Map.update(c.unpriced, key, ntok, &(&1 + ntok))},
         else: %{c | total: c.total + delta, by_model: Map.update(c.by_model, key, delta, &(&1 + delta))}
@@ -72,6 +90,7 @@ defmodule Polianka.EdgeLink.Native.Cost do
 
   defp provider_of(model) do
     m = to_string(model)
+
     cond do
       String.starts_with?(m, "claude-") -> "anthropic"
       String.starts_with?(m, "gpt-") -> "openai"

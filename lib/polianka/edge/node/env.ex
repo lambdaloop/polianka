@@ -43,7 +43,18 @@ defmodule Polianka.Edge.Node.Env do
     env = get(inst)
     stab = SessionTable.table_for(inst)
 
-    %{o: env.o, db: env.db, root: env.root, stab: stab, stab_pid: stab, autonomy: autonomy(inst), mirror: Mirror.mirror_table(inst), server: self(), inst: inst, topic: ""}
+    %{
+      o: env.o,
+      db: env.db,
+      root: env.root,
+      stab: stab,
+      stab_pid: stab,
+      autonomy: autonomy(inst),
+      mirror: Mirror.mirror_table(inst),
+      server: self(),
+      inst: inst,
+      topic: ""
+    }
     |> Map.merge(extra)
     |> Polianka.Edge.TopicEdge.State.new()
   end
@@ -101,7 +112,8 @@ defmodule Polianka.Edge.Node.Env do
   end
 
   defp drop_topic(auto, topic),
-    do: auto |> Map.update("topics", %{}, &Map.delete(&1, topic)) |> Map.update("pause_all", %{}, &Map.delete(&1, topic))
+    do:
+      auto |> Map.update("topics", %{}, &Map.delete(&1, topic)) |> Map.update("pause_all", %{}, &Map.delete(&1, topic))
 
   # runtime.db keeps one row per session ("s:<id>") and an index of ids. A db from before that keeps every
   # session in one "sessions" blob: read once, and every row is migrated on the first flush.
@@ -110,10 +122,14 @@ defmodule Polianka.Edge.Node.Env do
     case EdgeStore.kv_get(db, "runtimes") do
       %{} = m when map_size(m) > 0 ->
         odd = for {t, r} <- m, r != "elixir", do: "#{t}=#{r}"
-        if odd != [], do: Logger.warning("edge runtime: dropping retired runtime flags (now all Elixir): #{Enum.join(odd, ", ")}")
+
+        if odd != [],
+          do: Logger.warning("edge runtime: dropping retired runtime flags (now all Elixir): #{Enum.join(odd, ", ")}")
+
         EdgeStore.kv_put_many(db, [{"runtimes", %{}}, {"locks", %{}}])
 
-      _ -> :ok
+      _ ->
+        :ok
     end
   end
 end

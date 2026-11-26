@@ -5,10 +5,21 @@ defmodule PoliankaWeb.ReportLinksTest do
   alias PoliankaWeb.TopicLive.Overview
 
   @r1 %{"id" => "r_claimA1", "node" => "nA", "claim" => "loss drops 20%", "created_at" => "2026-11-23T10:00:00Z"}
-  @r2 %{"id" => "r_claimA2", "node" => "nA", "claim" => "loss drops 20% on small sets", "supersedes" => "r_claimA1",
-        "created_at" => "2026-11-23T12:00:00Z", "detail" => %{"version_kind" => "narrowed", "reason" => "large sets flat"}}
-  @rb %{"id" => "r_claimB1", "node" => "nB", "claim" => "we use the new loss", "created_at" => "2026-11-23T11:00:00Z",
-        "provenance" => %{"evidence" => [%{"type" => "result", "ref" => "r_claimA1"}]}}
+  @r2 %{
+    "id" => "r_claimA2",
+    "node" => "nA",
+    "claim" => "loss drops 20% on small sets",
+    "supersedes" => "r_claimA1",
+    "created_at" => "2026-11-23T12:00:00Z",
+    "detail" => %{"version_kind" => "narrowed", "reason" => "large sets flat"}
+  }
+  @rb %{
+    "id" => "r_claimB1",
+    "node" => "nB",
+    "claim" => "we use the new loss",
+    "created_at" => "2026-11-23T11:00:00Z",
+    "provenance" => %{"evidence" => [%{"type" => "result", "ref" => "r_claimA1"}]}
+  }
   @post %{"id" => "p1", "node" => "nC", "text" => "building on r_claimA2", "created_at" => "2026-11-23T13:00:00Z"}
 
   test "a cited result id is a uses link at the cited version; a newer version makes it stale" do

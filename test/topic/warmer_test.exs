@@ -22,7 +22,7 @@ defmodule Polianka.Topic.WarmerTest do
       {:ok, self()}
     end
 
-    Warmer.run(Keyword.merge(@quick, [topics: Enum.map(1..6, &"t_c#{&1}"), start: start]))
+    Warmer.run(Keyword.merge(@quick, topics: Enum.map(1..6, &"t_c#{&1}"), start: start))
     assert {0, 1} = Agent.get(gauge, & &1)
     assert %{done: 6, total: 6} = Warmer.state()
   end
@@ -31,11 +31,22 @@ defmodule Polianka.Topic.WarmerTest do
     me = self()
     ready = flag()
     idle = flag()
-    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
+
+    start = fn tid ->
+      send(me, {:started, tid})
+      {:ok, self()}
+    end
 
     runner =
       Task.async(fn ->
-        Warmer.run(Keyword.merge(@quick, [topics: ["t_a", "t_b"], start: start, ready?: fn -> set?(ready) end, busy?: fn -> not set?(idle) end]))
+        Warmer.run(
+          Keyword.merge(@quick,
+            topics: ["t_a", "t_b"],
+            start: start,
+            ready?: fn -> set?(ready) end,
+            busy?: fn -> not set?(idle) end
+          )
+        )
       end)
 
     Process.sleep(150)
@@ -52,17 +63,27 @@ defmodule Polianka.Topic.WarmerTest do
 
   test "a busy store delays each start at most yield_max_ms" do
     me = self()
-    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
+
+    start = fn tid ->
+      send(me, {:started, tid})
+      {:ok, self()}
+    end
+
     t0 = System.monotonic_time(:millisecond)
-    Warmer.run(Keyword.merge(@quick, [topics: ["t_y"], start: start, busy?: &yes/0, yield_max_ms: 200]))
+    Warmer.run(Keyword.merge(@quick, topics: ["t_y"], start: start, busy?: &yes/0, yield_max_ms: 200))
     assert_received {:started, "t_y"}
     assert System.monotonic_time(:millisecond) - t0 >= 200
   end
 
   test "skips topics demand already started" do
     me = self()
-    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
-    Warmer.run(Keyword.merge(@quick, [topics: ["t_r1", "t_r2"], start: start, running?: &(&1 == "t_r1")]))
+
+    start = fn tid ->
+      send(me, {:started, tid})
+      {:ok, self()}
+    end
+
+    Warmer.run(Keyword.merge(@quick, topics: ["t_r1", "t_r2"], start: start, running?: &(&1 == "t_r1")))
     assert_received {:started, "t_r2"}
     refute_received {:started, "t_r1"}
     assert %{done: 2, total: 2} = Warmer.state()
@@ -72,14 +93,32 @@ defmodule Polianka.Topic.WarmerTest do
     dir = Path.join(System.tmp_dir!(), "pe_warm_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :warm_window_store
-    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+    start_supervised!(
+      {Polianka.EventStore,
+       path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
     old_cfg = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.merge(old_cfg || [], store_name: store))
-    on_exit(fn -> if old_cfg, do: Application.put_env(:polianka, Polianka.Topic, old_cfg), else: Application.delete_env(:polianka, Polianka.Topic) end)
+
+    on_exit(fn ->
+      if old_cfg,
+        do: Application.put_env(:polianka, Polianka.Topic, old_cfg),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
 
     ev = fn t, at ->
-      %{"id" => "w#{t}", "node" => "n1", "type" => "post.created", "class" => "behavior", "origin" => "hub", "ts" => at,
-        "received_at" => at, "payload" => %{"id" => "p", "node" => "n1", "takeaway" => "x", "text" => "x"}}
+      %{
+        "id" => "w#{t}",
+        "node" => "n1",
+        "type" => "post.created",
+        "class" => "behavior",
+        "origin" => "hub",
+        "ts" => at,
+        "received_at" => at,
+        "payload" => %{"id" => "p", "node" => "n1", "takeaway" => "x", "text" => "x"}
+      }
     end
 
     fresh = DateTime.utc_now() |> DateTime.to_iso8601()
@@ -105,7 +144,7 @@ defmodule Polianka.Topic.WarmerTest do
       {:ok, self()}
     end
 
-    runner = Task.async(fn -> Warmer.run(Keyword.merge(@quick, [topics: tids, start: start, concurrency: 2])) end)
+    runner = Task.async(fn -> Warmer.run(Keyword.merge(@quick, topics: tids, start: start, concurrency: 2)) end)
 
     for k <- 1..7 do
       assert_receive {:started, _, pid}, 5_000
@@ -128,9 +167,15 @@ defmodule Polianka.Topic.WarmerTest do
 
   defp wait_until(f, n \\ 1000) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("condition not reached")
-      true -> Process.sleep(1); wait_until(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("condition not reached")
+
+      true ->
+        Process.sleep(1)
+        wait_until(f, n - 1)
     end
   end
 end

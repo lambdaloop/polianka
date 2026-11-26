@@ -10,8 +10,15 @@ defmodule PoliankaWeb.ReportCard do
   alias PoliankaWeb.SessionLive.Md
 
   @long 180
-  @rlabel %{"done" => "done", "blocked" => "blocked · needs you", "errored" => "errored", "aborted" => "stopped",
-    "killed" => "killed", "fyi" => "fyi", "waiting" => "waiting"}
+  @rlabel %{
+    "done" => "done",
+    "blocked" => "blocked · needs you",
+    "errored" => "errored",
+    "aborted" => "stopped",
+    "killed" => "killed",
+    "fyi" => "fyi",
+    "waiting" => "waiting"
+  }
 
   @doc "Report item → view map (pure)."
   def view(r) when is_map(r) do
@@ -53,7 +60,16 @@ defmodule PoliankaWeb.ReportCard do
   end
 
   @doc "Normalised title, for matching a report against the session's own posts."
-  def key(text), do: text |> to_string() |> split() |> elem(0) |> plain() |> String.downcase() |> String.replace(~r/[^\p{L}\p{N}]+/u, " ") |> String.trim()
+  def key(text),
+    do:
+      text
+      |> to_string()
+      |> split()
+      |> elem(0)
+      |> plain()
+      |> String.downcase()
+      |> String.replace(~r/[^\p{L}\p{N}]+/u, " ")
+      |> String.trim()
 
   @doc "Takeaway → {title, rest}: the first line, or its first sentence when the line is long."
   def split(tk) do
@@ -71,17 +87,37 @@ defmodule PoliankaWeb.ReportCard do
     {plain(t) |> String.replace(~r/:$/, ""), rest}
   end
 
-  defp plain(s), do: s |> to_string() |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1") |> String.replace(~r/(\*\*|`|~~|^#+\s*|^[-*]\s+)/, "") |> String.trim()
+  defp plain(s),
+    do:
+      s
+      |> to_string()
+      |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1")
+      |> String.replace(~r/(\*\*|`|~~|^#+\s*|^[-*]\s+)/, "")
+      |> String.trim()
 
   defp dur(s) when s < 60, do: "#{round(s)}s"
   defp dur(s) when s < 3600, do: "#{round(s / 60)}m"
   defp dur(s), do: "#{div(round(s), 3600)}h #{String.pad_leading("#{div(rem(round(s), 3600), 60)}", 2, "0")}m"
 
   defp commit(x) when is_binary(x), do: x
-  defp commit(x) when is_map(x), do: [String.slice(to_string(get(x, "sha") || ""), 0, 7), get(x, "msg") || get(x, "message")] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" ")
+
+  defp commit(x) when is_map(x),
+    do:
+      [String.slice(to_string(get(x, "sha") || ""), 0, 7), get(x, "msg") || get(x, "message")]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
   defp commit(_), do: nil
 
-  defp texts(l), do: for(x <- List.wrap(l), t = (if is_map(x), do: get(x, "text") || get(x, "title"), else: x), is_binary(t), String.trim(t) != "", do: t)
+  defp texts(l),
+    do:
+      for(
+        x <- List.wrap(l),
+        t = if(is_map(x), do: get(x, "text") || get(x, "title"), else: x),
+        is_binary(t),
+        String.trim(t) != "",
+        do: t
+      )
 
   defp map(m) when is_map(m), do: m
   defp map(_), do: %{}
@@ -96,11 +132,36 @@ defmodule PoliankaWeb.ReportCard do
   def item(r) when is_map(r) do
     v = view(r)
     at = to_string(v.at || "")
-    id = "rep-" <> (:crypto.hash(:sha256, "#{v.session}|#{at}|#{v.title}") |> Base.encode16(case: :lower) |> binary_part(0, 12))
 
-    %{id: id, kind: "report", level: "report", key: false, at: at, takeaway: if(v.title == "", do: "report", else: v.title),
-      text: v.rest, figures: [], tables: [], files: [], docs: [], status: v.label, older_items: [], supersedes: 0,
-      metrics: [], confidence: nil, vids: [], imgs: [], thumb: nil, new: false, deployed: nil, node: v.session, rep: v}
+    id =
+      "rep-" <>
+        (:crypto.hash(:sha256, "#{v.session}|#{at}|#{v.title}") |> Base.encode16(case: :lower) |> binary_part(0, 12))
+
+    %{
+      id: id,
+      kind: "report",
+      level: "report",
+      key: false,
+      at: at,
+      takeaway: if(v.title == "", do: "report", else: v.title),
+      text: v.rest,
+      figures: [],
+      tables: [],
+      files: [],
+      docs: [],
+      status: v.label,
+      older_items: [],
+      supersedes: 0,
+      metrics: [],
+      confidence: nil,
+      vids: [],
+      imgs: [],
+      thumb: nil,
+      new: false,
+      deployed: nil,
+      node: v.session,
+      rep: v
+    }
   end
 
   attr :v, :map, required: true

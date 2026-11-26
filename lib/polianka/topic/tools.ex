@@ -72,7 +72,11 @@ defmodule Polianka.Topic.Tools do
 
       t ->
         Process.exit(t.pid, :kill)
-        Logger.warning("tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{t.io_ms} ms, using its default")
+
+        Logger.warning(
+          "tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{t.io_ms} ms, using its default"
+        )
+
         resume(ref, key, :error, ts, hst, h)
     end
   end
@@ -108,7 +112,12 @@ defmodule Polianka.Topic.Tools do
       {[_ | _] = idems, true} ->
         # explicit resumes: wait for the host's answer off this process, then reply
         froms = t.froms
-        start_task(fn -> r = await_resumes(reply, idems); Enum.each(froms, &GenServer.reply(&1, r)) end)
+
+        start_task(fn ->
+          r = await_resumes(reply, idems)
+          Enum.each(froms, &GenServer.reply(&1, r))
+        end)
+
         {:noreply, ts, hst}
 
       _ ->
@@ -178,8 +187,12 @@ defmodule Polianka.Topic.Tools do
 
     Enum.reduce_while(Enum.reverse(idems), reply, fn idem_key, acc ->
       case Hub.await_ack(Hub.edge_core(), idem_key, deadline) do
-        :ok -> {:cont, acc}
-        :pending -> {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
+        :ok ->
+          {:cont, acc}
+
+        :pending ->
+          {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
+
         {:error, e} ->
           e = if String.starts_with?(e, "resume failed"), do: e, else: "resume failed: " <> e
           {:halt, Polianka.Tools.to_res_frame(reply["req_id"], {:error, e})}

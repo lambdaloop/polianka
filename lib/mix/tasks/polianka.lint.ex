@@ -43,7 +43,8 @@ defmodule Mix.Tasks.Polianka.Lint do
         _ ->
           bad = MapSet.new(over, &elem(&1, 0))
 
-          for {rule, path, line, msg} <- findings, {rule, path} in bad,
+          for {rule, path, line, msg} <- findings,
+              {rule, path} in bad,
               do: Mix.shell().error("#{path}:#{line}: #{rule}: #{msg}")
 
           Mix.raise("lint: #{Enum.sum(Enum.map(over, &elem(&1, 1)))} new finding(s) beyond #{@baseline}")
@@ -87,7 +88,9 @@ defmodule Mix.Tasks.Polianka.Lint do
 
   # to_string(expr) / Kernel.to_string(expr)
   defp check({:to_string, meta, [arg]}, path), do: ledger_hit(arg, meta, path, "to_string on")
-  defp check({{:., _, [{:__aliases__, _, [:Kernel]}, :to_string]}, meta, [arg]}, path), do: ledger_hit(arg, meta, path, "to_string on")
+
+  defp check({{:., _, [{:__aliases__, _, [:Kernel]}, :to_string]}, meta, [arg]}, path),
+    do: ledger_hit(arg, meta, path, "to_string on")
 
   # "#{expr}": the parser yields <<>> with {:"::", _, [{{:., _, [Kernel, :to_string]}, _, [expr]}, {:binary, _, _}]}
   defp check({:<<>>, _, parts}, path) when is_list(parts) do
@@ -105,7 +108,10 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp check({{:., _, [{:__aliases__, _, [:Application]}, f]}, meta, [:polianka | _]}, path) when f in @env_fns do
     if String.ends_with?(path, "lib/polianka/config.ex"),
       do: [],
-      else: [{:config_env, path, meta[:line] || 0, "Application.#{f}(:polianka, ...) outside Polianka.Config: declare the key in Polianka.Config.Schema and use Config.get/2"}]
+      else: [
+        {:config_env, path, meta[:line] || 0,
+         "Application.#{f}(:polianka, ...) outside Polianka.Config: declare the key in Polianka.Config.Schema and use Config.get/2"}
+      ]
   end
 
   # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
@@ -118,7 +124,10 @@ defmodule Mix.Tasks.Polianka.Lint do
 
     if Enum.any?(exempt, &String.contains?(path, &1)) or Enum.any?(ends, &String.ends_with?(path, &1)),
       do: [],
-      else: [{:state_write, path, meta[:line] || 0, "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}]
+      else: [
+        {:state_write, path, meta[:line] || 0,
+         "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}
+      ]
   end
 
   # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
@@ -126,7 +135,10 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
   defp check(_, _), do: []
 
-  defp g_hit(meta, path), do: [{:local_g, path, meta[:line] || 0, "new local `defp g/2` map reader, parse at the boundary into a struct instead"}]
+  defp g_hit(meta, path),
+    do: [
+      {:local_g, path, meta[:line] || 0, "new local `defp g/2` map reader, parse at the boundary into a struct instead"}
+    ]
 
   defp rescue_hit(clauses, path) do
     for {:->, meta, [[{:_, _, ctx}], _]} when is_atom(ctx) <- clauses,
@@ -135,8 +147,14 @@ defmodule Mix.Tasks.Polianka.Lint do
 
   defp ledger_hit(arg, meta, path, what) do
     case ledger_name(arg) do
-      nil -> []
-      name -> [{:ledger_to_string, path, meta[:line] || 0, "#{what} the ledger value `#{name}`, parse it with Polianka.Boundary.Ledger first"}]
+      nil ->
+        []
+
+      name ->
+        [
+          {:ledger_to_string, path, meta[:line] || 0,
+           "#{what} the ledger value `#{name}`, parse it with Polianka.Boundary.Ledger first"}
+        ]
     end
   end
 
@@ -144,10 +162,17 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp ledger_name(arg) do
     {_, found} =
       Macro.prewalk(arg, nil, fn
-        {name, _, ctx} = n, nil when is_atom(name) and is_atom(ctx) and name in @ledger_names -> {n, Atom.to_string(name)}
-        {{:., _, [_, name]}, _, []} = n, nil when name in @ledger_names -> {n, Atom.to_string(name)}
-        key, nil when is_binary(key) and key in @ledger_strings -> {key, key}
-        n, acc -> {n, acc}
+        {name, _, ctx} = n, nil when is_atom(name) and is_atom(ctx) and name in @ledger_names ->
+          {n, Atom.to_string(name)}
+
+        {{:., _, [_, name]}, _, []} = n, nil when name in @ledger_names ->
+          {n, Atom.to_string(name)}
+
+        key, nil when is_binary(key) and key in @ledger_strings ->
+          {key, key}
+
+        n, acc ->
+          {n, acc}
       end)
 
     found

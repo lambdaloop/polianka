@@ -9,7 +9,7 @@ defmodule PoliankaWeb.ReportLive.Seen do
   @callback get(String.t(), String.t()) :: %{rev: integer | nil, at: String.t() | nil}
   @callback put(String.t(), String.t(), integer, String.t()) :: :ok
 
-  def mod, do: (Polianka.Config.get(:test_report_seen) || __MODULE__.Meta)
+  def mod, do: Polianka.Config.get(:test_report_seen) || __MODULE__.Meta
 
   @doc "Seen state for nid/by: `%{rev: nil, at: nil}` when never seen."
   def get(nid, by), do: safe(fn -> mod().get(to_string(nid), to_string(by)) end, %{rev: nil, at: nil})
@@ -26,8 +26,18 @@ defmodule PoliankaWeb.ReportLive.Seen do
 
   def decode(v) when is_binary(v) do
     case String.split(v, "|", parts: 2) do
-      [r, at] -> %{rev: (case Integer.parse(r) do {i, _} -> i; _ -> nil end), at: if(at == "", do: nil, else: at)}
-      _ -> %{rev: nil, at: nil}
+      [r, at] ->
+        %{
+          rev:
+            case Integer.parse(r) do
+              {i, _} -> i
+              _ -> nil
+            end,
+          at: if(at == "", do: nil, else: at)
+        }
+
+      _ ->
+        %{rev: nil, at: nil}
     end
   end
 

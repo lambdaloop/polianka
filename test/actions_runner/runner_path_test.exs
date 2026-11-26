@@ -50,6 +50,7 @@ defmodule Polianka.Actions.RunnerPathTest do
   test "npm resolves on the action PATH when node is installed for the user" do
     env = Runner.runner_env(%{"PATH" => "/usr/bin:/bin"}, 0, fn _ -> false end)
     nvm = Path.wildcard(Path.join(System.user_home!(), ".nvm/versions/node/*/bin/npm"))
+
     if nvm != [] do
       {out, 0} = System.cmd("sh", ["-c", "command -v npm && npm --version"], env: [{"PATH", env["PATH"]}])
       assert out =~ "npm"

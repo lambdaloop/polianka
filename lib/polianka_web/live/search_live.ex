@@ -3,8 +3,16 @@ defmodule PoliankaWeb.SearchLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
 
-  @kinds [{"post", "Posts"}, {"result", "Results"}, {"ask", "Questions"}, {"ledger", "Notes"}, {"report", "Reports"},
-          {"msg_user", "Your messages"}, {"msg_agent", "Agent messages"}, {"tool", "Tools"}]
+  @kinds [
+    {"post", "Posts"},
+    {"result", "Results"},
+    {"ask", "Questions"},
+    {"ledger", "Notes"},
+    {"report", "Reports"},
+    {"msg_user", "Your messages"},
+    {"msg_agent", "Agent messages"},
+    {"tool", "Tools"}
+  ]
 
   def kind_filters, do: @kinds
 

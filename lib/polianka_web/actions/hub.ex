@@ -16,13 +16,19 @@ defmodule PoliankaWeb.Actions.Hub do
   @doc "Mint a token for a workstation alias (TS settings add host): `{:ok, token}` shown once."
   def add_workstation(alias) do
     a = String.trim(alias || "")
+
     if Regex.match?(~r/\A[A-Za-z0-9._-]{1,40}\z/, a),
       do: {:ok, PoliankaWeb.ExtHttp.HostStore.add_host(a)},
       else: {:error, "Name: letters, digits, dot, dash or underscore (max 40)."}
   end
 
   @doc "Revoke every token of a workstation alias."
-  def revoke_workstation(alias), do: (PoliankaWeb.ExtHttp.HostStore.revoke_host(alias); {:ok, alias})
+  def revoke_workstation(alias),
+    do:
+      (
+        PoliankaWeb.ExtHttp.HostStore.revoke_host(alias)
+        {:ok, alias}
+      )
 
   @doc "Presence I am here / away / auto (TS /api/topics/{tid}/presence): `presence {state, until?}` topic op."
   def set_presence(tid, state, opts \\ []) do

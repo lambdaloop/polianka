@@ -19,11 +19,15 @@ defmodule Polianka.Sandbox.Session do
   @doc "Landlock wrapper path or nil."
   def polianka_exec do
     case Polianka.Config.get(:polianka_exec) do
-      false -> nil
+      false ->
+        nil
+
       nil ->
         p = Application.app_dir(:polianka, "priv/bin/polianka-exec")
         if File.regular?(p), do: p, else: nil
-      p -> p
+
+      p ->
+        p
     end
   rescue
     _ -> nil
@@ -40,8 +44,14 @@ defmodule Polianka.Sandbox.Session do
     o = Map.new(o)
     cwd = o[:cwd] || o[:run]
     acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+
     if none?(acc) and not none_allowed?(o[:role]),
-      do: raise(Polianka.Sandbox.Error, "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)")
+      do:
+        raise(
+          Polianka.Sandbox.Error,
+          "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)"
+        )
+
     acc = Map.put(acc, "write", write_list(acc, o, cwd))
     acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
     user_home = o[:user_home] || System.user_home!()
@@ -52,9 +62,15 @@ defmodule Polianka.Sandbox.Session do
 
   defp base_input(o, acc, cwd, user_home) do
     %{
-      session: o[:id], access: acc, repo: o[:repo] || cwd, cwd: cwd,
-      private_tmp: Path.join(o.run, "tmp"), home: user_home, user_home: user_home,
-      config_dir: o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
+      session: o[:id],
+      access: acc,
+      repo: o[:repo] || cwd,
+      cwd: cwd,
+      private_tmp: Path.join(o.run, "tmp"),
+      home: user_home,
+      user_home: user_home,
+      config_dir:
+        o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
       host_rw: Enum.uniq(Enum.reject([o[:home], o.run], &is_nil/1)),
       git_repos: o[:git_repos] || [],
       landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
@@ -62,7 +78,8 @@ defmodule Polianka.Sandbox.Session do
   end
 
   @doc "True when the access asks for no sandbox (`sandbox: none|off|false`)."
-  def none?(acc), do: Map.get(Map.new(acc, fn {k, v} -> {to_string(k), v} end), "sandbox") in ["none", "off", false, :none]
+  def none?(acc),
+    do: Map.get(Map.new(acc, fn {k, v} -> {to_string(k), v} end), "sandbox") in ["none", "off", false, :none]
 
   @doc """
   Whether a session of `role` may run unsandboxed (still-open #5): managers
@@ -88,8 +105,14 @@ defmodule Polianka.Sandbox.Session do
   """
   def worktree_dirs(o) do
     dirs = o |> Map.get(:worktree_dirs, []) |> List.wrap() |> Enum.filter(&is_binary/1)
-    git = for d <- dirs, Path.basename(d) == "worktrees", Path.basename(Path.dirname(d)) == "dev",
-              g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]), do: g
+
+    git =
+      for d <- dirs,
+          Path.basename(d) == "worktrees",
+          Path.basename(Path.dirname(d)) == "dev",
+          g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]),
+          do: g
+
     Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
@@ -98,8 +121,13 @@ defmodule Polianka.Sandbox.Session do
     rec = Polianka.Access.from_declared(acc, o[:repo] || cwd, cwd)
     # a folder the access declared as a glob (`dir/**`) stays one when missing so the sandbox creates it
     # (a bare missing path binds its parent and polianka-exec would fail on the --rw path)
-    globbed = for w <- List.wrap(acc["write"]), is_binary(w), w == "**" or String.ends_with?(w, "/**"),
-                  p <- Polianka.Access.from_declared(%{"write" => [w]}, o[:repo] || cwd, cwd)["rw"], do: p
+    globbed =
+      for w <- List.wrap(acc["write"]),
+          is_binary(w),
+          w == "**" or String.ends_with?(w, "/**"),
+          p <- Polianka.Access.from_declared(%{"write" => [w]}, o[:repo] || cwd, cwd)["rw"],
+          do: p
+
     grants = for p <- rec["rw"], do: if(p in globbed and not File.exists?(p), do: p <> "/**", else: p)
     Enum.uniq(grants ++ own_dirs(o, cwd) ++ worktree_dirs(o))
   end
@@ -112,6 +140,7 @@ defmodule Polianka.Sandbox.Session do
     off = acc["network"] in [false, "off"]
     egress = Map.get(o, :egress, Polianka.Config.get(:egress))
     mod = Polianka.Egress
+
     if off and egress == true and Code.ensure_loaded?(mod) and function_exported?(mod, :sandbox_args, 2) do
       policy = acc["egress"] || %{}
       sock = apply(mod, :sock_path, [o.run])

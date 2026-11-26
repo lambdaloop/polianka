@@ -38,7 +38,8 @@ defmodule Polianka.EdgeLink.Local do
 
   @doc ~S|Keep `bytes` in the core's blob store; the `%{"sha256", "size"}` reference to put in an event.|
   def put_blob(bytes) when is_binary(bytes) do
-    with {:ok, sha} <- Blobs.put(bytes, store: Topic.store_name()), do: {:ok, %{"sha256" => sha, "size" => byte_size(bytes)}}
+    with {:ok, sha} <- Blobs.put(bytes, store: Topic.store_name()),
+         do: {:ok, %{"sha256" => sha, "size" => byte_size(bytes)}}
   end
 
   defp notify(id, done) do
@@ -51,7 +52,8 @@ defmodule Polianka.EdgeLink.Local do
   @impl true
   def init(opts) do
     st = %State{
-      edge: Keyword.get(opts, :edge) || Polianka.Jcode.Daemon.edge_id(), handler: opts[:command_handler],
+      edge: Keyword.get(opts, :edge) || Polianka.Jcode.Daemon.edge_id(),
+      handler: opts[:command_handler],
       since: System.os_time(:millisecond)
     }
 
@@ -68,7 +70,14 @@ defmodule Polianka.EdgeLink.Local do
         {:reply, {:ok, old["status"]}, st}
 
       _ ->
-        c = %{"edge" => edge, "id" => idem, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
+        c = %{
+          "edge" => edge,
+          "id" => idem,
+          "cmd" => cmd,
+          "created_ms" => now(),
+          "expires_at" => now() + ttl,
+          "status" => "pending"
+        }
 
         case CmdLog.create(Topic.store_name(), c) do
           {:ok, _} -> {:reply, {:ok, "pending"}, accept(%{st | cmds: Map.put(st.cmds, idem, c)}, c)}
@@ -135,10 +144,11 @@ defmodule Polianka.EdgeLink.Local do
   defp load(st) do
     case CmdLog.load(Topic.store_name(), st.edge) do
       {:ok, m} ->
-        st = Enum.reduce(m, %{st | cmds: m, loaded: true}, fn
-          {_, %{"status" => "pending"} = c}, st -> reopen(st, c)
-          _, st -> st
-        end)
+        st =
+          Enum.reduce(m, %{st | cmds: m, loaded: true}, fn
+            {_, %{"status" => "pending"} = c}, st -> reopen(st, c)
+            _, st -> st
+          end)
 
         st
 
@@ -151,8 +161,12 @@ defmodule Polianka.EdgeLink.Local do
 
   defp reopen(st, %{"id" => id} = c) do
     case EventStore.entity_get(Topic.store_name(), @kind, id) do
-      nil -> accept(st, c)
-      _started -> finish(st, id, %{"status" => "unknown", "dup" => true}); st
+      nil ->
+        accept(st, c)
+
+      _started ->
+        finish(st, id, %{"status" => "unknown", "dup" => true})
+        st
     end
   catch
     :exit, _ -> st
@@ -165,7 +179,8 @@ defmodule Polianka.EdgeLink.Local do
     else
       # durable before the handler runs: exactly once, not at least once
       case EventStore.entity_put(Topic.store_name(), @kind, id, "cmd:" <> id, %{"status" => "started"}) do
-        ok when ok == :ok or (is_tuple(ok) and elem(ok, 0) == :ok) -> run(%{st | q: st.q ++ [{id, c["cmd"]}]})
+        ok when ok == :ok or (is_tuple(ok) and elem(ok, 0) == :ok) ->
+          run(%{st | q: st.q ++ [{id, c["cmd"]}]})
 
         e ->
           finish(st, id, %{"status" => "failed", "result" => "command record write failed: #{inspect(e, limit: 5)}"})
@@ -245,12 +260,15 @@ defmodule Polianka.EdgeLink.Local do
   defp write(edge, ev, tries) do
     # the command topic is no topic cell: straight into the store, the fixed id makes a repeat harmless
     case EventStore.append(Topic.store_name(), CmdLog.topic(edge), [Map.put(ev, "node", edge)], 5_000) do
-      {:ok, _} -> :ok
+      {:ok, _} ->
+        :ok
+
       _ when tries > 1 ->
         Process.sleep(500)
         write(edge, ev, tries - 1)
 
-      e -> Logger.warning("local edge: result of #{ev["id"]} not written: #{inspect(e, limit: 5)}")
+      e ->
+        Logger.warning("local edge: result of #{ev["id"]} not written: #{inspect(e, limit: 5)}")
     end
   end
 
@@ -267,7 +285,10 @@ defmodule Polianka.EdgeLink.Local do
   end
 
   defp transfer(sid, edge) do
-    case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => now()}) do
+    case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, %{
+           "edge" => edge,
+           "at" => now()
+         }) do
       {:ok, _} -> :ok
       o -> o
     end

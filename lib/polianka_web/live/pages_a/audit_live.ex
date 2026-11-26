@@ -16,7 +16,9 @@ defmodule PoliankaWeb.PagesA.AuditLive do
   @impl true
   def handle_event("undo", %{"row" => row}, socket) do
     tid = socket.assigns.tid
-    {:noreply, Common.act(socket, "Undo sent.", fn -> Common.actions().audit_undo(tid, row, idem_key: "audit-undo-#{row}") end)}
+
+    {:noreply,
+     Common.act(socket, "Undo sent.", fn -> Common.actions().audit_undo(tid, row, idem_key: "audit-undo-#{row}") end)}
   end
 
   @impl true
@@ -45,7 +47,10 @@ defmodule PoliankaWeb.PagesA.AuditLive do
 
   defp why(nil), do: nil
   defp why(s) when is_binary(s), do: s
-  defp why(%{} = m), do: m["text"] || m["summary"] || m["reason"] || Enum.map_join(m, "; ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+
+  defp why(%{} = m),
+    do: m["text"] || m["summary"] || m["reason"] || Enum.map_join(m, "; ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+
   defp why(l) when is_list(l), do: Enum.map_join(l, "; ", &(why(&1) || ""))
   defp why(v), do: to_string(v)
 

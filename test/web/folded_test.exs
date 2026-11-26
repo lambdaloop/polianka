@@ -14,7 +14,13 @@ defmodule PoliankaWeb.FoldedTest do
     if Process.whereis(Tables) == nil, do: start_supervised!({Tables, nil})
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"folded_store_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+
+    {:ok, _} =
+      start_supervised(
+        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: name
+      )
+
     {:ok, store: name}
   end
 

@@ -9,7 +9,14 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
   defp start(dir, name) do
     {:ok, pid} =
-      EventStore.start_link(path: Path.join(dir, name), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, name),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     pid
   end
@@ -35,7 +42,12 @@ defmodule Polianka.EventStore.StatusDedupeTest do
   end
 
   defp fold(evs_by_topic) do
-    evs_by_topic |> Enum.flat_map(&elem(&1, 1)) |> Enum.sort_by(&{&1["topic"], &1["seq"]}) |> Parity.fold() |> Projection.dump() |> Parity.canonical_json()
+    evs_by_topic
+    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.sort_by(&{&1["topic"], &1["seq"]})
+    |> Parity.fold()
+    |> Projection.dump()
+    |> Parity.canonical_json()
   end
 
   # seq and rowid bookkeeping (ingest counters, event_rowid) legitimately shifts when events are not stored
@@ -72,7 +84,11 @@ defmodule Polianka.EventStore.StatusDedupeTest do
   test "an event of the same node in between keeps the next equal status", %{tmp_dir: dir} do
     s = start(dir, "x.db")
     :ok = Flags.set(:status_dedupe, @ta, true, s)
-    st = fn id, p -> %{"id" => id, "node" => "n1", "type" => "session.status", "payload" => %{"node" => "n1", "status" => p}} end
+
+    st = fn id, p ->
+      %{"id" => id, "node" => "n1", "type" => "session.status", "payload" => %{"node" => "n1", "status" => p}}
+    end
+
     other = %{"id" => "o1", "node" => "n1", "type" => "post.created", "payload" => %{"id" => "p", "node" => "n1"}}
     assert {:ok, [1]} = EventStore.append(s, @ta, [st.("a", "running")])
     assert {:ok, [1]} = EventStore.append(s, @ta, [st.("b", "running")])

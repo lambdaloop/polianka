@@ -14,7 +14,14 @@ defmodule Polianka.Session.ResumeTest do
   end
 
   test "daemon relaunch mid-turn queues a resume naming the lost background tasks", %{dir: dir} do
-    d = Server.queue_resume(d(dir), %{"jsid" => "j1", "working" => true, "bg" => ["t1", "t2"], "bg_names" => %{"t1" => "cargo build"}})
+    d =
+      Server.queue_resume(d(dir), %{
+        "jsid" => "j1",
+        "working" => true,
+        "bg" => ["t1", "t2"],
+        "bg_names" => %{"t1" => "cargo build"}
+      })
+
     assert [%{"text" => t, "resume" => true}] = queued(d)
     assert t =~ "[polianka] Your jcode daemon was restarted mid-turn"
     assert t =~ "did not survive: cargo build, t2"

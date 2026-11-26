@@ -17,30 +17,50 @@ defmodule Polianka.Jcode.CatalogTest do
       %{"provider" => "openrouter", "model" => "claude-a", "available" => false},
       %{"provider" => "OpenAI", "model" => "gpt-b", "available" => false}
     ]
+
     assert Catalog.catalog(["claude-a", "gpt-b", "future-model-9"], routes) == [
              %{"provider" => "anthropic", "id" => "claude-a", "name" => "claude-a", "reasoning" => true},
              %{"provider" => "jcode", "id" => "future-model-9", "name" => "future-model-9", "reasoning" => true}
            ]
+
     # no list_models answer: the available routes
     assert [%{"id" => "claude-a"}] = Catalog.catalog([], routes)
   end
 
   test "unavailable and refusal lines" do
     rs = [%{"provider" => "claude", "model" => "m", "available" => false, "detail" => "expired"}]
-    assert Catalog.unavailable(rs, "anthropic", "m") == "m is not available on anthropic: expired. Log in with: jcode login --provider claude"
+
+    assert Catalog.unavailable(rs, "anthropic", "m") ==
+             "m is not available on anthropic: expired. Log in with: jcode login --provider claude"
+
     assert Catalog.unavailable(rs, "openai", "m") == nil
-    assert Catalog.refusal("invalid_request: bad model (retried after reloading auth from disk: x)\nmore") == "bad model"
+
+    assert Catalog.refusal("invalid_request: bad model (retried after reloading auth from disk: x)\nmore") ==
+             "bad model"
   end
 
   test "refresh waits for a changed list, else answers the old one" do
     {:ok, n} = Agent.start_link(fn -> 0 end)
+
     req = fn
-      %{req: "list_models"} -> {:ok, %{"models" => if(Agent.get(n, & &1) >= 2, do: ["a", "new-model"], else: ["a"])}}
-      %{req: "runtime_command"} -> {:ok, %{}}
-      %{req: "get_runtime_info"} -> Agent.update(n, &(&1 + 1)); {:error, :timeout}
+      %{req: "list_models"} ->
+        {:ok, %{"models" => if(Agent.get(n, & &1) >= 2, do: ["a", "new-model"], else: ["a"])}}
+
+      %{req: "runtime_command"} ->
+        {:ok, %{}}
+
+      %{req: "get_runtime_info"} ->
+        Agent.update(n, &(&1 + 1))
+        {:error, :timeout}
     end
+
     assert [_, %{"id" => "new-model"}] = Catalog.live(req, refresh: true, wait_ms: 1_000, poll_ms: 10)
-    same = fn %{req: "list_models"} -> {:ok, %{"models" => ["a"]}}; _ -> {:ok, %{}} end
+
+    same = fn
+      %{req: "list_models"} -> {:ok, %{"models" => ["a"]}}
+      _ -> {:ok, %{}}
+    end
+
     assert [%{"id" => "a"}] = Catalog.live(same, refresh: true, wait_ms: 50, poll_ms: 10)
   end
 end

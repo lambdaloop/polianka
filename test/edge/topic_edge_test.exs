@@ -82,12 +82,22 @@ defmodule Polianka.Edge.TopicEdgeTest do
   test "bench: 200 topics x 50 runs finish within the budget", %{rt: rt} do
     topics = for i <- 1..200, do: "bn-#{System.unique_integer([:positive])}-#{i}"
     cnt = :counters.new(1, [])
+
     {us, _} =
       :timer.tc(fn ->
         topics
-        |> Task.async_stream(fn t -> for n <- 1..50, do: ({:ok, ^n} = TopicEdge.run_in(rt, t, fn -> n end); :counters.add(cnt, 1, 1)) end, max_concurrency: 64, timeout: 60_000)
+        |> Task.async_stream(
+          fn t ->
+            for n <- 1..50,
+                do:
+                  (
+                    {:ok, ^n} = TopicEdge.run_in(rt, t, fn -> n end)
+                    :counters.add(cnt, 1, 1)
+                  )
+          end, max_concurrency: 64, timeout: 60_000)
         |> Stream.run()
       end)
+
     assert :counters.get(cnt, 1) == 10_000
     IO.puts("bench topic_edge: 10000 runs in #{div(us, 1000)} ms")
     assert us < 20_000_000

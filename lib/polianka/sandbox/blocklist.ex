@@ -42,19 +42,27 @@ defmodule Polianka.Sandbox.Blocklist do
   @doc "Paths that stay readable but are never writable (`:read_only`)."
   def read_only(o \\ []) do
     cfg = cfg()
-    base = Keyword.get_lazy(cfg, :read_only, fn ->
-      # Login files (~/.jcode/auth.json, ~/.claude/.credentials.json) stay
-      # writable: jcode refreshes OAuth tokens in place (temp + rename).
-      ~w(~/.config/systemd/user ~/.jcode/builds/shared-server) ++ live_data()
-    end)
+
+    base =
+      Keyword.get_lazy(cfg, :read_only, fn ->
+        # Login files (~/.jcode/auth.json, ~/.claude/.credentials.json) stay
+        # writable: jcode refreshes OAuth tokens in place (temp + rename).
+        ~w(~/.config/systemd/user ~/.jcode/builds/shared-server) ++ live_data()
+      end)
+
     norm(base ++ Keyword.get(cfg, :extra_read_only, []), o)
   end
 
   # Live data and backups: sessions may read them (core.db is WAL, so readers never
   # block the hub writer; Lili 17:20 11-23) but never write them.
   defp live_data do
-    [@live_data, System.get_env("POLIANKA_DATA"), Polianka.Config.get(:data_dir),
-     Polianka.Config.get(:backup_dir), System.get_env("POLIANKA_BACKUP_DIR")]
+    [
+      @live_data,
+      System.get_env("POLIANKA_DATA"),
+      Polianka.Config.get(:data_dir),
+      Polianka.Config.get(:backup_dir),
+      System.get_env("POLIANKA_BACKUP_DIR")
+    ]
   end
 
   @doc "Blocked TCP ports (none by default; config `ports:`)."
@@ -63,7 +71,14 @@ defmodule Polianka.Sandbox.Blocklist do
   @doc "Every entry: `%{path, kind, why}`."
   def entries(o \\ []) do
     for(p <- deny(o), do: %{path: p, kind: :deny, why: "live state (data dir / backups)"}) ++
-      for(p <- read_only(o), do: %{path: p, kind: :read_only, why: "live state / config (data dir, backups, systemd units, shared-server): read-only"})
+      for(
+        p <- read_only(o),
+        do: %{
+          path: p,
+          kind: :read_only,
+          why: "live state / config (data dir, backups, systemd units, shared-server): read-only"
+        }
+      )
   end
 
   @doc """
@@ -74,20 +89,24 @@ defmodule Polianka.Sandbox.Blocklist do
   """
   def check(path, o \\ []) when is_binary(path) do
     p = real(Path.expand(path))
+
     hit =
       Enum.find(entries(o), fn %{path: e} ->
         Enum.any?(Enum.uniq([e, real(e)]), &(inside?(p, &1) or (Keyword.get(o, :contains, true) and inside?(&1, p))))
       end)
+
     if hit, do: {:blocked, hit.kind, hit.path}, else: :ok
   end
 
   @doc "Like `check/2` but only `:deny` hits and paths inside a read-only entry count (reading a parent is fine)."
   def check_read(path, o \\ []) when is_binary(path) do
     p = real(Path.expand(path))
+
     hit =
       Enum.find(entries(o), fn %{path: e, kind: k} ->
         Enum.any?(Enum.uniq([e, real(e)]), &(inside?(p, &1) or (k == :deny and inside?(&1, p))))
       end)
+
     case hit do
       %{kind: :deny} -> {:blocked, :deny, hit.path}
       _ -> :ok
@@ -106,11 +125,24 @@ defmodule Polianka.Sandbox.Blocklist do
   `{:error, reason}`.
   """
   def check_request(argv, cwd, paths, o \\ []) do
-    path_args = for a <- argv, a != "", String.starts_with?(a, ["/", "~", "."]) or String.contains?(a, "/"), not url?(a),
-                    do: Path.expand(strip_flag(a), cwd)
+    path_args =
+      for a <- argv,
+          a != "",
+          String.starts_with?(a, ["/", "~", "."]) or String.contains?(a, "/"),
+          not url?(a),
+          do: Path.expand(strip_flag(a), cwd)
+
     cands = [{cwd, Keyword.put(o, :contains, false)}] ++ for(c <- paths ++ path_args, do: {c, o})
-    case Enum.find_value(cands, fn {c, co} -> case check(c, co) do {:blocked, k, e} -> {c, k, e}; :ok -> nil end end) do
-      {c, k, e} -> {:error, "touches live state #{e} (#{k}) via #{c}"}
+
+    case Enum.find_value(cands, fn {c, co} ->
+           case check(c, co) do
+             {:blocked, k, e} -> {c, k, e}
+             :ok -> nil
+           end
+         end) do
+      {c, k, e} ->
+        {:error, "touches live state #{e} (#{k}) via #{c}"}
+
       nil ->
         case Enum.find(argv, &port_arg?/1) do
           nil -> :ok
@@ -121,13 +153,20 @@ defmodule Polianka.Sandbox.Blocklist do
 
   defp url?(a), do: Regex.match?(~r/^[a-z][a-z0-9+.-]*:\/\//i, a)
   # --out=/x/y -> /x/y
-  defp strip_flag("-" <> _ = a), do: (case String.split(a, "=", parts: 2) do [_, v] -> v; _ -> a end)
+  defp strip_flag("-" <> _ = a),
+    do:
+      (case String.split(a, "=", parts: 2) do
+         [_, v] -> v
+         _ -> a
+       end)
+
   defp strip_flag(a), do: a
 
   defp cfg, do: Polianka.Config.get(:blocklist)
 
   defp norm(ps, o) do
     home = o[:user_home] || System.user_home!()
+
     for p <- ps, is_binary(p), p != "", uniq: true do
       p = if String.starts_with?(p, "~/"), do: Path.join(home, String.slice(p, 2..-1//1)), else: p
       Path.expand(p)

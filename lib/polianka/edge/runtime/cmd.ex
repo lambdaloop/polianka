@@ -15,7 +15,10 @@ defmodule Polianka.Edge.Runtime.Cmd do
   def call_cmd(server, cmd) do
     topic = Router.topic_for(Router.inst(server), cmd)
     inflight(mirror_for(server), cmd, :inc, topic)
-    timed(cmd_label(cmd), cmd_caller(cmd), fn -> Router.call(server, {:topic, topic}, {:cmd, cmd}, Runtime.call_ms()) end)
+
+    timed(cmd_label(cmd), cmd_caller(cmd), fn ->
+      Router.call(server, {:topic, topic}, {:cmd, cmd}, Runtime.call_ms())
+    end)
   end
 
   @doc false
@@ -37,6 +40,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @doc false
   def timed(label, caller, fun) do
     t0 = System.monotonic_time(:millisecond)
+
     try do
       fun.()
     after

@@ -4,13 +4,42 @@ defmodule Polianka.CLI.HubTest do
   alias Polianka.CLI.Hub
 
   defmodule Api do
-    def roots, do: [%{"topic" => "t1", "topic_name" => "alpha", "folder" => "/w/a", "session" => "m1"}, %{"topic" => "t2", "folder" => "/w/b", "session" => "m2"}]
-    def sessions, do: [%{"id" => "m1", "name" => "manager", "topic" => "t1", "role" => "manager", "status" => "working"},
-                       %{"id" => "s2", "name" => "worker", "topic" => "t1", "status" => "idle"}]
-    def rows("t1", "asks"), do: {:ok, [%{"id" => "a1", "node" => "s2", "session" => "s2", "status" => "open", "takeaway" => "pick", "blocking" => true,
-                                   "options" => [%{"id" => "yes", "label" => "Yes"}]}]}
+    def roots,
+      do: [
+        %{"topic" => "t1", "topic_name" => "alpha", "folder" => "/w/a", "session" => "m1"},
+        %{"topic" => "t2", "folder" => "/w/b", "session" => "m2"}
+      ]
+
+    def sessions,
+      do: [
+        %{"id" => "m1", "name" => "manager", "topic" => "t1", "role" => "manager", "status" => "working"},
+        %{"id" => "s2", "name" => "worker", "topic" => "t1", "status" => "idle"}
+      ]
+
+    def rows("t1", "asks"),
+      do:
+        {:ok,
+         [
+           %{
+             "id" => "a1",
+             "node" => "s2",
+             "session" => "s2",
+             "status" => "open",
+             "takeaway" => "pick",
+             "blocking" => true,
+             "options" => [%{"id" => "yes", "label" => "Yes"}]
+           }
+         ]}
+
     def rows(_, _), do: {:ok, []}
-    def cmd(c), do: (send(self(), {:cmd, c}); %{"accepted" => true})
+
+    def cmd(c),
+      do:
+        (
+          send(self(), {:cmd, c})
+          %{"accepted" => true}
+        )
+
     def query(_t, "inbox", _), do: {:ok, []}
   end
 

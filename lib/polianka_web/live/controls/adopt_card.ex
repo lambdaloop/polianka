@@ -76,11 +76,17 @@ defmodule PoliankaWeb.Controls.AdoptCard do
 
     assigns =
       assign(assigns,
-        b: b, sid: get(sg, :id), node: get(sg, :node),
+        b: b,
+        sid: get(sg, :id),
+        node: get(sg, :node),
         open: get(sg, :kind) == "build_suggestion" and get(sg, :state) == "open",
         evidence: b |> get(:evidence, []) |> List.wrap() |> Enum.map(&ev_link/1),
         patch: if(is_binary(patch) and patch != "", do: patch),
-        base: case get(b, :base_commit) do nil -> nil; c -> String.slice(to_string(c), 0, 8) end
+        base:
+          case get(b, :base_commit) do
+            nil -> nil
+            c -> String.slice(to_string(c), 0, 8)
+          end
       )
 
     ~H"""

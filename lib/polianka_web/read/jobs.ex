@@ -70,8 +70,20 @@ defmodule PoliankaWeb.Read.Jobs do
     })
   end
 
-  @badges %{"armed" => "RUNNING", "done" => "DONE", "failed" => "FAILED", "expired" => "EXPIRED", "removed" => "REMOVED"}
-  @words %{"RUNNING" => "running", "DONE" => "done", "FAILED" => "failed", "EXPIRED" => "expired", "REMOVED" => "removed"}
+  @badges %{
+    "armed" => "RUNNING",
+    "done" => "DONE",
+    "failed" => "FAILED",
+    "expired" => "EXPIRED",
+    "removed" => "REMOVED"
+  }
+  @words %{
+    "RUNNING" => "running",
+    "DONE" => "done",
+    "FAILED" => "failed",
+    "EXPIRED" => "expired",
+    "REMOVED" => "removed"
+  }
 
   defp watch_badge(_state, kind, true), do: String.upcase(kind)
   defp watch_badge(state, _kind, false), do: Map.get(@badges, state, state)

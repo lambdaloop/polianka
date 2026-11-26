@@ -51,8 +51,18 @@ defmodule PoliankaWeb.Components.StartCard do
 
   # ---------------------------------------------------------------- view model
 
-  @field_label %{"task_md" => "task", "model" => "model", "thinking" => "thinking", "mode" => "mode", "role" => "role",
-                 "access" => "access", "done_when" => "done when", "title" => "title", "effort" => "effort", "context" => "context"}
+  @field_label %{
+    "task_md" => "task",
+    "model" => "model",
+    "thinking" => "thinking",
+    "mode" => "mode",
+    "role" => "role",
+    "access" => "access",
+    "done_when" => "done when",
+    "title" => "title",
+    "effort" => "effort",
+    "context" => "context"
+  }
 
   @doc """
   View map of an access ask. opts: `proposal:` (proposals row or nil), `effective_access:` (the session's;
@@ -84,12 +94,19 @@ defmodule PoliankaWeb.Components.StartCard do
       meta: meta(fl, ac, mode),
       cwd: ((fl && fl["access"]) || ac["proposed"] || %{})["cwd"] || ".",
       prop: pp,
-      access: if(op == "request", do: ac["proposed"] && plain(ac["proposed"], mode), else: plain((fl && fl["access"]) || ac["proposed"] || %{}, mode)),
+      access:
+        if(op == "request",
+          do: ac["proposed"] && plain(ac["proposed"], mode),
+          else: plain((fl && fl["access"]) || ac["proposed"] || %{}, mode)
+        ),
       why: ac["why"],
       adds: if(op == "request", do: added(ac, mode), else: []),
       now_line: if(op == "request" and ac["current"], do: line(ac["current"], mode)),
       eff: opts[:effective_access] || ac["effective_access"],
-      options: Enum.map(opts_l, fn o -> %{id: opt(o, "id"), label: opt(o, "label") || opt(o, "id"), consequence: opt(o, "consequence")} end)
+      options:
+        Enum.map(opts_l, fn o ->
+          %{id: opt(o, "id"), label: opt(o, "label") || opt(o, "id"), consequence: opt(o, "consequence")}
+        end)
     }
   end
 
@@ -101,8 +118,14 @@ defmodule PoliankaWeb.Components.StartCard do
   defp meta(fl, ac, mode) do
     f = fn k -> (fl && fl[k]) || ac[k] end
 
-    [mode || "session", f.("role"), model_short(f.("model")), f.("thinking"),
-     fl && fl["effort"] && "effort #{fl["effort"]}", fl && fl["context"] && "context #{fl["context"]}"]
+    [
+      mode || "session",
+      f.("role"),
+      model_short(f.("model")),
+      f.("thinking"),
+      fl && fl["effort"] && "effort #{fl["effort"]}",
+      fl && fl["context"] && "context #{fl["context"]}"
+    ]
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join(" · ")
   end
@@ -116,8 +139,10 @@ defmodule PoliankaWeb.Components.StartCard do
   then the proposal row's newest).
   """
   def prop_ref(%{"proposal" => %{} = ref}), do: ref
+
   def prop_ref(%{"proposal" => id} = ac) when is_binary(id) and id != "",
     do: %{"id" => id, "version" => ac["proposal_version"], "sha" => ac["proposal_sha"]}
+
   def prop_ref(_), do: nil
 
   @doc "The proposal block (`card_info`): version chip, diff vs the previous version, full body of the shown version."
@@ -149,7 +174,12 @@ defmodule PoliankaWeb.Components.StartCard do
       access_diff: access_diff,
       summary: if(prev, do: summary(rows, fields, done_diff, access_diff), else: []),
       was: was_notes(access_diff),
-      added: rows |> Enum.filter(&(elem(&1, 0) == "+")) |> Enum.map(&String.trim(elem(&1, 1))) |> Enum.reject(&(&1 == "")) |> MapSet.new(),
+      added:
+        rows
+        |> Enum.filter(&(elem(&1, 0) == "+"))
+        |> Enum.map(&String.trim(elem(&1, 1)))
+        |> Enum.reject(&(&1 == ""))
+        |> MapSet.new(),
       removed?: Enum.any?(rows, &(elem(&1, 0) == "-")),
       n_versions: length(vers),
       revising: Polianka.Projection.Proposals.revising?(row, DateTime.utc_now()),
@@ -162,7 +192,11 @@ defmodule PoliankaWeb.Components.StartCard do
   defp current_version(vers, row, ref) do
     shown = ref["version"]
     cur = shown && Enum.find(vers, &(&1["version"] == shown))
-    cur = cur || List.last(vers) || (row && %{"version" => row["version"] || 1, "sha" => row["current_sha"], "body" => row["body"]})
+
+    cur =
+      cur || List.last(vers) ||
+        (row && %{"version" => row["version"] || 1, "sha" => row["current_sha"], "body" => row["body"]})
+
     cur || %{"version" => shown || 1, "sha" => ref["sha"], "body" => nil}
   end
 
@@ -181,39 +215,61 @@ defmodule PoliankaWeb.Components.StartCard do
   defp summary(rows, fields, done, ad) do
     plus = Enum.count(rows, &(elem(&1, 0) == "+"))
     minus = Enum.count(rows, &(elem(&1, 0) == "-"))
-    task = cond do
-      plus > 0 and minus == 0 -> [%{text: "task adds #{plus} line#{if plus > 1, do: "s"}", strong: false}]
-      plus + minus > 0 -> [%{text: "task edited (+#{plus} −#{minus} lines)", strong: false}]
-      true -> []
-    end
+
+    task =
+      cond do
+        plus > 0 and minus == 0 -> [%{text: "task adds #{plus} line#{if plus > 1, do: "s"}", strong: false}]
+        plus + minus > 0 -> [%{text: "task edited (+#{plus} −#{minus} lines)", strong: false}]
+        true -> []
+      end
+
     f = for x <- fields, do: %{text: "#{x.k} #{x.old || "—"} → #{x.new || "—"}", strong: false}
-    d = (if done.add != [], do: [%{text: "#{length(done.add)} new done-when", strong: false}], else: []) ++
-        (if done.rm != [], do: [%{text: "drops #{length(done.rm)} done-when", strong: true}], else: [])
+
+    d =
+      if(done.add != [], do: [%{text: "#{length(done.add)} new done-when", strong: false}], else: []) ++
+        if done.rm != [], do: [%{text: "drops #{length(done.rm)} done-when", strong: true}], else: []
+
     a =
       Enum.flat_map(ad, fn
         %{add: add, rm: rm, k: k} ->
           w = if k == "Can change data", do: "data write", else: "write"
-          (if rm != [], do: [%{text: "loses #{w} to #{Enum.join(rm, ", ")}", strong: true}], else: []) ++
-            (if add != [], do: [%{text: "gains #{w} to #{Enum.join(add, ", ")}", strong: false}], else: [])
+
+          if(rm != [], do: [%{text: "loses #{w} to #{Enum.join(rm, ", ")}", strong: true}], else: []) ++
+            if add != [], do: [%{text: "gains #{w} to #{Enum.join(add, ", ")}", strong: false}], else: []
+
         %{k: "Notes"} ->
           [%{text: "notes edited", strong: false}]
 
         %{k: k, old: o, new: n} ->
-          [%{text: if(o, do: "#{if k == "Can", do: "", else: "#{String.downcase(k)} "}#{n} (was #{o})", else: "#{n}"), strong: false}]
+          [
+            %{
+              text: if(o, do: "#{if k == "Can", do: "", else: "#{String.downcase(k)} "}#{n} (was #{o})", else: "#{n}"),
+              strong: false
+            }
+          ]
       end)
+
     task ++ f ++ d ++ a
   end
 
   # access row label -> muted "was ..." note
   defp was_notes(ad) do
     Enum.reduce(ad, %{}, fn d, acc ->
-      row = case d.k do "Can change data" -> "Data"; k -> k end
+      row =
+        case d.k do
+          "Can change data" -> "Data"
+          k -> k
+        end
+
       note =
         if Map.has_key?(d, :add) do
-          [d.rm != [] && "was also #{Enum.join(d.rm, ", ")}", d.add != [] && "new: #{Enum.join(d.add, ", ")}"] |> Enum.filter(& &1) |> Enum.join(" · ")
+          [d.rm != [] && "was also #{Enum.join(d.rm, ", ")}", d.add != [] && "new: #{Enum.join(d.add, ", ")}"]
+          |> Enum.filter(& &1)
+          |> Enum.join(" · ")
         else
           if d.old, do: "was #{d.old}", else: "new"
         end
+
       Map.update(acc, row, note, &(&1 <> " · " <> note))
     end)
   end
@@ -223,20 +279,25 @@ defmodule PoliankaWeb.Components.StartCard do
     task = to_string(task)
     added = (prop && prop[:prev_version] && prop[:added]) || MapSet.new()
     paras = if String.contains?(task, "```"), do: [task], else: String.split(task, ~r/\n\s*\n/)
+
     for p <- paras, String.trim(p) != "" do
       ls = p |> String.split("\n") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
       hit = Enum.count(ls, &MapSet.member?(added, &1))
-      note = cond do
-        hit == 0 -> nil
-        hit == length(ls) and not prop.removed? -> "new in v#{prop.version}"
-        true -> "edited in v#{prop.version}"
-      end
+
+      note =
+        cond do
+          hit == 0 -> nil
+          hit == length(ls) and not prop.removed? -> "new in v#{prop.version}"
+          true -> "edited in v#{prop.version}"
+        end
+
       %{md: p, note: note}
     end
   end
 
   defp changed_fields(prev, body) do
-    for k <- ~w(task_md model thinking mode role access done_when title effort context), prev[k] != body[k],
+    for k <- ~w(task_md model thinking mode role access done_when title effort context),
+        prev[k] != body[k],
         do: if(k == "task_md", do: "task", else: k)
   end
 
@@ -251,7 +312,9 @@ defmodule PoliankaWeb.Components.StartCard do
   end
 
   defp lines(nil), do: []
-  defp lines(s), do: s |> to_string() |> String.split(~r/\r?\n/) |> then(&if(List.last(&1) == "", do: Enum.drop(&1, -1), else: &1))
+
+  defp lines(s),
+    do: s |> to_string() |> String.split(~r/\r?\n/) |> then(&if(List.last(&1) == "", do: Enum.drop(&1, -1), else: &1))
 
   # ---------------------------------------------------------------- plain access words (access.py)
 
@@ -263,12 +326,17 @@ defmodule PoliankaWeb.Components.StartCard do
     "studio" => %{"network" => "hub-only", "jobs" => false, "commit" => true}
   }
   @friendly [
-    {~r{(^|/)hub/tests?/}, "hub tests"}, {~r{(^|/)hub/}, "hub code"},
-    {~r{(^|/)ext/tests?/}, "ext tests"}, {~r{(^|/)ext/}, "ext code"},
+    {~r{(^|/)hub/tests?/}, "hub tests"},
+    {~r{(^|/)hub/}, "hub code"},
+    {~r{(^|/)ext/tests?/}, "ext tests"},
+    {~r{(^|/)ext/}, "ext code"},
     {~r{(^|/)e2e/}, "e2e tests"},
-    {~r{(^|/)dev/reports/ux_decisions\.md$}, "the ux decision notes"}, {~r{(^|/)dev/reports/}, "dev reports"},
+    {~r{(^|/)dev/reports/ux_decisions\.md$}, "the ux decision notes"},
+    {~r{(^|/)dev/reports/}, "dev reports"},
     {~r{(^|/)dev/specs/}, "spec drafts"},
-    {~r{(^|/)docs?/}, "docs"}, {~r{(^|/)scripts/}, "scripts"}, {~r{(^|/)protocol/}, "protocol schemas"},
+    {~r{(^|/)docs?/}, "docs"},
+    {~r{(^|/)scripts/}, "scripts"},
+    {~r{(^|/)protocol/}, "protocol schemas"},
     {~r{(^|/)tests?/}, "tests"}
   ]
 
@@ -276,8 +344,19 @@ defmodule PoliankaWeb.Components.StartCard do
     a = (jdec(a) || %{}) |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new()
 
     out =
-      Map.merge(%{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
-                  "job_hosts" => [], "data_write" => [], "notes" => nil}, a)
+      Map.merge(
+        %{
+          "read" => ["**"],
+          "write" => [],
+          "commit" => false,
+          "network" => "off",
+          "jobs" => false,
+          "job_hosts" => [],
+          "data_write" => [],
+          "notes" => nil
+        },
+        a
+      )
 
     out =
       Enum.reduce(~w(read write job_hosts data_write), out, fn k, acc ->
@@ -289,7 +368,12 @@ defmodule PoliankaWeb.Components.StartCard do
     out =
       Enum.reduce(~w(commit jobs), out, fn k, acc ->
         v = acc[k]
-        Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
+
+        Map.put(
+          acc,
+          k,
+          if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0])
+        )
       end)
 
     out = if Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
@@ -314,6 +398,7 @@ defmodule PoliankaWeb.Components.StartCard do
     paths
     |> Enum.reduce([], fn p, acc ->
       l = friendly(p, cwd)
+
       case List.keyfind(acc, l, 0) do
         nil -> acc ++ [{l, [p]}]
         {_, ps} -> List.keyreplace(acc, l, 0, {l, ps ++ [p]})
@@ -339,13 +424,18 @@ defmodule PoliankaWeb.Components.StartCard do
     absw = Enum.filter(w, &(String.starts_with?(&1, "/") and not tmp?(&1)))
 
     outside =
-      Enum.filter(w, &(&1 not in root and &1 not in absw and cwd != "." and not under?(&1, cwd) and not tmp?(&1) and
-                         not String.starts_with?(&1, "dev/specs/")))
+      Enum.filter(
+        w,
+        &(&1 not in root and &1 not in absw and cwd != "." and not under?(&1, cwd) and not tmp?(&1) and
+            not String.starts_with?(&1, "dev/specs/"))
+      )
 
     out =
-      [root != [] && %{k: "root", text: "can change everything in the folder", paths: root},
-       absw != [] && %{k: "abs", text: "can change files outside the folder", paths: absw},
-       outside != [] && %{k: "outside", text: "can change files outside #{cwd}/", paths: outside}]
+      [
+        root != [] && %{k: "root", text: "can change everything in the folder", paths: root},
+        absw != [] && %{k: "abs", text: "can change files outside the folder", paths: absw},
+        outside != [] && %{k: "outside", text: "can change files outside #{cwd}/", paths: outside}
+      ]
       |> Enum.filter(& &1)
 
     out =
@@ -356,10 +446,15 @@ defmodule PoliankaWeb.Components.StartCard do
         t ->
           out ++
             Enum.filter(
-              [Policy.wider?(n["network"], t["network"]) &&
-                 %{k: "network", text: if(n["network"] == "on", do: "full network access", else: "loopback network access")},
-               n["jobs"] and not t["jobs"] && %{k: "jobs", text: "can run background jobs"},
-               n["commit"] and not t["commit"] && %{k: "commit", text: "can commit"}],
+              [
+                Policy.wider?(n["network"], t["network"]) &&
+                  %{
+                    k: "network",
+                    text: if(n["network"] == "on", do: "full network access", else: "loopback network access")
+                  },
+                (n["jobs"] and not t["jobs"]) && %{k: "jobs", text: "can run background jobs"},
+                (n["commit"] and not t["commit"]) && %{k: "commit", text: "can commit"}
+              ],
               & &1
             )
       end
@@ -388,11 +483,24 @@ defmodule PoliankaWeb.Components.StartCard do
     can = [
       %{k: "commit", on: n["commit"], text: if(n["commit"], do: "commit ✓", else: "commit ✗"), risk: "commit" in flag},
       %{k: "network", on: n["network"] != "off", text: net_text(n["network"]), risk: "network" in flag},
-      %{k: "jobs", on: n["jobs"], text: if(n["jobs"], do: "background jobs ✓" <> hosts, else: "background jobs ✗"), risk: "jobs" in flag}
+      %{
+        k: "jobs",
+        on: n["jobs"],
+        text: if(n["jobs"], do: "background jobs ✓" <> hosts, else: "background jobs ✗"),
+        risk: "jobs" in flag
+      }
     ]
 
-    %{works_in: if(cwd != ".", do: "#{cwd}/", else: "the folder root"), cwd: cwd, change: change, read_only: n["write"] == [],
-      data: Enum.map(groups(n["data_write"], cwd), &Map.put(&1, :risk, "")), can: can, notes: n["notes"], risks: rk}
+    %{
+      works_in: if(cwd != ".", do: "#{cwd}/", else: "the folder root"),
+      cwd: cwd,
+      change: change,
+      read_only: n["write"] == [],
+      data: Enum.map(groups(n["data_write"], cwd), &Map.put(&1, :risk, "")),
+      can: can,
+      notes: n["notes"],
+      risks: rk
+    }
   end
 
   defp labels(gs, n \\ 4) do
@@ -405,12 +513,14 @@ defmodule PoliankaWeb.Components.StartCard do
   def parts(a, mode \\ nil) do
     p = plain(a, mode)
 
-    ["Works in: #{p.works_in}",
-     "Can change: " <> if(p.change != [], do: labels(p.change, 99), else: "nothing (read-only)"),
-     p.data != [] && "Can change data: " <> labels(p.data, 99),
-     "Can: " <> Enum.map_join(p.can, " · ", & &1.text),
-     p.notes && "Notes: " <> p.notes,
-     p.risks != [] && "Heads-up: " <> Enum.map_join(p.risks, "; ", & &1.text)]
+    [
+      "Works in: #{p.works_in}",
+      "Can change: " <> if(p.change != [], do: labels(p.change, 99), else: "nothing (read-only)"),
+      p.data != [] && "Can change data: " <> labels(p.data, 99),
+      "Can: " <> Enum.map_join(p.can, " · ", & &1.text),
+      p.notes && "Notes: " <> p.notes,
+      p.risks != [] && "Heads-up: " <> Enum.map_join(p.risks, "; ", & &1.text)
+    ]
     |> Enum.filter(& &1)
   end
 
@@ -425,18 +535,23 @@ defmodule PoliankaWeb.Components.StartCard do
     safe = Enum.filter(p.change, &(&1.risk == ""))
 
     out =
-      [p.cwd != "." && "in #{p.works_in}",
-       cond do
-         safe != [] -> "changes " <> labels(safe)
-         p.change == [] -> "read-only"
-         true -> nil
-       end] ++
-        Enum.flat_map([{"root", "⚠ changes "}, {"outside", "⚠ outside #{p.works_in}: "}, {"abs", "⚠ outside the folder: "}], fn {k, pre} ->
-          case Enum.filter(p.change, &(&1.risk == k)) do
-            [] -> []
-            bad -> [pre <> labels(bad)]
+      [
+        p.cwd != "." && "in #{p.works_in}",
+        cond do
+          safe != [] -> "changes " <> labels(safe)
+          p.change == [] -> "read-only"
+          true -> nil
+        end
+      ] ++
+        Enum.flat_map(
+          [{"root", "⚠ changes "}, {"outside", "⚠ outside #{p.works_in}: "}, {"abs", "⚠ outside the folder: "}],
+          fn {k, pre} ->
+            case Enum.filter(p.change, &(&1.risk == k)) do
+              [] -> []
+              bad -> [pre <> labels(bad)]
+            end
           end
-        end)
+        )
 
     out = Enum.filter(out, &(&1 not in [nil, false, ""]))
     out = if p.data != [], do: out ++ ["data: " <> labels(p.data, 2)], else: out
@@ -469,8 +584,16 @@ defmodule PoliankaWeb.Components.StartCard do
           nl = Enum.map(Map.fetch!(n, key), & &1.label)
           add = nl -- ol
           rm = ol -- nl
+
           if add != [] or rm != [],
-            do: [%{k: k, add: add, rm: rm, risk: key == :change and Enum.any?(n.change, &(&1.label in add and &1.risk != ""))}],
+            do: [
+              %{
+                k: k,
+                add: add,
+                rm: rm,
+                risk: key == :change and Enum.any?(n.change, &(&1.label in add and &1.risk != ""))
+              }
+            ],
             else: []
         end)
 
@@ -492,7 +615,9 @@ defmodule PoliankaWeb.Components.StartCard do
     Enum.any?(roots, fn r ->
       r2 = String.trim_trailing(r, "/")
       base = if String.ends_with?(r2, "/**"), do: String.slice(r2, 0..-4//1)
-      p == r2 or glob?(p, r2) or glob?(p <> "/x", r2) or (base != nil and (p == base or String.starts_with?(p, base <> "/"))) or
+
+      p == r2 or glob?(p, r2) or glob?(p <> "/x", r2) or
+        (base != nil and (p == base or String.starts_with?(p, base <> "/"))) or
         (not String.contains?(r2, ["*", "?", "["]) and String.starts_with?(p, r2 <> "/"))
     end)
   end
@@ -520,10 +645,12 @@ defmodule PoliankaWeb.Components.StartCard do
 
     out ++
       Enum.filter(
-        [n["commit"] and not o["commit"] && "commits",
-         Policy.wider?(n["network"], o["network"]) && "network: #{n["network"]}",
-         n["jobs"] and not o["jobs"] && "jobs: on",
-         hosts != [] && "job hosts: #{Enum.join(hosts, ", ")}"],
+        [
+          (n["commit"] and not o["commit"]) && "commits",
+          Policy.wider?(n["network"], o["network"]) && "network: #{n["network"]}",
+          (n["jobs"] and not o["jobs"]) && "jobs: on",
+          hosts != [] && "job hosts: #{Enum.join(hosts, ", ")}"
+        ],
         & &1
       )
   end
@@ -532,12 +659,14 @@ defmodule PoliankaWeb.Components.StartCard do
     a = add || %{}
 
     Enum.filter(
-      [a["write"] not in [nil, []] && "change " <> labels(groups(List.wrap(a["write"])), 99),
-       a["commit"] && "commit ✓",
-       a["network"] in ["hub-only", "on"] && net_text(a["network"]),
-       a["jobs"] && "background jobs ✓",
-       a["job_hosts"] not in [nil, []] && "job hosts: #{Enum.join(a["job_hosts"], ", ")}",
-       a["data_write"] not in [nil, []] && "change data: " <> labels(groups(List.wrap(a["data_write"])), 99)],
+      [
+        a["write"] not in [nil, []] && "change " <> labels(groups(List.wrap(a["write"])), 99),
+        a["commit"] && "commit ✓",
+        a["network"] in ["hub-only", "on"] && net_text(a["network"]),
+        a["jobs"] && "background jobs ✓",
+        a["job_hosts"] not in [nil, []] && "job hosts: #{Enum.join(a["job_hosts"], ", ")}",
+        a["data_write"] not in [nil, []] && "change data: " <> labels(groups(List.wrap(a["data_write"])), 99)
+      ],
       &(&1 not in [nil, false])
     )
   end
@@ -551,17 +680,17 @@ defmodule PoliankaWeb.Components.StartCard do
       if c["proposed"] && c["current"] != nil do
         plain_diff(c["current"], c["proposed"], m)
         |> Enum.map(fn d ->
-              cond do
-                d.k in ["Can change", "Can change data"] and d[:add] not in [nil, []] ->
-                  if(d.k == "Can change", do: "change ", else: "change data: ") <> Enum.join(d.add, ", ")
+          cond do
+            d.k in ["Can change", "Can change data"] and d[:add] not in [nil, []] ->
+              if(d.k == "Can change", do: "change ", else: "change data: ") <> Enum.join(d.add, ", ")
 
-                d.k == "Can" and is_binary(d.new) and not String.contains?(d.new, "✗") and
-                    (d.old == nil or String.contains?(d.old, "✗") or String.contains?(d.old, "loopback")) ->
-                  d.new
+            d.k == "Can" and is_binary(d.new) and not String.contains?(d.new, "✗") and
+                (d.old == nil or String.contains?(d.old, "✗") or String.contains?(d.old, "loopback")) ->
+              d.new
 
-                true ->
-                  nil
-              end
+            true ->
+              nil
+          end
         end)
         |> Enum.filter(& &1)
       end
@@ -572,8 +701,14 @@ defmodule PoliankaWeb.Components.StartCard do
   # ---------------------------------------------------------------- json helpers
 
   @json_cols ~w(access options versions body evidence questions signals warning effective_access)
-  defp decode_row(r) when is_map(r), do: Enum.reduce(@json_cols, r, fn k, acc -> if Map.has_key?(acc, k), do: Map.update!(acc, k, &jdec/1), else: acc end) |> fix_versions()
-  defp fix_versions(%{"versions" => v} = r) when is_list(v), do: %{r | "versions" => Enum.map(v, &Map.update(&1, "body", nil, fn b -> jdec(b) end))}
+  defp decode_row(r) when is_map(r),
+    do:
+      Enum.reduce(@json_cols, r, fn k, acc -> if Map.has_key?(acc, k), do: Map.update!(acc, k, &jdec/1), else: acc end)
+      |> fix_versions()
+
+  defp fix_versions(%{"versions" => v} = r) when is_list(v),
+    do: %{r | "versions" => Enum.map(v, &Map.update(&1, "body", nil, fn b -> jdec(b) end))}
+
   defp fix_versions(r), do: r
 
   defp jdec(s) when is_binary(s) do

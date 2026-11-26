@@ -19,7 +19,10 @@ defmodule Polianka.Session.Server.Sends do
 
   def send_message(from, %{"cmd_id" => c} = msg, st, d) when claimable(c, msg, d), do: claim_send(from, c, msg, st, d)
   def send_message(from, text, :errored, d), do: errored_send(from, text, d)
-  def send_message(from, text, st, d) when st in [:connecting, :working, :waiting_ask], do: queue_send(from, text, st, d)
+
+  def send_message(from, text, st, d) when st in [:connecting, :working, :waiting_ask],
+    do: queue_send(from, text, st, d)
+
   def send_message(from, text, :idle, d) when :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
   def send_message(from, msg, :idle, d) when d.follow_ups != {[], []}, do: flush_send(from, msg, d)
   def send_message(from, msg, :idle, d), do: idle_send(from, msg, d)
@@ -28,6 +31,7 @@ defmodule Polianka.Session.Server.Sends do
   # before answering) is acknowledged and not sent again. The ids survive restarts (state file).
   defp claim_send(from, c, msg, st, d) do
     seen = Map.get(d, :seen_cmds, [])
+
     if c in seen do
       Logger.info("session #{d.id}: duplicate send #{c}: already taken")
       {:keep_state_and_data, [{:reply, from, :ok}]}
@@ -45,6 +49,7 @@ defmodule Polianka.Session.Server.Sends do
   # (missing binary, bad cwd, lost adopted session) stays parked; system notices wait for the timer.
   defp errored_send(from, text, d) do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+
     if History.system_msg?(text) or match?({:stop, _}, Retry.retry_plan(d)) do
       Persist.write_state(d, :errored)
       {:keep_state, Delivery.queue_update(d), [{:reply, from, :ok}]}
@@ -71,17 +76,25 @@ defmodule Polianka.Session.Server.Sends do
       History.foreign_stale?(d) ->
         Logger.info("session #{d.id}: foreign turn quiet for #{History.foreign_stale_ms()} ms, sending")
         send_message(from, text, :idle, Map.put(d, :foreign_turn, false))
+
       # a background notice, or a message the person chose for After turn, waits for the foreign turn to end
       not Delivery.steer_urgent?(text) or Delivery.after_turn?(text) ->
-        d = Delivery.dlog(%{d | follow_ups: :queue.in(text, d.follow_ups)}, "queued", text, "reason=foreign turn running")
+        d =
+          Delivery.dlog(%{d | follow_ups: :queue.in(text, d.follow_ups)}, "queued", text, "reason=foreign turn running")
+
         Persist.write_state(d, :idle)
         # nothing else wakes the queue if the foreign turn ends without a turn_done: re-check when it goes stale
-        {:keep_state, d |> Delivery.queue_update() |> Delivery.mark_queued(:idle), [{:reply, from, :ok}, History.foreign_check(d)]}
+        {:keep_state, d |> Delivery.queue_update() |> Delivery.mark_queued(:idle),
+         [{:reply, from, :ok}, History.foreign_check(d)]}
+
       # jcode printed output in the last few seconds: it is running a turn we did not start, so a
       # person's message joins it as a steer (urgent: next tool boundary), not a turn of its own
       Delivery.foreign_live?(d) ->
         d = Delivery.dlog(d, "steered", text, "reason=foreign turn running")
-        {:keep_state, d |> Delivery.steer_out(:idle, text) |> Delivery.queue_update(), [{:reply, from, :ok}, History.foreign_check(d)]}
+
+        {:keep_state, d |> Delivery.steer_out(:idle, text) |> Delivery.queue_update(),
+         [{:reply, from, :ok}, History.foreign_check(d)]}
+
       # the foreign turn went quiet without turn_done: a person's message does not wait for the stale
       # timer. It is sent now: jcode starts a turn, or refuses while busy and the hub retries it
       true ->
@@ -100,11 +113,13 @@ defmodule Polianka.Session.Server.Sends do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = Msg.inflight_add(d, [msg])
     Persist.write_state(d1, :working)
+
     case H.request(d.conn, Delivery.send_req(d, msg)) do
       {:ok, id} ->
         d = Msg.user_event(%{Delivery.note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         d = Delivery.dlog(d, "sent", msg, "reason=idle, turn starts")
         {:next_state, :working, d, Turns.stall_timer(:working)}
+
       {:error, e} ->
         Persist.write_state(d, :idle)
         {:keep_state_and_data, [{:reply, from, {:error, e}}]}
@@ -122,6 +137,7 @@ defmodule Polianka.Session.Server.Sends do
 
   defp claim_steer(from, c, msg, st, d) do
     seen = Map.get(d, :seen_cmds, [])
+
     if c in seen do
       Logger.info("session #{d.id}: duplicate steer #{c}: already taken")
       {:keep_state_and_data, [{:reply, from, :ok}]}
@@ -144,6 +160,7 @@ defmodule Polianka.Session.Server.Sends do
   defp send_queued(from, st, d) do
     msgs = :queue.to_list(d.follow_ups)
     n = length(msgs)
+
     cond do
       n == 0 ->
         {:keep_state_and_data, [{:reply, from, {:ok, %{sent: false, count: 0, reason: "nothing queued"}}}]}
@@ -161,11 +178,13 @@ defmodule Polianka.Session.Server.Sends do
   defp steer_all(from, st, d, msgs, n) do
     d = Msg.inflight_add(%{d | follow_ups: :queue.new()}, msgs)
     Persist.write_state(d, st)
+
     d =
       Enum.reduce(msgs, d, fn m, acc ->
         H.cast(acc.conn, Delivery.steer_req(acc, m, %{urgent: true}))
         Msg.user_event(acc, m)
       end)
+
     H.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
     d = d |> Map.put(:send_now_at, now()) |> Delivery.queue_update()
     {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}

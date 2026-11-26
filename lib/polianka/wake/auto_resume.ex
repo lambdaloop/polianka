@@ -22,7 +22,8 @@ defmodule Polianka.Wake.AutoResume do
 
     %{
       enabled: Map.get(u, "enabled", Map.get(u, :enabled)) != false,
-      delays_s: if(is_list(ds) and ds != [] and Enum.all?(ds, &(is_number(&1) and &1 >= 0)), do: ds, else: @default.delays_s),
+      delays_s:
+        if(is_list(ds) and ds != [] and Enum.all?(ds, &(is_number(&1) and &1 >= 0)), do: ds, else: @default.delays_s),
       notify_after: num.(u["notify_after"] || u[:notify_after], @default.notify_after),
       max_attempts: num.(u["max_attempts"] || u[:max_attempts], @default.max_attempts)
     }
@@ -38,8 +39,14 @@ defmodule Polianka.Wake.AutoResume do
     since_iso = &Polianka.Root.Text.iso/1
 
     if not cfg.enabled or not info.retryable do
-      {%{"attempts" => 0, "in_s" => nil, "notify" => true, "auto_retrying" => false, "since" => since_iso.(now), "max" => cfg.max_attempts},
-       Map.delete(state, sid)}
+      {%{
+         "attempts" => 0,
+         "in_s" => nil,
+         "notify" => true,
+         "auto_retrying" => false,
+         "since" => since_iso.(now),
+         "max" => cfg.max_attempts
+       }, Map.delete(state, sid)}
     else
       prev = state[sid] || %{}
       failures = (prev["failures"] || 0) + 1
@@ -48,11 +55,23 @@ defmodule Polianka.Wake.AutoResume do
       in_s = if give, do: nil, else: Enum.at(cfg.delays_s, min(failures - 1, length(cfg.delays_s) - 1))
       attempts = failures - 1
 
-      st = %{"failures" => failures, "since" => since, "attempt" => failures, "cls" => info.cls, "label" => info.label,
-             "due" => in_s && now + round(in_s * 1000)}
+      st = %{
+        "failures" => failures,
+        "since" => since,
+        "attempt" => failures,
+        "cls" => info.cls,
+        "label" => info.label,
+        "due" => in_s && now + round(in_s * 1000)
+      }
 
-      {%{"attempts" => attempts, "in_s" => in_s, "notify" => give or attempts >= cfg.notify_after, "auto_retrying" => in_s != nil,
-         "since" => since_iso.(since), "max" => cfg.max_attempts}, Map.put(state, sid, st)}
+      {%{
+         "attempts" => attempts,
+         "in_s" => in_s,
+         "notify" => give or attempts >= cfg.notify_after,
+         "auto_retrying" => in_s != nil,
+         "since" => since_iso.(since),
+         "max" => cfg.max_attempts
+       }, Map.put(state, sid, st)}
     end
   end
 
@@ -68,10 +87,12 @@ defmodule Polianka.Wake.AutoResume do
   end
 
   @doc "Earliest pending `due`, or nil."
-  def next_due(state), do: state |> Map.values() |> Enum.map(& &1["due"]) |> Enum.filter(&is_integer/1) |> Enum.min(fn -> nil end)
+  def next_due(state),
+    do: state |> Map.values() |> Enum.map(& &1["due"]) |> Enum.filter(&is_integer/1) |> Enum.min(fn -> nil end)
 
   @doc "What an auto-resume sends: only \"resume\", no invitation to ask."
-  def text(label), do: "Resume your task. Your last turn stopped on #{if label in [nil, ""], do: "an error", else: label}."
+  def text(label),
+    do: "Resume your task. Your last turn stopped on #{if label in [nil, ""], do: "an error", else: label}."
 
   def in_text(s) when s >= 90, do: "#{round(s / 60)} min"
   def in_text(s), do: "#{round(s)} s"

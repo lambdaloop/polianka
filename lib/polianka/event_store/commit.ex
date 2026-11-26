@@ -17,7 +17,13 @@ defmodule Polianka.EventStore.Commit do
     st = %{st | queue: [], qn: 0}
     t0 = System.monotonic_time(:microsecond)
     result = transact(st, batch)
-    :telemetry.execute([:polianka, :store, :commit], %{us: System.monotonic_time(:microsecond) - t0, reqs: length(batch)}, %{})
+
+    :telemetry.execute(
+      [:polianka, :store, :commit],
+      %{us: System.monotonic_time(:microsecond) - t0, reqs: length(batch)},
+      %{}
+    )
+
     settle(st, batch, result)
   end
 
@@ -33,7 +39,9 @@ defmodule Polianka.EventStore.Commit do
            :ok <- Sqlite3.execute(st.db, "COMMIT") do
         {:ok, seqs, replies}
       else
-        e -> Sqlite3.execute(st.db, "ROLLBACK"); e
+        e ->
+          Sqlite3.execute(st.db, "ROLLBACK")
+          e
       end
     end
   end
@@ -176,7 +184,8 @@ defmodule Polianka.EventStore.Commit do
   end
 
   defp apply_req(st, {:checkpoint, topic, seq, bin}, seqs, ids) do
-    with :ok <- Sql.run(st.db, st.stmts.ckpt, [topic, seq, {:blob, bin}, EventStore.now_ms()]), do: {:ok, :ok, seqs, ids}
+    with :ok <- Sql.run(st.db, st.stmts.ckpt, [topic, seq, {:blob, bin}, EventStore.now_ms()]),
+         do: {:ok, :ok, seqs, ids}
   end
 
   defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
@@ -187,7 +196,8 @@ defmodule Polianka.EventStore.Commit do
     with :ok <- Sql.run(st.db, st.stmts.blob, blob_params(r)), do: {:ok, :ok, seqs, ids}
   end
 
-  defp blob_params(r), do: [r.sha256, r.bytes, r.stored_bytes, r[:mime], r[:origin] || "elixir", r[:created_at] || EventStore.now_iso()]
+  defp blob_params(r),
+    do: [r.sha256, r.bytes, r.stored_bytes, r[:mime], r[:origin] || "elixir", r[:created_at] || EventStore.now_iso()]
 
   defp rows_op(db, :reencode, rowids), do: Reencode.apply(db, rowids)
   defp rows_op(db, :delete_superseded, rowids), do: Compact.delete(db, rowids)
@@ -257,8 +267,12 @@ defmodule Polianka.EventStore.Commit do
 
   defp last_seq(st, seqs, topic) do
     case seqs do
-      %{^topic => n} -> {n, seqs}
-      _ -> {:ok, [n]} = Sql.row(st.db, st.stmts.max_seq, [topic]); {n, Map.put(seqs, topic, n)}
+      %{^topic => n} ->
+        {n, seqs}
+
+      _ ->
+        {:ok, [n]} = Sql.row(st.db, st.stmts.max_seq, [topic])
+        {n, Map.put(seqs, topic, n)}
     end
   end
 end

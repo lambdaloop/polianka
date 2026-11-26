@@ -20,11 +20,15 @@ defmodule Polianka.EdgeLink.CmdLog do
 
   defp load(store, topic, after_seq, acc) do
     case EventStore.read(store, topic, after_seq, 1_000) do
-      {:ok, []} -> {:ok, acc}
+      {:ok, []} ->
+        {:ok, acc}
+
       {:ok, evs} ->
         acc = Enum.reduce(evs, acc, &fold(&2, &1))
         if length(evs) < 1_000, do: {:ok, acc}, else: load(store, topic, List.last(evs)["seq"], acc)
-      e -> {:error, e}
+
+      e ->
+        {:error, e}
     end
   end
 
@@ -40,7 +44,8 @@ defmodule Polianka.EdgeLink.CmdLog do
 
   def fold(acc, _), do: acc
 
-  def done(c, p), do: Map.merge(c, %{"status" => p["status"], "result" => p["result"], "acked_at" => System.os_time(:millisecond)})
+  def done(c, p),
+    do: Map.merge(c, %{"status" => p["status"], "result" => p["result"], "acked_at" => System.os_time(:millisecond)})
 
   @doc "Frame core -> edge carrying commands."
   def frame(recs), do: %{"t" => "cmds", "items" => for(c <- recs, do: Map.take(c, ["id", "cmd", "expires_at"]))}

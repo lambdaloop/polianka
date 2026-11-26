@@ -28,12 +28,23 @@ defmodule Polianka.Commands.Parity do
     stale = stale?(c, now_ms)
 
     case {c["status"], get_in(c, ["delivered", "how"])} do
-      {s, _} when s in ["failed", "error", "expired", "rejected"] -> :failed
-      {_, "failed"} -> :failed
-      {_, how} when how in ["restarting", "starting", "queued"] -> if(stale, do: :delivered, else: String.to_existing_atom(how))
-      {_, how} when is_binary(how) -> :delivered
-      {"ok", _} -> if(stale, do: :delivered, else: :queued)
-      _ -> if(c["queued"] == true, do: if(stale, do: :delivered, else: :queued), else: :sending)
+      {s, _} when s in ["failed", "error", "expired", "rejected"] ->
+        :failed
+
+      {_, "failed"} ->
+        :failed
+
+      {_, how} when how in ["restarting", "starting", "queued"] ->
+        if(stale, do: :delivered, else: String.to_existing_atom(how))
+
+      {_, how} when is_binary(how) ->
+        :delivered
+
+      {"ok", _} ->
+        if(stale, do: :delivered, else: :queued)
+
+      _ ->
+        if(c["queued"] == true, do: if(stale, do: :delivered, else: :queued), else: :sending)
     end
   end
 
@@ -59,14 +70,24 @@ defmodule Polianka.Commands.Parity do
     # read is delivered seen by the session, and the old page folded expired into failed
     if old == new or {old, new} in [{:delivered, :read}, {:failed, :expired}] or (row == nil and old == :sending),
       do: nil,
-      else: %{"id" => id, "why" => "bubble", "hub" => old, "projection" => new, "status" => c["status"], "how" => get_in(c, ["delivered", "how"])}
+      else: %{
+        "id" => id,
+        "why" => "bubble",
+        "hub" => old,
+        "projection" => new,
+        "status" => c["status"],
+        "how" => get_in(c, ["delivered", "how"])
+      }
   end
 
   defp diff(id, _c, nil), do: %{"id" => id, "why" => "missing in projection"}
 
   defp diff(id, c, row) do
     want = @final[c["status"]]
-    if want in [nil, row["state"]], do: nil, else: %{"id" => id, "why" => "state", "hub" => want, "projection" => row["state"]}
+
+    if want in [nil, row["state"]],
+      do: nil,
+      else: %{"id" => id, "why" => "state", "hub" => want, "projection" => row["state"]}
   end
 
   @doc "Arm one `:parity_tick` for the calling topic server (once until it fires)."

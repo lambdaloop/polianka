@@ -6,7 +6,10 @@ defmodule Polianka.Tools.Hub.CoverageTest do
 
   test "a sibling repo path outside the planned writes is listed once" do
     task = "Fix the guard in /p/sibling/src/a.ts and /p/sibling/src/a.ts, then run tests in src/"
-    assert Coverage.uncovered(task, %{"write" => ["src/**"], "network" => "off"}, @root, "/h") == ["writes /p/sibling/src/a.ts"]
+
+    assert Coverage.uncovered(task, %{"write" => ["src/**"], "network" => "off"}, @root, "/h") == [
+             "writes /p/sibling/src/a.ts"
+           ]
   end
 
   test "covered: in the topic folder, under a planned absolute write, /tmp, or a ~ path under a write" do
@@ -25,12 +28,14 @@ defmodule Polianka.Tools.Hub.CoverageTest do
     Never open /nvme1/data/core.db, not even read-only. Do not commit; no network needed.
     Write your findings to your session folder.
     """
+
     assert Coverage.uncovered(task, %{"write" => [], "network" => "off"}, @root, "/h") == []
   end
 
   test "network and commits without access" do
     assert Coverage.uncovered("pip install foo then commit", %{"network" => "off"}, @root, "/h") ==
              ["network: on (planned: off)", "commits"]
+
     assert Coverage.uncovered("pip install foo then commit", %{"network" => "on", "commit" => true}, @root, "/h") == []
   end
 

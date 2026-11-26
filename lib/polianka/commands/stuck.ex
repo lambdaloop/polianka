@@ -30,8 +30,15 @@ defmodule Polianka.Commands.Stuck do
 
   @doc "Record a topic's current counts (empty map clears) and emit telemetry."
   def note(topic, counts) do
-    if counts == %{}, do: :persistent_term.erase({__MODULE__, topic}), else: :persistent_term.put({__MODULE__, topic}, counts)
-    :telemetry.execute([:polianka, :commands, :stuck], %{count: counts |> Map.values() |> Enum.sum()}, %{topic: topic, by_reason: counts})
+    if counts == %{},
+      do: :persistent_term.erase({__MODULE__, topic}),
+      else: :persistent_term.put({__MODULE__, topic}, counts)
+
+    :telemetry.execute([:polianka, :commands, :stuck], %{count: counts |> Map.values() |> Enum.sum()}, %{
+      topic: topic,
+      by_reason: counts
+    })
+
     :ok
   end
 
@@ -41,7 +48,8 @@ defmodule Polianka.Commands.Stuck do
   end
 
   def warnings do
-    for {topic, counts} <- report(), {reason, n} <- counts,
+    for {topic, counts} <- report(),
+        {reason, n} <- counts,
         do: %{topic: topic, warning: "#{n} command(s) stuck in #{reason} for more than 5 min"}
   end
 end

@@ -46,8 +46,12 @@ defmodule Polianka.Topic.Effects do
     last = Process.get(:topics_changed_at, now - @topics_changed_ms)
 
     cond do
-      now - last >= @topics_changed_ms -> broadcast_topics_changed(now)
-      Process.get(:topics_changed_pending) -> :ok
+      now - last >= @topics_changed_ms ->
+        broadcast_topics_changed(now)
+
+      Process.get(:topics_changed_pending) ->
+        :ok
+
       true ->
         Process.put(:topics_changed_pending, true)
         Process.send_after(self(), :topics_changed, @topics_changed_ms - (now - last))
@@ -73,7 +77,10 @@ defmodule Polianka.Topic.Effects do
     for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
-      Polianka.Bg.start("topic #{st.topic} wake_for_delegated_card", {Polianka.Tools.Hub, :wake_for_delegated_card, [st.proj, st.topic, ask, Write.now_iso()]})
+      Polianka.Bg.start(
+        "topic #{st.topic} wake_for_delegated_card",
+        {Polianka.Tools.Hub, :wake_for_delegated_card, [st.proj, st.topic, ask, Write.now_iso()]}
+      )
     end
 
     :ok
@@ -89,6 +96,7 @@ defmodule Polianka.Topic.Effects do
       me = self()
       Polianka.Root.DevRepo.touch(f, reason, node, fn r -> send(me, {:dev_committed, r}) end)
     end
+
     :ok
   rescue
     _ -> :ok

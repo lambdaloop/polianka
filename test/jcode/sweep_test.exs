@@ -12,7 +12,13 @@ defmodule Polianka.Jcode.SweepTest do
 
   # a detached `sleep` carrying the given env, like a jcode daemon would
   defp fake(env) do
-    port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, args: ["60"], env: Enum.map(env, fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)])
+    port =
+      Port.open({:spawn_executable, "/bin/sleep"}, [
+        :binary,
+        args: ["60"],
+        env: Enum.map(env, fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)
+      ])
+
     {:os_pid, pid} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-KILL", "#{pid}"], stderr_to_stdout: true) end)
     await_env(pid, Enum.map(env, fn {k, v} -> "#{k}=#{v}" end))
@@ -86,9 +92,24 @@ defmodule Polianka.Jcode.SweepTest do
     me = self()
     specs = for i <- 1..12, do: [id: "s#{i}", run: "/tmp/none-#{i}"]
     t0 = System.monotonic_time(:millisecond)
-    res = Boot.reattach(specs, start: fn s -> send(me, {:at, System.monotonic_time(:millisecond) - t0}); s[:id] end)
+
+    res =
+      Boot.reattach(specs,
+        start: fn s ->
+          send(me, {:at, System.monotonic_time(:millisecond) - t0})
+          s[:id]
+        end
+      )
+
     assert length(res.started) == 12
-    ts = for _ <- 1..12, do: (receive do {:at, t} -> t end)
+
+    ts =
+      for _ <- 1..12,
+          do:
+            (receive do
+               {:at, t} -> t
+             end)
+
     # any 100 ms window holds at most 5 starts
     for t <- ts, do: assert(Enum.count(ts, &(&1 >= t and &1 < t + 100)) <= 5)
     assert List.last(ts) >= 200

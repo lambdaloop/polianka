@@ -20,7 +20,14 @@ defmodule Polianka.EventStore.UpcastTest do
 
   test "Projection.apply logs, counts and skips an event whose reducer raises" do
     st = Projection.new()
-    bad = %{"rowid" => 1, "type" => "watch.registered", "topic" => "t", "payload" => "not a map", "ts" => "2026-01-01T00:00:00Z"}
+
+    bad = %{
+      "rowid" => 1,
+      "type" => "watch.registered",
+      "topic" => "t",
+      "payload" => "not a map",
+      "ts" => "2026-01-01T00:00:00Z"
+    }
 
     {st, log} = ExUnit.CaptureLog.with_log(fn -> Projection.apply(st, bad) end)
     assert log =~ "skipped event rowid 1"

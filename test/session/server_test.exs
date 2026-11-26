@@ -15,11 +15,13 @@ defmodule Polianka.Session.ServerTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, id: id, home: home, run: run, h: h, opts: [id: id, home: home, run: run, cwd: base, policy: %{}]}
   end
 
@@ -30,12 +32,27 @@ defmodule Polianka.Session.ServerTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
   # the session's own state file (polianka-session.<id>.json), else the per-home legacy file
   defp state(home) do
@@ -60,7 +77,11 @@ defmodule Polianka.Session.ServerTest do
     assert_received {:session_event, ^id, %{"ev" => "turn_done", "id" => "fake-1:turn_done:1"}}
   end
 
-  test "stopping a connecting server stops its connect task (no orphan holding the daemon lock)", %{id: id, run: run, opts: opts} do
+  test "stopping a connecting server stops its connect task (no orphan holding the daemon lock)", %{
+    id: id,
+    run: run,
+    opts: opts
+  } do
     # another caller holds this run dir's Daemon.ensure lock, so the connect task is parked on it
     true = :global.set_lock({{Daemon, run}, :holder}, [node()], 0)
     before = Task.Supervisor.children(Polianka.Tasks)
@@ -89,7 +110,7 @@ defmodule Polianka.Session.ServerTest do
     :ok = FakeHarness.release(h)
     wait(fn -> status(id) == :idle end)
     # nothing was sent twice as a later follow-up
-    assert (for %{"req" => "send_message", "content" => c} <- FakeHarness.frames(h), do: c) == ["hold on"]
+    assert for(%{"req" => "send_message", "content" => c} <- FakeHarness.frames(h), do: c) == ["hold on"]
   end
 
   test "a steer while working goes into the turn and shows in the transcript", %{id: id, h: h, opts: opts} do
@@ -99,7 +120,10 @@ defmodule Polianka.Session.ServerTest do
     assert :ok = Server.send_message(id, "hold on")
     assert :ok = Server.steer(id, "go left")
     wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
-    assert [%{"content" => "go left", "urgent" => false, "client_id" => cid}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
+    assert [%{"content" => "go left", "urgent" => false, "client_id" => cid}] =
+             for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
     # J2: the transcript row comes with jcode's injection ack
     :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 2_000
@@ -114,7 +138,10 @@ defmodule Polianka.Session.ServerTest do
     assert :ok = Server.steer(id, "from lili", cmd_id: "h1-a", actor: "human")
     assert :ok = Server.steer(id, "a notice", cmd_id: "h1-b", actor: "system")
     wait(fn -> length(for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)) == 2 end)
-    assert [%{"urgent" => true}, %{"urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
+    assert [%{"urgent" => true}, %{"urgent" => false}] =
+             for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
     :ok = FakeHarness.release(h)
   end
 
@@ -122,19 +149,29 @@ defmodule Polianka.Session.ServerTest do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     # idle: the steer path falls back to a plain send
-    [{:steer, "hold on"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "prompt", "message" => "hold on", "streamingBehavior" => "steer"})
+    [{:steer, "hold on"}] =
+      Polianka.Edge.Runtime.rpc_requests(%{"type" => "prompt", "message" => "hold on", "streamingBehavior" => "steer"})
+
     assert :ok = Server.steer(id, "hold on", cmd_id: "c-1", actor: "human")
     wait(fn -> status(id) == :working end)
     assert [_] = for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
     # the composer reads the live server state, not the (lagging) row status
     assert PoliankaWeb.SessionLive.Components.live_status(id) == "working"
     require Phoenix.LiveViewTest
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.composer_mode/1, s: %{"id" => id, "status" => "idle"})
+
+    html =
+      Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.composer_mode/1,
+        s: %{"id" => id, "status" => "idle"}
+      )
+
     assert html =~ ~s(value="steer")
     # busy: it goes into the turn, nothing is queued as a follow-up
     assert :ok = Server.steer(id, "go left", cmd_id: "c-2", actor: "human")
     wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
-    assert [%{"content" => "[Lili · " <> _ = c, "urgent" => true}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
+    assert [%{"content" => "[Lili · " <> _ = c, "urgent" => true}] =
+             for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+
     assert String.ends_with?(c, "\ngo left")
     assert Server.info(id).follow_ups == 0
     # After turn is the only send that waits: the session server holds it until the turn ends
@@ -149,11 +186,19 @@ defmodule Polianka.Session.ServerTest do
     :ok = Server.subscribe(id)
     assert :ok = Server.send_message(id, "hold on")
     :ok = FakeHarness.release(h)
-    assert_receive {:session_event, ^id, %{"ev" => "turn_done", "turn" => %{"outcome" => "done", "tools_used" => tu}}}, 3_000
+
+    assert_receive {:session_event, ^id, %{"ev" => "turn_done", "turn" => %{"outcome" => "done", "tools_used" => tu}}},
+                   3_000
+
     assert is_list(tu)
   end
 
-  test "owner token: 32 chars, persisted, sent with grace when the daemon supports it", %{id: id, h: h, home: home, opts: opts} do
+  test "owner token: 32 chars, persisted, sent with grace when the daemon supports it", %{
+    id: id,
+    h: h,
+    home: home,
+    opts: opts
+  } do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     [ct] = for %{"req" => "configure_tools"} = f <- FakeHarness.frames(h), do: f
@@ -192,10 +237,12 @@ defmodule Polianka.Session.ServerTest do
   test "restart budget: errored after 5 restarts in 60 s, never escalates, resume leaves errored", %{id: id, opts: opts} do
     {:ok, sup} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
+
     kills =
       for _ <- 1..7, reduce: 0 do
         n ->
           wait(fn -> status(id) in [:idle, :errored] end)
+
           if status(id) == :idle do
             pid = server_pid(id)
             Process.exit(pid, :kill)
@@ -205,6 +252,7 @@ defmodule Polianka.Session.ServerTest do
             n
           end
       end
+
     # exactly 5 failures in 60 s: the 6th start parks errored (the old global budget tripped at the 7th)
     assert kills == 5
     wait(fn -> status(id) == :errored end)
@@ -216,7 +264,12 @@ defmodule Polianka.Session.ServerTest do
     wait(fn -> status(id) == :idle end)
   end
 
-  test "crash continuity: Server killed mid-turn, durable events go to the edge link once", %{id: id, h: h, home: home, opts: opts} do
+  test "crash continuity: Server killed mid-turn, durable events go to the edge link once", %{
+    id: id,
+    h: h,
+    home: home,
+    opts: opts
+  } do
     link = :"link_#{id}"
     # EdgeLink.Client.publish/4 is a durable call for non-delta events: answer it, forward as before
     me = self()
@@ -233,24 +286,35 @@ defmodule Polianka.Session.ServerTest do
     evs = collect(id, topic)
     ids = for e <- evs, e["type"] != "text_delta", do: e["id"]
     assert ids == Enum.uniq(ids)
-    kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta", "status"])) |> Enum.sort()
+
+    kinds =
+      evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta", "status"])) |> Enum.sort()
+
     assert kinds == ~w(text_done turn_done user)
     # C37: the run status went working then idle; the connect's starting and idle come first
     statuses = for(%{"type" => "status", "payload" => p} <- evs, do: p["status"])
     assert ["working" | _] = Enum.drop_while(statuses, &(&1 in ["starting", "idle"]))
     assert "idle" == List.last(statuses)
     # the status that opens the turn says so (it clears a declared-done flag); the closing one does not
-    stat = evs |> Enum.filter(&(&1["type"] == "status")) |> Enum.drop_while(&(&1["payload"]["status"] in ["starting", "idle"]))
+    stat =
+      evs
+      |> Enum.filter(&(&1["type"] == "status"))
+      |> Enum.drop_while(&(&1["payload"]["status"] in ["starting", "idle"]))
+
     assert hd(stat)["payload"]["turn_start"] == true
     refute List.last(stat)["payload"]["turn_start"]
     # the prompt is recorded durably (message_accepted carries no content)
     assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
-    assert state(home) |> Map.keys() |> Enum.sort() == ~w(adopt_checked bg bg_names clean cost dirty_resumed errored_attempts follow_ups harness id inflight interrupted jsid relaunch seen_cmds turns working)
+    assert state(home) |> Map.keys() |> Enum.sort() ==
+             ~w(adopt_checked bg bg_names clean cost dirty_resumed errored_attempts follow_ups harness id inflight interrupted jsid relaunch seen_cmds turns working)
   end
 
-  test "tool_exec with input is published to the link, without input it is not; tool_done keeps the input", %{id: id, opts: opts} do
+  test "tool_exec with input is published to the link, without input it is not; tool_done keeps the input", %{
+    id: id,
+    opts: opts
+  } do
     link = :"link_#{id}"
     me = self()
     Process.register(spawn_link(fn -> relay(me) end), link)
@@ -260,7 +324,18 @@ defmodule Polianka.Session.ServerTest do
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "x1", "name" => "bash"})})
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash"})})
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash", "input" => %{"command" => "ls", "intent" => "list"}})})
+
+    send(
+      pid,
+      {:jcode, nil,
+       frame(%{
+         "ev" => "tool_exec",
+         "call_id" => "x1",
+         "name" => "bash",
+         "input" => %{"command" => "ls", "intent" => "list"}
+       })}
+    )
+
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "x1", "output" => "ok"})})
     evs = collect(id, "t-#{id}")
     assert [%{"payload" => %{"input" => %{"intent" => "list"}}}] = Enum.filter(evs, &(&1["type"] == "tool_exec"))
@@ -280,16 +355,22 @@ defmodule Polianka.Session.ServerTest do
 
   defp relay(to) do
     receive do
-      {:"$gen_call", from, {:pub, _, _, ev} = m} -> GenServer.reply(from, {:ok, ev["id"]}); send(to, {:"$gen_cast", m})
-      m -> send(to, m)
+      {:"$gen_call", from, {:pub, _, _, ev} = m} ->
+        GenServer.reply(from, {:ok, ev["id"]})
+        send(to, {:"$gen_cast", m})
+
+      m ->
+        send(to, m)
     end
+
     relay(to)
   end
 
   defp collect(id, topic, acc \\ []) do
     receive do
       {:"$gen_cast", {:pub, ^id, ^topic, ev}} -> collect(id, topic, [ev | acc])
-    after 300 -> Enum.reverse(acc)
+    after
+      300 -> Enum.reverse(acc)
     end
   end
 
@@ -306,7 +387,16 @@ defmodule Polianka.Session.ServerTest do
   test "dead subscribers are pruned", %{id: id, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
-    sub = spawn(fn -> :ok = Server.subscribe(id); receive do :stop -> :ok end end)
+
+    sub =
+      spawn(fn ->
+        :ok = Server.subscribe(id)
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
     wait(fn -> map_size(:sys.get_state(server_pid(id)) |> elem(1) |> Map.get(:subs)) == 1 end)
     send(sub, :stop)
     wait(fn -> map_size(:sys.get_state(server_pid(id)) |> elem(1) |> Map.get(:subs)) == 0 end)
@@ -323,7 +413,11 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "link events have the EventStore shape" do
-    assert %{"type" => "turn_done", "id" => "j:turn_done:1", "payload" => %{"id" => "j:turn_done:1", "x" => 1, "ts" => ts}} =
+    assert %{
+             "type" => "turn_done",
+             "id" => "j:turn_done:1",
+             "payload" => %{"id" => "j:turn_done:1", "x" => 1, "ts" => ts}
+           } =
              Server.link_event(%{"ev" => "turn_done", "id" => "j:turn_done:1", "x" => 1})
 
     assert {:ok, _, 0} = DateTime.from_iso8601(ts)
@@ -347,9 +441,23 @@ defmodule Polianka.Session.ServerTest do
   end
 
   # known pre-existing failure: configure_tools list lacks hub_post (fails alone)
-  test "custom Polianka tools: advertised in configure_tools, tool_call answered by tool_result", %{id: id, h: h, opts: opts} do
+  test "custom Polianka tools: advertised in configure_tools, tool_call answered by tool_result", %{
+    id: id,
+    h: h,
+    opts: opts
+  } do
     me = self()
-    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn f -> send(me, {:outbox, f}); :ok end}
+
+    ctx = %{
+      session_id: id,
+      topic: "t1",
+      cwd: "/w",
+      outbox: fn f ->
+        send(me, {:outbox, f})
+        :ok
+      end
+    }
+
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
     wait(fn -> status(id) == :idle end)
     [ct] = for %{"req" => "configure_tools"} = f <- FakeHarness.frames(h), do: f
@@ -358,7 +466,13 @@ defmodule Polianka.Session.ServerTest do
     assert "hub_note" in names
     assert Enum.all?(ct["tools"]["custom"], &(is_map(&1["parameters"]) and is_binary(&1["description"])))
     pid = server_pid(id)
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_note", "input" => %{"text" => "hello"}})})
+
+    send(
+      pid,
+      {:jcode, nil,
+       frame(%{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_note", "input" => %{"text" => "hello"}})}
+    )
+
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "c2", "name" => "no_such_tool", "input" => %{}})})
     assert_receive {:outbox, %{"tool" => "hub_post", "args" => %{"takeaway" => "hello"}}}, 5_000
     res = fn cid -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => ^cid}, &1)) end
@@ -370,13 +484,33 @@ defmodule Polianka.Session.ServerTest do
     assert status(id) == :idle
   end
 
-  test "a Polianka tool that hangs is answered with an error before jcode's callback timeout", %{id: id, h: h, opts: opts} do
+  test "a Polianka tool that hangs is answered with an error before jcode's callback timeout", %{
+    id: id,
+    h: h,
+    opts: opts
+  } do
     Application.put_env(:polianka, :tool_deadline_ms, 200)
     on_exit(fn -> Application.delete_env(:polianka, :tool_deadline_ms) end)
-    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(30_000); :ok end}
+
+    ctx = %{
+      session_id: id,
+      topic: "t1",
+      cwd: "/w",
+      outbox: fn _ ->
+        Process.sleep(30_000)
+        :ok
+      end
+    }
+
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
     wait(fn -> status(id) == :idle end)
-    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "slow1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})})
+
+    send(
+      server_pid(id),
+      {:jcode, nil,
+       frame(%{"ev" => "tool_call", "call_id" => "slow1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})}
+    )
+
     r = wait(fn -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => "slow1"}, &1)) end)
     assert r["error"] =~ "took longer than"
     assert status(id) == :idle
@@ -404,7 +538,12 @@ defmodule Polianka.Session.ServerTest do
     pid = server_pid(id)
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "toolu_1", "name" => "hub_access_request"})})
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}})})
+
+    send(
+      pid,
+      {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}})}
+    )
+
     assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
     refute_receive :fired, 100
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "toolu_1", "output" => "ok"})})
@@ -418,7 +557,11 @@ defmodule Polianka.Session.ServerTest do
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
   end
 
-  test "an adopted session whose saved jcode session is gone stops, never starts a fresh one", %{id: id, home: home, opts: opts} do
+  test "an adopted session whose saved jcode session is gone stops, never starts a fresh one", %{
+    id: id,
+    home: home,
+    opts: opts
+  } do
     File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_1"}))
     {:ok, _} = Supervisor.start(Keyword.put(opts, :adopted, true))
     wait(fn -> status(id) == :errored end)
@@ -436,7 +579,12 @@ defmodule Polianka.Session.ServerTest do
   test "a session never takes another session's jcode session from a shared home", %{id: id, home: home, opts: opts} do
     # the manager's state, as a worker sharing its home sees it
     File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_of_the_manager"}))
-    File.write!(Path.join(home, "polianka-session.manager-x.json"), JSON.encode!(%{"id" => "manager-x", "jsid" => "session_of_the_manager"}))
+
+    File.write!(
+      Path.join(home, "polianka-session.manager-x.json"),
+      JSON.encode!(%{"id" => "manager-x", "jsid" => "session_of_the_manager"})
+    )
+
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     mine = Polianka.Persist.get(:session_state, Path.join(home, "polianka-session.#{id}.json"))
@@ -452,15 +600,21 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 7, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 7, subs: %{}}} =
+      Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+
     # v2: struct-like map with an outbox and a subs list
     {:ok, :working, %Data{vsn: 7, topic: "y", subs: subs}} =
       Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
+
     assert Map.values(subs) == [self()]
     # v3: a struct value without bg/swaps/bin_check_ms keeps its monitored subs
     ref = make_ref()
     v3 = %Data{id: "z", turns: 2, subs: %{ref => self()}} |> Map.drop([:bg, :swaps, :bin_check_ms]) |> Map.put(:vsn, 3)
-    {:ok, :idle, %Data{vsn: 7, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
+
+    {:ok, :idle, %Data{vsn: 7, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} =
+      Server.code_change(3, :idle, v3, [])
+
     assert d.bg == MapSet.new()
     # v4: no adopted flag
     v4 = d |> Map.drop([:adopted]) |> Map.put(:vsn, 4)
@@ -470,12 +624,14 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "call/3 waits for jcode's reply: live catalog with refresh, refusals as errors", %{id: id, h: h, opts: opts} do
-    :ok = FakeHarness.set_catalog(h, %{
-      models: ["claude-opus-4-7"],
-      routes: [%{provider: "Claude", model: "claude-opus-4-7", available: true}],
-      refreshed: %{models: ["claude-opus-4-7", "claude-future-9"], routes: []},
-      refuse_efforts: ["xhigh"]
-    })
+    :ok =
+      FakeHarness.set_catalog(h, %{
+        models: ["claude-opus-4-7"],
+        routes: [%{provider: "Claude", model: "claude-opus-4-7", available: true}],
+        refreshed: %{models: ["claude-opus-4-7", "claude-future-9"], routes: []},
+        refuse_efforts: ["xhigh"]
+      })
+
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     req = fn body -> Server.call(id, body, 1_000) end
@@ -485,7 +641,12 @@ defmodule Polianka.Session.ServerTest do
     assert Enum.map(rows, & &1["id"]) == ["claude-opus-4-7", "claude-future-9"]
     assert {:error, "invalid_request: effort xhigh" <> _} = req.(%{req: "set_reasoning_effort", effort: "xhigh"})
     assert {:ok, "off"} = Polianka.Jcode.Catalog.apply_thinking(req, "off")
-    assert Enum.any?(FakeHarness.frames(h), &(&1["req"] == "set_reasoning_effort" and &1["effort"] == "none" and &1["session_id"] == "fake-1"))
+
+    assert Enum.any?(
+             FakeHarness.frames(h),
+             &(&1["req"] == "set_reasoning_effort" and &1["effort"] == "none" and &1["session_id"] == "fake-1")
+           )
+
     # notify_auth_changed carries no session id
     assert {:ok, _} = req.(%{req: "notify_auth_changed", provider: "claude", session_id: nil})
     assert [f] = for(%{"req" => "notify_auth_changed"} = f <- FakeHarness.frames(h), do: f)
@@ -497,9 +658,20 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "cost and served model persist in the state file and are seeded on restart", %{id: id, home: home, opts: opts} do
-    cost = %{"total" => 1.25, "by_model" => %{"anthropic/claude-opus-4-6" => 1.25}, "unpriced" => %{}, "tokens" => 4200,
-             "model" => "claude-opus-4-6", "provider" => "anthropic"}
-    File.write!(Path.join(home, "polianka-session.#{id}.json"), JSON.encode!(%{"id" => id, "turns" => 3, "cost" => cost}))
+    cost = %{
+      "total" => 1.25,
+      "by_model" => %{"anthropic/claude-opus-4-6" => 1.25},
+      "unpriced" => %{},
+      "tokens" => 4200,
+      "model" => "claude-opus-4-6",
+      "provider" => "anthropic"
+    }
+
+    File.write!(
+      Path.join(home, "polianka-session.#{id}.json"),
+      JSON.encode!(%{"id" => id, "turns" => 3, "cost" => cost})
+    )
+
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     i = Server.info(id)
@@ -508,6 +680,7 @@ defmodule Polianka.Session.ServerTest do
     # written back on the next state write, not reset to $0
     assert %{"total" => 1.25, "tokens" => 4200, "model" => "claude-opus-4-6"} = state(home)["cost"]
   end
+
   describe "recovery helpers" do
     test "errored retry delay grows, is jittered and capped" do
       for _ <- 1..50 do
@@ -524,15 +697,18 @@ defmodule Polianka.Session.ServerTest do
       assert Server.resume_note(false, [], nil, []) == nil
     end
   end
+
   test "an explicit resume of an errored session resets the budget and waits for its start", %{id: id, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
+
     for _ <- 1..5 do
       wait(fn -> status(id) == :idle end)
       pid = server_pid(id)
       Process.exit(pid, :kill)
       wait(fn -> server_pid(id) not in [nil, pid] and status(id) != nil end)
     end
+
     wait(fn -> status(id) == :errored end)
     assert {"errored", _} = :sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:last_status)
     assert :ok = Server.resume_wait(id, 5_000)
@@ -554,10 +730,14 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "short_reason: the refusal text, not the nested tuple" do
-    why = {:daemon_start, {:error, {:ensure_failed, "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"}}}
-    assert Server.short_reason(why) == "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"
+    why =
+      {:daemon_start,
+       {:error, {:ensure_failed, "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"}}}
+
+    assert Server.short_reason(why) ==
+             "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"
+
     assert Server.short_reason({:attach_failed, "gone"}) == "attach_failed: gone"
     assert String.length(Server.short_reason(String.duplicate("x", 500))) == 200
   end
-
 end

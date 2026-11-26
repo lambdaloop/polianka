@@ -89,7 +89,9 @@ defmodule Polianka.EventStore do
   def await_ready(store \\ __MODULE__, timeout \\ 130_000), do: call(store, :await_ready, timeout)
 
   @doc "Append events (string-keyed maps without seq) to `topic`. Returns their seqs in order."
-  def append(topic, events) when is_binary(topic), do: append(__MODULE__, topic, events, Polianka.Config.get(:store_call_ms))
+  def append(topic, events) when is_binary(topic),
+    do: append(__MODULE__, topic, events, Polianka.Config.get(:store_call_ms))
+
   def append(store, topic, events), do: append(store, topic, events, Polianka.Config.get(:store_call_ms))
 
   @impl Polianka.EventStore.Behaviour
@@ -142,7 +144,10 @@ defmodule Polianka.EventStore do
           |> Map.put("topic", topic)
           |> Map.put("seq", seq)
           |> Map.put_new("received_at", orig["ts"])
-          |> Map.put("payload", if(is_binary(orig["payload"]), do: JSON.decode!(orig["payload"]), else: orig["payload"] || %{}))
+          |> Map.put(
+            "payload",
+            if(is_binary(orig["payload"]), do: JSON.decode!(orig["payload"]), else: orig["payload"] || %{})
+          )
         end)
 
       Phoenix.PubSub.broadcast(Polianka.PubSub, @events_channel, {:appended, topic, full})
@@ -248,9 +253,14 @@ defmodule Polianka.EventStore do
   @doc "Index row for a blob file (`Polianka.Blobs`)."
   def blob_index(store, row, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:blob, row}, timeout)
 
-  def delete_superseded(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:rows, :delete_superseded, rowids}, timeout)
-  def reencode(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:rows, :reencode, rowids}, timeout)
-  def incremental_vacuum(store, pages, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
+  def delete_superseded(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)),
+    do: call(store, {:rows, :delete_superseded, rowids}, timeout)
+
+  def reencode(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)),
+    do: call(store, {:rows, :reencode, rowids}, timeout)
+
+  def incremental_vacuum(store, pages, timeout \\ Polianka.Config.get(:store_call_ms)),
+    do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
 
   @impl Polianka.EventStore.Behaviour
   def meta_get(store, k, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:meta_get, k}, timeout)
@@ -344,9 +354,32 @@ defmodule Polianka.EventStore do
     @moduledoc false
     @enforce_keys [:name, :path, :dir]
     defstruct [
-      :name, :path, :dir, :blobs_dir, :stale_ms, :heartbeat_ms, :deadline, :boot, :host, :last_msg, :fenced_by, :db,
-      :backup, :pool, vsn: 4, starting: :wait, pool_size: 4, phase: :starting, pending: [],
-      fenced: false, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok,
+      :name,
+      :path,
+      :dir,
+      :blobs_dir,
+      :stale_ms,
+      :heartbeat_ms,
+      :deadline,
+      :boot,
+      :host,
+      :last_msg,
+      :fenced_by,
+      :db,
+      :backup,
+      :pool,
+      vsn: 4,
+      starting: :wait,
+      pool_size: 4,
+      phase: :starting,
+      pending: [],
+      fenced: false,
+      stmts: %{},
+      queue: [],
+      qn: 0,
+      flush: false,
+      seqs: %{},
+      mode: :ok,
       # backup schedule: dir, UTC hour(s), last slot started, retries after a failed run (`backup` is the running one)
       backups: %{dir: nil, hour: nil, hours: nil, day: nil, retry: 0},
       # disk monitor: level (:ok | :low ...), check interval, free-space fn, last reading, running check
@@ -361,7 +394,8 @@ defmodule Polianka.EventStore do
 
   # v2: the `ins` statement has the enc column, so a v1 process re-prepares it (Insert.upgrade/1)
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Polianka.EventStore.Migrate.state()}
+  def code_change(_old, st, _extra) when is_map(st),
+    do: {:ok, st |> Insert.upgrade() |> Polianka.EventStore.Migrate.state()}
 
   @impl true
   def init(opts) do
@@ -383,8 +417,12 @@ defmodule Polianka.EventStore do
   defp replay_pending(st) do
     Enum.reduce(Enum.reverse(st.pending), {:noreply, %{st | pending: []}}, fn {msg, from}, {:noreply, st} ->
       case handle_call(msg, from, st) do
-        {:reply, r, st} -> GenServer.reply(from, r); {:noreply, st}
-        {:noreply, st} -> {:noreply, st}
+        {:reply, r, st} ->
+          GenServer.reply(from, r)
+          {:noreply, st}
+
+        {:noreply, st} ->
+          {:noreply, st}
       end
     end)
   end
@@ -401,7 +439,10 @@ defmodule Polianka.EventStore do
   def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
-  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows], do: enqueue(req, from, request_weight(req), st)
+
+  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows],
+    do: enqueue(req, from, request_weight(req), st)
+
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
   def handle_call({:q, sql, params}, _from, st), do: {:reply, Bounded.bounded_read(st.db, sql, params), st}
   def handle_call(:info, _from, st), do: {:reply, info_map(st), st}
@@ -477,9 +518,15 @@ defmodule Polianka.EventStore do
       st = %{st | queue: [{req, from} | st.queue], qn: st.qn + n}
 
       cond do
-        st.qn >= @cap -> Commit.flushed(Commit.flush(st))
-        st.flush -> {:noreply, st}
-        true -> send(self(), :flush); {:noreply, %{st | flush: true}}
+        st.qn >= @cap ->
+          Commit.flushed(Commit.flush(st))
+
+        st.flush ->
+          {:noreply, st}
+
+        true ->
+          send(self(), :flush)
+          {:noreply, %{st | flush: true}}
       end
     end
   end
@@ -536,7 +583,9 @@ defmodule Polianka.EventStore do
   end
 
   @doc false
-  def disk_banner(:low, i), do: "Disk almost full (#{Disk.gb(i.avail)} GB free, #{i.pct}%): new spawns and builds are stopped"
+  def disk_banner(:low, i),
+    do: "Disk almost full (#{Disk.gb(i.avail)} GB free, #{i.pct}%): new spawns and builds are stopped"
+
   def disk_banner(:warn, i), do: "Disk low (#{Disk.gb(i.avail)} GB free, #{i.pct}%)"
   def disk_banner(_, _), do: nil
 

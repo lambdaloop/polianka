@@ -29,8 +29,13 @@ defmodule Mix.Tasks.Lint.Size do
     for {path, line, name, n} <- findings, do: Mix.shell().error("#{path}:#{line} #{name} #{n}")
 
     case findings do
-      [] -> Mix.shell().info("lint.size ok")
-      _ -> Mix.raise("lint.size: #{length(findings)} function(s) or module(s) over the limit that are new or grew (functions #{@max_fun}, modules #{@max_mod})")
+      [] ->
+        Mix.shell().info("lint.size ok")
+
+      _ ->
+        Mix.raise(
+          "lint.size: #{length(findings)} function(s) or module(s) over the limit that are new or grew (functions #{@max_fun}, modules #{@max_mod})"
+        )
     end
   end
 
@@ -39,11 +44,18 @@ defmodule Mix.Tasks.Lint.Size do
   end
 
   defp all_findings(prefix) do
-    for path <- Path.wildcard("lib/**/*.ex"), path not in @skip, String.starts_with?(path, prefix), f <- check(nil, File.read!(path), path), do: f
+    for path <- Path.wildcard("lib/**/*.ex"),
+        path not in @skip,
+        String.starts_with?(path, prefix),
+        f <- check(nil, File.read!(path), path),
+        do: f
   end
 
   defp changed_findings(since) do
-    for path <- Git.changed_files(since, "lib/**/*.ex"), path not in @skip, f <- check(Git.show(since, path), File.read!(path), path), do: f
+    for path <- Git.changed_files(since, "lib/**/*.ex"),
+        path not in @skip,
+        f <- check(Git.show(since, path), File.read!(path), path),
+        do: f
   end
 
   @doc """
@@ -110,8 +122,11 @@ defmodule Mix.Tasks.Lint.Size do
   defp last_line(meta, node) do
     {_, max} =
       Macro.prewalk(node, meta[:line] || 0, fn
-        {_, m, _} = n, acc when is_list(m) -> {n, Enum.max([acc, m[:line] || 0, m[:end][:line] || 0, m[:closing][:line] || 0])}
-        n, acc -> {n, acc}
+        {_, m, _} = n, acc when is_list(m) ->
+          {n, Enum.max([acc, m[:line] || 0, m[:end][:line] || 0, m[:closing][:line] || 0])}
+
+        n, acc ->
+          {n, acc}
       end)
 
     max

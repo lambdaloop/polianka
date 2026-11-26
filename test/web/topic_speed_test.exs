@@ -11,6 +11,7 @@ defmodule PoliankaWeb.TopicSpeedTest do
   setup do
     old = Application.get_env(:polianka, :test_web_read)
     Polianka.Config.put_test(:test_web_read, FakeRead)
+
     on_exit(fn ->
       if old,
         do: Polianka.Config.put_test(:test_web_read, old),
