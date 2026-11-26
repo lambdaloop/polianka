@@ -1870,7 +1870,8 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "approve", "actor" => "human", "via" => "web"}})
       assert_receive {:pub, _, "t1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"project_roots" => [r]}}}}, 1000
       assert r["path"] == p1 and r["by"] == "human"
-      assert p1 in Polianka.ProjectRoots.for_topic("t1")
+      # the roots file is a cache written off the topic edge: it lands right after the event
+      assert Enum.any?(1..100, fn _ -> p1 in Polianka.ProjectRoots.for_topic("t1") or (Process.sleep(20) && false) end)
       refute_receive {:stop, "m1"}, 100
     end
 
