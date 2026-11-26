@@ -104,4 +104,23 @@ defmodule Polianka.Access.CasesTest do
       assert Bounds.launch_access(declared, mode, "researcher", %{roots: [pe]}, nil, pe) == declared
     end
   end
+
+  test "case 3: asking for access the session already has is a no-op, no card", %{tmp_dir: d} do
+    {rec, pe, _pi, _t} = launch(d)
+    m = Judge.missing(rec, %{"write" => [Path.join(pe, "lib/x.ex")]}, pe)
+    assert Judge.covered?(m)
+    assert Judge.covered?(Judge.missing(rec, %{}, pe))
+  end
+
+  test "case 24: deleting data in the session's own dir stays a data_delete card, never sandbox access", %{tmp_dir: d} do
+    {rec, pe, _pi, _t} = launch(d)
+    own = Path.join(pe, "dev/sessions/s1/scratch")
+    req = %{"class" => "data_delete", "argv" => ["rm", "-rf", own], "paths" => [own]}
+    # no standing grant: it asks
+    refute Broker.granted?([], req)
+    # a grant on another folder does not cover it
+    refute Broker.granted?([%{class: "data_delete", pattern: Path.join(d, "other")}], req)
+    # writing there is covered by the record, yet the delete is not part of it
+    assert Judge.covered?(Judge.missing(rec, %{"write" => [own]}, pe))
+  end
 end

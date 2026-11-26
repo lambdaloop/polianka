@@ -1,11 +1,10 @@
 defmodule Polianka.Root.MgrCmd do
   @moduledoc """
-  Manager batches through the command log (step 08). A flushed batch is one command
-  `mgr:<batch_id>` (op `send`, class follow_up, target the manager session) in the topic's `Commands.Queue`, which
-  sends it, retries transient errors and reports `{:cmd_result, nil, frame}` back to the Root.Server. The server
-  keeps the batch in `inflight` only to know it is open: no private redelivery sweep. After a restart the open
-  batches are handed to the queue again under the same id (the queue ignores an id it already holds), so the
-  manager does not get one twice.
+  Manager batches through the command log (step 08). A flushed batch is one command `mgr:<batch_id>` (op `send`,
+  class follow_up, target the manager session) in the topic's `Commands.Queue`, which sends it, retries transient
+  errors and reports `{:cmd_result, nil, frame}` back to the Root.Server. The server keeps the batch in `inflight`
+  only to know it is open: there is no private redelivery. After a restart the open batches are handed to the
+  queue again under the same id (the queue ignores an id it already holds), so the manager does not get one twice.
   """
   alias Polianka.Commands.Queue
   alias Polianka.Root.{Batch, MgrQueue}
@@ -16,26 +15,25 @@ defmodule Polianka.Root.MgrCmd do
   def batch_id(%{"id" => "mgr:" <> id}), do: id
   def batch_id(_), do: nil
 
-  @doc "Queue batch `id`; `:ok`, or `:fallback` when there is no manager session or no queue supervisor."
-  def submit(topic, sid, id, text, deliver) do
-    if is_binary(sid), do: queue(topic, sid, id, text, deliver), else: :fallback
+  @doc "Queue batch `id`; `:ok`, or `:error` when there is no manager session or no queue supervisor runs."
+  def submit(topic, sid, id, text, deliver, attempt_ms \\ 5_000) do
+    if is_binary(sid), do: queue(topic, sid, id, text, deliver, attempt_ms), else: :error
   end
 
-  defp queue(topic, sid, id, text, deliver) do
+  defp queue(topic, sid, id, text, deliver, attempt_ms) do
     args = %{"batch" => id}
     cmd = %{"id" => cmd_id(id), "op" => "send", "node" => sid, "class" => "follow_up", "args" => args, "idem_key" => cmd_id(id),
             "created_at" => DateTime.to_iso8601(DateTime.utc_now())}
     frame = %{"op" => "send", "node" => sid, "topic" => topic, "args" => args, "cmd_id" => cmd["id"]}
     send = fn -> answer(apply_cb(deliver, [sid, text, "follow_up"])) end
-    if Queue.submit(topic, %{id: cmd["id"], cmd: cmd, frame: frame, send: send, reply_to: self()}) == :ok, do: :ok, else: :fallback
+    if Queue.submit(topic, %{id: cmd["id"], cmd: cmd, frame: frame, send: send, reply_to: self(), attempt_ms: attempt_ms}) == :ok, do: :ok, else: :error
   end
 
-  @doc "The queue at load time from the saved state: with the flag on, batches sent but not yet accepted go back to the command queue under their id."
+  @doc "The queue at load time from the saved state: batches sent but not yet accepted go back to the command queue under their id."
   def load_queue(opts, saved, group_wait_ms) do
     q =
       MgrQueue.new(
         group_wait_ms: Keyword.get(opts, :group_wait_ms, group_wait_ms),
-        redeliver_ms: opts[:redeliver_ms],
         pending: saved["pending"] || [],
         inflight: saved["inflight"] || []
       )
@@ -46,8 +44,9 @@ defmodule Polianka.Root.MgrCmd do
   defp resume(q, opts, saved) do
     {sid, deliver} = {opts[:root_sid] || saved["root_sid"], opts[:deliver] || {Polianka.Root.Server, :no_deliver, []}}
     {open, accepted} = Enum.split_with(q.inflight, &(!&1["accepted"]))
-    held = Enum.filter(open, &(submit(opts[:topic], sid, &1["id"], text(&1), deliver) == :ok))
-    q = MgrQueue.start(%{q | inflight: accepted ++ (open -- held)})
+    held = Enum.filter(open, &(submit(opts[:topic], sid, &1["id"], text(&1), deliver, opts[:deliver_ms] || 5_000) == :ok))
+    # a batch the queue could not take goes back to pending, so it is sent again once
+    q = MgrQueue.requeue(%{q | inflight: accepted}, open -- held)
     %{q | inflight: q.inflight ++ held}
   end
 
@@ -69,6 +68,11 @@ defmodule Polianka.Root.MgrCmd do
     else
       _ -> nil
     end
+  end
+
+  @doc "Placeholders in `tasks` for the batches the queue holds after a restart, so their results are found."
+  def open_tasks(q, tasks) do
+    for b <- q.inflight, !b["accepted"], reduce: tasks, do: (acc -> Map.put(acc, make_ref(), {nil, {:batch, b["id"]}}))
   end
 
   defp sending?(tasks, id), do: Enum.any?(tasks, fn {_, {_, w}} -> w == {:batch, id} end)

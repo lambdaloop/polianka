@@ -35,8 +35,7 @@ defmodule Polianka.Flags do
     # :read_tables on = Topic.Server mirrors its projection rows into Topic.Tables (shadow, step 11)
     read_tables: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)
-    ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
-    access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
+    ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

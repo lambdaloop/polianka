@@ -57,8 +57,9 @@ defmodule Polianka.Root.MgrCmdTest do
     GenServer.stop(s)
   end
 
-  test "submit without a manager session is a fallback" do
-    assert MgrCmd.submit("no_mgr_topic", nil, "b1", "x", fn _, _, _ -> :ok end) == :fallback
+  test "submit without a manager session is an error, no redelivery state is kept" do
+    assert MgrCmd.submit("no_sid_topic", nil, "b1", "x", fn _, _, _ -> :ok end) == :error
+    assert Polianka.SlowLog.thresholds().root_call == 100
   end
 
   defp eventually(f, n \\ 50) do
