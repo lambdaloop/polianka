@@ -50,8 +50,8 @@ defmodule Polianka.Jcode.DaemonTest do
     n = :counters.new(1, [])
     probe = fn _, _ -> :counters.add(n, 1, 1); :unknown end
     # the pid file names this test VM (not a bridge of the run): never a kill target
-    assert Daemon.ensure(run: run, jcode_bin: "/bin/false", retry_ms: 10, unresponsive_ms: 100, probe_fun: probe) == {:error, :daemon_unresponsive}
-    assert :counters.get(n, 1) >= 2
+    assert Daemon.ensure(run: run, jcode_bin: "/bin/false", probe_fun: probe) == {:error, :daemon_unresponsive}
+    assert :counters.get(n, 1) == 1
     refute File.exists?(Path.join(run, "launches"))
   end
 
@@ -155,13 +155,6 @@ defmodule Polianka.Jcode.DaemonTest do
 
   defp pidfile_pid(run), do: Daemon.paths(run).pid |> File.read!() |> String.split() |> hd()
 
-  defp stopped?(pid) do
-    case File.read("/proc/#{pid}/stat") do
-      {:ok, s} -> s |> String.split(")") |> List.last() |> String.split() |> hd() == "T"
-      _ -> false
-    end
-  end
-
   defp start_server(run) do
     main = Daemon.paths(run).main
     {_, 0} = System.cmd("sh", ["-c", "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"])
@@ -170,29 +163,34 @@ defmodule Polianka.Jcode.DaemonTest do
     server
   end
 
-  test "a daemon stopped for a while and then continued is reused, not killed", %{run: run} do
+  test "ping: true asks ready + ping once; an unanswered ping on a quiet bridge replaces it", %{run: run} do
     bin = fake_bin(run)
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
     pid = pidfile_pid(run)
-    {_, 0} = System.cmd("kill", ["-STOP", pid])
-    poll(fn -> stopped?(pid) end)
-    # a stopped listener may still accept into its backlog: model the hung probe. The daemon is continued
-    # after the third hung probe, so the test waits for probes, not for a fixed time.
-    probe = fn r, t ->
-      if stopped?(pid) do
-        n = Process.get(:hung_probes, 0) + 1
-        Process.put(:hung_probes, n)
-        if n == 3, do: {_, 0} = System.cmd("kill", ["-CONT", pid])
-        :unknown
-      else
-        Daemon.probe(r, t)
-      end
-    end
-    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 200) == {:ok, :reused}
-    assert Process.get(:hung_probes, 0) >= 3
-    assert pidfile_pid(run) == pid
-    assert File.exists?("/proc/#{pid}")
-    assert File.read!(Path.join(run, "launches")) == "launch\n"
+    # the fake socket accepts but never answers: one ping, deadline 300 ms, nothing moved -> replaced
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, ping: true, ping_ms: 300, term_ms: 300) == {:ok, :launched}
+    poll(fn -> not File.exists?("/proc/#{pid}") end)
+    assert pidfile_pid(run) != pid
+  end
+
+  test "Daemon.ping answers :up on hello_ok then pong, :down without a socket", %{run: run} do
+    assert Daemon.ping(run, 200) == :down
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, Daemon.paths(run).api}, active: false, packet: :line])
+    me = self()
+    spawn_link(fn ->
+      {:ok, s} = :gen_tcp.accept(l)
+      {:ok, h} = :gen_tcp.recv(s, 0, 2000)
+      %{"id" => 1, "caps_wanted" => ["ready"]} = JSON.decode!(h)
+      :gen_tcp.send(s, JSON.encode!(%{ev: "hello_ok", reply_to: 1}) <> "\n")
+      :gen_tcp.send(s, JSON.encode!(%{ev: "ready", daemon_epoch: "e1"}) <> "\n")
+      {:ok, p} = :gen_tcp.recv(s, 0, 2000)
+      %{"id" => 2, "req" => "ping"} = JSON.decode!(p)
+      :gen_tcp.send(s, JSON.encode!(%{ev: "pong", reply_to: 2}) <> "\n")
+      send(me, :served)
+    end)
+    assert Daemon.ping(run, 2000) == :up
+    assert_receive :served
+    :gen_tcp.close(l)
   end
 
   test "an unresponsive daemon with activity in the window is never killed", %{run: run} do
@@ -201,7 +199,7 @@ defmodule Polianka.Jcode.DaemonTest do
     pid = pidfile_pid(run)
     log = Daemon.paths(run).log
     probe = fn _, _ -> File.write!(log, "busy\n", [:append]); :unknown end
-    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 20, unresponsive_ms: 200) ==
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe) ==
              {:error, :daemon_unresponsive}
     assert File.exists?("/proc/#{pid}")
     assert File.read!(Path.join(run, "launches")) == "launch\n"
@@ -214,7 +212,7 @@ defmodule Polianka.Jcode.DaemonTest do
     pid = pidfile_pid(run)
     {_, 0} = System.cmd("kill", ["-STOP", pid])
     probe = fn r, t -> if File.exists?("/proc/#{pid}"), do: :unknown, else: Daemon.probe(r, t) end
-    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 20, unresponsive_ms: 300, term_ms: 300) ==
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, term_ms: 300) ==
              {:ok, :launched}
     poll(fn -> not File.exists?("/proc/#{pid}") end)
     assert pidfile_pid(run) != pid

@@ -853,7 +853,7 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
-      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2), resume_after: Map.get(d, :jcode_seq),
+      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2), resume_after: Map.get(d, :jcode_seq), ping: Acks.v2?(d),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
   end
@@ -1129,7 +1129,7 @@ defmodule Polianka.Session.Server do
   end
 
   # v2: jcode's accepted / injected / discarded acks are the command's result (Harness.Jcode.Acks)
-  defp ack_result(d, ev), do: publish(d, Acks.result(d, ev) || %{})
+  defp ack_result(d, ev), do: (Acks.wake_ack(d, ev); d |> Acks.settle(ev) |> publish(Acks.result(d, ev) || %{}))
 
   defp send_req(d, msg),
     do: %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display() |> Acks.tag(msg, d)
@@ -1372,11 +1372,11 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "wake_requested"} = ev, st, d) do
-    Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]}); Acks.wake_ack(d, ev)
+    Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]})
     # the wake carries the finished task's notification, which names its id
     note = ev["notification"] || ""
     d = fanout(%{d | bg: MapSet.reject(d.bg, &String.contains?(note, &1))}, ev)
-    d = %{d | follow_ups: :queue.in(ev["notification"] || "", d.follow_ups)}
+    d = if Acks.wake_queued?(d, ev), do: d, else: %{d | follow_ups: :queue.in(Acks.wake_msg(d, ev), d.follow_ups)}
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
 
@@ -1763,6 +1763,7 @@ defmodule Polianka.Session.Server do
   def replayable?(_), do: true
 
   # D1/F2: a message jcode acknowledged is delivered: it leaves the recovery list now, not at turn end
+  defp inflight_ack(d, _msg) when :erlang.map_get(:harness_branch, d) == :v2, do: d
   defp inflight_ack(d, msg) do
     inflight = Map.get(d, :inflight, [])
     case Enum.find_index(inflight, &(&1 == msg)) do
@@ -1775,6 +1776,7 @@ defmodule Polianka.Session.Server do
   @turn_end_evs ~w(turn_done turn_failed turn_stopped)
   @compactions ~w(compaction compaction_start compaction_end compacted)
   # a turn end settles everything sent into it (in flight inputs are in the jcode history now)
+  defp track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs and :erlang.map_get(:harness_branch, d) == :v2, do: Map.put(d, :last_outcome, k)
   defp track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs,
     do: d |> Map.put(:inflight, []) |> Map.put(:last_outcome, k)
   defp track_turn_end(d, %{"ev" => k}, st) when k in @compactions and st in [:working, :waiting_ask],
