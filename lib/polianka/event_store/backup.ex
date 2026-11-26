@@ -241,12 +241,19 @@ defmodule Polianka.EventStore.Backup do
     File.rm(b.tmp)
 
     case File.stat(b.final) do
-      {:ok, %{size: bytes}} -> finish(st, b, bytes)
+      {:ok, %{size: bytes}} -> edge_state_copy(b.final); finish(st, b, bytes)
       e -> fail(st, b, e)
     end
   end
 
   def verified(%{backup: b} = st, e), do: fail(st, b, e)
+
+  # edge_state.db (Persist) rides along with every core.db snapshot as `<backups dir>/edge_state.db` (overwritten).
+  defp edge_state_copy(final) do
+    Polianka.Persist.Db.snapshot(Path.join(Path.dirname(final), "edge_state.db"))
+  catch
+    _, _ -> :ok
+  end
 
   defp finish(st, b, bytes) do
     ms = EventStore.now_ms() - b.t0

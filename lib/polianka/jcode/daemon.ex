@@ -865,9 +865,7 @@ defmodule Polianka.Jcode.Daemon do
       end
 
       # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
-      killed = Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") == :ok
-      # credo:disable-for-next-line
-      if not killed and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true)
+      if Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true, env: [])
       File.rmdir(dir)
       pids
     else
