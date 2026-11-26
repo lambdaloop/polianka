@@ -150,7 +150,12 @@ defmodule Polianka.EdgeLink.Client do
   # ---------------------------------------------------------------- server
 
   defmodule State do
-    @moduledoc false
+    @moduledoc """
+    The link client's state. Flat on purpose: the socket, the framing buffer, the send/ack counters, the
+    pending maps and the command queue are read and written together by every message handler, and a
+    nested layout would add a copy per update without hiding anything.
+    """
+    # credo:disable-for-this-file Credo.Check.Warning.StructFieldAmount
     @enforce_keys [:o, :db, :down_since]
     defstruct [:o, :db, :sock, :frag, :stall, :banner, :core_behind, :proto, :refused, :store_err, :down_since,
                vsn: 2, buf: "", up: false, acked: 0, sent: 0, count: 0, pending: %{}, dropped: 0, attempt: 0, last_rx: 0,
