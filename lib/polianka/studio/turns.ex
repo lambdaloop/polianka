@@ -7,6 +7,8 @@ defmodule Polianka.Studio.Turns do
   changed-files chip), or nil when nothing changed; `undo/3` restores the last turn's files. Never touches HEAD, branches or the real index.
   """
 
+  alias Polianka.Persist.Raw
+
   @untracked_max 2 * 1024 * 1024
   @keep 30
   @patch_max 60_000
@@ -177,7 +179,7 @@ defmodule Polianka.Studio.Turns do
     real = git!(repo, ["rev-parse", "--path-format=absolute", "--git-path", "index"])
 
     try do
-      if File.exists?(real), do: File.cp!(real, idx)
+      if File.exists?(real), do: Raw.copy!(:scratch, real, idx)
       env = [{"GIT_INDEX_FILE", idx}, {"GIT_OPTIONAL_LOCKS", "0"}]
       if not File.exists?(idx), do: git!(repo, ["read-tree", "--empty"], env)
       git!(repo, ["add", "-u", "--", "." | @ex], env)

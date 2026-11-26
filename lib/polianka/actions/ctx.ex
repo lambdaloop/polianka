@@ -1,6 +1,8 @@
 defmodule Polianka.Actions.Ctx do
   @moduledoc false
   # Shared helpers of the actions runtime: state persistence, dep calls and small record helpers.
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Actions.Decl
   alias Polianka.Persist.Latest
@@ -105,7 +107,7 @@ defmodule Polianka.Actions.Ctx do
     do:
       (
         File.mkdir_p(Path.dirname(f))
-        Polianka.Persist.append(f, s <> "\n")
+        Raw.append(:log, f, s <> "\n")
       )
 
   def rel(st, f), do: Path.relative_to(f || "", st.repo)

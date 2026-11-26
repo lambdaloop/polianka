@@ -9,6 +9,8 @@ defmodule Polianka.ExportView do
   timeout, never in this process's loop; a file is rewritten only when its content changed.
   Off unless `config :polianka, :export_dir` is set.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
   require Logger
 
@@ -262,7 +264,7 @@ defmodule Polianka.ExportView do
     else
       File.mkdir_p!(Path.dirname(path))
       # a regenerable view: temp + rename so readers never see half a file, no fsync
-      Polianka.Persist.write_file!(path, body)
+      Raw.write_atomic!(:export, path, body)
       true
     end
   end

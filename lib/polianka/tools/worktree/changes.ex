@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   """
 
   alias Polianka.Access.GitDirs
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Dirty
@@ -140,7 +141,7 @@ defmodule Polianka.Tools.Worktree.Changes do
     tmp = Path.join(System.tmp_dir!(), "pk-wt-index-#{System.unique_integer([:positive])}")
 
     try do
-      if File.exists?(idx), do: File.cp!(idx, tmp)
+      if File.exists?(idx), do: Raw.copy!(:scratch, idx, tmp)
       env = [{"GIT_INDEX_FILE", tmp}]
 
       case Git.run(w["path"], ["add", "-A"], env: env, timeout: 120_000) do
@@ -182,7 +183,7 @@ defmodule Polianka.Tools.Worktree.Changes do
     else
       out = Path.join([Trees.dev(ctx), "sessions", to_string(w["owner"] || "root"), "wt-#{w["name"]}.diff"])
       File.mkdir_p!(Path.dirname(out))
-      Polianka.Persist.write_plain!(out, text)
+      Raw.write!(:export, out, text)
 
       %{
         text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n",

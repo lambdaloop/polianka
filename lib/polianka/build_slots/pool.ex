@@ -1,5 +1,7 @@
 defmodule Polianka.BuildSlots.Pool do
   @moduledoc "K slots of one (repo, toolchain). Never runs external programs; leases are monitored."
+  alias Polianka.Persist.Raw
+
   use GenServer
 
   def start_link(opts),
@@ -119,7 +121,11 @@ defmodule Polianka.BuildSlots.Pool do
         slot = st.slots[l.slot]
         # an unknown result leaves the slot's commit unknown (still warm, just ranked last)
         commit = built
-        if commit, do: Polianka.Persist.write_plain(slot.dir <> ".commit", commit), else: File.rm(slot.dir <> ".commit")
+
+        if commit,
+          do: Raw.write(:marker, slot.dir <> ".commit", commit),
+          else: File.rm(slot.dir <> ".commit")
+
         %{st | leases: leases, slots: Map.put(st.slots, l.slot, %{slot | lease: nil, commit: commit})}
     end
   end

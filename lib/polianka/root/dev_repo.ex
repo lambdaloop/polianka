@@ -7,6 +7,8 @@ defmodule Polianka.Root.DevRepo do
   after `debounce_ms` (at most `max_delay_ms` after the first mark) and calls `on_commit.(result)` with
   `%{"sha", "files", "bytes", "excluded", "reason", "message", "nodes"}`. `commit_now/3` is the synchronous path.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
   require Logger
 
@@ -46,7 +48,7 @@ defmodule Polianka.Root.DevRepo do
         {gd, 0} = git(repo, ["rev-parse", "--absolute-git-dir"])
         ex = Path.join([String.trim(gd), "info", "exclude"])
         File.mkdir_p!(Path.dirname(ex))
-        Polianka.Persist.append!(ex, "\n# polianka: the dev/ repo\n/dev/\n")
+        Raw.append!(:workfile, ex, "\n# polianka: the dev/ repo\n/dev/\n")
         "dev/ was not ignored by the outer repo; added it to .git/info/exclude (consider adding dev/ to .gitignore)"
       end
 
@@ -54,7 +56,7 @@ defmodule Polianka.Root.DevRepo do
 
     unless File.exists?(Path.join(dev, ".git")) do
       git(dev, ["init", "-q", "-b", "main"])
-      Polianka.Persist.write_plain!(Path.join(dev, ".gitattributes"), "*.jsonl merge=union\n")
+      Raw.write!(:workfile, Path.join(dev, ".gitattributes"), "*.jsonl merge=union\n")
 
       for {k, v} <- [
             {"user.name", "polianka"},
@@ -91,7 +93,7 @@ defmodule Polianka.Root.DevRepo do
           if(cur == "", do: "", else: String.trim_trailing(cur, "\n") <> "\n") <> block <> "\n"
       end
 
-    if next != cur, do: Polianka.Persist.write_plain!(f, next)
+    if next != cur, do: Raw.write!(:workfile, f, next)
   end
 
   defp size_cap(dev) do
@@ -105,7 +107,7 @@ defmodule Polianka.Root.DevRepo do
         {:ok, %{type: :regular, size: n}} <- [File.stat(Path.join(dev, rel))],
         n > @max_file do
       File.mkdir_p!(Path.dirname(ex))
-      Polianka.Persist.append!(ex, "# polianka size-cap\n/#{rel}\n")
+      Raw.append!(:workfile, ex, "# polianka size-cap\n/#{rel}\n")
       git(dev, ["rm", "-q", "--cached", "--", rel])
       %{"path" => rel, "bytes" => n}
     end

@@ -1,5 +1,6 @@
 defmodule Polianka.Subcall.JcodeTest do
   use ExUnit.Case, async: false
+  alias Polianka.Jcode.Effort
   alias Polianka.Subcall.{Jcode, Models, Http}
 
   setup do
@@ -50,8 +51,8 @@ defmodule Polianka.Subcall.JcodeTest do
     assert args =~ "JCODE_HOME=#{home} TEST=1 STATE=unset"
     assert File.read_link!(Path.join(home, "auth.json")) == auth
     # haiku 5.5 plans xhigh (config effort_defaults), not jcode's own low default
-    assert args =~ "EFFORT=#{Polianka.Jcode.Effort.default("claude-haiku-5-5")}\n"
-    assert Polianka.Jcode.Effort.default("claude-haiku-5-5") == "xhigh"
+    assert args =~ "EFFORT=#{Effort.default("claude-haiku-5-5")}\n"
+    assert Effort.default("claude-haiku-5-5") == "xhigh"
     refute File.exists?(Path.join([home, "sessions", "session_fake_1.json"]))
   end
 

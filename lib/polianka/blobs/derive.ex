@@ -12,6 +12,7 @@ defmodule Polianka.Blobs.Derive do
   One conversion per (sha, kind) at a time across the node.
   """
   alias Polianka.Blobs
+  alias Polianka.Persist.Raw
 
   @image ~w(image/png image/jpeg image/webp image/gif image/tiff image/bmp)
   @kinds %{"thumb480" => {:image, 480, 80}, "view1600" => {:image, 1600, 85}, "poster" => {:video, 0, 0}}
@@ -65,13 +66,19 @@ defmodule Polianka.Blobs.Derive do
       with {:ok, src, _} <- Blobs.plain(sha, opts),
            {:ok, data} when byte_size(data) > 0 <- convert(src, @kinds[kind], opts) do
         File.mkdir_p!(Path.dirname(out))
-        Polianka.Persist.write_file!(out, if(out_mime(kind) == "image/webp", do: riff_fix(data), else: data))
+
+        Raw.write_atomic!(
+          :blob,
+          out,
+          if(out_mime(kind) == "image/webp", do: riff_fix(data), else: data)
+        )
+
         File.rm(out <> ".fail")
         {:ok, out, out_mime(kind)}
       else
         e ->
           File.mkdir_p(Path.dirname(out))
-          Polianka.Persist.write_plain(out <> ".fail", inspect(e))
+          Raw.write(:blob, out <> ".fail", inspect(e))
           :error
       end
     end
@@ -84,7 +91,9 @@ defmodule Polianka.Blobs.Derive do
          {:ok, %{size: size}} when n != size - 8 <- File.stat(out),
          {:ok, data} <- File.read(out) do
       tmp = out <> ".tmp#{System.unique_integer([:positive])}"
-      with :ok <- Polianka.Persist.write_plain(tmp, riff_fix(data)), do: Polianka.Persist.rename(tmp, out)
+
+      with :ok <- Raw.write(:blob, tmp, riff_fix(data)),
+           do: Raw.rename(:blob, tmp, out)
     end
 
     :ok

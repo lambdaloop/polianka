@@ -9,6 +9,9 @@ defmodule Polianka.Guard.Policy do
     * `root?`       the manager session: not access-checked (manager guard)
     * layout: `repo`, `home`, `tmp`, `mounts`, `scratch` and `protect` globs
   """
+  alias Polianka.Access.Policy, as: AccessPolicy
+  alias Polianka.Sandbox.Session, as: SandboxSession
+
   defstruct write: [],
             data_write: [],
             commit: false,
@@ -71,13 +74,13 @@ defmodule Polianka.Guard.Policy do
   def launch_writes(s, cwd, sandbox_opts \\ nil)
 
   def launch_writes(_s, _cwd, opts) when is_list(opts) or is_map(opts) do
-    opts |> Polianka.Sandbox.Session.record() |> Polianka.Access.Policy.write_dirs()
+    opts |> SandboxSession.record() |> AccessPolicy.write_dirs()
   end
 
   def launch_writes(s, cwd, nil) do
     acc = s["access"]
     ctx = %{root: cwd, cwd: cwd, role: if(is_map(acc), do: nil, else: s["role"])}
-    Polianka.Access.Policy.effective(acc || %{}, ctx) |> Polianka.Access.Policy.write_dirs()
+    AccessPolicy.effective(acc || %{}, ctx) |> AccessPolicy.write_dirs()
   end
 
   defp layout_fields(l) do

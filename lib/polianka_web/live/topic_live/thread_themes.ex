@@ -401,7 +401,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   defp write_file(tid, v) do
     p = path(tid)
     File.mkdir_p!(Path.dirname(p))
-    Polianka.Persist.write_file!(p, :erlang.term_to_binary(v))
+    Polianka.Persist.put_bytes!(:thread_themes, p, :erlang.term_to_binary(v))
   rescue
     _ -> :ok
   end

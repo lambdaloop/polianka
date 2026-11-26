@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
   The merge op for hub_worktree: ff, merge, squash and rebase onto a branch with retry when the target moves.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Changes
   alias Polianka.Tools.Worktree.Fail
   alias Polianka.Tools.Worktree.Lifecycle
@@ -421,7 +422,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
         "tests" => if(tests == "", do: nil, else: tests)
       }
 
-      Polianka.Persist.append!(f, JSON.encode!(line) <> "\n")
+      Raw.append!(:log, f, JSON.encode!(line) <> "\n")
     end)
 
     if w = Enum.find(Trees.load(ctx), &(&1["branch"] == r.into)),

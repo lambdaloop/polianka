@@ -16,6 +16,8 @@ defmodule Polianka.Drill do
   The result is a map with `ok`, the figures and `problems`. The server runs it weekly and records
   it with `Polianka.BackupStatus.drill/2`.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
@@ -113,7 +115,7 @@ defmodule Polianka.Drill do
         path = Path.join(dir, c.file)
 
         ok =
-          if c.zst, do: Backup.extract(path, dest), else: File.cp(path, dest)
+          if c.zst, do: Backup.extract(path, dest), else: Raw.copy(:eventlog, path, dest)
 
         case ok do
           :ok ->

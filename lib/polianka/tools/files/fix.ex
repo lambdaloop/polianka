@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.Fix do
   `hub_fix`: small-fix records, their patch checks, the card, and applying an approved fix.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.Store
 
   @fix_max %{"lines" => 150, "files" => 5}
@@ -195,7 +196,7 @@ defmodule Polianka.Tools.Files.Fix do
 
       rel = "dev/sessions/#{Store.session_dir_name(ctx, ctx.session_id)}/fix/#{id}.patch"
       File.mkdir_p!(Path.dirname(Store.abs(ctx, rel)))
-      Polianka.Persist.write_plain!(Store.abs(ctx, rel), text)
+      Raw.write!(:workfile, Store.abs(ctx, rel), text)
       {text, rel}
     else
       p = Store.contained!(ctx, a["diff_path"], "diff_path")

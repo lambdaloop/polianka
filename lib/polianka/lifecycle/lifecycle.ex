@@ -18,6 +18,7 @@ defmodule Polianka.Lifecycle do
   alias Polianka.EventStore
   alias Polianka.EventStore.{Reader, Sql}
   alias Exqlite.Sqlite3
+  alias Polianka.Persist.Raw
 
   @fold_classes ~w(delta stream status)
 
@@ -164,9 +165,9 @@ defmodule Polianka.Lifecycle do
       File.mkdir_p!(out_dir)
       path = Path.join(out_dir, safe(topic) <> ".jsonl.zst")
       tmp = path <> ".tmp"
-      Polianka.Persist.write_plain!(tmp, EventStore.zstd(bytes))
+      Raw.write!(:archive, tmp, EventStore.zstd(bytes))
       ^bytes = tmp |> File.read!() |> EventStore.unzstd()
-      Polianka.Persist.rename!(tmp, path)
+      Raw.rename!(:archive, tmp, path)
 
       if Keyword.get(opts, :delete, true) do
         tx(db, fn ->
@@ -212,9 +213,9 @@ defmodule Polianka.Lifecycle do
             src = Path.join(dir, n)
             data = File.read!(src)
             dst = Path.join(archive, n <> ".zst")
-            Polianka.Persist.write_plain!(dst <> ".tmp", EventStore.zstd(data))
+            Raw.write!(:archive, dst <> ".tmp", EventStore.zstd(data))
             ^data = EventStore.unzstd(File.read!(dst <> ".tmp"))
-            Polianka.Persist.rename!(dst <> ".tmp", dst)
+            Raw.rename!(:archive, dst <> ".tmp", dst)
             File.rm!(src)
           end
         end
@@ -304,9 +305,9 @@ defmodule Polianka.Lifecycle do
     path = Polianka.Blobs.path(dir, sha)
     z = EventStore.zstd(bytes)
     File.mkdir_p!(Path.dirname(path))
-    Polianka.Persist.write_plain!(path <> ".tmp", z)
+    Raw.write!(:archive, path <> ".tmp", z)
     ^bytes = EventStore.unzstd(File.read!(path <> ".tmp"))
-    Polianka.Persist.rename!(path <> ".tmp", path)
+    Raw.rename!(:archive, path <> ".tmp", path)
     {:ok, sha, byte_size(z)}
   end
 

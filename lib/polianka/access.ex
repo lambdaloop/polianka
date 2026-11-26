@@ -298,16 +298,16 @@ defmodule Polianka.Access do
         Map.update!(r, "rw", &(&1 -- skip))
 
       nil ->
-        case safe(reg, sid) do
-          %{} = s ->
-            Polianka.Access.Policy.effective_map(s["access"] || %{}, %{root: s["repo"] || s["cwd"], cwd: s["cwd"]})
-            |> Map.put("session", sid)
-
-          _ ->
-            none()
-        end
+        registry_access(safe(reg, sid), sid)
     end
   end
+
+  defp registry_access(%{} = s, sid) do
+    Policy.effective_map(s["access"] || %{}, %{root: s["repo"] || s["cwd"], cwd: s["cwd"]})
+    |> Map.put("session", sid)
+  end
+
+  defp registry_access(_, _), do: none()
 
   defp safe(f, sid) do
     case f.(sid) do
@@ -335,7 +335,7 @@ defmodule Polianka.Access do
   defp declared_row(row, root) do
     acc = dec(row["access"]) || %{}
 
-    Polianka.Access.Policy.effective_map(acc, %{root: root || row["cwd"], cwd: row["cwd"]})
+    Policy.effective_map(acc, %{root: root || row["cwd"], cwd: row["cwd"]})
     |> Map.put("session", row["id"])
   end
 

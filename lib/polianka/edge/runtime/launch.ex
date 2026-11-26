@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Access.Bounds
+  alias Polianka.Persist.Raw
   alias Polianka.Root.PromptsRt
   alias Polianka.Sandbox.Session
   alias Polianka.Worktrees.Git
@@ -141,7 +142,8 @@ defmodule Polianka.Edge.Runtime.Launch do
       branch = if tree, do: "polianka/wt/#{s["topic"]}/#{Path.basename(cwd)}"
       Fs.mkdir_p!(Path.dirname(path))
 
-      Fs.write!(
+      Raw.write!(
+        :env,
         path,
         Prompts.task_md(s["name"], s["spawn"],
           role: s["role"],

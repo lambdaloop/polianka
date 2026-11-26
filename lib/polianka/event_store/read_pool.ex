@@ -25,6 +25,8 @@ defmodule Polianka.EventStore.ReadPool do
   * `snapshot/4`: consistent copy of the database (`VACUUM INTO` on a separate
     connection, one at a time). It reads one snapshot; the writer keeps committing.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
@@ -231,7 +233,7 @@ defmodule Polianka.EventStore.ReadPool do
         with {:ok, _} <- EventStore.bounded_read(db, "VACUUM INTO ?1", [tmp], dl, :infinity),
              :ok <- Fsync.sync_file(tmp),
              {:ok, info} <- check(tmp),
-             :ok <- Polianka.Persist.rename(tmp, dest),
+             :ok <- Raw.rename(:eventlog, tmp, dest),
              :ok <- Fsync.sync_dir(Path.dirname(dest)) do
           ms = System.monotonic_time(:millisecond) - t0
           {:ok, Map.merge(info, %{path: dest, bytes: File.stat!(dest).size, ms: ms})}

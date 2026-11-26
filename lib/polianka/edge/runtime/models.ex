@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.Models do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Harness.H
+  alias Polianka.Persist.Raw
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Fs
@@ -55,7 +56,7 @@ defmodule Polianka.Edge.Runtime.Models do
         end)
 
       File.mkdir_p!(st.root)
-      Polianka.Persist.write_plain!(marker, "effort_migration_v1\n")
+      Raw.write!(:marker, marker, "effort_migration_v1\n")
       st
     end
   end
@@ -71,7 +72,7 @@ defmodule Polianka.Edge.Runtime.Models do
       MapSet.new()
     else
       File.mkdir_p!(st.root)
-      Polianka.Persist.write_plain!(marker, "effort_migration_v2\n")
+      Raw.write!(:marker, marker, "effort_migration_v2\n")
       for({id, %{"thinking" => "off"}} <- rows(st), into: MapSet.new(), do: id)
     end
   end
@@ -125,7 +126,7 @@ defmodule Polianka.Edge.Runtime.Models do
          new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
          true <- new != bin do
       if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
-      Polianka.Persist.write_plain!(path, new)
+      Raw.write!(:external, path, new)
     end
 
     :ok

@@ -10,6 +10,8 @@ defmodule Polianka.Subcall.Jcode do
   shared. Each call's session file is removed afterwards. No tools are exposed, so text in the input
   can't make the model act.
   """
+
+  alias Polianka.Persist.Raw
   @doc "True when a jcode binary and a jcode Claude login are present."
   def available? do
     bin() != nil and login() != nil
@@ -113,7 +115,7 @@ defmodule Polianka.Subcall.Jcode do
 
       _ ->
         _ = File.rm(link)
-        File.ln_s(auth, link)
+        Raw.symlink(:env, auth, link)
     end
   end
 

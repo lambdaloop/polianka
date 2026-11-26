@@ -129,7 +129,7 @@ defmodule Polianka.Growth do
     sizes = Map.new(targets, fn {k, p} -> {k, size(p)} end)
     old = read(file) |> Enum.filter(&(now - &1["at_ms"] < @keep_ms))
     all = old ++ [%{"at_ms" => now, "sizes" => sizes}]
-    Polianka.Persist.write_plain(file, JSON.encode!(all))
+    Polianka.Persist.put_bytes(:growth_history, file, JSON.encode!(all))
     rates = rates(all, now)
     %{at_ms: now, files: rates, disks: disks(mounts(targets), rates)}
   end

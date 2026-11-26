@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.SpecOps do
   `hub_spec` operations: draft, submit, amend and the fast approve of a spec gate.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.SpecText
   alias Polianka.Tools.Files.Store
   alias Polianka.Tools.Files.Tasks
@@ -209,7 +210,7 @@ defmodule Polianka.Tools.Files.SpecOps do
       false
     else
       File.mkdir_p!(Path.dirname(abs))
-      Polianka.Persist.write_plain!(abs, SpecText.spec_skeleton(title, suggestion))
+      Raw.write!(:workfile, abs, SpecText.spec_skeleton(title, suggestion))
       true
     end
   end

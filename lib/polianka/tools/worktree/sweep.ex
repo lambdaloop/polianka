@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Worktree.Sweep do
   The manager's sweep: lists what can be deleted per repo and writes the delete plan.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
@@ -30,7 +31,7 @@ defmodule Polianka.Tools.Worktree.Sweep do
     dir = Path.join(Trees.dev(ctx), "sweep")
     File.mkdir_p!(dir)
     plan = Path.join(dir, "plan-#{System.system_time(:second)}.tsv")
-    Polianka.Persist.write_plain!(plan, Enum.map_join(offered, &plan_line/1))
+    Raw.write!(:export, plan, Enum.map_join(offered, &plan_line/1))
     repos = rows |> Enum.map(& &1.repo) |> Enum.uniq()
     argv = ["sh", script, plan]
     trees = for r <- offered, r.kind == :tree, do: r.path

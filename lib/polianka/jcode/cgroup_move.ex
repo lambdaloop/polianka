@@ -15,6 +15,8 @@ defmodule Polianka.Jcode.CgroupMove do
   write, so a reused pid is never moved.
   """
 
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Jcode.Daemon
 
@@ -280,7 +282,7 @@ defmodule Polianka.Jcode.CgroupMove do
   end
 
   defp write_pid(e, acc) do
-    case Polianka.Persist.write_plain(Path.join(e.to, "cgroup.procs"), e.pid) do
+    case Raw.write(:kernel, Path.join(e.to, "cgroup.procs"), e.pid) do
       :ok ->
         acc = bump(acc, :moved)
         %{acc | manifest: Map.update!(acc.manifest, e.pid, &Map.put(&1, "state", "moved"))}
@@ -319,7 +321,7 @@ defmodule Polianka.Jcode.CgroupMove do
   end
 
   defp put_back(e, acc) do
-    case Polianka.Persist.write_plain(Path.join(e["from"], "cgroup.procs"), e["pid"]) do
+    case Raw.write(:kernel, Path.join(e["from"], "cgroup.procs"), e["pid"]) do
       :ok ->
         bump(acc, :restored)
 
@@ -358,7 +360,7 @@ defmodule Polianka.Jcode.CgroupMove do
       "entries" => Map.values(manifest)
     }
 
-    Polianka.EventStore.Fsync.write_atomic(Path.join(run, @manifest), JSON.encode!(body) <> "\n")
+    Raw.write_atomic(:manifest, Path.join(run, @manifest), JSON.encode!(body) <> "\n")
   end
 
   # ---- /proc and helpers ----
