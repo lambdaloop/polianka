@@ -37,9 +37,13 @@ defmodule PoliankaWeb.ComposerTest do
   end
 
   test "robustness 6: a slow or crashing mount read degrades to a placeholder" do
-    t0 = System.monotonic_time(:millisecond)
-    r = SessionLive.gather([cards: fn -> Process.sleep(5_000) end, node: fn -> raise "boom" end, tx: fn -> {:ok, 1} end, report: fn -> exit(:x) end], 200)
-    assert System.monotonic_time(:millisecond) - t0 < 1_500
+    me = self()
+    # the slow read blocks until killed (no sleep length to race): gather must give up at its deadline and
+    # kill it. The deadline is far above what load can delay the quick reads by, so only the blocked read misses it.
+    slow = fn -> send(me, {:slow, self()}); receive do: (:never -> :ok) end
+    r = SessionLive.gather([cards: slow, node: fn -> raise "boom" end, tx: fn -> {:ok, 1} end, report: fn -> exit(:x) end], 3_000)
     assert r == %{cards: [], node: {:error, :timeout}, tx: {:ok, 1}, report: false}
+    assert_received {:slow, pid}
+    refute Process.alive?(pid), "the timed-out read is killed, not left running"
   end
 end
