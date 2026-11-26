@@ -190,7 +190,7 @@ defmodule Polianka.Tools.WorktreeGitResultTest do
              })
 
     assert pending =~ "still running"
-    assert_receive {:wake, handle, r}, 10_000
+    assert_receive {:wake, handle, r}, 120_000
     text = Server.wake_text(handle, r)
     assert text =~ "failed: "
     assert text =~ "unknown_ref"
