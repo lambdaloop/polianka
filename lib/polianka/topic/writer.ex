@@ -203,6 +203,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   defp reply_ok(topic, live, all) do
+    Latency.mark(:commit, all)
     for {from, evs, _} <- live, do: GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])})
     [{topic, all}]
   end
@@ -213,7 +214,7 @@ defmodule Polianka.Topic.Writer do
       left = max(dl - System.monotonic_time(:millisecond), 1)
 
       case EventStore.append(Topic.store_name(), topic, evs, left) do
-        {:ok, _} -> GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])}); [{topic, evs}]
+        {:ok, _} -> Latency.mark(:commit, evs); GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])}); [{topic, evs}]
         {:error, e} -> GenServer.reply(from, {:error, e}); []
       end
     end)
