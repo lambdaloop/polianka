@@ -2,10 +2,11 @@ defmodule Polianka.Edge.TopicEdge do
   @moduledoc """
   Per-topic serializer of edge work (step 10, flag `:topic_edge`), one `:temporary` process per topic under
   `Polianka.Edge.Topics`. `run/3` executes a fun in order after the topic's earlier `run/3` funs; `io/4` starts a
-  keyed slow job without blocking the serializer (one job per key at a time). Topic A being blocked never delays
+  keyed slow job through `Runtime.Slow.run_io` without blocking the serializer (one job per key, killed at its deadline). Topic A being blocked never delays
   topic B: they are different processes. Funs run in `Polianka.Tasks` children, so a crash is an error reply.
   """
-  use GenServer, restart: :temporary
+  use GenServer
+  alias Polianka.Edge.Runtime.Slow
 
   @vsn 1
   @call_ms 15_000
@@ -20,8 +21,8 @@ defmodule Polianka.Edge.TopicEdge do
   end
 
   @doc "Start `fun` as the io job `key`; `:busy` while the same key still runs. Returns at once."
-  def io(topic, key, fun, timeout \\ @call_ms) when is_function(fun, 0) do
-    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, {:io, key, fun}, timeout)
+  def io(topic, key, fun, deadline_ms \\ 30_000) when is_function(fun, 0) do
+    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, {:io, key, fun, deadline_ms}, @call_ms)
   catch
     :exit, e -> {:error, {:exit, e}}
   end
@@ -33,14 +34,15 @@ defmodule Polianka.Edge.TopicEdge do
     end
   end
 
-  defp ensure(topic) do
+  defp ensure(topic, tries \\ 20) do
     cond do
       pid = whereis(topic) -> {:ok, pid}
       Process.whereis(sup()) == nil -> {:error, :no_supervisor}
+      tries == 0 -> {:error, :not_started}
       true ->
-        case DynamicSupervisor.start_child(sup(), {__MODULE__, topic}) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
+        case DynamicSupervisor.start_child(sup(), {Polianka.Edge.TopicSup, topic}) do
+          {:ok, _} -> ensure(topic, tries - 1)
+          {:error, {:already_started, _}} -> Process.sleep(5); ensure(topic, tries - 1)
           other -> {:error, other}
         end
     end
@@ -49,7 +51,7 @@ defmodule Polianka.Edge.TopicEdge do
   def start_link(topic), do: GenServer.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:topic_edge, topic}}})
 
   @impl true
-  def init(topic), do: {:ok, %{topic: topic, io: %{}}}
+  def init(topic), do: {:ok, %{topic: topic, io: %{}, server: self()}}
 
   @impl true
   def handle_call({:run, fun}, _from, st) do
@@ -59,25 +61,25 @@ defmodule Polianka.Edge.TopicEdge do
     {:reply, r, st}
   end
 
-  def handle_call({:io, key, fun}, _from, st) do
-    if Map.has_key?(st.io, key) do
-      {:reply, :busy, st}
-    else
-      task = Task.Supervisor.async_nolink(Polianka.Tasks, fun)
-      {:reply, :ok, %{st | io: Map.put(st.io, key, task.ref)}}
+  def handle_call({:io, key, fun, deadline}, _from, st) do
+    case Slow.run_io(st, key, fun, deadline) do
+      {:started, st} -> {:reply, :ok, st}
+      {:busy, st} -> {:reply, :busy, st}
     end
   end
 
   @impl true
-  def handle_info({ref, _result}, st) when is_reference(ref) do
-    Process.demonitor(ref, [:flush])
-    {:noreply, done(st, ref)}
+  def handle_info({:io_done, key, _result}, st), do: {:noreply, elem(Slow.take(st, key), 1)}
+  def handle_info({:io_deadline, key}, st), do: {:noreply, elem(Slow.expire(st, key), 1)}
+
+  def handle_info({:DOWN, ref, :process, _, _}, st) do
+    case Slow.down(st, ref) do
+      {_key, _entry, st} -> {:noreply, st}
+      nil -> {:noreply, st}
+    end
   end
 
-  def handle_info({:DOWN, ref, :process, _, _}, st), do: {:noreply, done(st, ref)}
   def handle_info(_, st), do: {:noreply, st}
-
-  defp done(st, ref), do: %{st | io: Map.reject(st.io, fn {_, r} -> r == ref end)}
 
   defp attempt(fun) do
     {:ok, fun.()}
