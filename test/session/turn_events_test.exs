@@ -145,8 +145,8 @@ defmodule Polianka.Session.TurnEventsTest do
   end
 
   test "B6: a compaction then a failed turn with nothing following queues one continue", %{id: id, h: h} do
-    Application.put_env(:polianka, :session_continue_ms, 100)
-    on_exit(fn -> Application.delete_env(:polianka, :session_continue_ms) end)
+    Application.put_env(:polianka, :test_session_continue_ms, 100)
+    on_exit(fn -> Application.delete_env(:polianka, :test_session_continue_ms) end)
     :ok = Server.send_message(id, "hold on")
     push(h, %{"ev" => "compaction", "trigger" => "auto"})
     push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
@@ -156,8 +156,8 @@ defmodule Polianka.Session.TurnEventsTest do
   end
 
   test "B6: no continue after a failed turn without a compaction", %{id: id, h: h} do
-    Application.put_env(:polianka, :session_continue_ms, 50)
-    on_exit(fn -> Application.delete_env(:polianka, :session_continue_ms) end)
+    Application.put_env(:polianka, :test_session_continue_ms, 50)
+    on_exit(fn -> Application.delete_env(:polianka, :test_session_continue_ms) end)
     :ok = Server.send_message(id, "hold on")
     push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
     Process.sleep(300)
@@ -210,8 +210,8 @@ defmodule Polianka.Session.TurnEventsTest do
   end
 
   test "an unanswered get_history times out and releases the gated call", %{h: h} do
-    Application.put_env(:polianka, :session_history_timeout_ms, 200)
-    on_exit(fn -> Application.delete_env(:polianka, :session_history_timeout_ms) end)
+    Application.put_env(:polianka, :test_session_history_timeout_ms, 200)
+    on_exit(fn -> Application.delete_env(:polianka, :test_session_history_timeout_ms) end)
     hub_call(h, "c1")
     wait(fn -> reqs(h, "get_history") != [] end)
     wait(fn -> result?(h, "c1") end)

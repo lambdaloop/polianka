@@ -160,8 +160,8 @@ defmodule Polianka.Session.BusyReattachTest do
   end
 
   test "a foreign turn that went quiet holds no message: the send starts a turn" do
-    Application.put_env(:polianka, :session_foreign_stale_ms, 50)
-    on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
+    Application.put_env(:polianka, :test_session_foreign_stale_ms, 50)
+    on_exit(fn -> Application.delete_env(:polianka, :test_session_foreign_stale_ms) end)
     {id, h} = boot([])
     jsid = Server.info(id).jsid
     :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})

@@ -165,23 +165,23 @@ defmodule Polianka.Config.Schema do
     key(:sandbox_deny_tcp, :any, nil, :misc, [:global, :user], "sandbox deny tcp"),
     key(:sandbox_selftest, :bool, true, :features, [:global, :user], "sandbox selftest"),
     key(:search, :bool, true, :features, [:global, :user], "search"),
-    key(:session_backoff_base_ms, :ms, 250, :timeouts, [:test], "session backoff base ms"),
-    key(:session_connect_retry_ms, :ms, 2_000, :timeouts, [:test], "session connect retry ms"),
-    key(:session_continue_ms, :ms, 8_000, :timeouts, [:test], "session continue ms"),
-    key(:session_errored_retry_max_ms, :ms, 1_800_000, :timeouts, [:test], "session errored retry max ms"),
-    key(:session_errored_retry_ms, :ms, 30_000, :timeouts, [:test], "session errored retry ms"),
+    key(:test_session_backoff_base_ms, :ms, 250, :timeouts, [:test], "session backoff base ms"),
+    key(:test_session_connect_retry_ms, :ms, 2_000, :timeouts, [:test], "session connect retry ms"),
+    key(:test_session_continue_ms, :ms, 8_000, :timeouts, [:test], "session continue ms"),
+    key(:test_session_errored_retry_max_ms, :ms, 1_800_000, :timeouts, [:test], "session errored retry max ms"),
+    key(:test_session_errored_retry_ms, :ms, 30_000, :timeouts, [:test], "session errored retry ms"),
     key(:test_session_ev_ms, :ms, 300, :timeouts, [:test], "session ev ms"),
-    key(:session_foreign_live_ms, :ms, 5_000, :timeouts, [:test], "session foreign live ms"),
-    key(:session_foreign_stale_ms, :ms, 120_000, :timeouts, [:test], "session foreign stale ms"),
-    key(:session_history_timeout_ms, :ms, 30_000, :timeouts, [:test], "session history timeout ms"),
-    key(:session_launch_retry_ms, :ms, 1_500, :timeouts, [:test], "session launch retry ms"),
+    key(:test_session_foreign_live_ms, :ms, 5_000, :timeouts, [:test], "session foreign live ms"),
+    key(:test_session_foreign_stale_ms, :ms, 120_000, :timeouts, [:test], "session foreign stale ms"),
+    key(:test_session_history_timeout_ms, :ms, 30_000, :timeouts, [:test], "session history timeout ms"),
+    key(:test_session_launch_retry_ms, :ms, 1_500, :timeouts, [:test], "session launch retry ms"),
     key(:test_session_max_age, :any, nil, :misc, [:test], "session max age")
     ]
   end
 
   defp declared_4 do
     [
-    key(:session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
+    key(:test_session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
     key(:test_subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
