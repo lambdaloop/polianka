@@ -87,7 +87,7 @@ defmodule Polianka.Session.Server.Calls do
 
   # a control body of the harness (abort, steer, set model, set effort, clear ...): fire and forget
   defp request(from, body, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
-    # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); the harness never sees it
+    # A cancel may name who stopped the turn (turn.ended.stopped_by); the harness never sees it
     {by, body} = H.pop_stopped_by(body)
     H.control(d, body)
     d = if by, do: Map.put(d, :stop_by, by), else: d

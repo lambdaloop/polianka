@@ -198,7 +198,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.SessionTable => %{tab: :old_tab, db: nil, dirty: MapSet.new(), index?: false, ref: nil},
     Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
     Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
-    # no @vsn before: plain maps with the keys of the vsn 1 State structs (Tables was nil, Latest.Index the bare file map)
+    # no @vsn before: plain maps with the keys of the vsn 1 State structs
+    # (Tables was nil, Latest.Index the bare file map)
     Polianka.BuildSlots.TestCache => %{},
     Polianka.Topic.Tables => nil,
     Polianka.Persist.Latest.Index => %{"/tmp/f" => {self(), self()}},
