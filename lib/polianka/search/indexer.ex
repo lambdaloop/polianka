@@ -54,12 +54,36 @@ defmodule Polianka.Search.Indexer do
 
   def event(_), do: []
 
-  defp do_event("post.created", p, ev) do
+  defp do_event("post.created", p, ev), do: post_created(p, ev)
+  defp do_event("result.created", p, ev), do: result_created(p, ev)
+  defp do_event("result.reviewed", p, _ev), do: [{:status, "result:#{s(p["result"])}", p["status"]}]
+  defp do_event("ask.created", p, ev), do: ask_created(p, ev)
+  defp do_event("ask.answered", p, _ev), do: ask_answered(p)
+  defp do_event("ledger.appended", %{"kind" => "status"} = p, _ev), do: ledger_status(p)
+  defp do_event("ledger.appended", p, ev), do: ledger_entry(p, ev)
+  defp do_event("watch.event", %{"kind" => k}, _ev) when k in ["progress", "wake"], do: []
+
+  defp do_event("watch.event", p, ev),
+    do: [put("watch:#{ev["id"]}", "watch", ev, nil, "system", ev["takeaway"] || p["watch"], p["digest"])]
+
+  defp do_event(t, p, ev) when t in ["recovery.briefing", "session.handoff"],
+    do: [put("briefing:#{ev["id"]}", "briefing", ev, nil, "agent", ev["takeaway"] || t, p["briefing_md"] || p["note"])]
+
+  defp do_event("proposal.created", p, ev), do: proposal_created(p, ev)
+
+  defp do_event("grant.changed", %{"op" => "created"} = p, ev),
+    do: [put("grant:#{s(p["policy"])}", "grant", ev, nil, "human", "#{s(p["policy"])} #{s(p["d12_class"])}", "#{s(p["scope"] || %{})} #{s(p["note"])}")]
+
+  defp do_event("session.spawned", p, ev), do: session_spawned(p, ev)
+  defp do_event(t, p, ev) when t in ["report.updated", "report.snapshot"], do: report_doc(p, ev)
+  defp do_event(_, _, _), do: []
+
+  defp post_created(p, ev) do
     caps = Enum.map_join(l(p["attachments"]), " ", fn a -> "#{s(a["caption"])} #{s(a["name"])}" end)
     [put("post:#{s(p["id"])}", "post", ev, p["node"], "agent", p["takeaway"], "#{s(p["text"])}\n#{caps}")]
   end
 
-  defp do_event("result.created", p, ev) do
+  defp result_created(p, ev) do
     res = m(p["result"])
     post = m(p["post"])
     prov = m(res["provenance"])
@@ -70,15 +94,13 @@ defmodule Polianka.Search.Indexer do
          "#{s(post["text"])}\n#{s(prov["cmd"])}\n#{data}\n#{params}", res["status"])]
   end
 
-  defp do_event("result.reviewed", p, _ev), do: [{:status, "result:#{s(p["result"])}", p["status"]}]
-
-  defp do_event("ask.created", p, ev) do
+  defp ask_created(p, ev) do
     o = fn os -> Enum.map_join(l(os), " ", fn x -> "#{s(x["label"])} #{s(x["consequence"])}" end) end
     qs = Enum.map_join(l(p["questions"]), " ", fn q -> "#{s(q["question"])} #{o.(q["options"])}" end)
     [put("ask:#{s(p["id"])}", "ask", ev, p["node"], "agent", p["takeaway"], "#{s(p["body"])}\n#{o.(p["options"])} #{qs}", "open")]
   end
 
-  defp do_event("ask.answered", p, _ev) do
+  defp ask_answered(p) do
     a = m(p["answer"])
 
     more =
@@ -90,7 +112,7 @@ defmodule Polianka.Search.Indexer do
     [{:append, "ask:#{s(p["ask"])}", "\nanswer: #{s(a["option"])} #{s(a["text"])} #{more}", "answered"}]
   end
 
-  defp do_event("ledger.appended", %{"kind" => "status"} = p, _ev) do
+  defp ledger_status(p) do
     st = m(p["status"])
 
     case %{"revert" => "reverted", "expire" => "expired", "reject" => "rejected", "confirm" => "active"}[st["op"]] do
@@ -99,7 +121,7 @@ defmodule Polianka.Search.Indexer do
     end
   end
 
-  defp do_event("ledger.appended", p, ev) do
+  defp ledger_entry(p, ev) do
     e = m(p["entry"])
 
     if e["id"] in [nil, ""] do
@@ -117,29 +139,18 @@ defmodule Polianka.Search.Indexer do
     end
   end
 
-  defp do_event("watch.event", %{"kind" => k}, _ev) when k in ["progress", "wake"], do: []
-
-  defp do_event("watch.event", p, ev),
-    do: [put("watch:#{ev["id"]}", "watch", ev, nil, "system", ev["takeaway"] || p["watch"], p["digest"])]
-
-  defp do_event(t, p, ev) when t in ["recovery.briefing", "session.handoff"],
-    do: [put("briefing:#{ev["id"]}", "briefing", ev, nil, "agent", ev["takeaway"] || t, p["briefing_md"] || p["note"])]
-
-  defp do_event("proposal.created", p, ev) do
+  defp proposal_created(p, ev) do
     b = m(p["body"])
     title = b["title"] || b["goal"] || b["name"] || ev["takeaway"]
     [put("proposal:#{s(p["proposal"])}", "proposal", ev, nil, "agent", title, String.slice(s(b), 0, 8000))]
   end
 
-  defp do_event("grant.changed", %{"op" => "created"} = p, ev),
-    do: [put("grant:#{s(p["policy"])}", "grant", ev, nil, "human", "#{s(p["policy"])} #{s(p["d12_class"])}", "#{s(p["scope"] || %{})} #{s(p["note"])}")]
-
-  defp do_event("session.spawned", p, ev) do
+  defp session_spawned(p, ev) do
     se = m(p["session"])
     [put("session:#{s(se["id"])}", "session", ev, se["id"], "system", "#{s(se["name"])} #{s(se["title"])}", p["task_card"] || se["title"])]
   end
 
-  defp do_event(t, p, ev) when t in ["report.updated", "report.snapshot"] do
+  defp report_doc(p, ev) do
     doc = m(p["report"] || p["report_json"])
     sid = p["session"] || ev["node"]
 
@@ -155,8 +166,6 @@ defmodule Polianka.Search.Indexer do
       [put("report:#{sid}", "report", ev, sid, "agent", doc["title"] || "Report", "#{s(doc["subtitle"])}\n#{s(doc["result"])}\n#{blocks}")]
     end
   end
-
-  defp do_event(_, _, _), do: []
 
   @doc "Ops for one transcript entity (kind `transcript_entry`, data as written by `Polianka.Import`)."
   def transcript(%{} = d) do
