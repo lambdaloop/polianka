@@ -91,4 +91,23 @@ defmodule Polianka.Topic.TableSync do
 
     :ok
   end
+
+  @doc false
+  # vsn 3 -> 4: the per-topic rows cache (a pdict ETS registered under {:topic_ets, topic}) is gone
+  def drop_rows_cache(topic) do
+    case Process.delete(:rows_cache) do
+      nil -> :ok
+      tab -> try(do: :ets.delete(tab), rescue: (ArgumentError -> :ok))
+    end
+
+    Registry.unregister(Polianka.Registry, {:topic_ets, topic})
+  end
+
+  @doc false
+  # a map projection (checkpoint of vsn <= 3, hot-loaded state): finalize it, move its rows into the table
+  def import_map(topic, tid, proj_map) do
+    fin = Projection.finalize(proj_map)
+    Tables.load(topic, Changes.snapshot(fin))
+    %{Projection.new_store(tid) | aux: fin.aux, errors: fin.errors}
+  end
 end

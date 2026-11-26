@@ -7,7 +7,6 @@ defmodule Polianka.Topic.Server do
   require Logger
 
   alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
-  alias Polianka.Projection.Changes
   alias Polianka.Topic
   alias Polianka.Topic.{Ingest, Tables, TableSync, Transcript}
 
@@ -80,45 +79,27 @@ defmodule Polianka.Topic.Server do
   # vsn 3 -> 4: the projection's tables moved from the process heap (maps in `st.proj`) into the topic's ETS table
   # (`Tables`), and the per-topic rows cache (a pdict ETS registered under {:topic_ets, topic}) is gone.
   defp store_backed(%{topic: topic, proj: %{tables: tabs} = proj} = st) when is_map(tabs) and not is_struct(tabs) do
-    drop_rows_cache(topic)
-    tid = Tables.reset(topic)
-    watch_tables()
-    proj = import_map(topic, tid, proj)
+    TableSync.drop_rows_cache(topic)
+    tid = reset_tables(topic)
+    proj = TableSync.import_map(topic, tid, proj)
     Tables.ready(topic, st[:seq] || 0)
     %{st | proj: proj}
   end
 
   defp store_backed(%{topic: topic} = st) do
-    drop_rows_cache(topic)
-    watch_tables()
+    TableSync.drop_rows_cache(topic)
+    Process.put(:tables_ref, Tables.watch())
     st
   end
 
-  # The rows live in the owner's ETS table: when the owner goes (restart, a node that swaps its tree) this server
-  # holds a handle on a deleted table, so it stops and is started again from checkpoint + store.
-  defp watch_tables, do: Process.put(:tables_ref, Tables.watch())
-
-  defp drop_rows_cache(topic) do
-    case Process.delete(:rows_cache) do
-      nil -> :ok
-      tab -> try(do: :ets.delete(tab), rescue: (ArgumentError -> :ok))
-    end
-
-    Registry.unregister(Polianka.Registry, {:topic_ets, topic})
-  end
-
-  # a map projection (checkpoint of vsn <= 3, hot-loaded state): finalize it, move its rows into the table
-  defp import_map(topic, tid, proj_map) do
-    fin = Polianka.Projection.finalize(proj_map)
-    Tables.load(topic, Changes.snapshot(fin))
-    %{Polianka.Projection.new_store(tid) | aux: fin.aux, errors: fin.errors}
-  end
+  # The rows live in the owner's ETS table: when the owner goes this server holds a handle on a deleted table, so it
+  # watches the owner, stops and is started again from checkpoint + store.
+  defp reset_tables(topic), do: Tables.reset(topic) |> tap(fn _ -> Process.put(:tables_ref, Tables.watch()) end)
 
   # Complexity grew by the retire-TS edit, split planned in step 16.
   # credo:disable-for-next-line
   defp restore(st) do
-    tid = Tables.reset(st.topic)
-    watch_tables()
+    tid = reset_tables(st.topic)
     {seq, term, proj} = load_checkpoint(st, tid)
 
     st = %{
@@ -171,7 +152,7 @@ defmodule Polianka.Topic.Server do
     case {v2, v1} do
       {{s2, %{v: 2} = t}, {s1, _}} when s2 >= s1 -> from_v2(st, tid, s2, t)
       {{s2, %{v: 2} = t}, nil} -> from_v2(st, tid, s2, t)
-      {_, {s1, t}} -> {s1, t, if(is_map(t[:proj]), do: import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
+      {_, {s1, t}} -> {s1, t, if(is_map(t[:proj]), do: TableSync.import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
       {_, nil} -> {0, %{}, Polianka.Projection.new_store(tid)}
     end
   end
@@ -645,6 +626,14 @@ defmodule Polianka.Topic.Server do
     safe(fn -> Transcript.put(st.store, st.store_name, st.topic, node, entries, since) end)
   end
 
+  defp down(ref, why, st) do
+    cond do
+      ref == Process.get(:tables_ref) -> {:stop, :tables_restarted, st}
+      is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) -> {:noreply, audit_down(st, ref, why)}
+      true -> {:noreply, st}
+    end
+  end
+
   @impl true
   # An audit answer task (audit R5): git runs off the topic process; the command goes to the edge
   # once the revert is done, with its outcome as the delivered text.
@@ -657,13 +646,7 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, why}, st) do
-    cond do
-      ref == Process.get(:tables_ref) -> {:stop, :tables_restarted, st}
-      is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) -> {:noreply, audit_down(st, ref, why)}
-      true -> {:noreply, st}
-    end
-  end
+  def handle_info({:DOWN, ref, :process, _pid, why}, st), do: down(ref, why, st)
 
   def handle_info({:await_timeout, id, ref}, st), do: {:noreply, await_timeout(st, id, ref)}
 
