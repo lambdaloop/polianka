@@ -20,7 +20,7 @@ defmodule Polianka.Topic.Server do
 
   def start_link(opts) do
     topic = Keyword.fetch!(opts, :topic)
-    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic))
+    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic), hibernate_after: Polianka.Config.get(:hibernate_after_ms))
   end
 
   # ---------------------------------------------------------------- init / replay
@@ -456,8 +456,7 @@ defmodule Polianka.Topic.Server do
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
   def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, rows_full(st, t)}, st}
 
-  # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
-  # most of a sessions table), dropped here so the reply copied to the caller stays small
+  # page reads: rows without the big columns no page list shows, so the reply copied to the caller stays small
   def handle_call({:rows, t, :slim}, _from, st) do
     cache_init(st.topic)
     {:reply, {:ok, cached({t, :slim}, fn -> Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1) end)}, st}
@@ -465,7 +464,6 @@ defmodule Polianka.Topic.Server do
 
   # one row by primary key, without copying the table
   def handle_call({:row, t, key}, _from, st) do
-    # lazy: a hot-reloaded server keeps its old state and never runs init/code_change, so create the table here
     cache_init(st.topic)
 
     row =

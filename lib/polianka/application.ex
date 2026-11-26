@@ -19,6 +19,13 @@ defmodule Polianka.Application do
   """
   use Application
 
+  # one_for_one branch: a crash of the index or the task supervisor restarts only itself
+  defp aux_spec do
+    kids = Polianka.Persist.Db.children() ++ [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}]
+    opts = [strategy: :one_for_one, name: Polianka.Aux, max_restarts: 10, max_seconds: 60]
+    %{id: Polianka.Aux, type: :supervisor, start: {Supervisor, :start_link, [kids, opts]}}
+  end
+
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()
@@ -35,12 +42,7 @@ defmodule Polianka.Application do
 
     children = [
       {Registry, keys: :unique, name: Polianka.Registry},
-      # one_for_one branch: a crash of the index or the task supervisor restarts only itself
-      %{
-        id: Polianka.Aux,
-        type: :supervisor,
-        start: {Supervisor, :start_link, [Polianka.Persist.Db.children() ++ [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}], [strategy: :one_for_one, name: Polianka.Aux, max_restarts: 10, max_seconds: 60]]}
-      },
+      aux_spec(),
       {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
       {DynamicSupervisor, name: Polianka.Edge.Topics, strategy: :one_for_one},
       Polianka.Jcode.LaunchGate,

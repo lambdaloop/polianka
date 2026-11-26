@@ -2,8 +2,7 @@ defmodule Polianka.Topic.Cell.Idle do
   @moduledoc """
   Idle watcher of a topic cell (step 20), last child of `Topic.Cell`. Read-only except for the stop.
 
-    * after `:topic_idle_gc_ms` (60 s) without the server doing any work (no reductions) it compacts the
-      server's heap with a garbage collection (same effect as `:hibernate`, no change to the server's callbacks);
+    * heap compaction is the server's own `hibernate_after` (`:hibernate_after_ms`, 60 s, set where the server starts);
     * with flag `:topic_idle_stop` on, after `:topic_idle_stop_ms` (30 min) idle, no holder
       (`Topic.Idle`) and a fresh checkpoint, it asks the server to stop (`:idle_stop`) and ends the cell.
       The next read or event starts the topic again from its checkpoint.
@@ -18,15 +17,15 @@ defmodule Polianka.Topic.Cell.Idle do
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
-  @doc "Idle timings in ms: `%{tick, gc, stop}`; tests override through the app env."
+  @doc "Idle timings in ms: `%{tick, stop}`; tests override through the app env."
   def timings do
-    %{tick: Polianka.Config.get(:topic_idle_tick_ms), gc: Polianka.Config.get(:topic_idle_gc_ms), stop: Polianka.Config.get(:topic_idle_stop_ms)}
+    %{tick: Polianka.Config.get(:topic_idle_tick_ms), stop: Polianka.Config.get(:topic_idle_stop_ms)}
   end
 
   @impl true
   def init(opts) do
     Process.send_after(self(), :tick, timings().tick)
-    {:ok, %{topic: Keyword.fetch!(opts, :topic), cell: parent(), last: nil, idle_ms: 0, gc: false}}
+    {:ok, %{topic: Keyword.fetch!(opts, :topic), cell: parent(), last: nil, idle_ms: 0}}
   end
 
   defp parent, do: List.first(Process.get(:"$ancestors", []))
@@ -43,14 +42,13 @@ defmodule Polianka.Topic.Cell.Idle do
   defp tick(st, t) do
     with pid when is_pid(pid) <- Polianka.Topic.whereis(st.topic),
          [reductions: r, message_queue_len: 0] <- Process.info(pid, [:reductions, :message_queue_len]) do
-      if is_integer(st.last) and r - st.last < @quiet, do: idle(%{st | last: r, idle_ms: st.idle_ms + t.tick}, pid, t), else: %{st | last: r, idle_ms: 0, gc: false}
+      if is_integer(st.last) and r - st.last < @quiet, do: idle(%{st | last: r, idle_ms: st.idle_ms + t.tick}, t), else: %{st | last: r, idle_ms: 0}
     else
       _ -> %{st | idle_ms: 0}
     end
   end
 
-  defp idle(st, pid, t) do
-    st = if st.idle_ms >= t.gc and not st.gc, do: (:erlang.garbage_collect(pid); %{st | gc: true}), else: st
+  defp idle(st, t) do
     if st.idle_ms >= t.stop and Polianka.Flags.on?(st.topic, :topic_idle_stop), do: try_stop(st), else: st
   end
 

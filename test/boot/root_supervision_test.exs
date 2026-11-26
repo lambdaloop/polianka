@@ -1,5 +1,6 @@
 defmodule Polianka.Boot.RootSupervisionTest do
   use ExUnit.Case, async: false
+  alias Polianka.Persist.Latest
 
   defp pid(name), do: Process.whereis(name)
 
@@ -16,9 +17,9 @@ defmodule Polianka.Boot.RootSupervisionTest do
     dir = Path.join(System.tmp_dir!(), "latest_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     file = Path.join(dir, "s.json")
-    w = Polianka.Persist.Latest.new(file, :t)
-    for i <- 1..5, do: Polianka.Persist.Latest.put(w, ~s({"n":#{i}}))
-    assert :ok = Polianka.Persist.Latest.flush(w)
+    w = Latest.new(file, :t)
+    for i <- 1..5, do: Latest.put(w, ~s({"n":#{i}}))
+    assert :ok = Latest.flush(w)
     assert File.read!(file) == ~s({"n":5})
     File.rm_rf!(dir)
   end
