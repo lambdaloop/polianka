@@ -28,20 +28,31 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
 
   defp fwd(me) do
     receive do
-      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      {:edge_push, f} -> pushed(me, f); fwd(me)
       {:answer_resume, core, result} -> answer(me, core, result)
       _ -> fwd(me)
     end
   end
 
+  # a `cmds` frame is seen as one `cmd` frame per item
+  defp pushed(me, %{"t" => "cmds", "items" => items}), do: for(i <- items, do: send(me, {:pushed, Map.put(i, "t", "cmd")}))
+  defp pushed(me, f), do: send(me, {:pushed, f})
+
   # an edge whose resume start fails: acks the resume command with the host's error
   defp answer(me, core, result) do
     receive do
-      {:edge_push, %{"cmd" => %{"op" => "resume"}} = f} ->
-        send(me, {:pushed, f})
-        :ok = Core.cmd_ack("ws1", %{"id" => f["id"], "status" => "applied", "result" => result}, core)
+      {:edge_push, %{"t" => "cmds", "items" => items} = f} ->
+        pushed(me, f)
+
+        for %{"id" => id, "cmd" => %{"op" => "resume"}} <- items do
+          ev = %{"id" => "res-" <> id, "type" => "command.result", "payload" => %{"cmd_id" => id, "status" => "applied", "result" => result}}
+          seq = (Process.get(:res_seq) || 0) + 1
+          Process.put(:res_seq, seq)
+          {:ok, _, _} = Core.events("ws1", [%{"seq" => seq, "sid" => "cmd:ws1", "topic" => "_cmd:ws1", "ev" => ev}], core)
+        end
+
         answer(me, core, result)
-      {:edge_push, f} -> send(me, {:pushed, f}); answer(me, core, result)
+      {:edge_push, f} -> pushed(me, f); answer(me, core, result)
       _ -> answer(me, core, result)
     end
   end
@@ -58,12 +69,12 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     "s_" <> String.downcase(req(1))
   end
 
-  test "hub_send stores its command in the tool's commit before the edge sees it", %{h: h, store: store} do
+  test "hub_send's command is a command.created event of the host's command topic", %{h: h, store: store} do
     kid = child(h)
     assert call(h, 3, "hub_send", %{"to" => "kid", "text" => "hi"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid}}}
-    rows = Polianka.EventStore.Reader.entities(store, "edge_cmd", "edge:ws1")
-    assert Enum.any?(rows, fn {_, c} -> c["cmd"]["op"] == "rpc" and c["cmd"]["session"] == kid end)
+    {:ok, evs} = Polianka.EventStore.read(store, "_cmd:ws1", 0, 100)
+    assert Enum.any?(evs, fn e -> e["type"] == "command.created" and e["payload"]["cmd"]["op"] == "rpc" and e["payload"]["cmd"]["session"] == kid end)
   end
 
   test "hub_send reaches the target session's edge as a steer by default (interleaved)", %{h: h} do

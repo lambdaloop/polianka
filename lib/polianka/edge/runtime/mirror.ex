@@ -99,7 +99,7 @@ defmodule Polianka.Edge.Runtime.Mirror do
 
   @doc false
   def fast_row?(row) do
-    row["status"] == "live" and row["stopped_by"] == nil and row["notes"] in [nil, []] and row["pending_rpc"] in [nil, []]
+    row["status"] == "live" and row["stopped_by"] == nil and row["notes"] in [nil, []]
   end
 
   # the send_live path for a plain message: same delivery and same reply, minus the runtime's bookkeeping,

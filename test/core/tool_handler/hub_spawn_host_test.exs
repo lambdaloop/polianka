@@ -32,7 +32,7 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
 
   defp fwd(me, edge) do
     receive do
-      {:edge_push, f} -> send(me, {:pushed, edge, f}); fwd(me, edge)
+      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, edge, g}); fwd(me, edge)
       _ -> fwd(me, edge)
     end
   end

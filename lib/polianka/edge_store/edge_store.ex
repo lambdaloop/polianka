@@ -21,16 +21,13 @@ defmodule Polianka.EdgeStore do
           "CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, topic TEXT NOT NULL, id TEXT NOT NULL, delta INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL)",
           "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
           # durable tool_req frames (Polianka.Tools writes), deleted when core answers tool_res
-          "CREATE TABLE IF NOT EXISTS tool_outbox (req_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)"
+          "CREATE TABLE IF NOT EXISTS tool_outbox (req_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)",
+          # commands this edge started or finished, so a resent command is never applied twice
+          "CREATE TABLE IF NOT EXISTS applied_cmds (id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)"
         ],
         do: Sql.exec!(db, s)
-    # Incremental auto-vacuum so pruned rows give disk back. A file made before this
-    # (mode 0) is converted once by a VACUUM.
-    {:ok, av} = Sql.one(db, "PRAGMA auto_vacuum")
-    if av != 2 do
-      Sql.exec!(db, "PRAGMA auto_vacuum=INCREMENTAL")
-      Sql.exec!(db, "VACUUM")
-    end
+    move_cmd_keys(db)
+    incremental_vacuum(db)
     # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
     # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
     {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
@@ -189,6 +186,41 @@ defmodule Polianka.EdgeStore do
       {:error, _} -> []
     end
     for [b] <- rows, do: JSON.decode!(b)
+  end
+
+  # Incremental auto-vacuum so pruned rows give disk back. A file made before this
+  # (mode 0) is converted once by a VACUUM.
+  defp incremental_vacuum(db) do
+    {:ok, av} = Sql.one(db, "PRAGMA auto_vacuum")
+
+    if av != 2 do
+      Sql.exec!(db, "PRAGMA auto_vacuum=INCREMENTAL")
+      Sql.exec!(db, "VACUUM")
+    end
+  end
+
+  # records of the old per-command kv keys move into applied_cmds once
+  defp move_cmd_keys(db) do
+    Sql.exec!(db, "INSERT OR IGNORE INTO applied_cmds(id, body, at) SELECT substr(k, 5), v, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM kv WHERE k LIKE 'cmd:%'")
+    Sql.exec!(db, "DELETE FROM kv WHERE k LIKE 'cmd:%'")
+  end
+
+  @applied_keep 10_000
+
+  @doc "The record of command `id` (`%{\"status\" => ...}`), or nil."
+  def applied_get(db, id) do
+    case Sql.one(db, "SELECT body FROM applied_cmds WHERE id = ?1", [id]) do
+      {:ok, nil} -> nil
+      {:ok, v} -> JSON.decode!(v)
+    end
+  end
+
+  @doc "Store the record of command `id`; only the newest #{@applied_keep} are kept."
+  def applied_put(db, id, rec) do
+    with {:ok, _} <- Sql.all(db, "INSERT OR REPLACE INTO applied_cmds(id, body, at) VALUES (?1, ?2, ?3)", [id, JSON.encode!(rec), System.os_time(:millisecond)]),
+         {:ok, _} <- Sql.all(db, "DELETE FROM applied_cmds WHERE id IN (SELECT id FROM applied_cmds ORDER BY at DESC, id LIMIT -1 OFFSET #{@applied_keep})") do
+      :ok
+    end
   end
 
   def kv_get(db, k) do

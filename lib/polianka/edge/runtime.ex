@@ -450,16 +450,7 @@ defmodule Polianka.Edge.Runtime do
     # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: Roots.attached(st, s)
-    st = if s && attrs["status"] == "live", do: Restarts.flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
-    # H8: messages held while it was starting must not stay "starting up" forever: they show not sent (Resend)
-    st =
-      if s && attrs["status"] == "failed" && is_list(s["pending_rpc"]) && s["pending_rpc"] != [] do
-        Enum.each(s["pending_rpc"], fn p -> delivery_failed(st, s, %{}, p["cid"]).({:launch_failed, attrs["error"]}) end)
-        update(st, sid, %{"pending_rpc" => nil})
-      else
-        st
-      end
     {:noreply, st}
   end
 

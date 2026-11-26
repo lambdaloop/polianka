@@ -24,8 +24,7 @@ defmodule Polianka.Flags do
     runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
-    # :command_log on = commands are delivered by Commands.Dispatch with retry (off = today's single attempt)
-    command_log: %{default: true, owner_step: "06", remove_by: ~D[2027-02-28]},
+    # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
     # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
     message_status: %{default: false, owner_step: "07", remove_by: ~D[2027-01-31]},
     # :topic_edge on = a topic's commands run in its own Edge.TopicEdge serializer (step 10)
