@@ -1,0 +1,187 @@
+defmodule Polianka.Root.Server.Sweeps do
+  @moduledoc false
+
+  require Logger
+  import Polianka.Root.Server.Base
+  alias Polianka.Root.MgrQueue
+  alias Polianka.Root.Obligations
+  alias Polianka.Root.Stale
+  alias Polianka.Root.Wakes
+  alias Polianka.Root.Server.{Outbox, Recovery}
+  @call_ms 2_000
+
+  def overdue(%{root_sid: nil} = st), do: st
+
+  def overdue(st) do
+    v = Recovery.obl_view(st)
+
+    case Obligations.take_overdue(v, now(st)) do
+      {[], _} -> st
+      {over, store} ->
+        lines = Enum.map(over, &"- #{&1["owner_name"]} waits on you · #{Obligations.age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}")
+        item = %{"key" => "overdue", "kind" => "ledger", "needs" => true, "at" => Polianka.Root.Text.iso(now(st)),
+                 "line" => "Overdue, waiting on you:\n" <> Enum.join(lines, "\n")}
+        {_, _, recs} = Wakes.record(st.wakes, "overdue", Enum.map_join(over, ", ", & &1["id"]), now(st))
+        %{st | obl: store, wakes: recs, q: MgrQueue.add(st.q, item)} |> save()
+    end
+  end
+
+  # children.ts 2273-2283: a report satisfies those waiting on the child; for the manager it records or
+  # clears the need (an errored report being auto-resumed changes nothing yet).
+  def note_report(st, r) do
+    sid = r["session"]
+    obl = st.obl || Obligations.new()
+    obl = if r["reason"] == "done", do: elem(Obligations.satisfy(obl, sid), 1), else: obl
+
+    obl =
+      cond do
+        r["retrying"] == true and r["reason"] == "errored" -> obl
+        r["reason"] in ["blocked", "errored", "aborted"] or r["next"] == "manager" -> Obligations.note_needs(obl, r, now(st))
+        true -> Obligations.clear_needs(obl, sid)
+      end
+
+    %{st | obl: obl}
+  end
+
+  # o[:proposals] = %{read: {m, f, a} (table -> rows), emit: {m, f, a} (type, node, payload)}: projection
+  # reads and event appends run in a task, never in this loop
+  def proposal_sweep(st) do
+    case st.o[:proposals] do
+      %{read: _, emit: _} = o ->
+        me = self()
+        seen = Map.keys((st.obl || %{})["surfaced"] || %{})
+        o = Map.put(o, :now, now(st))
+
+        run_task(fn ->
+          {_, lines} = Polianka.Root.Sweep.run(o, seen)
+          kids = obligation_kids(o, st.root_sid)
+          if kids, do: Polianka.Root.Server.put_obligation_children(me, kids)
+          Enum.each(lines, &GenServer.call(me, {:surfaced, &1["key"], &1["line"]}, @call_ms))
+        end)
+
+        st
+
+      _ -> st
+    end
+  end
+
+  # C32 (TS children.ts post-turn watchNudge): o[:nudge] = %{intents: f(node), watches: f(node),
+  # send: f(sid, text)}; a done turn whose run began a job intent with no watch gets one nudge per run
+  def nudge(st, sid, "done") do
+    with %{} = o <- st.o[:nudge], {start, false} <- Map.get(Map.get(st, :runs) || %{}, sid, {0, false}),
+         text when is_binary(text) <- safe(fn -> Polianka.Watches.Nudge.text(List.wrap(cb(o.intents, [sid])), List.wrap(cb(o.watches, [sid])), sid, start) end) do
+      run_task(fn -> cb(o.send, [sid, text]) end)
+      Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {start, true}))
+    else
+      _ -> st
+    end
+  end
+
+  def nudge(st, _sid, _), do: st
+
+  # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
+  # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
+  # C30 (TS guardrt.ts audit): an unsandboxed session's turn skips the throttle; a throttled one runs
+  # once the window ends (one deferred scan) so edits right after another audit are not missed
+  def audit(st, sid, unsandboxed?) do
+    a = st.o[:audit]
+    last = (st.obl || %{})["audit_at"] || 0
+    n = now(st)
+    throttle = Polianka.Root.AuditScan.throttle_ms()
+
+    cond do
+      is_map(a) and (unsandboxed? or n - last >= throttle) -> audit_now(st, sid, a, n)
+      is_map(a) and Map.get(st, :audit_t) == nil ->
+        Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last))))
+      true -> st
+    end
+  end
+
+  def audit_now(st, sid, a, n) do
+    me = self()
+    root = st.root_sid
+
+    run_task(fn ->
+      o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
+            swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
+
+      case Polianka.Root.AuditScan.scan(o) do
+        {:ok, _, nil} -> :ok
+        {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
+        e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
+      end
+    end)
+
+    %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
+  end
+
+  def stale_tick(st) do
+    case st.o[:release] do
+      %{live: live} = rel ->
+        {d, w} = Stale.tick(st.watch, %{now: now(st), live: safe(live), auto: Map.get(rel, :auto, true), gate: rel[:gate] && safe(rel[:gate]) || %{idle: true, why: nil}})
+        if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
+        save(%{st | watch: w})
+
+      _ -> st
+    end
+  end
+
+
+  # R13: presence no longer changes anything; every sweep converts asks open for 10 min
+  def late_conversion(st, _old, _new), do: st
+
+  def late_sweep(st), do: run_late(st, %{})
+
+  def run_late(st, presence) do
+    case st.o[:proposals] do
+      %{read: r, emit: e} ->
+        forced = match?(%{"state" => "away"}, presence["forced"])
+        n = now(st)
+        me = self()
+        # ids handed to a conversion task: a sweep before its events are readable must not convert twice
+        done = (Map.get(st, :late_done) || MapSet.new())
+
+        run_task(fn ->
+          asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
+          plan = Polianka.Root.LateConversion.plan(asks, forced: forced, now: n)
+          # marked before the events are written: a sweep that runs meanwhile must not convert them again
+          send(me, {:late_done, for({"ask.answered", _, pl} <- plan.events, do: pl["ask"])})
+          for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
+          for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
+        end)
+
+        st
+
+      _ -> st
+    end
+  end
+
+  def sweep(st) do
+    follow_events(st)
+    st = st |> Outbox.schedule_sweep() |> Outbox.subscribe()
+    st = overdue(st)
+    st = proposal_sweep(st)
+    st = stale_tick(st)
+    st = late_sweep(st)
+    {_, st} = Outbox.do_flush(st, false)
+    st
+  end
+
+  def follow_events(st) do
+    unless Process.get(:obl_followed) do
+      if Polianka.Locality.core_pubsub?() && Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok,
+        do: Process.put(:obl_followed, true)
+    end
+    st
+  end
+
+  def obligation_kids(%{read: read}, root) do
+    case cb_call(read, ["sessions"]) do
+      rows when is_list(rows) ->
+        rows |> Enum.filter(&(is_map(&1) and &1["id"] != root and &1["status"] not in ["complete", "stopped", "killed"]))
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+end
