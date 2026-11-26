@@ -81,6 +81,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
 
   # a command whose caller timed out waiting for this process (see timed_out/2)
   defp do_cast_2({:cmd_async, cmd}, st) when is_map(cmd) do
+    cmd = Map.put(cmd, "_defer", true)
     {_reply, st} = Cmd.timed(Cmd.cmd_label(cmd), Cmd.cmd_caller(cmd), fn -> Cmd.apply_guarded(cmd, st) end)
     inflight(st.mirror, cmd, :dec, st.topic)
     {:noreply, st}

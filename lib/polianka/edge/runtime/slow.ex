@@ -8,20 +8,16 @@ defmodule Polianka.Edge.Runtime.Slow do
   `{:io_done, key, {:error, :timeout}}` (logged once, the late result is dropped). One job per key at a time:
   a second `run_io` with a key in flight answers `:busy`.
 
-  With `async: false` (flag `:runtime_async_io` off) `fun` runs inline and its result is returned as `{:inline, result}`.
   """
   require Logger
 
   @type key :: term
 
-  @doc "Start `fun` for `key`. `{:started, st}`, `{:busy, st}` or, with `async: false`, `{:inline, result}`."
+  @doc "Start `fun` for `key`. `{:started, st}` or `{:busy, st}`."
   def run_io(st, key, fun, deadline_ms, opts \\ []) when is_function(fun, 0) do
     cond do
       Map.has_key?(st.io, key) ->
         {:busy, st}
-
-      Keyword.get(opts, :async, true) == false ->
-        {:inline, safe(fun)}
 
       true ->
         server = st.server

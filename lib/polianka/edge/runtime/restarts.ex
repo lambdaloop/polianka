@@ -89,6 +89,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # a continuation job finished (Roots.io_then/6): back on the runtime
   def io_cont(st, {:review_settled, sid, outcome}, res), do: Roots.review_report(st, sid, outcome, res)
 
+  def io_cont(st, {:settings_flushed, topic}, res), do: Polianka.Edge.Runtime.SettingsCache.flushed(st, topic, res)
+
   def io_cont(st, {:access_relaunch, sid}, {:error, e}) do
     Logger.warning("edge runtime: #{sid} access relaunch stop failed: #{inspect(e, limit: 5)}; retrying")
     Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)

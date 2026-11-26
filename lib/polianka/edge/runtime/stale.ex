@@ -18,11 +18,13 @@ defmodule Polianka.Edge.Runtime.Stale do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
+  @async %{"_defer" => true}
   # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
   @mgr_backoff_ms [5_000, 30_000, 120_000, 600_000]
   @root_budget 5
@@ -299,25 +301,48 @@ defmodule Polianka.Edge.Runtime.Stale do
   # stop + start the manager from its saved state (the daemon resumes its jcode session); a live,
   # working manager is restarted at its turn boundary (the after_restart path)
   @doc false
-  def relaunch_manager(st, s, by, why \\ nil) do
+  def relaunch_manager(st, s, by, why \\ nil, c \\ @async) do
+    # the busy probes, the daemon stop and reap, and the launch options touch sessions, processes and disk: a job (Defer)
+    Defer.run(c, st, fn -> {:done, relaunch_probe(st, s)} end, {__MODULE__, :relaunched, [s, by, why]}, 120_000)
+  end
+
+  # off the runtime: is the manager working (then it restarts at its turn end), else stop it and replace a stale daemon
+  defp relaunch_probe(st, s) do
     sid = s["id"]
     # B63: background tasks die with the daemon: a manager running some counts as working
     working = s["status"] in @live and (Sessions.busy?(st, sid) or match?(%{background: [_ | _]}, Answers.safe_info(Runtime.mod(st), sid)))
+    if working do
+      :working
+    else
+      if s["status"] in @live, do: Runtime.stop_fun(st.o).(sid)
+      replace_stale_daemon(st, s, Launch.session_opts(st, s))
+      :stopped
+    end
+  end
+
+  # the probe of relaunch_manager/5 answered: restart at the turn end, or resume now; the reply names which
+  @doc false
+  def relaunched(st, {:done, how}, s, by, why) do
+    sid = s["id"]
+    s = row(st, sid) || s
     {applies, st} =
-      if working do
+      if how == :working do
         # B68: a deploy approved while the relaunch is pending waits for it instead of dying with it
         hold_actions(s["topic"], true)
         {"after_turn", Sessions.restart_when_idle(Runtime.update(st, sid, %{"access_pending_restart" => true}), sid)}
       else
-        if s["status"] in @live, do: Runtime.stop_fun(st.o).(sid)
-        replace_stale_daemon(st, s, Launch.session_opts(st, s))
         {_, st} = Sessions.do_resume(sid, Map.put(s, "status", "stopped"), st)
         {"now", st}
       end
     st = if st.roots[s["topic"]] in [nil, :errored], do: Roots.ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, row(st, sid)), else: st
     st = queue_topic_stale(st, s["topic"])
     Runtime.publish(st, row(st, sid) || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
-    {applies, st}
+    {ok(%{"topic" => s["topic"], "session" => sid, "applies" => applies}), st}
+  end
+
+  def relaunched(st, failed, s, _by, _why) do
+    Logger.warning("edge runtime: relaunch of #{s["id"]} failed: #{inspect(failed, limit: 5)}")
+    {Defer.failure(failed), st}
   end
 
   # A manager relaunch resumes on its daemon (shared run): after a deploy repointed the jcode

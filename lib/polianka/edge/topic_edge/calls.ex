@@ -2,7 +2,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   @moduledoc """
   The synchronous calls a topic edge answers (step 10): commands, session views, host callbacks, custom delivery and process nodes.
   """
-  alias Polianka.Edge.Runtime.{Cmd, Launch, Models, Roots, Sessions}
+  alias Polianka.Edge.Runtime.{Cmd, Defer, Launch, Models, Roots, Sessions}
   alias Polianka.Edge.TopicEdge.Host
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.Mirror
@@ -16,10 +16,12 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   defp do_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
 
-  defp do_call({:cmd, cmd}, _f, st) when is_map(cmd) do
+  # a command whose answer needs slow IO comes back as {:defer, key}: it is answered from its job (Defer)
+  defp do_call({:cmd, cmd}, from, st) when is_map(cmd) do
+    cmd = Map.put(cmd, "_defer", true)
     {reply, st} = Cmd.timed(Cmd.cmd_label(cmd), Cmd.cmd_caller(cmd), fn -> Cmd.apply_guarded(cmd, st) end)
     inflight(st.mirror, cmd, :dec, st.topic)
-    {:reply, reply, st}
+    Defer.settle(reply, st, from)
   end
 
   defp do_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
@@ -127,7 +129,10 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
   # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
-  defp do_call_3_2({:host_scope, o}, _f, st), do: {:reply, Launch.host_scope(st, o), st}
+  defp do_call_3_2({:host_scope, o}, from, st) do
+    {reply, st} = Defer.start(st, fn -> {:done, Launch.host_scope(st, o)} end, {Launch, :host_scoped, []})
+    Defer.settle(reply, st, from)
+  end
   # while the topic's root (and with it the hosts) is starting, the caller waits for the start instead of reading nil
   defp do_call_3_2({:hosts, topic}, from, st), do: Roots.hosts_call(st, topic, from)
 

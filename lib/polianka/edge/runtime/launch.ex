@@ -605,6 +605,11 @@ defmodule Polianka.Edge.Runtime.Launch do
     e -> {:error, "its scope could not be read (#{Exception.message(e)})"}
   end
 
+  # the answer of a deferred host_scope call (Defer): the job's value, or the reason the job itself failed
+  @doc false
+  def host_scoped(st, {:done, scope}), do: {scope, st}
+  def host_scoped(st, {:error, why}), do: {{:error, "its scope could not be read (#{inspect(why, limit: 5)})"}, st}
+
   # the run dir and sandbox input: the live server's when it holds both; otherwise rebuilt from the session's
   # launch options (its access record), so a server that lost its sandbox input still checks sandboxed
   @doc false

@@ -14,11 +14,11 @@ defmodule Polianka.Edge.Runtime.Roots do
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Commands
+  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.Slow
   alias Polianka.Edge.Tick
   alias Polianka.Edge.TopicEdge
-  alias Polianka.Flags
   alias Polianka.Jcode.Effort
   alias Polianka.Review.Reviewer
   alias Polianka.Root.Text, as: RootText
@@ -155,13 +155,8 @@ defmodule Polianka.Edge.Runtime.Roots do
 
       true ->
         job = root_job(st, s)
-        async = Flags.on?(topic, :runtime_async_io)
-
-        case Slow.run_io(st, {:root, topic}, job, @root_start_ms, async: async, ctx: s["id"]) do
-          {:started, st} -> st
-          {:busy, st} -> st
-          {:inline, res} -> root_started(st, topic, s["id"], res)
-        end
+        {_, st} = Slow.run_io(st, {:root, topic}, job, @root_start_ms, ctx: s["id"])
+        st
     end
   end
 
@@ -294,20 +289,17 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   def io_finished(st, {:cont, _}, e, res), do: Restarts.io_cont(st, e.ctx, res)
 
+  def io_finished(st, {:defer, _} = key, e, res), do: Defer.finished(st, key, e, res)
+
   def io_finished(st, _key, _e, _res), do: st
 
   @doc """
-  Runs `fun` off the runtime (flag `:runtime_async_io`, inline when off) and then `Restarts.io_cont(st, ctx, result)`
+  Runs `fun` off the runtime and then `Restarts.io_cont(st, ctx, result)`
   on the runtime. One job per `key`: a second one while it runs is dropped (its continuation is already coming).
   """
-  def io_then(st, topic, key, fun, ms, ctx) do
-    async = Flags.on?(topic, :runtime_async_io)
-
-    case Slow.run_io(st, {:cont, key}, fun, ms, async: async, ctx: ctx) do
-      {:started, st} -> st
-      {:busy, st} -> st
-      {:inline, res} -> Restarts.io_cont(st, ctx, res)
-    end
+  def io_then(st, _topic, key, fun, ms, ctx) do
+    {_, st} = Slow.run_io(st, {:cont, key}, fun, ms, ctx: ctx)
+    st
   end
 
   @doc false
