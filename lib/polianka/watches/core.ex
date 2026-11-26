@@ -152,7 +152,13 @@ defmodule Polianka.Watches.Core do
   awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
   """
 
-  defp expand_kind(%{"kind" => "job"} = s, bad) do
+  defp expand_kind(%{"kind" => "job"} = s, bad), do: expand_job(s, bad)
+  defp expand_kind(%{"kind" => "timer"} = s, bad), do: expand_timer(s, bad)
+  defp expand_kind(%{"kind" => "file"} = s, bad), do: expand_file(s, bad)
+  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"], do: bad.("kind: job, timer, file or check (default)")
+  defp expand_kind(s, _bad), do: s
+
+  defp expand_job(s, bad) do
     ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
     unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)), do: bad.("jobs: one or more LSF job ids (digits) are required for kind job")
     host = s["host"]
@@ -174,7 +180,7 @@ defmodule Polianka.Watches.Core do
     |> Map.put("check", "#{q} | #{String.trim(@lsf_awk)}")
   end
 
-  defp expand_kind(%{"kind" => "timer"} = s, bad) do
+  defp expand_timer(s, bad) do
     now = System.system_time(:second)
 
     at =
@@ -200,7 +206,7 @@ defmodule Polianka.Watches.Core do
   # a file the work writes when it ends: present -> done; with exit_code the file holds the exit status
   # (`cmd; echo $? > run.exit`), so 0 -> done and anything else -> failed; with contains, done needs that regex
   # in the file's last 64 KB
-  defp expand_kind(%{"kind" => "file"} = s, bad) do
+  defp expand_file(s, bad) do
     path = s["path"]
     unless is_binary(path) and path != "" and not String.contains?(path, ["'", "\n"]), do: bad.("path: the file to wait for (no quotes)")
     q = "'#{path}'"
@@ -224,9 +230,6 @@ defmodule Polianka.Watches.Core do
       Map.drop(s, ["contains"])
     )
   end
-
-  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"], do: bad.("kind: job, timer, file or check (default)")
-  defp expand_kind(s, _bad), do: s
 
   @doc "Read-only classification of a check command (sideEffectReason); nil = read-only."
   def side_effect_reason(cmd) do
@@ -263,20 +266,37 @@ defmodule Polianka.Watches.Core do
   @doc "normalize(): validates and fills a hub_watch spec. Raises ArgumentError with the TS message."
   def normalize(spec, opts \\ []) do
     min_every = Keyword.get(opts, :min_every, 15)
-    s = stringify(spec)
     bad = fn m -> raise ArgumentError, m end
-    s = expand_kind(s, bad)
+    s = spec |> stringify() |> expand_kind(bad) |> required_fields(bad)
+    {s, every} = timing(s, bad, min_every)
+    check_regexes(s, bad)
+    s = s |> stalled_when() |> idle_when(bad, every)
+
+    unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
+    s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
+    s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
+    s = Map.put(s, "v", 3)
+    check_read_only(s, bad)
+    s
+  end
+
+  defp required_fields(s, bad) do
     unless is_binary(s["name"]) and Regex.match?(~r/^[a-z0-9][a-z0-9-]{0,39}$/, s["name"]), do: bad.("name: slug [a-z0-9-]{1,40}")
     unless is_binary(s["check"]) and s["check"] != "", do: bad.("check: a read-only shell command is required")
     unless is_map(s["done_when"]), do: bad.("done_when: required ({regex?, exit_code?, json?})")
     unless is_binary(s["wake"]) and s["wake"] != "", do: bad.("wake: required — what you should do when woken")
-    s = Map.put(s, "wake", truncate(s["wake"], 500))
+    Map.put(s, "wake", truncate(s["wake"], 500))
+  end
+
+  defp timing(s, bad, min_every) do
     every = parse_duration(s["every"], 60)
     if every < min_every, do: bad.("every: at least #{min_every}s")
     s = Map.put(s, "every", every)
     s = Map.put(s, "timeout", min(parse_duration(s["timeout"], min(every, 120)), 600))
-    s = Map.put(s, "max_runtime", parse_duration(s["max_runtime"], 14 * 86400))
+    {Map.put(s, "max_runtime", parse_duration(s["max_runtime"], 14 * 86400)), every}
+  end
 
+  defp check_regexes(s, bad) do
     for c <- [s["done_when"], s["fail_when"], s["progress"]], is_map(c), is_binary(c["regex"]) do
       case Regex.compile(c["regex"], "m") do
         {:ok, _} -> :ok
@@ -289,37 +309,31 @@ defmodule Polianka.Watches.Core do
       if Regex.match?(Regex.compile!(c["regex"], "m"), ""),
         do: bad.("#{k}.regex #{inspect(c["regex"])} matches empty output, so it would fire on every check; use a regex that needs real text")
     end
+  end
 
-    s =
-      if is_map(s["stalled_when"]),
-        do: Map.put(s, "stalled_when", Map.put(s["stalled_when"], "no_log_growth", parse_duration(s["stalled_when"]["no_log_growth"], 1800))),
-        else: s
+  defp stalled_when(%{"stalled_when" => sw} = s) when is_map(sw),
+    do: Map.put(s, "stalled_when", Map.put(sw, "no_log_growth", parse_duration(sw["no_log_growth"], 1800)))
 
-    s =
-      case s["idle_when"] do
-        %{} = iw ->
-          unless is_binary(iw["cmd"]) and is_number(iw["threshold"]), do: bad.("idle_when: {cmd, threshold} required")
+  defp stalled_when(s), do: s
 
-          Map.put(
-            s,
-            "idle_when",
-            Map.merge(%{"below" => true}, iw)
-            |> Map.merge(%{
-              "for" => parse_duration(iw["for"], 1800),
-              "grace" => parse_duration(iw["grace"], 1800),
-              "every" => max(parse_duration(iw["every"], every), min(60, every))
-            })
-          )
+  defp idle_when(%{"idle_when" => %{} = iw} = s, bad, every) do
+    unless is_binary(iw["cmd"]) and is_number(iw["threshold"]), do: bad.("idle_when: {cmd, threshold} required")
 
-        _ ->
-          s
-      end
+    Map.put(
+      s,
+      "idle_when",
+      Map.merge(%{"below" => true}, iw)
+      |> Map.merge(%{
+        "for" => parse_duration(iw["for"], 1800),
+        "grace" => parse_duration(iw["grace"], 1800),
+        "every" => max(parse_duration(iw["every"], every), min(60, every))
+      })
+    )
+  end
 
-    unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
-    s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
-    s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
-    s = Map.put(s, "v", 3)
+  defp idle_when(s, _bad, _every), do: s
 
+  defp check_read_only(s, bad) do
     for {k, v} <- [
           {"check", s["check"]},
           {"idle_when.cmd", get_in(s, ["idle_when", "cmd"])},
@@ -330,8 +344,6 @@ defmodule Polianka.Watches.Core do
       if why = side_effect_reason(v),
         do: bad.("check_has_side_effects: #{k} (#{why}) — checks must be read-only; put actions in your turn, not in the watch")
     end
-
-    s
   end
 
   def stringify(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), stringify(v)} end)
@@ -688,41 +700,13 @@ defmodule Polianka.Watches.Core do
 
   def digest(w, kind, r, trigger, now, owner_name) do
     ran = fmt_dur((now - parse_iso(w["created_at"])) / 1000)
-    p = w["progress"]
-
-    prog =
-      if p["pct"] != nil,
-        do: " · #{p["pct"]}%" <> if(p["cur"] != nil and p["total"] != nil, do: " (#{p["label"] || ""}#{p["cur"]}/#{p["total"]})", else: ""),
-        else: ""
-
-    header = truncate("[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{prog} · checks #{w["checks"]["count"]} · owner #{owner_name}]", 200)
+    header = truncate("[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{progress_text(w["progress"])} · checks #{w["checks"]["count"]} · owner #{owner_name}]", 200)
     trig = truncate("#{trigger}#{if r, do: " (check exit #{inspect_exit(r.exit)})", else: ""}", 200)
     hint = (r && error_hint(r.stderr)) || ""
     log_tail = read_log_tail(log_file(w), 64 * 1024)
-    counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
-
-    cnt =
-      if log_tail != "",
-        do: Enum.map_join(counters, " ", fn {k, re} -> "#{k}=#{length(Regex.scan(Regex.compile!(re, "im"), log_tail))}" end),
-        else: ""
-
-    check_out =
-      if r,
-        do: tail_bytes(clean(String.trim("#{r.stdout}#{if r.stderr != "", do: "\n#{r.stderr}", else: ""}")), 500),
-        else: ""
-
-    log_part =
-      if log_tail != "" do
-        lines = clean(log_tail) |> String.split("\n")
-        n = length(lines)
-        tb = Enum.find((n - 1)..max(0, n - 200)//-1, fn i -> String.starts_with?(Enum.at(lines, i), "Traceback") end)
-        take = if tb, do: Enum.drop(lines, tb), else: Enum.take(lines, -(get_in(w, ["spec", "digest", "tail_lines"]) || 20))
-        Enum.join(take, "\n")
-      else
-        ""
-      end
-
-    co = if check_out != "", do: "--- check output ---\n#{check_out}", else: ""
+    cnt = log_counts(w, log_tail)
+    co = check_output(r)
+    log_part = log_part(w, log_tail)
     out = [header, trig, hint, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
 
     if byte_size(out) > 2048 do
@@ -732,6 +716,36 @@ defmodule Polianka.Watches.Core do
     else
       out
     end
+  end
+
+  defp progress_text(p) do
+    if p["pct"] != nil,
+      do: " · #{p["pct"]}%" <> if(p["cur"] != nil and p["total"] != nil, do: " (#{p["label"] || ""}#{p["cur"]}/#{p["total"]})", else: ""),
+      else: ""
+  end
+
+  defp log_counts(_w, ""), do: ""
+
+  defp log_counts(w, log_tail) do
+    counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
+    Enum.map_join(counters, " ", fn {k, re} -> "#{k}=#{length(Regex.scan(Regex.compile!(re, "im"), log_tail))}" end)
+  end
+
+  defp check_output(nil), do: ""
+
+  defp check_output(r) do
+    out = tail_bytes(clean(String.trim("#{r.stdout}#{if r.stderr != "", do: "\n#{r.stderr}", else: ""}")), 500)
+    if out != "", do: "--- check output ---\n#{out}", else: ""
+  end
+
+  defp log_part(_w, ""), do: ""
+
+  defp log_part(w, log_tail) do
+    lines = clean(log_tail) |> String.split("\n")
+    n = length(lines)
+    tb = Enum.find((n - 1)..max(0, n - 200)//-1, fn i -> String.starts_with?(Enum.at(lines, i), "Traceback") end)
+    take = if tb, do: Enum.drop(lines, tb), else: Enum.take(lines, -(get_in(w, ["spec", "digest", "tail_lines"]) || 20))
+    Enum.join(take, "\n")
   end
 
   defp inspect_exit(nil), do: "null"
