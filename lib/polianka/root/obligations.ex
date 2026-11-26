@@ -79,30 +79,31 @@ defmodule Polianka.Root.Obligations do
       )
 
     kids = Enum.flat_map(v.children, &child_rows(v, r, &1))
-
-    waits =
-      for {sid, ws} <- pairs(st["waits"]),
-          w <- ws,
-          row <- r.("waiting_on", sid, w["target"], w["target"], w["since"], "waits for #{name(v, w["target"])}"),
-          do: row
-
-    needs =
-      for {sid, n} <- pairs(st["needs"]),
-          !n["acked_at"],
-          row <-
-            r.(
-              "report",
-              sid,
-              root,
-              sid,
-              n["since"],
-              "#{n["reason"]}#{if n["next"], do: " (next: manager)", else: ""}: #{n["takeaway"]}"
-            ),
-          do: row
-
     msgs = Enum.flat_map(st["msgs"] || [], &r.("message", &1["from"], root, &1["from"], &1["at"], &1["text"]))
 
-    Enum.sort_by(asks ++ acts ++ kids ++ waits ++ needs ++ msgs, & &1["age_s"], :desc)
+    Enum.sort_by(asks ++ acts ++ kids ++ wait_rows(v, r, st) ++ need_rows(root, r, st) ++ msgs, & &1["age_s"], :desc)
+  end
+
+  defp wait_rows(v, r, st) do
+    for {sid, ws} <- pairs(st["waits"]),
+        w <- ws,
+        row <- r.("waiting_on", sid, w["target"], w["target"], w["since"], "waits for #{name(v, w["target"])}"),
+        do: row
+  end
+
+  defp need_rows(root, r, st) do
+    for {sid, n} <- pairs(st["needs"]),
+        !n["acked_at"],
+        row <-
+          r.(
+            "report",
+            sid,
+            root,
+            sid,
+            n["since"],
+            "#{n["reason"]}#{if n["next"], do: " (next: manager)", else: ""}: #{n["takeaway"]}"
+          ),
+        do: row
   end
 
   defp child_rows(v, r, %{"s" => s, "run" => run}) do

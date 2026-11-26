@@ -21,43 +21,51 @@ defmodule Polianka.Root.Ledger do
   def fold_lines(lines) do
     Enum.reduce(lines, %{order: [], entries: %{}}, fn
       %{"kind" => "entry", "id" => id} = l, acc when is_binary(id) and id != "" ->
-        e =
-          Map.merge(l, %{
-            "level" => "topic",
-            "status" => l["status"] || "active",
-            "pinned" => truthy(l["pinned"]),
-            "human_owned" =>
-              if(Map.has_key?(l, "human_owned") and l["human_owned"] != nil,
-                do: l["human_owned"],
-                else: human_owned?(l)
-              ),
-            "superseded_by" => nil,
-            "history" => []
-          })
-
-        order = if Map.has_key?(acc.entries, id), do: acc.order, else: acc.order ++ [id]
-        acc = %{acc | order: order, entries: Map.put(acc.entries, id, e)}
-        if e["status"] == "active", do: supersede(acc, e), else: acc
+        fold_entry(acc, l, id)
 
       %{"kind" => "status", "target" => tid} = l, acc when is_binary(tid) and tid != "" ->
-        case acc.entries[tid] do
-          nil ->
-            acc
-
-          t ->
-            t = %{
-              t
-              | "history" => t["history"] ++ [%{"op" => l["op"], "ts" => l["ts"], "by" => l["by"], "note" => l["note"]}]
-            }
-
-            {t, after_fun} = status_op(t, l)
-            acc = put(acc, t)
-            if after_fun, do: supersede(acc, t), else: acc
-        end
+        fold_status(acc, l, tid)
 
       _, acc ->
         acc
     end)
+  end
+
+  defp fold_entry(acc, l, id) do
+    e =
+      Map.merge(l, %{
+        "level" => "topic",
+        "status" => l["status"] || "active",
+        "pinned" => truthy(l["pinned"]),
+        "human_owned" =>
+          if(Map.has_key?(l, "human_owned") and l["human_owned"] != nil,
+            do: l["human_owned"],
+            else: human_owned?(l)
+          ),
+        "superseded_by" => nil,
+        "history" => []
+      })
+
+    order = if Map.has_key?(acc.entries, id), do: acc.order, else: acc.order ++ [id]
+    acc = %{acc | order: order, entries: Map.put(acc.entries, id, e)}
+    if e["status"] == "active", do: supersede(acc, e), else: acc
+  end
+
+  defp fold_status(acc, l, tid) do
+    case acc.entries[tid] do
+      nil ->
+        acc
+
+      t ->
+        t = %{
+          t
+          | "history" => t["history"] ++ [%{"op" => l["op"], "ts" => l["ts"], "by" => l["by"], "note" => l["note"]}]
+        }
+
+        {t, after_fun} = status_op(t, l)
+        acc = put(acc, t)
+        if after_fun, do: supersede(acc, t), else: acc
+    end
   end
 
   defp status_op(t, l) do
@@ -74,18 +82,7 @@ defmodule Polianka.Root.Ledger do
         {if(st == "proposed", do: %{t | "status" => "rejected"}, else: t), false}
 
       "confirm" ->
-        cond do
-          st == "proposed" ->
-            t = %{t | "status" => "active"}
-            t = if get_in(l, ["by", "kind"]) == "human", do: %{t | "human_owned" => true}, else: t
-            {t, true}
-
-          t["type"] == "assumption" and st == "active" ->
-            {%{t | "status" => "resolved"}, false}
-
-          true ->
-            {t, false}
-        end
+        confirm_status(t, l)
 
       "pin" ->
         {%{t | "pinned" => true}, false}
@@ -98,15 +95,36 @@ defmodule Polianka.Root.Ledger do
          false}
 
       "use" ->
-        rem = get_in(l, ["data", "remaining"])
-
-        if t["fields"] && is_number(rem),
-          do: {Map.put(t, "fields", Map.put(t["fields"], "uses_left", rem)), false},
-          else: {t, false}
+        use_status(t, l)
 
       _ ->
         {t, false}
     end
+  end
+
+  defp confirm_status(t, l) do
+    st = t["status"]
+
+    cond do
+      st == "proposed" ->
+        t = %{t | "status" => "active"}
+        t = if get_in(l, ["by", "kind"]) == "human", do: %{t | "human_owned" => true}, else: t
+        {t, true}
+
+      t["type"] == "assumption" and st == "active" ->
+        {%{t | "status" => "resolved"}, false}
+
+      true ->
+        {t, false}
+    end
+  end
+
+  defp use_status(t, l) do
+    rem = get_in(l, ["data", "remaining"])
+
+    if t["fields"] && is_number(rem),
+      do: {Map.put(t, "fields", Map.put(t["fields"], "uses_left", rem)), false},
+      else: {t, false}
   end
 
   defp supersede(acc, e) do
@@ -368,25 +386,32 @@ defmodule Polianka.Root.Ledger do
           ((thread != nil and e["thread"] == thread) or Enum.any?(e["tags"] || [], &(&1 in tags)))
       end)
 
-    words = norm_text(task) |> String.split(" ") |> Enum.filter(&(String.length(&1) > 3)) |> MapSet.new()
-
-    scored =
-      eff
-      |> Enum.reject(&(truthy(&1["pinned"]) or &1 in rel))
-      |> Enum.map(fn e -> {e, norm_text(e["text"]) |> String.split(" ") |> Enum.count(&MapSet.member?(words, &1))} end)
-      |> Enum.filter(&(elem(&1, 1) > 0))
-      |> Enum.sort_by(&elem(&1, 1), :desc)
-      |> Enum.take(12)
-      |> Enum.map(&elem(&1, 0))
-
     qs =
       Enum.filter(
         eff,
         &(&1["type"] == "question" and not truthy(f.(&1)["main"]) and (thread == nil or &1["thread"] == thread))
       )
 
+    out = budgeted_lines(rel ++ word_matches(eff, rel, task) ++ qs, budget)
+    if out == [], do: "", else: Enum.join(["Relevant notes:" | out], "\n")
+  end
+
+  # entries (not pinned, not already relevant) sharing words (> 3 letters) with the task, best first
+  defp word_matches(eff, rel, task) do
+    words = norm_text(task) |> String.split(" ") |> Enum.filter(&(String.length(&1) > 3)) |> MapSet.new()
+
+    eff
+    |> Enum.reject(&(truthy(&1["pinned"]) or &1 in rel))
+    |> Enum.map(fn e -> {e, norm_text(e["text"]) |> String.split(" ") |> Enum.count(&MapSet.member?(words, &1))} end)
+    |> Enum.filter(&(elem(&1, 1) > 0))
+    |> Enum.sort_by(&elem(&1, 1), :desc)
+    |> Enum.take(12)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp budgeted_lines(entries, budget) do
     {out, _} =
-      Enum.reduce_while(rel ++ scored ++ qs, {[], 0}, fn e, {out, total} ->
+      Enum.reduce_while(entries, {[], 0}, fn e, {out, total} ->
         l = "- #{e["type"]} #{e["text"]} [#{e["id"]}]"
         t = tok(l)
 
@@ -397,7 +422,7 @@ defmodule Polianka.Root.Ledger do
         end
       end)
 
-    if out == [], do: "", else: Enum.join(["Relevant notes:" | out], "\n")
+    out
   end
 
   @doc "Trigram Jaccard similarity of two texts (ledger.ts trigramJaccard)."

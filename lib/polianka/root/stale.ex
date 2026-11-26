@@ -50,14 +50,7 @@ defmodule Polianka.Root.Stale do
         no.("#{asks} open ask#{if asks == 1, do: "", else: "s"}")
 
       busy ->
-        what =
-          cond do
-            busy["runActive"] -> "in a turn"
-            busy["status"] in @busy_status -> String.replace(busy["status"], "_", " ", global: false)
-            true -> "running background tasks"
-          end
-
-        no.("#{busy["name"]} is #{what}")
+        no.("#{busy["name"]} is #{busy_what(busy)}")
 
       intents > 0 ->
         no.("#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"}")
@@ -70,6 +63,14 @@ defmodule Polianka.Root.Stale do
 
       true ->
         %{idle: true, why: nil}
+    end
+  end
+
+  defp busy_what(busy) do
+    cond do
+      busy["runActive"] -> "in a turn"
+      busy["status"] in @busy_status -> String.replace(busy["status"], "_", " ", global: false)
+      true -> "running background tasks"
     end
   end
 
@@ -121,32 +122,36 @@ defmodule Polianka.Root.Stale do
         {%{kind: "current"}, %{w | stale_since: 0, seen_live: live}}
 
       true ->
-        w = if w.stale_since == 0, do: %{w | stale_since: now}, else: w
-        w = if w.seen_live != live, do: %{w | seen_live: live, seen_at: now}, else: w
-        a = w.attempts[live]
+        decide_stale(w, ctx, live, now)
+    end
+  end
 
-        cond do
-          now - w.seen_at < (w.settle_ms || @settle_ms) ->
-            {%{kind: "settling", live: live}, w}
+  defp decide_stale(w, ctx, live, now) do
+    w = if w.stale_since == 0, do: %{w | stale_since: now}, else: w
+    w = if w.seen_live != live, do: %{w | seen_live: live, seen_at: now}, else: w
+    a = w.attempts[live]
 
-          Map.get(ctx, :auto, true) == false ->
-            {%{kind: "stale_noauto", live: live}, w}
+    cond do
+      now - w.seen_at < (w.settle_ms || @settle_ms) ->
+        {%{kind: "settling", live: live}, w}
 
-          a && a["n"] > length(@backoff_ms) ->
-            {%{kind: "gave_up", live: live}, w}
+      Map.get(ctx, :auto, true) == false ->
+        {%{kind: "stale_noauto", live: live}, w}
 
-          a && now < a["at"] + Enum.at(@backoff_ms, a["n"] - 1) ->
-            {%{kind: "backoff", live: live, until: a["at"] + Enum.at(@backoff_ms, a["n"] - 1)}, w}
+      a && a["n"] > length(@backoff_ms) ->
+        {%{kind: "gave_up", live: live}, w}
 
-          true ->
-            g = ctx[:gate] || %{idle: true, why: nil}
+      a && now < a["at"] + Enum.at(@backoff_ms, a["n"] - 1) ->
+        {%{kind: "backoff", live: live, until: a["at"] + Enum.at(@backoff_ms, a["n"] - 1)}, w}
 
-            if g.idle do
-              {%{kind: "relaunch", live: live},
-               %{w | attempts: Map.put(w.attempts, live, %{"n" => ((a && a["n"]) || 0) + 1, "at" => now})}}
-            else
-              {%{kind: "busy", live: live, why: g[:why] || "busy"}, w}
-            end
+      true ->
+        g = ctx[:gate] || %{idle: true, why: nil}
+
+        if g.idle do
+          {%{kind: "relaunch", live: live},
+           %{w | attempts: Map.put(w.attempts, live, %{"n" => ((a && a["n"]) || 0) + 1, "at" => now})}}
+        else
+          {%{kind: "busy", live: live, why: g[:why] || "busy"}, w}
         end
     end
   end

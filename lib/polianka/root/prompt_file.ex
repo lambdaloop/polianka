@@ -45,30 +45,7 @@ defmodule Polianka.Root.PromptFile do
   @doc "Parse one prompt file; `id` = path without .md. Raises PromptError."
   def parse!(text, id, src, path \\ nil) do
     t = text |> strip_bom() |> crlf() |> then(&Regex.replace(~r/[ \t]+$/m, &1, ""))
-
-    {meta, body} =
-      if String.starts_with?(t, "---\n") do
-        case index_of(t, "\n---", 4) do
-          nil ->
-            raise PromptError.new("bad_front_matter", "#{id}: unterminated front matter")
-
-          e ->
-            meta = parse_front_matter(binary_part(t, 4, e - 4))
-
-            body =
-              case index_of(t, "\n", e + 1) do
-                nil -> t
-                nl -> binary_part(t, nl + 1, byte_size(t) - nl - 1)
-              end
-
-            {meta, body}
-        end
-      else
-        if src == "shipped",
-          do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need front matter"))
-
-        {%{}, t}
-      end
+    {meta, body} = split_front_matter!(t, id, src)
 
     if Map.has_key?(meta, "id") and meta["id"] != id,
       do: raise(PromptError.new("bad_front_matter", ~s|#{id}: front matter id "#{meta["id"]}" must equal its path|))
@@ -80,7 +57,47 @@ defmodule Polianka.Root.PromptFile do
 
     norm = normalize_text(body)
     vars = vars_of(norm)
+    check_vars!(vars, id, src)
+    applies = if is_map(meta["applies_to"]), do: meta["applies_to"], else: %{}
 
+    %__MODULE__{
+      id: id,
+      version: version,
+      applies_to: applies,
+      body: norm,
+      sha256: sha256hex(norm),
+      src: src,
+      path: path,
+      vars: vars
+    }
+  end
+
+  defp split_front_matter!(t, id, src) do
+    if String.starts_with?(t, "---\n") do
+      case index_of(t, "\n---", 4) do
+        nil ->
+          raise PromptError.new("bad_front_matter", "#{id}: unterminated front matter")
+
+        e ->
+          meta = parse_front_matter(binary_part(t, 4, e - 4))
+
+          body =
+            case index_of(t, "\n", e + 1) do
+              nil -> t
+              nl -> binary_part(t, nl + 1, byte_size(t) - nl - 1)
+            end
+
+          {meta, body}
+      end
+    else
+      if src == "shipped",
+        do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need front matter"))
+
+      {%{}, t}
+    end
+  end
+
+  defp check_vars!(vars, id, src) do
     bad =
       Enum.reject(
         vars,
@@ -95,19 +112,6 @@ defmodule Polianka.Root.PromptFile do
             "#{id}: unknown template variable(s) #{Enum.map_join(bad, ", ", &"{{#{&1}}}")}"
           )
         )
-
-    applies = if is_map(meta["applies_to"]), do: meta["applies_to"], else: %{}
-
-    %__MODULE__{
-      id: id,
-      version: version,
-      applies_to: applies,
-      body: norm,
-      sha256: sha256hex(norm),
-      src: src,
-      path: path,
-      vars: vars
-    }
   end
 
   @doc "Render `{{var}}`; a used variable with no value raises `missing_var`. `vars` keys are strings."
