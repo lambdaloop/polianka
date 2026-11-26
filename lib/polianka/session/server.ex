@@ -35,6 +35,7 @@ defmodule Polianka.Session.Server do
   """
   @behaviour :gen_statem
   require Logger
+  alias Polianka.Boundary.JcodeFrame
   alias Polianka.{Fs, Guard, Metrics}
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
@@ -665,9 +666,9 @@ defmodule Polianka.Session.Server do
   def handle_event(:cast, {:jcall_drop, ref}, _st, d),
     do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
 
-  def handle_event(:info, {:jcode, _conn, %{"reply_to" => rid} = ev}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{extra: %{"reply_to" => rid}} = f}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
     {{pid, ref}, rest} = Map.pop(d.jcalls, rid)
-    send(pid, {:jcall_reply, ref, ev})
+    send(pid, {:jcall_reply, ref, JcodeFrame.to_map(f)})
     {:keep_state, %{d | jcalls: rest}}
   end
 
@@ -699,7 +700,7 @@ defmodule Polianka.Session.Server do
 
   # jcode refused our send_message because it is mid-turn (a turn it started itself that we did
   # not see yet): the message goes back to the head of the queue, never fails the caller or the turn
-  def handle_event(:info, {:jcode, _conn, %{"ev" => "error", "reply_to" => rid, "message" => @busy_reply}}, st, d) when rid != nil do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{ev: "error", extra: %{"reply_to" => rid, "message" => @busy_reply}}}, st, d) when rid != nil do
     busy_rejected(rid, st, d)
   end
 
@@ -708,7 +709,8 @@ defmodule Polianka.Session.Server do
   end
   def handle_event(:info, :busy_retry, _st, _d), do: :keep_state_and_data
 
-  def handle_event(:info, {:jcode, _conn, ev}, st, d) do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
+    ev = JcodeFrame.to_map(frame)
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
     d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
     case frame(ev, st, d) do
@@ -716,7 +718,6 @@ defmodule Polianka.Session.Server do
       {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
     end
   end
-
 
   # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame
@@ -1348,7 +1349,6 @@ defmodule Polianka.Session.Server do
     end
     after_turn(d)
   end
-
 
   defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
     bg = if ev["done"] == true, do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)

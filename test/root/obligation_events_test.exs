@@ -2,7 +2,10 @@ defmodule Polianka.Root.ObligationEventsTest do
   use ExUnit.Case, async: true
   alias Polianka.Root.{Obligations, Server}
 
-  defp ev(type, node, p), do: %{"type" => type, "node" => node, "payload" => Map.put_new(p, "node", node)}
+  defp ev(type, node, p) do
+    {:ok, e} = Polianka.Boundary.Event.parse(%{"type" => type, "node" => node, "payload" => Map.put_new(p, "node", node)})
+    e
+  end
 
   test "messages to the manager are owed until it answers; waiting_on and ended sessions are tracked" do
     o = Obligations.new()

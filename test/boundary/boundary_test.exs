@@ -61,7 +61,7 @@ defmodule Polianka.BoundaryTest do
 
       evs = [good, %{"type" => "y", "payload" => "not json"}, :junk, %{type: "z"}, %{"type" => "w", "payload" => ~s({"k":2})}]
 
-      assert [%{"type" => "x"}, %{"type" => "z", "payload" => %{}}, %{"type" => "w", "payload" => %{"k" => 2}}] =
+      assert [%Event{type: "x"}, %Event{type: "z", payload: %{}}, %Event{type: "w", payload: %{"k" => 2}}] =
                Event.parse_events(evs)
 
       assert [] = Event.parse_events(:nope)

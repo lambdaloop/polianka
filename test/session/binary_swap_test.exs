@@ -90,7 +90,10 @@ defmodule Polianka.Session.BinarySwapTest do
 
   defp info(id), do: (try do Server.info(id) catch _, _ -> %{status: nil, swaps: nil} end)
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
-  defp jcode(id, ev), do: send(server_pid(id), {:jcode, self(), ev})
+  defp jcode(id, ev) do
+    {:ok, f} = Polianka.Boundary.JcodeFrame.parse(ev)
+    send(server_pid(id), {:jcode, self(), f})
+  end
   defp count(h, req), do: Enum.count(FakeHarness.frames(h), &(&1["req"] == req))
 
   test "idle session swaps to the repointed symlink, keeps jsid and tools, no restart", c do

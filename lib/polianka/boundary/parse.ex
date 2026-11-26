@@ -1,13 +1,11 @@
 defmodule Polianka.Boundary.Parse do
   @moduledoc """
-  Shared parts of the boundary parsers (`Polianka.Boundary.*`): counting parse errors, the
-  `:parse_strict` switch per boundary, and splitting a map into known fields and `extra`.
+  Shared parts of the boundary parsers (`Polianka.Boundary.*`): counting parse errors and
+  splitting a map into known fields and `extra`. Every call site is strict: what a parser refuses is
+  counted and dropped (or answered with an error), never passed on as a raw map.
 
   A parse error emits `[:polianka, :parse, :error]` telemetry with `%{kind, key}`. `Polianka.Counters`
   counts it as `parse_error:<kind>:<key>`, which `/status` shows under `counters`.
-  `:parse_strict` is a `Polianka.Flags` flag whose topic is the boundary kind (`"edge_frame"`,
-  `"jcode_frame"`, ...): off, a call site keeps using the raw value when the parser refuses it
-  (shadow mode); on, it drops it.
   """
 
   @doc "Count a parse error of `kind` (atom) caused by `reason` (`{:missing, key}` names the key)."
@@ -30,10 +28,6 @@ defmodule Polianka.Boundary.Parse do
         ok
     end
   end
-
-  @doc "Is `:parse_strict` on for the boundary `kind`?"
-  @spec strict?(atom()) :: boolean()
-  def strict?(kind), do: Polianka.Flags.on?(Atom.to_string(kind), :parse_strict)
 
   @doc "Keys of `m` as strings."
   @spec stringify(map()) :: %{optional(term()) => term()}
