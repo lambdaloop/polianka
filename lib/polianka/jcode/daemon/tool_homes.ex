@@ -1,5 +1,7 @@
 defmodule Polianka.Jcode.Daemon.ToolHomes do
   @moduledoc "Per-run tool home directories and the environment passed to jcode."
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Fs
 
@@ -80,21 +82,27 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
       File.rm_rf(tmp)
 
       with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true, env: []),
-           do: Fs.rename(tmp, mix)
+           do: Raw.rename(:env, tmp, mix)
     end
   end
 
   def seed_hex(hex_src, hex) do
     t0 = System.monotonic_time(:millisecond)
-    for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
+
+    for f <- ["cache.ets"],
+        File.regular?(Path.join(hex_src, f)),
+        do: Raw.copy(:env, Path.join(hex_src, f), Path.join(hex, f))
 
     for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
       dst = Path.join([hex, "packages", repo])
       File.mkdir_p(dst)
-      for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
+
+      for f <- ls(src),
+          not File.exists?(Path.join(dst, f)),
+          do: Raw.symlink(:env, Path.join(src, f), Path.join(dst, f))
     end
 
-    Polianka.Persist.write_plain(Path.join(hex, ".seeded"), hex_src)
+    Raw.write(:marker, Path.join(hex, ".seeded"), hex_src)
     ms = System.monotonic_time(:millisecond) - t0
     if ms > 500, do: Logger.info("seed_tool_homes #{hex}: hex links took #{ms} ms")
     :ok

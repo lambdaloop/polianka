@@ -3,6 +3,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   Creating a worktree (branch, tree, dependency links, node-local build dirs) and removing one.
   """
 
+  alias Polianka.Persist.Raw
+
   require Logger
 
   alias Polianka.Tools.Worktree.Changes
@@ -200,7 +202,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     if src do
       dst = Path.join(path, "_build")
       File.mkdir_p!(dst)
-      Polianka.Persist.write_plain!(Path.join(dst, ".polianka-seeding"), src)
+      Raw.write!(:marker, Path.join(dst, ".polianka-seeding"), src)
       Task.start(fn -> do_seed(src, dst) end)
       true
     else
@@ -235,7 +237,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     |> Stream.run()
 
     ms = System.monotonic_time(:millisecond) - t0
-    Polianka.Persist.write_plain(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    Raw.write(:marker, Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
     File.rm(Path.join(dst, ".polianka-seeding"))
     Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
     ms
@@ -258,7 +260,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
           File.exists?(src),
           not File.exists?(dst),
           File.dir?(Path.dirname(dst)),
-          File.ln_s(src, dst) == :ok,
+          Raw.symlink(:workfile, src, dst) == :ok,
           do: rel
 
     exclude_links(repo, linked)
@@ -285,7 +287,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
         if add != [] do
           File.mkdir_p(Path.dirname(f))
           sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
-          Polianka.Persist.append(f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n")
+          Raw.append(:workfile, f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n")
         end
 
       _ ->
@@ -311,7 +313,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
             not lexists?(link),
             target = Path.join([root, Path.basename(repo), ctx.topic, name, dir]),
             File.mkdir_p(target) == :ok,
-            File.ln_s(target, link) == :ok,
+            Raw.symlink(:workfile, target, link) == :ok,
             do: {dir, target}
       else
         []
@@ -393,7 +395,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
     File.mkdir_p(trash)
 
-    case Polianka.Persist.rename(w["path"], dest) do
+    case Raw.rename(:workfile, w["path"], dest) do
       :ok ->
         Git.run(repo, ["worktree", "prune"])
         discard(dest)

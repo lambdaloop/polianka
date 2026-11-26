@@ -6,6 +6,14 @@ defmodule Polianka.BuildSlots.TestCache do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain `%{}`)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    defstruct table: :polianka_test_cache
+  end
+
   @table :polianka_test_cache
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -32,8 +40,11 @@ defmodule Polianka.BuildSlots.TestCache do
     File.mkdir_p!(Path.dirname(path))
     {:ok, _} = :dets.open_file(@table, file: String.to_charlist(path), type: :set, auto_save: 5_000)
     Process.flag(:trap_exit, true)
-    {:ok, %{}}
+    {:ok, %State{}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, if(is_struct(st, State), do: st, else: struct(State, st))}
 
   @impl true
   def terminate(_, _), do: :dets.close(@table)

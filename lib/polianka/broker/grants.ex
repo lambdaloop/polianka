@@ -26,20 +26,50 @@ defmodule Polianka.Broker.Grants do
 
   @doc """
   Rebuild the cache from core's `grants` rows (the authoritative store, filled from `grant.changed`).
-  Rows keep their shape; only open broker-visible fields are carried. Returns the projection.
+  Rows keep their shape; only open broker-visible fields are carried. Returns the projection, or
+  `{:error, reason}` when it could not be written.
   """
   def rebuild(rows, path \\ path()) when is_list(rows) do
     :global.trans({__MODULE__, path}, fn ->
-      g =
-        Enum.reduce(rows, %{}, fn r, acc ->
-          gid = r["id"] || r["grant"]
-          fields = Map.drop(r, ["id", "state"])
-          p = Map.merge(fields, %{"op" => "created", "grant" => gid})
-          acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
-        end)
+      store(path, project(rows))
+    end)
+  end
 
-      :ok = Polianka.Persist.put(:broker_grants, path, g)
-      g
+  @doc """
+  Boot/restore from core's grant rows (the welcome snapshot). An empty or lost cache is rebuilt whole
+  (`rebuild/2`). A live cache keeps what only the edge knows (a grant not yet published) and never
+  reopens a grant the edge already revoked or expired (the revoke may still be in the outbox).
+  """
+  def restore(rows, path \\ path()) when is_list(rows) do
+    local = load(path)
+
+    if local == %{} do
+      rebuild(rows, path)
+    else
+      :global.trans({__MODULE__, path}, fn ->
+        store(path, Map.merge(project(rows), load(path), &keep_closed/3))
+      end)
+    end
+  end
+
+  # a grant the edge already closed stays closed, an open one takes core's row
+  defp keep_closed(_gid, core, %{"state" => "open"}), do: core
+  defp keep_closed(_gid, _core, mine), do: mine
+
+  # the projection on success, `{:error, reason}` when the row could not be written (the caller decides)
+  defp store(path, g) do
+    case Polianka.Persist.put(:broker_grants, path, g) do
+      :ok -> g
+      {:error, _} = e -> e
+    end
+  end
+
+  defp project(rows) do
+    Enum.reduce(rows, %{}, fn r, acc ->
+      gid = r["id"] || r["grant"]
+      fields = Map.drop(r, ["id", "state"])
+      p = Map.merge(fields, %{"op" => "created", "grant" => gid})
+      acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
     end)
   end
 
@@ -82,9 +112,7 @@ defmodule Polianka.Broker.Grants do
   @doc "Apply a `grant.changed` payload to the projection file; returns the new projection."
   def record(path \\ path(), payload) do
     :global.trans({__MODULE__, path}, fn ->
-      g = reduce(load(path), payload)
-      :ok = Polianka.Persist.put(:broker_grants, path, g)
-      g
+      store(path, reduce(load(path), payload))
     end)
   end
 

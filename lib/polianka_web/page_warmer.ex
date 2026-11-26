@@ -5,7 +5,17 @@ defmodule PoliankaWeb.PageWarmer do
   Best effort: every step is guarded, a failure only leaves that page cold.
   """
   use GenServer
+  alias Polianka.Topic.Warmer
   alias PoliankaWeb.Components.Data
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    # ov_task: the running overviews task, nil when none
+    defstruct ov_task: nil
+  end
 
   @topics 6
   @per_topic 3
@@ -15,9 +25,12 @@ defmodule PoliankaWeb.PageWarmer do
 
   @impl true
   def init(_) do
-    Polianka.Topic.Warmer.after_warmup(:warm)
-    {:ok, %{}}
+    Warmer.after_warmup(:warm)
+    {:ok, %State{}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, if(is_struct(st, State), do: st, else: struct(State, st))}
 
   @impl true
   def handle_info(:warm, st) do
@@ -28,10 +41,10 @@ defmodule PoliankaWeb.PageWarmer do
 
   # every topic's Overview: auto themes, then thread descriptions, in the background (not only on a view)
   def handle_info(:overviews, st) do
-    if st[:ov_task] == nil or not Process.alive?(st[:ov_task]) do
+    if st.ov_task == nil or not Process.alive?(st.ov_task) do
       {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> overviews() end)
       Process.send_after(self(), :overviews, @ov_every_ms)
-      {:noreply, Map.put(st, :ov_task, pid)}
+      {:noreply, %{st | ov_task: pid}}
     else
       Process.send_after(self(), :overviews, @ov_every_ms)
       {:noreply, st}
@@ -39,7 +52,7 @@ defmodule PoliankaWeb.PageWarmer do
   end
 
   def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
-    Polianka.Topic.Warmer.after_warmup(msg, every, max, t0)
+    Warmer.after_warmup(msg, every, max, t0)
     {:noreply, st}
   end
 
@@ -49,8 +62,11 @@ defmodule PoliankaWeb.PageWarmer do
   def run do
     t0 = System.monotonic_time(:millisecond)
 
+    topics = safe(fn -> Warmer.recent_topics() end, [])
+    topics = if is_list(topics), do: topics, else: []
+
     n =
-      for tid <- Enum.take(safe(fn -> Polianka.Topic.Warmer.recent_topics() end, []), @topics), nid <- pick(tid) do
+      for tid <- Enum.take(topics, @topics), nid <- pick(tid) do
         warm(:session, nid)
         warm(:report, nid)
       end

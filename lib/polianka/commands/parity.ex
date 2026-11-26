@@ -5,6 +5,7 @@ defmodule Polianka.Commands.Parity do
   `log/2` appends them to var/parity/commands.jsonl.
   """
   alias Polianka.Commands.Stuck
+  alias Polianka.Persist.Raw
   alias Polianka.Projection
 
   @final %{"ok" => "done", "error" => "failed", "failed" => "failed", "dead" => "dead", "expired" => "expired"}
@@ -136,6 +137,6 @@ defmodule Polianka.Commands.Parity do
     path = Path.join(Polianka.Config.get(:parity_dir), "commands.jsonl")
     File.mkdir_p!(Path.dirname(path))
     lines = for d <- diffs, do: JSON.encode!(Map.put(d, "topic", topic)) <> "\n"
-    Polianka.Persist.append!(path, lines)
+    Raw.append!(:log, path, lines)
   end
 end

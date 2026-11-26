@@ -3,6 +3,8 @@ defmodule Polianka.Tools.Files.Tasks do
   Task registration and spec-edit reactions for an approved spec, and the build summary.
   """
 
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Tools.Files.SpecText
   alias Polianka.Tools.Files.Store
@@ -590,7 +592,8 @@ defmodule Polianka.Tools.Files.Tasks do
   defp write_summary_file(ctx, g, text, ok, why) do
     sum_file = Store.abs(ctx, String.replace(g["spec_path"], ~r/\.md$/, ".summary.md"))
 
-    Polianka.Persist.write_plain!(
+    Raw.write!(
+      :workfile,
       sum_file,
       "# What changed: #{g["title"] || g["spec_path"]}\n\n#{String.trim(text)}\n\n---\nRoot check: #{if ok, do: "ok", else: "MISMATCH"} — #{why}\n"
     )

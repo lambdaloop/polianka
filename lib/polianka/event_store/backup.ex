@@ -30,6 +30,8 @@ defmodule Polianka.EventStore.Backup do
   projection cache rebuilt from events, so this is accepted. Restore of record is
   the segment replay (`Polianka.EventStore.Segments.restore/3`).
   """
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore
@@ -170,7 +172,7 @@ defmodule Polianka.EventStore.Backup do
     tail = if rest > 0, do: [EventStore.zstd(last)], else: []
     check = fn tmp -> if sha(tmp) == {:ok, want}, do: :ok, else: {:error, :compressed_mismatch} end
     empty = if raw == "", do: [EventStore.zstd("")], else: []
-    Fsync.write_atomic(dst, body ++ tail ++ empty, check)
+    Raw.write_atomic(:eventlog, dst, body ++ tail ++ empty, check)
   end
 
   defp sha(zst) do
@@ -198,7 +200,7 @@ defmodule Polianka.EventStore.Backup do
   def extract(file, dest) do
     with {:ok, bin} <- File.read(file),
          {:ok, raw} <- safe_unzstd(bin),
-         do: Polianka.Persist.write_plain(dest, raw)
+         do: Raw.write(:eventlog, dest, raw)
   end
 
   defp safe_unzstd(bin) do
@@ -403,7 +405,12 @@ defmodule Polianka.EventStore.Backup do
   def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1, max_bytes \\ @max_bytes) do
     all = copies(dir)
     {good, bad} = Enum.split_with(all, &valid.(Path.join(dir, &1.file)))
-    Enum.each(bad, &Polianka.Persist.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
+
+    Enum.each(
+      bad,
+      &Raw.rename(:eventlog, Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt"))
+    )
+
     keep = good |> keep(now) |> cap(good, dir, max_bytes)
     drop = for c <- good, c.file not in keep, do: c.file
     Enum.each(drop, &File.rm(Path.join(dir, &1)))

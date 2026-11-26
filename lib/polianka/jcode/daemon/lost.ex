@@ -20,7 +20,7 @@ defmodule Polianka.Jcode.Daemon.Lost do
             "at" => System.system_time(:millisecond)
           })
 
-        Polianka.Persist.write_plain(Path.join(run, "relaunch-note.json"), body)
+        Polianka.Persist.put_bytes(:run_file, Path.join(run, "relaunch-note.json"), body)
     end
   rescue
     _ -> :ok

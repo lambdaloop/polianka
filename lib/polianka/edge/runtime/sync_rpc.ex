@@ -49,7 +49,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   end
 
   defp messages_reply(req) do
-    case req.(%{req: "get_history"}) do
+    case req.(H.history()) do
       {:ok, %{"messages" => ms}} -> ok(%{"messages" => ms})
       {:ok, ms} when is_list(ms) -> ok(%{"messages" => ms})
       {:ok, other} -> ok(%{"messages" => List.wrap(other["history"] || other[:messages] || [])})
@@ -68,7 +68,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         _ -> nil
       end
 
-    req.(%{req: "cancel_soft_interrupts"})
+    req.(H.cancel_all_queued())
     if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
   end
 
@@ -112,7 +112,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
       true ->
         base = %{"model" => spec}
 
-        case req.(%{req: "set_model", model: H.model_spec(provider, id)}) do
+        case req.(H.set_model(H.model_spec(provider, id))) do
           {:error, :timeout} ->
             after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req, ctx)
 
@@ -236,18 +236,18 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   # After turn: waits for the running turn to end (the session server holds it)
   defp rpc_for_type("follow_up", r, _level), do: [{:follow_up, r["message"]}]
   defp rpc_for_type("steer", r, _level), do: [{:steer, r["message"]}]
-  defp rpc_for_type("compact", _r, _level), do: [{:request, %{req: "compact"}}]
+  defp rpc_for_type("compact", _r, _level), do: [{:request, H.compact()}]
 
   defp rpc_for_type("abort", r, _level) do
     if(r["send_now"] == true,
       do: [:send_now],
-      else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}]
+      else: [{:request, H.abort(r["stopped_by"])}]
     )
   end
 
   defp rpc_for_type("set_thinking_level", _r, level) do
     if(level,
-      do: [{:request, %{req: "set_reasoning_effort", effort: level}}],
+      do: [{:request, H.set_effort(level)}],
       else: [{:error, "set_thinking_level: no level"}]
     )
   end
@@ -255,8 +255,8 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   defp rpc_for_type("set_model", r, level) do
     model = if(is_binary(r["modelId"]), do: H.model_spec(r["provider"], r["modelId"]), else: r["model"])
 
-    [{:request, %{req: "set_model", model: model}}] ++
-      if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
+    [{:request, H.set_model(model)}] ++
+      if(level, do: [{:request, H.set_effort(level)}], else: [])
   end
 
   defp rpc_for_type("get_available_models", _r, _level),

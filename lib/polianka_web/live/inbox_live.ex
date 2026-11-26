@@ -6,7 +6,8 @@ defmodule PoliankaWeb.InboxLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.InboxLive.{Human, Sent}

@@ -1,5 +1,7 @@
 defmodule Polianka.Jcode.Daemon.Procs do
   @moduledoc "Process enumeration, kills, sweeps and cgroup handling for a run's daemon."
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Jcode.Daemon
   alias Polianka.Jcode.Daemon.Bridge
@@ -153,7 +155,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
         end
 
       # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
-      if Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [],
+      if Raw.write(:kernel, Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [],
         do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true, env: [])
 
       File.rmdir(dir)

@@ -5,6 +5,7 @@ defmodule PoliankaWeb.Read.PagesA do
   policies / sandbox views. Every loader goes through `PoliankaWeb.HomeLive.Pages.read(:table, ...)` (bounded,
   fakeable in tests); the shaping functions are pure over projection rows.
   """
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
 
   @open_gate_states ~w(drafting submitted)
@@ -49,7 +50,7 @@ defmodule PoliankaWeb.Read.PagesA do
     end
   end
 
-  defp row_topic(r), do: Pages.g(r, :topic)
+  defp row_topic(r), do: Data.g(r, :topic)
 
   # ------------------------------------------------------------------ shaping (pure)
 
@@ -189,7 +190,7 @@ defmodule PoliankaWeb.Read.PagesA do
   defp get_in_map(%{} = m, k), do: m[k]
   defp get_in_map(_, _), do: nil
 
-  defp names(ss), do: Map.new(ss, &{Pages.g(&1, :id), Pages.g(&1, :name)})
+  defp names(ss), do: Map.new(ss, &{Data.g(&1, :id), Data.g(&1, :name)})
 
   defp strmap(%{} = m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 

@@ -7,6 +7,8 @@ defmodule Polianka.Worktrees.Git do
 
   Returns `{:ok, stdout}`, `{:error, {:exit, code, output}}` or `{:error, :timeout}`.
   """
+  alias Polianka.Persist.Raw
+
   require Logger
 
   # Subcommands that may write the index, refs or the work tree. Everything else is a read and
@@ -76,7 +78,7 @@ defmodule Polianka.Worktrees.Git do
             end
           end)
 
-      Polianka.Persist.write_plain(Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
+      Raw.write(:marker, Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
     end
   end
 

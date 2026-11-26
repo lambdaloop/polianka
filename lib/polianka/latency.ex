@@ -11,6 +11,8 @@ defmodule Polianka.Latency do
   Switch off with `config :polianka, latency_probe: false`. A text_delta batch coalesced in the client
   keeps the first delta's id, so the later ids of a batch simply never reach a later hop (swept by size).
   """
+
+  alias Polianka.Persist.Raw
   @hops ~w(client_pub core_recv commit fold pubsub liveview)a
   @ring 2000
   @seen_cap 50_000
@@ -95,6 +97,6 @@ defmodule Polianka.Latency do
   def dump(path, extra \\ %{}) do
     File.mkdir_p!(Path.dirname(path))
     line = Map.merge(%{at: DateTime.utc_now() |> DateTime.to_iso8601(), hops: report()}, extra)
-    Polianka.Persist.append!(path, JSON.encode!(line) <> "\n")
+    Raw.append!(:log, path, JSON.encode!(line) <> "\n")
   end
 end

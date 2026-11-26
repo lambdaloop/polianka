@@ -12,6 +12,7 @@ defmodule Polianka.Blobs do
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Fsync
+  alias Polianka.Persist.Raw
 
   @doc "Store `bytes`. Options: `store` (default `Polianka.EventStore`), `dir`, `mime`, `origin`, `created_at`."
   def put(bytes, opts \\ []) when is_binary(bytes) do
@@ -58,7 +59,9 @@ defmodule Polianka.Blobs do
     dir = Path.dirname(path)
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
 
-    with :ok <- File.mkdir_p(dir), :ok <- Fsync.write_sync(tmp, z), :ok <- Polianka.Persist.rename(tmp, path) do
+    with :ok <- File.mkdir_p(dir),
+         :ok <- Raw.write_sync(:blob, tmp, z),
+         :ok <- Raw.rename(:blob, tmp, path) do
       :ok
     else
       e ->
@@ -67,7 +70,7 @@ defmodule Polianka.Blobs do
     end
   end
 
-  defp write(path, z, _), do: Fsync.write_atomic(path, z)
+  defp write(path, z, _), do: Raw.write_atomic(:blob, path, z)
 
   @doc "Read a blob's original bytes."
   def get(sha, opts \\ []) do
@@ -94,7 +97,7 @@ defmodule Polianka.Blobs do
     with {:ok, dir} <- dir(opts[:store] || EventStore, opts),
          tmp = Path.join([dir, ".incoming", "#{sha}.#{System.unique_integer([:positive])}"]),
          :ok <- File.mkdir_p(Path.dirname(tmp)),
-         {:ok, fd} <- :file.open(tmp, [:write, :raw, :binary]),
+         {:ok, fd} <- Raw.open_write(:blob, tmp),
          {:ok, z} <- :zstd.context(:compress) do
       {:ok,
        %{sha: sha, dir: dir, tmp: tmp, fd: fd, z: z, h: :crypto.hash_init(:sha256), bytes: 0, stored: 0, head: <<>>}}
@@ -133,7 +136,7 @@ defmodule Polianka.Blobs do
          true <- sha == w.sha || {:error, :sha_mismatch},
          path = path(w.dir, sha),
          :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- Polianka.Persist.rename(w.tmp, path),
+         :ok <- Raw.rename(:blob, w.tmp, path),
          _ <- Fsync.sync_dir(Path.dirname(path)),
          mime = if(is_function(mime, 1), do: mime.(w.head), else: mime),
          :ok <-
@@ -194,10 +197,10 @@ defmodule Polianka.Blobs do
 
     try do
       File.open!(src, [:read, :binary, :raw], fn inp ->
-        File.open!(tmp, [:write, :binary, :raw], fn out -> pump(inp, out, ctx) end)
+        Raw.open_write!(:blob, tmp, fn out -> pump(inp, out, ctx) end)
       end)
 
-      Polianka.Persist.rename!(tmp, dst)
+      Raw.rename!(:blob, tmp, dst)
       {:ok, dst, File.stat!(dst).size}
     rescue
       e ->

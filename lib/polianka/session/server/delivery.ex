@@ -12,10 +12,11 @@ defmodule Polianka.Session.Server.Delivery do
   # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
   def steer_out(d, st, msg) do
     msg = unmark_steer(msg)
+    msg = Msg.ensure_cmd_id(d, msg)
     d = Msg.inflight_add(d, [msg])
     Persist.write_state(d, st)
     cid = "steer-#{System.unique_integer([:positive])}"
-    H.cast(d.conn, steer_req(d, msg, %{client_id: cid}))
+    H.steer(d, msg, %{client_id: cid})
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
 
@@ -26,31 +27,6 @@ defmodule Polianka.Session.Server.Delivery do
         Acks.wake_ack(d, ev)
         d |> Acks.settle(ev) |> Fanout.publish(Acks.result(d, ev) || %{})
       )
-
-  def send_req(d, msg),
-    do:
-      %{req: "send_message", session_id: d.jsid, content: Msg.wire_text(msg)}
-      |> Msg.with_images(msg)
-      |> Msg.with_reminder(msg)
-      |> Msg.with_display()
-      |> Acks.tag(msg, d)
-
-  def steer_req(d, m, extra),
-    do:
-      Map.merge(
-        %{req: "soft_interrupt", session_id: d.jsid, content: Msg.wire_text(m), urgent: steer_urgent?(m)},
-        extra
-      )
-      |> Msg.with_images(m)
-      |> Acks.tag(m, d)
-
-  # H1: a human steer must not wait for the whole tool round: urgent makes jcode take it at the next
-  # tool boundary (remaining tools of the round are skipped, the turn is not cancelled). System
-  # notices (bg-task, resume) stay polite and join after the round.
-  @doc false
-  def steer_urgent?(%{"actor" => a}) when a in ["human", "lili"], do: true
-
-  def steer_urgent?(_), do: false
 
   # After turn: the message waits for the running turn to end (the edge sends it with this marker)
   def after_turn?(%{"after_turn" => true}), do: true
@@ -172,7 +148,7 @@ defmodule Polianka.Session.Server.Delivery do
         cid = "steer-#{System.unique_integer([:positive])}",
         do:
           (
-            H.cast(d.conn, steer_req(d, m, %{client_id: cid}))
+            H.steer(d, m, %{client_id: cid})
             {cid, m}
           )
       )
@@ -181,13 +157,14 @@ defmodule Polianka.Session.Server.Delivery do
     case :queue.out(dedup_follow_ups(d.follow_ups)) do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
-        rest = :queue.to_list(q)
+        msg = Msg.ensure_cmd_id(d, msg)
+        rest = Enum.map(:queue.to_list(q), &Msg.ensure_cmd_id(d, &1))
         d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
         d = Msg.inflight_add(d, [msg | rest])
         Persist.write_state(d, :working)
 
         d =
-          case H.request(d.conn, send_req(d, msg)) do
+          case H.send(d, msg) do
             {:ok, id} -> note_send(d, id, msg)
             _ -> d
           end
@@ -250,7 +227,7 @@ defmodule Polianka.Session.Server.Delivery do
         d
 
       st ->
-        H.cast(d.conn, %{req: "cancel_soft_interrupts", session_id: d.jsid, client_ids: Enum.map(st, &elem(&1, 0))})
+        H.cancel_queued(d, Enum.map(st, &elem(&1, 0)))
         q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(Acks.resend(d, m), q) end)
         queue_update(%{Map.put(d, :steers, []) | follow_ups: q})
     end

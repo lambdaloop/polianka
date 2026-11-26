@@ -40,10 +40,13 @@ defmodule Polianka.Access.Envelope do
   defp valid_roots?(roots),
     do: is_list(roots) and Enum.all?(roots, &(is_map(&1) and match?({:ok, _}, ProjectRoots.validate(&1["path"]))))
 
+  @doc "The edge kv row of one topic's settings (one row per topic: topics share the edge db)."
+  def settings_key(topic), do: "topic_settings:" <> topic
+
   @doc "Write both edge caches for `topic` from the settings map `all` and the event `patch`."
   @spec cache(term, String.t(), map, map) :: :ok
   def cache(db, topic, all, patch) do
-    :ok = EdgeStore.kv_put(db, "topic_settings", all)
+    :ok = EdgeStore.kv_put(db, settings_key(topic), Map.get(all, topic, %{}))
     if is_list(patch["project_roots"]), do: ProjectRoots.record(topic, patch["project_roots"])
     :ok
   end

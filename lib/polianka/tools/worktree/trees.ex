@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   Worktree paths, the per-topic tree registry (read from git), owner files, repo resolution and the land lock.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
 
@@ -350,7 +351,8 @@ defmodule Polianka.Tools.Worktree.Trees do
   defp take_lock(lock) do
     case File.mkdir(lock) do
       :ok ->
-        Polianka.Persist.write_plain(
+        Raw.write(
+          :export,
           Path.join(lock, "owner"),
           "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"
         )

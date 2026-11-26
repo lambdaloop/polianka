@@ -8,6 +8,7 @@ defmodule Polianka.Topic.TablesParity do
   one tick in 20, in its own supervised task (`Polianka.Tasks`), and only for topics up to 20000 events.
   """
   alias Polianka.{Counters, Projection, Topic}
+  alias Polianka.Persist.Raw
   alias Polianka.Topic.Tables
 
   @every 20
@@ -69,7 +70,7 @@ defmodule Polianka.Topic.TablesParity do
     path = Path.join(Polianka.Config.get(:parity_dir), "tables.jsonl")
     File.mkdir_p!(Path.dirname(path))
     line = JSON.encode!(%{"topic" => r.topic, "seq" => r.seq, "events" => r.events, "tables" => r.diffs}) <> "\n"
-    Polianka.Persist.append!(path, [line])
+    Raw.append!(:log, path, [line])
   end
 
   defp stored(topic, upto) do

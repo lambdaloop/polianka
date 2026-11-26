@@ -8,6 +8,8 @@ defmodule Polianka.Root.AuditScan do
   Pure parts: `parse_status/1`, `fresh/2`, `unauthorized/2`, `suspects/2`, `ask/5`. `scan/1` does the git
   work; it runs in a task (`Root.Server` never waits on git), serialized per repo with `:global.trans`.
   """
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Root.{Audit, Text}
   alias Polianka.Worktrees.Git
@@ -131,7 +133,7 @@ defmodule Polianka.Root.AuditScan do
 
     abs = Path.join(o.repo, rel)
     File.mkdir_p(Path.dirname(abs))
-    Polianka.Persist.write_plain(abs, patch)
+    Raw.write(:export, abs, patch)
     rel
   end
 

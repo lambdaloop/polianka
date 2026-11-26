@@ -1,16 +1,25 @@
 defmodule PoliankaWeb.HubSettings do
   @moduledoc """
-  Hub-wide web settings that are not derived from the event log (TS hub `meta` keys): session model
-  defaults, account overrides, web prefs. One JSON file `<data_dir>/web_settings.json` (mode 0600),
-  written atomically under a `:global` lock. Reads are a file read (small, a few KB).
+  Hub-wide web state that is not derived from the event log (TS hub `meta` keys): session model defaults, account
+  overrides, seen markers, web prefs. A free-keyed map, so it is not a typed config key: the typed settings go through
+  `Polianka.Config.write_user/2` (the settings page rows). This map is the Persist kind `:hub_settings` (one row in
+  `edge_state.db`, written under a `:global` lock). It no longer owns a file: the first read of a hub that still has
+  `<data_dir>/web_settings.json` moves it into the row (Persist renames the file to `.migrated-<date>`). A legacy file
+  that does not decode is kept aside and the `.last-good` copy it left is used instead.
   """
+  alias Polianka.Persist.Raw
 
+  require Logger
+  alias Polianka.Persist
+  alias Polianka.Persist.Db
+
+  @kind :hub_settings
+
+  @doc "The key of the Persist row: the path of the file the map used to live in."
   def path do
     Polianka.Config.module_opts(__MODULE__)[:path] ||
       Path.join(Polianka.Config.get(:data_dir), "web_settings.json")
   end
-
-  require Logger
 
   @spec all() :: map
   def all do
@@ -20,14 +29,22 @@ defmodule PoliankaWeb.HubSettings do
     end
   end
 
-  # A missing file is an empty settings map; an unreadable or undecodable file is an error (never `%{}`,
-  # which the next write would persist over every other setting).
+  # No row and no legacy file is an empty settings map; an unreadable store or an undecodable legacy file is an
+  # error (never `%{}`, which the next write would persist over every other setting).
   defp load(p) do
+    case Db.get(@kind, p) do
+      {:ok, _} -> {:ok, Persist.get(@kind, p)}
+      :none -> load_legacy(p)
+      {:error, why} -> {:error, {:read, why}}
+    end
+  end
+
+  defp load_legacy(p) do
     case File.read(p) do
       {:ok, b} ->
-        case JSON.decode(b) do
-          {:ok, %{} = m} -> {:ok, m}
-          other -> {:error, {:decode, other}}
+        case Persist.decode_json_map(b) do
+          {:ok, _} -> {:ok, Persist.get(@kind, p)}
+          :error -> {:error, {:decode, b}}
         end
 
       {:error, :enoent} ->
@@ -41,25 +58,27 @@ defmodule PoliankaWeb.HubSettings do
   defp good_path, do: path() <> ".last-good"
 
   defp last_good do
-    case load(good_path()) do
-      {:ok, m} -> m
+    with {:ok, b} <- File.read(good_path()), {:ok, m} <- Persist.decode_json_map(b) do
+      m
+    else
       _ -> %{}
     end
   end
 
-  # Corrupt current file: move it aside (kept for inspection) and continue from the last good copy.
+  # Corrupt legacy file: move it aside (kept for inspection) and continue from the last good copy.
   # With no last good copy, refuse to write (raise) rather than wipe every setting.
   defp recover!(p, why) do
     aside = p <> ".corrupt-#{System.os_time(:second)}"
     Logger.error("HubSettings: #{p} unusable (#{inspect(why)}); keeping it as #{aside}")
 
-    case load(good_path()) do
-      {:ok, m} when map_size(m) > 0 ->
-        Polianka.Persist.rename(p, aside)
+    case last_good() do
+      m when map_size(m) > 0 ->
+        :ok = Persist.put(@kind, p, m)
+        Raw.rename(:quarantine, p, aside)
         m
 
       _ ->
-        File.cp(p, aside)
+        Raw.copy(:quarantine, p, aside)
         raise "HubSettings: #{p} is unusable (#{inspect(why)}) and there is no last good copy; fix or remove it"
     end
   end
@@ -82,12 +101,11 @@ defmodule PoliankaWeb.HubSettings do
 
       v = fun.(Map.get(m, key, default))
       m = if v == nil, do: Map.delete(m, key), else: Map.put(m, key, v)
-      File.mkdir_p!(Path.dirname(p))
-      Polianka.Persist.write_file!(p, JSON.encode!(m))
-      File.chmod(p, 0o600)
-      File.cp(p, good_path())
-      File.chmod(good_path(), 0o600)
-      v
+
+      case Persist.put(@kind, p, m) do
+        :ok -> v
+        {:error, e} -> raise "HubSettings: #{p} not written: #{inspect(e)}"
+      end
     end)
   end
 end

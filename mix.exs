@@ -22,7 +22,8 @@ defmodule Polianka.MixProject do
         "test.upgrade": &upgrade_alias/1,
         "upgrade.capture": &capture_alias/1,
         "parity.full": &parity_full_alias/1,
-        "replay.check": &replay_alias/1
+        "replay.check": &replay_alias/1,
+        "read.bench": &read_bench_alias/1
       ],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
@@ -35,7 +36,7 @@ defmodule Polianka.MixProject do
   end
 
   def cli do
-    [preferred_envs: [test: :test, lint: :test, "replay.check": :test]]
+    [preferred_envs: [test: :test, lint: :test, "replay.check": :test, "read.bench": :test]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
@@ -110,6 +111,19 @@ defmodule Polianka.MixProject do
     {opts, rest, _} = OptionParser.parse(args, strict: [dir: :string])
     if opts[:dir], do: System.put_env("POLIANKA_REPLAY_DIR", opts[:dir])
     Mix.Task.run("test", ["test/replay/replay_test.exs", "--include", "replay"] ++ rest)
+  end
+
+  # Read-model measurement on a COPY of core.db: folds the biggest topics into the tables, checks parity of every
+  # table (TablesParity.report) and prints node read p99 plus page-key times to DIR/page_cache_replay.json.
+  # `mix read.bench --db COPY_DIR [--out DIR]`; refuses the live data dir (POLIANKA_DATA or var/data).
+  defp read_bench_alias(args) do
+    {opts, rest, _} = OptionParser.parse(args, strict: [db: :string, out: :string])
+    db = Path.expand(opts[:db] || Mix.raise("read.bench needs --db DIR (a copy of the data dir holding core.db)"))
+    live = [System.get_env("POLIANKA_DATA"), "var/data"] |> Enum.filter(& &1) |> Enum.map(&Path.expand/1)
+    if db in live, do: Mix.raise("read.bench refuses the live data dir #{db}; pass a copy")
+    System.put_env("POLIANKA_REPLAY_DIR", db)
+    System.put_env("PAGE_CACHE_OUT", Path.expand(opts[:out] || System.tmp_dir!()))
+    Mix.Task.run("test", ["test/bench/page_cache_replay_test.exs", "--include", "replay"] ++ rest)
   end
 
   defp upgrade_alias(args), do: Mix.Task.run("test", ["test/upgrade", "--include", "upgrade"] ++ args)

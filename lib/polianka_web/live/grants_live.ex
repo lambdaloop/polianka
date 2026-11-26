@@ -2,7 +2,8 @@ defmodule PoliankaWeb.GrantsLive do
   @moduledoc "/t/:tid/grants: open and past grants with revoke (hub grants page, row 18)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true

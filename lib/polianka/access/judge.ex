@@ -12,7 +12,8 @@ defmodule Polianka.Access.Judge do
 
   @doc """
   The record to judge a session's request against: its running record (`effective_access`, what the
-  sandbox enforces) when the row has one, else the record of its declared access.
+  sandbox enforces) when the row has one, else `Polianka.Access.Policy.effective_map/2` of its declared
+  access (`Access.of_row/1` derives it there).
   """
   def running(row, declared \\ nil) do
     row = if declared, do: Map.put(row, "access", declared), else: row

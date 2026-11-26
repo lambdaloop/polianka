@@ -123,6 +123,30 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
 
   defp ns(store, topic), do: for(e <- elem(EventStore.read(store, topic, 0, 1000), 1), do: e["payload"]["n"])
 
+  # ---------------------------------------------------------------- grant restore (spec 13)
+
+  test "welcome carries core's standing grants (fold of grant.changed), revoked stay revoked", ctx do
+    gp = fn gid, cls ->
+      %{"op" => "created", "grant" => gid, "class" => cls, "scope" => %{"topic" => "tg", "pattern" => "p"}}
+    end
+
+    {:ok, _} =
+      EventStore.append(ctx.store, "tg", [
+        %{"type" => "grant.changed", "payload" => gp.("g1", "jobs")},
+        %{"type" => "grant.changed", "payload" => gp.("g2", "jobs")},
+        %{"type" => "grant.changed", "payload" => %{"op" => "revoked", "grant" => "g2"}}
+      ])
+
+    {:ok, _} = Core.start_link(name: :core_grants, store: ctx.store)
+    assert {:ok, %{grants: rows}} = Core.register("edge1", self(), :core_grants)
+    by = Map.new(rows, &{&1["id"], &1})
+    assert by["g1"]["state"] == "open" and by["g2"]["state"] == "revoked"
+
+    path = Path.join(ctx.dir, "broker_grants.json")
+    g = Polianka.Broker.Grants.restore(rows, path)
+    assert g["g1"]["state"] == "open" and g["g1"]["topic"] == "tg" and g["g2"]["state"] == "revoked"
+  end
+
   # ---------------------------------------------------------------- B2
 
   for mode <- [:starting, :timeout] do

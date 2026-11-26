@@ -3,6 +3,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   on_mount {PoliankaWeb.ConfigSection, :topic}
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.{ConfigRows, SessionModels}
   alias PoliankaWeb.HomeLive.Pages
 
@@ -198,14 +199,14 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def unsupervised(rows, _now \\ DateTime.utc_now()) do
     for r <- List.wrap(rows),
         is_map(r),
-        to_string(Pages.g(r, :state)) == "open",
-        to_string(Pages.g(r, :d12_class)) in ~w(topic_action project_action),
-        "*" in List.wrap((Pages.g(r, :scope) || %{})["actions"]),
+        to_string(Data.g(r, :state)) == "open",
+        to_string(Data.g(r, :d12_class)) in ~w(topic_action project_action),
+        "*" in List.wrap((Data.g(r, :scope) || %{})["actions"]),
         into: [] do
       %{
-        policy: Pages.g(r, :policy_id),
-        until: expiry_text(Pages.g(r, :expires_at)),
-        created_at: to_string(Pages.g(r, :created_at))
+        policy: Data.g(r, :policy_id),
+        until: expiry_text(Data.g(r, :expires_at)),
+        created_at: to_string(Data.g(r, :created_at))
       }
     end
     |> Enum.sort_by(& &1.created_at, :desc)
@@ -260,7 +261,10 @@ defmodule PoliankaWeb.TopicSettingsLive do
       access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
       roots: Polianka.ProjectRoots.paths(set),
       root_hints:
-        Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) --
+        Polianka.ProjectRoots.suggestion(
+          Data.g(assigns.row || %{}, :name),
+          Data.g(assigns.row || %{}, :folder)
+        ) --
           Polianka.ProjectRoots.paths(set)
     )
   end

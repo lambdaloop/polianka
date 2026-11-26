@@ -21,6 +21,7 @@ defmodule Polianka.EventStore.Segments do
       `compact_days/2` (verified by row count and first/last rowid before the minute files go)
   """
   alias Polianka.EventStore
+  alias Polianka.Persist.Raw
   require Logger
   alias Polianka.EventStore.{Fsync, Reader, Sql}
 
@@ -112,7 +113,7 @@ defmodule Polianka.EventStore.Segments do
       end
     end
 
-    case Fsync.write_atomic(file, EventStore.zstd(body), verify) do
+    case Raw.write_atomic(:eventlog, file, EventStore.zstd(body), verify) do
       :ok -> {:ok, last, file}
       e -> e
     end
@@ -321,7 +322,7 @@ defmodule Polianka.EventStore.Segments do
     n = length(rows)
     body = Enum.map(rows, &[JSON.encode!(&1), ?\n])
 
-    case Fsync.write_atomic(file, EventStore.zstd(body), &verify_day(&1, n, first, last)) do
+    case Raw.write_atomic(:eventlog, file, EventStore.zstd(body), &verify_day(&1, n, first, last)) do
       :ok -> {:ok, n, %{path: Path.basename(file)}}
       e -> e
     end

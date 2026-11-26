@@ -12,6 +12,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Handoff
+  alias Polianka.Harness.H
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
@@ -216,7 +217,7 @@ defmodule Polianka.Edge.Runtime.Answers do
       kick = Handoff.kickoff(s["name"] || sid, sid, k, note)
 
       Runtime.run(st, fn ->
-        m.request(sid, %{req: "clear"})
+        m.request(sid, H.clear())
         m.send_message(sid, kick)
       end)
     end

@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   """
 
   alias Polianka.Access.GitDirs
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Dirty
@@ -140,7 +141,7 @@ defmodule Polianka.Tools.Worktree.Changes do
     tmp = Path.join(System.tmp_dir!(), "pk-wt-index-#{System.unique_integer([:positive])}")
 
     try do
-      if File.exists?(idx), do: File.cp!(idx, tmp)
+      if File.exists?(idx), do: Raw.copy!(:scratch, idx, tmp)
       env = [{"GIT_INDEX_FILE", tmp}]
 
       case Git.run(w["path"], ["add", "-A"], env: env, timeout: 120_000) do
@@ -182,7 +183,7 @@ defmodule Polianka.Tools.Worktree.Changes do
     else
       out = Path.join([Trees.dev(ctx), "sessions", to_string(w["owner"] || "root"), "wt-#{w["name"]}.diff"])
       File.mkdir_p!(Path.dirname(out))
-      Polianka.Persist.write_plain!(out, text)
+      Raw.write!(:export, out, text)
 
       %{
         text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n",
@@ -233,14 +234,15 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   # hub_worktree list: the derived trees; present = the folder exists; dirty = the cached untracked-file scan
   # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
+  # First-layout trees (`pe/` branches under `var/worktrees`) follow, read-only, as old_layout.
   @doc false
   def list(ctx) do
-    Enum.flat_map(Trees.scan(ctx), fn {_repo, rows, _all} ->
+    Enum.flat_map(Trees.scan(ctx), fn {repo, rows, all} ->
       Enum.map(rows, fn w ->
         p = File.exists?(w["path"])
         w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
         Map.put(w, "state", State.state_of(w))
-      end)
+      end) ++ State.old_layout(repo, all)
     end)
   end
 
