@@ -25,7 +25,10 @@ defmodule Polianka.Topic.Cell.Idle do
   @impl true
   def init(opts) do
     Process.send_after(self(), :tick, timings().tick)
-    {:ok, %{topic: Keyword.fetch!(opts, :topic), cell: parent(), last: nil, idle_ms: 0}}
+    topic = Keyword.fetch!(opts, :topic)
+    # a server that ends normally (stopped by a caller) ends the cell too: nothing is left to serve
+    if pid = Polianka.Topic.whereis(topic), do: Process.monitor(pid)
+    {:ok, %{topic: topic, cell: parent(), last: nil, idle_ms: 0}}
   end
 
   defp parent, do: List.first(Process.get(:"$ancestors", []))
@@ -35,6 +38,12 @@ defmodule Polianka.Topic.Cell.Idle do
     t = timings()
     Process.send_after(self(), :tick, t.tick)
     {:noreply, tick(st, t)}
+  end
+
+  def handle_info({:DOWN, _, :process, _, why}, st) when why in [:normal, :shutdown] do
+    cell = st.cell
+    Task.start(fn -> DynamicSupervisor.terminate_child(Polianka.Topics, cell) end)
+    {:noreply, st}
   end
 
   def handle_info(_, st), do: {:noreply, st}

@@ -55,4 +55,47 @@ defmodule Polianka.Topic.CellTest do
     assert System.monotonic_time(:millisecond) - t0 < 1_000
     assert Topic.whereis(b) == sb and cell_of(sb) == cb and cell_of(Topic.whereis(a)) == ca
   end
+
+  test "the command queue is a cell child: a server crash keeps its pid, a cell stop removes it" do
+    t = "cell_q#{System.unique_integer([:positive])}"
+    {:ok, server} = Topic.ensure_started(t)
+    q = Polianka.Commands.Queue.whereis(t)
+    assert is_pid(q)
+    assert Enum.any?(Supervisor.which_children(cell_of(server)), fn {_, p, _, _} -> p == q end)
+    Process.exit(server, :kill)
+    eventually(fn -> Topic.whereis(t) not in [nil, server] end)
+    assert Polianka.Commands.Queue.whereis(t) == q
+    :ok = GenServer.stop(Topic.whereis(t))
+    eventually(fn -> Polianka.Commands.Queue.whereis(t) == nil end)
+  end
+
+  test "one cell blocked for 2 s does not slow the 29 others (I11: p99 under 300 ms)" do
+    n = System.unique_integer([:positive])
+    tids = for i <- 1..30, do: "cell_l#{n}_#{i}"
+    for t <- tids, do: {:ok, _} = Topic.ensure_started(t)
+    [slow | rest] = tids
+    slow_pid = Topic.whereis(slow)
+    # a fold that takes 2 s inside the slow server
+    Task.start(fn -> :sys.replace_state(slow_pid, fn st -> Process.sleep(2_000) && st end, 5_000) end)
+    Process.sleep(50)
+
+    t_end = System.monotonic_time(:millisecond) + 1_800
+
+    lat =
+      Stream.repeatedly(fn ->
+        t0 = System.monotonic_time(:microsecond)
+        for t <- rest, do: {:ok, _} = Topic.append(t, [%{"type" => "report.updated", "payload" => %{"n" => 1}}])
+        (System.monotonic_time(:microsecond) - t0) / 1000 / length(rest)
+      end)
+      |> Enum.take_while(fn _ -> System.monotonic_time(:millisecond) < t_end end)
+      |> Enum.sort()
+
+    assert length(lat) > 3
+    p99 = Enum.at(lat, min(length(lat) - 1, trunc(length(lat) * 0.99)))
+    IO.puts("slow cell blocked 2 s: other cells append p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29")
+    assert p99 < 300
+    # the slow one answers again afterwards and is the same pid
+    assert {:ok, _} = Topic.info(slow)
+    assert Topic.whereis(slow) == slow_pid
+  end
 end

@@ -94,13 +94,29 @@ defmodule Polianka.Topic do
         else
           spec = {Polianka.Topic.Cell, Keyword.put(opts, :topic, topic)}
 
-          case DynamicSupervisor.start_child(Polianka.Topics, spec) do
-            {:ok, _sup} -> wait_registered(topic, 50)
-            {:error, {:already_started, _}} -> wait_registered(topic, 50)
-            {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, pid}}}} -> {:ok, pid}
-            {:error, e} -> {:error, e}
-          end
+          start_cell(topic, spec, 50)
         end
+    end
+  end
+
+  defp start_cell(topic, spec, tries) do
+    case DynamicSupervisor.start_child(Polianka.Topics, spec) do
+      {:ok, _sup} ->
+        wait_registered(topic, 50)
+
+      {:error, {:already_started, _}} ->
+        wait_registered(topic, 50)
+
+      # an old cell of this topic is still ending (its queue named the conflict): try again once it is gone
+      {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, _}}}} when tries > 0 ->
+        Process.sleep(10)
+        if pid = whereis(topic), do: {:ok, pid}, else: start_cell(topic, spec, tries - 1)
+
+      {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, _}}}} ->
+        wait_registered(topic, 0)
+
+      {:error, e} ->
+        {:error, e}
     end
   end
 
