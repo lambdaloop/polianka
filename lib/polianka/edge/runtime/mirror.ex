@@ -3,25 +3,26 @@ defmodule Polianka.Edge.Runtime.Mirror do
   ETS mirror of session rows and in-flight counters that fast-lane callers read
   """
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime
+  alias Polianka.Edge.{Router, Runtime}
   alias Polianka.Edge.Runtime.{Answers, Cmd, Launch, Rpc, Sessions}
   alias Polianka.Edge.SessionTable
 
-  # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name
-  # finds it
+  # one table per edge node (owned by its Node.Env), named after the instance, so a caller holding the name, the
+  # node pid or a topic edge pid finds it
   @doc false
   # credo:disable-for-next-line
-  def mirror_table(pid) when is_pid(pid), do: :"edge mirror #{inspect(pid)}"
+  def mirror_table(inst) when is_atom(inst), do: :"edge mirror #{inst}"
 
   @doc false
-  def mirror_for(server) when is_pid(server), do: mirror_table(server)
-  def mirror_for(server) when is_atom(server) and not is_nil(server) do
-    case Process.whereis(server) do
-      pid when is_pid(pid) -> mirror_table(pid)
+  def mirror_for(server) do
+    with inst when not is_nil(inst) <- Router.inst(server),
+         tab = mirror_table(inst),
+         ref when ref != :undefined <- :ets.whereis(tab) do
+      tab
+    else
       _ -> nil
     end
   end
-  def mirror_for(_server), do: nil
 
   @doc false
   def mget(tab, key) do
@@ -40,19 +41,20 @@ defmodule Polianka.Edge.Runtime.Mirror do
   @doc "Every session row as `%{sid => row}`."
   def rows(st), do: SessionTable.all(st.stab)
 
-  # opts, runtimes and autonomy: what a fast-lane caller needs besides the session row
-  @doc false
-  def mirror_base(st) do
-    mput(st.mirror, :base, %{o: st.o, autonomy: st.autonomy})
-    st
-  end
+  @doc "The session rows of this topic edge's topic."
+  def trows(st), do: SessionTable.sessions(st.stab, st.topic)
 
-  # Commands queued in this process's mailbox per session (:any for commands without one). A message takes the
-  # fast lane only when nothing is queued for its session, so sends to one session keep their order.
+  # the mirror's `:base` (opts and autonomy for a fast-lane caller) is owned by `Node.Env`: nothing to do here
   @doc false
-  def inflight(nil, _cmd, _dir), do: :ok
-  def inflight(tab, cmd, dir) when is_map(cmd) do
-    key = {:inflight, sid(cmd) || :any}
+  def mirror_base(st), do: st
+
+  # Commands queued in a topic edge's mailbox per session (`{:any, topic}` for commands without one). A message takes
+  # the fast lane only when nothing is queued for its session or its topic, so sends to one session keep their order.
+  @doc false
+  def inflight(tab, cmd, dir, topic \\ "")
+  def inflight(nil, _cmd, _dir, _topic), do: :ok
+  def inflight(tab, cmd, dir, topic) when is_map(cmd) do
+    key = {:inflight, sid(cmd) || {:any, topic}}
     try do
       if dir == :inc,
         do: :ets.update_counter(tab, key, {2, 1}, {key, 0}),
@@ -62,7 +64,7 @@ defmodule Polianka.Edge.Runtime.Mirror do
     end
     :ok
   end
-  def inflight(_tab, _cmd, _dir), do: :ok
+  def inflight(_tab, _cmd, _dir, _topic), do: :ok
 
   @doc false
   def inflight_count(tab, sid), do: mget(tab, {:inflight, sid}) || 0
@@ -71,8 +73,9 @@ defmodule Polianka.Edge.Runtime.Mirror do
   def fast_message(server, cmd) when is_map(cmd) do
     with true <- Runtime.message_cmd?(cmd),
          sid when is_binary(sid) <- sid(cmd),
-         pid when is_pid(pid) <- if(is_pid(server), do: server, else: Process.whereis(server)),
-         {:ok, st} <- fast_state(mirror_table(pid), sid, pid) do
+         inst when not is_nil(inst) <- Router.inst(server),
+         tab when not is_nil(tab) <- mirror_for(server),
+         {:ok, st} <- fast_state(tab, sid, inst) do
       Cmd.timed(Cmd.cmd_label(cmd), Cmd.cmd_caller(cmd), fn -> fast_deliver(st, sid, cmd) end)
     else
       _ -> :miss
@@ -82,15 +85,17 @@ defmodule Polianka.Edge.Runtime.Mirror do
   def fast_message(_server, _cmd), do: :miss
 
   @doc false
-  def fast_state(tab, sid, pid) do
-    stab = SessionTable.table_for(pid)
+  def fast_state(tab, sid, inst) do
+    stab = SessionTable.table_for(inst)
 
     with %{} = row <- SessionTable.get(stab, sid),
          true <- fast_row?(row),
+         topic = row["topic"] || "",
+         edge when is_pid(edge) <- Router.whereis(inst, topic),
          0 <- inflight_count(tab, sid),
-         0 <- inflight_count(tab, :any),
+         0 <- inflight_count(tab, {:any, topic}),
          %{} = base <- mget(tab, :base),
-         st = %{o: base.o, mirror: tab, stab: stab, server: pid, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
+         st = %{o: base.o, mirror: tab, stab: stab, server: edge, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new(), topic: topic, inst: inst},
          false <- Sessions.held?(st, sid) do
       {:ok, st}
     else

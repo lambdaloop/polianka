@@ -14,7 +14,6 @@ defmodule Polianka.Edge.Runtime.Roots do
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Commands
-  alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.Slow
   alias Polianka.Edge.Tick
@@ -33,9 +32,6 @@ defmodule Polianka.Edge.Runtime.Roots do
   @call_ms 5_000
   @live ~w(starting live)
   @root_start_ms 30_000
-
-  @doc false
-  def start_root_tick(o), do: Tick.Server.start(self(), :root_watch, Keyword.get(List.wrap(o), :root_watch_ms, 30_000))
 
   @doc false
   def manager_of(st, topic),
@@ -187,6 +183,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     start = st.o[:root_start] || (&root_start_unlinked/1)
     root_dir = Path.join([st.root, "roots", topic])
     extra = st.o[:root_opts] || []
+    inst = st.inst
 
     fn ->
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan)
@@ -198,7 +195,7 @@ defmodule Polianka.Edge.Runtime.Roots do
                       send: {Polianka.Edge.Runtime.Roots, :root_nudge, [m]}},
              # G45/C28: reviewer sessions settle through the runtime
              after_turn: {Polianka.Edge.Runtime.Roots, :root_after_turn, [me]}]
-      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: Restarts.root_handler(me),
+      opts = [inst: inst, topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: Restarts.root_handler(me),
               emit: {Polianka.Edge.Runtime.Roots, :root_emit, []},
               extra: {Polianka.Edge.Runtime.Roots, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
       start.(opts)
@@ -228,8 +225,8 @@ defmodule Polianka.Edge.Runtime.Roots do
   def root_start_unlinked(opts) do
     topic = opts[:topic]
     # the root is a (temporary) child of the topic's TopicSup, so it dies with that tree
-    with true <- is_binary(topic) and Router.enabled?(%{"topic" => topic}),
-         {:ok, _} = ok <- TopicEdge.start_child(topic, Polianka.Root.Server.child_spec(opts)) do
+    with true <- is_binary(topic) and is_atom(opts[:inst]) and opts[:inst] != nil,
+         {:ok, _} = ok <- TopicEdge.start_child(opts[:inst], topic, Polianka.Root.Server.child_spec(opts)) do
       ok
     else
       _ -> GenServer.start(Polianka.Root.Server, opts, Keyword.take(opts, [:name]))
@@ -432,7 +429,7 @@ defmodule Polianka.Edge.Runtime.Roots do
       st
     else
       repo = host_repo(st, s)
-      opts = [topic: topic, root: st.root, repo: repo, dev_dir: host_dev_dir(repo, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
+      opts = [inst: st.inst, topic: topic, root: st.root, repo: repo, dev_dir: host_dev_dir(repo, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
       case start_hosts(topic, opts) do
         {:ok, pid} ->
           rows = st.o[:watch_rows]
@@ -473,8 +470,8 @@ defmodule Polianka.Edge.Runtime.Roots do
   # the hosts are a child of the topic's TopicSup (monitored, not linked); a command without a topic keeps them linked
   @doc false
   def start_hosts(topic, opts) do
-    if Router.enabled?(%{"topic" => topic}) do
-      case TopicEdge.start_child(topic, %{id: :hosts, start: {Hosts, :start_link, [opts]}, type: :supervisor}) do
+    if is_atom(opts[:inst]) and opts[:inst] != nil do
+      case TopicEdge.start_child(opts[:inst], topic, %{id: :hosts, start: {Hosts, :start_link, [opts]}, type: :supervisor}) do
         {:ok, pid} -> Process.monitor(pid); {:ok, pid}
         e -> e
       end
@@ -692,7 +689,12 @@ defmodule Polianka.Edge.Runtime.Roots do
   def whereis_session(m, id), do: if(function_exported?(m, :whereis, 1), do: m.whereis(id), else: GenServer.whereis(Polianka.Session.Server.via(id)))
 
   @doc "The topic root server for `topic` on this edge, or nil."
-  def root(server \\ Runtime, topic), do: GenServer.call(server, {:root, topic}, @call_ms)
+  def root(server \\ Runtime, topic) do
+    case TopicEdge.whereis(server, topic) do
+      nil -> nil
+      pid -> GenServer.call(pid, {:root, topic}, @call_ms)
+    end
+  end
 
   @doc false
   def idle?(m, id), do: match?(%{status: :idle}, Answers.safe_info(m, id))
