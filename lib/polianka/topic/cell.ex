@@ -4,7 +4,7 @@ defmodule Polianka.Topic.Cell do
 
       Topic.Cell <topic>
       ├ Commands.Queue    command log consumer (spec "Commands.Dispatch", step 06)
-      ├ Topic.Writer      direct event path: one batching appender per topic (step 21, flag :direct_events)
+      ├ Topic.Writer      direct event path: one batching appender per topic (step 21)
       ├ Topic.Server      projection, tables, tool calls (Topic.Tools is a pure module over the server's state)
       └ Topic.Cell.Idle   idle stop (flag :topic_idle_stop)
 

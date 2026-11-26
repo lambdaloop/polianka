@@ -54,7 +54,7 @@ defmodule Polianka.Application do
       if(roles != [],
         do: [
           Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive,
-          Polianka.Health.Sampler, Polianka.Events.Shadow
+          Polianka.Health.Sampler
         ],
         else: []
       ) ++
