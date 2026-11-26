@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime do
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Lifecycle, Message, Model}
+  alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review}
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
@@ -1222,9 +1222,12 @@ defmodule Polianka.Edge.Runtime do
 
   # G43: a reviewed result (Topic.Server result review) delivers the review text to the owner if live
   defp apply_cmd("review_result", c, st) do
-    a = c["args"] || %{}
-    sent = is_binary(a["deliver"]) and is_binary(a["owner"]) and live?(st, a["owner"]) and (mod(st).send_message(a["owner"], a["deliver"]); true)
-    {ok(%{"result" => a["result"], "fact" => a["fact"], "delivered" => sent}), st}
+    sent =
+      case Review.delivery(c) do
+        {owner, text} -> live?(st, owner) and (mod(st).send_message(owner, text); true)
+        nil -> false
+      end
+    {ok(Review.result_reply(c, sent)), st}
   end
 
   # R40 (TS children.ts reopen): a completed/killed session restarts from its saved state; the
@@ -1265,26 +1268,24 @@ defmodule Polianka.Edge.Runtime do
     a = c["args"] || %{}
     topic = c["topic"] || a["topic"] || get_in(st.sessions, [sid(c), "topic"])
     rows = results_of(st, topic)
-    res = Enum.find(rows, &(is_map(&1) and &1["id"] == (a["result"] || c["result"])))
+    res = Review.find_result(rows, c)
     root = topic_root(st, topic)
     cond do
       not is_binary(topic) -> {err("request_review: topic required"), st}
       res == nil -> {err("unknown_result"), st}
       true ->
         prod = st.sessions[res["node"]] || root || %{}
-        ctx = %{producer_model: prod["model"], producer_name: prod["name"] || res["node"], producer_mode: prod["mode"] || prod["role"],
-                thinking: prod["thinking"], model: a["model"], cands: st.o[:review_models] || [], focus: a["focus"], series: series_of(rows, res)}
+        ctx = Review.context(a, res, prod, st.o[:review_models] || [], series_of(rows, res))
         case Polianka.Review.Reviewer.request(res, ctx) do
           {:error, e} -> {err(e), st}
           {:ok, plan} ->
             rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
             sp = plan.spawn
-            {rep, st} = apply_cmd("spawn", %{"session" => rsid, "topic" => topic, "role" => "reviewer", "name" => sp["name"],
-                                             "parent" => root && root["id"], "model" => plan.model, "spawn" => sp}, st)
+            {rep, st} = apply_cmd("spawn", Review.spawn_cmd(rsid, topic, sp, root, plan.model), st)
             if rep["accepted"] do
-              req_id = c["id"] || c["cmd_id"] || rsid
+              req_id = Review.request_id(c, rsid)
               st = update(st, rsid, %{"review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}})
-              reqs = (res["review_requests"] || []) ++ [Map.merge(plan.request, %{"id" => req_id, "reviewer" => rsid, "at" => Polianka.Root.Text.iso(now())})]
+              reqs = Review.requests(res, plan.request, req_id, rsid, Polianka.Root.Text.iso(now()))
               publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated",
                       %{"result" => res["id"], "patch" => %{"review_requests" => reqs}, "takeaway" => "review requested for #{res["id"]} (#{plan.model})"})
               {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
@@ -1311,22 +1312,17 @@ defmodule Polianka.Edge.Runtime do
 
   # R42 R44 R45 R49: edit_doc / doc_get, revert_commit, watch_ctl, intent_resolve, transcript_pull, subagent_pull
   defp apply_cmd(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"] do
-    sid = get_in(c, ["args", "node"]) || sid(c)
+    sid = Docs.session_id(c, sid(c))
     s = st.sessions[sid]
-    topic = c["topic"] || (s || %{})["topic"]
-    root_cwd = Enum.find_value(Map.values(st.sessions), fn r -> r["topic"] == topic and r["role"] in ["manager", "root"] && r["cwd"] end)
+    topic = Docs.topic(c, s)
+    root_cwd = Docs.root_cwd(st.sessions, topic)
     m = mod(st)
     ctx = %{
-      session: s, repo: st.o[:repo] || root_cwd || (s || %{})["cwd"],
+      session: s, repo: Docs.repo(st.o, root_cwd, s),
       publish: fn sess, type, payload -> publish(st, sess, type, payload) end,
       send: fn id, text -> if live?(st, id), do: m.send_message(id, text) end,
       history: fn id ->
-        if function_exported?(m, :call, 3), do: (case m.call(id, %{req: "get_history"}, 2_000) do
-          {:ok, %{"messages" => ms}} -> {:ok, ms}
-          {:ok, ms} when is_list(ms) -> {:ok, ms}
-          {:ok, o} -> {:ok, List.wrap(o["history"] || o[:messages])}
-          e -> e
-        end), else: {:error, :unsupported}
+        if function_exported?(m, :call, 3), do: Docs.history_reply(m.call(id, %{req: "get_history"}, 2_000)), else: {:error, :unsupported}
       end,
       subagent_pull: fn id, sub, o -> Polianka.Edge.Runtime.JobsFeed.pull(id, sub, o) end,
       watches: topic && Polianka.Edge.Runtime.Hosts.watches_name(topic),
