@@ -6,7 +6,7 @@ defmodule Polianka.Tools.Worktree do
 
   Layout (as in TS): the root folder `root` holds `dev/`; worktrees live in
   `<repo>/dev/worktrees/<name>` (in the repo it belongs to) on branch `polianka/wt/<topic>/<name>`; the trees are read from git
-  (no registry file; an old `worktrees.json` only gives older trees their owner line), merges are logged to
+  (no registry file), merges are logged to
   `merges.jsonl` next to it, and land/merge hold the lock dir `<root>/dev/.land.lock`.
 
   `create` takes a ready spare from `Polianka.Worktrees` (the spare pool; ~0.3 s) when the
@@ -208,7 +208,6 @@ defmodule Polianka.Tools.Worktree do
   @doc false
   def wt_dir(repo), do: Path.join([repo, "dev", "worktrees"])
   defp topic_dir(ctx), do: Path.join([dev(ctx), "topics", ctx.topic])
-  defp legacy_file(ctx), do: Path.join(topic_dir(ctx), "worktrees.json")
   defp branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
 
   @doc """
@@ -216,51 +215,28 @@ defmodule Polianka.Tools.Worktree do
   Repo runs for it, else one `git worktree list`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
   purpose, created) come from each tree's admin folder; `landed` says its branch is merged into main. String keys.
   """
-  def load(ctx) do
-    prefix = "polianka/wt/#{ctx.topic}/"
-    legacy = legacy_entries(ctx)
+  def load(ctx), do: Enum.flat_map(scan(ctx), &elem(&1, 1))
 
-    Enum.flat_map(known_repos(ctx), fn repo ->
+  # per known repo: {repo, owned rows, all trees}. One tree list per repo, shared by load and list.
+  defp scan(ctx) do
+    prefix = "polianka/wt/#{ctx.topic}/"
+
+    for repo <- known_repos(ctx) do
       owners = owner_files(repo)
       merged = merged_branches(repo)
+      all = trees_of(repo)
 
-      for t <- trees_of(repo), String.starts_with?(t.branch || "", prefix) do
-        name = String.replace_prefix(t.branch, prefix, "")
-        info = owner_of(ctx, legacy, name, t.path, Map.get(owners, real(t.path)) || %{})
+      rows =
+        for t <- all, String.starts_with?(t.branch || "", prefix) do
+          name = String.replace_prefix(t.branch, prefix, "")
+          info = Map.get(owners, real(t.path)) || %{}
 
-        %{"name" => name, "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => info["session"],
-          "purpose" => info["purpose"], "created_at" => info["created"], "base_commit" => nil,
-          "landed" => MapSet.member?(merged, t.branch), "prunable" => t.prunable}
-      end
-    end)
-  end
-
-  # a tree made before owner lines has none: give it the owner its old registry entry names, once
-  defp owner_of(ctx, legacy, name, path, info) do
-    e = Map.get(legacy, name)
-
-    if info["session"] == nil and e != nil and real(e["path"] || "") == real(path) do
-      sid = e["owner"] || "unknown"
-      _ = Git.write_owner(path, sid, ctx.topic, %{"purpose" => e["purpose"], "created" => e["created_at"]})
-      %{"session" => sid, "topic" => ctx.topic, "purpose" => e["purpose"], "created" => e["created_at"]}
-    else
-      info
-    end
-  end
-
-  # the old per-topic registry, read only for the owner migration above
-  defp legacy_entries(ctx) do
-    with {:ok, b} <- File.read(legacy_file(ctx)), {:ok, j} <- JSON.decode(b) do
-      list =
-        case j do
-          l when is_list(l) -> l
-          %{"worktrees" => l} when is_list(l) -> l
-          _ -> []
+          %{"name" => name, "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => info["session"],
+            "purpose" => info["purpose"], "created_at" => info["created"], "base_commit" => nil,
+            "landed" => MapSet.member?(merged, t.branch), "prunable" => t.prunable}
         end
 
-      Map.new(list, &{&1["name"], &1})
-    else
-      _ -> %{}
+      {repo, rows, all}
     end
   end
 
@@ -827,14 +803,13 @@ defmodule Polianka.Tools.Worktree do
   # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
   @doc false
   def list(ctx) do
-    own =
-      Enum.map(load(ctx), fn w ->
+    Enum.flat_map(scan(ctx), fn {repo, rows, all} ->
+      Enum.map(rows, fn w ->
         p = File.exists?(w["path"])
         w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
         Map.put(w, "state", State.state_of(w))
-      end)
-
-    own ++ Enum.flat_map(known_repos(ctx), &State.old_layout(&1, trees_of(&1)))
+      end) ++ State.old_layout(repo, all)
+    end)
   end
 
   defp dirty_cached?(path) do

@@ -121,16 +121,14 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert r["k1"]["state"] == "stray"
   end
 
-  test "legacy owner migration runs once: the owner line wins after the first load", %{ctx: ctx, repo: repo} do
+  test "a worktrees.json file is ignored: a tree without an owner line has no owner", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "dev", "worktrees", "old"])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_list/old", path, "HEAD"], cd: repo, env: [])
     file = Path.join([Worktree.root(ctx), "dev", "topics", "t_list", "worktrees.json"])
     File.mkdir_p!(Path.dirname(file))
-    entry = fn owner -> %{"name" => "old", "path" => path, "owner" => owner, "purpose" => "fix", "created_at" => "2026-01-01T00:00:00Z"} end
-    File.write!(file, JSON.encode!(%{"worktrees" => [entry.("s9")]}))
-    assert [%{"owner" => "s9"}] = Worktree.load(ctx)
-    File.write!(file, JSON.encode!(%{"worktrees" => [entry.("s10")]}))
-    assert [%{"owner" => "s9"}] = Worktree.load(ctx)
+    File.write!(file, JSON.encode!(%{"worktrees" => [%{"name" => "old", "path" => path, "owner" => "s9"}]}))
+    assert [%{"owner" => nil}] = Worktree.load(ctx)
+    refute Polianka.Worktrees.Git.owner_info(path)["session"]
   end
 
   test "list stays fast on a fixture repo with many trees (median of 5 under jcode's 3 s auto-background)", %{ctx: ctx, repo: repo} do
