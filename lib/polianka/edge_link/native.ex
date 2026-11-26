@@ -510,21 +510,6 @@ defmodule Polianka.EdgeLink.Native.Cost do
 
   @type t :: %__MODULE__{total: float(), by_model: map(), unpriced: map(), tokens: non_neg_integer(), last: term()}
 
-  @anthropic %{
-    "claude-opus-5-5" => {4, 20, 0.2}, "claude-fable-5-2" => {8, 40, 0.2}, "claude-fable-5-1" => {10, 50, 0.25},
-    "claude-fable-5" => {10, 50, 1}, "claude-opus-5" => {5, 25, 0.5}, "claude-opus-4-8" => {5, 25, 0.5},
-    "claude-opus-4-7" => {5, 25, 0.5}, "claude-opus-4-6" => {5, 25, 0.5}, "claude-opus-4-5" => {5, 25, 0.5},
-    "claude-sonnet-5-5" => {2, 10, 0.1}, "claude-sonnet-5" => {2, 10, 0.2}, "claude-sonnet-4-6" => {3, 15, 0.3},
-    "claude-sonnet-4-5" => {3, 15, 0.3}, "claude-sonnet-4-20250514" => {3, 15, 0.3}, "claude-haiku-5-5" => {0.1, 0.5, 0.01},
-    "claude-haiku-4-5" => {1, 5, 0.1}
-  }
-  @openai %{
-    "gpt-6.1-sol" => {2, 10, 0.1}, "gpt-6-astra" => {10, 50, 1}, "gpt-5.5" => {5, 30, 0.5}, "gpt-5.4" => {2.5, 15, 0.25},
-    "gpt-5.4-mini" => {0.75, 4.5, 0.075}, "gpt-5.4-nano" => {0.2, 1.25, 0.02}, "gpt-5.3-codex" => {1.75, 14, 0.175},
-    "gpt-5.2" => {1.75, 14, 0.175}, "gpt-5.2-codex" => {1.75, 14, 0.175}, "gpt-5.1" => {1.25, 10, 0.125},
-    "gpt-5.1-codex" => {1.25, 10, 0.125}, "gpt-5" => {1.25, 10, 0.125}, "gpt-5-mini" => {0.25, 2, 0.025},
-    "gpt-5-nano" => {0.05, 0.4, 0.005}
-  }
   @multipliers %{"anthropic" => 0.1}
 
   def new, do: %__MODULE__{}
@@ -533,8 +518,12 @@ defmodule Polianka.EdgeLink.Native.Cost do
   def price(provider, model) do
     id = String.replace(to_string(model || ""), ~r/\[1m\]$/, "")
     cond do
-      provider == "anthropic" or String.starts_with?(id, "claude-") -> @anthropic[id]
-      provider == "openai" or String.starts_with?(id, "gpt-") -> @openai[id]
+      provider in ["anthropic", "openai"] or String.starts_with?(id, "claude-") or String.starts_with?(id, "gpt-") ->
+        case Map.get(Polianka.Config.get(:model_prices), id) do
+          [i, o, r] -> {i, o, r}
+          _ -> nil
+        end
+
       true -> nil
     end
   end

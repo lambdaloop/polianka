@@ -22,8 +22,6 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   @live ~w(starting live)
-  # Lili's agreed default for a session started without a model (ledger 2026-11-25 07:15Z: Haiku 5.5 xhigh)
-  @default_model "claude/claude-haiku-5-5"
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -126,7 +124,7 @@ defmodule Polianka.Edge.Runtime.Models do
   def planned_model(st, s) do
     mgr = Launch.legacy_home_layout(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || Launch.edge_home(st)
-    config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
+    config_default_model(user_jcode_home()) || config_default_model(home) || Polianka.Config.get(:default_session_model)
   rescue
     _ -> nil
   end
