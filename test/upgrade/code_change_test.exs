@@ -23,6 +23,15 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # no @vsn before: plain maps with the keys of the vsn 1 State structs
+    Polianka.Config.Loader => %{files: [], stamps: nil, poll_ms: 60_000},
+    Polianka.Worktrees.Dirty => %{running: %{}},
+    Polianka.Compaction => %{o: [], task: nil},
+    Polianka.Growth => %{o: [], task: nil},
+    Polianka.Drill => %{o: [], task: nil},
+    Polianka.Health.Sampler => %{opts: [], over: %{}},
+    Polianka.Health.Alive => %{path: "/tmp/last_alive", every: 30_000},
+    Polianka.GitLock => %{ops: %{}, mons: %{}, recovering: %{}},
     # v2: a plain map with the keys of the v3 State struct (fenced_by only existed once fenced)
     Polianka.EventStore => %{vsn: 2, name: :s, path: "/tmp/x.db", dir: "/tmp", phase: :ready, pending: [], fenced: false, db: nil, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok, seg: %{last: 0, task: nil, waiters: []}, backup: nil, backup_day: nil, pool: nil},
     # v1: plain maps with the keys of the v2 State structs

@@ -2,6 +2,15 @@ defmodule Polianka.Config.Loader do
   @moduledoc "Loads the config files at boot and reloads them when an mtime changes (5 s poll, works on network file systems)."
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:poll_ms]
+    defstruct [:files, :stamps, :poll_ms]
+  end
+
   @poll_ms 5_000
 
   @doc "Start the loader. `name: nil` leaves it unregistered (tests)."
@@ -13,9 +22,15 @@ defmodule Polianka.Config.Loader do
   end
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     files = Keyword.get(opts, :files)
-    st = %{files: files, stamps: nil, poll_ms: Keyword.get(opts, :poll_ms, @poll_ms)}
+    st = %State{files: files, stamps: nil, poll_ms: Keyword.get(opts, :poll_ms, @poll_ms)}
     {:ok, check(st, true), {:continue, :schedule}}
   end
 

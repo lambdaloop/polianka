@@ -3,6 +3,9 @@ Polianka.Actions.Server vsn=3 fields=cards,deps,dev_dir,file,grant_uses,handoff_
 Polianka.Broker vsn=2 fields=approving,create_grant,deliver,dir,emit,exec,grants,home,recs,roots,tasks,timeout_ms
 Polianka.BuildSlots.Pool vsn=2 fields=leases,slots,vsn,waiting
 Polianka.Commands.Queue vsn=3 fields=cell,done,items,released,running,timer,topic
+Polianka.Compaction vsn=1 fields=o,task
+Polianka.Config.Loader vsn=1 fields=files,poll_ms,stamps
+Polianka.Drill vsn=1 fields=o,task
 Polianka.Edge.Node.Env vsn=1 fields=-
 Polianka.Edge.Node.Tick vsn=1 fields=-
 Polianka.Edge.SessionTable vsn=1 fields=-
@@ -18,6 +21,10 @@ Polianka.EventStore vsn=3 fields=backup,backup_day,backup_hour,backup_hours,back
 Polianka.EventStore.BlobMirror vsn=2 fields=done,dst,every,src,task,vsn,waiters
 Polianka.EventStore.Watch vsn=2 fields=every,misses,store,timeout,wedged
 Polianka.ExportView vsn=2 fields=again,debounce,dir,rows,running,timers,vsn
+Polianka.GitLock vsn=1 fields=mons,ops,recovering
+Polianka.Growth vsn=1 fields=o,task
+Polianka.Health.Alive vsn=1 fields=every,path
+Polianka.Health.Sampler vsn=1 fields=opts,over
 Polianka.Jcode.Conn vsn=2 fields=-
 Polianka.Jobs vsn=2 fields=emit,env,home,jobs,jsid,live,msg_seen,msg_sent,node,now,on_rows,prints,reconciled_at,resolve,resync_ms,tail_ms,tmp
 Polianka.Persist.Db vsn=2 fields=db,pending,tables,timer
@@ -31,3 +38,4 @@ Polianka.Topic.Server vsn=5 fields=audit_next,audit_tasks,commands,deleted,host,
 Polianka.Topic.Writer vsn=2 fields=nowait,owners,topic,vsn
 Polianka.Watches.Hub vsn=4 fields=armed,carryover,cfg,dsup,guards,hub_down,hub_up_at,hub_was_live,inflight,lag_until,lag_why,last_tick,name,persisted,restarts,slots,store,wake_buf,wakes
 Polianka.Watches.Watch vsn=3 fields=cfg,first,good_scope,hub,last,probe,scope,tref,w,waiters
+Polianka.Worktrees.Dirty vsn=1 fields=running
