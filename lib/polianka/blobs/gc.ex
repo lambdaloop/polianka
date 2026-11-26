@@ -48,17 +48,7 @@ defmodule Polianka.Blobs.Gc do
           now - t >= min_age
       end)
 
-    why = fn %{sha: s} = f ->
-      r =
-        cond do
-          MapSet.member?(refs, s) -> :referenced
-          MapSet.member?(pins, s) -> :pinned
-          MapSet.member?(derived, s) -> :derived
-          true -> :young
-        end
-
-      Map.put(f, :kept, r)
-    end
+    why = fn f -> Map.put(f, :kept, kept_reason(f, refs, pins, derived)) end
 
     moved = if apply?(opts), do: Enum.flat_map(cands, &trash(dir, &1, now, opts)), else: []
 
@@ -71,6 +61,15 @@ defmodule Polianka.Blobs.Gc do
       kept: kept |> Enum.map(why) |> Enum.frequencies_by(& &1.kept),
       trashed: moved
     }
+  end
+
+  defp kept_reason(%{sha: s}, refs, pins, derived) do
+    cond do
+      MapSet.member?(refs, s) -> :referenced
+      MapSet.member?(pins, s) -> :pinned
+      MapSet.member?(derived, s) -> :derived
+      true -> :young
+    end
   end
 
   defp list(dir) do

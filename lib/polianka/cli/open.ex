@@ -118,46 +118,45 @@ defmodule Polianka.CLI.Open do
 
       true ->
         case find(api, slug, cwd, opts) do
-          {:ok, %{"topic" => topic} = mgr} when is_binary(topic) ->
-            # now: the TUI has quit, so nothing waits: turns are interrupted and every process of the topic is killed
-            c = %{
-              "op" => "close_topic",
-              "topic" => topic,
-              "now" => true,
-              "args" => %{"topic" => topic, "now" => true},
-              "actor" => "lili",
-              "via" => "cli"
-            }
-
-            case api.handle(c) do
-              %{"accepted" => false} = r ->
-                {:error, "polianka: could not close topic: #{r["error"]}"}
-
-              %{"closed" => [_ | _] = q} = r ->
-                left = if r["left_procs"] in [nil, 0], do: "", else: "; #{r["left_procs"]} process(es) still running"
-
-                {:print,
-                 "closed topic #{slug || display(api, mgr)}: #{length(q)} session(s) stopped#{left}; open it again to resume them on the current jcode build"}
-
-              %{"queued" => [_ | _] = q} ->
-                {:print,
-                 "closing topic #{slug || display(api, mgr)}: #{length(q)} session(s) stop when their turn ends; open it again to resume them on the current jcode build"}
-
-              _ ->
-                {:print, "topic #{slug || display(api, mgr)} has no live session"}
-            end
-
-          {:error, _} = e ->
-            e
-
-          _ ->
-            {:error, "polianka: no topic in #{cwd} to close"}
+          {:ok, %{"topic" => topic} = mgr} when is_binary(topic) -> close_topic(api, slug, topic, mgr)
+          {:error, _} = e -> e
+          _ -> {:error, "polianka: no topic in #{cwd} to close"}
         end
     end
   rescue
     e -> {:error, "polianka: " <> Exception.message(e)}
   catch
     :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
+  end
+
+  defp close_topic(api, slug, topic, mgr) do
+    # now: the TUI has quit, so nothing waits: turns are interrupted and every process of the topic is killed
+    c = %{
+      "op" => "close_topic",
+      "topic" => topic,
+      "now" => true,
+      "args" => %{"topic" => topic, "now" => true},
+      "actor" => "lili",
+      "via" => "cli"
+    }
+
+    case api.handle(c) do
+      %{"accepted" => false} = r ->
+        {:error, "polianka: could not close topic: #{r["error"]}"}
+
+      %{"closed" => [_ | _] = q} = r ->
+        left = if r["left_procs"] in [nil, 0], do: "", else: "; #{r["left_procs"]} process(es) still running"
+
+        {:print,
+         "closed topic #{slug || display(api, mgr)}: #{length(q)} session(s) stopped#{left}; open it again to resume them on the current jcode build"}
+
+      %{"queued" => [_ | _] = q} ->
+        {:print,
+         "closing topic #{slug || display(api, mgr)}: #{length(q)} session(s) stop when their turn ends; open it again to resume them on the current jcode build"}
+
+      _ ->
+        {:print, "topic #{slug || display(api, mgr)} has no live session"}
+    end
   end
 
   @doc "CLI verb: `{:exec, argv}` or `{:error, msg}`."
