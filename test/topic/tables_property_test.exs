@@ -35,6 +35,49 @@ defmodule Polianka.Topic.TablesPropertyTest do
     end
   end
 
+  test "a read racing with replace writes (put then delete) never sees both the old and the new row" do
+    topic = "t_torn_rep_#{System.unique_integer([:positive])}"
+    Tables.rebuild(topic, [{"inbox_items", 0, %{"id" => 0}}], 0)
+    parent = self()
+
+    w =
+      spawn_link(fn ->
+        for i <- 1..20_000 do
+          Tables.write(topic, [{"inbox_items", i, {:put, %{"id" => i}}}, {"inbox_items", i - 1, :delete}], i)
+        end
+
+        send(parent, :done)
+      end)
+
+    reader = fn reader, bad ->
+      receive do
+        :done -> bad
+      after
+        0 ->
+          case Tables.rows(topic, "inbox_items") do
+            {:ok, [_]} -> reader.(reader, bad)
+            {:ok, rows} -> reader.(reader, [Enum.map(rows, & &1["id"]) | bad])
+            :miss -> reader.(reader, bad)
+          end
+      end
+    end
+
+    assert reader.(reader, []) == []
+    refute Process.alive?(w)
+    Tables.drop(topic)
+  end
+
+  test "a read of a table that is deleted mid-read is a miss, not an empty table" do
+    topic = "t_gone_#{System.unique_integer([:positive])}"
+    Tables.rebuild(topic, [{"inbox_items", 1, %{"id" => 1}}], 1)
+    assert {:ok, [_]} = Tables.rows(topic, "inbox_items")
+    tid = :ets.lookup_element(:polianka_topic_tables, {:tab, topic}, 2)
+    :ets.delete(tid)
+    assert Tables.rows(topic, "inbox_items") == :miss
+    assert Tables.select(topic, "inbox_items", []) == :miss
+    Tables.drop(topic)
+  end
+
   test "a read racing with writes never sees a torn batch (seq retry)" do
     topic = "t_torn_#{System.unique_integer([:positive])}"
     Tables.rebuild(topic, [], 0)
@@ -54,10 +97,15 @@ defmodule Polianka.Topic.TablesPropertyTest do
         :done -> :ok
       after
         0 ->
-          {:ok, rows} = Tables.rows(topic, "inbox_items")
-          gens = rows |> Enum.map(& &1["gen"]) |> Enum.uniq()
-          assert length(gens) <= 1 or length(gens) == 2
-          reader.(reader)
+          case Tables.rows(topic, "inbox_items") do
+            {:ok, rows} ->
+              gens = rows |> Enum.map(& &1["gen"]) |> Enum.uniq()
+              assert length(gens) <= 1
+              reader.(reader)
+
+            :miss ->
+              reader.(reader)
+          end
       end
     end
 

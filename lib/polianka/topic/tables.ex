@@ -61,9 +61,16 @@ defmodule Polianka.Topic.Tables do
   end
 
   def handle_call({:drop, topic}, _from, st) do
-    with [{_, tid}] <- :ets.lookup(@meta, {:tab, topic}), do: :ets.delete(tid)
+    with [{_, tid}] <- :ets.lookup(@meta, {:tab, topic}), do: delete_table(tid)
     :ets.match_delete(@meta, {{:_, topic}, :_})
     {:reply, :ok, st}
+  end
+
+  # a table that is already gone (an owner that died and was replaced) is not an error when forgetting it
+  defp delete_table(tid) do
+    :ets.delete(tid)
+  rescue
+    ArgumentError -> true
   end
 
   @doc "The table of `topic`, created on first use. Calls the owner once per topic (never from a reader)."
@@ -120,7 +127,9 @@ defmodule Polianka.Topic.Tables do
   def reset(topic) do
     tid = ensure(topic)
     :ets.insert(@meta, [{{:ready, topic}, false}, {{:seq, topic}, 0}])
+    bump(topic)
     :ets.delete_all_objects(tid)
+    bump(topic)
     tid
   end
 
@@ -143,7 +152,10 @@ defmodule Polianka.Topic.Tables do
   @doc "Mark `topic` not ready (a Topic.Server restart: readers fall back until the next snapshot)."
   def unready(topic), do: if(tab(topic), do: :ets.insert(@meta, {{:ready, topic}, false}), else: :ok)
 
-  @doc "Apply `[{table, key, {:put, row} | :delete}]`, then bump the table sequence to `seq`."
+  @doc """
+  Apply `[{table, key, {:put, row} | :delete}]`, then set the table sequence to `seq`. The writes are bracketed by the
+  generation counter (`{:gen, topic}`, odd while a write is in flight) so a multi-row read can tell it was torn.
+  """
   def write(topic, changes, seq) do
     case tab(topic) do
       nil ->
@@ -151,12 +163,17 @@ defmodule Polianka.Topic.Tables do
 
       tid ->
         {puts, dels} = Enum.split_with(changes, fn {_, _, op} -> match?({:put, _}, op) end)
+        bump(topic)
         :ets.insert(tid, Enum.flat_map(puts, fn {t, k, {:put, r}} -> entries({t, k, r}) end))
         Enum.each(dels, fn {t, k, :delete} -> Enum.each(keys(t, k), &:ets.delete(tid, &1)) end)
+        bump(topic)
         :ets.insert(@meta, {{:seq, topic}, seq})
         :ok
     end
   end
+
+  # generation counter: odd while the (single) writer of the topic is changing rows, even when the rows are at rest
+  defp bump(topic), do: :ets.update_counter(@meta, {:gen, topic}, 1, {{:gen, topic}, 0})
 
   defp entries({t, k, row}) do
     # `_rowid` is only the key of ledger_status_log while a reducer builds the row
@@ -203,28 +220,44 @@ defmodule Polianka.Topic.Tables do
   end
 
   @doc "`{:ok, rows}` of `table` matching an ETS match-spec guard list on the row (`$1`), or `:miss`."
-  def select(topic, table, guards) do
+  def select(topic, table, guards), do: select_rows(topic, {table, :_}, guards)
+
+  defp read(topic, name), do: select_rows(topic, {name, :_}, [])
+
+  defp select_rows(topic, key, guards) do
     with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{table, :_}, :"$1"}, guards, [:"$1"]}]) end, []) end)}
+      stable(topic, fn -> :ets.select(tid, [{{key, :"$1"}, guards, [:"$1"]}]) end)
     else
       _ -> :miss
     end
   end
 
-  defp read(topic, name) do
-    with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{name, :_}, :"$1"}, [], [:"$1"]}]) end, []) end)}
+  # A multi-row read is torn when a write lands mid-select (the writer inserts, then deletes, then sets the seq). The
+  # generation must be even (no write in flight) and the same after the select as before it. A table that went away
+  # mid-read, or a write that never settles within the budget, is a `:miss`: the caller then waits for the server
+  # (`Polianka.Topic.rows/2`), whose write is done by the time it answers.
+  @read_tries 200
+  defp stable(topic, f, tries \\ @read_tries) do
+    g = gen(topic)
+
+    if rem(g, 2) == 0 do
+      r = f.()
+      if gen(topic) == g, do: {:ok, r}, else: retry_read(topic, f, tries)
     else
-      _ -> :miss
+      retry_read(topic, f, tries)
     end
+  rescue
+    ArgumentError -> :miss
   end
 
-  # A multi-key read is torn if a write lands mid-select: re-read while the table seq moves (bounded).
-  defp stable(topic, f, tries \\ 3) do
-    s = seq(topic)
-    r = f.()
-    if tries > 1 and seq(topic) != s, do: stable(topic, f, tries - 1), else: r
+  defp retry_read(_topic, _f, tries) when tries <= 1, do: :miss
+
+  defp retry_read(topic, f, tries) do
+    :erlang.yield()
+    stable(topic, f, tries - 1)
   end
+
+  defp gen(topic), do: meta({:gen, topic}) || 0
 
   defp lookup(tid, key),
     do:
