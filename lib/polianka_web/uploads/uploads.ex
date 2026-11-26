@@ -61,12 +61,12 @@ defmodule PoliankaWeb.Uploads do
   end
 
   # TS hub health.py:16-49: blobs are refused when the disk would drop below 2 GiB free.
-  # `:upload_free` (a fun `dir -> {:ok, %{avail: bytes}}`) replaces df in tests; a failed check never refuses.
+  # `:test_upload_free` (a fun `dir -> {:ok, %{avail: bytes}}`) replaces df in tests; a failed check never refuses.
   @min_free 2 * 1024 * 1024 * 1024
   def min_free, do: @min_free
 
   defp disk_low?(n) do
-    free = Polianka.Config.get(:upload_free)
+    free = Polianka.Config.get(:test_upload_free)
     d = existing(dir())
     case free.(d) do
       {:ok, %{avail: avail}} -> avail - n < @min_free

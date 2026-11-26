@@ -720,10 +720,10 @@ defmodule Polianka.EventStore do
     end
   end
 
-  # fault injection for tests (test/fault): `Polianka.Config.put_test(:disk_writer, fn -> {:error, why} end)`
+  # fault injection for tests (test/fault): `Polianka.Config.put_test(:test_disk_writer, fn -> {:error, why} end)`
   # makes every group commit fail as a disk write would; unset in production
   defp injected_disk_fault do
-    case Polianka.Config.get(:disk_writer) do
+    case Polianka.Config.get(:test_disk_writer) do
       f when is_function(f, 0) -> f.()
       _ -> :ok
     end

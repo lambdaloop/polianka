@@ -28,7 +28,7 @@ defmodule Polianka.FaultTest do
 
   setup ctx do
     Counters.reset()
-    on_exit(fn -> Application.delete_env(:polianka, :disk_writer) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_disk_writer) end)
     {:ok, topic: "t_fault_#{ctx.test |> to_string() |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 10)}"}
   end
 
@@ -75,13 +75,13 @@ defmodule Polianka.FaultTest do
 
   test "(c) a failing disk write is returned to the caller, logged and counted, and writes resume after", %{topic: t} do
     {:ok, _} = Topic.ensure_started(t)
-    Application.put_env(:polianka, :disk_writer, fn -> {:error, :injected_disk_failure} end)
+    Application.put_env(:polianka, :test_disk_writer, fn -> {:error, :injected_disk_failure} end)
 
     log = capture_log(fn -> assert {:error, _} = Topic.append(t, [event(1)]) end)
     assert log =~ "commit failed"
     assert Counters.count(:store_commit_failed) >= 1
 
-    Application.delete_env(:polianka, :disk_writer)
+    Application.delete_env(:polianka, :test_disk_writer)
     assert {:ok, [_]} = Topic.append(t, [event(2)])
     assert {:ok, evs} = EventStore.read(@store, t, 0, 100)
     assert Enum.map(evs, & &1["payload"]["n"]) == [2]

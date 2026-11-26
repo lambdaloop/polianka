@@ -393,11 +393,11 @@ defmodule Polianka.Access do
 
   @doc """
   Announce a session's record to core as `sandbox.changed` (`effective_access`), through
-  `config :polianka, :access_announce` (an MFA called with `[type, sid, payload, takeaway]`
+  `config :polianka, :test_access_announce` (an MFA called with `[type, sid, payload, takeaway]`
   appended; default `Polianka.Edge.Runtime.HostDeps.emit/4`; `false` disables). Never raises.
   """
   def announce(sid, r) when is_binary(sid) and is_map(r) do
-    case Polianka.Config.get(:access_announce) do
+    case Polianka.Config.get(:test_access_announce) do
       {m, f, a} ->
         payload = %{"node" => sid, "state" => "on", "profile" => r["profile"], "argv_sha" => r["argv_sha"],
                     "reason" => "launched", "effective_access" => r}

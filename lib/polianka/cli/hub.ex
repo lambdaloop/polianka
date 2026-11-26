@@ -11,7 +11,7 @@ defmodule Polianka.CLI.Hub do
   live root (`pick_root/3`). Exit codes as in TS: 0 ok, 2 ambiguous/usage, 3 no live root,
   4 rejected, 5 already answered.
 
-  The edge side is a module (`config :polianka, :cli_hub`, default this module) with
+  The edge side is a module (`config :polianka, :test_cli_hub`, default this module) with
   `roots() :: [%{topic, topic_name, folder}]`, `sessions() :: [map]`, `rows(topic, table) :: {:ok, [map]}`,
   `cmd(map) :: map` (Edge.Runtime.handle) and `query(topic, op, args) :: {:ok, data} | {:error, e}`.
   """
@@ -42,7 +42,7 @@ defmodule Polianka.CLI.Hub do
 
   @doc "Runs one verb. Returns `{:print, text}` or `{:error, text, exit_code}`."
   def run(argv, cwd, api \\ nil) do
-    api = api || (Polianka.Config.get(:cli_hub) || __MODULE__)
+    api = api || (Polianka.Config.get(:test_cli_hub) || __MODULE__)
     {flags, pos} = parse(argv)
     verb = List.first(pos)
 

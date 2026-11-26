@@ -204,11 +204,11 @@ defmodule Polianka.Sandbox do
   is NOT included: its envs are shared with the hub; package caches already
   go to the private tmp (`PIXI_CACHE_DIR`, ...). Missing caches are not
   created (no litter), caches inside a blocklisted path are dropped.
-  `:build_caches` (inputs) or `config :polianka, :sandbox_build_caches`
+  `:build_caches` (inputs) or `config :polianka, :test_sandbox_build_caches`
   replaces the names; `[]` disables.
   """
   def build_caches(inp, roots, fs) do
-    names = Map.get_lazy(inp, :build_caches, fn -> (Polianka.Config.get(:sandbox_build_caches) || @build_caches) end)
+    names = Map.get_lazy(inp, :build_caches, fn -> (Polianka.Config.get(:test_sandbox_build_caches) || @build_caches) end)
     {own, others} = Enum.split(roots, 2)
     roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
     for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c),

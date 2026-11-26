@@ -3,8 +3,8 @@ defmodule PoliankaWeb.Read.PagesC do
   Reads for the pages-C lane: sub-agents page (row 28), admin page (row 34), prompt versions (row 37) and the
   "while you were away" digest (row 56, TS hub digest.py: deterministic, no LLM).
 
-  Topic data goes through `PoliankaWeb.HomeLive.Pages.read/2` (swappable `:web_read`); raw events come from the
-  event store via `events/3`, swappable with `config :polianka, :pages_c_events, fun/3` in tests.
+  Topic data goes through `PoliankaWeb.HomeLive.Pages.read/2` (swappable `:test_web_read`); raw events come from the
+  event store via `events/3`, swappable with `config :polianka, :test_pages_c_events, fun/3` in tests.
   """
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
@@ -107,14 +107,14 @@ defmodule PoliankaWeb.Read.PagesC do
   defp ok_list(_), do: []
 
   def users do
-    case Polianka.Config.get(:pages_c_users) do
+    case Polianka.Config.get(:test_pages_c_users) do
       l when is_list(l) -> l
       _ -> Polianka.Safe.run(:pages_users, fn -> Polianka.Auth.users() |> Map.keys() |> Enum.sort() end, [])
     end
   end
 
   defp store_info do
-    case Polianka.Config.get(:pages_c_store_info) do
+    case Polianka.Config.get(:test_pages_c_store_info) do
       %{} = m -> m
       _ ->
         try do
@@ -166,7 +166,7 @@ defmodule PoliankaWeb.Read.PagesC do
 
   @doc "Events of topic `tid` after rowid `since` (nil = received in the last 24 h), oldest first."
   def events(tid, since, limit) do
-    case Polianka.Config.get(:pages_c_events) do
+    case Polianka.Config.get(:test_pages_c_events) do
       f when is_function(f, 3) -> f.(tid, since, limit)
       _ -> store_events(tid, since, limit)
     end

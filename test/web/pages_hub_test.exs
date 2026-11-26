@@ -53,16 +53,16 @@ defmodule PoliankaWeb.PagesHubTest do
     File.mkdir_p!(dir)
     old = Application.get_env(:polianka, :data_dir)
     Application.put_env(:polianka, :data_dir, dir)
-    Application.put_env(:polianka, :web_read, FakeRead)
-    Application.put_env(:polianka, :web_actions, FakeActions)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    Application.put_env(:polianka, :test_web_actions, FakeActions)
     Application.put_env(:polianka, :pages_test_pid, self())
     HostStore.reset_rate_limits()
     Account.reset_limits()
 
     on_exit(fn ->
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
-      Application.delete_env(:polianka, :web_read)
-      Application.delete_env(:polianka, :web_actions)
+      Application.delete_env(:polianka, :test_web_read)
+      Application.delete_env(:polianka, :test_web_actions)
       File.rm_rf(dir)
     end)
 

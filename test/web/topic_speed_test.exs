@@ -9,9 +9,9 @@ defmodule PoliankaWeb.TopicSpeedTest do
   end
 
   setup do
-    old = Application.get_env(:polianka, :web_read)
-    Application.put_env(:polianka, :web_read, FakeRead)
-    on_exit(fn -> if old, do: Application.put_env(:polianka, :web_read, old), else: Application.delete_env(:polianka, :web_read) end)
+    old = Application.get_env(:polianka, :test_web_read)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    on_exit(fn -> if old, do: Application.put_env(:polianka, :test_web_read, old), else: Application.delete_env(:polianka, :test_web_read) end)
   end
 
   defp req(tid), do: %{conn(:get, "/t/#{tid}") | path_params: %{"tid" => tid}}

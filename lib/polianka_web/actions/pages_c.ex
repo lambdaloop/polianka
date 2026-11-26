@@ -1,14 +1,14 @@
 defmodule PoliankaWeb.Actions.PagesC do
   @moduledoc """
   Admin ops (row 34; TS ops.py `admin_app` /admin/*) as page actions. Host add/revoke and pairing decisions go
-  through `PoliankaWeb.HomeLive.Pages.action/2` (swappable `:web_actions`); the rest are store/auth calls.
+  through `PoliankaWeb.HomeLive.Pages.action/2` (swappable `:test_web_actions`); the rest are store/auth calls.
   Not ported: global_hold (§4.2 drop list), setup_code / set_password (users are read from the TS hub.db,
   Polianka.Auth), rebuild (projections replay from the event log on topic start).
-  `config :polianka, :pages_c_actions, Mod` swaps this module in tests.
+  `config :polianka, :test_pages_c_actions, Mod` swaps this module in tests.
   """
   alias PoliankaWeb.HomeLive.Pages
 
-  def impl, do: (Polianka.Config.get(:pages_c_actions) || __MODULE__)
+  def impl, do: (Polianka.Config.get(:test_pages_c_actions) || __MODULE__)
 
   def run(fun, args), do: apply(impl(), fun, args)
 

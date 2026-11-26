@@ -17,7 +17,7 @@ defmodule Polianka.Topic.NativeTest do
 
   setup do
     me = self()
-    Application.put_env(:polianka, :native_command_sender, fn edge, id, frame ->
+    Application.put_env(:polianka, :test_native_command_sender, fn edge, id, frame ->
       send(me, {:native, self(), edge, id, frame})
       receive do
         {:reply, r} -> r
@@ -25,7 +25,7 @@ defmodule Polianka.Topic.NativeTest do
         2000 -> {:error, "no reply"}
       end
     end)
-    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_native_command_sender) end)
     :ok
   end
 
@@ -248,8 +248,8 @@ defmodule Polianka.Topic.NativeTest do
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)
     :persistent_term.put(:slow_audit_test, self())
-    Application.put_env(:polianka, :audit_module, SlowAudit)
-    on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)
+    Application.put_env(:polianka, :test_audit_module, SlowAudit)
+    on_exit(fn -> Application.delete_env(:polianka, :test_audit_module) end)
     hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
     {:ok, _} = Topic.append(t, [hello])
     ask = Polianka.Root.Audit.card(["a.ex"], [], "dev/guards/x.patch") |> Map.merge(%{"id" => "a_aud", "node" => m, "session" => m, "status" => "open"})
@@ -274,8 +274,8 @@ defmodule Polianka.Topic.NativeTest do
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)
     :persistent_term.put(:slow_audit_test, self())
-    Application.put_env(:polianka, :audit_module, SlowAudit)
-    on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)
+    Application.put_env(:polianka, :test_audit_module, SlowAudit)
+    on_exit(fn -> Application.delete_env(:polianka, :test_audit_module) end)
     hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
     {:ok, _} = Topic.append(t, [hello])
     ask = Polianka.Root.Audit.card(["a.ex"], [], "dev/guards/x.patch") |> Map.merge(%{"id" => "a_aud2", "node" => m, "session" => m, "status" => "open"})

@@ -17,9 +17,9 @@ defmodule PoliankaWeb.ChatCardsTest do
     Application.put_env(:polianka, PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
-    Application.delete_env(:polianka, :web_read)
-    Application.put_env(:polianka, :web_actions, StubActions)
-    on_exit(fn -> Application.delete_env(:polianka, :web_actions) end)
+    Application.delete_env(:polianka, :test_web_read)
+    Application.put_env(:polianka, :test_web_actions, StubActions)
+    on_exit(fn -> Application.delete_env(:polianka, :test_web_actions) end)
     :ok
   end
 

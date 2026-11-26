@@ -3,13 +3,13 @@ defmodule PoliankaWeb.ReportLive.Seen do
   What a viewer has already seen of a session's living report (TS `reports.mark_seen` / `report_seen`):
   the highest report rev and the time of the last visit, per (session, viewer). Stored in the topic
   event store's meta table under `report_seen:<nid>:<by>` as `"<rev>|<iso at>"`. Never moves back.
-  The backend is swappable (`config :polianka, :report_seen, Mod`) so tests use an in-memory store.
+  The backend is swappable (`config :polianka, :test_report_seen, Mod`) so tests use an in-memory store.
   """
 
   @callback get(String.t(), String.t()) :: %{rev: integer | nil, at: String.t() | nil}
   @callback put(String.t(), String.t(), integer, String.t()) :: :ok
 
-  def mod, do: (Polianka.Config.get(:report_seen) || __MODULE__.Meta)
+  def mod, do: (Polianka.Config.get(:test_report_seen) || __MODULE__.Meta)
 
   @doc "Seen state for nid/by: `%{rev: nil, at: nil}` when never seen."
   def get(nid, by), do: safe(fn -> mod().get(to_string(nid), to_string(by)) end, %{rev: nil, at: nil})

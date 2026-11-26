@@ -28,9 +28,9 @@ defmodule PoliankaWeb.SubagentLiveTest do
   end
 
   setup do
-    Application.put_env(:polianka, :subagent_src, Src)
+    Application.put_env(:polianka, :test_subagent_src, Src)
     Application.put_env(:polianka, :host_pull_cmd, fn _, _, _, _ -> {:error, "the workstation is offline"} end)
-    on_exit(fn -> Application.delete_env(:polianka, :subagent_src); Application.delete_env(:polianka, :host_pull_cmd) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_subagent_src); Application.delete_env(:polianka, :host_pull_cmd) end)
   end
 
   test "shows the sub-agent row and its messages in order" do

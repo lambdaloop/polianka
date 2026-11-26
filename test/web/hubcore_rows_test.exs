@@ -10,7 +10,7 @@ defmodule PoliankaWeb.HubcoreRowsTest do
   end
 
   setup do
-    on_exit(fn -> Application.delete_env(:polianka, :recovery_latest_event) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_recovery_latest_event) end)
     {:ok, Fixtures.seed_topic()}
   end
 
@@ -31,12 +31,12 @@ defmodule PoliankaWeb.HubcoreRowsTest do
   end
 
   test "row 101: recovery_latest decorates session items, nil when none", c do
-    Application.put_env(:polianka, :recovery_latest_event, fn _, _ -> {:ok, nil} end)
+    Application.put_env(:polianka, :test_recovery_latest_event, fn _, _ -> {:ok, nil} end)
     assert {:ok, nil} = Actions.recovery_latest(c.topic)
 
     ev = %{"id" => 7, "ts" => "2026-01-01T00:00:00Z", "takeaway" => "2 to look at",
            "payload" => %{"items" => [%{"kind" => "session", "id" => c.child}, %{"kind" => "fix", "ref" => "f1"}]}}
-    Application.put_env(:polianka, :recovery_latest_event, fn tid, "recovery.briefing" -> send(self(), {:asked, tid}); {:ok, ev} end)
+    Application.put_env(:polianka, :test_recovery_latest_event, fn tid, "recovery.briefing" -> send(self(), {:asked, tid}); {:ok, ev} end)
     assert {:ok, b} = Actions.recovery_latest(c.topic)
     assert_received {:asked, tid} when tid == c.topic
     assert b["event_id"] == 7 and b["takeaway"] == "2 to look at"

@@ -7,7 +7,7 @@ defmodule Polianka.EventStore.Fsync do
   The directory sync opens the directory with `:file.open(dir, [:read, :raw, :directory])`
   (OTP 26+) and calls `:file.sync/1`: a plain fsync, no subprocess (the old `sync <dir>`
   OS process cost ~9 ms per call on a local disk and showed up on every session state write).
-  Setting `:fsync_sync_bin` (tests, or an OTP without the `:directory` mode) runs that
+  Setting `:test_fsync_sync_bin` (tests, or an OTP without the `:directory` mode) runs that
   executable under MuonTrap instead.
   """
   require Logger
@@ -67,7 +67,7 @@ defmodule Polianka.EventStore.Fsync do
     ms = Polianka.Config.get(:fsync_dir_ms)
 
     r =
-      case Polianka.Config.get(:fsync_sync_bin) do
+      case Polianka.Config.get(:test_fsync_sync_bin) do
         nil -> native_sync(dirs, ms)
         exe -> cmd_sync(exe, dirs, ms)
       end

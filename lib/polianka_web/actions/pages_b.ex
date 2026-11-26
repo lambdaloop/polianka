@@ -43,9 +43,9 @@ defmodule PoliankaWeb.Actions.PagesB do
     end
   end
 
-  # app env `:pagesb_cmd` (a 4-arity fun) replaces the topic command round trip in tests
+  # app env `:test_pagesb_cmd` (a 4-arity fun) replaces the topic command round trip in tests
   defp run(nid, op, args, t) do
-    case Polianka.Config.get(:pagesb_cmd) do
+    case Polianka.Config.get(:test_pagesb_cmd) do
       f when is_function(f, 4) -> f.(nid, op, args, t)
       _ -> run_cmd(nid, op, args, t)
     end

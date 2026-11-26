@@ -123,7 +123,7 @@ defmodule Polianka.Sandbox.SelfTest do
 
   @doc """
   Probe and report: a failure goes to the session's manager (`config :polianka,
-  :selftest_notify`, an MFA called with `[session_id, text]` appended; default
+  :test_selftest_notify`, an MFA called with `[session_id, text]` appended; default
   `Polianka.Edge.Runtime.HostDeps.manager_line/2`) and the log. Never raises.
   """
   def run_and_report(inp, fs \\ nil) do
@@ -145,7 +145,7 @@ defmodule Polianka.Sandbox.SelfTest do
   defp notify(sid, text) do
     Logger.error("sandbox self-test #{sid}: #{text}")
 
-    with {m, f, a} <- Polianka.Config.get(:selftest_notify),
+    with {m, f, a} <- Polianka.Config.get(:test_selftest_notify),
          true <- is_binary(sid) do
       apply(m, f, a ++ [sid, text])
     end

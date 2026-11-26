@@ -8,7 +8,7 @@ defmodule Polianka.Jcode.LaunchGate do
   and retry together again. Launches wait here in arrival order; the boot of one
   daemon (spawn until its socket answers) holds one slot.
 
-  The slot count is `config :polianka, :launch_slots` (default 16). A holder
+  The slot count is `config :polianka, :test_launch_slots` (default 16). A holder
   that dies frees its slot, a waiter that dies leaves the queue.
   """
   use GenServer
@@ -41,7 +41,7 @@ defmodule Polianka.Jcode.LaunchGate do
 
   @impl true
   def init(opts) do
-    slots = opts[:slots] || (Polianka.Config.get(:launch_slots) || @default_slots)
+    slots = opts[:slots] || (Polianka.Config.get(:test_launch_slots) || @default_slots)
     {:ok, %{slots: max(slots, 1), held: %{}, q: :queue.new()}}
   end
 

@@ -9,12 +9,12 @@ defmodule Polianka.Broker.GlueWiringTest do
   setup ctx do
     me = self()
     gpath = Path.join(ctx.tmp_dir, "broker_grants.json")
-    Application.put_env(:polianka, :broker_publish, fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end)
-    Application.put_env(:polianka, :broker_wake, fn sid, text -> send(me, {:wake, sid, text}) end)
+    Application.put_env(:polianka, :test_broker_publish, fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end)
+    Application.put_env(:polianka, :test_broker_wake, fn sid, text -> send(me, {:wake, sid, text}) end)
 
     on_exit(fn ->
-      Application.delete_env(:polianka, :broker_publish)
-      Application.delete_env(:polianka, :broker_wake)
+      Application.delete_env(:polianka, :test_broker_publish)
+      Application.delete_env(:polianka, :test_broker_wake)
     end)
 
     name = :"wiring_broker_#{System.unique_integer([:positive])}"

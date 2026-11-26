@@ -55,14 +55,14 @@ defmodule PoliankaWeb.PagesApiTest do
     auto = Application.get_env(:polianka, :autologin)
     Application.delete_env(:polianka, :autologin)
     Application.put_env(:polianka, :data_dir, dir)
-    Application.put_env(:polianka, :web_read, FakeRead)
-    Application.put_env(:polianka, :web_actions, FakeActions)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    Application.put_env(:polianka, :test_web_actions, FakeActions)
 
     on_exit(fn ->
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
       if auto, do: Application.put_env(:polianka, :autologin, auto)
-      Application.delete_env(:polianka, :web_read)
-      Application.delete_env(:polianka, :web_actions)
+      Application.delete_env(:polianka, :test_web_read)
+      Application.delete_env(:polianka, :test_web_actions)
       File.rm_rf(dir)
     end)
 
@@ -131,11 +131,11 @@ defmodule PoliankaWeb.PagesApiTest do
     # an untrusted peer can't claim https
     other = %{build_conn() | remote_ip: {100, 64, 0, 9}} |> Plug.Conn.put_req_header("x-forwarded-proto", "https") |> get("/login") |> ck.()
     refute String.downcase(other) =~ "; secure"
-    Application.put_env(:polianka, :session_max_age, 3600)
+    Application.put_env(:polianka, :test_session_max_age, 3600)
     try do
       assert build_conn() |> get("/login") |> ck.() =~ "max-age=3600"
     after
-      Application.delete_env(:polianka, :session_max_age)
+      Application.delete_env(:polianka, :test_session_max_age)
     end
   end
 

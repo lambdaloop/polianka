@@ -1218,9 +1218,9 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the
-  # burst is coalesced into one trailing refresh per ev_ms() (app env :session_ev_ms, 0 disables). The asks/cards read (several table copies)
+  # burst is coalesced into one trailing refresh per ev_ms() (app env :test_session_ev_ms, 0 disables). The asks/cards read (several table copies)
   # only runs when the burst had an event that can change them.
-  defp ev_ms, do: Polianka.Config.get(:session_ev_ms)
+  defp ev_ms, do: Polianka.Config.get(:test_session_ev_ms)
 
   defp own_refresh(socket, fl) do
     cond do

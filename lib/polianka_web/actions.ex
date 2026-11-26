@@ -357,7 +357,7 @@ defmodule PoliankaWeb.Actions do
   end
 
   defp latest_event(tid, type) do
-    case Polianka.Config.get(:recovery_latest_event) do
+    case Polianka.Config.get(:test_recovery_latest_event) do
       f when is_function(f, 2) -> f.(tid, type)
       _ ->
         alias Polianka.EventStore.{Reader, Sql}

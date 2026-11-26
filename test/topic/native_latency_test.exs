@@ -19,11 +19,11 @@ defmodule Polianka.Topic.NativeLatencyTest do
 
   test "a web prompt command returns and reaches the native sender within tens of ms" do
     me = self()
-    Application.put_env(:polianka, :native_command_sender, fn edge, id, frame ->
+    Application.put_env(:polianka, :test_native_command_sender, fn edge, id, frame ->
       send(me, {:native, System.monotonic_time(:microsecond), edge, id, frame})
       {:ok, %{"accepted" => true}}
     end)
-    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_native_command_sender) end)
     {:ok, %{topic: t, manager: m}} = Topic.create("lat #{System.unique_integer([:positive])}", host: "edge-a", command: fn _, _, _ -> {:ok, "pending"} end)
 
     rows =

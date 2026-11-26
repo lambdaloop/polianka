@@ -747,7 +747,7 @@ defmodule Polianka.Topic.Server do
   # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
   defp send_native(st, c) do
     edge = st.native
-    sender = Polianka.Config.get(:native_command_sender) || &Native.command/3
+    sender = Polianka.Config.get(:test_native_command_sender) || &Native.command/3
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
     frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
@@ -1004,7 +1004,7 @@ defmodule Polianka.Topic.Server do
   end
 
   defp start_audit(st, cmd, {folder, ask, ans}) do
-    audit = Polianka.Config.get(:audit_module)
+    audit = Polianka.Config.get(:test_audit_module)
     t = Task.Supervisor.async_nolink(Polianka.Tasks, audit, :on_answer, [folder, ask, ans])
     Map.update(st, :audit_tasks, %{t.ref => cmd}, &Map.put(&1, t.ref, cmd))
   end
