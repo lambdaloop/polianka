@@ -134,8 +134,8 @@ defmodule PoliankaWeb.ReportLivePopTest do
   end
 
   setup do
-    Application.put_env(:polianka, :web_read, FakeRead)
-    on_exit(fn -> Application.delete_env(:polianka, :web_read) end)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
     {:ok, lv, html} = live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1"})
     {:ok, lv: lv, html: html}
   end
@@ -296,9 +296,9 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
 
   setup do
     Process.register(self(), :report_test)
-    for {k, v} <- [web_read: Read, web_actions: Acts, report_seen: Seen.Mem, report_seen_ms: 20], do: Application.put_env(:polianka, k, v)
+    for {k, v} <- [test_web_read: Read, test_web_actions: Acts, test_report_seen: Seen.Mem, report_seen_ms: 20], do: Application.put_env(:polianka, k, v)
     Seen.Mem.reset()
-    on_exit(fn -> for k <- [:web_read, :web_actions, :report_seen, :report_seen_ms], do: Application.delete_env(:polianka, k) end)
+    on_exit(fn -> for k <- [:test_web_read, :test_web_actions, :test_report_seen, :report_seen_ms], do: Application.delete_env(:polianka, k) end)
     :ok
   end
 

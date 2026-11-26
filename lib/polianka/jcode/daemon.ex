@@ -15,7 +15,7 @@ defmodule Polianka.Jcode.Daemon do
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id do
-    Polianka.Config.get(:edge_id) ||
+    Polianka.Config.get(:test_edge_id) ||
       (Polianka.Config.get(:edge_link) || [])[:edge] ||
       (Polianka.Config.get(:edge_runtime) || [])[:edge] ||
       to_string(node())

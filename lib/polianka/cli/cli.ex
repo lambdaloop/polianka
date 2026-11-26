@@ -15,7 +15,7 @@ defmodule Polianka.CLI do
   Reply protocol (stdout of rpc): first line `exec`, `print` or `error`; for `exec` each
   following line is one argv element; otherwise the rest is text.
 
-  The session side is a module (`config :polianka, :cli_sessions`, default
+  The session side is a module (`config :polianka, :test_cli_sessions`, default
   `Polianka.Sessions`) with `ensure_manager(topic | nil) :: {:ok, %{socket: path}}`,
   `socket_for(session) :: {:ok, path}` and `list_topics() :: [%{id, title, state}]`.
   """
@@ -63,7 +63,7 @@ defmodule Polianka.CLI do
   end
 
   def run(argv, api, cwd, env) do
-    api = api || Polianka.Config.get(:cli_sessions)
+    api = api || Polianka.Config.get(:test_cli_sessions)
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
     case argv do
       ["topic", "new" | rest] -> new_topic(api, rest)

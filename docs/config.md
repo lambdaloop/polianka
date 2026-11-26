@@ -54,7 +54,6 @@ Read values with `Polianka.Config.get/2`.
 | `session_continue_ms` | ms | `8000` | test | session continue ms |
 | `session_errored_retry_max_ms` | ms | `1800000` | test | session errored retry max ms |
 | `session_errored_retry_ms` | ms | `30000` | test | session errored retry ms |
-| `session_ev_ms` | ms | `300` | test | session ev ms |
 | `session_foreign_live_ms` | ms | `5000` | test | session foreign live ms |
 | `session_foreign_stale_ms` | ms | `120000` | test | session foreign stale ms |
 | `session_history_timeout_ms` | ms | `30000` | test | session history timeout ms |
@@ -70,6 +69,7 @@ Read values with `Polianka.Config.get/2`.
 | `switch_connect_wait_ms` | ms | `15000` | global, user | switch connect wait ms |
 | `switch_reply_ms` | ms | `600` | global, user | switch reply ms |
 | `tables_call_ms` | ms | `5000` | global, user | call timeout of the topic tables server |
+| `test_session_ev_ms` | ms | `300` | test | session ev ms |
 | `tool_deadline_ms` | ms | `100000` | global, user, topic | tool deadline ms |
 | `tool_progress_ms` | ms | `60000` | global, user, topic | tool_progress heartbeat of a parked tool, ms |
 | `topic_call_ms` | ms | `10000` | global, user | default call timeout of a topic server |
@@ -160,61 +160,61 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `access_announce` | any | `{Polianka.Edge.Runtime.HostDeps, :emit, []}` | test | mfa that announces access changes |
-| `audit_module` | module | `Polianka.Root.Audit` | test | audit module |
 | `audit_mover` | module | `nil` | test | audit mover |
 | `blob_store` | module | `Polianka.EventStore` | test | blob store |
-| `cli_hub` | module | `nil` | test | cli hub |
-| `cli_sessions` | module | `Polianka.Sessions` | test | cli sessions |
 | `edge_core` | module | `nil` | test | edge core |
-| `home_topic_create` | fun | `&Polianka.Topic.create/2` | test | home topic create |
-| `launch_slots` | module | `nil` | test | launch slots |
-| `native_command_sender` | module | `nil` | test | native command sender |
-| `pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | pages a actions |
-| `pages_a_command` | module | `nil` | test | pages a command |
-| `pages_c_actions` | module | `nil` | test | pages c actions |
-| `pagesb_src` | module | `PoliankaWeb.Read` | test | pagesb src |
 | `pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | pre approval grant |
-| `presence` | module | `PoliankaWeb.Presence` | test | presence |
-| `report_seen` | module | `nil` | test | report seen |
-| `sandbox_build_caches` | module | `nil` | test | sandbox build caches |
-| `selftest_notify` | any | `{Polianka.Edge.Runtime.HostDeps, :manager_line, []}` | test | mfa that reports sandbox self-test results |
-| `subagent_src` | module | `nil` | test | subagent src |
-| `upload_free` | fun | `&Polianka.EventStore.Disk.free/1` | test | upload free |
-| `web_actions` | module | `PoliankaWeb.Actions` | test | web actions |
-| `web_read` | module | `PoliankaWeb.Read` | test | web read |
+| `test_access_announce` | any | `{Polianka.Edge.Runtime.HostDeps, :emit, []}` | test | mfa that announces access changes |
+| `test_audit_module` | module | `Polianka.Root.Audit` | test | audit module |
+| `test_cli_hub` | module | `nil` | test | cli hub |
+| `test_cli_sessions` | module | `Polianka.Sessions` | test | cli sessions |
+| `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | home topic create |
+| `test_launch_slots` | module | `nil` | test | launch slots |
+| `test_native_command_sender` | module | `nil` | test | native command sender |
+| `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | pages a actions |
+| `test_pages_a_command` | module | `nil` | test | pages a command |
+| `test_pages_c_actions` | module | `nil` | test | pages c actions |
+| `test_pagesb_src` | module | `PoliankaWeb.Read` | test | pagesb src |
+| `test_presence` | module | `PoliankaWeb.Presence` | test | presence |
+| `test_report_seen` | module | `nil` | test | report seen |
+| `test_sandbox_build_caches` | module | `nil` | test | sandbox build caches |
+| `test_selftest_notify` | any | `{Polianka.Edge.Runtime.HostDeps, :manager_line, []}` | test | mfa that reports sandbox self-test results |
+| `test_subagent_src` | module | `nil` | test | subagent src |
+| `test_upload_free` | fun | `&Polianka.EventStore.Disk.free/1` | test | upload free |
+| `test_web_actions` | module | `PoliankaWeb.Actions` | test | web actions |
+| `test_web_read` | module | `PoliankaWeb.Read` | test | web read |
 
 ## misc
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `autologin` | any | `nil` | global, user | autologin |
-| `broker_publish` | any | `nil` | test | broker publish |
-| `broker_wake` | any | `nil` | test | broker wake |
 | `bwrap` | any | `nil` | global, user | bwrap |
 | `convert_exe` | any | `nil` | global, user | convert exe |
-| `disk_writer` | any | `nil` | test | disk writer |
-| `edge_id` | any | `nil` | test | edge id |
-| `edge_link` | any | `nil` | test | edge link |
-| `edge_runtime` | any | `nil` | test | edge runtime |
+| `edge_link` | any | `nil` | deploy | edge link settings (token, url) from config/runtime.exs |
+| `edge_runtime` | any | `nil` | deploy | edge runtime settings from config/runtime.exs |
 | `ext_hosts` | map | `%{}` | global, user | ext hosts |
 | `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg |
-| `fsync_sync_bin` | any | `nil` | test | fsync sync bin |
 | `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
-| `home_topic_edge` | any | `nil` | test | home topic edge |
 | `host_id` | any | `nil` | global, user | host id |
 | `host_pull_cmd` | any | `nil` | global, user | host pull cmd |
 | `jcode_bin` | any | `nil` | global, user | jcode bin |
 | `locality` | any | `:auto` | global, user | locality |
-| `pages_c_events` | any | `nil` | test | pages c events |
-| `pages_c_store_info` | any | `nil` | test | pages c store info |
-| `pages_c_users` | any | `nil` | test | pages c users |
-| `pagesb_cmd` | any | `nil` | test | pagesb cmd |
 | `polianka_exec` | any | `nil` | global, user | polianka exec |
-| `recovery_latest_event` | any | `nil` | test | recovery latest event |
 | `sandbox_deny_tcp` | any | `nil` | global, user | sandbox deny tcp |
-| `session_max_age` | any | `nil` | test | session max age |
-| `unread_baseline` | any | `nil` | test | unread baseline |
+| `test_broker_publish` | any | `nil` | test | broker publish |
+| `test_broker_wake` | any | `nil` | test | broker wake |
+| `test_disk_writer` | any | `nil` | test | disk writer |
+| `test_edge_id` | any | `nil` | test | edge id |
+| `test_fsync_sync_bin` | any | `nil` | test | fsync sync bin |
+| `test_home_topic_edge` | any | `nil` | test | home topic edge |
+| `test_pages_c_events` | any | `nil` | test | pages c events |
+| `test_pages_c_store_info` | any | `nil` | test | pages c store info |
+| `test_pages_c_users` | any | `nil` | test | pages c users |
+| `test_pagesb_cmd` | any | `nil` | test | pagesb cmd |
+| `test_recovery_latest_event` | any | `nil` | test | recovery latest event |
+| `test_session_max_age` | any | `nil` | test | session max age |
+| `test_unread_baseline` | any | `nil` | test | unread baseline |
 | `user_jcode_home` | any | `nil` | global, user | user jcode home |
 | `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | view base url |
 | `watch_guards` | any | `nil` | global, user | watch guards |

@@ -2,7 +2,7 @@ defmodule PoliankaWeb.Read.PagesB do
   @moduledoc """
   Read side of hub pages B (parity rows 21 compare, 22 metrics, 24 evals, 30 diff).
 
-  Data comes from `src/0` (app env `:pagesb_src`, default `PoliankaWeb.Read`): `result/2`, `table/3`,
+  Data comes from `src/0` (app env `:test_pagesb_src`, default `PoliankaWeb.Read`): `result/2`, `table/3`,
   `topics/1` and, optionally, `blob/1` (default `Polianka.Blobs.get/2`). The shaping functions
   (`build_compare/1`, `series/3`, `diff_lines/1`, `word_diff/2`) are pure.
 
@@ -16,7 +16,7 @@ defmodule PoliankaWeb.Read.PagesB do
   @t 2_000
   @prov_keys ~w(cmd cwd commit dirty dev_commit)
 
-  def src, do: Polianka.Config.get(:pagesb_src)
+  def src, do: Polianka.Config.get(:test_pagesb_src)
 
   # ------------------------------------------------------------------ compare (row 21)
 

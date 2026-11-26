@@ -99,14 +99,14 @@ defmodule PoliankaWeb.HomeLive do
 
   def handle_info(_, socket), do: {:noreply, socket}
 
-  # Native topic (spec §7): the manager runs on this node's edge (or :home_topic_edge).
+  # Native topic (spec §7): the manager runs on this node's edge (or :test_home_topic_edge).
   @impl true
   def handle_event("home_done", %{"on" => on}, socket), do: {:noreply, assign(socket, :show_done, on == true)}
 
   def handle_event("new_topic", %{"name" => name}, socket) do
     name = String.trim(name || "")
-    host = Polianka.Config.get(:home_topic_edge) || Polianka.CLI.default_edge()
-    create = Polianka.Config.get(:home_topic_create)
+    host = Polianka.Config.get(:test_home_topic_edge) || Polianka.CLI.default_edge()
+    create = Polianka.Config.get(:test_home_topic_create)
 
     msg =
       cond do

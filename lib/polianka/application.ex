@@ -6,7 +6,7 @@ defmodule Polianka.Application do
       ├ Registry                      every Session/Topic registers here; a crash restarts what follows
       ├ Polianka.Aux (one_for_one)       Persist.Latest.Index and Task.Supervisor Polianka.Tasks (git checks, bounded side work):
       │                                  a crash of either restarts only itself, never the topics and sessions
-      ├ Polianka.Jcode.LaunchGate        caps concurrent jcode daemon boots (config :launch_slots, default 16)
+      ├ Polianka.Jcode.LaunchGate        caps concurrent jcode daemon boots (config :test_launch_slots, default 16)
       └ Polianka.Roles (one_for_one)  so a core crash never restarts the edge, and back
         ├ Core.Supervisor  (role core)  PubSub, Topics, Web.Supervisor(Endpoint)
         └ Edge.Supervisor  (always)     Sessions; with role edge also link, worktrees, build slots

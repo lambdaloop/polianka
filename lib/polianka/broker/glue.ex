@@ -125,7 +125,7 @@ defmodule Polianka.Broker.Glue do
 
   @doc "Wake the session with the outcome: a real message that starts a turn (`Session.Server.send_message/2`)."
   def wake(sid, text) do
-    case Polianka.Config.get(:broker_wake) do
+    case Polianka.Config.get(:test_broker_wake) do
       f when is_function(f, 2) -> f.(sid, text)
       _ -> Polianka.Session.Server.send_message(sid, text)
     end
@@ -145,7 +145,7 @@ defmodule Polianka.Broker.Glue do
         "class" => "agent", "origin" => "elixir", "takeaway" => takeaway, "payload" => payload}
       |> Map.reject(fn {_, v} -> v == nil end)
 
-    case Polianka.Config.get(:broker_publish) do
+    case Polianka.Config.get(:test_broker_publish) do
       f when is_function(f, 3) ->
         f.(sid, topic, ev)
 

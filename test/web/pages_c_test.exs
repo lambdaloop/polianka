@@ -51,13 +51,13 @@ defmodule PoliankaWeb.PagesCTest do
     dir = Path.join(System.tmp_dir!(), "ppagesc-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     old = Application.get_env(:polianka, :data_dir)
-    envs = [data_dir: dir, web_read: FakeRead, pages_c_actions: FakeActs, pages_test_pid: self(),
-            pages_c_users: ["lili", "bob"], pages_c_store_info: %{"events" => 42}]
+    envs = [data_dir: dir, test_web_read: FakeRead, test_pages_c_actions: FakeActs, pages_test_pid: self(),
+            test_pages_c_users: ["lili", "bob"], test_pages_c_store_info: %{"events" => 42}]
     for {k, v} <- envs, do: Application.put_env(:polianka, k, v)
 
     on_exit(fn ->
       for {k, _} <- envs, do: Application.delete_env(:polianka, k)
-      Application.delete_env(:polianka, :pages_c_events)
+      Application.delete_env(:polianka, :test_pages_c_events)
       if old, do: Application.put_env(:polianka, :data_dir, old)
       File.rm_rf(dir)
     end)
@@ -134,7 +134,7 @@ defmodule PoliankaWeb.PagesCTest do
 
   test "56: digest page renders and mark-read advances the marker", %{conn: conn} do
     me = self()
-    Application.put_env(:polianka, :pages_c_events, fn tid, since, _ ->
+    Application.put_env(:polianka, :test_pages_c_events, fn tid, since, _ ->
       send(me, {:since, since})
       {:ok, if(since, do: [], else: [ev(5, "result.created", "big win")] |> Enum.map(&Map.put(&1, "topic", tid)))}
     end)

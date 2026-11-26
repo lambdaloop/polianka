@@ -1,14 +1,14 @@
 defmodule PoliankaWeb.Components.Data do
   @moduledoc """
   The web's one door to PoliankaWeb.Read / PoliankaWeb.Actions (docs/phase3.md, lane L3d).
-  Modules are resolved at runtime (`config :polianka, :web_read / :web_actions`) so tests can
+  Modules are resolved at runtime (`config :polianka, :test_web_read / :test_web_actions`) so tests can
   swap in a stub. Every call is bounded (2 s, spec §10): a slow or crashing read returns
   `{:error, :timeout | reason}` and the page shows a placeholder, never a crash.
   """
   @timeout 2_000
 
-  def read_mod, do: Polianka.Config.get(:web_read)
-  def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Polianka.Config.get(:web_actions))
+  def read_mod, do: Polianka.Config.get(:test_web_read)
+  def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Polianka.Config.get(:test_web_actions))
 
   def read(fun, args) do
     # slow reads (> 200 ms) go to Polianka.SlowLog

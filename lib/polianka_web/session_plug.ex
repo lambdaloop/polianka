@@ -2,7 +2,7 @@ defmodule PoliankaWeb.SessionPlug do
   @moduledoc """
   Plug.Session with per-request cookie flags (TS hub auth/web.py is_secure): the cookie gets `Secure`
   when the request came over https (directly, or via X-Forwarded-Proto from a trusted loopback proxy
-  such as `tailscale serve`). `max_age` (seconds) comes from `config :polianka, :session_max_age`
+  such as `tailscale serve`). `max_age` (seconds) comes from `config :polianka, :test_session_max_age`
   (env POLIANKA_SESSION_MAX_AGE in releases), default 30 days.
   """
   @behaviour Plug
@@ -10,7 +10,7 @@ defmodule PoliankaWeb.SessionPlug do
   @default_max_age 30 * 24 * 3600
 
   def max_age do
-    case Polianka.Config.get(:session_max_age) do
+    case Polianka.Config.get(:test_session_max_age) do
       n when is_integer(n) and n > 0 -> n
       _ -> @default_max_age
     end

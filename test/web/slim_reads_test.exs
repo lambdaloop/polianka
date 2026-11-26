@@ -18,8 +18,8 @@ defmodule PoliankaWeb.SlimReadsTest do
       def topic("t"), do: {:ok, %{manager: "m"}}
     end
 
-    Application.put_env(:polianka, :web_read, Stub)
-    on_exit(fn -> Application.delete_env(:polianka, :web_read) end)
+    Application.put_env(:polianka, :test_web_read, Stub)
+    on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
     assert {:ok, %{manager: "m"}} = PoliankaWeb.HomeLive.Pages.read(:topic, ["t", [slim: true]])
     assert {:ok, %{manager: "m"}} = PoliankaWeb.Components.Data.read(:topic, ["t", [slim: true]])
   end

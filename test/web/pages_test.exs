@@ -45,13 +45,13 @@ defmodule PoliankaWeb.PagesTest do
   end
 
   setup do
-    Application.put_env(:polianka, :web_read, FakeRead)
-    Application.put_env(:polianka, :web_actions, FakeActions)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    Application.put_env(:polianka, :test_web_actions, FakeActions)
     Application.put_env(:polianka, :pages_test_pid, self())
 
     on_exit(fn ->
-      Application.delete_env(:polianka, :web_read)
-      Application.delete_env(:polianka, :web_actions)
+      Application.delete_env(:polianka, :test_web_read)
+      Application.delete_env(:polianka, :test_web_actions)
     end)
 
     {:ok, conn: build_conn()}
@@ -124,10 +124,10 @@ defmodule PoliankaWeb.PagesDirectTest do
   alias PoliankaWeb.PagesTest.{FakeRead, FakeActions}
 
   setup do
-    Application.put_env(:polianka, :web_read, FakeRead)
-    Application.put_env(:polianka, :web_actions, FakeActions)
+    Application.put_env(:polianka, :test_web_read, FakeRead)
+    Application.put_env(:polianka, :test_web_actions, FakeActions)
     Application.put_env(:polianka, :pages_test_pid, self())
-    on_exit(fn -> Application.delete_env(:polianka, :web_read); Application.delete_env(:polianka, :web_actions) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_web_read); Application.delete_env(:polianka, :test_web_actions) end)
   end
 
   defp sock, do: %Phoenix.LiveView.Socket{private: %{live_temp: %{}, lifecycle: %Phoenix.LiveView.Lifecycle{}}}
@@ -206,8 +206,8 @@ defmodule PoliankaWeb.PagesRealReadTest do
   setup_all do
     PoliankaWeb.PagesTestEndpoint.ensure()
     Fixtures.start_core()
-    Application.delete_env(:polianka, :web_read)
-    Application.delete_env(:polianka, :web_actions)
+    Application.delete_env(:polianka, :test_web_read)
+    Application.delete_env(:polianka, :test_web_actions)
     :ok
   end
 

@@ -19,7 +19,7 @@ defmodule Polianka.Commands.ShadowTest do
 
   setup do
     me = self()
-    Application.put_env(:polianka, :native_command_sender, fn edge, id, frame ->
+    Application.put_env(:polianka, :test_native_command_sender, fn edge, id, frame ->
       send(me, {:native, self(), edge, id, frame})
       receive do
         {:reply, r} -> r
@@ -27,7 +27,7 @@ defmodule Polianka.Commands.ShadowTest do
         2000 -> {:error, "no reply"}
       end
     end)
-    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_native_command_sender) end)
     :ok
   end
 

@@ -21,11 +21,11 @@ defmodule Polianka.Commands.LoadTest do
 
   setup do
     me = self()
-    Application.put_env(:polianka, :native_command_sender, fn edge, id, frame ->
+    Application.put_env(:polianka, :test_native_command_sender, fn edge, id, frame ->
       _ = {me, edge, id, frame}
       {:ok, %{"accepted" => true}}
     end)
-    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_native_command_sender) end)
     :ok
   end
 

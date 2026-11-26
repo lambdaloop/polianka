@@ -29,8 +29,8 @@ defmodule PoliankaWeb.JobsLiveCountTest do
         secret_key_base: String.duplicate("k", 64), server: false))
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
-    Application.put_env(:polianka, :web_read, StubRead)
-    on_exit(fn -> Application.delete_env(:polianka, :web_read) end)
+    Application.put_env(:polianka, :test_web_read, StubRead)
+    on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
     :ok
   end
 

@@ -10,7 +10,7 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
 
     on_exit(fn ->
       Application.delete_env(:polianka, :fsync_dir_ms)
-      Application.delete_env(:polianka, :fsync_sync_bin)
+      Application.delete_env(:polianka, :test_fsync_sync_bin)
       File.rm_rf(dir)
     end)
 
@@ -23,7 +23,7 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
   end
 
   test "the default directory sync is in-process (no sync subprocess) and reports a missing directory", %{dir: dir} do
-    assert Application.get_env(:polianka, :fsync_sync_bin) == nil
+    assert Application.get_env(:polianka, :test_fsync_sync_bin) == nil
     assert :ok = Fsync.sync_dir(dir)
     assert :ok = Fsync.sync_dirs([dir, Path.dirname(dir)])
     missing = Path.join(dir, "nope")
@@ -35,7 +35,7 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
     hang = Path.join(dir, "hang")
     File.write!(hang, "#!/bin/sh\nexec sleep 60\n")
     File.chmod!(hang, 0o755)
-    Application.put_env(:polianka, :fsync_sync_bin, hang)
+    Application.put_env(:polianka, :test_fsync_sync_bin, hang)
     Application.put_env(:polianka, :fsync_dir_ms, 200)
     t0 = System.monotonic_time(:millisecond)
 
@@ -49,7 +49,7 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
     bad = Path.join(dir, "bad")
     File.write!(bad, "#!/bin/sh\necho nope; exit 3\n")
     File.chmod!(bad, 0o755)
-    Application.put_env(:polianka, :fsync_sync_bin, bad)
+    Application.put_env(:polianka, :test_fsync_sync_bin, bad)
     log = capture_log(fn -> assert {:error, {:sync_dir, _, 3, "nope"}} = Fsync.sync_dir(dir) end)
     assert log =~ "directory sync failed"
   end

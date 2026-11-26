@@ -7,8 +7,8 @@ defmodule Polianka.Config.Schema do
 
   Types: `:ms` / `:seconds` / `:int` (non-negative integers, `min`/`max` apply), `:bool`, `:string`, `:path`,
   `:list`, `:map`, `:module`, `:fun`, `:any`. Scopes: `:global` (code default), `:user` (the user and project
-  file may set it), `:topic` (a `config.set` event on a topic may override it for that topic), `:test` (test seam,
-  never read from files). A default may be a 0-arity function for values
+  file may set it), `:topic` (a `config.set` event on a topic may override it for that topic), `:test` (test seam, named `test_*`,
+  never read from files), `:deploy` (set in config/runtime.exs only: app env, never a file or topic). A default may be a 0-arity function for values
   computed from other keys.
   """
 
@@ -55,7 +55,7 @@ defmodule Polianka.Config.Schema do
     key(:ack_clear_ms, :ms, 5000, :timeouts, [:global, :user], "ack clear ms"),
     key(:actions_call_timeout, :int, 2_500, :limits, [:global, :user], "actions call timeout"),
     key(:allow_sandbox_none, :bool, false, :features, [:global, :user], "allow sandbox none"),
-    key(:audit_module, :module, Polianka.Root.Audit, :seams, [:test], "audit module"),
+    key(:test_audit_module, :module, Polianka.Root.Audit, :seams, [:test], "audit module"),
     key(:audit_mover, :module, nil, :seams, [:test], "audit mover"),
     key(:auth_refresh_ms, :ms, 2_000, :timeouts, [:global, :user], "auth refresh ms"),
     key(:autologin, :any, nil, :misc, [:global, :user], "autologin"),
@@ -66,15 +66,15 @@ defmodule Polianka.Config.Schema do
     key(:blocklist, :list, [], :policy, [:global, :user], "blocklist"),
     key(:broker, :list, [], :policy, [:global, :user], "broker"),
     key(:broker_git_ms, :ms, 3_000, :timeouts, [:global, :user], "broker git ms"),
-    key(:broker_publish, :any, nil, :misc, [:test], "broker publish"),
-    key(:broker_wake, :any, nil, :misc, [:test], "broker wake"),
+    key(:test_broker_publish, :any, nil, :misc, [:test], "broker publish"),
+    key(:test_broker_wake, :any, nil, :misc, [:test], "broker wake"),
     key(:bwrap, :any, nil, :misc, [:global, :user], "bwrap"),
     key(:cache_dir, :path, nil, :paths, [:global, :user], "cache dir"),
     key(:capture, :bool, true, :features, [:global, :user], "capture"),
     key(:catalog_refresh_ms, :ms, 4_000, :timeouts, [:global, :user], "catalog refresh ms"),
-    key(:cli_hub, :module, nil, :seams, [:test], "cli hub"),
+    key(:test_cli_hub, :module, nil, :seams, [:test], "cli hub"),
     key(:cli_open, :list, [], :policy, [:global, :user], "cli open"),
-    key(:cli_sessions, :module, Polianka.Sessions, :seams, [:test], "cli sessions"),
+    key(:test_cli_sessions, :module, Polianka.Sessions, :seams, [:test], "cli sessions"),
     key(:convert_exe, :any, nil, :misc, [:global, :user], "convert exe"),
     key(:counters_threshold, :int, 20, :limits, [:global, :user], "counters threshold")
     ]
@@ -84,12 +84,12 @@ defmodule Polianka.Config.Schema do
     [
     key(:counters_window_s, :seconds, 600, :timeouts, [:global, :user], "counters window s"),
     key(:dev_autocommit, :bool, true, :features, [:global, :user], "dev autocommit"),
-    key(:disk_writer, :any, nil, :misc, [:test], "disk writer"),
+    key(:test_disk_writer, :any, nil, :misc, [:test], "disk writer"),
     key(:doc_fetch_timeout_ms, :ms, 15_000, :timeouts, [:global, :user], "doc fetch timeout ms"),
     key(:edge_core, :module, nil, :seams, [:test], "edge core"),
-    key(:edge_id, :any, nil, :misc, [:test], "edge id"),
-    key(:edge_link, :any, nil, :misc, [:test], "edge link"),
-    key(:edge_runtime, :any, nil, :misc, [:test], "edge runtime"),
+    key(:test_edge_id, :any, nil, :misc, [:test], "edge id"),
+    key(:edge_link, :any, nil, :misc, [:deploy], "edge link settings (token, url) from config/runtime.exs"),
+    key(:edge_runtime, :any, nil, :misc, [:deploy], "edge runtime settings from config/runtime.exs"),
     key(:effort_defaults, :map, %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}, :models, [:global, :user, :topic], "planned thinking level per model family"),
     key(:repos, :map, %{}, :repos, [:global, :user], "per-repo main_branch, land_check and env_links, keyed by repo path"),
     key(:egress, :bool, false, :features, [:global, :user], "egress"),
@@ -97,18 +97,18 @@ defmodule Polianka.Config.Schema do
     key(:ext_hosts, :map, %{}, :misc, [:global, :user], "ext hosts"),
     key(:ffmpeg, :string, "ffmpeg", :misc, [:global, :user], "ffmpeg"),
     key(:fsync_dir_ms, :ms, 20_000, :timeouts, [:global, :user], "fsync dir ms"),
-    key(:fsync_sync_bin, :any, nil, :misc, [:test], "fsync sync bin"),
+    key(:test_fsync_sync_bin, :any, nil, :misc, [:test], "fsync sync bin"),
     key(:git_kill_grace_ms, :ms, 5_000, :timeouts, [:global, :user], "git kill grace ms"),
     key(:git_stale_lock_s, :seconds, 60, :timeouts, [:global, :user], "git stale lock s"),
-    key(:home_topic_create, :fun, &Polianka.Topic.create/2, :seams, [:test], "home topic create"),
-    key(:home_topic_edge, :any, nil, :misc, [:test], "home topic edge"),
+    key(:test_home_topic_create, :fun, &Polianka.Topic.create/2, :seams, [:test], "home topic create"),
+    key(:test_home_topic_edge, :any, nil, :misc, [:test], "home topic edge"),
     key(:host_id, :any, nil, :misc, [:global, :user], "host id"),
     key(:host_pull_cmd, :any, nil, :misc, [:global, :user], "host pull cmd"),
     key(:inbox_human_path, :path, nil, :paths, [:global, :user], "inbox human path"),
     key(:jcode_bin, :any, nil, :misc, [:global, :user], "jcode bin"),
     key(:harness, :any, nil, :misc, [:global], "harness implementation module (default Polianka.Harness.Jcode)"),
     key(:jcode_bin_check_ms, :ms, 5_000, :timeouts, [:global, :user], "jcode bin check ms"),
-    key(:launch_slots, :module, nil, :seams, [:test], "launch slots")
+    key(:test_launch_slots, :module, nil, :seams, [:test], "launch slots")
     ]
   end
 
@@ -126,25 +126,25 @@ defmodule Polianka.Config.Schema do
     key(:warm_recent_ms, :ms, 86_400_000, :intervals, [:global, :test], "boot warmer only warms topics written within this window"),
     key(:topic_idle_stop_ms, :ms, 1_800_000, :intervals, [:global, :test], "idle time before a holderless topic stops (flag topic_idle_stop)"),
     key(:parity_dir, :path, "var/parity", :paths, [:global, :test], "command log parity directory"),
-    key(:native_command_sender, :module, nil, :seams, [:test], "native command sender"),
+    key(:test_native_command_sender, :module, nil, :seams, [:test], "native command sender"),
     key(:outbox_deadline_ms, :ms, 600_000, :timeouts, [:global, :user, :topic], "outbox deadline ms"),
-    key(:pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test], "pages a actions"),
-    key(:pages_a_command, :module, nil, :seams, [:test], "pages a command"),
-    key(:pages_c_actions, :module, nil, :seams, [:test], "pages c actions"),
-    key(:pages_c_events, :any, nil, :misc, [:test], "pages c events"),
-    key(:pages_c_store_info, :any, nil, :misc, [:test], "pages c store info"),
-    key(:pages_c_users, :any, nil, :misc, [:test], "pages c users"),
-    key(:pagesb_cmd, :any, nil, :misc, [:test], "pagesb cmd"),
-    key(:pagesb_src, :module, PoliankaWeb.Read, :seams, [:test], "pagesb src"),
+    key(:test_pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test], "pages a actions"),
+    key(:test_pages_a_command, :module, nil, :seams, [:test], "pages a command"),
+    key(:test_pages_c_actions, :module, nil, :seams, [:test], "pages c actions"),
+    key(:test_pages_c_events, :any, nil, :misc, [:test], "pages c events"),
+    key(:test_pages_c_store_info, :any, nil, :misc, [:test], "pages c store info"),
+    key(:test_pages_c_users, :any, nil, :misc, [:test], "pages c users"),
+    key(:test_pagesb_cmd, :any, nil, :misc, [:test], "pagesb cmd"),
+    key(:test_pagesb_src, :module, PoliankaWeb.Read, :seams, [:test], "pagesb src"),
     key(:pend_confirm_ms, :ms, 8_000, :timeouts, [:global, :user], "pend confirm ms"),
     key(:ping_every_s, :seconds, 60, :timeouts, [:global, :user], "ping every s"),
     key(:polianka_exec, :any, nil, :misc, [:global, :user], "polianka exec"),
     key(:pre_approval_grant, :fun, &Polianka.Broker.Glue.create_grant/1, :seams, [:test], "pre approval grant"),
-    key(:presence, :module, PoliankaWeb.Presence, :seams, [:test], "presence"),
+    key(:test_presence, :module, PoliankaWeb.Presence, :seams, [:test], "presence"),
     key(:prompts_dir, :path, nil, :paths, [:global, :user], "prompts dir"),
-    key(:recovery_latest_event, :any, nil, :misc, [:test], "recovery latest event"),
+    key(:test_recovery_latest_event, :any, nil, :misc, [:test], "recovery latest event"),
     key(:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "report refresh ms"),
-    key(:report_seen, :module, nil, :seams, [:test], "report seen"),
+    key(:test_report_seen, :module, nil, :seams, [:test], "report seen"),
     key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "report seen ms")
     ]
   end
@@ -160,7 +160,7 @@ defmodule Polianka.Config.Schema do
     key(:runtime_call_ms, :ms, nil, :timeouts, [:global, :user], "runtime call ms"),
     key(:config_ttl_ms, :ms, 5_000, :timeouts, [:global, :user], "how long a home config.toml read is cached"),
     key(:sandbox, :bool, false, :features, [:global, :user], "sandbox"),
-    key(:sandbox_build_caches, :module, nil, :seams, [:test], "sandbox build caches"),
+    key(:test_sandbox_build_caches, :module, nil, :seams, [:test], "sandbox build caches"),
     key(:sandbox_config_dir, :path, nil, :paths, [:global, :user], "sandbox config dir"),
     key(:sandbox_deny_tcp, :any, nil, :misc, [:global, :user], "sandbox deny tcp"),
     key(:sandbox_selftest, :bool, true, :features, [:global, :user], "sandbox selftest"),
@@ -170,12 +170,12 @@ defmodule Polianka.Config.Schema do
     key(:session_continue_ms, :ms, 8_000, :timeouts, [:test], "session continue ms"),
     key(:session_errored_retry_max_ms, :ms, 1_800_000, :timeouts, [:test], "session errored retry max ms"),
     key(:session_errored_retry_ms, :ms, 30_000, :timeouts, [:test], "session errored retry ms"),
-    key(:session_ev_ms, :ms, 300, :timeouts, [:test], "session ev ms"),
+    key(:test_session_ev_ms, :ms, 300, :timeouts, [:test], "session ev ms"),
     key(:session_foreign_live_ms, :ms, 5_000, :timeouts, [:test], "session foreign live ms"),
     key(:session_foreign_stale_ms, :ms, 120_000, :timeouts, [:test], "session foreign stale ms"),
     key(:session_history_timeout_ms, :ms, 30_000, :timeouts, [:test], "session history timeout ms"),
     key(:session_launch_retry_ms, :ms, 1_500, :timeouts, [:test], "session launch retry ms"),
-    key(:session_max_age, :any, nil, :misc, [:test], "session max age")
+    key(:test_session_max_age, :any, nil, :misc, [:test], "session max age")
     ]
   end
 
@@ -183,7 +183,7 @@ defmodule Polianka.Config.Schema do
     [
     key(:session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
-    key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
+    key(:test_subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
     key(:thread_model, :string, "claude-haiku-5-5", :models, [:global, :user, :topic], "model for thread titles, descriptions and thinking summaries"),
     key(:default_session_model, :string, "claude/claude-haiku-5-5", :models, [:global, :user, :topic], "model of a session started without one (provider/id, Haiku 5.5 xhigh)"),
@@ -205,16 +205,16 @@ defmodule Polianka.Config.Schema do
     key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
     key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user, :topic], "tool deadline ms"),
     key(:tool_progress_ms, :ms, 60_000, :timeouts, [:global, :user, :topic], "tool_progress heartbeat of a parked tool, ms"),
-    key(:unread_baseline, :any, nil, :misc, [:test], "unread baseline"),
+    key(:test_unread_baseline, :any, nil, :misc, [:test], "unread baseline"),
     key(:upload_dir, :path, nil, :paths, [:global, :user], "upload dir"),
-    key(:upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "upload free"),
+    key(:test_upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "upload free"),
     key(:user_jcode_home, :any, nil, :misc, [:global, :user], "user jcode home"),
     key(:view_base_url, :string, "http://127.0.0.1:8442", :misc, [:global, :user], "view base url"),
     key(:warm_topics, :bool, true, :features, [:global, :user], "warm topics"),
     key(:watch_guards, :any, nil, :misc, [:global, :user], "watch guards"),
     key(:watch_restore_retry_ms, :ms, 2_000, :timeouts, [:global, :user], "watch restore retry ms"),
-    key(:web_actions, :module, PoliankaWeb.Actions, :seams, [:test], "web actions"),
-    key(:web_read, :module, PoliankaWeb.Read, :seams, [:test], "web read"),
+    key(:test_web_actions, :module, PoliankaWeb.Actions, :seams, [:test], "web actions"),
+    key(:test_web_read, :module, PoliankaWeb.Read, :seams, [:test], "web read"),
     key(:web_view_after_s, :seconds, 60, :timeouts, [:global, :user], "web view after s"),
     key(:worktree_root, :path, nil, :paths, [:global, :user], "worktree root"),
     key(:worktree_spares, :int, 4, :limits, [:global, :user], "worktree spares"),
@@ -258,8 +258,8 @@ defmodule Polianka.Config.Schema do
     [
     key(:latency_probe, :bool, true, :features, [:global, :user], "stamp each event's trip through the pipeline for the latency probe"),
     key(:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"),
-    key(:access_announce, :any, {Polianka.Edge.Runtime.HostDeps, :emit, []}, :seams, [:test], "mfa that announces access changes"),
-    key(:selftest_notify, :any, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}, :seams, [:test], "mfa that reports sandbox self-test results")
+    key(:test_access_announce, :any, {Polianka.Edge.Runtime.HostDeps, :emit, []}, :seams, [:test], "mfa that announces access changes"),
+    key(:test_selftest_notify, :any, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}, :seams, [:test], "mfa that reports sandbox self-test results")
     ]
   end
 end
