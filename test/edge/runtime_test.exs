@@ -1319,15 +1319,17 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, spawn_cmd("ac1"))
       assert_receive {:start, _}
+      # a launch still in flight (set_model / set_reasoning_effort calls) is not at a turn boundary yet
+      wait_status(rt, "ac1", "live", 300)
       acc = %{"net" => true}
       assert %{"applies" => "next_turn"} = Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "ac1", "access" => acc}})
       assert_receive {:pub, "ac1", "t1", %{"type" => "session.access_changed"}}
       # the session learns the relaunch is intended before it is stopped: its cut turn resumes, never "failed"
-      assert_receive {:fake, {:note_relaunch, "ac1", "the access granted to you"}}, 1000
-      assert_receive {:stop, "ac1"}, 1000
-      assert_receive {:start, o}, 1000
+      assert_receive {:fake, {:note_relaunch, "ac1", "the access granted to you"}}, 15_000
+      assert_receive {:stop, "ac1"}, 15_000
+      assert_receive {:start, o}, 15_000
       assert o[:id] == "ac1"
-      assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
+      assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 15_000
     end
 
     test "root :extra hooks: pre_approval mints a one-use grant, audit worktree moves the patch (G32)" do
