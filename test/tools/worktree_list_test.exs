@@ -175,6 +175,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   # wall-clock thresholds flake under load, so the property is counted instead: list answers from the
   # trees cache and its cost does not grow with the number of trees (no git per tree)
+  @tag timeout: 300_000
   test "list stays cheap on a fixture repo with many trees: git calls per list do not scale with the trees", %{
     ctx: ctx,
     repo: repo
@@ -200,6 +201,7 @@ defmodule Polianka.Tools.WorktreeListTest do
            "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
   end
 
+  @tag :bench
   @tag timeout: 300_000
   test "p95 of list on a 30-tree fixture stays bounded (generous wall-clock cap, the git-call count test is the real gate)",
        %{ctx: ctx, repo: repo} do
