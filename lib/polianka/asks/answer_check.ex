@@ -72,43 +72,51 @@ defmodule Polianka.Asks.AnswerCheck do
     skipped? = r == nil or r["skipped"] == true or r["skip"] == true
 
     if ask["allow_partial"] in [true, 1] and skipped? do
-      if q["skip"] in [false, 0],
-        do: {:halt, {:error, "answers.#{qid}: this question can't be skipped"}},
-        else: {:cont, {:ok, Map.put(acc, qid, %{"option" => nil, "text" => nil, "skipped" => true})}}
+      skip_answer(q, qid, acc)
     else
-      r = r || %{}
-      text = blank(r["text"])
-      text = text && String.trim(text)
+      answered(q, qid, r || %{}, acc)
+    end
+  end
 
-      ids =
-        cond do
-          is_list(r["options"]) -> Enum.map(r["options"], &to_string/1)
-          blank(r["option"]) != nil -> [to_string(r["option"])]
-          true -> []
-        end
+  defp skip_answer(q, qid, acc) do
+    if q["skip"] in [false, 0],
+      do: {:halt, {:error, "answers.#{qid}: this question can't be skipped"}},
+      else: {:cont, {:ok, Map.put(acc, qid, %{"option" => nil, "text" => nil, "skipped" => true})}}
+  end
 
-      qopts = option_ids(q["options"])
-      free? = free?(q["allow_free_text"])
+  defp answered(q, qid, r, acc) do
+    text = blank(r["text"])
+    text = text && String.trim(text)
+    ids = chosen_ids(r)
+    qopts = option_ids(q["options"])
+    free? = free?(q["allow_free_text"])
 
-      cond do
-        Enum.any?(ids, &(&1 not in qopts)) ->
-          {:halt, {:error, "answers.#{qid}: option must be one of #{Enum.join(qopts, ", ")}"}}
+    cond do
+      Enum.any?(ids, &(&1 not in qopts)) ->
+        {:halt, {:error, "answers.#{qid}: option must be one of #{Enum.join(qopts, ", ")}"}}
 
-        length(ids) > 1 and q["multi"] not in [true, 1] ->
-          {:halt, {:error, "answers.#{qid}: choose one option"}}
+      length(ids) > 1 and q["multi"] not in [true, 1] ->
+        {:halt, {:error, "answers.#{qid}: choose one option"}}
 
-        ids == [] and not (text != nil and free?) ->
-          {:halt,
-           {:error, "answers.#{qid}: #{if free?, do: "an option or text is required", else: "an option is required"}"}}
+      ids == [] and not (text != nil and free?) ->
+        {:halt,
+         {:error, "answers.#{qid}: #{if free?, do: "an option or text is required", else: "an option is required"}"}}
 
-        true ->
-          a =
-            if q["multi"] in [true, 1],
-              do: %{"option" => nil, "options" => ids, "text" => text},
-              else: %{"option" => List.first(ids), "text" => text}
+      true ->
+        a =
+          if q["multi"] in [true, 1],
+            do: %{"option" => nil, "options" => ids, "text" => text},
+            else: %{"option" => List.first(ids), "text" => text}
 
-          {:cont, {:ok, Map.put(acc, qid, a)}}
-      end
+        {:cont, {:ok, Map.put(acc, qid, a)}}
+    end
+  end
+
+  defp chosen_ids(r) do
+    cond do
+      is_list(r["options"]) -> Enum.map(r["options"], &to_string/1)
+      blank(r["option"]) != nil -> [to_string(r["option"])]
+      true -> []
     end
   end
 

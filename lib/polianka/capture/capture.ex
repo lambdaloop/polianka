@@ -136,15 +136,16 @@ defmodule Polianka.Capture do
       meta = Map.merge(job, %{model: r.model, prompt_hash: prompt.prompt_hash, ts: ts})
 
       evs = decisions |> Enum.with_index() |> Enum.flat_map(fn {d, i} -> events(d, i, meta) end)
+      record(store, job.topic, evs, decisions)
+    end
+  end
 
-      if evs != [] do
-        case EventStore.append(store, job.topic, evs) do
-          {:ok, _} -> {:ok, decisions}
-          err -> err
-        end
-      else
-        {:ok, decisions}
-      end
+  defp record(_store, _topic, [], decisions), do: {:ok, decisions}
+
+  defp record(store, topic, evs, decisions) do
+    case EventStore.append(store, topic, evs) do
+      {:ok, _} -> {:ok, decisions}
+      err -> err
     end
   end
 
@@ -176,8 +177,11 @@ defmodule Polianka.Capture do
 
   @doc false
   def events(%{action: :log}, _i, _m), do: []
+  def events(%{action: a} = d, i, m) when a in [:append, :propose], do: entry_events(a, d, i, m)
+  def events(%{action: :reaffirm} = d, i, m), do: reaffirm_events(d, i, m)
+  def events(%{action: a} = d, i, m) when a in [:grant_fyi, :write_root_fyi], do: fyi_events(a, d, i, m)
 
-  def events(%{action: a} = d, i, m) when a in [:append, :propose] do
+  defp entry_events(a, d, i, m) do
     id = "L_cap_" <> key(m, i)
     verbatim = d.item.verbatim |> nonempty(m.text)
 
@@ -209,7 +213,7 @@ defmodule Polianka.Capture do
     ]
   end
 
-  def events(%{action: :reaffirm} = d, i, m) do
+  defp reaffirm_events(d, i, m) do
     s = %{
       "target" => d.item.duplicate_of,
       "op" => "confirm",
@@ -222,7 +226,7 @@ defmodule Polianka.Capture do
     [ev(m, i, "ledger.appended", %{"kind" => "status", "status" => s}, "reaffirmed #{d.item.duplicate_of}")]
   end
 
-  def events(%{action: a} = d, i, m) when a in [:grant_fyi, :write_root_fyi] do
+  defp fyi_events(a, d, i, m) do
     what = if a == :grant_fyi, do: "standing grant", else: "write root"
     take = "You said \"#{clip(d.item.verbatim |> nonempty(m.text), 100)}\" — want a #{what}?"
     pid = "P_cap_" <> key(m, i)

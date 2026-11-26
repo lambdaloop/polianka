@@ -38,26 +38,8 @@ defmodule Polianka.Capture.Classifier do
           String.trim_trailing(head) <>
             "\n\n" <> Untrusted.rule() <> " Lili's MESSAGE is not wrapped and is the only text to classify."
 
-        ents = Enum.take(inp[:entries] || [], inp[:max_entries] || 80)
-        human = for e <- ents, e[:human], do: "#{e.id}★: #{one_line(e.text)}"
-        agent = for e <- ents, !e[:human], do: "#{e.id}: #{one_line(e.text)}"
-
-        entries =
-          [
-            Enum.join(human, "\n") |> nonempty("(none from Lili)"),
-            if(agent != [],
-              do:
-                Untrusted.wrap(Enum.join(agent, "\n"), source: "ledger", note: "entries written by agents", max: 8000),
-              else: ""
-            )
-          ]
-          |> Enum.reject(&(&1 == ""))
-          |> Enum.join("\n")
-
-        context =
-          if inp[:context] not in [nil, ""],
-            do: Untrusted.wrap(inp[:context], source: "agent", note: "last agent message", max: 2000),
-            else: "(none)"
+        entries = entries_block(inp)
+        context = context_block(inp)
 
         user =
           tail
@@ -72,6 +54,29 @@ defmodule Polianka.Capture.Classifier do
           prompt_hash: "sha256:" <> Base.encode16(:crypto.hash(:sha256, template), case: :lower)
         }
     end
+  end
+
+  # Lili's entries first (marked ★), then the agents' entries wrapped as untrusted
+  defp entries_block(inp) do
+    ents = Enum.take(inp[:entries] || [], inp[:max_entries] || 80)
+    human = for e <- ents, e[:human], do: "#{e.id}★: #{one_line(e.text)}"
+    agent = for e <- ents, !e[:human], do: "#{e.id}: #{one_line(e.text)}"
+
+    [
+      Enum.join(human, "\n") |> nonempty("(none from Lili)"),
+      if(agent != [],
+        do: Untrusted.wrap(Enum.join(agent, "\n"), source: "ledger", note: "entries written by agents", max: 8000),
+        else: ""
+      )
+    ]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n")
+  end
+
+  defp context_block(inp) do
+    if inp[:context] not in [nil, ""],
+      do: Untrusted.wrap(inp[:context], source: "agent", note: "last agent message", max: 2000),
+      else: "(none)"
   end
 
   defp sub(s, re, val), do: Regex.replace(re, s, fn _ -> val end, global: false)
@@ -144,18 +149,7 @@ defmodule Polianka.Capture.Classifier do
 
     {t1, c1} = redact_secrets(it["text"] |> str() |> String.trim() |> String.slice(0, 300))
     {t2, c2} = redact_secrets(it["verbatim"] |> str() |> String.trim() |> String.slice(0, 600))
-
-    dup =
-      case it["duplicate_of"] do
-        d when is_binary(d) and d not in ["", "null"] -> d
-        _ -> nil
-      end
-
-    {dup, es} =
-      if dup && !String.starts_with?(dup, "builtin:") && !MapSet.member?(ids, dup),
-        do: {nil, es ++ ["item #{i}: duplicate_of #{dup} is not a current entry"]},
-        else: {dup, es}
-
+    {dup, es} = known_duplicate(it["duplicate_of"], i, ids, es)
     {policy, es} = policy(it["policy"], i, es)
 
     if kind == "policy" and policy == nil do
@@ -176,6 +170,15 @@ defmodule Polianka.Capture.Classifier do
 
       if kind != "none" and t1 == "", do: {:drop, es ++ ["item #{i}: empty text"]}, else: {:ok, x, es}
     end
+  end
+
+  # a duplicate_of that names neither a current entry nor a builtin is dropped with an error
+  defp known_duplicate(d, i, ids, es) do
+    dup = if is_binary(d) and d not in ["", "null"], do: d
+
+    if dup && !String.starts_with?(dup, "builtin:") && !MapSet.member?(ids, dup),
+      do: {nil, es ++ ["item #{i}: duplicate_of #{dup} is not a current entry"]},
+      else: {dup, es}
   end
 
   defp suggested_paths(it, policy) do
@@ -231,53 +234,55 @@ defmodule Polianka.Capture.Classifier do
   defp num(_), do: nil
 
   @doc "03 §7.2 per-item rules: `[%{item, action, reason, enforce?}]`."
-  def decide(items) do
-    Enum.map(items, fn it ->
-      c = it.confidence
+  def decide(items), do: Enum.map(items, &decide_item/1)
 
-      cond do
-        it.kind == "none" ->
-          %{
-            item: it,
-            action: :log,
-            reason:
-              if(it.duplicate_of && String.starts_with?(it.duplicate_of, "builtin:"),
-                do: "restates #{it.duplicate_of}",
-                else: "kind none"
-              )
-          }
+  defp decide_item(it) do
+    c = it.confidence
 
-        it.kind == "grant_suggestion" or (it.policy && it.policy.effect == "allow" && it.policy.class in @d12) ->
-          %{item: it, action: if(c >= 0.5, do: :grant_fyi, else: :log), reason: "grants are created only by Lili"}
+    cond do
+      it.kind == "none" ->
+        %{item: it, action: :log, reason: none_reason(it)}
 
-        it.kind == "write_root_suggestion" ->
-          %{
-            item: it,
-            action: if(c >= 0.5, do: :write_root_fyi, else: :log),
-            reason: "write roots are created only by Lili"
-          }
+      it.kind == "grant_suggestion" or (it.policy && it.policy.effect == "allow" && it.policy.class in @d12) ->
+        %{item: it, action: if(c >= 0.5, do: :grant_fyi, else: :log), reason: "grants are created only by Lili"}
 
-        c < 0.5 ->
-          %{item: it, action: :log, reason: "confidence #{c} < 0.5"}
+      it.kind == "write_root_suggestion" ->
+        %{
+          item: it,
+          action: if(c >= 0.5, do: :write_root_fyi, else: :log),
+          reason: "write roots are created only by Lili"
+        }
 
-        it.duplicate_of ->
-          %{item: it, action: :reaffirm, reason: "restates #{it.duplicate_of}"}
+      c < 0.5 ->
+        %{item: it, action: :log, reason: "confidence #{c} < 0.5"}
 
-        c < 0.75 or it[:redacted] ->
-          %{
-            item: it,
-            action: :propose,
-            reason: if(it[:redacted], do: "contained a secret (redacted)", else: "confidence #{c} < 0.75")
-          }
+      it.duplicate_of ->
+        %{item: it, action: :reaffirm, reason: "restates #{it.duplicate_of}"}
 
-        true ->
-          d = %{item: it, action: :append, reason: "confidence #{c} ≥ 0.75"}
+      c < 0.75 or it[:redacted] ->
+        %{
+          item: it,
+          action: :propose,
+          reason: if(it[:redacted], do: "contained a secret (redacted)", else: "confidence #{c} < 0.75")
+        }
 
-          if it.kind == "policy" and it.policy.effect == "deny",
-            do: Map.put(d, :enforce, if(c >= 0.9, do: "code", else: "prompt")),
-            else: d
-      end
-    end)
+      true ->
+        append_decision(it, c)
+    end
+  end
+
+  defp none_reason(it) do
+    if it.duplicate_of && String.starts_with?(it.duplicate_of, "builtin:"),
+      do: "restates #{it.duplicate_of}",
+      else: "kind none"
+  end
+
+  defp append_decision(it, c) do
+    d = %{item: it, action: :append, reason: "confidence #{c} ≥ 0.75"}
+
+    if it.kind == "policy" and it.policy.effect == "deny",
+      do: Map.put(d, :enforce, if(c >= 0.9, do: "code", else: "prompt")),
+      else: d
   end
 
   @doc "Ledger entry draft (string keys) for a decision; the caller fills id/ts/by/source/why/status."
