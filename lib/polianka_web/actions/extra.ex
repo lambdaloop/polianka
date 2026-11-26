@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.Actions.Extra do
   @moduledoc "Hub actions added for parity (lane hub-session): archive all completed (TS archive.py archive_completed)."
-  alias PoliankaWeb.Read
   alias Polianka.Topic
+  alias PoliankaWeb.Read
 
   @doc """
   Archive every completed, non-manager, not yet archived session of topic `tid` (TS archive_completed): one

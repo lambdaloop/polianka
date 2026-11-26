@@ -237,7 +237,13 @@ defmodule PoliankaWeb.PageCache do
 
   def handle_info({:rewarm, tid}, st) do
     {keys, dirty} = Map.pop(st.dirty, tid, MapSet.new())
+    warm_async(keys)
+    {:noreply, %{st | dirty: dirty}}
+  end
 
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp warm_async(keys) do
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       keys
       |> Enum.flat_map(fn
@@ -248,11 +254,7 @@ defmodule PoliankaWeb.PageCache do
       |> Enum.uniq()
       |> Enum.each(fn {kind, nid} -> PoliankaWeb.PageWarmer.warm(kind, nid) end)
     end)
-
-    {:noreply, %{st | dirty: dirty}}
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   # the pages that were cached are read again a few seconds after the last fold (one timer per topic)
   defp rewarm_later(st, tid, keys) do

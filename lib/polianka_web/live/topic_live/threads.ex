@@ -58,29 +58,33 @@ defmodule PoliankaWeb.TopicLive.Threads do
         g(s, :parent)
 
       true ->
-        prefix =
-          others
-          |> Enum.filter(fn o -> ko = key(o); ko != "" and (ko == k or String.starts_with?(k, ko <> "-")) end)
-          |> Enum.max_by(&String.length(key(&1)), fn -> nil end)
+        by_prefix(others, k) || by_mention(s, others, k, mentions, n)
+    end
+  end
 
-        if prefix do
-          g(prefix, :id)
-        else
-          t = task(s)
+  defp by_prefix(others, k) do
+    prefix =
+      others
+      |> Enum.filter(fn o -> ko = key(o); ko != "" and (ko == k or String.starts_with?(k, ko <> "-")) end)
+      |> Enum.max_by(&String.length(key(&1)), fn -> nil end)
 
-          others
-          |> Enum.flat_map(fn o ->
-            case mentions[key(o)] do
-              {re, cnt} when cnt <= max(n * 0.15, 3) -> (k != key(o) and Regex.match?(re, t) && [{length(Regex.scan(re, t)), g(o, :created_at) || "", g(o, :id)}]) || []
-              _ -> []
-            end
-          end)
-          |> Enum.max(fn -> nil end)
-          |> case do
-            {_, _, id} -> id
-            nil -> nil
-          end
-        end
+    prefix && g(prefix, :id)
+  end
+
+  defp by_mention(s, others, k, mentions, n) do
+    t = task(s)
+
+    others
+    |> Enum.flat_map(fn o ->
+      case mentions[key(o)] do
+        {re, cnt} when cnt <= max(n * 0.15, 3) -> (k != key(o) and Regex.match?(re, t) && [{length(Regex.scan(re, t)), g(o, :created_at) || "", g(o, :id)}]) || []
+        _ -> []
+      end
+    end)
+    |> Enum.max(fn -> nil end)
+    |> case do
+      {_, _, id} -> id
+      nil -> nil
     end
   end
 

@@ -39,7 +39,7 @@ bare_rescue lib/polianka/topic/queries.ex 3
 bare_rescue lib/polianka/topic/server.ex 4
 bare_rescue lib/polianka/topic_access.ex 2
 bare_rescue lib/polianka/watches/hub.ex 1
-bare_rescue lib/polianka_web/actions.ex 1
+bare_rescue lib/polianka_web/actions/jobs.ex 1
 bare_rescue lib/polianka_web/blob_controller.ex 1
 bare_rescue lib/polianka_web/components/ptable.ex 1
 bare_rescue lib/polianka_web/components/sidebar.ex 2
@@ -52,7 +52,7 @@ bare_rescue lib/polianka_web/live/topic_live/thread_desc.ex 2
 bare_rescue lib/polianka_web/live/topic_live/thread_themes.ex 4
 bare_rescue lib/polianka_web/page_cache.ex 3
 bare_rescue lib/polianka_web/page_warmer.ex 1
-bare_rescue lib/polianka_web/read.ex 1
+bare_rescue lib/polianka_web/read/topics.ex 1
 bare_rescue lib/polianka_web/static_zip.ex 1
 bare_rescue lib/polianka_web/table_controller.ex 1
 bare_rescue lib/polianka_web/unread.ex 3
@@ -108,14 +108,11 @@ ledger_to_string lib/polianka_web/api_controller.ex 1
 ledger_to_string lib/polianka_web/components/report_card.ex 1
 ledger_to_string lib/polianka_web/hub_settings.ex 2
 ledger_to_string lib/polianka_web/live/pages_b/compare_live.ex 1
-ledger_to_string lib/polianka_web/live/report_live/model.ex 2
+ledger_to_string lib/polianka_web/live/report_live/model/dev.ex 1
+ledger_to_string lib/polianka_web/live/report_live/model/footer.ex 1
 ledger_to_string lib/polianka_web/live/session_live/notes.ex 1
 ledger_to_string lib/polianka_web/live/subagent_live.ex 1
 ledger_to_string lib/polianka_web/read/timeline.ex 1
 ledger_to_string lib/polianka_web/search_controller.ex 1
 local_g lib/polianka/access/table.ex 1
 local_g lib/polianka/broker/broker.ex 1
-local_g lib/polianka_web/components/ptable.ex 1
-local_g lib/polianka_web/live/topic_live/thread_desc.ex 2
-local_g lib/polianka_web/live/topic_live/thread_themes.ex 2
-local_g lib/polianka_web/read/jobs.ex 1

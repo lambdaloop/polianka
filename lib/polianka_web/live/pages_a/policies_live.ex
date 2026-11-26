@@ -35,43 +35,66 @@ defmodule PoliankaWeb.PagesA.PoliciesLive do
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="banner small" id="pa-msg">{@flash_msg}</p>
 
-      <h3>Policies</h3>
-      <p :if={@d.policies == []} class="small muted">No policies.</p>
-      <div :if={@d.policies != []} class="pa-scroll">
-      <table class="tbl pa-tbl" id="policies">
-        <tr><th>Effect</th><th>Policy</th><th>Status</th><th>Since</th><th></th></tr>
-        <tr :for={p <- @d.policies} id={"pol-#{p["id"]}"}>
-          <td><span class="chip">{R.effect(p)}</span></td><td class="pa-wide">{p["text"]}</td><td>{p["status"] || "active"}</td><td>{ago(p["ts"])}</td>
-          <td><button class="btn small" phx-click="revoke" phx-value-policy={p["id"]} data-confirm="Revoke this policy?">Revoke</button></td>
-        </tr>
-      </table>
-      </div>
-
-      <h3>Open grants</h3>
-      <p :if={@d.grants == []} class="small muted">No open grants. <a href={"/t/#{@tid}/grants"}>Grants page</a></p>
-      <div :if={@d.grants != []} class="pa-scroll">
-      <table class="tbl pa-tbl" id="policy-grants">
-        <tr><th>Class</th><th>Allows</th><th>Expires</th><th></th></tr>
-        <tr :for={g <- @d.grants} id={"pg-#{g["policy_id"]}"}>
-          <td>{g["d12_class"]}</td><td class="pa-wide">{g["allows"] || g["note"]}</td><td>{g["expires_at"] || "-"}</td>
-          <td><button class="btn small" phx-click="revoke" phx-value-policy={g["policy_id"]} data-confirm="Revoke this grant?">Revoke</button></td>
-        </tr>
-      </table>
-      </div>
-
-      <h3>Session access</h3>
-      <p :if={@d.sessions == []} class="small muted">No sessions.</p>
-      <div :if={@d.sessions != []} class="pa-scroll">
-      <table class="tbl pa-tbl" id="session-access">
-        <tr><th>Session</th><th>Access</th><th>Sandbox</th></tr>
-        <tr :for={s <- @d.sessions} id={"acc-#{s["id"]}"}>
-          <td><a href={"/n/#{s["id"]}"}>{s["name"] || s["id"]}</a><span :if={s["root?"]} class="muted"> (manager, fixed)</span></td>
-          <td class="pa-wide">{s["access_text"]}</td><td>{s["sandbox_state"]}</td>
-        </tr>
-      </table>
-      </div>
+      <.policy_table d={@d} />
+      <.grant_table d={@d} tid={@tid} />
+      <.access_table d={@d} />
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :d, :any, default: nil
+
+  defp policy_table(assigns) do
+    ~H"""
+    <h3>Policies</h3>
+    <p :if={@d.policies == []} class="small muted">No policies.</p>
+    <div :if={@d.policies != []} class="pa-scroll">
+    <table class="tbl pa-tbl" id="policies">
+      <tr><th>Effect</th><th>Policy</th><th>Status</th><th>Since</th><th></th></tr>
+      <tr :for={p <- @d.policies} id={"pol-#{p["id"]}"}>
+        <td><span class="chip">{R.effect(p)}</span></td><td class="pa-wide">{p["text"]}</td><td>{p["status"] || "active"}</td><td>{ago(p["ts"])}</td>
+        <td><button class="btn small" phx-click="revoke" phx-value-policy={p["id"]} data-confirm="Revoke this policy?">Revoke</button></td>
+      </tr>
+    </table>
+    </div>
+    """
+  end
+
+  attr :d, :any, default: nil
+  attr :tid, :any, default: nil
+
+  defp grant_table(assigns) do
+    ~H"""
+    <h3>Open grants</h3>
+    <p :if={@d.grants == []} class="small muted">No open grants. <a href={"/t/#{@tid}/grants"}>Grants page</a></p>
+    <div :if={@d.grants != []} class="pa-scroll">
+    <table class="tbl pa-tbl" id="policy-grants">
+      <tr><th>Class</th><th>Allows</th><th>Expires</th><th></th></tr>
+      <tr :for={g <- @d.grants} id={"pg-#{g["policy_id"]}"}>
+        <td>{g["d12_class"]}</td><td class="pa-wide">{g["allows"] || g["note"]}</td><td>{g["expires_at"] || "-"}</td>
+        <td><button class="btn small" phx-click="revoke" phx-value-policy={g["policy_id"]} data-confirm="Revoke this grant?">Revoke</button></td>
+      </tr>
+    </table>
+    </div>
+    """
+  end
+
+  attr :d, :any, default: nil
+
+  defp access_table(assigns) do
+    ~H"""
+    <h3>Session access</h3>
+    <p :if={@d.sessions == []} class="small muted">No sessions.</p>
+    <div :if={@d.sessions != []} class="pa-scroll">
+    <table class="tbl pa-tbl" id="session-access">
+      <tr><th>Session</th><th>Access</th><th>Sandbox</th></tr>
+      <tr :for={s <- @d.sessions} id={"acc-#{s["id"]}"}>
+        <td><a href={"/n/#{s["id"]}"}>{s["name"] || s["id"]}</a><span :if={s["root?"]} class="muted"> (manager, fixed)</span></td>
+        <td class="pa-wide">{s["access_text"]}</td><td>{s["sandbox_state"]}</td>
+      </tr>
+    </table>
+    </div>
     """
   end
 end

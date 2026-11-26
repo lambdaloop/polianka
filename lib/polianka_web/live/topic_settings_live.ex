@@ -69,22 +69,11 @@ defmodule PoliankaWeb.TopicSettingsLive do
     {:noreply, say(s, r, "Models for this topic saved.")}
   end
 
-  # 59 (TS delegation.py + /api/topics/{tid}/delegation): "Manager decides routine cards" for 1..168 h; spec/deploy opt-in; stop clears
   def handle_event("delegation", %{"stop" => _}, s),
     do: {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")}
 
-  def handle_event("delegation", %{"hours" => h} = p, s) do
-    case Integer.parse(to_string(h)) do
-      {n, ""} when n in 1..@max_hours ->
-        d = delegation_patch(n, on?(p["spec"]), on?(p["deploy"]))
-        {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, d, [idem_key: Pages.idem_key()]]), "Manager decides routine cards for #{n} h.")}
+  def handle_event("delegation", %{"hours" => h} = p, s), do: delegate(s, h, p)
 
-      _ ->
-        {:noreply, assign(s, :flash_msg, "hours must be 1..#{@max_hours}")}
-    end
-  end
-
-  # Manager runs actions without a tap: a human wildcard topic_action grant (24 h / 7 d / until revoked); Stop revokes it
   def handle_event("unsup", %{"stop" => pid}, s),
     do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
 
@@ -96,15 +85,8 @@ defmodule PoliankaWeb.TopicSettingsLive do
     {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root removed: #{p}.")}
   end
 
-  def handle_event("roots", %{"path" => p}, s) do
-    at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-    case Polianka.ProjectRoots.add(settings(s.assigns.row)["project_roots"], p, at) do
-      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root approved: #{String.trim(p)}.")}
-      {:error, m} -> {:noreply, assign(s, :flash_msg, m)}
-    end
-  end
+  def handle_event("roots", %{"path" => p}, s), do: add_root(s, p)
 
-  # Access panel (access design Rule 2): one revoke path over roots, grants and the delegation
   def handle_event("revoke", %{"kind" => "root", "id" => p}, s), do: handle_event("roots", %{"remove" => p}, s)
   def handle_event("revoke", %{"kind" => "grant", "id" => pid}, s), do: handle_event("unsup", %{"stop" => pid}, s)
   def handle_event("revoke", %{"kind" => "delegation"}, s), do: handle_event("delegation", %{"stop" => "1"}, s)
@@ -114,6 +96,27 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   def handle_event("archive", _, s), do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
   def handle_event("unarchive", _, s), do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
+
+  # 59 (TS delegation.py + /api/topics/{tid}/delegation): "Manager decides routine cards" for 1..168 h; spec/deploy opt-in; stop clears
+  defp delegate(s, h, p) do
+    case Integer.parse(to_string(h)) do
+      {n, ""} when n in 1..@max_hours ->
+        d = delegation_patch(n, on?(p["spec"]), on?(p["deploy"]))
+        {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, d, [idem_key: Pages.idem_key()]]), "Manager decides routine cards for #{n} h.")}
+
+      _ ->
+        {:noreply, assign(s, :flash_msg, "hours must be 1..#{@max_hours}")}
+    end
+  end
+
+  defp add_root(s, p) do
+    at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+    case Polianka.ProjectRoots.add(settings(s.assigns.row)["project_roots"], p, at) do
+      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root approved: #{String.trim(p)}.")}
+      {:error, m} -> {:noreply, assign(s, :flash_msg, m)}
+    end
+  end
 
   defp unsup_label(_), do: "until revoked"
 
@@ -152,69 +155,12 @@ defmodule PoliankaWeb.TopicSettingsLive do
       <p :if={assigns[:load_error]} class="banner small" id="load-error">{assigns[:load_error]}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
 
-      <section class="card" id="switches">
-        <div :for={{k, label} <- @switches} class="small">
-          <button class="btn" phx-click="toggle" phx-value-key={k} id={"sw-#{k}"}>{if @set[k] == true, do: "On", else: "Off"}</button> {label}
-        </div>
-      </section>
-
-      <section class="card access-sec" id="access"><h2>Access for this topic</h2>
-        <p class="small muted">Everything allowed here, for every session of the topic, until you revoke it. Sessions launch inside these bounds and never ask for them again.</p>
-        <ul id="access-list">
-          <li :for={r <- @access_rows} class="small access-row" id={"access-" <> to_string(r.kind) <> "-" <> Integer.to_string(:erlang.phash2(r.revoke || r.what))}>
-            <span class="chip">{r.class}</span> <code>{r.what}</code>
-            <span class="muted">by {r.by}<span :if={r.until}>, until {r.until}</span></span>
-            <button type="button" class="btn sm ghost" phx-click="revoke" phx-value-kind={r.kind} phx-value-id={r.revoke}>Revoke</button>
-          </li>
-          <li :if={@access_rows == []} class="small muted">Nothing granted yet. The first Start card sets the bounds.</li>
-        </ul>
-      </section>
-
-      <section class="card deleg-sec" id="delegation"><h2>Manager decides routine cards</h2>
-        <p class="small dg-state" id="dg-state">
-          <b :if={@dg}>On until <time datetime={@dg.until}>{@dg.until_hm}</time></b><span :if={@dg && @dg.extra != []}> · also {Enum.join(@dg.extra, ", ")}</span>
-          <button :if={@dg} type="button" class="btn sm ghost" phx-click="delegation" phx-value-stop="1" id="dg-stop">Stop</button>
-          <b :if={!@dg}>Off</b>
-        </p>
-        <form phx-submit="delegation" id="dg-form">
-          <label class="small"><input type="checkbox" name="spec" value="on"/> also spec approval</label>
-          <label class="small"><input type="checkbox" name="deploy" value="on"/> also deploy</label>
-          <button class="btn sm" name="hours" value="24" id="dg-24">24 h</button>
-          <button class="btn sm" name="hours" value="72" id="dg-72">3 days</button>
-        </form>
-        <p class="small muted">The manager answers access within the template and the task's paths, uploads to hosts the session used and deletes in its own folder. Never spec approval, deploy or always-allow unless ticked.</p>
-      </section>
-
-      <section class="card unsup-sec" id="unsup"><h2>Manager runs actions without a tap</h2>
-        <p class="small unsup-state" id="unsup-state">
-          <span :for={u <- @unsup} class="chip unsup-chip" id={"unsup-" <> to_string(u.policy)}>
-            <b>Any action runs without a tap, {u.until}</b>
-            <button type="button" class="btn sm ghost" phx-click="unsup" phx-value-stop={u.policy} id={"unsup-stop-" <> to_string(u.policy)}>Revoke</button>
-          </span>
-          <b :if={@unsup == []}>Off: every action waits for your tap</b>
-        </p>
-        <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Allow for this topic</button>
-        <p class="small muted">The manager runs deploys and the other declared actions at once, no card. Each run is still health-checked and rolls back on failure, is logged with Undo, and shows in the feed. Only you can turn this on.</p>
-      </section>
-
-      <section class="card roots-sec" id="roots"><h2>Project roots</h2>
-        <p class="small">Inside these folders the manager (or the hub, at once) approves routine write and commit requests. Push, publish, uploads, data deletes, network, live services and actions without a grant stay yours.</p>
-        <ul id="roots-list">
-          <li :for={p <- @roots} class="small root-row">{p}
-            <button type="button" class="btn sm ghost" phx-click="roots" phx-value-remove={p} id={"root-rm-" <> Integer.to_string(:erlang.phash2(p))}>Remove</button></li>
-        </ul>
-        <button :for={p <- @root_hints} type="button" class="btn sm" phx-click="roots" phx-value-path={p} id={"root-add-" <> Integer.to_string(:erlang.phash2(p))}>Approve {p}</button>
-        <form phx-submit="roots" id="roots-form">
-          <input type="text" name="path" placeholder="/absolute/path/to/project" />
-          <button class="btn sm" id="roots-add">Approve root</button>
-        </form>
-      </section>
-
-      <section class="card" id="presence"><h2>Presence</h2>
-        <p class="small">Now: <strong>{(@row && @row["presence"]) || "auto"}</strong></p>
-        <button :for={st <- ~w(present away auto)} class="btn" phx-click="presence" phx-value-state={st} id={"presence-#{st}"}>{st}</button>
-      </section>
-
+      <.switches_card switches={@switches} set={@set} />
+      <.access_card access_rows={@access_rows} />
+      <.delegation_card dg={@dg} />
+      <.unsup_card unsup={@unsup} />
+      <.roots_card roots={@roots} root_hints={@root_hints} />
+      <.presence_card row={@row} />
       <.models_form models={@models} global={@global}/>
 
       <PoliankaWeb.ConfigSection.topic rows={@config}/>
@@ -245,6 +191,107 @@ defmodule PoliankaWeb.TopicSettingsLive do
         </div>
         <button class="btn">Save</button>
       </form>
+    </section>
+    """
+  end
+
+  attr :switches, :any, default: nil
+  attr :set, :any, default: nil
+
+  defp switches_card(assigns) do
+    ~H"""
+    <section class="card" id="switches">
+      <div :for={{k, label} <- @switches} class="small">
+        <button class="btn" phx-click="toggle" phx-value-key={k} id={"sw-#{k}"}>{if @set[k] == true, do: "On", else: "Off"}</button> {label}
+      </div>
+    </section>
+    """
+  end
+
+  attr :access_rows, :any, default: nil
+
+  defp access_card(assigns) do
+    ~H"""
+    <section class="card access-sec" id="access"><h2>Access for this topic</h2>
+      <p class="small muted">Everything allowed here, for every session of the topic, until you revoke it. Sessions launch inside these bounds and never ask for them again.</p>
+      <ul id="access-list">
+        <li :for={r <- @access_rows} class="small access-row" id={"access-" <> to_string(r.kind) <> "-" <> Integer.to_string(:erlang.phash2(r.revoke || r.what))}>
+          <span class="chip">{r.class}</span> <code>{r.what}</code>
+          <span class="muted">by {r.by}<span :if={r.until}>, until {r.until}</span></span>
+          <button type="button" class="btn sm ghost" phx-click="revoke" phx-value-kind={r.kind} phx-value-id={r.revoke}>Revoke</button>
+        </li>
+        <li :if={@access_rows == []} class="small muted">Nothing granted yet. The first Start card sets the bounds.</li>
+      </ul>
+    </section>
+    """
+  end
+
+  attr :dg, :any, default: nil
+
+  defp delegation_card(assigns) do
+    ~H"""
+    <section class="card deleg-sec" id="delegation"><h2>Manager decides routine cards</h2>
+      <p class="small dg-state" id="dg-state">
+        <b :if={@dg}>On until <time datetime={@dg.until}>{@dg.until_hm}</time></b><span :if={@dg && @dg.extra != []}> · also {Enum.join(@dg.extra, ", ")}</span>
+        <button :if={@dg} type="button" class="btn sm ghost" phx-click="delegation" phx-value-stop="1" id="dg-stop">Stop</button>
+        <b :if={!@dg}>Off</b>
+      </p>
+      <form phx-submit="delegation" id="dg-form">
+        <label class="small"><input type="checkbox" name="spec" value="on"/> also spec approval</label>
+        <label class="small"><input type="checkbox" name="deploy" value="on"/> also deploy</label>
+        <button class="btn sm" name="hours" value="24" id="dg-24">24 h</button>
+        <button class="btn sm" name="hours" value="72" id="dg-72">3 days</button>
+      </form>
+      <p class="small muted">The manager answers access within the template and the task's paths, uploads to hosts the session used and deletes in its own folder. Never spec approval, deploy or always-allow unless ticked.</p>
+    </section>
+    """
+  end
+
+  attr :unsup, :any, default: nil
+
+  defp unsup_card(assigns) do
+    ~H"""
+    <section class="card unsup-sec" id="unsup"><h2>Manager runs actions without a tap</h2>
+      <p class="small unsup-state" id="unsup-state">
+        <span :for={u <- @unsup} class="chip unsup-chip" id={"unsup-" <> to_string(u.policy)}>
+          <b>Any action runs without a tap, {u.until}</b>
+          <button type="button" class="btn sm ghost" phx-click="unsup" phx-value-stop={u.policy} id={"unsup-stop-" <> to_string(u.policy)}>Revoke</button>
+        </span>
+        <b :if={@unsup == []}>Off: every action waits for your tap</b>
+      </p>
+      <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Allow for this topic</button>
+      <p class="small muted">The manager runs deploys and the other declared actions at once, no card. Each run is still health-checked and rolls back on failure, is logged with Undo, and shows in the feed. Only you can turn this on.</p>
+    </section>
+    """
+  end
+
+  attr :roots, :any, default: nil
+  attr :root_hints, :any, default: nil
+
+  defp roots_card(assigns) do
+    ~H"""
+    <section class="card roots-sec" id="roots"><h2>Project roots</h2>
+      <p class="small">Inside these folders the manager (or the hub, at once) approves routine write and commit requests. Push, publish, uploads, data deletes, network, live services and actions without a grant stay yours.</p>
+      <ul id="roots-list">
+        <li :for={p <- @roots} class="small root-row">{p}
+          <button type="button" class="btn sm ghost" phx-click="roots" phx-value-remove={p} id={"root-rm-" <> Integer.to_string(:erlang.phash2(p))}>Remove</button></li>
+      </ul>
+      <button :for={p <- @root_hints} type="button" class="btn sm" phx-click="roots" phx-value-path={p} id={"root-add-" <> Integer.to_string(:erlang.phash2(p))}>Approve {p}</button>
+      <form phx-submit="roots" id="roots-form">
+        <input type="text" name="path" placeholder="/absolute/path/to/project" />
+        <button class="btn sm" id="roots-add">Approve root</button>
+      </form>
+    </section>
+    """
+  end
+
+  attr :row, :any, default: nil
+
+  defp presence_card(assigns) do
+    ~H"""
+    <section class="card" id="presence"><h2>Presence</h2>
+      <p class="small">Now: <strong>{(@row && @row["presence"]) || "auto"}</strong></p>
+      <button :for={st <- ~w(present away auto)} class="btn" phx-click="presence" phx-value-state={st} id={"presence-#{st}"}>{st}</button>
     </section>
     """
   end
