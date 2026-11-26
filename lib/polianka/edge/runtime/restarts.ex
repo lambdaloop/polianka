@@ -278,7 +278,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
   @doc false
-  def root_handler(rt), do: {Polianka.Edge.Runtime.Sessions, :root_handler_send, [rt]}
+  def root_handler(rt), do: {Polianka.Edge.Runtime.Restarts, :root_handler_send, [rt]}
 
   @doc false
   def root_handler_send(rt, {:handler, kind, ask, ans}), do: send(rt, {:root_handler, kind, ask, ans})
