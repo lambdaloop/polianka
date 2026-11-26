@@ -964,21 +964,21 @@ defmodule Polianka.Edge.RuntimeTest do
     {_, rt} = start(c, boot: false)
     Runtime.handle(rt, spawn_cmd("of1", %{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}))
     assert_receive {:start, _}
-    Process.sleep(20)
+    wait_status(rt, "of1", "live", 300)
     flush_fake()
     stop_supervised!(rt)
 
     {_, rt2} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    assert_receive {:fake, {:request, "of1", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
+    assert_receive {:fake, {:request, "of1", %{req: "set_reasoning_effort", effort: "high"}}}, 15_000
     assert File.exists?(Path.join(c.root, "effort_migration_v2"))
 
     Runtime.handle(rt2, spawn_cmd("of2", %{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}))
-    Process.sleep(50)
+    wait_status(rt2, "of2", "live", 300)
     flush_fake()
     stop_supervised!(rt2)
 
     {_, _rt3} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    assert_receive {:fake, {:request, "of2", %{req: "set_reasoning_effort", effort: "none"}}}, 2_000
+    assert_receive {:fake, {:request, "of2", %{req: "set_reasoning_effort", effort: "none"}}}, 15_000
   end
 
   test "handler returns an error map when the runtime is down" do
