@@ -835,6 +835,7 @@ defmodule Polianka.Topic.Server do
       :ok ->
         {ws, waiters} = Map.pop(st.waiters, done["id"], [])
         Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
+        if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
         %{put_cmd(st, done) | waiters: waiters} |> shadow_result(done)
 
       {:error, e} ->
