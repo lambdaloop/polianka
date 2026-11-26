@@ -32,6 +32,16 @@ defmodule Polianka.SlowLog do
   `:keep` (2), `:thresholds` (map of kind => ms), `:name`.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:file, :size, :max, :keep, :hid, :name]
+    defstruct [:file, :size, :max, :keep, :hid, :name]
+  end
+
   require Logger
 
   @kinds [
@@ -77,6 +87,12 @@ defmodule Polianka.SlowLog do
   def thresholds, do: @thresholds
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
     name = opts[:name] || __MODULE__
@@ -89,7 +105,7 @@ defmodule Polianka.SlowLog do
     hid = {__MODULE__, name}
     :telemetry.attach_many(hid, Map.keys(@events), &__MODULE__.handle_event/4, ctx)
     size = case File.stat(file) do {:ok, %{size: s}} -> s; _ -> 0 end
-    {:ok, %{file: file, size: size, max: opts[:max_bytes] || @max_bytes, keep: opts[:keep] || @keep, hid: hid, name: name}}
+    {:ok, %State{file: file, size: size, max: opts[:max_bytes] || @max_bytes, keep: opts[:keep] || @keep, hid: hid, name: name}}
   end
 
   @doc false
