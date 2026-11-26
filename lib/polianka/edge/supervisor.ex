@@ -10,7 +10,7 @@ defmodule Polianka.Edge.Supervisor do
   use Supervisor
   alias Polianka.Edge.Runtime
   alias Polianka.EdgeLink.{Client, Local}
-  alias Polianka.Jcode.Daemon
+  alias Polianka.Harness.H
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -70,7 +70,7 @@ defmodule Polianka.Edge.Supervisor do
   defp local(_edge?, _runtime, _link), do: []
 
   defp local_opts(runtime) do
-    base = [edge: Daemon.edge_id()]
+    base = [edge: H.edge_id()]
     if runtime != [], do: [command_handler: Runtime.handler()] ++ base, else: base
   end
 
