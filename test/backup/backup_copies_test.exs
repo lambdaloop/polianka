@@ -57,6 +57,27 @@ defmodule Polianka.EventStore.BackupCopiesTest do
     refute gone.file in Backup.keep([gone | sched], @now)
   end
 
+  test "prune holds the kept copies under the byte cap, oldest first, never the newest 2", %{tmp_dir: dir} do
+    # one copy a day for 12 days, 1000 bytes each (stands in for the ~250 MB real copies)
+    names =
+      for d <- 0..11 do
+        name = "core-#{Calendar.strftime(NaiveDateTime.add(@now, -d * 86_400), "%Y%m%d%H%M")}.db.zst"
+        File.write!(Path.join(dir, name), String.duplicate("x", 1000))
+        name
+      end
+
+    res = Backup.prune(dir, @now, fn _ -> true end, 4_500)
+    assert length(res.kept) == 4
+    # the 4 newest days survive, the older ones went although the policy alone would keep them
+    assert Enum.sort(Enum.take(names, 4)) == res.kept
+    assert Enum.sort(Enum.drop(names, 4)) == res.removed
+    assert Enum.all?(res.kept, &File.exists?(Path.join(dir, &1)))
+
+    # a cap below the newest 2 never removes them
+    res = Backup.prune(dir, @now, fn _ -> true end, 10)
+    assert length(res.kept) == 2
+  end
+
   property "keep policy over random stamps" do
     check all(
             offsets <- list_of({integer(0..(60 * 24 * 60)), boolean()}, max_length: 60),
