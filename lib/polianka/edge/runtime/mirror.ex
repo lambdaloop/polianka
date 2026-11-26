@@ -44,6 +44,12 @@ defmodule Polianka.Edge.Runtime.Mirror do
   @doc "The session rows of this topic edge's topic."
   def trows(st), do: SessionTable.sessions(st.stab, st.topic)
 
+  @doc """
+  The rows a periodic sweep of `st` covers: a topic edge sweeps its own topic's sessions only, so N edges do not
+  each probe, relaunch or scan every other topic's sessions N times; the node's base state (no topic) covers all.
+  """
+  def scope(st), do: if(Map.get(st, :topic), do: trows(st), else: rows(st))
+
   # the mirror's `:base` (opts and autonomy for a fast-lane caller) is owned by `Node.Env`: nothing to do here
   @doc false
   def mirror_base(st), do: st

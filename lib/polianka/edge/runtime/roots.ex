@@ -10,7 +10,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
-  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, scope: 1]
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Runtime.Defer
@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def root_watch(st) do
     m = Runtime.mod(st)
-    targets = Tick.targets(rows(st), @live)
+    targets = Tick.targets(scope(st), @live)
     t = System.monotonic_time(:millisecond)
     # a probe task that died without answering must not block the watch for good: after 30 s look again
     if targets == [] or not Tick.due?(st.root_probing, t, 30_000) do
@@ -78,6 +78,8 @@ defmodule Polianka.Edge.Runtime.Roots do
         s = row(st, id),
         s["status"] in @live,
         is_binary(s["topic"]),
+        # a topic edge acts on its own topic's manager only (root_watch/1 probes no other)
+        is_nil(Map.get(st, :topic)) or s["topic"] == st.topic,
         reduce: Map.put(st, :root_probing, nil) do
       st ->
         case Tick.classify(look) do
