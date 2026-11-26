@@ -8,7 +8,7 @@ defmodule Polianka.Commands do
   `{:command_result, id, command}` on `"cmd:<id>"`.
   """
 
-  @done ["ok", "failed", "error", "expired"]
+  @done ["ok", "failed", "error", "dead", "expired"]
   @core_done ["applied", "failed", "expired", "unknown"]
   @reread_ms 200
 

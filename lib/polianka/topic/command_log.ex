@@ -83,7 +83,7 @@ defmodule Polianka.Topic.CommandLog do
       :error ->
         {:reply, {:error, :not_found}, st}
 
-      {:ok, %{"status" => s} = c} when s in ["ok", "failed"] ->
+      {:ok, %{"status" => s} = c} when s in ["ok", "failed", "dead", "expired"] ->
         {:reply, {:ok, c}, st}
 
       {:ok, _} ->
@@ -97,7 +97,7 @@ defmodule Polianka.Topic.CommandLog do
   def on_result(st, pid, f) do
     case {is_nil(pid) and not is_nil(st.native), Map.fetch(st.commands, f["id"])} do
       {true, {:ok, %{"status" => "sent"} = c}} ->
-        {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
+        {status, err} = outcome(f)
 
         case put_pull_result(st, c, f) do
           :ok ->
@@ -112,6 +112,11 @@ defmodule Polianka.Topic.CommandLog do
         {:noreply, st}
     end
   end
+
+  # "dead" and "expired" are the queue giving up (no more attempts, deadline passed), "failed" is the host refusing
+  defp outcome(%{"ok" => true}), do: {"ok", nil}
+  defp outcome(%{"final" => final} = f) when final in ["dead", "expired"], do: {final, f["error"] || final}
+  defp outcome(f), do: {"failed", f["error"] || "refused"}
 
   defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args}, %{
          "ok" => true,

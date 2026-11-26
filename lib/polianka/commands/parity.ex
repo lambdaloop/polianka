@@ -7,7 +7,7 @@ defmodule Polianka.Commands.Parity do
   alias Polianka.Commands.Stuck
   alias Polianka.Projection
 
-  @final %{"ok" => "done", "error" => "failed", "failed" => "failed", "expired" => "expired"}
+  @final %{"ok" => "done", "error" => "failed", "failed" => "failed", "dead" => "dead", "expired" => "expired"}
 
   @spec report(map(), map()) :: %{checked: non_neg_integer(), diffs: [map()]}
   def report(proj, commands) do
@@ -28,7 +28,7 @@ defmodule Polianka.Commands.Parity do
     stale = stale?(c, now_ms)
 
     case {c["status"], get_in(c, ["delivered", "how"])} do
-      {s, _} when s in ["failed", "error", "expired", "rejected"] ->
+      {s, _} when s in ["failed", "error", "dead", "expired", "rejected"] ->
         :failed
 
       {_, "failed"} ->
@@ -120,7 +120,7 @@ defmodule Polianka.Commands.Parity do
   end
 
   defp do_tick(st) do
-    open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
+    open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "dead", "expired"] end)
     r = report(st.proj, open)
     if r.diffs != [], do: log(st.topic, r)
     b = report(:bubble, st.proj, st.commands)

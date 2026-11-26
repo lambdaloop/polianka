@@ -29,10 +29,17 @@ defmodule PoliankaWeb.HostPull do
              end)
            ) do
       case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
-        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, c["data"] || c["result"] || %{}}
-        {:ok, %{"status" => "failed"} = c} -> {:error, to_string(c["detail"] || c["error"] || "failed")}
-        {:ok, _} -> {:error, "the workstation didn't answer"}
-        e -> ok(e)
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
+          {:ok, c["data"] || c["result"] || %{}}
+
+        {:ok, %{"status" => s} = c} when s in ["failed", "dead", "expired"] ->
+          {:error, to_string(c["detail"] || c["error"] || "failed")}
+
+        {:ok, _} ->
+          {:error, "the workstation didn't answer"}
+
+        e ->
+          ok(e)
       end
     end
   end

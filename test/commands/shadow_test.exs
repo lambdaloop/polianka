@@ -1,7 +1,7 @@
 defmodule Polianka.Commands.ShadowTest do
   use ExUnit.Case, async: false
 
-  alias Polianka.Commands.Parity
+  alias Polianka.Commands.{Dispatch, Parity, Shadow}
   alias Polianka.Topic
 
   setup_all do
@@ -70,6 +70,41 @@ defmodule Polianka.Commands.ShadowTest do
     Process.sleep(100)
     {:ok, rows} = Topic.rows(t, "commands")
     assert [%{"op" => "kill", "target" => ^m, "state" => "done"}] = Enum.filter(rows, &(&1["id"] == c["id"]))
+  end
+
+  test "a command the queue gives up on ends dead, a host refusal ends failed" do
+    %{topic: t, manager: m} = create("dead #{System.unique_integer([:positive])}")
+    cmd = fn -> Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"}) end
+
+    {:ok, dead} = cmd.()
+    assert_receive {:native, task, _, _, %{"cmd_id" => id}}
+    assert id == dead["id"]
+    send(task, {:reply, {:error, "bad_request"}})
+
+    assert {:ok, %{"status" => "dead", "error" => "dead after 1 attempts: bad_request"}} =
+             Topic.await_command(t, id, 2000)
+
+    {:ok, refused} = cmd.()
+    assert_receive {:native, task, _, _, %{"cmd_id" => id2}}
+    assert id2 == refused["id"]
+    send(task, {:reply, {:ok, %{"accepted" => false, "error" => "no"}}})
+    assert {:ok, %{"status" => "failed"}} = Topic.await_command(t, id2, 2000)
+
+    Process.sleep(100)
+    {:ok, rows} = Topic.rows(t, "commands")
+    assert %{"state" => "dead", "reason" => "dead after 1 attempts: bad_request"} = Enum.find(rows, &(&1["id"] == id))
+    assert %{"state" => "failed"} = Enum.find(rows, &(&1["id"] == id2))
+    {:ok, ms} = Topic.rows(t, "message_status")
+    assert %{"state" => "failed"} = Enum.find(ms, &(&1["cmd_id"] == id))
+  end
+
+  test "dead and expired commands are final for parity and shadow results" do
+    assert %{"state" => "dead"} = Shadow.result(%{"id" => "c", "status" => "dead", "error" => "x"})
+    assert %{"state" => "expired"} = Shadow.result(%{"id" => "c", "status" => "expired"})
+    assert %{"final" => "dead", "ok" => false} = Dispatch.to_result(nil, {:error, :dead, "x", 2})
+    assert %{"final" => "expired"} = Dispatch.to_result(nil, {:error, :expired, "x", 2})
+    refute Map.has_key?(Dispatch.to_result(nil, {:error, "boom"}), "final")
+    assert Parity.legacy_state(%{"status" => "dead"}) == :failed
   end
 
   test "the parity tick logs a projection that disagrees with a final hub command" do
