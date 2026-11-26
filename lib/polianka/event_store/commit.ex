@@ -129,7 +129,7 @@ defmodule Polianka.EventStore.Commit do
 
     EventStore.put_term(st, :banner, msg)
     st = %{st | mode: :full, seqs: %{}}
-    if st.disk_task, do: st, else: Disk.start(st, nil)
+    if st.disk.task, do: st, else: Disk.start(st, nil)
   end
 
   def fence(st) do

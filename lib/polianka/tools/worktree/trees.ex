@@ -186,7 +186,7 @@ defmodule Polianka.Tools.Worktree.Trees do
 
   @doc false
   def realpath(p) do
-    case System.cmd("realpath", ["-m", p], stderr_to_stdout: true) do
+    case System.cmd("realpath", ["-m", p], stderr_to_stdout: true, env: Polianka.SafeEnv.env()) do
       {o, 0} -> String.trim(o)
       _ -> p
     end
@@ -261,7 +261,7 @@ defmodule Polianka.Tools.Worktree.Trees do
          [pid | rest] <- String.split(String.trim(s)),
          true <- pid =~ ~r/^\d+$/,
          true <- Enum.at(rest, 1) in [nil, host_name()] do
-      match?({_, n} when n != 0, System.cmd("kill", ["-0", pid], stderr_to_stdout: true))
+      match?({_, n} when n != 0, System.cmd("kill", ["-0", pid], stderr_to_stdout: true, env: Polianka.SafeEnv.env()))
     else
       _ -> false
     end

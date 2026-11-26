@@ -110,7 +110,15 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     v |> element("#roots-form") |> render_submit(%{"path" => "  " <> folder <> "  "})
     assert_receive {:edge_reply, %{"settings" => %{"project_roots" => [%{"path" => ^folder, "by" => "human"}]} = stored}}
     # the edge stored it and recorded its projection (edge-side readers: actions, worktrees)
-    assert Polianka.ProjectRoots.for_topic(@topic) == [folder]
+    # (the roots file is written by the settings cache job, a moment after the reply)
+    wait_roots = fn wait_roots, n ->
+      cond do
+        Polianka.ProjectRoots.for_topic(@topic) == [folder] -> :ok
+        n == 0 -> flunk("roots file not written: " <> inspect(Polianka.ProjectRoots.for_topic(@topic)))
+        true -> Process.sleep(20); wait_roots.(wait_roots, n - 1)
+      end
+    end
+    wait_roots.(wait_roots, 100)
     assert_receive {:pub, _, @topic, %{"type" => "topic.settings_changed", "payload" => %{"patch" => patch}} = ev}
     assert patch == %{"project_roots" => stored["project_roots"]}
 

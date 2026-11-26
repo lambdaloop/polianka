@@ -15,7 +15,7 @@ defmodule Polianka.Edge.Commands.Access do
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.Sessions
+  alias Polianka.Edge.Runtime.{Defer, Sessions, SettingsCache}
   # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
   # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
   # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
@@ -138,19 +138,23 @@ defmodule Polianka.Edge.Commands.Access do
     cond do
       not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
       bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
-      true ->
-        r =
-          Enum.reduce_while(files, :ok, fn f, :ok ->
-            dest = Path.join(root, f["path"])
-            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- Polianka.Persist.write_plain(dest, f["text"]),
-                 do: {:cont, :ok}, else: (e -> {:halt, e})
-          end)
-        case r do
-          :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
-          {:error, e} -> {err("write_files: #{inspect(e)}"), st}
-        end
+      true -> Defer.run(c, st, fn -> {:done, write_all(root, files)} end, {__MODULE__, :files_written, [files]}, 20_000)
     end
   end
+
+  # the files are written off the topic edge (Defer): the reply comes when the last one is on disk
+  defp write_all(root, files) do
+    Enum.reduce_while(files, :ok, fn f, :ok ->
+      dest = Path.join(root, f["path"])
+      with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- Polianka.Persist.write_plain(dest, f["text"]),
+           do: {:cont, :ok}, else: (e -> {:halt, e})
+    end)
+  end
+
+  @doc false
+  def files_written(st, {:done, :ok}, files), do: {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
+  def files_written(st, {:done, {:error, e}}, _files), do: {err("write_files: #{inspect(e)}"), st}
+  def files_written(st, failed, _files), do: {err("write_files: " <> inspect(failed, limit: 5)), st}
 
   defp do_topic_settings("topic_settings", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || (row(st, sid(c)) || %{})["topic"]
@@ -163,7 +167,7 @@ defmodule Polianka.Edge.Commands.Access do
         from = Map.new(Map.keys(patch), &{&1, cur[&1]})
         all = Map.put(all, topic, Map.merge(cur, patch))
         st = Map.put(st, :topic_settings, all)
-        :ok = AccessEnvelope.cache(st.db, topic, all, patch)
+        st = SettingsCache.put(st, topic, all, patch)
         Runtime.publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
           reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]}))
         {ok(%{"topic" => topic, "settings" => all[topic]}), st}

@@ -42,9 +42,9 @@ defmodule Polianka.Tools.Files.Store do
   end
 
   def load(ctx) do
-    case read_json(build_file(ctx), nil) do
-      %{"gates" => g} when is_list(g) -> g
-      _ -> []
+    case Polianka.Boundary.TaskFile.parse_build(read_json(build_file(ctx), nil)) do
+      {:ok, gates} -> gates
+      {:error, _refused} -> []
     end
   end
 

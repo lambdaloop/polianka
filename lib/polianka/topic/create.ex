@@ -4,7 +4,7 @@ defmodule Polianka.Topic.Create do
 
   Appends `topic.hello` (host = edge, `"native" => true`, root_session = manager) and the
   manager's `session.spawned`, then routes a durable `spawn` (role manager) to the edge via
-  `Polianka.EdgeLink.Core.command/4`. Topic.Server marks the topic native from that hello and
+  `Polianka.Commands.Edge.enqueue/5`. Topic.Server marks the topic native from that hello and
   sends UI commands over EdgeLink instead of /ws/ext.
   """
 
@@ -72,7 +72,7 @@ defmodule Polianka.Topic.Create do
   end
 
   defp default_command(e, idem_key, cmd) do
-    Polianka.EdgeLink.Core.command(e, idem_key, cmd, 60_000, Polianka.EdgeLink.Hub.core(e))
+    Polianka.Commands.Edge.enqueue(e, idem_key, cmd, 60_000)
   end
 
   defp put_opt(m, _k, nil), do: m

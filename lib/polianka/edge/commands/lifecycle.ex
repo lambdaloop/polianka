@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Lifecycle
   alias Polianka.Edge.Handoff
+  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.Restarts
   import Polianka.Edge.Runtime.Mirror
@@ -123,20 +124,41 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {done, st} = if op == "complete_session" and (a["children"] || c["children"]) == "complete", do: Sessions.complete_children(st, sid, when_, c), else: {[], st}
         comp = reject_nil(%{"outcome" => a["outcome"] || c["outcome"], "parent_completed" => a["parent_completed"], "quiet" => c["quiet"],
           "actor" => c["actor"], "via" => c["via"], "at" => now()})
-        if op == "complete_session" and when_ == "after_turn" and s["status"] in @live and Sessions.busy?(st, sid) do
-          st = Runtime.update(st, sid, %{"completing" => comp})
-          if c["quiet"] != true, do: Runtime.publish(st, s, "session.status", %{"status" => "working", "status_detail" => "completing after this turn"})
-          me = self()
+        if op == "complete_session" and when_ == "after_turn" and s["status"] in @live do
+          # the busy probe asks the session (up to 250 ms): off the topic edge, the command answers from its job
           m = Runtime.mod(st)
-          every = st.o[:restart_poll_ms] || 500
-          deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
-          Runtime.run(st, fn -> Sessions.wait_idle(m, sid, every, deadline); send(me, {:finalize_complete, sid}) end)
-          {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "completed" => done}), st}
+          Defer.run(c, st, fn -> {:done, Sessions.busy_in?(m, sid)} end, {__MODULE__, :complete_probed, [op, c, sid, comp, done]}, 5_000)
         else
-          {status, st} = Sessions.finalize_stop(st, op, s, comp, c["reason"])
-          {ok(%{"session" => sid, "status" => status, "completed" => done ++ [sid]}), st}
+          complete_apply(st, op, c, s, comp, done, false)
         end
     end
+  end
+
+  # the busy probe of complete_session answered (Defer): a probe that failed counts as busy, like one that timed out
+  @doc false
+  def complete_probed(st, res, op, c, sid, comp, done) do
+    case row(st, sid) do
+      nil -> {err("#{op}: unknown session #{inspect(sid)}"), st}
+      %{"completing" => %{}} = s -> {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "dup" => true}), st}
+      s -> complete_apply(st, op, c, s, comp, done, res != {:done, false})
+    end
+  end
+
+  defp complete_apply(st, _op, c, s, comp, done, true) do
+    sid = s["id"]
+    st = Runtime.update(st, sid, %{"completing" => comp})
+    if c["quiet"] != true, do: Runtime.publish(st, s, "session.status", %{"status" => "working", "status_detail" => "completing after this turn"})
+    me = self()
+    m = Runtime.mod(st)
+    every = st.o[:restart_poll_ms] || 500
+    deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
+    Runtime.run(st, fn -> Sessions.wait_idle(m, sid, every, deadline); send(me, {:finalize_complete, sid}) end)
+    {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "completed" => done}), st}
+  end
+
+  defp complete_apply(st, op, c, s, comp, done, false) do
+    {status, st} = Sessions.finalize_stop(st, op, s, comp, c["reason"])
+    {ok(%{"session" => s["id"], "status" => status, "completed" => done ++ [s["id"]]}), st}
   end
 
   defp do_resume("resume", c, st) do
@@ -294,8 +316,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       s ->
         st = %{st | root_fails: Map.delete(st.root_fails, topic), roots: if(st.roots[topic] == :errored, do: Map.delete(st.roots, topic), else: st.roots)}
         st = Map.put(st, :mgr_relaunch, Map.delete(Map.get(st, :mgr_relaunch, %{}), topic))
-        {applies, st} = Stale.relaunch_manager(st, s, "button")
-        {ok(%{"topic" => topic, "session" => s["id"], "applies" => applies}), st}
+        Stale.relaunch_manager(st, s, "button", nil, c)
     end
   end
 

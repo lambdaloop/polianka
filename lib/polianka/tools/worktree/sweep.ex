@@ -136,7 +136,7 @@ defmodule Polianka.Tools.Worktree.Sweep do
   end
 
   defp du_kb(path) do
-    case System.cmd("du", ["-sk", path], stderr_to_stdout: true) do
+    case System.cmd("du", ["-sk", path], stderr_to_stdout: true, env: Polianka.SafeEnv.env()) do
       {out, 0} -> out |> String.split() |> hd() |> String.to_integer()
       _ -> nil
     end

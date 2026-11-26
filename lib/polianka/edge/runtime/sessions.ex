@@ -298,10 +298,16 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def busy?(st, sid), do: busy_why(st, sid) != nil
 
+  # `busy?/2` from a job: it needs only the session module, not the runtime state
+  @doc false
+  def busy_in?(m, sid), do: busy_in_why(m, sid) != nil
+
   # why the session counts as busy (named in the stale-build rows), nil when it is idle
   @doc false
-  def busy_why(st, sid) do
-    case info_within(Runtime.mod(st), sid, 250) do
+  def busy_why(st, sid), do: busy_in_why(Runtime.mod(st), sid)
+
+  defp busy_in_why(m, sid) do
+    case info_within(m, sid, 250) do
       :timeout -> "no answer within 250 ms"
       %{status: s} when s in [:working, :waiting_ask, :connecting] -> Atom.to_string(s)
       _ -> nil
@@ -333,7 +339,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     Enum.reduce(descendants(st, sid), {[], st}, fn k, {done, st} ->
       if k["status"] in @live and not is_map(k["completing"]) do
         a = %{"when" => when_, "children" => "keep", "parent_completed" => sid}
-        {r, st} = Commands.run("complete_session", Map.merge(c, %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
+        {r, st} = Commands.run("complete_session", Map.merge(Map.delete(c, "_defer"), %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
         {if(r["pending"], do: done, else: done ++ [k["id"]]), st}
       else
         {done, st}

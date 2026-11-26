@@ -238,7 +238,6 @@ defmodule Polianka.Edge.Runtime do
   defdelegate named_children(a0, a1, a2, a3), to: Polianka.Edge.Runtime.Sessions
   defdelegate notes_prefix(a0), to: Polianka.Edge.Runtime.Notes
   defdelegate pin_effort(a0, a1), to: Polianka.Edge.Runtime.Models
-  defdelegate planned_model(a0, a1), to: Polianka.Edge.Runtime.Models
   defdelegate put_refresh(a0, a1), to: Polianka.Edge.Runtime.Launch
   defdelegate read_config(a0), to: Polianka.Edge.Runtime.Models
   defdelegate root(a0), to: Polianka.Edge.Runtime.Roots
