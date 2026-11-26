@@ -56,7 +56,6 @@ defmodule Polianka.Session.Server do
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
-  @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -2301,35 +2300,11 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
-  defp publish(d, ev), do: d |> Polianka.Session.LiveTool.cast(ev) |> publish_durable(ev)
-  defp publish_durable(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
-
-  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row (no "input": not published)
-  defp publish_durable(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
-    do: do_publish(d, Map.put_new(ev, "id", "#{d.jsid}:tool_exec:#{c}"), "tool_exec")
-
-  defp publish_durable(d, _), do: d
-
-  defp do_publish(d, ev, kind) do
-    pid = d.link && GenServer.whereis(d.link)
-    if pid do
-      {:ok, _} = Polianka.EdgeLink.Client.publish(pid, d.id, d.topic, link_event(ev))
-      %{d | published: d.published + 1}
-    else
-      Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
-      %{d | dropped: d.dropped + 1}
-    end
-  end
+  # the event path (Session.Emit -> Events.Sink): never wait on a store here, never keep a copy
+  defp publish(d, ev), do: Polianka.Session.Emit.publish(d, ev)
 
   @doc false
-  # EventStore shape: "type" + "payload" (text deltas carry payload.text, which the client coalesces)
-  def link_event(ev) do
-    # the edge's own clock: the transcript orders a late entry (a TUI prompt read from history) by it
-    p = ev |> Map.delete("ev") |> Map.put_new_lazy("ts", fn -> DateTime.utc_now() |> DateTime.to_iso8601() end)
-    base = %{"type" => ev["ev"], "payload" => p}
-    if is_binary(ev["id"]), do: Map.put(base, "id", ev["id"]), else: base
-  end
+  defdelegate link_event(ev), to: Polianka.Events.Sink
 
   @doc """
   Run a Guard call fail-closed: an exception, exit or throw, or a result
