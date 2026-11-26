@@ -38,7 +38,7 @@ defmodule Polianka.Flags do
     ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
     ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: false, owner_step: "20", remove_by: ~D[2027-03-31]},
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 
