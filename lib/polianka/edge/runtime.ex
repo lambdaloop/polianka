@@ -51,7 +51,6 @@ defmodule Polianka.Edge.Runtime do
   """
   alias Polianka.Edge.{Node, Router, SessionTable}
   alias Polianka.Edge.Runtime.{Cmd, Confirm, Mirror, Ops, Roots, Rpc, Sessions}
-  alias Polianka.Edge.TopicEdge
   import Polianka.Edge.Runtime.Mirror, only: [inflight: 4, mirror_for: 1]
   import Polianka.Edge.Runtime.Util, only: [sid: 1]
 
