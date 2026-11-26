@@ -5,7 +5,7 @@ defmodule PoliankaWeb.MediaLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true

@@ -350,6 +350,50 @@ defmodule Polianka.Session.DeliveryTest do
     end
   end
 
+  describe "v2 inputs are settled by their id" do
+    # Regression (redelivered-messages-fix): on the v2 branch an input sent without a command id was never
+    # acked by jcode, so it stayed in inflight and every relaunch re-queued it as a new turn.
+    test "a send without a command id is sent with one and leaves inflight once jcode injects it" do
+      {id, h} = boot(v2: true)
+      :ok = Server.send_message(id, "[polianka task] hub-attention-talk")
+      wait(fn -> length(sends(h)) == 1 end)
+      assert [%{"client_msg_id" => "hub-" <> _}] = sends(h)
+      wait(fn -> sdata(id).inflight == [] end)
+    end
+
+    test "a steer without a command id is sent with one and settled by its injection" do
+      {id, h} = boot(v2: true)
+      :ok = Server.send_message(id, "hold on", cmd_id: "v2-s1", actor: "human")
+      wait(fn -> status(id) == :working end)
+      :ok = Server.steer(id, "go left", actor: "human")
+      wait(fn -> length(reqs(h, "soft_interrupt")) == 1 end)
+      assert [%{"client_msg_id" => "hub-" <> _}] = reqs(h, "soft_interrupt")
+      wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] == "go left")) end)
+    end
+
+    test "a queued send released after the turn is sent with an id and settled" do
+      {id, h} = boot(v2: true)
+      :ok = Server.send_message(id, "hold on", cmd_id: "v2-q1", actor: "human")
+      wait(fn -> status(id) == :working end)
+      :ok = Server.send_message(id, "queued one")
+      :ok = FakeHarness.release(h)
+      wait(fn -> length(sends(h)) == 2 end)
+      assert [_, %{"client_msg_id" => "hub-" <> _}] = sends(h)
+      wait(fn -> sdata(id).inflight == [] end)
+    end
+
+    test "a relaunch after jcode injected a plain send does not send it again" do
+      {id, h} = boot(v2: true)
+      :ok = Server.send_message(id, "hold on")
+      wait(fn -> status(id) == :working end)
+      wait(fn -> sdata(id).inflight == [] end)
+      :ok = FakeHarness.drop_clients(h)
+      Process.sleep(600)
+      wait(fn -> status(id) in [:working, :idle] end)
+      assert length(sends(h)) == 1
+    end
+  end
+
   defp info_logs do
     prev = Logger.level()
     Logger.configure(level: :info)

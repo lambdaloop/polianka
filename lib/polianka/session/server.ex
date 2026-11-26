@@ -370,7 +370,7 @@ defmodule Polianka.Session.Server do
   defdelegate retry_plan(a), to: Polianka.Session.Server.Retry
   defdelegate sandbox_refused?(a, b), to: Polianka.Session.Server.Retry
   defdelegate seed_cost(a, b), to: Polianka.Session.Server.Persist
-  defdelegate steer_urgent?(a), to: Polianka.Session.Server.Delivery
+  defdelegate steer_urgent?(a), to: Polianka.Harness.H
   defdelegate tool_deadline_ms(), to: Polianka.Session.Server.Gate
   defdelegate tools_file(a, b), to: Polianka.Session.Server.ToolSetup
 

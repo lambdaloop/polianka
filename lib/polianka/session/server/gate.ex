@@ -29,8 +29,8 @@ defmodule Polianka.Session.Server.Gate do
 
   def custom_reply(d, cid, result) do
     case custom_output(result) do
-      {out, nil} -> H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out})
-      {out, err} -> H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out, error: err})
+      {out, nil} -> H.tool_result(d, cid, out)
+      {out, err} -> H.tool_result(d, cid, out, err)
     end
   end
 
@@ -84,13 +84,7 @@ defmodule Polianka.Session.Server.Gate do
   end
 
   def unknown_tool(d, cid, name) do
-    H.cast(d.conn, %{
-      req: "tool_result",
-      session_id: d.jsid,
-      call_id: cid,
-      output: "",
-      error: "unknown custom tool #{name}"
-    })
+    H.tool_result(d, cid, "", "unknown custom tool #{name}")
 
     {:keep_state, d}
   end
@@ -160,7 +154,7 @@ defmodule Polianka.Session.Server.Gate do
         {:block, why} -> %{allow: false, reason: why}
       end
 
-    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: JSON.encode!(out)})
+    H.tool_result(d, cid, JSON.encode!(out))
     us = System.monotonic_time(:microsecond) - t0
     Metrics.gate(d.id, kind, us)
 

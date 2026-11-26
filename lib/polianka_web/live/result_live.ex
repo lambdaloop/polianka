@@ -2,7 +2,8 @@ defmodule PoliankaWeb.ResultLive do
   @moduledoc "/r/:rid : one result permalink (TS /r/{rid}); links to its topic results page."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true

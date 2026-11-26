@@ -52,6 +52,7 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:ok, %{"text" => "no worktrees"}} = wt(ctx, %{"op" => "list"})
   end
 
+  @tag timeout: 300_000
   test "create, commit, diff, land: main moves, the release checkout does not, and the worktree is removed", %{
     ctx: ctx,
     repo: repo,

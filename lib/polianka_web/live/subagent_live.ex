@@ -8,7 +8,7 @@ defmodule PoliankaWeb.SubagentLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import Bitwise, only: [<<<: 2]
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Read
 
   # tests swap the read source (topic_of/1, table/2)

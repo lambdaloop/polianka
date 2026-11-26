@@ -1,10 +1,10 @@
 defmodule PoliankaWeb.HomeLive.Pages do
   @moduledoc """
   Shared helpers for the L3c pages: Read/Actions resolution (app env `:test_web_read`/`:test_web_actions`,
-  so tests can inject fakes), a 2 s bounded read that never crashes the LiveView, tolerant field
-  access (atom or string keys), relative ages.
+  so tests can inject fakes), a 2 s bounded read that never crashes the LiveView, relative ages.
   """
   import Phoenix.Component, only: [assign: 3]
+  import PoliankaWeb.Components.Data, only: [g: 2]
 
   @timeout 2_000
 
@@ -68,12 +68,6 @@ defmodule PoliankaWeb.HomeLive.Pages do
   end
 
   defp pubsub_running?, do: Process.whereis(Polianka.PubSub) != nil
-
-  @doc "Tolerant field access: atom key, then string key."
-  def g(nil, _k), do: nil
-  def g(m, k) when is_map(m) and is_atom(k), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
-  def g(_, _), do: nil
-  def g(m, k, d), do: g(m, k) || d
 
   def ago(nil), do: ""
   def ago(""), do: ""

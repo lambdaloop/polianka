@@ -11,15 +11,30 @@ defmodule Polianka.Topic.Tables do
   folded yet, `seq/1` says which). It is never in the read path: only `ensure/1` (once per topic) calls it. A table
   is `ready?/1` once Topic.Server finished restoring it (`reset/1`, `load/2`, `ready/2`); a reader that finds it not
   ready waits for the server (`Polianka.Topic.rows/2`). Meta rows: `{{:tab, topic}, tid}`, `{{:seq, topic}, n}`,
-  `{{:ready, topic}, bool}`.
+  `{{:ready, topic}, bool}`, `{{:gen, topic}, n}`.
+
+  The tables have an heir (`Polianka.Topic.Tables.Heir`): when this process crashes, ETS hands them to the heir, the
+  restarted owner takes them back in `init/1` and nothing is lost. `watch/0` is therefore a monitor of the heir, not
+  of the owner: a topic server only restores when its table is really gone (`intact?/1`).
   """
   use GenServer
+
+  alias Polianka.Topic.Tables.Heir
+
+  # vsn 3: the state is a struct. vsn 1 was nil (no @vsn), vsn 2 was %{heir: monitor ref | nil}
+  @vsn 3
+
+  defmodule State do
+    @moduledoc false
+    # `heir` is the monitor ref of the heir (nil while there is none)
+    defstruct meta: :polianka_topic_tables, heir: nil
+  end
 
   @meta :polianka_topic_tables
   @slim_drop ~w(effective_access access sandbox prompt)
   @slim_tables ["sessions"]
-  # A standalone owner (see start_owner/0) gives way to the supervised one: its tables die with it and the
-  # topic servers that watch it (watch/0) stop and restore on the new tables.
+  # A standalone owner (see start_owner/0) gives way to the supervised one: its tables go to the heir and the
+  # supervised owner takes them over, so the topic servers keep their tables.
   def start_link(_) do
     with pid when is_pid(pid) <- Process.whereis(__MODULE__), do: stop_standalone(pid)
     GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -33,16 +48,83 @@ defmodule Polianka.Topic.Tables do
 
   @impl true
   def init(_) do
-    if :ets.whereis(@meta) == :undefined, do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, nil}
+    # the heir is a child started before this one (never started from here: the supervisor is busy starting us)
+    heir = Heir.pid()
+    Heir.reclaim(self())
+
+    if :ets.whereis(@meta) == :undefined,
+      do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true] ++ heir_opt(heir))
+
+    {:ok, %State{heir: monitor_heir(heir)}}
   end
 
   @doc """
-  Monitor the owner. The tables are the topics' projections and die with it, so a Topic.Server that watches
-  gets `{:DOWN, ref, ...}` when its handle goes stale (it stops and restores from checkpoint + store).
-  Returns the monitor ref (an immediate DOWN when the owner is already gone).
+  Monitor what keeps the tables alive: the heir, else the owner. A Topic.Server that watches gets
+  `{:DOWN, ref, ...}` when its handle may have gone stale and asks `intact?/1`: it stops and restores from checkpoint
+  + store only when the table is gone. Returns the monitor ref (an immediate DOWN when there is neither).
   """
-  def watch, do: Process.monitor(Process.whereis(__MODULE__) || spawn(fn -> :ok end))
+  def watch, do: Process.monitor(Heir.pid() || Process.whereis(__MODULE__) || spawn(fn -> :ok end))
+
+  @doc "Is the table of `topic` still there (a live owner, this process or the heir)?"
+  def intact?(topic) do
+    case tab(topic) do
+      nil -> false
+      tid -> :ets.info(tid, :owner) != :undefined
+    end
+  rescue
+    ArgumentError -> false
+  end
+
+  defp heir_opt(nil), do: []
+  defp heir_opt(heir), do: [{:heir, heir, Heir.tag()}]
+
+  defp monitor_heir(nil), do: nil
+  defp monitor_heir(heir), do: Process.monitor(heir)
+
+  # name `heir` as the heir of the meta table and every topic table (they were made before it existed or the previous
+  # one died). Only the owner may set it, so this runs in this process.
+  defp adopt(heir) do
+    opt = {:heir, heir, Heir.tag()}
+
+    tids = for {{:tab, _}, tid} <- :ets.tab2list(@meta), do: tid
+    Enum.each([@meta | tids], &:ets.setopts(&1, opt))
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @impl true
+  def code_change(_old, st, _extra) do
+    # vsn 1 state was nil and there was no heir: start it and name it on every table (handle_info(:heir_ensure));
+    # a vsn 2 map keeps the monitor of the heir it already has
+    send(self(), :heir_ensure)
+    {:ok, %State{heir: if(is_map(st), do: Map.get(st, :heir))}}
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, %{heir: ref} = st) do
+    Process.send_after(self(), :heir, 50)
+    {:noreply, %{st | heir: nil}}
+  end
+
+  def handle_info(:heir_ensure, st) do
+    Heir.ensure()
+    handle_info(:heir, st)
+  end
+
+  # a new heir: the supervisor restarted the one that died
+  def handle_info(:heir, %{heir: nil} = st) do
+    case Heir.pid() do
+      nil ->
+        Process.send_after(self(), :heir, 500)
+        {:noreply, st}
+
+      heir ->
+        adopt(heir)
+        {:noreply, %{st | heir: Process.monitor(heir)}}
+    end
+  end
+
+  def handle_info(_msg, st), do: {:noreply, st}
 
   @impl true
   def handle_call({:create, topic}, _from, st) do
@@ -52,7 +134,8 @@ defmodule Polianka.Topic.Tables do
           tid
 
         [] ->
-          tid = :ets.new(:topic_tables, [:ordered_set, :public, read_concurrency: true])
+          opts = [:ordered_set, :public, read_concurrency: true] ++ heir_opt(Heir.pid())
+          tid = :ets.new(:topic_tables, opts)
           :ets.insert(@meta, [{{:tab, topic}, tid}, {{:ready, topic}, false}])
           tid
       end
@@ -61,9 +144,16 @@ defmodule Polianka.Topic.Tables do
   end
 
   def handle_call({:drop, topic}, _from, st) do
-    with [{_, tid}] <- :ets.lookup(@meta, {:tab, topic}), do: :ets.delete(tid)
+    with [{_, tid}] <- :ets.lookup(@meta, {:tab, topic}), do: delete_table(tid)
     :ets.match_delete(@meta, {{:_, topic}, :_})
     {:reply, :ok, st}
+  end
+
+  # a table that is already gone (an owner that died and was replaced) is not an error when forgetting it
+  defp delete_table(tid) do
+    :ets.delete(tid)
+  rescue
+    ArgumentError -> true
   end
 
   @doc "The table of `topic`, created on first use. Calls the owner once per topic (never from a reader)."
@@ -98,6 +188,8 @@ defmodule Polianka.Topic.Tables do
   # hot-loaded node: a child of the core supervisor. Without a core (a node that only runs topics) the owner is
   # started on its own, unlinked, so it outlives the process that happened to need it first.
   defp start_owner do
+    Heir.ensure()
+
     case Process.whereis(Polianka.Core.Supervisor) do
       nil -> GenServer.start(__MODULE__, nil, name: __MODULE__)
       _ -> Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})
@@ -120,7 +212,9 @@ defmodule Polianka.Topic.Tables do
   def reset(topic) do
     tid = ensure(topic)
     :ets.insert(@meta, [{{:ready, topic}, false}, {{:seq, topic}, 0}])
+    bump(topic)
     :ets.delete_all_objects(tid)
+    bump(topic)
     tid
   end
 
@@ -143,7 +237,10 @@ defmodule Polianka.Topic.Tables do
   @doc "Mark `topic` not ready (a Topic.Server restart: readers fall back until the next snapshot)."
   def unready(topic), do: if(tab(topic), do: :ets.insert(@meta, {{:ready, topic}, false}), else: :ok)
 
-  @doc "Apply `[{table, key, {:put, row} | :delete}]`, then bump the table sequence to `seq`."
+  @doc """
+  Apply `[{table, key, {:put, row} | :delete}]`, then set the table sequence to `seq`. The writes are bracketed by the
+  generation counter (`{:gen, topic}`, odd while a write is in flight) so a multi-row read can tell it was torn.
+  """
   def write(topic, changes, seq) do
     case tab(topic) do
       nil ->
@@ -151,12 +248,17 @@ defmodule Polianka.Topic.Tables do
 
       tid ->
         {puts, dels} = Enum.split_with(changes, fn {_, _, op} -> match?({:put, _}, op) end)
+        bump(topic)
         :ets.insert(tid, Enum.flat_map(puts, fn {t, k, {:put, r}} -> entries({t, k, r}) end))
         Enum.each(dels, fn {t, k, :delete} -> Enum.each(keys(t, k), &:ets.delete(tid, &1)) end)
+        bump(topic)
         :ets.insert(@meta, {{:seq, topic}, seq})
         :ok
     end
   end
+
+  # generation counter: odd while the (single) writer of the topic is changing rows, even when the rows are at rest
+  defp bump(topic), do: :ets.update_counter(@meta, {:gen, topic}, 1, {{:gen, topic}, 0})
 
   defp entries({t, k, row}) do
     # `_rowid` is only the key of ledger_status_log while a reducer builds the row
@@ -187,6 +289,9 @@ defmodule Polianka.Topic.Tables do
   @doc "Sequence the tables reflect (`{:\"$seq\", topic}` of the spec), nil when unknown."
   def seq(topic), do: meta({:seq, topic})
 
+  @doc "The ETS table of `topic` once it is ready, else nil (the handle of a Store-backed projection)."
+  def handle(topic), do: if(ready?(topic), do: tab(topic))
+
   @doc "`{:ok, rows}` sorted by primary key, or `:miss` when the topic is not ready."
   def rows(topic, table), do: read(topic, table)
 
@@ -200,28 +305,44 @@ defmodule Polianka.Topic.Tables do
   end
 
   @doc "`{:ok, rows}` of `table` matching an ETS match-spec guard list on the row (`$1`), or `:miss`."
-  def select(topic, table, guards) do
+  def select(topic, table, guards), do: select_rows(topic, {table, :_}, guards)
+
+  defp read(topic, name), do: select_rows(topic, {name, :_}, [])
+
+  defp select_rows(topic, key, guards) do
     with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{table, :_}, :"$1"}, guards, [:"$1"]}]) end, []) end)}
+      stable(topic, fn -> :ets.select(tid, [{{key, :"$1"}, guards, [:"$1"]}]) end)
     else
       _ -> :miss
     end
   end
 
-  defp read(topic, name) do
-    with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{name, :_}, :"$1"}, [], [:"$1"]}]) end, []) end)}
+  # A multi-row read is torn when a write lands mid-select (the writer inserts, then deletes, then sets the seq). The
+  # generation must be even (no write in flight) and the same after the select as before it. A table that went away
+  # mid-read, or a write that never settles within the budget, is a `:miss`: the caller then waits for the server
+  # (`Polianka.Topic.rows/2`), whose write is done by the time it answers.
+  @read_tries 200
+  defp stable(topic, f, tries \\ @read_tries) do
+    g = gen(topic)
+
+    if rem(g, 2) == 0 do
+      r = f.()
+      if gen(topic) == g, do: {:ok, r}, else: retry_read(topic, f, tries)
     else
-      _ -> :miss
+      retry_read(topic, f, tries)
     end
+  rescue
+    ArgumentError -> :miss
   end
 
-  # A multi-key read is torn if a write lands mid-select: re-read while the table seq moves (bounded).
-  defp stable(topic, f, tries \\ 3) do
-    s = seq(topic)
-    r = f.()
-    if tries > 1 and seq(topic) != s, do: stable(topic, f, tries - 1), else: r
+  defp retry_read(_topic, _f, tries) when tries <= 1, do: :miss
+
+  defp retry_read(topic, f, tries) do
+    :erlang.yield()
+    stable(topic, f, tries - 1)
   end
+
+  defp gen(topic), do: meta({:gen, topic}) || 0
 
   defp lookup(tid, key),
     do:

@@ -141,6 +141,15 @@ defmodule Polianka.Persist.Latest.Index do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and the state was the bare file => {pid, owner} map)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    # files: state file => {last writer pid, its owner}
+    defstruct files: %{}
+  end
+
   def start_link(_opts \\ []), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   @doc false
@@ -155,11 +164,15 @@ defmodule Polianka.Persist.Latest.Index do
   end
 
   @impl true
-  def init(_), do: {:ok, %{}}
+  def init(_), do: {:ok, %State{}}
 
   @impl true
-  def handle_call({:put, file, pid, owner}, _from, map),
-    do: {:reply, :ok, Map.put(map, file, {pid, owner})}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, st}
+  def code_change(_old, files, _extra) when is_map(files), do: {:ok, %State{files: files}}
 
-  def handle_call({:get, file}, _from, map), do: {:reply, Map.get(map, file), map}
+  @impl true
+  def handle_call({:put, file, pid, owner}, _from, st),
+    do: {:reply, :ok, %{st | files: Map.put(st.files, file, {pid, owner})}}
+
+  def handle_call({:get, file}, _from, st), do: {:reply, Map.get(st.files, file), st}
 end

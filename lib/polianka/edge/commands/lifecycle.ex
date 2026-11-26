@@ -10,8 +10,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Lifecycle
+  alias Polianka.Edge.Effects
   alias Polianka.Edge.Handoff
-  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.Restarts
   import Polianka.Edge.Runtime.Mirror
@@ -22,10 +22,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Roots
-  alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Edge.Runtime.Sessions
   alias Polianka.Edge.Runtime.Stale
-  alias Polianka.Harness.H
   @live ~w(starting live)
 
   @doc "The topic a command addresses: its own key, args, or the topic of its session."
@@ -142,7 +140,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
         if s["model"],
           do:
-            Runtime.publish(
+            Effects.publish(
               st,
               s,
               "session.status",
@@ -200,15 +198,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
         if op == "complete_session" and when_ == "after_turn" and s["status"] in @live do
           # the busy probe asks the session (up to 250 ms): off the topic edge, the command answers from its job
-          m = Runtime.mod(st)
-
-          Defer.run(
-            c,
-            st,
-            fn -> {:done, Sessions.busy_in?(m, sid)} end,
-            {__MODULE__, :complete_probed, [op, c, sid, comp, done]},
-            5_000
-          )
+          Effects.defer(c, st, {:busy_in, sid}, {__MODULE__, :complete_probed, [op, c, sid, comp, done]}, 5_000)
         else
           complete_apply(st, op, c, s, comp, done, false)
         end
@@ -247,20 +237,12 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
     if c["quiet"] != true,
       do:
-        Runtime.publish(st, s, "session.status", %{
+        Effects.publish(st, s, "session.status", %{
           "status" => "working",
           "status_detail" => "completing after this turn"
         })
 
-    me = self()
-    m = Runtime.mod(st)
-    every = st.o[:restart_poll_ms] || 500
-    deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
-
-    Runtime.run(st, fn ->
-      Sessions.wait_idle(m, sid, every, deadline)
-      send(me, {:finalize_complete, sid})
-    end)
+    Effects.finalize_when_idle(st, sid)
 
     {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "completed" => done}), st}
   end
@@ -291,7 +273,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
       :ok ->
         st = Sessions.pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
-        Runtime.publish(st, row(st, sid), "control.applied", Lifecycle.control_applied(c, "pause", sid, [sid]))
+        Effects.publish(st, row(st, sid), "control.applied", Lifecycle.control_applied(c, "pause", sid, [sid]))
         {ok(%{"session" => sid, "status" => "paused"}), st}
     end
   end
@@ -309,7 +291,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed.
       ids = Lifecycle.live_ids(rows(st), topic, @live)
       {st, shared} = Stale.close_now(st, ids)
-      left = Enum.reduce(ids, 0, fn id, n -> n + length(H.procs(Launch.run_of(st, row(st, id)))) end)
+      left = Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
       {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
     else
       if is_binary(topic) do
@@ -340,7 +322,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         # still running yet ✔ in the core: record the reopen so the core clears complete
         publish_reopened(st, s, c, s0, text)
 
-        if text, do: Runtime.mod(st).send_message(sid, text)
+        if text, do: Effects.send_message(st, sid, text)
         {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
 
       s ->
@@ -349,7 +331,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   end
 
   defp publish_reopened(st, s, c, prev_status, text) do
-    Runtime.publish(
+    Effects.publish(
       st,
       s,
       "session.reopened",
@@ -372,12 +354,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     {r, st} = Sessions.do_resume(sid, row(st, sid), st, if(stopping, do: List.wrap(text), else: []))
 
     if text != nil and not stopping do
-      m = Runtime.mod(st)
-      deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
-
-      Runtime.run(st, fn ->
-        Sessions.wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text)
-      end)
+      Effects.send_when_up(st, sid, text)
     end
 
     {Map.put(r, "reopened", true), st}
@@ -429,7 +406,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       s ->
         run = s["run"] || Launch.default_run(st)
 
-        case Runtime.release_fun(st.o).(sid, run) do
+        case Effects.release(st, sid, run) do
           r when r in [:ok, {:error, :not_found}] ->
             {ok(%{"session" => sid, "status" => "released", "run" => run}),
              Runtime.update(st, sid, %{"status" => "released"})}
@@ -486,7 +463,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
     cid = c["cmd_id"] || c["id"]
 
-    Runtime.publish(
+    Effects.publish(
       st,
       mgr,
       "input.received",
@@ -503,7 +480,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     )
 
     {r, st} = Notes.with_notes(st, mgr["id"], %{"type" => "prompt", "message" => text})
-    Answers.deliver(st, mgr["id"], fn -> Rpc.rpc(st, mgr, r, cid, c["actor"] || "human") end)
+    Effects.deliver_rpc(st, mgr, r, cid, c["actor"] || "human")
     {ok(%{"session" => mgr["id"], "mode" => mode}), st}
   end
 

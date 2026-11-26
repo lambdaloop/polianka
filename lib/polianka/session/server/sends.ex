@@ -90,7 +90,7 @@ defmodule Polianka.Session.Server.Sends do
         send_message(from, text, :idle, Map.put(d, :foreign_turn, false))
 
       # a background notice, or a message the person chose for After turn, waits for the foreign turn to end
-      not Delivery.steer_urgent?(text) or Delivery.after_turn?(text) ->
+      not H.steer_urgent?(text) or Delivery.after_turn?(text) ->
         d =
           Delivery.dlog(%{d | follow_ups: :queue.in(text, d.follow_ups)}, "queued", text, "reason=foreign turn running")
 
@@ -122,11 +122,12 @@ defmodule Polianka.Session.Server.Sends do
   end
 
   defp idle_send(from, msg, d) do
+    msg = Msg.ensure_cmd_id(d, msg)
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = Msg.inflight_add(d, [msg])
     Persist.write_state(d1, :working)
 
-    case H.request(d.conn, Delivery.send_req(d, msg)) do
+    case H.send(d, msg) do
       {:ok, id} ->
         d = Msg.user_event(%{Delivery.note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         d = Delivery.dlog(d, "sent", msg, "reason=idle, turn starts")
@@ -188,16 +189,17 @@ defmodule Polianka.Session.Server.Sends do
 
   # persisted as in flight before sending: recovery dedups against the jcode history
   defp steer_all(from, st, d, msgs, n) do
+    msgs = Enum.map(msgs, &Msg.ensure_cmd_id(d, &1))
     d = Msg.inflight_add(%{d | follow_ups: :queue.new()}, msgs)
     Persist.write_state(d, st)
 
     d =
       Enum.reduce(msgs, d, fn m, acc ->
-        H.cast(acc.conn, Delivery.steer_req(acc, m, %{urgent: true}))
+        H.steer(acc, m, %{urgent: true})
         Msg.user_event(acc, m)
       end)
 
-    H.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
+    H.background_tool(d)
     d = d |> Map.put(:send_now_at, now()) |> Delivery.queue_update()
     {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
   end

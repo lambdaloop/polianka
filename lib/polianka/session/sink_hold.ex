@@ -3,7 +3,7 @@ defmodule Polianka.Session.SinkHold do
   Backpressure and core-down handling of the direct event path (step 21, `Events.Sink.Local`).
 
   A write that fails (store down, 2 s deadline) puts the event on `d.sink_backlog` (`{n, newest-first list}`, at most
-  `@cap`) and schedules `:sink_retry`. At `@high` queued events the jcode socket is paused (`Conn.pause/1`, so the
+  `@cap`) and schedules `:sink_retry`. At `@high` queued events the jcode socket is paused (`H.pause/1`, so the
   mailbox cannot fill); below it replies to requests (send_message) still get through.
   While the backlog is not empty every new event queues behind it (order). `retry/1` writes the backlog in
   batches with a growing wait (200 ms to 2 s); when it is empty the socket is read again.
@@ -15,7 +15,7 @@ defmodule Polianka.Session.SinkHold do
   """
   require Logger
   alias Polianka.Events.Sink.Local
-  alias Polianka.Jcode.Conn
+  alias Polianka.Harness.H
 
   @cap 2_000
   @high 200
@@ -48,7 +48,7 @@ defmodule Polianka.Session.SinkHold do
       true ->
         if n + 1 == @high and d.conn do
           Logger.warning("session #{d.id}: #{@high} events held, reading from jcode paused")
-          Conn.pause(d.conn)
+          H.pause(d.conn)
         end
 
         d |> Map.put(:sink_backlog, {n + 1, [ev | l]}) |> Map.put(:published, d.published + 1)
@@ -116,7 +116,7 @@ defmodule Polianka.Session.SinkHold do
   defp store(d, evs), do: Map.put(d, :sink_backlog, {length(evs), Enum.reverse(evs)})
 
   defp release(d) do
-    if d.conn, do: Conn.resume(d.conn)
+    if d.conn, do: H.resume(d.conn)
     d = if seen = d.seen_seq, do: %{d | jcode_seq: seen}, else: d
     %{d | sink_backlog: nil, sink_wait: nil, committed_seq: :none, seen_seq: nil}
   end

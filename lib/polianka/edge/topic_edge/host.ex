@@ -3,6 +3,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
   What a topic edge does for its hosts (step 10): a watch wake, a root note and a custom message, delivered to a session.
   """
   alias Polianka.Edge.Runtime.{Answers, Notes, Roots}
+  alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
 
@@ -39,12 +40,12 @@ defmodule Polianka.Edge.TopicEdge.Host do
   end
 
   @doc false
-  def custom_send(m, sid, text, false), do: m.request(sid, %{req: "send_message", content: text, no_reply: true})
+  def custom_send(m, sid, text, false), do: m.request(sid, H.send_quiet(text))
 
   def custom_send(m, sid, text, true) do
     if Roots.idle?(m, sid),
       do: m.send_message(sid, text),
-      else: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+      else: m.request(sid, H.steer_text(text, false))
   end
 
   @doc false
@@ -56,7 +57,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
             m.send_message(sid, Polianka.Notice.compact(text))
 
           not Roots.idle?(m, sid) ->
-            m.request(sid, %{req: "soft_interrupt", content: Polianka.Notice.compact(text), urgent: false})
+            m.request(sid, H.steer_text(Polianka.Notice.compact(text), false))
 
           true ->
             :ok
