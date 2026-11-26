@@ -109,8 +109,6 @@ ledger_to_string lib/polianka_web/live/session_live/notes.ex 1
 ledger_to_string lib/polianka_web/live/subagent_live.ex 1
 ledger_to_string lib/polianka_web/read/timeline.ex 1
 ledger_to_string lib/polianka_web/search_controller.ex 1
-local_g lib/polianka/access/table.ex 1
-local_g lib/polianka/broker/broker.ex 1
 local_g lib/polianka/tools/hub/outputs.ex 3
 local_g lib/polianka/tools/hub.ex 3
 local_g lib/polianka_web/components/ptable.ex 1
