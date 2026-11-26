@@ -28,9 +28,6 @@ defmodule Polianka.Subcall do
   alias Polianka.Subcall.{Error, Models}
 
   @zero %{input: 0, output: 0, cache_read: 0, cache_write: 0, total_tokens: 0}
-  @max_timeout 30_000
-  @default_timeout 20_000
-
   def zero_usage, do: Map.put(@zero, :cost, %{total: 0})
 
   @doc "Resolve a model map or \"provider/id\" against the available models. `{:ok, m} | {:error, %Error{}}`."
@@ -93,7 +90,7 @@ defmodule Polianka.Subcall do
 
     with {:ok, model} <- resolve_model(models, req[:model]) do
       t0 = now.()
-      timeout = req[:timeout_ms] |> Kernel.||(@default_timeout) |> min(@max_timeout)
+      timeout = req[:timeout_ms] |> Kernel.||(Polianka.Config.get(:subcall_default_ms)) |> min(Polianka.Config.get(:subcall_max_ms))
       retries = req[:retries] || 1
 
       context = %{

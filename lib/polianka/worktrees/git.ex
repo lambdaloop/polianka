@@ -9,8 +9,6 @@ defmodule Polianka.Worktrees.Git do
   """
   require Logger
 
-  @default_timeout 30_000
-
   # Subcommands that may write the index, refs or the work tree. Everything else is a read and
   # runs with GIT_OPTIONAL_LOCKS=0 (so `status` never takes index.lock to refresh stat data).
   @writes ~w(add am apply branch checkout cherry-pick clean commit fetch gc merge mv notes prune
@@ -37,7 +35,7 @@ defmodule Polianka.Worktrees.Git do
   """
   def run(dir, args, opts \\ []) do
     ok_codes = Keyword.get(opts, :ok_codes, [0])
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    timeout = Keyword.get(opts, :timeout, Polianka.Config.get(:git_default_ms))
     t0 = System.monotonic_time(:millisecond)
     r = exec(dir, args, opts)
     ms = System.monotonic_time(:millisecond) - t0
@@ -186,7 +184,7 @@ defmodule Polianka.Worktrees.Git do
 
   @doc false
   def exec_isolated(fun, opts, tries) do
-    limit = Keyword.get(opts, :timeout, @default_timeout) + Polianka.GitLock.grace_ms() + 10_000
+    limit = Keyword.get(opts, :timeout, Polianka.Config.get(:git_default_ms)) + Polianka.GitLock.grace_ms() + 10_000
     caller = self()
 
     {pid, ref} =
@@ -224,7 +222,7 @@ defmodule Polianka.Worktrees.Git do
   end
 
   defp exec_port(dir, args, opts) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    timeout = Keyword.get(opts, :timeout, Polianka.Config.get(:git_default_ms))
     env = env_for(args, Keyword.get(opts, :env, []))
     grace = Polianka.GitLock.grace_ms()
     stderr? = Keyword.get(opts, :stderr, true)

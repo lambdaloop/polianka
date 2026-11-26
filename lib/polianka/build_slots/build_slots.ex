@@ -15,8 +15,6 @@ defmodule Polianka.BuildSlots do
 
   alias Polianka.BuildSlots.{Pool, TestCache}
 
-  @call_timeout 10_000
-
   def start_link(opts \\ []), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
@@ -43,11 +41,11 @@ defmodule Polianka.BuildSlots do
   Returns `{:ok, lease}` with `lease = %{id, dir, slot, commit, env}` or `{:error, :busy | :timeout}`.
   """
   def lease(repo, toolchain, base, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, @call_timeout)
+    timeout = Keyword.get(opts, :timeout, Polianka.Config.get(:singleton_call_ms))
     owner = Keyword.get(opts, :owner, self())
 
     with {:ok, pid} <- pool(repo, toolchain, opts) do
-      slots = Pool.call(pid, :slots, @call_timeout)
+      slots = Pool.call(pid, :slots, Polianka.Config.get(:singleton_call_ms))
       ranking = rank(repo, base, slots)
       deadline = System.monotonic_time(:millisecond) + timeout
 
@@ -59,10 +57,10 @@ defmodule Polianka.BuildSlots do
   end
 
   @doc "Release a lease; `built` is the commit now in the slot (nil = unknown / failed build)."
-  def release(%{pool: pid, id: id}, built \\ nil), do: Pool.call(pid, {:release, id, built}, @call_timeout)
+  def release(%{pool: pid, id: id}, built \\ nil), do: Pool.call(pid, {:release, id, built}, Polianka.Config.get(:singleton_call_ms))
 
   def status(repo, toolchain) do
-    with {:ok, pid} <- pool(repo, toolchain, []), do: Pool.call(pid, :status, @call_timeout)
+    with {:ok, pid} <- pool(repo, toolchain, []), do: Pool.call(pid, :status, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Build env for a slot dir: CARGO_TARGET_DIR plus the sccache settings when installed."

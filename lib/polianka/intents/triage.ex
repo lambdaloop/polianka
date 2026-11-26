@@ -14,13 +14,11 @@ defmodule Polianka.Intents.Triage do
   idle (no Retry/Stop card, no start); only sessions the restart itself interrupted come back.
   """
 
-  @stale_ms 12 * 3600_000
-
   @setup ~r/\b(pixi|pip3?|uv|npm|pnpm|yarn|conda|mamba|cargo|poetry)\s+(install|add|sync|ci|update|fetch|build|env\s+create)\b|\bpixi\s+run\b|\bgit\s+(clone|fetch|pull)\b/
   @read ~r/^\s*(cat|ls|head|tail|grep|rg|find|stat|du|df|wc|file|readlink|echo|test|\[)\b/
   @risky ~r/\b(rm|rmdir|mv|dd|truncate|shred|kill|pkill|scp|rsync|rclone|sftp|bsub|sbatch|qsub)\b|\bgit\s+(push|reset|clean|checkout\s+--)\b|\b(npm|twine|gh)\s+(publish|upload|release)\b|\bpixi\s+(clean|rm|remove)\b|>\s*[^\s&|]/
 
-  def stale_after_ms, do: @stale_ms
+  def stale_after_ms, do: Polianka.Config.get(:triage_stale_ms)
 
   @doc "An intent still in doubt: begun and never ended."
   def open?(rec), do: rec["outcome"] in [nil, ""] and rec["ended_at"] in [nil, ""] and rec["end"] == nil
@@ -49,7 +47,7 @@ defmodule Polianka.Intents.Triage do
 
     cond do
       harmless?(rec) -> {:auto, "harmless to repeat"}
-      age > @stale_ms -> {:auto, "stale (#{round(age / 3_600_000)} h old)"}
+      age > Polianka.Config.get(:triage_stale_ms) -> {:auto, "stale (#{round(age / 3_600_000)} h old)"}
       owner == nil or owner["state"] == "done" -> {:manager, "its session is gone"}
       owner["state"] == "manager" -> {:manager, "the manager's own"}
       true -> {:owner, "#{owner["name"]} began it"}

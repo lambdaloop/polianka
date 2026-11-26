@@ -19,8 +19,6 @@ defmodule Polianka.Commands.Parity do
     %{checked: map_size(commands), diffs: diffs}
   end
 
-  @stale_ms 600_000
-
   @doc """
   The bubble state the session page derived from a hub command before `message_status` (the rules of the old
   `cmd_state/2`): what the projected row is compared with. A queued mark older than ten minutes reads delivered.
@@ -41,7 +39,7 @@ defmodule Polianka.Commands.Parity do
 
   defp stale?(c, now_ms) do
     case DateTime.from_iso8601(to_string(c["sent_at"] || c["created_at"] || c["ts"] || "")) do
-      {:ok, d, _} -> now_ms - DateTime.to_unix(d, :millisecond) > @stale_ms
+      {:ok, d, _} -> now_ms - DateTime.to_unix(d, :millisecond) > Polianka.Config.get(:parity_stale_ms)
       _ -> false
     end
   end

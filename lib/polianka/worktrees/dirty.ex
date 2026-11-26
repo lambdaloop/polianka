@@ -12,8 +12,6 @@ defmodule Polianka.Worktrees.Dirty do
   alias Polianka.Worktrees.Git
 
   @table __MODULE__
-  @stale_ms 30_000
-
   def start_link(_), do: GenServer.start_link(__MODULE__, [], name: __MODULE__)
 
   def tracked_dirty?(path, timeout \\ 2_500) do
@@ -31,7 +29,7 @@ defmodule Polianka.Worktrees.Dirty do
   """
   def untracked(path, opts \\ []) do
     path = Path.expand(path)
-    max_age = Keyword.get(opts, :max_age, @stale_ms)
+    max_age = Keyword.get(opts, :max_age, Polianka.Config.get(:dirty_stale_ms))
     now = System.monotonic_time(:millisecond)
 
     case :ets.lookup(@table, path) do
