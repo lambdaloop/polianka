@@ -94,7 +94,7 @@
   "lib/polianka/topic/warmer.ex" => %{sleep: 3, rescue_silent: 1},
   "lib/polianka/topic/write.ex" => %{rescue_silent: 1},
   "lib/polianka/topic_access.ex" => %{rescue_silent: 2},
-  "lib/polianka/watches/hub.ex" => %{rescue_silent: 1},
+  "lib/polianka/watches/hub/wakes.ex" => %{rescue_silent: 1},
   "lib/polianka/watches/watches.ex" => %{call_no_timeout: 1},
   "lib/polianka/worktrees/git.ex" => %{spawn: 1},
   "lib/polianka/worktrees/worktrees.ex" => %{spawn: 1},

@@ -37,7 +37,6 @@ bare_rescue lib/polianka/topic/queries.ex 3
 bare_rescue lib/polianka/topic/effects.ex 3
 bare_rescue lib/polianka/topic/write.ex 1
 bare_rescue lib/polianka/topic_access.ex 2
-bare_rescue lib/polianka/watches/hub.ex 1
 bare_rescue lib/polianka_web/actions.ex 1
 bare_rescue lib/polianka_web/blob_controller.ex 1
 bare_rescue lib/polianka_web/components/ptable.ex 1
@@ -95,7 +94,8 @@ ledger_to_string lib/polianka/tools/worktree.ex 3
 ledger_to_string lib/polianka/topic/native_answer.ex 2
 ledger_to_string lib/polianka/wake/items.ex 1
 ledger_to_string lib/polianka/watches/core.ex 2
-ledger_to_string lib/polianka/watches/hub.ex 5
+ledger_to_string lib/polianka/watches/hub/armed.ex 3
+ledger_to_string lib/polianka/watches/hub/guards.ex 2
 ledger_to_string lib/polianka/watches/watch.ex 8
 ledger_to_string lib/polianka/worktrees/git.ex 2
 ledger_to_string lib/polianka_web/api_controller.ex 1
