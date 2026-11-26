@@ -206,10 +206,7 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   @impl true
-  def handle_call(:status, _f, st) do
-    {:reply, %{up: st.up, down_since: if(!st.up, do: st.down_since), outbox: st.count, acked: st.acked,
-               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects, proto: st.proto}, st}
-  end
+  def handle_call(:status, _f, st), do: call_status(st)
 
   def handle_call(:blob_dir, _f, st), do: {:reply, blob_dir(st), st}
 
@@ -227,25 +224,36 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_call({:check, _c, _a, _t}, _f, %{up: false} = st), do: {:reply, {:error, :offline}, st}
 
-  def handle_call({:check, class, args, t}, from, st) do
+  def handle_call({:check, class, args, t}, from, st), do: call_check(class, args, t, from, st)
+
+  def handle_call({:tool_req, _f, _t}, _from, %{up: false} = st), do: {:reply, {:error, :offline}, st}
+
+  def handle_call({:tool_req, %{"req_id" => id} = f, t}, from, st) when is_binary(id), do: call_tool_req(id, f, t, from, st)
+
+  def handle_call({:tool_req, _f, _t}, _from, st), do: {:reply, {:error, :bad_frame}, st}
+
+  def handle_call({:queue_tool, f}, _from, st), do: call_queue_tool(f, st)
+
+  defp call_status(st) do
+    {:reply, %{up: st.up, down_since: if(!st.up, do: st.down_since), outbox: st.count, acked: st.acked,
+               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects, proto: st.proto}, st}
+  end
+
+  defp call_check(class, args, t, from, st) do
     ref = Ulid.generate()
     st = tx(st, %{"t" => "check", "ref" => ref, "class" => class, "args" => args})
     Process.send_after(self(), {:check_timeout, ref}, t)
     {:noreply, put_in(st.checks[ref], from)}
   end
 
-  def handle_call({:tool_req, _f, _t}, _from, %{up: false} = st), do: {:reply, {:error, :offline}, st}
-
-  def handle_call({:tool_req, %{"req_id" => id} = f, t}, from, st) when is_binary(id) do
+  defp call_tool_req(id, f, t, from, st) do
     ref = make_ref()
     st = tx(st, f)
     Process.send_after(self(), {:tool_timeout, id, ref}, t)
     {:noreply, %{st | tool_waits: Map.update(st.tool_waits, id, [{ref, from}], &[{ref, from} | &1])}}
   end
 
-  def handle_call({:tool_req, _f, _t}, _from, st), do: {:reply, {:error, :bad_frame}, st}
-
-  def handle_call({:queue_tool, f}, _from, st) do
+  defp call_queue_tool(f, st) do
     case EdgeStore.tool_put(st.db, f) do
       :ok -> {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
       {:error, e} ->
@@ -255,16 +263,38 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   @impl true
-  def handle_info(:drain_unstored, st) do
+  def handle_info(:drain_unstored, st), do: info_drain(st)
+
+  def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
+
+  def handle_info({:cmd_done, id, r}, st), do: info_cmd_done(id, r, st)
+
+  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when (is_tuple(run) and elem(run, 2) == ref) or (is_map(run) and is_map_key(run, ref)), do: info_cmd_down(ref, why, st)
+
+  def handle_info(:connect, %{sock: nil} = st), do: info_connect(st)
+
+  def handle_info(:connect, st), do: {:noreply, st}
+
+  def handle_info(:heartbeat, st), do: info_heartbeat(st)
+
+  def handle_info({proto, s, data}, %{sock: {_, s}} = st) when proto in [:tcp, :ssl], do: {:noreply, rx(%{st | last_rx: mono()}, data)}
+  def handle_info({c, s}, %{sock: {_, s}} = st) when c in [:tcp_closed, :ssl_closed], do: {:noreply, down(st)}
+  def handle_info({e, s, _}, %{sock: {_, s}} = st) when e in [:tcp_error, :ssl_error], do: {:noreply, down(st)}
+
+  def handle_info({:check_timeout, ref}, st), do: info_check_timeout(ref, st)
+
+  def handle_info({:tool_timeout, id, ref}, st), do: info_tool_timeout(id, ref, st)
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp info_drain(st) do
     st = %{st | drain_q: false} |> drain_unstored()
     reply = if st.unstored == [], do: fn id -> {:ok, id} end, else: fn _ -> {:error, {:store, st.store_err}} end
     for {from, id} <- Enum.reverse(st.waiters), do: GenServer.reply(from, reply.(id))
     {:noreply, pump(%{st | waiters: []})}
   end
 
-  def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
-
-  def handle_info({:cmd_done, id, r}, st) do
+  defp info_cmd_done(id, r, st) do
     st = norm_run(st)
 
     case Enum.find(st.cmd_run, fn {_ref, {i, _pid, _node}} -> i == id end) do
@@ -275,14 +305,14 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when (is_tuple(run) and elem(run, 2) == ref) or (is_map(run) and is_map_key(run, ref)) do
+  defp info_cmd_down(ref, why, st) do
     st = norm_run(st)
     {id, _pid, _node} = st.cmd_run[ref]
     r = %{"status" => "failed", "result" => "handler exited: #{inspect(why)}"}
     {:noreply, %{st | cmd_run: Map.delete(st.cmd_run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
   end
 
-  def handle_info(:connect, %{sock: nil} = st) do
+  defp info_connect(st) do
     case WS.connect(st.o.url, st.o.connect_timeout) do
       {:ok, sock, rest} ->
         st = %{st | sock: sock, buf: "", frag: nil, last_rx: mono(), connects: st.connects + 1}
@@ -296,9 +326,7 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  def handle_info(:connect, st), do: {:noreply, st}
-
-  def handle_info(:heartbeat, st) do
+  defp info_heartbeat(st) do
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
     st = st |> maybe_prune() |> drain_unstored()
     cond do
@@ -314,18 +342,14 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  def handle_info({proto, s, data}, %{sock: {_, s}} = st) when proto in [:tcp, :ssl], do: {:noreply, rx(%{st | last_rx: mono()}, data)}
-  def handle_info({c, s}, %{sock: {_, s}} = st) when c in [:tcp_closed, :ssl_closed], do: {:noreply, down(st)}
-  def handle_info({e, s, _}, %{sock: {_, s}} = st) when e in [:tcp_error, :ssl_error], do: {:noreply, down(st)}
-
-  def handle_info({:check_timeout, ref}, st) do
+  defp info_check_timeout(ref, st) do
     case Map.pop(st.checks, ref) do
       {nil, _} -> {:noreply, st}
       {from, checks} -> GenServer.reply(from, {:error, :timeout}); {:noreply, %{st | checks: checks}}
     end
   end
 
-  def handle_info({:tool_timeout, id, ref}, st) do
+  defp info_tool_timeout(id, ref, st) do
     case Map.get(st.tool_waits, id, []) |> List.keyfind(ref, 0) do
       nil -> {:noreply, st}
       {_, from} = w ->
@@ -334,8 +358,6 @@ defmodule Polianka.EdgeLink.Client do
         {:noreply, %{st | tool_waits: if(rest == [], do: Map.delete(st.tool_waits, id), else: Map.put(st.tool_waits, id, rest))}}
     end
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   @impl true
   def terminate(_r, st) do
@@ -513,35 +535,18 @@ defmodule Polianka.EdgeLink.Client do
   end
   defp frame(_, st), do: st
 
-  defp msg(%{"t" => "welcome", "ack" => a} = f, st) do
-    Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
-    st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
-    proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
-    pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
-    |> resend_tools(true)
-  end
+  defp msg(%{"t" => "welcome", "ack" => a} = f, st), do: welcome(f, a, st)
 
   defp msg(%{"t" => "ack", "seq" => a} = f, st) do
     for n <- f["nacks"] || [], do: Logger.warning("edge link: core refused seq #{n["seq"]}: #{n["reason"]}")
     st |> do_ack(a) |> pump()
   end
 
-  defp msg(%{"t" => "tool_res", "req_id" => id} = f, st) when is_binary(id) do
-    # "retry": core could not run it (handler down); keep the durable row for the next resend
-    unless f["retry"], do: EdgeStore.tool_del(st.db, id)
-    {waits, rest} = Map.pop(st.tool_waits, id, [])
-    for {_, from} <- waits, do: GenServer.reply(from, {:ok, f})
-    %{st | tool_waits: rest}
-  end
+  defp msg(%{"t" => "tool_res", "req_id" => id} = f, st) when is_binary(id), do: tool_res(f, id, st)
 
   defp msg(%{"t" => "policy", "policy" => p}, st), do: set_policy(st, p)
 
-  defp msg(%{"t" => "check_r", "ref" => ref, "ok" => ok}, st) do
-    case Map.pop(st.checks, ref) do
-      {nil, _} -> st
-      {from, c} -> GenServer.reply(from, {:ok, ok == true}); %{st | checks: c}
-    end
-  end
+  defp msg(%{"t" => "check_r", "ref" => ref, "ok" => ok}, st), do: check_r(ref, ok, st)
 
   defp msg(%{"t" => "cmds", "items" => items}, st) when is_list(items) do
     Enum.reduce(items, st, fn
@@ -550,14 +555,39 @@ defmodule Polianka.EdgeLink.Client do
     end)
   end
 
-  defp msg(%{"t" => "blob_get", "ref" => ref, "sha256" => sha}, st) do
+  defp msg(%{"t" => "blob_get", "ref" => ref, "sha256" => sha}, st), do: blob_get(ref, sha, st)
+
+  defp msg(_, st), do: st
+
+  defp welcome(f, a, st) do
+    Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
+    st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
+    proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
+    pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
+    |> resend_tools(true)
+  end
+
+  defp tool_res(f, id, st) do
+    # "retry": core could not run it (handler down); keep the durable row for the next resend
+    unless f["retry"], do: EdgeStore.tool_del(st.db, id)
+    {waits, rest} = Map.pop(st.tool_waits, id, [])
+    for {_, from} <- waits, do: GenServer.reply(from, {:ok, f})
+    %{st | tool_waits: rest}
+  end
+
+  defp blob_get(ref, sha, st) do
     case EdgeStore.blob_get(blob_dir(st), sha) do
       {:ok, bytes} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "data" => Base.encode64(bytes)})
       {:error, e} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "error" => inspect(e)})
     end
   end
 
-  defp msg(_, st), do: st
+  defp check_r(ref, ok, st) do
+    case Map.pop(st.checks, ref) do
+      {nil, _} -> st
+      {from, c} -> GenServer.reply(from, {:ok, ok == true}); %{st | checks: c}
+    end
+  end
 
   defp blob_dir(st), do: st.o[:blob_dir] || Path.join(Path.dirname(st.o.db), "edge-blobs")
 
