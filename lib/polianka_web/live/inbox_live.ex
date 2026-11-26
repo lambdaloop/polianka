@@ -299,10 +299,13 @@ defmodule PoliankaWeb.InboxLive do
   defp act_on(iid, socket, "continue", fun, ok, tid) do
     {msg, res} = run_full(fun.(iid), ok)
     nid = for(pr <- socket.assigns.problems, m <- pr.members, m["id"] == iid, do: m["node"]) |> List.first()
-    {msg, with({:ok, cid} <- res, do: Sent.add(socket, cid, nid, tid), else: (_ -> socket))}
+    {msg, remember(res, socket, nid, tid)}
   end
 
   defp act_on(iid, socket, _ev, fun, ok, _tid), do: {run(fun.(iid), ok), socket}
+
+  defp remember({:ok, cid}, socket, nid, tid), do: Sent.add(socket, cid, nid, tid)
+  defp remember(_res, socket, _nid, _tid), do: socket
 
   # answers approval cards with their allow option; a start card confirms the proposal sha it shows
   defp allow(rows, aids) do
