@@ -1,7 +1,7 @@
 defmodule Polianka.EgressTest do
   use ExUnit.Case, async: false
   alias Polianka.Egress
-  alias Polianka.Egress.{Conn, Policy}
+  alias Polianka.Egress.{Conn, Listener, Policy}
 
   @moduletag :egress
 
@@ -125,7 +125,7 @@ defmodule Polianka.EgressTest do
   end
 
   # runtime grants go straight to the session's listener (production passes standing grants as policy.grants)
-  defp grant(pid, g) when is_pid(pid), do: Polianka.Egress.Listener.grant(pid, g)
+  defp grant(pid, g) when is_pid(pid), do: Listener.grant(pid, g)
 
   defp grant(session, g) do
     case Registry.lookup(Polianka.Egress.Registry, session) do
@@ -217,7 +217,7 @@ defmodule Polianka.EgressTest do
       {_c, r} = proxy_req(sock, "CONNECT 127.0.0.1:#{port} HTTP/1.1\r\n\r\n")
       assert r =~ "200"
     end
-    assert Polianka.Egress.Listener.count(pid) == 2
+    assert Listener.count(pid) == 2
     {_c, r} = proxy_req(sock, "CONNECT 127.0.0.1:#{port} HTTP/1.1\r\n\r\n")
     assert r =~ "503"
   end
