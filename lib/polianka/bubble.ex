@@ -16,15 +16,17 @@ defmodule Polianka.Bubble do
   def status(%{"state" => s}, _) when s in ["delivered", "read", "failed", "expired"], do: String.to_existing_atom(s)
   def status(_, _), do: :sending
 
-  @doc "Label of a bubble state (the single label table)."
-  def label(:sending), do: "sending…"
-  def label(:queued), do: "queued · waiting for the agent's tool call to finish"
-  def label(:restarting), do: "queued · session restarting"
-  def label(:starting), do: "queued · starting up"
-  def label(:delivered), do: "delivered"
-  def label(:read), do: "read"
-  def label(:failed), do: "not sent"
-  def label(:expired), do: "expired"
+  @doc "Label of a bubble state (the single label table); a follow-up waits for the turn to end, not for a tool call."
+  def label(state, mode \\ nil)
+  def label(:queued, :follow_up), do: "queued · waits for the turn to end"
+  def label(:sending, _), do: "sending…"
+  def label(:queued, _), do: "queued · waiting for the agent's tool call to finish"
+  def label(:restarting, _), do: "queued · session restarting"
+  def label(:starting, _), do: "queued · starting up"
+  def label(:delivered, _), do: "delivered"
+  def label(:read, _), do: "read"
+  def label(:failed, _), do: "not sent"
+  def label(:expired, _), do: "expired"
 
   @doc "Resend shows only for failed and expired messages."
   def resend?(state), do: state in [:failed, :expired]

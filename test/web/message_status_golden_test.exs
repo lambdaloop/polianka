@@ -1,10 +1,8 @@
 defmodule PoliankaWeb.MessageStatusGoldenTest do
   @moduledoc """
   Golden for the bubble of a message Lili sends, one scenario at a time, on the session page of a worker
-  (n1) and on the manager chat (nr, the same LiveView on the topic's root session). Every scenario runs with
-  `:message_status` off (state derived from the hub commands) and on (state read from the projected
-  `message_status` rows, folded here by the real reducer). Both must show the same bubble, except where a row
-  says otherwise: an expired command reads "not sent" with the old rules and "expired" with the new table.
+  (n1) and on the manager chat (nr, the same LiveView on the topic's root session). The bubble reads
+  the projected `message_status` rows (folded here by the real reducer): one state per message, one label table.
   The topic overview and the inbox render no per-message state at all (see the last test).
   """
   use ExUnit.Case, async: false
@@ -30,6 +28,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
 
   defmodule StubActions do
     def send(nid, text, opts), do: (send(:persistent_term.get(:msg_golden_pid), {:act, :send, nid, text, opts}); {:ok, "c1"})
+    def resend_command(cid, opts), do: (send(:persistent_term.get(:msg_golden_pid), {:act, :resend_command, cid, opts}); {:ok, "c9"})
     def abort(_), do: {:ok, "c2"}
     def clear_queue(_), do: {:ok, "c5"}
   end
@@ -51,11 +50,6 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
     {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
   end
 
-  defp flag!(on) do
-    :persistent_term.put({Polianka.Flags, :message_status}, %{default: false, topics: if(on, do: MapSet.new(["t1"]), else: MapSet.new())})
-    on_exit(fn -> :persistent_term.erase({Polianka.Flags, :message_status}) end)
-  end
-
   defp ev(type, p, sec), do: %{"id" => "e#{sec}#{type}#{p["how"]}#{p["state"]}", "topic" => "t1", "seq" => sec, "type" => type, "class" => "control", "origin" => "core", "ts" => "2026-11-25T00:00:0#{sec}Z", "payload" => p}
   defp created(nid), do: ev("command.created", %{"cmd_id" => "c1", "op" => "rpc", "target" => nid}, 1)
   defp result(nid, state, extra \\ %{}), do: ev("command.result", Map.merge(%{"cmd_id" => "c1", "state" => state, "node" => nid}, extra), 2)
@@ -63,7 +57,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
 
   defp hub(extra), do: [Map.merge(%{"id" => "c1", "idem_key" => "k1", "status" => "ok"}, extra)]
 
-  # {name, hub commands (flag off), projection events from a node (flag on), css state, label text, Resend shown}
+  # {name, hub commands (resolve idem to command), projection events from a node, css state, label text, Resend shown}
   defp scenarios do
     [
       {"normal send is delivered", hub(%{"delivered" => %{"how" => "prompt"}}), &[created(&1), deliv(&1, "prompt")], "delivered", "delivered", false},
@@ -89,9 +83,8 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
   @names ["normal send is delivered", "steer during a tool call waits", "follow-up while busy waits", "host restart mid-delivery",
           "session ended before delivery", "injected user row beats a late queued mark"]
 
-  for on <- [false, true], nid <- ["n1", "nr"], {name, idx} <- Enum.with_index(@names) do
-    test "#{name}: #{nid} page, message_status #{on}", %{conn: conn} do
-      flag!(unquote(on))
+  for nid <- ["n1", "nr"], {name, idx} <- Enum.with_index(@names) do
+    test "#{name}: #{nid} page", %{conn: conn} do
       {_, hub_cmds, evs, css, label, resend} = Enum.at(scenarios(), unquote(idx))
       {:ok, lv, _} = live(conn, "/n/#{unquote(nid)}")
       send_msg(lv, unquote(nid))
@@ -105,22 +98,19 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
     end
   end
 
-  for on <- [false, true], nid <- ["n1", "nr"] do
-    test "expired after 24h: Resend shows; label is the table's (#{nid}, message_status #{on})", %{conn: conn} do
-      flag!(unquote(on))
+  for nid <- ["n1", "nr"] do
+    test "expired after 24h: Resend shows (#{nid})", %{conn: conn} do
       {:ok, lv, _} = live(conn, "/n/#{unquote(nid)}")
       send_msg(lv, unquote(nid))
       :persistent_term.put({StubRead, :cmds}, hub(%{"status" => "expired"}))
       put_ms([created(unquote(nid)), ev("command.expired", %{"cmd_id" => "c1", "reason" => "not delivered in 24h"}, 4)])
       send(lv.pid, {:pend_check, unquote(nid), "k1"})
       render(lv)
-      # the old rules fold expired into "failed" (label "not sent"); the table has its own state
-      assert has_element?(lv, "#e-pend-k1.pend-#{if unquote(on), do: "expired", else: "failed"}", if(unquote(on), do: "expired", else: "not sent"))
+      assert has_element?(lv, "#e-pend-k1.pend-expired", "expired")
       assert has_element?(lv, "#e-pend-k1 .pend-acts", "Resend")
     end
 
-    test "resend after a failure sends the same text again and shows sending (#{nid}, message_status #{on})", %{conn: conn} do
-      flag!(unquote(on))
+    test "resend after a failure re-runs the command and shows sending (#{nid})", %{conn: conn} do
       {:ok, lv, _} = live(conn, "/n/#{unquote(nid)}")
       send_msg(lv, unquote(nid))
       :persistent_term.put({StubRead, :cmds}, hub(%{"status" => "failed"}))
@@ -128,12 +118,12 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
       send(lv.pid, {:pend_check, unquote(nid), "k1"})
       assert has_element?(lv, "#e-pend-k1.pend-failed .pend-acts", "Resend")
       lv |> element("#e-pend-k1 .pend-acts button", "Resend") |> render_click()
-      assert_receive {:act, :send, unquote(nid), "hello", _}
+      assert_receive {:act, :resend_command, "c1", _}
+      assert has_element?(lv, "#e-pend-k1.pend-sending")
       refute has_element?(lv, "#e-pend-k1.pend-failed")
     end
 
-    test "duplicate send with one idem key shows one bubble (#{nid}, message_status #{on})", %{conn: conn} do
-      flag!(unquote(on))
+    test "duplicate send with one idem key shows one bubble (#{nid})", %{conn: conn} do
       {:ok, lv, _} = live(conn, "/n/#{unquote(nid)}")
       send_msg(lv, unquote(nid))
       lv |> form("#composer-#{unquote(nid)}", %{"text" => "hello"}) |> render_submit(%{"as" => "send", "idem" => "k1"})

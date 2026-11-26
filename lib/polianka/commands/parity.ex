@@ -32,7 +32,7 @@ defmodule Polianka.Commands.Parity do
     case {c["status"], get_in(c, ["delivered", "how"])} do
       {s, _} when s in ["failed", "error", "expired", "rejected"] -> :failed
       {_, "failed"} -> :failed
-      {_, how} when how in ["restarting", "starting", "queued"] -> if(stale, do: :delivered, else: String.to_atom(how))
+      {_, how} when how in ["restarting", "starting", "queued"] -> if(stale, do: :delivered, else: String.to_existing_atom(how))
       {_, how} when is_binary(how) -> :delivered
       {"ok", _} -> if(stale, do: :delivered, else: :queued)
       _ -> if(c["queued"] == true, do: if(stale, do: :delivered, else: :queued), else: :sending)
