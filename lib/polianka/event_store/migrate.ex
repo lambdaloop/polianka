@@ -16,7 +16,13 @@ defmodule Polianka.EventStore.Migrate do
   end
 
   defp backups(old) do
-    %{dir: old[:backups_dir], hour: old[:backup_hour], hours: old[:backup_hours], day: old[:backup_day], retry: old[:backup_retry] || 0}
+    %{
+      dir: old[:backups_dir],
+      hour: old[:backup_hour],
+      hours: old[:backup_hours],
+      day: old[:backup_day],
+      retry: old[:backup_retry] || 0
+    }
   end
 
   defp disk(old) do
