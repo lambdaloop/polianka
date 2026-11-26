@@ -196,45 +196,48 @@ defmodule Polianka.Tools.Files.SpecOps do
     if existing && existing["owner"] && existing["owner"] != a.owner && existing["state"] != "done",
       do: Store.fail("not_owner", "#{rel} is the gate of another session (#{existing["owner"]})")
 
-    abs = Store.abs(ctx, rel)
-
-    created =
-      if File.exists?(abs) do
-        false
-      else
-        File.mkdir_p!(Path.dirname(abs))
-        Polianka.Persist.write_plain!(abs, SpecText.spec_skeleton(title, a[:suggestion]))
-        true
-      end
-
-    grepo = Store.toplevel(ctx[:cwd])
-
-    g =
-      if existing && existing["state"] != "done" do
-        %{existing | "owner" => existing["owner"] || a.owner} |> Map.put("repo", existing["repo"] || grepo)
-      else
-        %{
-          "spec_path" => rel,
-          "owner" => a.owner,
-          "state" => "drafting",
-          "title" => title,
-          "spec" => nil,
-          "gate_files" => [],
-          "repo" => grepo,
-          "branch" => Store.branch_name(ctx, %{"repo" => grepo}),
-          "commit_policy" => ctx[:commit_policy] || "current_branch",
-          "diff_budget" => @default_budget,
-          "last_diff" => nil,
-          "submitted" => nil,
-          "summary" => nil,
-          "sessions" => [a.owner],
-          "suggestion" => a[:suggestion]
-        }
-      end
+    created = ensure_spec_file(Store.abs(ctx, rel), title, a[:suggestion])
+    g = draft_gate(ctx, a, rel, title, existing)
 
     Store.put(ctx, g)
     unless existing, do: Store.emit_gate(ctx, "state", g, a.owner, %{"by" => a.owner}, "build spec drafting: #{title}")
     %{spec_path: rel, created: created, gate: g}
+  end
+
+  defp ensure_spec_file(abs, title, suggestion) do
+    if File.exists?(abs) do
+      false
+    else
+      File.mkdir_p!(Path.dirname(abs))
+      Polianka.Persist.write_plain!(abs, SpecText.spec_skeleton(title, suggestion))
+      true
+    end
+  end
+
+  defp draft_gate(ctx, a, rel, title, existing) do
+    grepo = Store.toplevel(ctx[:cwd])
+
+    if existing && existing["state"] != "done" do
+      %{existing | "owner" => existing["owner"] || a.owner} |> Map.put("repo", existing["repo"] || grepo)
+    else
+      %{
+        "spec_path" => rel,
+        "owner" => a.owner,
+        "state" => "drafting",
+        "title" => title,
+        "spec" => nil,
+        "gate_files" => [],
+        "repo" => grepo,
+        "branch" => Store.branch_name(ctx, %{"repo" => grepo}),
+        "commit_policy" => ctx[:commit_policy] || "current_branch",
+        "diff_budget" => @default_budget,
+        "last_diff" => nil,
+        "submitted" => nil,
+        "summary" => nil,
+        "sessions" => [a.owner],
+        "suggestion" => a[:suggestion]
+      }
+    end
   end
 
   def submit(ctx, a) do
@@ -417,45 +420,13 @@ defmodule Polianka.Tools.Files.SpecOps do
   @doc "TS askBody: summary + link, never over #{@ask_body_max} chars."
   def ask_body(a) do
     link = "/n/#{a.owner || "root"}/doc/build_spec?path=#{URI.encode_www_form(a.rel) |> String.replace("+", "%20")}"
-
-    head =
-      cond do
-        a.fast ->
-          "**Small fix (#{if a.fast.label == "fix", do: "labelled fix", else: "about #{a.fast.est} lines"}), started without waiting for approval.** Reject it if this needs a full spec.\n\n"
-
-        a.revise ->
-          "**Revised spec** (the current approval stays until you approve this one).\n\n"
-
-        true ->
-          ""
-      end
-
-    n = length(a.files)
-
-    files =
-      if n > 0,
-        do:
-          "Files it may change (#{n}):\n#{a.files |> Enum.take(10) |> Enum.map_join("\n", &"- `#{&1}`")}#{if n > 10, do: "\n- … #{n - 10} more", else: ""}\n\n",
-        else: ""
-
+    head = ask_head(a)
+    files = ask_files(a.files)
     dl = delta_text(a.delta)
 
     tail = "**[Open the full spec](#{link})** · `#{a.rel}` (sha #{String.slice(a.sha, 0, 12)})"
     room = @ask_body_max - String.length(head) - String.length(dl) - String.length(files) - String.length(tail) - 40
-
-    ch =
-      if Regex.match?(~r/^[-*]\s*…\s*$/u, String.trim(a.changes)),
-        do: "",
-        else: a.changes |> String.trim() |> String.replace(~r/\n{2,}/, "\n")
-
-    changes =
-      if room > 120 and ch != "" do
-        if String.length(ch) > room,
-          do: (String.slice(ch, 0, room) |> String.replace(~r/\s+\S*$/, "")) <> " …\n\n",
-          else: ch <> "\n\n"
-      else
-        ""
-      end
+    changes = ask_changes(a.changes, room)
 
     body = head <> dl <> files <> changes <> tail
 
@@ -464,6 +435,43 @@ defmodule Polianka.Tools.Files.SpecOps do
       else:
         (String.slice(head <> dl, 0, max(0, @ask_body_max - String.length(tail) - 2)) |> String.trim_trailing()) <>
           "\n\n" <> tail
+  end
+
+  defp ask_head(a) do
+    cond do
+      a.fast ->
+        "**Small fix (#{if a.fast.label == "fix", do: "labelled fix", else: "about #{a.fast.est} lines"}), started without waiting for approval.** Reject it if this needs a full spec.\n\n"
+
+      a.revise ->
+        "**Revised spec** (the current approval stays until you approve this one).\n\n"
+
+      true ->
+        ""
+    end
+  end
+
+  defp ask_files(files) do
+    n = length(files)
+
+    if n > 0,
+      do:
+        "Files it may change (#{n}):\n#{files |> Enum.take(10) |> Enum.map_join("\n", &"- `#{&1}`")}#{if n > 10, do: "\n- … #{n - 10} more", else: ""}\n\n",
+      else: ""
+  end
+
+  defp ask_changes(changes, room) do
+    ch =
+      if Regex.match?(~r/^[-*]\s*…\s*$/u, String.trim(changes)),
+        do: "",
+        else: changes |> String.trim() |> String.replace(~r/\n{2,}/, "\n")
+
+    if room > 120 and ch != "" do
+      if String.length(ch) > room,
+        do: (String.slice(ch, 0, room) |> String.replace(~r/\s+\S*$/, "")) <> " …\n\n",
+        else: ch <> "\n\n"
+    else
+      ""
+    end
   end
 
   defp delta_text(nil), do: ""
@@ -508,6 +516,12 @@ defmodule Polianka.Tools.Files.SpecOps do
 
     g = Map.put(g, "branch", g["branch"] || Store.branch_name(ctx, g))
     Store.put(ctx, g)
+    emit_fast_approved(ctx, g, s, label, files)
+
+    %{ask: fast_ask(g, s, label), sha: s.sha, gate_files: files, title: s.title, fast: true}
+  end
+
+  defp emit_fast_approved(ctx, g, s, label, files) do
     decl = if label == "fix", do: "labelled fix", else: "about #{s.est} lines"
 
     Store.emit_gate(
@@ -531,10 +545,12 @@ defmodule Polianka.Tools.Files.SpecOps do
       },
       "small fix started without approval: #{s.title}"
     )
+  end
 
+  defp fast_ask(g, s, label) do
     changes = SpecText.section(s.p, "changes") || String.replace(s.text, ~r/^---[\s\S]*?---\n/, "")
 
-    ask = %{
+    %{
       "kind" => "review",
       "takeaway" => String.slice("Small fix started: #{s.title}", 0, 120),
       "body" =>
@@ -564,8 +580,6 @@ defmodule Polianka.Tools.Files.SpecOps do
       "gate" => %{"module" => "spec", "spec_path" => g["spec_path"], "spec_sha" => s.sha, "fast" => true},
       "meanwhile" => "the builder continues; it is already approved"
     }
-
-    %{ask: ask, sha: s.sha, gate_files: files, title: s.title, fast: true}
   end
 
   def set_ask(ctx, p, ask_id) do
