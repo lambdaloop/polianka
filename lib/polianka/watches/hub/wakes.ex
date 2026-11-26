@@ -83,7 +83,7 @@ defmodule Polianka.Watches.Hub.Wakes do
 
   defp clear_legacy(st, owner, items) do
     for i <- Enum.uniq_by(items, & &1.id), i[:legacy] do
-      if a = st.armed[i.id], do: send(a.pid, {:held_wakes, []}), else: emit(st, "watch.registered", owner, Map.put(i.w, "held_wakes", []), nil)
+      if a = st.armed[i.id], do: send(a.pid, :reannounce), else: emit(st, "watch.registered", owner, Map.delete(i.w, "held_wakes"), nil)
     end
   end
 

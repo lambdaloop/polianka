@@ -927,7 +927,6 @@
       "eta": null,
       "guard": "jobs",
       "held": null,
-      "held_wakes": 0,
       "id": "w_par1",
       "intent": null,
       "last_check_at": "<ts>",

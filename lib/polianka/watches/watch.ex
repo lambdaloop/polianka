@@ -153,8 +153,9 @@ defmodule Polianka.Watches.Watch do
   def handle_info(:check_now, st), do: {:noreply, if(st.waiters != [], do: try_probe(st, :check_now), else: st)}
   def handle_info({ref, res}, %{probe: %Task{ref: ref}} = st), do: (Process.demonitor(ref, [:flush]); probed(st, res))
 
-  def handle_info({:held_wakes, list}, st) do
-    w = Map.put(st.w, "held_wakes", list)
+  # the hub delivered the legacy held wakes of this watch: the registered row no longer carries them
+  def handle_info(:reannounce, st) do
+    w = Map.delete(st.w, "held_wakes")
     st.cfg.emit.("watch.registered", w["owner"], w, nil)
     {:noreply, %{st | w: w}}
   end
