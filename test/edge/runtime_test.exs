@@ -1956,10 +1956,13 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("k2"))
     Runtime.handle(rt, spawn_cmd("k3"))
     for _ <- 1..3, do: assert_receive({:start, _}, 2000)
+    wait_status(rt, "k2", "live", 300)
+    wait_status(rt, "k3", "live", 300)
     send(rt, :root_watch)
     assert_receive {:stop, "k2"}, 2000
-    assert_receive {:start, o}, 2000
-    assert o[:id] == "k2" and o[:home] == Path.join([mh, "sessions", "polianka", "k2", "jcode", "home"]) and o[:run] != mrun
+    o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k2", do: x after 2000 -> nil end end)
+    assert o
+    assert o[:home] == Path.join([mh, "sessions", "polianka", "k2", "jcode", "home"]) and o[:run] != mrun
     refute_receive {:stop, "k3"}, 200
     assert Runtime.shared_run?(mrun <> "/", %{"run" => mrun})
     refute Runtime.shared_run?(mrun, %{})

@@ -96,6 +96,8 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
 
   describe "ordering behind a starting root" do
     test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
+      :persistent_term.put({Polianka.Flags, :runtime_async_io}, %{default: true, topics: MapSet.new()})
+      on_exit(fn -> :persistent_term.erase({Polianka.Flags, :runtime_async_io}) end)
       me = self()
       root_start = fn _opts -> Process.sleep(600); send(me, :root_up); Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
