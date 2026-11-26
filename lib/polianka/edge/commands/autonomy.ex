@@ -107,72 +107,73 @@ defmodule Polianka.Edge.Commands.Autonomy do
   def run("set_autonomy", c, st), do: do_set_autonomy("set_autonomy", c, st)
   def run("set_mode", c, st), do: do_set_mode("set_mode", c, st)
 
-  # credo:disable-for-next-line
   defp do_pause_all("pause_all", c, st) do
     topic = Lifecycle.topic(c, rows(st), sid(c))
     resume? = Lifecycle.flag?(c, "resume")
     pa = get_in(st.autonomy, ["pause_all", topic || ""])
 
     cond do
-      not is_binary(topic) ->
-        {err("pause_all: topic required"), st}
-
-      resume? and pa == nil ->
-        {err("pause_all: no pause_all in effect"), st}
-
-      resume? ->
-        st = Sessions.set_topic_autonomy(st, topic, pa["prev"], c, "pause all undone")
-        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{}, &Map.delete(&1, topic))}
-        Sessions.save_autonomy(st)
-
-        {st, resumed} =
-          Enum.reduce(pa["set"] || [], {st, []}, fn sid, {st, acc} ->
-            case row(st, sid) do
-              %{"status" => "paused", "paused_by_pause_all" => true} = s ->
-                {_, st} =
-                  Sessions.do_resume(
-                    sid,
-                    Map.delete(s, "paused_by_pause_all"),
-                    Runtime.update(st, sid, %{"paused_by_pause_all" => false})
-                  )
-
-                {st, [sid | acc]}
-
-              _ ->
-                {st, acc}
-            end
-          end)
-
-        {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
-
-      true ->
-        set = Lifecycle.pause_all_set(rows(st), topic, @live)
-        prev = get_in(st.autonomy, ["topics", topic])
-        st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
-        st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
-
-        st = %{
-          st
-          | autonomy:
-              Map.update(
-                st.autonomy,
-                "pause_all",
-                %{topic => %{"set" => set, "prev" => prev}},
-                &Map.put(&1, topic, %{"set" => set, "prev" => prev})
-              )
-        }
-
-        Sessions.save_autonomy(st)
-
-        Runtime.publish(
-          st,
-          %{"id" => topic, "topic" => topic},
-          "control.applied",
-          Lifecycle.control_applied(c, "pause_all", nil, set)
-        )
-
-        {ok(%{"topic" => topic, "affected" => set}), st}
+      not is_binary(topic) -> {err("pause_all: topic required"), st}
+      resume? and pa == nil -> {err("pause_all: no pause_all in effect"), st}
+      resume? -> resume_pause_all(st, c, topic, pa)
+      true -> start_pause_all(st, c, topic)
     end
+  end
+
+  defp resume_pause_all(st, c, topic, pa) do
+    st = Sessions.set_topic_autonomy(st, topic, pa["prev"], c, "pause all undone")
+    st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{}, &Map.delete(&1, topic))}
+    Sessions.save_autonomy(st)
+
+    {st, resumed} = Enum.reduce(pa["set"] || [], {st, []}, &resume_paused/2)
+
+    {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
+  end
+
+  defp resume_paused(sid, {st, acc}) do
+    case row(st, sid) do
+      %{"status" => "paused", "paused_by_pause_all" => true} = s ->
+        {_, st} =
+          Sessions.do_resume(
+            sid,
+            Map.delete(s, "paused_by_pause_all"),
+            Runtime.update(st, sid, %{"paused_by_pause_all" => false})
+          )
+
+        {st, [sid | acc]}
+
+      _ ->
+        {st, acc}
+    end
+  end
+
+  defp start_pause_all(st, c, topic) do
+    set = Lifecycle.pause_all_set(rows(st), topic, @live)
+    prev = get_in(st.autonomy, ["topics", topic])
+    st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
+    st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
+
+    st = %{
+      st
+      | autonomy:
+          Map.update(
+            st.autonomy,
+            "pause_all",
+            %{topic => %{"set" => set, "prev" => prev}},
+            &Map.put(&1, topic, %{"set" => set, "prev" => prev})
+          )
+    }
+
+    Sessions.save_autonomy(st)
+
+    Runtime.publish(
+      st,
+      %{"id" => topic, "topic" => topic},
+      "control.applied",
+      Lifecycle.control_applied(c, "pause_all", nil, set)
+    )
+
+    {ok(%{"topic" => topic, "affected" => set}), st}
   end
 
   # autonomy hold | ask | assume | nil (inherit), per session (node) or per topic (node nil);
