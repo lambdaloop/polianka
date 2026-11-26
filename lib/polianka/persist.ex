@@ -27,7 +27,10 @@ defmodule Polianka.Persist do
       %Kind{name: :broker_grants, default: %{}},
       # coalesce: rewritten on every edit, the last 200 ms may be lost on a crash (re-derived by a scan)
       %Kind{name: :project_roots, default: %{}, durability: :coalesce},
-      %Kind{name: :broker_request, default: nil, glob: "*.json"}
+      %Kind{name: :broker_request, default: nil, glob: "*.json"},
+      # root and actions state: written by Persist.Latest (coalesced), read at start
+      %Kind{name: :root_state, default: %{}, durability: :coalesce},
+      %Kind{name: :actions_state, default: %{}, durability: :coalesce}
     ]
     |> Enum.map(fn k -> %{k | decode: k.decode || @json_map, encode: k.encode || (&encode_json/1)} end)
   end
@@ -56,6 +59,8 @@ defmodule Polianka.Persist do
   def flag(:broker_grants), do: :persist_broker_grants_db
   def flag(:project_roots), do: :persist_project_roots_db
   def flag(:broker_request), do: :persist_broker_request_db
+  def flag(:root_state), do: :persist_root_state_db
+  def flag(:actions_state), do: :persist_actions_state_db
   def flag(kind), do: raise(ArgumentError, "unknown persist kind #{inspect(kind)}")
 
   @spec get(atom(), Path.t()) :: term()
@@ -70,7 +75,7 @@ defmodule Polianka.Persist do
     case Db.get(k.name, key) do
       {:ok, {_v, body}} ->
         v = decode_db(k, body)
-        if v != file, do: Logger.warning("persist parity #{k.name} #{key}: db and file differ")
+        _ = Polianka.Persist.Parity.report(:persist, {k.name, key}, file, v)
         v
 
       _ ->
@@ -101,6 +106,12 @@ defmodule Polianka.Persist do
     :ok = Fsync.write_atomic(key, bin)
     if db?(kind), do: put_db(k, key, bin)
     :ok
+  end
+
+  @doc false
+  def put_db_async(kind, key, bin) do
+    k = kind!(kind)
+    Db.put_async(k.name, key, k.version, bin)
   end
 
   defp put_db(%Kind{durability: :sync} = k, key, bin) do

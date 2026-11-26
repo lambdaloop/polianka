@@ -41,6 +41,8 @@ defmodule Polianka.Flags do
     persist_broker_grants_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
     persist_project_roots_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
     persist_broker_request_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
+    persist_root_state_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
+    persist_actions_state_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 

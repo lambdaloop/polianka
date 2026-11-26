@@ -2,6 +2,7 @@ defmodule Polianka.Persist.DbTest do
   use ExUnit.Case, async: false
   alias Polianka.Persist
   alias Polianka.Persist.Db
+  alias Polianka.Persist.Latest
 
   setup do
     dir = Path.join(System.tmp_dir!(), "persist_db_#{System.unique_integer([:positive])}")
@@ -13,7 +14,7 @@ defmodule Polianka.Persist.DbTest do
   defp flag(kind, on), do: :persistent_term.put({Polianka.Flags, Persist.flag(kind)}, %{default: false, topics: if(on, do: MapSet.new(["_persist"]), else: MapSet.new())})
 
   setup do
-    on_exit(fn -> for k <- ~w(broker_grants project_roots broker_request)a, do: :persistent_term.erase({Polianka.Flags, Persist.flag(k)}) end)
+    on_exit(fn -> for k <- ~w(broker_grants project_roots broker_request root_state actions_state)a, do: :persistent_term.erase({Polianka.Flags, Persist.flag(k)}) end)
   end
 
   test "put/get/list/delete in the db", %{} do
@@ -45,6 +46,20 @@ defmodule Polianka.Persist.DbTest do
     assert body == File.read!(f)
     File.rm!(f)
     assert Persist.get(:broker_grants, f) == %{"a" => 1}
+  end
+
+  test "Latest with a kind also writes the db when the flag is on, and Persist.get reads it", %{dir: dir} do
+    f = Path.join(dir, "root.json")
+    flag(:root_state, true)
+    w = Latest.new(f, :t, :root_state)
+    Latest.put(w, JSON.encode!(%{"a" => 2}))
+    :ok = Latest.flush(w)
+    assert File.read!(f) == JSON.encode!(%{"a" => 2})
+    Process.sleep(300)
+    Db.flush()
+    assert {:ok, {1, _}} = Db.get(:root_state, f)
+    File.rm!(f)
+    assert Persist.get(:root_state, f) == %{"a" => 2}
   end
 
   test "flag off: db is not touched", %{dir: dir} do
