@@ -224,40 +224,41 @@ defmodule Polianka.Broker.Glue do
       "topic" => ctx[:topic]
     }
 
-    case Broker.request(server, sid, req) do
-      {:error, why} ->
-        {:error, "refused: #{why}"}
-
-      {:run, id} ->
-        {:ok,
-         %{
-           "id" => id,
-           "state" => "running",
-           "text" => "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."
-         }}
-
-      {:attached, id} ->
-        {:ok,
-         %{
-           "id" => id,
-           "state" => "attached",
-           "text" =>
-             "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."
-         }}
-
-      {:ask, spec} ->
-        emit_card(ctx, manager_route(spec, req, ctx[:topic], ctx[:grants_path] || Grants.path()))
-
-        {:ok,
-         %{
-           "id" => spec["id"],
-           "state" => "asked",
-           "text" =>
-             "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."
-         }}
-    end
+    server |> Broker.request(sid, req) |> approved_reply(ctx, req)
   catch
     :exit, _ -> {:error, "hub_run_approved: broker not running on this edge"}
+  end
+
+  defp approved_reply({:error, why}, _ctx, _req), do: {:error, "refused: #{why}"}
+
+  defp approved_reply({:run, id}, _ctx, _req) do
+    {:ok,
+     %{
+       "id" => id,
+       "state" => "running",
+       "text" => "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."
+     }}
+  end
+
+  defp approved_reply({:attached, id}, _ctx, _req) do
+    {:ok,
+     %{
+       "id" => id,
+       "state" => "attached",
+       "text" =>
+         "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."
+     }}
+  end
+
+  defp approved_reply({:ask, spec}, ctx, req) do
+    emit_card(ctx, manager_route(spec, req, ctx[:topic], ctx[:grants_path] || Grants.path()))
+
+    {:ok,
+     %{
+       "id" => spec["id"],
+       "state" => "asked",
+       "text" => "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."
+     }}
   end
 
   @doc """

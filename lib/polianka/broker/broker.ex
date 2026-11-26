@@ -61,6 +61,7 @@ defmodule Polianka.Broker do
 
   require Logger
   alias Polianka.Actions.Runner
+  alias Polianka.Broker.Confine
 
   @classes ~w(publish data_delete jobs upload)
   @timeout_ms 600_000
@@ -376,46 +377,6 @@ defmodule Polianka.Broker do
     Regex.match?(~r/\A#{re}\z/s, s)
   end
 
-  @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
-  def bwrap_argv(r, extra \\ []) do
-    rw = Enum.uniq([r["cwd"] | r["paths"]]) |> Enum.filter(&File.exists?/1)
-    files = Enum.filter(r["paths"], &File.regular?/1)
-
-    # a listed file is deleted through its parent dir; bind the parent rw and pin everything else in it
-    parents = files |> Enum.map(&Path.dirname/1) |> Enum.uniq()
-    dirs = Enum.reject(rw, &(&1 in files))
-    binds = Enum.uniq(dirs ++ parents)
-
-    pinned =
-      for d <- parents,
-          {:ok, es} = File.ls(d),
-          e <- es,
-          p = Path.join(d, e),
-          p not in r["paths"],
-          not Enum.any?(binds, &inside?(&1, p)),
-          match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
-          do: p
-
-    [
-      "bwrap",
-      "--die-with-parent",
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev-bind",
-      "/dev",
-      "/dev",
-      "--tmpfs",
-      "/dev/shm",
-      "--proc",
-      "/proc"
-    ] ++
-      extra ++
-      Enum.flat_map(binds, &["--bind", &1, &1]) ++
-      Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
-      ["--chdir", r["cwd"], "--"] ++ r["argv"]
-  end
-
   # ------------------------------------------------------------------ server
 
   # default callbacks as external captures: a closure kept in state breaks after two hot loads
@@ -681,49 +642,15 @@ defmodule Polianka.Broker do
     %{st | tasks: Map.put(st.tasks, mref, id)}
   end
 
-  @doc "Extra bwrap args for a publish run (and the host temp dir to remove afterwards)."
-  def publish_sandbox(%{"class" => "publish"}, home) do
-    tmp =
-      Path.join(
-        System.tmp_dir!(),
-        "broker-kh-" <> Integer.to_string(System.unique_integer([:positive]))
-      )
-
-    File.mkdir_p!(tmp)
-    kh = Path.join(tmp, "known_hosts")
-    ssh = Path.join(home, ".ssh")
-    _ = File.cp(Path.join(ssh, "known_hosts"), kh)
-    File.touch!(kh)
-
-    args =
-      ["--tmpfs", "/tmp"] ++
-        if(File.dir?(ssh), do: ["--ro-bind", ssh, ssh], else: []) ++
-        [
-          "--bind",
-          tmp,
-          tmp,
-          "--setenv",
-          "HOME",
-          home,
-          "--setenv",
-          "GIT_SSH_COMMAND",
-          "ssh -o UserKnownHostsFile=#{kh} -o StrictHostKeyChecking=accept-new"
-        ]
-
-    {args, tmp}
-  end
-
-  def publish_sandbox(_, _), do: {[], nil}
-
   defp run(exec, rec, timeout, home) do
     t0 = System.monotonic_time(:millisecond)
-    {extra, tmp} = publish_sandbox(rec, home)
+    {extra, tmp} = Confine.publish_sandbox(rec, home)
     Process.put(:broker_out, {0, []})
 
     sink = &keep_chunk/1
 
     r =
-      exec.(bwrap_argv(rec, extra), %{
+      exec.(Confine.bwrap_argv(rec, extra), %{
         cwd: rec["cwd"],
         timeout_ms: timeout,
         on_output: sink,
