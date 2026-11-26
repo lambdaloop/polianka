@@ -126,6 +126,16 @@ defmodule Polianka.Health.Alive do
   and shown as a warning for the first hour after boot when the gap exceeded 2 min.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:path, :every]
+    defstruct [:path, :every]
+  end
+
   @every 30_000
   @key {__MODULE__, :downtime}
 
@@ -148,6 +158,12 @@ defmodule Polianka.Health.Alive do
   defp fmt(s), do: "#{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     p = path(opts[:dir])
     now = System.os_time(:second)
@@ -158,7 +174,7 @@ defmodule Polianka.Health.Alive do
         _ -> nil
       end
     :persistent_term.put(@key, d)
-    st = %{path: p, every: opts[:every] || @every}
+    st = %State{path: p, every: opts[:every] || @every}
     beat(st)
     {:ok, st}
   end
