@@ -131,10 +131,11 @@ defmodule Polianka.Contract.DeliveryTest do
     assert reqs(h, "send_message") == []
     # the queue is persisted: a fresh start from the same home delivers it once
     Supervisor.stop(id2)
-    saved = JSON.decode!(File.read!(Path.join(home2, "polianka-session.#{id2}.json")))
+    key2 = Path.join(home2, "polianka-session.#{id2}.json")
+    saved = Polianka.Persist.get(:session_state, key2)
     assert [%{"text" => "while errored"}] = saved["follow_ups"]
-    File.rm!(Path.join(home2, "polianka-session.json"))
-    File.write!(Path.join(home2, "polianka-session.#{id2}.json"), JSON.encode!(Map.put(saved, "jsid", nil)))
+    File.rm(Path.join(home2, "polianka-session.json"))
+    Polianka.Persist.put(:session_state, key2, Map.put(saved, "jsid", nil))
     {:ok, _} = Supervisor.start(id: id2, home: home2, run: run, cwd: base, policy: %{})
     wait(fn -> Enum.any?(reqs(h, "send_message"), &(text(&1) =~ "while errored")) end, 10_000)
     Process.sleep(200)

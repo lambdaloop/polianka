@@ -309,6 +309,11 @@ defmodule Polianka.Topic.Server do
         else: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
 
     case safe(commit) do
+      {:ok, [first | _] = seqs} when is_integer(first) and first > st.seq + 1 ->
+        # another writer's event landed between our last fold and this append: folding ours alone
+        # would move `seq` past it for good, so read the whole range in order instead
+        {:ok, seqs, catch_up(st)}
+
       {:ok, seqs} when is_list(seqs) ->
         stored = Enum.zip_with(events, seqs, fn e, s -> e |> Map.put("seq", s) |> Map.put_new("topic", st.topic) |> Map.put_new("received_at", e["ts"]) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
         # idempotent re-append returns already-assigned seqs; only fold new ones
