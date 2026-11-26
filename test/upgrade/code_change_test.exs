@@ -23,6 +23,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    Polianka.Jcode.Conn => %{vsn: 2, sock: nil, owner: nil, buf: "", next_id: 1, frames: 0, paused: true},
     Polianka.EdgeLink.Client => %{vsn: 1, o: %{}, db: nil, sock: nil, buf: "", up: false, acked: 0, sent: 0, pending: %{}, down_since: 0},
     Polianka.EdgeLink.Local => %{vsn: 1, edge: "e1", handler: nil, cmds: %{}, loaded: true, q: [], run: %{}, since: 0},
     Polianka.Session.Budget => %{vsn: 2, id: "s1", fails: [1], gen: 1, roles: MapSet.new([:server]), counted: 0, mons: %{}, now: &System.monotonic_time/0},
