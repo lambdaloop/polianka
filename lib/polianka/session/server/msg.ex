@@ -135,8 +135,22 @@ defmodule Polianka.Session.Server.Msg do
   # client_msg_id; one without it gets them again (at least once beats losing her message).
   def recover_inputs(d), do: requeue_inputs(d)
 
+  # v2 settles an input only by its id, so one without an id cannot be told apart from an input jcode already got
+  # (the turn end drops such entries too): a recovery on the v2 branch does not send those again
+  defp split_settleable(d, inflight) do
+    if Polianka.Harness.Jcode.Acks.v2?(d), do: Enum.split_with(inflight, &has_cmd_id?/1), else: {inflight, []}
+  end
+
   def requeue_inputs(d) do
-    inflight = Map.get(d, :inflight, [])
+    {inflight, unsettled} = split_settleable(d, Map.get(d, :inflight, []))
+
+    if unsettled != [] do
+      sample = Enum.map(unsettled, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+
+      Logger.warning(
+        "session #{d.id}: #{length(unsettled)} inputs without a command id not sent again: #{inspect(sample)}"
+      )
+    end
 
     marked =
       Enum.map(inflight, fn
