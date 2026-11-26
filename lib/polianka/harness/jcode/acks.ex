@@ -123,8 +123,11 @@ defmodule Polianka.Harness.Jcode.Acks do
   end
 
   defp cast_cursor(d) do
-    if GenServer.whereis(Polianka.Edge.Runtime),
-      do: GenServer.cast(Polianka.Edge.Runtime, {:harness_cursor, d.id, d.jcode_seq, Map.get(d, :daemon_epoch)})
+    # Polianka.Edge.Runtime is a Supervisor: the cursor goes to the session's topic edge (dropped when none runs)
+    if Process.whereis(Polianka.Edge.Runtime) do
+      msg = {:harness_cursor, d.id, d.jcode_seq, Map.get(d, :daemon_epoch)}
+      Polianka.Edge.Router.cast(Polianka.Edge.Runtime, {:sid, d.id}, msg)
+    end
   end
 
   @doc "True when per-tool timeouts were granted (a parked tool may outlive the legacy 100 s backstop)."
