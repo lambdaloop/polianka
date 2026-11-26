@@ -36,42 +36,44 @@ defmodule Polianka.Projection.Subagents do
       if cur != nil and (cur["at"] || "") > at do
         st
       else
-        row = %{
-          "node" => node,
-          "id" => sid,
-          "kind" => por(p["kind"], "agent"),
-          "parent" => p["parent"],
-          "name" => to_string(p["name"]),
-          "task" => p["task"],
-          "model" => p["model"],
-          "thinking" => p["thinking"],
-          "depth" => i(p["depth"], 1),
-          "status" => por(p["status"], "running"),
-          "reason" => p["reason"],
-          "started_at" => p["started_at"],
-          "ended_at" => p["ended_at"],
-          "last_activity_at" => p["last_activity_at"],
-          "activity" => p["activity"],
-          "cost_usd" => f(p["cost_usd"]),
-          "tokens" => i(p["tokens"], 0),
-          "turns" => i(p["turns"], 0),
-          "msgs_in" => i(p["msgs_in"], 0),
-          "msgs_out" => i(p["msgs_out"], 0),
-          "session_file" => p["session_file"],
-          "command" => p["command"],
-          "log_path" => p["log_path"],
-          "last_line" => p["last_line"],
-          "exit_code" => if(is_integer(p["exit_code"]), do: p["exit_code"], else: nil),
-          "deleted" => if(truthy?(p["deleted"]), do: 1, else: 0),
-          "at" => at,
-          "first_seen" => if(cur, do: cur["first_seen"], else: ev["ts"]),
-          "topic" => ev["topic"],
-          "event_rowid" => ev["rowid"]
-        }
-
-        Db.replace(st, "subagents", row)
+        Db.replace(st, "subagents", subagent_row(ev, p, {node, sid}, at, cur))
       end
     end
+  end
+
+  defp subagent_row(ev, p, {node, sid}, at, cur) do
+    %{
+      "node" => node,
+      "id" => sid,
+      "kind" => por(p["kind"], "agent"),
+      "parent" => p["parent"],
+      "name" => to_string(p["name"]),
+      "task" => p["task"],
+      "model" => p["model"],
+      "thinking" => p["thinking"],
+      "depth" => i(p["depth"], 1),
+      "status" => por(p["status"], "running"),
+      "reason" => p["reason"],
+      "started_at" => p["started_at"],
+      "ended_at" => p["ended_at"],
+      "last_activity_at" => p["last_activity_at"],
+      "activity" => p["activity"],
+      "cost_usd" => f(p["cost_usd"]),
+      "tokens" => i(p["tokens"], 0),
+      "turns" => i(p["turns"], 0),
+      "msgs_in" => i(p["msgs_in"], 0),
+      "msgs_out" => i(p["msgs_out"], 0),
+      "session_file" => p["session_file"],
+      "command" => p["command"],
+      "log_path" => p["log_path"],
+      "last_line" => p["last_line"],
+      "exit_code" => if(is_integer(p["exit_code"]), do: p["exit_code"], else: nil),
+      "deleted" => if(truthy?(p["deleted"]), do: 1, else: 0),
+      "at" => at,
+      "first_seen" => if(cur, do: cur["first_seen"], else: ev["ts"]),
+      "topic" => ev["topic"],
+      "event_rowid" => ev["rowid"]
+    }
   end
 
   # subagents.py r_reconcile: the host's full running set of bg tasks and swarm members for a jcode session; the

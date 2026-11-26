@@ -25,11 +25,7 @@ defmodule Polianka.Projection.Core2 do
   defp ask_row(a, ev, node) do
     cls = a["irreversible_class"]
     qs = a["questions"]
-
-    sig =
-      Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"])
-      |> Enum.reject(fn {_, v} -> v == nil end)
-      |> Map.new()
+    sig = ask_signals(a)
 
     row = %{
       "id" => a["id"],
@@ -65,6 +61,12 @@ defmodule Polianka.Projection.Core2 do
 
     row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
     if sig != %{}, do: Map.put(row, "signals", sig), else: row
+  end
+
+  defp ask_signals(a) do
+    Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"])
+    |> Enum.reject(fn {_, v} -> v == nil end)
+    |> Map.new()
   end
 
   defp ask_blob_refs(st, a, aid) do

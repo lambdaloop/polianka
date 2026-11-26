@@ -173,14 +173,7 @@ defmodule Polianka.EventStore.Commit do
   end
 
   defp apply_req(st, {:entities, rows}, seqs, ids) do
-    now = EventStore.now_ms()
-
-    with :ok <-
-           each_ok(rows, fn
-             {k, id, _t, nil} -> Sql.run(st.db, st.stmts.ent_del, [k, id])
-             {k, id, t, json} -> Sql.run(st.db, st.stmts.ent_put, [k, id, t, json, now])
-           end),
-         do: {:ok, :ok, seqs, ids}
+    with :ok <- write_entities(st, rows), do: {:ok, :ok, seqs, ids}
   end
 
   defp apply_req(st, {:checkpoint, topic, seq, bin}, seqs, ids) do
@@ -194,6 +187,15 @@ defmodule Polianka.EventStore.Commit do
 
   defp apply_req(st, {:blob, r}, seqs, ids) do
     with :ok <- Sql.run(st.db, st.stmts.blob, blob_params(r)), do: {:ok, :ok, seqs, ids}
+  end
+
+  defp write_entities(st, rows) do
+    now = EventStore.now_ms()
+
+    each_ok(rows, fn
+      {k, id, _t, nil} -> Sql.run(st.db, st.stmts.ent_del, [k, id])
+      {k, id, t, json} -> Sql.run(st.db, st.stmts.ent_put, [k, id, t, json, now])
+    end)
   end
 
   defp blob_params(r),
