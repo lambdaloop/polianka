@@ -1027,6 +1027,15 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info(:ev_flush, socket), do: {:noreply, ev_flush(socket)}
   def handle_info({:topic_events, _tid, evs}, socket), do: {:noreply, on_events(socket, evs)}
 
+  # table-driven asks/cards reload (flag :ets_reads), only when a table they derive from changed
+  def handle_info({:folded, _seq, tables, _keys}, socket) do
+    live = PoliankaWeb.Folded.live?(topic_id(socket.assigns.node))
+    root = truthy(g(socket.assigns.node, :is_root))
+    wanted = ~w(asks ui_dialogs grill_drafts results ledger_entries inbox_items proposals)
+
+    if live and root and PoliankaWeb.Folded.touches?(tables, wanted), do: {:noreply, load_asks(socket)}, else: {:noreply, socket}
+  end
+
   # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
   # {:ext_stream, ...} on "stream:<tid>", which a page from before a hot load may still get) are LiveText's.
   def handle_info({:live, nid, :chunk, t}, socket) when is_binary(t), do: {:noreply, if(nid == socket.assigns.nid, do: live_add(socket, t), else: socket)}
@@ -1217,7 +1226,8 @@ defmodule PoliankaWeb.SessionLive do
 
     cond do
       mine != [] -> own_refresh(socket, refresh_flags(mine))
-      truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
+      truthy(g(socket.assigns.node, :is_root)) and not PoliankaWeb.Folded.live?(topic_id(socket.assigns.node)) and
+          Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
       true -> socket
     end
   end
