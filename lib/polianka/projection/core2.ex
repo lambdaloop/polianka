@@ -8,94 +8,106 @@ defmodule Polianka.Projection.Core2 do
   def ask_created(st, ev) do
     a = ev["payload"]
     aid = a["id"]
-    at = ev["received_at"]
 
     if not truthy?(aid) do
       st
     else
       node = por(a["node"], ev["node"])
+
+      st
+      |> Db.replace("asks", ask_row(a, ev, node))
+      |> ask_blob_refs(a, aid)
+      |> supersede_ask(a, ev["received_at"])
+      |> ask_item(ev, a, node)
+    end
+  end
+
+  defp ask_row(a, ev, node) do
+    cls = a["irreversible_class"]
+    qs = a["questions"]
+    sig = Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+
+    row = %{
+      "id" => a["id"],
+      "node" => node,
+      "session" => por(a["session"], node),
+      "topic" => ev["topic"],
+      "kind" => por(a["kind"], "question"),
+      "takeaway" => por(a["takeaway"], ev["takeaway"], ""),
+      "body" => por(a["body"], ""),
+      "evidence" => por(a["evidence"], []),
+      "options" => por(a["options"], []),
+      "recommended" => a["recommended"],
+      "allow_free_text" => if(a["allow_free_text"] == false, do: 0, else: 1),
+      "blocking" => if(a["blocking"] == false, do: 0, else: 1),
+      "irreversible_class" => cls,
+      "meanwhile" => a["meanwhile"],
+      "auto_assume" => if(a["auto_assume"] == false, do: 0, else: 1),
+      "supersedes" => a["supersedes"],
+      "grp" => a["group"],
+      "gate" => jd_if(a["gate"]),
+      "presence_at_creation" => a["presence_at_creation"],
+      "warning" => jd_if(a["warning"]),
+      "grant_ref" => a["grant"],
+      "status" => if(a["status"] in @ask_status, do: a["status"], else: "open"),
+      "cancel_reason" => a["cancel_reason"],
+      "delivered_at" => a["delivered_at"],
+      "answer" => jd_if(a["answer"]),
+      "created_at" => por(a["created_at"], ev["ts"]),
+      "access" => if(is_map(a["access"]), do: a["access"], else: nil),
+      "questions" => if(is_list(qs) and qs != [], do: qs, else: nil),
+      "closed_at" => nil
+    }
+
+    row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
+    if sig != %{}, do: Map.put(row, "signals", sig), else: row
+  end
+
+  defp ask_blob_refs(st, a, aid) do
+    Enum.reduce(por(a["evidence"], []), st, fn e, st ->
+      b = bare_sha(g(e, "blob"))
+      if b, do: Db.insert_ignore!(st, "blob_refs", %{"blob" => b, "ref_type" => "ask", "ref_id" => aid}), else: st
+    end)
+  end
+
+  defp supersede_ask(st, a, at) do
+    if truthy?(a["supersedes"]) do
+      sup = a["supersedes"]
+
+      st =
+        if g(Db.get(st, "asks", sup), "status") == "open",
+          do: Db.update(st, "asks", sup, %{"status" => "superseded", "closed_at" => at}),
+          else: st
+
+      Inbox.resolve_item(st, "ask", sup, "auto_resolved", "source", "superseded", at)
+    else
+      st
+    end
+  end
+
+  defp ask_item(st, ev, a, node) do
+    if por(a["status"], "open") == "open" do
       cls = a["irreversible_class"]
-      qs = a["questions"]
-      sig = Map.take(a, ["unblocks", "reversible", "files", "files_inferred", "risk"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+      {tier, prot, rule, reason} = Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node}))
 
-      row = %{
-        "id" => aid,
-        "node" => node,
-        "session" => por(a["session"], node),
-        "topic" => ev["topic"],
-        "kind" => por(a["kind"], "question"),
-        "takeaway" => por(a["takeaway"], ev["takeaway"], ""),
-        "body" => por(a["body"], ""),
-        "evidence" => por(a["evidence"], []),
-        "options" => por(a["options"], []),
-        "recommended" => a["recommended"],
-        "allow_free_text" => if(a["allow_free_text"] == false, do: 0, else: 1),
-        "blocking" => if(a["blocking"] == false, do: 0, else: 1),
-        "irreversible_class" => cls,
-        "meanwhile" => a["meanwhile"],
-        "auto_assume" => if(a["auto_assume"] == false, do: 0, else: 1),
-        "supersedes" => a["supersedes"],
-        "grp" => a["group"],
-        "gate" => jd_if(a["gate"]),
-        "presence_at_creation" => a["presence_at_creation"],
-        "warning" => jd_if(a["warning"]),
-        "grant_ref" => a["grant"],
-        "status" => if(a["status"] in @ask_status, do: a["status"], else: "open"),
-        "cancel_reason" => a["cancel_reason"],
-        "delivered_at" => a["delivered_at"],
-        "answer" => jd_if(a["answer"]),
-        "created_at" => por(a["created_at"], ev["ts"]),
-        "access" => if(is_map(a["access"]), do: a["access"], else: nil),
-        "questions" => if(is_list(qs) and qs != [], do: qs, else: nil),
-        "closed_at" => nil
-      }
+      {st, _} =
+        Inbox.create_item(st, ev,
+          source_type: "ask",
+          source_id: a["id"],
+          subkind: "ask:#{por(a["kind"], "question")}",
+          takeaway: por(a["takeaway"], ev["takeaway"], ""),
+          tier: tier,
+          protected: prot,
+          rule: rule,
+          reason: reason,
+          node: node,
+          score: if(truthy?(cls), do: 1.5, else: 0.0),
+          group_key: if(truthy?(a["group"]), do: "ag:#{a["group"]}", else: nil)
+        )
 
-      row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
-      row = if sig != %{}, do: Map.put(row, "signals", sig), else: row
-      st = Db.replace(st, "asks", row)
-
-      st =
-        Enum.reduce(por(a["evidence"], []), st, fn e, st ->
-          b = bare_sha(g(e, "blob"))
-          if b, do: Db.insert_ignore!(st, "blob_refs", %{"blob" => b, "ref_type" => "ask", "ref_id" => aid}), else: st
-        end)
-
-      st =
-        if truthy?(a["supersedes"]) do
-          sup = a["supersedes"]
-
-          st =
-            if g(Db.get(st, "asks", sup), "status") == "open",
-              do: Db.update(st, "asks", sup, %{"status" => "superseded", "closed_at" => at}),
-              else: st
-
-          Inbox.resolve_item(st, "ask", sup, "auto_resolved", "source", "superseded", at)
-        else
-          st
-        end
-
-      if por(a["status"], "open") == "open" do
-        {tier, prot, rule, reason} = Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node}))
-
-        {st, _} =
-          Inbox.create_item(st, ev,
-            source_type: "ask",
-            source_id: aid,
-            subkind: "ask:#{por(a["kind"], "question")}",
-            takeaway: por(a["takeaway"], ev["takeaway"], ""),
-            tier: tier,
-            protected: prot,
-            rule: rule,
-            reason: reason,
-            node: node,
-            score: if(truthy?(cls), do: 1.5, else: 0.0),
-            group_key: if(truthy?(a["group"]), do: "ag:#{a["group"]}", else: nil)
-          )
-
-        st
-      else
-        st
-      end
+      st
+    else
+      st
     end
   end
 
@@ -147,51 +159,58 @@ defmodule Polianka.Projection.Core2 do
   def dialog_opened(st, ev) do
     p = ev["payload"]
     did = p["dialog_id"]
-    at = ev["received_at"]
 
     if not truthy?(did) do
       st
     else
       node = por(p["node"], ev["node"])
-      t0 = parse_iso(ev["ts"]) || parse_iso(at)
-      expires = if truthy?(p["timeout_ms"]) and t0, do: iso(t0 + p["timeout_ms"] / 1000), else: nil
-
-      st =
-        Db.replace(st, "ui_dialogs", %{
-          "dialog_id" => did,
-          "node" => node,
-          "topic" => ev["topic"],
-          "gen" => por(ev["gen"], ""),
-          "method" => por(p["method"], "confirm"),
-          "title" => p["title"],
-          "payload" => p,
-          "remote_answerable" => bool_int(p["remote_answerable"]),
-          "status" => "open",
-          "created_at" => at,
-          "expires_at" => expires
-        })
-
-      {tier, prot, rule, reason} = Inbox.floor_for_dialog(st, ev["topic"], p, parse_iso(at), parse_iso(at))
-      title = por(p["title"], "dialog")
-
-      tk =
-        if truthy?(p["remote_answerable"]), do: "Dialog: #{title}", else: "root waiting on a terminal dialog: #{title}"
-
-      {st, _} =
-        Inbox.create_item(st, ev,
-          source_type: "dialog",
-          source_id: did,
-          subkind: "dialog:#{py_str(p["method"])}",
-          takeaway: take(tk, 200),
-          tier: tier,
-          protected: prot,
-          rule: rule,
-          reason: reason,
-          node: node
-        )
-
-      st
+      st = store_dialog(st, ev, p, did, node)
+      dialog_item(st, ev, p, did, node)
     end
+  end
+
+  defp store_dialog(st, ev, p, did, node) do
+    at = ev["received_at"]
+    t0 = parse_iso(ev["ts"]) || parse_iso(at)
+    expires = if truthy?(p["timeout_ms"]) and t0, do: iso(t0 + p["timeout_ms"] / 1000), else: nil
+
+    Db.replace(st, "ui_dialogs", %{
+      "dialog_id" => did,
+      "node" => node,
+      "topic" => ev["topic"],
+      "gen" => por(ev["gen"], ""),
+      "method" => por(p["method"], "confirm"),
+      "title" => p["title"],
+      "payload" => p,
+      "remote_answerable" => bool_int(p["remote_answerable"]),
+      "status" => "open",
+      "created_at" => at,
+      "expires_at" => expires
+    })
+  end
+
+  defp dialog_item(st, ev, p, did, node) do
+    at = ev["received_at"]
+    {tier, prot, rule, reason} = Inbox.floor_for_dialog(st, ev["topic"], p, parse_iso(at), parse_iso(at))
+    title = por(p["title"], "dialog")
+
+    tk =
+      if truthy?(p["remote_answerable"]), do: "Dialog: #{title}", else: "root waiting on a terminal dialog: #{title}"
+
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "dialog",
+        source_id: did,
+        subkind: "dialog:#{py_str(p["method"])}",
+        takeaway: take(tk, 200),
+        tier: tier,
+        protected: prot,
+        rule: rule,
+        reason: reason,
+        node: node
+      )
+
+    st
   end
 
   defp py_str(nil), do: "None"
@@ -215,30 +234,32 @@ defmodule Polianka.Projection.Core2 do
 
   def guard_decision(st, ev) do
     p = ev["payload"]
-    check = p["check"]
     node = por(p["node"], ev["node"])
+    st = if p["decision"] == "observed" and not truthy?(p["ask"]) and p["check"] != "sandbox", do: guard_item(st, ev, p, node), else: st
+    guard_audit(st, ev, p, node)
+  end
 
-    st =
-      if p["decision"] == "observed" and not truthy?(p["ask"]) and check != "sandbox" do
-        {st, _} =
-          Inbox.create_item(st, ev,
-            source_type: "guard",
-            source_id: ev["id"],
-            subkind: "guard:#{py_str(check)}",
-            takeaway: por(ev["takeaway"], "guard: #{py_str(check)}"),
-            tier: "fyi",
-            protected: false,
-            rule: "floor:I11.#{py_str(check)}",
-            reason: "",
-            node: node,
-            score: 1.5
-          )
+  defp guard_item(st, ev, p, node) do
+    check = p["check"]
 
-        st
-      else
-        st
-      end
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "guard",
+        source_id: ev["id"],
+        subkind: "guard:#{py_str(check)}",
+        takeaway: por(ev["takeaway"], "guard: #{py_str(check)}"),
+        tier: "fyi",
+        protected: false,
+        rule: "floor:I11.#{py_str(check)}",
+        reason: "",
+        node: node,
+        score: 1.5
+      )
 
+    st
+  end
+
+  defp guard_audit(st, ev, p, node) do
     case p["decision"] do
       "allowed_grant" ->
         pol = List.first(por(p["policy_ids"], [nil]))
@@ -439,52 +460,49 @@ defmodule Polianka.Projection.Core2 do
     p = ev["payload"]
     rid = p["result"]
     patch = por(p["patch"], %{})
-
-    st =
-      if Db.exists?(st, "results", rid) do
-        Enum.reduce(["key", "series", "thread", "superseded_by", "status", "review_requests"], st, fn k, st ->
-          if Map.has_key?(patch, k) do
-            v = if k == "key", do: bool_int(patch[k]), else: patch[k]
-            v = if k == "status" and v in ["unreviewed", "noted"], do: "accepted", else: v
-            Db.update(st, "results", rid, %{k => v, "updated_at" => ev["received_at"]})
-          else
-            st
-          end
-        end)
-      else
-        st
-      end
+    st = if Db.exists?(st, "results", rid), do: apply_result_patch(st, ev, rid, patch), else: st
 
     case Db.get(st, "results", rid) do
       nil ->
         st
 
       row ->
-        st =
-          if truthy?(row["key"]) and row["status"] == "unreviewed" do
-            {st, _} =
-              Inbox.create_item(st, ev,
-                source_type: "result",
-                source_id: rid,
-                subkind: "result:key",
-                takeaway: take(row["claim"], 200),
-                tier: "soon",
-                protected: false,
-                rule: "floor:I2.key_result",
-                reason: "key result; drives a decision",
-                node: row["node"],
-                score: 1.0
-              )
-
-            st
-          else
-            st
-          end
+        st = if truthy?(row["key"]) and row["status"] == "unreviewed", do: key_result_item(st, ev, rid, row), else: st
 
         if truthy?(patch["superseded_by"]) or Map.get(patch, "key", :none) == false or row["status"] == "superseded",
           do: Inbox.resolve_item(st, "result", rid, "auto_resolved", "source", "superseded or demoted", ev["received_at"]),
           else: st
     end
+  end
+
+  defp apply_result_patch(st, ev, rid, patch) do
+    Enum.reduce(["key", "series", "thread", "superseded_by", "status", "review_requests"], st, fn k, st ->
+      if Map.has_key?(patch, k) do
+        v = if k == "key", do: bool_int(patch[k]), else: patch[k]
+        v = if k == "status" and v in ["unreviewed", "noted"], do: "accepted", else: v
+        Db.update(st, "results", rid, %{k => v, "updated_at" => ev["received_at"]})
+      else
+        st
+      end
+    end)
+  end
+
+  defp key_result_item(st, ev, rid, row) do
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "result",
+        source_id: rid,
+        subkind: "result:key",
+        takeaway: take(row["claim"], 200),
+        tier: "soon",
+        protected: false,
+        rule: "floor:I2.key_result",
+        reason: "key result; drives a decision",
+        node: row["node"],
+        score: 1.0
+      )
+
+    st
   end
 
   def topic_archived(st, ev) do
