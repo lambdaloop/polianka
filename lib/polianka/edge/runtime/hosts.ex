@@ -49,7 +49,7 @@ defmodule Polianka.Edge.Runtime.Hosts do
       %{
         id: :watches,
         type: :supervisor,
-        start: {Polianka.Watches, :start_link, [[name: watches_name(topic), cfg: HostDeps.watches(opts[:watch_cfg])]]}
+        start: {Polianka.Watches, :start_link, [[name: watches_name(topic), cfg: Map.merge(HostDeps.watches(opts[:watch_cfg]), %{topic: topic, dir: Path.join(dir, "watches")})]]}
       }
     ]
 

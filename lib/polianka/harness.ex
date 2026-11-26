@@ -29,7 +29,6 @@ defmodule Polianka.Harness do
   @callback kill_ghosts(run) :: term
   @callback child_procs(run) :: [term]
   @callback procs(run) :: [String.t()]
-  @callback epoch(run | nil) :: String.t() | nil
 
   @doc "The harness module for `opts` (a keyword or map with `:harness`), else the configured one."
   @spec impl(keyword | map) :: module
@@ -91,7 +90,6 @@ defmodule Polianka.Harness.H do
   def kill_ghosts(r), do: impl().kill_ghosts(r)
   def child_procs(r), do: impl().child_procs(r)
   def procs(r), do: impl().procs(r)
-  def epoch(r), do: impl().epoch(r)
 
   def handshake(o), do: impl().handshake(o)
   def adopt(c, s, i, o), do: impl().adopt(c, s, i, o)

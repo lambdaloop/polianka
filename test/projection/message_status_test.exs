@@ -10,7 +10,9 @@ defmodule Polianka.Projection.MessageStatusTest do
   defp queued, do: ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "s1"}, "2026-11-25T00:00:02Z")
   defp restarting, do: ev("command.result", %{"cmd_id" => "c1", "state" => "restarting", "node" => "s1"}, "2026-11-25T00:00:03Z")
   defp delivered, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "steer"}, "2026-11-25T00:00:04Z")
-  defp user, do: ev("input.received", %{"node" => "s1", "kind" => "user", "cmd_id" => "c1"}, "2026-11-25T00:00:04Z")
+  defp user, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "injected"}, "2026-11-25T00:00:04Z")
+  defp received, do: ev("input.received", %{"node" => "s1", "cmd" => "c1", "kind" => "prompt", "text" => "hi"}, "2026-11-25T00:00:01Z")
+  defp how(h), do: ev("input.delivered", %{"node" => "s1", "cmd" => "c1", "how" => h}, "2026-11-25T00:00:02Z")
   defp read, do: ev("turn.started", %{"node" => "s1", "cmd_id" => "c1"}, "2026-11-25T00:00:05Z")
 
   test "in-order lifecycle: sending, queued, delivered, read" do
@@ -47,10 +49,23 @@ defmodule Polianka.Projection.MessageStatusTest do
     end
   end
 
-  test "injected user row before the queued mark keeps delivered; events of other kinds are ignored" do
+  test "injected user row before the queued mark keeps delivered; events without a command id are ignored" do
     assert row(fold([created(), user(), queued()]))["state"] == "delivered"
     st = fold([ev("input.received", %{"node" => "s1", "kind" => "system"}), ev("turn.started", %{"node" => "s1"})])
     assert Projection.rows(st, "message_status") == []
+  end
+
+  test "the edge's input.received (key cmd, kind prompt) opens the row but proves no delivery; input.delivered how decides" do
+    assert Bubble.status(row(fold([received()])), ~U[2026-11-25 00:01:00Z]) == :sending
+    hows = [{"held", :queued}, {"queued", :queued}, {"starting", :starting}, {"restarting", :restarting},
+            {"prompt", :delivered}, {"follow_up", :delivered}, {"steer", :delivered}, {"no_reply", :delivered},
+            {"sent", :delivered}, {"failed", :failed}]
+
+    for {h, want} <- hows do
+      for evs <- [[received(), how(h)], [how(h), received()]], do: assert(Bubble.status(row(fold(evs)), ~U[2026-11-25 00:01:00Z]) == want, h)
+    end
+
+    assert Bubble.status(row(fold([received(), user(), how("held")])), ~U[2026-11-25 00:01:00Z]) == :delivered
   end
 
   test "Bubble maps rows to one state and label; stale sending reads expired" do
@@ -70,10 +85,6 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert Projection.dump(fold(reloaded))["message_status"] == Projection.dump(fold(evs))["message_status"]
   end
 
-  test "flag is registered and off by default" do
-    refute Polianka.Flags.on?("t", :message_status)
-  end
-
   test "backfill seeds rows for pre-06 hub commands, leaves existing rows, replay still moves forward" do
     cmds = %{"old1" => %{"status" => "ok", "node" => "s1", "ts" => "2026-01-01T00:00:00Z"}, "old2" => %{"status" => "failed", "reason" => "x"}, "open" => %{"status" => "pending"}}
     st = Polianka.Projection.MessageStatus.backfill(Projection.new(), cmds)
@@ -84,7 +95,7 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert Bubble.status(Projection.rows(st, "message_status") |> Enum.find(&(&1["cmd_id"] == "old1"))) == :read
   end
 
-  test "eight scenarios map to the same bubble under both flag paths (projection vs rows)" do
+  test "eight scenarios map to the bubble (reducer rows)" do
     scenarios = [
       {[created()], :sending},
       {[created(), queued()], :queued},

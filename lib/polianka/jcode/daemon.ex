@@ -81,9 +81,9 @@ defmodule Polianka.Jcode.Daemon do
   @doc """
   Reuse a live daemon or launch one. A daemon is relaunched only when it is
   provably gone (socket missing or refused, or its bridge pid no longer runs
-  with the recorded start time). A slow probe is retried for at least
-  `opts[:unresponsive_ms]` (default 30 s). Only when every probe in that window
-  failed and the daemon showed no activity (log and socket untouched) is the
+  with the recorded start time). With `ping: true` (v2) the socket probe is followed by
+  one ready + ping answered within `opts[:ping_ms]` (default 10 s), no retry loop. Only when
+  that failed and the daemon showed no activity (log and socket untouched) is the
   pid-file bridge (identity verified) stopped, SIGTERM then SIGKILL, and
   replaced; otherwise `{:error, :daemon_unresponsive}` and nothing is killed.
   Serialized per run dir by a bounded :global lock plus a lease file in the run
@@ -165,15 +165,14 @@ defmodule Polianka.Jcode.Daemon do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp ensure_locked(opts) do
-    run = opts[:run]
-    window = opts[:unresponsive_ms] || 30_000
-    probe_until(opts, now() + window, activity(run), 1)
-  end
+  defp ensure_locked(opts), do: probe_once(opts, activity(opts[:run]))
 
-  defp probe_until(opts, deadline, act0, n) do
+  # H6: one socket probe (is a daemon there at all) and, with `ping: true`, one ready + ping with a deadline
+  # (`ping_ms`) for "is it answering". No retry loop: an unanswered ping on a live bridge whose log and socket
+  # did not move during the deadline is the only thing that replaces a daemon.
+  defp probe_once(opts, act0) do
     run = opts[:run]
-    case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) do
+    case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) |> pinged(opts) do
       :up ->
         case stale_sandbox(opts) do
           nil -> {:ok, :reused}
@@ -186,20 +185,25 @@ defmodule Polianka.Jcode.Daemon do
             with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
         end
       :down -> launch(opts)
-      :unknown ->
-        cond do
-          not bridge_running?(run) -> launch(opts)
-          now() < deadline or n < 2 -> Process.sleep(opts[:retry_ms] || 1500); probe_until(opts, deadline, act0, n + 1)
-          activity(run) != act0 -> {:error, :daemon_unresponsive}
-          true ->
-            # every probe failed over the whole window and nothing moved
-            case stop_pid_bridge(run, opts) do
-              [] -> {:error, :daemon_unresponsive}
-              _ -> launch(opts)
-            end
-        end
+      :unknown -> unanswered(opts, act0)
     end
   end
+
+  # the probe (or ping) went unanswered for its whole deadline: replace the bridge only if nothing moved
+  defp unanswered(opts, act0) do
+    run = opts[:run]
+    cond do
+      not bridge_running?(run) -> launch(opts)
+      activity(run) != act0 -> {:error, :daemon_unresponsive}
+      stop_pid_bridge(run, opts) == [] -> {:error, :daemon_unresponsive}
+      true -> launch(opts)
+    end
+  end
+
+  defp pinged(:up, opts) do
+    if opts[:ping] == true, do: Polianka.Jcode.Ping.run(opts[:run], opts[:ping_ms] || 10_000), else: :up
+  end
+  defp pinged(other, _opts), do: other
 
   # size and mtime of the log and the API socket: a daemon that writes or
   # touches either during the window is busy, not hung
@@ -269,22 +273,6 @@ defmodule Polianka.Jcode.Daemon do
       "api-bridge" in String.split(cmd, <<0>>) and ("JCODE_RUNTIME_DIR=" <> run) in String.split(env, <<0>>)
     else
       _ -> false
-    end
-  end
-
-  @doc """
-  Identity of the daemon that serves `run` ("<bridge pid>-<start time>"), or nil. jcode numbers
-  custom tool calls per daemon ("sdk-1", "sdk-2", ...), so a call id alone repeats after a daemon
-  restart; prefixing it with this identity keeps idempotency keys unique.
-  """
-  def epoch(nil), do: nil
-  def epoch(run) do
-    with {:ok, txt} <- File.read(paths(run).pid),
-         [pid | rest] <- String.split(String.trim(txt)),
-         {:ok, st} <- (case rest do [st | _] -> {:ok, st}; [] -> start_time(pid) end) do
-      pid <> "-" <> st
-    else
-      _ -> nil
     end
   end
 

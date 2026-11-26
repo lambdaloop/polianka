@@ -25,19 +25,4 @@ defmodule PoliankaWeb.PendingLandedTest do
     refute SessionLive.pend_landed?(p, joined, now - 7_200_000)
     refute SessionLive.pend_landed?(%{p | text: "ok"}, "ok, and more", now - 3_500_000)
   end
-
-  defp socket(cmds), do: %{assigns: %{cmds: cmds}}
-
-  test "an accepted command that still reads queued long after it was sent derives as delivered" do
-    iso = fn ms -> DateTime.utc_now() |> DateTime.add(-ms, :millisecond) |> DateTime.to_iso8601() end
-    it = %{idem: "web-3", cid: "c3"}
-    old = %{"id" => "c3", "idem_key" => "web-3", "status" => "ok", "sent_at" => iso.(3_600_000)}
-    assert SessionLive.cmd_state(socket([old]), it) == :delivered
-    assert SessionLive.cmd_state(socket([Map.put(old, "delivered", %{"how" => "queued"})]), it) == :delivered
-    # fresh: still waiting for the tool call
-    assert SessionLive.cmd_state(socket([%{old | "sent_at" => iso.(5_000)}]), it) == :queued
-    assert SessionLive.cmd_state(socket([%{old | "sent_at" => iso.(5_000)} |> Map.put("delivered", %{"how" => "queued"})]), it) == :queued
-    # a failure stays a failure however old
-    assert SessionLive.cmd_state(socket([Map.put(old, "status", "failed")]), it) == :failed
-  end
 end

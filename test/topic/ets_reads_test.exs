@@ -1,6 +1,6 @@
 defmodule Polianka.Topic.EtsReadsTest do
   use ExUnit.Case, async: false
-  alias Polianka.{EventStore, Flags, Parity, Projection, Topic}
+  alias Polianka.{EventStore, Parity, Projection, Topic}
   alias Polianka.Topic.Tables
   alias PoliankaWeb.Fixtures
 
@@ -24,18 +24,16 @@ defmodule Polianka.Topic.EtsReadsTest do
     {:ok, store: name}
   end
 
-  test "ets_reads on: Topic.rows/slim_rows/row equal the process answers, and survive a stopped server", %{store: store} do
+  test "Topic.rows/slim_rows/row read the tables: equal the projection and survive a suspended server", %{store: store} do
     topic = "t_er_#{System.unique_integer([:positive])}"
-    :ok = Flags.set(:read_tables, topic, true, store)
     for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
     {:ok, _} = Topic.ensure_started(topic)
     {:ok, st} = Topic.projection_state(topic)
     assert Polianka.TestWait.until(fn -> Tables.ready?(topic) end, 5_000)
 
-    old = for t <- Projection.tables(), do: {t, Topic.rows(topic, t), Topic.slim_rows(topic, t)}
-    :ok = Flags.set(:ets_reads, topic, true, store)
-    new = for t <- Projection.tables(), do: {t, Topic.rows(topic, t), Topic.slim_rows(topic, t)}
-    assert old == new
+    for t <- Projection.tables(), do: assert(Topic.rows(topic, t) == {:ok, Projection.rows(st, t)}, "table #{t}")
+    assert {:ok, slim} = Topic.slim_rows(topic, "sessions")
+    refute Enum.any?(slim, &Map.has_key?(&1, "effective_access"))
 
     [s | _] = Projection.rows(st, "sessions")
     assert Topic.row(topic, "sessions", s["id"]) == {:ok, s}
@@ -45,5 +43,25 @@ defmodule Polianka.Topic.EtsReadsTest do
     :sys.suspend(pid)
     assert {:ok, _} = Topic.rows(topic, "sessions", 100)
     :sys.resume(pid)
+  end
+
+  test "a server whose tables owner goes stops and restores on the new tables", %{store: store} do
+    topic = "t_er_own_#{System.unique_integer([:positive])}"
+    for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, before} = Topic.rows(topic, "sessions")
+    pid = Topic.whereis(topic)
+    ref = Process.monitor(pid)
+
+    GenServer.stop(Tables, :normal)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :tables_restarted}, 5_000
+
+    assert {:ok, _} = Topic.ensure_started(topic)
+    assert Polianka.TestWait.until(fn -> Tables.ready?(topic) end, 5_000)
+    assert Topic.rows(topic, "sessions") == {:ok, before}
+  end
+
+  test "a topic that does not exist answers {:error, :no_topic}" do
+    assert Topic.rows("t_er_none_#{System.unique_integer([:positive])}", "sessions") == {:error, :no_topic}
   end
 end

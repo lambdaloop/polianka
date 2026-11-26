@@ -17,15 +17,14 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
       ext_offline: true, seq: 41, keep_me: :yes
     }
 
-    # cache_init registers an ETS table owned by the calling process, so run it in its own process
-    {:ok, new} = Task.async(fn -> TS.code_change(1, old, []) end) |> Task.await()
+    {:ok, new} = TS.code_change(1, old, [])
 
     for k <- [:conn, :ts_host, :hello, :ext_offline], do: refute(Map.has_key?(new, k), "#{k} survived")
-    assert %{vsn: 3, topic: ^topic, seq: 41, keep_me: :yes} = new
+    assert %{vsn: 4, topic: ^topic, seq: 41, keep_me: :yes} = new
   end
 
   test "Topic.Server code_change is idempotent on a current state" do
-    {:ok, a} = Task.async(fn -> TS.code_change(2, %{vsn: 2, seq: 1}, []) end) |> Task.await()
+    {:ok, a} = TS.code_change(2, %{vsn: 2, seq: 1}, [])
     assert {:ok, ^a} = TS.code_change(2, a, [])
   end
 
