@@ -1,5 +1,6 @@
 defmodule Polianka.Subcall.JcodeTest do
   use ExUnit.Case, async: false
+  alias Polianka.Jcode.Effort
   alias Polianka.Subcall.{Jcode, Models, Http}
 
   setup do
@@ -14,6 +15,7 @@ defmodule Polianka.Subcall.JcodeTest do
     #!/bin/sh
     printf '%s\\n' "$@" > #{log}
     echo "JCODE_HOME=$JCODE_HOME TEST=$JCODE_TEST_SESSION STATE=${JCODE_STATE_DIR:-unset}" >> #{log}
+    echo "EFFORT=$JCODE_ANTHROPIC_REASONING_EFFORT" >> #{log}
     mkdir -p "$JCODE_HOME/sessions" && touch "$JCODE_HOME/sessions/session_fake_1.json"
     echo 'starting...'
     echo '{"session_id":"session_fake_1","provider":"Claude","model":"claude-haiku-5-5","text":"PONG","usage":{"input_tokens":5,"output_tokens":1}}'
@@ -48,6 +50,9 @@ defmodule Polianka.Subcall.JcodeTest do
     assert args =~ "-m\nclaude-haiku-5-5\n"
     assert args =~ "JCODE_HOME=#{home} TEST=1 STATE=unset"
     assert File.read_link!(Path.join(home, "auth.json")) == auth
+    # haiku 5.5 plans xhigh (config effort_defaults), not jcode's own low default
+    assert args =~ "EFFORT=#{Effort.default("claude-haiku-5-5")}\n"
+    assert Effort.default("claude-haiku-5-5") == "xhigh"
     refute File.exists?(Path.join([home, "sessions", "session_fake_1.json"]))
   end
 

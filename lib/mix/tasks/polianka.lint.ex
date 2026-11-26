@@ -10,8 +10,11 @@ defmodule Mix.Tasks.Polianka.Lint do
 
     * `config_env`: `Application.get_env(:polianka, ...)` (or fetch/put/delete) anywhere but `lib/polianka/config.ex`.
 
-    * `state_write`: `File.write`/`File.write!`/`File.rename` outside `lib/polianka/persist*` (ratchet: today's sites are
-      baselined, a new one fails, step 15 moves them onto `Polianka.Persist` and shrinks the baseline).
+    * `state_write`: a file write outside `lib/polianka/persist*`: `File.write`/`rename`/`cp`/`touch`/`ln_s`, `File.open`
+      for writing, `:file.write_file`, `Fs.write`, `Fsync.write_atomic` and the removed `Persist.write_plain`-style
+      helpers are all findings. Edge state is a `Polianka.Persist` kind; any other file is written through
+      `Polianka.Persist.Raw` with a literal class, and `lint/raw_write_allow.exs` lists the classes each file may
+      write (a new raw write in an unlisted file fails).
 
   Findings are compared with `scripts/lint_baseline.txt` (`rule path count`, one per line): the task fails only on
   findings that are not in the baseline. `mix polianka.lint --update` rewrites the baseline.
@@ -108,15 +111,46 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp check({{:., _, [{:__aliases__, _, [:Application]}, f]}, meta, [:polianka | _]}, path) when f in @env_fns,
     do: env_hit(f, meta, path)
 
-  # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
-  @write_fns ~w(write write! rename)a
-  defp check({{:., _, [{:__aliases__, _, [:File]}, f]}, meta, _}, path) when f in @write_fns,
-    do: write_hit(f, meta, path)
+  # write calls (`File.write`, `Fsync.write_atomic`, `Persist.Raw.*`, ...), see call_hit/6
+  defp check({{:., _, [{:__aliases__, _, mods}, f]}, meta, args}, path) when is_list(args),
+    do: call_hit(List.last(mods), mods, f, meta, args, path)
 
-  # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
-  defp check({:defp, meta, [{:when, _, [{:g, _, [_, _]} | _]} | _]}, path), do: g_hit(meta, path)
-  defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
+  defp check({{:., _, [mod, f]}, meta, args}, path) when mod in [:file, :prim_file] and is_list(args),
+    do: erl_file_hit(mod, f, meta, args, path)
+
+  # a new `def`/`defp g(map, key)` (or g/3 with a default) reader: boundary parsers produce structs, nothing else
+  # reads raw maps. The two shared tolerant readers (web Data.g/2, Projection.Util.g/3) are the only exemptions.
+  defp check({kind, meta, [{:when, _, [{:g, _, [_, _ | _] = a} | _]} | _]}, path)
+       when kind in [:def, :defp] and length(a) <= 3,
+       do: g_hit(meta, path)
+
+  defp check({kind, meta, [{:g, _, [_, _ | _] = a} | _]}, path) when kind in [:def, :defp] and length(a) <= 3,
+    do: g_hit(meta, path)
+
   defp check(_, _), do: []
+
+  # Writes: edge state goes through a Polianka.Persist kind, every other file through Polianka.Persist.Raw with a class
+  # that lint/raw_write_allow.exs lists for the file. The primitives and the old Persist helpers are findings.
+  @file_writes ~w(write write! rename rename! cp cp! cp_r cp_r! touch touch! ln_s ln write_stream)a
+  @prim_writes ~w(write write! rename write_atomic write_sync)a
+  @old_helpers ~w(write_file write_file! write_plain write_plain! append append! rename rename!)a
+  @raw_fns ~w(write write! write_atomic write_atomic! write_sync append append! rename rename! copy copy! touch! symlink
+              open_write open_write!)a
+
+  # :file.write_file / :file.rename / :file.open for writing, :prim_file.*
+  defp erl_file_hit(mod, f, meta, _, path) when f in [:write_file, :rename, :copy],
+    do: write_hit(":#{mod}.#{f}", meta, path)
+
+  defp erl_file_hit(_, :open, meta, args, path), do: open_hit(:open, meta, args, path)
+  defp erl_file_hit(_, _, _, _, _), do: []
+
+  defp call_hit(:File, [:File], f, meta, _, path) when f in @file_writes, do: write_hit("File.#{f}", meta, path)
+  defp call_hit(:File, [:File], f, meta, args, path) when f in [:open, :open!], do: open_hit(f, meta, args, path)
+  defp call_hit(:Fs, _, f, meta, _, path) when f in @prim_writes, do: write_hit("Fs.#{f}", meta, path)
+  defp call_hit(:Fsync, _, f, meta, _, path) when f in @prim_writes, do: write_hit("Fsync.#{f}", meta, path)
+  defp call_hit(:Persist, _, f, meta, _, path) when f in @old_helpers, do: write_hit("Persist.#{f}", meta, path)
+  defp call_hit(:Raw, mods, f, meta, args, path) when f in @raw_fns, do: raw_hit(mods, f, meta, args, path)
+  defp call_hit(_, _, _, _, _, _), do: []
 
   defp env_hit(f, meta, path) do
     if String.ends_with?(path, "lib/polianka/config.ex"),
@@ -127,24 +161,81 @@ defmodule Mix.Tasks.Polianka.Lint do
       ]
   end
 
-  defp write_hit(f, meta, path) do
-    # lib/mix: tasks that generate repo files, not state. event_store/fsync.ex: the primitive Persist
-    # writes through. config.ex: the user's settings file, not state.
-    exempt = ["lib/polianka/persist", "lib/mix/"]
-    ends = ["event_store/fsync.ex", "lib/polianka/config.ex"]
+  # lib/mix: tasks that generate repo files, not state. event_store/fsync.ex and fs.ex: the primitives Persist and Raw
+  # write through. config.ex: the user's settings file, not state.
+  @write_exempt_dirs ["lib/polianka/persist", "lib/mix/"]
+  @write_exempt_files ["event_store/fsync.ex", "lib/polianka/fs.ex", "lib/polianka/config.ex"]
 
-    if Enum.any?(exempt, &String.contains?(path, &1)) or Enum.any?(ends, &String.ends_with?(path, &1)),
+  defp write_exempt?(path),
+    do:
+      Enum.any?(@write_exempt_dirs, &String.contains?(path, &1)) or
+        Enum.any?(@write_exempt_files, &String.ends_with?(path, &1))
+
+  defp write_hit(what, meta, path) do
+    if write_exempt?(path),
       do: [],
       else: [
         {:state_write, path, meta[:line] || 0,
-         "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}
+         "#{what} outside lib/polianka/persist: edge state is a Polianka.Persist kind, other files go through " <>
+           "Polianka.Persist.Raw with a class from lint/raw_write_allow.exs"}
       ]
   end
 
-  defp g_hit(meta, path),
-    do: [
-      {:local_g, path, meta[:line] || 0, "new local `defp g/2` map reader, parse at the boundary into a struct instead"}
-    ]
+  # File.open/:file.open with a literal mode list that writes
+  defp open_hit(f, meta, [_path, modes | _], path) when is_list(modes) do
+    if Enum.any?(modes, &(&1 in [:write, :append, :exclusive])),
+      do: write_hit("File.#{f} for writing", meta, path),
+      else: []
+  end
+
+  defp open_hit(_, _, _, _), do: []
+
+  # Persist.Raw.fun(class, ...): the class is a literal atom and the file lists it in lint/raw_write_allow.exs
+  defp raw_hit(mods, f, meta, args, path) do
+    allowed = Map.get(raw_allow(), path, [])
+
+    if write_exempt?(path) or mods not in [[:Raw], [:Polianka, :Persist, :Raw], [:Persist, :Raw]],
+      do: [],
+      else: raw_class_hit(args, allowed, f, meta, path)
+  end
+
+  defp raw_class_hit([class | _], allowed, f, meta, path) when is_atom(class) and class not in [nil, true, false],
+    do: if(class in allowed, do: [], else: [raw_miss(f, class, meta, path)])
+
+  defp raw_class_hit(_, _, f, meta, path),
+    do: [{:state_write, path, meta[:line] || 0, "Persist.Raw.#{f}: the class must be a literal atom"}]
+
+  defp raw_miss(f, class, meta, path),
+    do:
+      {:state_write, path, meta[:line] || 0,
+       "Persist.Raw.#{f}(#{inspect(class)}, ...): #{path} is not allowed to write #{inspect(class)} files, add it to " <>
+         "lint/raw_write_allow.exs only if the file is not edge state"}
+
+  @allow_file "lint/raw_write_allow.exs"
+
+  @doc "The raw-write allowlist `%{path => [class]}`; tests override it with `Process.put(:raw_write_allow, map)`."
+  def raw_allow do
+    case Process.get(:raw_write_allow) do
+      nil ->
+        map = if File.exists?(@allow_file), do: @allow_file |> Code.eval_file() |> elem(0), else: %{}
+        Process.put(:raw_write_allow, map)
+        map
+
+      map ->
+        map
+    end
+  end
+
+  @shared_g ["lib/polianka_web/components/data.ex", "lib/polianka/projection/util.ex"]
+
+  defp g_hit(meta, path) do
+    if Enum.any?(@shared_g, &String.ends_with?(path, &1)),
+      do: [],
+      else: [
+        {:local_g, path, meta[:line] || 0,
+         "new `g/2` or `g/3` map reader, parse at the boundary into a struct (shared readers: Components.Data.g/2, Projection.Util.g/3)"}
+      ]
+  end
 
   defp rescue_hit(clauses, path) do
     for {:->, meta, [[{:_, _, ctx}], _]} when is_atom(ctx) <- clauses,

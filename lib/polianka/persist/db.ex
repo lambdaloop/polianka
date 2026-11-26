@@ -101,7 +101,10 @@ defmodule Polianka.Persist.Db do
     {:reply, r, st}
   end
 
-  def handle_call(:flush, _from, st), do: {:reply, :ok, flush_now(st)}
+  def handle_call(:flush, _from, st) do
+    st = flush_now(st)
+    {:reply, if(map_size(st.pending) == 0, do: :ok, else: {:error, :pending}), st}
+  end
 
   def handle_call({:snapshot, dest}, _from, st) do
     st = flush_now(st)
@@ -155,9 +158,19 @@ defmodule Polianka.Persist.Db do
 
   defp flush_now(st) do
     rows = for {{k, key}, {v, body}} <- st.pending, do: {k, key, v, body}
-    {r, st} = write(st, rows)
-    if r != :ok, do: Logger.error("persist db flush failed: #{inspect(r)}")
-    %{st | pending: %{}}
+
+    case write(st, rows) do
+      {:ok, st} ->
+        %{st | pending: %{}}
+
+      {r, st} ->
+        # a failed write keeps what is queued and tries again: dropping it would lose the rows for good
+        Logger.error(
+          "persist db flush failed (#{map_size(st.pending)} rows kept, retry in #{@flush_ms} ms): #{inspect(r)}"
+        )
+
+        %{st | timer: st.timer || Process.send_after(self(), :flush, @flush_ms)}
+    end
   end
 
   defp write(st, rows) do
@@ -212,6 +225,11 @@ defmodule Polianka.Persist.Db do
 
       %{st | tables: MapSet.put(st.tables, kind)}
     end
+  rescue
+    # a dead connection must surface as the failed statement's {:error, _}, not crash the singleton
+    e in RuntimeError ->
+      Logger.error("persist db table #{kind} not ready: #{Exception.message(e)}")
+      st
   end
 
   # kind names are atoms declared in Polianka.Persist.kinds/0, never user input

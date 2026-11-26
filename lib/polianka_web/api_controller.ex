@@ -8,6 +8,7 @@ defmodule PoliankaWeb.ApiController do
   """
   use Phoenix.Controller, formats: [:json]
   import Plug.Conn
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
 
   def topics(conn, _), do: reply(conn, Pages.read(:topics, []))
@@ -23,7 +24,7 @@ defmodule PoliankaWeb.ApiController do
       asks =
         topics
         |> Enum.flat_map(fn t ->
-          tid = Pages.g(t, :id)
+          tid = Data.g(t, :id)
 
           case Pages.read(:asks, [tid, [state: "open"]]) do
             {:ok, l} -> Enum.map(l, &Map.put(&1, "topic", &1["topic"] || tid))

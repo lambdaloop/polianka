@@ -16,6 +16,15 @@ defmodule PoliankaWeb.PageCache do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    # vsn: code version last seen (nil until the first check); dirty: topic id => cache keys to read again
+    defstruct vsn: nil, dirty: %{}
+  end
+
   @cache :polianka_web_page_cache
   @channel "topic_folds"
   @ttl 300_000
@@ -207,8 +216,11 @@ defmodule PoliankaWeb.PageCache do
   @impl true
   def init(_) do
     if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.subscribe(Polianka.PubSub, @channel)
-    {:ok, %{vsn: nil, dirty: %{}}, {:continue, :vsn}}
+    {:ok, %State{}, {:continue, :vsn}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, if(is_struct(st, State), do: st, else: struct(State, st))}
 
   # not in init/1: asking the application controller for the module list there would wait for this very
   # application to finish starting

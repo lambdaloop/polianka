@@ -42,18 +42,30 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
   end
 
   @doc """
-  The settings a topic edge starts with: the roots the roots file holds for `topic`. The file is the only copy that
-  survives a restart, so the edge reads it once here (in `init`) and the command handlers never read it again.
+  The settings a topic edge starts with: the topic's kv row (every setting, written by `put/4`) with the roots the
+  roots file holds laid over it. Both are caches that survive a restart, so the edge reads them once here (in `init`)
+  and the command handlers never read them again.
   """
-  def seed(topic) do
+  def seed(topic, db \\ nil) do
+    mine = kv_settings(topic, db)
+
     case List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]) do
-      [] -> %{}
-      roots -> %{topic => %{"project_roots" => roots}}
+      [] -> if mine == %{}, do: %{}, else: %{topic => mine}
+      roots -> %{topic => Map.put(mine, "project_roots", roots)}
     end
   rescue
     e ->
-      Logger.warning("edge runtime: roots file of #{topic} not read: #{Exception.message(e)}")
+      Logger.warning("edge runtime: settings of #{topic} not read: #{Exception.message(e)}")
       %{}
+  end
+
+  defp kv_settings(_topic, nil), do: %{}
+
+  defp kv_settings(topic, db) do
+    case Polianka.EdgeStore.kv_get(db, AccessEnvelope.settings_key(topic)) do
+      %{} = m -> m
+      _ -> %{}
+    end
   end
 
   @doc "A flush job reported: write again when the settings changed since it read them."

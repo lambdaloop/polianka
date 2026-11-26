@@ -9,6 +9,7 @@ defmodule Polianka.Actions.Runner do
   `%{code: int | nil, signal: nil, stdout: binary, timed_out: bool, error: binary | nil}`.
   """
   alias Polianka.Actions.Decl
+  alias Polianka.Persist.Raw
   require Logger
 
   @max_capture 64 * 1024
@@ -333,9 +334,9 @@ defmodule Polianka.Actions.Runner do
       if :atomics.get(size, 2) == 0 do
         if :atomics.get(size, 1) + byte_size(s) > cap do
           :atomics.put(size, 2, 1)
-          Polianka.Persist.append!(file, "\n[log truncated]\n")
+          Raw.append!(:log, file, "\n[log truncated]\n")
         else
-          Polianka.Persist.append!(file, s)
+          Raw.append!(:log, file, s)
           :atomics.add(size, 1, byte_size(s))
         end
       end

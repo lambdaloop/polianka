@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.Studio do
   `hub_studio`: versioned studio sets in the topic folder.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.Store
 
   @text_ext ~r/\.(md|markdown|tex|bib|rst|txt|qmd|org)$/i
@@ -130,7 +131,7 @@ defmodule Polianka.Tools.Files.Studio do
         do:
           Store.fail("immutable", "studio versions are immutable; #{Store.rel(ctx, dest)} exists — post a new version")
 
-      unless same, do: File.cp!(ab, dest)
+      unless same, do: Raw.copy!(:workfile, ab, dest)
       r = Store.rel(ctx, Store.abs(ctx, f))
 
       {Store.rel(ctx, dest),
@@ -150,7 +151,7 @@ defmodule Polianka.Tools.Files.Studio do
     cond do
       params ->
         d = Path.join(dest_dir, "v#{v}.params.json")
-        if Path.expand(params) != Path.expand(d), do: File.cp!(params, d)
+        if Path.expand(params) != Path.expand(d), do: Raw.copy!(:workfile, params, d)
         {Store.rel(ctx, d), []}
 
       Enum.all?(srcs, &Regex.match?(@text_ext, &1)) ->

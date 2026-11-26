@@ -164,6 +164,8 @@ defmodule Polianka.Health.Alive do
   """
   use GenServer
 
+  alias Polianka.Persist.Raw
+
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
   @vsn 1
 
@@ -248,7 +250,7 @@ defmodule Polianka.Health.Alive do
     File.mkdir_p(Path.dirname(p))
     tmp = p <> ".tmp"
 
-    with :ok <- Polianka.Persist.write_plain(tmp, Integer.to_string(System.os_time(:second))),
-         do: Polianka.Persist.rename(tmp, p)
+    with :ok <- Raw.write(:marker, tmp, Integer.to_string(System.os_time(:second))),
+         do: Raw.rename(:marker, tmp, p)
   end
 end

@@ -315,7 +315,7 @@ defmodule Polianka.EdgeLink.Core do
             status: Map.put(st.status, edge, %{up: true, since: now()})
         })
 
-      {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
+      {:reply, {:ok, %{ack: last, policy: st.policy, grants: grant_rows(st.store), cmds: pending_cmds(st, edge)}}, st}
     else
       {:error, e} ->
         Logger.warning("edge #{edge}: register refused, store #{inspect(e)}")
@@ -715,6 +715,28 @@ defmodule Polianka.EdgeLink.Core do
         Logger.warning("edge link: policy unavailable (#{inspect(e)}), retrying in #{st.retry_ms} ms")
         Process.send_after(self(), :load_policy, st.retry_ms)
         %{st | retry_ms: min(st.retry_ms * 2, Polianka.Config.get(:edge_link_retry_max_ms))}
+    end
+  end
+
+  # The standing grants as core knows them (the fold of its `grant.changed` events, the same rows the core
+  # `grants` table projects), sent in the welcome so a restored or fresh edge rebuilds `broker_grants.json`
+  # (`Polianka.Broker.Grants.restore/2`). A read failure sends no list, never an empty one.
+  defp grant_rows(store) do
+    cols = Enum.join(EventStore.Sql.event_cols(), ", ")
+    sql = "SELECT #{cols} FROM events WHERE type = 'grant.changed' ORDER BY rowid"
+
+    case EventStore.Reader.q(store, sql, [], 10_000) do
+      {:ok, rows} ->
+        rows
+        |> Enum.map(&EventStore.Reader.decode/1)
+        |> Enum.reduce(%{}, &Polianka.Broker.Grants.reduce(&2, &1))
+        |> Enum.map(fn {gid, g} ->
+          g |> Map.get("fields", %{}) |> Map.merge(%{"id" => gid, "state" => g["state"], "topic" => g["topic"]})
+        end)
+
+      e ->
+        Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
+        nil
     end
   end
 

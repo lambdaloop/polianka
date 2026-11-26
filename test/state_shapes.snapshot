@@ -2,6 +2,7 @@
 Polianka.Actions.Server vsn=3 fields=cards,deps,dev_dir,file,grant_uses,handoff_poll_ms,handoff_wait_ms,held,hold_release_ms,keys,live,queued,repo,root_sid,runs,tasks,topic,wr
 Polianka.Broker vsn=2 fields=approving,create_grant,deliver,dir,emit,exec,grants,home,recs,roots,tasks,timeout_ms
 Polianka.BuildSlots.Pool vsn=2 fields=leases,slots,vsn,waiting
+Polianka.BuildSlots.TestCache vsn=1 fields=table
 Polianka.Capture vsn=1 fields=context,deps,notify,settings,store,tasks
 Polianka.Commands.Queue vsn=3 fields=cell,done,items,released,running,timer,topic
 Polianka.Compaction vsn=1 fields=o,task
@@ -35,6 +36,7 @@ Polianka.Jcode.Conn vsn=3 fields=buf,frames,next_id,owner,paused,skip,sock,vsn
 Polianka.Jcode.LaunchGate vsn=2 fields=held,q,slots,vsn
 Polianka.Jobs vsn=2 fields=emit,env,home,jobs,jsid,live,msg_seen,msg_sent,node,now,on_rows,prints,reconciled_at,resolve,resync_ms,tail_ms,tmp
 Polianka.Persist.Db vsn=2 fields=db,pending,tables,timer
+Polianka.Persist.Latest.Index vsn=1 fields=files
 Polianka.ReadTiming vsn=2 fields=file,flush_ms,hid,samples
 Polianka.Root.DevRepo vsn=2 fields=debounce,max_delay,pending,repo,timer,vsn
 Polianka.Root.Server vsn=2 fields=export_t,file,flush_t,held,late_done,ledger,notices,o,obl,q,resume,resume_t,root_sid,seq,sub,sub_ref,tasks,timings,topic,view,vsn,wakes,watch,wr
@@ -45,8 +47,12 @@ Polianka.SlowLog vsn=1 fields=file,hid,keep,max,name,size
 Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=2 fields=cell,idle_ms,last,topic
 Polianka.Topic.Server vsn=5 fields=audit_next,audit_tasks,commands,deleted,host,ingest,native,proj,proj_mod,seq,since_ckpt,snap_sha,store,store_name,tools,topic,vsn,waiters
+Polianka.Topic.Tables vsn=3 fields=heir,meta
 Polianka.Topic.Writer vsn=2 fields=nowait,owners,topic,vsn
 Polianka.Watches.Hub vsn=4 fields=armed,carryover,cfg,dsup,guards,hub_down,hub_up_at,hub_was_live,inflight,lag_until,lag_why,last_tick,name,persisted,restarts,slots,store,wake_buf,wakes
 Polianka.Watches.Watch vsn=3 fields=cfg,first,good_scope,hub,last,probe,scope,tref,w,waiters
 Polianka.Worktrees.Dirty vsn=1 fields=running
 Polianka.Worktrees.Repo vsn=1 fields=cap,checkout_timeout,converted,done,done_order,leases,main,notify,orphans,pending_spawns,poll_ms,pool_dir,ready?,repo,seq,serial,serial_running,spares,sync,sync_ms,target,tasks,tip,trees,waiters,workers
+PoliankaWeb.PageCache vsn=1 fields=dirty,vsn
+PoliankaWeb.PageWarmer vsn=1 fields=ov_task
+PoliankaWeb.SessionLive.LiveText vsn=1 fields=buf,subs,timer,watchers

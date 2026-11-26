@@ -11,6 +11,7 @@ defmodule Polianka.Broker.Glue do
   The ask card is emitted as `ask.created` with `irreversible_class` = the request class and
   the options once / topic24 / deny; its id is the broker id (the idempotency key).
   """
+  require Logger
   alias Polianka.Broker
   alias Polianka.Actions.Defaults
   alias Polianka.Broker.Grants
@@ -171,16 +172,20 @@ defmodule Polianka.Broker.Glue do
   """
   def create_grant(attrs, path \\ Grants.path()) do
     p = Grants.created_payload(attrs)
-    Grants.record(path, p)
+    log_failed(Grants.record(path, p))
     publish(attrs["session"], attrs["topic"], "grant.changed", p, attrs["note"] || "broker grant #{p["class"]}")
     p["grant"]
   end
+
+  # core holds the grant (published below) and the next welcome restores the cache: a lost cache write is logged
+  defp log_failed({:error, e}), do: Logger.error("broker grants cache write failed: #{inspect(e)}")
+  defp log_failed(_), do: :ok
 
   @doc "Revoke a grant: `grant.changed` (op revoked), projected and published."
   def revoke_grant(gid, sid \\ nil, topic \\ nil, path \\ Grants.path()) do
     g = Grants.load(path)[gid] || %{}
     p = Grants.revoked_payload(gid)
-    Grants.record(path, p)
+    log_failed(Grants.record(path, p))
     publish(sid || g["session"], topic || g["topic"], "grant.changed", p, "grant #{gid} revoked")
     :ok
   end

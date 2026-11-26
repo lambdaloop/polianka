@@ -43,7 +43,7 @@ defmodule Polianka.Session.Server.History do
     d = Map.put(d, :adopt_checked, checked)
 
     if d.adopted and not checked and d.conn != nil and is_binary(d.jsid) do
-      case H.request(d.conn, %{req: "peek_session", session_id: d.jsid, limit: 20}) do
+      case H.peek(d, 20) do
         {:ok, id} -> Map.put(d, :adopt_req, id)
         _ -> d
       end
@@ -70,7 +70,7 @@ defmodule Polianka.Session.Server.History do
     if hist_too_big?(d) do
       d
     else
-      case H.request(c, %{req: "get_history", session_id: j}) do
+      case H.history(d) do
         {:ok, id} ->
           Process.send_after(self(), {:hist_timeout, id}, hist_timeout_ms())
           Map.put(d, :hist_req, id)
@@ -95,8 +95,8 @@ defmodule Polianka.Session.Server.History do
 
   def hist_timeout_ms, do: Polianka.Config.get(:test_session_history_timeout_ms)
 
-  def safe_request(conn, req) do
-    H.request(conn, req)
+  def safe_request(fun) do
+    fun.()
   catch
     :exit, why -> {:error, why}
   end

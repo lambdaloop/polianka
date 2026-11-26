@@ -2,7 +2,7 @@ defmodule PoliankaWeb.SessionLive.Cards do
   @moduledoc "Inline transcript cards on the session page: windowing and merging into the entries stream."
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [stream_insert: 3]
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Read.Timeline
 
   def merge(socket, cards) do

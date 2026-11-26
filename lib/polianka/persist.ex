@@ -42,7 +42,24 @@ defmodule Polianka.Persist do
       # a session's resume state and its command dedupe set: written before the session replies
       %Kind{name: :session_state, glob: "polianka-session.*.json"},
       # a watch hub's open wake commands: written before the command is queued, deleted on its final answer
-      %Kind{name: :watch_wake, glob: "wake.*.json"}
+      %Kind{name: :watch_wake, glob: "wake.*.json"},
+      # the hub's free-keyed web state (session models, logins, seen markers): the row of web_settings.json
+      %Kind{name: :hub_settings},
+      # files people, other programs or a restart read in place keep their path and bytes (`store: :file`):
+      # the sidebar's persisted side, a thread's themes and descriptions, the inbox's dismissed/snoozed map
+      %Kind{name: :sidebar_pref, store: :file, decode: &__MODULE__.decode_term/1},
+      %Kind{name: :thread_themes, store: :file, decode: &__MODULE__.decode_term/1},
+      %Kind{name: :thread_desc, store: :file, decode: &__MODULE__.decode_term/1},
+      %Kind{name: :inbox_human, store: :file},
+      # the blob gc's pinned shas (a JSON list), the growth sampler's history (a list), the last restore drill
+      %Kind{name: :blob_pins, store: :file, decode: &__MODULE__.decode_json/1, default: []},
+      %Kind{name: :growth_history, store: :file, decode: &__MODULE__.decode_json/1, default: []},
+      %Kind{name: :drill_result, store: :file},
+      # a task's build state in its folder (`.polianka/build.json`)
+      %Kind{name: :task_build, store: :file, decode: &__MODULE__.decode_json/1, default: nil},
+      # jcode daemon run-dir files (lease, bin id, pid and start time, sandbox.json, relaunch note) and the
+      # event store's `.lease`: small text a restart and other programs read, bytes kept as written
+      %Kind{name: :run_file, store: :file, decode: &__MODULE__.decode_binary/1, default: nil}
     ]
     |> Kernel.++(:persistent_term.get({__MODULE__, :extra_kinds}, []))
     |> Enum.map(fn k -> %{k | decode: k.decode || @json_map, encode: k.encode || (&encode_json/1)} end)
@@ -59,6 +76,17 @@ defmodule Polianka.Persist do
       _ -> :error
     end
   end
+
+  @doc false
+  def decode_json(bin) do
+    case JSON.decode(bin) do
+      {:ok, v} -> {:ok, v}
+      _ -> :error
+    end
+  end
+
+  @doc false
+  def decode_binary(bin), do: {:ok, bin}
 
   @doc false
   def decode_term(bin) do
@@ -116,7 +144,7 @@ defmodule Polianka.Persist do
     end
   end
 
-  @spec put(atom(), Path.t(), term()) :: :ok
+  @spec put(atom(), Path.t(), term()) :: :ok | {:error, term()}
   def put(kind, key, value) do
     k = kind!(kind)
     bin = IO.iodata_to_binary(k.encode.(value))
@@ -146,11 +174,15 @@ defmodule Polianka.Persist do
     end
   end
 
-  @spec update(atom(), Path.t(), (term() -> term())) :: term()
+  @doc "Apply `fun` to the stored value and write the result back: the new value, or `{:error, reason}`."
+  @spec update(atom(), Path.t(), (term() -> term())) :: term() | {:error, term()}
   def update(kind, key, fun) do
     v = fun.(get(kind, key))
-    :ok = put(kind, key, v)
-    v
+
+    case put(kind, key, v) do
+      :ok -> v
+      {:error, _} = e -> e
+    end
   end
 
   @spec delete(atom(), Path.t()) :: :ok
@@ -162,7 +194,7 @@ defmodule Polianka.Persist do
   end
 
   @doc "Move one key (a session's state follows it to a new home). The old key is removed."
-  @spec move(atom(), Path.t(), Path.t()) :: :ok | :none
+  @spec move(atom(), Path.t(), Path.t()) :: :ok | :none | {:error, term()}
   def move(kind, from, to) do
     k = kind!(kind)
 
@@ -171,12 +203,15 @@ defmodule Polianka.Persist do
         :none
 
       v ->
-        :ok = put(kind, to, v)
-        delete(kind, from)
+        with :ok <- put(kind, to, v), do: delete(kind, from)
     end
   end
 
-  @doc "Keys (paths) of `kind` in `dir`, sorted: rows in the db and files not migrated yet."
+  @doc """
+  Keys (paths) of `kind` directly in `dir`, sorted: rows in the db and files not migrated yet.
+  Flat on purpose: every caller (broker requests, watch wake rows) keeps one directory per kind, so a key
+  nested deeper is not part of that listing.
+  """
   @spec list(atom(), Path.t()) :: [Path.t()]
   def list(kind, dir) do
     k = kind!(kind)
@@ -196,41 +231,14 @@ defmodule Polianka.Persist do
     Regex.match?(Regex.compile!("^" <> re <> "$"), Path.basename(key))
   end
 
-  # ---- raw files: atomic writes for files people or other programs read (reports, markers, logs)
-
-  @doc "Atomic write (temp, fsync, rename) of `bin` to `path`; the directory is created."
-  @spec write_file(Path.t(), iodata()) :: :ok | {:error, term()}
-  def write_file(path, bin) do
-    with :ok <- File.mkdir_p(Path.dirname(path)), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
-  end
-
-  @doc "Like `write_file/2`, raising on failure."
-  @spec write_file!(Path.t(), iodata()) :: :ok
-  def write_file!(path, bin) do
-    case write_file(path, bin) do
+  @doc "Like `put_bytes/3`, raising on failure (call sites that crash on a lost write)."
+  def put_bytes!(kind, key, bin) do
+    case put_bytes(kind, key, bin) do
       :ok -> :ok
-      {:error, e} -> raise File.Error, reason: e, action: "write", path: path
+      {:error, e} -> raise File.Error, reason: e, action: "write", path: key
     end
   end
 
-  @doc "Append `data` to a log or journal file (not state: losing the tail costs a line)."
-  @spec append(Path.t(), iodata()) :: :ok | {:error, term()}
-  def append(path, data) do
-    with :ok <- File.mkdir_p(Path.dirname(path)), do: File.write(path, data, [:append])
-  end
-
-  @doc "Write `data` without temp or fsync: markers and scratch files whose loss is harmless."
-  @spec write_plain(Path.t(), iodata()) :: :ok | {:error, term()}
-  def write_plain(path, data), do: File.write(path, data)
-
-  @doc false
-  def write_plain!(path, data), do: File.write!(path, data)
-  @doc false
-  def append!(path, data), do: File.write!(path, data, [:append])
-  @doc false
-  def rename!(from, to), do: File.rename!(from, to)
-
-  @doc "Rename `from` to `to` (a moved or retired file)."
-  @spec rename(Path.t(), Path.t()) :: :ok | {:error, term()}
-  def rename(from, to), do: File.rename(from, to)
+  # a `store: :file` write: atomic (temp, fsync, rename), directory created
+  defp write_file(path, bin), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
 end

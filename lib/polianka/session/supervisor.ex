@@ -41,7 +41,7 @@ defmodule Polianka.Session.Supervisor do
   @doc "Session complete or killed: stop it, then reap its private jcode daemon."
   def finish(id, run) do
     res = stop(id)
-    if run, do: Polianka.Jcode.Daemon.reap(run)
+    if run, do: Polianka.Harness.H.reap(run)
     res
   end
 

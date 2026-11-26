@@ -4,6 +4,8 @@ defmodule Polianka.Broker.Confine do
   request's cwd and paths writable, and the extra args and host temp dir a publish run needs for ssh.
   """
 
+  alias Polianka.Persist.Raw
+
   @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
   def bwrap_argv(r, extra \\ []) do
     rw = Enum.uniq([r["cwd"] | r["paths"]]) |> Enum.filter(&File.exists?/1)
@@ -55,8 +57,8 @@ defmodule Polianka.Broker.Confine do
     File.mkdir_p!(tmp)
     kh = Path.join(tmp, "known_hosts")
     ssh = Path.join(home, ".ssh")
-    _ = File.cp(Path.join(ssh, "known_hosts"), kh)
-    File.touch!(kh)
+    _ = Raw.copy(:env, Path.join(ssh, "known_hosts"), kh)
+    Raw.touch!(:env, kh)
 
     args =
       ["--tmpfs", "/tmp"] ++

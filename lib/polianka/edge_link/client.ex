@@ -597,7 +597,7 @@ defmodule Polianka.EdgeLink.Client do
 
   defp welcome(f, a, st) do
     Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
-    st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
+    st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"]) |> restore_grants(f["grants"])
     proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
 
     pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
@@ -684,6 +684,18 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp set_policy(st, _), do: st
+
+  # core's standing grants (welcome): the edge's broker_grants.json is only a cache of them
+  defp restore_grants(st, rows) when is_list(rows) do
+    Polianka.Broker.Grants.restore(rows)
+    st
+  rescue
+    e ->
+      Logger.warning("edge link: grant restore failed (#{Exception.message(e)})")
+      st
+  end
+
+  defp restore_grants(st, _), do: st
 
   # welcome.ack below our ack: core.db was restored and lost events we already dropped from
   # the send window. Shout, raise a banner, and re-send what the retention window still holds.

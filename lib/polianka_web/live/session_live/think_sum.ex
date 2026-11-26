@@ -8,7 +8,7 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   lands. Until then (and when no model is available or the call fails) the page shows `first_sentence/1`.
   Retry ≤ 3 when the answer runs over 80 chars, then cut at a word with "…".
   """
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias Polianka.Subcall
   alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted

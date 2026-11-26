@@ -1,9 +1,8 @@
 defmodule Polianka.Session.Server.ToolSetup do
   @moduledoc "The tool set, tool catalog and prompt additions a session registers with jcode."
 
-  alias Polianka.Fs
   alias Polianka.Harness.H
-  alias Polianka.Harness.Jcode.Acks
+  alias Polianka.Persist.Raw
   alias Polianka.Session.Server
   alias Polianka.Session.Server.{Connect, Gate}
 
@@ -104,7 +103,7 @@ defmodule Polianka.Session.Server.ToolSetup do
   # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
   @doc false
   def call_key(d, cid) do
-    epoch = Acks.epoch(d) || Map.get(d, :daemon_epoch) || "nd"
+    epoch = H.epoch(d) || Map.get(d, :daemon_epoch) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
 
@@ -134,7 +133,10 @@ defmodule Polianka.Session.Server.ToolSetup do
   def write_tools(home, id, tools) when is_binary(home) and is_binary(id) and is_map(tools) do
     f = tools_file(home, id)
     tmp = f <> ".tmp"
-    with :ok <- Fs.write(tmp, JSON.encode!(tools)), :ok <- File.chmod(tmp, 0o600), do: Fs.rename(tmp, f)
+
+    with :ok <- Raw.write(:secret, tmp, JSON.encode!(tools)),
+         :ok <- File.chmod(tmp, 0o600),
+         do: Raw.rename(:secret, tmp, f)
   rescue
     _ -> :error
   end

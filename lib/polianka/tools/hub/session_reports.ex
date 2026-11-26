@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Hub.SessionReports do
   the dependents it wakes.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.{Lookup, Outputs, Report}
   import Polianka.Tools.Hub.Common
@@ -266,7 +267,9 @@ defmodule Polianka.Tools.Hub.SessionReports do
   defp write_report(path, rj) do
     File.mkdir_p(Path.dirname(path))
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
-    with :ok <- Polianka.Persist.write_plain(tmp, JSON.encode!(rj)), do: Polianka.Persist.rename(tmp, path)
+
+    with :ok <- Raw.write(:export, tmp, JSON.encode!(rj)),
+         do: Raw.rename(:export, tmp, path)
   end
 
   defp session_result_ids(ctx, sid),

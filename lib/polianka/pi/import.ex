@@ -6,6 +6,8 @@ defmodule Polianka.Pi.Import do
   starts with it. Pure file functions: no process state.
   """
 
+  alias Polianka.Persist.Raw
+
   @doc "Folders pi may keep `cwd`'s session files in: $PI_CODING_AGENT_SESSION_DIR, settings' sessionDir, the default."
   def session_dirs(cwd) do
     env = System.get_env("PI_CODING_AGENT_SESSION_DIR")
@@ -335,8 +337,8 @@ defmodule Polianka.Pi.Import do
   def write_atomic(file, data) do
     File.mkdir_p!(Path.dirname(file))
     tmp = file <> ".tmp"
-    Polianka.Persist.write_plain!(tmp, data)
+    Raw.write!(:secret, tmp, data)
     File.chmod!(tmp, 0o600)
-    Polianka.Persist.rename!(tmp, file)
+    Raw.rename!(:secret, tmp, file)
   end
 end

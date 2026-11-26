@@ -6,6 +6,8 @@ defmodule PoliankaWeb.HostApiController do
   route needs `Authorization: Bearer <host token>` (`HostStore.check/1`) and answers 401
   `{"error": "auth"}` without one.
   """
+  alias Polianka.Persist.Raw
+
   use Phoenix.Controller, formats: []
   import Plug.Conn
   alias PoliankaWeb.ExtHttp.HostStore
@@ -89,11 +91,12 @@ defmodule PoliankaWeb.HostApiController do
   defp write_eval(topic, run_id, b) do
     d = Path.join([Polianka.Config.get(:data_dir), "evals", topic, run_id])
     File.mkdir_p!(d)
-    Polianka.Persist.write_plain!(Path.join(d, "report.md"), b["report_md"] || "")
-    Polianka.Persist.write_plain!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
+    Raw.write!(:export, Path.join(d, "report.md"), b["report_md"] || "")
+    Raw.write!(:export, Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
     extra = %{"feature" => b["feature"], "uploaded_at" => DateTime.to_iso8601(DateTime.utc_now())}
 
-    Polianka.Persist.write_plain!(
+    Raw.write!(
+      :export,
       Path.join(d, "meta.json"),
       JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra))
     )

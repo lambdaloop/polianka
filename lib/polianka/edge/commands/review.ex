@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Commands.Review do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Lifecycle
   alias Polianka.Edge.Commands.Review
+  alias Polianka.Edge.Effects
   alias Polianka.Root.Text, as: RootText
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
@@ -123,7 +124,7 @@ defmodule Polianka.Edge.Commands.Review do
 
       reqs = Review.requests(res, plan.request, req_id, rsid, RootText.iso(now()))
 
-      Runtime.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated", %{
+      Effects.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated", %{
         "result" => res["id"],
         "patch" => %{"review_requests" => reqs},
         "takeaway" => "review requested for #{res["id"]} (#{plan.model})"
@@ -142,7 +143,7 @@ defmodule Polianka.Edge.Commands.Review do
         {owner, text} ->
           Roots.live?(st, owner) and
             (
-              Runtime.mod(st).send_message(owner, text)
+              Effects.send_message(st, owner, text)
               true
             )
 

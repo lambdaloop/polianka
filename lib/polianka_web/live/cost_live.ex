@@ -2,7 +2,7 @@ defmodule PoliankaWeb.CostLive do
   @moduledoc "/t/:tid/cost: per-session cost and model, totals by model (hub cost page, row 16)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.TopicLive
 

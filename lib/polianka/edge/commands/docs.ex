@@ -10,11 +10,9 @@ defmodule Polianka.Edge.Commands.Docs do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Docs
-  alias Polianka.Root.Server
+  alias Polianka.Edge.Effects
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Roots
@@ -93,18 +91,13 @@ defmodule Polianka.Edge.Commands.Docs do
     s = row(st, sid)
     topic = Docs.topic(c, s)
     root_cwd = Docs.root_cwd(rows(st), topic)
-    m = Runtime.mod(st)
 
     ctx = %{
       session: s,
       repo: Docs.repo(st.o, root_cwd, s),
-      publish: fn sess, type, payload -> Runtime.publish(st, sess, type, payload) end,
-      send: fn id, text -> if Roots.live?(st, id), do: m.send_message(id, text) end,
-      history: fn id ->
-        if function_exported?(m, :call, 3),
-          do: Docs.history_reply(m.call(id, %{req: "get_history"}, 2_000)),
-          else: {:error, :unsupported}
-      end,
+      publish: fn sess, type, payload -> Effects.publish(st, sess, type, payload) end,
+      send: fn id, text -> if Roots.live?(st, id), do: Effects.send_message(st, id, text) end,
+      history: fn id -> Docs.history_reply(Effects.history(st, id)) end,
       subagent_pull: fn id, sub, o -> Polianka.Edge.Runtime.JobsFeed.pull(id, sub, o) end,
       watches: topic && Polianka.Edge.Runtime.Hosts.watches_name(topic),
       git: st.o[:git]
@@ -157,11 +150,7 @@ defmodule Polianka.Edge.Commands.Docs do
   end
 
   defp studio_undo_turn(c, st, s, sid, cwd, a) do
-    case (try do
-            Polianka.Studio.Turns.undo(cwd, sid, force: a["force"] == true)
-          rescue
-            e -> {:error, "git_failed", Exception.message(e)}
-          end) do
+    case Effects.studio_undo(st, cwd, sid, a["force"] == true) do
       {:error, code, msg} ->
         {err("#{if code == "not_found", do: "invalid_args", else: "refused"}: #{code}: #{msg}"), st}
 
@@ -175,7 +164,7 @@ defmodule Polianka.Edge.Commands.Docs do
     name = s["name"] || sid
     nf = length(r["restored"])
 
-    Runtime.publish(st, s, "studio.turn", %{
+    Effects.publish(st, s, "studio.turn", %{
       "op" => "undone",
       "node" => sid,
       "n" => r["n"],
@@ -195,8 +184,7 @@ defmodule Polianka.Edge.Commands.Docs do
           else: ""
         ) <> " Re-read before editing again."
 
-    m = Runtime.mod(st)
-    if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, msg) end)
+    if Roots.live?(st, sid), do: Effects.deliver_message(st, sid, msg)
     {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
   end
 
@@ -216,7 +204,7 @@ defmodule Polianka.Edge.Commands.Docs do
         {err("ledger: op #{inspect(a["op"])} needs an entry with text, id or kind status"), st}
 
       true ->
-        Runtime.publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
+        Effects.publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
         st = Notes.ledger_delta(st, topic, c["node"], payload)
         {ok(%{"topic" => topic, "ledger" => payload}), st}
     end
@@ -257,11 +245,7 @@ defmodule Polianka.Edge.Commands.Docs do
     forced = if a["state"] in ~w(present away), do: %{"state" => a["state"], "until" => a["until"]}, else: nil
 
     with root when is_pid(root) <- st.roots[tid] do
-      try do
-        Server.put_view(root, %{"presence" => %{"forced" => forced, "present" => a["state"] == "present"}})
-      catch
-        :exit, _ -> :ok
-      end
+      Effects.put_view(st, root, %{"presence" => %{"forced" => forced, "present" => a["state"] == "present"}})
     end
 
     # X7: root.ts onPresenceFlip emits presence.changed (hub presence reducer, topic head pill)
@@ -273,7 +257,7 @@ defmodule Polianka.Edge.Commands.Docs do
 
     cause = if forced, do: "forced", else: "auto"
 
-    Runtime.publish(st, node, "presence.changed", %{
+    Effects.publish(st, node, "presence.changed", %{
       "node" => nil,
       "state" => state,
       "cause" => cause,
@@ -291,11 +275,7 @@ defmodule Polianka.Edge.Commands.Docs do
     tid = c["topic"] || (c["args"] || %{})["topic"]
 
     with root when is_pid(root) <- st.roots[tid] do
-      try do
-        Server.put_view(root, %{"presence_ping_at" => System.os_time(:millisecond)})
-      catch
-        :exit, _ -> :ok
-      end
+      Effects.put_view(st, root, %{"presence_ping_at" => System.os_time(:millisecond)})
     end
 
     {ok(%{"state" => "present"}), st}

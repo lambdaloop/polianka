@@ -33,6 +33,47 @@ defmodule Polianka.Access.DivergenceTest do
     end
   end
 
+  test "with a session name and worktree dirs the gate and the sandbox still list the same folders", %{tmp_dir: d} do
+    run = Path.join(d, "run")
+    wt = Path.join(d, "dev/worktrees")
+    File.mkdir_p!(run)
+
+    for n <- 0..20 do
+      :rand.seed(:exsss, {n, 3, 5})
+      words = @words |> Enum.shuffle() |> Enum.take(:rand.uniform(length(@words)))
+
+      opts = [
+        id: "s",
+        access: %{"write" => words},
+        cwd: d,
+        repo: d,
+        run: run,
+        role: "child",
+        landlock: false,
+        name: "kid",
+        topic_root: d,
+        worktree_dirs: [wt]
+      ]
+
+      sandbox = Session.input(opts).access["write"] |> Enum.map(&norm(&1, d)) |> Enum.sort()
+      gate = Policy.launch_writes(%{"access" => %{"write" => words}, "role" => "child"}, d, opts)
+      assert Enum.sort(Enum.map(gate, &norm(&1, d))) == sandbox, "words #{inspect(words)}"
+      assert Path.join(d, "dev/sessions/kid") in gate
+      assert wt in gate
+    end
+  end
+
+  test "Policy.effective is what the sandbox bind list is built from", %{tmp_dir: d} do
+    run = Path.join(d, "run")
+    File.mkdir_p!(run)
+    opts = [id: "s", access: %{"write" => ["lib/**"]}, cwd: d, repo: d, run: run, name: "kid", landlock: false]
+    rec = Session.record(opts)
+    assert %Access.Record{} = rec
+
+    assert Enum.sort(Enum.map(Session.input(opts).access["write"], &norm(&1, d))) ==
+             Enum.sort(Enum.map(rec.write, &norm(&1, d)))
+  end
+
   test "the gate's writable roots are exactly the record's", %{tmp_dir: d} do
     acc = %{"write" => ["lib/**", "/abs/x/**"], "data_write" => ["/abs/data"]}
     rec = Access.from_declared(acc, d, d)

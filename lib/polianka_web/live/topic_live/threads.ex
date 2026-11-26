@@ -10,7 +10,7 @@ defmodule PoliankaWeb.TopicLive.Threads do
   names when that is not a session, the topic ledger's `thread` entry that lists one of its sessions
   (`fields.sessions`), or whose `fields.match` regex matches its root's name or task. Unthemed chains stay threads.
   """
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
 
   @doc "Display name of a session: title, else name, else a short id; never blank."
   def name(s) do

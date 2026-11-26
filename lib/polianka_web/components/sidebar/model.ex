@@ -2,6 +2,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   @moduledoc """
   Pure sidebar model: session rows, topic tree, state words, money and the Active box rows.
   """
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
 
   @running ~w(working waiting_watch starting)
@@ -11,7 +12,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   def sessions(tid) do
     case Pages.read(:topic, [tid, [slim: true]]) do
       {:ok, %{sessions: ss0} = m} ->
-        ss = Enum.filter(ss0, &(Pages.g(&1, :archived_at) in [nil, ""]))
+        ss = Enum.filter(ss0, &(Data.g(&1, :archived_at) in [nil, ""]))
         offline = topic_offline?(tid, m[:topic])
 
         # watches + sub-agents + swarm workers + bg tasks (TS jobs.badge)
@@ -32,7 +33,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   end
 
   defp session_row(s, jobs, reps, offline) do
-    id = Pages.g(s, :id)
+    id = Data.g(s, :id)
     jb = Map.get(jobs, to_string(id))
     stamps = Map.get(reps, to_string(id))
 
@@ -49,8 +50,8 @@ defmodule PoliankaWeb.Sidebar.Model do
       "_unread" =>
         PoliankaWeb.Unread.state(
           id,
-          Pages.g(s, :last_turn_at),
-          str(Pages.g(s, :status)) in @running,
+          Data.g(s, :last_turn_at),
+          str(Data.g(s, :status)) in @running,
           stamps || []
         )
     })
@@ -64,7 +65,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   """
   def topic_offline?(tid, row) do
     case live_online(tid) do
-      nil -> Pages.g(row || %{}, :online) in [0, false]
+      nil -> Data.g(row || %{}, :online) in [0, false]
       online -> not online
     end
   end
@@ -99,15 +100,20 @@ defmodule PoliankaWeb.Sidebar.Model do
         ],
         {:ok, l} when is_list(l) <- [Pages.read(:table, [tid, tb])],
         r <- l,
-        not (tb == "posts" and Pages.g(r, :result_id) not in [nil, ""]),
-        v = Pages.g(r, key) || Pages.g(r, :session),
+        not (tb == "posts" and Data.g(r, :result_id) not in [nil, ""]),
+        v = Data.g(r, key) || Data.g(r, :session),
         reduce: %{} do
       acc ->
         stamp =
           cond do
-            tb == "reports" -> [{:rev, str(Pages.g(r, at))}, {:revn, Pages.g(r, :rev)}]
-            kind -> [{kind, str(Pages.g(r, at))}]
-            true -> []
+            tb == "reports" ->
+              [{:rev, str(Data.g(r, at))}, {:revn, Data.g(r, :rev)}]
+
+            kind ->
+              [{kind, str(Data.g(r, at))}]
+
+            true ->
+              []
           end
 
         Map.update(acc, to_string(v), stamp, &(stamp ++ &1))
@@ -121,25 +127,27 @@ defmodule PoliankaWeb.Sidebar.Model do
   @doc "A row is live (shows working) while its turn runs, a job it waits on runs, or it is starting up."
   def live?(s) do
     st = disp(s)
-    st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running)
+
+    st not in ["complete"] and
+      (st in @running or jobs(s) > 0 or str(Data.g(s, :status)) in @running)
   end
 
   @doc "Display status of a session row (TS display_status)."
   def disp(s) do
     st =
-      case str(Pages.g(s, :status)) do
+      case str(Data.g(s, :status)) do
         "waiting_ask" -> "needs_you"
         "" -> "idle"
         st -> st
       end
 
-    if Pages.g(s, :_offline) == true and st not in ~w(stopped complete), do: "paused", else: st
+    if Data.g(s, :_offline) == true and st not in ~w(stopped complete), do: "paused", else: st
   end
 
-  defp jobs(s), do: Pages.g(s, :_jobs) || 0
+  defp jobs(s), do: Data.g(s, :_jobs) || 0
 
   # nil | :report | :ended (PoliankaWeb.Unread): report changed, or a turn ended, since it was last opened
-  defp unread_kind(s), do: (Pages.g(s, :_unread) || %{})[:kind]
+  defp unread_kind(s), do: (Data.g(s, :_unread) || %{})[:kind]
 
   @doc """
   The one state word on a session row, most urgent first: `{class, label}` for
@@ -203,9 +211,9 @@ defmodule PoliankaWeb.Sidebar.Model do
   end
 
   def model_topic(t, mgr, ss) do
-    tid = Pages.g(t, :id)
-    mrow = Enum.find(ss, &(Pages.g(&1, :id) == mgr))
-    rest = Enum.reject(ss, &(Pages.g(&1, :id) == mgr))
+    tid = Data.g(t, :id)
+    mrow = Enum.find(ss, &(Data.g(&1, :id) == mgr))
+    rest = Enum.reject(ss, &(Data.g(&1, :id) == mgr))
     by_parent = group_by_parent(rest)
     kids = build(by_parent, :top, 2)
     mgr_n = mrow && node(mrow, by_parent, 1, nil)
@@ -221,34 +229,37 @@ defmodule PoliankaWeb.Sidebar.Model do
   end
 
   defp group_by_parent(rest) do
-    ids = MapSet.new(rest, &Pages.g(&1, :id))
+    ids = MapSet.new(rest, &Data.g(&1, :id))
 
     Enum.group_by(rest, fn s ->
-      p = Pages.g(s, :parent)
+      p = Data.g(s, :parent)
       if p && MapSet.member?(ids, p), do: p, else: :top
     end)
   end
 
   defp newest_created(rows) do
-    rows |> Enum.reject(&is_nil/1) |> Enum.map(&str(Pages.g(&1, :created_at))) |> Enum.max(fn -> "" end)
+    rows
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&str(Data.g(&1, :created_at)))
+    |> Enum.max(fn -> "" end)
   end
 
   defp topic_head(t, mgr, mrow) do
-    tid = Pages.g(t, :id)
+    tid = Data.g(t, :id)
 
     %{
       id: tid,
       key: "t:#{tid}",
       kind: "topic",
-      name: Pages.g(t, :title) || Pages.g(t, :slug) || tid,
+      name: Data.g(t, :title) || Data.g(t, :slug) || tid,
       href: "/t/#{tid}",
       alt: mgr && "/n/#{mgr}",
       manager: mgr,
       status: (mrow && disp(mrow)) || "idle",
-      online: Pages.g(t, :online),
-      attention: Pages.g(t, :attention),
-      cost: Pages.g(t, :cost_usd),
-      at: (mrow && at(mrow)) || Pages.g(t, :updated_at),
+      online: Data.g(t, :online),
+      attention: Data.g(t, :attention),
+      cost: Data.g(t, :cost_usd),
+      at: (mrow && at(mrow)) || Data.g(t, :updated_at),
       level: 1
     }
   end
@@ -275,11 +286,11 @@ defmodule PoliankaWeb.Sidebar.Model do
   ("stale"/"older") is reported by the topic page head.
   """
   def rel_stale(t, rest, now \\ DateTime.utc_now(), online \\ nil) do
-    live = Enum.filter(rest, &(str(Pages.g(&1, :status)) in @live_st))
+    live = Enum.filter(rest, &(str(Data.g(&1, :status)) in @live_st))
     # the live topic server (connected root or an up native edge) is the truth; the projection column can lag
-    online = if is_nil(online), do: Pages.g(t, :online) in [1, true], else: online
+    online = if is_nil(online), do: Data.g(t, :online) in [1, true], else: online
 
-    if not online and live != [] and old?(Pages.g(t, :updated_at), now) do
+    if not online and live != [] and old?(Data.g(t, :updated_at), now) do
       {"no_root", "Root offline with #{length(live)} live session(s): relaunch the topic to resume them"}
     end
   end
@@ -301,7 +312,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   defp build(by_parent, key, level) do
     by_parent
     |> Map.get(key, [])
-    |> Enum.sort_by(&{disp(&1) == "complete", invert(str(Pages.g(&1, :created_at)))})
+    |> Enum.sort_by(&{disp(&1) == "complete", invert(str(Data.g(&1, :created_at)))})
     |> Enum.map(&node(&1, by_parent, level, nil))
   end
 
@@ -309,7 +320,7 @@ defmodule PoliankaWeb.Sidebar.Model do
   defp invert(s), do: s |> String.to_charlist() |> Enum.map(&(-&1))
 
   defp node(s, by_parent, level, _tid) do
-    id = Pages.g(s, :id)
+    id = Data.g(s, :id)
     st = disp(s)
     kids = build(by_parent, id, level + 1)
     {now, kind} = now(s, st, jobs(s))
@@ -318,25 +329,27 @@ defmodule PoliankaWeb.Sidebar.Model do
       id: id,
       key: "s:#{id}",
       kind: "session",
-      name: Pages.g(s, :name) || Pages.g(s, :title) || id,
-      topic: Pages.g(s, :topic),
+      name: Data.g(s, :name) || Data.g(s, :title) || id,
+      topic: Data.g(s, :topic),
       href: "/n/#{id}",
       status: st,
       done: st == "complete",
       jobs: jobs(s),
-      jb: Pages.g(s, :_jb),
-      report: Pages.g(s, :_report) == true and Pages.g(s, :is_root) not in [true, 1],
+      jb: Data.g(s, :_jb),
+      report:
+        Data.g(s, :_report) == true and
+          Data.g(s, :is_root) not in [true, 1],
       unread: unread_kind(s),
-      declared_done: st != "complete" and Pages.g(s, :declared_done_at) not in [nil, ""],
-      rep_new: (Pages.g(s, :_unread) || %{})[:n] || 0,
-      rep_rev: Pages.g(s, :_rev),
-      turn_at: Pages.g(s, :last_turn_at),
+      declared_done: st != "complete" and Data.g(s, :declared_done_at) not in [nil, ""],
+      rep_new: (Data.g(s, :_unread) || %{})[:n] || 0,
+      rep_rev: Data.g(s, :_rev),
+      turn_at: Data.g(s, :last_turn_at),
       live: live?(s),
       hot: (st != "complete" and (st in @running or jobs(s) > 0 or st == "needs_you")) or Enum.any?(kids, & &1.hot),
       now: now,
       now_kind: kind,
       at: at(s),
-      cost: Pages.g(s, :rollup_cost) || Pages.g(s, :cost_usd),
+      cost: Data.g(s, :rollup_cost) || Data.g(s, :cost_usd),
       kids: kids,
       level: level
     }
@@ -346,12 +359,12 @@ defmodule PoliankaWeb.Sidebar.Model do
   @doc false
   def model_tag(s) do
     m =
-      case blank(Pages.g(s, :model)) do
+      case blank(Data.g(s, :model)) do
         nil -> "default model"
         m -> m |> to_string() |> String.split("/") |> List.last()
       end
 
-    case blank(Pages.g(s, :thinking)) do
+    case blank(Data.g(s, :thinking)) do
       nil -> m
       t -> "#{m} · #{t}"
     end
@@ -359,28 +372,45 @@ defmodule PoliankaWeb.Sidebar.Model do
 
   @doc "An allowed access change waits for the session's sandbox relaunch (projection: sandbox.access_pending)."
   def access_pending?(s) do
-    case Pages.g(s, :sandbox) do
+    case Data.g(s, :sandbox) do
       %{} = m -> m["access_pending"] == true or m[:access_pending] == true
       b when is_binary(b) and b != "" -> match?({:ok, %{"access_pending" => true}}, JSON.decode(b))
       _ -> false
     end
   end
 
-  defp at(s), do: Pages.g(s, :last_activity_at) || Pages.g(s, :updated_at) || Pages.g(s, :created_at)
+  defp at(s),
+    do:
+      Data.g(s, :last_activity_at) || Data.g(s, :updated_at) ||
+        Data.g(s, :created_at)
 
   @doc false
   def now(s, st, jobs) do
-    d = blank(Pages.g(s, :status_detail))
-    raw = str(Pages.g(s, :status))
+    d = blank(Data.g(s, :status_detail))
+    raw = str(Data.g(s, :status))
 
     cond do
-      access_pending?(s) -> {"access pending", "wait"}
-      st == "needs_you" -> {"waiting on you", "wait"}
-      st == "errored" -> {Enum.join(Enum.reject(["failed", d], &is_nil/1), " · "), "fail"}
-      raw == "starting" -> {"working", "live"}
-      raw == "working" -> {d || "working", "live"}
-      raw == "waiting_watch" or jobs > 0 -> {d || "waiting on a job", "live"}
-      true -> {one_line(Pages.g(s, :last_update)) || blank(Pages.g(s, :outcome)) || d, "take"}
+      access_pending?(s) ->
+        {"access pending", "wait"}
+
+      st == "needs_you" ->
+        {"waiting on you", "wait"}
+
+      st == "errored" ->
+        {Enum.join(Enum.reject(["failed", d], &is_nil/1), " · "), "fail"}
+
+      raw == "starting" ->
+        {"working", "live"}
+
+      raw == "working" ->
+        {d || "working", "live"}
+
+      raw == "waiting_watch" or jobs > 0 ->
+        {d || "waiting on a job", "live"}
+
+      true ->
+        {one_line(Data.g(s, :last_update)) || blank(Data.g(s, :outcome)) ||
+           d, "take"}
     end
   end
 

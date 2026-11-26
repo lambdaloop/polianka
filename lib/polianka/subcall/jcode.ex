@@ -10,6 +10,8 @@ defmodule Polianka.Subcall.Jcode do
   shared. Each call's session file is removed afterwards. No tools are exposed, so text in the input
   can't make the model act.
   """
+
+  alias Polianka.Persist.Raw
   @doc "True when a jcode binary and a jcode Claude login are present."
   def available? do
     bin() != nil and login() != nil
@@ -61,7 +63,7 @@ defmodule Polianka.Subcall.Jcode do
         prompt(context)
       ]
 
-      case System.cmd("timeout", args, env: env(home()), stderr_to_stdout: false, cd: home()) do
+      case System.cmd("timeout", args, env: env(home(), model.id), stderr_to_stdout: false, cd: home()) do
         {out, 0} -> decode(out)
         {_, 137} -> {:error, "jcode run timed out after #{timeout_s} s"}
         {out, code} -> {:error, "jcode run exited #{code}: #{String.slice(out, -300, 300)}"}
@@ -113,15 +115,17 @@ defmodule Polianka.Subcall.Jcode do
 
       _ ->
         _ = File.rm(link)
-        File.ln_s(auth, link)
+        Raw.symlink(:env, auth, link)
     end
   end
 
-  # every inherited JCODE_* var is unset, then the private ones are set
+  # every inherited JCODE_* var is unset, then the private ones are set. The private home has no config.toml, so the
+  # run would start on jcode's own default effort (low on Opus 5.5): the effort is the model's planned level.
   @doc false
-  def env(home) do
+  def env(home, model_id) do
     own = [
       {"JCODE_HOME", home},
+      {"JCODE_ANTHROPIC_REASONING_EFFORT", Polianka.Jcode.Effort.default(model_id)},
       {"JCODE_RUNTIME_DIR", Path.join(home, "run")},
       {"JCODE_TEST_SESSION", "1"},
       {"JCODE_NO_AUTO_UPDATE", "1"}

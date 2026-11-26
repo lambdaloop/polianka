@@ -167,8 +167,8 @@ defmodule Polianka.Topic do
   @doc "Append hub-origin events (maps with type/payload/node/takeaway/class). {:ok, [seq]}."
   def append(topic, events, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:append, events}, timeout)
 
-  @doc "Projection state of the topic."
-  def projection_state(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :projection, timeout)
+  @doc "Projection of the topic: a handle on its read tables (no call into the server). `{:error, :no_topic}` when not running."
+  def projection_state(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, :projection, timeout)
   def rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table}, timeout)
   @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
   def slim_rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)),
@@ -220,6 +220,14 @@ defmodule Polianka.Topic do
   defp lookup(topic, {:rows, t}), do: Tables.rows(topic, t)
   defp lookup(topic, {:rows, t, :slim}), do: Tables.slim_rows(topic, t)
   defp lookup(topic, {:row, t, k}), do: Tables.row(topic, t, k)
+
+  # a Store-backed projection is only the table handle: rows, row and dump read the table and never aux
+  defp lookup(topic, :projection) do
+    case Tables.handle(topic) do
+      nil -> :miss
+      tid -> {:ok, Polianka.Projection.new_store(tid)}
+    end
+  end
 
   # a topic call that ran out of time is an error to the caller, and a logged, counted one for us
   defp timed_out(topic, msg, timeout) do

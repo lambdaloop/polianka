@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Worktree.Land do
   Landing a worktree onto its repo's main branch, adopting trees, and conflict and overlap reporting.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Changes
   alias Polianka.Tools.Worktree.Lifecycle
   alias Polianka.Tools.Worktree.Trees
@@ -153,7 +154,7 @@ defmodule Polianka.Tools.Worktree.Land do
     for f <- untracked do
       dst = Path.join(path, f)
       File.mkdir_p!(Path.dirname(dst))
-      File.cp!(Path.join(repo, f), dst)
+      Raw.copy!(:workfile, Path.join(repo, f), dst)
     end
 
     %{w: w, tracked: tracked, untracked: untracked}
@@ -162,7 +163,7 @@ defmodule Polianka.Tools.Worktree.Land do
   defp adopt_apply(a, ctx, repo, path, diff) do
     patch = Path.join(Trees.dev(ctx), "adopt-#{a.name}.patch")
     File.mkdir_p!(Path.dirname(patch))
-    Polianka.Persist.write_plain!(patch, diff)
+    Raw.write!(:export, patch, diff)
 
     try do
       case Git.code(path, ["apply", "--binary", patch], timeout: @long) do

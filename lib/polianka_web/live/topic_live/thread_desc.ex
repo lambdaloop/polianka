@@ -230,7 +230,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
     :global.trans({{__MODULE__, tid}, self()}, fn ->
       p = path(tid)
       File.mkdir_p!(Path.dirname(p))
-      Polianka.Persist.write_file!(p, :erlang.term_to_binary(stored(tid)))
+      Polianka.Persist.put_bytes!(:thread_desc, p, :erlang.term_to_binary(stored(tid)))
     end)
   rescue
     _ -> :ok

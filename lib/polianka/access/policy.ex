@@ -28,16 +28,36 @@ defmodule Polianka.Access.Policy do
   @doc """
   The one derivation of effective access: the declared map resolved against `ctx`
   (`:root`, `:cwd`, `:source`) as a `%Record{}`. A manager or root session (`ctx.role in
-  ["manager", "root"]`) never writes.
+  ["manager", "root"]`) never writes. `ctx.extra_write` (the session's own folders and worktree dirs,
+  writable whatever its access) joins the record's `write` list, so the sandbox bind list and the tool
+  gate read the same record.
   """
-  def effective(declared, ctx \\ %{}) do
+  def effective(declared, ctx \\ %{}), do: declared |> effective_map(ctx) |> Record.from_map()
+
+  @doc """
+  `effective/2` as the `polianka.access/1` map the rest of the code passes around (declared fields and
+  `"lines"` kept). `Access.of_row/2` and `Access.of/2` take their declared fallback from here.
+  """
+  def effective_map(declared, ctx \\ %{}) do
     declared =
       if ctx[:role] in ["manager", "root"],
         do: Map.put(Map.new(declared || %{}, fn {k, v} -> {to_string(k), v} end), "write", false),
         else: declared
 
-    declared |> Access.from_declared(ctx[:root], ctx[:cwd], ctx[:source] || "declared") |> Record.from_map()
+    m = Access.from_declared(declared, ctx[:root], ctx[:cwd], ctx[:source] || "declared")
+    extra = ctx[:extra_write] |> List.wrap() |> Enum.filter(&is_binary/1)
+
+    if extra == [],
+      do: m,
+      else:
+        m
+        |> Map.put("rw", Enum.uniq(m["rw"] ++ extra))
+        |> Map.put("nodelete", m["nodelete"] -- extra)
+        |> Access.with_lines()
   end
+
+  @doc "Every path the record lets its session write (rw, no-delete data dirs, private tmp)."
+  def write_dirs(%Record{} = r), do: Record.writable(r)
 
   @doc "Does the record allow `op` (:write | :delete | :read) on `path`?"
   def covers?(%Record{} = r, path, op), do: Access.covers?(Record.to_map(r), path, op)

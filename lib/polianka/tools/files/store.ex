@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.Store do
   Storage, git and event plumbing shared by the file tools: the topic's build and task files, locking, repo and path resolution, ask minting.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.SpecText
   alias Polianka.Tools.Files.BuildError
 
@@ -41,7 +42,7 @@ defmodule Polianka.Tools.Files.Store do
   @doc false
   def write_json(f, v) do
     File.mkdir_p!(Path.dirname(f))
-    Polianka.Persist.write_file!(f, JSON.encode!(v))
+    Polianka.Persist.put_bytes!(:task_build, f, JSON.encode!(v))
   end
 
   def load(ctx) do
@@ -133,7 +134,7 @@ defmodule Polianka.Tools.Files.Store do
       do:
         (
           File.mkdir_p!(Path.dirname(f))
-          Polianka.Persist.write_plain!(f, text)
+          Raw.write!(:workfile, f, text)
         )
 
     f
@@ -157,7 +158,7 @@ defmodule Polianka.Tools.Files.Store do
   def git(dir, args, input \\ nil) do
     if input do
       tmp = Path.join(System.tmp_dir!(), "pl-git-#{System.unique_integer([:positive])}")
-      Polianka.Persist.write_plain!(tmp, input)
+      Raw.write!(:workfile, tmp, input)
 
       try do
         {out, code} =

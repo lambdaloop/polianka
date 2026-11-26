@@ -40,6 +40,8 @@ defmodule Polianka.ReplayParityTest do
 
     cfg = Application.get_env(:polianka, Polianka.Topic) |> Keyword.put(:store_name, name)
     Application.put_env(:polianka, Polianka.Topic, cfg)
+    # every test starts the same topic ids: the restart budget (5 starts in 60 s) must not carry over between tests
+    for t <- [Parity.topic_a(), Parity.topic_b()], do: :persistent_term.erase({Topic, :starts, t})
     on_exit(fn -> Enum.each([Parity.topic_a(), Parity.topic_b()], &stop_topic/1) end)
     {:ok, store: name}
   end
@@ -159,6 +161,17 @@ defmodule Polianka.ReplayParityTest do
       assert {^seq, %{proj: _}} = EventStore.checkpoint_get(store, Parity.topic_a())
       assert {s2, %{v: 2}} = EventStore.checkpoint_get(store, Server.ckpt_key(Parity.topic_a()))
       assert s2 > seq
+      assert_golden("topic_a", topic_dump(Parity.topic_a()))
+    end
+  end
+
+  describe "a bare-key checkpoint that is not a v1 projection" do
+    test "is ignored: the topic replays every event instead of starting from its seq", %{store: store} do
+      pairs = Parity.events(:small) |> Parity.only(Parity.topic_a())
+      append(store, pairs)
+      seq = store |> stored(Parity.topic_a()) |> List.last() |> Map.fetch!("seq")
+      # a row under the bare topic key with a seq but no projection (nothing the v1 server wrote)
+      :ok = EventStore.checkpoint_put(store, Parity.topic_a(), seq, %{note: "not a projection"})
       assert_golden("topic_a", topic_dump(Parity.topic_a()))
     end
   end

@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Commands.Autonomy do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Autonomy
   alias Polianka.Edge.Commands.Lifecycle
+  alias Polianka.Edge.Effects
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -166,7 +167,7 @@ defmodule Polianka.Edge.Commands.Autonomy do
 
     Sessions.save_autonomy(st)
 
-    Runtime.publish(
+    Effects.publish(
       st,
       %{"id" => topic, "topic" => topic},
       "control.applied",
@@ -211,7 +212,7 @@ defmodule Polianka.Edge.Commands.Autonomy do
       s ->
         st = Runtime.update(st, sid, %{"mode" => mode})
 
-        Runtime.publish(
+        Effects.publish(
           st,
           s,
           "mode.changed",
@@ -228,7 +229,8 @@ defmodule Polianka.Edge.Commands.Autonomy do
 
         if Roots.live?(st, sid),
           do:
-            Runtime.mod(st).send_message(
+            Effects.send_message(
+              st,
               sid,
               "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions."
             )

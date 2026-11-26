@@ -11,6 +11,7 @@ defmodule PoliankaWeb.Uploads do
   mimeType}]`, `args.files` = `[{sha256, name, bytes, mime}]`.
   """
   alias Polianka.{Blobs, EventStore, Topic}
+  alias Polianka.Persist.Raw
   alias PoliankaWeb.Read
 
   @hex ~r/\A[0-9a-f]{64}\z/
@@ -53,14 +54,14 @@ defmodule PoliankaWeb.Uploads do
         File.mkdir_p!(d)
 
         if is_binary(name) and name != "",
-          do: Polianka.Persist.write_plain!(name_path(d, sha), String.slice(name, 0, 200))
+          do: Raw.write!(:blob, name_path(d, sha), String.slice(name, 0, 200))
 
         if complete?(sha) do
           {:ok, n}
         else
           old = with {:ok, mj} <- File.read(meta_path(d, sha)), %{} = m <- JSON.decode!(mj), do: m, else: (_ -> %{})
           meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
-          Polianka.Persist.write_plain!(meta_path(d, sha), JSON.encode!(meta))
+          Raw.write!(:blob, meta_path(d, sha), JSON.encode!(meta))
           p = part_path(d, sha)
 
           size =
@@ -69,7 +70,7 @@ defmodule PoliankaWeb.Uploads do
                 s
 
               _ ->
-                Polianka.Persist.write_plain!(p, "")
+                Raw.write!(:blob, p, "")
                 0
             end
 
@@ -129,7 +130,7 @@ defmodule PoliankaWeb.Uploads do
           {:error, :too_large}
 
         true ->
-          Polianka.Persist.append!(p, data)
+          Raw.append!(:blob, p, data)
           new = cur + byte_size(data)
           if new < n, do: {:want, new}, else: finish(d, sha, p, mime, n)
       end
@@ -222,7 +223,7 @@ defmodule PoliankaWeb.Uploads do
   def jpeg(bytes) when is_binary(bytes) do
     with exe when is_binary(exe) <- Polianka.Config.get(:convert_exe) || System.find_executable("convert") do
       tmp = Path.join(System.tmp_dir!(), "plk-img-" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false))
-      Polianka.Persist.write_plain!(tmp, bytes)
+      Raw.write!(:blob, tmp, bytes)
 
       try do
         case System.cmd(

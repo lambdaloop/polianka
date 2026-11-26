@@ -7,6 +7,8 @@ defmodule Polianka.EventStore.BlobMirror do
   temp + rename, run in a task under `Polianka.Tasks` every `every_ms` (default 10 min),
   never inside the store or a request.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
   require Logger
 
@@ -117,7 +119,7 @@ defmodule Polianka.EventStore.BlobMirror do
 
       with :ok <- File.mkdir_p(Path.dirname(to)),
            {:ok, _} <- File.copy(from, tmp),
-           :ok <- Polianka.Persist.rename(tmp, to) do
+           :ok <- Raw.rename(:blob, tmp, to) do
         :ok
       else
         e ->
