@@ -40,27 +40,13 @@ defmodule Polianka.Broker.ResultReview do
   end
 
   defp apply_review(r, results, rows, status, note, sup, prev, cmd, now) do
-    next =
-      cond do
-        status != "unreview" -> status
-        prev != "superseded" -> "accepted"
-        true ->
-          h = (r["reviews"] || []) |> Enum.reverse() |> Enum.find(&(&1["by"] == "human"))
-          if h && h["status_after"] not in [nil, "superseded"], do: h["status_after"], else: "accepted"
-      end
-
+    next = next_status(r, status, prev)
     final = if sup, do: "superseded", else: next
     verdict = %{"accepted" => "accept", "rejected" => "reject"}[status] || "unreview"
     review = %{"by" => "human", "verdict" => verdict, "status_after" => final, "note" => note, "at" => now}
     ledger = rows.("ledger_entries")
-    sys = fn via -> %{"kind" => "system", "node" => nil, "via" => via} end
 
-    unaccept =
-      if prev == "accepted" and next != "accepted" and active?(ledger, r["accepted_fact"]) do
-        [status_ev(r["node"], r["accepted_fact"], "revert", sys.("result_unaccept"), "result #{r["id"]} #{next}", nil, now)]
-      else
-        []
-      end
+    unaccept = unaccept_evs(r, ledger, prev, next, now)
 
     {fact, fact_evs} =
       if next == "accepted" and sup == nil and (r["key"] == true or status == "accepted"),
@@ -81,6 +67,25 @@ defmodule Polianka.Broker.ResultReview do
 
     {:ok, unaccept ++ fact_evs ++ le_evs ++ [reviewed] ++ updated,
      %{owner: r["node"], deliver: deliver, status: final, fact: fact}}
+  end
+
+  defp next_status(r, status, prev) do
+    cond do
+      status != "unreview" -> status
+      prev != "superseded" -> "accepted"
+      true ->
+        h = (r["reviews"] || []) |> Enum.reverse() |> Enum.find(&(&1["by"] == "human"))
+        if h && h["status_after"] not in [nil, "superseded"], do: h["status_after"], else: "accepted"
+    end
+  end
+
+  defp unaccept_evs(r, ledger, prev, next, now) do
+    if prev == "accepted" and next != "accepted" and active?(ledger, r["accepted_fact"]) do
+      sys = %{"kind" => "system", "node" => nil, "via" => "result_unaccept"}
+      [status_ev(r["node"], r["accepted_fact"], "revert", sys, "result #{r["id"]} #{next}", nil, now)]
+    else
+      []
+    end
   end
 
   # acceptFact: a pinned ledger fact linked to the result; supersedes the older result's fact
