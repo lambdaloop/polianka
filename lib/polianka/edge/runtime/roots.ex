@@ -577,7 +577,7 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   def root_extra(_topic, repo, :audit, ask, %{"option" => "worktree"}) when is_binary(repo) do
     a = Polianka.Root.Audit.audit(ask) || %{}
-    mover = (Polianka.Config.get(:audit_mover) || &audit_move/3)
+    mover = (Polianka.Config.get(:test_audit_mover) || &audit_move/3)
     case mover.(repo, a["patch"], List.first(List.wrap(a["suspects"]))) do
       {:ok, name} -> name
       e -> Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}"); nil
@@ -596,7 +596,7 @@ defmodule Polianka.Edge.Runtime.Roots do
                 "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
                 "max_uses" => 1, "uses_left" => 1, "via" => "card", "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
                 "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()}
-      grant = Polianka.Config.get(:pre_approval_grant)
+      grant = Polianka.Config.get(:test_pre_approval_grant)
       case grant.(attrs) do
         {:error, _} = e -> Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}"); nil
         _ -> "Pre-approved: run exactly that command now."
