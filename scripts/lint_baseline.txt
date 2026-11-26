@@ -99,7 +99,8 @@ ledger_to_string lib/polianka_web/api_controller.ex 1
 ledger_to_string lib/polianka_web/components/report_card.ex 1
 ledger_to_string lib/polianka_web/hub_settings.ex 2
 ledger_to_string lib/polianka_web/live/pages_b/compare_live.ex 1
-ledger_to_string lib/polianka_web/live/report_live/model.ex 2
+ledger_to_string lib/polianka_web/live/report_live/model/dev.ex 1
+ledger_to_string lib/polianka_web/live/report_live/model/footer.ex 1
 ledger_to_string lib/polianka_web/live/session_live/notes.ex 1
 ledger_to_string lib/polianka_web/live/subagent_live.ex 1
 ledger_to_string lib/polianka_web/read/timeline.ex 1
@@ -108,6 +109,3 @@ local_g lib/polianka/access/table.ex 1
 local_g lib/polianka/broker/broker.ex 1
 local_g lib/polianka/tools/hub/outputs.ex 3
 local_g lib/polianka/tools/hub.ex 3
-local_g lib/polianka_web/components/ptable.ex 1
-local_g lib/polianka_web/live/topic_live/thread_desc.ex 2
-local_g lib/polianka_web/live/topic_live/thread_themes.ex 2

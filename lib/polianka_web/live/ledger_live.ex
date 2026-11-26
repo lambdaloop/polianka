@@ -35,21 +35,7 @@ defmodule PoliankaWeb.LedgerLive do
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 
-  def handle_event("add", p, socket) do
-    text = String.trim(p["text"] || "")
-    tid = socket.assigns.tid
-
-    msg =
-      if text == "" do
-        "Write the note first."
-      else
-        o = [topic: tid, idem_key: Pages.idem_key(), type: p["type"] || "fact"]
-        o = if (b = String.trim(p["body"] || "")) != "", do: [{:body, b} | o], else: o
-        res(Pages.action(:add_ledger, [tid, text, o]), "Added.")
-      end
-
-    {:noreply, socket |> assign(:flash_msg, msg) |> load()}
-  end
+  def handle_event("add", p, socket), do: {:noreply, socket |> assign(:flash_msg, add(p, socket.assigns.tid)) |> load()}
 
   def handle_event("supersede_open", %{"eid" => eid}, socket), do: {:noreply, assign(socket, :editing, eid)}
   def handle_event("supersede_cancel", _, socket), do: {:noreply, assign(socket, :editing, nil)}
@@ -68,6 +54,18 @@ defmodule PoliankaWeb.LedgerLive do
   def handle_event("status", %{"eid" => eid, "op" => op}, socket) when op in ~w(pin unpin reject revert) do
     msg = res(Pages.action(:ledger_status, [eid, op, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]), "Done: #{op}.")
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
+  end
+
+  defp add(p, tid) do
+    case String.trim(p["text"] || "") do
+      "" ->
+        "Write the note first."
+
+      text ->
+        o = [topic: tid, idem_key: Pages.idem_key(), type: p["type"] || "fact"]
+        o = if (b = String.trim(p["body"] || "")) != "", do: [{:body, b} | o], else: o
+        res(Pages.action(:add_ledger, [tid, text, o]), "Added.")
+    end
   end
 
   defp res({:ok, _}, ok), do: ok

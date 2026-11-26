@@ -127,31 +127,14 @@ defmodule PoliankaWeb.Components.StartCard do
   def prop_info(ref, row, author_name) do
     row = row && decode_row(row)
     vers = (row && row["versions"]) || []
-    shown = ref["version"]
-    cur = shown && Enum.find(vers, &(&1["version"] == shown))
-    cur = cur || List.last(vers) || (row && %{"version" => row["version"] || 1, "sha" => row["current_sha"], "body" => row["body"]})
-    cur = cur || %{"version" => shown || 1, "sha" => ref["sha"], "body" => nil}
+    cur = current_version(vers, row, ref)
     prev = vers |> Enum.reverse() |> Enum.find(&((&1["version"] || 0) < (cur["version"] || 0)))
     pb = (prev && prev["body"]) || %{}
     cb = cur["body"] || %{}
     changed = non_empty(cur["changed"]) || if(prev, do: changed_fields(pb, cb), else: [])
     changed = non_empty(changed) || ref["changed"] || []
     rows = if prev, do: line_diff(pb["task_md"], cb["task_md"]), else: []
-
-    fields =
-      if prev,
-        do: for(k <- ~w(model thinking mode title effort), pb[k] != cb[k], do: %{k: k, old: pb[k], new: cb[k]}),
-        else: []
-
-    {done_diff, access_diff} =
-      if prev do
-        po = Enum.map(pb["done_when"] || [], &to_string/1)
-        pn = Enum.map(cb["done_when"] || [], &to_string/1)
-        ad = if pb["access"] != cb["access"], do: plain_diff(pb["access"] || %{}, cb["access"] || %{}, cb["mode"]), else: []
-        {%{add: pn -- po, rm: po -- pn}, ad}
-      else
-        {%{add: [], rm: []}, []}
-      end
+    {fields, done_diff, access_diff} = if prev, do: field_diffs(pb, cb), else: {[], %{add: [], rm: []}, []}
 
     %{
       id: ref["id"],
@@ -173,6 +156,22 @@ defmodule PoliankaWeb.Components.StartCard do
       author_name: author_name || "the author",
       full: if(cb["task_md"] || cb["access"] || cb["done_when"], do: cb)
     }
+  end
+
+  # the version the card shows: the referenced one, else the newest, else what the row itself carries
+  defp current_version(vers, row, ref) do
+    shown = ref["version"]
+    cur = shown && Enum.find(vers, &(&1["version"] == shown))
+    cur = cur || List.last(vers) || (row && %{"version" => row["version"] || 1, "sha" => row["current_sha"], "body" => row["body"]})
+    cur || %{"version" => shown || 1, "sha" => ref["sha"], "body" => nil}
+  end
+
+  defp field_diffs(pb, cb) do
+    fields = for k <- ~w(model thinking mode title effort), pb[k] != cb[k], do: %{k: k, old: pb[k], new: cb[k]}
+    po = Enum.map(pb["done_when"] || [], &to_string/1)
+    pn = Enum.map(cb["done_when"] || [], &to_string/1)
+    ad = if pb["access"] != cb["access"], do: plain_diff(pb["access"] || %{}, cb["access"] || %{}, cb["mode"]), else: []
+    {fields, %{add: pn -- po, rm: po -- pn}, ad}
   end
 
   defp non_empty([_ | _] = l), do: l
@@ -441,21 +440,20 @@ defmodule PoliankaWeb.Components.StartCard do
 
     out = Enum.filter(out, &(&1 not in [nil, false, ""]))
     out = if p.data != [], do: out ++ ["data: " <> labels(p.data, 2)], else: out
+    Enum.join(out ++ can_parts(p.can), " · ")
+  end
 
-    out =
-      out ++
-        for c <- p.can, c.on do
-          t =
-            case c.k do
-              "commit" -> "commits"
-              "network" -> if String.contains?(c.text, "loopback"), do: "loopback network", else: "full network"
-              "jobs" -> String.replace(c.text, " ✓", "")
-            end
-
-          if(c.risk, do: "⚠ ", else: "") <> t
+  defp can_parts(can) do
+    for c <- can, c.on do
+      t =
+        case c.k do
+          "commit" -> "commits"
+          "network" -> if String.contains?(c.text, "loopback"), do: "loopback network", else: "full network"
+          "jobs" -> String.replace(c.text, " ✓", "")
         end
 
-    Enum.join(out, " · ")
+      if(c.risk, do: "⚠ ", else: "") <> t
+    end
   end
 
   @doc "What changed between two accesses in plain words (access.py plain_diff)."
@@ -603,38 +601,8 @@ defmodule PoliankaWeb.Components.StartCard do
         <span :if={@v.prop} class="vchip" data-vchip title="a proposal is a versioned record, not a session: nothing exists until Start, and Start runs exactly this version">v{@v.prop.version}<span :if={@v.prop.changed_labels != []}> · changed: {Enum.join(@v.prop.changed_labels, ", ")}</span></span>
         <button type="button" class="sc-x" data-sc-close aria-label="Close" title="Close (Esc)">✕</button>
       </div>
-      <%= if @v.request? do %>
-        <div :if={@v.why} class="acc-why"><span class="acc-k">why</span> {@v.why}</div>
-        <div :if={@v.task} class="acc-task">{@v.task}</div>
-        <div :if={@v.adds != []} class="pa-h">Asks to also</div>
-        <ul :if={@v.adds != []} class="acc-lines acc-adds"><li :for={l <- @v.adds}><span class="acc-plus">+</span> {l}</li></ul>
-        <div :if={@v.now_line} class="acc-now small muted"><span class="acc-k">now</span> {@v.now_line}</div>
-        <div :if={@v.access && @v.access.risks != []} class="pa-risks" data-pa-risks><span class="pa-warn">⚠</span> {Enum.map_join(@v.access.risks, " · ", & &1.text)}</div>
-        <details :if={@v.access} class="pa-after" open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Access if allowed</summary><.block p={@v.access} risks={false} /></details>
-      <% else %>
-        <div :if={@v.prop && @v.prop.prev_version && @v.prop.summary != []} class="pc-sum" data-pc-sum><b>Changed since v{@v.prop.prev_version}:</b> <span :for={{s, i} <- Enum.with_index(@v.prop.summary)}>{if i > 0, do: " · "}<b :if={s.strong}>{s.text}</b><span :if={!s.strong}>{s.text}</span></span></div>
-        <section class="pc-what" data-pc-what>
-          <div :if={@v.title} class="pc-title">{@v.title}</div>
-          <div :if={@v.task} class="sc-task" data-sc-task>
-            <div :for={p <- task_parts(@v.task, @v.prop)} class={"md#{if p.note, do: " pc-chg"}"}>{PoliankaWeb.SessionLive.Md.html(p.md)}<div :if={p.note} class="pc-was">{p.note}</div></div>
-          </div>
-          <div :if={@v.done_when != []} class="pa-h">Done when</div>
-          <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when} class={if @v.prop && d in @v.prop.done_diff.add, do: "pc-chg"}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span><span :if={@v.prop && d in @v.prop.done_diff.add} class="pc-was"> · new in v{@v.prop.version}</span></li></ul>
-          <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
-        </section>
-        <section class="pc-access" data-pc-access><div class="pa-h">Access</div><.block p={@v.access} was={(@v.prop && @v.prop.was) || %{}} /></section>
-        <section :if={@v.prop && @v.prop.prev_version && (@v.prop.rows != [] || @v.prop.fields != [] || @v.prop.done_diff.add != [] || @v.prop.done_diff.rm != [] || @v.prop.access_diff != [])} class="pc-diff">
-          <details class="pdiff" data-pdiff phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-            <summary>Exact diff from v{@v.prop.prev_version}<span :if={@v.prop.stats.plus > 0 || @v.prop.stats.minus > 0}> · task +{@v.prop.stats.plus} −{@v.prop.stats.minus} lines</span></summary>
-            <ul class="pdf-fields">
-              <li :for={f <- @v.prop.fields}><span class="pa-k">{f.k}</span> <s class="muted">{f.old || "—"}</s> → <b>{f.new || "—"}</b></li>
-              <li :if={@v.prop.done_diff.add != [] || @v.prop.done_diff.rm != []}><span class="pa-k">Done when</span><span :for={x <- @v.prop.done_diff.add} class="pa-add">+ {x}</span><span :for={x <- @v.prop.done_diff.rm} class="pa-rm">− {x}</span></li>
-              <.diffrow :for={d <- @v.prop.access_diff} d={d} />
-            </ul>
-            <div :if={@v.prop.rows != []} class="pdf" aria-label="task diff"><div :for={{m, l} <- @v.prop.rows} class={if m == "+", do: "dp", else: "dm"}><span class="pm" aria-hidden="true">{m}</span>{l}</div></div>
-          </details>
-        </section>
-      <% end %>
+      <.request_body :if={@v.request?} v={@v} />
+      <.proposal_body :if={!@v.request?} v={@v} />
       <details :if={eff_lines(@v.eff)} class="pa-eff" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Sandbox detail</summary><.eff ea={@v.eff} /></details>
       <div class="small muted sc-cwd">cwd: <span class="mono">{@v.cwd}</span></div>
       <div :if={@v.prop} class="small muted prop-note">Not a session yet: it joins the sidebar's sessions only on Start<span :if={@v.prop.n_versions > 1}> · {@v.prop.n_versions} versions</span>.</div>
@@ -647,6 +615,57 @@ defmodule PoliankaWeb.Components.StartCard do
       </div>
       <div :if={@v.status != "open"} class="small muted sc-closed">This card is {@v.status}.</div>
     </div>
+    """
+  end
+
+  attr :v, :map, required: true
+
+  defp request_body(assigns) do
+    ~H"""
+    <div :if={@v.why} class="acc-why"><span class="acc-k">why</span> {@v.why}</div>
+    <div :if={@v.task} class="acc-task">{@v.task}</div>
+    <div :if={@v.adds != []} class="pa-h">Asks to also</div>
+    <ul :if={@v.adds != []} class="acc-lines acc-adds"><li :for={l <- @v.adds}><span class="acc-plus">+</span> {l}</li></ul>
+    <div :if={@v.now_line} class="acc-now small muted"><span class="acc-k">now</span> {@v.now_line}</div>
+    <div :if={@v.access && @v.access.risks != []} class="pa-risks" data-pa-risks><span class="pa-warn">⚠</span> {Enum.map_join(@v.access.risks, " · ", & &1.text)}</div>
+    <details :if={@v.access} class="pa-after" open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Access if allowed</summary><.block p={@v.access} risks={false} /></details>
+    """
+  end
+
+  attr :v, :map, required: true
+
+  defp proposal_body(assigns) do
+    ~H"""
+    <div :if={@v.prop && @v.prop.prev_version && @v.prop.summary != []} class="pc-sum" data-pc-sum><b>Changed since v{@v.prop.prev_version}:</b> <span :for={{s, i} <- Enum.with_index(@v.prop.summary)}>{if i > 0, do: " · "}<b :if={s.strong}>{s.text}</b><span :if={!s.strong}>{s.text}</span></span></div>
+    <section class="pc-what" data-pc-what>
+      <div :if={@v.title} class="pc-title">{@v.title}</div>
+      <div :if={@v.task} class="sc-task" data-sc-task>
+        <div :for={p <- task_parts(@v.task, @v.prop)} class={"md#{if p.note, do: " pc-chg"}"}>{PoliankaWeb.SessionLive.Md.html(p.md)}<div :if={p.note} class="pc-was">{p.note}</div></div>
+      </div>
+      <div :if={@v.done_when != []} class="pa-h">Done when</div>
+      <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when} class={if @v.prop && d in @v.prop.done_diff.add, do: "pc-chg"}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span><span :if={@v.prop && d in @v.prop.done_diff.add} class="pc-was"> · new in v{@v.prop.version}</span></li></ul>
+      <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
+    </section>
+    <section class="pc-access" data-pc-access><div class="pa-h">Access</div><.block p={@v.access} was={(@v.prop && @v.prop.was) || %{}} /></section>
+    <.proposal_diff v={@v} />
+    """
+  end
+
+  attr :v, :map, required: true
+
+  defp proposal_diff(assigns) do
+    ~H"""
+    <section :if={@v.prop && @v.prop.prev_version && (@v.prop.rows != [] || @v.prop.fields != [] || @v.prop.done_diff.add != [] || @v.prop.done_diff.rm != [] || @v.prop.access_diff != [])} class="pc-diff">
+      <details class="pdiff" data-pdiff phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+        <summary>Exact diff from v{@v.prop.prev_version}<span :if={@v.prop.stats.plus > 0 || @v.prop.stats.minus > 0}> · task +{@v.prop.stats.plus} −{@v.prop.stats.minus} lines</span></summary>
+        <ul class="pdf-fields">
+          <li :for={f <- @v.prop.fields}><span class="pa-k">{f.k}</span> <s class="muted">{f.old || "—"}</s> → <b>{f.new || "—"}</b></li>
+          <li :if={@v.prop.done_diff.add != [] || @v.prop.done_diff.rm != []}><span class="pa-k">Done when</span><span :for={x <- @v.prop.done_diff.add} class="pa-add">+ {x}</span><span :for={x <- @v.prop.done_diff.rm} class="pa-rm">− {x}</span></li>
+          <.diffrow :for={d <- @v.prop.access_diff} d={d} />
+        </ul>
+        <div :if={@v.prop.rows != []} class="pdf" aria-label="task diff"><div :for={{m, l} <- @v.prop.rows} class={if m == "+", do: "dp", else: "dm"}><span class="pm" aria-hidden="true">{m}</span>{l}</div></div>
+      </details>
+    </section>
     """
   end
 

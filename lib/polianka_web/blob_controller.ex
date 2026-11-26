@@ -90,19 +90,7 @@ defmodule PoliankaWeb.BlobController do
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} <- get_or_fetch(sha),
          true <- String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
-      name = p["name"] |> to_string() |> String.slice(0, 200)
-      cut = byte_size(bytes) > @text_cap
-      text = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
-      md = (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or String.downcase(Path.extname(name)) in [".md", ".markdown"]
-      body = if md, do: elem(PoliankaWeb.SessionLive.Md.html(text), 1), else: ["<pre>", esc(text), "</pre>"]
-      title = esc(if name == "", do: String.slice(sha, 0, 12), else: name)
-
-      html = [
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
-        "<title>", title, "</title><style>", @text_css, "</style></head><body><header><b>", title, "</b> <a href=\"/blob/", sha,
-        "\" download=\"", title, "\">download</a></header><main class=\"", if(md, do: "md", else: "txt"), "\">", body,
-        if(cut, do: "<p class=\"cut\">… cut at 2 MB, download for the rest</p>", else: ""), "</main></body></html>"
-      ]
+      html = text_page(sha, bytes, p["name"])
 
       conn
       |> Plug.Conn.put_resp_header("cache-control", "private, max-age=3600")
@@ -136,6 +124,22 @@ defmodule PoliankaWeb.BlobController do
     else
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
     end
+  end
+
+  defp text_page(sha, bytes, name) do
+    name = name |> to_string() |> String.slice(0, 200)
+    cut = byte_size(bytes) > @text_cap
+    text = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
+    md = (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or String.downcase(Path.extname(name)) in [".md", ".markdown"]
+    body = if md, do: elem(PoliankaWeb.SessionLive.Md.html(text), 1), else: ["<pre>", esc(text), "</pre>"]
+    title = esc(if name == "", do: String.slice(sha, 0, 12), else: name)
+
+    [
+      "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+      "<title>", title, "</title><style>", @text_css, "</style></head><body><header><b>", title, "</b> <a href=\"/blob/", sha,
+      "\" download=\"", title, "\">download</a></header><main class=\"", if(md, do: "md", else: "txt"), "\">", body,
+      if(cut, do: "<p class=\"cut\">… cut at 2 MB, download for the rest</p>", else: ""), "</main></body></html>"
+    ]
   end
 
   defp esc(s), do: s |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()

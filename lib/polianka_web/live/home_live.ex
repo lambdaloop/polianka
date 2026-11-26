@@ -133,34 +133,9 @@ defmodule PoliankaWeb.HomeLive do
     <Layouts.app side={@side} mainclass="home-main">
       <div id="home-main" class="home">
         <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-        <h1 class="ht-title">
-          <%= if @needs != [] or @running != [] do %>
-            <span :if={@needs != []} class="t-need">{length(@needs)} {if length(@needs) == 1, do: "needs you", else: "need you"}</span><span :if={@needs != [] and @running != []}> · </span><span :if={@running != []} class="t-run">{length(@running)} running</span>
-          <% else %>
-            All clear
-          <% end %>
-        </h1>
-        <section :if={@needs != []} class="ht-sec" id="needs-you" aria-label="Waiting for you">
-          <div class="ht-h">Needs you <span class="count">{length(@needs)}</span></div>
-          <div class="ht-list" role="list">
-            <a :for={r <- @needs} class="ht-prim need" role="listitem" href={r.href}>
-              <span class="ht-lab">{r.label}</span><span class="ht-take">{r.text}</span>
-              <span class="ht-who">{r.who}{if r.topic && r.topic != r.who, do: " · #{r.topic}"}</span>
-              <.age at={r.at} />
-            </a>
-          </div>
-        </section>
-        <section :if={@running != []} class="ht-sec" id="running" aria-label="Running now">
-          <div class="ht-h">Running <span class="count">{length(@running)}</span></div>
-          <div class="ht-list" role="list">
-            <a :for={r <- @running} class="ht-prim run" role="listitem" href={r.href}>
-              <span class="ht-st"><Sidebar.dot st={r.status} /></span><span class="ht-name">{r.name}</span>
-              <span class="ht-take">{r.now || "working"}</span><span class="ht-who">{r.topic}</span>
-              <span :if={JC.of(r)} class="ht-jb" title={JC.of(r)[:tip]}>⧗</span>
-              <.age at={r.at} /><.cost v={r.cost} />
-            </a>
-          </div>
-        </section>
+        <.title needs={@needs} running={@running} />
+        <.needs :if={@needs != []} needs={@needs} />
+        <.running :if={@running != []} running={@running} />
         <section class="ht-sec" id="topics" aria-label="Topics and sessions">
           <div class="ht-h">Topics<button :if={@n_done > 0} type="button" class="ht-donebtn" data-done-all aria-pressed="false">show completed ({@n_done})</button></div>
           <div :if={@tree == [] and @starting} class="ht-empty" id="topics-starting">Starting up: loading topics{if @starting != true, do: " (#{@starting})"}…</div>
@@ -179,6 +154,56 @@ defmodule PoliankaWeb.HomeLive do
         </section>
       </div>
     </Layouts.app>
+    """
+  end
+
+  attr :needs, :list, required: true
+  attr :running, :list, required: true
+
+  defp title(assigns) do
+    ~H"""
+    <h1 class="ht-title">
+      <%= if @needs != [] or @running != [] do %>
+        <span :if={@needs != []} class="t-need">{length(@needs)} {if length(@needs) == 1, do: "needs you", else: "need you"}</span><span :if={@needs != [] and @running != []}> · </span><span :if={@running != []} class="t-run">{length(@running)} running</span>
+      <% else %>
+        All clear
+      <% end %>
+    </h1>
+    """
+  end
+
+  attr :needs, :list, required: true
+
+  defp needs(assigns) do
+    ~H"""
+    <section class="ht-sec" id="needs-you" aria-label="Waiting for you">
+      <div class="ht-h">Needs you <span class="count">{length(@needs)}</span></div>
+      <div class="ht-list" role="list">
+        <a :for={r <- @needs} class="ht-prim need" role="listitem" href={r.href}>
+          <span class="ht-lab">{r.label}</span><span class="ht-take">{r.text}</span>
+          <span class="ht-who">{r.who}{if r.topic && r.topic != r.who, do: " · #{r.topic}"}</span>
+          <.age at={r.at} />
+        </a>
+      </div>
+    </section>
+    """
+  end
+
+  attr :running, :list, required: true
+
+  defp running(assigns) do
+    ~H"""
+    <section class="ht-sec" id="running" aria-label="Running now">
+      <div class="ht-h">Running <span class="count">{length(@running)}</span></div>
+      <div class="ht-list" role="list">
+        <a :for={r <- @running} class="ht-prim run" role="listitem" href={r.href}>
+          <span class="ht-st"><Sidebar.dot st={r.status} /></span><span class="ht-name">{r.name}</span>
+          <span class="ht-take">{r.now || "working"}</span><span class="ht-who">{r.topic}</span>
+          <span :if={JC.of(r)} class="ht-jb" title={JC.of(r)[:tip]}>⧗</span>
+          <.age at={r.at} /><.cost v={r.cost} />
+        </a>
+      </div>
+    </section>
     """
   end
 

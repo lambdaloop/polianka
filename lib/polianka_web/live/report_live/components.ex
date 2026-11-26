@@ -424,27 +424,8 @@ defmodule PoliankaWeb.ReportLive.Components do
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
     <div :if={@change} class="rp-change" id="rp-change"><div class="rp-k">Change</div><div class="rp-lead">{@change}<div :if={@why} class="rp-why">Why: {@why}</div></div></div>
     <p :if={@cs != []} class="cm-l rp-headc">Last commit <code>{String.slice(to_string(hd(@cs)["sha"]), 0, 7)}</code>{if Model.et(hd(@cs)["at"]), do: " · #{Model.et(hd(@cs)["at"])} ET"} · {length(@cs)} {if length(@cs) == 1, do: "commit", else: "commits"}</p>
-    <details :if={@cs != []} class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span><span class="rp-kn"> · newest first · click for diff</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
-    <div class="cmts">
-    <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
-    <span class="cm-msg">{c["msg"] || "(no message)"}</span>
-    <span class="cm-r">
-    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
-    <span :if={c["files"] || (c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.join(Enum.map(c["checks"] || [], &"#{&1["cmd"]}: #{&1["outcome"]}") ++ (c["paths"] || []), "\n")}>{Enum.join(Enum.reject([c["files"] && "+#{c["ins"]} −#{c["del"]}", c["files"] && plural_files(c["files"]), (c["checks"] || []) != [] && "checks #{check_sum(c["checks"])}"], &(&1 in [nil, false])), " · ")}</span>
-    <span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
-    </span>
-    </button>
-    </div>
-    </details>
-    <div :if={@done_when != []} class="rp-dw" id="rp-donewhen">
-    <div class="rp-k">Done when · {@dw_done} of {@dw_n}</div>
-    <div :for={i <- @done_when} class={["dw", "dw-" <> i["state"]]}>
-    <span class="dw-m" aria-hidden="true">{case i["state"] do "done" -> "✓"; "dropped" -> "×"; _ -> "○" end}</span>
-    <span class="dw-t">{i["text"]}<span :if={i["need"]} class="dw-need">{i["need"]}</span></span>
-    <span :if={i["note"] || i["evidence"]} class="cm-l dw-n" title={Enum.join(Enum.reject([i["note"], i["evidence"]], &is_nil/1), " · ")}>{i["note"] || i["evidence"]}</span>
-    </div>
-    <p :if={@access_now} class="cm-l rp-access">Access now: {@access_now}</p>
-    </div>
+    <.commits_fold :if={@cs != []} cs={@cs} last={@last} />
+    <.done_when_sec :if={@done_when != []} done_when={@done_when} dw_done={@dw_done} dw_n={@dw_n} access_now={@access_now} />
     <details :if={@ck != []} class={["rp-devf", @n_failed > 0 && "rp-amber"]} id="rp-checks"><summary class="rp-k">Checks · <span :if={@cs != []}>{@n_checked}/{length(@cs)} commits checked</span><span :if={@cs == []}>{length(@ck)} runs</span><span :if={@n_failed > 0}> · {@n_failed} failed</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="cks">
     <div :for={k <- @ck} class={["ck", k["failed"] && "ck-fail"]}>
@@ -461,6 +442,45 @@ defmodule PoliankaWeb.ReportLive.Components do
     </details>
     <div :if={@follow != []} class="rp-dl" id="rp-follow"><div class="rp-k">Follow-ups</div><div :for={x <- @follow} class="dl-row"><span class="dl-g" aria-hidden="true">→</span>{x}</div></div>
     </section>
+    """
+  end
+
+  attr :cs, :any, default: nil
+  attr :last, :any, default: nil
+
+  defp commits_fold(assigns) do
+    ~H"""
+    <details class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span><span class="rp-kn"> · newest first · click for diff</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <div class="cmts">
+    <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
+    <span class="cm-msg">{c["msg"] || "(no message)"}</span>
+    <span class="cm-r">
+    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
+    <span :if={c["files"] || (c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.join(Enum.map(c["checks"] || [], &"#{&1["cmd"]}: #{&1["outcome"]}") ++ (c["paths"] || []), "\n")}>{Enum.join(Enum.reject([c["files"] && "+#{c["ins"]} −#{c["del"]}", c["files"] && plural_files(c["files"]), (c["checks"] || []) != [] && "checks #{check_sum(c["checks"])}"], &(&1 in [nil, false])), " · ")}</span>
+    <span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
+    </span>
+    </button>
+    </div>
+    </details>
+    """
+  end
+
+  attr :done_when, :any, default: nil
+  attr :dw_done, :any, default: nil
+  attr :dw_n, :any, default: nil
+  attr :access_now, :any, default: nil
+
+  defp done_when_sec(assigns) do
+    ~H"""
+    <div class="rp-dw" id="rp-donewhen">
+    <div class="rp-k">Done when · {@dw_done} of {@dw_n}</div>
+    <div :for={i <- @done_when} class={["dw", "dw-" <> i["state"]]}>
+    <span class="dw-m" aria-hidden="true">{case i["state"] do "done" -> "✓"; "dropped" -> "×"; _ -> "○" end}</span>
+    <span class="dw-t">{i["text"]}<span :if={i["need"]} class="dw-need">{i["need"]}</span></span>
+    <span :if={i["note"] || i["evidence"]} class="cm-l dw-n" title={Enum.join(Enum.reject([i["note"], i["evidence"]], &is_nil/1), " · ")}>{i["note"] || i["evidence"]}</span>
+    </div>
+    <p :if={@access_now} class="cm-l rp-access">Access now: {@access_now}</p>
+    </div>
     """
   end
 

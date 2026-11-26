@@ -146,28 +146,7 @@ defmodule PoliankaWeb.Controls.SessionCards do
         <button type="button" class="sx-as-q muted" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">assumed: {g(a, :text)}<span :if={a["from"]} class="sx-from"> · from {a["from"]}</span></button>
         <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
       </div>
-      <dialog :if={p = Enum.find(@ass, &(to_string(g(&1, :id)) == @pop))} class="cdlg sx-pop" id="sx-pop" open data-autoshow phx-hook="AutoModal"
-        phx-window-keydown="unpop" phx-key="Escape" phx-target={@myself} aria-labelledby="sx-pop-h">
-        <div class="cdlg-body">
-          <div class="tiny muted">Assumed<span :if={p["from"]}> by {p["from"]}</span><span :if={g(p, :ts)}> · {g(p, :ts)}</span></div>
-          <h2 id="sx-pop-h">{question(p)}</h2>
-          <div :if={g(fields(p), :body) not in [nil, ""]} class="small md">{PoliankaWeb.SessionLive.Md.html(to_string(g(fields(p), :body)))}</div>
-          <p :if={g(fields(p), :meanwhile) not in [nil, ""]} class="small muted">Meanwhile: {g(fields(p), :meanwhile)}</p>
-          <div class="sx-pop-opts">
-            <button :for={o <- options(p)} type="button" class={["btn sx-opt", chosen?(p, o) && "assumed"]}
-              phx-click={if chosen?(p, o), do: "keep", else: "override"} phx-value-id={g(p, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>
-              <b>{g(o, :label) || g(o, :id)}</b><span :if={chosen?(p, o)} class="sx-tag tiny">assumed</span>
-              <span :if={g(o, :consequence) not in [nil, ""]} class="small muted sx-cons">{g(o, :consequence)}</span>
-            </button>
-          </div>
-          <form :if={free_text?(p)} class="row" phx-submit="override" phx-target={@myself}>
-            <input type="hidden" name="lid" value={g(p, :id)} />
-            <input type="text" name="text" placeholder="Something else…" autocomplete="off" maxlength="300" aria-label="Your own answer" />
-            <button class="btn sm primary">Answer</button>
-          </form>
-          <div class="cdlg-acts"><button type="button" class="btn ghost" data-dlg-close phx-click="unpop" phx-target={@myself}>Close</button></div>
-        </div>
-      </dialog>
+      <.pop_dialog :if={p = Enum.find(@ass, &(to_string(g(&1, :id)) == @pop))} p={p} myself={@myself} />
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
         <div class="meta pc-head"><span class="level">Did it happen?</span><span class="tiny muted">{g(i, :outcome)}</span></div>
         <div class="take"><strong>{g(i, :action)}</strong> {g(i, :summary) || g(i, :cmd)}</div>
@@ -177,6 +156,36 @@ defmodule PoliankaWeb.Controls.SessionCards do
         </div>
       </div>
     </div>
+    """
+  end
+
+  attr :p, :map, required: true
+  attr :myself, :any, required: true
+
+  defp pop_dialog(assigns) do
+    ~H"""
+    <dialog class="cdlg sx-pop" id="sx-pop" open data-autoshow phx-hook="AutoModal"
+      phx-window-keydown="unpop" phx-key="Escape" phx-target={@myself} aria-labelledby="sx-pop-h">
+      <div class="cdlg-body">
+        <div class="tiny muted">Assumed<span :if={@p["from"]}> by {@p["from"]}</span><span :if={g(@p, :ts)}> · {g(@p, :ts)}</span></div>
+        <h2 id="sx-pop-h">{question(@p)}</h2>
+        <div :if={g(fields(@p), :body) not in [nil, ""]} class="small md">{PoliankaWeb.SessionLive.Md.html(to_string(g(fields(@p), :body)))}</div>
+        <p :if={g(fields(@p), :meanwhile) not in [nil, ""]} class="small muted">Meanwhile: {g(fields(@p), :meanwhile)}</p>
+        <div class="sx-pop-opts">
+          <button :for={o <- options(@p)} type="button" class={["btn sx-opt", chosen?(@p, o) && "assumed"]}
+            phx-click={if chosen?(@p, o), do: "keep", else: "override"} phx-value-id={g(@p, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>
+            <b>{g(o, :label) || g(o, :id)}</b><span :if={chosen?(@p, o)} class="sx-tag tiny">assumed</span>
+            <span :if={g(o, :consequence) not in [nil, ""]} class="small muted sx-cons">{g(o, :consequence)}</span>
+          </button>
+        </div>
+        <form :if={free_text?(@p)} class="row" phx-submit="override" phx-target={@myself}>
+          <input type="hidden" name="lid" value={g(@p, :id)} />
+          <input type="text" name="text" placeholder="Something else…" autocomplete="off" maxlength="300" aria-label="Your own answer" />
+          <button class="btn sm primary">Answer</button>
+        </form>
+        <div class="cdlg-acts"><button type="button" class="btn ghost" data-dlg-close phx-click="unpop" phx-target={@myself}>Close</button></div>
+      </div>
+    </dialog>
     """
   end
 

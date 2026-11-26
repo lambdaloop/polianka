@@ -314,75 +314,13 @@ defmodule PoliankaWeb.InboxLive do
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
 
-      <div :for={it <- @decide} class="inbox-item" id={"ii-#{it["id"]}"}>
-        <div class={["card nd-dec", irreversible?(it["ask"]) && "nd-irr"]}>
-          <div class="meta">
-            <span class="level now">{if irreversible?(it["ask"]), do: "Decide · irreversible", else: "Decide"}</span>
-            <a href={"/t/#{it["topic"]}"}>{it["topic_name"]}</a>
-            <span :if={it["node"]}>› <a href={"/n/#{it["node"]}"}>{it["node_name"] || "session"}</a></span>
-            <span class="sep"></span><span>{ago(it["created_at"])}</span>
-          </div>
-          <div class="take">{it["takeaway"]}</div>
-          <details :if={is_map(it["ask"]) and (it["ask"]["body"] || "") != ""} class="nd-why"><summary>why ▸</summary>
-            <div class="small">{it["ask"]["body"]}</div></details>
-          <div class="btn-row">
-            <button :for={o <- opts(it["ask"])} class={["btn", o["id"] == (it["ask"] || %{})["recommended"] && "primary"]}
-              phx-click="answer" phx-value-aid={it["ask"]["id"]} phx-value-tid={it["topic"]} phx-value-option={o["id"]}
-              id={"ans-#{it["id"]}-#{o["id"]}"} title={o["consequence"]}>{o["label"] || o["id"]}{if o["id"] == it["ask"]["recommended"], do: " · recommended"}</button>
-            <a :if={it["node"]} class={["btn", opts(it["ask"]) == [] && "primary"]} href={"/n/#{it["node"]}"}>{if opts(it["ask"]) == [], do: "Answer", else: "Open"}</a>
-            <button class="btn" phx-click="snooze" phx-value-iid={it["id"]} phx-value-tid={it["topic"]} phx-value-hours="1"
-              id={"snooze-#{it["id"]}"}>Snooze 1h</button>
-          </div>
-        </div>
-      </div>
-
-      <section :if={@approve != []} id="nd-approve" class="card nd-appr">
-        <div class="meta"><span class="level">Approve · {length(@approve)}</span><span class="sep"></span>
-          <button :if={Enum.any?(@approve, &allow_option(&1["ask"]))} class="btn primary" phx-click="allow_all" id="allow-all">Allow all</button></div>
-        <div :for={it <- @approve} class="nd-row" id={"ii-#{it["id"]}"}>
-          <span class="nd-tag">{approve_label(it)}</span>
-          <a class="nd-t" href={if(it["node"], do: "/n/#{it["node"]}", else: "/t/#{it["topic"]}")} title={it["takeaway"]}>{it["takeaway"]}</a>
-          <span class="nd-who">{it["node_name"] || it["topic_name"]}</span>
-          <button :if={allow_option(it["ask"])} class="btn" phx-click="allow" phx-value-aid={it["ask"]["id"]} id={"allow-#{it["id"]}"}>Allow</button>
-          <button :if={assumption?(it)} class="btn" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
-            phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"}>✓ Fine</button>
-          <button :if={it["source_type"] not in ["ask", "dialog"]} class="btn" phx-click="dismiss" phx-value-iid={it["id"]}
-            phx-value-tid={it["topic"]} id={"dismiss-#{it["id"]}"}>Dismiss</button>
-        </div>
-      </section>
-
-      <div :for={p <- @problems} class="inbox-item" id={"ii-#{p.id}"}>
-        <div class="card nd-prob">
-          <div class="meta">
-            <span class="level">Problem{if length(p.members) > 1, do: " · #{length(p.members)} sessions"}</span>
-            <a href={"/t/#{p.head["topic"]}"}>{p.head["topic_name"]}</a>
-            <span class="sep"></span><span>{ago(p.head["created_at"])}</span>
-          </div>
-          <div class="take">{p.head["takeaway"]}</div>
-          <div class="small muted">hit: <a :for={m <- p.members} :if={m["node"]} href={"/n/#{m["node"]}"} class="nd-hit">{m["node_name"] || "session"}</a></div>
-          <div class="btn-row">
-            <button :if={Enum.any?(p.members, &(&1["source_type"] == "turn_error" and &1["node"]))} class="btn primary" phx-click="continue"
-              phx-value-iid={ids_of(p.members, "turn_error")} phx-value-tid={p.head["topic"]} id={"continue-#{p.id}"}>Continue</button>
-            <button class="btn" phx-click="snooze" phx-value-iid={p.ids} phx-value-tid={p.head["topic"]} phx-value-hours="1" id={"snooze-#{p.id}"}>Snooze 1h</button>
-            <button class="btn" phx-click="dismiss" phx-value-iid={p.ids} phx-value-tid={p.head["topic"]} id={"dismiss-#{p.id}"}>Dismiss</button>
-          </div>
-        </div>
-      </div>
-
+      <.decide_items decide={@decide} />
+      <.approve_list :if={@approve != []} approve={@approve} />
+      <.problem_items problems={@problems} />
       <p :if={@decide == [] and @approve == [] and @problems == [] and @assumed == []} class="empty muted">Nothing needs you.</p>
 
       <%!-- R13: an ask with no answer in 10 min went ahead with its recommendation; it stays open here until she keeps or changes it --%>
-      <section :if={@assumed != []} id="nd-assumed" class="nd-went">
-        <div class="nd-h">Went ahead without an answer</div>
-        <div :for={it <- @assumed} class="nd-line" id={"ii-#{it["id"]}"}>
-          <span class="nd-t" title={it["takeaway"]}>{it["takeaway"]}</span>
-          <span class="nd-who">{it["node_name"]}</span>
-          <button class="btn sm" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
-            phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"} title="That's fine: keep it as my answer">✓ Fine</button>
-          <a :if={it["node"]} class="nd-undo" href={"/n/#{it["node"]}"}>change ›</a>
-        </div>
-      </section>
-
+      <.assumed_list :if={@assumed != []} assumed={@assumed} />
       <section :if={@answered != []} id="nd-answered" class="nd-dim">
         <div class="nd-h">Answered today</div>
         <div :for={a <- @answered} class="nd-line" id={"done-#{a.id}"}>
@@ -393,6 +331,96 @@ defmodule PoliankaWeb.InboxLive do
       <p :if={@quiet > 0} class="small muted" id="nd-quiet">{@quiet} non-blocking updates are on the session reports.</p>
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :decide, :any, default: nil
+
+  defp decide_items(assigns) do
+    ~H"""
+    <div :for={it <- @decide} class="inbox-item" id={"ii-#{it["id"]}"}>
+      <div class={["card nd-dec", irreversible?(it["ask"]) && "nd-irr"]}>
+        <div class="meta">
+          <span class="level now">{if irreversible?(it["ask"]), do: "Decide · irreversible", else: "Decide"}</span>
+          <a href={"/t/#{it["topic"]}"}>{it["topic_name"]}</a>
+          <span :if={it["node"]}>› <a href={"/n/#{it["node"]}"}>{it["node_name"] || "session"}</a></span>
+          <span class="sep"></span><span>{ago(it["created_at"])}</span>
+        </div>
+        <div class="take">{it["takeaway"]}</div>
+        <details :if={is_map(it["ask"]) and (it["ask"]["body"] || "") != ""} class="nd-why"><summary>why ▸</summary>
+          <div class="small">{it["ask"]["body"]}</div></details>
+        <div class="btn-row">
+          <button :for={o <- opts(it["ask"])} class={["btn", o["id"] == (it["ask"] || %{})["recommended"] && "primary"]}
+            phx-click="answer" phx-value-aid={it["ask"]["id"]} phx-value-tid={it["topic"]} phx-value-option={o["id"]}
+            id={"ans-#{it["id"]}-#{o["id"]}"} title={o["consequence"]}>{o["label"] || o["id"]}{if o["id"] == it["ask"]["recommended"], do: " · recommended"}</button>
+          <a :if={it["node"]} class={["btn", opts(it["ask"]) == [] && "primary"]} href={"/n/#{it["node"]}"}>{if opts(it["ask"]) == [], do: "Answer", else: "Open"}</a>
+          <button class="btn" phx-click="snooze" phx-value-iid={it["id"]} phx-value-tid={it["topic"]} phx-value-hours="1"
+            id={"snooze-#{it["id"]}"}>Snooze 1h</button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :approve, :any, default: nil
+
+  defp approve_list(assigns) do
+    ~H"""
+    <section id="nd-approve" class="card nd-appr">
+      <div class="meta"><span class="level">Approve · {length(@approve)}</span><span class="sep"></span>
+        <button :if={Enum.any?(@approve, &allow_option(&1["ask"]))} class="btn primary" phx-click="allow_all" id="allow-all">Allow all</button></div>
+      <div :for={it <- @approve} class="nd-row" id={"ii-#{it["id"]}"}>
+        <span class="nd-tag">{approve_label(it)}</span>
+        <a class="nd-t" href={if(it["node"], do: "/n/#{it["node"]}", else: "/t/#{it["topic"]}")} title={it["takeaway"]}>{it["takeaway"]}</a>
+        <span class="nd-who">{it["node_name"] || it["topic_name"]}</span>
+        <button :if={allow_option(it["ask"])} class="btn" phx-click="allow" phx-value-aid={it["ask"]["id"]} id={"allow-#{it["id"]}"}>Allow</button>
+        <button :if={assumption?(it)} class="btn" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
+          phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"}>✓ Fine</button>
+        <button :if={it["source_type"] not in ["ask", "dialog"]} class="btn" phx-click="dismiss" phx-value-iid={it["id"]}
+          phx-value-tid={it["topic"]} id={"dismiss-#{it["id"]}"}>Dismiss</button>
+      </div>
+    </section>
+    """
+  end
+
+  attr :problems, :any, default: nil
+
+  defp problem_items(assigns) do
+    ~H"""
+    <div :for={p <- @problems} class="inbox-item" id={"ii-#{p.id}"}>
+      <div class="card nd-prob">
+        <div class="meta">
+          <span class="level">Problem{if length(p.members) > 1, do: " · #{length(p.members)} sessions"}</span>
+          <a href={"/t/#{p.head["topic"]}"}>{p.head["topic_name"]}</a>
+          <span class="sep"></span><span>{ago(p.head["created_at"])}</span>
+        </div>
+        <div class="take">{p.head["takeaway"]}</div>
+        <div class="small muted">hit: <a :for={m <- p.members} :if={m["node"]} href={"/n/#{m["node"]}"} class="nd-hit">{m["node_name"] || "session"}</a></div>
+        <div class="btn-row">
+          <button :if={Enum.any?(p.members, &(&1["source_type"] == "turn_error" and &1["node"]))} class="btn primary" phx-click="continue"
+            phx-value-iid={ids_of(p.members, "turn_error")} phx-value-tid={p.head["topic"]} id={"continue-#{p.id}"}>Continue</button>
+          <button class="btn" phx-click="snooze" phx-value-iid={p.ids} phx-value-tid={p.head["topic"]} phx-value-hours="1" id={"snooze-#{p.id}"}>Snooze 1h</button>
+          <button class="btn" phx-click="dismiss" phx-value-iid={p.ids} phx-value-tid={p.head["topic"]} id={"dismiss-#{p.id}"}>Dismiss</button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :assumed, :any, default: nil
+
+  defp assumed_list(assigns) do
+    ~H"""
+    <section id="nd-assumed" class="nd-went">
+      <div class="nd-h">Went ahead without an answer</div>
+      <div :for={it <- @assumed} class="nd-line" id={"ii-#{it["id"]}"}>
+        <span class="nd-t" title={it["takeaway"]}>{it["takeaway"]}</span>
+        <span class="nd-who">{it["node_name"]}</span>
+        <button class="btn sm" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
+          phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"} title="That's fine: keep it as my answer">✓ Fine</button>
+        <a :if={it["node"]} class="nd-undo" href={"/n/#{it["node"]}"}>change ›</a>
+      </div>
+    </section>
     """
   end
 end
