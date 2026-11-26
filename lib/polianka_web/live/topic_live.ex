@@ -397,58 +397,89 @@ defmodule PoliankaWeb.TopicLive do
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
       <p :if={!@ov && @ov_pending} class="small muted" id="ov-loading">Loading threads…</p>
-      <section :if={ths = (@ov || !@ov_pending) && threads_of(@ov, @topic)} class="ov-threads tc-a" id="threads" aria-label="Threads">
-        <div class="ov-sec">Threads <span>· last change first</span></div>
-        <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
-          <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th[:title] || th.name}</a><span class="s">{ago(th.at)}</span></div>
-          <p :if={th[:desc]} class="ov-tdesc">{th.desc}</p>
-          <a :if={!th[:desc] && th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
-          <div class="ss">
-            <a :for={s <- Enum.take(active(th.sessions), 5)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
-            <div :if={(n = length(active(th.sessions)) - 5) > 0} class="g">+{n} more open</div>
-            <div :if={(d = done(th.sessions)) != []} class="g">{length(d)} earlier: {Enum.map_join(Enum.take(d, 4), ", ", &Threads.name/1)}{if length(d) > 4, do: ", …"}</div>
-          </div>
-          <div :if={(th[:claims] || []) != []} class="ov-tcls">
-            <div class="h">Claims · {length(th.claims)}</div>
-            <.tcl :for={it <- Enum.take(th.claims, 5)} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} />
-            <details :if={length(th.claims) > 5} class="ov-tmore" open={MapSet.member?(@folds, "m:" <> to_string(th.id))}><summary phx-click="fold" phx-value-k={"m:" <> to_string(th.id)}>+{length(th.claims) - 5} more claims</summary><.tcl :for={it <- MapSet.member?(@folds, "m:" <> to_string(th.id)) && Enum.drop(th.claims, 5) || []} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} /></details>
-          </div>
-        </div>
-        <details :if={(q = quiet(ths)) != []} class="ov-fold" id="ov-quiet">
-          <summary>Quiet threads · {length(q)}</summary>
-          <a :for={th <- q} class="ov-qt" href={"/n/#{th[:link] || th.id}/report"}><span class="nm">{th.name}</span><span :if={length(th.sessions) > 1} class="c">{length(th.sessions)} sessions</span><span class="s">{ago(th.at)}</span></a>
-        </details>
-      </section>
+      <.threads_section :if={ths = (@ov || !@ov_pending) && threads_of(@ov, @topic)} ths={ths} ov={@ov} ov_pending={@ov_pending} topic={@topic} folds={@folds} />
       <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
       <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
       <div :if={@ov && (@ov[:stale] || []) != []} class="ov-stale" id="ov-stale">
         <p :for={l <- @ov.stale} class="small muted ov-sl"><a href={"/n/#{l.node}/report"}>{l.text}</a></p>
       </div>
-      <details class="ov-feed" id="ov-feed"><summary class="rp-k">Feed · older view <span class="rp-chev" aria-hidden="true">›</span></summary>
-        <div id="feed" phx-update="stream">
-          <div :for={{dom_id, it} <- @streams.feed} id={dom_id} class={"card feed-item fi-#{kind(it)}"}>
-            <span class="chip">{kind(it)}</span>
-            <strong :if={g(it, :takeaway) && kind(it) != "result"}>{g(it, :takeaway)}</strong>
-            <a :if={kind(it) == "result"} href={"/r/#{result_id(it)}"}>{text(it)}</a>
-            <span :if={kind(it) != "result"}>{g(it, :text)}</span>
-            <span class="detail small muted">{g(it, :node_name) || g(it, :node)} · {ago(g(it, :at) || g(it, :created_at))}</span>
-          </div>
-        </div>
-        <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
-      </details>
-      <nav class="subnav ov-pages" aria-label="Topic pages">
-        <a href={"/t/#{@tid}/results"}>Results</a>
-        <a href={"/t/#{@tid}/ledger"}>Notes</a>
-        <a href={"/t/#{@tid}/watches"}>Jobs</a>
-        <a href={"/t/#{@tid}/studio"}>Studio</a>
-        <a href={"/t/#{@tid}/media"}>Media</a>
-        <a href={"/t/#{@tid}/cost"}>Cost</a>
-        <a href={"/t/#{@tid}/settings"}>Settings</a>
-        <a :if={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} id="spec-link">Spec</a>
-        <a :if={!(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={"/t/#{@tid}/spec"} id="spec-link">Spec</a>
-      </nav>
+      <.feed_fold feed={@streams.feed} cursor={@cursor} />
+      <.pages_nav tid={@tid} topic={@topic} />
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :ov, :any, default: nil
+  attr :ov_pending, :any, default: nil
+  attr :topic, :any, default: nil
+  attr :folds, :any, default: nil
+
+  attr :ths, :any, default: nil
+
+  defp threads_section(assigns) do
+    ~H"""
+    <section class="ov-threads tc-a" id="threads" aria-label="Threads">
+      <div class="ov-sec">Threads <span>· last change first</span></div>
+      <div :for={th <- moving(@ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
+        <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th[:title] || th.name}</a><span class="s">{ago(th.at)}</span></div>
+        <p :if={th[:desc]} class="ov-tdesc">{th.desc}</p>
+        <a :if={!th[:desc] && th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
+        <div class="ss">
+          <a :for={s <- Enum.take(active(th.sessions), 5)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
+          <div :if={(n = length(active(th.sessions)) - 5) > 0} class="g">+{n} more open</div>
+          <div :if={(d = done(th.sessions)) != []} class="g">{length(d)} earlier: {Enum.map_join(Enum.take(d, 4), ", ", &Threads.name/1)}{if length(d) > 4, do: ", …"}</div>
+        </div>
+        <div :if={(th[:claims] || []) != []} class="ov-tcls">
+          <div class="h">Claims · {length(th.claims)}</div>
+          <.tcl :for={it <- Enum.take(th.claims, 5)} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} />
+          <details :if={length(th.claims) > 5} class="ov-tmore" open={MapSet.member?(@folds, "m:" <> to_string(th.id))}><summary phx-click="fold" phx-value-k={"m:" <> to_string(th.id)}>+{length(th.claims) - 5} more claims</summary><.tcl :for={it <- MapSet.member?(@folds, "m:" <> to_string(th.id)) && Enum.drop(th.claims, 5) || []} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} /></details>
+        </div>
+      </div>
+      <details :if={(q = quiet(@ths)) != []} class="ov-fold" id="ov-quiet">
+        <summary>Quiet threads · {length(q)}</summary>
+        <a :for={th <- q} class="ov-qt" href={"/n/#{th[:link] || th.id}/report"}><span class="nm">{th.name}</span><span :if={length(th.sessions) > 1} class="c">{length(th.sessions)} sessions</span><span class="s">{ago(th.at)}</span></a>
+      </details>
+    </section>
+    """
+  end
+
+  attr :feed, :any, default: nil
+  attr :cursor, :any, default: nil
+
+  defp feed_fold(assigns) do
+    ~H"""
+    <details class="ov-feed" id="ov-feed"><summary class="rp-k">Feed · older view <span class="rp-chev" aria-hidden="true">›</span></summary>
+      <div id="feed" phx-update="stream">
+        <div :for={{dom_id, it} <- @feed} id={dom_id} class={"card feed-item fi-#{kind(it)}"}>
+          <span class="chip">{kind(it)}</span>
+          <strong :if={g(it, :takeaway) && kind(it) != "result"}>{g(it, :takeaway)}</strong>
+          <a :if={kind(it) == "result"} href={"/r/#{result_id(it)}"}>{text(it)}</a>
+          <span :if={kind(it) != "result"}>{g(it, :text)}</span>
+          <span class="detail small muted">{g(it, :node_name) || g(it, :node)} · {ago(g(it, :at) || g(it, :created_at))}</span>
+        </div>
+      </div>
+      <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
+    </details>
+    """
+  end
+
+  attr :tid, :any, default: nil
+  attr :topic, :any, default: nil
+
+  defp pages_nav(assigns) do
+    ~H"""
+    <nav class="subnav ov-pages" aria-label="Topic pages">
+      <a href={"/t/#{@tid}/results"}>Results</a>
+      <a href={"/t/#{@tid}/ledger"}>Notes</a>
+      <a href={"/t/#{@tid}/watches"}>Jobs</a>
+      <a href={"/t/#{@tid}/studio"}>Studio</a>
+      <a href={"/t/#{@tid}/media"}>Media</a>
+      <a href={"/t/#{@tid}/cost"}>Cost</a>
+      <a href={"/t/#{@tid}/settings"}>Settings</a>
+      <a :if={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} id="spec-link">Spec</a>
+      <a :if={!(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={"/t/#{@tid}/spec"} id="spec-link">Spec</a>
+    </nav>
     """
   end
 end

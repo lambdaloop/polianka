@@ -17,6 +17,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   alias Polianka.Subcall
   alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.TopicLive.Threads
 
   @min_chains 10
@@ -181,7 +182,10 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     end
   end
 
-  def run({:split, nm}, cs, old, deps) do
+  def run({:split, nm}, cs, old, deps), do: run_split(nm, cs, old, deps)
+  def run({:place, fresh}, cs, old, deps), do: run_place(fresh, cs, old, deps)
+
+  defp run_split(nm, cs, old, deps) do
     themes = old["themes"]
     mine = MapSet.new(themes[nm] || [])
     sub = Enum.filter(cs, &MapSet.member?(mine, elem(&1, 0)))
@@ -199,7 +203,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     end
   end
 
-  def run({:place, fresh}, cs, old, deps) do
+  defp run_place(fresh, cs, old, deps) do
     themes = old["themes"] || %{}
 
     with %{} = got <- place(fresh, themes, Map.merge(old["labels"] || %{}, Map.new(cs)), deps) do
@@ -355,8 +359,6 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   defp path(tid), do: Path.join([Polianka.Paths.state_dir(), "thread_themes", tid <> ".etf"])
 
-  defp g(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, to_string(k))
-  defp g(_, _), do: nil
 
   defp enabled? do
     c = Polianka.Config.get(:subcall)

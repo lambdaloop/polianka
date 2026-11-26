@@ -75,49 +75,15 @@ defmodule PoliankaWeb.SettingsLive do
       <div class="page-head"><div><h1>Settings</h1><div class="sub">Signed in as {@user}.</div></div></div>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
 
-      <section class="card" id="account"><h2>Password</h2>
-        <form phx-submit="password" id="pw-form">
-          <input type="password" name="old" placeholder="Current password" autocomplete="current-password"/>
-          <input type="password" name="new" placeholder="New password (8+)" autocomplete="new-password"/>
-          <input type="password" name="confirm" placeholder="Repeat new password" autocomplete="new-password"/>
-          <button class="btn">Change</button>
-        </form>
-      </section>
-      <section class="card" id="logins"><h2>Signed-in devices</h2>
-        <div :for={l <- @logins} class="small" id={"login-#{l["id"]}"}>
-          {l["at"]} · {l["ip"]} · <span class="muted">{l["ua"]}</span>
-          <span :if={l["id"] == @me} class="chip">this device</span>
-          <button :if={l["id"] != @me} class="btn" phx-click="revoke_login" phx-value-id={l["id"]}>Sign out</button>
-        </div>
-        <p :if={@logins == []} class="muted">No sign-ins recorded.</p>
-        <button class="btn" phx-click="revoke_others" id="revoke-others">Sign out all other devices</button>
-      </section>
-      <section class="card" id="workstations"><h2>Workstations</h2>
-        <p :if={@pending != []} class="small">Pending pairing: <a :for={p <- @pending} href={"/pair/#{p["code"]}"} class="chip">{p["code"]}</a></p>
-        <div :for={h <- @workstations} class="small" id={"host-#{h["alias"]}"}>
-          <strong>{h["alias"]}</strong> <span class="muted">{h["hostname"]} {h["source"]}</span>
-          <span :if={h["revoked_at"]} class="chip">revoked</span>
-          <button :if={!h["revoked_at"] and h["source"] == "paired"} class="btn" phx-click="revoke_host" phx-value-alias={h["alias"]} data-confirm={"Revoke #{h["alias"]}?"}>Revoke</button>
-        </div>
-        <form phx-submit="add_host" id="add-host"><input name="alias" placeholder="workstation name"/><button class="btn">Add token</button></form>
-        <pre :if={@token} id="new-token">{@token.alias}: {@token.token}</pre>
-      </section>
-
+      <.password_card  />
+      <.logins_card logins={@logins} me={@me} />
+      <.workstations_card pending={@pending} workstations={@workstations} token={@token} />
       <.models_form models={@models}/>
 
-      <section class="card" id="data-saver"><h2>Data saver</h2>
-        <p class="small">Load images and media only on tap. Auto turns it on when the browser asks to save data or the connection is 2G/3G. Mode: <strong>{@data_saver}</strong> · <span id="ds-state"></span></p>
-        <div class="seg" role="group" aria-label="Data saver" id="ds-mode" data-ds-mode={@data_saver}>
-          <button :for={m <- ~w(auto on off)} type="button" class="btn" id={"ds-#{m}"} data-set-ds={m} phx-click="data_saver" phx-value-mode={m} aria-pressed={to_string(@data_saver == m)}>{String.capitalize(m)}</button>
-        </div>
-      </section>
-
+      <.data_saver_card data_saver={@data_saver} />
       <.paths_in_use flags={@flags}/>
       <PoliankaWeb.ConfigSection.user groups={@config} errors={@config_errors}/>
-      <section :if={@about} class="card" id="about"><h2>About</h2>
-        <div class="small">Version {@about.version} · core.db {kb(@about.db_bytes)} ·
-          last backup {if @about.last_backup, do: @about.last_backup.at, else: "never"}</div>
-      </section>
+      <.about_card :if={@about} about={@about} />
     </div>
     </PoliankaWeb.Layouts.app>
     """
@@ -154,6 +120,80 @@ defmodule PoliankaWeb.SettingsLive do
         <span :if={f.topics != []}> · flipped for {Enum.join(f.topics, ", ")}</span>
         <span class="muted"> · step {f.owner_step}, remove by {f.remove_by}</span>
       </div>
+    </section>
+    """
+  end
+
+
+  defp password_card(assigns) do
+    ~H"""
+    <section class="card" id="account"><h2>Password</h2>
+      <form phx-submit="password" id="pw-form">
+        <input type="password" name="old" placeholder="Current password" autocomplete="current-password"/>
+        <input type="password" name="new" placeholder="New password (8+)" autocomplete="new-password"/>
+        <input type="password" name="confirm" placeholder="Repeat new password" autocomplete="new-password"/>
+        <button class="btn">Change</button>
+      </form>
+    </section>
+    """
+  end
+
+  attr :logins, :any, default: nil
+  attr :me, :any, default: nil
+
+  defp logins_card(assigns) do
+    ~H"""
+    <section class="card" id="logins"><h2>Signed-in devices</h2>
+      <div :for={l <- @logins} class="small" id={"login-#{l["id"]}"}>
+        {l["at"]} · {l["ip"]} · <span class="muted">{l["ua"]}</span>
+        <span :if={l["id"] == @me} class="chip">this device</span>
+        <button :if={l["id"] != @me} class="btn" phx-click="revoke_login" phx-value-id={l["id"]}>Sign out</button>
+      </div>
+      <p :if={@logins == []} class="muted">No sign-ins recorded.</p>
+      <button class="btn" phx-click="revoke_others" id="revoke-others">Sign out all other devices</button>
+    </section>
+    """
+  end
+
+  attr :pending, :any, default: nil
+  attr :workstations, :any, default: nil
+  attr :token, :any, default: nil
+
+  defp workstations_card(assigns) do
+    ~H"""
+    <section class="card" id="workstations"><h2>Workstations</h2>
+      <p :if={@pending != []} class="small">Pending pairing: <a :for={p <- @pending} href={"/pair/#{p["code"]}"} class="chip">{p["code"]}</a></p>
+      <div :for={h <- @workstations} class="small" id={"host-#{h["alias"]}"}>
+        <strong>{h["alias"]}</strong> <span class="muted">{h["hostname"]} {h["source"]}</span>
+        <span :if={h["revoked_at"]} class="chip">revoked</span>
+        <button :if={!h["revoked_at"] and h["source"] == "paired"} class="btn" phx-click="revoke_host" phx-value-alias={h["alias"]} data-confirm={"Revoke #{h["alias"]}?"}>Revoke</button>
+      </div>
+      <form phx-submit="add_host" id="add-host"><input name="alias" placeholder="workstation name"/><button class="btn">Add token</button></form>
+      <pre :if={@token} id="new-token">{@token.alias}: {@token.token}</pre>
+    </section>
+    """
+  end
+
+  attr :data_saver, :any, default: nil
+
+  defp data_saver_card(assigns) do
+    ~H"""
+    <section class="card" id="data-saver"><h2>Data saver</h2>
+      <p class="small">Load images and media only on tap. Auto turns it on when the browser asks to save data or the connection is 2G/3G. Mode: <strong>{@data_saver}</strong> · <span id="ds-state"></span></p>
+      <div class="seg" role="group" aria-label="Data saver" id="ds-mode" data-ds-mode={@data_saver}>
+        <button :for={m <- ~w(auto on off)} type="button" class="btn" id={"ds-#{m}"} data-set-ds={m} phx-click="data_saver" phx-value-mode={m} aria-pressed={to_string(@data_saver == m)}>{String.capitalize(m)}</button>
+      </div>
+    </section>
+    """
+  end
+
+  attr :about, :any, default: nil
+
+  defp about_card(assigns) do
+    ~H"""
+    <section class="card" id="about"><h2>About</h2>
+      <div class="small">Version {@about.version} · core.db {kb(@about.db_bytes)} ·
+        last backup {if @about.last_backup, do: @about.last_backup.at, else: "never"}</div>
     </section>
     """
   end
