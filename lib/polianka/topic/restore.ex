@@ -34,7 +34,10 @@ defmodule Polianka.Topic.Restore do
   def restore(st) do
     tid = reset_tables(st.topic)
     {seq, term, proj} = load_checkpoint(st, tid)
-    st |> from_checkpoint(seq, term, proj) |> replay_tables(seq) |> load_ingest()
+    st = st |> from_checkpoint(seq, term, proj) |> replay_tables(seq) |> load_ingest()
+    # a long replay is saved at once: the next start reads it instead of replaying the same events again
+    # (a topic without a checkpoint replayed its whole history on every boot)
+    if st.seq - seq >= @checkpoint_every, do: checkpoint(st), else: st
   end
 
   defp from_checkpoint(st, seq, term, proj) do
