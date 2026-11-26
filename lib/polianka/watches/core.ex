@@ -395,30 +395,9 @@ defmodule Polianka.Watches.Core do
       "spec" => s,
       "state" => "armed",
       "alerts" => fresh_alerts(),
-      "checks" => %{
-        "count" => 0,
-        "last_at" => nil,
-        "last_exit" => nil,
-        "last_ms" => nil,
-        "next_at" => now + round(s["every"] * 1000),
-        "interval_s" => s["every"],
-        "backoff_s" => 0,
-        "last_excerpt" => nil
-      },
-      "progress" => %{
-        "pct" => nil,
-        "cur" => nil,
-        "total" => nil,
-        "label" => nil,
-        "samples" => [],
-        "eta" => nil,
-        "rate_per_h" => nil
-      },
-      "log" => %{
-        "path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]),
-        "size" => nil,
-        "grew_at" => iso(now)
-      },
+      "checks" => checks_state(s["every"], nil, now + round(s["every"] * 1000)),
+      "progress" => progress_state(nil, nil),
+      "log" => log_state(s, now),
       "last_digest" => nil,
       "last_event" => nil,
       "owner_history" => [],
@@ -428,6 +407,40 @@ defmodule Polianka.Watches.Core do
       "ended_at" => nil,
       "end_reason" => nil,
       "idle_next_at" => if(is_map(s["idle_when"]), do: now + round(s["idle_when"]["grace"] * 1000))
+    }
+  end
+
+  # the check counters of a watch that has not run yet (last_at: when a restored row last ran)
+  defp checks_state(every, last_at, next_at) do
+    %{
+      "count" => 0,
+      "last_at" => last_at,
+      "last_exit" => nil,
+      "last_ms" => nil,
+      "next_at" => next_at,
+      "interval_s" => every,
+      "backoff_s" => 0,
+      "last_excerpt" => nil
+    }
+  end
+
+  defp progress_state(pct, eta) do
+    %{
+      "pct" => pct,
+      "cur" => nil,
+      "total" => nil,
+      "label" => nil,
+      "samples" => [],
+      "eta" => eta,
+      "rate_per_h" => nil
+    }
+  end
+
+  defp log_state(spec, now) do
+    %{
+      "path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]),
+      "size" => nil,
+      "grew_at" => iso(now)
     }
   end
 
@@ -460,31 +473,9 @@ defmodule Polianka.Watches.Core do
       "spec" => spec,
       "state" => row["state"] || "armed",
       "alerts" => alerts,
-      "checks" => %{
-        "count" => 0,
-        "last_at" => row["last_check_at"],
-        "last_exit" => nil,
-        "last_ms" => nil,
-        "next_at" => now + :rand.uniform(5000) - 1,
-        "interval_s" => every,
-        "backoff_s" => 0,
-        "last_excerpt" => nil
-      },
-      "progress" => %{
-        "pct" => row["pct"],
-        "cur" => nil,
-        "total" => nil,
-        "label" => nil,
-        "samples" => [],
-        "eta" => row["eta"],
-        "rate_per_h" => nil,
-        "last_emitted_pct" => row["pct"]
-      },
-      "log" => %{
-        "path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]),
-        "size" => nil,
-        "grew_at" => iso(now)
-      },
+      "checks" => checks_state(every, row["last_check_at"], now + :rand.uniform(5000) - 1),
+      "progress" => Map.put(progress_state(row["pct"], row["eta"]), "last_emitted_pct", row["pct"]),
+      "log" => log_state(spec, now),
       "last_digest" => row["last_digest"],
       "last_event" => if(row["last_kind"], do: %{"kind" => row["last_kind"], "at" => row["updated_at"]}),
       "owner_history" => decode(row["owner_history"]) || [],
@@ -496,14 +487,15 @@ defmodule Polianka.Watches.Core do
       "idle_next_at" => if(is_map(spec["idle_when"]), do: now + round((spec["idle_when"]["every"] || every) * 1000)),
       "paused_s" => 0
     }
-    |> resume(
-      case decode(row["checkpoint"]) do
-        c when is_map(c) -> c
-        _ -> nil
-      end,
-      now
-    )
+    |> resume(checkpoint_map(row), now)
     |> keep_held(row)
+  end
+
+  defp checkpoint_map(row) do
+    case decode(row["checkpoint"]) do
+      c when is_map(c) -> c
+      _ -> nil
+    end
   end
 
   # a pre-queue row's held wakes ride on the payload until Watches.Restore.held/2 queues them
@@ -681,41 +673,50 @@ defmodule Polianka.Watches.Core do
          src = progress_src(w, pg, r),
          %{} = g <- last_named(Regex.compile!(re, "m"), src),
          pct when is_number(pct) <- pct_of(g) do
-      p = w["progress"]
       pct = Float.round(pct * 1.0, 1) |> intish()
-      samples = p["samples"] || []
-      last = List.last(samples)
-
-      samples =
-        if last == nil or now - (parse_iso(hd(last)) || 0) >= 60_000,
-          do: Enum.take(samples ++ [[iso(now), pct]], -50),
-          else: samples
-
-      p =
-        Map.merge(p, %{
-          "pct" => pct,
-          "cur" => num(g["cur"]),
-          "total" => num(g["total"]),
-          "label" => blank_nil(g["label"]),
-          "samples" => samples
-        })
-
-      p = eta(p, samples, now, pct)
-      last_pct = p["last_emitted_pct"]
-      last_at = parse_iso(p["last_emitted_at"]) || 0
-
-      if last_pct == nil or abs(pct - last_pct) >= 5 or (pct != last_pct and now - last_at >= 15 * 60_000) do
-        p = Map.merge(p, %{"last_emitted_pct" => pct, "last_emitted_at" => iso(now)})
-        eta_s = if p["eta"], do: " · ETA #{String.slice(p["eta"], 11, 5)}Z", else: ""
-
-        {Map.put(w, "progress", p),
-         {%{"watch" => w["id"], "kind" => "progress", "digest" => nil, "pct" => pct, "eta" => p["eta"]},
-          "watch #{w["name"]}: #{fmt_num(pct)}%#{eta_s}"}}
-      else
-        {Map.put(w, "progress", p), nil}
-      end
+      p = record_progress(w["progress"], g, pct, now)
+      emit_progress(w, p, pct, now)
     else
       _ -> {w, nil}
+    end
+  end
+
+  # the new percentage, label and sample series on the progress map, with the ETA fitted over the samples
+  defp record_progress(p, g, pct, now) do
+    samples = p["samples"] || []
+    last = List.last(samples)
+
+    samples =
+      if last == nil or now - (parse_iso(hd(last)) || 0) >= 60_000,
+        do: Enum.take(samples ++ [[iso(now), pct]], -50),
+        else: samples
+
+    p =
+      Map.merge(p, %{
+        "pct" => pct,
+        "cur" => num(g["cur"]),
+        "total" => num(g["total"]),
+        "label" => blank_nil(g["label"]),
+        "samples" => samples
+      })
+
+    eta(p, samples, now, pct)
+  end
+
+  # a progress event only on a first reading, a 5 point move, or any move after 15 min
+  defp emit_progress(w, p, pct, now) do
+    last_pct = p["last_emitted_pct"]
+    last_at = parse_iso(p["last_emitted_at"]) || 0
+
+    if last_pct == nil or abs(pct - last_pct) >= 5 or (pct != last_pct and now - last_at >= 15 * 60_000) do
+      p = Map.merge(p, %{"last_emitted_pct" => pct, "last_emitted_at" => iso(now)})
+      eta_s = if p["eta"], do: " · ETA #{String.slice(p["eta"], 11, 5)}Z", else: ""
+
+      {Map.put(w, "progress", p),
+       {%{"watch" => w["id"], "kind" => "progress", "digest" => nil, "pct" => pct, "eta" => p["eta"]},
+        "watch #{w["name"]}: #{fmt_num(pct)}%#{eta_s}"}}
+    else
+      {Map.put(w, "progress", p), nil}
     end
   end
 
@@ -787,150 +788,10 @@ defmodule Polianka.Watches.Core do
   end
 
   # ------------------------------------------------------------------ digest / wake
+  # the texts live in Polianka.Watches.Digest
 
-  @doc "A cause and the next step for a known check error (a refused sandbox, a failed hub ssh), or nil."
-  def error_hint(stderr) do
-    s = to_string(stderr || "")
-
-    cond do
-      s =~ "owner's sandbox is unknown" ->
-        "Hint: the hub could not find this session's sandbox, so the check was refused and did not run. The reason after 'unknown:' says why. The watch keeps retrying with backoff (up to 15 min) and runs again once the sandbox resolves. If it still refuses, the owner session has probably ended or was relaunched without its sandbox: hub_unwatch the watch and re-register it with hub_watch, or ask the manager."
-
-      s =~ "owner's sandbox could not be built" ->
-        "Hint: this session's sandbox exists but could not be built for the check, so the check was refused and did not run. Ask the manager to look at the sandbox build error, then re-register the watch."
-
-      s =~ ~r/Host key verification failed|known_hosts|Could not resolve hostname|Permission denied \(publickey/ ->
-        "Hint: the hub's ssh to the cluster login node failed (host key, DNS or key), so the job check could not read the job. This is not a job failure: do not resubmit the job. Ask the manager to fix the hub's ssh access; the check runs again on its next retry."
-
-      true ->
-        nil
-    end
-  end
-
-  @counters %{
-    "oom" => "out of memory|OOM|CUDA out of memory",
-    "nan" => "\\bnan\\b",
-    "traceback" => "^Traceback",
-    "error" => "\\berror\\b",
-    "killed" => "\\bkilled\\b"
-  }
-
-  def digest(w, kind, r, trigger, now, owner_name) do
-    ran = fmt_dur((now - parse_iso(w["created_at"])) / 1000)
-
-    header =
-      truncate(
-        "[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{progress_text(w["progress"])} · checks #{w["checks"]["count"]} · owner #{owner_name}]",
-        200
-      )
-
-    trig = truncate("#{trigger}#{if r, do: " (check exit #{inspect_exit(r.exit)})", else: ""}", 200)
-    hint = (r && error_hint(r.stderr)) || ""
-    log_tail = read_log_tail(log_file(w), 64 * 1024)
-    cnt = log_counts(w, log_tail)
-    co = check_output(r)
-    log_part = log_part(w, log_tail)
-
-    out =
-      [header, trig, hint, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")]
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.join("\n")
-
-    if byte_size(out) > 2048 do
-      fixed = [header, trig, hint, cnt, co] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
-      room = max(0, 2048 - byte_size(fixed) - 20)
-
-      if log_part != "",
-        do: "#{fixed}\n--- log tail ---\n#{tail_bytes(log_part, room)}",
-        else: binary_slice(fixed, 0, 2048)
-    else
-      out
-    end
-  end
-
-  defp progress_text(p) do
-    if p["pct"] != nil,
-      do:
-        " · #{p["pct"]}%" <>
-          if(p["cur"] != nil and p["total"] != nil, do: " (#{p["label"] || ""}#{p["cur"]}/#{p["total"]})", else: ""),
-      else: ""
-  end
-
-  defp log_counts(_w, ""), do: ""
-
-  defp log_counts(w, log_tail) do
-    counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
-    Enum.map_join(counters, " ", fn {k, re} -> "#{k}=#{length(Regex.scan(Regex.compile!(re, "im"), log_tail))}" end)
-  end
-
-  defp check_output(nil), do: ""
-
-  defp check_output(r) do
-    out = tail_bytes(clean(String.trim("#{r.stdout}#{if r.stderr != "", do: "\n#{r.stderr}", else: ""}")), 500)
-    if out != "", do: "--- check output ---\n#{out}", else: ""
-  end
-
-  defp log_part(_w, ""), do: ""
-
-  defp log_part(w, log_tail) do
-    lines = clean(log_tail) |> String.split("\n")
-    n = length(lines)
-    tb = Enum.find((n - 1)..max(0, n - 200)//-1, fn i -> String.starts_with?(Enum.at(lines, i), "Traceback") end)
-    take = if tb, do: Enum.drop(lines, tb), else: Enum.take(lines, -(get_in(w, ["spec", "digest", "tail_lines"]) || 20))
-    Enum.join(take, "\n")
-  end
-
-  defp inspect_exit(nil), do: "null"
-  defp inspect_exit(n), do: n
-
-  def wake_text(w, kind, digest, note, guard, now, owner_name) do
-    ran = fmt_dur((now - parse_iso(w["created_at"])) / 1000)
-
-    head =
-      %{
-        "done" => "DONE after #{ran}",
-        "failed" => "FAILED after #{ran}",
-        "expired" => "EXPIRED after #{ran}",
-        "error" => "CHECK ERRORS (3 in a row)",
-        "stalled" => "STALLED: log unchanged",
-        "idle" => "IDLE",
-        "near_limit" => "NEAR LIMIT (30 min left)"
-      }[kind] || String.upcase(kind)
-
-    gname = w["spec"]["guard"]
-
-    guard_line =
-      cond do
-        guard && guard["state"] == "tripped" && guard["kind"] == "hard" ->
-          ["Guard '#{gname}' hard-stopped (runaway): do not resubmit; the manager clears it after a diagnosis."]
-
-        guard && guard["state"] == "tripped" ->
-          [
-            "Guard '#{gname}' tripped (advisory, not a block): diagnose before resubmitting; it clears on the next success, after a cooldown, or when you record a fact/dead_end."
-          ]
-
-        guard && guard["failures_in_a_row"] > 0 ->
-          [
-            "Guard '#{gname}': #{guard["failures_in_a_row"]} failed in a row (advisory trip at #{guard["threshold"]}; nobody has to reset it)."
-          ]
-
-        true ->
-          []
-      end
-
-    ([
-       "[polianka watch] #{w["name"]} — #{head} (#{w["id"]}, owner #{owner_name})#{if note, do: " #{note}", else: ""}",
-       ~s(Your wake note: "#{w["spec"]["wake"]}")
-     ] ++
-       if(kind in ["failed", "error", "stalled", "idle"],
-         do: [
-           "This is an infrastructure event; decide whether it's an infra failure (OOM, node, quota) or a code/data failure before acting."
-         ],
-         else: []
-       ) ++ ["Digest:", digest] ++ guard_line)
-    |> Enum.join("\n")
-  end
-
-  @wake_order ["failed", "error", "stalled", "idle", "done", "near_limit", "expired"]
-  def wake_order(kind), do: Enum.find_index(@wake_order, &(&1 == kind)) || -1
+  defdelegate error_hint(stderr), to: Polianka.Watches.Digest
+  defdelegate digest(w, kind, r, trigger, now, owner_name), to: Polianka.Watches.Digest
+  defdelegate wake_text(w, kind, digest, note, guard, now, owner_name), to: Polianka.Watches.Digest
+  defdelegate wake_order(kind), to: Polianka.Watches.Digest
 end
