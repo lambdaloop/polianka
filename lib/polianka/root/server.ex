@@ -112,8 +112,8 @@ defmodule Polianka.Root.Server do
 
   @impl true
   def init(opts) do
-    Keyword.fetch!(opts, :dir)
-    Keyword.fetch!(opts, :topic)
+    _ = Keyword.fetch!(opts, :dir)
+    _ = Keyword.fetch!(opts, :topic)
     # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime).
     # Trap exits so a node stop (the runtime's :shutdown reaches us over the link) runs terminate/2
     # and saves a clean marker; otherwise every restart briefs "after an unclean exit".

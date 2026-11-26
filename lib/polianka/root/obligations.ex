@@ -93,7 +93,7 @@ defmodule Polianka.Root.Obligations do
       Enum.flat_map(run["sentTo"] || [], fn tid ->
         t = child(v, tid)
 
-        if t && (t["run"]["active"] || length(t["s"]["pending_inputs"] || []) > 0) do
+        if t && (t["run"]["active"] || (t["s"]["pending_inputs"] || []) != []) do
           since =
             cond do
               at[tid] -> Text.iso(at[tid])
