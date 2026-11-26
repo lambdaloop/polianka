@@ -155,7 +155,7 @@ defmodule PoliankaWeb.BlobController do
   @doc "The blob's bytes from the core store, else fetched from the edge that reported it (lazy blobs)."
   def get_or_fetch(sha) do
     with {:error, _} = miss <- Blobs.get(sha, store: store()) do
-      core = (Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core)
+      core = Polianka.EdgeLink.Hub.core()
       with pid when pid != nil <- GenServer.whereis(core),
            [_ | _] = edges <- Polianka.EdgeLink.Core.blob_sources(sha, core),
            true <- Enum.any?(edges, &match?({:ok, _}, Polianka.EdgeLink.Core.fetch_blob(&1, sha, core: core, timeout: @fetch_ms))) do

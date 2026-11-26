@@ -36,6 +36,10 @@ defmodule Polianka.Edge.Delivery do
     end
   end
 
+  @doc "Queue a message command (`Polianka.Session.Server.submit/2`: `%{text:, class:, cmd_id:, ...}`) for `sid`."
+  def submit(sid, %{text: _} = cmd, opts \\ []),
+    do: deliver(sid, fn -> Polianka.Session.Server.submit(sid, cmd) end, opts)
+
   defp attempt(fun) do
     case fun.() do
       {:error, r} -> {:error, r}

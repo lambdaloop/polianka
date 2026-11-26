@@ -36,7 +36,7 @@ defmodule Polianka.Core.Supervisor do
       {Polianka.Core.Bus, [Polianka.Core.ToolHandler, export_view(), search(), capture()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.Core.Indexes, Polianka.Topic.Tables,
-      Polianka.EdgeLink.Core,
+      if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core),
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
       Polianka.Janitor,

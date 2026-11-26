@@ -18,6 +18,8 @@ defmodule Polianka.Topic.Writer do
 
   @vsn 1
   @drain 50
+  @retries 30
+  @nowait_deadline 2_000
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: via(Keyword.fetch!(opts, :topic)))
@@ -53,6 +55,17 @@ defmodule Polianka.Topic.Writer do
     :exit, {why, _} -> {:error, {:down, why}}
   end
 
+  @doc """
+  Append without waiting (the edge runtime's lifecycle events): the writer keeps the write until the store
+  took it, retrying every second up to `@retries` times. `:not_owner` and `:bad_event` are final.
+  """
+  def write_nowait(topic, sid, edge, evs) do
+    case whereis(topic) || start_cell(topic) do
+      pid when is_pid(pid) -> GenServer.cast(pid, {:write_nowait, {:write, sid, edge, evs, 0}, 1})
+      _ -> {:error, :no_writer}
+    end
+  end
+
   @doc "True when a write to `topic` can be served now (writer up, store answers)."
   def ready?(topic, timeout \\ 1_000) do
     case whereis(topic) || start_cell(topic) do
@@ -75,7 +88,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   @impl true
-  def init(opts), do: {:ok, %{vsn: @vsn, topic: Keyword.fetch!(opts, :topic), owners: MapSet.new()}}
+  def init(opts), do: {:ok, %{vsn: @vsn, topic: Keyword.fetch!(opts, :topic), owners: MapSet.new(), nowait: %{}}}
 
   @impl true
   def handle_call({:write, _, _, _, _} = w, from, st) do
@@ -90,9 +103,48 @@ defmodule Polianka.Topic.Writer do
   end
 
   @impl true
+  def handle_cast({:write_nowait, w, tries}, st), do: nowait(w, tries, st)
+
+  @impl true
+  def handle_info({:retry_nowait, w, tries}, st), do: nowait(w, tries, st)
+
+  # the answer to a nowait write (the reply of `serve/2` goes to {self(), ref})
+  def handle_info({ref, reply}, st) when is_reference(ref) do
+    case Map.pop(st.nowait, ref) do
+      {nil, _} -> {:noreply, st}
+      {{w, tries}, rest} -> {:noreply, nowait_done(reply, w, tries, %{st | nowait: rest})}
+    end
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
   def handle_continue({:project, ok}, st) do
     for {topic, evs} <- ok, do: project(topic, evs)
     {:noreply, st}
+  end
+
+  defp nowait({:write, sid, edge, evs, _}, tries, st) do
+    ref = make_ref()
+    w = {:write, sid, edge, evs, System.monotonic_time(:millisecond) + @nowait_deadline}
+    {st, ok} = safe_serve(%{st | nowait: Map.put(st.nowait, ref, {w, tries})}, [{{self(), ref}, w}])
+    {:noreply, st, {:continue, {:project, ok}}}
+  end
+
+  defp nowait_done({:ok, _}, _w, _tries, st), do: st
+  defp nowait_done({:error, e}, {:write, sid, _, _, _}, _tries, st) when e in [:not_owner, :bad_event] do
+    Logger.warning("writer #{st.topic}: event of #{sid} refused: #{e}")
+    st
+  end
+
+  defp nowait_done({:error, e}, {:write, sid, _, _, _} = w, tries, st) do
+    if tries < @retries do
+      Process.send_after(self(), {:retry_nowait, w, tries + 1}, 1_000)
+    else
+      Logger.warning("writer #{st.topic}: event of #{sid} dropped after #{tries} tries: #{inspect(e)}")
+    end
+
+    st
   end
 
   # the calls already waiting, oldest last (the caller reverses once)

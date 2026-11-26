@@ -95,9 +95,10 @@ defmodule PoliankaWeb.Actions do
       if Polianka.Locality.local?(server, cross: true) do
         Polianka.Broker.Glue.answer(server, aid, approver, args["option"])
       else
-        core = opts[:edge_core] || Polianka.EdgeLink.Core
+        core = opts[:edge_core] || Polianka.EdgeLink.Hub.core()
         sid = ask["session"] || ask["node"]
         edge = opts[:edge] || ask["edge"] || safe(fn -> Polianka.EdgeLink.Core.owner(sid, core) end)
+        core = opts[:edge_core] || Polianka.EdgeLink.Hub.core(edge)
 
         if is_binary(edge) do
           c = %{"op" => "broker_answer", "ask" => aid, "option" => args["option"], "approver" => approver, "session" => sid}

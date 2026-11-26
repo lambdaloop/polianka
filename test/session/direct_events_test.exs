@@ -31,6 +31,8 @@ defmodule Polianka.Session.DirectEventsTest do
     name = :"direct_store_#{n}"
     db = Path.join(base, "core.db")
     old = Application.get_env(:polianka, Polianka.Topic)
+    old_sink = Application.get_env(:polianka, :event_sink)
+    Application.put_env(:polianka, :event_sink, nil)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, name))
     start_store(name, db)
     :ok = Flags.set(:direct_events, topic, true, name)
@@ -40,6 +42,7 @@ defmodule Polianka.Session.DirectEventsTest do
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       Application.put_env(:polianka, Polianka.Topic, old)
+      Application.put_env(:polianka, :event_sink, old_sink)
       File.rm_rf(base)
     end)
 

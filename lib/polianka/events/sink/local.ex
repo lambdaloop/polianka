@@ -19,7 +19,12 @@ defmodule Polianka.Events.Sink.Local do
   @impl true
   def publish_durable(target, sid, topic, ev), do: publish(target, sid, topic, ev)
   @impl true
-  def publish_nowait(target, sid, topic, ev), do: publish(target, sid, topic, ev)
+  def publish_nowait(_target, sid, topic, ev) do
+    case Writer.write_nowait(topic, sid, Polianka.Jcode.Daemon.edge_id(), [ev]) do
+      :ok -> {:ok, :queued}
+      e -> e
+    end
+  end
 
   @impl true
   def publish_live(_target, sid, topic, ev), do: Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)

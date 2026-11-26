@@ -3,7 +3,7 @@ defmodule Polianka.Commands.Native do
 
   # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
   def command(edge, id, frame, timeout \\ 30_000) do
-    core = Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core
+    core = Polianka.EdgeLink.Hub.core(edge)
 
     case core.command(edge, "topic:" <> id, frame, timeout) do
       # a resume answers with its first start (the edge waits up to 30 s for it)

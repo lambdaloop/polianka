@@ -151,7 +151,9 @@ defmodule Polianka.Broker.Glue do
 
       _ ->
         link = Polianka.EdgeLink.Client
-        if Process.whereis(link), do: Polianka.EdgeLink.Client.publish(link, sid, topic, ev), else: :ok
+        if Process.whereis(link),
+          do: Polianka.EdgeLink.Client.publish(link, sid, topic, ev),
+          else: Polianka.Events.Sink.edge_publish(link, sid, topic, ev)
     end
   end
 

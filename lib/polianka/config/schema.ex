@@ -90,6 +90,7 @@ defmodule Polianka.Config.Schema do
     key(:edge_link, :any, nil, :misc, [:test], "edge link"),
     key(:edge_runtime, :any, nil, :misc, [:test], "edge runtime"),
     key(:effort_defaults, :map, %{}, :misc, [:global, :user], "effort defaults"),
+    key(:event_sink, :any, nil, :seams, [:test], "event sink"),
     key(:egress, :bool, false, :features, [:global, :user], "egress"),
     key(:export_dir, :path, nil, :paths, [:global, :user], "export dir"),
     key(:ext_hosts, :map, %{}, :misc, [:global, :user], "ext hosts"),
@@ -115,6 +116,7 @@ defmodule Polianka.Config.Schema do
     key(:live_data_dir, :path, "/nvme1/karashchukl/polianka-data", :paths, [:global, :user], "live data dir"),
     key(:live_stall_ms, :ms, nil, :timeouts, [:global, :user], "live stall ms"),
     key(:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user], "live text grace ms"),
+    key(:local_edge, :bool, false, :misc, [:global, :user], "local edge"),
     key(:locality, :any, :auto, :misc, [:global, :user], "locality"),
     key(:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "max upload bytes"),
     key(:cmd_sweep_ms, :ms, 30_000, :intervals, [:global, :test], "command queue expiry sweep"),
@@ -141,6 +143,7 @@ defmodule Polianka.Config.Schema do
     key(:presence, :module, PoliankaWeb.Presence, :seams, [:test], "presence"),
     key(:prompts_dir, :path, nil, :paths, [:global, :user], "prompts dir"),
     key(:recovery_latest_event, :any, nil, :misc, [:test], "recovery latest event"),
+    key(:remote_edges, :bool, false, :misc, [:global, :user], "remote edges"),
     key(:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "report refresh ms"),
     key(:report_seen, :module, nil, :seams, [:test], "report seen"),
     key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "report seen ms")
