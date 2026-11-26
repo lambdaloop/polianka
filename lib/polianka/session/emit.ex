@@ -6,7 +6,9 @@ defmodule Polianka.Session.Emit do
   """
   require Logger
   alias Polianka.Events.Sink
-  alias Polianka.Events.Sink.Remote
+  alias Polianka.Events.Sink.{Local, Remote}
+  alias Polianka.Harness.Jcode.Acks
+  alias Polianka.Session.{Delta, SinkHold}
 
   @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
 
@@ -25,8 +27,15 @@ defmodule Polianka.Session.Emit do
   defp durable(d, _), do: d
 
   defp send_to_sink(d, ev, kind) do
-    sink = Sink.impl(d.topic)
-    if sink != Remote or Remote.up?(d.link) do
+    if local?(d), do: local(d, ev, kind), else: remote(d, ev, kind)
+  end
+
+  # direct path: the flag (per topic) and a v2 connection (event seq: replays of a frame carry the same ids)
+  defp local?(d), do: SinkHold.holding?(d) or (Sink.direct?(d.topic) and Acks.v2?(d))
+
+  defp remote(d, ev, kind) do
+    sink = Remote
+    if Remote.up?(d.link) do
       {:ok, _} = sink.publish(d.link, d.id, d.topic, Sink.link_event(ev))
       %{d | published: d.published + 1}
     else
@@ -34,4 +43,28 @@ defmodule Polianka.Session.Emit do
       %{d | dropped: d.dropped + 1}
     end
   end
+
+  defp local(d, %{"ev" => "text_delta"} = ev, _kind), do: d |> Delta.add(Sink.link_event(ev)) |> then(&%{&1 | published: &1.published + 1})
+
+  defp local(d, ev, kind) do
+    d = Delta.flush(d)
+    ev = Sink.link_event(with_id(d, ev, kind))
+
+    if SinkHold.holding?(d) do
+      SinkHold.enqueue(d, ev, :backlog)
+    else
+      case Local.write(d.id, d.topic, [ev]) do
+        {:ok, _} -> %{d | published: d.published + 1}
+        {:error, e} when e in [:not_owner, :bad_event] ->
+          Logger.warning("session #{d.id}: #{kind} refused by the store (#{e})")
+          %{d | dropped: d.dropped + 1}
+        {:error, e} -> SinkHold.enqueue(d, ev, e)
+      end
+    end
+  end
+
+  # a replayed frame (resume_after) must produce the same row: the id is the frame's seq, the kind and the content
+  defp with_id(_d, %{"id" => i} = ev, _kind) when is_binary(i), do: ev
+  defp with_id(d, %{"seq" => s} = ev, kind) when is_integer(s), do: Map.put(ev, "id", "#{d.jsid}:s#{s}:#{kind}:#{:erlang.phash2(ev)}")
+  defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Polianka.EdgeLink.Ulid.generate())
 end

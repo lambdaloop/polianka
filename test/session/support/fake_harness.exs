@@ -30,6 +30,8 @@ defmodule Polianka.Test.FakeHarness do
   @doc "Refuse the next `n` configure_tools requests."
   def fail_tools(h, n), do: GenServer.call(h, {:fail_tools, n})
   def set_catalog(h, cat), do: GenServer.call(h, {:catalog, cat})
+  @doc "Frames the harness sent on `attach_session` after a cursor, newest `ring` kept (needs `seq: true`)."
+  def seqs(h), do: GenServer.call(h, :seqs)
 
   @impl true
   def init({path, opts}) do
@@ -38,7 +40,7 @@ defmodule Polianka.Test.FakeHarness do
     me = self()
     spawn_link(fn -> accept(l, me) end)
     caps = Keyword.get(opts, :caps, ["session_tool_reattach", "continue_on_disconnect"])
-    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil, save_busy: Keyword.get(opts, :save_busy, 0), strict_tools: Keyword.get(opts, :strict_tools, false), v2: Keyword.get(opts, :v2, false), ids: MapSet.new(), no_inject: false}}
+    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil, save_busy: Keyword.get(opts, :save_busy, 0), strict_tools: Keyword.get(opts, :strict_tools, false), v2: Keyword.get(opts, :v2, false), ids: MapSet.new(), no_inject: false, seq: Keyword.get(opts, :seq, false), ring_size: Keyword.get(opts, :ring, 1000), ring: [], last_seq: 0}}
   end
 
   defp accept(l, me) do
@@ -56,6 +58,7 @@ defmodule Polianka.Test.FakeHarness do
     do: {:reply, :ok, Map.put(st, :tools, Map.new(Map.get(st, :tools, %{}), fn {k, _} -> {k, cfg} end))}
   def handle_call({:fail_tools, n}, _f, st), do: {:reply, :ok, Map.put(st, :fail_tools, n)}
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
+  def handle_call(:seqs, _f, st), do: {:reply, Enum.map(Enum.reverse(st.ring), & &1[:seq]), st}
   def handle_call(:injected, _f, st), do: {:reply, Map.get(st, :injected, []), st}
   def handle_call({:v2, on?}, _f, st), do: {:reply, :ok, %{st | v2: on?}}
   def handle_call({:no_inject, on?}, _f, st), do: {:reply, :ok, %{st | no_inject: on?}}
@@ -117,7 +120,9 @@ defmodule Polianka.Test.FakeHarness do
   defp handle(%{"req" => "attach_session", "session_id" => sid} = f, s, st) do
     case st.sessions[sid] do
       nil -> reply(s, f, %{ev: "error", code: "unknown_session", message: "no such session"})
-      sess -> reply(s, f, %{ev: "attached", session: %{session_id: sid, status: sess.status}})
+      sess ->
+        reply(s, f, %{ev: "attached", session: %{session_id: sid, status: sess.status}})
+        if st.seq and is_integer(f["resume_after"]), do: replay(st, s, f["resume_after"])
     end
     st
   end
@@ -243,6 +248,25 @@ defmodule Polianka.Test.FakeHarness do
       do: reply(s, f, %{ev: "error", code: "invalid_request", message: "invalid_request: effort #{f["effort"]} not supported\ndetail"}),
       else: reply(s, f, %{ev: "ok"})
     st
+  end
+
+  # event_seq: the ring of the last `ring_size` events; an attach after a cursor older than the ring is told to resync
+  defp replay(st, s, after_seq) do
+    ring = Enum.reverse(st.ring)
+    oldest = ring |> List.first() |> then(&(&1 && &1[:seq]))
+
+    if oldest && after_seq + 1 < oldest do
+      :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "resync_required", latest_seq: st.last_seq}), "\n"])
+    else
+      for ev <- ring, ev[:seq] > after_seq, do: :gen_tcp.send(s, [JSON.encode!(Map.put(ev, :v, 1)), "\n"])
+    end
+  end
+
+  defp emit(%{seq: true} = st, ev) do
+    n = st.last_seq + 1
+    ev = Map.put(ev, :seq, n)
+    st = %{st | last_seq: n, ring: Enum.take([ev | st.ring], st.ring_size)}
+    emit(%{st | seq: false}, ev) |> Map.put(:seq, true)
   end
 
   # events go to the most recent live client (the session owner)
