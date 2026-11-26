@@ -72,7 +72,7 @@ defmodule PoliankaWeb.ReportLive do
 
   # table-driven refresh (flag :ets_reads): any folded table can feed the report, presence-only events change none
   def handle_info({:folded, _seq, tables, keys}, socket) do
-    if live?(socket) and Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
+    if live?(socket) and PoliankaWeb.Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
       do: schedule_refresh(socket),
       else: {:noreply, socket}
   end

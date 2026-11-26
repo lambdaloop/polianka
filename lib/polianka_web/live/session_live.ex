@@ -158,7 +158,7 @@ defmodule PoliankaWeb.SessionLive do
 
       jobs = [
         # only the header facts: the full topic read (every session row) is megabytes on a big topic
-        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid)) end, else: no),
+        topic: if(tid, do: fn -> slim_topic(slim_topic_read(tid)) end, else: no),
         watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
@@ -166,7 +166,7 @@ defmodule PoliankaWeb.SessionLive do
         cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
         task: fn -> Data.read(:spawn_task, [nid]) end,
-        jb: if(tid, do: fn -> memo({:jb, nid}, fn -> job_badge(nid, node, tid) end, scope: tid, ttl: 5_000, refresh: 1_000) end, else: fn -> nil end)
+        jb: if(tid, do: fn -> job_badge(nid, node, tid) end, else: fn -> nil end)
       ]
 
       d = gather(jobs, 5_000)
@@ -197,7 +197,7 @@ defmodule PoliankaWeb.SessionLive do
 
   # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
   defp job_badge(nid, node, tid) do
-    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid) do
+    with {:ok, %{} = m} <- slim_topic_read(tid) do
       ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
       alias PoliankaWeb.Read.Jobs
       Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
