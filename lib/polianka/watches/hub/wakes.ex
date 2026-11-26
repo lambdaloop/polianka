@@ -3,7 +3,7 @@ defmodule Polianka.Watches.Hub.Wakes do
   # The per-owner wake batches of the watches hub and their commands in the topic's `Polianka.Commands.Queue`.
   # Every function takes the hub state map and returns it.
   require Logger
-  alias Polianka.Commands.Queue
+  alias Polianka.Commands.{Queue, Shadow}
   alias Polianka.Watches.{Core, Restore, Wake, WakeRows}
   import Polianka.Watches.Hub.Util, only: [emit: 5, now: 1]
 
@@ -80,8 +80,13 @@ defmodule Polianka.Watches.Hub.Wakes do
     {cmd, _} = Wake.build(st.cfg, owner, items, {text, details, steer}, st.name)
     WakeRows.save(st.cfg, cmd, owner, items)
     clear_legacy(st, owner, items)
+    command_row(st, "command.created", owner, Shadow.created(cmd))
     submit(st, cmd, owner, items)
   end
+
+  # the wake command is a row of the topic's command log too (`command.*` events), so the commands view and the
+  # bubble parity see it like any other command. The queue, not the topic, owns its delivery: the row has no status.
+  defp command_row(st, type, owner, payload), do: emit(st, type, owner, payload, nil)
 
   # the queue treats a known command id as the same command: only its reply address moves
   defp submit(st, cmd, owner, items) do
@@ -107,7 +112,7 @@ defmodule Polianka.Watches.Hub.Wakes do
   end
 
   # the queue's final answer for a wake command: delivered, or dead/expired after its 24 h
-  def cmd_done(st, id, ok) do
+  def cmd_done(st, id, ok, final \\ nil) do
     case Map.pop(st.wakes, id) do
       {nil, _} ->
         st
@@ -115,6 +120,7 @@ defmodule Polianka.Watches.Hub.Wakes do
       {wk, wakes} ->
         WakeRows.drop(st.cfg, id)
         st = %{st | wakes: wakes}
+        result_row(st, id, wk.owner, if(ok, do: "ok", else: final || "expired"))
 
         if ok,
           do: mark(st, wk.owner, wk.items, "delivered"),
@@ -129,9 +135,24 @@ defmodule Polianka.Watches.Hub.Wakes do
   # the owner is away: the queue parked the command until `owner_resumed`
   def cmd_held(st, id) do
     case st.wakes[id] do
-      nil -> st
-      wk -> mark(st, wk.owner, wk.items, "held")
+      nil ->
+        st
+
+      wk ->
+        command_row(st, "command.result", wk.owner, %{
+          "cmd_id" => id,
+          "state" => "held",
+          "reason" => "owner away",
+          "node" => wk.owner,
+          "result" => %{}
+        })
+
+        mark(st, wk.owner, wk.items, "held")
     end
+  end
+
+  defp result_row(st, id, owner, status) do
+    command_row(st, "command.result", owner, Shadow.result(%{"id" => id, "status" => status, "node" => owner}))
   end
 
   # per-owner wake batch: capped, and flushed at most batch_ms * @max_batch_age after its first item

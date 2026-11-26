@@ -96,7 +96,9 @@ defmodule Polianka.Watches.Hub do
   end
 
   @impl true
-  def handle_cast({:cmd_result, _, %{"id" => id, "ok" => ok}}, st), do: {:noreply, persist(Wakes.cmd_done(st, id, ok))}
+  def handle_cast({:cmd_result, _, %{"id" => id, "ok" => ok} = r}, st),
+    do: {:noreply, persist(Wakes.cmd_done(st, id, ok, r["final"]))}
+
   def handle_cast({:cmd_held, id}, st), do: {:noreply, persist(Wakes.cmd_held(st, id))}
 
   def handle_cast(msg, st),
