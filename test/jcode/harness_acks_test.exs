@@ -29,9 +29,9 @@ defmodule Polianka.Jcode.HarnessAcksTest do
   end
 
   test "wake_ack only with a wake id on v2" do
-    assert Acks.wake_ack(@v2, %{"wake_id" => "w1"}) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
-    assert Acks.wake_ack(@v2, %{}) == nil
-    assert Acks.wake_ack(@old, %{"wake_id" => "w1"}) == nil
+    assert Acks.wake_frame(@v2, %{"wake_id" => "w1"}) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
+    assert Acks.wake_frame(@v2, %{}) == nil
+    assert Acks.wake_frame(@old, %{"wake_id" => "w1"}) == nil
   end
 
   test "injected is terminal: accepted in any order never moves the bubble back from delivered" do
