@@ -312,7 +312,7 @@ defmodule Polianka.Worktrees.Repo do
   end
 
   defp result({:spare_ready, path, commit}, {:ok, _}, st) do
-    File.write!(path <> ".ready", commit)
+    Polianka.Persist.write_plain!(path <> ".ready", commit)
     st = put_in(st.spares[path], %{state: :ready, commit: commit})
     st |> serve_pending(path) |> maintain()
   end
@@ -369,7 +369,7 @@ defmodule Polianka.Worktrees.Repo do
   defp result({:refreshed, path, commit}, res, st) do
     case res do
       {:ok, _} ->
-        File.write!(path <> ".ready", commit)
+        Polianka.Persist.write_plain!(path <> ".ready", commit)
         st = put_in(st.spares[path], %{state: :ready, commit: commit})
         st |> serve_pending(path) |> maintain()
 
@@ -387,7 +387,7 @@ defmodule Polianka.Worktrees.Repo do
       fun = fn ->
         with {:ok, _} <- Git.run(st.repo, ["worktree", "move", path, spare], timeout: @admin_timeout) do
           if branch, do: Git.run(st.repo, ["branch", "-D", branch], timeout: @admin_timeout)
-          File.write!(spare <> ".ready", commit)
+          Polianka.Persist.write_plain!(spare <> ".ready", commit)
           :ok
         end
       end
@@ -545,7 +545,7 @@ defmodule Polianka.Worktrees.Repo do
     fun = fn ->
       case Git.run(repo, ["worktree", "move", "--force", "--force", path, trash], timeout: @admin_timeout) do
         {:ok, _} -> :ok
-        _ -> if File.exists?(path), do: File.rename(path, trash), else: :ok
+        _ -> if File.exists?(path), do: Polianka.Persist.rename(path, trash), else: :ok
       end
     end
 

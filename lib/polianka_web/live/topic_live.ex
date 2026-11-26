@@ -3,11 +3,13 @@ defmodule PoliankaWeb.TopicLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, ThreadThemes, Threads}
 
   @page 50
   @ov_tick_ms 120_000
+  @ov_tables ~w(results ledger_entries ledger_status_log reports worktrees sessions inbox_items proposals asks)
 
   @impl true
   def mount(params, session, socket) do
@@ -139,10 +141,19 @@ defmodule PoliankaWeb.TopicLive do
     Polianka.Latency.mark(:liveview, events)
     feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
-    socket = if Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree", "session.", "inbox", "proposal.", "ask."]))), do: load_ov(socket), else: socket
+    live = Folded.live?(socket.assigns.tid)
+    socket = if not live and Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree", "session.", "inbox", "proposal.", "ask."]))), do: load_ov(socket), else: socket
+    {:noreply, if(live, do: socket, else: refresh_topic(socket))}
+  end
 
-    socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
-    {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
+  # table-driven reload (flag :ets_reads): the overview only when a table it derives from changed
+  def handle_info({:folded, _seq, tables, keys}, socket) do
+    if Folded.live?(socket.assigns.tid) do
+      socket = if Folded.touches_keys?(tables, keys, @ov_tables), do: load_ov(socket), else: socket
+      {:noreply, if(Folded.touches_keys?(tables, keys, ~w(topics sessions)), do: refresh_topic(socket), else: socket)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # Keep titles and descriptions current while the page stays open: re-read the Overview every couple of minutes.
@@ -161,6 +172,11 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
+
+  defp refresh_topic(socket) do
+    socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
+    assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))
+  end
 
   @doc "Kind of a feed item: a post row carrying a result is a result."
   def kind(it), do: if(g(it, :result), do: "result", else: g(it, :kind) || "post")

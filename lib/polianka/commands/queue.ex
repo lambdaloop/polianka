@@ -59,14 +59,23 @@ defmodule Polianka.Commands.Queue do
     end
   end
 
-  def start_link(topic), do: GenServer.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}})
+  # `{topic, :cell}`: a child of `Topic.Cell` (lives and dies with the cell, no self-stop when idle)
+  def start_link({topic, :cell}), do: do_start(topic, true)
+  def start_link(topic), do: do_start(topic, false)
+
+  defp do_start(topic, cell?) do
+    GenServer.start_link(__MODULE__, {topic, cell?}, name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}})
+  end
+
+  @doc false
+  def cell_spec(topic), do: Supervisor.child_spec({__MODULE__, {topic, :cell}}, id: {:cmd_queue, topic}, restart: :permanent)
 
   @vsn 1
 
   @impl true
-  def init(topic) do
+  def init({topic, cell?}) do
     Process.send_after(self(), :sweep, Polianka.Config.get(:cmd_sweep_ms))
-    {:ok, %{topic: topic, items: [], running: %{}, timer: nil}}
+    {:ok, %{topic: topic, items: [], running: %{}, timer: nil, cell: cell?}}
   end
 
   @impl true
@@ -85,7 +94,7 @@ defmodule Polianka.Commands.Queue do
   end
 
   def handle_info(:due, st), do: {:noreply, pump(%{st | timer: nil})}
-  def handle_info(:idle, %{items: [], running: r} = st) when map_size(r) == 0, do: {:stop, :normal, st}
+  def handle_info(:idle, %{cell: false, items: [], running: r} = st) when map_size(r) == 0, do: {:stop, :normal, st}
   def handle_info(:idle, st), do: {:noreply, st}
 
   def handle_info({:attempt_timeout, ref, pid}, st) do

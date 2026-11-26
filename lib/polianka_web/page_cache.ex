@@ -182,7 +182,7 @@ defmodule PoliankaWeb.PageCache do
     ArgumentError -> []
   end
 
-  defp keep_on_transcript?({k, _}) when k in [:topic, :cards, :jb], do: true
+  defp keep_on_transcript?({k, _}) when k == :cards, do: true
   defp keep_on_transcript?(_), do: false
 
   @doc "Drops every entry that belongs to another code version."
@@ -242,7 +242,7 @@ defmodule PoliankaWeb.PageCache do
       keys
       |> Enum.flat_map(fn
         {:report, nid} when is_binary(nid) -> [{:report, nid}]
-        {k, nid} when k in [:cards, :jb] and is_binary(nid) -> [{:session, nid}]
+        {:cards, nid} when is_binary(nid) -> [{:session, nid}]
         _ -> []
       end)
       |> Enum.uniq()

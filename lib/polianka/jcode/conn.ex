@@ -11,7 +11,7 @@ defmodule Polianka.Jcode.Conn do
     * the `Conn` process (sibling of `Session.Server` under `Session.Supervisor`,
       one_for_all) owns the socket afterwards: framing, line length cap, request
       ids, replies and the event stream, all forwarded to the owner as
-      `{:jcode, conn_pid, frame}` / `{:jcode_reply, ref, frame}`. Sends go through
+      `{:jcode, conn_pid, %JcodeFrame{}}` / `{:jcode_reply, ref, frame}`. Sends go through
       `:gen_tcp` with `send_timeout` (S10): a stuck daemon closes the socket,
       the Conn exits and the session supervisor reconnects.
 
@@ -260,7 +260,7 @@ defmodule Polianka.Jcode.Conn do
     st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1}
     Process.monitor(owner)
     # events read during the handshake go out first, in order
-    for ev <- info[:early] || [], do: send(owner, {:jcode, self(), ev})
+    for ev <- info[:early] || [], do: forward(%{owner: owner}, ev)
     st = drain(st)
     :ok = :inet.setopts(sock, active: :once)
     {:reply, :ok, st}
@@ -333,7 +333,7 @@ defmodule Polianka.Jcode.Conn do
         case :binary.split(data, "\n") do
           [_] -> Map.put(st, :skip, %{sk | bytes: sk.bytes + byte_size(data)})
           [tail, rest] ->
-            send(st.owner, {:jcode, self(), dropped_event(sk.head, sk.bytes + byte_size(tail))})
+            forward(st, dropped_event(sk.head, sk.bytes + byte_size(tail)))
             Map.merge(st, %{buf: rest, skip: nil})
         end
     end
@@ -348,10 +348,12 @@ defmodule Polianka.Jcode.Conn do
       "reply_to" => rt && String.to_integer(rt), "call_id" => pick.(~r/"call_id":"([^"\\]+)"/)}
   end
 
-  # shadow mode: a frame the struct parser refuses is counted and still forwarded, unless :parse_strict is on
+  # the owner gets a `%JcodeFrame{}`; a frame the parser refuses is counted and dropped
   defp forward(st, ev) do
-    refused? = match?({:error, _}, Parse.check(:jcode_frame, ev, &JcodeFrame.parse/1))
-    if not (refused? and Parse.strict?(:jcode_frame)), do: send(st.owner, {:jcode, self(), ev})
+    case Parse.check(:jcode_frame, ev, &JcodeFrame.parse/1) do
+      {:ok, frame} -> send(st.owner, {:jcode, self(), frame})
+      {:error, _} -> Logger.warning("jcode conn: frame without an ev dropped")
+    end
   end
 
   defp drain(st) do

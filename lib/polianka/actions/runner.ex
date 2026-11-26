@@ -297,9 +297,9 @@ defmodule Polianka.Actions.Runner do
       if :atomics.get(size, 2) == 0 do
         if :atomics.get(size, 1) + byte_size(s) > cap do
           :atomics.put(size, 2, 1)
-          File.write!(file, "\n[log truncated]\n", [:append])
+          Polianka.Persist.append!(file, "\n[log truncated]\n")
         else
-          File.write!(file, s, [:append])
+          Polianka.Persist.append!(file, s)
           :atomics.add(size, 1, byte_size(s))
         end
       end

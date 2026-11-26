@@ -58,7 +58,7 @@ defmodule Polianka.Blobs do
     dir = Path.dirname(path)
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
 
-    with :ok <- File.mkdir_p(dir), :ok <- Fsync.write_sync(tmp, z), :ok <- File.rename(tmp, path) do
+    with :ok <- File.mkdir_p(dir), :ok <- Fsync.write_sync(tmp, z), :ok <- Polianka.Persist.rename(tmp, path) do
       :ok
     else
       e -> File.rm(tmp); e
@@ -119,7 +119,7 @@ defmodule Polianka.Blobs do
          true <- sha == w.sha || {:error, :sha_mismatch},
          path = path(w.dir, sha),
          :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.rename(w.tmp, path),
+         :ok <- Polianka.Persist.rename(w.tmp, path),
          _ <- Fsync.sync_dir(Path.dirname(path)),
          mime = (if is_function(mime, 1), do: mime.(w.head), else: mime),
          :ok <- EventStore.blob_index(opts[:store] || EventStore, %{sha256: sha, bytes: w.bytes, stored_bytes: w.stored + byte_size(out),
@@ -174,7 +174,7 @@ defmodule Polianka.Blobs do
         File.open!(tmp, [:write, :binary, :raw], fn out -> pump(inp, out, ctx) end)
       end)
 
-      File.rename!(tmp, dst)
+      Polianka.Persist.rename!(tmp, dst)
       {:ok, dst, File.stat!(dst).size}
     rescue
       e -> File.rm(tmp); {:error, e}

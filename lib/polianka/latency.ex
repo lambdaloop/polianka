@@ -95,6 +95,6 @@ defmodule Polianka.Latency do
   def dump(path, extra \\ %{}) do
     File.mkdir_p!(Path.dirname(path))
     line = Map.merge(%{at: DateTime.utc_now() |> DateTime.to_iso8601(), hops: report()}, extra)
-    File.write!(path, Jason.encode!(line) <> "\n", [:append])
+    Polianka.Persist.append!(path, Jason.encode!(line) <> "\n")
   end
 end

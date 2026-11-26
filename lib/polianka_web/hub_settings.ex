@@ -52,7 +52,7 @@ defmodule PoliankaWeb.HubSettings do
 
     case load(good_path()) do
       {:ok, m} when map_size(m) > 0 ->
-        File.rename(p, aside)
+        Polianka.Persist.rename(p, aside)
         m
 
       _ ->
@@ -80,10 +80,8 @@ defmodule PoliankaWeb.HubSettings do
       v = fun.(Map.get(m, key, default))
       m = if v == nil, do: Map.delete(m, key), else: Map.put(m, key, v)
       File.mkdir_p!(Path.dirname(p))
-      tmp = p <> ".tmp#{System.unique_integer([:positive])}"
-      File.write!(tmp, JSON.encode!(m))
-      File.chmod(tmp, 0o600)
-      File.rename!(tmp, p)
+      Polianka.Persist.write_file!(p, JSON.encode!(m))
+      File.chmod(p, 0o600)
       File.cp(p, good_path())
       File.chmod(good_path(), 0o600)
       v

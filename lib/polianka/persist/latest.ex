@@ -4,7 +4,8 @@ defmodule Polianka.Persist.Latest do
 
   `new/2` starts a writer process for the calling owner. `put/2` sends the bytes to it and
   returns at once. The writer writes the newest of the bytes queued when it looks (a burst of
-  saves becomes one write of the latest) with `Polianka.EventStore.Fsync.write_atomic/2`.
+  saves becomes one write of the latest): with a `kind` through `Polianka.Persist.put_bytes/3`
+  (the kind's store), without one with `Polianka.EventStore.Fsync.write_atomic/2`.
 
   The writer is not linked to the owner and monitors it. If the owner is killed, the writer still
   writes every save the owner sent before the exit, then stops: a crash of the owner loses no
@@ -18,17 +19,17 @@ defmodule Polianka.Persist.Latest do
   alias Polianka.Persist.Latest.Index
 
   @enforce_keys [:pid, :file]
-  defstruct [:pid, :file, :label]
+  defstruct [:pid, :file, :label, :kind]
 
   @type t :: %__MODULE__{pid: pid(), file: Path.t(), label: term()}
 
   @doc "Start the writer for `file`, on behalf of the calling process (the owner)."
-  @spec new(Path.t(), term()) :: t()
-  def new(file, label \\ nil) do
+  @spec new(Path.t(), term(), atom() | nil) :: t()
+  def new(file, label \\ nil, kind \\ nil) do
     owner = self()
-    pid = spawn(fn -> loop(file, label, Process.monitor(owner)) end)
+    pid = spawn(fn -> loop(file, label, kind, Process.monitor(owner)) end)
     Index.put(file, pid, owner)
-    %__MODULE__{pid: pid, file: file, label: label}
+    %__MODULE__{pid: pid, file: file, label: label, kind: kind}
   end
 
   @doc """
@@ -90,15 +91,15 @@ defmodule Polianka.Persist.Latest do
   end
 
   # messages are handled in order: a flush reply means every earlier save has been written
-  defp loop(file, label, owner_ref) do
+  defp loop(file, label, kind, owner_ref) do
     receive do
       {:put, bytes} ->
-        write(file, label, newest(bytes))
-        loop(file, label, owner_ref)
+        write(file, label, kind, newest(bytes))
+        loop(file, label, kind, owner_ref)
 
       {:flush, from, tag} ->
         send(from, {tag, :ok})
-        loop(file, label, owner_ref)
+        loop(file, label, kind, owner_ref)
 
       {:DOWN, ^owner_ref, :process, _, _} ->
         :ok
@@ -114,9 +115,14 @@ defmodule Polianka.Persist.Latest do
     end
   end
 
-  defp write(file, label, bytes) do
-    case Fsync.write_atomic(file, bytes) do
-      :ok -> :ok
+  defp store(file, nil, bytes), do: Fsync.write_atomic(file, bytes)
+  defp store(file, kind, bytes), do: Polianka.Persist.put_bytes(kind, file, bytes)
+
+  defp write(file, label, kind, bytes) do
+    case store(file, kind, bytes) do
+      :ok ->
+        :ok
+
       e -> Logger.error("state save failed #{inspect(label)}: #{inspect(e)}")
     end
   rescue
