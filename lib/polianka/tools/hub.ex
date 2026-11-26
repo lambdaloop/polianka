@@ -1914,16 +1914,16 @@ defmodule Polianka.Tools.Hub do
 
   @doc "Waits for an edge command's answer: :ok, {:error, reason}, or :pending at the deadline."
   def await_ack(core, idem_key, deadline) do
-    st = try do EdgeCore.command_status(idem_key, core) catch _, _ -> nil end
-    case st do
-      %{"status" => "applied", "result" => %{"accepted" => false} = r} -> {:error, to_string(r["error"] || "resume failed")}
-      %{"status" => "applied"} -> :ok
-      %{"status" => "failed", "result" => r} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
-      %{"status" => "expired"} -> {:error, "resume failed: the host did not answer"}
-      _ ->
-        if System.monotonic_time(:millisecond) >= deadline,
-          do: :pending,
-          else: (Process.sleep(100); await_ack(core, idem_key, deadline))
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case Polianka.Commands.await(nil, idem_key, left, status: &EdgeCore.command_status(&1, core)) do
+      {:ok, %{"status" => "applied", "result" => %{"accepted" => false} = r}} -> {:error, to_string(r["error"] || "resume failed")}
+      {:ok, %{"status" => "applied"}} -> :ok
+      {:ok, %{"status" => "failed", "result" => r}} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
+      {:ok, %{"status" => "expired"}} -> {:error, "resume failed: the host did not answer"}
+      # "unknown": the edge restarted while it applied the command; no answer will come, report it at the deadline
+      {:ok, _} -> :pending
+      {:error, :timeout} -> :pending
     end
   end
 
