@@ -60,6 +60,14 @@ defmodule PoliankaWeb.SessionLiveTest do
     def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); if ans == "boom", do: {:error, {:bad_arg, "answers: required"}}, else: {:ok, "c3"})
   end
 
+  # the view handles `:events` asynchronously and the stub read is global: wait until this batch was
+  # handled (render is a call into the view, queued behind the message) before the next stub change
+  defp push_events(lv, evs) do
+    send(lv.pid, {:events, evs})
+    _ = render(lv)
+    :ok
+  end
+
   setup_all do
     Application.put_env(:polianka, PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
@@ -145,13 +153,13 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "#e-pend-k-1")
     # delivered as soon as the runtime has it (input.delivered), before any turn or token
     ms_at("c1", "prompt")
-    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "prompt"}}]})
+    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "prompt"}}])
     assert has_element?(lv, "#e-pend-k-1.pend-delivered", "delivered")
     # the same idem again (retry) is not a second command
     lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
     refute_receive {:act, :send, _, _, _}, 50
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "user", text: "do it"}])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     # seamless: the delivered row takes over the pending bubble's DOM node (no second bubble, no blink)
     refute has_element?(lv, "#e-pend-k-1.pend")
     assert has_element?(lv, "#e-pend-k-1.entry.user", "do it")
@@ -164,10 +172,10 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "wait for me"}) |> render_submit(%{"as" => "send", "idem" => "k-q"})
     ms_at("c1", "queued")
-    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "queued"}}]})
+    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "queued"}}])
     assert has_element?(lv, "#e-pend-k-q.pend-queued", "queued")
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", kind: "user", text: "wait for me"}])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-pend-k-q.entry.user", "read")
     # reload: the browser hands back its unseen sends; their hub commands say where each one is
     :persistent_term.put({StubRead, :cmds}, [
@@ -190,7 +198,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "during reload"}) |> render_submit(%{"as" => "send", "idem" => "k-h"})
     ms_at("c1", "restarting")
-    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "restarting"}}]})
+    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "restarting"}}])
     assert has_element?(lv, "#e-pend-k-h.pend-restarting", "session restarting")
     # the LiveView process dies with the reload; the new page restores the bubble from the browser
     :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-h", "delivered" => %{"how" => "restarting"}}])
@@ -232,7 +240,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :fail_once}, true)
     render_hook(lv, "restore_pending", %{"items" => items})
     assert_push_event(lv, "pend_done", %{idems: ["k-1", "k-2"]})
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     once_in_order.(lv)
 
     # 2: no command found either (not sent bubbles); the next refresh re-reads the page with the old rows
@@ -289,17 +297,17 @@ defmodule PoliankaWeb.SessionLiveTest do
 
     # the tool call ends: its row closes
     :persistent_term.put({StubRead, :extra}, running ++ [result])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     refute has_element?(lv, "details.entry.tool.running")
     assert has_element?(lv, "details.entry.tool.ok")
 
     # jcode injects the steer: delivered, then read once its row lands in the transcript
     :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok", "delivered" => %{"how" => "steer"}}])
     ms_at("c1", "steer")
-    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}])
     assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
     :persistent_term.put({StubRead, :extra}, running ++ [result, %{entry_id: "11", kind: "user", text: "steer me"}])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
     refute render(lv) =~ "not confirmed"
   end
@@ -319,7 +327,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     tool = %{name: "bash", call_id: "lc1", args_summary: "ls"}
     stored = %{entry_id: "tc:lc1", ord: 11, kind: "tool_call", text: "", tool: tool, body: %{tool: %{call_id: "lc1"}}}
     :persistent_term.put({StubRead, :extra}, [stored])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/id="e-tc_lc1"/, html)) == 1, "the durable row replaced the live one in place"
     assert length(Regex.scan(~r/<details[^>]*class="[^"]*entry tool/, html)) == 1
@@ -331,11 +339,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "8", kind: "user", text: "hello", ts: old}])
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "hello"}) |> render_submit(%{"as" => "send", "idem" => "k-hh"})
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-pend-k-hh.pend")
     now = DateTime.utc_now() |> DateTime.to_iso8601()
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "8", kind: "user", text: "hello", ts: old}, %{entry_id: "9", kind: "user", text: "[Lili · 2026-11-23 22:02Z]\nhello", ts: now}])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-8") and has_element?(lv, "#e-pend-k-hh.entry.user")
     refute has_element?(lv, "#e-9")
     refute has_element?(lv, ".pend")
@@ -351,13 +359,13 @@ defmodule PoliankaWeb.SessionLiveTest do
     now = DateTime.utc_now() |> DateTime.to_iso8601()
     user = %{entry_id: "11", kind: "user", text: "steer me", ts: now}
     :persistent_term.put({StubRead, :extra}, [user])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-pend-k-s.entry.user")
     # the agent's reply and an edit note row land after the steer
     reply = %{entry_id: "12", kind: "assistant_text", text: "ok", ts: now}
     note = %{entry_id: "13", kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e1"}}}
     :persistent_term.put({StubRead, :extra}, [user, reply, note])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/steer me/, html)) == 1
     refute has_element?(lv, "#e-11")
@@ -373,10 +381,10 @@ defmodule PoliankaWeb.SessionLiveTest do
     reply = %{entry_id: "22", ord: 22, kind: "assistant_text", text: "reply to it", ts: now}
     note = %{entry_id: "23", ord: 23, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e2"}}}
     :persistent_term.put({StubRead, :extra}, [reply, note])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     user = %{entry_id: "21", ord: 21, kind: "user", text: "steer late", ts: now}
     :persistent_term.put({StubRead, :extra}, [user, reply, note])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/steer late/, html)) == 1
     # the row shows at its stored place (the bubble is gone), never under the old bubble
@@ -389,15 +397,15 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "steer dl"}) |> render_submit(%{"as" => "send", "idem" => "k-d"})
     assert_receive {:act, :send, "n1", "steer dl", _}
-    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}])
     now = DateTime.utc_now() |> DateTime.to_iso8601()
     reply = %{entry_id: "32", ord: 32, kind: "assistant_text", text: "reply dl", ts: now}
     note = %{entry_id: "33", ord: 33, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e3"}}}
     :persistent_term.put({StubRead, :extra}, [reply, note])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     user = %{entry_id: "31", ord: 31, kind: "user", text: "steer dl", ts: now}
     :persistent_term.put({StubRead, :extra}, [user, reply, note])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/steer dl/, html)) == 1
     assert has_element?(lv, ".entry.user", "steer dl")
@@ -413,10 +421,10 @@ defmodule PoliankaWeb.SessionLiveTest do
     # the agent keeps working before it takes the steer in: its rows come first, the steer row after them
     reply = %{entry_id: "42", ord: 42, kind: "assistant_text", text: "work in progress", ts: now}
     :persistent_term.put({StubRead, :extra}, [reply])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     user = %{entry_id: "43", ord: 43, kind: "user", text: "steer order", ts: now}
     :persistent_term.put({StubRead, :extra}, [reply, user])
-    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/steer order/, html)) == 1
     {r, _} = :binary.match(html, "work in progress")
@@ -535,11 +543,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert render(lv) =~ "draft words"
     # a user entry landing mid-stream (steer) keeps the draft
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "user", text: "steer"}])
-    send(lv.pid, {:events, [%{node: "n1"}]})
+    push_events(lv, [%{node: "n1"}])
     assert render(lv) =~ "draft words"
     # the final entry arrives before the stream's done: the draft goes at once
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", ord: 5, kind: "user", text: "steer"}, %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}])
-    send(lv.pid, {:events, [%{node: "n1"}]})
+    push_events(lv, [%{node: "n1"}])
     html = render(lv)
     assert html =~ "committed reply"
     refute html =~ "draft words"
@@ -551,7 +559,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert render(lv) =~ "second"
     send(lv.pid, {:live, "n1", :done})
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}, %{entry_id: "7", ord: 7, kind: "assistant_text", text: "second final"}])
-    send(lv.pid, {:events, [%{node: "n1"}]})
+    push_events(lv, [%{node: "n1"}])
     html = render(lv)
     assert html =~ "second final"
     refute html =~ ~r/>\s*second\s*</
@@ -769,10 +777,10 @@ defmodule PoliankaWeb.SessionLiveTest do
       refute has_element?(lv, "#e-pend-k-long .pend-acts")
 
       put_ms([created, ms_ev("input.delivered", %{"node" => "n1", "cmd_id" => "c1", "how" => "steer"}, 3)])
-      send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+      push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}])
       assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
       :persistent_term.put({StubRead, :extra}, [%{entry_id: "11", kind: "user", text: "steer me"}])
-      send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+      push_events(lv, [%{node: "n1", kind: "entry"}])
       assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
       refute render(lv) =~ "not confirmed"
     end
