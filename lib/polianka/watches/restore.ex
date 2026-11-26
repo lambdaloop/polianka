@@ -35,9 +35,9 @@ defmodule Polianka.Watches.Restore do
   end
 
   defp text(st, w, r, owner, t) do
-    Core.wake_text(w, r["kind"], r["digest"] || "", nil, st.guards[w["spec"]["guard"]], t, st.cfg.owner_name.(owner))
-  rescue
-    _ -> "[polianka watch] #{w["name"]} — #{String.upcase(to_string(r["kind"]))} (#{w["id"]})\nDigest:\n#{r["digest"]}"
+    fallback = "[polianka watch] #{w["name"]} — #{String.upcase(to_string(r["kind"]))} (#{w["id"]})\nDigest:\n#{r["digest"]}"
+
+    Polianka.Safe.run(:watch_wake_text, fn -> Core.wake_text(w, r["kind"], r["digest"] || "", nil, st.guards[w["spec"]["guard"]], t, st.cfg.owner_name.(owner)) end, fallback)
   end
 
   @doc "Pre-queue Hub state (v2): `{state without the old keys, [{owner, items}]}` for pending, retrying and task wakes."
