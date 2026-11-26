@@ -295,7 +295,7 @@ defmodule PoliankaWeb.InboxLive do
   @impl true
   def handle_info({:events, _}, socket), do: {:noreply, if(all_live?(socket), do: socket, else: load(socket))}
 
-  # table-driven reload (flag :ets_reads): only when the changed tables feed an inbox row
+  # table-driven reload (Folded.live?): only when the changed tables feed an inbox row
   def handle_info({:folded, _seq, tables, keys}, socket) do
     if all_live?(socket) and Folded.touches_keys?(tables, keys, @folded_tables),
       do: {:noreply, load(socket)},

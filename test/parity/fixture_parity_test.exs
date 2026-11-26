@@ -81,7 +81,7 @@ defmodule Polianka.FixtureParityTest do
         plain = store |> read_all(topic) |> Parity.fold() |> Projection.dump()
         assert Parity.canonical_json(topic_dump(topic)) == Parity.canonical_json(plain), "topic #{i}: replay differs"
         stop_topic(topic)
-        assert {seq, _} = EventStore.checkpoint_get(store, topic), "topic #{i}: stop wrote no checkpoint"
+        assert {seq, _} = EventStore.checkpoint_get(store, Topic.Server.ckpt_key(topic)), "topic #{i}: stop wrote no checkpoint"
         assert is_integer(seq)
         assert Parity.canonical_json(topic_dump(topic)) == Parity.canonical_json(plain), "topic #{i}: restore differs"
         stop_topic(topic)

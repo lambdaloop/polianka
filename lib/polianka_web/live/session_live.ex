@@ -1072,7 +1072,7 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
-  # table-driven asks/cards reload (flag :ets_reads), only when a table they derive from changed
+  # table-driven asks/cards reload (Folded.live?), only when a table they derive from changed
   defp info2({:folded, _seq, tables, keys}, socket) do
     on = truthy(g(socket.assigns.node, :is_root)) and Folded.live?(topic_id(socket.assigns.node))
     wanted = ~w(asks ui_dialogs grill_drafts results ledger_entries inbox_items proposals)

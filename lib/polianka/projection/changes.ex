@@ -63,6 +63,6 @@ defmodule Polianka.Projection.Changes do
   @spec snapshot(map) :: [{String.t(), term, map}]
   def snapshot(st) do
     st = Projection.finalize(st)
-    for t <- Schema.tables(), {k, r} <- Db.table(st, t), do: {t, k, Map.delete(r, "_rowid")}
+    for t <- Schema.tables(), {k, r} <- Db.entries(st, t), do: {t, k, Map.delete(r, "_rowid")}
   end
 end
