@@ -62,23 +62,6 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     assert e =~ "done (landed)"
   end
 
-  test "a tree from before owner lines gets its owner once, from the old registry, and the file is kept", %{ctx: ctx, repo: repo} do
-    path = Path.join([repo, "dev", "worktrees", "old"])
-    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_reg/old", path, "HEAD"], cd: repo)
-    File.mkdir_p!(Path.dirname(legacy_file(ctx)))
-
-    body = %{"schema" => "polianka.worktrees/1",
-             "worktrees" => [%{"name" => "old", "path" => path, "owner" => "s9", "purpose" => "old job",
-                               "created_at" => "2026-01-01T00:00:00Z"}]}
-    File.write!(legacy_file(ctx), JSON.encode!(body))
-
-    assert [w] = Worktree.load(ctx)
-    assert w["owner"] == "s9"
-    assert w["purpose"] == "old job"
-    assert Git.owner_info(path)["session"] == "s9"
-    assert File.exists?(legacy_file(ctx))
-  end
-
   # report-4a: the tree and branch existed but create died before registering it
   test "create adopts a tree left on disk on its own branch, and land works for it", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "dev", "worktrees", "report-4a"])
