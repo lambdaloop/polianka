@@ -3,7 +3,8 @@ defmodule Polianka.Topic.Cell do
   One supervised unit per topic on core (step 20). `rest_for_one`, `:temporary` under `Polianka.Topics`:
 
       Topic.Cell <topic>
-      └ Topic.Server   projection, tables, tool calls
+      ├ Topic.Server      projection, tables, tool calls
+      └ Topic.Cell.Idle   heap compaction after 60 s idle, idle stop (flag :topic_idle_stop)
 
   Per-topic children added by later steps (Commands.Dispatch, Topic.Tools) go after the server so a
   server restart restarts them. A crash loop stays inside the cell: `Topic.note_start/1` refuses a start
@@ -29,5 +30,5 @@ defmodule Polianka.Topic.Cell do
   end
 
   @doc false
-  def children(opts), do: [{Polianka.Topic.Server, opts}]
+  def children(opts), do: [{Polianka.Topic.Server, opts}, {Polianka.Topic.Cell.Idle, topic: Keyword.fetch!(opts, :topic)}]
 end
