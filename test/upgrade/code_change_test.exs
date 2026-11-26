@@ -23,6 +23,9 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v1: plain maps with the keys of the v2 State structs
+    Polianka.Broker => %{dir: "/tmp/b", deliver: nil, grants: nil, roots: [], timeout_ms: 1, exec: nil, create_grant: nil, emit: nil, home: "/", recs: %{}, tasks: %{}, approving: %{}},
+    Polianka.ExportView => %{vsn: 1, dir: "/tmp/e", debounce: 1, rows: nil, timers: %{}, running: %{}, again: MapSet.new()},
     # v2: a plain map with the keys of the v3 State struct (scope and good_scope are set by the first probe)
     Polianka.Watches.Watch => %{w: %{}, hub: :h, cfg: %{}, first: false, last: nil, probe: nil, waiters: [], tref: nil},
     # v3: a plain map with the keys of the v4 State struct
