@@ -18,7 +18,7 @@ defmodule Polianka.EdgeLink.Local do
   use GenServer
   require Logger
   alias Polianka.{Blobs, EventStore, Topic}
-  alias Polianka.EdgeLink.CmdLog
+  alias Polianka.EdgeLink.{CmdLog, Core}
 
   @vsn 1
   @max_cmds 16
@@ -27,12 +27,17 @@ defmodule Polianka.EdgeLink.Local do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "`EdgeLink.Core.command/5` for the local edge (the `Commands.Native` sender calls `command/4` on the server module)."
-  def command(edge, idem, cmd, ttl), do: Polianka.EdgeLink.Core.command(edge, idem, cmd, ttl, __MODULE__)
-  def command_status(idem), do: Polianka.EdgeLink.Core.command_status(idem, __MODULE__)
+  def command(edge, idem, cmd, ttl), do: Core.command(edge, idem, cmd, ttl, __MODULE__)
+  def command_status(idem), do: Core.command_status(idem, __MODULE__)
 
-  @doc "Keep `bytes` in the core's blob store; the `%{\"sha256\", \"size\"}` reference to put in an event."
+  @doc ~S|Keep `bytes` in the core's blob store; the `%{"sha256", "size"}` reference to put in an event.|
   def put_blob(bytes) when is_binary(bytes) do
     with {:ok, sha} <- Blobs.put(bytes, store: Topic.store_name()), do: {:ok, %{"sha256" => sha, "size" => byte_size(bytes)}}
+  end
+
+  defp notify(id, done) do
+    if Process.whereis(Polianka.PubSub),
+      do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
   end
 
   # ---------------------------------------------------------------- server
@@ -90,7 +95,7 @@ defmodule Polianka.EdgeLink.Local do
     case st.cmds do
       %{^id => %{"status" => "pending"} = c} ->
         done = CmdLog.done(c, r)
-        if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
+        notify(id, done)
         {:noreply, %{st | cmds: Map.put(st.cmds, id, done)}}
 
       _ ->
@@ -146,19 +151,18 @@ defmodule Polianka.EdgeLink.Local do
   end
 
   defp accept(st, %{"id" => id} = c) do
-    cond do
-      is_integer(c["expires_at"]) and now() > c["expires_at"] ->
-        finish(st, id, %{"status" => "expired"})
-        st
+    if is_integer(c["expires_at"]) and now() > c["expires_at"] do
+      finish(st, id, %{"status" => "expired"})
+      st
+    else
+      # durable before the handler runs: exactly once, not at least once
+      case EventStore.entity_put(Topic.store_name(), @kind, id, "cmd:" <> id, %{"status" => "started"}) do
+        ok when ok == :ok or (is_tuple(ok) and elem(ok, 0) == :ok) -> run(%{st | q: st.q ++ [{id, c["cmd"]}]})
 
-      true ->
-        # durable before the handler runs: exactly once, not at least once
-        case EventStore.entity_put(Topic.store_name(), @kind, id, "cmd:" <> id, %{"status" => "started"}) do
-          ok when ok == :ok or (is_tuple(ok) and elem(ok, 0) == :ok) -> run(%{st | q: st.q ++ [{id, c["cmd"]}]})
-          e ->
-            finish(st, id, %{"status" => "failed", "result" => "command record write failed: #{inspect(e, limit: 5)}"})
-            st
-        end
+        e ->
+          finish(st, id, %{"status" => "failed", "result" => "command record write failed: #{inspect(e, limit: 5)}"})
+          st
+      end
     end
   end
 

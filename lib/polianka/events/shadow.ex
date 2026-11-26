@@ -114,7 +114,8 @@ defmodule Polianka.Events.Shadow do
 
     order_ok = Enum.map(got, & &1["id"]) == for(e <- exp, is_map_key(by_id, e["id"]), do: e["id"])
     mism = length(missing) + length(bad) + if(order_ok, do: 0, else: 1)
-    %{matched: length(exp) - length(missing) - length(bad), missing: missing, payload_diff: bad, order_ok: order_ok, mismatches: mism}
+    matched = length(exp) - length(missing) - length(bad)
+    %{matched: matched, missing: missing, payload_diff: bad, order_ok: order_ok, mismatches: mism}
   end
 
   defp same?(e, r) do

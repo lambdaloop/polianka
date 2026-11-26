@@ -37,9 +37,9 @@ defmodule Polianka.Session.Server do
   require Logger
   alias Polianka.Boundary.JcodeFrame
   alias Polianka.{Fs, Guard, Metrics}
-  alias Polianka.Session.Budget
   alias Polianka.Harness.H
   alias Polianka.Harness.Jcode.Acks
+  alias Polianka.Session.{Budget, Delta, SinkHold}
 
   @vsn 6
   @connect_ms 120_000
@@ -710,15 +710,15 @@ defmodule Polianka.Session.Server do
     if Map.get(d, :busy_wait), do: kick_follow_up(Map.delete(d, :busy_wait)), else: :keep_state_and_data
   end
   def handle_event(:info, :busy_retry, _st, _d), do: :keep_state_and_data
-  def handle_event(:info, :flush_delta, _st, d), do: {:keep_state, Polianka.Session.Delta.flush(d)}
-  def handle_event(:info, :sink_retry, _st, d), do: {:keep_state, Polianka.Session.SinkHold.retry(d)}
+  def handle_event(:info, :flush_delta, _st, d), do: {:keep_state, Delta.flush(d)}
+  def handle_event(:info, :sink_retry, _st, d), do: {:keep_state, SinkHold.retry(d)}
 
   def handle_event(:info, {:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
     ev = JcodeFrame.to_map(frame)
     seq0 = Map.get(d, :jcode_seq)
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st) |> Acks.seq(ev)
     d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
-    case ev |> frame(st, d) |> Polianka.Session.SinkHold.settle(seq0, st, &write_state/2) do
+    case ev |> frame(st, d) |> SinkHold.settle(seq0, st, &write_state/2) do
       {:keep_state, d2} -> d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
       {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
     end

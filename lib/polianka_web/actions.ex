@@ -95,18 +95,22 @@ defmodule PoliankaWeb.Actions do
       if Polianka.Locality.local?(server, cross: true) do
         Polianka.Broker.Glue.answer(server, aid, approver, args["option"])
       else
-        core = opts[:edge_core] || Polianka.EdgeLink.Hub.core()
-        sid = ask["session"] || ask["node"]
-        edge = opts[:edge] || ask["edge"] || safe(fn -> Polianka.EdgeLink.Core.owner(sid, core) end)
-        core = opts[:edge_core] || Polianka.EdgeLink.Hub.core(edge)
-
-        if is_binary(edge) do
-          c = %{"op" => "broker_answer", "ask" => aid, "option" => args["option"], "approver" => approver, "session" => sid}
-          safe(fn -> Polianka.EdgeLink.Core.command(edge, "broker:" <> aid, c, opts[:ttl_ms] || 24 * 3600 * 1000, core) end)
-        else
-          {:error, :no_edge}
-        end
+        remote_answer(ask, aid, args, approver, opts)
       end
+    end
+  end
+
+  defp remote_answer(ask, aid, args, approver, opts) do
+    alias Polianka.EdgeLink.{Core, Hub}
+    sid = ask["session"] || ask["node"]
+    edge = opts[:edge] || ask["edge"] || safe(fn -> Core.owner(sid, opts[:edge_core] || Hub.core()) end)
+    core = opts[:edge_core] || Hub.core(edge)
+
+    if is_binary(edge) do
+      c = %{"op" => "broker_answer", "ask" => aid, "option" => args["option"], "approver" => approver, "session" => sid}
+      safe(fn -> Core.command(edge, "broker:" <> aid, c, opts[:ttl_ms] || 24 * 3600 * 1000, core) end)
+    else
+      {:error, :no_edge}
     end
   end
 

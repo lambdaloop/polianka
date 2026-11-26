@@ -8,6 +8,9 @@ defmodule Polianka.Edge.Supervisor do
   moving into a per-session supervisor in phase 2), so a loop never reaches this level.
   """
   use Supervisor
+  alias Polianka.Edge.Runtime
+  alias Polianka.EdgeLink.{Client, Local}
+  alias Polianka.Jcode.Daemon
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -17,17 +20,17 @@ defmodule Polianka.Edge.Supervisor do
     rt_cfg = Polianka.Config.get(:edge_runtime)
 
     # the runtime starts before the link so the link's command handler finds it
-    runtime = if edge? and is_list(rt_cfg), do: [{Polianka.Edge.Runtime, rt_cfg}], else: []
+    runtime = if edge? and is_list(rt_cfg), do: [{Runtime, rt_cfg}], else: []
 
     link =
       case {edge?, Polianka.Config.get(:edge_link)} do
         {true, cfg} when is_list(cfg) ->
           cfg =
             if runtime != [],
-              do: Keyword.put_new(cfg, :command_handler, Polianka.Edge.Runtime.handler()),
+              do: Keyword.put_new(cfg, :command_handler, Runtime.handler()),
               else: cfg
 
-          [{Polianka.EdgeLink.Client, cfg}]
+          [{Client, cfg}]
 
         _ ->
           []
@@ -36,7 +39,7 @@ defmodule Polianka.Edge.Supervisor do
     # in-node edge: commands, blobs and owner lookups are answered by the core's own stores, no link processes
     local =
       if edge? and Polianka.Config.get(:local_edge) and link == [],
-        do: [{Polianka.EdgeLink.Local, local_opts(runtime)}],
+        do: [{Local, local_opts(runtime)}],
         else: []
 
     # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
@@ -67,8 +70,8 @@ defmodule Polianka.Edge.Supervisor do
   end
 
   defp local_opts(runtime) do
-    base = [edge: Polianka.Jcode.Daemon.edge_id()]
-    if runtime != [], do: [command_handler: Polianka.Edge.Runtime.handler()] ++ base, else: base
+    base = [edge: Daemon.edge_id()]
+    if runtime != [], do: [command_handler: Runtime.handler()] ++ base, else: base
   end
 
   # approval broker (docs/approvals.md §2), edge role only; deps from Actions.Defaults

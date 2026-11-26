@@ -2,8 +2,8 @@ defmodule Polianka.Events.ShadowTest do
   @moduledoc "Step 21 shadow mode: the rows the direct path would write are compared with core.db (ids, order, payload)."
   use ExUnit.Case, async: false
   @moduletag capture_log: true
-  alias Polianka.EventStore
   alias Polianka.Events.Shadow
+  alias Polianka.EventStore
   alias Polianka.Topic.Writer
 
   setup_all do
@@ -15,15 +15,23 @@ defmodule Polianka.Events.ShadowTest do
     n = System.unique_integer([:positive])
     base = Path.join(System.tmp_dir!(), "pe-shadow-#{n}-#{System.os_time(:nanosecond)}")
     File.mkdir_p!(base)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"shadow_store_#{n}"
     old = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, name))
     spec = Elixir.Supervisor.child_spec({EventStore, path: Path.join(base, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
     {:ok, _} = start_supervised(spec)
     out = Path.join(base, "events.jsonl")
-    {:ok, _} = start_supervised({Shadow, name: :"shadow_#{n}", out: out, tick: false})
-    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, old); File.rm_rf(base) end)
-    {:ok, store: name, out: out, shadow: :"shadow_#{n}", topic: "t_sh#{n}"}
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    shadow = :"shadow_#{n}"
+    {:ok, _} = start_supervised({Shadow, name: shadow, out: out, tick: false})
+
+    on_exit(fn ->
+      Application.put_env(:polianka, Polianka.Topic, old)
+      File.rm_rf(base)
+    end)
+
+    {:ok, store: name, out: out, shadow: shadow, topic: "t_sh#{n}"}
   end
 
   defp lines(out), do: out |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
