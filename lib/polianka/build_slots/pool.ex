@@ -12,10 +12,20 @@ defmodule Polianka.BuildSlots.Pool do
     :exit, {reason, _} -> {:error, {:down, reason}}
   end
 
-  @vsn 1
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    # vsn 2: struct (vsn 1 was a plain map with the same keys)
+    @enforce_keys [:slots]
+    defstruct [:slots, vsn: 2, leases: %{}, waiting: []]
+  end
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
+  defp migrate(st) when is_map(st), do: State |> struct(st) |> migrate()
 
   @impl true
   def init(opts) do
@@ -34,7 +44,7 @@ defmodule Polianka.BuildSlots.Pool do
         {n, %{slot: n, dir: dir, commit: commit, lease: nil}}
       end
 
-    {:ok, %{vsn: @vsn, slots: slots, leases: %{}, waiting: []}}
+    {:ok, %State{slots: slots}}
   end
 
   @impl true
