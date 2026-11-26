@@ -16,7 +16,7 @@ defmodule Polianka.Watches.Hub do
   """
   use GenServer
   require Logger
-  alias Polianka.Watches.{Core, Watch}
+  alias Polianka.Watches.{Core, Wake, Watch}
 
   @vsn 2
 
@@ -30,8 +30,6 @@ defmodule Polianka.Watches.Hub do
   @tick_lag_ms 20_000
   @max_held 20
   @wake_tries 3
-  @max_batch 50
-  @max_batch_age 5
   # a watch whose check is this late past its due time (plus its own every + timeout) is stuck: kill and restart it
   @overdue_slack_ms 120_000
   # crashed or stuck watches restart from their last heartbeat at most this often per hour, then are removed
@@ -113,6 +111,7 @@ defmodule Polianka.Watches.Hub do
   end
 
   @impl true
+  def handle_cast({:cmd_result, _, %{"id" => id, "ok" => ok}}, st), do: {:noreply, persist(cmd_done(st, id, ok))}
   def handle_cast(msg, st), do: (({:noreply, st} = do_cast(msg, st)); {:noreply, persist(st)})
 
   @impl true
@@ -594,29 +593,35 @@ defmodule Polianka.Watches.Hub do
   end
 
   defp send_wake(st, owner, items, tries) do
-    items = Enum.sort_by(items, &Core.wake_order(&1.kind))
-    steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error"]))
-    text = Enum.map_join(items, "\n\n", & &1.text)
-    details = %{"watches" => Enum.map(items, & &1.id), "kinds" => Enum.map(items, & &1.kind)}
+    {items, text, details, steer} = Wake.compose(items, &Core.wake_order/1)
+    f = if Map.get(st.cfg, :topic) && Polianka.Flags.on?(st.cfg.topic, :command_log), do: &via_log/4, else: &send_task(&1, &2, &3, tries, &4)
+    f.(st, owner, items, {text, details, steer})
+  end
+
+  # flag :command_log on: the batch is one command in the topic's queue; its result comes back as {:cmd_result, ...}
+  defp via_log(st, owner, items, parts) do
+    {cmd, item} = Wake.build(st.cfg, owner, items, parts, self())
+
+    case Polianka.Commands.Queue.submit(st.cfg.topic, item) do
+      :ok -> %{st | wakes: Map.put(st.wakes, cmd["id"], %{owner: owner, items: items, tries: 0, cmd: true})}
+      _ -> send_task(st, owner, items, 0, parts)
+    end
+  end
+
+  # flag :command_log: the queue's final answer for a wake command (delivered, or dead/expired and held for resume)
+  defp cmd_done(st, id, ok) do
+    {wk, wakes} = Map.pop(st.wakes, id)
+    st = %{st | wakes: wakes}
+    if wk, do: (if ok, do: mark(st, wk.owner, wk.items, "delivered"), else: hold(st, wk.owner, wk.items)), else: st
+  end
+
+  defp no_sup(st, wid), do: elem(do_info({:wake_done, wid, {:error, :no_task_supervisor}}, st), 1)
+
+  defp send_task(st, owner, items, tries, {text, details, steer}) do
     wake = st.cfg.wake
     tmo = Map.get(st.cfg, :wake_timeout_ms, 30_000)
     wid = System.unique_integer([:positive])
-    hub = st.name
-
-    run = fn ->
-      # trap exits so a crashing wake (linked task) becomes a result we can report, never a silent loss
-      Process.flag(:trap_exit, true)
-      t = Task.async(fn -> wake.(owner, text, details, if(steer, do: :steer, else: :followUp)) end)
-
-      res =
-        case Task.yield(t, tmo) || Task.shutdown(t, :brutal_kill) do
-          {:ok, r} -> r
-          {:exit, why} -> {:error, why}
-          nil -> {:error, :timeout}
-        end
-
-      send(hub, {:wake_done, wid, res})
-    end
+    run = Wake.runner(%{wake: wake, owner: owner, text: text, details: details, steer: steer, tmo: tmo, hub: st.name, wid: wid})
 
     started =
       case st.tsup && Task.Supervisor.start_child(st.tsup, run) do
@@ -627,13 +632,7 @@ defmodule Polianka.Watches.Hub do
 
     st = %{st | wakes: Map.put(st.wakes, wid, %{owner: owner, items: items, tries: tries})}
 
-    if started do
-      Process.send_after(self(), {:wake_deadline, wid}, tmo + 5_000)
-      st
-    else
-      {:noreply, st} = do_info({:wake_done, wid, {:error, :no_task_supervisor}}, st)
-      st
-    end
+    if started, do: (Process.send_after(self(), {:wake_deadline, wid}, tmo + 5_000); st), else: no_sup(st, wid)
   end
 
   # keep wakes for an owner that is away (or after retries ran out) until owner_resumed; deduped, bounded
@@ -662,15 +661,15 @@ defmodule Polianka.Watches.Hub do
   defp buffer(st, owner, new) do
     t = now(st)
     b = Map.get(st.wake_buf, owner, %{items: [], tref: nil, first: t})
-    items = Enum.uniq_by(b.items ++ new, &key/1) |> Enum.take(-@max_batch)
-    old? = t - b.first >= st.cfg.batch_ms * @max_batch_age
+    items = Wake.merge(b.items, new, &key/1)
+    old? = Wake.old?(b.first, t, st.cfg.batch_ms)
 
     tref =
       cond do
         b.tref && old? -> b.tref
         true ->
           if b.tref, do: Process.cancel_timer(b.tref)
-          Process.send_after(self(), {:flush, owner}, if(length(items) >= @max_batch, do: 0, else: st.cfg.batch_ms))
+          Process.send_after(self(), {:flush, owner}, Wake.flush_delay(items, st.cfg.batch_ms))
       end
 
     put_in(st.wake_buf[owner], %{b | items: items, tref: tref})
