@@ -82,7 +82,8 @@ defmodule Polianka.Root.StatefulGoldenTest do
   # the TS reference resent unconfirmed batches after redeliver_ms; the Elixir queue no longer does (the command log
   # redelivers), so the golden replays that step here only to keep the reference scenarios intact
   defp ts_sweep(q, opts, redeliver_ms) do
-    {stale, keep} = Enum.split_with(q.inflight, &(opts[:now] - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > redeliver_ms))
+    sent_ms = &(Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0)
+    {stale, keep} = Enum.split_with(q.inflight, &(opts[:now] - sent_ms.(&1) > redeliver_ms))
     q = if stale != [], do: MgrQueue.requeue(%{q | inflight: keep}, stale), else: q
     if q.pending != [], do: elem(MgrQueue.flush(q, opts), 1), else: q
   end
