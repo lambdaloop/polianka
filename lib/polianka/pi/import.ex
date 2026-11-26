@@ -140,49 +140,7 @@ defmodule Polianka.Pi.Import do
   tool call keeps id, name and arguments; a result whose call is gone becomes text; a call without a result gets an error one.
   """
   def to_jcode_messages(messages) do
-    {out, _calls} =
-      Enum.reduce(messages, {[], MapSet.new()}, fn
-        %{"role" => "user"} = m, {out, calls} ->
-          blocks =
-            case m["content"] do
-              s when is_binary(s) -> [%{"type" => "text", "text" => s}]
-              l when is_list(l) -> Enum.flat_map(l, &user_block/1)
-              _ -> []
-            end
-            |> Enum.reject(&(&1["type"] == "text" and &1["text"] in [nil, ""]))
-
-          {push(out, "user", blocks, m["timestamp"]), calls}
-
-        %{"role" => "assistant"} = m, {out, calls} ->
-          {blocks, calls} =
-            Enum.reduce(List.wrap(m["content"]), {[], calls}, fn
-              %{"type" => "text", "text" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "text", "text" => t} | bs], c}
-              %{"type" => "thinking", "thinking" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "reasoning_trace", "text" => t} | bs], c}
-              %{"type" => "toolCall"} = b, {bs, c} ->
-                tid = tool_id(b["id"])
-                {[%{"type" => "tool_use", "id" => tid, "name" => to_string(b["name"]), "input" => b["arguments"] || %{}} | bs], MapSet.put(c, tid)}
-              _, acc -> acc
-            end)
-
-          {push(out, "assistant", Enum.reverse(blocks), m["timestamp"]), calls}
-
-        %{"role" => "toolResult"} = m, {out, calls} ->
-          tid = tool_id(m["toolCallId"])
-          text = text_of(m["content"])
-
-          if MapSet.member?(calls, tid) do
-            res = %{"type" => "tool_result", "tool_use_id" => tid, "content" => text}
-            res = if m["isError"], do: Map.put(res, "is_error", true), else: res
-            imgs = for %{"type" => "image"} = b <- List.wrap(m["content"]), do: %{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}
-            {push(out, "user", [res | imgs], m["timestamp"]), calls}
-          else
-            {push(out, "user", [%{"type" => "text", "text" => "[tool result #{m["toolName"] || ""}]\n#{text}"}], m["timestamp"]), calls}
-          end
-
-        _, acc ->
-          acc
-      end)
-
+    {out, _calls} = Enum.reduce(messages, {[], MapSet.new()}, &convert/2)
     out = Enum.reverse(out)
     answered = for m <- out, %{"type" => "tool_result", "tool_use_id" => id} <- m["content"], into: MapSet.new(), do: id
 
@@ -192,6 +150,51 @@ defmodule Polianka.Pi.Import do
       [m | for(id <- missing, do: %{"id" => msg_id(), "role" => "user",
         "content" => [%{"type" => "tool_result", "tool_use_id" => id, "content" => "(no result: the pi manager stopped before this tool finished)", "is_error" => true}]})]
     end)
+  end
+
+  defp convert(%{"role" => "user"} = m, {out, calls}), do: {user_message(out, m), calls}
+  defp convert(%{"role" => "assistant"} = m, {out, calls}), do: assistant_message(out, calls, m)
+  defp convert(%{"role" => "toolResult"} = m, {out, calls}), do: {tool_result_message(out, calls, m), calls}
+  defp convert(_, acc), do: acc
+
+  defp user_message(out, m) do
+    blocks =
+      case m["content"] do
+        s when is_binary(s) -> [%{"type" => "text", "text" => s}]
+        l when is_list(l) -> Enum.flat_map(l, &user_block/1)
+        _ -> []
+      end
+      |> Enum.reject(&(&1["type"] == "text" and &1["text"] in [nil, ""]))
+
+    push(out, "user", blocks, m["timestamp"])
+  end
+
+  defp assistant_message(out, calls, m) do
+    {blocks, calls} =
+      Enum.reduce(List.wrap(m["content"]), {[], calls}, fn
+        %{"type" => "text", "text" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "text", "text" => t} | bs], c}
+        %{"type" => "thinking", "thinking" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "reasoning_trace", "text" => t} | bs], c}
+        %{"type" => "toolCall"} = b, {bs, c} ->
+          tid = tool_id(b["id"])
+          {[%{"type" => "tool_use", "id" => tid, "name" => to_string(b["name"]), "input" => b["arguments"] || %{}} | bs], MapSet.put(c, tid)}
+        _, acc -> acc
+      end)
+
+    {push(out, "assistant", Enum.reverse(blocks), m["timestamp"]), calls}
+  end
+
+  defp tool_result_message(out, calls, m) do
+    tid = tool_id(m["toolCallId"])
+    text = text_of(m["content"])
+
+    if MapSet.member?(calls, tid) do
+      res = %{"type" => "tool_result", "tool_use_id" => tid, "content" => text}
+      res = if m["isError"], do: Map.put(res, "is_error", true), else: res
+      imgs = for %{"type" => "image"} = b <- List.wrap(m["content"]), do: %{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}
+      push(out, "user", [res | imgs], m["timestamp"])
+    else
+      push(out, "user", [%{"type" => "text", "text" => "[tool result #{m["toolName"] || ""}]\n#{text}"}], m["timestamp"])
+    end
   end
 
   defp user_block(%{"type" => "text", "text" => t}), do: [%{"type" => "text", "text" => t}]
