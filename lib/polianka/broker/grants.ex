@@ -26,13 +26,12 @@ defmodule Polianka.Broker.Grants do
 
   @doc """
   Rebuild the cache from core's `grants` rows (the authoritative store, filled from `grant.changed`).
-  Rows keep their shape; only open broker-visible fields are carried. Returns the projection.
+  Rows keep their shape; only open broker-visible fields are carried. Returns the projection, or
+  `{:error, reason}` when it could not be written.
   """
   def rebuild(rows, path \\ path()) when is_list(rows) do
     :global.trans({__MODULE__, path}, fn ->
-      g = project(rows)
-      :ok = Polianka.Persist.put(:broker_grants, path, g)
-      g
+      store(path, project(rows))
     end)
   end
 
@@ -48,14 +47,20 @@ defmodule Polianka.Broker.Grants do
       rebuild(rows, path)
     else
       :global.trans({__MODULE__, path}, fn ->
-        g =
-          Map.merge(project(rows), load(path), fn _gid, core, mine ->
-            if mine["state"] == "open", do: core, else: mine
-          end)
-
-        :ok = Polianka.Persist.put(:broker_grants, path, g)
-        g
+        store(path, Map.merge(project(rows), load(path), &keep_closed/3))
       end)
+    end
+  end
+
+  # a grant the edge already closed stays closed, an open one takes core's row
+  defp keep_closed(_gid, core, %{"state" => "open"}), do: core
+  defp keep_closed(_gid, _core, mine), do: mine
+
+  # the projection on success, `{:error, reason}` when the row could not be written (the caller decides)
+  defp store(path, g) do
+    case Polianka.Persist.put(:broker_grants, path, g) do
+      :ok -> g
+      {:error, _} = e -> e
     end
   end
 
@@ -107,9 +112,7 @@ defmodule Polianka.Broker.Grants do
   @doc "Apply a `grant.changed` payload to the projection file; returns the new projection."
   def record(path \\ path(), payload) do
     :global.trans({__MODULE__, path}, fn ->
-      g = reduce(load(path), payload)
-      :ok = Polianka.Persist.put(:broker_grants, path, g)
-      g
+      store(path, reduce(load(path), payload))
     end)
   end
 

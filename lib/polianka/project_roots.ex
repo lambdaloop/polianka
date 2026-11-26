@@ -222,12 +222,18 @@ defmodule Polianka.ProjectRoots do
     Path.join(dir, "project_roots.json")
   end
 
-  @doc "Record a topic's settings list in the edge projection (atomic, under a global lock)."
+  @doc """
+  Record a topic's settings list in the edge projection (atomic, under a global lock). Returns the map, or
+  `{:error, reason}` when the row could not be written.
+  """
   def record(topic, list, file \\ path()) when is_binary(topic) do
     :global.trans({__MODULE__, file}, fn ->
       m = Map.put(load(file), topic, List.wrap(list))
-      :ok = Polianka.Persist.put(:project_roots, file, m)
-      m
+
+      case Polianka.Persist.put(:project_roots, file, m) do
+        :ok -> m
+        {:error, _} = e -> e
+      end
     end)
   end
 
