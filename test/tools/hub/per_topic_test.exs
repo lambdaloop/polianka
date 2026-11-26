@@ -3,7 +3,7 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
   # cross_topic_pin_test.exs (they must read across topics), plus the reply cache and the routing.
   use ExUnit.Case, async: false
   alias Polianka.Core.{Indexes, ToolHandler}
-  alias Polianka.Core.ToolHandler.Dispatch
+  alias Polianka.Tools.Dispatch
   alias Polianka.EdgeLink.Core
   alias Polianka.{EventStore, Topic}
 

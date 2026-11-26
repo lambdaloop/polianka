@@ -1,6 +1,6 @@
-defmodule Polianka.Core.ToolHandler.Tools do
+defmodule Polianka.Tools.Hub do
   @moduledoc """
-  Per-tool event builders for `Polianka.Core.ToolHandler`, ported from the TS runtime
+  Per-tool event builders for `Polianka.Topic.Tools`, ported from the TS runtime
   handlers (`ext/src/runtime/root.ts` toolHub*, `asks.ts`, `ledger/ledger.ts`,
   `watch/watches.ts`, `runtime/children.ts`, `runtime/reports.ts`).
 
@@ -15,7 +15,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   alias Polianka.Access.Judge
   alias Polianka.Access.Policy
   alias Polianka.Boundary.ToolCall
-  alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report, WatchIntent}
+  alias Polianka.Tools.Hub.{Inline, Lookup, Outputs, Report, WatchIntent}
   alias Polianka.Projection.Db
   require Logger
 
@@ -348,7 +348,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     a = spawn_harness(a, ctx)
     limit = live_limit(ctx)
     parent_mode = if root?(ctx), do: nil, else: g(Lookup.get(ctx, "sessions", ctx.session), "mode")
-    plan = Polianka.Core.ToolHandler.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
+    plan = Polianka.Tools.Hub.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
 
     cond do
       not root?(ctx) and ctx[:actor] != "human" ->
@@ -390,7 +390,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
         human_start = ctx[:actor] == "human" and truthy?(a["start"])
         # Option E (#7): what the task mentions beyond the planned access, warned once at spawn
-        cov = Polianka.Core.ToolHandler.Coverage.uncovered(a["task"], plan.access, spawn_root(ctx))
+        cov = Polianka.Tools.Hub.Coverage.uncovered(a["task"], plan.access, spawn_root(ctx))
         a = if cov != [], do: Map.put(a, "not_covered", cov), else: a
 
         with_coverage(cov, case open_proposal(ctx, a["name"]) || same_task_proposal(ctx, a) do
@@ -685,7 +685,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     _ = folder
     # delegation.ts:61-64: absolute folders only, >= 3 levels deep, never home or a mount root
     extra = Enum.map(raw, &String.trim_trailing(&1, "/"))
-    valid_extra = Polianka.Core.ToolHandler.Starts.routine_roots(raw, System.get_env("HOME"), List.wrap(ctx[:mounts]))
+    valid_extra = Polianka.Tools.Hub.Starts.routine_roots(raw, System.get_env("HOME"), List.wrap(ctx[:mounts]))
     bad_extra = Enum.reject(extra, &(&1 in valid_extra))
     unquoted =
       Enum.zip(extra, raw) |> Enum.reject(fn {abs, r} ->
@@ -1152,7 +1152,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp command(host, idem, cmd), do: edge_command(host, idem, cmd, 86_400_000)
 
   # A command to a host's edge link can take as long as its timeout (a spawn: minutes). It runs in
-  # the io task, so the tool handler keeps serving other sessions meanwhile; a retry joins the wait.
+  # the io task, so the topic keeps serving other sessions meanwhile; a retry joins the wait.
   defp edge_command(host, idem, cmd, timeout) do
     io({:edge_cmd, host, idem}, {:error, "host #{host} did not answer the command"},
       fn -> EdgeCore.command(host, idem, cmd, timeout, edge_core()) end, timeout + 5_000)
@@ -1247,8 +1247,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   @doc false
-  # Slow file or cross-process work inside a build. Under the tool handler the first call throws
-  # and the handler runs `fun` in its own process, then runs the build again with the answer
+  # Slow file or cross-process work inside a build. Under `Polianka.Topic.Tools` the first call throws
+  # and the topic runs `fun` in its own process, then runs the build again with the answer
   # (cached by `key`; `default` if the work crashed or timed out). Anywhere else it runs inline.
   def io(key, default, fun, timeout_ms \\ nil) do
     case Process.get(:pk_io) do
@@ -1902,7 +1902,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # an explicit resume waits for the host's answer (its first start, bounded ~30 s on the edge): a start
   # failure comes back as "resume failed: <reason>", not as a resume that failed in the background
   # The wait itself runs after the tool's commands are pushed, outside the handler (see
-  # ToolHandler.await_resumes/2): here the resume is only registered as one to wait for.
+  # Topic.Tools): here the resume is only registered as one to wait for.
   defp resume_cmd(ctx, sid, idem, cmd) do
     case edge_cmd(ctx, sid, idem, cmd) do
       {:ok, :sent} = ok -> Process.put(:pk_await, [idem | Process.get(:pk_await, [])]); ok
@@ -2449,13 +2449,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
     topic = Db.get(ctx.proj, "topics", ctx.topic)
     set = g(topic, "settings") || %{}
     root = g(topic, "folder") || ctx.cwd || "/"
-    parent_acc = if root?(ctx), do: nil, else: Polianka.Core.ToolHandler.Starts.parent_access(Lookup.get(ctx, "sessions", ctx.session))
+    parent_acc = if root?(ctx), do: nil, else: Polianka.Tools.Hub.Starts.parent_access(Lookup.get(ctx, "sessions", ctx.session))
     task = to_string(a["task"] || "")
-    Polianka.Core.ToolHandler.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
+    Polianka.Tools.Hub.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,
       root: root,
       project_roots: Polianka.ProjectRoots.paths(set),
-      extra_roots: Polianka.Core.ToolHandler.Starts.routine_roots(set["routine_roots"], System.get_env("HOME")),
+      extra_roots: Polianka.Tools.Hub.Starts.routine_roots(set["routine_roots"], System.get_env("HOME")),
       task_wants_network: Regex.match?(~r/\b(internet|download|web|network|fetch|pip install|npm install|http)/i, task)
     })
   end
@@ -2466,7 +2466,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp with_coverage([], r), do: r
   defp with_coverage(cov, {:ok, evs, %{"text" => t, "details" => d} = res}),
-    do: {:ok, evs, %{res | "text" => t <> " Warning: " <> Polianka.Core.ToolHandler.Coverage.warning(cov), "details" => Map.put(d || %{}, "not_covered", cov)}}
+    do: {:ok, evs, %{res | "text" => t <> " Warning: " <> Polianka.Tools.Hub.Coverage.warning(cov), "details" => Map.put(d || %{}, "not_covered", cov)}}
   defp with_coverage(_, r), do: r
 
   defp spawn_root(ctx), do: g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd
@@ -2506,7 +2506,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
             "takeaway" => if(failed, do: "#{name} failed to start", else: "start #{name}?"),
             "body" => head <> "\n\n" <> trunc(to_string(body["task_md"] || ""), 600) <> "\n\nAccess: #{Polianka.Root.Access.access_line(acc)}" <>
               if(reasons not in [nil, []], do: "\n\nNeeds you because: " <> Enum.join(List.wrap(reasons), "; "), else: "") <>
-              if(body["not_covered"] not in [nil, []], do: "\n\n⚠ " <> Polianka.Core.ToolHandler.Coverage.warning(body["not_covered"]), else: ""),
+              if(body["not_covered"] not in [nil, []], do: "\n\n⚠ " <> Polianka.Tools.Hub.Coverage.warning(body["not_covered"]), else: ""),
             "options" => opts, "blocking" => false, "allow_free_text" => not is_binary(failed), "irreversible_class" => "access",
             "auto_assume" => false, "access" => access}
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
@@ -2643,8 +2643,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   @doc """
-  Core hook for freshly appended events (glue: `Polianka.Core.ToolHandler` `{:appended, ...}`, after
-  applying them): Lili's answers on start cards become the start/cancel/retry events to append.
+  Core hook for freshly appended events (glue: `Polianka.Topic.Server`, after
+  folding them): Lili's answers on start cards become the start/cancel/retry events to append.
   """
   def start_card_followups(proj, topic, events) do
     Enum.flat_map(events, fn

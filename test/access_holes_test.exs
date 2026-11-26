@@ -3,7 +3,7 @@ defmodule Polianka.AccessHolesTest do
   use ExUnit.Case, async: true
 
   alias Polianka.PathSafe
-  alias Polianka.Core.ToolHandler.{Tools, Starts, SpawnPlan}
+  alias Polianka.Tools.Hub.{Tools, Starts, SpawnPlan}
   alias PoliankaWeb.Actions.{Access, Grants}
 
   describe "PathSafe" do

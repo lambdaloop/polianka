@@ -1,7 +1,7 @@
 defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.Tools.Hub
   alias Polianka.EdgeLink.Core
   alias Polianka.EventStore
   alias Polianka.Projection

@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.Report do
+defmodule Polianka.Tools.Hub.Report do
   @moduledoc """
   report_update (TS ext/src/runtime/reports.ts `update`, `outline`, `diffLine`): validate ops, apply them to the
   report doc, cap the top-level blocks, and describe the revision. Every error is one line and nothing changes on error.

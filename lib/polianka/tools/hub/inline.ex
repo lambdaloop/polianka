@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.Inline do
+defmodule Polianka.Tools.Hub.Inline do
   @moduledoc """
   Inline `table`/`tables` and `markdown`/`details` arguments of hub_post and
   hub_result (TS tables.ts, markdown.ts, root.ts:2373-2412). Tables become

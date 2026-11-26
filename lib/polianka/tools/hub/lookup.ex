@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.Lookup do
+defmodule Polianka.Tools.Hub.Lookup do
   @moduledoc """
   Reads of rows that may belong to another topic than the one a tool runs in.
 

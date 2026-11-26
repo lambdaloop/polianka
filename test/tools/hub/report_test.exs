@@ -1,7 +1,7 @@
-defmodule Polianka.Core.ToolHandler.ReportTest do
+defmodule Polianka.Tools.Hub.ReportTest do
   # report_update validation, block cap, pins, diff line and outline (TS runtime/reports.ts:341-479)
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.{Report, Tools}
+  alias Polianka.Tools.Hub.{Report, Tools}
 
   defp build(tool, args, ctx) do
     {:ok, parsed} = Polianka.Boundary.ToolCall.parse(tool, args)

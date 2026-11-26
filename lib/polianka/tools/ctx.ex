@@ -6,8 +6,8 @@ defmodule Polianka.Tools.Ctx do
 
   * `:outbox` queues the frame durably on the edge link (`EdgeLink.Client.queue_tool/2`).
   * `:core` is a round trip over the edge link (`EdgeLink.Client.tool_req/3`).
-  * Without a running `EdgeLink.Client` but with a local `Polianka.Core.ToolHandler`
-    (core-only node, tests) both call the handler directly.
+  * Without a running `EdgeLink.Client` but with a local core (`Polianka.Topics`; core-only node,
+    tests) both call `Polianka.Tools.Dispatch` directly.
   * `:worktree` (hub_worktree / hub_git) runs `Polianka.Tools.Worktree` on this edge, with
     the `Polianka.Worktrees` spare pool for fast create. Options passed through to it:
     `:wt_root`, `:root_sid`, `:lineage`, `:descendant?`, `:emit`, `:owner_pid`, `:on_landed`.
@@ -15,11 +15,10 @@ defmodule Polianka.Tools.Ctx do
     core or return an error (see `Polianka.Tools`).
 
   Every frame gets `"topic"` (ToolReqFrame allows extra keys), so core files the events
-  under the session's topic. Options: `:client` (EdgeLink.Client name), `:handler`
-  (ToolHandler name), `:wake`, `:budget_ms`, `:edge`.
+  under the session's topic. Options: `:client` (EdgeLink.Client name), `:wake`, `:budget_ms`, `:edge`.
   """
   alias Polianka.EdgeLink.Client
-  alias Polianka.Core.ToolHandler
+  alias Polianka.Tools.Dispatch
 
   # who started the turn and Lili's latest words: core's human-input gates (hub_session, hub_delegate) read them
   @gate_keys [:actor, :last_human, :last_settled_at]
@@ -27,7 +26,6 @@ defmodule Polianka.Tools.Ctx do
 
   def build(session_id, topic, cwd, role, opts \\ []) do
     client = Keyword.get(opts, :client, Client)
-    handler = Keyword.get(opts, :handler, ToolHandler)
     topic = to_string(topic || session_id)
 
     %{
@@ -35,8 +33,8 @@ defmodule Polianka.Tools.Ctx do
       topic: topic,
       cwd: cwd,
       role: role && to_string(role),
-      outbox: fn f -> outbox(Map.put_new(f, "topic", topic), client, handler) end,
-      core: fn f, t -> core(Map.put_new(f, "topic", topic), t, client, handler) end
+      outbox: fn f -> outbox(Map.put_new(f, "topic", topic), client) end,
+      core: fn f, t -> core(Map.put_new(f, "topic", topic), t, client) end
     }
     |> put(:wake, opts[:wake])
     |> put(:budget_ms, opts[:budget_ms])
@@ -78,26 +76,26 @@ defmodule Polianka.Tools.Ctx do
   defp put(m, k, v), do: Map.put(m, k, v)
 
   @doc false
-  def outbox(f, client, handler) do
+  def outbox(f, client) do
     cond do
       alive?(client) -> Client.queue_tool(client, f)
-      alive?(handler) ->
+      core_local?() ->
         # no edge link (core-only): answer locally, off the caller
-        Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> ToolHandler.handle(f, server: handler) end)
+        Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> Dispatch.handle(f) end)
         :ok
       true -> {:error, "no edge link"}
     end
   end
 
   @doc false
-  def core(f, t, client, handler) do
+  def core(f, t, client) do
     cond do
       alive?(client) ->
         case Client.tool_req(client, f, t) do
           {:ok, res} -> res_data(res)
           e -> e
         end
-      alive?(handler) -> res_data(ToolHandler.handle(f, server: handler, timeout: t))
+      core_local?() -> res_data(Dispatch.handle(f, timeout: t))
       true -> {:error, :offline}
     end
   end
@@ -116,4 +114,5 @@ defmodule Polianka.Tools.Ctx do
   def res_data(other), do: {:error, inspect(other)}
 
   defp alive?(server), do: Polianka.Locality.local?(server)
+  defp core_local?, do: Polianka.Locality.core_local?()
 end

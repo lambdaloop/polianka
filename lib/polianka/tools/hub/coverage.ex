@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.Coverage do
+defmodule Polianka.Tools.Hub.Coverage do
   @moduledoc """
   Pre-spawn coverage check (access review option E, problem #7): what a hub_spawn task mentions
   that its planned access does not cover, so it is asked once at spawn instead of as follow-up
@@ -6,7 +6,7 @@ defmodule Polianka.Core.ToolHandler.Coverage do
   access cannot write (the sandbox reads them but writes there fail EROFS), network use with
   network not "on", and commits without commit access.
   """
-  alias Polianka.Core.ToolHandler.Starts
+  alias Polianka.Tools.Hub.Starts
 
   @path ~r{(?:^|[\s`'"(\[=:,])((?:~|/)[A-Za-z0-9._@+\-/]*[A-Za-z0-9_\-/])}
   @net ~r/\b(internet|download|web ?search|network|fetch|pip install|npm install|cargo install|https?:\/\/|curl|wget|git (?:push|pull|fetch|clone))\b/i

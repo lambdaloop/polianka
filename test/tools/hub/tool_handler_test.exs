@@ -185,7 +185,7 @@ defmodule Polianka.Core.ToolHandlerTest do
   # sessions run on jcode only: a pi caller or an explicit pi harness still spawns jcode
   test "hub_spawn: every child runs on jcode" do
     proj = fn kind -> %{tables: %{"sessions" => %{@root => %{"id" => @root, "kind" => kind}}}} end
-    h = fn a, kind -> Polianka.Core.ToolHandler.Tools.spawn_harness(a, %{proj: proj.(kind), session: @root})["harness"] end
+    h = fn a, kind -> Polianka.Tools.Hub.spawn_harness(a, %{proj: proj.(kind), session: @root})["harness"] end
     assert h.(%{}, "pi") == "jcode"
     assert h.(%{}, "jcode") == "jcode"
     assert h.(%{}, nil) == "jcode"

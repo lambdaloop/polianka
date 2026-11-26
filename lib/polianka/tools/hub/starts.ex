@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.Starts do
+defmodule Polianka.Tools.Hub.Starts do
   @moduledoc """
   Which hub_spawn starts need Lili's Start card (TS access/bounds.ts `routineAccess`, accessrt.ts
   `startsWithoutCard`, access/index.ts `widening`/`within`). Pure.
@@ -91,7 +91,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
   def glob_covered?(p, roots) do
     # F41: an entry with ".." is covered only after lexical normalization; one that climbs
     # out of the root is never covered (and routine/5 then refuses it)
-    case (if Polianka.PathSafe.dotdot?(p), do: Polianka.Core.ToolHandler.SpawnPlan.norm_path(p), else: {:ok, p}) do
+    case (if Polianka.PathSafe.dotdot?(p), do: Polianka.Tools.Hub.SpawnPlan.norm_path(p), else: {:ok, p}) do
       {:ok, n} -> covered?(n, roots)
       :error -> false
     end
