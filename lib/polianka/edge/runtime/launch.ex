@@ -17,6 +17,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Fs
+  alias Polianka.Persist
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -318,11 +319,10 @@ defmodule Polianka.Edge.Runtime.Launch do
   def move_shared_state(from, to, id) do
     old = Path.join(from, "polianka-session.#{id}.json")
     new = Path.join(to, "polianka-session.#{id}.json")
-    with false <- Fs.exists?(new), {:ok, bin} <- Fs.read(old), {:ok, %{"jsid" => jsid}} when is_binary(jsid) <- JSON.decode(bin) do
+    with true <- Persist.get(:session_state, new) == %{}, %{"jsid" => jsid} when is_binary(jsid) <- Persist.get(:session_state, old) do
       Fs.mkdir_p!(Path.join(to, "sessions"))
       for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
-      File.write!(new, bin)
-      File.rename(old, old <> ".moved")
+      Persist.move(:session_state, old, new)
     end
     :ok
   end
@@ -473,13 +473,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   def with_policy(opts, st, s, cwd, prompt? \\ true) do
     o = st.o
 
-    writes =
-      cond do
-        is_map(s["access"]) -> if s["access"]["write"] == false, do: [], else: [cwd]
-        s["role"] in ["manager", "root"] -> []
-        true -> [cwd]
-      end
-    writes = Polianka.Guard.Policy.launch_writes(s, cwd, writes)
+    writes = Polianka.Guard.Policy.launch_writes(s, cwd)
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts

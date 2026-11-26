@@ -553,7 +553,7 @@ defmodule Polianka.EventStore do
     Sqlite3.release(db, s)
     Sql.exec!(db, "COMMIT")
     :global.re_register_name({__MODULE__, st.path}, self())
-    File.write(st.path <> ".lease", JSON.encode!(%{host: st.host, os_pid: os_pid(), boot: st.boot, since: since}))
+    Polianka.Persist.write_plain(st.path <> ".lease", JSON.encode!(%{host: st.host, os_pid: os_pid(), boot: st.boot, since: since}))
     {:ok, prepare(%{st | db: db})}
   end
 

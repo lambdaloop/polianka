@@ -40,4 +40,34 @@ defmodule Polianka.Upgrade.OldStatesTest do
       assert {:ok, :idle, %Data{vsn: 6}} = Polianka.Session.Server.code_change(1, :idle, old, [])
     end
   end
+
+  test "Root.Server: the captured release state upgrades unchanged, a v1 map gains vsn 2 and :held" do
+    cur = state("root_server_v2.term")
+    assert {:ok, %Polianka.Root.Server.State{vsn: 2} = st} = Polianka.Root.Server.code_change(2, cur, [])
+    assert st == cur
+    {:ok, st1} = Polianka.Root.Server.code_change(1, cur |> Map.from_struct() |> Map.drop([:held, :vsn]) |> Map.put(:vsn, 1), [])
+    assert %Polianka.Root.Server.State{vsn: 2, held: []} = st1
+  end
+
+  test "Actions.Server: the captured release state keeps every key, a bare state gains the defaults" do
+    cur = state("actions_server_v2.term")
+    assert {:ok, st} = Polianka.Actions.Server.code_change(2, cur, [])
+    for k <- Map.keys(cur) -- [:deps], do: assert(st[k] == cur[k])
+    assert {:ok, bare} = Polianka.Actions.Server.code_change(1, %{deps: cur.deps}, [])
+    for k <- [:runs, :queued, :cards, :tasks, :held], do: assert(Map.has_key?(bare, k))
+  end
+
+  test "Core.ToolHandler: the captured release state has no code_change to run and its keys are still the ones the module reads" do
+    cur = state("core_tool_handler_v1.term")
+    assert is_map(cur)
+    # `use GenServer` supplies the default code_change/3, which returns the state unchanged
+    Code.ensure_loaded!(Polianka.Core.ToolHandler)
+    assert function_exported?(Polianka.Core.ToolHandler, :code_change, 3)
+    PoliankaWeb.Fixtures.start_core()
+    dir = PoliankaWeb.Fixtures.tmp_dir!("old_th")
+    {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(dir, "core.db"), name: :old_th_store, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: :old_th_store)
+    pid = start_supervised!({Polianka.Core.ToolHandler, name: :old_th, store: :old_th_store, checkpoint: false})
+    live = :sys.get_state(pid)
+    assert Enum.sort(Map.keys(live)) == Enum.sort(Map.keys(cur))
+  end
 end

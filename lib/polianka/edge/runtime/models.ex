@@ -48,7 +48,7 @@ defmodule Polianka.Edge.Runtime.Models do
           Runtime.update(st, s["id"], %{"thinking" => level})
         end)
       File.mkdir_p!(st.root)
-      File.write!(marker, "effort_migration_v1\n")
+      Polianka.Persist.write_plain!(marker, "effort_migration_v1\n")
       st
     end
   end
@@ -63,7 +63,7 @@ defmodule Polianka.Edge.Runtime.Models do
       MapSet.new()
     else
       File.mkdir_p!(st.root)
-      File.write!(marker, "effort_migration_v2\n")
+      Polianka.Persist.write_plain!(marker, "effort_migration_v2\n")
       for({id, %{"thinking" => "off"}} <- st.sessions, into: MapSet.new(), do: id)
     end
   end
@@ -113,7 +113,7 @@ defmodule Polianka.Edge.Runtime.Models do
          new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
          true <- new != bin do
       if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
-      File.write!(path, new)
+      Polianka.Persist.write_plain!(path, new)
     end
 
     :ok

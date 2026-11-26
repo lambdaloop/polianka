@@ -8,13 +8,15 @@ defmodule Polianka.Root.Server do
   (topic, presence, autonomy, actions, tv, models line). Every change is saved to
   `<dir>/root.json` by a writer process (`Polianka.Persist.Latest`): the call path encodes and
   queues the bytes, and newer saves replace a pending one, so a slow disk never holds a call.
-  A crash loses at most the last write, not the calls: on start, batches that were in flight (sent,
-  never confirmed) go back to pending and are sent again, once. A clean stop waits for the write.
+  A crash loses at most the last write, not the calls: on start, batches that were sent but not yet accepted
+  are handed to the command queue again under the same id (it sends each once), the rest wait for a turn.
+  A clean stop waits for the write.
   `persist/1` is the barrier for tests that read the file.
 
-  No long work in the loop: deliveries run in tasks under `Polianka.Tasks` with a timeout
-  (`:deliver_ms`, default 5 s); the result comes back as a message. Timers: the group window
-  (`MgrQueue.next_due`), the redelivery sweep + overdue obligations + stale-release tick every
+  No long work in the loop: manager batches are commands in the topic's `Commands.Queue` (retry, dead and
+  expiry live there), other deliveries run in tasks under `Polianka.Tasks` with a timeout (`:deliver_ms`,
+  default 5 s), and the root view is built in a task. Calls and sweeps are timed (SlowLog `:root_call`, 100 ms). Timers: the group window
+  (`MgrQueue.next_due`), the proposal sweep + overdue obligations + stale-release tick every
   `:sweep_ms` (default 60 s), and a retry 5 s after a failed or not-ready flush.
 
   Options: `:topic` (required), `:dir` (state dir, required), `:root_sid` (the manager's session id),
@@ -22,7 +24,7 @@ defmodule Polianka.Root.Server do
   `:ready` (`fn -> bool`, pi bound / not on hold), `:subscribe` (`fn sid -> {:ok, pid} | _`: subscribe
   this process to the manager session's events, `{:session_event, sid, ev}`), `:idle` (`fn -> bool`,
   the manager session has no turn running and no queued follow-up), `:confirm_on_send` (default false;
-  true confirms a batch as soon as the session accepted it), `:group_wait_ms`, `:redeliver_ms`,
+  true confirms a batch as soon as the session accepted it), `:group_wait_ms`,
   `:deliver_ms`, `:sweep_ms`, `:now` (`fn -> ms`), `:handler` (`fn route -> any` for ask routes owned
   by other runtimes), `:release` (`%{mine, live: fn -> sha, auto: bool, relaunch: fn sha -> any}`).
 
@@ -32,7 +34,7 @@ defmodule Polianka.Root.Server do
   @vsn 2
 
   alias Polianka.Persist.Latest
-  alias Polianka.Root.{AskRouting, MgrCmd, MgrQueue, Obligations, Stale, Wakes}
+  alias Polianka.Root.{AskRouting, MgrCmd, MgrQueue, Obligations, Stale, Timed, Wakes}
   alias Polianka.Wake.{AutoResume, Items}
 
   @call_ms 2_000
@@ -134,11 +136,12 @@ defmodule Polianka.Root.Server do
     File.mkdir_p!(dir)
     # a previous incarnation's writer may still be writing root.json (it outlives a killed owner)
     _ = Latest.settle(Path.join(dir, "root.json"))
-    saved = load(Path.join(dir, "root.json"))
+    saved = Polianka.Persist.get(:root_state, Path.join(dir, "root.json"))
 
     q = MgrCmd.load_queue(opts, saved, @group_wait_ms)
 
     st = initial_state(st0, saved, q)
+    st = %{st | tasks: MgrCmd.open_tasks(q, st.tasks)}
 
     if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
     st = if saved != %{}, do: recovery(st, saved["clean"] == true), else: st
@@ -157,7 +160,7 @@ defmodule Polianka.Root.Server do
       topic: Keyword.fetch!(opts, :topic),
       root_sid: opts[:root_sid] || saved["root_sid"],
       file: Path.join(dir, "root.json"),
-      wr: Latest.new(Path.join(dir, "root.json"), Keyword.fetch!(opts, :topic)),
+      wr: Latest.new(Path.join(dir, "root.json"), Keyword.fetch!(opts, :topic), :root_state),
       q: q,
       wakes: saved["wakes"] || [],
       obl: Map.merge(%{"waits" => %{}, "needs" => %{}, "msgs" => [], "nudged" => %{}}, saved["obligations"] || %{}),
@@ -284,7 +287,7 @@ defmodule Polianka.Root.Server do
     st = save(%{st | view: Map.merge(st.view, m)})
     {:reply, :ok, late_conversion(st, old, st.view["presence"])}
   end
-  def handle_call({:root_view, children}, _f, st), do: {:reply, view(st, children), st}
+  def handle_call({:root_view, children}, from, st), do: (Timed.view_async(from, fn -> view(st, children) end, &run_task/1); {:noreply, st})
 
   def handle_call({:answer, ask, text, ans, ctx}, _f, st) do
     ask = if ask["session"] in [nil, ""], do: Map.put(ask, "session", st.root_sid), else: ask
@@ -345,19 +348,7 @@ defmodule Polianka.Root.Server do
     {:noreply, st}
   end
 
-  def handle_info(:sweep, st) do
-    follow_events(st)
-    st = st |> schedule_sweep() |> subscribe()
-    t = now(st)
-    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"] and not MgrCmd.enabled?(st.topic)))
-    st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
-    st = overdue(st)
-    st = proposal_sweep(st)
-    st = stale_tick(st)
-    st = late_sweep(st)
-    {_, st} = do_flush(st, false)
-    {:noreply, st}
-  end
+  def handle_info(:sweep, st), do: {:noreply, Timed.call(:sweep, fn -> sweep(st) end)}
 
   # a delivery task finished
   def handle_info({ref, res}, st) when is_reference(ref) and is_map_key(st.tasks, ref) do
@@ -545,8 +536,8 @@ defmodule Polianka.Root.Server do
         end
 
       {{:batch, id}, err} ->
-        Logger.warning("root #{st.topic}: manager message send failed (#{inspect(err, limit: 5)}); kept")
-        retry(unsend(st, id))
+        # the command log gave up (dead or expired): the items are pending again and go out once more with a notice line
+        st |> notice_line("manager message not delivered (#{inspect(err, limit: 5)}); kept") |> unsend(id) |> retry()
 
       {{:resume, sid}, r} ->
         if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}"), else: st
@@ -585,9 +576,9 @@ defmodule Polianka.Root.Server do
   defp unsend_accepted(st), do: st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
 
   defp submit_batch(st, id, text) do
-    case MgrCmd.submit(st.topic, st.root_sid, id, text, st.o[:deliver] || {__MODULE__, :no_deliver, []}) do
+    case MgrCmd.submit(st.topic, st.root_sid, id, text, st.o[:deliver] || {__MODULE__, :no_deliver, []}, st.o[:deliver_ms] || 5_000) do
       :ok -> %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}
-      _ -> deliver_async(st, {:batch, id}, st.root_sid, text, "follow_up")
+      _ -> st |> notice_line("manager batch #{id} could not be queued; kept") |> unsend(id) |> retry()
     end
   end
 
@@ -601,8 +592,6 @@ defmodule Polianka.Root.Server do
   end
 
   defp subscribe(st), do: st
-
-  defp in_task?(st, id), do: Enum.any?(st.tasks, fn {_, {_, w}} -> w == {:batch, id} end)
 
   defp arm(st) do
     if st.flush_t, do: Process.cancel_timer(st.flush_t)
@@ -855,12 +844,8 @@ defmodule Polianka.Root.Server do
     }
 
     # encode here (cheap), write off the call path: a newer save replaces a pending one
-    w = st.wr || Latest.new(st.file, st.topic)
+    w = st.wr || Latest.new(st.file, st.topic, :root_state)
     %{st | wr: Latest.put(w, JSON.encode!(data))}
-  end
-
-  defp load(file) do
-    with {:ok, b} <- File.read(file), {:ok, m} when is_map(m) <- JSON.decode(b), do: m, else: (_ -> %{})
   end
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
@@ -893,6 +878,17 @@ defmodule Polianka.Root.Server do
     end
   end
 
+
+  defp sweep(st) do
+    follow_events(st)
+    st = st |> schedule_sweep() |> subscribe()
+    st = overdue(st)
+    st = proposal_sweep(st)
+    st = stale_tick(st)
+    st = late_sweep(st)
+    {_, st} = do_flush(st, false)
+    st
+  end
 
   defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
   defp safe(f), do: (try do f.() catch _, _ -> nil end)
@@ -937,44 +933,44 @@ defmodule Polianka.Root.Server do
     end
   end
 
+  @doc "pure: fold committed events into the obligations store"
+  def obl_from_events(obl, root, evs, now), do: Enum.reduce(evs, obl, &obl_event(&1, &2, root, now))
 
-  @doc false
-  # pure: fold committed events into the obligations store
-  def obl_from_events(obl, root, evs, now) do
-    Enum.reduce(evs, obl, fn ev, obl ->
-      p = ev["payload"] || %{}
-      case {ev["type"], is_binary(p["from"]), is_list(p["waiting_on"])} do
-        {"input.received", true, _} ->
-          cond do
-            p["node"] == root and p["from"] != root and p["reason"] in [nil, "message", "blocked"] ->
-              Obligations.note_message(obl, p["from"], to_string(p["text"] || ""), now)
-            p["from"] == root and is_binary(p["node"]) and p["node"] != root ->
-              obl |> Obligations.answered(p["node"]) |> Obligations.unwait(p["node"], root) |> Obligations.unwait(p["node"], "manager")
-            true -> obl
-          end
-        {"session.status", _, true} ->
-          sid = p["node"] || ev["node"]
-          ids = Enum.flat_map(p["waiting_on"], fn
-            t when is_binary(t) -> [t]
-            %{"id" => t} when is_binary(t) -> [t]
-            %{"session" => t} when is_binary(t) -> [t]
-            _ -> []
-          end)
-          if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
-        {t, _, _} when t in ["session.stopped", "session.completed", "session.archived"] ->
-          sid = p["node"] || ev["node"]
-          if is_binary(sid), do: Obligations.forget(obl, sid), else: obl
-        _ -> obl
-      end
-    end)
+  defp obl_event(%Polianka.Boundary.Event{payload: %Polianka.Boundary.Events.InputReceived{from: from} = p, type: "input.received"}, obl, root, now) when is_binary(from) do
+    cond do
+      p.node == root and from != root and p.reason in [nil, "message", "blocked"] ->
+        Obligations.note_message(obl, from, to_string(p.text || ""), now)
+      from == root and is_binary(p.node) and p.node != root ->
+        obl |> Obligations.answered(p.node) |> Obligations.unwait(p.node, root) |> Obligations.unwait(p.node, "manager")
+      true ->
+        obl
+    end
   end
+
+  defp obl_event(%Polianka.Boundary.Event{payload: %Polianka.Boundary.Events.SessionStatus{waiting_on: w} = p, extra: x}, obl, _root, now) when is_list(w) do
+    ids = Enum.flat_map(w, fn
+      t when is_binary(t) -> [t]
+      %{"id" => t} when is_binary(t) -> [t]
+      %{"session" => t} when is_binary(t) -> [t]
+      _ -> []
+    end)
+    sid = p.node || x["node"]
+    if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
+  end
+
+  defp obl_event(%Polianka.Boundary.Event{type: t, payload: p, extra: x}, obl, _root, _now) when t in ["session.stopped", "session.completed", "session.archived"] do
+    sid = (is_map(p) && p["node"]) || x["node"]
+    if is_binary(sid), do: Obligations.forget(obl, sid), else: obl
+  end
+
+  defp obl_event(_, obl, _root, _now), do: obl
 
   @doc false
   # R8: committed ledger.appended events become ledger lines (fed to the manager prompt card)
   def ledger_from_events(lines, evs) do
     new =
       Enum.flat_map(evs, fn ev ->
-        case {ev["type"], ev["payload"]} do
+        case {ev.type, ev.payload} do
           {"ledger.appended", %{"kind" => "entry", "entry" => %{"id" => _} = e}} -> [Map.put(e, "kind", "entry")]
           {"ledger.appended", %{"kind" => "status", "status" => %{"target" => _} = s}} -> [Map.put(s, "kind", "status")]
           _ -> []
@@ -986,7 +982,7 @@ defmodule Polianka.Root.Server do
   # R22 (root.ts notifyOverride): Lili superseded an assumption -> tell the session that made it
   defp notify_overrides(st, old, evs) do
     Enum.reduce(evs, st, fn
-      %{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
+      %Polianka.Boundary.Event{type: "ledger.appended", payload: %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
         case Enum.find(old, &(&1["id"] == lid and &1["type"] == "assumption")) do
           nil -> st
           # a steer: the change reaches the session at its next step, not after its turn (Lili 11-23)

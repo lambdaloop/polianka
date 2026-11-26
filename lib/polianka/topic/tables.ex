@@ -58,8 +58,23 @@ defmodule Polianka.Topic.Tables do
   catch
     :exit, {:noproc, _} ->
       # hot-loaded node: the owner is not in the tree yet, start it once
-      _ = Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})
-      GenServer.call(__MODULE__, msg, @call_timeout)
+      start_owner()
+      retry(msg)
+
+    :exit, reason ->
+      raise "topic tables unavailable: #{inspect(reason)}"
+  end
+
+  defp retry(msg) do
+    GenServer.call(__MODULE__, msg, @call_timeout)
+  catch
+    :exit, reason -> raise "topic tables unavailable: #{inspect(reason)}"
+  end
+
+  defp start_owner do
+    Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})
+  catch
+    :exit, _ -> :ignore
   end
 
   # ---- writes (Topic.Server) ----
@@ -133,7 +148,7 @@ defmodule Polianka.Topic.Tables do
   @doc "`{:ok, rows}` of `table` matching an ETS match-spec guard list on the row (`$1`), or `:miss`."
   def select(topic, table, guards) do
     with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, safe(fn -> :ets.select(tid, [{{{table, :_}, :"$1"}, guards, [:"$1"]}]) end, [])}
+      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{table, :_}, :"$1"}, guards, [:"$1"]}]) end, []) end)}
     else
       _ -> :miss
     end
@@ -141,10 +156,17 @@ defmodule Polianka.Topic.Tables do
 
   defp read(topic, name) do
     with true <- ready?(topic), tid when tid != nil <- tab(topic) do
-      {:ok, safe(fn -> :ets.select(tid, [{{{name, :_}, :"$1"}, [], [:"$1"]}]) end, [])}
+      {:ok, stable(topic, fn -> safe(fn -> :ets.select(tid, [{{{name, :_}, :"$1"}, [], [:"$1"]}]) end, []) end)}
     else
       _ -> :miss
     end
+  end
+
+  # A multi-key read is torn if a write lands mid-select: re-read while the table seq moves (bounded).
+  defp stable(topic, f, tries \\ 3) do
+    s = seq(topic)
+    r = f.()
+    if tries > 1 and seq(topic) != s, do: stable(topic, f, tries - 1), else: r
   end
 
   defp lookup(tid, key), do: safe(fn -> (case :ets.lookup(tid, key) do [{_, r}] -> {:ok, r}; [] -> {:ok, nil} end) end, :miss)

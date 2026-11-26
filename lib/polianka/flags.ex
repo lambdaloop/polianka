@@ -16,7 +16,6 @@ defmodule Polianka.Flags do
   # [{flag, %{default: bool, owner_step: "NN", remove_by: ~D[...]}}]; later steps add entries here
   # :compaction off = dry run (logs what the storage compaction would delete); on = applies it
   @flags [
-    parse_strict: %{default: false, owner_step: "04", remove_by: ~D[2026-12-31]},
     compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     # :status_dedupe on = EventStore skips a session.status equal to the node's previous status (step 22)
     # :payload_zstd on = EventStore stores payloads over 1 KB as zstd blobs, column enc = 'z' (step 22)
@@ -25,9 +24,8 @@ defmodule Polianka.Flags do
     runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
-    # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
     # :command_log on = commands are delivered by Commands.Dispatch with retry (off = today's single attempt)
-    command_log: %{default: false, owner_step: "06", remove_by: ~D[2027-02-28]},
+    command_log: %{default: true, owner_step: "06", remove_by: ~D[2027-02-28]},
     # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
     message_status: %{default: false, owner_step: "07", remove_by: ~D[2027-01-31]},
     # :topic_edge on = a topic's commands run in its own Edge.TopicEdge serializer (step 10)
@@ -35,10 +33,13 @@ defmodule Polianka.Flags do
     # :session_table on = the runtime mirrors every session row put into Edge.SessionTable and checks parity (step 10)
     session_table: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     # :read_tables on = Topic.Server mirrors its projection rows into Topic.Tables (shadow, step 11)
-    read_tables: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
+    read_tables: %{default: true, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)
-    ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
-    access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
+    ets_reads: %{default: true, owner_step: "11", remove_by: ~D[2027-02-28]},
+    # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]},
+    # :live_tools on = tool_start/exec/done reach the session page as live frames before the durable commit (I11)
+    live_tools: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

@@ -86,10 +86,10 @@ defmodule PoliankaWeb.HostApiController do
   defp write_eval(topic, run_id, b) do
     d = Path.join([Polianka.Config.get(:data_dir), "evals", topic, run_id])
     File.mkdir_p!(d)
-    File.write!(Path.join(d, "report.md"), b["report_md"] || "")
-    File.write!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
+    Polianka.Persist.write_plain!(Path.join(d, "report.md"), b["report_md"] || "")
+    Polianka.Persist.write_plain!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
     extra = %{"feature" => b["feature"], "uploaded_at" => DateTime.to_iso8601(DateTime.utc_now())}
-    File.write!(Path.join(d, "meta.json"), JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra)))
+    Polianka.Persist.write_plain!(Path.join(d, "meta.json"), JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra)))
     %{"ok" => true, "path" => "evals/#{topic}/#{run_id}"}
   end
 

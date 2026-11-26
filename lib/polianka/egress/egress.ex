@@ -22,7 +22,7 @@ defmodule Polianka.Egress do
     * `:port` - in-sandbox forwarder port (default #{18_080}).
     * `:allow_private` - in `:allowlist` mode, allow listed names that resolve
       to loopback/private addresses (default false; IP-literal entries always allowed).
-    * `:grants` - standing grants (`:topic` scope), see `grant/2`.
+    * `:grants` - standing grants (`:topic` scope), see `Polianka.Egress.Listener.grant/2`.
   """
 
   alias Polianka.Egress.{Listener, Policy}
@@ -58,18 +58,6 @@ defmodule Polianka.Egress do
       DynamicSupervisor.start_child(sup, {Listener, Map.merge(opts, %{sock: sock, policy: policy})})
     end
   end
-
-  @doc """
-  Grant a session extra egress. `session` is the session id (or listener pid).
-  `g`: `:id`, `:host` (exact or `"*.suffix"`), `:port` (443), `:scope`
-  (`:once` | `:topic`), `:ttl_ms` (once 10 min, topic 24 h), `:max_conns`
-  (once 1, topic unlimited). Expired or used-up grants vanish.
-  Standing `:topic` grants can also be given at start as `policy.grants`.
-
-  Nothing in production calls this while `:egress` is off (the default): a session's egress
-  hosts are its declared `egress` policy, passed to `start_session/1` as `policy.grants`.
-  """
-  def grant(session, g), do: with_listener(session, &Listener.grant(&1, g))
 
   @doc "Remove a grant by id."
   def revoke(session, id), do: with_listener(session, &Listener.revoke(&1, id))

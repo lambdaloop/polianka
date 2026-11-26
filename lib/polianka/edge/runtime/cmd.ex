@@ -209,7 +209,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
         r =
           Enum.reduce_while(files, :ok, fn f, :ok ->
             dest = Path.join(root, f["path"])
-            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- File.write(dest, f["text"]), do: {:cont, :ok}, else: (e -> {:halt, e})
+            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- Polianka.Persist.write_plain(dest, f["text"]),
+                 do: {:cont, :ok}, else: (e -> {:halt, e})
           end)
         case r do
           :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}

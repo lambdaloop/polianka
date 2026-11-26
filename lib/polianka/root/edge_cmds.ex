@@ -125,7 +125,7 @@ defmodule Polianka.Root.EdgeCmds do
         a["base_hash"] in [nil, ""] and r.buf != nil -> {:error, "conflict: current_hash #{r.hash}"}
         true ->
           File.mkdir_p!(Path.dirname(r.file))
-          File.write!(r.file, text)
+          Polianka.Persist.write_plain!(r.file, text)
           new = hash(text)
           node = node_of(c, ctx)
           doc = a["doc"]
@@ -158,7 +158,7 @@ defmodule Polianka.Root.EdgeCmds do
   defp patch_task_json(task_md, text) do
     tj = Path.join(Path.dirname(task_md), "task.json")
     with {:ok, b} <- File.read(tj), {:ok, j} when is_map(j) <- JSON.decode(b) do
-      File.write(tj, JSON.encode!(Map.merge(j, %{"task" => text, "edited_at" => DateTime.utc_now() |> DateTime.to_iso8601()})))
+      Polianka.Persist.write_plain(tj, JSON.encode!(Map.merge(j, %{"task" => text, "edited_at" => DateTime.utc_now() |> DateTime.to_iso8601()})))
     end
   end
 

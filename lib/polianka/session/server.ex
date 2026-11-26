@@ -35,6 +35,7 @@ defmodule Polianka.Session.Server do
   """
   @behaviour :gen_statem
   require Logger
+  alias Polianka.Boundary.JcodeFrame
   alias Polianka.{Fs, Guard, Metrics}
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
@@ -80,7 +81,7 @@ defmodule Polianka.Session.Server do
   def child_spec(opts),
     do: %{id: :server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
 
-  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, [])
+  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, hibernate_after: Polianka.Config.get(:hibernate_after_ms))
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
@@ -238,7 +239,7 @@ defmodule Polianka.Session.Server do
         tmp = f <> ".tmp"
         Fs.write!(tmp, t)
         File.chmod(tmp, 0o600)
-        File.rename!(tmp, f)
+        Polianka.Persist.rename!(tmp, f)
         t
     end
   end
@@ -665,9 +666,9 @@ defmodule Polianka.Session.Server do
   def handle_event(:cast, {:jcall_drop, ref}, _st, d),
     do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
 
-  def handle_event(:info, {:jcode, _conn, %{"reply_to" => rid} = ev}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{extra: %{"reply_to" => rid}} = f}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
     {{pid, ref}, rest} = Map.pop(d.jcalls, rid)
-    send(pid, {:jcall_reply, ref, ev})
+    send(pid, {:jcall_reply, ref, JcodeFrame.to_map(f)})
     {:keep_state, %{d | jcalls: rest}}
   end
 
@@ -699,7 +700,7 @@ defmodule Polianka.Session.Server do
 
   # jcode refused our send_message because it is mid-turn (a turn it started itself that we did
   # not see yet): the message goes back to the head of the queue, never fails the caller or the turn
-  def handle_event(:info, {:jcode, _conn, %{"ev" => "error", "reply_to" => rid, "message" => @busy_reply}}, st, d) when rid != nil do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{ev: "error", extra: %{"reply_to" => rid, "message" => @busy_reply}}}, st, d) when rid != nil do
     busy_rejected(rid, st, d)
   end
 
@@ -708,7 +709,8 @@ defmodule Polianka.Session.Server do
   end
   def handle_event(:info, :busy_retry, _st, _d), do: :keep_state_and_data
 
-  def handle_event(:info, {:jcode, _conn, ev}, st, d) do
+  def handle_event(:info, {:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
+    ev = JcodeFrame.to_map(frame)
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
     d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
     case frame(ev, st, d) do
@@ -716,7 +718,6 @@ defmodule Polianka.Session.Server do
       {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
     end
   end
-
 
   # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame
@@ -1348,7 +1349,6 @@ defmodule Polianka.Session.Server do
     end
     after_turn(d)
   end
-
 
   defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
     bg = if ev["done"] == true, do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
@@ -2342,14 +2342,14 @@ defmodule Polianka.Session.Server do
   end
 
   # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
-  defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
+  defp publish(d, ev), do: d |> Polianka.Session.LiveTool.cast(ev) |> publish_durable(ev)
+  defp publish_durable(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
 
-  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row with its intent;
-  # a frame without "input" (old daemon) is not published
-  defp publish(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
+  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row (no "input": not published)
+  defp publish_durable(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
     do: do_publish(d, Map.put_new(ev, "id", "#{d.jsid}:tool_exec:#{c}"), "tool_exec")
 
-  defp publish(d, _), do: d
+  defp publish_durable(d, _), do: d
 
   defp do_publish(d, ev, kind) do
     pid = d.link && GenServer.whereis(d.link)
@@ -2482,7 +2482,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp read_json(f), do: with({:ok, b} <- Fs.read(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil))
+  defp read_json(f), do: (case Polianka.Persist.get(:session_state, f) do m when m == %{} -> nil; m -> m end)
 
   # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
   # edge.db is the outbox now).
@@ -2502,13 +2502,11 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # Only on state transitions (connect, send, follow-up, turn end), never
-  # per streamed event. Unique temp + fsync + rename: two writers never share
-  # a temp file and a crash never leaves a torn file. R9: the directory is
-  # fsynced too (bounded at 2s) so the rename survives a power loss; in flight
-  # inputs depend on it.
+  # Only on state transitions (connect, send, follow-up, turn end), never per streamed event.
+  # Persist :session_state is :sync: committed in edge_state.db before this returns (in flight
+  # inputs and the command dedupe set depend on it).
   defp write_state(d, state \\ nil) do
-    data = JSON.encode!(%{
+    data = %{
       id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
       bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
       cost: cost_state(Map.get(d, :turn)),
@@ -2516,25 +2514,11 @@ defmodule Polianka.Session.Server do
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
       seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked),
       relaunch: Map.get(d, :relaunch)
-    })
-    f = state_file(d)
-    tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
-    with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- Fs.rename(tmp, f) do
-      sync_dir(Path.dirname(f))
-      :ok
-    else
-      e -> File.rm(tmp); Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
+    }
+    case Polianka.Persist.put(:session_state, state_file(d), data) do
+      :ok -> :ok
+      e -> Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
     end
-  end
-
-  defp sync_dir(dir) do
-    t = Task.async(fn -> Polianka.EventStore.Fsync.sync_dir(dir) end)
-    case Task.yield(t, 2_000) || Task.shutdown(t, :brutal_kill) do
-      nil -> Logger.warning("state dir fsync timed out: #{dir}")
-      _ -> :ok
-    end
-  catch
-    _, _ -> :ok
   end
 
   # running cost and served model, persisted so a restart does not reset them to $0 / unknown

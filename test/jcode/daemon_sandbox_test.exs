@@ -85,7 +85,8 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
   test "input: access maps to writes, network off leaves host net unless egress is on and available",
        %{dir: dir} do
     i = sb(dir)
-    assert i.access["write"] == ["w"]
+    # the access record resolves a relative write entry against the session cwd
+    assert i.access["write"] == [Path.join(dir, "repo/w")]
     assert Path.join(dir, "home") in i.host_rw and Path.join(dir, "run") in i.host_rw
     refute Map.has_key?(i, :net_args)
 

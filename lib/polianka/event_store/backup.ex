@@ -191,7 +191,7 @@ defmodule Polianka.EventStore.Backup do
   def extract(file, dest) do
     with {:ok, bin} <- File.read(file),
          {:ok, raw} <- safe_unzstd(bin),
-         do: File.write(dest, raw)
+         do: Polianka.Persist.write_plain(dest, raw)
   end
 
   defp safe_unzstd(bin) do
@@ -241,12 +241,19 @@ defmodule Polianka.EventStore.Backup do
     File.rm(b.tmp)
 
     case File.stat(b.final) do
-      {:ok, %{size: bytes}} -> finish(st, b, bytes)
+      {:ok, %{size: bytes}} -> edge_state_copy(b.final); finish(st, b, bytes)
       e -> fail(st, b, e)
     end
   end
 
   def verified(%{backup: b} = st, e), do: fail(st, b, e)
+
+  # edge_state.db (Persist) rides along with every core.db snapshot as `<backups dir>/edge_state.db` (overwritten).
+  defp edge_state_copy(final) do
+    Polianka.Persist.Db.snapshot(Path.join(Path.dirname(final), "edge_state.db"))
+  catch
+    _, _ -> :ok
+  end
 
   defp finish(st, b, bytes) do
     ms = EventStore.now_ms() - b.t0
@@ -340,7 +347,7 @@ defmodule Polianka.EventStore.Backup do
   def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1) do
     all = copies(dir)
     {good, bad} = Enum.split_with(all, &valid.(Path.join(dir, &1.file)))
-    Enum.each(bad, &File.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
+    Enum.each(bad, &Polianka.Persist.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
     keep = keep(good, now)
     drop = for c <- good, c.file not in keep, do: c.file
     Enum.each(drop, &File.rm(Path.join(dir, &1)))
