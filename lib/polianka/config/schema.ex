@@ -185,10 +185,21 @@ defmodule Polianka.Config.Schema do
     key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
     key(:thread_model, :string, "claude-haiku-5-5", :models, [:global, :user], "model for thread titles, descriptions and thinking summaries"),
+    key(:default_session_model, :string, "claude/claude-haiku-5-5", :models, [:global, :user], "model of a session started without one (provider/id, Haiku 5.5 xhigh)"),
+    key(:model_prices, :map, %{
+      "claude-opus-5-5" => [4, 20, 0.2], "claude-fable-5-2" => [8, 40, 0.2], "claude-fable-5-1" => [10, 50, 0.25], "claude-fable-5" => [10, 50, 1],
+      "claude-opus-5" => [5, 25, 0.5], "claude-opus-4-8" => [5, 25, 0.5], "claude-opus-4-7" => [5, 25, 0.5], "claude-opus-4-6" => [5, 25, 0.5],
+      "claude-opus-4-5" => [5, 25, 0.5], "claude-sonnet-5-5" => [2, 10, 0.1], "claude-sonnet-5" => [2, 10, 0.2], "claude-sonnet-4-6" => [3, 15, 0.3],
+      "claude-sonnet-4-5" => [3, 15, 0.3], "claude-sonnet-4-20250514" => [3, 15, 0.3], "claude-haiku-5-5" => [0.1, 0.5, 0.01],
+      "claude-haiku-4-5" => [1, 5, 0.1], "gpt-6.1-sol" => [2, 10, 0.1], "gpt-6-astra" => [10, 50, 1], "gpt-5.5" => [5, 30, 0.5],
+      "gpt-5.4" => [2.5, 15, 0.25], "gpt-5.4-mini" => [0.75, 4.5, 0.075], "gpt-5.4-nano" => [0.2, 1.25, 0.02], "gpt-5.3-codex" => [1.75, 14, 0.175],
+      "gpt-5.2" => [1.75, 14, 0.175], "gpt-5.2-codex" => [1.75, 14, 0.175], "gpt-5.1" => [1.25, 10, 0.125], "gpt-5.1-codex" => [1.25, 10, 0.125],
+      "gpt-5" => [1.25, 10, 0.125], "gpt-5-mini" => [0.25, 2, 0.025], "gpt-5-nano" => [0.05, 0.4, 0.005]
+    }, :models, [:global, :user], "list price [input, output, cache_read] in dollars per million tokens, by model id (jcode's pricing.rs)"),
     key(:model_catalog, :list, [
-      %{provider: "anthropic", id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
-      %{provider: "openai", id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: 0.0}}
-    ], :models, [:global, :user], "sub-call model catalog with list prices in dollars per million tokens"),
+      %{provider: "anthropic", id: "claude-haiku-5-5"},
+      %{provider: "openai", id: "gpt-5-mini"}
+    ], :models, [:global, :user], "sub-call models (provider and id), priced from model_prices"),
     key(:switch_connect_wait_ms, :ms, 15_000, :timeouts, [:global, :user], "switch connect wait ms"),
     key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
     key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user], "tool deadline ms"),
