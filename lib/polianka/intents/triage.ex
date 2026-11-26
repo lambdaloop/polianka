@@ -100,43 +100,47 @@ defmodule Polianka.Intents.Triage do
       owner = owner_of.(i["node"])
       who = (owner && owner["name"]) || i["node"] || "?"
       {kind, reason} = triage(i, owner, now_ms)
-      why = %{"summary" => "#{kind}: #{reason}", "by" => "rule", "rule" => "recovery:#{kind}"}
-
-      ev =
-        {"intent.completed", i["node"],
-         %{
-           "intent" => i["id"],
-           "outcome" => "unknown",
-           "verdict" => "unknown",
-           "by" => "recovery",
-           "note" => "#{kind}: #{reason}",
-           "why" => why,
-           "extracted" => %{}
-         }}
-
-      acc = %{acc | events: acc.events ++ [ev]}
-      summary = trunc(to_string(details(i)["summary"] || cmd(i)), 120)
-
-      case kind do
-        :auto ->
-          %{
-            acc
-            | closed:
-                acc.closed ++ ["#{who}: #{i["action"]} \"#{trunc(cmd(i) |> default(summary), 60)}\" closed (#{reason})"]
-          }
-
-        :owner ->
-          %{
-            acc
-            | handed: acc.handed ++ ["#{who}: #{i["action"]} (#{summary})"],
-              wakes: Map.update(acc.wakes, i["node"], settle_text(i, who), &(&1 <> "\n\n" <> settle_text(i, who)))
-          }
-
-        :manager ->
-          %{acc | for_manager: acc.for_manager ++ [settle_text(i, who, true)]}
-      end
+      acc = %{acc | events: acc.events ++ [recovery_event(i, kind, reason)]}
+      settle(kind, i, who, reason, acc)
     end)
   end
+
+  # the `intent.completed` event that closes an open intent with verdict unknown, by recovery
+  defp recovery_event(i, kind, reason) do
+    why = %{"summary" => "#{kind}: #{reason}", "by" => "rule", "rule" => "recovery:#{kind}"}
+
+    {"intent.completed", i["node"],
+     %{
+       "intent" => i["id"],
+       "outcome" => "unknown",
+       "verdict" => "unknown",
+       "by" => "recovery",
+       "note" => "#{kind}: #{reason}",
+       "why" => why,
+       "extracted" => %{}
+     }}
+  end
+
+  defp settle(:auto, i, who, reason, acc) do
+    summary = trunc(to_string(details(i)["summary"] || cmd(i)), 120)
+
+    %{
+      acc
+      | closed: acc.closed ++ ["#{who}: #{i["action"]} \"#{trunc(cmd(i) |> default(summary), 60)}\" closed (#{reason})"]
+    }
+  end
+
+  defp settle(:owner, i, who, _reason, acc) do
+    summary = trunc(to_string(details(i)["summary"] || cmd(i)), 120)
+
+    %{
+      acc
+      | handed: acc.handed ++ ["#{who}: #{i["action"]} (#{summary})"],
+        wakes: Map.update(acc.wakes, i["node"], settle_text(i, who), &(&1 <> "\n\n" <> settle_text(i, who)))
+    }
+  end
+
+  defp settle(:manager, i, who, _reason, acc), do: %{acc | for_manager: acc.for_manager ++ [settle_text(i, who, true)]}
 
   @doc """
   B85: what a restart does with a session. `:none` for finished / Lili-stopped ones (no Retry
