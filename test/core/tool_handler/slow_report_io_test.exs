@@ -2,7 +2,7 @@ defmodule Polianka.Core.ToolHandler.SlowReportIoTest do
   # A session's report.json sits on a slow disk. Reading it (done reports look for a hand-written
   # report.json) must not hold the shared tool handler: other sessions' calls keep being answered.
   # A named pipe stands in for the slow file: reading it blocks until a writer opens it.
-  # global :edge_core app env: not async
+  # global :test_edge_core app env: not async
   use ExUnit.Case, async: false
   alias Polianka.Core.ToolHandler
   alias Polianka.EdgeLink.Core
@@ -16,8 +16,8 @@ defmodule Polianka.Core.ToolHandler.SlowReportIoTest do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
     core = :"edge_core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :test_edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
     at = "2024-11-20T00:00:00Z"
     folder = Path.join(dir, "repo")
     File.mkdir_p!(folder)

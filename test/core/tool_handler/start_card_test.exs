@@ -16,8 +16,8 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
     core = :"edge_core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :test_edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
     hello = mk("hello", 0, "topic.hello", %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => @root, "host" => "h", "folder" => "/w", "settings" => tags[:settings] || %{}}})
     proj = Enum.reduce([hello | tags[:seed] || []], Projection.new(), &Projection.apply(&2, &1))
     {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: proj)

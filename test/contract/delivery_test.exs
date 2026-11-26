@@ -243,8 +243,8 @@ defmodule Polianka.Contract.DeliveryHubTest do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"edge_core_ct_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :test_edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
     at = "2024-11-20T00:00:00Z"
 
     hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,

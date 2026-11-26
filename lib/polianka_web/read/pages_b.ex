@@ -223,7 +223,7 @@ defmodule PoliankaWeb.Read.PagesB do
       cond do
         not (is_binary(sha) and Regex.match?(@hex, sha)) -> {:error, :not_found}
         Code.ensure_loaded?(m) and function_exported?(m, :blob, 1) -> m.blob(sha)
-        true -> Polianka.Blobs.get(sha, store: Polianka.Config.get(:blob_store))
+        true -> Polianka.Blobs.get(sha, store: Polianka.Config.get(:test_blob_store))
       end
 
     case r do

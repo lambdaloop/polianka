@@ -32,13 +32,13 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
     Application.put_env(:polianka, Polianka.Topic, topic_cfg)
     core = :edge_core_per_topic
     {:ok, _} = Core.start_link(name: core, store: @store)
-    Application.put_env(:polianka, :edge_core, core)
+    Application.put_env(:polianka, :test_edge_core, core)
     Application.put_env(:polianka, :resume_ack_ms, 300)
     :persistent_term.put({Polianka.Flags, :tools_per_topic}, %{default: true, topics: MapSet.new()})
 
     on_exit(fn ->
       :persistent_term.erase({Polianka.Flags, :tools_per_topic})
-      Application.delete_env(:polianka, :edge_core)
+      Application.delete_env(:polianka, :test_edge_core)
       Application.delete_env(:polianka, :resume_ack_ms)
       if prev,
         do: Application.put_env(:polianka, Polianka.Topic, prev),

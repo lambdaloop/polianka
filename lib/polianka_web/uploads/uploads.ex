@@ -19,7 +19,7 @@ defmodule PoliankaWeb.Uploads do
 
   def max_chunk, do: @max_chunk
   def max_bytes, do: Polianka.Config.get(:max_upload_bytes)
-  def store, do: Polianka.Config.get(:blob_store)
+  def store, do: Polianka.Config.get(:test_blob_store)
   def hex?(s), do: is_binary(s) and Regex.match?(@hex, s)
 
   @doc "Partial-upload directory (beside the blobs dir unless `:upload_dir` is configured)."

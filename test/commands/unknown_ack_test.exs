@@ -7,8 +7,8 @@ defmodule Polianka.Commands.UnknownAckTest do
   end
 
   setup do
-    Application.put_env(:polianka, :edge_core, FakeCore)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :test_edge_core, FakeCore)
+    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
   end
 
   test "G3 a command the edge reports unknown after a crash is final at once, not a 30 s timeout" do

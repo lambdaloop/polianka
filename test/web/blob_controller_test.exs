@@ -6,8 +6,8 @@ defmodule PoliankaWeb.BlobControllerTest do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blob")
     name = :blob_test_store
     start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off})
-    Application.put_env(:polianka, :blob_store, name)
-    on_exit(fn -> Application.delete_env(:polianka, :blob_store); File.rm_rf(dir) end)
+    Application.put_env(:polianka, :test_blob_store, name)
+    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store); File.rm_rf(dir) end)
     %{store: name}
   end
 
@@ -54,8 +54,8 @@ defmodule PoliankaWeb.BlobControllerTest do
     setup %{store: s} do
       core = :"blob_edge_core_#{System.unique_integer([:positive])}"
       start_supervised!({Polianka.EdgeLink.Core, name: core, store: s})
-      Application.put_env(:polianka, :edge_core, core)
-      on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+      Application.put_env(:polianka, :test_edge_core, core)
+      on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
       %{core: core}
     end
 

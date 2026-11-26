@@ -11,8 +11,8 @@ defmodule PoliankaWeb.AttachTest do
   setup do
     d = Fixtures.tmp_dir!("pe_att")
     Application.put_env(:polianka, :upload_dir, d)
-    Application.put_env(:polianka, :blob_store, Fixtures.store())
-    on_exit(fn -> Application.delete_env(:polianka, :upload_dir); Application.delete_env(:polianka, :blob_store); File.rm_rf(d) end)
+    Application.put_env(:polianka, :test_blob_store, Fixtures.store())
+    on_exit(fn -> Application.delete_env(:polianka, :upload_dir); Application.delete_env(:polianka, :test_blob_store); File.rm_rf(d) end)
     {:ok, Fixtures.seed_topic()}
   end
 
