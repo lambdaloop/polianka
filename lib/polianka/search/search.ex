@@ -21,6 +21,16 @@ defmodule Polianka.Search do
   `{:error, :unavailable}` instead of exiting the caller.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill]
+    defstruct [:db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill, task: nil, ttask: nil, subscribed: false]
+  end
+
   require Logger
 
   alias Exqlite.Sqlite3
@@ -106,20 +116,23 @@ defmodule Polianka.Search do
   @catch_up_ms 60_000
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     path = opts[:path] || Path.join(Polianka.Config.get(:data_dir) || "var/data", "search.db")
     File.mkdir_p!(Path.dirname(path))
     db = open!(path)
 
-    st = %{
+    st = %State{
       db: db,
       path: path,
       store: Keyword.get(opts, :store, EventStore),
       backfill: if(meta(db, "backfill_done") == "1", do: :done, else: :pending),
-      task: nil,
-      ttask: nil,
       transcript_ms: Keyword.get(opts, :transcript_ms, 30_000),
-      subscribed: false,
       want_sub: Keyword.get(opts, :subscribe, true),
       want_backfill: Keyword.get(opts, :backfill, true)
     }
