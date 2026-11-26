@@ -237,6 +237,36 @@ defmodule Polianka.BrokerTest do
     assert Polianka.Persist.get(:broker_request, Path.join(dir, "brX.json"))["state"] == "unknown"
   end
 
+  test "finished request rows older than the keep window are deleted on start, newer and stamp-less ones stay", ctx do
+    dir = Path.join([ctx.tmp_dir, "data", "broker"])
+    File.mkdir_p!(dir)
+    old = DateTime.utc_now() |> DateTime.add(-8 * 86_400) |> DateTime.to_iso8601()
+    fresh = DateTime.utc_now() |> DateTime.to_iso8601()
+
+    base = %{
+      "session" => "s",
+      "class" => "jobs",
+      "argv" => ["true"],
+      "cwd" => ctx.tmp_dir,
+      "paths" => [],
+      "reason" => ""
+    }
+
+    for {id, extra} <- [
+          {"old", %{"state" => "done", "settled_at" => old}},
+          {"new", %{"state" => "denied", "settled_at" => fresh}},
+          {"legacy", %{"state" => "done"}}
+        ] do
+      File.write!(Path.join(dir, id <> ".json"), JSON.encode!(Map.merge(base, Map.put(extra, "id", id))))
+    end
+
+    _ = start(ctx)
+    get = &Polianka.Persist.get(:broker_request, Path.join(dir, &1 <> ".json"))
+    assert get.("old") == nil
+    assert get.("new")["state"] == "denied"
+    assert is_binary(get.("legacy")["settled_at"])
+  end
+
   defp ev(ctx, opts \\ []) do
     me = self()
     start(ctx, Keyword.merge([emit: fn t, m -> send(me, {:ev, t, m}) end], opts))
