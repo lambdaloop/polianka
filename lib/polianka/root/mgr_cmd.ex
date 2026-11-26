@@ -1,16 +1,14 @@
 defmodule Polianka.Root.MgrCmd do
   @moduledoc """
-  Manager batches through the command log (flag `:command_log`, step 08). A flushed batch is one command
+  Manager batches through the command log (step 08). A flushed batch is one command
   `mgr:<batch_id>` (op `send`, class follow_up, target the manager session) in the topic's `Commands.Queue`, which
   sends it, retries transient errors and reports `{:cmd_result, nil, frame}` back to the Root.Server. The server
   keeps the batch in `inflight` only to know it is open: no private redelivery sweep. After a restart the open
   batches are handed to the queue again under the same id (the queue ignores an id it already holds), so the
-  manager does not get one twice. With the flag off every function here says `:fallback` / does the old thing.
+  manager does not get one twice.
   """
   alias Polianka.Commands.Queue
   alias Polianka.Root.{Batch, MgrQueue}
-
-  def enabled?(topic), do: Polianka.Flags.on?(topic, :command_log)
 
   def cmd_id(batch_id), do: "mgr:" <> batch_id
 
@@ -18,9 +16,9 @@ defmodule Polianka.Root.MgrCmd do
   def batch_id(%{"id" => "mgr:" <> id}), do: id
   def batch_id(_), do: nil
 
-  @doc "Queue batch `id`; `:ok`, or `:fallback` when the flag is off or no queue supervisor runs."
+  @doc "Queue batch `id`; `:ok`, or `:fallback` when there is no manager session or no queue supervisor."
   def submit(topic, sid, id, text, deliver) do
-    if enabled?(topic) and is_binary(sid), do: queue(topic, sid, id, text, deliver), else: :fallback
+    if is_binary(sid), do: queue(topic, sid, id, text, deliver), else: :fallback
   end
 
   defp queue(topic, sid, id, text, deliver) do
@@ -42,7 +40,7 @@ defmodule Polianka.Root.MgrCmd do
         inflight: saved["inflight"] || []
       )
 
-    if enabled?(opts[:topic]), do: resume(q, opts, saved), else: MgrQueue.start(q)
+    resume(q, opts, saved)
   end
 
   defp resume(q, opts, saved) do

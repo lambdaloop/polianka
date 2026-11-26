@@ -6,7 +6,7 @@ defmodule Polianka.Topic.Server do
   use GenServer, restart: :transient
   require Logger
 
-  alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
+  alias Polianka.Commands.{Native, Parity, Queue, Shadow}
   alias Polianka.Topic
   alias Polianka.Topic.{Ingest, TableSync, Transcript}
 
@@ -774,8 +774,7 @@ defmodule Polianka.Topic.Server do
   defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => now_iso()})
 
   # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable and async;
-  # with the command log on (flag :command_log) the topic's Commands.Queue sends and retries it, otherwise a task
-  # polls its status. Either way the answer comes back as the same :cmd_result cast.
+  # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
   defp send_native(st, c) do
     edge = st.native
     sender = Polianka.Config.get(:native_command_sender) || &Native.command/3
@@ -785,22 +784,15 @@ defmodule Polianka.Topic.Server do
     send = fn -> sender.(edge, c["id"], frame) end
     me = self()
 
-    with true <- Dispatch.enabled?(st.topic), :ok <- Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
-      :ok
-    else
-      _ ->
-        Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
-          out = try(do: Dispatch.attempt(st.topic, c, frame, send), catch: (k, e -> {:error, "native_crash: #{inspect({k, e})}"}))
-          GenServer.cast(me, {:cmd_result, nil, Map.put(Dispatch.to_result(frame, out), "id", c["id"])})
-        end)
-
-        :ok
+    case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
+      :ok -> :ok
+      other -> GenServer.cast(me, {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}})
     end
   end
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again
   defp resume_open(st) do
-    if st.native && Dispatch.enabled?(st.topic) do
+    if st.native do
       for {_, %{"status" => "sent"} = c} <- st.commands, do: send_native(st, c)
     end
 

@@ -17,7 +17,7 @@ defmodule Polianka.Root.MgrCmdTest do
   setup do
     t = "mgrcmd_#{System.unique_integer([:positive])}"
     dir = Path.join(System.tmp_dir!(), "root-mc-#{System.unique_integer([:positive])}")
-    on_exit(fn -> Polianka.Flags.set(:command_log, t, false, :mgrcmd_store); File.rm_rf(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     %{t: t, dir: dir}
   end
 
@@ -30,8 +30,7 @@ defmodule Polianka.Root.MgrCmdTest do
     pid
   end
 
-  test "flag on: a failed send is retried by the command queue, the batch is accepted once", %{t: t, dir: dir} do
-    :ok = Polianka.Flags.set(:command_log, t, true, :mgrcmd_store)
+  test "a failed send is retried by the command queue, the batch is accepted once", %{t: t, dir: dir} do
     me = self()
     n = :counters.new(1, [])
 
@@ -51,16 +50,15 @@ defmodule Polianka.Root.MgrCmdTest do
     GenServer.stop(s)
   end
 
-  test "flag on: a dead command puts the items back to pending", %{t: t, dir: dir} do
-    :ok = Polianka.Flags.set(:command_log, t, true, :mgrcmd_store)
+  test "a dead command puts the items back to pending", %{t: t, dir: dir} do
     s = start(t, dir, fn _, _, _ -> {:error, :bad_request} end)
     :ok = Server.enqueue(s, item("a"))
     eventually(fn -> st = Server.state(s).q; st.inflight == [] and match?([%{"key" => "a"}], st.pending) end)
     GenServer.stop(s)
   end
 
-  test "flag off: submit is a fallback" do
-    assert MgrCmd.submit("flag_off_topic", "mgr", "b1", "x", fn _, _, _ -> :ok end) == :fallback
+  test "submit without a manager session is a fallback" do
+    assert MgrCmd.submit("no_mgr_topic", nil, "b1", "x", fn _, _, _ -> :ok end) == :fallback
   end
 
   defp eventually(f, n \\ 50) do
