@@ -720,7 +720,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
+  # B24: no frame from jcode for :test_session_stall_ms during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame
   def handle_event({:timeout, :stall}, _, :working, d) do
     Logger.warning("session #{d.id}: no frame from jcode for #{stall_ms()} ms during a turn")
@@ -731,7 +731,7 @@ defmodule Polianka.Session.Server do
   def handle_event({:timeout, :stall}, _, _st, _d), do: :keep_state_and_data
 
   # B6/C16: a compaction during a turn, then the turn failed and nothing carried on (no new turn
-  # within :session_continue_ms): queue one continue message, at most 3 per hour
+  # within :test_session_continue_ms): queue one continue message, at most 3 per hour
   def handle_event({:timeout, :continue}, seq, st, d) when st in [:idle, :working] do
     recent = for t <- Map.get(d, :continuations, []), now() - t < 3_600_000, do: t
     cond do
@@ -1152,7 +1152,7 @@ defmodule Polianka.Session.Server do
 
   # jcode output seen within the live window: the foreign turn is still running now
   defp foreign_live?(d), do: now() - (Map.get(d, :foreign_last) || 0) < foreign_live_ms()
-  defp foreign_live_ms, do: Polianka.Config.get(:session_foreign_live_ms)
+  defp foreign_live_ms, do: Polianka.Config.get(:test_session_foreign_live_ms)
 
   # Delivery trail of a person's message: one timestamped line per step (received, steered, queued,
   # sent, released, injected) so a slow delivery can be read from the log. Plain text is not traced.
@@ -1775,12 +1775,12 @@ defmodule Polianka.Session.Server do
   defp continue_timer(d, %{"ev" => "turn_failed"}) do
     seq = Map.get(d, :turn_seq, 0)
     if Map.get(d, :compaction_seq) == seq,
-      do: [{{:timeout, :continue}, Polianka.Config.get(:session_continue_ms), seq}],
+      do: [{{:timeout, :continue}, Polianka.Config.get(:test_session_continue_ms), seq}],
       else: []
   end
   defp continue_timer(_d, _ev), do: []
 
-  defp stall_ms, do: Polianka.Config.get(:session_stall_ms)
+  defp stall_ms, do: Polianka.Config.get(:test_session_stall_ms)
   defp stall_timer(:working), do: [{{:timeout, :stall}, stall_ms(), nil}]
   defp stall_timer(_), do: [{{:timeout, :stall}, :infinity, nil}]
 
@@ -1894,7 +1894,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp hist_timeout_ms, do: Polianka.Config.get(:session_history_timeout_ms)
+  defp hist_timeout_ms, do: Polianka.Config.get(:test_session_history_timeout_ms)
 
   defp safe_request(conn, req) do
     H.request(conn, req)
@@ -2510,12 +2510,12 @@ defmodule Polianka.Session.Server do
   def seed_cost(d, _), do: d
 
   @doc false
-  def backoff(n, base \\ Polianka.Config.get(:session_backoff_base_ms))
+  def backoff(n, base \\ Polianka.Config.get(:test_session_backoff_base_ms))
   def backoff(0, _base), do: 0
   def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp foreign_stale_ms, do: Polianka.Config.get(:session_foreign_stale_ms)
+  defp foreign_stale_ms, do: Polianka.Config.get(:test_session_foreign_stale_ms)
   defp foreign_check(d) do
     left = foreign_stale_ms() - (now() - (Map.get(d, :foreign_last) || now()))
     {{:timeout, :foreign_stale}, max(left, 0) + 50, :check}
@@ -2590,7 +2590,7 @@ defmodule Polianka.Session.Server do
     if String.length(t) > 200, do: String.slice(t, 0, 199) <> "…", else: t
   end
 
-  defp launch_retry_ms, do: Polianka.Config.get(:session_launch_retry_ms)
+  defp launch_retry_ms, do: Polianka.Config.get(:test_session_launch_retry_ms)
 
   @doc "Retry plan for an errored session: `{:retry, delay_ms}` or `{:stop, cause}` for a non-transient cause."
   def retry_plan(d) do
@@ -2599,16 +2599,16 @@ defmodule Polianka.Session.Server do
         n = Map.get(d, :errored_attempts, 0)
         # a transient connect failure retries quickly the first time (the old stop+restart did), then backs off
         if n == 0 and transient_connect?(d),
-          do: {:retry, Polianka.Config.get(:session_connect_retry_ms)},
+          do: {:retry, Polianka.Config.get(:test_session_connect_retry_ms)},
           else: {:retry, errored_delay(n)}
       why -> {:stop, why}
     end
   end
 
   @doc false
-  # exponential backoff from :session_errored_retry_ms (30 s) to :session_errored_retry_max_ms (30 min), +-20 % jitter
-  def errored_delay(n, base \\ Polianka.Config.get(:session_errored_retry_ms),
-                    cap \\ Polianka.Config.get(:session_errored_retry_max_ms)) do
+  # exponential backoff from :test_session_errored_retry_ms (30 s) to :test_session_errored_retry_max_ms (30 min), +-20 % jitter
+  def errored_delay(n, base \\ Polianka.Config.get(:test_session_errored_retry_ms),
+                    cap \\ Polianka.Config.get(:test_session_errored_retry_max_ms)) do
     raw = min(base * Integer.pow(2, min(n, 20)), cap)
     min(max(round(raw * (0.8 + :rand.uniform() * 0.4)), 1), cap)
   end
