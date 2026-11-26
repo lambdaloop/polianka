@@ -1,7 +1,7 @@
 defmodule Polianka.Events.Sink.Local do
   @moduledoc """
-  The direct path of `Polianka.Events.Sink` (flag `:direct_events`): the session appends to core.db through the
-  topic's `Topic.Writer`, no edge.db outbox, no ws, no `EdgeLink.Core`. Every call is bounded by `deadline/0`
+  The direct path of `Polianka.Events.Sink` (every node that runs core): the session appends to core.db
+  through the topic's `Topic.Writer`, no edge.db outbox, no ws, no `EdgeLink.Core`. Every call is bounded by `deadline/0`
   (2 s): a slow or down store answers `{:error, :timeout | {:down, why}}` and `Session.Emit` holds the session's
   reading from jcode instead of queueing without limit. `target` is unused (the writer is found by topic).
   Text deltas never come here: `Emit` relays them to the topic PubSub itself (`publish_live/4`).

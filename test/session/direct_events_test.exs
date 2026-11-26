@@ -2,13 +2,12 @@ Code.require_file("support/fake_harness.exs", __DIR__)
 
 defmodule Polianka.Session.DirectEventsTest do
   @moduledoc """
-  Step 21: a session with flag `:direct_events` appends to core.db through `Topic.Writer` (no EdgeLink),
+  Step 21: a session appends to core.db through `Topic.Writer` (no EdgeLink),
   holds its jcode socket while the store is down or slow and loses no event across a store restart.
   """
   use ExUnit.Case, async: false
   @moduletag capture_log: true
-  alias Polianka.Events.Shadow
-  alias Polianka.{EventStore, Flags}
+  alias Polianka.EventStore
   alias Polianka.EventStore.Reader
   alias Polianka.Jcode.Daemon
   alias Polianka.Session.{Server, Supervisor}
@@ -37,7 +36,6 @@ defmodule Polianka.Session.DirectEventsTest do
     Application.put_env(:polianka, :event_sink, nil)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, name))
     start_store(name, db)
-    :ok = Flags.set(:direct_events, topic, true, name)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api, v2: true, seq: true, ring: 1000)
 
     on_exit(fn ->
@@ -170,37 +168,5 @@ defmodule Polianka.Session.DirectEventsTest do
     wait(fn -> "c41" in tool_ids(c) end)
     assert tool_ids(c) |> Enum.uniq() == tool_ids(c)
     FakeHarness.stop(h)
-  end
-
-  # the edge link stays authoritative: a stand-in link stamps like EdgeLink.Core and appends
-  defp link(store, edge) do
-    receive do
-      {:"$gen_call", from, {:pub, sid, topic, ev}} ->
-        ev = Shadow.expected(ev, sid, edge)
-        {:ok, _} = EventStore.append(store, topic, [ev], 5_000)
-        GenServer.reply(from, {:ok, ev["id"]})
-      _ -> :ok
-    end
-
-    link(store, edge)
-  end
-
-  test "shadow mode: the link writes, the rows match what the direct path would write", %{id: id, store: store, topic: topic, h: h, opts: opts} = c do
-    :ok = Flags.set(:direct_events, topic, false, store)
-    :ok = Flags.set(:direct_events_shadow, topic, true, store)
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    name = :"shadow_link_#{id}"
-    Process.register(spawn_link(fn -> link(store, Daemon.edge_id()) end), name)
-    if is_nil(Process.whereis(Shadow)), do: start_supervised!({Shadow, out: Path.join(System.tmp_dir!(), "shadow-#{id}.jsonl"), tick: false})
-    {:ok, _} = Supervisor.start(Keyword.put(opts, :link, name))
-    wait(fn -> (try do Server.info(id).status rescue _ -> nil catch _, _ -> nil end) == :idle end)
-    for i <- 1..5, do: tool(h, i)
-    wait(fn -> length(tool_ids(c)) == 5 end)
-    assert tool_ids(c) == for(i <- 1..5, do: "c#{i}")
-    :ok = Shadow.settle()
-    out = :sys.get_state(Shadow).out
-    mine = out |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1) |> Enum.filter(&(&1["topic"] == topic))
-    assert [%{"expected" => n, "mismatches" => 0, "order_ok" => true}] = mine
-    assert n >= 5
   end
 end
