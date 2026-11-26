@@ -32,7 +32,7 @@ defmodule Polianka.Core.ToolHandler.ProjectRootsTest do
 
   defp fwd(me) do
     receive do
-      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
       _ -> fwd(me)
     end
   end
