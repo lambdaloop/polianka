@@ -1,0 +1,292 @@
+defmodule Polianka.Topic.NativeAnswer do
+  @moduledoc """
+  The hub's own handling of commands on a native topic (§7): an answer to a card is checked and recorded before
+  the edge delivers the text, a result review, intent verdict, review request or recovery apply is recorded here,
+  and a spec/fix gate or an audit action runs in the topic folder. Moved out of Polianka.Topic.Server; every
+  function takes the server's state map.
+  """
+  require Logger
+
+  alias Polianka.Topic.{CommandLog, Effects, Write}
+
+  # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
+  defp checked(ask, args), do: Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+
+  defp native_record(st, ask, aid, option, args, cmd) do
+    ans =
+      %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => Write.now_iso()}
+      |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
+
+    ev = Write.build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+
+    case Write.do_append(st, [ev]) do
+      {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
+      {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+    end
+  end
+
+  @doc "On a native topic, check and record the answer a command carries before it goes to the edge."
+  def native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
+  def native_answer(st, cmd), do: answer(st, cmd)
+
+  defp answer(st, %{"op" => "answer_ask", "args" => args} = cmd), do: answer_ask(st, cmd, args)
+  defp answer(st, %{"op" => "review_result"} = cmd), do: review_result(st, cmd)
+  defp answer(st, %{"op" => "intent_resolve", "args" => a} = cmd) when is_map(a), do: intent_resolve(st, cmd, a)
+  defp answer(st, %{"op" => "request_review", "args" => a} = cmd) when is_map(a), do: request_review(st, cmd, a)
+  defp answer(st, %{"op" => "recovery_apply", "args" => a} = cmd) when is_map(a), do: recovery_apply(st, cmd, a)
+  defp answer(st, cmd), do: {:ok, st, cmd}
+
+  # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
+  # card, so it checks the answer and records it before the edge delivers the text to the session.
+  defp answer_ask(st, cmd, args) do
+    aid = args["ask"]
+    ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
+    option = args["option"] || args["answer"]
+    ids = for o <- List.wrap(ask && ask["options"]), do: (if is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+
+    cond do
+      ask == nil -> {:ok, st, cmd}
+      # approval.delegated closed the card for Lili; the delegated answer itself is still delivered
+      ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
+          to_string(option) == to_string(ask["answer"]["option"]) -> native_record(st, ask, aid, option, args, cmd)
+      ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
+      option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
+      match?({:error, _}, checked(ask, args)) -> {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
+      true -> native_record(st, ask, aid, option, Map.merge(args, elem(checked(ask, args), 1)), cmd)
+    end
+  end
+
+  # G43 (TS resultsrt.ts review): Lili's accept/reject on a result. The hub records
+  # result.reviewed (+ the accepted ledger fact or its revert); the edge then delivers the notice.
+  defp review_result(st, cmd) do
+    case Polianka.Broker.ResultReview.review(cmd, &st.proj_mod.rows(st.proj, &1), Write.now_iso()) do
+      {:error, why} -> {:refused, why, st}
+      {:ok, evs, info} ->
+        evs = Enum.map(evs, &Write.build(st, &1, "hub"))
+        case Write.do_append(st, evs) do
+          {:ok, _, st} ->
+            args = Map.merge(cmd["args"] || %{}, %{"owner" => info.owner, "deliver" => info.deliver, "fact" => info.fact})
+            {:ok, st, Map.put(cmd, "args", args)}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
+  # R45 (TS intents.ts resolveIntent): Lili's verdict on an intent; the edge then tells the owner
+  defp intent_resolve(st, cmd, a) do
+    id = a["intent"]
+    v = a["verdict"]
+    i = is_binary(id) && Enum.find(st.proj_mod.rows(st.proj, "intents"), &(&1["id"] == id))
+    cond do
+      v not in ~w(happened did_not_happen unknown) -> {:refused, "verdict: happened|did_not_happen|unknown", st}
+      !i -> {:refused, "unknown intent #{inspect(id)}", st}
+      true ->
+        p = %{"intent" => id, "outcome" => i["outcome"] || "unknown", "verdict" => v, "by" => "human", "note" => a["note"], "why" => nil}
+        case Write.do_append(st, [Write.build(st, %{type: "intent.completed", node: i["node"], payload: p}, "hub")]) do
+          {:ok, _, st} -> {:ok, st, put_in(cmd, ["args", "node"], a["node"] || i["node"])}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
+  # R44 (TS resultsrt.ts requestReview): a native topic turns request_review into a fresh
+  # reviewer spawn (research, thinking high) and records the request on the result card.
+  defp request_review(st, cmd, a) do
+    rows = &st.proj_mod.rows(st.proj, &1)
+    r = is_binary(a["result"]) && Enum.find(rows.("results"), &(&1["id"] == a["result"]))
+    reqs = if r, do: dec_list(r["review_requests"]), else: []
+    cond do
+      !r -> {:refused, "unknown_result", st}
+      Enum.any?(reqs, &(&1["state"] == "running")) -> {:refused, "review_running", st}
+      true ->
+        root = Enum.find(rows.("sessions"), &(&1["depth"] in [0, "0"] or &1["parent"] in [nil, ""]))
+        name = review_name(r)
+        sid = "s_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
+        cid = cmd["id"] || sid
+        req = %{"id" => cid, "reviewer" => sid, "model" => a["model"], "thinking" => "high", "at" => Write.now_iso(), "state" => "running"}
+        task = review_task(r, name, a)
+        evs = [
+          Write.build(st, %{type: "session.spawned", node: sid, payload: %{"session" => %{"id" => sid, "name" => name, "parent" => root && root["id"], "depth" => 1, "kind" => "jcode", "status" => "starting", "role" => "reviewer", "mode" => "research"}}}, "hub"),
+          Write.build(st, %{type: "result.updated", node: r["node"], payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs ++ [req]}}, takeaway: "review requested for #{r["id"]}"}, "hub")
+        ]
+        case Write.do_append(st, evs) do
+          {:ok, _, st} ->
+            {:ok, st, Map.merge(cmd, %{"op" => "spawn", "wire" => %{"session" => sid, "name" => name, "role" => "reviewer", "mode" => "research", "thinking" => "high", "model" => a["model"], "parent" => root && root["id"], "spawn" => %{"task" => task, "context" => "fresh", "mode" => "research"}}})}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
+  # row 101 (TS root.ts recovery_apply): the recovery checklist "Apply now" re-runs the commit of an
+  # approved fix whose commit was interrupted; the hub owns the fix module on a native topic
+  defp recovery_apply(st, cmd, a) do
+    folder = Effects.topic_folder(st)
+
+    cond do
+      a["kind"] != "fix" -> {:refused, {:not_supported, "recovery_apply kind #{inspect(a["kind"])}"}, st}
+      not is_binary(folder) -> {:refused, {:refused, "the topic has no folder"}, st}
+      true ->
+        {r, evs} = run_files(st, folder, a["node"] || cmd["node"], fn ctx -> Polianka.Tools.Files.apply_approved(ctx, a["ref"]) end)
+
+        st =
+          case evs != [] && Write.do_append(st, evs) do
+            {:ok, _, st} -> st
+            {:error, e, st} -> Logger.warning("topic #{st.topic}: recovery_apply events not recorded: #{inspect(e)}"); st
+            _ -> st
+          end
+
+        case r do
+          {:ok, sha} -> {:done, st, cmd, %{"commit" => sha}}
+          {:error, d} -> {:refused, {:refused, d}, st}
+        end
+    end
+  end
+
+  defp run_files(st, folder, session, fun) do
+    key = {__MODULE__, :gate_events}
+    Process.put(key, [])
+    ctx = %{session_id: session, topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
+            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+
+    r =
+      try do
+        fun.(ctx)
+      rescue
+        e -> {:error, "recovery action failed: #{Exception.message(e)}"}
+      end
+
+    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+              do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+
+    {r, evs}
+  end
+
+  defp dec_list(l) when is_list(l), do: l
+  defp dec_list(s) when is_binary(s) and s != "", do: (case JSON.decode(s) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+  defp dec_list(_), do: []
+
+  defp review_name(r) do
+    base = r["series"] || (to_string(r["claim"]) |> String.downcase() |> String.replace(~r/[^a-z0-9 ]/, "") |> String.split() |> Enum.take(3) |> Enum.join("-"))
+    base = if base in [nil, ""], do: "result", else: base
+    String.replace(String.slice("review-" <> base, 0, 34), ~r/-+$/, "") <> "-" <> String.downcase(String.slice(r["id"], -4, 4))
+  end
+
+  defp review_task(r, name, a) do
+    Enum.join([
+      "You are an independent REVIEWER for one result card. You did not produce it; its author cannot see your work.",
+      "Result #{r["id"]}: \"#{r["claim"]}\"  (key=#{r["key"]}, by session #{r["node"]})",
+      "Focus from Lili: #{a["focus"] || "none"}",
+      "",
+      "Task: decide whether the claim follows from the evidence.",
+      "1. Check each part of the claim against the artifacts. Open the files yourself; do not trust captions.",
+      "2. Where cheap (< ~10 min compute), recompute key numbers or re-run the command in dev/sessions/#{name}/. You run read-only except dev/sessions/#{name}/ and /tmp. Never submit large jobs.",
+      "3. Look for the usual failures: wrong split/data, cherry-picked examples, metric on the wrong subset, numbers that don't match the table, comparisons across different conditions.",
+      "4. Write dev/sessions/#{name}/report.json: {\"schema\":\"polianka.review_report/1\",\"result\":\"#{r["id"]}\",\"verdict\":\"pass|pass_with_notes|fail\",\"reproduced\":\"yes|partial|no|not_attempted\",\"items\":[...],\"summary\":\"one line\"}. Every item cites evidence.",
+      "5. Then end your turn. Do not post result cards or ask Lili questions. Your verdict is advisory; Lili decides."
+    ], "\n")
+  end
+
+  # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
+  # topic folder; its events (build.gate, post.created, a ledger agreement) are recorded here
+  # and its `deliver` text rides on the command (args "extra") to the session with the answer.
+  defp gate_answer(st, ask, ans, cmd) do
+    mod = get_in(ask, ["gate", "module"])
+    folder = Effects.topic_folder(st)
+
+    cond do
+      Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) ->
+        # git runs in a task after the command is recorded (start_audit); never inline here
+        {:ok, Map.put(st, :audit_next, {folder, ask, ans}), cmd}
+
+      true ->
+        gate_module_answer(st, ask, ans, cmd, mod, folder)
+    end
+  end
+
+  def start_audit(st, cmd, {folder, ask, ans}) do
+    audit = Polianka.Config.get(:test_audit_module)
+    t = Task.Supervisor.async_nolink(Polianka.Tasks, audit, :on_answer, [folder, ask, ans])
+    Map.update(st, :audit_tasks, %{t.ref => cmd}, &Map.put(&1, t.ref, cmd))
+  end
+
+  defp audit_done(st, cmd, r) do
+    deliver = (is_map(r) && r["deliver"]) || ""
+    cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
+    if st.native, do: CommandLog.send_native(st, cmd)
+    st
+  end
+
+  defp gate_module_answer(st, ask, ans, cmd, mod, folder) do
+    if mod in ["spec", "fix"] and is_binary(folder) do
+      {r, evs} = run_gate(st, folder, mod, ask, ans)
+      evs = evs ++ agreement_events(st, r, ask)
+
+      st =
+        case evs != [] && Write.do_append(st, evs) do
+          {:ok, _, st} -> st
+          {:error, e, st} -> Logger.warning("topic #{st.topic}: gate events not recorded: #{inspect(e)}"); st
+          _ -> st
+        end
+
+      deliver = r["deliver"] || ""
+      cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
+      {:ok, st, cmd}
+    else
+      {:ok, st, cmd}
+    end
+  end
+
+  defp run_gate(st, folder, mod, ask, ans) do
+    key = {__MODULE__, :gate_events}
+    Process.put(key, [])
+
+    ctx = %{session_id: ask["session"] || ask["node"], topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
+            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+
+    r =
+      try do
+        case mod do
+          "spec" -> Polianka.Tools.Files.on_spec_answered(ctx, ask, ans)
+          "fix" -> Polianka.Tools.Files.on_fix_answered(ctx, ask, ans)
+        end
+      rescue
+        e -> %{"outcome" => "failed", "deliver" => "(#{mod} action failed: #{Exception.message(e)})"}
+      end
+
+    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+              do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+
+    {r, evs}
+  end
+
+  defp agreement_events(st, %{"agreement" => a}, ask) when is_map(a) do
+    entry = %{"id" => "L" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "type" => "agreement", "text" => a["text"], "tags" => a["tags"] || [],
+              "links" => Enum.map(List.wrap(a["links"]), &%{"kind" => "ref", "ref" => &1}), "pinned" => true, "fields" => a["meta"] || %{},
+              "source" => a["source"], "supersedes" => a["supersedes"], "status" => "active", "by" => a["by"], "created_at" => Write.now_iso(), "ask" => ask["id"]}
+    [Write.build(st, %{type: "ledger.appended", node: ask["node"], payload: %{"kind" => "entry", "entry" => entry}, takeaway: "agreement: #{a["text"]}"}, "hub")]
+  end
+
+  defp agreement_events(_st, _r, _ask), do: []
+
+  @doc "An audit answer task replied (audit R5): git ran off the topic process, the command goes to the edge now."
+  def audit_reply(st, ref, r) do
+    case Map.pop(Map.get(st, :audit_tasks, %{}), ref) do
+      {nil, _} -> {:noreply, st}
+      {cmd, rest} ->
+        Process.demonitor(ref, [:flush])
+        {:noreply, audit_done(Map.put(st, :audit_tasks, rest), cmd, r)}
+    end
+  end
+
+  def audit_down(st, ref, why) do
+    {cmd, rest} = Map.pop(st.audit_tasks, ref)
+    Logger.error("topic #{st.topic}: audit answer task crashed: #{inspect(why, limit: 20)}")
+    r = %{"outcome" => "failed", "deliver" => "(audit action failed: #{inspect(why, limit: 5)}; nothing was reverted)"}
+    audit_done(%{st | audit_tasks: rest}, cmd, r)
+  end
+
+  # the edge routes answers by the card's class (access/action go to runtime handlers, not as text)
+  @doc false
+  def ask_record(ask) when is_map(ask),
+    do: Map.take(ask, ~w(id session node irreversible_class access action action_req gate audit kind takeaway options))
+end

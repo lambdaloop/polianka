@@ -1,0 +1,216 @@
+defmodule Polianka.Topic.CommandLog do
+  @moduledoc """
+  The command log of a topic server (§7): commands are recorded as `command.created`, handed to the edge over
+  EdgeLink through the topic's Commands.Queue and finished with `command.result`; callers can wait on a command.
+  Moved out of Polianka.Topic.Server; every function takes the server's state map.
+  """
+  require Logger
+
+  alias Polianka.Commands.{Native, Parity, Queue, Shadow}
+  alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
+
+  @doc "`{:command, attrs}` call: record a command and hand it to the edge; replies with the stored command."
+  def command(st, attrs) do
+    a = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
+    op = a["op"]
+    args = a["args"] || %{}
+    {q, durable} = command_flags(op, args)
+
+    cond do
+      dup = duplicate(st, a) -> {:reply, {:ok, dup}, st}
+      st.native == nil and not q -> {:reply, {:error, :offline_node}, st}
+      true -> create(st, new_cmd(st, a, op, args, q, durable))
+    end
+  end
+
+  defp duplicate(st, a) do
+    (a["id"] && st.commands[a["id"]]) ||
+      (a["idem_key"] && Enum.find_value(st.commands, fn {_, c} -> if c["idem_key"] == a["idem_key"], do: c end))
+  end
+
+  defp new_cmd(st, a, op, args, q, durable) do
+    cmd = %{
+      "id" => a["id"] || "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
+      "op" => op,
+      "args" => args,
+      "node" => a["node"],
+      "actor" => a["actor"],
+      "via" => a["via"],
+      "idem_key" => a["idem_key"],
+      "created_at" => Write.now_iso(),
+      "queueable" => q,
+      "durable" => durable,
+      "expires_at" => if(!durable, do: DateTime.utc_now() |> DateTime.add(24 * 3600) |> DateTime.to_iso8601()),
+      "status" => "queued",
+      "gen" => nil
+    }
+
+    if st.native, do: mark_sent(cmd, nil), else: cmd
+  end
+
+  defp create(st, cmd) do
+    with {:ok, st, cmd} <- NativeAnswer.native_answer(st, cmd),
+         {:ok, st} <- record_created(st, cmd) do
+      {audit, st} = Map.pop(st, :audit_next)
+      if audit == nil and st.native, do: send_native(st, cmd)
+      st = if audit, do: NativeAnswer.start_audit(st, cmd, audit), else: st
+      {:reply, {:ok, cmd}, st}
+    else
+      # handled entirely by the hub (no edge round trip): recorded as done
+      {:done, st, cmd, data} -> done(st, cmd, data)
+      {:refused, why, st} -> {:reply, {:error, why}, st}
+      {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
+    end
+  end
+
+  defp done(st, cmd, data) do
+    case record_created(st, cmd) do
+      {:ok, st} ->
+        st = finish(st, cmd, "ok", nil, nil, data)
+        {:reply, {:ok, st.commands[cmd["id"]]}, st}
+
+      {:error, e} ->
+        {:reply, {:error, {:store_unavailable, e}}, st}
+    end
+  end
+
+  @doc "`{:get_command, id}` call."
+  def get(st, id), do: {:reply, Map.fetch(st.commands, id) |> ok_or(:not_found), st}
+
+  @doc "`{:await_command, id, timeout}` call: answer now when the command is done, else park the caller."
+  def await(st, id, timeout, from) do
+    case Map.fetch(st.commands, id) do
+      :error ->
+        {:reply, {:error, :not_found}, st}
+
+      {:ok, %{"status" => s} = c} when s in ["ok", "failed"] ->
+        {:reply, {:ok, c}, st}
+
+      {:ok, _} ->
+        ref = make_ref()
+        Process.send_after(self(), {:await_timeout, id, ref}, timeout)
+        {:noreply, %{st | waiters: Map.update(st.waiters, id, [{from, ref}], &[{from, ref} | &1])}}
+    end
+  end
+
+  @doc "`{:cmd_result, pid, f}` cast: the edge's answer for a command that was sent."
+  def on_result(st, pid, f) do
+    case {is_nil(pid) and not is_nil(st.native), Map.fetch(st.commands, f["id"])} do
+      {true, {:ok, %{"status" => "sent"} = c}} ->
+        {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
+
+        case put_pull_result(st, c, f) do
+          :ok -> {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+          e ->
+            Logger.error("topic #{st.topic}: transcript pull not stored: #{inspect(e)}")
+            {:noreply, finish(st, c, "failed", "store_unavailable", nil, nil)}
+        end
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
+  defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args},
+         %{"ok" => true, "data" => %{"entries" => entries}}) when is_list(entries) do
+    since = if args["entry"], do: nil, else: args["since"] || :start
+    put_transcript(st, node, entries, since)
+  end
+
+  defp put_pull_result(_, _, _), do: :ok
+
+  defp put_transcript(st, node, entries, since) do
+    Restore.safe(fn -> Transcript.put(st.store, st.store_name, st.topic, node, entries, since) end)
+  end
+
+  @doc false
+  def await_timeout(st, id, ref) do
+    {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
+    Enum.each(mine, fn {from, _} -> GenServer.reply(from, Map.fetch(st.commands, id) |> ok_or(:not_found)) end)
+    %{st | waiters: Map.put(st.waiters, id, rest)}
+  end
+
+  defp ok_or({:ok, v}, _), do: {:ok, v}
+  defp ok_or(:error, e), do: {:error, e}
+
+  defp command_flags(op, args) do
+    meta = Map.get(Polianka.Protocol.Generated.ops(), op, %{})
+    q = if op == "rpc", do: get_in(args, ["rpc", "type"]) in ["prompt", "follow_up"], else: meta[:q] == true
+    {q, meta[:d] == true}
+  end
+
+  defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => Write.now_iso()})
+
+  # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable and async;
+  # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
+  def send_native(st, c) do
+    edge = st.native
+    sender = Polianka.Config.get(:test_native_command_sender) || &Native.command/3
+    frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
+    # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
+    frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
+    send = fn -> sender.(edge, c["id"], frame) end
+    me = self()
+
+    case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
+      :ok -> :ok
+      other -> GenServer.cast(me, {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}})
+    end
+  end
+
+  # after a restart (and on every parity tick) the open native commands are handed to the queue again
+  def resume_open(st) do
+    if st.native do
+      for {_, %{"status" => "sent"} = c} <- st.commands, do: send_native(st, c)
+    end
+
+    st
+  end
+
+  defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
+
+  # the command log: created is appended before the command goes anywhere, so a command that exists is on disk
+  defp record_created(st, c) do
+    Parity.arm()
+
+    case Write.do_append(st, [Write.build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")]) do
+      {:ok, _, st} -> {:ok, st}
+      {:error, e, _st} -> {:error, e}
+    end
+  end
+
+  defp finish(st, c, status, err, detail, data) do
+    done = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => Write.now_iso()})
+    finish_persist(st, done)
+  end
+
+  defp cmd_result(done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
+
+  def finish_persist(st, done) do
+    ev = Write.build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")
+
+    case Write.do_append(st, [ev]) do
+      {:ok, _, st} ->
+        {ws, waiters} = Map.pop(st.waiters, done["id"], [])
+        Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
+        if Process.whereis(Polianka.PubSub), do: cmd_result(done)
+        %{put_cmd(st, done) | waiters: waiters}
+
+      {:error, e, st} ->
+        Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
+        Process.send_after(self(), {:persist_finished, done}, 1_000)
+        put_cmd(st, %{done | "status" => "persisting"})
+    end
+  end
+
+  def native_up?(nil), do: false
+
+  def native_up?(edge) do
+    case Polianka.EdgeLink.Hub.edges() do
+      %{^edge => %{up: true}} -> true
+      _ -> false
+    end
+  catch
+    _, _ -> false
+  end
+end
