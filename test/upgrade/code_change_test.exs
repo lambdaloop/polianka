@@ -30,7 +30,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     Polianka.Topic.Server => %{vsn: 2, topic: nil, seq: 0},
     # v4: no :respec / :ghost_swept (they lived in the process dictionary), still the dead :tasks key
-    Polianka.Edge.Runtime => %{vsn: 4, o: [], sessions: %{}, tasks: %{}, roots: %{}, hosts: %{},
+    Polianka.Edge.Runtime => %{vsn: 4, o: [], db: nil, sessions: %{}, tasks: %{}, roots: %{}, hosts: %{},
                                mgr_relaunch: %{"t" => %{}}}
   }
 

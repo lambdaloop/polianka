@@ -1,5 +1,6 @@
 defmodule Polianka.Edge.RuntimeTest do
   use ExUnit.Case, async: false
+  alias Polianka.Edge.SessionTable
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Prompts
@@ -1469,7 +1470,8 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, _}
       # the flags a real run leaves in the saved state, as after a restart of the runtime: no waiter task exists
       :sys.replace_state(rt, fn st ->
-        update_in(st.sessions["m1"], &Map.merge(&1, %{"access_pending_restart" => true, "restart_reason" => "stale_build"}))
+        SessionTable.update(st.stab_pid, st.stab, "m1", &Map.merge(&1, %{"access_pending_restart" => true, "restart_reason" => "stale_build"}))
+        st
       end)
 
       send(rt, :root_watch)
@@ -1548,7 +1550,12 @@ defmodule Polianka.Edge.RuntimeTest do
       File.write!(Path.join(run, "bridge.bin"), Polianka.Jcode.Daemon.bin_id(f.old))
       Runtime.handle(rt, %{"op" => "spawn", "session" => sid, "topic" => topic, "role" => "worker"})
       home = Path.join(c.root, "home-#{sid}")
-      :sys.replace_state(rt, fn st -> update_in(st.sessions[sid], &Map.merge(&1, %{"run" => run, "home" => home})) end)
+
+      :sys.replace_state(rt, fn st ->
+        SessionTable.put(st.stab_pid, Map.merge(SessionTable.get(st.stab, sid), %{"run" => run, "home" => home}))
+        st
+      end)
+
       run
     end
 
@@ -1687,7 +1694,7 @@ defmodule Polianka.Edge.RuntimeTest do
       run1 = stale_worker(rt, f, c, "w1", "t1")
       run2 = stale_worker(rt, f, c, "w2", "t2")
       for _ <- 1..3, do: assert_receive({:start, _})
-      :sys.replace_state(rt, fn st -> update_in(st.sessions["w1"], &Map.put(&1, "pending_extra", ["do the next thing"])) end)
+      :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "w1", &Map.put(&1, "pending_extra", ["do the next thing"])); st end)
 
       assert %{"accepted" => true, "closed" => ["m1", "w1"], "shared_runs" => []} =
                Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
@@ -1719,7 +1726,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       run1 = stale_worker(rt, f, c, "w1", "t1")
       stale_worker(rt, f, c, "w2", "t2")
-      :sys.replace_state(rt, fn st -> update_in(st.sessions["w2"], &Map.put(&1, "run", run1)) end)
+      :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "w2", &Map.put(&1, "run", run1)); st end)
       for _ <- 1..3, do: assert_receive({:start, _})
       assert %{"closed" => ["m1", "w1"], "shared_runs" => [^run1]} = Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
       assert_received {:stop, "w1"}
@@ -1935,13 +1942,13 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, _}, 1000
     assert_receive {:fake, {:send_message, "bd1", "[polianka] access granted: " <> text}}, 1000
     assert text =~ "(applies now)"
-    refute :sys.get_state(rt).sessions["bd1"]["access_boundary"]
+    refute Runtime.sessions(rt)["bd1"]["access_boundary"]
   end
 
   test "a spawned child keeps its planned access and mode (they shape its sandbox)", c do
     {_, rt} = start(c, session: Polianka.Edge.RuntimeTest.CallSession)
     Runtime.handle(rt, spawn_cmd("ka1", %{"access" => %{"write" => ["dev/out"], "network" => "on"}, "mode" => "build"}))
-    s = :sys.get_state(rt).sessions["ka1"]
+    s = Runtime.sessions(rt)["ka1"]
     assert s["access"] == %{"write" => ["dev/out"], "network" => "on"}
     assert s["mode"] == "build"
   end
@@ -2050,14 +2057,20 @@ defmodule Polianka.Edge.RuntimeTest do
     assert o[:id] == "n2" and o[:run] != dflt
   end
 
+  defp stab_of(rows) do
+    tab = :ets.new(:stab_of, [:public, :set])
+    Enum.each(rows, &:ets.insert(tab, &1))
+    %{stab: tab}
+  end
+
   test "R2: Lili naming a live child in a manager message selects that child for a note" do
-    st = %{sessions: %{
+    st = stab_of(%{
       "m" => %{"id" => "m", "topic" => "t", "role" => "manager", "status" => "live", "name" => "manager"},
       "a" => %{"id" => "a", "topic" => "t", "status" => "live", "name" => "parser"},
       "b" => %{"id" => "b", "topic" => "t", "status" => "live", "name" => "parser-v2"},
       "c" => %{"id" => "c", "topic" => "t", "status" => "stopped", "name" => "lexer"},
       "d" => %{"id" => "d", "topic" => "t", "status" => "live", "name" => "db"},
-      "e" => %{"id" => "e", "topic" => "u", "status" => "live", "name" => "parser"}}}
+      "e" => %{"id" => "e", "topic" => "u", "status" => "live", "name" => "parser"}})
     assert Runtime.named_children(st, "t", "m", "tell Parser to stop; lexer and db too") == ["a"]
     assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
   end
@@ -2233,13 +2246,13 @@ defmodule Polianka.Edge.RuntimeTest do
     r = Runtime.handle(rt, %{"op" => "answer_ask", "session" => "ad1", "topic" => "t1", "ask" => "a_auto", "option" => "allow",
                              "args" => %{"actor" => by, "via" => "project_root", "ask_record" => rec}})
     refute match?(%{"error" => _}, r), inspect(r)
-    assert eventually(fn -> get_in(:sys.get_state(rt).sessions, ["ad1", "access", "write"]) == prop["write"] end)
+    assert eventually(fn -> get_in(Runtime.sessions(rt), ["ad1", "access", "write"]) == prop["write"] end)
     # the access restart waits for the tool-call boundary; the root watch also reports the stale sandbox
     assert_receive {:boundary, "ad1", _}, 2000
-    s = :sys.get_state(rt).sessions["ad1"]
+    s = Runtime.sessions(rt)["ad1"]
     assert s["access_pending_restart"] == true
     # once the pending restart is cleared (e.g. it never ran), the respec tick still catches the mismatch
-    :sys.replace_state(rt, fn st -> put_in(st.sessions["ad1"]["access_pending_restart"], false) end)
+    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "ad1", &Map.put(&1, "access_pending_restart", false)); st end)
     Process.delete(:respec_seen)
     send(rt, :root_watch)
     assert_receive {:stale_opts, "ad1", so2}, 2000

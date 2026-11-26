@@ -103,7 +103,7 @@ defmodule Polianka.Upgrade.LivePidTest do
             launch_attempts: 1, session: NoSession, publish: fn _, _, _ -> :ok end]
     pid = start_supervised!({Polianka.Edge.Runtime, opts}, id: name)
     {b, a} = upgrade!(pid, Polianka.Edge.Runtime)
-    assert a.sessions == b.sessions
+    assert a.stab == b.stab
     assert is_map(Polianka.Edge.Runtime.sessions(name))
   end
 

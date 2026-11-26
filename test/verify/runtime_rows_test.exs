@@ -92,7 +92,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert_receive {:pub, "m1", "t1", %{"type" => "result.updated", "payload" => %{"patch" => %{"review_requests" => [%{"state" => "running", "reviewer" => ^rv}]}}}}
     assert_receive {:fake, {:send_message, ^rv, card}}
     assert card =~ "REVIEWER"
-    name = :sys.get_state(rt).sessions[rv]["name"]
+    name = Runtime.sessions(rt)[rv]["name"]
     # no report yet: one nudge
     GenServer.cast(rt, {:review_settled, rv, "done"})
     assert_receive {:fake, {:send_message, ^rv, nudge}}

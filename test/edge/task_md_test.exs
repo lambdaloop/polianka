@@ -27,8 +27,14 @@ defmodule Polianka.Edge.TaskMdTest do
     refute Prompts.task_md("r", %{"task" => "x"}, role: "thread") =~ "do_not_trust"
   end
 
+  defp stab_of(rows) do
+    tab = :ets.new(:stab_of, [:public, :set])
+    Enum.each(rows, &:ets.insert(tab, &1))
+    %{stab: tab}
+  end
+
   test "root_children passes scratch_dir and access" do
-    st = %{sessions: %{"s_1" => %{"id" => "s_1", "topic" => "t", "name" => "kid", "role" => "thread", "access" => %{"write" => false}}}}
+    st = stab_of(%{"s_1" => %{"id" => "s_1", "topic" => "t", "name" => "kid", "role" => "thread", "access" => %{"write" => false}}})
     assert [%{"scratch_dir" => "dev/sessions/kid", "access" => %{"write" => false}}] = Runtime.root_children(st, "t")
   end
 
@@ -53,7 +59,7 @@ defmodule Polianka.Edge.TaskMdTest do
     assert PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
     # a non-manager message passes through untouched
     r = %{"type" => "prompt", "message" => "hi"}
-    assert Runtime.with_prompt_refresh(%{sessions: %{"s_1" => %{"id" => "s_1", "role" => "thread"}}, roots: %{}}, "s_1", r) == r
+    assert Runtime.with_prompt_refresh(Map.put(stab_of(%{"s_1" => %{"id" => "s_1", "role" => "thread"}}), :roots, %{}), "s_1", r) == r
   end
 
   @tag :tmp_dir

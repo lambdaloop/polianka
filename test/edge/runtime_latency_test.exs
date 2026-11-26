@@ -2,6 +2,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   # Message acks must not wait for the edge runtime process when it is busy (a slow call, a stalled
   # topic view or a stalled edge link). Each test prints its timing as "latency <label>: <ms> ms".
   use ExUnit.Case, async: false
+  alias Polianka.Edge.SessionTable
   import ExUnit.CaptureLog
   alias Polianka.Edge.Runtime
 
@@ -121,7 +122,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # the scope needs the session's folder (cwd); the spawn in this test does not set one
-    :sys.replace_state(rt, fn st -> %{st | sessions: Map.update!(st.sessions, "h1", &Map.put(&1, "cwd", dir))} end)
+    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &Map.put(&1, "cwd", dir)); st end)
     :persistent_term.put({FakeSession, :slow}, true)
 
     {dt, reply} = timed("owner scope read with a slow session server", fn -> GenServer.call(rt, {:host_scope, "h1"}, 10_000) end)
@@ -178,7 +179,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # a stopped session with a folder: resume runs the session setup (session_opts) on its way back to live
-    :sys.replace_state(rt, fn st -> %{st | sessions: Map.update!(st.sessions, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped")))} end)
+    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped"))); st end)
     :persistent_term.put({__MODULE__, :prep_slow}, true)
     on_exit(fn -> :persistent_term.erase({__MODULE__, :prep_slow}) end)
 

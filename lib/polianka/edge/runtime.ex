@@ -43,9 +43,10 @@ defmodule Polianka.Edge.Runtime do
   `session.resumed`, `session.stopped`, `session.completed`, and `session.status`
   `errored` when a spawn fails.
   """
+  alias Polianka.Harness.H
   use GenServer
   require Logger
-  @vsn 6
+  @vsn 7
 
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Router
@@ -54,6 +55,7 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.State
   alias Polianka.Edge.Runtime.TmpCleanup
+  alias Polianka.Edge.SessionTable
   alias Polianka.EdgeStore
   alias Polianka.Jcode.Builds
   alias Polianka.Jcode.Effort
@@ -65,8 +67,6 @@ defmodule Polianka.Edge.Runtime do
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
   # the manager's prompt view is cached (prompt_view/2): an older view is refreshed in the background
   @view_refresh_ms 2_000
-  # session rows reach runtime.db in batches at most this often (flush_sessions/1)
-  @flush_ms 500
   # a runtime call (or a caller's wait for one) slower than this is logged with its name and caller
 
   @doc false
@@ -160,7 +160,14 @@ defmodule Polianka.Edge.Runtime do
   def message_cmd?(_), do: false
 
   @doc "Registry: session id -> spec map."
-  def sessions(server \\ __MODULE__), do: GenServer.call(server, :sessions, @call_ms)
+  def sessions, do: sessions_from(SessionTable.table_of(__MODULE__), __MODULE__)
+
+  # an explicit server is asked through its mailbox, so the reply also means every earlier command was applied
+  def sessions(__MODULE__), do: sessions()
+  def sessions(server), do: GenServer.call(server, :sessions, @call_ms)
+
+  defp sessions_from(nil, server), do: exit({:noproc, {__MODULE__, :sessions, [server]}})
+  defp sessions_from(tab, _server), do: SessionTable.all(tab)
 
   # moved helpers (kept until the state split)
   defdelegate rpc_requests(a0), to: Polianka.Edge.Runtime.SyncRpc
@@ -175,19 +182,19 @@ defmodule Polianka.Edge.Runtime do
     # trap exits so terminate/2 closes the sqlite handle (a restart would otherwise hit 'database is locked')
     Process.flag(:trap_exit, true)
     db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
-    {sessions, legacy?} = load_sessions(db)
     migrate_runtime_keys(db)
     autonomy = Sessions.load_autonomy(db)
 
     tab = :ets.new(mirror_table(self()), [:named_table, :public, :set, read_concurrency: true])
-    dirty = if legacy?, do: MapSet.new(Map.keys(sessions)), else: MapSet.new()
-    st = State.new(%{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?})
-    mirror_all(st)
+    stab = SessionTable.table_for(self())
+    {:ok, stab_pid} = SessionTable.start_link(table: stab, db: db)
+    st = State.new(%{o: opts, db: db, root: root, stab: stab, stab_pid: stab_pid, autonomy: autonomy, mirror: tab, server: self()})
+    mirror_base(st)
+    sessions = rows(st)
     Enum.each(Map.keys(sessions), &Roots.reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
     for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
     Roots.arm_root_watch(opts)
-    st = if legacy?, do: schedule_flush(st), else: st
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
@@ -196,9 +203,9 @@ defmodule Polianka.Edge.Runtime do
   # credo:disable-for-next-line
   def handle_continue(:boot, st) do
     st = Models.migrate_legacy_effort(st)
-    st = Enum.reduce(for({id, %{"completing" => %{}}} <- st.sessions, do: id), st, &Sessions.finalize_pending(&2, &1))
+    st = Enum.reduce(for({id, %{"completing" => %{}}} <- rows(st), do: id), st, &Sessions.finalize_pending(&2, &1))
     live =
-      st.sessions |> Map.values()
+      rows(st) |> Map.values()
       |> Enum.filter(&(&1["status"] in @live))
       |> Enum.sort_by(& &1["id"])
     # roots first: reattached managers and children get the composed root prompt
@@ -216,7 +223,7 @@ defmodule Polianka.Edge.Runtime do
       Process.send_after(self(), {:io_boot}, 25)
       st
     else
-      live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
+      live = rows(st) |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
       {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
       boot_reattach(st, ready, Models.off_once_ids(st))
       Enum.each(ready, &Roots.attached(st, &1))
@@ -273,7 +280,7 @@ defmodule Polianka.Edge.Runtime do
   defp msg_tag(kind, msg) when is_atom(msg), do: "#{kind}:#{msg}"
   defp msg_tag(kind, _), do: "#{kind}:other"
 
-  defp do_call(:sessions, _f, st), do: {:reply, st.sessions, st}
+  defp do_call(:sessions, _f, st), do: {:reply, rows(st), st}
   defp do_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
 
   defp do_call({:cmd, cmd}, _f, st) when is_map(cmd) do
@@ -284,7 +291,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
 
-  defp do_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(st.sessions, [sid, "status"])}, st}
+  defp do_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(row(st, sid), ["status"])}, st}
 
   defp do_call({:studio_checkpoint, sid}, _f, st) do
     case Sessions.studio_cwd(st, sid) do
@@ -297,13 +304,13 @@ defmodule Polianka.Edge.Runtime do
   defp do_call({:live_session, cmd}, _f, st) do
     sid = sid(cmd)
     reply =
-      case st.sessions[sid] do
+      case row(st, sid) do
         nil -> {:error, err("unknown session #{inspect(sid)}")}
         # a model / thinking choice for a session not running is recorded for its next start
         %{"status" => s} when s not in @live ->
           if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], Roots.sync_rpc(cmd)),
             do: :record, else: {:error, err("session #{sid} is #{s}")}
-        _ -> {:ok, sid, mod(st), st.sessions[sid]}
+        _ -> {:ok, sid, mod(st), row(st, sid)}
       end
     {:reply, reply, st}
   end
@@ -312,7 +319,7 @@ defmodule Polianka.Edge.Runtime do
 
   # a switch the picker sent to a live session, once jcode accepted it: the session keeps the level it runs
   defp do_call_2({:stored_choice, sid, choice, origin}, _f, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil ->
         {:reply, :ok, st}
 
@@ -326,7 +333,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_call_2({:host_who, sid}, _f, st) do
     reply =
-      case st.sessions[sid] do
+      case row(st, sid) do
         nil -> nil
         s ->
           mode = s["mode"] || get_in(s, ["spawn", "mode"]) || "build"
@@ -345,7 +352,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_call_2_2({:host_owner, o}, _f, st) do
     reply =
-      case st.sessions[o] do
+      case row(st, o) do
         %{"status" => s, "parent" => p} when s not in @live and is_binary(p) ->
           if Roots.live?(st, p), do: {p, "stopped"}, else: {o, nil}
         _ -> {o, nil}
@@ -360,7 +367,7 @@ defmodule Polianka.Edge.Runtime do
   # The hub gets a custom transcript entry (c_<msg_id>) and an input.delivered ack.
   # credo:disable-for-next-line
   defp do_call_3({:custom_deliver, sid, f}, _f, st) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
     seen = (s && s["custom_seen"]) || []
     cond do
@@ -381,7 +388,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_call_3(msg, f, st), do: do_call_3_2(msg, f, st)
 
-  defp do_call_3_2({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
+  defp do_call_3_2({:host_cwd, o}, _f, st), do: {:reply, get_in(row(st, o), ["cwd"]), st}
 
   # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
   # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
@@ -393,7 +400,7 @@ defmodule Polianka.Edge.Runtime do
   # same name+parent is reused (working, "starting") instead of a new node
   defp do_call_3_2({:register_process, spec}, _f, st) do
     parent = spec["parent"]
-    prev = Enum.find(Map.values(st.sessions), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
+    prev = Enum.find(Map.values(rows(st)), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
     case prev do
       %{} = s ->
         s = Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]}) |> Map.delete("stopped_at")
@@ -401,7 +408,7 @@ defmodule Polianka.Edge.Runtime do
         publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
         {:reply, s["id"], st}
       nil ->
-        topic = get_in(st.sessions, [parent, "topic"]) || spec["topic"]
+        topic = get_in(row(st, parent), ["topic"]) || spec["topic"]
         id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
         s = %{"id" => id, "kind" => "process", "role" => "process", "name" => spec["name"], "mode" => spec["mode"],
               "parent" => parent, "topic" => topic, "status" => "working", "status_detail" => "starting",
@@ -419,7 +426,7 @@ defmodule Polianka.Edge.Runtime do
 
   # C12 (TS children.ts processStatus)
   defp do_call_4({:process_status, sid, status, detail, proc}, _f, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"kind" => "process"} = s ->
         detail = detail && String.slice(to_string(detail), 0, 120)
         attrs = %{"status" => status, "status_detail" => detail}
@@ -433,7 +440,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_info({:studio_turn, sid, name, t}, st) do
-    if s = st.sessions[sid] do
+    if s = row(st, sid) do
       n = length(t["files"])
       publish(st, s, "studio.turn", Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}"))
     end
@@ -443,9 +450,9 @@ defmodule Polianka.Edge.Runtime do
   # credo:disable-for-next-line
   defp do_info({:spawned, sid, attrs}, st) do
     # paused/stopped while it was starting: that wins over the late "live"
-    attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
+    attrs = if attrs["status"] == "live" and get_in(row(st, sid), ["status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
-    s = st.sessions[sid]
+    s = row(st, sid)
     # live is not yet connected: the session server publishes its state on connect (its "starting" came with
     # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
@@ -460,6 +467,8 @@ defmodule Polianka.Edge.Runtime do
     do: {:noreply, Roots.io_info(msg, st)}
 
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
+  defp do_info_2({:EXIT, pid, reason}, %{stab_pid: pid} = st), do: {:stop, reason, st}
+
   defp do_info_2({:EXIT, pid, reason}, st) do
     case Enum.find(st.roots, fn {_, p} -> p == pid end) do
       {topic, _} -> {:noreply, Stale.root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
@@ -475,10 +484,10 @@ defmodule Polianka.Edge.Runtime do
   defp do_info_2(msg, st), do: do_info_2_2(msg, st)
 
   defp do_info_2_2({:restart_hosts, topic}, st),
-    do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && Roots.ensure_hosts(st, &1)))}
+    do: {:noreply, Enum.find_value(Map.values(rows(st)), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && Roots.ensure_hosts(st, &1)))}
 
   defp do_info_2_2({:restart_root, topic}, st),
-    do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1)))}
+    do: {:noreply, Enum.find_value(Map.values(rows(st)), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1)))}
 
   defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Restarts.access_restart(st, sid)}
   defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, Sessions.boundary_hit(st, sid)}
@@ -500,7 +509,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_info_2_2({:resume_closed, sid}, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"status" => "paused", "status_reason" => "manager_close"} = s ->
         Logger.info("edge runtime: #{sid} resumes (its manager reopened)")
         {_, st} = Sessions.do_resume(sid, s, st)
@@ -513,7 +522,6 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_info_2_2(msg, st), do: do_info_3(msg, st)
 
-  defp do_info_3(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   defp do_info_3({:root_looks, looks}, st), do: {:noreply, Roots.apply_root_looks(st, looks)}
   defp do_info_3({:rehome_looks, looks}, st), do: {:noreply, Restarts.apply_rehome_looks(st, looks)}
 
@@ -537,7 +545,7 @@ defmodule Polianka.Edge.Runtime do
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
   defp do_info_3_2({:respec_stale, sid, why}, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"status" => "live"} = s ->
         done = st.respec.done
         cond do
@@ -566,7 +574,7 @@ defmodule Polianka.Edge.Runtime do
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
   defp do_cast({:host_publish, sid, type, payload, takeaway}, st) do
-    s = st.sessions[sid] || %{"id" => sid}
+    s = row(st, sid) || %{"id" => sid}
     payload = if takeaway && is_map(payload), do: Map.put_new(payload, "takeaway", takeaway), else: payload
     publish(st, s, type, payload)
     {:noreply, st}
@@ -584,7 +592,7 @@ defmodule Polianka.Edge.Runtime do
   # B63/B68: an action with restart_root ended well; the topic's manager relaunches once
   # (a relaunch already pending for it absorbs this one)
   defp do_cast({:host_relaunch_root, sid, why}, st) do
-    topic = (st.sessions[sid] || %{})["topic"]
+    topic = (row(st, sid) || %{})["topic"]
     case is_binary(topic) && Roots.manager_of(st, topic) do
       %{"access_pending_restart" => true} -> {:noreply, st}
       %{} = s -> {:noreply, elem(Stale.relaunch_manager(st, s, "action", why), 1)}
@@ -595,7 +603,7 @@ defmodule Polianka.Edge.Runtime do
   defp do_cast({:review_settled, sid, outcome}, st), do: {:noreply, Roots.review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   defp do_cast({:turn_started, sid}, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) -> {:noreply, st}
       %{"first_turn_at" => t} when is_binary(t) -> {:noreply, update(st, sid, %{"in_turn" => true})}
       %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})}
@@ -608,13 +616,13 @@ defmodule Polianka.Edge.Runtime do
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
   defp do_cast_2({:turn_ended, sid}, st) do
     st = Answers.handoff_step(st, sid, &Handoff.settled/1)
-    st = if st.sessions[sid], do: st |> update(sid, %{"in_turn" => false}) |> Notes.drain_notes(sid), else: st
+    st = if row(st, sid), do: st |> update(sid, %{"in_turn" => false}) |> Notes.drain_notes(sid), else: st
     studio_turn_ended(sid, st)
   end
 
   # the snapshot of a checkpoint asked for at the first edit; dropped when that turn already ended
   defp do_cast_2({:studio_opened, sid, open}, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => open})}
       _ -> {:noreply, st}
     end
@@ -622,7 +630,7 @@ defmodule Polianka.Edge.Runtime do
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
   defp do_cast_2({:work, sid, rt}, st) do
-    with %{} = s <- st.sessions[sid], %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
+    with %{} = s <- row(st, sid), %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
       {:noreply, update(st, sid, %{"work" => w})}
     else
       _ -> {:noreply, st}
@@ -638,7 +646,7 @@ defmodule Polianka.Edge.Runtime do
 
   # bookkeeping for a message the caller-side fast lane already delivered (see fast_deliver/3)
   defp do_cast_2({:fast_book, sid, r, cid}, st) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{} = s -> {:noreply, Sessions.input_book(st, s, r, cid)}
       _ -> {:noreply, st}
     end
@@ -694,7 +702,7 @@ defmodule Polianka.Edge.Runtime do
   defp host_wake(st, owner, text) do
     if Roots.live?(st, owner) do
       m = mod(st)
-      s = st.sessions[owner]
+      s = row(st, owner)
       # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       # queued notes ride along with the wake (TS: handed over at the earliest moment)
@@ -731,13 +739,19 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def terminate(_r, st) do
-    _ = flush_sessions(st)
+    _ = if Process.alive?(st.stab_pid), do: SessionTable.flush(st.stab_pid)
     EdgeStore.close(st.db)
   end
 
   @impl true
-  def code_change(_old, st, _extra),
-    do: {:ok, State.migrate(st)}
+  def code_change(_old, %{sessions: old} = st, _extra) when is_map(old) and not is_map_key(st, :stab) do
+    # rows used to live in this state: hand them to a fresh SessionTable (it writes them all out again)
+    stab = SessionTable.table_for(self())
+    {:ok, pid} = SessionTable.start_link(table: stab, db: Map.get(st, :db), rows: old)
+    {:ok, st |> Map.merge(%{stab: stab, stab_pid: pid}) |> State.migrate()}
+  end
+
+  def code_change(_old, st, _extra), do: {:ok, State.migrate(st)}
 
   # ------------------------------------------------------------ ops
 
@@ -768,7 +782,7 @@ defmodule Polianka.Edge.Runtime do
   # replaced the process, the flags remain with no waiter, so every tick queues a waiter for each such session.
   defp rearm_stale(st) do
     pending =
-      for {sid, s} <- st.sessions,
+      for {sid, s} <- rows(st),
           s["status"] in @live and s["access_pending_restart"] == true and s["restart_reason"] in @stale_reasons,
           do: sid
 
@@ -794,15 +808,18 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def root_children(st, topic) do
-    for {_, c} <- st.sessions, c["topic"] == topic, c["role"] not in ["manager", "root"] do
+    for {_, c} <- rows(st), c["topic"] == topic, c["role"] not in ["manager", "root"] do
       sp = c["spawn"] || %{}
       reject_nil(%{"id" => c["id"], "name" => c["name"], "mode" => sp["mode"] || c["mode"],
         "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]), "parent" => c["parent"],
         "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"],
-        "scratch_dir" => if(is_binary(c["name"]), do: "dev/sessions/" <> c["name"]), "access" => c["access"]})
+        "scratch_dir" => scratch_dir(c["name"]), "access" => c["access"]})
     end
     |> Enum.sort_by(& &1["id"])
   end
+
+  defp scratch_dir(name) when is_binary(name), do: "dev/sessions/" <> name
+  defp scratch_dir(_), do: nil
 
   # one Root.Server per topic that has a manager session on this edge, linked (restarted on EXIT)
   # TS defaultChildRole (ext/src/prompts/kinds.ts): a child without a role gets its mode's
@@ -858,7 +875,7 @@ defmodule Polianka.Edge.Runtime do
     run = Launch.run_of(st, s)
     if st.o[:tmp_cleanup] != false and
          TmpCleanup.run_idle?(Launch.with_runs(st), run, Launch.default_run(st)) do
-      reap = st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)
+      reap = st.o[:reap] || (&H.reap/1)
       background(fn -> reap.(run); TmpCleanup.clean_all([run], why) end)
     end
   end
@@ -898,20 +915,18 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # every session row write lands here: the fast lane reads rows from the mirror, and rows reach runtime.db in a
-  # debounced batch (flush_sessions/1), one row per session instead of a rewrite of every session
+  # every session row write lands here: the SessionTable owns the row, its ETS copy (the fast lane reads it)
+  # and the debounced write to runtime.db
   @doc false
   def put(st, s) do
-    sid = s["id"]; Roots.reg_sid(sid); Polianka.Edge.SessionTable.shadow_put(s)
-    new? = not Map.has_key?(st.sessions, sid)
-    mput(st.mirror, {:row, sid}, s)
-    st = %{st | sessions: Map.put(st.sessions, sid, s), dirty: MapSet.put(st.dirty, sid), index_dirty: st.index_dirty or new?}
-    st |> mirror_base() |> schedule_flush()
+    sid = s["id"]; Roots.reg_sid(sid)
+    :ok = SessionTable.put(st.stab_pid, s)
+    mirror_base(st)
   end
 
   @doc false
   def update(st, sid, attrs) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> st
       s -> put(st, Map.merge(s, attrs))
     end
@@ -934,46 +949,12 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp load_sessions(db) do
-    case EdgeStore.kv_get(db, "session_index") do
-      ids when is_list(ids) ->
-        rows = ids |> Enum.map(&{&1, EdgeStore.kv_get(db, "s:" <> &1)}) |> Enum.filter(fn {_, r} -> is_map(r) end)
-        {Map.new(rows), false}
-      _ ->
-        {EdgeStore.kv_get(db, "sessions") || %{}, true}
-    end
-  end
-
-  defp flush_sessions(%{dirty: dirty, index_dirty: idx} = st) do
-    if MapSet.size(dirty) == 0 and not idx do
-      st
-    else
-      rows =
-        Enum.flat_map(dirty, fn sid ->
-          case st.sessions[sid] do
-            %{} = s -> [{"s:" <> sid, s}]
-            _ -> []
-          end
-        end)
-      pairs = if idx, do: [{"session_index", Map.keys(st.sessions)} | rows], else: rows
-      case EdgeStore.kv_put_many(st.db, pairs) do
-        :ok -> %{st | dirty: MapSet.new(), index_dirty: false}
-        {:error, e} ->
-          Logger.error("edge runtime: session rows not saved, retrying: #{inspect(e)}")
-          schedule_flush(st)
-      end
-    end
-  end
-
-  defp schedule_flush(%{flush_ref: nil} = st), do: %{st | flush_ref: Process.send_after(self(), :flush_sessions, @flush_ms)}
-  defp schedule_flush(st), do: st
-
   # --- caller-side fast lane. A plain message to a live session is delivered by the caller's process: the
   # runtime is not involved, so a busy runtime does not delay it. Anything else is :miss and takes the runtime path.
 
   defp studio_turn_ended(sid, st) do
     me = self()
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
         background(fn ->
           case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do

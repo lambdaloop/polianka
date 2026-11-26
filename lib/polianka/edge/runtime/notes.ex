@@ -10,6 +10,7 @@ defmodule Polianka.Edge.Runtime.Notes do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Roots
   @live ~w(starting live)
@@ -22,7 +23,7 @@ defmodule Polianka.Edge.Runtime.Notes do
 
   @doc false
   def add_note(st, sid, kind, text) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> st
       s ->
         text = if String.length(text) > @note_chars, do: String.slice(text, 0, @note_chars - 1) <> "…", else: text
@@ -35,7 +36,7 @@ defmodule Polianka.Edge.Runtime.Notes do
   # hand the queued notes over passively when the session is live; kept otherwise
   @doc false
   def drain_notes(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"notes" => [_ | _] = notes} ->
         if Roots.live?(st, sid) do
           m = Runtime.mod(st)
@@ -68,7 +69,7 @@ defmodule Polianka.Edge.Runtime.Notes do
       end
     if line do
       text = "[polianka] Ledger update (binding like your ledger card):\n" <> line
-      for {id, s} <- st.sessions, s["topic"] == topic, id != author, s["status"] in @live, reduce: st do
+      for {id, s} <- rows(st), s["topic"] == topic, id != author, s["status"] in @live, reduce: st do
         st -> add_note(st, id, "polianka.ledger_delta", text)
       end
     else
@@ -81,7 +82,7 @@ defmodule Polianka.Edge.Runtime.Notes do
 
   @doc false
   def with_notes(st, sid, %{"message" => msg} = r) when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"notes" => [_ | _] = notes} -> {Map.put(r, "message", notes_prefix(notes) <> "\n\n" <> msg), Runtime.update(st, sid, %{"notes" => []})}
       _ -> {r, st}
     end

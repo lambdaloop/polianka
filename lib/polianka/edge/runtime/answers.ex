@@ -10,6 +10,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Handoff
   require Logger
   alias Polianka.Edge.Runtime.Prompts
@@ -50,7 +51,7 @@ defmodule Polianka.Edge.Runtime.Answers do
       m = Runtime.mod(st)
       root = st.roots[s["topic"]]
       ask = Map.merge(%{"id" => a["ask"], "session" => s["id"]}, a["ask_record"] || %{})
-      kids = routing_children(st.sessions, s["topic"])
+      kids = routing_children(rows(st), s["topic"])
       # an action card is owned by the topic's Actions.Server (its outcome is the one message);
       # any other ask (not open there) takes the normal answer path
       actions = Hosts.actions(s["topic"])
@@ -113,7 +114,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   @doc false
   def with_live(c, st, f) do
     sid = sid(c)
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("unknown session #{inspect(sid)}"), st}
       %{"status" => s} when s not in @live -> {err("session #{sid} is #{s}"), st}
       s -> f.(s); {ok(%{"session" => sid}), st}
@@ -129,7 +130,7 @@ defmodule Polianka.Edge.Runtime.Answers do
 
   @doc false
   def handoff_step(st, sid, f) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{} = s ->
         h0 = Handoff.get(s)
         {h, acts} = f.(h0)
@@ -140,7 +141,7 @@ defmodule Polianka.Edge.Runtime.Answers do
 
   @doc false
   def handoff_act(st, sid, {:resolved, outcome}) do
-    Runtime.publish(st, st.sessions[sid], "session.handoff", %{"outcome" => outcome})
+    Runtime.publish(st, row(st, sid), "session.handoff", %{"outcome" => outcome})
     st
   end
   def handoff_act(st, sid, {:prep, text}) do
@@ -149,7 +150,7 @@ defmodule Polianka.Edge.Runtime.Answers do
     st
   end
   def handoff_act(st, sid, {:switch, note, quality}) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     h = Handoff.get(s)
     k = (h["k"] || 0) + 1
     m = Runtime.mod(st)
