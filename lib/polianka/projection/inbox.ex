@@ -37,37 +37,29 @@ defmodule Polianka.Projection.Inbox do
 
     cond do
       manager_routed?(ask) -> {"fyi", false, "floor:A.manager_route", "your manager answers this"}
-      cls == "sandbox_unavailable" ->
-        {"now", true, "floor:A.sandbox_unavailable", "sandbox unavailable — sessions wait for your choice"}
-
-      g(warning, "style") == "destructive" or cls == "data_delete" ->
-        loses = por(g(warning, "loses"), [])
-        files = loses |> Enum.map(&to_int(g(&1, "files"))) |> Enum.sum()
-        {"now", false, "floor:A.destructive", if(truthy?(loses), do: "DESTRUCTIVE: deletes #{files} files", else: "needs you: deletes data")}
-
-      cls == "access" ->
-        op = g(por(ask["access"], %{}), "op")
-        {"now", true, "floor:A.access_#{if op == "start", do: "start", else: "request"}",
-         "needs you: #{if op == "start", do: "start session", else: "more access"}"}
-
-      cls == "action" ->
-        {"now", true, "floor:A.action", "needs you: #{@class_label[cls]}"}
-
-      cls in ["build_spec", "fix_diff", "treevee_launch"] ->
-        {"soon", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
-
-      blocking and waiting ->
-        {"now", true, "floor:A.blocking_waiting", "1 session idle on this"}
-
-      blocking and cls in ["publish", "upload"] ->
-        {"now", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
-
-      blocking or ask["kind"] == "review" ->
-        {"soon", false, "floor:A.blocking", "the session continues with its meanwhile work"}
-
-      true ->
-        {"fyi", false, "floor:A.nonblocking", ""}
+      cls == "sandbox_unavailable" -> {"now", true, "floor:A.sandbox_unavailable", "sandbox unavailable — sessions wait for your choice"}
+      g(warning, "style") == "destructive" or cls == "data_delete" -> destructive_floor(warning)
+      cls == "access" -> access_floor(ask)
+      cls == "action" -> {"now", true, "floor:A.action", "needs you: #{@class_label[cls]}"}
+      cls in ["build_spec", "fix_diff", "treevee_launch"] -> {"soon", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
+      blocking and waiting -> {"now", true, "floor:A.blocking_waiting", "1 session idle on this"}
+      blocking and cls in ["publish", "upload"] -> {"now", false, "floor:A.#{cls}", "needs you: #{@class_label[cls]}"}
+      blocking or ask["kind"] == "review" -> {"soon", false, "floor:A.blocking", "the session continues with its meanwhile work"}
+      true -> {"fyi", false, "floor:A.nonblocking", ""}
     end
+  end
+
+  defp destructive_floor(warning) do
+    loses = por(g(warning, "loses"), [])
+    files = loses |> Enum.map(&to_int(g(&1, "files"))) |> Enum.sum()
+    {"now", false, "floor:A.destructive", if(truthy?(loses), do: "DESTRUCTIVE: deletes #{files} files", else: "needs you: deletes data")}
+  end
+
+  defp access_floor(ask) do
+    op = g(por(ask["access"], %{}), "op")
+
+    {"now", true, "floor:A.access_#{if op == "start", do: "start", else: "request"}",
+     "needs you: #{if op == "start", do: "start session", else: "more access"}"}
   end
 
   defp to_int(nil), do: 0
@@ -276,36 +268,7 @@ defmodule Polianka.Projection.Inbox do
              (i["source_type"] == "turn_error" and MapSet.member?(asked, i["source_id"])))
       end)
       |> Enum.sort_by(& &1["id"])
-      |> Enum.reduce(st, fn it, st ->
-        cond do
-          it["source_type"] == "turn_error" and it["group_key"] != nil ->
-            st
-
-          it["source_type"] == "ask" ->
-            case Db.get(st, "asks", it["source_id"]) do
-              nil ->
-                st
-
-              a ->
-                ask = %{
-                  "irreversible_class" => a["irreversible_class"],
-                  "warning" => a["warning"],
-                  "blocking" => truthy?(a["blocking"]),
-                  "session" => a["session"],
-                  "node" => a["node"],
-                  "kind" => a["kind"],
-                  "access" => a["access"]
-                }
-
-                {t, p, r, why} = floor_for_ask(st, ask)
-                raise_floor(st, it["id"], t, p, r, why, at)
-            end
-
-          true ->
-            {t, p, r, why} = floor_for_turn_error(st, it["node"])
-            raise_floor(st, it["id"], t, p, r, why, at)
-        end
-      end)
+      |> Enum.reduce(st, fn it, st -> recompute_item(st, it, at) end)
 
     if session_status(st, node) == "waiting_watch" do
       st
@@ -319,5 +282,33 @@ defmodule Polianka.Projection.Inbox do
     else
       st
     end
+  end
+
+  defp recompute_item(st, %{"source_type" => "turn_error", "group_key" => gk}, _at) when gk != nil, do: st
+
+  defp recompute_item(st, %{"source_type" => "ask"} = it, at) do
+    case Db.get(st, "asks", it["source_id"]) do
+      nil ->
+        st
+
+      a ->
+        ask = %{
+          "irreversible_class" => a["irreversible_class"],
+          "warning" => a["warning"],
+          "blocking" => truthy?(a["blocking"]),
+          "session" => a["session"],
+          "node" => a["node"],
+          "kind" => a["kind"],
+          "access" => a["access"]
+        }
+
+        {t, p, r, why} = floor_for_ask(st, ask)
+        raise_floor(st, it["id"], t, p, r, why, at)
+    end
+  end
+
+  defp recompute_item(st, it, at) do
+    {t, p, r, why} = floor_for_turn_error(st, it["node"])
+    raise_floor(st, it["id"], t, p, r, why, at)
   end
 end
