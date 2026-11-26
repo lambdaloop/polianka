@@ -24,8 +24,8 @@ defmodule Polianka.EventStore.BlobMirrorTest do
   end
 
   test "backup hours: a list wins over the single hour" do
-    assert EventStore.backup_hours(%{backup_hours: [3, 9], backup_hour: 5}) == [3, 9]
-    assert EventStore.backup_hours(%{backup_hours: nil, backup_hour: 5}) == [5]
-    assert EventStore.backup_hours(%{backup_hours: nil, backup_hour: nil}) == []
+    assert EventStore.backup_hours(%{backups: %{hours: [3, 9], hour: 5}}) == [3, 9]
+    assert EventStore.backup_hours(%{backups: %{hours: nil, hour: 5}}) == [5]
+    assert EventStore.backup_hours(%{backups: %{hours: nil, hour: nil}}) == []
   end
 end
