@@ -26,6 +26,31 @@ defmodule Polianka.Application do
     %{id: Polianka.Aux, type: :supervisor, start: {Supervisor, :start_link, [kids, opts]}}
   end
 
+  # the role supervisor: the core tree and the edge tree, each only when its role is on
+  defp roles_spec(roles) do
+    role_children =
+      if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
+        [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
+
+    %{
+      id: Polianka.Roles,
+      type: :supervisor,
+      start:
+        {Supervisor, :start_link,
+         [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
+    }
+  end
+
+  defp pollers([]), do: []
+
+  defp pollers(_roles) do
+    [Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive, Polianka.Health.Sampler]
+  end
+
+  defp presence(roles) do
+    if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
+  end
+
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()
@@ -36,35 +61,14 @@ defmodule Polianka.Application do
     Task.start(fn -> Polianka.Actions.Runner.child_path() end)
     roles = Polianka.Config.get(:roles)
 
-    role_children =
-      if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
-        [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
-
     children =
       [
         {Registry, keys: :unique, name: Polianka.Registry},
         aux_spec(),
         {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
         Polianka.Jcode.LaunchGate,
-        %{
-          id: Polianka.Roles,
-          type: :supervisor,
-          start:
-            {Supervisor, :start_link,
-             [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
-        }
-      ] ++
-        if(roles != [],
-          do: [
-            Polianka.Telemetry,
-            Polianka.SlowLog,
-            Polianka.ReadTiming,
-            Polianka.Health.Alive,
-            Polianka.Health.Sampler
-          ],
-          else: []
-        ) ++
-        if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
+        roles_spec(roles)
+      ] ++ pollers(roles) ++ presence(roles)
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.
     Supervisor.start_link(children,

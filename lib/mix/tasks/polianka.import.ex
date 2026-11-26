@@ -11,6 +11,22 @@ defmodule Mix.Tasks.Polianka.Import do
 
   @impl true
   def run(args) do
+    {opts, hub} = parse_args(args)
+    Mix.Task.run("compile")
+    Application.ensure_all_started([:exqlite, :telemetry, :logger])
+    data = opts[:data] || "var/data"
+    File.mkdir_p!(data)
+    path = Path.join(data, "core.db")
+
+    {:ok, pid} =
+      Polianka.EventStore.start_link(path: path, name: nil, segment_ms: :infinity, backup_hour: nil)
+
+    res = import_hub(hub, pid, opts)
+    GenServer.stop(pid, :normal, 120_000)
+    report(res, opts, path)
+  end
+
+  defp parse_args(args) do
     {opts, argv, invalid} =
       OptionParser.parse(args,
         strict: [
@@ -24,39 +40,29 @@ defmodule Mix.Tasks.Polianka.Import do
 
     if invalid != [], do: Mix.raise("invalid import options: #{inspect(invalid)}")
     hub = List.first(argv) || Mix.raise("usage: mix polianka.import HUB_DB [--data DIR]")
-    Mix.Task.run("compile")
-    Application.ensure_all_started([:exqlite, :telemetry, :logger])
-    data = opts[:data] || "var/data"
-    File.mkdir_p!(data)
-    path = Path.join(data, "core.db")
-
-    {:ok, pid} =
-      Polianka.EventStore.start_link(path: path, name: nil, segment_ms: :infinity, backup_hour: nil)
-
-    res =
-      Polianka.Import.run(hub, pid,
-        blob_src: opts[:blob_src],
-        blobs: Keyword.get(opts, :blobs, true),
-        refresh_transcript: Keyword.get(opts, :refresh_transcript, false),
-        log: true
-      )
-
-    GenServer.stop(pid, :normal, 120_000)
-
-    case res do
-      {:ok, s} ->
-        if opts[:require_blobs] == true and s.blobs_missing + s.blobs_failed > 0 do
-          Mix.raise(
-            "incomplete blob import: #{s.blobs_missing} missing, #{s.blobs_failed} failed. Do not reuse this data directory for cutover."
-          )
-        end
-
-        size = File.stat!(path).size
-        Mix.shell().info("imported #{inspect(s)}")
-        Mix.shell().info("core.db #{Float.round(size / 1.0e6, 1)} MB at #{path}")
-
-      e ->
-        Mix.raise("import failed: #{inspect(e)}")
-    end
+    {opts, hub}
   end
+
+  defp import_hub(hub, pid, opts) do
+    Polianka.Import.run(hub, pid,
+      blob_src: opts[:blob_src],
+      blobs: Keyword.get(opts, :blobs, true),
+      refresh_transcript: Keyword.get(opts, :refresh_transcript, false),
+      log: true
+    )
+  end
+
+  defp report({:ok, s}, opts, path) do
+    if opts[:require_blobs] == true and s.blobs_missing + s.blobs_failed > 0 do
+      Mix.raise(
+        "incomplete blob import: #{s.blobs_missing} missing, #{s.blobs_failed} failed. Do not reuse this data directory for cutover."
+      )
+    end
+
+    size = File.stat!(path).size
+    Mix.shell().info("imported #{inspect(s)}")
+    Mix.shell().info("core.db #{Float.round(size / 1.0e6, 1)} MB at #{path}")
+  end
+
+  defp report(e, _opts, _path), do: Mix.raise("import failed: #{inspect(e)}")
 end
