@@ -71,6 +71,8 @@ neither checked nor listed as an exception.
 | `Polianka.Edge.TopicSup` | none | supervisor, `rest_for_one`, `@vsn 1` | OK. `:temporary` under `Edge.Topics`; a restart of its child leaves sessions running |
 | `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io, server}`, `@vsn 1` | OK. `:permanent` under its `TopicSup`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
 | `Polianka.Edge.SessionTable` | none | map `%{db, dirty, index?, ref}`, `@vsn 1` | OK. `:temporary`, started on demand under `Edge.Topics`; owns public ETS `:edge_sessions` |
+| `Polianka.Topic.Cell` | none | supervisor, `rest_for_one`, `@vsn 1`; replaces `Topic.Supervisor`. `:temporary` under `Polianka.Topics` | OK. Running old `Topic.Supervisor` cells keep working until their topic stops; the node restart makes every cell a `Topic.Cell` |
+| `Polianka.Health.Sampler` | none (state: opts keyword list and `%{name => since_ms}` map) | map | OK. Child added by `Supervisor.start_child` on hot deploy; read-only |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |

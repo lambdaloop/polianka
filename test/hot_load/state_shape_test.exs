@@ -23,6 +23,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
     Polianka.Compaction => "periodic compaction tick; state is options and a task struct, started by start_child on deploy",
+    Polianka.Health.Sampler => "read-only sampler; state is an options keyword list and a map of names to ms",
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
     Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
