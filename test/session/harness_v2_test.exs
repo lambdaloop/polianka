@@ -79,6 +79,19 @@ defmodule Polianka.Session.HarnessV2Test do
     assert FakeHarness.injected(h) == ["r1"]
   end
 
+  test "an input without a command id leaves the unacked list at turn end and is not resent after a restart",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "a plain note, no command id")
+    wait(fn -> length(reqs(h, "send_message")) == 1 end)
+    # the turn the note started ends: v2 has no id to settle it by, so the turn end must clear it
+    Process.sleep(500)
+    wait(fn -> status(id) == :idle end)
+    kill_and_wait(id)
+    Process.sleep(500)
+    assert length(reqs(h, "send_message")) == 1
+  end
+
   test "the same command resent after a core restart is a duplicate and delivered once", %{id: id, h: h} = c do
     boot(c)
     :ok = Server.send_message(id, "hello", cmd_id: "r2")

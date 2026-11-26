@@ -175,8 +175,14 @@ defmodule Polianka.Session.Server.Turns do
   def quiet_note(d, _), do: d
 
   # a turn end settles everything sent into it (in flight inputs are in the jcode history now)
+  # v2 settles an input by its command id (message_injected), so entries with an id stay until the daemon says so;
+  # an input without one (a note, a digest, plain text) has nothing to settle it by and would be resent on every
+  # reconnect for good: it is in the jcode history once the turn ended, so it leaves the list here
   def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs and :erlang.map_get(:harness_branch, d) == :v2,
-    do: Map.put(d, :last_outcome, k)
+    do:
+      d
+      |> Map.update(:inflight, [], &Enum.filter(&1, fn m -> is_map(m) and is_binary(m["cmd_id"]) end))
+      |> Map.put(:last_outcome, k)
 
   def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs,
     do: d |> Map.put(:inflight, []) |> Map.put(:last_outcome, k)
