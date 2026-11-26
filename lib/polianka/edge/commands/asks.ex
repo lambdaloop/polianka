@@ -9,7 +9,7 @@ defmodule Polianka.Edge.Commands.Asks do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
-  alias Polianka.Broker.Glue, as: BrokerGlue
+  alias Polianka.Edge.Effects
   alias Polianka.Edge.Commands.Asks
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.Answers
@@ -93,7 +93,7 @@ defmodule Polianka.Edge.Commands.Asks do
   defp do_broker_answer("broker_answer", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option approver)))
 
-    case BrokerGlue.answer(st.o[:broker] || Polianka.Broker, a["ask"], a["approver"] || "lili", a["option"]) do
+    case Effects.broker_answer(st, a["ask"], a["approver"] || "lili", a["option"]) do
       {:error, why} -> {err("broker_answer: #{inspect(why)}"), st}
       r -> {ok(%{"ask" => a["ask"], "result" => inspect(r)}), st}
     end
