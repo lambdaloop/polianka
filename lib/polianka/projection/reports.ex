@@ -22,44 +22,44 @@ defmodule Polianka.Projection.Reports do
     else
       rev = ival(por(p["rev"], doc["rev"]))
       at = por(doc["updated_at"], ev["ts"])
-
-      st =
-        if not truthy?(p["minor"]) and rev > 0 do
-          {st, _} =
-            Db.insert_ignore(st, "report_revisions", %{
-              "session" => sid, "rev" => rev, "ops" => por(p["ops"], []), "diff_line" => p["diff_line"],
-              "changed" => por(p["changed_blocks"], []), "note" => p["note"], "report" => doc, "at" => at,
-              "event_rowid" => ev["rowid"]})
-          st
-        else
-          st
-        end
-
+      st = if not truthy?(p["minor"]) and rev > 0, do: insert_revision(st, ev, p, {sid, rev, at}, doc), else: st
       cur = Db.get(st, "reports", sid)
 
-      if cur != nil and {cur["rev"] || 0, cur["updated_at"] || ""} > {rev, at} do
-        st
-      else
-        st =
-          Db.replace(st, "reports", %{
-            "session" => sid, "topic" => ev["topic"], "rev" => rev, "variant" => por(doc["variant"], "full"),
-            "title" => doc["title"], "subtitle" => doc["subtitle"], "result" => doc["result"], "report" => doc,
-            "updated_at" => at, "event_rowid" => ev["rowid"]})
-          |> Db.delete_where("report_blocks", &(&1["session"] == sid))
-
-        (doc["blocks"] || [])
-        |> Enum.with_index()
-        |> Enum.reduce(st, fn {b, i}, st ->
-          if is_map(b) and truthy?(b["id"]) do
-            Db.replace(st, "report_blocks", %{
-              "session" => sid, "block_id" => to_string(b["id"]), "kind" => to_string(por(b["kind"], "text")),
-              "body" => b, "rev" => ival(por(b["rev"], rev)), "pos" => i})
-          else
-            st
-          end
-        end)
-      end
+      if cur != nil and {cur["rev"] || 0, cur["updated_at"] || ""} > {rev, at},
+        do: st,
+        else: replace_report(st, ev, {sid, rev, at}, doc)
     end
+  end
+
+  defp insert_revision(st, ev, p, {sid, rev, at}, doc) do
+    {st, _} =
+      Db.insert_ignore(st, "report_revisions", %{
+        "session" => sid, "rev" => rev, "ops" => por(p["ops"], []), "diff_line" => p["diff_line"],
+        "changed" => por(p["changed_blocks"], []), "note" => p["note"], "report" => doc, "at" => at,
+        "event_rowid" => ev["rowid"]})
+
+    st
+  end
+
+  defp replace_report(st, ev, {sid, rev, at}, doc) do
+    st =
+      Db.replace(st, "reports", %{
+        "session" => sid, "topic" => ev["topic"], "rev" => rev, "variant" => por(doc["variant"], "full"),
+        "title" => doc["title"], "subtitle" => doc["subtitle"], "result" => doc["result"], "report" => doc,
+        "updated_at" => at, "event_rowid" => ev["rowid"]})
+      |> Db.delete_where("report_blocks", &(&1["session"] == sid))
+
+    (doc["blocks"] || [])
+    |> Enum.with_index()
+    |> Enum.reduce(st, fn {b, i}, st ->
+      if is_map(b) and truthy?(b["id"]) do
+        Db.replace(st, "report_blocks", %{
+          "session" => sid, "block_id" => to_string(b["id"]), "kind" => to_string(por(b["kind"], "text")),
+          "body" => b, "rev" => ival(por(b["rev"], rev)), "pos" => i})
+      else
+        st
+      end
+    end)
   end
 
   def report_snapshot(st, ev) do
