@@ -2,11 +2,24 @@ defmodule Polianka.Root.ServerTest do
   use ExUnit.Case, async: false
   alias Polianka.Root.{MgrQueue, Server}
 
+  setup_all do
+    unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
+    unless Process.whereis(Polianka.Commands.QueueSup),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+    :ok
+  end
+
   setup do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     dir = Path.join(System.tmp_dir!(), "root-srv-#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm_rf(dir) end)
+    # a command queue is per topic and keeps a hung send running: every test starts with a fresh one
+    stop_queue()
+    on_exit(fn -> stop_queue(); File.rm_rf(dir) end)
     %{dir: dir}
+  end
+
+  defp stop_queue do
+    if pid = Polianka.Commands.Queue.whereis("t"), do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid)
   end
 
   defp item(key, needs \\ true), do: %{"key" => key, "kind" => "report", "needs" => needs, "line" => "#{key} blocked", "item" => %{"name" => key}}
@@ -160,11 +173,20 @@ defmodule Polianka.Root.ServerTest do
     assert [%{"items" => items}] = saved(dir)["inflight"]
     assert Enum.map(items, & &1["key"]) |> Enum.sort() == ["a", "b"]
     Process.exit(s1, :kill)
+    # the node restarted: the in-memory command queue went with it
+    stop_queue()
 
     s2 = start(dir, deliver: deliver_to(me))
     assert_receive {:delivered, "mgr", text, _}, 2_000
     assert text =~ "a blocked" and text =~ "b blocked"
+    # the restart briefing is its own line: the batch itself is not sent a second time
+    receive do
+      {:delivered, _, note, _} -> refute note =~ "a blocked"
+    after
+      300 -> :ok
+    end
     refute_receive {:delivered, _, _, _}, 300
+    eventually(fn -> saved(dir)["inflight"] != [] and Enum.all?(saved(dir)["inflight"], & &1["accepted"]) end)
     send(s2, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s2)
