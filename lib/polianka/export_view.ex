@@ -48,7 +48,20 @@ defmodule Polianka.ExportView do
   end
 
   @impl true
-  def handle_info({:appended, topic, _evs}, st) when is_binary(topic) do
+  def handle_info({:appended, topic, _evs}, st) when is_binary(topic), do: appended(st, topic)
+  def handle_info({:render, topic}, st), do: render(st, topic)
+  def handle_info({ref, result}, st) when is_reference(ref), do: task_result(st, ref, result)
+
+  def handle_info({:DOWN, ref, :process, _, reason}, st) do
+    Logger.warning("export view task died: #{inspect(reason)}")
+    {:noreply, done(st, ref)}
+  end
+
+  def handle_info({:render_timeout, ref}, st), do: render_timeout(st, ref)
+  def handle_info(:resubscribe, st), do: resubscribe(st)
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp appended(st, topic) do
     if Map.has_key?(st.timers, topic) do
       {:noreply, st}
     else
@@ -57,7 +70,7 @@ defmodule Polianka.ExportView do
     end
   end
 
-  def handle_info({:render, topic}, st) do
+  defp render(st, topic) do
     st = %{st | timers: Map.delete(st.timers, topic)}
 
     if Map.has_key?(st.running, topic) do
@@ -69,30 +82,23 @@ defmodule Polianka.ExportView do
     end
   end
 
-  def handle_info({ref, result}, st) when is_reference(ref) do
+  defp task_result(st, ref, result) do
     Process.demonitor(ref, [:flush])
     with {:error, e} <- result, do: Logger.warning("export view: #{inspect(e)}")
     {:noreply, done(st, ref)}
   end
 
-  def handle_info({:DOWN, ref, :process, _, reason}, st) do
-    Logger.warning("export view task died: #{inspect(reason)}")
-    {:noreply, done(st, ref)}
-  end
-
-  def handle_info({:render_timeout, ref}, st) do
+  defp render_timeout(st, ref) do
     if Enum.any?(st.running, fn {_, r} -> r == ref end), do: Logger.warning("export view render timed out")
     {:noreply, st}
   end
 
-  def handle_info(:resubscribe, st) do
+  defp resubscribe(st) do
     if Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
       do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
     {:noreply, st}
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   defp done(st, ref) do
     case Enum.find(st.running, fn {_, r} -> r == ref end) do
