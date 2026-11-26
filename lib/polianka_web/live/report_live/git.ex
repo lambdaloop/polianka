@@ -100,12 +100,14 @@ defmodule PoliankaWeb.ReportLive.Git do
     end
   end
 
+  # stderr is discarded in the shell: System.cmd would hand it to the VM's stderr (the journal), one
+  # "fatal: Invalid revision range" line per failed read
   defp git(repo, args) do
     t =
       Task.async(fn ->
         Polianka.Safe.run(
           :report_git,
-          fn -> System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) end,
+          fn -> System.cmd("sh", ["-c", ~s(exec git "$@" 2>/dev/null), "git", "-C", repo | args]) end,
           {"", 1}
         )
       end)
@@ -123,22 +125,38 @@ defmodule PoliankaWeb.ReportLive.Git do
          _ -> 0
        end)
 
-  # only successful reads are cached, so a repo that comes back is read again
+  # a good read is kept for the head; a failed one (bad range, git timeout) only for @fail_ms, so the page
+  # refreshing every few seconds does not run git again on each render, yet a repo that comes back is read again
+  @fail_ms 30_000
   defp cached(key, f) do
     case table() == :ok && :ets.lookup(@table, key) do
       [{_, v}] ->
         v
 
       _ ->
-        case f.() do
-          {:ok, v} ->
-            if table() == :ok, do: :ets.insert(@table, {key, v})
-            v
-
-          _ ->
-            []
-        end
+        if failed_recently?(key), do: [], else: read_and_keep(key, f)
     end
+  end
+
+  defp read_and_keep(key, f) do
+    case f.() do
+      {:ok, v} ->
+        if table() == :ok, do: :ets.insert(@table, {key, v})
+        v
+
+      _ ->
+        if table() == :ok, do: :ets.insert(@table, {{:failed, key}, System.monotonic_time(:millisecond)})
+        []
+    end
+  end
+
+  defp failed_recently?(key) do
+    case :ets.lookup(@table, {:failed, key}) do
+      [{_, at}] -> System.monotonic_time(:millisecond) - at < @fail_ms
+      _ -> false
+    end
+  rescue
+    ArgumentError -> false
   end
 
   # the table belongs to a small unlinked process, so it outlives the page that made it

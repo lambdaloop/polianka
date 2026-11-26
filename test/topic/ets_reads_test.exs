@@ -2,6 +2,7 @@ defmodule Polianka.Topic.EtsReadsTest do
   use ExUnit.Case, async: false
   alias Polianka.{EventStore, Parity, Projection, Topic}
   alias Polianka.Topic.Tables
+  alias Polianka.Topic.Tables.Heir
   alias PoliankaWeb.Fixtures
 
   setup_all do
@@ -20,7 +21,10 @@ defmodule Polianka.Topic.EtsReadsTest do
         id: name
       )
 
-    if Process.whereis(Tables) == nil, do: start_supervised!({Tables, nil})
+    # a standalone owner or heir left by a topic server of an earlier test is not ours to kill or restart
+    for m <- [Tables, Heir], pid = Process.whereis(m), do: GenServer.stop(pid, :normal)
+    start_supervised!(Heir)
+    start_supervised!({Tables, nil})
     saved = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(saved, :store_name, name))
     on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, saved) end)
@@ -87,19 +91,95 @@ defmodule Polianka.Topic.EtsReadsTest do
     assert length(results) == 4
   end
 
-  test "a server whose tables owner goes stops and restores on the new tables", %{store: store} do
+  defp feed(store, topic, events) do
+    for {t, e} <- events, t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+  end
+
+  defp restarted(old), do: Polianka.TestWait.until(fn -> (p = Process.whereis(Tables)) && p != old end, 5_000)
+
+  test "a tables owner that crashes leaves the rows readable and the server folding on the same tables", %{store: store} do
     topic = "t_er_own_#{System.unique_integer([:positive])}"
+    {first, rest} = Parity.events(:small) |> Enum.split(div(length(Parity.events(:small)), 2))
+    feed(store, topic, first)
 
-    for {t, e} <- Parity.events(:small),
-        t == Parity.topic_a(),
-        do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, before} = Topic.rows(topic, "sessions")
+    seq = Tables.seq(topic)
+    pid = Topic.whereis(topic)
+    ref = Process.monitor(pid)
+    owner = Process.whereis(Tables)
 
+    Process.exit(owner, :kill)
+    assert restarted(owner)
+
+    # no restore: the very same server and the very same rows, the new owner took the tables back from the heir
+    refute_receive {:DOWN, ^ref, :process, ^pid, _}, 300
+    assert Tables.intact?(topic)
+    assert Topic.rows(topic, "sessions") == {:ok, before}
+    assert :ets.info(Tables.handle(topic), :owner) == Process.whereis(Tables)
+    assert Topic.whereis(topic) == pid
+
+    # and it keeps folding
+    for {_, e} <- Enum.filter(rest, fn {t, _} -> t == Parity.topic_a() end), do: {:ok, _} = Topic.append(topic, [e])
+    assert Polianka.TestWait.until(fn -> Tables.seq(topic) > seq end, 5_000)
+    assert Topic.whereis(topic) == pid
+    assert {:ok, _} = Topic.projection_state(topic)
+  end
+
+  test "an owner that crashes twice in a row still keeps the tables", %{store: store} do
+    topic = "t_er_own2_#{System.unique_integer([:positive])}"
+    feed(store, topic, Parity.events(:small))
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, before} = Topic.rows(topic, "sessions")
+
+    for _ <- 1..2 do
+      owner = Process.whereis(Tables)
+      Process.exit(owner, :kill)
+      assert restarted(owner)
+    end
+
+    assert Topic.rows(topic, "sessions") == {:ok, before}
+    assert Tables.ready?(topic)
+  end
+
+  test "a heir that dies is replaced and named on the tables again", %{store: store} do
+    topic = "t_er_heir_#{System.unique_integer([:positive])}"
+    feed(store, topic, Parity.events(:small))
     {:ok, _} = Topic.ensure_started(topic)
     {:ok, before} = Topic.rows(topic, "sessions")
     pid = Topic.whereis(topic)
     ref = Process.monitor(pid)
 
-    GenServer.stop(Tables, :normal)
+    # the test's supervisor restarts the heir (the core supervisor does in production)
+    old_heir = Heir.pid()
+    Process.exit(old_heir, :kill)
+    assert Polianka.TestWait.until(fn -> (h = Heir.pid()) && h != old_heir end, 5_000)
+    refute_receive {:DOWN, ^ref, :process, ^pid, _}, 300
+    assert Tables.intact?(topic)
+    assert Polianka.TestWait.until(fn -> :ets.info(Tables.handle(topic), :heir) == Heir.pid() end, 5_000)
+
+    # the new heir really takes over: an owner crash after the heir's replacement still keeps the tables
+    owner = Process.whereis(Tables)
+    Process.exit(owner, :kill)
+    assert restarted(owner)
+    refute_receive {:DOWN, ^ref, :process, ^pid, _}, 300
+    assert Topic.rows(topic, "sessions") == {:ok, before}
+  end
+
+  test "an owner that dies with no heir loses the tables and the server restores on the new ones", %{store: store} do
+    topic = "t_er_noheir_#{System.unique_integer([:positive])}"
+    feed(store, topic, Parity.events(:small))
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, before} = Topic.rows(topic, "sessions")
+    pid = Topic.whereis(topic)
+    ref = Process.monitor(pid)
+
+    :ok = stop_supervised(Heir)
+    # the server saw the heir go, found the tables intact and now watches the owner itself
+    assert {:ok, _} = Topic.info(topic)
+    owner = Process.whereis(Tables)
+    Process.exit(owner, :kill)
+    assert restarted(owner)
     assert_receive {:DOWN, ^ref, :process, ^pid, :tables_restarted}, 5_000
 
     assert {:ok, _} = Topic.ensure_started(topic)
@@ -109,5 +189,35 @@ defmodule Polianka.Topic.EtsReadsTest do
 
   test "a topic that does not exist answers {:error, :no_topic}" do
     assert Topic.rows("t_er_none_#{System.unique_integer([:positive])}", "sessions") == {:error, :no_topic}
+    assert Topic.projection_state("t_er_none_#{System.unique_integer([:positive])}") == {:error, :no_topic}
+  end
+
+  test "projection_state is a table handle that answers while the server is suspended", %{store: store} do
+    topic = "t_er_proj_#{System.unique_integer([:positive])}"
+
+    for {t, e} <- Parity.events(:small),
+        t == Parity.topic_a(),
+        do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, _} = Topic.info(topic)
+    pid = Topic.whereis(topic)
+    :sys.suspend(pid)
+    {:ok, st} = Topic.projection_state(topic, 100)
+    :sys.resume(pid)
+
+    for t <- Projection.tables(), do: assert({:ok, Projection.rows(st, t)} == Tables.rows(topic, t), "table #{t}")
+  end
+
+  test "a supervised heir takes over from a standalone one instead of failing to start the core" do
+    stop_supervised!(Tables)
+    stop_supervised!(Heir)
+    standalone = Heir.ensure()
+    assert is_pid(standalone)
+
+    supervised = start_supervised!(Heir)
+    refute supervised == standalone
+    refute Process.alive?(standalone)
+    assert Heir.pid() == supervised
   end
 end

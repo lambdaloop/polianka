@@ -1,7 +1,8 @@
 defmodule Polianka.Edge.Commands do
   @moduledoc """
   Dispatch of an edge command (`apply_cmd`) to its family module (step 10). A family module owns the
-  ops it lists in `ops/0` and answers `run(op, cmd, state)` with `{reply, state}`.
+  ops it lists in `ops/0` and answers `run(op, cmd, state)` with `{reply, state}`. A family names every outside
+  effect through `Polianka.Edge.Effects` (never a session, the broker, the harness, a task or the disk directly).
   """
   alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review}
 

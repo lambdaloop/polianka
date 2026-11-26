@@ -14,7 +14,6 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Persist.Raw
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
-  alias Polianka.Fs
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
   import Polianka.Edge.Runtime.Util
@@ -112,25 +111,8 @@ defmodule Polianka.Edge.Runtime.Models do
     end
   end
 
-  # a child's config.toml is a copy of the manager's, and jcode starts on its frozen `anthropic_reasoning_effort`
-  # (often low) until the planned effort arrives: the copy takes the planned one. A symlink is replaced by a copy,
-  # the manager's file is never written, and a config without an effort line is copied as it is.
   @doc false
-  def pin_effort(_home, nil), do: :ok
-
-  def pin_effort(home, level) do
-    path = Path.join(home, "config.toml")
-
-    with {:ok, bin} <- Fs.read(path),
-         true <- Regex.match?(~r/^\s*anthropic_reasoning_effort\s*=/m, bin),
-         new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
-         true <- new != bin do
-      if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
-      Raw.write!(:external, path, new)
-    end
-
-    :ok
-  end
+  def pin_effort(home, level), do: H.pin_effort(home, level)
 
   @doc false
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
@@ -215,11 +197,11 @@ defmodule Polianka.Edge.Runtime.Models do
     model_reqs = restore_model_reqs(st, m, sid, s, deadline)
 
     # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
-    reqs = model_reqs ++ [%{req: "set_reasoning_effort", effort: launch_effort(s)}]
+    reqs = model_reqs ++ [H.set_effort(launch_effort(s))]
 
     for body <- reqs do
       res = Rpc.request_when_connected(m, sid, body, deadline)
-      if body.req == "set_reasoning_effort", do: log_effort(st, s, body.effort, origin, effort_outcome(res))
+      if H.kind(body) == :set_effort, do: log_effort(st, s, H.setting(body), origin, effort_outcome(res))
       note_unapplied(st, s, body, res)
     end
   end
@@ -239,18 +221,17 @@ defmodule Polianka.Edge.Runtime.Models do
         []
 
       {:ok, {p, i}} ->
-        if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
+        if(i in [nil, ""], do: [], else: [H.set_model(H.model_spec(p, i))])
     end
   end
 
   defp note_unapplied(_st, _s, _body, :ok), do: :ok
   defp note_unapplied(_st, _s, _body, {:ok, _}), do: :ok
 
-  defp note_unapplied(st, s, %{req: "set_model"} = body, other),
-    do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}")
-
-  defp note_unapplied(st, s, body, other),
-    do: effort_note(st, s, "#{body.effort} not applied: #{inspect(other, limit: 5)}")
+  defp note_unapplied(st, s, body, other) do
+    note = "#{H.setting(body)} not applied: #{inspect(other, limit: 5)}"
+    if H.kind(body) == :set_model, do: model_note(st, s, note), else: effort_note(st, s, note)
+  end
 
   # the session row says why its model or effort is not the one asked for (and the log keeps it)
   @doc false
@@ -274,12 +255,12 @@ defmodule Polianka.Edge.Runtime.Models do
       Runtime.publish(st, s, "session.status", %{"thinking" => level})
     end
 
-    body = %{req: "set_reasoning_effort", effort: Effort.wire(level)}
+    body = H.set_effort(Effort.wire(level))
     res = Rpc.request_when_connected(Runtime.mod(st), s["id"], body, deadline)
-    log_effort(st, Map.put(s, "model", model), body.effort, "replay", effort_outcome(res))
+    log_effort(st, Map.put(s, "model", model), H.setting(body), "replay", effort_outcome(res))
 
     if match?({:error, _}, res),
-      do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"),
+      do: effort_note(st, s, "#{H.setting(body)} not applied: #{inspect(res, limit: 5)}"),
       else: :ok
   end
 

@@ -149,6 +149,7 @@ defmodule Polianka.Edge.SessionTable do
 
       case EdgeStore.kv_put_many(st.db, pairs) do
         :ok ->
+          Polianka.Edge.SessionParity.sample(st.db, st.tab, d)
           %{st | dirty: MapSet.new(), index?: false}
 
         {:error, e} ->

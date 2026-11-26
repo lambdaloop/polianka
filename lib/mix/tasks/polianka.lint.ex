@@ -118,9 +118,15 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp check({{:., _, [mod, f]}, meta, args}, path) when mod in [:file, :prim_file] and is_list(args),
     do: erl_file_hit(mod, f, meta, args, path)
 
-  # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
-  defp check({:defp, meta, [{:when, _, [{:g, _, [_, _]} | _]} | _]}, path), do: g_hit(meta, path)
-  defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
+  # a new `def`/`defp g(map, key)` (or g/3 with a default) reader: boundary parsers produce structs, nothing else
+  # reads raw maps. The two shared tolerant readers (web Data.g/2, Projection.Util.g/3) are the only exemptions.
+  defp check({kind, meta, [{:when, _, [{:g, _, [_, _ | _] = a} | _]} | _]}, path)
+       when kind in [:def, :defp] and length(a) <= 3,
+       do: g_hit(meta, path)
+
+  defp check({kind, meta, [{:g, _, [_, _ | _] = a} | _]}, path) when kind in [:def, :defp] and length(a) <= 3,
+    do: g_hit(meta, path)
+
   defp check(_, _), do: []
 
   # Writes: edge state goes through a Polianka.Persist kind, every other file through Polianka.Persist.Raw with a class
@@ -220,10 +226,16 @@ defmodule Mix.Tasks.Polianka.Lint do
     end
   end
 
-  defp g_hit(meta, path),
-    do: [
-      {:local_g, path, meta[:line] || 0, "new local `defp g/2` map reader, parse at the boundary into a struct instead"}
-    ]
+  @shared_g ["lib/polianka_web/components/data.ex", "lib/polianka/projection/util.ex"]
+
+  defp g_hit(meta, path) do
+    if Enum.any?(@shared_g, &String.ends_with?(path, &1)),
+      do: [],
+      else: [
+        {:local_g, path, meta[:line] || 0,
+         "new `g/2` or `g/3` map reader, parse at the boundary into a struct (shared readers: Components.Data.g/2, Projection.Util.g/3)"}
+      ]
+  end
 
   defp rescue_hit(clauses, path) do
     for {:->, meta, [[{:_, _, ctx}], _]} when is_atom(ctx) <- clauses,

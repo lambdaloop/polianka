@@ -60,6 +60,14 @@ defmodule Polianka.LintTest do
     assert [{:local_g, "fx.ex", 2, _}, {:local_g, "fx.ex", 3, _}] = Lint.scan_source(src, "fx.ex")
   end
 
+  test "a public def g/2 or g/3 is a finding outside the shared readers" do
+    src = "defmodule G do\n  def g(m, k), do: m[k]\n  def g(m, k, d \\\\ nil), do: m[k] || d\nend\n"
+
+    assert [{:local_g, "fx.ex", 2, _}, {:local_g, "fx.ex", 3, _}] = Lint.scan_source(src, "fx.ex")
+    assert [] = Lint.scan_source(src, "lib/polianka_web/components/data.ex")
+    assert [] = Lint.scan_source(src, "lib/polianka/projection/util.ex")
+  end
+
   test "clean source and unparsable source produce no findings" do
     assert Lint.scan_source("defmodule Ok do\n  def a(x), do: x\nend\n") == []
     assert Lint.scan_source("defmodule Broken do\n  def (") == []

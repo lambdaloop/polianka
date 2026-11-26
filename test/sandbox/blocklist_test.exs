@@ -66,7 +66,7 @@ defmodule Polianka.Sandbox.BlocklistTest do
     Polianka.Config.delete_test(:blocklist)
     assert Blocklist.deny() == [], "live data is readable (read_only), not masked"
     assert "/nvme1/karashchukl/polianka-data" in Blocklist.read_only()
-    assert Path.expand(Application.get_env(:polianka, :data_dir)) in Blocklist.read_only()
+    assert Path.expand(Polianka.Config.get(:data_dir)) in Blocklist.read_only()
     ro = Blocklist.read_only(user_home: "/h")
     for p <- ~w(/h/.config/systemd/user /h/.jcode/builds/shared-server), do: assert(p in ro)
     for p <- ~w(/h/.jcode/auth.json /h/.jcode/openai-auth.json /h/.claude/.credentials.json), do: refute(p in ro)

@@ -16,6 +16,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Models
+  alias Polianka.Harness.H
 
   @doc false
   def sync(server, cmd, r) do
@@ -56,10 +57,10 @@ defmodule Polianka.Edge.Runtime.Rpc do
   # connection instead of answering "not applied": the choice is never lost to a session that was not up yet.
   @doc false
   def call_when_connected(m, sid, body, deadline, any? \\ false) do
+    wait? = any? or (is_map(body) and switch?(body))
+
     case m.call(sid, body, sync_timeout(body)) do
-      {:error, {:not_connected, s}} = e
-      when s in [:connecting, :errored] and
-             (any? or (is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"])) ->
+      {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and wait? ->
         if System.monotonic_time(:millisecond) >= deadline do
           e
         else
@@ -80,8 +81,9 @@ defmodule Polianka.Edge.Runtime.Rpc do
   # request, so waiting long only delayed the answer (model + thinking took 6 s, past the hub's 5 s edge
   # limit, and the picker showed a failure for a switch that did apply).
   @doc false
-  def sync_timeout(%{req: r}) when r in ["set_model", "set_reasoning_effort"], do: switch_reply_ms()
-  def sync_timeout(_), do: 2_000
+  def sync_timeout(body), do: if(switch?(body), do: switch_reply_ms(), else: 2_000)
+
+  defp switch?(body), do: H.kind(body) in [:set_model, :set_effort]
 
   @doc false
   def switch_reply_ms, do: Polianka.Config.get(:switch_reply_ms)
@@ -119,11 +121,11 @@ defmodule Polianka.Edge.Runtime.Rpc do
   defp rpc_one({:steer, msg}, ctx, _st, _s, _r) when is_binary(msg), do: rpc_steer(ctx, msg)
 
   # a switch waits for the session's connection (a raw request sent while it connects was dropped)
-  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r)
-       when rq in ["set_model", "set_reasoning_effort"],
-       do: rpc_switch(m, id, rq, body, st, s, r)
-
-  defp rpc_one({:request, body}, %{m: m, id: id}, _st, _s, _r), do: m.request(id, body)
+  defp rpc_one({:request, body}, %{m: m, id: id}, st, s, r) do
+    if switch?(body),
+      do: rpc_switch(m, id, H.kind(body), body, st, s, r),
+      else: m.request(id, body)
+  end
 
   # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
   defp rpc_one(:send_now, %{m: m, id: id}, _st, _s, _r) do
@@ -152,15 +154,15 @@ defmodule Polianka.Edge.Runtime.Rpc do
         rpc_send(ctx, msg)
 
       true ->
-        m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
+        m.request(id, H.steer_text(msg, false))
     end
   end
 
-  defp rpc_switch(m, id, rq, body, st, s, r) do
+  defp rpc_switch(m, id, kind, body, st, s, r) do
     res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
 
-    if rq == "set_reasoning_effort",
-      do: Models.log_effort(st, s, body.effort, r["origin"] || "switch", Models.effort_outcome(res))
+    if kind == :set_effort,
+      do: Models.log_effort(st, s, H.setting(body), r["origin"] || "switch", Models.effort_outcome(res))
 
     res
   end

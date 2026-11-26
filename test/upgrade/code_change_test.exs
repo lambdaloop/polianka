@@ -198,6 +198,14 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.SessionTable => %{tab: :old_tab, db: nil, dirty: MapSet.new(), index?: false, ref: nil},
     Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
     Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
+    # no @vsn before: plain maps with the keys of the vsn 1 State structs
+    # (Tables was nil, Latest.Index the bare file map)
+    Polianka.BuildSlots.TestCache => %{},
+    Polianka.Topic.Tables => nil,
+    Polianka.Persist.Latest.Index => %{"/tmp/f" => {self(), self()}},
+    PoliankaWeb.PageCache => %{vsn: nil, dirty: %{}},
+    PoliankaWeb.PageWarmer => %{},
+    PoliankaWeb.SessionLive.LiveText => %{watchers: %{}, subs: %{}, buf: %{}, timer: nil},
     Polianka.Edge.Runtime.JobsFeed => %{sid: "s1", jobs: nil},
     Polianka.Edge.Tick.Server => %{target: nil, msg: :tick, ms: 1000},
     Polianka.Edge.Node.Env => %{vsn: 1, inst: :old_node, db: nil, tab: nil},
@@ -249,6 +257,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     # v3: projection tables on the heap; v4: plain map with the keys of the v5 State struct (audit_* only after an audit)
+    # vsn 1: no state at all (nil), no heir
+    Polianka.Topic.Tables => nil,
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
     # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State as a plain keys-map, v3 as a struct
     Polianka.Edge.TopicEdge => %{vsn: 2, o: [], topic: "t", io: %{}, server: nil, tasks: %{}}
@@ -284,7 +294,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
       :error ->
         old_vsn = max(vsn_now - 1, 0)
-        old = Map.get(@old_state, mod) || %{vsn: old_vsn}
+        old = Map.get_lazy(@old_state, mod, fn -> %{vsn: old_vsn} end)
 
         result =
           cond do

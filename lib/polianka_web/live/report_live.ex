@@ -2,7 +2,7 @@ defmodule PoliankaWeb.ReportLive do
   @moduledoc "/n/:nid/report : the session's living report (port of the TS hub's report.html + _report_body.html)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   import PoliankaWeb.ReportLive.Components
   alias Phoenix.LiveView.JS
   alias PoliankaWeb.HomeLive.Pages

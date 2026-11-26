@@ -97,6 +97,23 @@ defmodule Polianka.Session.Server.Msg do
   def replayable?(%{"resume" => true}), do: false
   def replayable?(_), do: true
 
+  # v2 settles an input only by its client_msg_id (Acks.settle). One sent without an id is never acked, so it
+  # stays unacked and every relaunch re-queues it as a new turn. A plain text (sent with no options arrives as a
+  # bare binary) becomes a map with a fresh id before it is persisted as in flight; an input with an id keeps it.
+  def ensure_cmd_id(d, msg) do
+    cond do
+      not Polianka.Harness.Jcode.Acks.v2?(d) -> msg
+      is_binary(msg) -> ensure_cmd_id(d, %{"text" => msg})
+      is_map(msg) and replayable?(msg) and not has_cmd_id?(msg) -> Map.put(msg, "cmd_id", new_cmd_id())
+      true -> msg
+    end
+  end
+
+  defp has_cmd_id?(%{"cmd_id" => c}) when is_binary(c) and c != "", do: true
+  defp has_cmd_id?(_), do: false
+
+  defp new_cmd_id, do: "hub-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
   defp hub_notice?(t) when is_binary(t), do: Regex.match?(~r/\A\s*\[polianka[^\]\n]*\]/u, t)
   defp hub_notice?(_), do: false
 
@@ -118,8 +135,22 @@ defmodule Polianka.Session.Server.Msg do
   # client_msg_id; one without it gets them again (at least once beats losing her message).
   def recover_inputs(d), do: requeue_inputs(d)
 
+  # v2 settles an input only by its id, so one without an id cannot be told apart from an input jcode already got
+  # (the turn end drops such entries too): a recovery on the v2 branch does not send those again
+  defp split_settleable(d, inflight) do
+    if Polianka.Harness.Jcode.Acks.v2?(d), do: Enum.split_with(inflight, &has_cmd_id?/1), else: {inflight, []}
+  end
+
   def requeue_inputs(d) do
-    inflight = Map.get(d, :inflight, [])
+    {inflight, unsettled} = split_settleable(d, Map.get(d, :inflight, []))
+
+    if unsettled != [] do
+      sample = Enum.map(unsettled, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+
+      Logger.warning(
+        "session #{d.id}: #{length(unsettled)} inputs without a command id not sent again: #{inspect(sample)}"
+      )
+    end
 
     marked =
       Enum.map(inflight, fn

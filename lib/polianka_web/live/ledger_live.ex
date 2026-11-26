@@ -2,7 +2,7 @@ defmodule PoliankaWeb.LedgerLive do
   @moduledoc "/t/:tid/ledger : notes card, proposals with Confirm (port of ledger.html/_ledger_row.html)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @groups [

@@ -144,7 +144,6 @@ defmodule Polianka.Topic.Server do
     do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, _from, st), do: Write.append(st, events)
-  def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
   def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
   def handle_call(:info, _from, st), do: {:reply, {:ok, info(st)}, st}
   def handle_call({:get_command, id}, _from, st), do: CommandLog.get(st, id)
@@ -203,9 +202,19 @@ defmodule Polianka.Topic.Server do
   @impl true
   def handle_cast({:cmd_result, pid, f}, st), do: CommandLog.on_result(st, pid, f)
 
+  # what keeps the tables alive went down (the heir): the rows are still there when the owner holds them, else restore
+  defp tables_down(st) do
+    if Tables.intact?(st.topic) do
+      Process.put(:tables_ref, Tables.watch())
+      {:noreply, st}
+    else
+      {:stop, :tables_restarted, st}
+    end
+  end
+
   defp down(ref, why, st) do
     cond do
-      ref == Process.get(:tables_ref) -> {:stop, :tables_restarted, st}
+      ref == Process.get(:tables_ref) -> tables_down(st)
       is_map_key(st.audit_tasks, ref) -> {:noreply, NativeAnswer.audit_down(st, ref, why)}
       true -> {:noreply, st}
     end

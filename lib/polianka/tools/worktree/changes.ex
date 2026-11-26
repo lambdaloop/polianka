@@ -234,14 +234,15 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   # hub_worktree list: the derived trees; present = the folder exists; dirty = the cached untracked-file scan
   # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
+  # First-layout trees (`pe/` branches under `var/worktrees`) follow, read-only, as old_layout.
   @doc false
   def list(ctx) do
-    Enum.flat_map(Trees.scan(ctx), fn {_repo, rows, _all} ->
+    Enum.flat_map(Trees.scan(ctx), fn {repo, rows, all} ->
       Enum.map(rows, fn w ->
         p = File.exists?(w["path"])
         w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
         Map.put(w, "state", State.state_of(w))
-      end)
+      end) ++ State.old_layout(repo, all)
     end)
   end
 

@@ -73,6 +73,21 @@ defmodule Polianka.Tools.WorktreeLandTest do
     refute File.exists?(Path.join(repo, "x.txt"))
   end
 
+  @tag timeout: 600_000
+  test "ten sequential lands leave the release checkout clean after every land", %{ctx: ctx, repo: repo} do
+    git!(repo, ~w(checkout -q --detach))
+
+    for i <- 1..10 do
+      name = "seq#{i}"
+      tree_commit(ctx, repo, name, "f#{i}.txt", "#{i}\n")
+      assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit", "check" => "true"})
+      assert git!(repo, ~w(status --porcelain --untracked-files=no)) == "", "dirty after land #{i}"
+    end
+
+    assert git!(repo, ~w(rev-list --count main)) == "11"
+    assert git!(repo, ["status", "--porcelain", "--", ".", ":(exclude)dev/worktrees"]) == ""
+  end
+
   test "adopt copies the uncommitted diff and untracked source into a new tree, and leaves the release checkout alone",
        %{ctx: ctx, repo: repo} do
     File.write!(Path.join(repo, "a.txt"), "changed\n")

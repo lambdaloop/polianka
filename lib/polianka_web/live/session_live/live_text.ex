@@ -17,6 +17,15 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    # watchers: pid => {tid, nid, ref}; subs: "node:x" / "stream:t" => count; buf: nid => [iodata reversed]
+    defstruct watchers: %{}, subs: %{}, buf: %{}, timer: nil
+  end
+
   @table :polianka_live_text
   @flush_ms 60
   @grace_ms 60_000
@@ -66,9 +75,11 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   @impl true
   def init(_) do
     if :ets.whereis(@table) == :undefined, do: :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-    # watchers: pid => {tid, nid, ref}; subs: "node:x" / "stream:t" => count; buf: nid => [iodata reversed]
-    {:ok, %{watchers: %{}, subs: %{}, buf: %{}, timer: nil}}
+    {:ok, %State{}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, if(is_struct(st, State), do: st, else: struct(State, st))}
 
   @impl true
   def handle_cast({:watch, pid, tid, nid}, st) do
