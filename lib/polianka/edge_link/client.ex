@@ -35,6 +35,9 @@ defmodule Polianka.EdgeLink.Client do
   require Logger
   alias Polianka.EdgeStore
   alias Polianka.EdgeLink.{WS, Ulid}
+  alias Polianka.EdgeLink.Client.{Outbox, Page}
+  import Polianka.EdgeLink.Client.Cmds, only: [norm_run: 1, run_cmd: 1]
+  import Polianka.EdgeLink.Client.Outbox, only: [drain_unstored: 1, banner: 1]
 
   @defaults [
     coalesce_ms: 50,
@@ -513,91 +516,8 @@ defmodule Polianka.EdgeLink.Client do
     %{st | unstored: st.unstored ++ [{sid, topic, ev, delta?}], drain_q: true}
   end
 
-  # Topic for an event published without one (a hub-wide event such as watch.guard has no node
-  # and no topic). The outbox column is NOT NULL: one nil-topic row used to make every later
-  # write of the group-commit transaction fail, so no event of any session was stored.
-  @hub_topic "_hub"
   @doc false
-  def norm_topic(topic) when is_binary(topic) and topic != "", do: topic
-  def norm_topic(_), do: @hub_topic
-
-  defp norm_row({sid, topic, ev, delta?}),
-    do: {if(is_binary(sid), do: sid, else: to_string(sid)), norm_topic(topic), ev, delta?}
-
-  defp drain_unstored(%{unstored: []} = st), do: st
-
-  defp drain_unstored(%{unstored: rows} = st) do
-    # sanitised on every drain, so rows already held in memory by an older build drain too
-    rows = Enum.map(rows, &norm_row/1)
-
-    case EdgeStore.put_many(st.db, rows) do
-      seqs when is_list(seqs) ->
-        stored(st, seqs, [])
-
-      {:error, e} ->
-        if st.store_err == nil,
-          do: Logger.error("edge.db write failed (#{length(rows)} events held in memory, retrying): #{inspect(e)}")
-
-        if constraint?(e), do: drain_each(%{st | store_err: e}, rows), else: %{st | unstored: rows, store_err: e}
-    end
-  end
-
-  # A constraint failure is deterministic (the same row fails again on every retry): write the
-  # rows one by one and drop the rows that can never be stored, so they cannot block the rest.
-  defp drain_each(st, rows) do
-    {ok, held} =
-      Enum.reduce(rows, {[], []}, fn {sid, _t, ev, _d} = row, {ok, held} ->
-        case EdgeStore.put_many(st.db, [row]) do
-          [seq] ->
-            {[seq | ok], held}
-
-          {:error, e} ->
-            if constraint?(e) do
-              Logger.error("edge.db dropped unstorable event #{sid}/#{ev["type"]} #{ev["id"]}: #{inspect(e)}")
-              {ok, held}
-            else
-              {ok, [row | held]}
-            end
-        end
-      end)
-
-    stored(st, Enum.reverse(ok), Enum.reverse(held))
-  end
-
-  defp constraint?(e), do: is_binary(e) and String.contains?(e, "constraint failed")
-
-  defp stored(st, seqs, held) do
-    st = %{st | count: st.count + length(seqs), unstored: held}
-
-    st =
-      if held == [] and st.store_err != nil,
-        do:
-          (
-            Logger.info("edge.db writable again")
-            %{st | store_err: nil}
-          ),
-        else: st
-
-    if st.count > st.o.cap and st.banner == nil,
-      do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
-
-    %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
-  end
-
-  defp banner(%{refused: r}) when is_binary(r), do: "Core refused this edge: #{r} (upgrade the edge)"
-
-  defp banner(%{store_err: e, unstored: u}) when e != nil,
-    do: "Edge store write failing (#{length(u)} events held in memory, retrying): #{inspect(e)}"
-
-  defp banner(%{core_behind: %{ack: a, acked: b, lost: l}}) when is_integer(a),
-    do: "Core lost acked events (core ack #{a} < edge ack #{b}; #{l} not recoverable): core.db restored?"
-
-  defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
-
-  defp banner(%{up: false, down_since: t}),
-    do: "Core offline since #{DateTime.from_unix!(t, :millisecond) |> DateTime.to_iso8601()}"
-
-  defp banner(_), do: nil
+  defdelegate norm_topic(topic), to: Outbox
 
   defp pump(%{up: true} = st) do
     room = st.o.window - (st.sent - st.acked)
@@ -617,56 +537,7 @@ defmodule Polianka.EdgeLink.Client do
   defp pump(st), do: st
 
   @doc false
-  # The leading rows that fit `max` encoded bytes (at least one); a single row over the cap is
-  # sent as a stub (long strings cut, else only its identity) so a page never exceeds it.
-  def cap_page(rows, max) do
-    {acc, _} =
-      Enum.reduce_while(rows, {[], 0}, fn r, {acc, n} ->
-        r = if acc == [], do: fit_row(r, max), else: r
-        b = byte_size(JSON.encode!(r))
-        if acc != [] and n + b > max, do: {:halt, {acc, n}}, else: {:cont, {[r | acc], n + b}}
-      end)
-
-    Enum.reverse(acc)
-  end
-
-  defp fit_row(r, max) do
-    n = byte_size(JSON.encode!(r))
-
-    if n <= max do
-      r
-    else
-      ev = r["ev"]
-      Logger.error("edge outbox: event #{r["seq"]} is #{n} bytes, over the #{max} byte page cap; sending it truncated")
-      cut = Map.put(r, "ev", truncate_strings(ev, div(max, 8)))
-
-      if byte_size(JSON.encode!(cut)) <= max,
-        do: cut,
-        else:
-          Map.put(
-            r,
-            "ev",
-            Map.merge(
-              Map.take(if(is_map(ev), do: ev, else: %{}), ["ev", "id", "session_id", "call_id", "name", "ts"]),
-              %{"truncated" => true, "bytes" => n}
-            )
-          )
-    end
-  end
-
-  defp truncate_strings(s, lim) when is_binary(s) and byte_size(s) > lim,
-    do: utf8_prefix(binary_part(s, 0, lim)) <> "… [truncated #{byte_size(s)} bytes]"
-
-  defp truncate_strings(%{} = m, lim), do: Map.new(m, fn {k, v} -> {k, truncate_strings(v, lim)} end)
-  defp truncate_strings(l, lim) when is_list(l), do: Enum.map(l, &truncate_strings(&1, lim))
-  defp truncate_strings(v, _), do: v
-
-  defp utf8_prefix(b) do
-    case :unicode.characters_to_binary(b) do
-      {_, ok, _} -> ok
-      ok -> ok
-    end
-  end
+  defdelegate cap_page(rows, max), to: Page
 
   # ---------------------------------------------------------------- frames
 
@@ -766,75 +637,7 @@ defmodule Polianka.EdgeLink.Client do
   # back Lili's message to another session. A command without a node runs alone (it waits for the running
   # ones and holds back those after it). Each runs in a worker process: the handler (the runtime) may call
   # back into this client (publish) and must never wait on the loop that is waiting on it.
-  @max_cmds 16
-
   defp enqueue_cmd(st, id, cmd), do: run_cmd(%{st | cmd_q: :queue.in({id, cmd}, st.cmd_q)})
-
-  defp cmd_key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global
-  defp cmd_key(_), do: :global
-
-  # a hot-loaded client still holds the old state shape (nil, or one {id, pid, ref}): read it as the map
-  defp norm_run(%{cmd_run: run} = st) when is_map(run), do: st
-
-  defp norm_run(%{cmd_run: run} = st) do
-    case Polianka.Boundary.EdgeRun.parse_cmd_run(run) do
-      {:ok, m} ->
-        %{st | cmd_run: m}
-
-      {:error, why} ->
-        Polianka.Boundary.rejected(:edge_cmd_run, run, why)
-        %{st | cmd_run: %{}}
-    end
-  end
-
-  defp run_cmd(st) do
-    st = norm_run(st)
-    running = for {_, {_, _, k}} <- st.cmd_run, do: k
-
-    case next_cmd(:queue.to_list(st.cmd_q), running, [], MapSet.new(), false) do
-      nil ->
-        st
-
-      {{id, cmd}, key, rest} ->
-        parent = self()
-        h = handler(st)
-
-        {pid, ref} =
-          spawn_monitor(fn ->
-            r =
-              try do
-                %{"status" => "applied", "result" => json_safe(h.(cmd))}
-              rescue
-                e -> %{"status" => "failed", "result" => Exception.message(e)}
-              catch
-                k, v -> %{"status" => "failed", "result" => "#{k}: #{inspect(v)}"}
-              end
-
-            send(parent, {:cmd_done, id, r})
-          end)
-
-        run_cmd(%{st | cmd_q: :queue.from_list(rest), cmd_run: Map.put(st.cmd_run, ref, {id, pid, key})})
-    end
-  end
-
-  # the first queued command that may start now: its node is idle, no earlier queued command has the same
-  # node (arrival order per node), and a node-less command waits for everything before it
-  defp next_cmd([], _running, _skipped, _keys, _global), do: nil
-  defp next_cmd(_q, running, _skipped, _keys, _global) when length(running) >= @max_cmds, do: nil
-
-  defp next_cmd([{_id, cmd} = item | rest], running, skipped, keys, global) do
-    key = cmd_key(cmd)
-
-    blocked =
-      global or key in running or (key == :global and (running != [] or skipped != [])) or MapSet.member?(keys, key) or
-        :global in running
-
-    if blocked do
-      next_cmd(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global)
-    else
-      {item, key, Enum.reverse(skipped) ++ rest}
-    end
-  end
 
   defp accept_cmd(st, id, f) do
     case EdgeStore.applied_get(st.db, id) do
@@ -873,21 +676,6 @@ defmodule Polianka.EdgeLink.Client do
     p = Map.merge(%{"cmd_id" => id}, Map.take(rec, ["status", "result", "dup"]))
     ev = %{"id" => "res-" <> id, "type" => "command.result", "payload" => p}
     enqueue(st, "cmd:" <> st.o.edge, Polianka.EdgeLink.CmdLog.topic(st.o.edge), ev, false) |> pump()
-  end
-
-  defp handler(st),
-    do:
-      st.o[:command_handler] ||
-        fn c ->
-          Logger.info("edge command (no handler): #{inspect(c)}")
-          nil
-        end
-
-  defp json_safe(v) do
-    JSON.encode!(v)
-    v
-  rescue
-    _ -> inspect(v)
   end
 
   defp set_policy(st, p) when is_map(p) and map_size(p) > 0 do
