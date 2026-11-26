@@ -43,6 +43,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.Persist.Latest.Index => "named registry of writer pids; state is %{file => {writer, owner}}, pids only",
+    Polianka.Persist.Db => "owns edge_state.db; state is the sqlite handle, a pending map of binaries, a timer ref and table names, no funs",
     Polianka.EventStore.ReadPool => "spawns sqlite reader processes",
     Worker => "Polianka.EventStore.ReadPool.Worker (nested defmodule Worker): sqlite reader, no funs",
     Polianka.BuildSlots.TestCache => "opens a named dets table",

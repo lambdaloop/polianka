@@ -50,6 +50,7 @@ neither checked nor listed as an exception.
 | `Polianka.Jcode.LaunchGate` | none | map: slots, running pids/monitors, queue of `{mon, from}` | OK (not run: named singleton, tested in `test/jcode/launch_gate_test.exs`) |
 | `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |
 | `Polianka.Persist.Latest.Index` | none | map of file to `{writer, owner}` pids | OK (tested: `test/persist/latest_test.exs`) |
+| `Polianka.Persist.Db` | `@vsn 1` | map `%{db, pending, timer, tables}` | OK (new module, no old state; `test/persist/db_test.exs`) |
 | `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
 | `Polianka.Rollback` | none | struct, code_change rebuilds | OK |
 | `Polianka.Root.DevRepo` | none | map | OK (tested) |

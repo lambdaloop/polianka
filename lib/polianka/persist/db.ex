@@ -1,0 +1,169 @@
+defmodule Polianka.Persist.Db do
+  @moduledoc """
+  The `edge_state.db` store behind `Polianka.Persist`: one SQLite file in the data dir, one writer
+  process, one table per kind (`key TEXT PRIMARY KEY, v INT, body BLOB, updated_ms INT`).
+
+  `put/4` (a `:sync` kind) commits before it replies. `put_async/4` (a `:coalesce` kind) keeps the
+  latest value per key and writes the batch in one transaction every 200 ms and on terminate, so
+  the last 200 ms may be lost on a crash. Reads see pending values first. Callers use explicit
+  call timeouts. When the process is not running every call returns `{:error, :not_running}`.
+  """
+  use GenServer
+  require Logger
+  alias Exqlite.Sqlite3
+  alias Polianka.EventStore.Sql
+
+  @vsn 1
+  @flush_ms 200
+  @call_timeout 10_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  @doc "Supervisor child list: the store under `<data_dir>/edge_state.db`, none when no data dir is configured (tests)."
+  def children do
+    case Polianka.Config.get(:data_dir) do
+      dir when is_binary(dir) -> [{__MODULE__, path: Path.join(dir, "edge_state.db")}]
+      _ -> []
+    end
+  end
+
+  def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
+
+  @doc "Commit one row before returning."
+  def put(kind, key, version, body, name \\ __MODULE__), do: call(name, {:put, kind, key, version, body})
+
+  @doc "Queue one row; the latest per key is written within 200 ms."
+  def put_async(kind, key, version, body, name \\ __MODULE__) do
+    if GenServer.whereis(name), do: GenServer.cast(name, {:put, kind, key, version, body}), else: {:error, :not_running}
+  end
+
+  @doc "`{:ok, {version, body}}`, `:none` or `{:error, reason}`."
+  def get(kind, key, name \\ __MODULE__), do: call(name, {:get, kind, key})
+
+  def delete(kind, key, name \\ __MODULE__), do: call(name, {:delete, kind, key})
+
+  @doc "Keys of `kind`, sorted."
+  def list(kind, name \\ __MODULE__), do: call(name, {:list, kind})
+
+  @doc "Write every queued row now."
+  def flush(name \\ __MODULE__), do: call(name, :flush)
+
+  defp call(name, msg) do
+    if GenServer.whereis(name), do: GenServer.call(name, msg, @call_timeout), else: {:error, :not_running}
+  end
+
+  @impl true
+  def init(opts) do
+    Process.flag(:trap_exit, true)
+    path = Keyword.fetch!(opts, :path)
+    File.mkdir_p!(Path.dirname(path))
+    {:ok, db} = Sqlite3.open(path)
+    Enum.each(["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA locking_mode=EXCLUSIVE"], &Sql.exec!(db, &1))
+    {:ok, %{db: db, pending: %{}, timer: nil, tables: MapSet.new()}}
+  end
+
+  @impl true
+  def handle_call({:put, kind, key, v, body}, _from, st) do
+    st = %{st | pending: Map.delete(st.pending, {kind, key})}
+    {r, st} = write(st, [{kind, key, v, body}])
+    {:reply, r, st}
+  end
+
+  def handle_call({:get, kind, key}, _from, st) do
+    case st.pending do
+      %{{^kind, ^key} => {v, body}} -> {:reply, {:ok, {v, body}}, st}
+      %{{^kind, ^key} => :deleted} -> {:reply, :none, st}
+      _ -> {r, st} = read(st, kind, key); {:reply, r, st}
+    end
+  end
+
+  def handle_call({:delete, kind, key}, _from, st) do
+    st = %{st | pending: Map.delete(st.pending, {kind, key})}
+    st = ensure(st, kind)
+    {:reply, exec(st, "DELETE FROM #{table(kind)} WHERE key = ?1", [key]), st}
+  end
+
+  def handle_call({:list, kind}, _from, st) do
+    st = flush_now(st)
+    st = ensure(st, kind)
+    r = with {:ok, rows} <- Sql.all(st.db, "SELECT key FROM #{table(kind)} ORDER BY key"), do: {:ok, Enum.map(rows, fn [k] -> k end)}
+    {:reply, r, st}
+  end
+
+  def handle_call(:flush, _from, st), do: {:reply, :ok, flush_now(st)}
+
+  @impl true
+  def handle_cast({:put, kind, key, v, body}, st) do
+    st = %{st | pending: Map.put(st.pending, {kind, key}, {v, body})}
+    {:noreply, if(st.timer, do: st, else: %{st | timer: Process.send_after(self(), :flush, @flush_ms)})}
+  end
+
+  @impl true
+  def handle_info(:flush, st), do: {:noreply, flush_now(%{st | timer: nil})}
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old_vsn, st, _extra), do: {:ok, st}
+
+  @impl true
+  def terminate(_reason, st) do
+    st = flush_now(st)
+    Sqlite3.close(st.db)
+  end
+
+  defp flush_now(%{pending: p} = st) when map_size(p) == 0, do: st
+
+  defp flush_now(st) do
+    rows = for {{k, key}, {v, body}} <- st.pending, do: {k, key, v, body}
+    {r, st} = write(st, rows)
+    if r != :ok, do: Logger.error("persist db flush failed: #{inspect(r)}")
+    %{st | pending: %{}}
+  end
+
+  defp write(st, rows) do
+    st = Enum.reduce(rows, st, fn {kind, _, _, _}, acc -> ensure(acc, kind) end)
+    now = System.os_time(:millisecond)
+
+    r =
+      try do
+        Sql.exec!(st.db, "BEGIN IMMEDIATE")
+
+        for {kind, key, v, body} <- rows do
+          {:ok, _} = Sql.all(st.db, "INSERT OR REPLACE INTO #{table(kind)}(key, v, body, updated_ms) VALUES (?1, ?2, ?3, ?4)", [key, v, {:blob, body}, now])
+        end
+
+        Sql.exec!(st.db, "COMMIT")
+        :ok
+      rescue
+        e ->
+          Sqlite3.execute(st.db, "ROLLBACK")
+          {:error, Exception.message(e)}
+      end
+
+    {r, st}
+  end
+
+  defp read(st, kind, key) do
+    st = ensure(st, kind)
+
+    case Sql.all(st.db, "SELECT v, body FROM #{table(kind)} WHERE key = ?1", [key]) do
+      {:ok, [[v, body]]} -> {{:ok, {v, body}}, st}
+      {:ok, []} -> {:none, st}
+      {:error, e} -> {{:error, e}, st}
+    end
+  end
+
+  defp exec(st, sql, args), do: with({:ok, _} <- Sql.all(st.db, sql, args), do: :ok)
+
+  defp ensure(st, kind) do
+    if MapSet.member?(st.tables, kind) do
+      st
+    else
+      Sql.exec!(st.db, "CREATE TABLE IF NOT EXISTS #{table(kind)} (key TEXT PRIMARY KEY, v INTEGER NOT NULL, body BLOB NOT NULL, updated_ms INTEGER NOT NULL)")
+      %{st | tables: MapSet.put(st.tables, kind)}
+    end
+  end
+
+  # kind names are atoms declared in Polianka.Persist.kinds/0, never user input
+  defp table(kind), do: "k_" <> Atom.to_string(kind)
+end
