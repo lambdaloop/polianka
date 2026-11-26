@@ -8,7 +8,7 @@ defmodule Polianka.Topic.Server do
 
   alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
   alias Polianka.Topic
-  alias Polianka.Topic.{Ingest, TableSync, Transcript}
+  alias Polianka.Topic.{Append, Ingest, TableSync, Transcript}
 
   @vsn 3
   @checkpoint_every 200
@@ -303,32 +303,28 @@ defmodule Polianka.Topic.Server do
   defp do_append(st, [], _rows), do: {:ok, [], st}
 
   defp do_append(st, events, rows) do
-    commit =
-      if rows == [],
-        do: fn -> st.store.append(st.store_name, st.topic, events, 10_000) end,
-        else: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
-
-    case safe(commit) do
+    case safe(Append.commit(st, events, rows)) do
       {:ok, [first | _] = seqs} when is_integer(first) and first > st.seq + 1 ->
-        # another writer's event landed between our last fold and this append: folding ours alone
-        # would move `seq` past it for good, so read the whole range in order instead
+        # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
         {:ok, seqs, catch_up(st)}
 
       {:ok, seqs} when is_list(seqs) ->
-        stored = Enum.zip_with(events, seqs, fn e, s -> e |> Map.put("seq", s) |> Map.put_new("topic", st.topic) |> Map.put_new("received_at", e["ts"]) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
-        # idempotent re-append returns already-assigned seqs; only fold new ones
-        fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
-        st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
-        st = mark_delivered(st, fresh)
-        st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
-        broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
-        wake_delegated(st, fresh)
-        dev_touch(st, fresh)
-        {:ok, seqs, followups(st, fresh)}
+        {:ok, seqs, fold_appended(st, events, seqs)}
 
       other ->
         {:error, other, st}
     end
+  end
+
+  defp fold_appended(st, events, seqs) do
+    fresh = Append.fresh(st, events, seqs)
+    st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
+    st = mark_delivered(st, fresh)
+    st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+    broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
+    wake_delegated(st, fresh)
+    dev_touch(st, fresh)
+    followups(st, fresh)
   end
 
   # hub reduce input.delivered / control.applied: the command's delivery is recorded on it
@@ -1155,7 +1151,6 @@ defmodule Polianka.Topic.Server do
       _ -> nil
     end
   end
-
 
   # the edge routes answers by the card's class (access/action go to runtime handlers, not as text)
   @doc false
