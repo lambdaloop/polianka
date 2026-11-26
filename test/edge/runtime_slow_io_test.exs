@@ -98,7 +98,8 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
         Runtime.start_link(
           [root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, hosts: false,
            root_start: fn _ -> Agent.start(fn -> :root end) end,
-           start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end, stop: fn id -> send(me, {:stop, id}); :ok end] ++ extra
+           start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end,
+           stop: fn id -> send(me, {:stop, id}); :ok end] ++ extra
         )
 
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})

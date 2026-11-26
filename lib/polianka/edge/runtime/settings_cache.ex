@@ -30,7 +30,8 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
 
   defp flush(st, topic) do
     {tab, db} = {st.mirror, st.db}
-    Roots.io_then(st, topic, {:settings_flush, topic}, fn -> write_newest(tab, db, topic) end, @flush_ms, {:settings_flushed, topic})
+    job = fn -> write_newest(tab, db, topic) end
+    Roots.io_then(st, topic, {:settings_flush, topic}, job, @flush_ms, {:settings_flushed, topic})
   end
 
   # the job: the newest settings of `topic` into both caches. Returns the seq it wrote.

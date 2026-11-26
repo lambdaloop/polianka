@@ -15,20 +15,20 @@ defmodule Polianka.Edge.Runtime.Slow do
 
   @doc "Start `fun` for `key`. `{:started, st}` or `{:busy, st}`."
   def run_io(st, key, fun, deadline_ms, opts \\ []) when is_function(fun, 0) do
-    cond do
-      Map.has_key?(st.io, key) ->
-        {:busy, st}
+    if Map.has_key?(st.io, key), do: {:busy, st}, else: {:started, start(st, key, fun, deadline_ms, opts)}
+  end
 
-      true ->
-        server = st.server
-        {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> send(server, {:io_done, key, safe(fun)}) end)
-        entry = %{
-          from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond),
-          deadline: deadline_ms, pid: pid, ref: Process.monitor(pid), waiters: [],
-          timer: Process.send_after(server, {:io_deadline, key}, deadline_ms)
-        }
-        {:started, %{st | io: Map.put(st.io, key, entry)}}
-    end
+  defp start(st, key, fun, deadline_ms, opts) do
+    server = st.server
+    {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> send(server, {:io_done, key, safe(fun)}) end)
+
+    entry = %{
+      from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond),
+      deadline: deadline_ms, pid: pid, ref: Process.monitor(pid), waiters: [],
+      timer: Process.send_after(server, {:io_deadline, key}, deadline_ms)
+    }
+
+    %{st | io: Map.put(st.io, key, entry)}
   end
 
   @doc "Is a job in flight for `key`?"

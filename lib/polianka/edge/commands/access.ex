@@ -15,7 +15,7 @@ defmodule Polianka.Edge.Commands.Access do
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Defer, SettingsCache, Sessions}
+  alias Polianka.Edge.Runtime.{Defer, Sessions, SettingsCache}
   # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
   # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
   # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
