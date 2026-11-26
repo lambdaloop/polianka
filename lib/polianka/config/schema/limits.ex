@@ -1,0 +1,33 @@
+defmodule Polianka.Config.Schema.Limits do
+  @moduledoc "Declared config keys: Size, count and policy limits."
+  alias Polianka.Config.Schema.Key
+
+  @entries [
+    {:actions_call_timeout, :int, 2500, :limits, [:global, :user],
+     "call timeout of the actions server (tests raise it under full-suite load)"},
+    {:backup_hours, :list, [3], :policy, [:global, :user],
+     "hours of the day at which the event store makes its scheduled backup"},
+    {:blocklist, :list, [], :policy, [:global, :user],
+     "sandbox blocklist: paths denied entirely and paths forced read-only, merged with the built-in list"},
+    {:broker, :list, [], :policy, [:global, :user],
+     "broker options (server name and emit function) for tool approvals"},
+    {:cli_open, :list, [], :policy, [:global, :user],
+     "options of the `polianka topic` commands (api module, state dir, host, wait time)"},
+    {:counters_threshold, :int, 20, :limits, [:global, :user],
+     "how many events in the counters window raise the alarm"},
+    {:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "largest accepted upload in bytes"},
+    {:roles, :list, [], :policy, [:global, :user], "roles this node runs (hub, edge); nil runs all"},
+    {:subcall, :list, [], :policy, [:global, :user],
+     "subcall options (triage model and the private jcode home settings)"},
+    {:worktree_spares, :int, 4, :limits, [:global, :user], "how many spare worktrees a repo keeps ready"},
+    {:worktree_spares_cap, :int, 8, :limits, [:global, :user],
+     "most spare worktrees a repo may hold including taken and recycled ones"},
+    {:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"},
+    {:janitor_log_days, :int, 7, :limits, [:global, :user],
+     "var/log and var/parity entries older than this many days are deleted"},
+    {:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases"}
+  ]
+
+  @doc "The `%Key{}` declarations of this module."
+  def keys, do: Enum.map(@entries, &Key.new/1)
+end
