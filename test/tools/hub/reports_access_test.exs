@@ -308,8 +308,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert Db.get(proj(h), "reports", kid)["rev"] == 3
 
     # figure attachment is uploaded to a blob
-    Application.put_env(:polianka, :blob_store, ToolHost.store())
-    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    Application.put_env(:polianka, :test_blob_store, ToolHost.store())
+    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
     File.write!(Path.join(folder, "fig.png"), "PNGDATA")
     r = call(h, 7, "report_update", %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => Path.join(folder, "fig.png"), "caption" => "c", "made_by" => "plot.py"}]}, kid)
     assert r["ok"], inspect(r)
@@ -502,8 +502,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     # blobs go to their own store, which a test can freeze: the handler's store stays free
     setup %{tmp_dir: dir} do
       {:ok, blobs} = EventStore.start_link(path: Path.join(dir, "blobs.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-      Application.put_env(:polianka, :blob_store, blobs)
-      on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+      Application.put_env(:polianka, :test_blob_store, blobs)
+      on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
       %{blobs: blobs}
     end
 

@@ -16,10 +16,10 @@ defmodule Polianka.Sandbox.BlocklistTest do
     File.write!(Path.join(home, ".jcode/auth.json"), "{}")
     File.ln_s!(Path.join(home, ".jcode/builds/versions/v1"), Path.join(home, ".jcode/builds/shared-server"))
     old = Application.get_env(:polianka, :blocklist)
-    Application.put_env(:polianka, :blocklist,
+    Polianka.Config.put_test(:blocklist,
       deny: [data], read_only: ~w(~/.jcode/auth.json ~/.config/systemd/user ~/.jcode/builds/shared-server))
     on_exit(fn ->
-      if old, do: Application.put_env(:polianka, :blocklist, old), else: Application.delete_env(:polianka, :blocklist)
+      if old, do: Polianka.Config.put_test(:blocklist, old), else: Polianka.Config.delete_test(:blocklist)
       File.rm_rf(base)
     end)
     l = %{base: base, home: home, data: data, repo: repo}
@@ -33,7 +33,7 @@ defmodule Polianka.Sandbox.BlocklistTest do
   end
 
   test "default list names the live data dir, systemd units, shared-server and ports; login files stay writable for token refresh" do
-    Application.delete_env(:polianka, :blocklist)
+    Polianka.Config.delete_test(:blocklist)
     assert Blocklist.deny() == [], "live data is readable (read_only), not masked"
     assert "/nvme1/karashchukl/polianka-data" in Blocklist.read_only()
     assert Path.expand(Application.get_env(:polianka, :data_dir)) in Blocklist.read_only()
@@ -76,14 +76,14 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert :ok = Blocklist.check_request(["nc", "localhost", "8452"], l.repo, [], o)
     # a configured port block still works
     cfg = Application.get_env(:polianka, :blocklist, [])
-    Application.put_env(:polianka, :blocklist, Keyword.put(cfg, :ports, [8442]))
+    Polianka.Config.put_test(:blocklist, Keyword.put(cfg, :ports, [8442]))
     try do
       assert {:error, m} = Blocklist.check_request(["curl", "http://localhost:8442/api"], l.repo, [], o)
       assert m =~ "port"
       assert {:error, _} = Blocklist.check_request(["nc", "localhost", "8442"], l.repo, [], o)
       assert :ok = Blocklist.check_request(["curl", "https://example.com/18442x"], l.repo, [], o)
     after
-      Application.put_env(:polianka, :blocklist, cfg)
+      Polianka.Config.put_test(:blocklist, cfg)
     end
   end
 
@@ -135,11 +135,11 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert Polianka.Egress.Policy.decide(p, "localhost", 8442) == :allow
     assert Polianka.Egress.Policy.decide(p, "example.com", 8080) == :allow
     cfg = Application.get_env(:polianka, :blocklist, [])
-    Application.put_env(:polianka, :blocklist, Keyword.put(cfg, :ports, [8452]))
+    Polianka.Config.put_test(:blocklist, Keyword.put(cfg, :ports, [8452]))
     try do
       assert Polianka.Egress.Policy.decide(p, "example.com", 8452) == :deny
     after
-      Application.put_env(:polianka, :blocklist, cfg)
+      Polianka.Config.put_test(:blocklist, cfg)
     end
   end
 

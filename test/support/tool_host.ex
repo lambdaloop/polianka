@@ -5,7 +5,7 @@ defmodule Polianka.Test.ToolHost do
   supervisor, PubSub, `Polianka.Core.Indexes`, an event store, an edge link core and a started topic.
 
   Call `boot/2` from a test or `setup` (it uses `start_supervised!`), then `topic/3` per topic.
-  Not async: it sets the global `Polianka.Topic` and `:edge_core` app env.
+  Not async: it sets the global `Polianka.Topic` and `:test_edge_core` app env.
   """
   import ExUnit.Callbacks
   alias Polianka.EdgeLink.Core
@@ -41,10 +41,10 @@ defmodule Polianka.Test.ToolHost do
 
     core = :tool_host_core
     start_supervised!(%{id: core, start: {Core, :start_link, [[name: core, store: @store]]}})
-    Application.put_env(:polianka, :edge_core, core)
+    Application.put_env(:polianka, :test_edge_core, core)
 
     on_exit(fn ->
-      Application.delete_env(:polianka, :edge_core)
+      Application.delete_env(:polianka, :test_edge_core)
       restore_env(:resume_ack_ms, prev_ack)
       restore_env(Polianka.Topic, prev)
     end)
