@@ -17,6 +17,16 @@ defmodule Polianka.Capture do
   no boot scan.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:deps, :store, :settings]
+    defstruct [:deps, :store, :settings, :notify, context: %{}, tasks: %{}]
+  end
+
   require Logger
 
   alias Polianka.Capture.{Classifier, Prefilter}
@@ -30,10 +40,15 @@ defmodule Polianka.Capture do
   end
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
-    st = %{deps: Keyword.get(opts, :deps, []), store: Keyword.get(opts, :store, EventStore),
-           settings: Keyword.get(opts, :settings, %{correction_capture: true}), context: %{}, tasks: %{},
-           notify: Keyword.get(opts, :notify)}
+    st = %State{deps: Keyword.get(opts, :deps, []), store: Keyword.get(opts, :store, EventStore),
+                settings: Keyword.get(opts, :settings, %{correction_capture: true}), notify: Keyword.get(opts, :notify)}
     {:ok, subscribe(st)}
   end
 
