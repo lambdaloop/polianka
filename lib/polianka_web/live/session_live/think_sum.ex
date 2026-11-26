@@ -10,6 +10,7 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   """
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias Polianka.Subcall
+  alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted
 
   @doc "Start a summary for each thinking entry that has none cached."
@@ -187,6 +188,6 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   end
 
   defp model(deps) do
-    deps |> Keyword.get_lazy(:models, &Polianka.Subcall.Models.available/0) |> Polianka.Subcall.Models.thread_model()
+    deps |> Keyword.get_lazy(:models, &Models.available/0) |> Models.thread_model()
   end
 end

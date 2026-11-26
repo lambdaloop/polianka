@@ -9,6 +9,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   debounce window, then sends `{:thread_desc, name, text}` to the page.
   """
   alias Polianka.Subcall
+  alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted
 
   @debounce_s 600
@@ -257,6 +258,6 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   end
 
   defp model(deps) do
-    deps |> Keyword.get_lazy(:models, &Polianka.Subcall.Models.available/0) |> Polianka.Subcall.Models.thread_model()
+    deps |> Keyword.get_lazy(:models, &Models.available/0) |> Models.thread_model()
   end
 end
