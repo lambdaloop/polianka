@@ -1,0 +1,87 @@
+defmodule Polianka.Topic.TableSync do
+  @moduledoc """
+  Topic.Server's side of the read tables (`Polianka.Topic.Tables`): folds an event and writes the rows it changed.
+  Behind the per-topic flag `:read_tables` (default off). The table is a shadow of the projection map: readers keep
+  using the map until `:ets_reads` is on. A failure here is counted and marks the tables not ready, it never fails the fold.
+  """
+  alias Polianka.{Counters, Flags, Projection}
+  alias Polianka.Projection.{Changes, Db}
+  alias Polianka.Topic.Tables
+
+  # columns the rollup pass overwrites (step 3 computes them in the fold; until then the shadow compares without them)
+  @rollup_cols %{"sessions" => ~w(rollup_status rollup_cost attention), "topics" => ~w(rollup_status cost_usd attention)}
+
+  @doc "Is the shadow on for this Topic.Server state?"
+  def enabled?(%{topic: topic, proj_mod: Projection}), do: Flags.on?(topic, :read_tables)
+  def enabled?(_), do: false
+
+  @doc "Fold `ev` into `st.proj` and keep the tables in step. Returns the new projection."
+  def fold(st, ev) do
+    if enabled?(st) do
+      {proj, changes} = Changes.apply_with_changes(st.proj, ev)
+      sync(st.topic, proj, changes, max(st.seq, ev["seq"] || st.seq))
+      proj
+    else
+      st.proj_mod.apply(st.proj, ev)
+    end
+  end
+
+  @doc "Topic.Server (re)started: readers fall back to the process until the next snapshot."
+  def restarted(topic), do: Tables.unready(topic)
+
+  @doc "After restore: write the first snapshot when the shadow is on."
+  def settled(st) do
+    if enabled?(st) and not Tables.ready?(st.topic), do: snapshot(st.topic, st.proj, st.seq)
+    st
+  end
+
+  defp sync(topic, proj, changes, seq) do
+    if Tables.ready?(topic) do
+      rows = for {t, k, op} <- changes, do: {t, k, if(op == :put, do: {:put, row(proj, t, k)}, else: :delete)}
+      Tables.write(topic, rows, seq)
+    else
+      snapshot(topic, proj, seq)
+    end
+  rescue
+    e ->
+      Counters.crash(:table_sync, {topic, Exception.message(e)})
+      Tables.unready(topic)
+  end
+
+  defp snapshot(topic, proj, seq) do
+    Tables.rebuild(topic, Changes.snapshot(proj), seq)
+  rescue
+    e -> Counters.crash(:table_sync, {topic, Exception.message(e)})
+  end
+
+  defp row(proj, t, k), do: proj |> Db.get(t, k) |> Map.delete("_rowid")
+
+  @doc """
+  Compare the tables with the projection map for `table`: `:ok`, `:skip` (not ready) or `{:mismatch, keys}`.
+  Run on 1 read in 20 by `sample/2`; a mismatch is counted under `:tables_parity_mismatch`.
+  """
+  def parity(topic, proj, table) do
+    with {:ok, ets} <- Tables.rows(topic, table) do
+      drop = Map.get(@rollup_cols, table, [])
+      want = proj |> Projection.rows(table) |> Enum.map(&Map.drop(&1, drop))
+      got = Enum.map(ets, &Map.drop(&1, drop))
+      if table == "topic_ingest" or want == got, do: :ok, else: {:mismatch, diff_keys(want, got)}
+    else
+      _ -> :skip
+    end
+  end
+
+  defp diff_keys(want, got), do: (want -- got ++ got -- want) |> Enum.map(&(&1["id"] || &1["topic"] || &1["node"])) |> Enum.uniq() |> Enum.take(5)
+
+  @doc "1 in 20 table reads: check the tables against the map and count a mismatch."
+  def sample(st, table) do
+    if enabled?(st) and :rand.uniform(20) == 1 do
+      case parity(st.topic, st.proj, table) do
+        {:mismatch, keys} -> Counters.fallback(:tables_parity_mismatch, {st.topic, table, keys})
+        _ -> :ok
+      end
+    end
+
+    :ok
+  end
+end

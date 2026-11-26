@@ -17,6 +17,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
   # needs a live supervision tree); each was audited by reading init/1 and its callers
   @exceptions %{
     Polianka.Core.Indexes => "owns two ETS tables; state is the table refs (atoms)",
+    Polianka.Topic.Tables => "owns the meta ETS and one table per topic; state is nil",
+    Polianka.ReadTiming => "attaches telemetry, writes <data_dir>/parity; state is a path, sample lists and ints",
     Polianka.Janitor => "daily sweep of var/; state is its option list",
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",

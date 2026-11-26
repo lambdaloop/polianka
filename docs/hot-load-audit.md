@@ -31,6 +31,8 @@ neither checked nor listed as an exception.
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
 | `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
+| `Polianka.Topic.Tables` | none | `nil` (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
+| `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
 | `Polianka.Edge.Runtime` | `:o` holds config; root/broker callbacks are MFA; `handler/0` is `&handle/1` external | map, code_change | OK. Note `handler(server)` for a non-default server returns a closure (tests only) |
 | `Polianka.Edge.Runtime.JobsFeed` | passes `&HostDeps.emit/4` (external) to Jobs | map | OK |
