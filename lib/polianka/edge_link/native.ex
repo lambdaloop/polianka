@@ -260,7 +260,19 @@ defmodule Polianka.EdgeLink.Native do
   def relay_delta(sid, _topic, %{"type" => "text_delta", "payload" => %{"text" => t}}) when is_binary(sid) and is_binary(t),
     do: broadcast("node:" <> sid, {:stream, sid, %{"ev" => "text_delta", "text" => t}})
 
+  # a live tool event (I11): the raw session event, same shape as a same-node `{:stream, sid, ev}`
+  def relay_delta(sid, _topic, %{"type" => k, "payload" => %{} = p}) when is_binary(sid) and k in ~w(tool_start tool_exec tool_done),
+    do: broadcast("node:" <> sid, {:stream, sid, Map.put(p, "ev", k)})
+
   def relay_delta(_, _, _), do: :ok
+
+  @doc "Transcript page rows for a live tool event (an `ev` + `call_id` map), same ids as the durable entries."
+  def live_entries(%{"ev" => k} = ev) when k in ~w(tool_start tool_exec tool_done) do
+    p = Map.delete(ev, "ev")
+    entries(k, p, nil, ts(%{}, p))
+  end
+
+  def live_entries(_), do: []
 
   @doc """
   Protocol events for one link event (pure): `turn.ended` (+ `turn.error`, + cost `session.status`)

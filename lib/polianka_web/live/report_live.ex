@@ -59,16 +59,22 @@ defmodule PoliankaWeb.ReportLive do
 
   defp slim(raw), do: raw
 
+  @report_tables ~w(reports report_blocks report_revisions report_snapshots report_seen results posts asks attachments
+    ledger_entries sessions subagents watches build_gates studio_versions)
+  defp report_scope(nid), do: Map.new(~w(reports report_blocks report_revisions report_snapshots), &{&1, nid})
+
   @impl true
   # topic events are coalesced into one refresh, read off-process (start_async supersedes an in-flight
   # read; on error the last good report stays), so clicks never wait behind a read
   def handle_info({:events, evs}, socket) do
-    if socket.assigns[:refresh_pending] || not Enum.any?(List.wrap(evs), &report_event?/1) do
-      {:noreply, socket}
-    else
-      Process.send_after(self(), :refresh, Polianka.Config.get(:report_refresh_ms))
-      {:noreply, assign(socket, :refresh_pending, true)}
-    end
+    if live?(socket) || not Enum.any?(List.wrap(evs), &report_event?/1), do: {:noreply, socket}, else: schedule_refresh(socket)
+  end
+
+  # table-driven refresh (flag :ets_reads): any folded table can feed the report, presence-only events change none
+  def handle_info({:folded, _seq, tables, keys}, socket) do
+    if live?(socket) and PoliankaWeb.Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
+      do: schedule_refresh(socket),
+      else: {:noreply, socket}
   end
 
   def handle_info(:refresh, socket) do
@@ -385,6 +391,17 @@ defmodule PoliankaWeb.ReportLive do
 
   # presence/autonomy/mode/watch/job events cannot change the report
   @doc false
+  defp live?(socket), do: PoliankaWeb.Folded.live?(g(socket.assigns[:report], :topic))
+
+  defp schedule_refresh(socket) do
+    if socket.assigns[:refresh_pending] do
+      {:noreply, socket}
+    else
+      Process.send_after(self(), :refresh, Polianka.Config.get(:report_refresh_ms))
+      {:noreply, assign(socket, :refresh_pending, true)}
+    end
+  end
+
   def report_event?(e) when is_map(e) do
     t = to_string(e[:type] || e["type"] || e[:kind] || e["kind"])
     t == "" or not String.starts_with?(t, ["presence.", "autonomy.", "mode.", "watch.", "job."])

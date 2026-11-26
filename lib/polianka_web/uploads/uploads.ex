@@ -45,16 +45,16 @@ defmodule PoliankaWeb.Uploads do
       true ->
         d = dir()
         File.mkdir_p!(d)
-        if is_binary(name) and name != "", do: File.write!(name_path(d, sha), String.slice(name, 0, 200))
+        if is_binary(name) and name != "", do: Polianka.Persist.write_plain!(name_path(d, sha), String.slice(name, 0, 200))
 
         if complete?(sha) do
           {:ok, n}
         else
           old = with {:ok, mj} <- File.read(meta_path(d, sha)), %{} = m <- JSON.decode!(mj), do: m, else: (_ -> %{})
           meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
-          File.write!(meta_path(d, sha), JSON.encode!(meta))
+          Polianka.Persist.write_plain!(meta_path(d, sha), JSON.encode!(meta))
           p = part_path(d, sha)
-          size = case File.stat(p) do {:ok, %{size: s}} when s <= n -> s; _ -> File.write!(p, ""); 0 end
+          size = case File.stat(p) do {:ok, %{size: s}} when s <= n -> s; _ -> Polianka.Persist.write_plain!(p, ""); 0 end
           {:ok, size}
         end
     end
@@ -101,7 +101,7 @@ defmodule PoliankaWeb.Uploads do
         off != cur -> {:conflict, cur}
         cur + byte_size(data) > n -> {:error, :too_large}
         true ->
-          File.write!(p, data, [:append])
+          Polianka.Persist.append!(p, data)
           new = cur + byte_size(data)
           if new < n, do: {:want, new}, else: finish(d, sha, p, mime, n)
       end
@@ -190,7 +190,7 @@ defmodule PoliankaWeb.Uploads do
   def jpeg(bytes) when is_binary(bytes) do
     with exe when is_binary(exe) <- Polianka.Config.get(:convert_exe) || System.find_executable("convert") do
       tmp = Path.join(System.tmp_dir!(), "plk-img-" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false))
-      File.write!(tmp, bytes)
+      Polianka.Persist.write_plain!(tmp, bytes)
 
       try do
         case System.cmd(exe, [tmp <> "[0]", "-auto-orient", "-resize", "2048x2048>", "-background", "white", "-flatten", "-quality", "90", "jpeg:-"], stderr_to_stdout: false) do

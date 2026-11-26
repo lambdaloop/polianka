@@ -49,16 +49,20 @@ defmodule Polianka.Boundary.Event do
 
   def parse_event(_), do: {:error, :not_a_map}
 
-  @doc "Every readable event of a batch, in order. Unreadable ones are dropped and logged once."
+  @doc "Every readable event of a batch as a struct, in order. Unreadable ones are dropped, counted and logged once."
   @spec parse_events(term()) :: [t()]
   def parse_events(evs) when is_list(evs) do
     {ok, bad} =
       Enum.reduce(evs, {[], []}, fn e, {ok, bad} ->
         case parse_event(e) do
           {:ok, ev} ->
-            # shadow: the struct parser counts what it would refuse; the raw map is still what callers get
-            if match?({:error, _}, parse(ev)) and Parse.strict?(:event), do: {ok, [:strict | bad]}, else: {[ev | ok], bad}
-          {:error, r} -> {ok, [r | bad]}
+            case parse(ev) do
+              {:ok, s} -> {[s | ok], bad}
+              {:error, r} -> {ok, [r | bad]}
+            end
+
+          {:error, r} ->
+            {ok, [r | bad]}
         end
       end)
 

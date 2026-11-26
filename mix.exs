@@ -16,6 +16,7 @@ defmodule Polianka.MixProject do
         lint: &lint_alias/1,
         safety: &safety_alias/1,
         "test.upgrade": &upgrade_alias/1,
+        "upgrade.capture": &capture_alias/1,
         "parity.full": &parity_full_alias/1
       ],
       releases: [
@@ -81,16 +82,25 @@ defmodule Polianka.MixProject do
     end
   end
 
-
   # the step-00 safety nets: advertised tools, route smoke, replay parity, delivery contracts,
   # the 30 formerly untested behaviours and the live-pid upgrade tests, in one BEAM
   defp safety_alias(args) do
+    Mix.Task.run("polianka.state_shapes", ["--check"])
     Mix.Task.run("test", ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++ args)
   end
 
   defp upgrade_alias(args), do: Mix.Task.run("test", ["test/upgrade", "--include", "upgrade"] ++ args)
 
-  defp parity_full_alias(args), do: Mix.Task.run("test", ["test/parity", "--include", "replay"] ++ args)
+  # writes test/upgrade/states/*.term from the running release (spec 00 step 7)
+  defp capture_alias(args), do: Mix.Task.run("test", ["test/upgrade/capture_test.exs", "--include", "capture"] ++ args)
+
+  # `--db COPY` folds every topic of a copy of core.db (PE_PARITY_DB); never pass the live file
+  defp parity_full_alias(args) do
+    {opts, rest, _} = OptionParser.parse(args, strict: [db: :string])
+    if db = opts[:db], do: System.put_env("PE_PARITY_DB", Path.expand(db))
+    files = if opts[:db], do: ["test/parity/fixture_parity_test.exs"], else: ["test/parity"]
+    Mix.Task.run("test", files ++ ["--include", "replay"] ++ rest)
+  end
 
   defp deps do
     [

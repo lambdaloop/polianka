@@ -14,7 +14,12 @@ defmodule Polianka.Egress.Listener do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
-  @doc "Add a grant (see `Polianka.Egress.grant/2`)."
+  @doc """
+  Add a grant to a running listener. `g`: `:id`, `:host` (exact or `"*.suffix"`), `:port` (443),
+  `:scope` (`:once` | `:topic`), `:ttl_ms` (once 10 min, topic 24 h), `:max_conns` (once 1, topic
+  unlimited). Expired or used-up grants vanish. A session's declared egress hosts reach the listener
+  as `policy.grants` at start (`Polianka.Egress.start_session/1`); nothing else grants at runtime.
+  """
   def grant(pid, g), do: GenServer.call(pid, {:grant, g}, 5_000)
   def revoke(pid, id), do: GenServer.call(pid, {:revoke, id}, 5_000)
   @doc "Live (unexpired, unused) grants."

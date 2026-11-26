@@ -72,7 +72,7 @@ defmodule Polianka.Worktrees.Git do
             end
           end)
 
-      File.write(Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
+      Polianka.Persist.write_plain(Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
     end
   end
 

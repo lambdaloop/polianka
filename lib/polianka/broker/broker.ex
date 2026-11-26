@@ -423,12 +423,10 @@ defmodule Polianka.Broker do
   # A run marked started but never finished: its outcome is unknown and it is never re-run.
   defp recover(st) do
     recs =
-      for f <- File.ls!(st.dir),
-          String.ends_with?(f, ".json"),
-          {:ok, b} = File.read(Path.join(st.dir, f)),
-          {:ok, rec} = JSON.decode(b),
+      for f <- Polianka.Persist.list(:broker_request, st.dir),
+          %{"id" => id} = rec <- [Polianka.Persist.get(:broker_request, f)],
           into: %{},
-          do: {rec["id"], rec}
+          do: {id, rec}
 
     Enum.reduce(recs, %{st | recs: recs}, fn
       {_id, %{"state" => "started"} = rec}, st ->

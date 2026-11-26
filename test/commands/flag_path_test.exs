@@ -41,6 +41,7 @@ defmodule Polianka.Commands.FlagPathTest do
 
   test "flag off: a transient error is a single failed attempt" do
     %{topic: t, manager: m} = create("flagoff #{System.unique_integer([:positive])}")
+    :ok = Polianka.Flags.set(:command_log, t, false, :cmd_flag_store)
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
     assert_receive {:native, task, _, _, _}
     send(task, {:reply, {:error, :busy}})

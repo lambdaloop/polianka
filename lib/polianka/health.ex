@@ -1,6 +1,7 @@
 defmodule Polianka.Health do
   @moduledoc "One JSON health report: roles, protocol, uptime, supervisor children."
   alias Polianka.Commands.Stuck
+  alias Polianka.Health.Sampler
 
   def report do
     {up_ms, _} = :erlang.statistics(:wall_clock)
@@ -31,8 +32,9 @@ defmodule Polianka.Health do
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
       commands_stuck: Stuck.report(),
+      queues: Sampler.report(),
       warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Jcode.Builds.warnings() ++ Polianka.Growth.warnings(Polianka.Growth.report()) ++ Polianka.Drill.warnings(Polianka.BackupStatus.report()) ++
-        Stuck.warnings()
+        Stuck.warnings() ++ Sampler.warnings()
     }
   end
 
@@ -172,6 +174,6 @@ defmodule Polianka.Health.Alive do
   defp write(p) do
     File.mkdir_p(Path.dirname(p))
     tmp = p <> ".tmp"
-    with :ok <- File.write(tmp, Integer.to_string(System.os_time(:second))), do: File.rename(tmp, p)
+    with :ok <- Polianka.Persist.write_plain(tmp, Integer.to_string(System.os_time(:second))), do: Polianka.Persist.rename(tmp, p)
   end
 end
