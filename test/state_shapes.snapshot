@@ -29,5 +29,5 @@ Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=2 fields=cell,idle_ms,last,topic
 Polianka.Topic.Server vsn=4 fields=-
 Polianka.Topic.Writer vsn=2 fields=nowait,owners,topic,vsn
-Polianka.Watches.Hub vsn=3 fields=-
+Polianka.Watches.Hub vsn=4 fields=armed,carryover,cfg,dsup,guards,hub_down,hub_up_at,hub_was_live,inflight,lag_until,lag_why,last_tick,name,persisted,restarts,slots,store,wake_buf,wakes
 Polianka.Watches.Watch vsn=2 fields=-

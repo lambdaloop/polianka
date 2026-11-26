@@ -20,7 +20,32 @@ defmodule Polianka.Watches.Hub do
   alias Polianka.Watches.Hub.{Armed, Guards, Wakes}
   alias Polianka.Watches.Restore
 
-  @vsn 3
+  @vsn 4
+
+  # vsn 4: struct (vsn 3 was a plain map with the same fields; `carryover` was added by the restore on demand)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:cfg, :name, :dsup]
+    defstruct cfg: nil,
+              name: nil,
+              store: nil,
+              dsup: nil,
+              armed: %{},
+              guards: %{},
+              wakes: %{},
+              persisted: nil,
+              wake_buf: %{},
+              inflight: 0,
+              slots: %{},
+              hub_down: false,
+              hub_up_at: 0,
+              hub_was_live: false,
+              last_tick: 0,
+              lag_until: 0,
+              lag_why: "",
+              restarts: %{},
+              carryover: nil
+  end
 
   defdelegate advisory_text(st, group, g), to: Guards
   defdelegate hard_text(st, group, g), to: Guards
@@ -42,47 +67,26 @@ defmodule Polianka.Watches.Hub do
         {id, Map.merge(%{w: nil, due: nil}, a)}
       end
 
-    st =
-      Map.merge(defaults(), %{
-        cfg: cfg,
-        name: opts[:name] || self(),
-        store: store,
-        dsup: Keyword.fetch!(opts, :dsup),
-        armed: armed,
-        guards: Map.get(saved, :guards, %{})
-      })
+    st = %State{
+      cfg: cfg,
+      name: opts[:name] || self(),
+      store: store,
+      dsup: Keyword.fetch!(opts, :dsup),
+      armed: armed,
+      guards: Map.get(saved, :guards, %{})
+    }
 
     {:ok, persist(Wakes.reopen(st, saved))}
   end
 
-  defp defaults do
-     %{
-       cfg: nil,
-       name: nil,
-       store: nil,
-       dsup: nil,
-       armed: %{},
-       guards: %{},
-       wakes: %{},
-       persisted: nil,
-       wake_buf: %{},
-       inflight: 0,
-       slots: %{},
-       hub_down: false,
-       hub_up_at: 0,
-       hub_was_live: false,
-       last_tick: 0,
-       lag_until: 0,
-       lag_why: "",
-       restarts: %{}
-     }
-  end
-
   @impl true
   def code_change(_old, st, _extra) do
-    {st, moved} = st |> then(&Map.merge(defaults(), &1)) |> Restore.moved()
-    {:ok, Enum.reduce(moved, st, fn {o, is}, st -> Wakes.buffer(st, o, is) end)}
+    # `moved` reads the keys of the vsn 2 map (pending, retrying, tsup): it runs before the struct drops them
+    {st, moved} = st |> plain() |> then(&Map.merge(Map.from_struct(struct(State)), &1)) |> Restore.moved()
+    {:ok, Enum.reduce(moved, struct(State, st), fn {o, is}, st -> Wakes.buffer(st, o, is) end)}
   end
+
+  defp plain(st), do: Map.delete(st, :__struct__)
 
   @impl true
   def handle_call(msg, from, st) do
