@@ -121,9 +121,24 @@ defmodule Polianka.Jcode.Conn do
   def version_ok?(v), do: v in @versions
 
   defp finish(w, ok, caps, reattach, opts) do
-    if version_ok?(ok["version"] || @current),
-      do: do_finish(w, ok, caps, reattach, opts),
-      else: {:error, {:unsupported_version, ok["version"], @versions}}
+    with true <- version_ok?(ok["version"] || @current) || {:error, {:unsupported_version, ok["version"], @versions}},
+         {:ok, w} <- live(w, ok) do
+      do_finish(w, ok, caps, reattach, opts)
+    end
+  end
+
+  # H6: on a daemon that granted `ready`, one `ping` answered within the handshake deadline is the liveness
+  # check (the `ready{daemon_epoch}` frame itself reaches the session as an early event)
+  defp live(w, ok) do
+    if "ready" in Hello.granted(ok) do
+      case sync(w, %{req: "ping"}) do
+        {:ok, %{"ev" => "pong"}, w} -> {:ok, w}
+        {:ok, ev, _} -> {:error, {:ping, ev["ev"]}}
+        err -> err
+      end
+    else
+      {:ok, w}
+    end
   end
 
   defp do_finish(w, ok, caps, reattach, opts) do
