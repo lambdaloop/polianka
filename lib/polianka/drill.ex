@@ -17,6 +17,16 @@ defmodule Polianka.Drill do
   it with `Polianka.BackupStatus.drill/2`.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:o]
+    defstruct [:o, task: nil]
+  end
+
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.{Backup, Segments, Sql}
   alias Polianka.Protocol.Supersedes
@@ -177,9 +187,15 @@ defmodule Polianka.Drill do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     Process.send_after(self(), :tick, Keyword.get(opts, :first_ms, 600_000))
-    {:ok, %{o: opts, task: nil}}
+    {:ok, %State{o: opts}}
   end
 
   @impl true
