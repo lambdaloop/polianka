@@ -24,8 +24,10 @@ defmodule PoliankaWeb.Controls.CompleteDialog do
   alias Phoenix.LiveView.JS
 
   @impl true
-  def mount(socket),
-    do: {:ok, assign(socket, error: nil, done: false, idem_key: idem_key(), outcome: "", live_kids: [], show: true, on_close: nil, notify: nil)}
+  def mount(socket) do
+    socket = assign(socket, error: nil, done: false, idem_key: idem_key(), outcome: "")
+    {:ok, assign(socket, live_kids: [], show: true, on_close: nil, notify: nil)}
+  end
 
   @impl true
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}

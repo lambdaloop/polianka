@@ -57,7 +57,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
 
   defp hub(extra), do: [Map.merge(%{"id" => "c1", "idem_key" => "k1", "status" => "ok"}, extra)]
 
-  # {name, hub commands (resolve idem_key to command), projection events from a node, css state, label text, Resend shown}
+  # {name, hub commands (idem_key to command), projection events from a node, css state, label text, Resend shown}
   defp scenarios do
     [
       {"normal send is delivered", hub(%{"delivered" => %{"how" => "prompt"}}), &[created(&1), deliv(&1, "prompt")], "delivered", "delivered", false},

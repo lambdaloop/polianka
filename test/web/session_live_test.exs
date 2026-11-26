@@ -622,7 +622,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute PoliankaWeb.Layouts.shell_js() =~ ~r/kind===.err.[^;]*setTimeout/
 
     lv |> render_hook("answer", %{"ask" => "a1", "answers" => %{"q1" => %{"text" => "idea 3"}, "q2" => %{"text" => ""}, "q3" => %{"options" => ["", "m"]}}})
-    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m}, [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
+    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m},
+                    [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
     refute Map.has_key?(m, "q2")
   end
 
