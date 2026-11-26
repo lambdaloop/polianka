@@ -138,7 +138,7 @@ defmodule Polianka.Commands.Queue do
 
   def init({topic, cell?, %State{} = old}) do
     {:ok, st} = init({topic, cell?})
-    rerun = for {_, {_, i}} <- old.running, do: Map.put(i, :next_at, now())
+    rerun = for {_, {_, i}} <- old.running, do: i |> Map.delete(:task) |> Map.put(:next_at, now())
     {:ok, pump(%{st | items: old.items ++ rerun, released: old.released, done: old.done})}
   end
 
@@ -162,12 +162,17 @@ defmodule Polianka.Commands.Queue do
   @impl true
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
 
-  # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are dropped, see init/1).
+  # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are killed, see init/1).
   # Only a standalone queue hands over: a cell's queue belongs to a live cell, and taking it would kill that cell.
   def handle_call(:handover, _from, %{cell: true} = st), do: {:reply, :cell, st}
 
   def handle_call(:handover, _from, st) do
-    for {_, {ref, _}} <- st.running, do: Process.demonitor(ref, [:flush])
+    # the new queue sends them again: an attempt left running would go out twice
+    for {_, {ref, i}} <- st.running do
+      Process.demonitor(ref, [:flush])
+      if is_pid(i[:task]), do: Task.Supervisor.terminate_child(Polianka.Tasks, i.task)
+    end
+
     {:stop, :normal, migrate(st), st}
   end
 
@@ -258,7 +263,12 @@ defmodule Polianka.Commands.Queue do
     %{
       st
       | items: Enum.reject(st.items, &(&1.id == i.id)),
-        running: Map.put(st.running, node_of(i), {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now()})})
+        running:
+          Map.put(
+            st.running,
+            node_of(i),
+            {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now(), task: task.pid})}
+          )
     }
   end
 

@@ -244,6 +244,23 @@ defmodule Polianka.Commands.QueueTest do
     assert result("early")["ok"]
   end
 
+  test "a send running at the handover is cut off, so the adopting queue's attempt is the only one", %{topic: t} do
+    Queue.submit(t, item("run", "s1"))
+    assert_receive {:try, "run", pid1}, 3_000
+    ref = Process.monitor(pid1)
+
+    {m, f, a} = Queue.cell_spec(t).start
+    assert {:ok, cell} = apply(m, f, a)
+    on_exit(fn -> Process.exit(cell, :kill) end)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid1, _}, 1_000
+    assert_receive {:try, "run", pid2}, 5_000
+    refute pid2 == pid1
+    send(pid2, {:ans, {:ok, %{"accepted" => true}}})
+    assert result("run")["ok"]
+    refute_receive {:try, "run", _}, 200
+  end
+
   test "a second cell queue of a topic leaves the live cell's queue alone", %{topic: t} do
     {m, f, a} = Queue.cell_spec(t).start
     assert {:ok, first} = apply(m, f, a)
