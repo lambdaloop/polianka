@@ -67,19 +67,29 @@ defmodule Polianka.Tools.Hub.Asks do
   def ask_errors(a, ctx) do
     irr = a["irreversible_class"]
     open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
-    qs = a["questions"]
+    (class_errors(open, irr, a) ++ question_errors(a["questions"], irr))
+    |> Enum.filter(&is_binary/1)
+    |> Kernel.++(ask_shape_errors(a))
+  end
+
+  defp class_errors(open, irr, a) do
     [
       open >= max_open_asks() && "too_many_open_asks: resolve or cancel some (hub_ask_cancel)",
       is_binary(irr) and Map.has_key?(@reserved_irreversible, irr) && "irreversible_class: #{irr} asks are created by #{@reserved_irreversible[irr]}",
       is_binary(irr) and not Map.has_key?(@reserved_irreversible, irr) and irr not in @agent_irreversible && "irreversible_class: unknown class #{irr}",
-      a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload",
+      a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload"
+    ]
+  end
+
+  defp question_errors(qs, irr) do
+    [
       qs != nil and not is_list(qs) && "questions: an array of {id, question, options[], recommended?}",
-      is_list(qs) and (qs == [] or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
+      bad_question_count?(qs) && "questions: give 1-#{max_questions()} questions",
       qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
     ]
-    |> Enum.filter(&is_binary/1)
-    |> Kernel.++(ask_shape_errors(a))
   end
+
+  defp bad_question_count?(qs), do: is_list(qs) and (qs == [] or length(qs) > max_questions())
 
   # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
   defp ask_shape_errors(a) do
