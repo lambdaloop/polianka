@@ -30,8 +30,9 @@ defmodule Polianka.Session.Emit do
     if local?(d), do: local(d, ev, kind), else: remote(d, ev, kind)
   end
 
-  # direct path: the flag (per topic) and a v2 connection (event seq: replays of a frame carry the same ids)
-  defp local?(d), do: SinkHold.holding?(d) or (Sink.direct?(d.topic) and Acks.v2?(d))
+  # direct path: the flag (per topic) and a v2 connection (event seq: replays of a frame carry the same ids).
+  # In-node there is no link to fall back to (a session without event seq has nothing to resume or replay).
+  defp local?(d), do: SinkHold.holding?(d) or (Sink.direct?(d.topic) and (Acks.v2?(d) or Sink.in_node?()))
 
   defp remote(d, ev, kind) do
     if Remote.up?(d.link) do
