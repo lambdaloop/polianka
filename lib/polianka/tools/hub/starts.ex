@@ -260,30 +260,12 @@ defmodule Polianka.Tools.Hub.Starts do
     mode = mode || "research"
     tpl = Access.template_for(mode, role)
     extra = o[:extra_roots] || []
-    mounts = o[:mounts] || []
     writes = acc["write"] || []
-    in_extra = fn g -> Enum.any?(extra, &(g == &1 or String.starts_with?(g, &1 <> "/"))) end
-
-    rs =
-      cond do
-        role == "reviewer" ->
-          if writes != [], do: ["a reviewer is read-only by template; it asks for writes (#{hd(writes)})"], else: []
-
-        mode == "research" ->
-          Enum.flat_map(writes, fn g ->
-            if work_product?(g, root) or in_extra.(g),
-              do: List.wrap(write_problem(g, root, extra)),
-              else: ["research is read-only by template; it asks for writes (#{g})"]
-          end)
-
-        true ->
-          Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra, acc["commit"] == true)))
-      end
+    rs = write_reasons(acc, mode, role, root, extra)
 
     may_write = mode != "research" and role != "reviewer"
     jobs_ok = o[:jobs_ok] == true and role != "reviewer"
     hosts = acc["job_hosts"] || []
-    dw = acc["data_write"] || []
 
     rs =
       rs ++
@@ -296,25 +278,53 @@ defmodule Polianka.Tools.Hub.Starts do
           else: []
         ) ++
         if(hosts != [] and tpl["jobs"] != true and not jobs_ok, do: ["job hosts without jobs"], else: []) ++
-        cond do
-          mode != "ops" and dw != [] ->
-            ["data writes are an ops template feature"]
-
-          true ->
-            Enum.flat_map(
-              dw,
-              &List.wrap(
-                data_problem(&1, mounts) || if(o[:data_outside_root_ok], do: nil, else: data_outside(&1, root, extra))
-              )
-            )
-        end ++
-        if(rank(acc["network"]) > rank(tpl["network"]) and o[:task_wants_network] != true,
-          do: [
-            "network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"
-          ],
-          else: []
-        )
+        data_reasons(acc, mode, root, extra, o) ++
+        network_reasons(acc, mode, tpl, o)
 
     {rs == [], rs}
+  end
+
+  defp write_reasons(acc, mode, role, root, extra) do
+    writes = acc["write"] || []
+    in_extra = fn g -> Enum.any?(extra, &(g == &1 or String.starts_with?(g, &1 <> "/"))) end
+
+    cond do
+      role == "reviewer" ->
+        if writes != [], do: ["a reviewer is read-only by template; it asks for writes (#{hd(writes)})"], else: []
+
+      mode == "research" ->
+        Enum.flat_map(writes, fn g ->
+          if work_product?(g, root) or in_extra.(g),
+            do: List.wrap(write_problem(g, root, extra)),
+            else: ["research is read-only by template; it asks for writes (#{g})"]
+        end)
+
+      true ->
+        Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra, acc["commit"] == true)))
+    end
+  end
+
+  defp data_reasons(acc, mode, root, extra, o) do
+    dw = acc["data_write"] || []
+    mounts = o[:mounts] || []
+
+    if mode != "ops" and dw != [] do
+      ["data writes are an ops template feature"]
+    else
+      Enum.flat_map(
+        dw,
+        &List.wrap(
+          data_problem(&1, mounts) || if(o[:data_outside_root_ok], do: nil, else: data_outside(&1, root, extra))
+        )
+      )
+    end
+  end
+
+  defp network_reasons(acc, mode, tpl, o) do
+    if rank(acc["network"]) > rank(tpl["network"]) and o[:task_wants_network] != true,
+      do: [
+        "network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"
+      ],
+      else: []
   end
 end

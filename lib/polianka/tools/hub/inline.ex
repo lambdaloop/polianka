@@ -218,64 +218,65 @@ defmodule Polianka.Tools.Hub.Inline do
   @doc "Words, headings, title and preview of a markdown text (markdown.ts markdownMeta)."
   def md_meta(text, title \\ nil) do
     lines = text |> String.replace(~r/\r\n?/, "\n") |> String.split("\n")
-
-    {heads, prose, _} =
-      Enum.reduce(lines, {[], [], nil}, fn ln, {h, p, fence} ->
-        f = Regex.run(~r/^\s{0,3}(`{3,}|~{3,})/, ln)
-
-        cond do
-          f && fence == nil ->
-            {h, p, String.first(Enum.at(f, 1))}
-
-          f != nil and String.first(Enum.at(f, 1)) == fence and Regex.match?(~r/^\s{0,3}(`{3,}|~{3,})\s*$/, ln) ->
-            {h, p, nil}
-
-          f || fence ->
-            {h, p, fence}
-
-          m = Regex.run(~r/^\s{0,3}(\#{1,6})\s+(.+?)\s*#*\s*$/, ln) ->
-            [_, l, t] = m
-
-            {if(length(h) < 40,
-               do: h ++ [%{"l" => String.length(l), "t" => t |> strip() |> String.slice(0, 120)}],
-               else: h
-             ), p, fence}
-
-          String.trim(ln) != "" ->
-            {h, p ++ [ln], fence}
-
-          true ->
-            {h, p, fence}
-        end
-      end)
-
+    {heads, prose, _} = Enum.reduce(lines, {[], [], nil}, &md_line/2)
     words = length(Regex.scan(~r/[\p{L}\p{N}][\p{L}\p{N}'’_.-]*/u, text))
     first = List.first(heads)
     t = (title && String.trim(title) != "" && String.trim(title)) || (first && first["l"] <= 2 && first["t"]) || "notes"
-
-    preview =
-      Enum.reduce_while(prose, "", fn ln, acc ->
-        if Regex.match?(~r/^\s*(\|[-: |]+\||[-*_]{3,}\s*$)/, ln) do
-          {:cont, acc}
-        else
-          s =
-            ln
-            |> String.replace(~r/^\s*([>*+-]|\d+\.)\s+/, "")
-            |> String.replace(~r/^\|/, "")
-            |> String.replace("|", " · ")
-            |> strip()
-
-          acc = if s == "", do: acc, else: if(acc == "", do: s, else: acc <> "\n" <> s)
-          if String.length(acc) > 320, do: {:halt, acc}, else: {:cont, acc}
-        end
-      end)
 
     %{
       "title" => String.slice(t, 0, 200),
       "words" => words,
       "headings" => heads,
-      "preview" => String.slice(preview, 0, 360)
+      "preview" => String.slice(md_preview(prose), 0, 360)
     }
+  end
+
+  # one line of the markdown scan: headings and prose outside fenced code blocks
+  defp md_line(ln, {h, p, fence}) do
+    f = Regex.run(~r/^\s{0,3}(`{3,}|~{3,})/, ln)
+
+    cond do
+      f && fence == nil ->
+        {h, p, String.first(Enum.at(f, 1))}
+
+      f != nil and String.first(Enum.at(f, 1)) == fence and Regex.match?(~r/^\s{0,3}(`{3,}|~{3,})\s*$/, ln) ->
+        {h, p, nil}
+
+      f || fence ->
+        {h, p, fence}
+
+      m = Regex.run(~r/^\s{0,3}(\#{1,6})\s+(.+?)\s*#*\s*$/, ln) ->
+        [_, l, t] = m
+
+        {if(length(h) < 40,
+           do: h ++ [%{"l" => String.length(l), "t" => t |> strip() |> String.slice(0, 120)}],
+           else: h
+         ), p, fence}
+
+      String.trim(ln) != "" ->
+        {h, p ++ [ln], fence}
+
+      true ->
+        {h, p, fence}
+    end
+  end
+
+  defp md_preview(prose) do
+    Enum.reduce_while(prose, "", fn ln, acc ->
+      if Regex.match?(~r/^\s*(\|[-: |]+\||[-*_]{3,}\s*$)/, ln) do
+        {:cont, acc}
+      else
+        s =
+          ln
+          |> String.replace(~r/^\s*([>*+-]|\d+\.)\s+/, "")
+          |> String.replace(~r/^\|/, "")
+          |> String.replace("|", " · ")
+          |> strip()
+
+        acc = if s == "", do: acc, else: if(acc == "", do: s, else: acc <> "\n" <> s)
+        if String.length(acc) > 320, do: {:halt, acc}, else: {:cont, acc}
+      end
+    end)
   end
 
   defp strip(s),

@@ -33,34 +33,8 @@ defmodule Polianka.Tools.Hub.Report do
   Returns `{:ok, %{doc, rev, ops, diff_line, changed_blocks, notes, changed?}}` or `{:error, text}`.
   """
   def update(doc, sid, args, own, ts, opts \\ []) do
-    doc =
-      doc ||
-        %{
-          "session" => sid,
-          "rev" => 0,
-          "variant" => "full",
-          "title" => args["title"] || sid,
-          "subtitle" => nil,
-          "result" => nil,
-          "blocks" => [],
-          "folded" => [],
-          "updated_at" => ts
-        }
-
-    doc = doc |> Map.put_new("blocks", []) |> Map.put_new("folded", [])
-    ops = if is_list(args["ops"]), do: args["ops"], else: []
-    body = args["body"]
-
-    ops =
-      if is_binary(body) and String.trim(body) != "",
-        do: ops ++ [%{"op" => "add", "kind" => "text", "md" => String.trim(body)}],
-        else: ops
-
-    # legacy top-level next: Now's next (only when the doc has a now block)
-    ops =
-      if args["next"] != nil and Enum.any?(doc["blocks"], &(&1["id"] == "now")),
-        do: [%{"op" => "set", "id" => "now", "next" => args["next"]} | ops],
-        else: ops
+    doc = (doc || new_doc(sid, args, ts)) |> Map.put_new("blocks", []) |> Map.put_new("folded", [])
+    ops = update_ops(args, doc)
 
     if ops == [] and not Enum.any?(~w(result title subtitle pin answer), &Map.has_key?(args, &1)) do
       {:error, "report_update needs ops (set|add|remove|move), a markdown body, an answer (claim ids) or a result line"}
@@ -87,6 +61,36 @@ defmodule Polianka.Tools.Hub.Report do
         end
       end
     end
+  end
+
+  defp new_doc(sid, args, ts) do
+    %{
+      "session" => sid,
+      "rev" => 0,
+      "variant" => "full",
+      "title" => args["title"] || sid,
+      "subtitle" => nil,
+      "result" => nil,
+      "blocks" => [],
+      "folded" => [],
+      "updated_at" => ts
+    }
+  end
+
+  # the ops list plus the markdown body (an added text block) and the legacy top-level next
+  defp update_ops(args, doc) do
+    ops = if is_list(args["ops"]), do: args["ops"], else: []
+    body = args["body"]
+
+    ops =
+      if is_binary(body) and String.trim(body) != "",
+        do: ops ++ [%{"op" => "add", "kind" => "text", "md" => String.trim(body)}],
+        else: ops
+
+    # legacy top-level next: Now's next (only when the doc has a now block)
+    if args["next"] != nil and Enum.any?(doc["blocks"], &(&1["id"] == "now")),
+      do: [%{"op" => "set", "id" => "now", "next" => args["next"]} | ops],
+      else: ops
   end
 
   # A result line is the session wrapping up: nothing else ever ticks its Done when list, so say which
@@ -199,12 +203,8 @@ defmodule Polianka.Tools.Hub.Report do
       blocks = upload_figures(blocks, rev, upload)
       d = diff_line(before, blocks)
       line = change_line(d, result, doc, pin)
-
-      doc =
-        Map.merge(doc, %{"rev" => rev, "blocks" => blocks, "folded" => folded, "result" => result, "updated_at" => ts})
-
-      doc = put_pin(doc, pin)
-      doc = put_title(doc, args)
+      merged = %{"rev" => rev, "blocks" => blocks, "folded" => folded, "result" => result, "updated_at" => ts}
+      doc = doc |> Map.merge(merged) |> put_pin(pin) |> put_title(args)
 
       {:ok,
        %{
@@ -324,25 +324,13 @@ defmodule Polianka.Tools.Hub.Report do
         err.("now always stays first")
 
       o["op"] in ~w(remove move) ->
-        acc = %{
-          acc
-          | blocks: List.delete(acc.blocks, cur),
-            applied: [%{"op" => o["op"], "id" => cur["id"]} | acc.applied]
-        }
-
-        if o["op"] == "move", do: place(acc, cur, Map.get(o, "after")), else: acc
+        op_remove(o, cur, acc)
 
       o["op"] == "set" and cur != nil and o["kind"] not in [nil, cur["kind"]] ->
         err.("#{cur["id"]} is a #{cur["kind"]}; remove it and add a #{o["kind"]}")
 
       o["op"] == "set" and cur != nil ->
-        {_, fields, errs} = norm(cur["kind"], o, acc.errs, where)
-        b = cur |> Map.merge(fields) |> Map.put("rev", rev)
-        acc = %{acc | errs: errs, applied: [%{"op" => "set", "id" => b["id"], "kind" => b["kind"]} | acc.applied]}
-
-        if Map.has_key?(o, "after") and b["id"] != "now",
-          do: place(%{acc | blocks: List.delete(acc.blocks, cur)}, b, o["after"]),
-          else: %{acc | blocks: Enum.map(acc.blocks, &if(&1 == cur, do: b, else: &1))}
+        op_set(o, cur, rev, acc, where)
 
       o["kind"] in [nil, ""] ->
         err.(
@@ -356,16 +344,40 @@ defmodule Polianka.Tools.Hub.Report do
         err.("block #{o["id"]} exists; use set")
 
       true ->
-        {kind, fields, errs} = norm(o["kind"], o, acc.errs, where)
-        id = if o["id"], do: String.slice(to_string(o["id"]), 0, 40), else: next_id(acc, kind)
-        b = Map.merge(%{"id" => id, "kind" => kind, "rev" => rev}, fields)
-
-        place(
-          %{acc | errs: errs, applied: [%{"op" => "add", "id" => id, "kind" => kind} | acc.applied]},
-          b,
-          Map.get(o, "after", :end)
-        )
+        op_add(o, rev, acc, where)
     end
+  end
+
+  defp op_remove(o, cur, acc) do
+    acc = %{
+      acc
+      | blocks: List.delete(acc.blocks, cur),
+        applied: [%{"op" => o["op"], "id" => cur["id"]} | acc.applied]
+    }
+
+    if o["op"] == "move", do: place(acc, cur, Map.get(o, "after")), else: acc
+  end
+
+  defp op_set(o, cur, rev, acc, where) do
+    {_, fields, errs} = norm(cur["kind"], o, acc.errs, where)
+    b = cur |> Map.merge(fields) |> Map.put("rev", rev)
+    acc = %{acc | errs: errs, applied: [%{"op" => "set", "id" => b["id"], "kind" => b["kind"]} | acc.applied]}
+
+    if Map.has_key?(o, "after") and b["id"] != "now",
+      do: place(%{acc | blocks: List.delete(acc.blocks, cur)}, b, o["after"]),
+      else: %{acc | blocks: Enum.map(acc.blocks, &if(&1 == cur, do: b, else: &1))}
+  end
+
+  defp op_add(o, rev, acc, where) do
+    {kind, fields, errs} = norm(o["kind"], o, acc.errs, where)
+    id = if o["id"], do: String.slice(to_string(o["id"]), 0, 40), else: next_id(acc, kind)
+    b = Map.merge(%{"id" => id, "kind" => kind, "rev" => rev}, fields)
+
+    place(
+      %{acc | errs: errs, applied: [%{"op" => "add", "id" => id, "kind" => kind} | acc.applied]},
+      b,
+      Map.get(o, "after", :end)
+    )
   end
 
   defp next_id(acc, kind) do
@@ -412,20 +424,7 @@ defmodule Polianka.Tools.Hub.Report do
 
     errs = if kind == "claim", do: claim_errs(fields, errs, where), else: errs
 
-    {fields, errs} =
-      case {kind, Map.fetch(fields, "done_when")} do
-        {"now", {:ok, l}} when is_list(l) ->
-          items = Enum.map(l, &goal_item/1)
-
-          {Map.put(fields, "done_when", items),
-           Enum.reduce(items, errs, fn i, acc -> add_if(acc, goal_error(i), goal_error(i)) end)}
-
-        {"now", {:ok, _}} ->
-          {fields, e.(errs, "done_when must be a list of items {text, need, state, note, evidence}")}
-
-        _ ->
-          {fields, errs}
-      end
+    {fields, errs} = done_when_fields(kind, fields, errs, e)
 
     errs =
       if Map.has_key?(fields, "items") and not is_list(fields["items"]),
@@ -433,6 +432,22 @@ defmodule Polianka.Tools.Hub.Report do
         else: errs
 
     {kind, fields, errs}
+  end
+
+  defp done_when_fields(kind, fields, errs, e) do
+    case {kind, Map.fetch(fields, "done_when")} do
+      {"now", {:ok, l}} when is_list(l) ->
+        items = Enum.map(l, &goal_item/1)
+
+        {Map.put(fields, "done_when", items),
+         Enum.reduce(items, errs, fn i, acc -> add_if(acc, goal_error(i), goal_error(i)) end)}
+
+      {"now", {:ok, _}} ->
+        {fields, e.(errs, "done_when must be a list of items {text, need, state, note, evidence}")}
+
+      _ ->
+        {fields, errs}
+    end
   end
 
   defp claim_errs(fields, errs, where) do
@@ -616,11 +631,7 @@ defmodule Polianka.Tools.Hub.Report do
 
     case b["kind"] do
       "now" ->
-        dw = if is_list(b["done_when"]), do: b["done_when"], else: []
-        d = one.(b["doing"])
-
-        "#{if d == "", do: "—", else: d}#{if b["next"], do: " → next: #{one.(b["next"])}"}" <>
-          if(dw != [], do: " · done #{Enum.count(dw, &(goal_item(&1)["state"] == "done"))}/#{length(dw)}", else: "")
+        gist_now(b, one)
 
       "claim" ->
         "[#{b["label"]}#{if b["confidence"], do: ", #{b["confidence"]}"}] #{one.(b["text"])}#{if b["result"], do: " (#{b["result"]})"}"
@@ -641,16 +652,28 @@ defmodule Polianka.Tools.Hub.Report do
         if one.(b["title"]) == "", do: one.(b["md"]), else: one.(b["title"])
 
       k ->
-        first =
-          case items do
-            [] -> ""
-            [s | _] when is_binary(s) -> " — " <> one.(s)
-            [m | _] when is_map(m) -> " — " <> one.(m["msg"] || JSON.encode!(m))
-            [x | _] -> " — " <> one.(inspect(x))
-          end
-
-        "#{if one.(b["title"]) == "", do: k, else: one.(b["title"])}: #{length(items)} item(s)#{first}"
+        gist_items(k, b, items, one)
     end
+  end
+
+  defp gist_now(b, one) do
+    dw = if is_list(b["done_when"]), do: b["done_when"], else: []
+    d = one.(b["doing"])
+
+    "#{if d == "", do: "—", else: d}#{if b["next"], do: " → next: #{one.(b["next"])}"}" <>
+      if(dw != [], do: " · done #{Enum.count(dw, &(goal_item(&1)["state"] == "done"))}/#{length(dw)}", else: "")
+  end
+
+  defp gist_items(k, b, items, one) do
+    first =
+      case items do
+        [] -> ""
+        [s | _] when is_binary(s) -> " — " <> one.(s)
+        [m | _] when is_map(m) -> " — " <> one.(m["msg"] || JSON.encode!(m))
+        [x | _] -> " — " <> one.(inspect(x))
+      end
+
+    "#{if one.(b["title"]) == "", do: k, else: one.(b["title"])}: #{length(items)} item(s)#{first}"
   end
 
   defp trunc(s, n) do

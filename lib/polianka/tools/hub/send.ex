@@ -218,31 +218,38 @@ defmodule Polianka.Tools.Hub.Send do
         {:ok, %{"type" => "set_thinking_level", "level" => th}}
 
       is_list(models) and models != [] ->
-        prefer =
-          case Lookup.get(ctx, "sessions", to["id"])["model"] do
-            p when is_binary(p) -> p |> String.split("/") |> hd()
-            _ -> nil
-          end
-
-        case Polianka.Tools.Models.resolve(m, models, prefer) do
-          {:ok, r, mth} ->
-            {:ok,
-             put_if(%{"type" => "set_model", "provider" => r["provider"], "modelId" => r["id"]}, "level", th || mth)}
-
-          {:error, _} ->
-            {:error, Polianka.Tools.Models.unknown_model(m, models)}
-        end
+        switch_listed_model(m, th, to, ctx, models)
 
       true ->
-        # no model list on this link: the host resolves it ("provider/id", "provider:id" or an id)
-        {base, mth} =
-          case Regex.run(~r/^(.*):(#{Enum.join(@levels, "|")})$/, String.trim(to_string(m))) do
-            [_, b, l] -> {b, l}
-            _ -> {String.trim(to_string(m)), nil}
-          end
-
-        {:ok, put_if(%{"type" => "set_model", "model" => base}, "level", th || mth)}
+        switch_plain_model(m, th)
     end
+  end
+
+  defp switch_listed_model(m, th, to, ctx, models) do
+    prefer =
+      case Lookup.get(ctx, "sessions", to["id"])["model"] do
+        p when is_binary(p) -> p |> String.split("/") |> hd()
+        _ -> nil
+      end
+
+    case Polianka.Tools.Models.resolve(m, models, prefer) do
+      {:ok, r, mth} ->
+        {:ok, put_if(%{"type" => "set_model", "provider" => r["provider"], "modelId" => r["id"]}, "level", th || mth)}
+
+      {:error, _} ->
+        {:error, Polianka.Tools.Models.unknown_model(m, models)}
+    end
+  end
+
+  # no model list on this link: the host resolves it ("provider/id", "provider:id" or an id)
+  defp switch_plain_model(m, th) do
+    {base, mth} =
+      case Regex.run(~r/^(.*):(#{Enum.join(@levels, "|")})$/, String.trim(to_string(m))) do
+        [_, b, l] -> {b, l}
+        _ -> {String.trim(to_string(m)), nil}
+      end
+
+    {:ok, put_if(%{"type" => "set_model", "model" => base}, "level", th || mth)}
   end
 
   defp hub_send_switch_deliver(ctx, to, %ToolCall.HubSend{} = a) do
@@ -296,18 +303,7 @@ defmodule Polianka.Tools.Hub.Send do
     msg = "[polianka] message from #{from}:\n#{text}"
     as = if a.as == "follow_up", do: "follow_up", else: "steer"
 
-    routed =
-      with {:ok, _} <-
-             resume_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}", %{
-               "op" => "resume",
-               "session" => to["id"],
-               "topic" => ctx.topic,
-               "reason" => "resumed (Lili asked)",
-               "actor" => "human",
-               "via" => "manager"
-             }) do
-        deliver(ctx, to["id"], as, msg)
-      end
+    routed = resume_route(ctx, to, as, msg)
 
     case routed do
       {:ok, how} ->
@@ -337,6 +333,20 @@ defmodule Polianka.Tools.Hub.Send do
 
       {:error, e} ->
         {:error, "hub_send: #{e}"}
+    end
+  end
+
+  defp resume_route(ctx, to, as, msg) do
+    with {:ok, _} <-
+           resume_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}", %{
+             "op" => "resume",
+             "session" => to["id"],
+             "topic" => ctx.topic,
+             "reason" => "resumed (Lili asked)",
+             "actor" => "human",
+             "via" => "manager"
+           }) do
+      deliver(ctx, to["id"], as, msg)
     end
   end
 end

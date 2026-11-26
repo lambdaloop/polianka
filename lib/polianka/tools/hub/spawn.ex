@@ -4,7 +4,7 @@ defmodule Polianka.Tools.Hub.Spawn do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{Lookup, SessionReports}
+  alias Polianka.Tools.Hub.{Lookup, SpawnLaunch}
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -287,8 +287,6 @@ defmodule Polianka.Tools.Hub.Spawn do
       "failed" => failed
     }
 
-    head = if failed, do: "**#{name}** could not start: #{failed}", else: "Start **#{name}** (#{body["mode"]})?"
-
     ask = %{
       "id" => id,
       "node" => ctx.session,
@@ -297,16 +295,7 @@ defmodule Polianka.Tools.Hub.Spawn do
       "created_at" => ctx.ts,
       "kind" => "question",
       "takeaway" => if(failed, do: "#{name} failed to start", else: "start #{name}?"),
-      "body" =>
-        head <>
-          "\n\n" <>
-          trunc(to_string(body["task_md"] || ""), 600) <>
-          "\n\nAccess: #{Polianka.Root.Access.access_line(acc)}" <>
-          if(reasons not in [nil, []], do: "\n\nNeeds you because: " <> Enum.join(List.wrap(reasons), "; "), else: "") <>
-          if(body["not_covered"] not in [nil, []],
-            do: "\n\n⚠ " <> Polianka.Tools.Hub.Coverage.warning(body["not_covered"]),
-            else: ""
-          ),
+      "body" => start_ask_text(name, body, reasons, failed),
       "options" => opts,
       "blocking" => false,
       "allow_free_text" => not is_binary(failed),
@@ -316,6 +305,20 @@ defmodule Polianka.Tools.Hub.Spawn do
     }
 
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
+  end
+
+  defp start_ask_text(name, body, reasons, failed) do
+    head = if failed, do: "**#{name}** could not start: #{failed}", else: "Start **#{name}** (#{body["mode"]})?"
+
+    head <>
+      "\n\n" <>
+      trunc(to_string(body["task_md"] || ""), 600) <>
+      "\n\nAccess: #{Polianka.Root.Access.access_line(body["access"] || %{})}" <>
+      if(reasons not in [nil, []], do: "\n\nNeeds you because: " <> Enum.join(List.wrap(reasons), "; "), else: "") <>
+      if(body["not_covered"] not in [nil, []],
+        do: "\n\n⚠ " <> Polianka.Tools.Hub.Coverage.warning(body["not_covered"]),
+        else: ""
+      )
   end
 
   defp apply_task_edits(task, edits) do
@@ -331,6 +334,33 @@ defmodule Polianka.Tools.Hub.Spawn do
   end
 
   defp propose(ctx, a, plan, name, prev, reasons) do
+    body = proposed_body(a, plan, name, prev)
+    pid = (prev && prev["id"]) || oid(ctx, "p")
+    ver = if prev, do: (prev["version"] || 1) + 1, else: 1
+    sha = :crypto.hash(:sha256, :erlang.term_to_binary(body)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+    {ask, card} = start_ask(ctx, 1, pid, name, body, reasons)
+
+    base = %{
+      "proposal" => pid,
+      "name" => name,
+      "parent" => ctx.session,
+      "version" => ver,
+      "sha" => sha,
+      "ask" => ask,
+      "body" => body
+    }
+
+    {evs, verb} = proposed_events(ctx, prev, base, card)
+
+    ok(
+      evs,
+      "#{verb} #{name} (#{pid}, v#{ver}). Its start card waits for Lili (Start / Edit / Cancel); nothing runs until she starts it." <>
+        if(reasons not in [nil, []], do: " Needs her because: #{Enum.join(reasons, "; ")}.", else: ""),
+      %{"proposal" => pid, "name" => name, "version" => ver, "ask" => ask, "access_pending" => true, "launch" => false}
+    )
+  end
+
+  defp proposed_body(a, plan, name, prev) do
     # a revision names only what changes (often just access): the rest, the task above all, carries over
     # from the open version, else the started session has no task card and never gets a first turn
     a =
@@ -349,50 +379,29 @@ defmodule Polianka.Tools.Hub.Spawn do
     # access (and mode/role) instead of silently dropping its writes and commit
     pb = (prev && prev["body"]) || %{}
     body = if prev && no_arg?(a["access"]) && pb["access"], do: Map.put(body, "access", pb["access"]), else: body
-    body = if prev && no_arg?(a["mode"]) && pb["mode"], do: Map.merge(body, Map.take(pb, ["mode", "role"])), else: body
-    pid = (prev && prev["id"]) || oid(ctx, "p")
-    ver = if prev, do: (prev["version"] || 1) + 1, else: 1
-    sha = :crypto.hash(:sha256, :erlang.term_to_binary(body)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
-    {ask, card} = start_ask(ctx, 1, pid, name, body, reasons)
+    if prev && no_arg?(a["mode"]) && pb["mode"], do: Map.merge(body, Map.take(pb, ["mode", "role"])), else: body
+  end
 
-    base = %{
-      "proposal" => pid,
-      "name" => name,
-      "parent" => ctx.session,
-      "version" => ver,
-      "sha" => sha,
-      "ask" => ask,
-      "body" => body
-    }
+  defp proposed_events(ctx, nil, base, card) do
+    {[ev(ctx, 0, "session.proposed", base, "proposed #{base["name"]}"), card], "Proposed"}
+  end
 
-    {evs, verb} =
-      if prev do
-        sup =
-          if prev["ask"], do: [ev(ctx, 2, "ask.cancelled", %{"ask" => prev["ask"], "reason" => "superseded"})], else: []
+  defp proposed_events(ctx, prev, base, card) do
+    sup = if prev["ask"], do: [ev(ctx, 2, "ask.cancelled", %{"ask" => prev["ask"], "reason" => "superseded"})], else: []
 
-        {[
-           ev(
-             ctx,
-             0,
-             "session.proposal_revised",
-             Map.merge(base, %{
-               "prev_version" => prev["version"],
-               "changed" => Polianka.Projection.Proposals.changed_fields(prev["body"], body)
-             }),
-             "revised #{name} v#{ver}"
-           ),
-           card
-         ] ++ sup, "Revised"}
-      else
-        {[ev(ctx, 0, "session.proposed", base, "proposed #{name}"), card], "Proposed"}
-      end
-
-    ok(
-      evs,
-      "#{verb} #{name} (#{pid}, v#{ver}). Its start card waits for Lili (Start / Edit / Cancel); nothing runs until she starts it." <>
-        if(reasons not in [nil, []], do: " Needs her because: #{Enum.join(reasons, "; ")}.", else: ""),
-      %{"proposal" => pid, "name" => name, "version" => ver, "ask" => ask, "access_pending" => true, "launch" => false}
-    )
+    {[
+       ev(
+         ctx,
+         0,
+         "session.proposal_revised",
+         Map.merge(base, %{
+           "prev_version" => prev["version"],
+           "changed" => Polianka.Projection.Proposals.changed_fields(prev["body"], base["body"])
+         }),
+         "revised #{base["name"]} v#{base["version"]}"
+       ),
+       card
+     ] ++ sup, "Revised"}
   end
 
   @doc """
@@ -419,29 +428,31 @@ defmodule Polianka.Tools.Hub.Spawn do
         prop
       end
       |> Enum.with_index(100)
-      |> Enum.map(fn {prop, n} ->
-        ev(
-          ctx,
-          n,
-          "session.proposal_resolved",
-          %{
-            "proposal" => prop["id"],
-            "parent" => prop["node"],
-            "name" => prop["name"],
-            "outcome" => "cancelled",
-            "by" => "system",
-            "via" => "start card cancelled",
-            "ask" => prop["ask"],
-            "version" => prop["version"]
-          },
-          "cancelled #{prop["name"]}"
-        )
-      end)
+      |> Enum.map(fn {prop, n} -> cancelled_proposal_event(ctx, prop, n) end)
 
     {:ok, events ++ extra, res}
   end
 
   def close_cancelled_proposals(other, _ctx), do: other
+
+  defp cancelled_proposal_event(ctx, prop, n) do
+    ev(
+      ctx,
+      n,
+      "session.proposal_resolved",
+      %{
+        "proposal" => prop["id"],
+        "parent" => prop["node"],
+        "name" => prop["name"],
+        "outcome" => "cancelled",
+        "by" => "system",
+        "via" => "start card cancelled",
+        "ask" => prop["ask"],
+        "version" => prop["version"]
+      },
+      "cancelled #{prop["name"]}"
+    )
+  end
 
   defp cancel_proposal(ctx, prop, via) do
     evs =
@@ -501,52 +512,59 @@ defmodule Polianka.Tools.Hub.Spawn do
         cancel_proposal(ctx, prop, "card")
 
       option in ~w(start retry) ->
-        b = prop["body"] || %{}
-
-        a =
-          %{
-            "name" => prop["name"],
-            "task" => b["task_md"],
-            "title" => b["title"],
-            "mode" => b["mode"],
-            "role" => b["role"],
-            "access" => b["access"],
-            "done_when" => b["done_when"],
-            "effort" => b["effort"],
-            "context" => b["context"],
-            "harness" => b["harness"],
-            "host" => b["host"],
-            "waiting_on" => b["waiting_on"],
-            "model" => b["model"],
-            "thinking" => b["thinking"],
-            "start" => true
-          }
-          |> Enum.reject(fn {_, v} -> v == nil end)
-          |> Map.new()
-
-        # the card answer comes from the web, not an edge: with no host the spawned events would be
-        # appended and nothing launched (silently). Resolve one, or fail onto a Retry card.
-        case start_host(a, ctx) do
-          {:error, e} ->
-            Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
-            start_failed(ctx, prop, e)
-
-          host ->
-            a = if is_binary(host), do: Map.put(a, "host", host), else: a
-
-            case hub_spawn(a, ctx) do
-              {:error, e} ->
-                Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
-                start_failed(ctx, prop, e)
-
-              r ->
-                r
-            end
-        end
+        start_from_card(ctx, ask, prop)
 
       true ->
         :ignore
     end
+  end
+
+  # the card answer comes from the web, not an edge: with no host the spawned events would be
+  # appended and nothing launched (silently). Resolve one, or fail onto a Retry card.
+  defp start_from_card(ctx, ask, prop) do
+    a = start_args(prop)
+
+    case start_host(a, ctx) do
+      {:error, e} ->
+        Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
+        start_failed(ctx, prop, e)
+
+      host ->
+        a = if is_binary(host), do: Map.put(a, "host", host), else: a
+
+        case hub_spawn(a, ctx) do
+          {:error, e} ->
+            Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
+            start_failed(ctx, prop, e)
+
+          r ->
+            r
+        end
+    end
+  end
+
+  defp start_args(prop) do
+    b = prop["body"] || %{}
+
+    %{
+      "name" => prop["name"],
+      "task" => b["task_md"],
+      "title" => b["title"],
+      "mode" => b["mode"],
+      "role" => b["role"],
+      "access" => b["access"],
+      "done_when" => b["done_when"],
+      "effort" => b["effort"],
+      "context" => b["context"],
+      "harness" => b["harness"],
+      "host" => b["host"],
+      "waiting_on" => b["waiting_on"],
+      "model" => b["model"],
+      "thinking" => b["thinking"],
+      "start" => true
+    }
+    |> Enum.reject(fn {_, v} -> v == nil end)
+    |> Map.new()
   end
 
   # host for a start-card launch: the proposal's, the parent's edge, else the only edge that is up;
@@ -635,38 +653,13 @@ defmodule Polianka.Tools.Hub.Spawn do
     sid = oid(ctx, "s")
     # a host-routed launch is "starting" from the moment the hub records it: worktree prep can take ~20 s
     host = spawn_host(a, ctx)
-    p = launch_payload(ctx, a, plan, name, sid, host)
+    p = SpawnLaunch.payload(ctx, a, plan, name, sid, host)
 
-    # the launch goes to the host edge's link as an idempotent command (key = the session id)
-    routed =
-      case host &&
-             edge_command(
-               host,
-               "spawn:" <> sid,
-               %{
-                 "op" => "spawn",
-                 "session" => sid,
-                 "spawn" => p["spawn"],
-                 "name" => name,
-                 "topic" => ctx.topic,
-                 "parent" => ctx.session,
-                 "role" => plan.role,
-                 "mode" => plan.mode,
-                 "access" => plan.access,
-                 "model" => a["model"],
-                 "thinking" => a["thinking"]
-               }
-               |> Map.merge(first_start_bounds(ctx, a, plan)),
-               600_000
-             ) do
-        nil -> :ok
-        {:ok, _} -> :ok
-        e -> e
-      end
+    routed = SpawnLaunch.route(ctx, a, plan, name, sid, p, host)
 
     case routed do
       :ok ->
-        evs = launch_events(ctx, a, name, sid, p, prop)
+        evs = SpawnLaunch.events(ctx, a, name, sid, p, prop)
 
         ok(
           evs,
@@ -677,94 +670,6 @@ defmodule Polianka.Tools.Hub.Spawn do
 
       {:error, e} ->
         {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
-    end
-  end
-
-  defp launch_payload(ctx, a, plan, name, sid, host) do
-    parent = Lookup.get(ctx, "sessions", ctx.session)
-
-    s =
-      %{
-        "id" => sid,
-        "name" => name,
-        "title" => a["title"],
-        "parent" => ctx.session,
-        "depth" => (parent["depth"] || 0) + 1,
-        "kind" => a["harness"] || "jcode",
-        "status" => if(host, do: "starting", else: "idle"),
-        "model" => a["model"],
-        "thinking" => a["thinking"],
-        "mode" => plan.mode,
-        "role" => plan.role,
-        "created_at" => ctx.ts
-      }
-      |> Enum.reject(fn {_, v} -> v == nil end)
-      |> Map.new()
-      # C8: session.spawned carries the resolved access; the sandbox state follows in the edge's sandbox.changed
-      |> Map.merge(%{"access" => plan.access, "sandbox" => nil})
-
-    p = %{
-      "session" => s,
-      "task_card_ref" => nil,
-      "task_excerpt" => a["task"] && trunc(a["task"], 300),
-      "actor" => ctx.session,
-      "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))
-    }
-
-    if host, do: Map.put(p, "host", host), else: p
-  end
-
-  defp launch_events(ctx, a, name, sid, p, prop) do
-    waits =
-      a["waiting_on"] |> List.wrap() |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.map(&%{"session" => &1})
-
-    resolved =
-      if prop,
-        do:
-          [
-            ev(
-              ctx,
-              3,
-              "session.proposal_resolved",
-              %{
-                "proposal" => prop["id"],
-                "parent" => prop["node"],
-                "name" => name,
-                "outcome" => "started",
-                "session" => sid,
-                "via" => "start",
-                "ask" => prop["ask"]
-              },
-              "started #{name}"
-            )
-          ] ++
-            if(prop["ask"] && open_ask?(ctx, prop["ask"]),
-              do: [ev(ctx, 4, "ask.cancelled", %{"ask" => prop["ask"], "reason" => "started"})],
-              else: []
-            ),
-        else: []
-
-    [
-      ev(ctx, 0, "session.spawned", p, "spawned #{name}"),
-      SessionReports.seed_report(ctx, 1, sid, a["title"] || name, a["task"], a["done_when"], a["mode"])
-    ] ++
-      if(waits != [], do: [on(ev(ctx, 2, "session.status", %{"node" => sid, "waiting_on" => waits}), sid)], else: []) ++
-      resolved
-  end
-
-  # Rule 3: Lili's Start card on a topic with no approved bounds yet is the bounds card: answering
-  # Start also saves the proposed bounds (topic folder + the start's write folders) as the topic's
-  # project roots, once. Later sessions of the topic then launch inside them with no card.
-  defp first_start_bounds(ctx, a, plan) do
-    topic = Db.get(ctx.proj, "topics", ctx.topic)
-    set = topic["settings"] || %{}
-
-    with true <- ctx[:actor] == "human" and truthy?(a["start"]),
-         [] <- Polianka.ProjectRoots.paths(set),
-         [_ | _] = paths <- Polianka.Access.Bounds.proposed(topic["folder"] || ctx.cwd, plan.access) do
-      %{"bounds" => paths}
-    else
-      _ -> %{}
     end
   end
 

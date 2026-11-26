@@ -45,16 +45,20 @@ defmodule Polianka.Tools.Hub.ReportTool do
         {:error, msg}
 
       {:ok, %{changed?: false} = r} ->
-        ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{
-          "rev" => r.rev,
-          "diff_line" => "no change",
-          "changed_blocks" => [],
-          "dropped" => r.notes
-        })
+        unchanged(r)
 
       {:ok, r} ->
         report_revised(ctx, r, a["note"])
     end
+  end
+
+  defp unchanged(r) do
+    ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{
+      "rev" => r.rev,
+      "diff_line" => "no change",
+      "changed_blocks" => [],
+      "dropped" => r.notes
+    })
   end
 
   defp commit_listed?(blk, short),

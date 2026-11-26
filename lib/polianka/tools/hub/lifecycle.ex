@@ -41,56 +41,58 @@ defmodule Polianka.Tools.Hub.Lifecycle do
         {:error, "hub_kill: #{claimed["name"]} is claimed by Lili (release it first)"}
 
       true ->
-        reason = "killed by #{node_name(ctx, ctx.session)}#{if blank?(a["reason"]), do: "", else: ": #{a["reason"]}"}"
-        targets = [rec | Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] in ["stopped", "killed", "complete"]))]
-
-        with :ok <-
-               edge_all(
-                 ctx,
-                 targets,
-                 "kill",
-                 &%{"op" => "kill", "session" => &1["id"], "topic" => ctx.topic, "reason" => reason, "quiet" => true}
-               ) do
-          evs =
-            targets
-            |> Enum.with_index()
-            |> Enum.map(fn {s, i} ->
-              on(
-                ev(
-                  ctx,
-                  i,
-                  "session.stopped",
-                  %{"actor" => "agent", "reason" => reason, "via" => "tool"},
-                  "stopped #{s["name"]}"
-                ),
-                s["id"]
-              )
-            end)
-
-          n = length(targets)
-          # G29 (accessrt.ts onKill): withdraw a killed session's open access/start card
-          ids = Enum.map(targets, & &1["id"])
-
-          cards =
-            Db.where(
-              ctx.proj,
-              "asks",
-              &(&1["status"] == "open" and &1["irreversible_class"] == "access" and &1["access"]["session"] in ids)
-            )
-
-          evs =
-            evs ++
-              (cards
-               |> Enum.with_index(n)
-               |> Enum.map(fn {c, i} ->
-                 ev(ctx, i, "ask.cancelled", %{"ask" => c["id"], "reason" => "session_killed"})
-               end))
-
-          ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.", %{
-            "stopped" => Enum.map(targets, & &1["id"])
-          })
-        end
+        kill_targets(a, ctx, rec)
     end
+  end
+
+  defp kill_targets(a, ctx, rec) do
+    reason = "killed by #{node_name(ctx, ctx.session)}#{if blank?(a["reason"]), do: "", else: ": #{a["reason"]}"}"
+    targets = [rec | Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] in ["stopped", "killed", "complete"]))]
+
+    with :ok <-
+           edge_all(
+             ctx,
+             targets,
+             "kill",
+             &%{"op" => "kill", "session" => &1["id"], "topic" => ctx.topic, "reason" => reason, "quiet" => true}
+           ) do
+      n = length(targets)
+      evs = stopped_events(ctx, targets, reason) ++ cancelled_cards(ctx, targets, n)
+
+      ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.", %{
+        "stopped" => Enum.map(targets, & &1["id"])
+      })
+    end
+  end
+
+  defp stopped_events(ctx, targets, reason) do
+    targets
+    |> Enum.with_index()
+    |> Enum.map(fn {s, i} ->
+      on(
+        ev(
+          ctx,
+          i,
+          "session.stopped",
+          %{"actor" => "agent", "reason" => reason, "via" => "tool"},
+          "stopped #{s["name"]}"
+        ),
+        s["id"]
+      )
+    end)
+  end
+
+  # G29 (accessrt.ts onKill): withdraw a killed session's open access/start card
+  defp cancelled_cards(ctx, targets, n) do
+    ids = Enum.map(targets, & &1["id"])
+
+    Db.where(
+      ctx.proj,
+      "asks",
+      &(&1["status"] == "open" and &1["irreversible_class"] == "access" and &1["access"]["session"] in ids)
+    )
+    |> Enum.with_index(n)
+    |> Enum.map(fn {c, i} -> ev(ctx, i, "ask.cancelled", %{"ask" => c["id"], "reason" => "session_killed"}) end)
   end
 
   # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
@@ -140,52 +142,51 @@ defmodule Polianka.Tools.Hub.Lifecycle do
         Regex.match?(Regex.compile!("^" <> String.replace(h, " ", "\\s+") <> "\\b", "mi"), note)
       end)
 
+    if missing != [] do
+      {:error, "hub_handoff: note is missing headings: #{Enum.join(missing, ", ")}"}
+    else
+      _ =
+        edge_cmd(ctx, ctx.session, "hnote:" <> ctx.key, %{
+          "op" => "handoff_note",
+          "session" => ctx.session,
+          "topic" => ctx.topic,
+          "note" => note
+        })
+
+      ok(
+        [
+          ev(
+            ctx,
+            0,
+            "session.handoff",
+            %{"trigger" => "agent", "state" => "offered", "note" => note},
+            "handoff offered: #{default(handoff_takeaway(note), node_name(ctx, ctx.session))}"
+          )
+        ],
+        "Handoff note kept. #{handoff_next(ctx)}",
+        %{"state" => "offered"}
+      )
+    end
+  end
+
+  defp handoff_next(ctx) do
     me = Lookup.get(ctx, "sessions", ctx.session)
+    t = Db.get(ctx.proj, "topics", ctx.topic)
 
     cond do
-      missing != [] ->
-        {:error, "hub_handoff: note is missing headings: #{Enum.join(missing, ", ")}"}
-
-      true ->
-        t = Db.get(ctx.proj, "topics", ctx.topic)
-
-        next =
-          cond do
-            t["presence"] == "present" -> "Lili approves the handoff (inbox); keep working until then."
-            (me["autonomy_effective"] || "assume") == "assume" -> "Lili is away: the handoff proceeds after this turn."
-            true -> "Lili is away and autonomy isn't 'assume': it waits for her."
-          end
-
-        _ =
-          edge_cmd(ctx, ctx.session, "hnote:" <> ctx.key, %{
-            "op" => "handoff_note",
-            "session" => ctx.session,
-            "topic" => ctx.topic,
-            "note" => note
-          })
-
-        take =
-          note
-          |> String.split("\n")
-          |> Enum.drop_while(&(not Regex.match?(~r/^##\s+Takeaway\b/i, &1)))
-          |> Enum.drop(1)
-          |> Enum.find("", &(String.trim(&1) != ""))
-          |> String.trim()
-
-        ok(
-          [
-            ev(
-              ctx,
-              0,
-              "session.handoff",
-              %{"trigger" => "agent", "state" => "offered", "note" => note},
-              "handoff offered: #{default(take, node_name(ctx, ctx.session))}"
-            )
-          ],
-          "Handoff note kept. #{next}",
-          %{"state" => "offered"}
-        )
+      t["presence"] == "present" -> "Lili approves the handoff (inbox); keep working until then."
+      (me["autonomy_effective"] || "assume") == "assume" -> "Lili is away: the handoff proceeds after this turn."
+      true -> "Lili is away and autonomy isn't 'assume': it waits for her."
     end
+  end
+
+  defp handoff_takeaway(note) do
+    note
+    |> String.split("\n")
+    |> Enum.drop_while(&(not Regex.match?(~r/^##\s+Takeaway\b/i, &1)))
+    |> Enum.drop(1)
+    |> Enum.find("", &(String.trim(&1) != ""))
+    |> String.trim()
   end
 
   @doc false
@@ -277,21 +278,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
       evs =
         all
         |> Enum.with_index()
-        |> Enum.map(fn {s, i} ->
-          p = %{
-            "completed_at" => ctx.ts,
-            "completed_by" => actor,
-            "actor" => actor,
-            "via" => via,
-            "when" => "now",
-            "children" => if(a["children"] == "keep", do: "keep", else: "complete")
-          }
-
-          p =
-            if s["id"] == rec["id"], do: put_if(p, "outcome", outcome), else: Map.put(p, "parent_completed", rec["id"])
-
-          on(ev(ctx, i, "session.completed", p, "✔ #{s["name"]} complete"), s["id"])
-        end)
+        |> Enum.map(&completed_event(&1, rec, a, ctx, {actor, via}, outcome))
 
       more = length(all) - 1
 
@@ -303,6 +290,21 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     end
   end
 
+  defp completed_event({s, i}, rec, a, ctx, {actor, via}, outcome) do
+    p = %{
+      "completed_at" => ctx.ts,
+      "completed_by" => actor,
+      "actor" => actor,
+      "via" => via,
+      "when" => "now",
+      "children" => if(a["children"] == "keep", do: "keep", else: "complete")
+    }
+
+    p = if s["id"] == rec["id"], do: put_if(p, "outcome", outcome), else: Map.put(p, "parent_completed", rec["id"])
+
+    on(ev(ctx, i, "session.completed", p, "✔ #{s["name"]} complete"), s["id"])
+  end
+
   defp session_reopen(rec, a, ctx, {actor, via}) do
     status = if rec["status"] == "complete", do: "idle", else: rec["status"]
     text = if is_binary(a["text"]) and String.trim(a["text"]) != "", do: a["text"]
@@ -310,21 +312,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     # before any follow-up, which then queues behind the relaunch on the same durable link
     relaunch = rec["status"] in ["complete", "stopped", "killed", "paused", "errored"]
 
-    routed =
-      with {:ok, _} <-
-             if(relaunch,
-               do:
-                 resume_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}", %{
-                   "op" => "resume",
-                   "session" => rec["id"],
-                   "topic" => ctx.topic,
-                   "reason" => "reopened",
-                   "actor" => actor
-                 }),
-               else: {:ok, :live}
-             ) do
-        if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
-      end
+    routed = reopen_route(rec, ctx, actor, relaunch, text)
 
     case routed do
       {:ok, _} ->
@@ -345,6 +333,23 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
       {:error, e} ->
         {:error, "hub_session: #{e}"}
+    end
+  end
+
+  defp reopen_route(rec, ctx, actor, relaunch, text) do
+    with {:ok, _} <-
+           if(relaunch,
+             do:
+               resume_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}", %{
+                 "op" => "resume",
+                 "session" => rec["id"],
+                 "topic" => ctx.topic,
+                 "reason" => "reopened",
+                 "actor" => actor
+               }),
+             else: {:ok, :live}
+           ) do
+      if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
     end
   end
 

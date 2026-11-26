@@ -67,56 +67,55 @@ defmodule Polianka.Tools.Hub.Ledger do
       |> then(fn p -> if is_boolean(a.done), do: Map.put(p, "declared_done", a.done), else: p end)
       |> then(fn p -> if a.waiting_on != :unset, do: Map.put(p, "waiting_on", List.wrap(a.waiting_on)), else: p end)
 
-    events = [ev(ctx, 0, "session.status", p)]
     cur = Db.get(ctx.proj, "reports", ctx.session)
-
-    events =
-      case Report.set_now(stored_doc(cur), p["status_detail"], p["next_step"]) do
-        nil ->
-          events
-
-        doc ->
-          doc = Map.put(doc, "updated_at", ctx.ts)
-
-          events ++
-            [
-              ev(
-                ctx,
-                2,
-                "report.updated",
-                %{
-                  "session" => ctx.session,
-                  "rev" => doc["rev"] || cur["rev"],
-                  "minor" => true,
-                  "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}],
-                  "diff_line" => "now changed",
-                  "changed_blocks" => ["now"],
-                  "figure_ids" => [],
-                  "report" => doc
-                },
-                "now changed"
-              )
-            ]
-      end
-
-    events =
-      if blank?(a.surprise),
-        do: events,
-        else:
-          events ++
-            [
-              ev(
-                ctx,
-                1,
-                "post.created",
-                post(ctx, %{"takeaway" => a.surprise, "level" => "surprise"}, oid(ctx, "p")),
-                a.surprise
-              )
-            ]
+    events = [ev(ctx, 0, "session.status", p)] ++ now_event(ctx, cur, p) ++ surprise_event(ctx, a)
 
     ok(events, if(a.quiet, do: "ok", else: "Status set: #{p["status_detail"] || p["next_step"] || "working"}."), %{
       "status" => p
     })
+  end
+
+  defp now_event(ctx, cur, p) do
+    case Report.set_now(stored_doc(cur), p["status_detail"], p["next_step"]) do
+      nil ->
+        []
+
+      doc ->
+        doc = Map.put(doc, "updated_at", ctx.ts)
+
+        [
+          ev(
+            ctx,
+            2,
+            "report.updated",
+            %{
+              "session" => ctx.session,
+              "rev" => doc["rev"] || cur["rev"],
+              "minor" => true,
+              "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}],
+              "diff_line" => "now changed",
+              "changed_blocks" => ["now"],
+              "figure_ids" => [],
+              "report" => doc
+            },
+            "now changed"
+          )
+        ]
+    end
+  end
+
+  defp surprise_event(ctx, a) do
+    if blank?(a.surprise),
+      do: [],
+      else: [
+        ev(
+          ctx,
+          1,
+          "post.created",
+          post(ctx, %{"takeaway" => a.surprise, "level" => "surprise"}, oid(ctx, "p")),
+          a.surprise
+        )
+      ]
   end
 
   # hub_suggest (root.ts:4995, build/suggest.ts fileSuggestion): proposal.created + the
@@ -127,16 +126,7 @@ defmodule Polianka.Tools.Hub.Ledger do
     mode = mode_or(me["mode"])
     title = String.trim(to_string(a["title"] || ""))
 
-    errs =
-      [
-        if(title == "" or String.length(title) > 120 or String.contains?(title, "\n"),
-          do: "title: one line, at most 120 chars"
-        ),
-        if(blank?(a["what"]), do: "what: describe the code change"),
-        if(blank?(a["why"]), do: "why: say why it should be built"),
-        if(not blank?(a["worktree"]) and not blank?(a["patch"]), do: "give either worktree or patch, not both")
-      ]
-      |> Enum.reject(&is_nil/1)
+    errs = suggest_errors(a, title)
 
     cond do
       not root?(ctx) and mode not in ["research", "studio"] ->
@@ -150,67 +140,87 @@ defmodule Polianka.Tools.Hub.Ledger do
         {:error, "hub_suggest: worktree patches are not available on this host yet; pass the diff as patch"}
 
       true ->
-        id = oid(ctx, "pr")
-
-        patch =
-          if blank?(a["patch"]),
-            do: nil,
-            else: if(String.ends_with?(a["patch"], "\n"), do: a["patch"], else: a["patch"] <> "\n")
-
-        md = "dev/suggestions/#{id}.md"
-        pp = patch && "dev/suggestions/#{id}.patch"
-        stats = patch && patch_stats(patch)
-
-        evidence =
-          Enum.map(List.wrap(a["evidence"]), fn
-            e when is_binary(e) -> %{"ref" => e}
-            e -> %{"ref" => to_string(e["ref"]), "note" => e["note"]}
-          end)
-
-        body = %{
-          "title" => title,
-          "what" => String.trim(a["what"]),
-          "why" => String.trim(a["why"]),
-          "evidence" => evidence,
-          "path" => md,
-          "patch_path" => pp,
-          "patch_stats" => stats,
-          "patch" => (patch && byte_size(patch) <= 256 * 1024 && patch) || nil,
-          "patch_truncated" => !!(patch && byte_size(patch) > 256 * 1024),
-          "worktree" => nil,
-          "base_commit" => nil,
-          "from_node" => ctx.session,
-          "mode" => mode,
-          "graduated_from" => a["graduated_from"]
-        }
-
-        files =
-          [%{"path" => md, "text" => render_suggestion(id, body, ctx.ts)}] ++
-            if(patch, do: [%{"path" => pp, "text" => patch}], else: [])
-
-        root = Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd
-        cmd = %{"op" => "write_files", "session" => ctx.session, "topic" => ctx.topic, "root" => root, "files" => files}
-
-        case edge_cmd(ctx, ctx.session, "sug:" <> ctx.key, cmd) do
-          {:ok, _} ->
-            ok(
-              [
-                ev(
-                  ctx,
-                  0,
-                  "proposal.created",
-                  %{"proposal" => id, "kind" => "build_suggestion", "body" => body},
-                  "build suggestion: #{title}"
-                )
-              ],
-              "Build suggestion #{id} filed (#{md}#{if pp, do: ", patch #{pp}", else: ""}). Lili decides whether to build it.",
-              %{"proposal" => id, "path" => md, "patch_path" => pp}
-            )
-
-          {:error, e} ->
-            {:error, "hub_suggest: #{e}"}
-        end
+        file_suggestion(a, ctx, title, mode)
     end
+  end
+
+  defp suggest_errors(a, title) do
+    [
+      if(title == "" or String.length(title) > 120 or String.contains?(title, "\n"),
+        do: "title: one line, at most 120 chars"
+      ),
+      if(blank?(a["what"]), do: "what: describe the code change"),
+      if(blank?(a["why"]), do: "why: say why it should be built"),
+      if(not blank?(a["worktree"]) and not blank?(a["patch"]), do: "give either worktree or patch, not both")
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp file_suggestion(a, ctx, title, mode) do
+    id = oid(ctx, "pr")
+
+    patch =
+      if blank?(a["patch"]),
+        do: nil,
+        else: if(String.ends_with?(a["patch"], "\n"), do: a["patch"], else: a["patch"] <> "\n")
+
+    md = "dev/suggestions/#{id}.md"
+    pp = patch && "dev/suggestions/#{id}.patch"
+    body = suggestion_body(a, ctx, {id, title, mode}, {patch, md, pp})
+
+    files =
+      [%{"path" => md, "text" => render_suggestion(id, body, ctx.ts)}] ++
+        if(patch, do: [%{"path" => pp, "text" => patch}], else: [])
+
+    root = Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd
+    cmd = %{"op" => "write_files", "session" => ctx.session, "topic" => ctx.topic, "root" => root, "files" => files}
+
+    case edge_cmd(ctx, ctx.session, "sug:" <> ctx.key, cmd) do
+      {:ok, _} ->
+        ok(
+          [
+            ev(
+              ctx,
+              0,
+              "proposal.created",
+              %{"proposal" => id, "kind" => "build_suggestion", "body" => body},
+              "build suggestion: #{title}"
+            )
+          ],
+          "Build suggestion #{id} filed (#{md}#{if pp, do: ", patch #{pp}", else: ""}). Lili decides whether to build it.",
+          %{"proposal" => id, "path" => md, "patch_path" => pp}
+        )
+
+      {:error, e} ->
+        {:error, "hub_suggest: #{e}"}
+    end
+  end
+
+  defp suggestion_body(a, ctx, {_id, title, mode}, {patch, md, pp}) do
+    stats = patch && patch_stats(patch)
+
+    evidence =
+      Enum.map(List.wrap(a["evidence"]), fn
+        e when is_binary(e) -> %{"ref" => e}
+        e -> %{"ref" => to_string(e["ref"]), "note" => e["note"]}
+      end)
+
+    %{
+      "title" => title,
+      "what" => String.trim(a["what"]),
+      "why" => String.trim(a["why"]),
+      "evidence" => evidence,
+      "path" => md,
+      "patch_path" => pp,
+      "patch_stats" => stats,
+      "patch" => (patch && byte_size(patch) <= 256 * 1024 && patch) || nil,
+      "patch_truncated" => !!(patch && byte_size(patch) > 256 * 1024),
+      "worktree" => nil,
+      "base_commit" => nil,
+      "from_node" => ctx.session,
+      "mode" => mode,
+      "graduated_from" => a["graduated_from"]
+    }
   end
 
   # ledger (ledger.ts append/supersede)
@@ -231,30 +241,26 @@ defmodule Polianka.Tools.Hub.Ledger do
             ok([], "Ledger: duplicate of #{id}; not recorded.", %{"id" => id, "duplicate" => true})
 
           near ->
-            e =
-              ledger_entry(
-                ctx,
-                oid(ctx, "L"),
-                Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields))
-              )
-
-            warn = with {:near, id, _} <- near, do: " (similar to #{id}; consider ledger_supersede)", else: (_ -> "")
-
-            ok(
-              [
-                ev(
-                  ctx,
-                  0,
-                  "ledger.appended",
-                  %{"kind" => "entry", "entry" => e},
-                  "#{e["type"]} #{e["id"]}: #{e["text"]}"
-                )
-              ],
-              "Ledger #{e["type"]} #{e["id"]} recorded.#{warn}",
-              %{"id" => e["id"]}
-            )
+            appended(a, ctx, near)
         end
     end
+  end
+
+  defp appended(a, ctx, near) do
+    e =
+      ledger_entry(
+        ctx,
+        oid(ctx, "L"),
+        Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields))
+      )
+
+    warn = with {:near, id, _} <- near, do: " (similar to #{id}; consider ledger_supersede)", else: (_ -> "")
+
+    ok(
+      [ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
+      "Ledger #{e["type"]} #{e["id"]} recorded.#{warn}",
+      %{"id" => e["id"]}
+    )
   end
 
   @doc false
@@ -431,66 +437,9 @@ defmodule Polianka.Tools.Hub.Ledger do
 
   defp build_result(a, ctx, claim, rid, inl, preview) do
     key = a["key"] == true or (a["supersedes"] != nil and Lookup.get(ctx, "results", a["supersedes"])["key"] == 1)
-
-    post =
-      post(
-        ctx,
-        %{
-          "takeaway" => claim,
-          "text" => a["text"],
-          "level" => if(key, do: "milestone", else: "fyi"),
-          "link_to" => %{"result" => rid},
-          "attachments" => a["attachments"]
-        },
-        oid(ctx, "p")
-      )
-
-    post = Map.update!(post, "attachments", &(inl ++ &1))
-
-    claim_fields =
-      Map.take(
-        a,
-        ~w(label confidence evidence claim_id version_kind reason title summary method limitations ruled_out state)
-      )
-      |> Enum.reject(fn {_, v} -> v in [nil, "", []] end)
-      |> Map.new()
-      |> Map.put_new("claim_id", rid)
-
-    result =
-      Map.merge(claim_fields, %{
-        "id" => rid,
-        "post" => post["id"],
-        "node" => ctx.session,
-        "created_at" => ctx.ts,
-        "updated_at" => ctx.ts,
-        "claim" => claim,
-        "key" => key,
-        "status" => "accepted",
-        "thread" => a["thread"],
-        "series" => a["series"],
-        "metrics" => a["metrics"] || %{},
-        "supersedes" => a["supersedes"],
-        "superseded_by" => nil,
-        "provenance" => %{},
-        "review" => nil,
-        "reviews" => []
-      })
-
-    prev_entry = a["supersedes"] && Lookup.active_result_entry(ctx, a["supersedes"])
-
-    entry =
-      ledger_entry(ctx, oid(ctx, "L"), %{
-        "type" => "result",
-        "text" => trunc(claim, 300),
-        "links" => [%{"kind" => "result", "ref" => rid}],
-        "thread" => a["thread"],
-        "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
-      })
-      |> then(fn e ->
-        if prev_entry,
-          do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}),
-          else: e
-      end)
+    post = result_post(a, ctx, claim, rid, key, inl)
+    result = result_record(a, ctx, claim, rid, key, post)
+    entry = result_entry(a, ctx, claim, rid, key)
 
     ok(
       [
@@ -507,6 +456,68 @@ defmodule Polianka.Tools.Hub.Ledger do
       "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
       %{"result" => rid, "post" => post["id"], "key" => key}
     )
+  end
+
+  defp result_post(a, ctx, claim, rid, key, inl) do
+    post(
+      ctx,
+      %{
+        "takeaway" => claim,
+        "text" => a["text"],
+        "level" => if(key, do: "milestone", else: "fyi"),
+        "link_to" => %{"result" => rid},
+        "attachments" => a["attachments"]
+      },
+      oid(ctx, "p")
+    )
+    |> Map.update!("attachments", &(inl ++ &1))
+  end
+
+  defp result_record(a, ctx, claim, rid, key, post) do
+    claim_fields =
+      Map.take(
+        a,
+        ~w(label confidence evidence claim_id version_kind reason title summary method limitations ruled_out state)
+      )
+      |> Enum.reject(fn {_, v} -> v in [nil, "", []] end)
+      |> Map.new()
+      |> Map.put_new("claim_id", rid)
+
+    Map.merge(claim_fields, %{
+      "id" => rid,
+      "post" => post["id"],
+      "node" => ctx.session,
+      "created_at" => ctx.ts,
+      "updated_at" => ctx.ts,
+      "claim" => claim,
+      "key" => key,
+      "status" => "accepted",
+      "thread" => a["thread"],
+      "series" => a["series"],
+      "metrics" => a["metrics"] || %{},
+      "supersedes" => a["supersedes"],
+      "superseded_by" => nil,
+      "provenance" => %{},
+      "review" => nil,
+      "reviews" => []
+    })
+  end
+
+  defp result_entry(a, ctx, claim, rid, key) do
+    prev_entry = a["supersedes"] && Lookup.active_result_entry(ctx, a["supersedes"])
+
+    ledger_entry(ctx, oid(ctx, "L"), %{
+      "type" => "result",
+      "text" => trunc(claim, 300),
+      "links" => [%{"kind" => "result", "ref" => rid}],
+      "thread" => a["thread"],
+      "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
+    })
+    |> then(fn e ->
+      if prev_entry,
+        do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}),
+        else: e
+    end)
   end
 
   # Claim versions (spec 1.3): claim_id names a claim (its first result id);
