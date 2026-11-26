@@ -25,9 +25,9 @@ defmodule Polianka.EventStore.Open do
     EventStore.put_term(st, :pool, nil)
 
     Polianka.BackupStatus.configure(st.name, %{
-      dir: opts[:backup_dir] || Polianka.Config.get(:backup_dir) || Path.dirname(st.backups_dir),
-      backups_dir: st.backups_dir,
-      segments_dir: st.segments_dir,
+      dir: opts[:backup_dir] || Polianka.Config.get(:backup_dir) || Path.dirname(st.backups.dir),
+      backups_dir: st.backups.dir,
+      segments_dir: st.seg.dir,
       backup_hours: EventStore.backup_hours(st)
     })
 
@@ -42,19 +42,21 @@ defmodule Polianka.EventStore.Open do
       name: opts[:name] || self(),
       path: path,
       dir: dir,
-      segments_dir: opts[:segments_dir] || Path.join(bdir, "segments"),
-      backups_dir: opts[:backups_dir] || Path.join(bdir, "backups"),
       blobs_dir: opts[:blobs_dir] || Path.join(dir, "blobs"),
       stale_ms: stale_ms(opts),
       heartbeat_ms: opts[:heartbeat_ms] || @heartbeat_ms,
-      segment_ms: Keyword.get(opts, :segment_ms, 60_000),
-      disk_ms: Keyword.get(opts, :disk_ms, 60_000),
-      backup_hour: Keyword.get(opts, :backup_hour, 3),
-      backup_hours: Keyword.get(opts, :backup_hours),
       starting: Keyword.get(opts, :starting, :wait),
       deadline: EventStore.now_ms() + Keyword.get(opts, :lock_wait, 120_000),
-      df: opts[:df] || (&Disk.free/1),
-      pool_size: Keyword.get(opts, :read_pool, 4)
+      pool_size: Keyword.get(opts, :read_pool, 4),
+      seg: %{last: 0, task: nil, waiters: [], dir: opts[:segments_dir] || Path.join(bdir, "segments"), ms: Keyword.get(opts, :segment_ms, 60_000)},
+      disk: %{mode: :ok, ms: Keyword.get(opts, :disk_ms, 60_000), df: opts[:df] || (&Disk.free/1), free_pct: nil, task: nil},
+      backups: %{
+        dir: opts[:backups_dir] || Path.join(bdir, "backups"),
+        hour: Keyword.get(opts, :backup_hour, 3),
+        hours: Keyword.get(opts, :backup_hours),
+        day: nil,
+        retry: 0
+      }
     }
   end
 
@@ -73,13 +75,7 @@ defmodule Polianka.EventStore.Open do
       flush: false,
       seqs: %{},
       mode: :ok,
-      disk: :ok,
-      free_pct: nil,
-      disk_task: nil,
-      seg: %{last: 0, task: nil, waiters: []},
       backup: nil,
-      backup_day: nil,
-      backup_retry: 0,
       pool: nil
     }
   end
@@ -117,8 +113,8 @@ defmodule Polianka.EventStore.Open do
     st = %{st | phase: :ready, seg: %{st.seg | last: String.to_integer(last || "0")}}
     st = start_pool(st)
     Process.send_after(self(), :heartbeat, st.heartbeat_ms)
-    if is_integer(st.segment_ms), do: Process.send_after(self(), :segment, st.segment_ms)
-    if is_integer(st.disk_ms), do: send(self(), :disk)
+    if is_integer(st.seg.ms), do: Process.send_after(self(), :segment, st.seg.ms)
+    if is_integer(st.disk.ms), do: send(self(), :disk)
     if EventStore.backup_hours(st) != [], do: Process.send_after(self(), :backup_tick, 60_000)
     st
   end
@@ -214,7 +210,7 @@ defmodule Polianka.EventStore.Open do
     if File.dir?("/proc/self") do
       File.dir?("/proc/#{pid}")
     else
-      match?({_, 0}, System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true))
+      match?({_, 0}, System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true, env: Polianka.SafeEnv.env()))
     end
   end
 

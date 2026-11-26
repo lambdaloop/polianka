@@ -18,15 +18,15 @@ defmodule Polianka.EventStore.Disk do
   @doc false
   def start(st, from) do
     dir = st.dir
-    df = st.df
+    df = st.disk.df
 
-    case st.disk_task do
+    case st.disk.task do
       nil ->
         task = Task.async(fn -> safe_df(df, dir, 2) end)
-        %{st | disk_task: Map.put(task, :waiters, List.wrap(from))}
+        put_in(st.disk.task, Map.put(task, :waiters, List.wrap(from)))
 
       t ->
-        %{st | disk_task: %{t | waiters: List.wrap(from) ++ t.waiters}}
+        put_in(st.disk.task, %{t | waiters: List.wrap(from) ++ t.waiters})
     end
   end
 
@@ -50,25 +50,25 @@ defmodule Polianka.EventStore.Disk do
 
   @doc false
   def done(st, res) do
-    waiters = st.disk_task.waiters
-    st = %{st | disk_task: nil}
+    waiters = st.disk.task.waiters
+    st = put_in(st.disk.task, nil)
 
     st =
       case res do
         {:ok, %{size: _, avail: _} = info} ->
           info = Map.put(info, :pct, pct(info))
           level = level(info)
-          if level != st.disk, do: Logger.warning("event store disk: #{level}, #{gb(info.avail)} GB (#{info.pct}%) free in #{st.dir}")
+          if level != st.disk.mode, do: Logger.warning("event store disk: #{level}, #{gb(info.avail)} GB (#{info.pct}%) free in #{st.dir}")
           EventStore.put_term(st, :disk, level)
           if st.mode != :full, do: EventStore.put_term(st, :banner, EventStore.disk_banner(level, info))
-          %{st | disk: level, free_pct: info}
+          %{st | disk: %{st.disk | mode: level, free_pct: info}}
 
         other ->
           Logger.warning("event store disk check failed: #{inspect(other)}")
           st
       end
 
-    Enum.each(waiters, &GenServer.reply(&1, {st.disk, st.free_pct}))
+    Enum.each(waiters, &GenServer.reply(&1, {st.disk.mode, st.disk.free_pct}))
     st
   end
 

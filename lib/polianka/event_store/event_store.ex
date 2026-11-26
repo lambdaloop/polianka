@@ -337,17 +337,22 @@ defmodule Polianka.EventStore do
   # ---------------------------------------------------------------- init / lease
 
   # vsn 3: struct (vsn 2 was a plain map with the same keys; fenced_by was only set once fenced)
-  @vsn 3
+  # vsn 4: the backup schedule, the disk monitor and the segment exporter settings are nested maps
+  @vsn 4
 
   defmodule State do
     @moduledoc false
     @enforce_keys [:name, :path, :dir]
     defstruct [
-      :name, :path, :dir, :segments_dir, :backups_dir, :blobs_dir, :stale_ms, :heartbeat_ms, :backup_hour, :backup_hours,
-      :deadline, :df, :boot, :host, :last_msg, :fenced_by, :db, :free_pct, :disk_task, :backup, :backup_day,
-      :pool, vsn: 3, segment_ms: 60_000, disk_ms: 60_000, starting: :wait, pool_size: 4, phase: :starting, pending: [],
-      fenced: false, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok,
-      seg: %{last: 0, task: nil, waiters: []}, backup_retry: 0
+      :name, :path, :dir, :blobs_dir, :stale_ms, :heartbeat_ms, :deadline, :boot, :host, :last_msg, :fenced_by, :db,
+      :backup, :pool, vsn: 4, starting: :wait, pool_size: 4, phase: :starting, pending: [],
+      fenced: false, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok,
+      # backup schedule: dir, UTC hour(s), last slot started, retries after a failed run (`backup` is the running one)
+      backups: %{dir: nil, hour: nil, hours: nil, day: nil, retry: 0},
+      # disk monitor: level (:ok | :low ...), check interval, free-space fn, last reading, running check
+      disk: %{mode: :ok, ms: 60_000, df: nil, free_pct: nil, task: nil},
+      # segment exporter: last exported rowid, running export, waiters, target dir, interval
+      seg: %{last: 0, task: nil, waiters: [], dir: nil, ms: 60_000}
     ]
   end
 
@@ -356,11 +361,7 @@ defmodule Polianka.EventStore do
 
   # v2: the `ins` statement has the enc column, so a v1 process re-prepares it (Insert.upgrade/1)
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> migrate()}
-
-  # v3: plain map -> State struct
-  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
-  defp migrate(st), do: %{struct(State, st) | vsn: @vsn}
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Polianka.EventStore.Migrate.state()}
 
   @impl true
   def init(opts) do
@@ -436,11 +437,11 @@ defmodule Polianka.EventStore do
       path: st.path,
       dir: st.dir,
       blobs_dir: st.blobs_dir,
-      segments_dir: st.segments_dir,
-      backups_dir: st.backups_dir,
+      segments_dir: st.seg.dir,
+      backups_dir: st.backups.dir,
       mode: st.mode,
-      disk: st.disk,
-      free_pct: st.free_pct,
+      disk: st.disk.mode,
+      free_pct: st.disk.free_pct,
       banner: banner(st.name),
       segment_last_rowid: st.seg.last,
       boot: st.boot
@@ -550,11 +551,11 @@ defmodule Polianka.EventStore do
   defdelegate bounded_read(db, sql, params, dl, cap \\ 15_000), to: Bounded
 
   @doc false
-  # UTC hours a backup runs in: `backup_hours` (list) wins, else the single `backup_hour`.
-  def backup_hours(st) do
-    case Map.get(st, :backup_hours) do
+  # UTC hours a backup runs in: `backups.hours` (list) wins, else the single `backups.hour`.
+  def backup_hours(%{backups: b}) do
+    case b.hours do
       [_ | _] = hs -> hs
-      _ -> if is_integer(st.backup_hour), do: [st.backup_hour], else: []
+      _ -> if is_integer(b.hour), do: [b.hour], else: []
     end
   end
 end

@@ -42,7 +42,7 @@ defmodule Polianka.EventStore.Ticks do
 
   @doc "`:segment` message: export segments, rescheduling the tick."
   def segment(st) do
-    Process.send_after(self(), :segment, st.segment_ms)
+    Process.send_after(self(), :segment, st.seg.ms)
     segment_retry(st)
   end
 
@@ -51,8 +51,8 @@ defmodule Polianka.EventStore.Ticks do
 
   @doc "`:disk` message: check free space, rescheduling the tick."
   def disk(st) do
-    Process.send_after(self(), :disk, st.disk_ms)
-    {:noreply, if(st.disk_task, do: st, else: Disk.start(st, nil))}
+    Process.send_after(self(), :disk, st.disk.ms)
+    {:noreply, if(st.disk.task, do: st, else: Disk.start(st, nil))}
   end
 
   @doc "`:backup_tick` message: start the nightly backup in its UTC hour slot."
@@ -63,8 +63,8 @@ defmodule Polianka.EventStore.Ticks do
     hour = DateTime.utc_now().hour
     slot = {today, hour}
 
-    if st.backup == nil and st.backup_day != slot and hour in EventStore.backup_hours(st),
-      do: {:noreply, Backup.start(%{st | backup_day: slot}, nil)},
+    if st.backup == nil and st.backups.day != slot and hour in EventStore.backup_hours(st),
+      do: {:noreply, Backup.start(%{st | backups: %{st.backups | day: slot}}, nil)},
       else: {:noreply, st}
   end
 
@@ -83,7 +83,7 @@ defmodule Polianka.EventStore.Ticks do
   defp task_done(st, ref, msg) do
     cond do
       st.seg.task && st.seg.task.ref == ref -> {:noreply, Segments.done(st, msg)}
-      st.disk_task && st.disk_task.ref == ref -> {:noreply, Disk.done(st, msg)}
+      st.disk.task && st.disk.task.ref == ref -> {:noreply, Disk.done(st, msg)}
       st.backup && st.backup[:task] && st.backup.task.ref == ref -> {:noreply, Backup.verified(st, msg)}
       true -> {:noreply, st}
     end
@@ -99,9 +99,9 @@ defmodule Polianka.EventStore.Ticks do
   # In :full mode, try a rolled-back 64 KiB write; clear the mode when it fits and
   # the disk is not below 1 %.
   defp probe(%{mode: :full} = st) do
-    if space_probe_fits?(st) and st.disk != :low do
+    if space_probe_fits?(st) and st.disk.mode != :low do
       Logger.warning("event store: writes resumed after FULL/IOERR")
-      EventStore.put_term(st, :banner, EventStore.disk_banner(st.disk, st.free_pct))
+      EventStore.put_term(st, :banner, EventStore.disk_banner(st.disk.mode, st.disk.free_pct))
       %{st | mode: :ok}
     else
       st
