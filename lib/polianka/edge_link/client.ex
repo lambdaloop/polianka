@@ -534,24 +534,11 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  defp msg(%{"t" => "cmd", "id" => id} = f, st) when is_binary(id) do
-    key = "cmd:" <> id
-    case EdgeStore.kv_get(st.db, key) do
-      # applied before a crash or not at all: never re-apply, report unknown (review S6)
-      %{"status" => "started"} -> cmd_ack(st, id, %{"status" => "unknown", "dup" => true})
-      %{} = r -> cmd_ack(st, id, Map.put(r, "dup", true))
-      nil ->
-        if is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] do
-          cmd_finish(st, id, %{"status" => "expired"})
-        else
-          # the 'started' record is durable before the handler runs: exactly once, not at least once
-          case EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)}) do
-            :ok -> enqueue_cmd(st, id, f["cmd"])
-            # not durable: do not apply (exactly once needs the record first)
-            {:error, e} -> cmd_finish(st, id, %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"})
-          end
-        end
-    end
+  defp msg(%{"t" => "cmds", "items" => items}, st) when is_list(items) do
+    Enum.reduce(items, st, fn
+      %{"id" => id} = f, st when is_binary(id) -> accept_cmd(st, id, f)
+      _, st -> st
+    end)
   end
 
   defp msg(%{"t" => "blob_get", "ref" => ref, "sha256" => sha}, st) do
@@ -631,12 +618,37 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  defp cmd_finish(st, id, r) do
-    EdgeStore.kv_put(st.db, "cmd:" <> id, Map.put(r, "at", System.os_time(:millisecond)))
-    cmd_ack(st, id, r)
+  defp accept_cmd(st, id, f) do
+    case EdgeStore.applied_get(st.db, id) do
+      # applied before a crash or not at all: never re-apply, report unknown (review S6)
+      %{"status" => "started"} -> cmd_result(st, id, %{"status" => "unknown", "dup" => true})
+      %{} = r -> cmd_result(st, id, Map.put(r, "dup", true))
+      nil ->
+        if is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] do
+          cmd_finish(st, id, %{"status" => "expired"})
+        else
+          # the 'started' record is durable before the handler runs: exactly once, not at least once
+          case EdgeStore.applied_put(st.db, id, %{"status" => "started"}) do
+            :ok -> enqueue_cmd(st, id, f["cmd"])
+            # not durable: do not apply (exactly once needs the record first)
+            {:error, e} -> cmd_finish(st, id, %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"})
+          end
+        end
+    end
   end
 
-  defp cmd_ack(st, id, rec), do: tx(st, Map.merge(%{"t" => "cmd_ack", "id" => id}, Map.take(rec, ["status", "result", "dup"])))
+  defp cmd_finish(st, id, r) do
+    EdgeStore.applied_put(st.db, id, r)
+    cmd_result(st, id, r)
+  end
+
+  # the answer is an event of the command topic, stored in the outbox like every other event; its id is
+  # fixed, so a resent answer is the same event
+  defp cmd_result(st, id, rec) do
+    p = Map.merge(%{"cmd_id" => id}, Map.take(rec, ["status", "result", "dup"]))
+    ev = %{"id" => "res-" <> id, "type" => "command.result", "payload" => p}
+    enqueue(st, "cmd:" <> st.o.edge, Polianka.EdgeLink.CmdLog.topic(st.o.edge), ev, false) |> pump()
+  end
 
   defp handler(st), do: st.o[:command_handler] || fn c -> Logger.info("edge command (no handler): #{inspect(c)}"); nil end
 
