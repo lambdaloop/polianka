@@ -172,48 +172,53 @@ defmodule Polianka.Actions.Request do
       rd.actions |> Map.values() |> Enum.filter(&Decl.mode_allowed?(&1, w.mode)) |> Enum.map(& &1.name) |> Enum.sort()
 
     if name == "" do
-      {{:ok,
-        %{
-          text:
-            if(visible != [],
-              do: "Available actions: #{Enum.join(visible, ", ")}.",
-              else: "This topic declares no actions you can request."
-            ),
-          details: %{actions: visible},
-          terminate: false
-        }}, st}
+      {{:ok, list_actions_reply(visible)}, st}
     else
-      if rd.error, do: fail!("invalid_args", "actions: #{rd.error}")
-      decl = find_decl(rd, name, visible)
-
-      unless Decl.mode_allowed?(decl, w.mode),
-        do:
-          fail!(
-            "refused",
-            "action #{name} is not available to #{w.mode || "reviewer"} sessions (modes: #{Enum.join(decl.modes, ", ")}). Ask a session of an allowed mode."
-          )
-
-      values =
-        case Decl.validate_args(decl, p["args"]) do
-          {:ok, v} -> v
-          {:error, es} -> fail!("invalid_args", Enum.join(es, "; "))
-        end
-
-      if decl.name == "deploy" and values["ref"] not in [nil, ""] and p["__landed_ok"] != true,
-        do: throw({:needs_landed, values["ref"]})
-
-      c = %{
-        sid: sid,
-        w: w,
-        decl: decl,
-        values: values,
-        name: name,
-        summary: Decl.summary_of(decl, values),
-        why: String.trim(to_string(p["why"] || ""))
-      }
-
-      dispatch(st, c)
+      dispatch(st, build_request({sid, w, rd}, name, visible, p))
     end
+  end
+
+  defp list_actions_reply(visible) do
+    %{
+      text:
+        if(visible != [],
+          do: "Available actions: #{Enum.join(visible, ", ")}.",
+          else: "This topic declares no actions you can request."
+        ),
+      details: %{actions: visible},
+      terminate: false
+    }
+  end
+
+  defp build_request({sid, w, rd}, name, visible, p) do
+    if rd.error, do: fail!("invalid_args", "actions: #{rd.error}")
+    decl = find_decl(rd, name, visible)
+
+    unless Decl.mode_allowed?(decl, w.mode),
+      do:
+        fail!(
+          "refused",
+          "action #{name} is not available to #{w.mode || "reviewer"} sessions (modes: #{Enum.join(decl.modes, ", ")}). Ask a session of an allowed mode."
+        )
+
+    values =
+      case Decl.validate_args(decl, p["args"]) do
+        {:ok, v} -> v
+        {:error, es} -> fail!("invalid_args", Enum.join(es, "; "))
+      end
+
+    if decl.name == "deploy" and values["ref"] not in [nil, ""] and p["__landed_ok"] != true,
+      do: throw({:needs_landed, values["ref"]})
+
+    %{
+      sid: sid,
+      w: w,
+      decl: decl,
+      values: values,
+      name: name,
+      summary: Decl.summary_of(decl, values),
+      why: String.trim(to_string(p["why"] || ""))
+    }
   end
 
   defp find_decl(rd, name, visible) do

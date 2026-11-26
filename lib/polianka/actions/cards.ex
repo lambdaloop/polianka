@@ -55,9 +55,40 @@ defmodule Polianka.Actions.Cards do
   def open_card(st, sid, w, decl, values, summary, why) do
     scope = Grants.grant_scope_of(decl, values)
     allows = Grants.describe_grant(scope)
-    arg_lines = Enum.map(values, fn {k, x} -> "- `#{k}` = `#{x}`" end)
+    id = new_id("a")
 
-    req = %{
+    ask = %{
+      "id" => id,
+      "node" => sid,
+      "session" => sid,
+      "status" => "open",
+      "created_at" => iso(st),
+      "kind" => "question",
+      "takeaway" => trunc("Run #{summary}?", 120),
+      "body" => trunc(card_body(w, decl, values, why), 3800),
+      "options" => card_options(allows),
+      "blocking" => true,
+      "meanwhile" => "nothing else: waiting for this",
+      "allow_free_text" => false,
+      "irreversible_class" => "action",
+      "auto_assume" => false,
+      "action_req" => card_request(sid, w, decl, values, summary, why),
+      "gate" => %{"allows" => allows, "grantable" => true, "grant_scope" => scope, "classes" => [Decl.grant_class()]}
+    }
+
+    emit(st, "ask.created", sid, ask, ask["takeaway"])
+    st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
+
+    ok(
+      st,
+      "Action #{summary} is waiting for Lili's approval (#{id}; only she can approve). End your turn now; you'll get one message with the outcome.",
+      %{ask: id},
+      true
+    )
+  end
+
+  defp card_request(sid, w, decl, values, summary, why) do
+    %{
       "kind" => "run",
       "name" => decl.name,
       "args" => values,
@@ -71,52 +102,25 @@ defmodule Polianka.Actions.Cards do
       "health" => decl.health != nil,
       "rollback" => decl.rollback != nil
     }
+  end
 
-    body =
-      (["**#{w.name}** (#{w.mode || "?"}) asks to run **#{decl.name}** outside the sandbox."] ++
-         if(arg_lines != [], do: ["" | arg_lines], else: []) ++
-         if(why != "", do: ["", "Why: #{trunc(why, 300)}"], else: []) ++
-         [
-           "",
-           "Runs: `#{Enum.join(decl.run, " ")}`#{if decl.health, do: " · health `#{Enum.join(decl.health, " ")}`"}#{if decl.rollback, do: " · rolls back on failure"} · timeout #{decl.timeout_s}s"
-         ])
-      |> Enum.join("\n")
+  defp card_body(w, decl, values, why) do
+    arg_lines = Enum.map(values, fn {k, x} -> "- `#{k}` = `#{x}`" end)
 
-    options =
-      [hd(@action_options)] ++
-        Enum.map(@grant_options, &Map.update!(&1, "consequence", fn c -> "#{c}: #{allows}" end)) ++
-        @all_grant_options ++ tl(@action_options)
+    (["**#{w.name}** (#{w.mode || "?"}) asks to run **#{decl.name}** outside the sandbox."] ++
+       if(arg_lines != [], do: ["" | arg_lines], else: []) ++
+       if(why != "", do: ["", "Why: #{trunc(why, 300)}"], else: []) ++
+       [
+         "",
+         "Runs: `#{Enum.join(decl.run, " ")}`#{if decl.health, do: " · health `#{Enum.join(decl.health, " ")}`"}#{if decl.rollback, do: " · rolls back on failure"} · timeout #{decl.timeout_s}s"
+       ])
+    |> Enum.join("\n")
+  end
 
-    id = new_id("a")
-
-    ask = %{
-      "id" => id,
-      "node" => sid,
-      "session" => sid,
-      "status" => "open",
-      "created_at" => iso(st),
-      "kind" => "question",
-      "takeaway" => trunc("Run #{summary}?", 120),
-      "body" => trunc(body, 3800),
-      "options" => options,
-      "blocking" => true,
-      "meanwhile" => "nothing else: waiting for this",
-      "allow_free_text" => false,
-      "irreversible_class" => "action",
-      "auto_assume" => false,
-      "action_req" => req,
-      "gate" => %{"allows" => allows, "grantable" => true, "grant_scope" => scope, "classes" => [Decl.grant_class()]}
-    }
-
-    emit(st, "ask.created", sid, ask, ask["takeaway"])
-    st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
-
-    ok(
-      st,
-      "Action #{summary} is waiting for Lili's approval (#{id}; only she can approve). End your turn now; you'll get one message with the outcome.",
-      %{ask: id},
-      true
-    )
+  defp card_options(allows) do
+    [hd(@action_options)] ++
+      Enum.map(@grant_options, &Map.update!(&1, "consequence", fn c -> "#{c}: #{allows}" end)) ++
+      @all_grant_options ++ tl(@action_options)
   end
 
   defp on_answer(st, ask, ans) do
@@ -172,40 +176,45 @@ defmodule Polianka.Actions.Cards do
 
     how = if opt == "approve_grant" or wh, do: "Lili (+grant)", else: "Lili"
     live = live_run(st, decl.name)
+    ctx = {ask, req, sid, w, how}
 
     cond do
-      live && live["args"] == values ->
-        st = put_run(st, add_requester(live, hd(reqs))) |> save()
-
-        note(
-          st,
-          sid,
-          "[polianka action] Approved: #{live["summary"]} is already running (for #{live["session_name"]}); you'll get the same outcome message when it ends.",
-          false
-        )
-
-        st
-
-      live ->
-        {_, st} = Runs.enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], live, req["decl_hash"])
-        st
-
-      st.held ->
-        {_, st} = Runs.enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], Runs.hold(), req["decl_hash"])
-        st
-
-      true ->
-        {run, st} = Runs.start(st, sid, decl, values, how, ask["id"], nil)
-        extra = Grants.grant_note(opt, wh, all?, grant_id, decl, values)
-
-        note(
-          st,
-          sid,
-          "[polianka action] Lili approved #{req["summary"]}#{extra}; it is running now (#{run["id"]}). You'll get one more message when it ends.",
-          false
-        )
-
-        st
+      live && live["args"] == values -> join_live_run(st, live, hd(reqs), sid)
+      live -> enqueue_behind(st, ctx, decl, values, live)
+      st.held -> enqueue_behind(st, ctx, decl, values, Runs.hold())
+      true -> start_approved(st, ctx, decl, values, {opt, wh, all?, grant_id})
     end
+  end
+
+  defp join_live_run(st, live, requester, sid) do
+    st = put_run(st, add_requester(live, requester)) |> save()
+
+    note(
+      st,
+      sid,
+      "[polianka action] Approved: #{live["summary"]} is already running (for #{live["session_name"]}); you'll get the same outcome message when it ends.",
+      false
+    )
+
+    st
+  end
+
+  defp enqueue_behind(st, {ask, req, sid, w, how}, decl, values, behind) do
+    {_, st} = Runs.enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], behind, req["decl_hash"])
+    st
+  end
+
+  defp start_approved(st, {ask, req, sid, _w, how}, decl, values, {opt, wh, all?, grant_id}) do
+    {run, st} = Runs.start(st, sid, decl, values, how, ask["id"], nil)
+    extra = Grants.grant_note(opt, wh, all?, grant_id, decl, values)
+
+    note(
+      st,
+      sid,
+      "[polianka action] Lili approved #{req["summary"]}#{extra}; it is running now (#{run["id"]}). You'll get one more message when it ends.",
+      false
+    )
+
+    st
   end
 end
