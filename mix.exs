@@ -16,6 +16,7 @@ defmodule Polianka.MixProject do
         lint: &lint_alias/1,
         safety: &safety_alias/1,
         "test.upgrade": &upgrade_alias/1,
+        "upgrade.capture": &capture_alias/1,
         "parity.full": &parity_full_alias/1
       ],
       releases: [
@@ -89,6 +90,9 @@ defmodule Polianka.MixProject do
   end
 
   defp upgrade_alias(args), do: Mix.Task.run("test", ["test/upgrade", "--include", "upgrade"] ++ args)
+
+  # writes test/upgrade/states/*.term from the running release (spec 00 step 7)
+  defp capture_alias(args), do: Mix.Task.run("test", ["test/upgrade/capture_test.exs", "--include", "capture"] ++ args)
 
   defp parity_full_alias(args), do: Mix.Task.run("test", ["test/parity", "--include", "replay"] ++ args)
 
