@@ -9,6 +9,15 @@ defmodule Polianka.Worktrees.Dirty do
     one background `git ls-files --others --exclude-standard` (0.5-2.4 s on NFS).
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    defstruct [running: %{}]
+  end
+
   alias Polianka.Worktrees.Git
 
   @table __MODULE__
@@ -50,9 +59,15 @@ defmodule Polianka.Worktrees.Dirty do
   def forget(path), do: :ets.delete(@table, Path.expand(path))
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(_) do
     :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, %{running: %{}}}
+    {:ok, %State{}}
   end
 
   @impl true
