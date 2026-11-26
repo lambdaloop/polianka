@@ -192,6 +192,10 @@ defmodule Polianka.Topic do
     call(topic, {:await_command, id, timeout}, timeout + 1_000)
   end
 
+  @doc "Send a failed, dead or expired command again under the same id: `{:ok, cmd}` (see `Polianka.Topic.CommandLog.retry/2`)."
+  def retry_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)),
+    do: call(topic, {:retry_command, id}, timeout)
+
   def get_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)),
     do: call(topic, {:get_command, id}, timeout)
 

@@ -28,6 +28,8 @@ defmodule Polianka.Projection.Commands do
     p = ev["payload"]
 
     if truthy?(p["cmd_id"]) do
+      st = retried(st, ev, p)
+
       {st, _} =
         Db.insert_ignore(st, "commands", %{
           "id" => p["cmd_id"],
@@ -44,6 +46,19 @@ defmodule Polianka.Projection.Commands do
       st
     else
       st
+    end
+  end
+
+  # a retry of the same command id (attempt > 1) puts a failed row back to queued
+  defp retried(st, ev, p) do
+    attempt = Polianka.Commands.Shadow.attempt(p["cmd"] || %{})
+
+    case attempt > 1 && Db.get(st, "commands", p["cmd_id"]) do
+      %{"state" => s} when s in ["failed", "dead", "expired"] ->
+        Db.update(st, "commands", p["cmd_id"], %{"state" => "queued", "reason" => nil, "updated_at" => ev["ts"]})
+
+      _ ->
+        st
     end
   end
 

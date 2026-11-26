@@ -74,6 +74,41 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
+  @doc """
+  `{:retry_command, id}` call: send a failed, dead or expired command again under the same id. It is recorded as a
+  new `command.created` with attempt + 1, so the log, the bubble and the commands row start over; any other state
+  answers with the command as it is, which makes a double click harmless.
+  """
+  def retry(st, id) do
+    case Map.fetch(st.commands, id) do
+      :error ->
+        {:reply, {:error, :not_found}, st}
+
+      {:ok, %{"status" => s} = c} when s in ["failed", "dead", "expired"] ->
+        if st.native, do: retry_native(st, c), else: {:reply, {:error, :offline_node}, st}
+
+      {:ok, c} ->
+        {:reply, {:ok, c}, st}
+    end
+  end
+
+  defp retry_native(st, c) do
+    again =
+      c
+      |> Map.drop(["error", "detail", "data", "done_at", "delivered"])
+      |> Map.put("attempt", Shadow.attempt(c) + 1)
+      |> mark_sent(nil)
+
+    case record_created(st, again) do
+      {:ok, st} ->
+        send_native(st, again)
+        {:reply, {:ok, st.commands[c["id"]]}, st}
+
+      {:error, e} ->
+        {:reply, {:error, {:store_unavailable, e}}, st}
+    end
+  end
+
   @doc "`{:get_command, id}` call."
   def get(st, id), do: {:reply, Map.fetch(st.commands, id) |> ok_or(:not_found), st}
 
@@ -168,7 +203,9 @@ defmodule Polianka.Topic.CommandLog do
 
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
     frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
-    send = fn -> sender.(edge, c["id"], frame) end
+    # the edge and core dedupe by this key, so every attempt of a retried command needs its own
+    key = if Shadow.attempt(c) > 1, do: "#{c["id"]}~#{Shadow.attempt(c)}", else: c["id"]
+    send = fn -> sender.(edge, key, frame) end
     me = self()
 
     case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do

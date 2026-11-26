@@ -98,6 +98,47 @@ defmodule Polianka.Commands.ShadowTest do
     assert %{"state" => "failed"} = Enum.find(ms, &(&1["cmd_id"] == id))
   end
 
+  test "retrying a dead command sends the same id again as a new attempt and the rows start over" do
+    %{topic: t, manager: m} = create("retry #{System.unique_integer([:positive])}")
+    {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
+    id = c["id"]
+    assert_receive {:native, task, _, key1, %{"cmd_id" => ^id}}
+    assert key1 == id
+    send(task, {:reply, {:error, "bad_request"}})
+    assert {:ok, %{"status" => "dead"}} = Topic.await_command(t, id, 2000)
+
+    assert {:ok, %{"id" => ^id, "status" => "sent", "attempt" => 2} = again} = Topic.retry_command(t, id)
+    refute Map.has_key?(again, "error")
+    # a new idem key for the edge and core, the same cmd_id in the frame
+    assert_receive {:native, task, _, key2, %{"cmd_id" => ^id}}
+    assert key2 == id <> "~2"
+    # a second click while it is open changes nothing
+    assert {:ok, %{"attempt" => 2, "status" => "sent"}} = Topic.retry_command(t, id)
+    refute_receive {:native, _, _, _, _}, 100
+
+    Process.sleep(100)
+    {:ok, rows} = Topic.rows(t, "commands")
+    assert %{"state" => "queued", "reason" => nil} = Enum.find(rows, &(&1["id"] == id))
+    {:ok, ms} = Topic.rows(t, "message_status")
+    assert %{"state" => "sending", "attempts" => 2, "reason" => nil} = Enum.find(ms, &(&1["cmd_id"] == id))
+
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    assert {:ok, %{"status" => "ok", "attempt" => 2}} = Topic.await_command(t, id, 2000)
+    Process.sleep(100)
+    {:ok, rows} = Topic.rows(t, "commands")
+    assert %{"state" => "done"} = Enum.find(rows, &(&1["id"] == id))
+    assert {:error, :not_found} = Topic.retry_command(t, "c_nope")
+  end
+
+  test "a retry folds the same way on restore: the latest attempt wins" do
+    old = %{"id" => "c1", "status" => "dead", "error" => "x"}
+    ev = fn c -> %{"type" => "command.created", "payload" => %{"cmd" => c}} end
+    cmds = Shadow.fold(%{"c1" => old}, ev.(%{"id" => "c1", "status" => "sent", "attempt" => 2}))
+    assert %{"c1" => %{"status" => "sent", "attempt" => 2}} = cmds
+    # a replayed first attempt does not undo it
+    assert %{"c1" => %{"attempt" => 2}} = Shadow.fold(cmds, ev.(%{"id" => "c1", "status" => "sent"}))
+  end
+
   test "dead and expired commands are final for parity and shadow results" do
     assert %{"state" => "dead"} = Shadow.result(%{"id" => "c", "status" => "dead", "error" => "x"})
     assert %{"state" => "expired"} = Shadow.result(%{"id" => "c", "status" => "expired"})

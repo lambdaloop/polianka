@@ -87,6 +87,7 @@ defmodule PoliankaWeb.Actions do
   defdelegate allow_all_actions(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate create_grant(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate resend_command(a1, a2 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate retry_command(a1, a2 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate replay_actor(a1), to: PoliankaWeb.Actions.Admin
   defdelegate rename_topic(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
 

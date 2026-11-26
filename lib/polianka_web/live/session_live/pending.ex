@@ -60,12 +60,12 @@ defmodule PoliankaWeb.SessionLive.Pending do
     put_pending(s, Map.put(it, :state, st))
   end
 
-  # a failed or expired message is a command that ended: Resend makes a new one (the same idem key would only
-  # find the old command); a send that never reached the hub goes out again with its idem key
+  # a failed or expired message is a command that ended: Resend sends that same command again under its id
+  # (one message, one id); a send that never reached the hub goes out again with its idem key
   def resend_pending(socket, it) do
     case {MsgStatus.row(socket, it), it[:cid]} do
       {%{"topic" => tid}, cid} when is_binary(tid) and is_binary(cid) ->
-        case Data.act(:resend_command, [cid, [topic: tid]]) do
+        case Data.act(:retry_command, [cid, [topic: tid]]) do
           {:ok, ncid} when is_binary(ncid) ->
             socket
             |> put_pending(%{idem: it.idem, cid: ncid, state: :sending, at: System.system_time(:millisecond)})
