@@ -70,7 +70,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
   test "Actions.Server: the captured release state keeps every key, a bare state gains the defaults" do
     cur = state("actions_server_v2.term")
     assert {:ok, st} = Polianka.Actions.Server.code_change(2, cur, [])
-    for k <- Map.keys(cur) -- [:deps], do: assert(st[k] == cur[k])
+    for k <- Map.keys(cur) -- [:deps], do: assert(Map.fetch!(st, k) == cur[k])
     assert {:ok, bare} = Polianka.Actions.Server.code_change(1, %{deps: cur.deps}, [])
     for k <- [:runs, :queued, :cards, :tasks, :held], do: assert(Map.has_key?(bare, k))
   end

@@ -30,7 +30,33 @@ defmodule Polianka.Actions.Server do
   alias Polianka.Persist.Latest
   import Polianka.Actions.Ctx, only: [note: 3, save: 1]
 
-  @vsn 2
+  @vsn 3
+
+  # vsn 3: struct (vsn 2 was a plain map with the same fields; `wr` is the Latest writer, set by the first save)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:repo, :file, :dev_dir, :deps]
+    defstruct [
+      :repo,
+      :file,
+      :dev_dir,
+      :root_sid,
+      :topic,
+      :deps,
+      :wr,
+      runs: [],
+      queued: [],
+      cards: %{},
+      grant_uses: %{},
+      keys: [],
+      live: %{},
+      tasks: %{},
+      held: false,
+      hold_release_ms: 3_000,
+      handoff_poll_ms: 2_000,
+      handoff_wait_ms: 600_000
+    ]
+  end
 
   @doc "Options an action card accepts."
   defdelegate answer_options, to: Cards
@@ -73,21 +99,13 @@ defmodule Polianka.Actions.Server do
     rt_dir = Keyword.get(opts, :rt_dir, Path.join(repo, ".pi/rt"))
     deps = Map.merge(default_deps(), Map.new(Keyword.get(opts, :deps, %{})))
 
-    st = %{
+    st = %State{
       repo: repo,
       file: Path.join(rt_dir, "actions.json"),
       dev_dir: Keyword.get(opts, :dev_dir, Path.join(repo, ".pi/dev")),
       root_sid: Keyword.get(opts, :root_sid),
       topic: Keyword.get(opts, :topic),
       deps: deps,
-      runs: [],
-      queued: [],
-      cards: %{},
-      grant_uses: %{},
-      keys: [],
-      live: %{},
-      tasks: %{},
-      held: false,
       hold_release_ms: Keyword.get(opts, :hold_release_ms, 3_000),
       handoff_poll_ms: Keyword.get(opts, :handoff_poll_ms, 2_000),
       handoff_wait_ms: Keyword.get(opts, :handoff_wait_ms, 600_000)
@@ -100,10 +118,12 @@ defmodule Polianka.Actions.Server do
 
   @impl true
   def code_change(_old, st, _extra) do
-    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil, held: false, hold_release_ms: 3_000, handoff_poll_ms: 2_000, handoff_wait_ms: 600_000}
-    st = Map.merge(base, st)
-    {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st[:deps], __MODULE__)}}
+    st = migrate(st)
+    {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st.deps, __MODULE__)}}
   end
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   defp load(st) do
     # the previous incarnation's writer may still be writing this file: read only after it is done

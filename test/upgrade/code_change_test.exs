@@ -47,7 +47,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v1: no grants, denied, deny_window (v3 is the State struct, v2 a plain map)
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
     Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
-    Polianka.Actions.Server => %{deps: %{}},
+    # v2: a plain map with the keys of the v3 State struct (the bare map is the v1 shape)
+    Polianka.Actions.Server => %{deps: %{}, repo: "r", file: "f", dev_dir: "d", runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, held: false},
     Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
