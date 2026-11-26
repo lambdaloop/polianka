@@ -9,6 +9,8 @@ defmodule Polianka.Edge.Node.Env do
   stop, after the session table's final flush).
   """
   use GenServer
+
+  @vsn 1
   require Logger
   alias Polianka.Edge.SessionTable
   alias Polianka.Edge.Runtime.{Mirror, Sessions, State}
@@ -78,6 +80,9 @@ defmodule Polianka.Edge.Node.Env do
 
   @impl true
   def terminate(_, st), do: EdgeStore.close(st.db)
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, st}
 
   # the legacy blob (rollback safe) plus one key per topic, so a topic's change rewrites only its own row on read
   defp persist(db, full, topic, slice, topics) do

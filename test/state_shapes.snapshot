@@ -3,10 +3,10 @@ Polianka.Actions.Server vsn=2 fields=-
 Polianka.Broker vsn=1 fields=-
 Polianka.BuildSlots.Pool vsn=1 fields=-
 Polianka.Commands.Queue vsn=2 fields=-
-Polianka.Edge.Runtime vsn=7 fields=-
+Polianka.Edge.Node.Env vsn=1 fields=-
+Polianka.Edge.Node.Tick vsn=1 fields=-
 Polianka.Edge.SessionTable vsn=1 fields=-
-Polianka.Edge.TopicEdge vsn=1 fields=-
-Polianka.Edge.TopicSup vsn=1 fields=-
+Polianka.Edge.TopicEdge vsn=2 fields=-
 Polianka.EdgeLink.Client vsn=1 fields=-
 Polianka.EdgeLink.Core vsn=2 fields=-
 Polianka.Egress.Conn vsn=2 fields=-

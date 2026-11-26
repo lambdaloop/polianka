@@ -44,8 +44,10 @@ defmodule Polianka.Upgrade.OldStatesTest do
     for k <- [:ts_host, :conn, :hello, :ext_offline], do: refute(Map.has_key?(st, k))
   end
 
-  test "Edge.Runtime: old state gains the maps added since" do
-    {:ok, st} = Polianka.Edge.Runtime.code_change(2, state("edge_runtime_v2.term"), [])
+  test "Edge.Runtime: the old single-process state maps onto the node processes" do
+    m = Polianka.Edge.Node.migrate_old_state(state("edge_runtime_v2.term"))
+    assert is_map(m.rows) and is_map(m.autonomy) and is_map(m.topics)
+    st = Polianka.Edge.Runtime.State.migrate(state("edge_runtime_v2.term"))
     for k <- [:hosts, :host_fails, :autonomy], do: assert(st[k] == %{})
     for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end

@@ -7,6 +7,8 @@ defmodule Polianka.Edge.Node.Tick do
   """
   use GenServer
   alias Polianka.Edge.{Router, Tick}
+
+  @vsn 1
   alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime.{Mirror, Restarts, Stale}
   alias Polianka.Jcode.Builds
@@ -43,6 +45,9 @@ defmodule Polianka.Edge.Node.Tick do
   end
 
   def handle_info(_, ctx), do: {:noreply, ctx}
+
+  @impl true
+  def code_change(_old, ctx, _extra), do: {:ok, ctx}
 
   defp run(%{inst: inst} = ctx) do
     for pid <- Router.edges(inst), do: send(pid, :root_watch)

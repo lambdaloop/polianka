@@ -93,11 +93,11 @@ defmodule Polianka.Edge.SteerQueueTest do
     test "a message to a live session is accepted at once and delivered once while the runtime is busy", %{rt: rt} do
       Application.put_env(:polianka, :runtime_call_ms, 150)
       wait_live(rt, "q1")
-      :sys.suspend(rt)
+      :sys.suspend(edge(rt))
       r = web_send(rt, "r1", "while blocked")
       assert %{"accepted" => true, "session" => "q1"} = r
       refute r["queued"]
-      :sys.resume(rt)
+      :sys.resume(edge(rt))
       assert_receive {:fake, {:steer, "q1", "while blocked"}}, 2_000
       refute_receive {:fake, {:steer, "q1", "while blocked"}}, 300
     end
@@ -105,9 +105,9 @@ defmodule Polianka.Edge.SteerQueueTest do
     test "messages sent while the runtime is busy are delivered in order", %{rt: rt} do
       Application.put_env(:polianka, :runtime_call_ms, 150)
       wait_live(rt, "q1")
-      :sys.suspend(rt)
+      :sys.suspend(edge(rt))
       for n <- 1..3, do: assert(%{"accepted" => true, "session" => "q1"} = web_send(rt, "o#{n}", "m#{n}"))
-      :sys.resume(rt)
+      :sys.resume(edge(rt))
       assert_receive {:fake, {:steer, "q1", "m1"}}, 2_000
       assert_receive {:fake, {:steer, "q1", "m2"}}, 2_000
       assert_receive {:fake, {:steer, "q1", "m3"}}, 2_000
@@ -115,14 +115,14 @@ defmodule Polianka.Edge.SteerQueueTest do
 
     test "a model switch is queued and applied when the runtime is free", %{rt: rt} do
       Application.put_env(:polianka, :runtime_call_ms, 150)
-      :sys.suspend(rt)
+      :sys.suspend(edge(rt))
       r = Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw1",
                                "rpc" => %{"type" => "set_model", "provider" => "p", "modelId" => "m-x"}})
       assert %{"accepted" => true, "queued" => true} = r
       r2 = Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw2",
                                 "rpc" => %{"type" => "set_thinking_level", "level" => "high"}})
       assert %{"accepted" => true, "queued" => true} = r2
-      :sys.resume(rt)
+      :sys.resume(edge(rt))
       s = Runtime.sessions(rt)["q1"]
       assert s["model"] == "p/m-x"
       assert s["thinking"] == "high"
@@ -146,4 +146,7 @@ defmodule Polianka.Edge.SteerQueueTest do
     assert_receive {:fake, {:steer, "q1", "during the switch"}}, 2_000
     assert %{"accepted" => true} = Task.await(sw, 10_000)
   end
+
+  # the topic edge of q1 is the process that applies the topic's messages
+  defp edge(rt), do: Polianka.Edge.TopicEdge.whereis(rt, Polianka.Edge.Router.topic_for(rt, {:sid, "q1"}))
 end

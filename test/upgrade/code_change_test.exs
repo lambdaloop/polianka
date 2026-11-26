@@ -15,6 +15,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Egress.Conn => "connection process: owns a socket, restarted by the listener on upgrade",
     Polianka.Egress.Supervisor => "supervisor: no state to migrate, children keep their own",
     Polianka.Edge.TopicSup => "supervisor of one TopicEdge: no state of its own, the child keeps its own",
+    Polianka.Edge.Node => "supervisor of the node's processes: no state of its own",
     Polianka.Topic.Cell => "supervisor: no state to migrate, children keep their own",
     Polianka.Edge.SessionTable => "ets owner: no state to migrate",
     Polianka.Egress.Policy => "plain struct held inside other states, not a process"
@@ -30,9 +31,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
-    # v4: no :respec / :ghost_swept (they lived in the process dictionary), still the dead :tasks key
-    Polianka.Edge.Runtime => %{vsn: 4, o: [], db: nil, sessions: %{}, tasks: %{}, roots: %{}, hosts: %{},
-                               mgr_relaunch: %{"t" => %{}}}
+    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped Runtime.State (a node restart, see Node.migrate_old_state)
+    Polianka.Edge.TopicEdge => %{vsn: 1, topic: "t", io: %{}, server: nil}
   }
 
   @shapes (for line <- File.read!(@snapshot) |> String.split("\n", trim: true),

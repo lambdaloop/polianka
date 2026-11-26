@@ -16,7 +16,7 @@ defmodule Polianka.Edge.TopicEdge do
   alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime.{Cmd, Mirror, Roots, Slow}
 
-  @vsn 1
+  @vsn 2
   @call_ms 15_000
   @default Polianka.Edge.Runtime
 
@@ -89,6 +89,10 @@ defmodule Polianka.Edge.TopicEdge do
       _ -> {nil, nil}
     end
   end
+
+  # v1 was the bare serializer (%{topic, io, server}); the scoped Runtime.State needs a node restart (Node.migrate_old_state)
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, Polianka.Edge.Runtime.State.migrate(st)}
 
   @impl true
   def handle_continue(:recover, st), do: {:noreply, Boot.recover(st)}

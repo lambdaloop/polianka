@@ -28,14 +28,13 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
     assert {:ok, ^a} = TS.code_change(2, a, [])
   end
 
-  test "Edge.Runtime vsn 3 -> 4 drops runtimes/locks, moves sessions into the SessionTable and fills later fields" do
+  test "Edge.Runtime vsn 3 state drops runtimes/locks and maps onto the node (rows, autonomy, per-topic keys)" do
     old = %{runtimes: %{"t1" => "ts"}, locks: %{"t1" => 1}, sessions: %{"s1" => %{"id" => "s1"}}, db: nil, other: 7}
-    assert {:ok, new} = Runtime.code_change(3, old, [])
+    assert %{rows: %{"s1" => %{"id" => "s1"}}, autonomy: %{}, topics: %{}} = Polianka.Edge.Node.migrate_old_state(old)
+    new = Runtime.State.migrate(old)
     refute Map.has_key?(new, :runtimes)
     refute Map.has_key?(new, :locks)
-    refute Map.has_key?(new, :sessions)
     assert %{other: 7, hosts: %{}, host_fails: %{}, autonomy: %{}} = new
-    assert %{"id" => "s1"} = Polianka.Edge.SessionTable.get(new.stab, "s1")
-    assert {:ok, ^new} = Runtime.code_change(4, new, [])
+    assert Runtime.State.migrate(new) == new
   end
 end
