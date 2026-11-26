@@ -119,46 +119,7 @@ defmodule Polianka.Jobs.Core do
   file list is authoritative so unseen running rows retire (after the young grace).
   """
   def on_bg_files(st, owner, files, pid_alive?, now, complete? \\ true) do
-    st =
-      Enum.reduce(files, st, fn f, st ->
-        id = f["task_id"]
-        finished = f["status"] in ["completed", "failed", "superseded"]
-        done_at = parse_ms(f["completed_at"])
-
-        cond do
-          not (is_binary(id) and Regex.match?(@id_re, id)) ->
-            st
-
-          finished and st.rows[id] == nil and done_at && now - done_at > @stale_finished_ms ->
-            %{st | seen_files: MapSet.put(st.seen_files, id)}
-
-          true ->
-            {status, reason} =
-              case f["status"] do
-                "completed" -> {if(f["exit_code"] in [nil, 0], do: "done", else: "failed"), f["error"]}
-                "failed" -> {"failed", f["error"]}
-                "superseded" -> {"cancelled", "superseded"}
-                _ -> (lp = if(f["detached"] == true, do: f["pid"], else: f["owner_pid"] || f["pid"])  # jcode-map.ts:685
-                       if(lp != nil and not pid_alive?.(lp), do: {"failed", "lost: its process is gone"}, else: {"running", nil}))
-              end
-
-            row = %{
-              "id" => id,
-              "kind" => "bg",
-              "owner" => owner,
-              "name" => f["display_name"] || f["tool_name"],
-              "status" => status,
-              "reason" => reason,
-              "pid" => f["pid"],
-              "exit_code" => f["exit_code"],
-              "started_at" => parse_ms(f["started_at"]),
-              "ended_at" => done_at
-            }
-
-            st = put(st, row, now)
-            %{st | seen_files: MapSet.put(st.seen_files, id)}
-        end
-      end)
+    st = Enum.reduce(files, st, &bg_file(&1, &2, owner, pid_alive?, now))
 
     if complete? do
       listed = MapSet.new(files, & &1["task_id"])
@@ -175,6 +136,49 @@ defmodule Polianka.Jobs.Core do
       retire(st, gone, "no longer reported by jcode", now)
     else
       st
+    end
+  end
+
+  defp bg_file(f, st, owner, pid_alive?, now) do
+    id = f["task_id"]
+    finished = f["status"] in ["completed", "failed", "superseded"]
+    done_at = parse_ms(f["completed_at"])
+
+    cond do
+      not (is_binary(id) and Regex.match?(@id_re, id)) ->
+        st
+
+      finished and st.rows[id] == nil and done_at && now - done_at > @stale_finished_ms ->
+        %{st | seen_files: MapSet.put(st.seen_files, id)}
+
+      true ->
+        {status, reason} = bg_status(f, pid_alive?)
+
+        row = %{
+          "id" => id,
+          "kind" => "bg",
+          "owner" => owner,
+          "name" => f["display_name"] || f["tool_name"],
+          "status" => status,
+          "reason" => reason,
+          "pid" => f["pid"],
+          "exit_code" => f["exit_code"],
+          "started_at" => parse_ms(f["started_at"]),
+          "ended_at" => done_at
+        }
+
+        st = put(st, row, now)
+        %{st | seen_files: MapSet.put(st.seen_files, id)}
+    end
+  end
+
+  defp bg_status(f, pid_alive?) do
+    case f["status"] do
+      "completed" -> {if(f["exit_code"] in [nil, 0], do: "done", else: "failed"), f["error"]}
+      "failed" -> {"failed", f["error"]}
+      "superseded" -> {"cancelled", "superseded"}
+      _ -> (lp = if(f["detached"] == true, do: f["pid"], else: f["owner_pid"] || f["pid"])  # jcode-map.ts:685
+             if(lp != nil and not pid_alive?.(lp), do: {"failed", "lost: its process is gone"}, else: {"running", nil}))
     end
   end
 
