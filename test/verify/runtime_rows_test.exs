@@ -40,7 +40,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
-  defp unknown?(r), do: match?(%{"error" => "unknown op" <> _}, r) or (is_map(r) and inspect(r) =~ "unknown op")
+  defp unknown?(r), do: match?(%{"error" => "unknown op" <> _}, r) or (is_map(r) and inspect(r) =~ "unknown op" and not (inspect(r) =~ "unknown op nil"))
 
   test "R17: pause publishes session.paused", c do
     {_, rt} = start(c)

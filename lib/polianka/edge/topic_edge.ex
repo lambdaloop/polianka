@@ -1,6 +1,6 @@
 defmodule Polianka.Edge.TopicEdge do
   @moduledoc """
-  Per-topic serializer of edge work (step 10, flag `:topic_edge`), one `:temporary` process per topic under
+  Per-topic serializer of edge work (step 10), one `:temporary` process per topic under
   `Polianka.Edge.Topics`. `run/3` executes a fun in order after the topic's earlier `run/3` funs; `io/4` starts a
   keyed slow job through `Runtime.Slow.run_io` without blocking the serializer (one job per key, killed at its deadline). Topic A being blocked never delays
   topic B: they are different processes. Funs run in `Polianka.Tasks` children, so a crash is an error reply.

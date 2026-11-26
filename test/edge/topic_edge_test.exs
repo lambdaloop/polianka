@@ -7,7 +7,8 @@ defmodule Polianka.Edge.TopicEdgeTest do
     assert Router.family("pause_all") == :autonomy
     assert Router.family("nope") == :unknown
     assert Router.topic_of(%{"topic" => "t"}) == "t"
-    refute Router.enabled?(%{"topic" => "t-never"})
+    assert Router.enabled?(%{"topic" => "t-default"})
+    refute Router.enabled?(%{"op" => "pause_all"})
   end
 
   test "run keeps order and survives a crashing fun" do
