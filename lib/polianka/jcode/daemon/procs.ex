@@ -58,7 +58,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
   @doc false
   def kill_verified(stamped, sig, env_ok) do
     live = for {p, st} <- stamped, Bridge.start_time(p) == {:ok, st}, env_ok.(environ(p)), do: p
-    if live != [], do: System.cmd("kill", ["-#{sig}" | live], stderr_to_stdout: true)
+    if live != [], do: System.cmd("kill", ["-#{sig}" | live], stderr_to_stdout: true, env: [])
     live
   end
 

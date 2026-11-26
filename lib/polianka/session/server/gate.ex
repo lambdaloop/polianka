@@ -133,7 +133,7 @@ defmodule Polianka.Session.Server.Gate do
   # git ls-files under coreutils timeout (<3 s): the OS kills a hung git.
   def git_tracked(git, path) do
     secs = max(div(@git_timeout_ms, 1000), 1)
-    case System.cmd("timeout", ["-s", "KILL", "#{secs}", git, "-C", Path.dirname(path), "ls-files", "--error-unmatch", "--", Path.basename(path)], stderr_to_stdout: true) do
+    case System.cmd("timeout", ["-s", "KILL", "#{secs}", git, "-C", Path.dirname(path), "ls-files", "--error-unmatch", "--", Path.basename(path)], stderr_to_stdout: true, env: []) do
       {_, 0} -> true
       {_, c} when c in [124, 137] -> :timeout
       _ -> false

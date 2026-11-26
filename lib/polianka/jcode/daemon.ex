@@ -285,7 +285,7 @@ defmodule Polianka.Jcode.Daemon do
     LaunchGate.run(fn ->
       tg = now()
 
-      case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
+      case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
         {_, 0} ->
           t4 = now()
           {:ok, tg, t4, launched(run, p, id)}

@@ -499,7 +499,7 @@ defmodule Polianka.Sandbox do
   @doc "Startup probe: bwrap present, user namespaces allowed, --ro-bind enforced."
   def probe(repo, bwrap \\ "bwrap") do
     base = ~w(--ro-bind / / --dev /dev --proc /proc --unshare-user)
-    run = fn args -> System.cmd("timeout", ["5", bwrap | args], stderr_to_stdout: true) end
+    run = fn args -> System.cmd("timeout", ["5", bwrap | args], stderr_to_stdout: true, env: []) end
     case Polianka.Safe.run(:sandbox_probe, fn -> run.(["--version"]) end, {"", 127}) do
       {v, 0} ->
         case run.(base ++ ["--unshare-pid", "true"]) do
