@@ -431,7 +431,9 @@ defmodule Polianka.Watches.Core do
   end
 
   # a pre-queue row's held wakes ride on the payload until Watches.Restore.held/2 queues them
-  defp keep_held(w, row), do: if((hw = held_rows(row)) == [], do: w, else: Map.put(w, "held_wakes", hw))
+  defp keep_held(w, row), do: put_held(w, held_rows(row))
+  defp put_held(w, []), do: w
+  defp put_held(w, hw), do: Map.put(w, "held_wakes", hw)
 
   @doc """
   Carry an armed projection row over to a v3 watch at hub restart. `{:ok, w, converted?}`: run `w`
