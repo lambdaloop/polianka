@@ -105,7 +105,20 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp check({{:__block__, _, [:rescue]}, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
   # Application.get_env(:polianka, ...) and friends: only Polianka.Config reads the app env
   @env_fns ~w(get_env fetch_env fetch_env! put_env delete_env get_all_env)a
-  defp check({{:., _, [{:__aliases__, _, [:Application]}, f]}, meta, [:polianka | _]}, path) when f in @env_fns do
+  defp check({{:., _, [{:__aliases__, _, [:Application]}, f]}, meta, [:polianka | _]}, path) when f in @env_fns,
+    do: env_hit(f, meta, path)
+
+  # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
+  @write_fns ~w(write write! rename)a
+  defp check({{:., _, [{:__aliases__, _, [:File]}, f]}, meta, _}, path) when f in @write_fns,
+    do: write_hit(f, meta, path)
+
+  # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
+  defp check({:defp, meta, [{:when, _, [{:g, _, [_, _]} | _]} | _]}, path), do: g_hit(meta, path)
+  defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
+  defp check(_, _), do: []
+
+  defp env_hit(f, meta, path) do
     if String.ends_with?(path, "lib/polianka/config.ex"),
       do: [],
       else: [
@@ -114,9 +127,7 @@ defmodule Mix.Tasks.Polianka.Lint do
       ]
   end
 
-  # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
-  @write_fns ~w(write write! rename)a
-  defp check({{:., _, [{:__aliases__, _, [:File]}, f]}, meta, _}, path) when f in @write_fns do
+  defp write_hit(f, meta, path) do
     # lib/mix: tasks that generate repo files, not state. event_store/fsync.ex: the primitive Persist
     # writes through. config.ex: the user's settings file, not state.
     exempt = ["lib/polianka/persist", "lib/mix/"]
@@ -129,11 +140,6 @@ defmodule Mix.Tasks.Polianka.Lint do
          "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}
       ]
   end
-
-  # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
-  defp check({:defp, meta, [{:when, _, [{:g, _, [_, _]} | _]} | _]}, path), do: g_hit(meta, path)
-  defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
-  defp check(_, _), do: []
 
   defp g_hit(meta, path),
     do: [
