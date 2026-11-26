@@ -50,7 +50,11 @@ defmodule Polianka.Root.MgrCmd do
     %{q | inflight: q.inflight ++ held}
   end
 
+  defp text(%{"text" => t}) when is_binary(t), do: t
   defp text(b), do: Batch.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]"
+
+  @doc "Keep the exact text sent for batch `id` in its in-flight row (notice lines included) for a resubmit after a restart."
+  def remember_text(q, id, text), do: %{q | inflight: Enum.map(q.inflight, &if(&1["id"] == id, do: Map.put(&1, "text", text), else: &1))}
 
   defp answer(:ok), do: {:ok, %{}}
   defp answer({:ok, _} = ok), do: ok
