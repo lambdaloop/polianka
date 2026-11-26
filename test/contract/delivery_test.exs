@@ -1,6 +1,8 @@
 Code.require_file("../session/support/fake_harness.exs", __DIR__)
 
-defmodule Polianka.Contract.DeliveryTest do
+# the same expectations against an old daemon (no caps) and a v2 daemon (msg_ids, ready)
+for {mod, v2} <- [{Polianka.Contract.DeliveryLegacyTest, false}, {Polianka.Contract.DeliveryV2Test, true}] do
+defmodule mod do
   @moduledoc """
   Delivery contracts C1-C9, written against today's path and meant to survive the harness
   adapter cutover (the same expectations run against another peer later).
@@ -13,6 +15,7 @@ defmodule Polianka.Contract.DeliveryTest do
   use ExUnit.Case, async: false
   @moduletag :contract
   @moduletag :tmp_dir
+  @v2 v2
 
   alias Polianka.Jcode.Daemon
   alias Polianka.Session.{Server, Supervisor}
@@ -25,7 +28,7 @@ defmodule Polianka.Contract.DeliveryTest do
     run = Path.join(base, "run")
     File.mkdir_p!(home)
     File.mkdir_p!(run)
-    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, opts)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, Keyword.put(opts, :v2, @v2))
 
     on_exit(fn ->
       Supervisor.stop(id)
@@ -95,7 +98,7 @@ defmodule Polianka.Contract.DeliveryTest do
     refute "go left" in user_rows(id, 100)
     # delivered: the harness injects it at the tool boundary and the row appears once
     injected(h, [cid])
-    wait(fn -> not Enum.any?(:sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:inflight), &(&1["text"] == "go left")) end)
+    wait(fn -> not Enum.any?(:sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:inflight, []), &(&1["text"] == "go left")) end)
     assert Enum.count(user_rows(id, 150), &(&1 == "go left")) <= 1
     assert [{"send_message", _}, {"soft_interrupt", "go left"}] = trace(h)
   end
@@ -129,7 +132,13 @@ defmodule Polianka.Contract.DeliveryTest do
     _ = Server.steer(id, "go left", cmd_id: "c4-b", actor: "human")
     Process.sleep(200)
     assert length(reqs(h, "send_message")) == 1
-    assert length(reqs(h, "soft_interrupt")) == 1
+    # v2: an unacked steer is sent again under its own id, and the daemon delivers it once
+    if @v2 do
+      assert reqs(h, "soft_interrupt") |> Enum.map(& &1["client_msg_id"]) |> Enum.uniq() == ["c4-b"]
+      assert Enum.count(FakeHarness.injected(h), &(&1 == "c4-b")) == 1
+    else
+      assert length(reqs(h, "soft_interrupt")) == 1
+    end
   end
 
   test "C5 a node restart with a queued follow-up: the follow-up is still delivered" do
@@ -160,6 +169,7 @@ defmodule Polianka.Contract.DeliveryTest do
     assert {:ok, %{"ev" => "runtime_command_result", "command" => "pause"}} = Server.call(id, %{req: "runtime_command", command: "pause"}, 5_000)
     assert System.monotonic_time(:millisecond) - t0 < 5_000
   end
+end
 end
 
 defmodule Polianka.Contract.DeliveryHubTest do
