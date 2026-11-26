@@ -26,6 +26,16 @@ defmodule Polianka.EventStore.ReadPool do
     connection, one at a time). It reads one snapshot; the writer keeps committing.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:path, :size, :max_queue]
+    defstruct [:path, :size, :max_queue, free: [], busy: %{}, queue: :queue.new(), qlen: 0, restarts: 0, backoff: 100, snap: nil]
+  end
+
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore
@@ -63,20 +73,19 @@ defmodule Polianka.EventStore.ReadPool do
   # ---------------------------------------------------------------- manager
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
 
-    st = %{
+    st = %State{
       path: Keyword.fetch!(opts, :path),
       size: max(Keyword.get(opts, :size, @size), 1),
-      max_queue: Keyword.get(opts, :max_queue, @max_queue),
-      free: [],
-      busy: %{},
-      queue: :queue.new(),
-      qlen: 0,
-      restarts: 0,
-      backoff: 100,
-      snap: nil
+      max_queue: Keyword.get(opts, :max_queue, @max_queue)
     }
 
     {:ok, Enum.reduce(1..st.size, st, fn _, st -> spawn_worker(st) end)}
