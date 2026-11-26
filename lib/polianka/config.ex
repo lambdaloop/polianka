@@ -46,7 +46,7 @@ defmodule Polianka.Config do
 
   @doc "Options map stored under a module name in the app env (`config :polianka, Some.Module, opts`)."
   @spec module_opts(module) :: keyword
-  def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod, [])
+  def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod) || []
 
   @doc "Process-local override for tests, seen by this process, its `$callers` and its `$ancestors` (so
   `start_supervised` children and linked servers see it). Erased when the ExUnit test ends. Returns `:ok`."
