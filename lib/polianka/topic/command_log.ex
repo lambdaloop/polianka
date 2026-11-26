@@ -220,13 +220,24 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
-  # after a restart (and on every parity tick) the open native commands are handed to the queue again
-  def resume_open(st) do
-    if st.native do
-      for {_, %{"status" => "sent"} = c} <- st.commands, do: send_native(st, c)
-    end
+  # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
+  # command made while the topic had no edge waits as "queued": it goes out once an edge is there.
+  def resume_open(%{native: nil} = st), do: st
 
-    st
+  def resume_open(st) do
+    Enum.reduce(st.commands, st, fn
+      {_, %{"status" => "queued"} = c}, st ->
+        sent = mark_sent(c, c["gen"])
+        send_native(st, sent)
+        put_cmd(st, sent)
+
+      {_, %{"status" => "sent"} = c}, st ->
+        send_native(st, c)
+        st
+
+      _, st ->
+        st
+    end)
   end
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}

@@ -72,6 +72,24 @@ defmodule Polianka.Commands.ShadowTest do
     assert [%{"op" => "kill", "target" => ^m, "state" => "done"}] = Enum.filter(rows, &(&1["id"] == c["id"]))
   end
 
+  test "a queueable command made while the topic had no edge goes out once the edge is there" do
+    %{topic: t} = create("noedge #{System.unique_integer([:positive])}")
+    pid = Topic.whereis(t)
+    :sys.replace_state(pid, fn st -> %{st | native: nil} end)
+    args = %{"rpc" => %{"type" => "prompt", "message" => "hi"}}
+
+    assert {:ok, %{"id" => id, "status" => "queued"}} =
+             Topic.command(t, %{"op" => "rpc", "node" => "m", "args" => args})
+
+    refute_receive {:native, _, _, _, _}, 100
+
+    :sys.replace_state(pid, fn st -> %{st | native: "edge-a"} end)
+    send(pid, :resume_open)
+    assert_receive {:native, task, "edge-a", ^id, %{"cmd_id" => ^id}}, 1_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    assert {:ok, %{"status" => "ok"}} = Topic.await_command(t, id, 2000)
+  end
+
   test "a command the queue gives up on ends dead, a host refusal ends failed" do
     %{topic: t, manager: m} = create("dead #{System.unique_integer([:positive])}")
     cmd = fn -> Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"}) end
