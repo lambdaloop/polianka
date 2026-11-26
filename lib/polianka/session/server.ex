@@ -1500,7 +1500,6 @@ defmodule Polianka.Session.Server do
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
   defp frame(ev, _st, d), do: {:keep_state, if(Acks.quiet?(ev), do: d, else: d |> ack_result(ev) |> Acks.track(ev) |> fanout(ev))}
 
-  @busy_retry_ms 3_000
   # D1/F2: jcode accepted the newest message we sent (sends are one at a time): it is delivered
   defp accepted_ack(d) do
     case Map.get(d, :sent_reqs, %{}) do
@@ -1531,7 +1530,7 @@ defmodule Polianka.Session.Server do
       # its transcript row is already written: the re-send must not add another
       again = if is_map(msg), do: Map.put(msg, "recovered", true), else: %{"text" => msg, "recovered" => true}
       d = %{d | follow_ups: :queue.in_r(again, d.follow_ups)} |> Map.put(:sent_reqs, reqs)
-      unless Map.get(d, :busy_wait), do: Process.send_after(self(), :busy_retry, @busy_retry_ms)
+      unless Map.get(d, :busy_wait), do: Process.send_after(self(), :busy_retry, Polianka.Config.get(:session_busy_retry_ms))
       d = Map.put(d, :busy_wait, true)
       st = if st == :idle, do: :working, else: st
       write_state(d, st)
@@ -2526,7 +2525,7 @@ defmodule Polianka.Session.Server do
   # why a message sent now would wait instead of starting a turn (nil: it starts one)
   def busy_why(st, d) do
     cond do
-      Map.get(d, :busy_wait) -> "jcode reports the agent busy, e.g. a background swarm wait; retrying every #{div(@busy_retry_ms, 1000)} s"
+      Map.get(d, :busy_wait) -> "jcode reports the agent busy, e.g. a background swarm wait; retrying every #{div(Polianka.Config.get(:session_busy_retry_ms), 1000)} s"
       st == :idle and Map.get(d, :foreign_turn) == true -> "a turn jcode started itself is running (TUI prompt, swarm or background wake)"
       st == :idle -> nil
       st == :working -> "a turn is running; it gets the message when the turn ends"
