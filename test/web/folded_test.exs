@@ -1,6 +1,6 @@
 defmodule PoliankaWeb.FoldedTest do
   use ExUnit.Case, async: false
-  alias Polianka.{EventStore, Flags}
+  alias Polianka.EventStore
   alias Polianka.Topic.Tables
   alias PoliankaWeb.{Fixtures, Folded, InboxLive}
 
@@ -20,14 +20,11 @@ defmodule PoliankaWeb.FoldedTest do
 
   defp socket(tids), do: %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, tids: tids}}
 
-  defp live_topic(store, on?) do
+  # `ready?: false` is a topic whose Topic.Server has not restored (its tables are not ready)
+  defp live_topic(ready?) do
     tid = "t_fold_#{System.unique_integer([:positive])}"
     Tables.ensure(tid)
-    Tables.rebuild(tid, [], 1)
-
-    :ok = Flags.set(:read_tables, tid, on?, store)
-    :ok = Flags.set(:ets_reads, tid, on?, store)
-
+    if ready?, do: Tables.rebuild(tid, [], 1)
     tid
   end
 
@@ -46,20 +43,20 @@ defmodule PoliankaWeb.FoldedTest do
     assert Folded.touches_keys?(["a"], [{"a", {"k2", 1}}], ["a"], %{"a" => "k2"})
   end
 
-  test "live? needs both flags and ready tables", %{store: store} do
-    refute Folded.live?(live_topic(store, false))
-    assert Folded.live?(live_topic(store, true))
+  test "live? needs ready tables" do
+    refute Folded.live?(live_topic(false))
+    assert Folded.live?(live_topic(true))
     refute Folded.live?(nil)
   end
 
-  test "inbox flag on: events are ignored and an unrelated fold does not reload", %{store: store} do
-    s = socket([live_topic(store, true)])
+  test "inbox with ready tables: events are ignored and an unrelated fold does not reload" do
+    s = socket([live_topic(true)])
     assert {:noreply, ^s} = InboxLive.handle_info({:events, []}, s)
     assert {:noreply, ^s} = InboxLive.handle_info({:folded, 5, ["posts"], [{"posts", "p1"}]}, s)
   end
 
-  test "inbox flag off: folded messages are ignored (events drive the page)", %{store: store} do
-    s = socket([live_topic(store, false)])
+  test "inbox without ready tables: folded messages are ignored (events drive the page)" do
+    s = socket([live_topic(false)])
     assert {:noreply, ^s} = InboxLive.handle_info({:folded, 5, :all, :many}, s)
   end
 end

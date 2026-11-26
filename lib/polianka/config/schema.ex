@@ -186,6 +186,7 @@ defmodule Polianka.Config.Schema do
     key(:switch_connect_wait_ms, :ms, 15_000, :timeouts, [:global, :user], "switch connect wait ms"),
     key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
     key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user], "tool deadline ms"),
+    key(:tool_progress_ms, :ms, 60_000, :timeouts, [:global, :user], "tool_progress heartbeat of a parked tool, ms"),
     key(:unread_baseline, :any, nil, :misc, [:test], "unread baseline"),
     key(:upload_dir, :path, nil, :paths, [:global, :user], "upload dir"),
     key(:upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "upload free"),

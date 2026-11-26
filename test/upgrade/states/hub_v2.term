@@ -1,0 +1,15 @@
+# state of Watches.Hub @vsn 2 (wake retry, held and task wakes inside the Hub), before wakes went through Commands.Queue
+%{
+  cfg: %{tick_ms: 60_000, batch_ms: 20, now: &Polianka.Watches.now_ms/0},
+  name: :old_hub_v2,
+  armed: %{},
+  guards: %{},
+  pending: %{"s1" => [%{id: "w1", kind: "done", text: "held one", at: 1}, %{id: "w1", kind: "done", text: "outbox", at: 2, wid: "o1"}]},
+  retrying: %{"r1" => %{owner: "s2", items: [%{id: "w2", kind: "done", text: "retry", at: 3}], tries: 1}},
+  wakes: %{
+    "t1" => %{owner: "s3", items: [%{id: "w3", kind: "done", text: "task wake", at: 4}], tries: 0},
+    "wake:abc" => %{owner: "s4", items: [%{id: "w4", kind: "done", text: "queued", at: 5}], cmd: %{"id" => "wake:abc"}}
+  },
+  wake_buf: %{},
+  tsup: nil
+}
