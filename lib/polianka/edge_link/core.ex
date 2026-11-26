@@ -235,8 +235,20 @@ defmodule Polianka.EdgeLink.Core do
 
   @impl true
   def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
+  def handle_call({:register, edge, pid, info}, _f, st), do: call_register(edge, pid, info, st)
+  def handle_call({:events, edge, items}, _f, st), do: call_events(edge, items, st)
+  def handle_call({:command, edge, idem_key, cmd, ttl}, _f, st), do: call_command(edge, idem_key, cmd, ttl, st)
+  def handle_call({:command_status, idem_key}, _f, st), do: {:reply, st.cmds[idem_key], st}
+  def handle_call({:check, _edge, f}, _f, st), do: call_check(f, st)
+  def handle_call({:policy, p}, _f, st), do: call_put_policy(p, st)
+  def handle_call({:transfer, sid, edge}, _f, st), do: {:reply, set_owner(st, sid, edge), st}
+  def handle_call({:owner, sid}, _f, st), do: {:reply, owner_of(st, sid), st}
+  def handle_call(:edges, _f, st), do: {:reply, st.status, st}
+  def handle_call({:blob_source, sha}, _f, st), do: call_blob_source(sha, st)
+  def handle_call({:blob_sources, sha}, _f, st), do: call_blob_sources(sha, st)
+  def handle_call({:fetch_blob, edge, sha, t}, from, st), do: call_fetch_blob(edge, sha, t, from, st)
 
-  def handle_call({:register, edge, pid, info}, _f, st) do
+  defp call_register(edge, pid, info, st) do
     st = if st.policy == nil, do: load_policy(st), else: st
     # Never welcome with a guessed ack or policy: on a store error the socket closes 1011 and
     # the edge retries with backoff (review B2).
@@ -259,37 +271,31 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
-  def handle_call({:events, edge, items}, _f, st) do
+  defp call_events(edge, items, st) do
     {reply, st} = ingest(edge, items, st)
     {:reply, reply, st}
   end
 
-  def handle_call({:command, edge, idem_key, cmd, ttl}, _f, st) do
+  defp call_command(edge, idem_key, cmd, ttl, st) do
     case ensure_loaded(st, edge) do
       {:ok, st} -> create_command(st, edge, idem_key, new_cmd(edge, idem_key, cmd, ttl))
       {:error, e} -> {:reply, {:error, {:store, e}}, st}
     end
   end
 
-  def handle_call({:command_status, idem_key}, _f, st), do: {:reply, st.cmds[idem_key], st}
-
-  def handle_call({:check, _edge, f}, _f, st) do
+  defp call_check(f, st) do
     st = if st.policy == nil, do: load_policy(st), else: st
     ok = get_in(st.policy || %{}, ["grants", f["class"]]) == true
     {:reply, %{"t" => "check_r", "ref" => f["ref"], "ok" => ok}, st}
   end
 
-  def handle_call({:policy, p}, _f, st) do
+  defp call_put_policy(p, st) do
     :ok = EventStore.meta_put(st.store, "edge_policy", JSON.encode!(p))
     for {_, {pid, _}} <- st.conns, do: send(pid, {:edge_push, %{"t" => "policy", "policy" => p}})
     {:reply, :ok, %{st | policy: p}}
   end
 
-  def handle_call({:transfer, sid, edge}, _f, st), do: {:reply, set_owner(st, sid, edge), st}
-  def handle_call({:owner, sid}, _f, st), do: {:reply, owner_of(st, sid), st}
-  def handle_call(:edges, _f, st), do: {:reply, st.status, st}
-
-  def handle_call({:blob_source, sha}, _f, st) do
+  defp call_blob_source(sha, st) do
     r = case EventStore.entity_get(st.store, "blob_src", sha) do
       %{"edge" => e} -> e
       _ -> nil
@@ -301,29 +307,32 @@ defmodule Polianka.EdgeLink.Core do
     :exit, _ -> {:reply, nil, st}
   end
 
-  def handle_call({:blob_sources, sha}, f, st) do
-    {:reply, e, st} = handle_call({:blob_source, sha}, f, st)
+  defp call_blob_sources(sha, st) do
+    {:reply, e, st} = call_blob_source(sha, st)
     {:reply, if(e, do: [e], else: st.conns |> Map.keys() |> Enum.sort()), st}
   end
 
-  def handle_call({:fetch_blob, edge, sha, t}, from, st) do
+  defp call_fetch_blob(edge, sha, t, from, st) do
     cond do
       not is_binary(sha) or not Regex.match?(~r/\A[0-9a-f]{64}\z/, sha) -> {:reply, {:error, :bad_hash}, st}
       b = st.blobs[sha] -> {:noreply, put_in(st.blobs[sha], %{b | waiters: [from | b.waiters]})}
       Polianka.Blobs.exists?(sha, st.blob_opts) -> {:reply, {:ok, sha}, st}
-      true ->
-        case st.conns[edge] do
-          nil -> {:reply, {:error, {:offline, edge}}, st}
-          {pid, _} ->
-            ref = Polianka.EdgeLink.Ulid.generate()
-            timer = Process.send_after(self(), {:blob_timeout, sha, ref}, t)
-            # same machine: read the edge's blob file (off the writer), else the blob_get frame
-            case Polianka.Locality.blob_dir(Map.get(st, :edge_info, %{})[edge]) do
-              nil -> send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
-              dir -> blob_read_local(dir, edge, sha, ref, st.blob_opts)
-            end
-            {:noreply, put_in(st.blobs[sha], %{ref: ref, edge: edge, waiters: [from], timer: timer})}
+      true -> call_request_blob(edge, sha, t, from, st)
+    end
+  end
+
+  defp call_request_blob(edge, sha, t, from, st) do
+    case st.conns[edge] do
+      nil -> {:reply, {:error, {:offline, edge}}, st}
+      {pid, _} ->
+        ref = Polianka.EdgeLink.Ulid.generate()
+        timer = Process.send_after(self(), {:blob_timeout, sha, ref}, t)
+        # same machine: read the edge's blob file (off the writer), else the blob_get frame
+        case Polianka.Locality.blob_dir(Map.get(st, :edge_info, %{})[edge]) do
+          nil -> send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
+          dir -> blob_read_local(dir, edge, sha, ref, st.blob_opts)
         end
+        {:noreply, put_in(st.blobs[sha], %{ref: ref, edge: edge, waiters: [from], timer: timer})}
     end
   end
 
