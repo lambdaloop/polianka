@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Handoff
+  alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Root.Server
   require Logger
   alias Polianka.Access.Envelope, as: AccessEnvelope
@@ -116,7 +117,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
         case Models.spawn_effort(s, pick) do
           {:error, e} -> {err(e), st}
           {:ok, s} ->
-            st = st |> Runtime.put(s) |> Roots.ensure_root(s) |> Sessions.save_first_bounds(s, c["bounds"])
+            st = st |> Runtime.put(s) |> Roots.ensure_root(s) |> Restarts.save_first_bounds(s, c["bounds"])
             if s["model"],
               do: Runtime.publish(st, s, "session.status", reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]}))
             {ok(%{"session" => sid}), Launch.launch(st, s, true)}
