@@ -5,6 +5,7 @@ defmodule PoliankaWeb.PageWarmer do
   Best effort: every step is guarded, a failure only leaves that page cold.
   """
   use GenServer
+  alias Polianka.Topic.Warmer
   alias PoliankaWeb.Components.Data
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map)
@@ -24,7 +25,7 @@ defmodule PoliankaWeb.PageWarmer do
 
   @impl true
   def init(_) do
-    Polianka.Topic.Warmer.after_warmup(:warm)
+    Warmer.after_warmup(:warm)
     {:ok, %State{}}
   end
 
@@ -51,7 +52,7 @@ defmodule PoliankaWeb.PageWarmer do
   end
 
   def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
-    Polianka.Topic.Warmer.after_warmup(msg, every, max, t0)
+    Warmer.after_warmup(msg, every, max, t0)
     {:noreply, st}
   end
 
@@ -61,7 +62,7 @@ defmodule PoliankaWeb.PageWarmer do
   def run do
     t0 = System.monotonic_time(:millisecond)
 
-    topics = safe(fn -> Polianka.Topic.Warmer.recent_topics() end, [])
+    topics = safe(fn -> Warmer.recent_topics() end, [])
     topics = if is_list(topics), do: topics, else: []
 
     n =
