@@ -2499,7 +2499,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, spawn_cmd("ib", %{"topic" => "tb"}))
       assert_receive {:start, _}
       assert_receive {:start, _}
-      blocker = Task.async(fn -> TopicEdge.run("ta", fn -> Process.sleep(10_000) end, 15_000) end)
+      blocker = Task.async(fn -> TopicEdge.run_in(rt, "ta", fn -> Process.sleep(10_000) end, 15_000) end)
       Process.sleep(50)
       send_b = %{"op" => "rpc", "session" => "ib", "topic" => "tb", "rpc" => %{"type" => "prompt", "message" => "hi b"}}
       {us, r} = :timer.tc(fn -> Runtime.handle(rt, send_b) end)
@@ -2507,6 +2507,50 @@ defmodule Polianka.Edge.RuntimeTest do
       assert us < 200_000, "B waited #{us} us"
       assert_receive {:fake, {:send_message, "ib", "hi b"}}, 200
       Task.shutdown(blocker, :brutal_kill)
+    end
+
+    test "crash: a topic edge that dies restarts alone, keeps its sessions, and other topics never notice", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("ca", %{"topic" => "ta"}))
+      Runtime.handle(rt, spawn_cmd("cb", %{"topic" => "tb"}))
+      assert_receive {:start, _}
+      assert_receive {:start, _}
+      a = TopicEdge.whereis(rt, "ta")
+      b = TopicEdge.whereis(rt, "tb")
+      ref = Process.monitor(a)
+      Process.exit(a, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      send_b = %{"op" => "rpc", "session" => "cb", "topic" => "tb", "rpc" => %{"type" => "prompt", "message" => "hi b"}}
+      assert %{"accepted" => true} = Runtime.handle(rt, send_b)
+      assert TopicEdge.whereis(rt, "tb") == b
+      send_a = %{"op" => "rpc", "session" => "ca", "topic" => "ta", "rpc" => %{"type" => "prompt", "message" => "hi a"}}
+      assert %{"accepted" => true} = Runtime.handle(rt, send_a)
+      assert_receive {:fake, {:send_message, "ca", "hi a"}}, 1_000
+      assert TopicEdge.whereis(rt, "ta") != a
+      assert Map.has_key?(Runtime.sessions(rt), "ca")
+    end
+
+    test "boot: every topic with rows gets its edge, sessions are reattached, at most 4 roots start at once", c do
+      counters = :counters.new(2, [])
+      start_root = fn _opts ->
+        :counters.add(counters, 1, 1)
+        :counters.put(counters, 2, max(:counters.get(counters, 2), :counters.get(counters, 1)))
+        Process.sleep(150)
+        :counters.sub(counters, 1, 1)
+        {:ok, spawn(fn -> Process.sleep(:infinity) end)}
+      end
+
+      rows =
+        for n <- 1..6, kind <- ~w(manager worker) do
+          %{"session" => "#{kind}#{n}", "topic" => "bt#{n}", "role" => kind, "name" => kind, "status" => "live", "cwd" => c.root, "adopted" => false}
+        end
+
+      {_, rt} = start(c, legacy: rows, root_start: start_root, hosts: false, boot_opts: [every_ms: 1, batch: 12])
+      for _ <- 1..12, do: assert_receive({:start, _}, 10_000)
+      for n <- 1..6, do: assert(is_pid(TopicEdge.whereis(rt, "bt#{n}")))
+      assert map_size(Runtime.sessions(rt)) == 12
+      peak = :counters.get(counters, 2)
+      assert peak in 2..4, "root starts overlapped #{peak} at a time"
     end
 
     @tag :bench
