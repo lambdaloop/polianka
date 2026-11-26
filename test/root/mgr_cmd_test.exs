@@ -40,7 +40,7 @@ defmodule Polianka.Root.MgrCmdTest do
     pid
   end
 
-  test "a failed send is retried by the command queue, the batch is accepted once", %{t: t, dir: dir} do
+  test "a failed send is retried by the command queue, the batch ends once it is sent", %{t: t, dir: dir} do
     me = self()
     n = :counters.new(1, [])
 
@@ -55,7 +55,7 @@ defmodule Polianka.Root.MgrCmdTest do
     assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
     assert text =~ ~r/\[mq_batch mq_[0-9a-f]+\]$/
     assert_receive {:delivered, "mgr", ^text, "follow_up"}, 2_000
-    eventually(fn -> match?([%{"accepted" => true}], Server.state(s).q.inflight) end)
+    eventually(fn -> Server.state(s).q.inflight == [] end)
     refute_receive {:delivered, _, _, _}, 300
     GenServer.stop(s)
   end
@@ -105,7 +105,7 @@ defmodule Polianka.Root.MgrCmdTest do
 
     send(s, :sweep)
     assert_receive {:delivered, ^text}, 2_000
-    eventually(fn -> match?([%{"accepted" => true}], Server.state(s).q.inflight) end)
+    eventually(fn -> Server.state(s).q.inflight == [] end)
     GenServer.stop(s)
   end
 
@@ -127,6 +127,15 @@ defmodule Polianka.Root.MgrCmdTest do
     MgrCmd.load_queue([topic: t, root_sid: "mgr", deliver: deliver], %{"inflight" => [b2]}, 0)
     assert_receive {:resent, "mgr", text, "follow_up"}, 2_000
     assert text =~ "b blocked" and text =~ "[mq_batch mq_old1]"
+  end
+
+  test "a batch saved as accepted (before a batch ended with its command) is closed on load, not sent again", %{t: t} do
+    me = self()
+    deliver = fn sid, text, how -> send(me, {:resent, sid, text, how}) && :ok end
+    b = %{"id" => "mq_acc1", "items" => [item("a")], "accepted" => true, "acc" => 3}
+    q = MgrCmd.load_queue([topic: t, root_sid: "mgr", deliver: deliver], %{"inflight" => [b]}, 0)
+    assert q.inflight == [] and q.pending == []
+    refute_receive {:resent, _, _, _}, 300
   end
 
   defp eventually(f, n \\ 50) do

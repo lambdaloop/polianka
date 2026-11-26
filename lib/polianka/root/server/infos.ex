@@ -25,14 +25,10 @@ defmodule Polianka.Root.Server.Infos do
   def handle({:session_event, sid, %{"ev" => "turn_done"} = ev}, %State{root_sid: sid} = st), do: on_turn_done(ev, st)
   def handle({:session_event, sid, %{"ev" => "turn_failed"}}, %State{root_sid: sid} = st), do: on_turn_failed(st)
 
-  def handle({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st),
-    do: on_session_errored(st)
-
   def handle({:appended, topic, evs}, %State{topic: topic} = st), do: on_appended(evs, st)
   def handle({:appended, _, _}, st), do: {:noreply, st}
   # a timer armed before jcode → pi export was removed
   def handle(:pi_export, st), do: {:noreply, Map.put(st, :export_t, nil)}
-  def handle({:idle_at, seq, true}, st), do: {:noreply, Outbox.confirm_accepted(st, seq)}
   def handle({:task_timeout, ref}, st) when is_map_key(st.tasks, ref), do: on_task_timeout(ref, st)
   def handle({:audit_deferred, sid}, st), do: on_audit_deferred(sid, st)
   # trapping must not change who can kill us: a linked process exiting :normal is ignored (as without
@@ -58,16 +54,11 @@ defmodule Polianka.Root.Server.Infos do
   def on_task_down(ref, reason, st),
     do: {:noreply, Outbox.done(st, ref, {:error, {:down, reason}})}
 
-  # the manager session process died: what it accepted but had not consumed is lost with it
+  # the manager session process died: what the command log has not delivered is still its to retry
   def on_sub_down(reason, st) do
-    # D3: what the session accepted is in its persisted queue (or already in jcode's history); sending it
-    # again made the manager see each batch twice. It stays in flight until a turn settles it.
-    Logger.warning(
-      "root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); accepted messages stay with its saved queue"
-    )
-
+    Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); resubscribing")
     Process.send_after(self(), :resubscribe, st.o[:retry_ms] || Polianka.Config.get(:root_retry_ms))
-    {:noreply, %{st | sub: nil, sub_ref: nil} |> Outbox.retry()}
+    {:noreply, %{st | sub: nil, sub_ref: nil} |> Outbox.arm()}
   end
 
   def on_auto_resume(st) do
@@ -89,37 +80,16 @@ defmodule Polianka.Root.Server.Infos do
     {:noreply, st |> save() |> Outbox.arm_resume()}
   end
 
-  # TS message_end for the wake (root.ts: mq_batch confirm). jcode has no per-message consume event; a turn
-  # ends and the session is idle (no queued follow-up) => everything it accepted before was consumed.
+  # a settled turn ends a hold; an errored one keeps it (the auto-resume releases it)
   def on_turn_done(ev, st) do
-    # an errored turn keeps a hold (the auto-resume releases it); a good one settles it
-    st = %{st | seq: st.seq + 1}
     st = if get_in(ev, ["turn", "outcome"]) == "errored", do: st, else: Outbox.release(st)
-    st = Outbox.arm(st)
-    seq = st.seq
-    me = self()
-
-    case st.o[:idle] do
-      nil ->
-        {:noreply, Outbox.confirm_accepted(st, seq)}
-
-      f ->
-        run_task(fn -> send(me, {:idle_at, seq, safe(fn -> cb(f, []) end) == true}) end)
-        {:noreply, st}
-    end
+    {:noreply, Outbox.arm(st)}
   end
 
-  # a failed manager turn: what it accepted goes back to the queue, but is HELD (not re-sent at once).
-  # It leaves with the auto-resume (one turn: the resume line plus the batch), with the next turn
-  # anything else starts, or when the manager settles. Re-sending at once doubled the manager's
-  # turns and, on a persistent error, looped every retry_ms past the auto-resume backoff.
-  def on_turn_failed(st),
-    do:
-      {:noreply,
-       st |> Outbox.unsend_accepted() |> Outbox.mark_failed_in_flight() |> Outbox.hold() |> save() |> Outbox.arm()}
-
-  def on_session_errored(st),
-    do: {:noreply, st |> Outbox.unsend_accepted() |> Outbox.retry()}
+  # a failed manager turn: what is still pending is HELD (not sent at once). It leaves with the auto-resume (one
+  # turn: the resume line plus the batch), with the next turn anything else starts, or when the manager settles.
+  # Sending at once doubled the manager's turns and, on a persistent error, looped past the auto-resume backoff.
+  def on_turn_failed(st), do: {:noreply, st |> Outbox.hold() |> save() |> Outbox.arm()}
 
   # obligations from the topic's committed events (TS root.ts writers): messages owed an answer,
   # answers sent, waiting_on, sessions that ended

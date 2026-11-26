@@ -154,19 +154,22 @@ defmodule Polianka.Root.WakeTest do
     GenServer.stop(s)
   end
 
-  test "a failed manager turn holds its accepted batch: no instant re-send, it rides with the auto-resume in one turn",
+  test "a failed manager turn holds what is pending: no instant send, it rides with the auto-resume in one turn",
        %{dir: dir} do
     s = start(dir, auto_resume: %{"delays_s" => [0.2]}, group_wait_ms: 0)
     :ok = Server.line(s, "l1", "build failed on main", true)
     assert_receive {:delivered, "mgr", first, "follow_up"}, 2_000
     assert first =~ "build failed on main"
     send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
+    _ = :sys.get_state(s)
+    :ok = Server.line(s, "l2", "deploy failed too", true)
     refute_receive {:delivered, "mgr", _, _}, 400
     assert Server.held?(:sys.get_state(s))
     Server.turn_ended(s, "mgr", %{"outcome" => "errored", "error" => "ECONNRESET"})
     assert_receive {:delivered, "mgr", again, "follow_up"}, 2_000
     assert again =~ "Resume your task"
-    assert again =~ "build failed on main"
+    assert again =~ "deploy failed too"
+    refute again =~ "build failed on main"
     refute_receive {:delivered, "mgr", _, _}, 300
     refute Server.held?(:sys.get_state(s))
     GenServer.stop(s)
@@ -177,35 +180,12 @@ defmodule Polianka.Root.WakeTest do
     :ok = Server.line(s, "l1", "deploy failed", true)
     assert_receive {:delivered, "mgr", _, _}, 2_000
     send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
+    _ = :sys.get_state(s)
+    :ok = Server.line(s, "l2", "rollback failed", true)
     refute_receive {:delivered, "mgr", _, _}, 300
     :ok = Server.turn_started(s, "mgr")
     assert_receive {:delivered, "mgr", again, _}, 2_000
-    assert again =~ "deploy failed"
-    GenServer.stop(s)
-  end
-
-  test "a turn that fails while its batch is still being sent holds that batch", %{dir: dir} do
-    me = self()
-    # each send blocks until the test releases it, so the turn failure can land while the first send runs
-    deliver = fn sid, text, how ->
-      send(me, {:delivered, sid, text, how, self()})
-
-      receive do
-        :go -> :ok
-      end
-    end
-
-    s = start(dir, group_wait_ms: 0, deliver: deliver)
-    :ok = Server.line(s, "l1", "deploy failed", true)
-    assert_receive {:delivered, "mgr", _, _, first}, 2_000
-    send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
-    _ = :sys.get_state(s)
-    send(first, :go)
-    refute_receive {:delivered, "mgr", _, _, _}, 300
-    :ok = Server.turn_started(s, "mgr")
-    assert_receive {:delivered, "mgr", again, _, second}, 2_000
-    assert again =~ "deploy failed"
-    send(second, :go)
+    assert again =~ "rollback failed"
     GenServer.stop(s)
   end
 end

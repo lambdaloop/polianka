@@ -216,11 +216,8 @@ defmodule Polianka.Edge.Runtime.Roots do
     # MFA callbacks, not closures: the root outlives hot loads of this module
     deliver = {Polianka.Edge.Runtime.Roots, :root_deliver, [m]}
     sid = s["id"]
-    # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
-    watch = [
-      subscribe: {Polianka.Edge.Runtime.Roots, :root_subscribe, [m]},
-      idle: {Polianka.Edge.Runtime.Roots, :root_idle, [m, sid]}
-    ]
+    # the root watches the manager session: its turn events hold and release the pending batch
+    watch = [subscribe: {Polianka.Edge.Runtime.Roots, :root_subscribe, [m]}]
 
     repo = host_repo(st, s)
     me = self()
@@ -418,8 +415,6 @@ defmodule Polianka.Edge.Runtime.Roots do
   def root_rows_for(topic, table, _sid), do: topic_rows(topic, table)
   @doc false
   def root_subscribe(m, id), do: subscribe_session(m, id)
-  @doc false
-  def root_idle(m, sid), do: idle?(m, sid)
 
   # the topic's host libraries (actions, watches, jobs feeds) under their own per-topic
   # supervisor, linked like the root; a crash there never touches the root or sessions

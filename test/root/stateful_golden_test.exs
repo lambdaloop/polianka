@@ -55,7 +55,7 @@ defmodule Polianka.Root.StatefulGoldenTest do
     @inp["queue"]
     |> Enum.zip(@exp["queue"])
     |> Enum.each(fn {sc, exp} ->
-      q0 = MgrQueue.new(group_wait_ms: sc["group_wait_ms"]) |> MgrQueue.start()
+      q0 = MgrQueue.new(group_wait_ms: sc["group_wait_ms"])
       acc0 = %{q: q0, now: sc["start"], ready: true, sent: []}
 
       {trace, _} =

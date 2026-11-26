@@ -101,15 +101,12 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "an item is delivered to the manager as one digest and confirmed", %{dir: dir} do
+  test "an item is delivered to the manager as one digest, and its batch ends with the command", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
     assert text =~ "[polianka] a needs the manager"
     assert text =~ ~r/\[mq_batch mq_[0-9a-f]+\]$/
-    # accepted, not consumed yet: still in flight
-    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
-    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s)
   end
@@ -132,7 +129,7 @@ defmodule Polianka.Root.ServerTest do
     def start, do: spawn(fn -> Process.sleep(:infinity) end)
   end
 
-  test "session crash after accept: the batch is not sent again (the session keeps it), a turn confirms it", %{dir: dir} do
+  test "session crash after the send: the batch is not sent again, the command ended it", %{dir: dir} do
     me = self()
 
     sub = fn "mgr" ->
@@ -141,52 +138,29 @@ defmodule Polianka.Root.ServerTest do
       {:ok, p}
     end
 
-    s = start(dir, deliver: deliver_to(me), subscribe: sub, retry_ms: 50, idle: fn -> true end)
+    s = start(dir, deliver: deliver_to(me), subscribe: sub, retry_ms: 50)
     assert_receive {:subscribed, p1}, 2_000
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", t1, _}, 2_000
     assert t1 =~ "a blocked"
-    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     send(s, :sweep)
     refute_receive {:delivered, _, _, _}, 200
     Process.exit(p1, :kill)
-    # D3: the accepted batch is in the session's own saved queue, so it is not delivered a second time
     refute_receive {:delivered, _, _, _}, 400
     assert_receive {:subscribed, _p2}, 2_000
-    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
-    send(s, :sweep)
-    refute_receive {:delivered, _, _, _}, 200
-    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
-    eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     send(s, :sweep)
     refute_receive {:delivered, _, _, _}, 300
     GenServer.stop(s)
   end
 
-  test "a turn that ends while follow-ups are still queued does not confirm", %{dir: dir} do
-    idle = :atomics.new(1, [])
-    s = start(dir, deliver: deliver_to(self()), idle: fn -> :atomics.get(idle, 1) == 1 end)
-    :ok = Server.enqueue(s, item("a"))
-    assert_receive {:delivered, _, _, _}, 2_000
-    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
-    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
-    Process.sleep(150)
-    assert [_] = saved(dir)["inflight"]
-    :atomics.put(idle, 1, 1)
-    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
-    eventually(fn -> saved(dir)["inflight"] == [] end)
-    GenServer.stop(s)
-  end
-
-  test "turn_failed (daemon restarted) re-sends what was accepted once the hold expires", %{dir: dir} do
+  test "a failed manager turn does not send a delivered batch again", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()), retry_ms: 50, hold_ms: 150)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, _, _, _}, 2_000
-    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    eventually(fn -> saved(dir)["inflight"] == [] end)
     send(s, {:session_event, "mgr", %{"ev" => "turn_failed", "reason" => "daemon restarted"}})
-    assert_receive {:delivered, _, t, _}, 2_000
-    assert t =~ "a blocked"
-    refute_receive {:delivered, _, _, _}, 300
+    refute_receive {:delivered, _, _, _}, 500
     GenServer.stop(s)
   end
 
@@ -197,7 +171,9 @@ defmodule Polianka.Root.ServerTest do
     assert_receive {:EXIT, ^pid, _}, 2_000
   end
 
-  test "killed mid-queue: the unconfirmed batch is re-sent exactly once after restart", %{dir: dir} do
+  test "killed mid-queue: the batch the command queue had not finished is re-sent exactly once after restart", %{
+    dir: dir
+  } do
     me = self()
     # first incarnation: the delivery hangs (pi never consumed it), then the server is killed
     hang = fn sid, text, _ ->
@@ -226,8 +202,6 @@ defmodule Polianka.Root.ServerTest do
     end
 
     refute_receive {:delivered, _, _, _}, 300
-    eventually(fn -> saved(dir)["inflight"] != [] and Enum.all?(saved(dir)["inflight"], & &1["accepted"]) end)
-    send(s2, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s2)
 
@@ -257,7 +231,7 @@ defmodule Polianka.Root.ServerTest do
       end
     end
 
-    s = start(dir, deliver: flaky, deliver_ms: 100, retry_ms: 50, confirm_on_send: true)
+    s = start(dir, deliver: flaky, deliver_ms: 100, retry_ms: 50)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", _, _}, 3_000
     assert :counters.get(n, 1) == 3
