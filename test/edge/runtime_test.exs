@@ -3995,6 +3995,61 @@ defmodule Polianka.Edge.RuntimeTest do
       assert peak in 2..4, "root starts overlapped #{peak} at a time"
     end
 
+    test "boot: 3 topics with a root and 2 children each, every root starts before its topic's children", c do
+      me = self()
+
+      start_root = fn opts ->
+        send(me, {:order, {:root, opts[:topic]}})
+        {:ok, spawn(fn -> Process.sleep(:infinity) end)}
+      end
+
+      start_child = fn o ->
+        send(me, {:order, {:child, o[:id]}})
+        send(me, {:start, o})
+        {:ok, self()}
+      end
+
+      rows =
+        for n <- 1..3, {kind, id} <- [{"manager", "m#{n}"}, {"worker", "w#{n}a"}, {"worker", "w#{n}b"}] do
+          %{
+            "session" => id,
+            "topic" => "ot#{n}",
+            "role" => kind,
+            "name" => kind,
+            "status" => "live",
+            "cwd" => c.root,
+            "adopted" => false
+          }
+        end
+
+      {_, rt} =
+        start(c,
+          legacy: rows,
+          root_start: start_root,
+          start: start_child,
+          hosts: false,
+          boot_opts: [every_ms: 1, batch: 12]
+        )
+
+      order =
+        for _ <- 1..12 do
+          assert_receive {:order, e}, 10_000
+          e
+        end
+
+      for n <- 1..3, do: assert(is_pid(TopicEdge.whereis(rt, "ot#{n}")))
+
+      for n <- 1..3 do
+        root_at = Enum.find_index(order, &(&1 == {:root, "ot#{n}"}))
+        assert root_at, "no root for ot#{n}"
+
+        for w <- ["w#{n}a", "w#{n}b"] do
+          assert root_at < Enum.find_index(order, &(&1 == {:child, w})),
+                 "root of ot#{n} started after #{w}: #{inspect(order)}"
+        end
+      end
+    end
+
     @tag :bench
     test "load: 30 sessions in 6 topics, 5 commands each, concurrent, p99 under 200 ms", c do
       {_, rt} = start(c)
