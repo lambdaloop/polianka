@@ -210,10 +210,13 @@ defmodule Polianka.JobsTest do
                                    on_rows: {__MODULE__, :got_rows, [self()]}})
     Jobs.resync(pid)
     assert_receive {:on_rows, n} when n >= 1
-    # old state shape: no :resolve key; the feed for the node is not up yet, then it is
-    :sys.replace_state(pid, &Map.delete(&1, :resolve))
+    # old state shape: no :resolve key (code_change marks it :learn); the feed for the node is not up yet, then it is
+    :ok = :sys.suspend(pid)
+    :sys.replace_state(pid, &(&1 |> Map.from_struct() |> Map.delete(:resolve)))
+    :ok = :sys.change_code(pid, Jobs, 1, [])
+    :ok = :sys.resume(pid)
     Jobs.resync(pid)
-    refute Map.has_key?(:sys.get_state(pid), :resolve)
+    assert :sys.get_state(pid).resolve == :learn
     {:ok, _} = Registry.register(Polianka.Registry, {:jobs_feed, "s_LEG"}, nil)
     Jobs.resync(pid)
     assert {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, "s_LEG"]} = :sys.get_state(pid).resolve

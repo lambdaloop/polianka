@@ -19,7 +19,7 @@ Polianka.EventStore.BlobMirror vsn=2 fields=done,dst,every,src,task,vsn,waiters
 Polianka.EventStore.Watch vsn=2 fields=every,misses,store,timeout,wedged
 Polianka.ExportView vsn=1 fields=-
 Polianka.Jcode.Conn vsn=2 fields=-
-Polianka.Jobs vsn=1 fields=-
+Polianka.Jobs vsn=2 fields=emit,env,home,jobs,jsid,live,msg_seen,msg_sent,node,now,on_rows,prints,reconciled_at,resolve,resync_ms,tail_ms,tmp
 Polianka.Persist.Db vsn=1 fields=-
 Polianka.ReadTiming vsn=1 fields=-
 Polianka.Root.Server vsn=2 fields=export_t,file,flush_t,held,late_done,ledger,notices,o,obl,q,resume,resume_t,root_sid,seq,sub,sub_ref,tasks,timings,topic,view,vsn,wakes,watch,wr
