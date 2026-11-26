@@ -567,11 +567,11 @@ defmodule Polianka.Tools.Worktree do
       0
   end
 
-  # a fresh worktree has no dependencies: link them from the checkout and exclude the links
-  defp link_deps(repo, path) do
+  @doc "A fresh worktree has no dependencies: link them (and the repo's `env_links` config) from the checkout and exclude the links."
+  def link_deps(repo, path) do
     linked =
-      for rel <- @dep_links, src = Path.join(repo, rel), dst = Path.join(path, rel),
-          File.exists?(src), not File.exists?(dst), File.dir?(Path.dirname(dst)),
+      for rel <- @dep_links ++ List.wrap(Polianka.Config.repo(repo, :env_links)), is_binary(rel), Path.type(rel) == :relative, ".." not in Path.split(rel),
+          src = Path.join(repo, rel), dst = Path.join(path, rel), File.exists?(src), not File.exists?(dst), File.dir?(Path.dirname(dst)),
           File.ln_s(src, dst) == :ok, do: rel
 
     exclude_links(repo, linked)
