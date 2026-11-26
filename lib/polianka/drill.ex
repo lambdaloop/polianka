@@ -6,8 +6,11 @@ defmodule Polianka.Drill do
     1. take the newest copy that decompresses (a bad one is reported and skipped),
     2. `PRAGMA quick_check`, count its events,
     3. replay the segment rows after the copy's max rowid into the scratch db,
-    4. parity on up to 3 topics (the busiest in the copy): event count and last seq up to the restored
-       max rowid equal the live store's (`live` is `fn sql, params -> {:ok, rows} | {:error, e} end`),
+    4. parity on up to 3 topics (the busiest in the copy) and over the whole store: event count and last seq
+       (whole store: also the sum of rowids and seqs) up to the restored max rowid equal the live store's
+       (`live` is `fn sql, params -> {:ok, rows} | {:error, e} end`). Types in `Protocol.Supersedes` are left
+       out of both sides: storage compaction deletes old rows of those from the live store, an older copy still
+       has them. The restored copy must hold at least as many of them as live,
     5. every blob the restored `blobs` table names exists in the mirror (`<mirror>/<ab>/<rest>`).
 
   The result is a map with `ok`, the figures and `problems`. The server runs it weekly and records
@@ -16,6 +19,7 @@ defmodule Polianka.Drill do
   use GenServer
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.{Backup, Segments, Sql}
+  alias Polianka.Protocol.Supersedes
   require Logger
 
   @week 7 * 86_400_000
@@ -118,16 +122,41 @@ defmodule Polianka.Drill do
 
   defp parity(db, live, top, p) do
     {:ok, rows} = Sql.all(db, "SELECT topic FROM events GROUP BY topic ORDER BY count(*) DESC LIMIT 3")
-    q = "SELECT count(*), coalesce(max(seq), 0) FROM events WHERE topic = ?1 AND rowid <= ?2"
+    keep = "type NOT IN (#{Enum.map_join(Supersedes.types(), ",", &"'#{&1}'")})"
+    q = "SELECT count(*), coalesce(max(seq), 0) FROM events WHERE topic = ?1 AND rowid <= ?2 AND #{keep}"
+    {per_topic, p} =
+      Enum.map_reduce(rows, p, fn [t], p ->
+        {:ok, [[c, s]] = mine} = Sql.all(db, q, [t, top])
 
-    Enum.map_reduce(rows, p, fn [t], p ->
-      {:ok, [[c, s]]} = Sql.all(db, q, [t, top])
+        case live.(q, [t, top]) do
+          {:ok, ^mine} -> {%{topic: t, events: c, last_seq: s, match: true}, p}
+          other -> {%{topic: t, events: c, last_seq: s, match: false}, ["parity differs on #{t}: restored #{c}/#{s}, live #{inspect(other)}" | p]}
+        end
+      end)
 
-      case live.(q, [t, top]) do
-        {:ok, [[^c, ^s]]} -> {%{topic: t, events: c, last_seq: s, match: true}, p}
-        other -> {%{topic: t, events: c, last_seq: s, match: false}, ["parity differs on #{t}: restored #{c}/#{s}, live #{inspect(other)}" | p]}
+    {all, p} = digest(db, live, keep, top, p)
+    {per_topic ++ all, p}
+  end
+
+  defp digest(db, live, keep, top, p) do
+    q = "SELECT count(*), coalesce(sum(rowid), 0), coalesce(sum(seq), 0) FROM events WHERE rowid <= ?1 AND #{keep}"
+    sup = "SELECT count(*) FROM events WHERE rowid <= ?1 AND NOT (#{keep})"
+    {:ok, [[c, r, s]] = mine} = Sql.all(db, q, [top])
+    {:ok, [[sc]]} = Sql.all(db, sup, [top])
+
+    {match, p} =
+      case live.(q, [top]) do
+        {:ok, ^mine} -> {true, p}
+        other -> {false, ["digest differs: restored #{c}/#{r}/#{s}, live #{inspect(other)}" | p]}
       end
-    end)
+
+    {sup_ok, p} =
+      case live.(sup, [top]) do
+        {:ok, [[n]]} when n <= sc -> {true, p}
+        other -> {false, ["live holds more superseded rows than the restore (#{sc}): #{inspect(other)}" | p]}
+      end
+
+    {[%{topic: "*", events: c, rowid_sum: r, seq_sum: s, superseded: sc, match: match and sup_ok}], p}
   end
 
   defp blobs(_db, nil), do: {[], 0}
