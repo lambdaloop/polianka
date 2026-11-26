@@ -1,15 +1,13 @@
 defmodule PoliankaWeb.Folded do
   @moduledoc """
   Pages reload table-derived state on `{:folded, seq, tables, keys}` (announced by Topic.TableSync) instead of
-  on every `{:events, _}`, when the topic's read tables are live (flags :read_tables and :ets_reads).
+  on every `{:events, _}`, when the topic's read tables are ready (its Topic.Server has restored).
   Events-based parts (feed, transcript) stay on `{:events, _}`.
   """
-  alias Polianka.Flags
   alias Polianka.Topic.Tables
 
   @doc "True when this topic's pages should be driven by `{:folded, ...}`."
-  def live?(tid) when is_binary(tid),
-    do: Flags.on?(tid, :read_tables) and Flags.on?(tid, :ets_reads) and Tables.ready?(tid)
+  def live?(tid) when is_binary(tid), do: Tables.ready?(tid)
 
   def live?(_), do: false
 

@@ -1,10 +1,12 @@
 defmodule Polianka.Watches.Wake do
   @moduledoc """
   Pure parts of a watch wake (step 09): batch merge and cap, flush timing, the wake text, and the command that
-  carries a flushed batch into the command log.
+  carries a flushed batch into the command log. A wake is delivered only through `Polianka.Commands.Queue`.
   """
   @max_batch 50
   @max_batch_age 5
+  @attempt_ms 30_000
+  alias Polianka.Commands.Held
 
   @doc "Merge `new` into a batch's items: unique by key, newest `@max_batch` kept."
   def merge(items, new, key), do: Enum.uniq_by(items ++ new, key) |> Enum.take(-@max_batch)
@@ -28,31 +30,16 @@ defmodule Polianka.Watches.Wake do
   @doc "Command id of a batch: `wake:<key>` (the idem key), the same batch always maps to the same id."
   def command_id(items) do
     k = items |> Enum.map(&inspect(Map.get(&1, :wid) || {&1.id, &1.kind, &1[:at]})) |> Enum.sort() |> Enum.join(",")
-    "wake:" <> Base.encode16(:crypto.hash(:sha256, k), case: :lower) |> binary_part(0, 21)
+    "wake:" <> hash(k) |> binary_part(0, 21)
   end
+
+  defp hash(k), do: Base.encode16(:crypto.hash(:sha256, k), case: :lower)
 
   @doc "`{command, queue item}` for a flushed batch (`parts` is `{text, details, steer?}`)."
   def build(cfg, owner, items, {text, details, steer}, reply_to) do
-    cmd = command(owner, text, details, steer, command_id(items))
-    {cmd, item(cmd, cfg.wake, reply_to)}
-  end
-
-  @doc "The task body of a direct wake: runs the callback with a timeout and reports `{:wake_done, wid, res}` to the hub."
-  def runner(%{wake: wake, owner: owner, text: text, details: details, steer: steer, tmo: tmo, hub: hub, wid: wid}) do
-    fn ->
-      # trap exits so a crashing wake (linked task) becomes a result we can report, never a silent loss
-      Process.flag(:trap_exit, true)
-      t = Task.async(fn -> wake.(owner, text, details, if(steer, do: :steer, else: :followUp)) end)
-
-      res =
-        case Task.yield(t, tmo) || Task.shutdown(t, :brutal_kill) do
-          {:ok, r} -> r
-          {:exit, why} -> {:error, why}
-          nil -> {:error, :timeout}
-        end
-
-      send(hub, {:wake_done, wid, res})
-    end
+    id = command_id(items)
+    cmd = command(owner, text, Map.put(details, "cmd_id", id), steer, id)
+    {cmd, item(cmd, cfg.wake, reply_to, Map.get(cfg, :wake_timeout_ms, @attempt_ms))}
   end
 
   @doc "The send command for an owner."
@@ -62,19 +49,49 @@ defmodule Polianka.Watches.Wake do
       "created_at" => DateTime.to_iso8601(DateTime.utc_now())}
   end
 
-  @doc "The queue item: `send` runs the wake callback and maps its answer to the command log's result shape."
-  def item(cmd, wake, reply_to) do
+  @doc """
+  The queue item: `send` runs the wake callback and maps its answer to the command log's result shape. An away
+  owner (`:pending_resume`) is `{:error, :held}`: the queue parks the wake until `Queue.release/2`. Any other
+  failure is a transient `errored` (a wake is `patient`: retried until its 24 h deadline). `merge` joins several
+  parked follow-up wakes of one owner into one message.
+  """
+  def item(cmd, wake, reply_to, attempt_ms \\ @attempt_ms) do
     mode = if(cmd["class"] == "steer", do: :steer, else: :followUp)
     %{"text" => text, "details" => details} = cmd["args"]
 
     send = fn ->
-      case wake.(cmd["target"], text, details, mode) do
-        r when r in [:delivered, :queued, :ok] -> {:ok, %{"accepted" => true}}
-        :pending_resume -> {:error, "busy: owner not live"}
-        other -> {:error, other}
+      try do
+        case wake.(cmd["target"], text, details, mode) do
+          r when r in [:delivered, :queued, :ok] -> {:ok, %{"accepted" => true}}
+          :pending_resume -> {:error, :held}
+          other -> {:error, "errored: " <> inspect(other, limit: 5, printable_limit: 200)}
+        end
+      catch
+        kind, why -> {:error, "errored: " <> String.slice(Exception.format(kind, why), 0, 200)}
       end
     end
 
-    %{id: cmd["id"], cmd: cmd, frame: nil, send: send, reply_to: reply_to}
+    %{
+      id: cmd["id"],
+      cmd: cmd,
+      frame: nil,
+      send: send,
+      reply_to: reply_to,
+      patient: true,
+      keep: true,
+      attempt_ms: attempt_ms,
+      merge: &merge_items(wake, &1, attempt_ms)
+    }
+  end
+
+  @doc "One follow-up wake item for parked wake items of one owner (texts joined, members answered under their own ids)."
+  def merge_items(wake, [first | _] = items, attempt_ms) do
+    args = Enum.map(items, & &1.cmd["args"])
+    members = Enum.flat_map(items, &Held.members/1)
+    id = "wakes:" <> hash(members |> Enum.map(& &1.id) |> Enum.sort() |> Enum.join(","))
+    pick = fn k -> Enum.flat_map(args, &(&1["details"][k] || [])) end
+    details = %{"watches" => pick.("watches"), "kinds" => pick.("kinds"), "cmd_id" => id, "cmd_ids" => Enum.map(members, & &1.id)}
+    cmd = command(first.cmd["target"], Enum.map_join(args, "\n\n", & &1["text"]), details, false, id)
+    Map.put(item(cmd, wake, first.reply_to, attempt_ms), :members, members)
   end
 end

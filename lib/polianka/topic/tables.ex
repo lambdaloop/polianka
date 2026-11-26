@@ -5,10 +5,13 @@ defmodule Polianka.Topic.Tables do
   grows with topics, not with topics x 40 tables. `Polianka.Topic.TableSync` (inside Topic.Server) writes; every
   reader is a plain `:ets` call, no process hop.
 
-  This process owns the tables and the meta table `:polianka_topic_tables`, so a Topic.Server crash leaves the rows
-  readable (stale by at most the events it had not folded yet, `seq/1` says which). It is never in the read path: only
-  `ensure/1` (once per topic) calls it. A table is `ready?/1` once a full snapshot was written; readers fall back to the
-  Topic.Server path until then. Meta rows: `{{:tab, topic}, tid}`, `{{:seq, topic}, n}`, `{{:ready, topic}, bool}`.
+  The rows are the projection: `Polianka.Projection.Store` is a handle on this table, the reducers read it and
+  Topic.Server commits each folded event to it (`write/3`). This process owns the tables and the meta table
+  `:polianka_topic_tables`, so a Topic.Server crash leaves the rows readable (stale by at most the events it had not
+  folded yet, `seq/1` says which). It is never in the read path: only `ensure/1` (once per topic) calls it. A table
+  is `ready?/1` once Topic.Server finished restoring it (`reset/1`, `load/2`, `ready/2`); a reader that finds it not
+  ready waits for the server (`Polianka.Topic.rows/2`). Meta rows: `{{:tab, topic}, tid}`, `{{:seq, topic}, n}`,
+  `{{:ready, topic}, bool}`.
   """
   use GenServer
 
@@ -17,13 +20,31 @@ defmodule Polianka.Topic.Tables do
   @slim_tables ["sessions"]
   @call_timeout 5_000
 
-  def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  # A standalone owner (see start_owner/0) gives way to the supervised one: its tables die with it and the
+  # topic servers that watch it (watch/0) stop and restore on the new tables.
+  def start_link(_) do
+    with pid when is_pid(pid) <- Process.whereis(__MODULE__), do: stop_standalone(pid)
+    GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  end
+
+  defp stop_standalone(pid) do
+    GenServer.stop(pid, :normal, 5_000)
+  catch
+    :exit, _ -> :ok
+  end
 
   @impl true
   def init(_) do
     if :ets.whereis(@meta) == :undefined, do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true])
     {:ok, nil}
   end
+
+  @doc """
+  Monitor the owner. The tables are the topics' projections and die with it, so a Topic.Server that watches
+  gets `{:DOWN, ref, ...}` when its handle goes stale (it stops and restores from checkpoint + store).
+  Returns the monitor ref (an immediate DOWN when the owner is already gone).
+  """
+  def watch, do: Process.monitor(Process.whereis(__MODULE__) || spawn(fn -> :ok end))
 
   @impl true
   def handle_call({:create, topic}, _from, st) do
@@ -71,8 +92,13 @@ defmodule Polianka.Topic.Tables do
     :exit, reason -> raise "topic tables unavailable: #{inspect(reason)}"
   end
 
+  # hot-loaded node: a child of the core supervisor. Without a core (a node that only runs topics) the owner is
+  # started on its own, unlinked, so it outlives the process that happened to need it first.
   defp start_owner do
-    Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})
+    case Process.whereis(Polianka.Core.Supervisor) do
+      nil -> GenServer.start(__MODULE__, nil, name: __MODULE__)
+      _ -> Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})
+    end
   catch
     :exit, _ -> :ignore
   end
@@ -81,13 +107,30 @@ defmodule Polianka.Topic.Tables do
 
   @doc "Replace every row with `rows` (`[{table, key, row}]`) and mark the topic ready at `seq`."
   def rebuild(topic, rows, seq) do
-    tid = ensure(topic)
-    :ets.insert(@meta, {{:ready, topic}, false})
-    :ets.delete_all_objects(tid)
-    :ets.insert(tid, Enum.flat_map(rows, &entries/1))
-    :ets.insert(@meta, [{{:seq, topic}, seq}, {{:ready, topic}, true}])
-    :ok
+    tid = reset(topic)
+    load(topic, rows)
+    ready(topic, seq)
+    tid
   end
+
+  @doc "Start a (re)store: the table of `topic` (created on first use), emptied and not ready. Returns the table."
+  def reset(topic) do
+    tid = ensure(topic)
+    :ets.insert(@meta, [{{:ready, topic}, false}, {{:seq, topic}, 0}])
+    :ets.delete_all_objects(tid)
+    tid
+  end
+
+  @doc "Insert `rows` (`[{table, key, row}]`) without touching ready/seq (checkpoint import)."
+  def load(topic, rows) do
+    case tab(topic) do
+      nil -> :miss
+      tid -> rows |> Stream.chunk_every(2_000) |> Enum.each(fn chunk -> :ets.insert(tid, Enum.flat_map(chunk, &entries/1)) end)
+    end
+  end
+
+  @doc "Mark `topic` ready at `seq`: the restore is complete."
+  def ready(topic, seq), do: :ets.insert(@meta, [{{:seq, topic}, seq}, {{:ready, topic}, true}])
 
   @doc "Mark `topic` not ready (a Topic.Server restart: readers fall back until the next snapshot)."
   def unready(topic), do: if(tab(topic), do: :ets.insert(@meta, {{:ready, topic}, false}), else: :ok)
@@ -106,7 +149,8 @@ defmodule Polianka.Topic.Tables do
   end
 
   defp entries({t, k, row}) do
-    base = [{{t, k}, row}]
+    # `_rowid` is only the key of ledger_status_log while a reducer builds the row
+    base = [{{t, k}, Map.delete(row, "_rowid")}]
     if t in @slim_tables, do: [{{{:slim, t}, k}, slim(row)} | base], else: base
   end
 

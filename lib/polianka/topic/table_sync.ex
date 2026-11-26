@@ -1,75 +1,54 @@
 defmodule Polianka.Topic.TableSync do
   @moduledoc """
-  Topic.Server's side of the read tables (`Polianka.Topic.Tables`): folds an event and writes the rows it changed.
-  Behind the per-topic flag `:read_tables` (default off). The table is a shadow of the projection map: readers keep
-  using the map until `:ets_reads` is on. A failure here is counted and marks the tables not ready, it never fails the fold.
+  Topic.Server's side of the read tables (`Polianka.Topic.Tables`): folds an event over the projection and commits the
+  rows it changed. The tables are the projection's storage (`Polianka.Projection.Store`): the reducers write into the
+  state's overlay, `fold/2` commits the overlay to ETS in one write, bumps the table sequence and announces
+  `{:folded, seq, tables, keys}` on "topic:<tid>" so LiveViews reload only what the changed tables feed.
+
+  A state whose `tables` is a plain map (the global `Core.ToolHandler` projection, unit tests) is folded with
+  `Projection.apply/2` and written nowhere.
   """
-  alias Polianka.{Counters, Flags, Projection}
-  alias Polianka.Projection.{Changes, Db}
+  alias Polianka.{Counters, Projection}
+  alias Polianka.Projection.{Changes, Db, Store}
   alias Polianka.Topic.Tables
 
   @full_every 100
 
-  @doc "Is the shadow on for this Topic.Server state?"
-  def enabled?(%{topic: topic, proj_mod: Projection}), do: Flags.on?(topic, :read_tables)
-  def enabled?(_), do: false
-
-  @doc "Fold `ev` into `st.proj` and keep the tables in step. Returns the new projection."
+  @doc "Fold `ev` into `st.proj` and commit the rows it changed. Returns the new projection."
   def fold(st, ev) do
-    if enabled?(st) do
+    if Db.store?(st.proj) do
       {proj, changes} = Changes.apply_with_changes(st.proj, ev)
       seq = max(st.seq, ev["seq"] || st.seq)
-      sync(st.topic, proj, changes, seq)
+      commit(st.topic, proj, changes, seq)
       if rem(seq, @full_every) == 0, do: full_parity(st.topic, proj)
-      proj
+      Projection.clear_overlay(proj)
     else
       st.proj_mod.apply(st.proj, ev)
     end
   end
 
-  @doc """
-  Reader side (`Topic.rows/slim_rows/row`): with the per-topic flag `:ets_reads` on and the tables ready, the answer
-  comes from ETS without a call into Topic.Server. `:miss` means use the process (flag off, not ready, other table).
-  """
-  def read(topic, msg) do
-    if Flags.on?(topic, :ets_reads), do: lookup(topic, msg), else: :miss
-  end
-
-  defp lookup(topic, {:rows, t}), do: Tables.rows(topic, t)
-  defp lookup(topic, {:rows, t, :slim}), do: Tables.slim_rows(topic, t)
-  defp lookup(topic, {:row, t, k}), do: Tables.row(topic, t, k)
-  defp lookup(_, _), do: :miss
-
-  @doc "Topic.Server (re)started: readers fall back to the process until the next snapshot."
-  def restarted(%{topic: topic} = st) do
-    Tables.unready(topic)
-    st
-  end
-
-  @doc "After restore: write the first snapshot when the shadow is on."
-  def settled(st) do
-    if enabled?(st) and not Tables.ready?(st.topic), do: snapshot(st.topic, st.proj, st.seq)
-    st
-  end
-
-  defp sync(topic, proj, changes, seq) do
-    if Tables.ready?(topic) do
-      rows = for {t, k, op} <- changes, do: {t, k, if(op == :put, do: {:put, row(proj, t, k)}, else: :delete)}
-      Tables.write(topic, rows, seq)
-      announce(topic, seq, changes)
+  @doc "Commit whatever the overlay of `proj` holds (rows written outside a fold: the restore's message-status backfill)."
+  def flush(proj, topic) do
+    if Db.store?(proj) do
+      rows = for {t, m} <- proj.tables.ov, {k, r} <- m, do: {t, k, if(r == :del, do: :delete, else: {:put, r})}
+      if rows != [], do: Tables.write(topic, rows, Tables.seq(topic) || 0)
+      Projection.clear_overlay(proj)
     else
-      snapshot(topic, proj, seq)
+      proj
     end
-  rescue
-    e ->
-      Counters.crash(:table_sync, {topic, Exception.message(e)})
-      Tables.unready(topic)
+  end
+
+  # one ETS write per event: puts and deletes of every row the reducers touched (`changes` is deduplicated, so a row
+  # written twice by one event is read once from the overlay)
+  defp commit(topic, proj, changes, seq) do
+    rows = for {t, k, op} <- changes, do: {t, k, if(op == :put, do: {:put, Db.get(proj, t, k)}, else: :delete)}
+    Tables.write(topic, rows, seq)
+    announce(topic, seq, changes)
   end
 
   @max_keys 50
 
-  # `{:folded, seq, tables, keys}` on "topic:<tid>" (keys: `[{table, key}]`, or `:many` past #{@max_keys}); LiveViews
-  # reload only what the changed tables feed. `{:events, evs}` from Topic.Server stays for one release.
+  # `{:folded, seq, tables, keys}` (keys: `[{table, key}]`, or `:many` past #{@max_keys}).
   defp announce(_topic, _seq, []), do: :ok
 
   defp announce(topic, seq, changes) do
@@ -82,51 +61,53 @@ defmodule Polianka.Topic.TableSync do
     :ok
   end
 
-  defp snapshot(topic, proj, seq) do
-    Tables.rebuild(topic, Changes.snapshot(proj), seq)
-    msg = {:folded, seq, :all, :many}
-    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, msg)
-  rescue
-    e -> Counters.crash(:table_sync, {topic, Exception.message(e)})
+  @doc "After a restore: every reader of the topic reloads (`{:folded, seq, :all, :many}`)."
+  def announce_all(topic, seq) do
+    if Process.whereis(Polianka.PubSub),
+      do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, :all, :many})
+
+    :ok
   end
 
-  defp row(proj, t, k), do: proj |> Db.get(t, k) |> Map.delete("_rowid")
-
   @doc """
-  Compare the tables with the projection map for `table`: `:ok`, `:skip` (not ready) or `{:mismatch, keys}`.
-  Run on 1 read in 20 by `sample/2`; a mismatch is counted under `:tables_parity_mismatch`.
+  The incremental rollups and ingest against a full `Projection.finalize/1`: `:ok` or `{:mismatch, keys}` (the rows a
+  full finalize would still change in `table`). Run every #{@full_every}th fold, counted under `:tables_parity_mismatch`.
   """
-  def parity(topic, proj, table) do
-    case Tables.rows(topic, table) do
-      {:ok, got} ->
-        want = Projection.rows(proj, table)
-        if want == got, do: :ok, else: {:mismatch, diff_keys(want, got)}
+  def parity(proj, table) do
+    case proj |> Projection.finalize() |> Map.fetch!(:tables) do
+      %Store{ov: ov} when map_size(ov) > 0 ->
+        keys = for {k, r} <- Map.get(ov, table, %{}), Store.get(%{proj.tables | ov: %{}}, table, k) != r, do: k
+        if keys == [], do: :ok, else: {:mismatch, Enum.take(keys, 5)}
 
       _ ->
-        :skip
+        :ok
     end
   end
 
-  defp diff_keys(want, got), do: (want -- got ++ got -- want) |> Enum.map(&(&1["id"] || &1["topic"] || &1["node"])) |> Enum.uniq() |> Enum.take(5)
-
-  # every 100th fold: the incremental rollups/ingest against a full `Projection.finalize/1`
   defp full_parity(topic, proj) do
-    for t <- ~w(sessions topics topic_ingest), {:mismatch, keys} <- [parity(topic, proj, t)] do
+    for t <- ~w(sessions topics topic_ingest), {:mismatch, keys} <- [parity(proj, t)] do
       Counters.fallback(:tables_parity_mismatch, {topic, t, keys})
     end
 
     :ok
   end
 
-  @doc "1 in 20 table reads: check the tables against the map and count a mismatch."
-  def sample(st, table) do
-    if enabled?(st) and :rand.uniform(20) == 1 do
-      case parity(st.topic, st.proj, table) do
-        {:mismatch, keys} -> Counters.fallback(:tables_parity_mismatch, {st.topic, table, keys})
-        _ -> :ok
-      end
+  @doc false
+  # vsn 3 -> 4: the per-topic rows cache (a pdict ETS registered under {:topic_ets, topic}) is gone
+  def drop_rows_cache(topic) do
+    case Process.delete(:rows_cache) do
+      nil -> :ok
+      tab -> try(do: :ets.delete(tab), rescue: (ArgumentError -> :ok))
     end
 
-    :ok
+    Registry.unregister(Polianka.Registry, {:topic_ets, topic})
+  end
+
+  @doc false
+  # a map projection (checkpoint of vsn <= 3, hot-loaded state): finalize it, move its rows into the table
+  def import_map(topic, tid, proj_map) do
+    fin = Projection.finalize(proj_map)
+    Tables.load(topic, Changes.snapshot(fin))
+    %{Projection.new_store(tid) | aux: fin.aux, errors: fin.errors}
   end
 end

@@ -301,6 +301,27 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute render(lv) =~ "not confirmed"
   end
 
+  # I11 (spec 11): a live tool frame renders the row at once; the durable entry with the same id replaces it in place
+  test "a live tool frame shows the row at once and the durable entry replaces it, never duplicating", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    refute has_element?(lv, "details.entry.tool")
+
+    send(lv.pid, {:stream, "n1", %{"ev" => "tool_start", "call_id" => "lc1", "name" => "bash", "input" => %{"command" => "ls"}}})
+    _ = render(lv)
+    assert has_element?(lv, "details.entry.tool.running")
+    assert length(Regex.scan(~r/id="e-tc_lc1"/, render(lv))) == 1, "one row for the live call"
+
+    # the durable event lands: the stored row (numeric ord) carries the same entry id
+    tool = %{name: "bash", call_id: "lc1", args_summary: "ls"}
+    stored = %{entry_id: "tc:lc1", ord: 11, kind: "tool_call", text: "", tool: tool, body: %{tool: %{call_id: "lc1"}}}
+    :persistent_term.put({StubRead, :extra}, [stored])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    html = render(lv)
+    assert length(Regex.scan(~r/id="e-tc_lc1"/, html)) == 1, "the durable row replaced the live one in place"
+    assert length(Regex.scan(~r/<details[^>]*class="[^"]*entry tool/, html)) == 1
+  end
+
   test "sending the same text again: one bubble, the earlier identical row is not taken for it", %{conn: conn} do
     on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
     old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()

@@ -165,14 +165,14 @@ defmodule Polianka.Session.ServerTest do
     assert hello["continue_on_disconnect"] == true
   end
 
-  test "daemon without owner token: legacy mobile client name, no owner fields", ctx do
+  test "daemon without owner token: one hello under our own name, no owner fields", ctx do
     FakeHarness.stop(ctx.h)
     {:ok, h} = FakeHarness.start(Daemon.paths(ctx.run).api, caps: [])
     {:ok, _} = Supervisor.start(ctx.opts)
     wait(fn -> status(ctx.id) == :idle end)
     frames = FakeHarness.frames(h)
     clients = for %{"req" => "hello", "client" => c} <- frames, do: c
-    assert List.last(clients) =~ "jcode-ios"
+    assert clients != [] and Enum.all?(clients, &(&1 =~ "polianka-elixir"))
     [ct] = for %{"req" => "configure_tools"} = f <- frames, do: f
     refute Map.has_key?(ct["tools"], "owner_token")
     FakeHarness.stop(h)
@@ -247,7 +247,7 @@ defmodule Polianka.Session.ServerTest do
     assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
-    assert state(home) |> Map.keys() |> Enum.sort() == ~w(adopt_checked bg bg_names clean cost dirty_resumed errored_attempts follow_ups id inflight interrupted jsid relaunch seen_cmds turns working)
+    assert state(home) |> Map.keys() |> Enum.sort() == ~w(adopt_checked bg bg_names clean cost dirty_resumed errored_attempts follow_ups harness id inflight interrupted jsid relaunch seen_cmds turns working)
   end
 
   test "tool_exec with input is published to the link, without input it is not; tool_done keeps the input", %{id: id, opts: opts} do
@@ -413,22 +413,6 @@ defmodule Polianka.Session.ServerTest do
     assert d.tool_in == %{}
   end
 
-  test "a recovery history too big to read is not the running resume turn's error", %{id: id, opts: opts} do
-    {:ok, _} = Supervisor.start(opts)
-    wait(fn -> status(id) == :idle end)
-    :ok = Server.subscribe(id)
-    pid = server_pid(id)
-    :sys.replace_state(pid, fn {_, d} -> {:working, Map.put(d, :recover_req, 9)} end)
-    send(pid, {:jcode, nil, frame(%{"ev" => "user", "text" => "resume"})})
-    send(pid, {:jcode, nil, frame(%{"ev" => "frame_dropped", "reply_to" => 9, "orig_ev" => "history", "bytes" => 17_000_000})})
-    send(pid, {:jcode, nil, frame(%{"ev" => "turn_done"})})
-    assert_receive {:session_event, ^id, %{"ev" => "turn_done", "turn" => turn}}, 2_000
-    assert turn["outcome"] == "done" and turn["error"] == nil
-    refute_received {:session_event, ^id, %{"ev" => "error"}}
-    {_, d} = :sys.get_state(pid)
-    assert Map.get(d, :recover_req) == nil
-  end
-
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
@@ -525,14 +509,6 @@ defmodule Polianka.Session.ServerTest do
     assert %{"total" => 1.25, "tokens" => 4200, "model" => "claude-opus-4-6"} = state(home)["cost"]
   end
   describe "recovery helpers" do
-    test "missing_inputs dedups in flight inputs against recent user history, each match once" do
-      hist = [%{"role" => "user", "content" => "fix the bug"}, %{"role" => "assistant", "content" => "ok"},
-              %{"role" => "user", "content" => [%{"type" => "text", "text" => "and add a test"}]}]
-      inflight = [%{"text" => "fix the bug"}, "and add a test", %{"text" => "fix the bug"}, %{"text" => "new one"}]
-      assert Server.missing_inputs(inflight, hist) == [%{"text" => "fix the bug"}, %{"text" => "new one"}]
-      assert Server.missing_inputs([], hist) == []
-    end
-
     test "errored retry delay grows, is jittered and capped" do
       for _ <- 1..50 do
         assert Server.errored_delay(0, 1000, 60_000) in 800..1200

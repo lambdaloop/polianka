@@ -201,13 +201,15 @@ defmodule Polianka.Watches.HubTest do
     assert {:ok, %{"state" => "armed"}} = Task.await(check)
   end
 
-  test "a slow host wake does not block the hub or the watches" do
-    hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: fn _, _, _, _ -> Process.sleep(5_000); :delivered end, wake_timeout_ms: 100})
+  test "a slow host wake does not block the hub or the watches, the queue times it out and tries again" do
+    me = self()
+    wake = fn _, _, _, _ -> send(me, :wake_try); Process.sleep(5_000); :delivered end
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: wake, wake_timeout_ms: 100})
     {:ok, _, _} = reg(hub, spec("a"))
     Process.sleep(60)
     {t, {:ok, _, _}} = :timer.tc(fn -> reg(hub, spec("b", %{check: "q2"})) end)
     assert t < 1_000_000
-    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 1000
+    for _ <- 1..2, do: assert_receive(:wake_try, 3_000)
   end
 
   test "a crashed watch restarts from its last heartbeat, and is removed after repeated crashes" do
@@ -265,7 +267,7 @@ defmodule Polianka.Watches.HubTest do
     assert Runner.check_argv("ls", "/", []) == ["bash", "-lc", "ls"]
   end
 
-  test "a raising wake is retried, then held and redelivered on resume" do
+  test "a raising wake is retried by the queue until it delivers, with no held state" do
     me = self()
     {:ok, mode} = Agent.start_link(fn -> :raise end)
 
@@ -280,12 +282,12 @@ defmodule Polianka.Watches.HubTest do
     {:ok, _, _} = reg(hub, spec("j"))
     # generous: the first check and the retries are timer-driven and slow down under a full-suite load
     for _ <- 1..3, do: assert_receive(:wake_try, 10_000)
-    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 5_000
     refute_received {:wake, _, _, _, _}
+    refute_received {:emit, "watch.event", _, %{"kind" => "wake", "state" => "held"}, _}
     Agent.update(mode, fn _ -> :ok end)
-    Watches.owner_resumed(hub, "s1")
-    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 5_000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 10_000
     assert text =~ "DONE"
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered"}, _}, 5_000
   end
 
   test "killing the hub mid-wake still delivers exactly once" do

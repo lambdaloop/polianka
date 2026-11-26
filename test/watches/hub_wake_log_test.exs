@@ -47,7 +47,7 @@ defmodule Polianka.Watches.HubWakeLogTest do
     {:ok, n} = Agent.start_link(fn -> 0 end)
     wake = fn o, _, _, _ ->
       send(me, {:try, o})
-      if Agent.get_and_update(n, &{&1, &1 + 1}) < 2, do: :pending_resume, else: :delivered
+      if Agent.get_and_update(n, &{&1, &1 + 1}) < 2, do: {:error, :down}, else: :delivered
     end
 
     hub = start(t, wake)

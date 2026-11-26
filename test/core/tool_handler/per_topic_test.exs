@@ -3,6 +3,7 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
   # cross_topic_pin_test.exs (they must read across topics), plus the reply cache and the routing.
   use ExUnit.Case, async: false
   alias Polianka.Core.{Indexes, ToolHandler}
+  alias Polianka.Core.ToolHandler.Dispatch
   alias Polianka.EdgeLink.Core
   alias Polianka.{EventStore, Topic}
 
@@ -105,6 +106,26 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
     r2 = call(6, tb(), "ledger_append", %{"type" => "fact", "text" => text}, @rb)
     assert r2["ok"], inspect(r2)
     assert r2["details"]["duplicate"] == true
+  end
+
+  test "the shadow build on the topic's table-backed projection equals the reply (Dispatch smoke)" do
+    Application.put_env(:polianka, :tools_shadow, true)
+    on_exit(fn -> Application.delete_env(:polianka, :tools_shadow) end)
+    Polianka.Counters.ensure()
+    Polianka.Counters.reset()
+    assert call(9, ta(), "hub_spawn", %{"task" => "x", "name" => "kid"}, @ra)["ok"]
+    frame = %{"t" => "tool_req", "req_id" => req(10), "tool" => "hub_list", "args" => %{"scope" => "all"}, "session_id" => @ra, "cwd" => "/w", "topic" => ta()}
+    reply = ToolHandler.handle(frame, edge: "ws1")
+    assert reply["ok"], inspect(reply)
+    assert Dispatch.route(frame, []) == {:topic, ta()}
+
+    # the same tool built on Topic.projection_state (the Store handle) gives the same text and details
+    assert :ok = Dispatch.shadow(frame, [], reply)
+    # a tampered reply is counted, so the shadow did run and compare
+    assert :ok = Dispatch.shadow(frame, [], Map.put(reply, "text", "other"))
+    Polianka.TestWait.until(fn -> Polianka.Counters.count(:tools_shadow_mismatch) >= 1 end, 5_000)
+    Process.sleep(200)
+    assert Polianka.Counters.count(:tools_shadow_mismatch) == 1
   end
 
   test "hub_kill by a topic's root stops a session of another topic" do

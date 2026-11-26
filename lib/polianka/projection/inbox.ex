@@ -81,7 +81,7 @@ defmodule Polianka.Projection.Inbox do
     s = session_status(st, node)
 
     running =
-      if node, do: Enum.count(Db.all(st, "sessions"), &(&1["parent"] == node and &1["status"] == "working")), else: 0
+      if node, do: length(Db.where_eq(st, "sessions", %{"parent" => node, "status" => "working"})), else: 0
 
     name =
       case Db.get(st, "sessions", node) do
