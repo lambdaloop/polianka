@@ -17,12 +17,12 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.TopicSup => "supervisor of one TopicEdge: no state of its own, the child keeps its own",
     Polianka.Edge.Node => "supervisor of the node's processes: no state of its own",
     Polianka.Topic.Cell => "supervisor: no state to migrate, children keep their own",
-    Polianka.Edge.SessionTable => "ets owner: no state to migrate",
     Polianka.Egress.Policy => "plain struct held inside other states, not a process"
   }
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    Polianka.Edge.SessionTable => %{tab: :old_tab, db: nil, dirty: MapSet.new(), index?: false, ref: nil},
     Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
     Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
     Polianka.Edge.Runtime.JobsFeed => %{sid: "s1", jobs: nil},
