@@ -11,7 +11,7 @@ bare_rescue lib/polianka/edge/runtime/models.ex 1
 bare_rescue lib/polianka/edge/runtime/roots.ex 1
 bare_rescue lib/polianka/edge/runtime/stale.ex 1
 bare_rescue lib/polianka/edge/runtime/tmp_cleanup.ex 1
-bare_rescue lib/polianka/edge_link/client.ex 1
+bare_rescue lib/polianka/edge_link/client/cmds.ex 1
 bare_rescue lib/polianka/edge_link/core.ex 2
 bare_rescue lib/polianka/edge_link/native.ex 2
 bare_rescue lib/polianka/egress/conn.ex 1
