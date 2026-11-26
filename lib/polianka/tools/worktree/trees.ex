@@ -337,54 +337,54 @@ defmodule Polianka.Tools.Worktree.Trees do
     lock = Path.join(dev(ctx), ".land.lock")
     File.mkdir_p!(dev(ctx))
 
-    take = fn ->
-      case File.mkdir(lock) do
-        :ok ->
-          Polianka.Persist.write_plain(
-            Path.join(lock, "owner"),
-            "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"
-          )
-
-          true
-
-        _ ->
-          false
-      end
-    end
-
-    # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
-    wait = fn wait, left ->
-      if take.() do
-        :ok
-      else
-        age =
-          case File.stat(lock, time: :posix) do
-            {:ok, st} -> System.os_time(:second) - st.mtime
-            _ -> 0
-          end
-
-        if age > 600 or land_owner_dead?(lock) do
-          File.rm_rf(lock)
-          if take.(), do: :ok, else: :busy
-        else
-          if left <= 0,
-            do: :busy,
-            else:
-              (
-                Process.sleep(250)
-                wait.(wait, left - 250)
-              )
-        end
-      end
-    end
-
-    if wait.(wait, 180_000) == :busy,
+    if wait_lock(lock, 180_000) == :busy,
       do: Util.fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
 
     try do
       fun.()
     after
       File.rm_rf(lock)
+    end
+  end
+
+  defp take_lock(lock) do
+    case File.mkdir(lock) do
+      :ok ->
+        Polianka.Persist.write_plain(
+          Path.join(lock, "owner"),
+          "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"
+        )
+
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
+  defp wait_lock(lock, left) do
+    if take_lock(lock) do
+      :ok
+    else
+      age =
+        case File.stat(lock, time: :posix) do
+          {:ok, st} -> System.os_time(:second) - st.mtime
+          _ -> 0
+        end
+
+      if age > 600 or land_owner_dead?(lock) do
+        File.rm_rf(lock)
+        if take_lock(lock), do: :ok, else: :busy
+      else
+        if left <= 0,
+          do: :busy,
+          else:
+            (
+              Process.sleep(250)
+              wait_lock(lock, left - 250)
+            )
+      end
     end
   end
 

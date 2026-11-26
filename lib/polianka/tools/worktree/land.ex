@@ -35,25 +35,8 @@ defmodule Polianka.Tools.Worktree.Land do
           "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)"
         )
 
-    main =
-      Trees.main_branch(repo) ||
-        Util.fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
-
-    if git_on_branch?(repo, main),
-      do:
-        Util.fail(
-          "release_on_branch",
-          "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files."
-        )
-
-    dirty = Changes.dirty_files(w["path"])
-
-    if dirty != [],
-      do:
-        Util.fail(
-          "dirty",
-          "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again."
-        )
+    main = land_main(repo)
+    land_clean!(w, repo, main, name)
 
     # the rebase and the check run outside the land lock (land_loop takes it only to move the ref)
     {sha, before} = land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
@@ -73,6 +56,32 @@ defmodule Polianka.Tools.Worktree.Land do
     }
   end
 
+  defp land_main(repo) do
+    main =
+      Trees.main_branch(repo) ||
+        Util.fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
+
+    if git_on_branch?(repo, main),
+      do:
+        Util.fail(
+          "release_on_branch",
+          "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files."
+        )
+
+    main
+  end
+
+  defp land_clean!(w, _repo, _main, name) do
+    dirty = Changes.dirty_files(w["path"])
+
+    if dirty != [],
+      do:
+        Util.fail(
+          "dirty",
+          "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again."
+        )
+  end
+
   # rebase and check run in the tree, outside the land lock. The lock is taken only to move the ref, and only if
   # main is still where the rebase started; if main moved, the rebase and the check run again (three tries at most)
   defp land_loop(ctx, w, repo, main, {check, ck_timeout} = ck, attempt) do
@@ -83,19 +92,7 @@ defmodule Polianka.Tools.Worktree.Land do
       _ -> rebase_conflict(w, repo, main)
     end
 
-    if check do
-      case Util.run_check(check, w["path"], ck_timeout) do
-        :ok ->
-          :ok
-
-        {:error, why, out} ->
-          Util.fail(
-            "tests_failed",
-            "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\n#{Util.tail(out)}"
-          )
-      end
-    end
-
+    land_check(check, ck_timeout, w, main)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
     # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile
     moved =
@@ -119,6 +116,21 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
+  defp land_check(nil, _ck_timeout, _w, _main), do: nil
+
+  defp land_check(check, ck_timeout, w, main) do
+    case Util.run_check(check, w["path"], ck_timeout) do
+      :ok ->
+        :ok
+
+      {:error, why, out} ->
+        Util.fail(
+          "tests_failed",
+          "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\n#{Util.tail(out)}"
+        )
+    end
+  end
+
   # hub_worktree adopt: a new tree at the release checkout's HEAD that carries its uncommitted tracked diff
   # and its untracked, not-ignored files. It reads the release checkout only; nothing is reset there.
   @doc false
@@ -135,48 +147,8 @@ defmodule Polianka.Tools.Worktree.Land do
       end
 
     tracked = String.trim(diff) != ""
-
-    if tracked do
-      patch = Path.join(Trees.dev(ctx), "adopt-#{a.name}.patch")
-      File.mkdir_p!(Path.dirname(patch))
-      Polianka.Persist.write_plain!(patch, diff)
-
-      try do
-        case Git.code(path, ["apply", "--binary", patch], timeout: @long) do
-          {:ok, 0, _} ->
-            :ok
-
-          {_, _, out} ->
-            Util.fail("adopt_failed", "applying the diff of #{repo} to #{path} failed: #{Util.first_lines(out, 6)}")
-        end
-      after
-        File.rm(patch)
-      end
-    end
-
-    # the source set the build guard checks: untracked files under these paths only (not dev/ or var/, not nested trees)
-    untracked =
-      case Git.run(
-             repo,
-             [
-               "ls-files",
-               "-o",
-               "--exclude-standard",
-               "-z",
-               "--",
-               "lib",
-               "config",
-               "rel",
-               "mix.exs",
-               "mix.lock",
-               "native",
-               "priv"
-             ],
-             timeout: @long
-           ) do
-        {:ok, o} -> String.split(o, "\0", trim: true)
-        _ -> []
-      end
+    if tracked, do: adopt_apply(a, ctx, repo, path, diff)
+    untracked = adopt_untracked(repo)
 
     for f <- untracked do
       dst = Path.join(path, f)
@@ -185,6 +157,49 @@ defmodule Polianka.Tools.Worktree.Land do
     end
 
     %{w: w, tracked: tracked, untracked: untracked}
+  end
+
+  defp adopt_apply(a, ctx, repo, path, diff) do
+    patch = Path.join(Trees.dev(ctx), "adopt-#{a.name}.patch")
+    File.mkdir_p!(Path.dirname(patch))
+    Polianka.Persist.write_plain!(patch, diff)
+
+    try do
+      case Git.code(path, ["apply", "--binary", patch], timeout: @long) do
+        {:ok, 0, _} ->
+          :ok
+
+        {_, _, out} ->
+          Util.fail("adopt_failed", "applying the diff of #{repo} to #{path} failed: #{Util.first_lines(out, 6)}")
+      end
+    after
+      File.rm(patch)
+    end
+  end
+
+  # the source set the build guard checks: untracked files under these paths only (not dev/ or var/, not nested trees)
+  defp adopt_untracked(repo) do
+    case Git.run(
+           repo,
+           [
+             "ls-files",
+             "-o",
+             "--exclude-standard",
+             "-z",
+             "--",
+             "lib",
+             "config",
+             "rel",
+             "mix.exs",
+             "mix.lock",
+             "native",
+             "priv"
+           ],
+           timeout: @long
+         ) do
+      {:ok, o} -> String.split(o, "\0", trim: true)
+      _ -> []
+    end
   end
 
   # a rebase of a tree on main conflicted: name the files and the newest main commit since the fork that touches them

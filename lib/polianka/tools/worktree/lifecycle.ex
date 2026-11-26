@@ -32,33 +32,14 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     adopt = File.exists?(path) and tree_branch(path) == branch
     create_guard(ctx, name, repo, path, branch, adopt)
     b = a[:base] || default_base(repo)
-
-    base =
-      case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
-        {:ok, o} -> String.trim(o)
-        {:error, e} -> Util.fail("bad_base", "base #{b} is not a commit: #{Util.detail(e)}")
-      end
-
+    base = resolve_base(repo, b)
     base = if adopt, do: Trees.merge_base(repo, path, base), else: base
     based = Changes.based_on_tree(ctx, repo, b)
     File.mkdir_p!(Trees.wt_dir(repo))
     from_spare = if adopt, do: false, else: create_tree(ctx, repo, path, branch, base)
     created = DateTime.utc_now() |> DateTime.to_iso8601()
 
-    w = %{
-      "name" => name,
-      "path" => path,
-      "branch" => branch,
-      "base_commit" => base,
-      "owner" => a[:owner],
-      "purpose" => purpose,
-      "created_at" => created,
-      "repo" => repo,
-      "last_commit" => nil,
-      "suggestion" => nil,
-      "diff_lines" => 0,
-      "diff_files" => 0
-    }
+    w = new_tree(a, name, path, branch, base, purpose, created, repo)
 
     link_deps(repo, path)
     _ = Git.write_owner(path, ctx[:session_id], ctx[:topic], %{"purpose" => purpose, "created" => created})
@@ -72,6 +53,30 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     |> Map.put("seeding", seeding)
     |> Map.put("local_build", local)
     |> Map.put("based_on", based)
+  end
+
+  defp new_tree(a, name, path, branch, base, purpose, created, repo) do
+    %{
+      "name" => name,
+      "path" => path,
+      "branch" => branch,
+      "base_commit" => base,
+      "owner" => a[:owner],
+      "purpose" => purpose,
+      "created_at" => created,
+      "repo" => repo,
+      "last_commit" => nil,
+      "suggestion" => nil,
+      "diff_lines" => 0,
+      "diff_files" => 0
+    }
+  end
+
+  defp resolve_base(repo, b) do
+    case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      {:error, e} -> Util.fail("bad_base", "base #{b} is not a commit: #{Util.detail(e)}")
+    end
   end
 
   defp create_guard(ctx, name, repo, path, branch, adopt) do
@@ -365,31 +370,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     if dirty != [] and not force do
       %{removed: false, dirty: true, files: dirty}
     else
-      if exists do
-        trash = Path.join(Path.dirname(w["path"]), ".trash")
-        dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
-        File.mkdir_p(trash)
-
-        case Polianka.Persist.rename(w["path"], dest) do
-          :ok ->
-            Git.run(repo, ["worktree", "prune"])
-            discard(dest)
-
-          _ ->
-            case Git.run(repo, ["worktree", "remove"] ++ if(dirty != [], do: ["--force"], else: []) ++ [w["path"]],
-                   timeout: @long
-                 ) do
-              {:ok, _} ->
-                :ok
-
-              _ ->
-                File.rm_rf(w["path"])
-                Git.run(repo, ["worktree", "prune"])
-            end
-        end
-      else
-        Git.run(repo, ["worktree", "prune"])
-      end
+      if exists, do: trash_tree(repo, w, dirty), else: Git.run(repo, ["worktree", "prune"])
 
       Util.safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
       deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
@@ -403,6 +384,31 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       )
 
       %{removed: true, branch_deleted: deleted, dirty: dirty != []}
+    end
+  end
+
+  # the tree is moved into .trash and deleted in the background; if the move fails, git removes it
+  defp trash_tree(repo, w, dirty) do
+    trash = Path.join(Path.dirname(w["path"]), ".trash")
+    dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
+    File.mkdir_p(trash)
+
+    case Polianka.Persist.rename(w["path"], dest) do
+      :ok ->
+        Git.run(repo, ["worktree", "prune"])
+        discard(dest)
+
+      _ ->
+        case Git.run(repo, ["worktree", "remove"] ++ if(dirty != [], do: ["--force"], else: []) ++ [w["path"]],
+               timeout: @long
+             ) do
+          {:ok, _} ->
+            :ok
+
+          _ ->
+            File.rm_rf(w["path"])
+            Git.run(repo, ["worktree", "prune"])
+        end
     end
   end
 

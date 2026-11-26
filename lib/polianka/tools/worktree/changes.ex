@@ -35,31 +35,37 @@ defmodule Polianka.Tools.Worktree.Changes do
         %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped, overlaps: []}
 
       _ ->
-        case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
-          {:ok, _} -> :ok
-          {:error, e} -> Util.fail("commit_failed", "git commit failed in #{name}: #{Util.detail(e)}")
-        end
-
-        sha = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
-        s = Util.shortstat(w["path"], [w["base_commit"], "HEAD"])
-        ent = Map.merge(w, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
-        Util.safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
-
-        Trees.emit(
-          ctx,
-          node || w["owner"],
-          Trees.payload(ent, "committed", %{"sha" => sha}),
-          "worktree #{name} committed #{String.slice(sha, 0, 8)}"
-        )
-
-        %{
-          sha: sha,
-          diff_lines: ent["diff_lines"],
-          diff_files: ent["diff_files"],
-          skipped: skipped,
-          overlaps: overlaps(ctx, Trees.repo_of(ctx, w), w["branch"])
-        }
+        commit_staged(ctx, w, msg, node, skipped)
     end
+  end
+
+  defp commit_staged(ctx, w, msg, node, skipped) do
+    name = w["name"]
+
+    case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
+      {:ok, _} -> :ok
+      {:error, e} -> Util.fail("commit_failed", "git commit failed in #{name}: #{Util.detail(e)}")
+    end
+
+    sha = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
+    s = Util.shortstat(w["path"], [w["base_commit"], "HEAD"])
+    ent = Map.merge(w, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
+    Util.safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
+
+    Trees.emit(
+      ctx,
+      node || w["owner"],
+      Trees.payload(ent, "committed", %{"sha" => sha}),
+      "worktree #{name} committed #{String.slice(sha, 0, 8)}"
+    )
+
+    %{
+      sha: sha,
+      diff_lines: ent["diff_lines"],
+      diff_files: ent["diff_files"],
+      skipped: skipped,
+      overlaps: overlaps(ctx, Trees.repo_of(ctx, w), w["branch"])
+    }
   end
 
   # untracked tool state never goes into a commit: an untracked dir named in @commit_skip
