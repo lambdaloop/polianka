@@ -1128,6 +1128,9 @@ defmodule Polianka.Session.Server do
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
 
+  # v2: jcode's accepted / injected / discarded acks are the command's result (Harness.Jcode.Acks)
+  defp ack_result(d, ev), do: publish(d, Acks.result(d, ev) || %{})
+
   defp send_req(d, msg),
     do: %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display() |> Acks.tag(msg, d)
 
@@ -1329,17 +1332,12 @@ defmodule Polianka.Session.Server do
     {:keep_state, if(hit == [], do: d, else: queue_update(d))}
   end
 
-  # v2: jcode's accepted / injected / discarded acks are the command's result (Harness.Jcode.Acks)
-  defp frame(%{"ev" => k} = ev, _st, d) when k in ["message_injected", "message_discarded"],
-    do: {:keep_state, publish(d, Acks.result(d, ev) || %{})}
-
   defp frame(%{"ev" => "message_accepted"} = ev, _st, d) do
-    d = publish(d, Acks.result(d, ev) || %{})
     d = case :queue.out(d.accept_q) do
       {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
       {:empty, _} -> d
     end
-    d = accepted_ack(d)
+    d = d |> ack_result(ev) |> accepted_ack()
     {:keep_state, fanout(d, Map.put_new(ev, "id", "#{d.jsid}:accepted:#{d.turns}:#{ev["message_id"] || ""}"))}
   end
 
@@ -1374,8 +1372,7 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "wake_requested"} = ev, st, d) do
-    Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]})
-    if ack = Acks.wake_ack(d, ev), do: Conn.cast(d.conn, ack)
+    Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]}); Acks.wake_ack(d, ev)
     # the wake carries the finished task's notification, which names its id
     note = ev["notification"] || ""
     d = fanout(%{d | bg: MapSet.reject(d.bg, &String.contains?(note, &1))}, ev)
@@ -1498,14 +1495,6 @@ defmodule Polianka.Session.Server do
     {:keep_state, d}
   end
   defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
-
-  # v2 attach(resume_after) could not replay: drop the cursor, the next attach is a full one
-  defp frame(%{"ev" => "resync_required"} = ev, _st, d) do
-    Logger.warning("session #{d.id}: jcode needs a resync (latest_seq=#{inspect(ev["latest_seq"])}); full history on the next attach")
-    {:keep_state, d |> Map.delete(:jcode_seq) |> fanout(ev)}
-  end
-  # tool_progress: the call is alive, nothing to answer
-  defp frame(%{"ev" => "tool_progress"}, _st, d), do: {:keep_state, d}
   # error reply to our send_message: release the caller
   defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
     if Polianka.EdgeLink.Native.Turn.request_error?(ev) and ev["message"] != "Already processing a message" do
@@ -1520,7 +1509,7 @@ defmodule Polianka.Session.Server do
     if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> run_gated()}, else: {:keep_state, d}
   end
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
-  defp frame(ev, _st, d), do: {:keep_state, d |> Acks.seq(ev) |> fanout(ev)}
+  defp frame(ev, _st, d), do: {:keep_state, if(Acks.quiet?(ev), do: d, else: d |> ack_result(ev) |> Acks.track(ev) |> fanout(ev))}
 
   @busy_retry_ms 3_000
   # D1/F2: jcode accepted the newest message we sent (sends are one at a time): it is delivered
@@ -1561,13 +1550,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp send_steers(d, rest) do
-    for m <- rest do
-      cid = "steer-#{System.unique_integer([:positive])}"
-      Conn.cast(d.conn, steer_req(d, m, %{client_id: cid}))
-      {cid, m}
-    end
-  end
+  defp send_steers(d, rest), do: for(m <- rest, cid = "steer-#{System.unique_integer([:positive])}", do: (Conn.cast(d.conn, steer_req(d, m, %{client_id: cid})); {cid, m}))
 
   defp kick_follow_up(d) do
     case :queue.out(d.follow_ups) do
@@ -1815,7 +1798,6 @@ defmodule Polianka.Session.Server do
   defp recover_inputs(d) do
     case Map.get(d, :inflight, []) do
       [] -> d
-      # v2: resend all unconfirmed with the same client_msg_id, jcode answers duplicates with duplicate: true
       _ when :erlang.map_get(:harness_branch, d) == :v2 -> requeue_inputs(d, [], :no_history)
       _ ->
         # only a recent tail of the stored record: a full get_history can pass the 16 MB frame cap
@@ -2706,8 +2688,7 @@ defmodule Polianka.Session.Server do
   # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
   @doc false
   def call_key(d, cid) do
-    # call_ids_v2: jcode's ids are unique across daemon restarts, so no epoch is needed
-    epoch = if Acks.call_ids_v2?(d), do: "v2", else: Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
+    epoch = Acks.epoch(d) || Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
 

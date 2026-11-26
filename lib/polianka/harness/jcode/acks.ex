@@ -53,9 +53,30 @@ defmodule Polianka.Harness.Jcode.Acks do
   end
   def seq(d, _), do: d
 
+  @doc "Call-key epoch: none needed once `call_ids_v2` is granted (ids are unique across daemon restarts)."
+  def epoch(d), do: if(call_ids_v2?(d), do: "v2")
+
+  @doc "Frames that only prove liveness (`tool_progress`) and are not fanned out."
+  def quiet?(%{"ev" => "tool_progress"}), do: true
+  def quiet?(_), do: false
+
+  @doc "Track a passing frame: newest `event_seq`; `resync_required` drops the cursor (next attach is full)."
+  def track(d, %{"ev" => "resync_required"} = f) do
+    require Logger
+    Logger.warning("session #{d.id}: jcode needs a resync (latest_seq=#{inspect(f["latest_seq"])}); full history on the next attach")
+    Map.delete(d, :jcode_seq)
+  end
+  def track(d, f), do: seq(d, f)
+
   @doc "The `wake_ack` frame for a `wake_requested` frame, when the daemon gave it a wake id and v2 is on."
-  def wake_ack(d, %{"wake_id" => w}) when is_binary(w) do
+  def wake_frame(d, %{"wake_id" => w}) when is_binary(w) do
     if v2?(d), do: %{req: "wake_ack", session_id: d.jsid, wake_id: w}
   end
-  def wake_ack(_d, _f), do: nil
+  def wake_frame(_d, _f), do: nil
+
+  @doc "Send the `wake_frame` (if any) on the session's connection."
+  def wake_ack(d, f) do
+    if frame = wake_frame(d, f), do: Polianka.Jcode.Conn.cast(d.conn, frame)
+    :ok
+  end
 end
