@@ -77,7 +77,7 @@ defmodule Polianka.SkeletonTest do
     assert Process.whereis(Polianka.Core.Supervisor) == core
     assert Process.whereis(Polianka.EventStore) == store
     assert Process.whereis(Polianka.Topics) == topics
-    assert Process.whereis(Polianka.Core.ToolHandler)
+    assert Process.whereis(Polianka.Core.Indexes)
   end
 
   test "an endpoint crash loop exhausts the web supervisor, not the core" do
@@ -99,7 +99,7 @@ defmodule Polianka.SkeletonTest do
     assert (e2 = Process.whereis(Polianka.Edge.Supervisor)) && e2 != edge
     assert Process.whereis(Polianka.Sessions)
   end
-  test "role edge adds the worktree pools and build slots, and core the tool handler" do
+  test "role edge adds the worktree pools and build slots, and core the indexes" do
     cache = Path.join(System.tmp_dir!(), "pe-skel-cache-#{System.unique_integer([:positive])}")
     Application.put_env(:polianka, :cache_dir, cache)
     restart_edge = fn edge ->
@@ -116,7 +116,7 @@ defmodule Polianka.SkeletonTest do
     assert Process.whereis(Polianka.BuildSlots)
     assert Process.whereis(Polianka.Sessions)
     start_core()
-    assert Process.whereis(Polianka.Core.ToolHandler)
+    assert Process.whereis(Polianka.Core.Indexes)
   end
 
   test "role edge with a runtime config starts the edge runtime before the link, which gets its command handler" do

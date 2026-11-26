@@ -75,7 +75,7 @@ defmodule PoliankaWeb.Actions.Access do
 
   # R9: ".." is resolved before the prefix test; a path that climbs out of the root is never covered
   defp covered?(path, roots) do
-    case if(Polianka.PathSafe.dotdot?(path), do: Polianka.Core.ToolHandler.SpawnPlan.norm_path(path), else: {:ok, path}) do
+    case if(Polianka.PathSafe.dotdot?(path), do: Polianka.Tools.Hub.SpawnPlan.norm_path(path), else: {:ok, path}) do
       {:ok, p} -> covered1?(p, roots)
       :error -> false
     end

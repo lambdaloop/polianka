@@ -2,13 +2,12 @@ defmodule Polianka.FixtureParityTest do
   @moduledoc """
   The scrubbed slice of a real core.db (`test/fixtures/parity/core_small.db`, built by
   `scripts/build_parity_fixture.py`): every topic folded plain, by `Topic.Server` replay and by a
-  restore from a half checkpoint, plus the global fold against `Core.ToolHandler`. The golden holds a
+  restore from a half checkpoint. The golden holds a
   digest per topic, so a change to what any projection holds fails here. `mix parity.full --db COPY`
   runs the same on a whole copy of core.db (PE_PARITY_DB).
   """
   use ExUnit.Case, async: false
 
-  alias Polianka.Core.ToolHandler
   alias Polianka.{EventStore, Parity, Projection, Topic}
   alias PoliankaWeb.Fixtures
 
@@ -94,16 +93,5 @@ defmodule Polianka.FixtureParityTest do
         {:diff, text} -> flunk(text)
       end
     end
-  end
-
-  test "Core.ToolHandler's global projection equals the plain fold of every event", %{store: store, src: src} do
-    all = for topic <- topics(store), e <- read_all(store, topic), do: e
-    plain = all |> Enum.sort_by(& &1["rowid"]) |> Parity.fold() |> Projection.dump()
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    name = :"parity_fx_handler_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
-    handler = name |> GenServer.call(:projection, 600_000) |> Projection.dump()
-    assert digest(handler) == digest(plain), "tool handler differs from the plain fold"
-    if src == @fixture, do: assert(Parity.check_golden("core_small_global", %{digests: [%{topic: "global", sha: digest(handler)}]}) == :ok)
   end
 end

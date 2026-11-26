@@ -31,9 +31,9 @@ defmodule Polianka.Core.Supervisor do
       # folds the latest flag.changed per flag and topic into persistent_term, then exits
       Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary),
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
-      # restart, not one per subscriber. The tool handler takes agent tool calls forwarded
-      # by edges (hub_post, hub_result, ...) as one serialized writer.
-      {Polianka.Core.Bus, [Polianka.Core.ToolHandler, export_view(), search(), capture()]},
+      # restart, not one per subscriber. Agent tool calls forwarded by edges (hub_post, hub_result, ...)
+      # run in the topic servers (Polianka.Tools.Dispatch).
+      {Polianka.Core.Bus, [export_view(), search(), capture()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.Core.Indexes, Polianka.Topic.Tables,
       if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core),

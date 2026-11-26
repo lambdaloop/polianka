@@ -2,7 +2,6 @@ defmodule Polianka.MockContractsTest do
   # Core and edge contracts exercised through Mox mocks of their behaviours (item 16).
   use ExUnit.Case, async: false
   import Mox
-  alias Polianka.Core.ToolHandler
   alias Polianka.Edge.Runtime
   alias Polianka.EventStore
 
@@ -16,24 +15,6 @@ defmodule Polianka.MockContractsTest do
     assert Polianka.EventStore.Behaviour in behaviours(EventStore)
     assert Polianka.LedgerStore in behaviours(Polianka.Root.Ledger)
     assert Polianka.EdgeLink.Adapter in behaviours(Polianka.EdgeLink.Client)
-  end
-
-  test "core: the tool handler replays fully when the mocked store has no checkpoint, then retries a timeout", %{tmp_dir: dir} do
-    {:ok, store} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-
-    calls = :counters.new(1, [])
-
-    # the first read times out, the second finds no checkpoint (mock), so the handler falls back to a full rebuild
-    expect(Polianka.EventStoreMock, :checkpoint_get, 2, fn _store, _key ->
-      :counters.add(calls, 1, 1)
-      if :counters.get(calls, 1) == 1, do: {:error, :timeout}, else: nil
-    end)
-
-    get = &Polianka.EventStoreMock.checkpoint_get/2
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, page: 7, checkpoint_get: get, checkpoint_backoff_ms: 1)
-    assert %{from: :full} = ToolHandler.last_replay(h)
-    GenServer.stop(h)
   end
 
   defmodule DeadSession do

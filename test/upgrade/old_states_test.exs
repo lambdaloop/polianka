@@ -44,8 +44,10 @@ defmodule Polianka.Upgrade.OldStatesTest do
     for k <- [:ts_host, :conn, :hello, :ext_offline], do: refute(Map.has_key?(st, k))
   end
 
-  test "Edge.Runtime: old state gains the maps added since" do
-    {:ok, st} = Polianka.Edge.Runtime.code_change(2, state("edge_runtime_v2.term"), [])
+  test "Edge.Runtime: the old single-process state maps onto the node processes" do
+    m = Polianka.Edge.Node.migrate_old_state(state("edge_runtime_v2.term"))
+    assert is_map(m.rows) and is_map(m.autonomy) and is_map(m.topics)
+    st = Polianka.Edge.Runtime.State.migrate(state("edge_runtime_v2.term"))
     for k <- [:hosts, :host_fails, :autonomy], do: assert(st[k] == %{})
     for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end
@@ -71,19 +73,5 @@ defmodule Polianka.Upgrade.OldStatesTest do
     for k <- Map.keys(cur) -- [:deps], do: assert(st[k] == cur[k])
     assert {:ok, bare} = Polianka.Actions.Server.code_change(1, %{deps: cur.deps}, [])
     for k <- [:runs, :queued, :cards, :tasks, :held], do: assert(Map.has_key?(bare, k))
-  end
-
-  test "Core.ToolHandler: the captured release state has no code_change to run and its keys are still the ones the module reads" do
-    cur = state("core_tool_handler_v1.term")
-    assert is_map(cur)
-    # `use GenServer` supplies the default code_change/3, which returns the state unchanged
-    Code.ensure_loaded!(Polianka.Core.ToolHandler)
-    assert function_exported?(Polianka.Core.ToolHandler, :code_change, 3)
-    PoliankaWeb.Fixtures.start_core()
-    dir = PoliankaWeb.Fixtures.tmp_dir!("old_th")
-    {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(dir, "core.db"), name: :old_th_store, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: :old_th_store)
-    pid = start_supervised!({Polianka.Core.ToolHandler, name: :old_th, store: :old_th_store, checkpoint: false})
-    live = :sys.get_state(pid)
-    assert Enum.sort(Map.keys(live)) == Enum.sort(Map.keys(cur))
   end
 end

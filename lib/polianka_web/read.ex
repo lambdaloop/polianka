@@ -213,7 +213,7 @@ defmodule PoliankaWeb.Read do
 
   @doc """
   Commands of a session (hub rows 90/103), newest first: `Topic` query `commands`. Default: queued and sent.
-  Opts: `status` (a list, `["all"]` for every status) and `ids` (command or idem keys, so a pending
+  Opts: `status` (a list, `["all"]` for every status) and `ids` (command or idem_keys, so a pending
   message is found in any status: an accepted one leaves the queue at once).
   """
   @spec commands(nid, opts) :: result([row])

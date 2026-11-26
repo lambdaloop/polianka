@@ -26,7 +26,7 @@ defmodule PoliankaWeb.SpecCardController do
 
   @options ~w(approve reject)
   def answer(conn, %{"aid" => aid, "option" => o} = p) when o in @options do
-    case PoliankaWeb.Actions.answer_ask(aid, o, where(p) ++ [idem: "spec-pop:#{aid}:#{o}"]) do
+    case PoliankaWeb.Actions.answer_ask(aid, o, where(p) ++ [idem_key: "spec-pop:#{aid}:#{o}"]) do
       {:ok, cmd} -> json(conn, %{ok: true, cmd: cmd})
       {:error, e} -> conn |> put_status(409) |> json(%{ok: false, error: inspect(e)})
     end

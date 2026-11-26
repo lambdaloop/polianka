@@ -27,7 +27,7 @@ defmodule PoliankaWeb.LedgerLive do
   @impl true
   def handle_event("confirm", %{"eid" => eid}, socket) do
     msg =
-      case Pages.action(:confirm_ledger, [eid, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+      case Pages.action(:confirm_ledger, [eid, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Confirmed."
         {:error, why} -> "Confirm failed: " <> Pages.format_err(why)
       end
@@ -43,7 +43,7 @@ defmodule PoliankaWeb.LedgerLive do
       if text == "" do
         "Write the note first."
       else
-        o = [topic: tid, idem: Pages.idem(), type: p["type"] || "fact"]
+        o = [topic: tid, idem_key: Pages.idem_key(), type: p["type"] || "fact"]
         o = if (b = String.trim(p["body"] || "")) != "", do: [{:body, b} | o], else: o
         res(Pages.action(:add_ledger, [tid, text, o]), "Added.")
       end
@@ -60,13 +60,13 @@ defmodule PoliankaWeb.LedgerLive do
     msg =
       if text == "",
         do: "Write the replacement first.",
-        else: res(Pages.action(:supersede_ledger, [eid, text, [topic: socket.assigns.tid, idem: Pages.idem()]]), "Replaced.")
+        else: res(Pages.action(:supersede_ledger, [eid, text, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]), "Replaced.")
 
     {:noreply, socket |> assign(flash_msg: msg, editing: nil) |> load()}
   end
 
   def handle_event("status", %{"eid" => eid, "op" => op}, socket) when op in ~w(pin unpin reject revert) do
-    msg = res(Pages.action(:ledger_status, [eid, op, [topic: socket.assigns.tid, idem: Pages.idem()]]), "Done: #{op}.")
+    msg = res(Pages.action(:ledger_status, [eid, op, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]), "Done: #{op}.")
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 

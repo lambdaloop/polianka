@@ -151,7 +151,7 @@ defmodule PoliankaWeb.JobSheet do
     %{nid: nid, jid: jid} = socket.assigns
 
     msg =
-      case Pages.action(:job_stop, [nid, jid, [idem: Pages.idem()]]) do
+      case Pages.action(:job_stop, [nid, jid, [idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Stop sent."
         {:error, why} ->
           w = Pages.format_err(why)

@@ -19,6 +19,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
@@ -101,9 +102,9 @@ defmodule Polianka.Edge.Runtime.Stale do
 
     Enum.reduce(mine, st, fn p, acc ->
       ps = row(acc, p)
-      held = (ps["pending_extra"] || []) ++ (ps["after_restart"] || [])
+      # what was parked for it stays in its queue until it is resumed
       acc = Runtime.update(acc, p, %{"status" => "paused", "status_reason" => "manager_close", "access_pending_restart" => false, "restart_reason" => nil,
-        "access_now" => nil, "access_boundary" => nil, "after_restart" => [], "pending_extra" => if(held == [], do: nil, else: held)})
+        "access_now" => nil, "access_boundary" => nil})
       Runtime.publish(acc, ps, "session.paused", %{"reason" => "manager_close", "actor" => "system", "via" => "close_topic"})
       acc
     end)
@@ -253,16 +254,14 @@ defmodule Polianka.Edge.Runtime.Stale do
   @doc false
   def stale_start(st, p, dir, from, to) do
     opts = Launch.session_opts(st, row(st, p))
-    texts = row(st, p)["after_restart"] || []
-    st = Runtime.update(st, p, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil, "after_restart" => []})
+    st = Runtime.update(st, p, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
     s = row(st, p)
     start = Runtime.start_fun(st.o)
-    m = Runtime.mod(st)
     mgr? = s["role"] in ["manager", "root"]
 
     Runtime.run(st, fn ->
       start.(Launch.with_prompt(opts, st, s))
-      Enum.each(texts, &m.send_message(p, &1))
+      Parked.release(p)
       if mgr?, do: hold_actions(s["topic"], false)
     end)
 
@@ -272,12 +271,9 @@ defmodule Polianka.Edge.Runtime.Stale do
 
   @doc false
   def stale_release(st, sid, s) do
-    texts = s["after_restart"] || []
-    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
-    m = Runtime.mod(st)
+    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
     if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
-    Enum.each(texts, &Sessions.flush_one(st, sid, m, &1))
-    st
+    Parked.release_ready(st, sid)
   end
 
   @doc false

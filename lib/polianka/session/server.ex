@@ -88,7 +88,6 @@ defmodule Polianka.Session.Server do
   defdelegate submit(id, cmd), to: Polianka.Session.Submit
 
   def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
-
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
   def send_message(id, text, opts) when is_binary(text) do
     msg = %{"text" => text}

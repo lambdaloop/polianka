@@ -35,16 +35,4 @@ defmodule Polianka.Upgrade.CaptureTest do
     pid = start_supervised!({Polianka.Root.Server, [dir: Fixtures.tmp_dir!("cap_root"), topic: "cap-root-#{System.unique_integer([:positive])}"]})
     write!("root_server_v2.term", Polianka.Root.Server, pid)
   end
-
-  test "Core.ToolHandler" do
-    Fixtures.start_core()
-    dir = Fixtures.tmp_dir!("cap_th")
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    name = :"cap_store_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    srv = :"cap_th_#{System.unique_integer([:positive])}"
-    pid = start_supervised!({Polianka.Core.ToolHandler, name: srv, store: name, checkpoint: false})
-    write!("core_tool_handler_v1.term", Polianka.Core.ToolHandler, pid)
-  end
 end

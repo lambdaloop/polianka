@@ -10,7 +10,7 @@ defmodule PoliankaWeb.SessionLive do
     so model switches and reconnects never clobber it); every send carries an idem key made by the
     hook (kept across retries, renewed after a successful send) and shows a pending bubble until the
     user entry arrives
-  * ask cards: `Read.open_asks(nid)`, answered with `Actions.answer_ask(id, answer, idem: key)`
+  * ask cards: `Read.open_asks(nid)`, answered with `Actions.answer_ask(id, answer, idem_key: key)`
   * controls (lane L3b): ModelPicker in the composer bar, SessionMenu behind ⋯
   """
   use Phoenix.LiveView
@@ -702,8 +702,8 @@ defmodule PoliankaWeb.SessionLive do
   defp do_send(socket, text, idem, mode, p) do
     sent =
       if PoliankaWeb.Uploads.any?(p),
-        do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem: idem),
-        else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]])
+        do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem_key: idem),
+        else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem_key: idem]])
 
     case sent do
       {:ok, cid} ->
@@ -915,7 +915,7 @@ defmodule PoliankaWeb.SessionLive do
       idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
 
       node = present(p["node"]) || socket.assigns.nid
-      opts = [idem: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
+      opts = [idem_key: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
 
       case Data.act(:answer_ask, [aid, ans, opts]) do
         {:ok, _} ->
@@ -935,7 +935,7 @@ defmodule PoliankaWeb.SessionLive do
 
     idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
     node = present(p["node"]) || socket.assigns.nid
-    opts = [idem: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
+    opts = [idem_key: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
 
     case Data.act(:answer_ask, [aid, %{"answers" => answers}, opts]) do
       {:ok, _} ->
@@ -966,7 +966,7 @@ defmodule PoliankaWeb.SessionLive do
   def handle_event("unsup_grant", %{"when" => w}, socket) when w in ["24h", "7d", "topic"] do
     tid = topic_id(socket.assigns.node)
 
-    case Data.act(:allow_all_actions, [tid, w, [idem: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]]) do
+    case Data.act(:allow_all_actions, [tid, w, [idem_key: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]]) do
       {:error, r} -> {:noreply, err(socket, "Grant not created (#{fmt(r)}).")}
       _ -> {:noreply, assign(socket, send_error: nil) |> put_flash(:info, "Manager may run actions without asking (#{w}).")}
     end

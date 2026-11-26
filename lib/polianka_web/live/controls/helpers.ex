@@ -18,7 +18,7 @@ defmodule PoliankaWeb.Controls.Helpers do
     end
   end
 
-  def idem, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+  def idem_key, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
   def get(m, k, default \\ nil)
   def get(nil, _k, default), do: default
