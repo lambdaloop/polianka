@@ -27,6 +27,7 @@ defmodule Polianka.Jcode.Conn do
   @vsn 2
   require Logger
   alias Polianka.Boundary.{JcodeFrame, Parse}
+  alias Polianka.Harness.Jcode.Hello
 
   # Harness API major versions this module speaks: current and previous (§5.1).
   # jcode's API_VERSION_MAJOR is 1 today and v0 never existed, so the previous
@@ -79,10 +80,15 @@ defmodule Polianka.Jcode.Conn do
     # Probe once with our own name; capabilities decide the second step. A
     # daemon without the owner token gets the legacy (mobile) client name,
     # which needs a fresh hello: hello must be the first frame, so reconnect.
-    with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello(opts[:client] || @client, true)) do
+    v2 = opts[:harness_v2] == true
+    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(v2, @grace_ms))
+    with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
       caps = ok["capabilities"] || []
-      reattach = Enum.all?(reattach_caps(), &(&1 in caps))
-      if reattach or opts[:client] do
+      granted = Hello.granted(ok)
+      # v2: an explicit lifetime replaces the continue_on_disconnect flag and the mobile client name
+      lifetime = "lifetime" in granted
+      reattach = if lifetime, do: "session_tool_reattach" in caps, else: Enum.all?(reattach_caps(), &(&1 in caps))
+      if reattach or lifetime or opts[:client] != nil do
         finish(w, ok, caps, reattach, opts)
       else
         :gen_tcp.close(sock)
@@ -184,7 +190,7 @@ defmodule Polianka.Jcode.Conn do
 
   defp info(w, ok, caps, reattach, jsid, sess, pending) do
     %{
-      jsid: jsid, caps: caps, version: ok["version"], server: ok["server"], reattach: reattach,
+      jsid: jsid, caps: caps, granted: Hello.granted(ok), branch: Hello.branch(Hello.granted(ok)), version: ok["version"], server: ok["server"], reattach: reattach,
       tools_pending: pending, buffer: w.buf, early: Enum.reverse(w.extra), next_id: w.id + 1,
       attached_status: sess["status"], sock: w.sock
     }

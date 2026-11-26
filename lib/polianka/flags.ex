@@ -34,6 +34,8 @@ defmodule Polianka.Flags do
     topic_edge: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     # :session_table on = the runtime mirrors every session row put into Edge.SessionTable and checks parity (step 10)
     session_table: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
+    # :harness_v2 on = hello asks for Harness API v2 caps and the adapter uses jcode's acks (step 19)
+    harness_v2: %{default: false, owner_step: "19", remove_by: ~D[2027-03-31]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 

@@ -852,7 +852,7 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
-      owner_token: owner_token(d.home), sandbox: d.sandbox,
+      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
   end
@@ -883,7 +883,7 @@ defmodule Polianka.Session.Server do
         deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
         opts = [socket: Daemon.paths(a.run).api, deadline: deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
-                prev_tools: read_tools(a.home, a.id)]
+                prev_tools: read_tools(a.home, a.id), harness_v2: a[:harness_v2] == true]
         with {:ok, sock, info} <- Conn.handshake(opts),
              :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
