@@ -203,15 +203,17 @@ defmodule Polianka.Edge.Runtime do
       |> Enum.filter(&(&1["status"] in @live))
       |> Enum.sort_by(& &1["id"])
     # roots first: reattached managers and children get the composed root prompt
-    st = Enum.reduce(live, st, &Roots.ensure_root(&2, &1))
-    {:noreply, boot_children(st)}
+    # at most @boot_roots topic roots start at once; the rest wait in st.boot_roots until a slot frees
+    {:noreply, boot_children(Map.put(st, :boot_roots, Enum.filter(live, &(&1["role"] in ["manager", "root"]))))}
   end
 
   # reattach the live sessions and relaunch the half-spawned ones, once no topic root is still starting
   # (with the async-io flag off the roots are already up here)
   @doc false
   def boot_children(st) do
-    if Enum.any?(Map.keys(st.io), &match?({:root, _}, &1)) do
+    st = boot_roots(st)
+
+    if Map.get(st, :boot_roots, []) != [] or Enum.any?(Map.keys(st.io), &match?({:root, _}, &1)) do
       Process.send_after(self(), {:io_boot}, 25)
       st
     else
@@ -224,6 +226,15 @@ defmodule Polianka.Edge.Runtime do
       # (one that never ran a turn still gets its task card as its first prompt)
       Enum.reduce(half, st, fn s, st -> Launch.launch(st, s, Sessions.kickoff?(s)) end)
     end
+  end
+
+  @boot_roots 4
+
+  defp boot_roots(st) do
+    {now, later} = Enum.split(Map.get(st, :boot_roots, []), max(@boot_roots - Enum.count(Map.keys(st.io), &match?({:root, _}, &1)), 0))
+    st = Enum.reduce(now, Map.put(st, :boot_roots, later), &Roots.ensure_root(&2, &1))
+    # roots that started inline (flag off) took no slot: the rest follow at once
+    if later != [] and now != [] and not Enum.any?(Map.keys(st.io), &match?({:root, _}, &1)), do: boot_roots(st), else: st
   end
 
   defp boot_reattach(_st, [], _once_off), do: :ok
