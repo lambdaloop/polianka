@@ -1595,7 +1595,7 @@ defmodule Polianka.Session.Server do
       [] -> d
       st ->
         Conn.cast(d.conn, %{req: "cancel_soft_interrupts", session_id: d.jsid, client_ids: Enum.map(st, &elem(&1, 0))})
-        q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(m, q) end)
+        q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(Acks.resend(d, m), q) end)
         queue_update(%{Map.put(d, :steers, []) | follow_ups: q})
     end
   end

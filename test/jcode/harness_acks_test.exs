@@ -13,6 +13,16 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert Acks.tag(%{req: "x"}, %{"text" => "t"}, @v2) == %{req: "x"}
   end
 
+  test "an uninjected steer resent as a message goes out under a fresh wire id and its acks read as the command's" do
+    m = Acks.resend(@v2, %{"cmd_id" => "c1", "text" => "t"})
+    assert %{req: "send_message", client_msg_id: "c1~1"} = Acks.tag(%{req: "send_message"}, m, @v2)
+    assert %{req: "send_message", client_msg_id: "c1~2"} = Acks.tag(%{req: "send_message"}, Acks.resend(@v2, m), @v2)
+    assert Acks.resend(@old, %{"cmd_id" => "c1"}) == %{"cmd_id" => "c1"}
+    assert %{"cmd_id" => "c1", "state" => "delivered"} = Acks.result(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1~1"})
+    d = Map.put(@v2, :inflight, [m, %{"cmd_id" => "c2"}])
+    assert [%{"cmd_id" => "c2"}] = Acks.settle(d, %{"ev" => "message_injected", "client_msg_id" => "c1~1"}).inflight
+  end
+
   test "frames map to command.result states" do
     acc = Acks.result(@v2, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "steer"})
     assert %{"ev" => "command.result", "cmd_id" => "c1", "state" => "accepted", "reason" => "steer", "node" => "s1"} = acc
