@@ -2,7 +2,8 @@ defmodule PoliankaWeb.ArchiveLive do
   @moduledoc "/archive : archived topics with Restore (port of hub archive list)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true

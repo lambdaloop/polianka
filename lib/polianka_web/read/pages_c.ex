@@ -6,7 +6,7 @@ defmodule PoliankaWeb.Read.PagesC do
   Topic data goes through `PoliankaWeb.HomeLive.Pages.read/2` (swappable `:test_web_read`); raw events come from the
   event store via `events/3`, swappable with `config :polianka, :test_pages_c_events, fun/3` in tests.
   """
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.Jobs
 

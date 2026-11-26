@@ -22,15 +22,15 @@ defmodule PoliankaWeb.Actions.PagesA do
   """
   def audit_undo(tid, rowid, opts \\ []) do
     with {:ok, rows} <- Pages.read(:table, [tid, "audit_rows"]) do
-      case Enum.find(rows, &(to_string(Pages.g(&1, :event_rowid)) == to_string(rowid))) do
+      case Enum.find(rows, &(to_string(PoliankaWeb.Components.Data.g(&1, :event_rowid)) == to_string(rowid))) do
         nil ->
           {:error, :not_found}
 
         r ->
-          undo = dec(Pages.g(r, :undo))
+          undo = dec(PoliankaWeb.Components.Data.g(r, :undo))
 
           cond do
-            Pages.g(r, :undone_by) ->
+            PoliankaWeb.Components.Data.g(r, :undone_by) ->
               {:error, :already_undone}
 
             not is_map(undo) or not is_binary(undo["op"]) ->
@@ -38,9 +38,10 @@ defmodule PoliankaWeb.Actions.PagesA do
 
             true ->
               args = if is_map(undo["args"]), do: undo["args"], else: %{}
-              node = if is_binary(args["node"]), do: args["node"], else: Pages.g(r, :node)
+              node = if is_binary(args["node"]), do: args["node"], else: PoliankaWeb.Components.Data.g(r, :node)
               # R13: the undo runs with the audited row's actor, never upgraded to human
-              opts = Keyword.put(opts, :actor, PoliankaWeb.Actions.replay_actor(Pages.g(r, :actor)))
+              opts =
+                Keyword.put(opts, :actor, PoliankaWeb.Actions.replay_actor(PoliankaWeb.Components.Data.g(r, :actor)))
 
               if is_binary(node),
                 do: cmd(tid, node, undo["op"], args, opts),
@@ -65,12 +66,12 @@ defmodule PoliankaWeb.Actions.PagesA do
 
   defp root_cmd(tid, op, args, opts) do
     with {:ok, ts} <- Pages.read(:table, [tid, "topics"]) do
-      case Enum.find(List.wrap(ts), &(Pages.g(&1, :id) == tid)) do
+      case Enum.find(List.wrap(ts), &(PoliankaWeb.Components.Data.g(&1, :id) == tid)) do
         nil ->
           {:error, :not_found}
 
         t ->
-          case Pages.g(t, :root_session) do
+          case PoliankaWeb.Components.Data.g(t, :root_session) do
             r when is_binary(r) -> cmd(tid, r, op, args, opts)
             _ -> {:error, :not_found}
           end

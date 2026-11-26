@@ -23,7 +23,7 @@ defmodule PoliankaWeb.ApiController do
       asks =
         topics
         |> Enum.flat_map(fn t ->
-          tid = Pages.g(t, :id)
+          tid = PoliankaWeb.Components.Data.g(t, :id)
 
           case Pages.read(:asks, [tid, [state: "open"]]) do
             {:ok, l} -> Enum.map(l, &Map.put(&1, "topic", &1["topic"] || tid))

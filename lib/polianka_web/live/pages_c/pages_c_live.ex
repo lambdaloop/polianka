@@ -2,7 +2,7 @@ defmodule PoliankaWeb.SubagentsLive do
   @moduledoc "/t/:tid/subagents: sub-agents, background tasks and swarms of a topic, live first (row 28)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.PagesC
 
@@ -57,7 +57,7 @@ defmodule PoliankaWeb.AdminLive do
   @moduledoc "/admin: workstations, pairings, users, store backup (row 34, TS ops.py admin_app)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Actions.PagesC, as: Act
   alias PoliankaWeb.Read.PagesC
 
@@ -146,7 +146,7 @@ defmodule PoliankaWeb.PromptsLive do
   @moduledoc "/prompts: system-prompt versions in use, grouped by template hash (row 37, prompts part)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Read.PagesC
 
   @impl true
