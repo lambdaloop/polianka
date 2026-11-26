@@ -44,14 +44,7 @@ defmodule PoliankaWeb.Actions.Admin do
   def allow_grant(tid, cls, scope, w, opts \\ []) do
     cls = if cls == "action", do: "topic_action", else: cls
 
-    raw =
-      if is_binary(scope),
-        do:
-          (case JSON.decode(scope) do
-             {:ok, m} -> m
-             _ -> nil
-           end),
-        else: scope
+    raw = decode_scope(scope)
 
     cond do
       cls == "tracked_code" ->
@@ -71,25 +64,33 @@ defmodule PoliankaWeb.Actions.Admin do
         sc = for k <- Grants.narrow_keys(), raw[k] not in [nil, "", []], into: %{}, do: {k, Grants.split(raw[k])}
 
         case Grants.scope_problem(sc) do
-          nil ->
-            allows = Grants.describe(cls, sc)
-
-            args = %{
-              "op" => "create",
-              "d12_class" => cls,
-              "scope" => sc,
-              "via" => "suggestion",
-              "allows" => allows,
-              "when" => w,
-              "note" => "#{allows} (allowed from a suggestion, until revoked)"
-            }
-
-            Cmd.root_cmd(tid, "grant", args, opts)
-
-          p ->
-            {:error, {:grant_scope_too_broad, p}}
+          nil -> Cmd.root_cmd(tid, "grant", suggestion_grant_args(cls, sc, w), opts)
+          p -> {:error, {:grant_scope_too_broad, p}}
         end
     end
+  end
+
+  defp decode_scope(scope) when is_binary(scope) do
+    case JSON.decode(scope) do
+      {:ok, m} -> m
+      _ -> nil
+    end
+  end
+
+  defp decode_scope(scope), do: scope
+
+  defp suggestion_grant_args(cls, sc, w) do
+    allows = Grants.describe(cls, sc)
+
+    %{
+      "op" => "create",
+      "d12_class" => cls,
+      "scope" => sc,
+      "via" => "suggestion",
+      "allows" => allows,
+      "when" => w,
+      "note" => "#{allows} (allowed from a suggestion, until revoked)"
+    }
   end
 
   @doc """
@@ -129,59 +130,68 @@ defmodule PoliankaWeb.Actions.Admin do
         {:error, :tracked_code_not_grantable}
 
       cls when cls in ~w(data_delete publish upload) ->
-        sc = if is_map(b["scope"]), do: Map.take(b["scope"], ~w(paths hosts remotes actions cmd_regex any)), else: %{}
-
-        sc =
-          Enum.reduce(~w(paths hosts remotes), sc, fn k, a ->
-            if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a
-          end)
-
-        sc = if b["cmd_regex"] not in [nil, ""], do: Map.put(sc, "cmd_regex", b["cmd_regex"]), else: sc
-
-        case Grants.scope_problem(sc) do
-          nil ->
-            args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "note" => b["note"] || "", "via" => "form"}
-            args = if b["expires_at"] not in [nil, ""], do: Map.put(args, "expires_at", b["expires_at"]), else: args
-
-            case if(b["max_uses"] in [nil, ""], do: :none, else: Cmd.to_int(b["max_uses"])) do
-              :none -> Cmd.root_cmd(tid, "grant", args, opts)
-              n when is_integer(n) and n > 0 -> Cmd.root_cmd(tid, "grant", Map.put(args, "max_uses", n), opts)
-              _ -> {:error, {:bad_arg, "max_uses must be a positive whole number"}}
-            end
-
-          p ->
-            {:error, {:grant_scope_too_broad, p}}
-        end
+        create_d12_grant(tid, cls, b, opts)
 
       nil ->
-        text = (b["text"] || b["note"] || "allowed") |> to_string() |> String.split() |> Enum.join(" ")
-        m = for k <- ~w(class cmd_regex path_glob), b[k] not in [nil, ""], into: %{}, do: {k, b[k]}
-
-        f = %{
-          "effect" => "allow",
-          "match" => m,
-          "enforce" => if(m == %{}, do: "prompt", else: "code"),
-          "verbatim" => text
-        }
-
-        e =
-          %{
-            "kind" => "entry",
-            "type" => "policy",
-            "topic" => tid,
-            "text" => text,
-            "body" => nil,
-            "tags" => [],
-            "status" => "active",
-            "fields" => f
-          }
-          |> Map.merge(Cmd.by_human())
-
-        Cmd.ledger_cmd(tid, "append", e, opts)
+        Cmd.ledger_cmd(tid, "append", allow_policy_entry(tid, b), opts)
 
       _ ->
         {:error, {:bad_arg, "d12_class must be data_delete|publish|upload"}}
     end
+  end
+
+  defp create_d12_grant(tid, cls, b, opts) do
+    sc = form_grant_scope(b)
+
+    case Grants.scope_problem(sc) do
+      nil ->
+        args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "note" => b["note"] || "", "via" => "form"}
+        args = if b["expires_at"] not in [nil, ""], do: Map.put(args, "expires_at", b["expires_at"]), else: args
+
+        case if(b["max_uses"] in [nil, ""], do: :none, else: Cmd.to_int(b["max_uses"])) do
+          :none -> Cmd.root_cmd(tid, "grant", args, opts)
+          n when is_integer(n) and n > 0 -> Cmd.root_cmd(tid, "grant", Map.put(args, "max_uses", n), opts)
+          _ -> {:error, {:bad_arg, "max_uses must be a positive whole number"}}
+        end
+
+      p ->
+        {:error, {:grant_scope_too_broad, p}}
+    end
+  end
+
+  defp form_grant_scope(b) do
+    sc = if is_map(b["scope"]), do: Map.take(b["scope"], ~w(paths hosts remotes actions cmd_regex any)), else: %{}
+
+    sc =
+      Enum.reduce(~w(paths hosts remotes), sc, fn k, a ->
+        if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a
+      end)
+
+    if b["cmd_regex"] not in [nil, ""], do: Map.put(sc, "cmd_regex", b["cmd_regex"]), else: sc
+  end
+
+  defp allow_policy_entry(tid, b) do
+    text = (b["text"] || b["note"] || "allowed") |> to_string() |> String.split() |> Enum.join(" ")
+    m = for k <- ~w(class cmd_regex path_glob), b[k] not in [nil, ""], into: %{}, do: {k, b[k]}
+
+    f = %{
+      "effect" => "allow",
+      "match" => m,
+      "enforce" => if(m == %{}, do: "prompt", else: "code"),
+      "verbatim" => text
+    }
+
+    %{
+      "kind" => "entry",
+      "type" => "policy",
+      "topic" => tid,
+      "text" => text,
+      "body" => nil,
+      "tags" => [],
+      "status" => "active",
+      "fields" => f
+    }
+    |> Map.merge(Cmd.by_human())
   end
 
   @doc "Resend a command (TS /api/commands/{cid}/resend): same node, op and args, no idem_key. Needs `topic:`."
@@ -217,27 +227,13 @@ defmodule PoliankaWeb.Actions.Admin do
   @spec rename_topic(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
   def rename_topic(tid, new_name, opts \\ []) do
     raw = String.trim(new_name || "")
-
-    name =
-      raw
-      |> String.downcase()
-      |> String.replace(~r/[^a-z0-9-]+/, "-")
-      |> String.replace(~r/-+/, "-")
-      |> String.trim("-")
-      |> String.slice(0, 40)
-
-    t = Read.timeout(opts)
+    name = topic_slug(raw)
 
     with {:ok, ts} <- Read.table(tid, "topics", opts),
          %{} = row <- Enum.find(ts, &(&1["id"] == tid)) || {:error, :not_found} do
       old = row["name"]
       old_title = row["title"] || ""
-
-      taken =
-        case Read.topics(opts) do
-          {:ok, l} -> Enum.find_value(l, &(Map.get(&1, :name) == name and Map.get(&1, :id) != tid and Map.get(&1, :id)))
-          _ -> nil
-        end
+      taken = taken_topic_name(name, tid, opts)
 
       cond do
         name == "" ->
@@ -250,34 +246,57 @@ defmodule PoliankaWeb.Actions.Admin do
           {:error, {:name_taken, taken}}
 
         true ->
-          title = if old_title in ["", old], do: name, else: old_title
-
-          ev = %{
-            "type" => "topic.renamed",
-            "node" => row["root_session"],
-            "takeaway" => "renamed from #{old} to #{name}",
-            "payload" => %{
-              "topic" => tid,
-              "from" => old,
-              "to" => name,
-              "title_from" => old_title,
-              "title_to" => title,
-              "actor" => "human",
-              "via" => "web"
-            }
-          }
-
-          case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
-            {:ok, _} ->
-              {:ok, %{"topic" => tid, "name" => name, "title" => title, "from" => old, "slug_changed" => raw != name}}
-
-            {:error, e} ->
-              {:error, e}
-
-            other ->
-              {:error, other}
-          end
+          append_rename(tid, row, name, raw != name, opts)
       end
+    end
+  end
+
+  defp topic_slug(raw) do
+    raw
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9-]+/, "-")
+    |> String.replace(~r/-+/, "-")
+    |> String.trim("-")
+    |> String.slice(0, 40)
+  end
+
+  defp taken_topic_name(name, tid, opts) do
+    case Read.topics(opts) do
+      {:ok, l} -> Enum.find_value(l, &(Map.get(&1, :name) == name and Map.get(&1, :id) != tid and Map.get(&1, :id)))
+      _ -> nil
+    end
+  end
+
+  defp append_rename(tid, row, name, slug_changed, opts) do
+    old = row["name"]
+    old_title = row["title"] || ""
+    title = if old_title in ["", old], do: name, else: old_title
+    t = Read.timeout(opts)
+
+    ev = %{
+      "type" => "topic.renamed",
+      "node" => row["root_session"],
+      "takeaway" => "renamed from #{old} to #{name}",
+      "payload" => %{
+        "topic" => tid,
+        "from" => old,
+        "to" => name,
+        "title_from" => old_title,
+        "title_to" => title,
+        "actor" => "human",
+        "via" => "web"
+      }
+    }
+
+    case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
+      {:ok, _} ->
+        {:ok, %{"topic" => tid, "name" => name, "title" => title, "from" => old, "slug_changed" => slug_changed}}
+
+      {:error, e} ->
+        {:error, e}
+
+      other ->
+        {:error, other}
     end
   end
 end

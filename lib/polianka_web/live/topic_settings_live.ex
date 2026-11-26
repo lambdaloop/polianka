@@ -96,47 +96,23 @@ defmodule PoliankaWeb.TopicSettingsLive do
       |> load()
 
   @impl true
-  def handle_event("toggle", %{"key" => k}, s) do
-    on = settings(s.assigns.row)[k] == true
-
-    {:noreply,
-     say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")}
-  end
+  def handle_event("toggle", %{"key" => k}, s), do: {:noreply, toggle(s, k)}
 
   def handle_event("models", params, s) do
     r = with {:ok, m} <- SessionModels.parse_form(params), do: SessionModels.put(s.assigns.tid, m)
     {:noreply, say(s, r, "Models for this topic saved.")}
   end
 
-  def handle_event("delegation", %{"stop" => _}, s),
-    do:
-      {:noreply,
-       say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")}
+  def handle_event("delegation", %{"stop" => _}, s), do: {:noreply, stop_delegation(s)}
 
   def handle_event("delegation", %{"hours" => h} = p, s), do: delegate(s, h, p)
 
   def handle_event("unsup", %{"stop" => pid}, s),
     do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
 
-  def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
-    do:
-      {:noreply,
-       say(
-         s,
-         Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem_key: Pages.idem_key()]]),
-         "The manager runs actions without a tap (#{unsup_label(w)})."
-       )}
+  def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic), do: {:noreply, allow_all(s, w)}
 
-  def handle_event("roots", %{"remove" => p}, s) do
-    list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
-
-    {:noreply,
-     say(
-       s,
-       Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]),
-       "Project root removed: #{p}."
-     )}
-  end
+  def handle_event("roots", %{"remove" => p}, s), do: {:noreply, remove_root(s, p)}
 
   def handle_event("roots", %{"path" => p}, s), do: add_root(s, p)
 
@@ -154,6 +130,32 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   def handle_event("unarchive", _, s),
     do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
+
+  defp toggle(s, k) do
+    on = settings(s.assigns.row)[k] == true
+    say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")
+  end
+
+  defp stop_delegation(s),
+    do: say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")
+
+  defp allow_all(s, w) do
+    say(
+      s,
+      Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem_key: Pages.idem_key()]]),
+      "The manager runs actions without a tap (#{unsup_label(w)})."
+    )
+  end
+
+  defp remove_root(s, p) do
+    list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
+
+    say(
+      s,
+      Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]),
+      "Project root removed: #{p}."
+    )
+  end
 
   # 59 (TS delegation.py + /api/topics/{tid}/delegation): "Manager decides routine cards" for 1..168 h; spec/deploy opt-in; stop clears
   defp delegate(s, h, p) do
@@ -218,20 +220,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   @impl true
   def render(assigns) do
-    set = settings(assigns.row)
-
-    assigns =
-      assign(assigns,
-        set: set,
-        switches: @switches,
-        dg: delegation_current(set),
-        unsup: unsupervised(assigns[:grants]),
-        access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
-        roots: Polianka.ProjectRoots.paths(set),
-        root_hints:
-          Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) --
-            Polianka.ProjectRoots.paths(set)
-      )
+    assigns = page_assigns(assigns)
 
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
@@ -258,6 +247,22 @@ defmodule PoliankaWeb.TopicSettingsLive do
     </div>
     </PoliankaWeb.Layouts.app>
     """
+  end
+
+  defp page_assigns(assigns) do
+    set = settings(assigns.row)
+
+    assign(assigns,
+      set: set,
+      switches: @switches,
+      dg: delegation_current(set),
+      unsup: unsupervised(assigns[:grants]),
+      access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
+      roots: Polianka.ProjectRoots.paths(set),
+      root_hints:
+        Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) --
+          Polianka.ProjectRoots.paths(set)
+    )
   end
 
   attr :models, :map, required: true

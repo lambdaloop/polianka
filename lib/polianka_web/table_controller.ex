@@ -179,20 +179,8 @@ defmodule PoliankaWeb.TableController do
     sep = if kind == "tsv", do: ?\t, else: ?,
 
     case csv(String.trim_leading(bytes, "\uFEFF"), sep) do
-      [head | rows] ->
-        n = length(head)
-
-        rows =
-          rows
-          |> Enum.reject(&(&1 == [""]))
-          |> Enum.map(&(&1 |> Enum.take(n) |> then(fn r -> r ++ List.duplicate("", n - length(r)) end)))
-
-        types = for j <- 0..(n - 1)//1, do: infer(Enum.map(rows, &Enum.at(&1, j)))
-        rows = Enum.map(rows, fn r -> r |> Enum.zip(types) |> Enum.map(fn {v, t} -> cast(v, t) end) end)
-        {:ok, Enum.zip_with(head, types, &%{"name" => &1, "type" => &2}), rows}
-
-      _ ->
-        :error
+      [head | rows] -> typed_table(head, rows)
+      _ -> :error
     end
   end
 
@@ -218,6 +206,20 @@ defmodule PoliankaWeb.TableController do
       _ -> []
     end)
     |> objs()
+  end
+
+  # header + raw string rows -> columns typed by inference, rows cast (short rows padded, extra cells dropped)
+  defp typed_table(head, rows) do
+    n = length(head)
+
+    rows =
+      rows
+      |> Enum.reject(&(&1 == [""]))
+      |> Enum.map(&(&1 |> Enum.take(n) |> then(fn r -> r ++ List.duplicate("", n - length(r)) end)))
+
+    types = for j <- 0..(n - 1)//1, do: infer(Enum.map(rows, &Enum.at(&1, j)))
+    rows = Enum.map(rows, fn r -> r |> Enum.zip(types) |> Enum.map(fn {v, t} -> cast(v, t) end) end)
+    {:ok, Enum.zip_with(head, types, &%{"name" => &1, "type" => &2}), rows}
   end
 
   defp objs(l) do

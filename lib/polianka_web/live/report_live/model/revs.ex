@@ -144,14 +144,7 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
 
     case b["kind"] do
       "now" ->
-        "#{Util.one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{Util.one(b["next"])}"}" <>
-          case b["done_when"] do
-            l when is_list(l) and l != [] ->
-              " · done #{Enum.count(l, &(Polianka.Tools.Hub.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"
-
-            _ ->
-              ""
-          end
+        "#{Util.one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{Util.one(b["next"])}"}" <> done_progress(b)
 
       "claim" ->
         Util.one(b["text"]) || ""
@@ -173,14 +166,26 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
 
       k ->
         l = List.wrap(b["items"])
-
-        first =
-          case List.first(l) do
-            %{} = x -> x["text"] || x["label"] || ""
-            x -> to_string(x || "")
-          end
+        first = first_item_text(l)
 
         t || "#{k}: #{length(l)} items#{if first != "", do: " — #{first}"}"
+    end
+  end
+
+  defp done_progress(b) do
+    case b["done_when"] do
+      l when is_list(l) and l != [] ->
+        " · done #{Enum.count(l, &(Polianka.Tools.Hub.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"
+
+      _ ->
+        ""
+    end
+  end
+
+  defp first_item_text(l) do
+    case List.first(l) do
+      %{} = x -> x["text"] || x["label"] || ""
+      x -> to_string(x || "")
     end
   end
 end

@@ -34,16 +34,8 @@ defmodule PoliankaWeb.SettingsLive do
   defp say(s, m), do: s |> assign(:flash_msg, m) |> load()
 
   @impl true
-  def handle_event("password", %{"old" => o, "new" => n, "confirm" => c}, s) do
-    {:noreply,
-     say(
-       s,
-       case Account.change_password(s.assigns.user, o, n, c) do
-         :ok -> "Password changed."
-         {:error, m} -> m
-       end
-     )}
-  end
+  def handle_event("password", %{"old" => o, "new" => n, "confirm" => c}, s),
+    do: {:noreply, say(s, change_password(s, o, n, c))}
 
   def handle_event("revoke_login", %{"id" => id}, s),
     do:
@@ -59,38 +51,11 @@ defmodule PoliankaWeb.SettingsLive do
         {:noreply, say(s, "Signed out every other device.")}
       )
 
-  def handle_event("add_host", %{"alias" => a}, s) do
-    case Pages.action(:add_workstation, [a]) do
-      {:ok, tok} ->
-        {:noreply,
-         s |> assign(token: %{alias: String.trim(a), token: tok}) |> say("Token minted: copy it now, it is shown once.")}
+  def handle_event("add_host", %{"alias" => a}, s), do: {:noreply, add_host(s, a)}
 
-      {:error, m} ->
-        {:noreply, say(s, Pages.format_err(m))}
-    end
-  end
+  def handle_event("revoke_host", %{"alias" => a}, s), do: {:noreply, say(s, revoke_host(a))}
 
-  def handle_event("revoke_host", %{"alias" => a}, s) do
-    {:noreply,
-     say(
-       s,
-       case Pages.action(:revoke_workstation, [a]) do
-         {:ok, _} -> "Revoked #{a}."
-         {:error, m} -> Pages.format_err(m)
-       end
-     )}
-  end
-
-  def handle_event("models", params, s) do
-    case SessionModels.parse_form(params) do
-      {:ok, m} ->
-        SessionModels.put(nil, m)
-        {:noreply, say(s, "Default models saved.")}
-
-      {:error, m} ->
-        {:noreply, say(s, m)}
-    end
-  end
+  def handle_event("models", params, s), do: {:noreply, say(s, save_models(params))}
 
   # 112: auto / on / off; app.js mirrors the mode into localStorage plk.ds and applies it (cookie plk_ds, html.data-saver)
   def handle_event("data_saver", %{"mode" => m}, s) when m in ~w(auto on off) do
@@ -99,6 +64,41 @@ defmodule PoliankaWeb.SettingsLive do
   end
 
   def handle_event("data_saver", _, s), do: {:noreply, s}
+
+  defp change_password(s, old, new, confirm) do
+    case Account.change_password(s.assigns.user, old, new, confirm) do
+      :ok -> "Password changed."
+      {:error, m} -> m
+    end
+  end
+
+  defp add_host(s, a) do
+    case Pages.action(:add_workstation, [a]) do
+      {:ok, tok} ->
+        s |> assign(token: %{alias: String.trim(a), token: tok}) |> say("Token minted: copy it now, it is shown once.")
+
+      {:error, m} ->
+        say(s, Pages.format_err(m))
+    end
+  end
+
+  defp revoke_host(a) do
+    case Pages.action(:revoke_workstation, [a]) do
+      {:ok, _} -> "Revoked #{a}."
+      {:error, m} -> Pages.format_err(m)
+    end
+  end
+
+  defp save_models(params) do
+    case SessionModels.parse_form(params) do
+      {:ok, m} ->
+        SessionModels.put(nil, m)
+        "Default models saved."
+
+      {:error, m} ->
+        m
+    end
+  end
 
   defp ds_mode(true), do: "on"
   defp ds_mode(m) when m in ~w(auto on off), do: m

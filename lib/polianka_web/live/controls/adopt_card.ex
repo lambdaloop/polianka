@@ -89,6 +89,10 @@ defmodule PoliankaWeb.Controls.AdoptCard do
           end
       )
 
+    suggestion_card(assigns)
+  end
+
+  defp suggestion_card(assigns) do
     ~H"""
     <div class="card suggestion" id={@id}>
       <div class="small muted">

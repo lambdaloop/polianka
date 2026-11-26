@@ -35,11 +35,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     posts_all = Util.get(raw, :posts) || []
     post_by = Map.new(posts_all, &{&1["id"], &1})
 
-    allres =
-      (Util.get(raw, :results) || [])
-      |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)
-      |> Enum.map(&Feed.result(&1, post_by, att_by))
-
+    allres = all_results(raw, post_by, att_by)
     res_posts = MapSet.new(allres, & &1["post"])
 
     posts = plain_posts(posts_all, res_posts, att_by)
@@ -47,45 +43,12 @@ defmodule PoliankaWeb.ReportLive.Model do
     results = Feed.heads(allres)
     asks = (Util.get(raw, :asks) || []) |> Enum.sort_by(&(&1["created_at"] || ""), :desc) |> Enum.map(&Footer.ask/1)
 
-    actions =
-      (Util.get(raw, :intents) || [])
-      |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc)
-      |> Enum.map(&Dev.action/1)
-
+    actions = actions_of(raw)
     commits = Dev.derived_commits(raw)
-
-    reported =
-      Dev.reported(
-        PoliankaWeb.Read.Timeline.report_rows(
-          nid,
-          Util.get(raw, :reported) || [],
-          posts_all ++ (Util.get(raw, :results) || [])
-        )
-      )
-
+    reported = reported_of(raw, nid, posts_all)
     derived_figs0 = Feed.derive_figs(allres, posts)
 
-    head =
-      cond do
-        is_map(rep) ->
-          rep_head(raw, rep)
-
-        Enum.any?([results, posts, asks, actions, commits, reported], &(&1 != [])) ->
-          stamps =
-            Enum.take(Enum.map(reported, & &1.at), 1) ++
-              Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
-
-          %{
-            rev: 0,
-            updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
-            variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
-            doc: %{"result" => Feed.fallback_answer(results, reported)},
-            fallback: true
-          }
-
-        true ->
-          nil
-      end
+    head = page_head(raw, rep, s, [results, posts, asks, actions, commits, reported], allres)
 
     if head,
       do:
@@ -95,6 +58,49 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   def build(_, _, _), do: nil
+
+  defp page_head(raw, rep, _s, _parts, _allres) when is_map(rep), do: rep_head(raw, rep)
+
+  defp page_head(_raw, _rep, s, [results, posts, _, _, _, reported] = parts, allres) do
+    if Enum.any?(parts, &(&1 != [])), do: fallback_head(s, results, allres, posts, reported), else: nil
+  end
+
+  defp all_results(raw, post_by, att_by) do
+    (Util.get(raw, :results) || [])
+    |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)
+    |> Enum.map(&Feed.result(&1, post_by, att_by))
+  end
+
+  defp actions_of(raw) do
+    (Util.get(raw, :intents) || [])
+    |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc)
+    |> Enum.map(&Dev.action/1)
+  end
+
+  defp reported_of(raw, nid, posts_all) do
+    Dev.reported(
+      PoliankaWeb.Read.Timeline.report_rows(
+        nid,
+        Util.get(raw, :reported) || [],
+        posts_all ++ (Util.get(raw, :results) || [])
+      )
+    )
+  end
+
+  # no report row yet: a head derived from the session's own results, posts and reported work
+  defp fallback_head(s, results, allres, posts, reported) do
+    stamps =
+      Enum.take(Enum.map(reported, & &1.at), 1) ++
+        Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
+
+    %{
+      rev: 0,
+      updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
+      variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
+      doc: %{"result" => Feed.fallback_answer(results, reported)},
+      fallback: true
+    }
+  end
 
   defp plain_posts(posts_all, res_posts, att_by) do
     posts_all
@@ -327,27 +333,6 @@ defmodule PoliankaWeb.ReportLive.Model do
 
   defp head_fields(c) do
     s = c.s
-    names = Map.new(Enum.filter(Util.get(c.raw, :sessions) || [], &is_map/1), &{&1["id"], &1["name"] || &1["id"]})
-    used_by = (Util.get(c.raw, :links) || []) |> Enum.group_by(& &1.head)
-
-    cl =
-      for(
-        it <- c.clitems,
-        do:
-          put_in(
-            it.cl[:used_by],
-            for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}")
-          )
-      )
-
-    now =
-      c.now_b &&
-        %{
-          doing: Util.one(c.now_b["doing"]),
-          next: Util.one(c.now_b["next"]),
-          done_when: c.dw,
-          n_done: Enum.count(c.dw, &(&1["state"] == "done"))
-        }
 
     %{
       sid: c.nid,
@@ -371,15 +356,40 @@ defmodule PoliankaWeb.ReportLive.Model do
       revisions: c.revs,
       figures: c.figures,
       extra_figures: c.extra_figures,
-      cl: cl,
+      cl: claims_used_by(c),
       notes_l: c.nitems,
       feed: Enum.reject(c.fitems, &(&1.id in c.pins)),
       pinned: Enum.filter(c.fitems, &(&1.id in c.pins)),
       n_feed_posts: Enum.count(c.fitems, &(&1.kind == "post")),
       n_feed_results: Enum.count(c.fitems, &(&1.kind == "result")),
       n_feed_reports: Enum.count(c.fitems, &(&1.kind == "report")),
-      now: now
+      now: now_line(c)
     }
+  end
+
+  # each claim item with the sessions that use it ("<name> uses v<n>")
+  defp claims_used_by(c) do
+    names = Map.new(Enum.filter(Util.get(c.raw, :sessions) || [], &is_map/1), &{&1["id"], &1["name"] || &1["id"]})
+    used_by = (Util.get(c.raw, :links) || []) |> Enum.group_by(& &1.head)
+
+    for(
+      it <- c.clitems,
+      do:
+        put_in(
+          it.cl[:used_by],
+          for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}")
+        )
+    )
+  end
+
+  defp now_line(c) do
+    c.now_b &&
+      %{
+        doing: Util.one(c.now_b["doing"]),
+        next: Util.one(c.now_b["next"]),
+        done_when: c.dw,
+        n_done: Enum.count(c.dw, &(&1["state"] == "done"))
+      }
   end
 
   defp body_fields(c) do
