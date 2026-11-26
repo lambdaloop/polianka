@@ -31,8 +31,10 @@ defmodule Polianka.Root.MgrCmdTest do
   defp item(key),
     do: %{"key" => key, "kind" => "report", "needs" => true, "line" => "#{key} blocked", "item" => %{"name" => key}}
 
-  defp start(t, dir, deliver) do
-    opts = [topic: t, root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0, deliver: deliver]
+  defp start(t, dir, deliver, extra \\ []) do
+    opts =
+      [topic: t, root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0, deliver: deliver] ++ extra
+
     {:ok, pid} = Server.start_link(opts)
     Process.unlink(pid)
     pid
@@ -58,15 +60,25 @@ defmodule Polianka.Root.MgrCmdTest do
     GenServer.stop(s)
   end
 
-  test "a dead command puts the items back to pending", %{t: t, dir: dir} do
-    s = start(t, dir, fn _, _, _ -> {:error, :bad_request} end)
+  test "a dead command puts the items back to pending once, a second one drops them", %{t: t, dir: dir} do
+    me = self()
+
+    s =
+      start(
+        t,
+        dir,
+        fn _, _, _ ->
+          send(me, :attempt)
+          {:error, :bad_request}
+        end,
+        retry_ms: 50
+      )
+
     :ok = Server.enqueue(s, item("a"))
-
-    eventually(fn ->
-      st = Server.state(s).q
-      st.inflight == [] and match?([%{"key" => "a"}], st.pending)
-    end)
-
+    assert_receive :attempt, 2_000
+    assert_receive :attempt, 2_000
+    eventually(fn -> match?(%{inflight: [], pending: []}, Server.state(s).q) end)
+    refute_receive :attempt, 300
     GenServer.stop(s)
   end
 

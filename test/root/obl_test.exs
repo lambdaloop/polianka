@@ -336,7 +336,13 @@ defmodule Polianka.Root.OblTest do
     def emit(pid, type, node, payload), do: send(pid, {:emitted, type, node, payload})
 
     test "the :sweep timer surfaces a stuck proposal to the manager once", %{dir: dir} do
-      s = start(dir, proposals: %{read: {__MODULE__, :read_rows, []}, emit: {__MODULE__, :emit, [self()]}})
+      s =
+        start(dir,
+          retry_ms: 3_600_000,
+          ready: fn -> false end,
+          proposals: %{read: {__MODULE__, :read_rows, []}, emit: {__MODULE__, :emit, [self()]}}
+        )
+
       send(s, :sweep)
       eventually(fn -> Enum.any?(saved(dir)["pending"], &(&1["key"] == "proposal:p1:start")) end)
       send(s, :sweep)
