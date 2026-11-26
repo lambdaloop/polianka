@@ -137,21 +137,24 @@ defmodule PoliankaWeb.Read.Reports do
         "AND (json_extract(data, '$.body.text') LIKE '%passed%' OR json_extract(data, '$.body.text') LIKE '%failed%' " <>
         "OR json_extract(data, '$.body.text') LIKE '%failures%') ORDER BY json_extract(data, '$.ord') DESC LIMIT 300"
 
-    with {:ok, rows} <- Read.q(sql, [nid], t) do
-      res =
-        for [d] <- rows, e = JSON.decode!(d), o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
-          {e, o}
-        end
-
-      cids = for {e, _} <- res, c = get_in(e, ["body", "tool", "call_id"]), is_binary(c), uniq: true, do: c
-      calls = check_calls(nid, cids, t)
-
-      for {e, o} <- res do
-        cid = get_in(e, ["body", "tool", "call_id"])
-        %{"at" => e["ts"], "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])), "outcome" => o, "failed" => o =~ "failed"}
-      end
-    else
+    case Read.q(sql, [nid], t) do
+      {:ok, rows} -> check_rows(nid, rows, t)
       _ -> []
+    end
+  end
+
+  defp check_rows(nid, rows, t) do
+    res =
+      for [d] <- rows, e = JSON.decode!(d), o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
+        {e, o}
+      end
+
+    cids = for {e, _} <- res, c = get_in(e, ["body", "tool", "call_id"]), is_binary(c), uniq: true, do: c
+    calls = check_calls(nid, cids, t)
+
+    for {e, o} <- res do
+      cid = get_in(e, ["body", "tool", "call_id"])
+      %{"at" => e["ts"], "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])), "outcome" => o, "failed" => o =~ "failed"}
     end
   end
 

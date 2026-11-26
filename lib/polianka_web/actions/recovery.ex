@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Actions.Recovery do
   @moduledoc """
   Recovery of a stuck session, result rejection, ledger confirmation and watch checks.
   """
-  alias PoliankaWeb.Read
   alias PoliankaWeb.Actions.{Cmd, Sessions}
+  alias PoliankaWeb.Read
 
   def latest_event(tid, type) do
     case Polianka.Config.get(:test_recovery_latest_event) do

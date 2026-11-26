@@ -3,8 +3,8 @@ defmodule PoliankaWeb.SettingsLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   on_mount {PoliankaWeb.ConfigSection, :user}
-  alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.{Account, ConfigRows, HubSettings, SessionModels}
+  alias PoliankaWeb.HomeLive.Pages
 
   @impl true
   def mount(_params, session, socket) do
@@ -123,7 +123,6 @@ defmodule PoliankaWeb.SettingsLive do
     </section>
     """
   end
-
 
   defp password_card(assigns) do
     ~H"""

@@ -1,8 +1,8 @@
 defmodule PoliankaWeb.ReportLive.Components do
   @moduledoc "Report page pieces (port of _report_body.html, _feed_card.html, _report_claim.html, _report_chat.html)."
   use Phoenix.Component
-  alias PoliankaWeb.SessionLive.Md
   alias PoliankaWeb.ReportLive.Model
+  alias PoliankaWeb.SessionLive.Md
 
   @mon ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec)
 
@@ -486,7 +486,6 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   defp plural_files(1), do: "1 file"
   defp plural_files(n), do: "#{n} files"
-
 
   defp check_sum(cks) do
     f = Enum.count(cks, & &1["failed"])

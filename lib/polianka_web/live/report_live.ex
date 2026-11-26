@@ -4,10 +4,10 @@ defmodule PoliankaWeb.ReportLive do
   on_mount {PoliankaWeb.LiveDefaults, [:side]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   import PoliankaWeb.ReportLive.Components
+  alias Phoenix.LiveView.JS
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.ReportLive.{Model, Seen}
   alias PoliankaWeb.SessionLive.Md
-  alias Phoenix.LiveView.JS
 
   @impl true
   def mount(params, session, socket) do

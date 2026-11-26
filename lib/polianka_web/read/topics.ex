@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Read.Topics do
   @moduledoc """
   Topic list, summaries and the per-topic server lifecycle behind `PoliankaWeb.Read`.
   """
-  alias Polianka.Topic
   alias Polianka.EventStore.Reader
+  alias Polianka.Topic
   alias PoliankaWeb.Read
 
   @timeout 2_000

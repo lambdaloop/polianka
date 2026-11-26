@@ -137,12 +137,14 @@ defmodule PoliankaWeb.SessionLive.Load do
 
   # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
   def job_badge(nid, node, tid) do
-    with {:ok, %{} = m} <- slim_topic_read(tid) do
-      ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
-      alias PoliankaWeb.Read.Jobs
-      Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
-    else
-      _ -> nil
+    case slim_topic_read(tid) do
+      {:ok, %{} = m} ->
+        ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
+        alias PoliankaWeb.Read.Jobs
+        Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
+
+      _ ->
+        nil
     end
   end
 

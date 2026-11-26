@@ -7,10 +7,10 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.Folded
   alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.SessionLive.{Load, Model, Pending}
   alias PoliankaWeb.SessionLive.Cards
   alias PoliankaWeb.SessionLive.LiveTools
   alias PoliankaWeb.SessionLive.ThinkSum
-  alias PoliankaWeb.SessionLive.{Load, Model, Pending}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @page 100

@@ -15,8 +15,8 @@ defmodule PoliankaWeb.JobSheet do
   """
   use Phoenix.LiveComponent
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, send_update: 2, start_async: 3, push_patch: 2]
-  alias PoliankaWeb.Read.Jobs
   alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.Read.Jobs
 
   @tick 2_000
   @lines 40

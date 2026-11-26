@@ -359,7 +359,6 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
 
   defp path(tid), do: Path.join([Polianka.Paths.state_dir(), "thread_themes", tid <> ".etf"])
 
-
   defp enabled? do
     c = Polianka.Config.get(:subcall)
     Keyword.get(c, :thread_themes, Keyword.get(c, :thread_descs, Keyword.get(c, :thinking_lines, true)))

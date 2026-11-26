@@ -5,7 +5,7 @@ defmodule PoliankaWeb.TopicLive do
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, ThreadThemes, Threads}
+  alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, Threads, ThreadThemes}
 
   @page 50
   @ov_tick_ms 120_000

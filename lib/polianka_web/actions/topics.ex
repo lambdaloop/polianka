@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Actions.Topics do
   @moduledoc """
   Topic-level write ops: pause, hold, autonomy, delegation, settings, spawn.
   """
-  alias PoliankaWeb.Read
   alias PoliankaWeb.Actions.{Cmd, Review}
+  alias PoliankaWeb.Read
 
   @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch)
   @modes ~w(research ops build studio)
@@ -166,7 +166,7 @@ defmodule PoliankaWeb.Actions.Topics do
       base = %{"task" => task, "mode" => mode, "name" => name}
 
       case delegate_problem(tr, base, how, harness) do
-        nil -> delegate_cmd(tid, tr["root_session"], how, base, extra, {harness, fn -> slug_name(tid, task, opts) end}, opts)
+        nil -> delegate_cmd({tid, tr["root_session"], opts}, how, base, extra, {harness, fn -> slug_name(tid, task, opts) end})
         err -> {:error, {:bad_arg, err}}
       end
     end
@@ -184,10 +184,10 @@ defmodule PoliankaWeb.Actions.Topics do
     end
   end
 
-  defp delegate_cmd(tid, root, "manager", base, extra, _direct, opts),
+  defp delegate_cmd({tid, root, opts}, "manager", base, extra, _direct),
     do: Cmd.cmd(tid, root, "delegate", base |> Map.merge(extra) |> Cmd.drop_nil(), opts)
 
-  defp delegate_cmd(tid, root, _how, base, extra, {harness, slug}, opts) do
+  defp delegate_cmd({tid, root, opts}, _how, base, extra, {harness, slug}) do
     args =
       %{"name" => base["name"] || slug.(), "task" => base["task"], "mode" => base["mode"], "context" => "fresh", "harness" => Cmd.blank(harness)}
       |> Map.merge(extra)

@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Actions.Jobs do
   @moduledoc """
   The jobs dialog: tail a job log, stop a job.
   """
-  alias PoliankaWeb.Read
   alias PoliankaWeb.Actions.Cmd
+  alias PoliankaWeb.Read
 
   # ------------------------------------------------------------------ jobs dialog A: job_tail / job_stop
   # Host contract (polianka TS host, jcode-host.ts run()): node rpc {type: "job_tail", id, lines} answers
