@@ -51,7 +51,7 @@ defmodule Polianka.Topic.CommandLog do
   defp create(st, cmd) do
     with {:ok, st, cmd} <- NativeAnswer.native_answer(st, cmd),
          {:ok, st} <- record_created(st, cmd) do
-      {audit, st} = Map.pop(st, :audit_next)
+      {audit, st} = {st.audit_next, %{st | audit_next: nil}}
       if audit == nil and st.native, do: send_native(st, cmd)
       st = if audit, do: NativeAnswer.start_audit(st, cmd, audit), else: st
       {:reply, {:ok, cmd}, st}

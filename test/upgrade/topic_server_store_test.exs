@@ -25,7 +25,7 @@ defmodule Polianka.Upgrade.TopicServerStoreTest do
     old = %{vsn: 3, topic: topic, seq: 7, proj: map_proj}
     assert {:ok, new} = Server.code_change(3, old, [])
 
-    assert new.vsn == 4
+    assert new.vsn == 5
     assert Db.store?(new.proj)
     assert new.proj.aux == Projection.finalize(map_proj).aux
     assert Tables.ready?(topic)

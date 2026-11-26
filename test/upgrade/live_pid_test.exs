@@ -47,7 +47,7 @@ defmodule Polianka.Upgrade.LivePidTest do
     pid = Polianka.Topic.whereis(topic)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
     {_b, a} = upgrade!(pid, Polianka.Topic.Server)
-    assert a.topic == topic and a.vsn == 4
+    assert a.topic == topic and a.vsn == 5
     assert {:ok, _} = GenServer.call(pid, :projection)
   end
 
