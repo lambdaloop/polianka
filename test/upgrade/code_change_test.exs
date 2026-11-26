@@ -32,6 +32,12 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Health.Sampler => %{opts: [], over: %{}},
     Polianka.Health.Alive => %{path: "/tmp/last_alive", every: 30_000},
     Polianka.GitLock => %{ops: %{}, mons: %{}, recovering: %{}},
+    Polianka.EventStore.ReadPool => %{path: "/tmp/r.db", size: 1, max_queue: 1, free: [], busy: %{}, queue: :queue.new(), qlen: 0, restarts: 0, backoff: 100, snap: nil},
+    Polianka.Search => %{db: nil, path: "/tmp/s.db", store: nil, backfill: :done, task: nil, ttask: nil, transcript_ms: nil, subscribed: false, want_sub: false, want_backfill: false},
+    Polianka.Janitor => [root: "/tmp/j", worktrees: nil, first_ms: 1],
+    Polianka.Capture => %{deps: [], store: nil, settings: %{}, context: %{}, tasks: %{}, notify: nil},
+    Polianka.Core.Indexes => %{store: nil, rebuild: false},
+    Polianka.SlowLog => %{file: "/tmp/slow.log", size: 0, max: 1, keep: 1, hid: {Polianka.SlowLog, :x}, name: :x},
     # v2: a plain map with the keys of the v3 State struct (fenced_by only existed once fenced)
     Polianka.EventStore => %{vsn: 2, name: :s, path: "/tmp/x.db", dir: "/tmp", phase: :ready, pending: [], fenced: false, db: nil, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok, seg: %{last: 0, task: nil, waiters: []}, backup: nil, backup_day: nil, pool: nil},
     # v1: plain maps with the keys of the v2 State structs
