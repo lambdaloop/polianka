@@ -5,7 +5,7 @@ defmodule Polianka.Upgrade.LivePidTest do
   A hot upgrade as the running node sees it: suspend a live process, `:sys.change_code` it from the
   previous version, resume, and check that it still answers and kept its state. Run with
   `mix test.upgrade`. Covered here: Actions.Server, Root.Server, Topic.Server, Session.Server (against
-  FakeHarness), Edge.Runtime. The Watches hub is in old_states_test.exs.
+  FakeHarness), Edge.Node.Env, Edge.TopicEdge. The Watches hub is in old_states_test.exs.
   """
   use ExUnit.Case, async: false
   @moduletag :upgrade
@@ -80,27 +80,32 @@ defmodule Polianka.Upgrade.LivePidTest do
     def info(_), do: %{status: :idle}
   end
 
-  test "Edge.Runtime survives suspend, change_code, resume and still lists sessions" do
+  defp start_node! do
     if Process.whereis(Polianka.Tasks) == nil, do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     root = Fixtures.tmp_dir!("up_rt")
-    Polianka.Config.put_test(:user_jcode_home, "/nonexistent/pe-test-jcode-home")
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"up_rt_#{System.unique_integer([:positive])}"
-    opts = [name: name, root: root, edge: "e1", start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,
-            launch_attempts: 1, session: NoSession, publish: fn _, _, _ -> :ok end]
-    pid = start_supervised!({Polianka.Edge.Runtime, opts}, id: name)
-    {b, a} = upgrade!(pid, Polianka.Edge.Runtime)
-    assert a.stab == b.stab
-    assert is_map(Polianka.Edge.Runtime.sessions(name))
+    opts = [name: name, root: root, edge: "e1", boot: false, hosts: false, watch_rows: false, root_watch_ms: 0]
+    start_supervised!({Polianka.Edge.Runtime, opts}, id: name)
+    name
+  end
+
+  test "Edge.Node.Env survives suspend, change_code, resume and still serves the autonomy map" do
+    rt = start_node!()
+    pid = Process.whereis(Polianka.Edge.Node.Env.name(rt))
+    {b, a} = upgrade!(pid, Polianka.Edge.Node.Env)
+    assert a == b
+    assert is_map(Polianka.Edge.Runtime.sessions(rt))
   end
 
   test "Edge.TopicEdge survives suspend, change_code, resume and keeps serving its topic" do
+    rt = start_node!()
     t = "up-te-#{System.unique_integer([:positive])}"
-    assert {:ok, 1} = TopicEdge.run(t, fn -> 1 end)
-    pid = TopicEdge.whereis(t)
+    assert {:ok, 1} = TopicEdge.run_in(rt, t, fn -> 1 end)
+    pid = TopicEdge.whereis(rt, t)
     {b, a} = upgrade!(pid, TopicEdge)
     assert a == b
-    assert TopicEdge.whereis(t) == pid
-    assert {:ok, 2} = TopicEdge.run(t, fn -> 2 end)
+    assert TopicEdge.whereis(rt, t) == pid
+    assert {:ok, 2} = TopicEdge.run_in(rt, t, fn -> 2 end)
   end
 end

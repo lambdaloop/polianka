@@ -31,7 +31,7 @@ defmodule PoliankaWeb.ActionsTest do
     use GenServer
     def init(t), do: {:ok, t}
     def handle_call({:owner, sid}, _, t), do: {:reply, if(sid != nil, do: "ws1"), t}
-    def handle_call({:command, edge, idem, cmd, ttl}, _, t), do: (send(t, {:core_cmd, edge, idem, cmd, ttl}); {:reply, :ok, t})
+    def handle_call({:command, edge, idem_key, cmd, ttl}, _, t), do: (send(t, {:core_cmd, edge, idem_key, cmd, ttl}); {:reply, :ok, t})
   end
 
   test "broker card answered remotely → EdgeLink broker_answer command to the session's edge", c do
@@ -100,7 +100,8 @@ defmodule PoliankaWeb.ActionsTest do
                                                              %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"], "recommended" => ["m"]}]})])
 
     check(c, Actions.answer_ask(one, "try idea 3", topic: c.topic), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "try idea 3"}}})
-    check(c, Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem: "i4"), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
+    r = Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem_key: "i4")
+    check(c, r, "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
 
     # several questions: a bare answer is still refused, with the shape in the message; `answers` goes through
     assert {:error, {:bad_arg, "answers: {a, b: " <> _}} = Actions.answer_ask(two, "Ex", topic: c.topic)
@@ -108,7 +109,7 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.answer_ask(two, %{"answers" => ans}, topic: c.topic), "answer_ask",
       %{"ask" => two, "answers" => ans})
     # partial: a skipped question is fine
-    check(c, Actions.answer_ask(two, %{"answers" => %{"a" => %{"option" => "x"}}}, topic: c.topic, idem: "p1"), "answer_ask", %{"ask" => two})
+    check(c, Actions.answer_ask(two, %{"answers" => %{"a" => %{"option" => "x"}}}, topic: c.topic, idem_key: "p1"), "answer_ask", %{"ask" => two})
   end
 
   test "op mapping", c do
@@ -147,9 +148,9 @@ defmodule PoliankaWeb.ActionsTest do
     assert sess.()["archived_at"] in [nil, ""]
   end
 
-  test "idem dedups", c do
-    a = Actions.complete(c.child, idem: "k1")
-    b = Actions.complete(c.child, idem: "k1")
+  test "idem_key dedups", c do
+    a = Actions.complete(c.child, idem_key: "k1")
+    b = Actions.complete(c.child, idem_key: "k1")
     assert a == b
   end
 

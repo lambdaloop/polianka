@@ -1,5 +1,7 @@
 defmodule Polianka.Edge.RuntimeTest do
   use ExUnit.Case, async: false
+  alias Polianka.Commands.Queue
+  alias Polianka.Edge.Router
   alias Polianka.Edge.SessionTable
 
   alias Polianka.Edge.Runtime
@@ -466,13 +468,13 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, _, starter}, 2000
     assert Runtime.sessions(rt)["sl1"]["status"] == "starting"
     # the root watch tick during the launch: not checked, so not marked for a relaunch
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     refute_receive {:stale_check, "sl1"}, 200
     refute_received {:stop, "sl1"}
     send(starter, :go)
     wait_status(rt, "sl1", "live")
     # settled: now it is checked like any live child
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stale_check, "sl1"}, 2000
   end
 
@@ -501,7 +503,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, _, starter}, 2000
     ask = %{"id" => "a_9", "session" => "sl2", "access" => %{"op" => "request", "session" => "sl2", "session_name" => "w",
             "proposed" => %{"write" => [Path.join(c.root, "out")]}, "lines" => ["+ write"]}}
-    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
     # the launch is still in flight: its session process must not be stopped under it
     refute_receive {:stop, "sl2"}, 300
     send(starter, :go)
@@ -573,12 +575,12 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, %{"op" => "rpc", "session" => "h3", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "hello again"}})
     wait_status(rt, "h3", "failed", 300)
     refute_received {:fake, {:send_message, "h3", "hello again"}}
-    assert Runtime.sessions(rt)["h3"]["pending_extra"] == ["hello again"]
+    assert [%{held: true}] = Queue.snapshot("session:h3")
     # the next start (Resume) brings the message with it, once
     assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "resume", "node" => "h3"})
     assert_receive {:fake, {:send_message, "h3", "hello again"}}, 1000
     wait_status(rt, "h3", "live", 300)
-    assert Runtime.sessions(rt)["h3"]["pending_extra"] in [nil, []]
+    assert [] = Queue.snapshot("session:h3")
     refute_receive {:fake, {:send_message, "h3", "hello again"}}, 200
   end
 
@@ -855,7 +857,7 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.turn_started(rt, "m1")
     Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
     assert [_] = Runtime.sessions(rt)["m1"]["notes"]
-    assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
+    assert :delivered = Router.call(rt, {:sid, "m1"}, {:host_wake, "m1", "watch fired"})
     assert_receive {:fake, {:send_message, "m1", text}}, 2000
     assert text =~ "use v2" and String.ends_with?(text, "\n\nwatch fired")
     assert Runtime.sessions(rt)["m1"]["notes"] == []
@@ -1213,9 +1215,9 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, hosts: false)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}, 2000
-      root = GenServer.call(rt, {:root, "t1"})
+      root = Runtime.Roots.root(rt, "t1")
       assert is_pid(root)
-      assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
+      assert :delivered = Router.call(rt, {:sid, "m1"}, {:host_wake, "m1", "watch fired"})
       assert_receive {:fake, {:send_message, "m1", "watch fired"}}, 2000
       # the wake is recorded by a cast to the root: poll instead of reading its state once
       wakes = Enum.reduce_while(1..80, [], fn _, _ ->
@@ -1234,7 +1236,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"effective" => "hold"} = Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => "hold"}})
       # C38: the board's autonomy column rides on session.status
       assert_receive {:pub, "h1", _, %{"type" => "session.status", "payload" => %{"autonomy_effective" => "hold"}}}
-      assert :delivered = GenServer.call(rt, {:host_wake, "h1", "child done"})
+      assert :delivered = Router.call(rt, {:sid, "h1"}, {:host_wake, "h1", "child done"})
       refute_receive {:fake, {:send_message, "h1", "child done"}}, 100
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => nil}})
       assert_receive {:fake, {:send_message, "h1", "child done"}}
@@ -1245,7 +1247,7 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, session: IdSession)
       Runtime.handle(rt, spawn_cmd("h5"))
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h5", "args" => %{"node" => "h5", "level" => "hold"}})
-      assert :delivered = GenServer.call(rt, {:host_wake, "h5", "child done"})
+      assert :delivered = Router.call(rt, {:sid, "h5"}, {:host_wake, "h5", "child done"})
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h5", "args" => %{"node" => "h5", "level" => nil}})
       assert_receive {:fake3, "h5", "child done", opts}
       assert is_binary(opts[:cmd_id])
@@ -1265,7 +1267,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "rpc", "session" => "x1", "actor" => "human", "rpc" => %{"type" => "abort"}})
       assert_receive {:pub, "x1", "t1", %{"type" => "control.applied", "payload" => %{"stopped_by" => %{"by" => "lili"}}}}
       assert %{"x1" => %{"stopped_by" => %{"by" => "lili"}}} = Runtime.sessions(rt)
-      GenServer.call(rt, {:host_wake, "x1", "agent note"})
+      Router.call(rt, {:sid, "x1"}, {:host_wake, "x1", "agent note"})
       refute_receive {:fake, {:send_message, "x1", "agent note"}}, 100
       Runtime.handle(rt, %{"op" => "rpc", "session" => "x1", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "go on"}})
       assert_receive {:fake, {:send_message, "x1", "agent note"}}
@@ -1378,9 +1380,9 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
       # the action's restart_root dep (HostDeps.restart_root) casts this; the manager's bg task keeps it busy
-      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      Router.cast(rt, {:sid, "m1"}, {:host_relaunch_root, "m1", "action deploy"})
       assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "action", "why" => "action deploy", "applies" => "after_turn"}}}, 1000
-      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      Router.cast(rt, {:sid, "m1"}, {:host_relaunch_root, "m1", "action deploy"})
       refute_receive {:stop, "m1"}, 150
       refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 10
       # the bg task ends: the manager restarts once (stop + start with its saved state)
@@ -1398,7 +1400,7 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, stale_bin?: fn run, _bin -> send(me, {:stale?, run}); true end, reap: &send(me, {:reap, &1}))
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
-      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      Router.cast(rt, {:sid, "m1"}, {:host_relaunch_root, "m1", "action deploy"})
       assert_receive {:stop, "m1"}, 1000
       assert_receive {:reap, run}, 1000
       assert_receive {:start, o}, 1000
@@ -1412,7 +1414,7 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, stale_bin?: fn _, _ -> false end, reap: &send(me, {:reap, &1}))
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
-      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      Router.cast(rt, {:sid, "m1"}, {:host_relaunch_root, "m1", "action deploy"})
       assert_receive {:start, _}, 1000
       refute_receive {:reap, _}, 100
     end
@@ -1435,7 +1437,7 @@ defmodule Polianka.Edge.RuntimeTest do
 
     # the build probe runs on the root tick (root_watch_ms: 0 leaves the timer off; the test sends the tick)
     defp probe(rt) do
-      send(rt, :root_watch)
+      Runtime.tick(rt)
       poll_until(fn -> Runtime.handle(rt, %{"op" => "relaunch_stale"}) end, &match?(%{"probed" => true}, &1))
     end
 
@@ -1477,12 +1479,12 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
       # the flags a real run leaves in the saved state, as after a restart of the runtime: no waiter task exists
-      :sys.replace_state(rt, fn st ->
+      Runtime.replace_topic_state(rt, "t1", fn st ->
         SessionTable.update(st.stab_pid, st.stab, "m1", &Map.merge(&1, %{"access_pending_restart" => true, "restart_reason" => "stale_build"}))
         st
       end)
 
-      send(rt, :root_watch)
+      Runtime.tick(rt)
       assert_receive {:stop, "m1"}, 2000
       assert_receive {:reap, _}, 1000
       assert_receive {:start, _}, 1000
@@ -1559,7 +1561,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => sid, "topic" => topic, "role" => "worker"})
       home = Path.join(c.root, "home-#{sid}")
 
-      :sys.replace_state(rt, fn st ->
+      Runtime.replace_topic_state(rt, "t1", fn st ->
         SessionTable.put(st.stab_pid, Map.merge(SessionTable.get(st.stab, sid), %{"run" => run, "home" => home}))
         st
       end)
@@ -1702,7 +1704,6 @@ defmodule Polianka.Edge.RuntimeTest do
       run1 = stale_worker(rt, f, c, "w1", "t1")
       run2 = stale_worker(rt, f, c, "w2", "t2")
       for _ <- 1..3, do: assert_receive({:start, _})
-      :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "w1", &Map.put(&1, "pending_extra", ["do the next thing"])); st end)
 
       assert %{"accepted" => true, "closed" => ["m1", "w1"], "shared_runs" => []} =
                Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
@@ -1713,7 +1714,10 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_received {:reap, ^run1}
       refute_received {:stop, "w2"}
       refute_received {:reap, ^run2}
-      assert %{"status" => "paused", "status_reason" => "manager_close", "pending_extra" => ["do the next thing"]} = Runtime.sessions(rt)["w1"]
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
+      # text for the paused child waits in its queue (parked) until it is resumed
+      Runtime.replace_topic_state(rt, "t1", fn st -> Polianka.Edge.Runtime.Parked.park(st, "w1", "do the next thing") end)
+      refute_receive {:fake, {:send_message, "w1", "do the next thing"}}, 200
       assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["m1"]
       assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
 
@@ -1721,8 +1725,9 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 1000
       assert_receive {:start, _}, 2000
-      # the queued message is handed to the resumed session (no longer held)
-      assert %{"status" => "live", "pending_extra" => nil} = Runtime.sessions(rt)["w1"]
+      # the parked message is handed to the resumed session
+      assert_receive {:fake, {:send_message, "w1", "do the next thing"}}, 2000
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w1"]
     end
 
     test "closing a topic now leaves a run that another topic's session shares and says so", c do
@@ -1734,7 +1739,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       run1 = stale_worker(rt, f, c, "w1", "t1")
       stale_worker(rt, f, c, "w2", "t2")
-      :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "w2", &Map.put(&1, "run", run1)); st end)
+      Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "w2", &Map.put(&1, "run", run1)); st end)
       for _ <- 1..3, do: assert_receive({:start, _})
       assert %{"closed" => ["m1", "w1"], "shared_runs" => [^run1]} = Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
       assert_received {:stop, "w1"}
@@ -1841,13 +1846,13 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, _}
       prop = %{"write" => ["/x"], "network" => "on"}
       ask = %{"id" => "a_1", "session" => "ar1", "access" => %{"op" => "request", "session" => "ar1", "session_name" => "w", "proposed" => prop, "lines" => ["+ network: on"]}}
-      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
       assert_receive {:pub, "ar1", "t1", %{"type" => "session.access_changed"} = ev}, 1000
       assert inspect(ev) =~ "/x"
       assert_receive {:stop, "ar1"}, 1000
       assert_receive {:start, _}, 1000
       assert_receive {:fake, {:send_message, "ar1", "[polianka] access granted: " <> _}}, 1000
-      send(rt, {:root_handler, :access, %{ask | "id" => "a_2"}, %{"option" => "deny", "text" => "not now"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, %{ask | "id" => "a_2"}, %{"option" => "deny", "text" => "not now"}})
       assert_receive {:fake, {:send_message, "ar1", "[polianka access] Lili denied your access request a_2" <> _ = text2}}, 1000
       assert text2 =~ "not now"
       refute_receive {:stop, "ar1"}, 100
@@ -1859,10 +1864,10 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, _}
       p1 = Path.join([System.tmp_dir!(), "pe-roots", "proj", "a"])
       ask = %{"id" => "a_r", "session" => "m1", "irreversible_class" => "access", "access" => %{"op" => "project_roots", "session" => "m1", "paths" => [p1]}}
-      send(rt, {:root_handler, :access, ask, %{"option" => "approve", "actor" => "manager", "via" => "delegation"}})
-      send(rt, {:root_handler, :access, ask, %{"option" => "reject", "via" => "web"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "approve", "actor" => "manager", "via" => "delegation"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "reject", "via" => "web"}})
       refute_receive {:pub, _, "t1", %{"type" => "topic.settings_changed"}}, 200
-      send(rt, {:root_handler, :access, ask, %{"option" => "approve", "actor" => "human", "via" => "web"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "approve", "actor" => "human", "via" => "web"}})
       assert_receive {:pub, _, "t1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"project_roots" => [r]}}}}, 1000
       assert r["path"] == p1 and r["by"] == "human"
       assert p1 in Polianka.ProjectRoots.for_topic("t1")
@@ -1879,11 +1884,11 @@ defmodule Polianka.Edge.RuntimeTest do
       prop = %{"jobs" => true, "network" => "on", "write" => ["/x/y/**"]}
       ask = %{"id" => "a_tg", "session" => "m1", "irreversible_class" => "access",
               "access" => %{"op" => "topic_grant", "session" => "m1", "topic" => "t1", "proposed" => prop, "lines" => ["+ jobs", "+ network: on"]}}
-      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "actor" => "manager", "via" => "delegation"}})
-      send(rt, {:root_handler, :access, ask, %{"option" => "deny", "via" => "web"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "actor" => "manager", "via" => "delegation"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "deny", "via" => "web"}})
       Process.sleep(200)
       assert Polianka.Broker.Grants.list(gp) == []
-      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "actor" => "human", "via" => "web"}})
+      Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "actor" => "human", "via" => "web"}})
       [g] = poll_until(fn -> Polianka.Broker.Grants.list(gp) end, &(length(&1) == 1))
       assert g["class"] == "access" and g["topic"] == "t1" and g["scope"]["access"] == prop
       assert g["expires_at"] == nil
@@ -1926,7 +1931,7 @@ defmodule Polianka.Edge.RuntimeTest do
     # an allowed access request applies now: stop, new daemon, start, then the session is told
     prop = %{"write" => [Path.join(base, "out")]}
     ask = %{"id" => "a_9", "session" => "k1", "access" => %{"op" => "request", "session" => "k1", "session_name" => "w", "proposed" => prop, "lines" => ["+ write"]}}
-    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
     assert_receive {:stop, "k1"}, 2000
     run = o[:run]
     assert_receive {:reap, ^run}, 2000
@@ -1942,7 +1947,7 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("bd1"))
     assert_receive {:start, _}
     ask = %{"id" => "a_b", "session" => "bd1", "access" => %{"op" => "request", "session" => "bd1", "session_name" => "w", "proposed" => %{"network" => "on"}, "lines" => ["+ network: on"]}}
-    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
     assert_receive {:boundary, "bd1", {m, f, a}}, 1000
     refute_receive {:stop, "bd1"}, 150
     apply(m, f, a)
@@ -1973,7 +1978,7 @@ defmodule Polianka.Edge.RuntimeTest do
     for _ <- 1..3, do: assert_receive({:start, _}, 2000)
     wait_status(rt, "k2", "live", 300)
     wait_status(rt, "k3", "live", 300)
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stop, "k2"}, 2000
     o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k2", do: x after 2000 -> nil end end)
     assert o
@@ -1995,9 +2000,9 @@ defmodule Polianka.Edge.RuntimeTest do
     for id <- slow, do: Runtime.handle(rt, spawn_cmd(id))
     for _ <- slow, do: assert_receive({:start, _}, 2000)
     for id <- slow, do: wait_status(rt, id, "live")
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     # four serial 250 ms probes inline would hold the runtime for 1 s; the runtime must answer at once
-    {us, _} = :timer.tc(fn -> :sys.get_state(rt) end)
+    {us, _} = :timer.tc(fn -> Runtime.topic_state(rt, "t1") end)
     assert us < 500_000
     refute_receive {:stop, _}, 600
   end
@@ -2011,7 +2016,7 @@ defmodule Polianka.Edge.RuntimeTest do
                     reap: fn run -> send(me, {:reap, run}) end)
     Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
     assert_receive {:start, om}, 2000
-    dflt = Runtime.default_run(:sys.get_state(rt))
+    dflt = Runtime.default_run(Runtime.topic_state(rt, "t1"))
     assert om[:home] == eh and om[:run] == dflt
     Runtime.handle(rt, spawn_cmd("n1"))
     o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "n1", do: x after 2000 -> :none end end)
@@ -2020,7 +2025,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert o[:run] != dflt and byte_size(Path.join(o[:run], "jcode-api.sock")) < 108
     ask = %{"id" => "a_8", "session" => "n1", "access" => %{"op" => "request", "session" => "n1", "session_name" => "w",
             "proposed" => %{"write" => [Path.join(c.root, "out")]}, "lines" => ["+ write"]}}
-    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
     assert_receive {:stop, "n1"}, 2000
     run = o[:run]
     assert_receive {:reap, ^run}, 2000
@@ -2040,7 +2045,7 @@ defmodule Polianka.Edge.RuntimeTest do
     # only "live" sessions are respec candidates, so wait until both launches have finished
     wait_status(rt, "rs1", "live")
     wait_status(rt, "rs2", "live")
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stale_check, "rs1", true}, 2000
     refute_received {:stale_check, "m1", _}
     assert_receive {:stop, "rs1"}, 2000
@@ -2049,17 +2054,17 @@ defmodule Polianka.Edge.RuntimeTest do
     assert o[:id] == "rs1"
     refute_received {:stop, "rs2"}
     # throttled: a second tick right after does not relaunch it again
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     refute_receive {:stop, "rs1"}, 300
   end
 
   test "a native child still in the edge default daemon is moved to its own daemon on the root watch tick", c do
     {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
-    dflt = Runtime.default_run(:sys.get_state(rt))
+    dflt = Runtime.default_run(Runtime.topic_state(rt, "t1"))
     :persistent_term.put({SharedSession, :runs}, %{"n2" => dflt})
     Runtime.handle(rt, spawn_cmd("n2"))
     assert_receive {:start, _}, 2000
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stop, "n2"}, 2000
     assert_receive {:start, o}, 2000
     assert o[:id] == "n2" and o[:run] != dflt
@@ -2147,7 +2152,7 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human", "args" => %{"ask" => "a1", "text" => "yes"}})
     Process.sleep(100)
     assert Process.alive?(pid)
-    assert is_map(:sys.get_state(pid))
+    assert is_map(Runtime.topic_state(rt, "t1"))
   end
   test "R53: capabilities report the sandbox mode" do
     caps = Polianka.Edge.Runtime.capabilities()
@@ -2193,10 +2198,10 @@ defmodule Polianka.Edge.RuntimeTest do
       assert kick =~ "after handoff #1" and kick =~ "Start with: 1. do z"
       assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "done", "k" => 1, "quality" => "agent"}}}
       assert %{"handoff" => "deferred"} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "after_task"})
-      GenServer.cast(rt, {:turn_ended, "ho1"})
+      Router.cast(rt, {:sid, "ho1"}, {:turn_ended, "ho1"})
       assert_receive {:fake, {_, "ho1", _prep2}}
-      GenServer.cast(rt, {:turn_ended, "ho1"})
-      GenServer.cast(rt, {:turn_ended, "ho1"})
+      Router.cast(rt, {:sid, "ho1"}, {:turn_ended, "ho1"})
+      Router.cast(rt, {:sid, "ho1"}, {:turn_ended, "ho1"})
       assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"k" => 2, "quality" => "fallback"}}}
       assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "never"})
       assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "rejected"}}}
@@ -2243,7 +2248,7 @@ defmodule Polianka.Edge.RuntimeTest do
     # before the grant: a respec candidate with its own run dir, nothing stale.
     # Only a "live" child is a candidate (one still launching has no sandbox.json yet), so wait for it.
     wait_status(rt, "ad1", "live", 300)
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stale_opts, "ad1", so}, 5_000
     assert so[:run] == crun and so[:respec] == true
     prop = %{"write" => ["src/**", Path.join(cwd, "out")], "cwd" => cwd}
@@ -2260,9 +2265,9 @@ defmodule Polianka.Edge.RuntimeTest do
     s = Runtime.sessions(rt)["ad1"]
     assert s["access_pending_restart"] == true
     # once the pending restart is cleared (e.g. it never ran), the respec tick still catches the mismatch
-    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "ad1", &Map.put(&1, "access_pending_restart", false)); st end)
+    Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "ad1", &Map.put(&1, "access_pending_restart", false)); st end)
     Process.delete(:respec_seen)
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:stale_opts, "ad1", so2}, 2000
     assert so2[:run] == crun
     assert Path.join(cwd, "out") in get_in(so2, [:sandbox, :access, "write"])
@@ -2282,13 +2287,13 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("slow1"))
     assert_receive {:start, _}, 2000
     wait_status(rt, "slow1", "live")
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     assert_receive {:respec_build, "slow1"}, 2000
     # the runtime answers at once while the slow spec build runs in its task
-    {us, _} = :timer.tc(fn -> :sys.get_state(rt) end)
+    {us, _} = :timer.tc(fn -> Runtime.topic_state(rt, "t1") end)
     assert us < 500_000
     # a second tick while that check is in flight starts no second check
-    send(rt, :root_watch)
+    Runtime.tick(rt)
     refute_receive {:respec_build, "slow1"}, 1_000
   end
 
@@ -2306,7 +2311,7 @@ defmodule Polianka.Edge.RuntimeTest do
     # only "live" sessions are respec candidates, so wait until every launch has finished
     for id <- ids, do: wait_status(rt, id, "live", 300)
     # the 30 s root-watch re-check, several times, plus a grant nobody asked for on one of them
-    for _ <- 1..3, do: (send(rt, :root_watch); Process.sleep(30))
+    for _ <- 1..3, do: (Runtime.tick(rt); Process.sleep(30))
     Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "busy1", "access" => %{"network" => "on"}}})
     killed = Enum.count(ids, fn id -> receive do {:stop, ^id} -> true after 400 -> false end end)
     assert killed == 0
@@ -2417,7 +2422,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert log =~ "t1=ts"
     refute log =~ "t2=elixir"
     assert %{"session" => "k1"} = Runtime.handle(c.opts[:name], spawn_cmd("k1"))
-    st = :sys.get_state(c.opts[:name])
+    st = Runtime.topic_state(c.opts[:name], "t1")
     refute Map.has_key?(st, :runtimes)
     refute Map.has_key?(st, :locks)
     assert Polianka.EdgeStore.kv_get(st.db, "runtimes") == %{}
@@ -2446,7 +2451,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:fake, {:send_message, "s1", "hi"}}
       refute_receive {:fake, {:send_message, "s1", "hi"}}, 100
       # the topic's edge was started by the first routed command
-      assert TopicEdge.whereis("t1") != nil
+      assert TopicEdge.whereis(rt, "t1") != nil
     end
 
     test "C6 a message to a gone session reaches nothing and the runtime stays up", c do
@@ -2485,6 +2490,39 @@ defmodule Polianka.Edge.RuntimeTest do
       assert accepted == length(results)
     end
 
+    # the same replay straight from a read-only (immutable) byte copy of core.db with the REAL topics and node ids: every
+    # input of the 137 sessions goes through the router into its topic's edge, in the original order, one edge per topic
+    @tag :replay
+    test "replay: core.db copy inputs keep their topics and order across topic edges", c do
+      path = System.get_env("POLIANKA_CORE_DB_COPY", "/tmp/s19/core-copy.db")
+      File.exists?(path) || flunk("copy core.db (never the live file) to #{path} or set POLIANKA_CORE_DB_COPY")
+      refute path =~ "var/data", "never the live directory"
+      {:ok, db} = Exqlite.Sqlite3.open("file:#{path}?mode=ro&immutable=1")
+      {:ok, st} = Exqlite.Sqlite3.prepare(db, "SELECT topic, node, json_extract(payload, '$.actor') FROM events WHERE type = 'input.received' ORDER BY rowid")
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(db, st)
+      Exqlite.Sqlite3.release(db, st)
+      Exqlite.Sqlite3.close(db)
+      assert length(rows) > 1000
+
+      {_, rt} = start(c)
+      topics = rows |> Enum.map(fn [t, _, _] -> t end) |> Enum.uniq()
+      sessions = rows |> Enum.map(fn [t, n, _] -> {n, t} end) |> Enum.uniq()
+      for {n, t} <- sessions, do: Runtime.handle(rt, spawn_cmd(n, %{"topic" => t, "spawn" => nil}))
+
+      accepted =
+        for {[t, n, a], k} <- Enum.with_index(rows),
+            reduce: 0 do
+          acc ->
+            r = Runtime.handle(rt, %{"op" => "send", "session" => n, "topic" => t, "actor" => a || "human", "type" => "prompt", "message" => "m#{k}"})
+            if match?(%{"accepted" => true}, r), do: acc + 1, else: acc
+        end
+
+      IO.puts("replay (real topics): #{length(rows)} inputs, #{accepted} accepted, #{length(topics)} topics, #{length(sessions)} sessions")
+      assert accepted == length(rows)
+      for t <- topics, do: assert(is_pid(TopicEdge.whereis(rt, t)), "no edge for #{t}")
+      assert map_size(Runtime.sessions(rt)) == length(sessions)
+    end
+
     test "load: 300 routed commands answer with p99 under 200 ms", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("l1", %{"spawn" => nil}))
@@ -2501,7 +2539,7 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, spawn_cmd("ib", %{"topic" => "tb"}))
       assert_receive {:start, _}
       assert_receive {:start, _}
-      blocker = Task.async(fn -> TopicEdge.run("ta", fn -> Process.sleep(10_000) end, 15_000) end)
+      blocker = Task.async(fn -> TopicEdge.run_in(rt, "ta", fn -> Process.sleep(10_000) end, 15_000) end)
       Process.sleep(50)
       send_b = %{"op" => "rpc", "session" => "ib", "topic" => "tb", "rpc" => %{"type" => "prompt", "message" => "hi b"}}
       {us, r} = :timer.tc(fn -> Runtime.handle(rt, send_b) end)
@@ -2509,6 +2547,50 @@ defmodule Polianka.Edge.RuntimeTest do
       assert us < 200_000, "B waited #{us} us"
       assert_receive {:fake, {:send_message, "ib", "hi b"}}, 200
       Task.shutdown(blocker, :brutal_kill)
+    end
+
+    test "crash: a topic edge that dies restarts alone, keeps its sessions, and other topics never notice", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("ca", %{"topic" => "ta"}))
+      Runtime.handle(rt, spawn_cmd("cb", %{"topic" => "tb"}))
+      assert_receive {:start, _}
+      assert_receive {:start, _}
+      a = TopicEdge.whereis(rt, "ta")
+      b = TopicEdge.whereis(rt, "tb")
+      ref = Process.monitor(a)
+      Process.exit(a, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      send_b = %{"op" => "rpc", "session" => "cb", "topic" => "tb", "rpc" => %{"type" => "prompt", "message" => "hi b"}}
+      assert %{"accepted" => true} = Runtime.handle(rt, send_b)
+      assert TopicEdge.whereis(rt, "tb") == b
+      send_a = %{"op" => "rpc", "session" => "ca", "topic" => "ta", "rpc" => %{"type" => "prompt", "message" => "hi a"}}
+      assert %{"accepted" => true} = Runtime.handle(rt, send_a)
+      assert_receive {:fake, {:send_message, "ca", "hi a"}}, 1_000
+      assert TopicEdge.whereis(rt, "ta") != a
+      assert Map.has_key?(Runtime.sessions(rt), "ca")
+    end
+
+    test "boot: every topic with rows gets its edge, sessions are reattached, at most 4 roots start at once", c do
+      counters = :counters.new(2, [])
+      start_root = fn _opts ->
+        :counters.add(counters, 1, 1)
+        :counters.put(counters, 2, max(:counters.get(counters, 2), :counters.get(counters, 1)))
+        Process.sleep(150)
+        :counters.sub(counters, 1, 1)
+        {:ok, spawn(fn -> Process.sleep(:infinity) end)}
+      end
+
+      rows =
+        for n <- 1..6, kind <- ~w(manager worker) do
+          %{"session" => "#{kind}#{n}", "topic" => "bt#{n}", "role" => kind, "name" => kind, "status" => "live", "cwd" => c.root, "adopted" => false}
+        end
+
+      {_, rt} = start(c, legacy: rows, root_start: start_root, hosts: false, boot_opts: [every_ms: 1, batch: 12])
+      for _ <- 1..12, do: assert_receive({:start, _}, 10_000)
+      for n <- 1..6, do: assert(is_pid(TopicEdge.whereis(rt, "bt#{n}")))
+      assert map_size(Runtime.sessions(rt)) == 12
+      peak = :counters.get(counters, 2)
+      assert peak in 2..4, "root starts overlapped #{peak} at a time"
     end
 
     @tag :bench

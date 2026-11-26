@@ -51,7 +51,7 @@ defmodule Polianka.Contract.CommandGapsTest do
 
   defp create(name) do
     me = self()
-    {:ok, r} = Topic.create(name, host: "edge-a", command: fn e, idem, cmd -> send(me, {:spawn, e, idem, cmd}); {:ok, "pending"} end)
+    {:ok, r} = Topic.create(name, host: "edge-a", command: fn e, idem_key, cmd -> send(me, {:spawn, e, idem_key, cmd}); {:ok, "pending"} end)
     r
   end
 

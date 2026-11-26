@@ -209,7 +209,7 @@ defmodule PoliankaWeb.ControlsTest do
       {:noreply, s} = CompleteDialog.handle_event("submit", %{"outcome" => " done ", "when" => "now", "children" => ["keep", "complete"]}, s)
       assert_received {:complete, "n_1", opts}
       assert opts[:outcome] == "done" and opts[:when] == :now and opts[:children] == :complete
-      assert is_binary(opts[:idem])
+      assert is_binary(opts[:idem_key])
       assert s.assigns.done
     end
 

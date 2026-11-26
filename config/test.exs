@@ -35,3 +35,6 @@ config :polianka, :test_session_ev_ms, 0
 
 # no user or project config file layers in tests (tests set values with Polianka.Config.put_test/2 or app env)
 config :polianka, config_user_file: nil, config_project_file: nil
+
+# session events use the link path (Sink.Remote) unless a test opts into the direct writer (step 21)
+config :polianka, :test_event_sink, :remote

@@ -801,7 +801,7 @@ defmodule Polianka.Topic.Server do
   defp native_up?(nil), do: false
 
   defp native_up?(edge) do
-    case Polianka.EdgeLink.Core.edges((Polianka.Config.get(:test_edge_core) || Polianka.EdgeLink.Core)) do
+    case Polianka.EdgeLink.Hub.edges() do
       %{^edge => %{up: true}} -> true
       _ -> false
     end

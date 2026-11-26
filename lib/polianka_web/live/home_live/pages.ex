@@ -106,5 +106,5 @@ defmodule PoliankaWeb.HomeLive.Pages do
     g(row, :title) || g(row, :name) || g(row, :slug) || fallback
   end
 
-  def idem, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+  def idem_key, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 end

@@ -61,7 +61,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @impl true
   def handle_event("toggle", %{"key" => k}, s) do
     on = settings(s.assigns.row)[k] == true
-    {:noreply, say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem: Pages.idem()]]), "Saved.")}
+    {:noreply, say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")}
   end
 
   def handle_event("models", params, s) do
@@ -71,13 +71,13 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   # 59 (TS delegation.py + /api/topics/{tid}/delegation): "Manager decides routine cards" for 1..168 h; spec/deploy opt-in; stop clears
   def handle_event("delegation", %{"stop" => _}, s),
-    do: {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem: Pages.idem()]]), "Delegation stopped.")}
+    do: {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")}
 
   def handle_event("delegation", %{"hours" => h} = p, s) do
     case Integer.parse(to_string(h)) do
       {n, ""} when n in 1..@max_hours ->
         d = delegation_patch(n, on?(p["spec"]), on?(p["deploy"]))
-        {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, d, [idem: Pages.idem()]]), "Manager decides routine cards for #{n} h.")}
+        {:noreply, say(s, Pages.action(:set_delegation, [s.assigns.tid, d, [idem_key: Pages.idem_key()]]), "Manager decides routine cards for #{n} h.")}
 
       _ ->
         {:noreply, assign(s, :flash_msg, "hours must be 1..#{@max_hours}")}
@@ -89,17 +89,17 @@ defmodule PoliankaWeb.TopicSettingsLive do
     do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
 
   def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
-    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem: Pages.idem()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
+    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem_key: Pages.idem_key()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
 
   def handle_event("roots", %{"remove" => p}, s) do
     list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
-    {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem: Pages.idem()]]), "Project root removed: #{p}.")}
+    {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root removed: #{p}.")}
   end
 
   def handle_event("roots", %{"path" => p}, s) do
     at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
     case Polianka.ProjectRoots.add(settings(s.assigns.row)["project_roots"], p, at) do
-      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem: Pages.idem()]]), "Project root approved: #{String.trim(p)}.")}
+      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem_key: Pages.idem_key()]]), "Project root approved: #{String.trim(p)}.")}
       {:error, m} -> {:noreply, assign(s, :flash_msg, m)}
     end
   end
@@ -110,7 +110,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("revoke", %{"kind" => "delegation"}, s), do: handle_event("delegation", %{"stop" => "1"}, s)
 
   def handle_event("presence", %{"state" => st}, s),
-    do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem: Pages.idem()]]), "Presence: #{st}.")}
+    do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem_key: Pages.idem_key()]]), "Presence: #{st}.")}
 
   def handle_event("archive", _, s), do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
   def handle_event("unarchive", _, s), do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}

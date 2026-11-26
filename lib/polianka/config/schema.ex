@@ -91,6 +91,7 @@ defmodule Polianka.Config.Schema do
     key(:edge_link, :any, nil, :misc, [:deploy], "edge link settings (token, url) from config/runtime.exs"),
     key(:edge_runtime, :any, nil, :misc, [:deploy], "edge runtime settings from config/runtime.exs"),
     key(:effort_defaults, :map, %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}, :models, [:global, :user, :topic], "planned thinking level per model family"),
+    key(:test_event_sink, :any, nil, :seams, [:test], "test seam: :remote pins the event sink to the edge link path (tests of the remote edge)"),
     key(:repos, :map, %{}, :repos, [:global, :user], "per-repo main_branch, land_check and env_links, keyed by repo path"),
     key(:egress, :bool, false, :features, [:global, :user], "let sandboxed sessions reach the network"),
     key(:export_dir, :path, nil, :paths, [:global, :user], "directory the static export view writes to (off when nil)"),
@@ -117,6 +118,7 @@ defmodule Polianka.Config.Schema do
     key(:live_data_dir, :path, "/nvme1/karashchukl/polianka-data", :paths, [:global, :user], "data directory of the live hub, used to resolve project roots"),
     key(:live_stall_ms, :ms, nil, :timeouts, [:global, :user], "time without a frame after which the session page shows the stream as stalled"),
     key(:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user], "grace period before streamed text is replaced by the final message"),
+    key(:local_edge, :bool, false, :misc, [:global, :user], "in-node boot: the hub runs its own edge instead of waiting for a remote one"),
     key(:locality, :any, :auto, :misc, [:global, :user], "whether this node is :local to the hub or :remote"),
     key(:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "largest accepted upload in bytes"),
     key(:cmd_sweep_ms, :ms, 30_000, :intervals, [:global, :test], "command queue expiry sweep"),
@@ -144,6 +146,7 @@ defmodule Polianka.Config.Schema do
     key(:prompts_dir, :path, nil, :paths, [:global, :user], "directory of the role prompt files (built-in text when missing)"),
     key(:test_recovery_latest_event, :any, nil, :misc, [:test], "test seam: function returning a topic's latest event for recovery"),
     key(:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "how often an open report page refreshes"),
+    key(:remote_edges, :bool, false, :misc, [:global, :user], "with local_edge on, still accept /ws/edge connections from remote edges"),
     key(:test_report_seen, :module, nil, :seams, [:test], "test seam: backend recording seen reports (in memory in tests)"),
     key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "how long a report page stays open before it counts as seen")
     ]

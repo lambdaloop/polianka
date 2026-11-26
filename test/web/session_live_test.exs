@@ -140,7 +140,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "send with idem key shows a pending bubble until the entry arrives", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
-    assert_receive {:act, :send, "n1", "do it", [mode: :send, idem: "k-1"]}
+    assert_receive {:act, :send, "n1", "do it", [mode: :send, idem_key: "k-1"]}
     assert_push_event(lv, "sent", %{nid: "n1", idem: "k-1"})
     assert has_element?(lv, "#e-pend-k-1")
     # delivered as soon as the runtime has it (input.delivered), before any turn or token
@@ -438,9 +438,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :status}, "working")
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "adjust"}) |> render_submit(%{"as" => "steer", "idem" => "k-2"})
-    assert_receive {:act, :send, "n1", "adjust", [mode: :steer, idem: "k-2"]}
+    assert_receive {:act, :send, "n1", "adjust", [mode: :steer, idem_key: "k-2"]}
     lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-3"})
-    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-3"]}
+    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem_key: "k-3"]}
     lv |> element("[data-stop]") |> render_click()
     assert_receive {:act, :abort, "n1"}
   end
@@ -453,7 +453,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "[data-send]", "Steer") and has_element?(lv, "[data-later]", "After turn")
     refute html =~ "Follow-up" or html =~ "cachehit"
     lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-9"})
-    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-9"]}
+    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem_key: "k-9"]}
     assert has_element?(lv, "#cqueue-n1", "later")
     lv |> element("#cqueue-n1 button") |> render_click()
     assert_receive {:act, :clear_queue, "n1"}
@@ -474,7 +474,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     # the manager's Report is the topic report: it opens the topic Overview
     assert html =~ ~s(href="/t/t1/overview" id="sess-tab-ov")
     lv |> element("#unsup-hdr-7d") |> render_click()
-    assert_receive {:act, :allow_all_actions, "t1", "7d", [idem: "unsup-" <> _]}
+    assert_receive {:act, :allow_all_actions, "t1", "7d", [idem_key: "unsup-" <> _]}
     lv |> element("#unsup-hdr-topic") |> render_click()
     assert_receive {:act, :allow_all_actions, "t1", "topic", _}
     # a worker session's page has no such control
@@ -493,7 +493,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> element(~s(#ask-a1 button[phx-value-answer="pg"])) |> render_click()
     # the answer carries the page's node (and topic), else Read.ask can't find the ask
-    assert_receive {:act, :answer, "a1", "pg", [{:idem, "ask:a1:" <> _}, {:node, "n1"} | _]}
+    assert_receive {:act, :answer, "a1", "pg", [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
     refute has_element?(lv, "#ask-a1 .opts")
   end
 
@@ -586,12 +586,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "lost msg"}) |> render_submit(%{"idem" => "k1"})
-    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
+    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem_key: "k1"]}
     assert has_element?(lv, "#e-pend-k1.pend-sending")
     send(lv.pid, {:pend_check, "n1", "k1"})
     assert has_element?(lv, "#e-pend-k1.pend-failed", "not sent")
     lv |> element("#e-pend-k1 button", "Resend") |> render_click()
-    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
+    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem_key: "k1"]}
     assert has_element?(lv, "#e-pend-k1.pend-sending")
     send(lv.pid, {:pend_check, "n1", "k1"})
     lv |> element("#e-pend-k1 button", "Discard") |> render_click()
@@ -625,7 +625,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute PoliankaWeb.Layouts.shell_js() =~ ~r/kind===.err.[^;]*setTimeout/
 
     lv |> render_hook("answer", %{"ask" => "a1", "answers" => %{"q1" => %{"text" => "idea 3"}, "q2" => %{"text" => ""}, "q3" => %{"options" => ["", "m"]}}})
-    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m}, [{:idem, "ask:a1:" <> _}, {:node, "n1"} | _]}
+    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m},
+                    [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
     refute Map.has_key?(m, "q2")
   end
 
