@@ -64,35 +64,10 @@ defmodule Polianka.Broker.ResultReview do
         do: accept_fact(r, results, ledger, now),
         else: {nil, []}
 
-    le =
-      Enum.find(
-        ledger,
-        &(&1["type"] == "result" and get_in(&1, ["fields", "result"]) == r["id"] and &1["status"] == "active")
-      )
-
     by = %{"kind" => "human", "node" => nil, "via" => cmd["via"] || "web"}
-    le_evs = if le, do: [status_ev(r["node"], le["id"], "review", by, note, %{"review_status" => final}, now)], else: []
-
-    reviewed = %{
-      type: "result.reviewed",
-      node: r["node"],
-      payload: %{
-        "result" => r["id"],
-        "status" => final,
-        "review" => if(fact, do: Map.put(review, "fact", fact), else: review)
-      }
-    }
-
-    updated =
-      if sup,
-        do: [
-          %{
-            type: "result.updated",
-            node: r["node"],
-            payload: %{"result" => r["id"], "patch" => %{"superseded_by" => sup, "status" => final}}
-          }
-        ],
-        else: []
+    le_evs = ledger_result_evs(r, ledger, by, note, final, now)
+    reviewed = reviewed_ev(r, final, if(fact, do: Map.put(review, "fact", fact), else: review))
+    updated = superseded_evs(r, sup, final)
 
     deliver =
       if status != "unreview" and not (status == "accepted" and r["key"] != true and note == nil),
@@ -100,6 +75,34 @@ defmodule Polianka.Broker.ResultReview do
 
     {:ok, unaccept ++ fact_evs ++ le_evs ++ [reviewed] ++ updated,
      %{owner: r["node"], deliver: deliver, status: final, fact: fact}}
+  end
+
+  # the ledger result entry of the result carries its review status
+  defp ledger_result_evs(r, ledger, by, note, final, now) do
+    le =
+      Enum.find(
+        ledger,
+        &(&1["type"] == "result" and get_in(&1, ["fields", "result"]) == r["id"] and &1["status"] == "active")
+      )
+
+    if le, do: [status_ev(r["node"], le["id"], "review", by, note, %{"review_status" => final}, now)], else: []
+  end
+
+  defp reviewed_ev(r, final, review) do
+    %{type: "result.reviewed", node: r["node"], payload: %{"result" => r["id"], "status" => final, "review" => review}}
+  end
+
+  defp superseded_evs(_r, nil, _final), do: []
+  defp superseded_evs(_r, false, _final), do: []
+
+  defp superseded_evs(r, sup, final) do
+    [
+      %{
+        type: "result.updated",
+        node: r["node"],
+        payload: %{"result" => r["id"], "patch" => %{"superseded_by" => sup, "status" => final}}
+      }
+    ]
   end
 
   defp next_status(r, status, prev) do
