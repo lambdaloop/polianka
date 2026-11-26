@@ -79,7 +79,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       Logger.info("edge runtime: reattached #{length(r.started)} sessions")
       # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
       ready
-      |> Task.async_stream(&Models.replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
+      |> Task.async_stream(&Models.replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: 60_000, on_timeout: :kill_task, ordered: false)
       |> Stream.run()
     end)
   end

@@ -20,7 +20,13 @@ defmodule Polianka.Edge.Node.Boot do
 
   def start_link({inst, _opts}) do
     pids = prepare(inst)
-    Task.start_link(fn -> run(inst, pids) end)
+    :proc_lib.start_link(__MODULE__, :init_run, [inst, pids])
+  end
+
+  @doc false
+  def init_run(inst, pids) do
+    :proc_lib.init_ack({:ok, self()})
+    run(inst, pids)
   end
 
   # node-wide, before any edge boots: the once-only effort migrations and one edge per topic with rows

@@ -212,8 +212,6 @@ defmodule Polianka.EdgeLink.Core do
   # ---------------------------------------------------------------- server
 
   @vsn 2
-  @retry_ms 1_000
-  @retry_max_ms 30_000
 
   @impl true
   def init(opts) do
@@ -221,7 +219,7 @@ defmodule Polianka.EdgeLink.Core do
     bopts = Keyword.merge([store: store], Keyword.get(opts, :blob_opts, []))
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
-    st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
+    st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: Polianka.Config.get(:edge_link_retry_ms),
           blobs: %{}, blob_opts: bopts, edge_info: %{}, cmds: %{}, cmd_loaded: []}
     {:ok, open_mirror(st), {:continue, :load}}
   end
@@ -231,7 +229,7 @@ defmodule Polianka.EdgeLink.Core do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, Polianka.Config.get(:edge_link_retry_ms)) |> Map.put_new(:blobs, %{})
               |> Map.put_new(:blob_opts, store: st.store) |> Map.put_new(:edge_info, %{})
               |> Map.put_new(:cmds, %{}) |> Map.put_new(:cmd_loaded, []) |> open_mirror()}
 
@@ -587,12 +585,12 @@ defmodule Polianka.EdgeLink.Core do
 
   defp load_policy(st) do
     case EventStore.meta_get(st.store, "edge_policy", 5_000) do
-      {:ok, v} when is_binary(v) -> %{st | policy: JSON.decode!(v), retry_ms: @retry_ms}
-      {:ok, nil} -> %{st | policy: %{}, retry_ms: @retry_ms}
+      {:ok, v} when is_binary(v) -> %{st | policy: JSON.decode!(v), retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
+      {:ok, nil} -> %{st | policy: %{}, retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
       e ->
         Logger.warning("edge link: policy unavailable (#{inspect(e)}), retrying in #{st.retry_ms} ms")
         Process.send_after(self(), :load_policy, st.retry_ms)
-        %{st | retry_ms: min(st.retry_ms * 2, @retry_max_ms)}
+        %{st | retry_ms: min(st.retry_ms * 2, Polianka.Config.get(:edge_link_retry_max_ms))}
     end
   end
 

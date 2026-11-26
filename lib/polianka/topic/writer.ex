@@ -73,7 +73,9 @@ defmodule Polianka.Topic.Writer do
       _ -> false
     end
   catch
-    _, _ -> false
+    kind, reason ->
+      Logger.debug("topic writer #{topic}: not ready (#{kind}: #{inspect(reason, limit: 4)})")
+      false
   end
 
   defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
@@ -84,7 +86,9 @@ defmodule Polianka.Topic.Writer do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason ->
+      Logger.debug("topic writer #{topic}: cell not started (#{kind}: #{inspect(reason, limit: 4)})")
+      nil
   end
 
   @impl true

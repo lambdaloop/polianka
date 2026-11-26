@@ -218,6 +218,8 @@ defmodule Polianka.Config.Schema do
 
   defp declared_7 do
     [
+    key(:edge_link_retry_ms, :ms, 1_000, :timeouts, [:global, :user], "edge link: first retry delay when its policy cannot be loaded (doubles up to edge_link_retry_max_ms)"),
+    key(:edge_link_retry_max_ms, :ms, 30_000, :timeouts, [:global, :user], "edge link: longest delay between policy load retries"),
     key(:warm_topics, :bool, true, :features, [:global, :user], "warm recently written topics at boot"),
     key(:watch_guards, :any, nil, :misc, [:global, :user], "guard settings of the watch commands by guard name"),
     key(:watch_restore_retry_ms, :ms, 2_000, :timeouts, [:global, :user], "base delay between retries when restoring a watch"),
