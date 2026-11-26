@@ -106,7 +106,7 @@ defmodule Polianka.Root.AuditScan do
         patch = case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do {:ok, d} -> d; _ -> "" end
         abs = Path.join(o.repo, rel)
         File.mkdir_p(Path.dirname(abs))
-        File.write(abs, patch)
+        Polianka.Persist.write_plain(abs, patch)
 
         case suspects(o.sessions, o.suspect_sids) do
           # access design case 12: nobody known wrote it (Lili or another tool edited the checkout).

@@ -165,9 +165,12 @@ defmodule Polianka.Topic.Warmer do
     store = Polianka.Topic.store_name()
     alias Polianka.EventStore.Reader
 
+    cutoff = DateTime.utc_now() |> DateTime.add(-Polianka.Config.get(:warm_recent_ms), :millisecond) |> DateTime.to_iso8601()
+
     with {:ok, rows} <- Reader.q(store, Reader.topics_sql(), [], 60_000) do
       rows
       |> Enum.map(&hd/1)
+      |> Enum.filter(&touched_since?(store, &1, cutoff))
       |> Enum.map(fn tid ->
         case Reader.q(store, "SELECT rowid FROM events WHERE topic = ?1 ORDER BY seq DESC LIMIT 1", [tid], 10_000) do
           {:ok, [[r]]} -> {tid, r}
@@ -176,6 +179,16 @@ defmodule Polianka.Topic.Warmer do
       end)
       |> Enum.sort_by(&elem(&1, 1), :desc)
       |> Enum.map(&elem(&1, 0))
+    end
+  end
+
+  # only topics written inside the warm window: the newest event of a topic is its tail row
+  defp touched_since?(store, tid, cutoff) do
+    q = "SELECT received_at FROM events WHERE topic = ?1 ORDER BY seq DESC LIMIT 1"
+
+    case Polianka.EventStore.Reader.q(store, q, [tid], 10_000) do
+      {:ok, [[at]]} -> at >= cutoff
+      _ -> false
     end
   end
 

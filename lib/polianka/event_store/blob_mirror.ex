@@ -107,7 +107,7 @@ defmodule Polianka.EventStore.BlobMirror do
 
       with :ok <- File.mkdir_p(Path.dirname(to)),
            {:ok, _} <- File.copy(from, tmp),
-           :ok <- File.rename(tmp, to) do
+           :ok <- Polianka.Persist.rename(tmp, to) do
         :ok
       else
         e ->

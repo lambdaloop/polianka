@@ -116,6 +116,53 @@ defmodule Polianka.Contract.DeliveryTest do
     assert Server.info(id).follow_ups == 0
   end
 
+  test "C3b a message to an errored session waits in the queue and is delivered once it is back" do
+    %{id: id, h: h, run: run, base: base} = boot()
+    id2 = id <> "-e"
+    home2 = Path.join(base, "home2")
+    File.mkdir_p!(home2)
+    on_exit(fn -> Supervisor.stop(id2) end)
+    # an adopted session whose saved jcode session is gone parks errored
+    File.write!(Path.join(home2, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_3"}))
+    {:ok, _} = Supervisor.start(id: id2, home: home2, run: run, cwd: base, policy: %{}, adopted: true)
+    wait(fn -> status(id2) == :errored end)
+    :ok = Server.send_message(id2, "while errored", cmd_id: "c3b", actor: "human")
+    assert Server.info(id2).follow_ups == 1
+    assert reqs(h, "send_message") == []
+    # the queue is persisted: a fresh start from the same home delivers it once
+    Supervisor.stop(id2)
+    key2 = Path.join(home2, "polianka-session.#{id2}.json")
+    saved = Polianka.Persist.get(:session_state, key2)
+    assert [%{"text" => "while errored"}] = saved["follow_ups"]
+    File.rm(Path.join(home2, "polianka-session.json"))
+    Polianka.Persist.put(:session_state, key2, Map.put(saved, "jsid", nil))
+    {:ok, _} = Supervisor.start(id: id2, home: home2, run: run, cwd: base, policy: %{})
+    wait(fn -> Enum.any?(reqs(h, "send_message"), &(text(&1) =~ "while errored")) end, 10_000)
+    Process.sleep(200)
+    assert Enum.count(reqs(h, "send_message"), &(text(&1) =~ "while errored")) == 1
+  end
+
+  test "C3c what was queued when the turn was stopped goes out together with the next message, in order" do
+    %{id: id, h: h} = boot()
+    :ok = Server.send_message(id, "hold turn", cmd_id: "c3c-a", actor: "human")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.send_message(id, "queued before stop", cmd_id: "c3c-b", actor: "human")
+    :ok = Server.request(id, %{req: "cancel"})
+    FakeHarness.release(h)
+    wait(fn -> status(id) == :idle end)
+    Process.sleep(150)
+    assert Enum.count(reqs(h, "send_message")) == 1
+    assert Server.info(id).follow_ups == 1
+    :ok = Server.send_message(id, "after stop", cmd_id: "c3c-c", actor: "human")
+    wait(fn -> length(reqs(h, "send_message")) >= 2 end)
+    FakeHarness.release(h)
+    wait(fn -> status(id) == :idle and length(reqs(h, "send_message")) >= 3 end)
+    assert [_, one, two] = Enum.map(reqs(h, "send_message"), &text/1)
+    assert one =~ "queued before stop"
+    assert two =~ "after stop"
+    assert Server.info(id).follow_ups == 0
+  end
+
   test "C4 the connection to the harness drops between accepted and delivered: delivered once" do
     %{id: id, h: h} = boot()
     :ok = Server.send_message(id, "hold on", cmd_id: "c4-a", actor: "human")

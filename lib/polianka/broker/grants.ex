@@ -21,7 +21,7 @@ defmodule Polianka.Broker.Grants do
 
   @doc "Projection state: `%{grant_id => grant}`."
   def load(path \\ path()) do
-    with {:ok, b} <- File.read(path), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
+    Polianka.Persist.get(:broker_grants, path)
   end
 
   @doc """

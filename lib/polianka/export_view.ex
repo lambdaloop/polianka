@@ -225,9 +225,7 @@ defmodule Polianka.ExportView do
     else
       File.mkdir_p!(Path.dirname(path))
       # a regenerable view: temp + rename so readers never see half a file, no fsync
-      tmp = "#{path}.tmp-#{System.unique_integer([:positive])}"
-      File.write!(tmp, body)
-      File.rename!(tmp, path)
+      Polianka.Persist.write_file!(path, body)
       true
     end
   end

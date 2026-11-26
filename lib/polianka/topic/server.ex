@@ -8,7 +8,7 @@ defmodule Polianka.Topic.Server do
 
   alias Polianka.Commands.{Native, Parity, Queue, Shadow}
   alias Polianka.Topic
-  alias Polianka.Topic.{Ingest, TableSync, Transcript}
+  alias Polianka.Topic.{Append, Ingest, TableSync, Transcript}
 
   @vsn 3
   @checkpoint_every 200
@@ -20,7 +20,7 @@ defmodule Polianka.Topic.Server do
 
   def start_link(opts) do
     topic = Keyword.fetch!(opts, :topic)
-    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic))
+    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic), hibernate_after: Polianka.Config.get(:hibernate_after_ms))
   end
 
   # ---------------------------------------------------------------- init / replay
@@ -294,26 +294,27 @@ defmodule Polianka.Topic.Server do
   defp do_append(st, [], _rows), do: {:ok, [], st}
 
   defp do_append(st, events, rows) do
-    commit =
-      if rows == [],
-        do: fn -> st.store.append(st.store_name, st.topic, events, 10_000) end,
-        else: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
+    case safe(Append.commit(st, events, rows)) do
+      {:ok, [first | _] = seqs} when is_integer(first) and first > st.seq + 1 ->
+        # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
+        {:ok, seqs, catch_up(st)}
 
-    case safe(commit) do
       {:ok, seqs} when is_list(seqs) ->
-        stored = Enum.zip_with(events, seqs, fn e, s -> e |> Map.put("seq", s) |> Map.put_new("topic", st.topic) |> Map.put_new("received_at", e["ts"]) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
-        # idempotent re-append returns already-assigned seqs; only fold new ones
-        fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
-        st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
-        st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
-        broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
-        wake_delegated(st, fresh)
-        dev_touch(st, fresh)
-        {:ok, seqs, followups(st, fresh)}
+        {:ok, seqs, fold_appended(st, events, seqs)}
 
       other ->
         {:error, other, st}
     end
+  end
+
+  defp fold_appended(st, events, seqs) do
+    fresh = Append.fresh(st, events, seqs)
+    st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
+    st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+    broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
+    wake_delegated(st, fresh)
+    dev_touch(st, fresh)
+    followups(st, fresh)
   end
 
   # the command log is the record: commands fold from command.created / command.result, and the delivery of a
@@ -434,8 +435,7 @@ defmodule Polianka.Topic.Server do
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
   def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, rows_full(st, t)}, st}
 
-  # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
-  # most of a sessions table), dropped here so the reply copied to the caller stays small
+  # page reads: rows without the big columns no page list shows, so the reply copied to the caller stays small
   def handle_call({:rows, t, :slim}, _from, st) do
     cache_init(st.topic)
     {:reply, {:ok, cached({t, :slim}, fn -> Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1) end)}, st}
@@ -443,7 +443,6 @@ defmodule Polianka.Topic.Server do
 
   # one row by primary key, without copying the table
   def handle_call({:row, t, key}, _from, st) do
-    # lazy: a hot-reloaded server keeps its old state and never runs init/code_change, so create the table here
     cache_init(st.topic)
 
     row =
@@ -455,6 +454,8 @@ defmodule Polianka.Topic.Server do
 
     {:reply, {:ok, row}, st}
   end
+
+  def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
 
   def handle_call(:info, _from, st) do
     {:reply,
@@ -1107,7 +1108,6 @@ defmodule Polianka.Topic.Server do
       _ -> nil
     end
   end
-
 
   # the edge routes answers by the card's class (access/action go to runtime handlers, not as text)
   @doc false

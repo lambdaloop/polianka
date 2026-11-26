@@ -261,9 +261,7 @@ defmodule Polianka.EdgeStore do
     path = blob_path(dir, sha)
     unless File.exists?(path) do
       File.mkdir_p!(Path.dirname(path))
-      tmp = path <> ".tmp#{System.unique_integer([:positive])}"
-      File.write!(tmp, bytes, [:binary])
-      File.rename!(tmp, path)
+      Polianka.Persist.write_file!(path, bytes)
     end
     %{"sha256" => sha, "size" => byte_size(bytes)}
   end

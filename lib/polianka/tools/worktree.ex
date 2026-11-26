@@ -535,7 +535,7 @@ defmodule Polianka.Tools.Worktree do
     if src do
       dst = Path.join(path, "_build")
       File.mkdir_p!(dst)
-      File.write!(Path.join(dst, ".polianka-seeding"), src)
+      Polianka.Persist.write_plain!(Path.join(dst, ".polianka-seeding"), src)
       Task.start(fn -> do_seed(src, dst) end)
       true
     else
@@ -556,7 +556,7 @@ defmodule Polianka.Tools.Worktree do
     end, max_concurrency: 16, timeout: :infinity)
     |> Stream.run()
     ms = System.monotonic_time(:millisecond) - t0
-    File.write(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    Polianka.Persist.write_plain(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
     File.rm(Path.join(dst, ".polianka-seeding"))
     Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
     ms
@@ -591,7 +591,7 @@ defmodule Polianka.Tools.Worktree do
         if add != [] do
           File.mkdir_p(Path.dirname(f))
           sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
-          File.write(f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n", [:append])
+          Polianka.Persist.append(f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n")
         end
       _ -> :ok
     end
@@ -764,7 +764,7 @@ defmodule Polianka.Tools.Worktree do
     else
       out = Path.join([dev(ctx), "sessions", to_string(w["owner"] || "root"), "wt-#{w["name"]}.diff"])
       File.mkdir_p!(Path.dirname(out))
-      File.write!(out, text)
+      Polianka.Persist.write_plain!(out, text)
       %{text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n", bytes: bytes, truncated: true, path: out, lines: st.lines, files: st.files}
     end
   end
@@ -863,7 +863,7 @@ defmodule Polianka.Tools.Worktree do
     File.mkdir_p!(dev(ctx))
     take = fn ->
       case File.mkdir(lock) do
-        :ok -> File.write(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"); true
+        :ok -> Polianka.Persist.write_plain(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"); true
         _ -> false
       end
     end
@@ -968,7 +968,7 @@ defmodule Polianka.Tools.Worktree do
     if tracked do
       patch = Path.join(dev(ctx), "adopt-#{a.name}.patch")
       File.mkdir_p!(Path.dirname(patch))
-      File.write!(patch, diff)
+      Polianka.Persist.write_plain!(patch, diff)
       try do
         case Git.code(path, ["apply", "--binary", patch], timeout: @long) do
           {:ok, 0, _} -> :ok
@@ -1209,7 +1209,7 @@ defmodule Polianka.Tools.Worktree do
     dir = Path.join(dev(ctx), "sweep")
     File.mkdir_p!(dir)
     plan = Path.join(dir, "plan-#{System.system_time(:second)}.tsv")
-    File.write!(plan, Enum.map_join(offered, &plan_line/1))
+    Polianka.Persist.write_plain!(plan, Enum.map_join(offered, &plan_line/1))
     repos = rows |> Enum.map(& &1.repo) |> Enum.uniq()
     argv = ["sh", script, plan]
     trees = for r <- offered, r.kind == :tree, do: r.path
@@ -1452,7 +1452,7 @@ defmodule Polianka.Tools.Worktree do
       File.mkdir_p!(Path.dirname(f))
       line = %{"at" => DateTime.utc_now() |> DateTime.to_iso8601(), "node" => node, "from" => r.from, "into" => r.into, "strategy" => r.strategy,
         "before" => r.before, "sha" => r.sha, "commits" => r.commits, "files" => r.files, "lines" => r.lines, "tests" => if(tests == "", do: nil, else: tests)}
-      File.write!(f, JSON.encode!(line) <> "\n", [:append])
+      Polianka.Persist.append!(f, JSON.encode!(line) <> "\n")
     end)
     if w = Enum.find(load(ctx), &(&1["branch"] == r.into)),
       do: emit(ctx, node || w["owner"], payload(w, "committed", %{"sha" => r.sha, "merged_from" => r.from}), "worktree #{w["name"]} merged #{r.from} (#{String.slice(r.sha, 0, 8)})")
@@ -1474,7 +1474,7 @@ defmodule Polianka.Tools.Worktree do
         trash = Path.join(Path.dirname(w["path"]), ".trash")
         dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
         File.mkdir_p(trash)
-        case File.rename(w["path"], dest) do
+        case Polianka.Persist.rename(w["path"], dest) do
           :ok ->
             Git.run(repo, ["worktree", "prune"])
             discard(dest)
@@ -1586,7 +1586,7 @@ defmodule Polianka.Tools.Worktree do
         do: fail("bad_args", "patch path #{f} is outside the worktree (no absolute paths, .., .git)")
     end
     pf = Path.join(System.tmp_dir!(), "pk-patch-#{System.unique_integer([:positive])}")
-    File.write!(pf, patch)
+    Polianka.Persist.write_plain!(pf, patch)
     try do
       case Git.run(w["path"], ["apply", "--check", "--whitespace=nowarn", pf]) do
         {:ok, _} -> :ok

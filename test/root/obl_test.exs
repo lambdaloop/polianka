@@ -18,9 +18,9 @@ defmodule Polianka.Root.OblTest do
 
   defp saved(dir) do
     if pid = Server.whereis("t"), do: Server.persist(pid)
-    case File.read(Path.join(dir, "root.json")) do
-      {:ok, b} -> JSON.decode!(b)
-      _ -> %{"pending" => [], "obligations" => %{}}
+    case Polianka.Persist.get(:root_state, Path.join(dir, "root.json")) do
+      m when m == %{} -> %{"pending" => [], "obligations" => %{}}
+      m -> m
     end
   end
 

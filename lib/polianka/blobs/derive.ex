@@ -65,15 +65,13 @@ defmodule Polianka.Blobs.Derive do
       with {:ok, src, _} <- Blobs.plain(sha, opts),
            {:ok, data} when byte_size(data) > 0 <- convert(src, @kinds[kind], opts) do
         File.mkdir_p!(Path.dirname(out))
-        tmp = out <> ".tmp#{System.unique_integer([:positive])}"
-        File.write!(tmp, if(out_mime(kind) == "image/webp", do: riff_fix(data), else: data))
-        File.rename!(tmp, out)
+        Polianka.Persist.write_file!(out, if(out_mime(kind) == "image/webp", do: riff_fix(data), else: data))
         File.rm(out <> ".fail")
         {:ok, out, out_mime(kind)}
       else
         e ->
           File.mkdir_p(Path.dirname(out))
-          File.write(out <> ".fail", inspect(e))
+          Polianka.Persist.write_plain(out <> ".fail", inspect(e))
           :error
       end
     end
@@ -86,7 +84,7 @@ defmodule Polianka.Blobs.Derive do
          {:ok, %{size: size}} when n != size - 8 <- File.stat(out),
          {:ok, data} <- File.read(out) do
       tmp = out <> ".tmp#{System.unique_integer([:positive])}"
-      with :ok <- File.write(tmp, riff_fix(data)), do: File.rename(tmp, out)
+      with :ok <- Polianka.Persist.write_plain(tmp, riff_fix(data)), do: Polianka.Persist.rename(tmp, out)
     end
 
     :ok

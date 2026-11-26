@@ -3,6 +3,11 @@ defmodule Polianka.Core.ToolHandler.ReportTest do
   use ExUnit.Case, async: true
   alias Polianka.Core.ToolHandler.{Report, Tools}
 
+  defp build(tool, args, ctx) do
+    {:ok, parsed} = Polianka.Boundary.ToolCall.parse(tool, args)
+    Tools.build(tool, parsed, ctx)
+  end
+
   @topic "tp_rep"
   @none %{posts: MapSet.new(), results: MapSet.new()}
 
@@ -16,13 +21,13 @@ defmodule Polianka.Core.ToolHandler.ReportTest do
   defp ctx, do: Tools.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
 
   test "an empty call is refused" do
-    assert {:error, "report_update needs ops" <> _} = Tools.build("report_update", %{}, ctx())
+    assert {:error, "report_update needs ops" <> _} = build("report_update", %{}, ctx())
   end
 
   test "bad ops refuse the whole update with one line per error" do
     a = %{"ops" => [%{"op" => "zap"}, %{"op" => "add", "kind" => "claim", "text" => "x", "label" => "maybe"},
                     %{"op" => "add"}, %{"op" => "remove", "id" => "nope"}, %{"op" => "add", "kind" => "figure"}]}
-    assert {:error, msg} = Tools.build("report_update", a, ctx())
+    assert {:error, msg} = build("report_update", a, ctx())
     assert msg =~ "report_update refused, nothing changed:"
     assert msg =~ "op 1 (zap): op must be set, add, remove or move"
     assert msg =~ "label must be observed, inferred or speculative"
@@ -33,7 +38,7 @@ defmodule Polianka.Core.ToolHandler.ReportTest do
 
   test "a valid update emits diff line, changed blocks and returns the outline" do
     a = %{"body" => "hello world", "ops" => [%{"op" => "add", "kind" => "claim", "text" => "it works", "label" => "observed"}], "result" => "done  well"}
-    assert {:ok, [ev], %{"text" => text, "details" => d}} = Tools.build("report_update", a, ctx())
+    assert {:ok, [ev], %{"text" => text, "details" => d}} = build("report_update", a, ctx())
     p = ev["payload"]
     assert p["rev"] == 1 and p["diff_line"] == "+1 claim · +1 text · result line changed"
     assert p["changed_blocks"] == ["claim-1", "text-1"]

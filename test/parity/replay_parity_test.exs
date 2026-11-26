@@ -35,7 +35,12 @@ defmodule Polianka.ReplayParityTest do
 
     {:ok, _} =
       start_supervised(
-        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        {EventStore,
+         path: Path.join(dir, "core.db"),
+         name: name,
+         segment_ms: :off,
+         disk_ms: :off,
+         backup_hour: :off},
         id: name
       )
 
@@ -71,8 +76,12 @@ defmodule Polianka.ReplayParityTest do
         :exit, _ -> :ok
       end
 
-      for sup <- DynamicSupervisor.which_children(Polianka.Topics) |> Enum.map(&elem(&1, 1)), is_pid(sup) do
-        if pid in (Supervisor.which_children(sup) |> Enum.map(&elem(&1, 1))), do: DynamicSupervisor.terminate_child(Polianka.Topics, sup)
+      for sup <- DynamicSupervisor.which_children(Polianka.Topics) |> Enum.map(&elem(&1, 1)),
+          is_pid(sup) do
+        children = try(do: Supervisor.which_children(sup), catch: (:exit, _ -> []))
+
+        if pid in Enum.map(children, &elem(&1, 1)),
+          do: DynamicSupervisor.terminate_child(Polianka.Topics, sup)
       end
 
       Polianka.TestWait.until(fn -> Topic.whereis(topic) == nil end, 5_000)
@@ -103,14 +112,20 @@ defmodule Polianka.ReplayParityTest do
   defp first_diff(a, b) do
     Enum.zip(String.split(a, "\n"), String.split(b, "\n"))
     |> Enum.with_index(1)
-    |> Enum.find_value("(one is a prefix of the other)", fn {{x, y}, i} -> if x != y, do: "line #{i}:\n  a: #{x}\n  b: #{y}" end)
+    |> Enum.find_value("(one is a prefix of the other)", fn {{x, y}, i} ->
+      if x != y, do: "line #{i}:\n  a: #{x}\n  b: #{y}"
+    end)
   end
 
   describe "small stream" do
     test "plain fold matches the golden (global and per topic)" do
       pairs = Parity.events(:small)
       assert_golden("global", pairs |> Parity.fold_pairs() |> Projection.dump())
-      assert_golden("topic_a", pairs |> Parity.only(Parity.topic_a()) |> Parity.fold_pairs() |> Projection.dump())
+
+      assert_golden(
+        "topic_a",
+        pairs |> Parity.only(Parity.topic_a()) |> Parity.fold_pairs() |> Projection.dump()
+      )
     end
 
     test "Topic.Server replay equals the fold of what the store holds", %{store: store} do
@@ -138,7 +153,10 @@ defmodule Polianka.ReplayParityTest do
       append(store, Parity.events(:small))
       # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
       name = :"parity_handler_#{System.unique_integer([:positive])}"
-      {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
+
+      {:ok, _} =
+        start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
+
       # calls wait in the mailbox until the replay after init is done
       assert_golden("global", name |> ToolHandler.projection() |> Projection.dump())
     end
@@ -155,12 +173,24 @@ defmodule Polianka.ReplayParityTest do
       assert_same(topic_dump(Parity.topic_a()), expected_a, "topic replay")
 
       stop_topic(Parity.topic_a())
-      assert_same(topic_dump(Parity.topic_a()), expected_a, "topic restore from its own checkpoint")
+
+      assert_same(
+        topic_dump(Parity.topic_a()),
+        expected_a,
+        "topic restore from its own checkpoint"
+      )
 
       # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
       name = :"parity_handler_big_#{System.unique_integer([:positive])}"
-      {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
-      assert_same(Projection.dump(ToolHandler.projection(name)), Parity.fold_pairs(pairs) |> Projection.dump(), "tool handler vs plain fold")
+
+      {:ok, _} =
+        start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
+
+      assert_same(
+        Projection.dump(ToolHandler.projection(name)),
+        Parity.fold_pairs(pairs) |> Projection.dump(),
+        "tool handler vs plain fold"
+      )
     end
   end
 end

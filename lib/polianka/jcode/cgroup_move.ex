@@ -283,7 +283,7 @@ defmodule Polianka.Jcode.CgroupMove do
   end
 
   defp write_pid(e, acc) do
-    case File.write(Path.join(e.to, "cgroup.procs"), e.pid) do
+    case Polianka.Persist.write_plain(Path.join(e.to, "cgroup.procs"), e.pid) do
       :ok ->
         acc = bump(acc, :moved)
         %{acc | manifest: Map.update!(acc.manifest, e.pid, &Map.put(&1, "state", "moved"))}
@@ -322,7 +322,7 @@ defmodule Polianka.Jcode.CgroupMove do
   end
 
   defp put_back(e, acc) do
-    case File.write(Path.join(e["from"], "cgroup.procs"), e["pid"]) do
+    case Polianka.Persist.write_plain(Path.join(e["from"], "cgroup.procs"), e["pid"]) do
       :ok ->
         bump(acc, :restored)
 

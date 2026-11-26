@@ -127,7 +127,7 @@ defmodule Polianka.SlowLog do
       threshold_ms: :persistent_term.get({__MODULE__, st.name}).th[kind], meta: safe_meta(meta)
     }) <> "\n"
     st = maybe_rotate(st, byte_size(line))
-    case File.write(st.file, line, [:append]) do
+    case Polianka.Persist.append(st.file, line) do
       :ok -> {:noreply, %{st | size: st.size + byte_size(line)}}
       {:error, e} -> Logger.warning("slow log: write failed: #{inspect(e)}"); {:noreply, st}
     end
@@ -147,8 +147,8 @@ defmodule Polianka.SlowLog do
   # slow.log -> slow.log.1 -> ... -> slow.log.<keep>; the oldest is dropped
   defp maybe_rotate(%{size: size, max: max} = st, add) when size > 0 and size + add > max do
     File.rm(st.file <> ".#{st.keep}")
-    for i <- (st.keep - 1)..1//-1, do: File.rename(st.file <> ".#{i}", st.file <> ".#{i + 1}")
-    if st.keep > 0, do: File.rename(st.file, st.file <> ".1"), else: File.rm(st.file)
+    for i <- (st.keep - 1)..1//-1, do: Polianka.Persist.rename(st.file <> ".#{i}", st.file <> ".#{i + 1}")
+    if st.keep > 0, do: Polianka.Persist.rename(st.file, st.file <> ".1"), else: File.rm(st.file)
     %{st | size: 0}
   end
 
