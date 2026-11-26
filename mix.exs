@@ -17,7 +17,8 @@ defmodule Polianka.MixProject do
         safety: &safety_alias/1,
         "test.upgrade": &upgrade_alias/1,
         "upgrade.capture": &capture_alias/1,
-        "parity.full": &parity_full_alias/1
+        "parity.full": &parity_full_alias/1,
+        "replay.check": &replay_alias/1
       ],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
@@ -30,7 +31,7 @@ defmodule Polianka.MixProject do
   end
 
   def cli do
-    [preferred_envs: [test: :test, lint: :test]]
+    [preferred_envs: [test: :test, lint: :test, "replay.check": :test]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
@@ -93,6 +94,14 @@ defmodule Polianka.MixProject do
   defp safety_alias(args) do
     Mix.Task.run("polianka.state_shapes", ["--check"])
     Mix.Task.run("test", ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++ args)
+  end
+
+  # spec 04/00: every stored event and ledger entry of a scrubbed core.db copy goes through today's boundary
+  # parsers, 0 failures. `mix replay.check [--dir DIR]` (default dev/data/replay, or POLIANKA_REPLAY_DIR).
+  defp replay_alias(args) do
+    {opts, rest, _} = OptionParser.parse(args, strict: [dir: :string])
+    if opts[:dir], do: System.put_env("POLIANKA_REPLAY_DIR", opts[:dir])
+    Mix.Task.run("test", ["test/replay/replay_test.exs", "--include", "replay"] ++ rest)
   end
 
   defp upgrade_alias(args), do: Mix.Task.run("test", ["test/upgrade", "--include", "upgrade"] ++ args)

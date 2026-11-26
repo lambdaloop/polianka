@@ -730,10 +730,12 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
+  @task_node_keys %{"mode" => :mode, "role" => :role, "model" => :model, "title" => :title}
+
   defp task_assigns(assigns) do
     t = assigns.t
     n = assigns.node || %{}
-    f = fn k -> t[k] || g(n, String.to_atom(k)) end
+    f = fn k -> t[k] || g(n, Map.fetch!(@task_node_keys, k)) end
     dw = t["done_when"] |> List.wrap() |> Enum.map(&dw_text/1) |> Enum.reject(&(&1 == ""))
 
     meta =

@@ -42,18 +42,18 @@ defmodule Polianka.EventStore.Backup do
   @max_retries 6
 
   @doc false
-  def start(%{disk: :low} = st, from) do
+  def start(%{disk: %{mode: :low}} = st, from) do
     Logger.warning("event store backup skipped: disk low")
     if from, do: GenServer.reply(from, {:error, :disk_low})
     st
   end
 
   def start(st, from) do
-    File.mkdir_p!(st.backups_dir)
+    File.mkdir_p!(st.backups.dir)
     stamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M")
     tag = if from, do: "-manual", else: ""
-    final = Path.join(st.backups_dir, "core-#{stamp}#{tag}.db.zst")
-    tmp = Path.join(st.backups_dir, "core-#{stamp}#{tag}.db.tmp")
+    final = Path.join(st.backups.dir, "core-#{stamp}#{tag}.db.zst")
+    tmp = Path.join(st.backups.dir, "core-#{stamp}#{tag}.db.tmp")
     File.rm(tmp)
     ref = make_ref()
 
@@ -265,7 +265,7 @@ defmodule Polianka.EventStore.Backup do
     Polianka.BackupStatus.snapshot(st.name, b.final, bytes)
     Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
     if b.from, do: GenServer.reply(b.from, {:ok, info})
-    %{st | backup: nil, backup_retry: 0}
+    %{st | backup: nil, backups: %{st.backups | retry: 0}}
   end
 
   defp fail(st, b, e) do
@@ -279,9 +279,9 @@ defmodule Polianka.EventStore.Backup do
       GenServer.reply(b.from, {:error, e})
       %{st | backup: nil}
     else
-      n = st.backup_retry + 1
+      n = st.backups.retry + 1
       if n <= @max_retries, do: Process.send_after(self(), :backup_retry, min(60_000 * Integer.pow(2, n - 1), 3_600_000))
-      %{st | backup: nil, backup_retry: n}
+      %{st | backup: nil, backups: %{st.backups | retry: n}}
     end
   end
 

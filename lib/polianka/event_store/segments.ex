@@ -27,7 +27,7 @@ defmodule Polianka.EventStore.Segments do
   @max_rows 20_000
 
   @doc false
-  def start(%{disk: :low} = st), do: reply_waiters(st, {:error, :disk_low})
+  def start(%{disk: %{mode: :low}} = st), do: reply_waiters(st, {:error, :disk_low})
 
   def start(st) do
     sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
@@ -35,7 +35,7 @@ defmodule Polianka.EventStore.Segments do
     # The select (up to 20k rows with payloads) runs in the task on the read pool, so
     # the writer never holds its connection for it. Rows above `last` are committed and
     # immutable, so a pool snapshot is as good as the writer's view.
-    {name, last, dir} = {st.name, st.seg.last, st.segments_dir}
+    {name, last, dir} = {st.name, st.seg.last, st.seg.dir}
 
     task =
       Task.async(fn ->

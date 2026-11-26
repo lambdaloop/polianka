@@ -1,6 +1,7 @@
 defmodule Polianka.Projection.Ledger do
   @moduledoc "Port of hub ledger/__init__.py reducers: ledger.appended, grant.changed, proposal.created/resolved."
   import Polianka.Projection.Util
+  alias Polianka.Boundary.LedgerEntry
   alias Polianka.Projection.{Db, Inbox, Core}
 
   @human_vias ["result_accept", "spec_approval", "write_paths_answer", "grant_op"]
@@ -36,40 +37,38 @@ defmodule Polianka.Projection.Ledger do
 
     if p["kind"] == "status" or (is_map(s) and Map.has_key?(s, "target")),
       do: status(st, ev, por(s, %{})),
-      else: entry(st, ev, por(p["entry"], %{}))
+      else: entry_appended(st, ev, p["entry"])
   end
 
-  defp entry(st, ev, e) do
-    eid = e["id"]
-
-    if not truthy?(eid) do
-      st
-    else
-      by = por(e["by"], %{})
-      src = por(e["source"], %{})
-      fields = por(e["fields"], %{})
-      human_owned = human_owned?(e, by, src)
-      status = if e["status"] in ["active", "proposed"], do: e["status"], else: "active"
-
-      st = Db.replace(st, "ledger_entries", entry_row(ev, e, {by, src, fields}, {human_owned, status}))
-
-      st
-      |> entry_supersede(ev, e, status)
-      |> entry_grant(ev, e, {by, fields}, status)
-      |> entry_via(ev, e, by)
-      |> entry_proposed(ev, e, status)
+  defp entry_appended(st, ev, raw) do
+    case LedgerEntry.parse(raw) do
+      {:ok, e} -> entry(st, ev, e)
+      _skipped_or_refused -> st
     end
   end
 
+  defp entry(st, ev, e) do
+    {by, src, fields, status} = {e.by, e.source, e.fields, e.status}
+    human_owned = human_owned?(e, by, src)
+
+    st = Db.replace(st, "ledger_entries", entry_row(ev, e, {by, src, fields}, {human_owned, status}))
+
+    st
+    |> entry_supersede(ev, e, status)
+    |> entry_grant(ev, e, {by, fields}, status)
+    |> entry_via(ev, e, by)
+    |> entry_proposed(ev, e, status)
+  end
+
   defp human_owned?(e, by, src) do
-    truthy?(e["human_owned"]) or g(src, "by") == "human" or g(by, "kind") == "human" or g(by, "via") in @human_vias
+    truthy?(e.human_owned) or g(src, "by") == "human" or g(by, "kind") == "human" or g(by, "via") in @human_vias
   end
 
   defp entry_pinned(e, fields, human_owned) do
-    case e["pinned"] do
+    case e.pinned do
       nil ->
-        e["type"] in ["policy", "agreement"] or (e["type"] == "fact" and human_owned) or
-          (e["type"] == "question" and truthy?(fields["main"]))
+        e.type in ["policy", "agreement"] or (e.type == "fact" and human_owned) or
+          (e.type == "question" and truthy?(fields["main"]))
 
       v ->
         v
@@ -77,7 +76,7 @@ defmodule Polianka.Projection.Ledger do
   end
 
   defp entry_scope(e) do
-    scope = e["scope"]
+    scope = e.scope
 
     if is_map(scope) and truthy?(scope["modes"]) do
       Map.put(scope, "modes", scope["modes"] |> Enum.filter(&Core.norm_mode/1) |> Enum.uniq())
@@ -91,31 +90,31 @@ defmodule Polianka.Projection.Ledger do
     scope = entry_scope(e)
 
     %{
-      "id" => e["id"],
-      "topic" => por(e["topic"], ev["topic"]),
-      "type" => por(e["type"], "fact"),
-      "text" => por(e["text"], ""),
-      "body" => e["body"],
-      "ts" => por(e["ts"], ev["ts"]),
+      "id" => e.id,
+      "topic" => por(e.topic, ev["topic"]),
+      "type" => por(e.type, "fact"),
+      "text" => por(e.text, ""),
+      "body" => e.body,
+      "ts" => por(e.ts, ev["ts"]),
       "by_kind" => por(by["kind"], "agent"),
       "by_node" => by["node"],
       "via" => by["via"],
       "human_owned" => bool_int(human_owned),
       "pinned" => bool_int(pinned),
-      "tags" => por(e["tags"], []),
-      "links" => por(e["links"], []),
-      "thread" => por(e["thread"], fields["thread_id"]),
+      "tags" => por(e.tags, []),
+      "links" => por(e.links, []),
+      "thread" => por(e.thread, fields["thread_id"]),
       "scope" => jd_if(scope),
-      "supersedes" => e["supersedes"],
+      "supersedes" => e.supersedes,
       "status" => status,
       "superseded_by" => nil,
       "fields" => fields,
-      "capture" => jd_if(e["capture"]),
-      "role" => if(e["type"] == "policy", do: fields["role"], else: nil),
-      "why" => jd_if(e["why"]),
-      "qid" => e["qid"],
+      "capture" => jd_if(e.capture),
+      "role" => if(e.type == "policy", do: fields["role"], else: nil),
+      "why" => jd_if(e.why),
+      "qid" => e.qid,
       "source" => jd_if(src),
-      "supersede_reason" => e["supersede_reason"],
+      "supersede_reason" => e.supersede_reason,
       "event_id" => ev["id"],
       "event_rowid" => ev["rowid"],
       "updated_at" => ev["received_at"]
@@ -123,74 +122,82 @@ defmodule Polianka.Projection.Ledger do
   end
 
   defp entry_supersede(st, ev, e, status) do
-    if status == "active" and truthy?(e["supersedes"]) do
+    if status == "active" and truthy?(e.supersedes) do
       st
-      |> supersede(e["supersedes"], e["id"], ev)
-      |> Inbox.resolve_item("ledger", e["supersedes"], "done", "source", "overridden", ev["received_at"])
+      |> supersede(e.supersedes, e.id, ev)
+      |> Inbox.resolve_item("ledger", e.supersedes, "done", "source", "overridden", ev["received_at"])
     else
       st
     end
   end
 
   defp entry_grant(st, ev, e, {by, fields}, status) do
-    if e["type"] == "policy" and fields["role"] in ["grant", "write_root"] and status == "active" do
-      eid = e["id"]
-
-      gscope =
-        if fields["role"] == "grant",
-          do: fields["scope"],
-          else: %{"paths" => por(fields["paths"], []), "scope" => fields["scope"]}
-
-      prev = Db.get(st, "grants", eid) || %{}
-
-      Db.replace(st, "grants", %{
-        "policy_id" => eid,
-        "topic" => ev["topic"],
-        "d12_class" => por(fields["d12_class"], if(fields["role"] == "write_root", do: "write_root", else: "other")),
-        "scope" => por(gscope, %{}),
-        "expires_at" => fields["expires_at"],
-        "max_uses" => fields["max_uses"],
-        "uses" => 0,
-        "last_used_at" => nil,
-        "state" => "open",
-        "created_at" => por(e["ts"], ev["ts"]),
-        "created_by" => por(prev["created_by"], by["kind"], "human"),
-        "verbatim" => fields["verbatim"],
-        "note" => fields["note"],
-        "grant_id" => prev["grant_id"],
-        "via" => por(fields["via"], prev["via"]),
-        "ask" => por(fields["ask"], prev["ask"]),
-        "node" => prev["node"],
-        "allows" => por(fields["allows"], prev["allows"]),
-        "grant_when" => por(fields["when"], prev["grant_when"]),
-        "nodes" => if(truthy?(fields["nodes"]), do: fields["nodes"], else: prev["nodes"])
-      })
+    if e.type == "policy" and fields["role"] in ["grant", "write_root"] and status == "active" do
+      prev = Db.get(st, "grants", e.id) || %{}
+      Db.replace(st, "grants", grant_row(ev, e, {by, fields}, prev))
     else
       st
     end
   end
 
+  defp grant_row(ev, e, {by, fields}, prev) do
+    gscope =
+      if fields["role"] == "grant",
+        do: fields["scope"],
+        else: %{"paths" => por(fields["paths"], []), "scope" => fields["scope"]}
+
+    %{
+      "policy_id" => e.id,
+      "topic" => ev["topic"],
+      "d12_class" => por(fields["d12_class"], if(fields["role"] == "write_root", do: "write_root", else: "other")),
+      "scope" => por(gscope, %{}),
+      "expires_at" => fields["expires_at"],
+      "max_uses" => fields["max_uses"],
+      "uses" => 0,
+      "last_used_at" => nil,
+      "state" => "open",
+      "created_at" => por(e.ts, ev["ts"]),
+      "created_by" => por(prev["created_by"], by["kind"], "human"),
+      "verbatim" => fields["verbatim"],
+      "note" => fields["note"]
+    }
+    |> Map.merge(grant_inherited(fields, prev))
+  end
+
+  # what a re-appended policy keeps from the grant row already stored
+  defp grant_inherited(fields, prev) do
+    %{
+      "grant_id" => prev["grant_id"],
+      "via" => por(fields["via"], prev["via"]),
+      "ask" => por(fields["ask"], prev["ask"]),
+      "node" => prev["node"],
+      "allows" => por(fields["allows"], prev["allows"]),
+      "grant_when" => por(fields["when"], prev["grant_when"]),
+      "nodes" => if(truthy?(fields["nodes"]), do: fields["nodes"], else: prev["nodes"])
+    }
+  end
+
   defp entry_via(st, ev, e, by) do
-    eid = e["id"]
+    eid = e.id
     revert = %{"op" => "ledger", "args" => %{"op" => "revert", "entry" => %{"kind" => "status", "op" => "revert", "target" => eid}}}
 
     case by["via"] do
       "result_accept" ->
         st =
-          Enum.reduce(por(e["links"], []), st, fn l, st ->
+          Enum.reduce(por(e.links, []), st, fn l, st ->
             if g(l, "kind") == "result", do: Db.update(st, "results", l["ref"], %{"accepted_fact" => eid}), else: st
           end)
 
-        audit(st, ev, ev["node"], "auto_fact", "auto", e["why"], revert)
+        audit(st, ev, ev["node"], "auto_fact", "auto", e.why, revert)
 
       "auto_capture" ->
         st
-        |> audit(ev, ev["node"], "auto_ledger", "auto", e["why"], revert)
+        |> audit(ev, ev["node"], "auto_ledger", "auto", e.why, revert)
         |> item(ev,
           source_type: "ledger",
           source_id: eid,
           subkind: "ledger:correction",
-          takeaway: take("Added #{pys(e["type"])}: #{pys(e["text"])}", 200),
+          takeaway: take("Added #{pys(e.type)}: #{pys(e.text)}", 200),
           tier: "fyi",
           protected: false,
           rule: "floor:I4.correction",
@@ -206,9 +213,9 @@ defmodule Polianka.Projection.Ledger do
   defp entry_proposed(st, ev, e, "proposed") do
     item(st, ev,
       source_type: "ledger",
-      source_id: e["id"],
+      source_id: e.id,
       subkind: "ledger:proposed",
-      takeaway: take("Proposed #{pys(e["type"])}: #{pys(e["text"])}", 200),
+      takeaway: take("Proposed #{pys(e.type)}: #{pys(e.text)}", 200),
       tier: "soon",
       protected: false,
       rule: "floor:ledger.proposed",

@@ -62,6 +62,21 @@ defmodule Polianka.Root.MgrCmdTest do
     assert Polianka.SlowLog.thresholds().root_call == 100
   end
 
+  test "a restart resubmits an open batch with the exact text it was sent with, notice lines included", %{t: t} do
+    me = self()
+    deliver = fn sid, text, how -> send(me, {:resent, sid, text, how}) && :ok end
+    b = %{"id" => "mq_notice1", "items" => [item("a")], "text" => "[polianka] a notice\n[mq_batch mq_notice1]"}
+    q = MgrCmd.load_queue([topic: t, root_sid: "mgr", deliver: deliver], %{"inflight" => [b]}, 0)
+    assert [%{"id" => "mq_notice1"}] = q.inflight
+    assert_receive {:resent, "mgr", "[polianka] a notice\n[mq_batch mq_notice1]", "follow_up"}, 2_000
+
+    # a row without the kept text (written before it was kept) falls back to the text built from its items
+    b2 = %{"id" => "mq_old1", "items" => [item("b")]}
+    MgrCmd.load_queue([topic: t, root_sid: "mgr", deliver: deliver], %{"inflight" => [b2]}, 0)
+    assert_receive {:resent, "mgr", text, "follow_up"}, 2_000
+    assert text =~ "b blocked" and text =~ "[mq_batch mq_old1]"
+  end
+
   defp eventually(f, n \\ 50) do
     cond do
       f.() -> :ok
