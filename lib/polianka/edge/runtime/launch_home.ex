@@ -5,13 +5,14 @@ defmodule Polianka.Edge.Runtime.LaunchHome do
   Split out of Launch, which delegates the public entry points.
   """
   alias Polianka.Fs
+  alias Polianka.Harness.H
   alias Polianka.Persist
 
   @doc false
-  def short_run(home), do: Polianka.Harness.H.home_layout(home)
+  def short_run(home), do: H.home_layout(home)
 
   @doc false
-  def seed_home(from, to), do: Polianka.Harness.H.seed_home(from, to)
+  def seed_home(from, to), do: H.seed_home(from, to)
 
   @doc false
   def move_shared_state(from, to, id) do

@@ -13,17 +13,17 @@ defmodule Polianka.Edge.Runtime.Roots do
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, scope: 1]
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
-  alias Polianka.Harness.H
-  alias Polianka.Edge.Runtime.Defer
-  alias Polianka.Edge.Runtime.Restarts
-  alias Polianka.Edge.Runtime.Slow
-  alias Polianka.Edge.Tick
-  alias Polianka.Edge.TopicEdge
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.JobsFeed
+  alias Polianka.Edge.Runtime.Restarts
+  alias Polianka.Edge.Runtime.Slow
   alias Polianka.Edge.Runtime.Stale
+  alias Polianka.Edge.Tick
+  alias Polianka.Edge.TopicEdge
+  alias Polianka.Harness.H
 
   @sync_types [
     "get_available_models",

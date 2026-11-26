@@ -10,8 +10,8 @@ defmodule Polianka.Edge.Commands.Access do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Edge.Effects
   alias Polianka.Edge.Commands.Access
+  alias Polianka.Edge.Effects
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.{Sessions, SettingsCache}
