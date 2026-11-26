@@ -1274,7 +1274,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp put_attachment(full) do
     with {:ok, bytes} <- File.read(full),
-         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Polianka.Config.get(:blob_store), mime: MIME.from_path(full), origin: "report") do
+         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Polianka.Config.get(:test_blob_store), mime: MIME.from_path(full), origin: "report") do
       sha
     else
       _ -> nil
@@ -1385,7 +1385,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  def edge_core, do: (Polianka.Config.get(:edge_core) || EdgeCore)
+  def edge_core, do: (Polianka.Config.get(:test_edge_core) || EdgeCore)
   defp edge_core_name do
     case edge_core() do
       a when is_atom(a) -> a
