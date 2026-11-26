@@ -14,12 +14,10 @@ defmodule Polianka.ExportView do
 
   @vsn 1
   @debounce_ms 2_000
-  @render_timeout 20_000
-
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Render one topic now; returns `{:ok, [written relpaths]}`."
-  def export(topic, server \\ __MODULE__), do: GenServer.call(server, {:export, topic}, @render_timeout + 5_000)
+  def export(topic, server \\ __MODULE__), do: GenServer.call(server, {:export, topic}, Polianka.Config.get(:render_timeout_ms) + 5_000)
 
   @impl true
   def init(opts) do
@@ -40,7 +38,7 @@ defmodule Polianka.ExportView do
     task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
 
     reply =
-      case Task.yield(task, @render_timeout) || Task.shutdown(task, :brutal_kill) do
+      case Task.yield(task, Polianka.Config.get(:render_timeout_ms)) || Task.shutdown(task, :brutal_kill) do
         {:ok, r} -> r
         {:exit, e} -> {:error, e}
         nil -> {:error, :timeout}
@@ -66,7 +64,7 @@ defmodule Polianka.ExportView do
       {:noreply, %{st | again: MapSet.put(st.again, topic)}}
     else
       %Task{ref: ref} = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
-      Process.send_after(self(), {:render_timeout, ref}, @render_timeout)
+      Process.send_after(self(), {:render_timeout, ref}, Polianka.Config.get(:render_timeout_ms))
       {:noreply, put_in(st.running[topic], ref)}
     end
   end

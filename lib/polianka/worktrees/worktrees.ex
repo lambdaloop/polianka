@@ -12,8 +12,6 @@ defmodule Polianka.Worktrees do
 
   alias Polianka.Worktrees.Repo
 
-  @call_timeout 10_000
-
   def start_link(opts \\ []), do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @impl true
@@ -62,7 +60,7 @@ defmodule Polianka.Worktrees do
   the first file tool. `info = %{path, branch, commit, from_spare}`.
   """
   def spawn(repo, dest, branch, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, @call_timeout)
+    timeout = Keyword.get(opts, :timeout, Polianka.Config.get(:singleton_call_ms))
 
     with {:ok, pid} <- ensure_repo(repo),
          {:ok, base} <- resolve_base(repo, Keyword.get(opts, :base)) do
@@ -72,30 +70,30 @@ defmodule Polianka.Worktrees do
   end
 
   @doc "Wait for a pending spawn (or any handle from `commit/3`, `land/3`, `recycle/3`)."
-  def await(repo, handle, timeout \\ @call_timeout) do
+  def await(repo, handle, timeout \\ Polianka.Config.get(:singleton_call_ms)) do
     with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:await, handle}, timeout)
   end
 
   @doc "Re-take the lease on an existing worktree (e.g. a restarted session)."
   def adopt(repo, path, owner \\ self()) do
-    with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:adopt, Path.expand(path), owner}, @call_timeout)
+    with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:adopt, Path.expand(path), owner}, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Return a finished (landed) worktree to the pool with its `target/`. Background; returns a handle."
   def recycle(repo, path, opts \\ []) do
     with {:ok, pid} <- ensure_repo(repo),
-         do: call(pid, {:recycle, Path.expand(path), Keyword.get(opts, :delete_branch, true)}, @call_timeout)
+         do: call(pid, {:recycle, Path.expand(path), Keyword.get(opts, :delete_branch, true)}, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Commit everything tracked + `paths` in `path`. Background task; returns `{:ok, handle}`."
   def commit(repo, path, message, opts \\ []) do
     with {:ok, pid} <- ensure_repo(repo),
-         do: call(pid, {:commit, Path.expand(path), message, Keyword.get(opts, :paths, [])}, @call_timeout)
+         do: call(pid, {:commit, Path.expand(path), message, Keyword.get(opts, :paths, [])}, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Fast-forward main to `branch` (serialized). Background; returns `{:ok, handle}`."
   def land(repo, branch) do
-    with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:land, branch}, @call_timeout)
+    with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:land, branch}, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Main moved (after a land elsewhere): re-read the tip and move spares forward."
@@ -107,7 +105,7 @@ defmodule Polianka.Worktrees do
   end
 
   def status(repo) do
-    with {:ok, pid} <- ensure_repo(repo), do: call(pid, :status, @call_timeout)
+    with {:ok, pid} <- ensure_repo(repo), do: call(pid, :status, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc """

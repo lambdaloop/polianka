@@ -8,7 +8,6 @@ defmodule Polianka.Watches.Watch do
   alias Polianka.Watches.{Core, Step}
 
   @vsn 2
-  @hub_timeout 15_000
   # a runtime that does not answer in time keeps the last good owner scope for this long (Lili 02:52Z)
   @scope_reuse_ms 10 * 60 * 1000
 
@@ -27,14 +26,14 @@ defmodule Polianka.Watches.Watch do
 
   # the Hub is addressed by name (it may restart); a slow or restarting Hub must not kill the watch
   defp hub_call(st, msg, default) do
-    GenServer.call(st.hub, msg, @hub_timeout)
+    GenServer.call(st.hub, msg, Polianka.Config.get(:watch_hub_ms))
   catch
     :exit, _ -> default
   end
 
   # a timed-out :acquire may still be granted later: give that slot back (casts after the call stay ordered)
   defp acquire1(st) do
-    GenServer.call(st.hub, :acquire, @hub_timeout)
+    GenServer.call(st.hub, :acquire, Polianka.Config.get(:watch_hub_ms))
   catch
     :exit, _ -> (GenServer.cast(st.hub, {:release, self()}); false)
   end

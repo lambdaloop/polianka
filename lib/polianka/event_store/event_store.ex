@@ -58,11 +58,7 @@ defmodule Polianka.EventStore do
   alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Compact, Reencode}
 
   @cap 500
-  @default_timeout 5_000
   @heartbeat_ms 5_000
-  @stale_ms 30_000
-  @retry_ms 1_000
-
   # ---------------------------------------------------------------- API
 
   def child_spec(opts) do
@@ -94,8 +90,8 @@ defmodule Polianka.EventStore do
   def await_ready(store \\ __MODULE__, timeout \\ 130_000), do: call(store, :await_ready, timeout)
 
   @doc "Append events (string-keyed maps without seq) to `topic`. Returns their seqs in order."
-  def append(topic, events) when is_binary(topic), do: append(__MODULE__, topic, events, @default_timeout)
-  def append(store, topic, events), do: append(store, topic, events, @default_timeout)
+  def append(topic, events) when is_binary(topic), do: append(__MODULE__, topic, events, Polianka.Config.get(:store_call_ms))
+  def append(store, topic, events), do: append(store, topic, events, Polianka.Config.get(:store_call_ms))
 
   @impl Polianka.EventStore.Behaviour
   def append(store, topic, events, timeout) when is_binary(topic) and is_list(events) do
@@ -112,7 +108,7 @@ defmodule Polianka.EventStore do
   commit: the events and the rows are stored together or not at all.
   """
   @impl Polianka.EventStore.Behaviour
-  def append_with_entities(store, topic, events, rows, timeout \\ @default_timeout)
+  def append_with_entities(store, topic, events, rows, timeout \\ Polianka.Config.get(:store_call_ms))
   def append_with_entities(store, topic, events, [], timeout), do: append(store, topic, events, timeout)
 
   def append_with_entities(store, topic, events, rows, timeout) when is_binary(topic) and is_list(events) do
@@ -231,19 +227,19 @@ defmodule Polianka.EventStore do
   def checkpoint_put(topic, seq, term), do: checkpoint_put(__MODULE__, topic, seq, term)
 
   @impl Polianka.EventStore.Behaviour
-  def checkpoint_put(store, topic, seq, term, timeout \\ @default_timeout) do
+  def checkpoint_put(store, topic, seq, term, timeout \\ Polianka.Config.get(:store_call_ms)) do
     bin = :erlang.term_to_binary(term) |> zstd()
     call(store, {:checkpoint, topic, seq, bin}, timeout)
   end
 
   def entity_put(kind, id, topic, map), do: entity_put(__MODULE__, kind, id, topic, map)
 
-  def entity_put(store, kind, id, topic, map, timeout \\ @default_timeout),
+  def entity_put(store, kind, id, topic, map, timeout \\ Polianka.Config.get(:store_call_ms)),
     do: entity_put_many(store, [{kind, id, topic, map}], timeout)
 
   @doc "Batch of `{kind, id, topic, map}`; `map = nil` deletes."
   @impl Polianka.EventStore.Behaviour
-  def entity_put_many(store, rows, timeout \\ @default_timeout) do
+  def entity_put_many(store, rows, timeout \\ Polianka.Config.get(:store_call_ms)) do
     rows = for {k, id, t, m} <- rows, do: {k, id, t, if(m, do: JSON.encode!(m))}
     call(store, {:entities, rows}, timeout)
   rescue
@@ -251,17 +247,17 @@ defmodule Polianka.EventStore do
   end
 
   @doc "Index row for a blob file (`Polianka.Blobs`)."
-  def blob_index(store, row, timeout \\ @default_timeout), do: call(store, {:blob, row}, timeout)
+  def blob_index(store, row, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:blob, row}, timeout)
 
-  def delete_superseded(store, rowids, timeout \\ @default_timeout), do: call(store, {:rows, :delete_superseded, rowids}, timeout)
-  def reencode(store, rowids, timeout \\ @default_timeout), do: call(store, {:rows, :reencode, rowids}, timeout)
-  def incremental_vacuum(store, pages, timeout \\ @default_timeout), do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
-
-  @impl Polianka.EventStore.Behaviour
-  def meta_get(store, k, timeout \\ @default_timeout), do: call(store, {:meta_get, k}, timeout)
+  def delete_superseded(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:rows, :delete_superseded, rowids}, timeout)
+  def reencode(store, rowids, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:rows, :reencode, rowids}, timeout)
+  def incremental_vacuum(store, pages, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
 
   @impl Polianka.EventStore.Behaviour
-  def meta_put(store, k, v, timeout \\ @default_timeout) do
+  def meta_get(store, k, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:meta_get, k}, timeout)
+
+  @impl Polianka.EventStore.Behaviour
+  def meta_put(store, k, v, timeout \\ Polianka.Config.get(:store_call_ms)) do
     case call(store, {:raw, [], [{k, v}], false}, timeout) do
       {:ok, _} -> :ok
       e -> e
@@ -270,7 +266,7 @@ defmodule Polianka.EventStore do
 
   @doc "Store info: path, dirs, mode, disk, banner."
   @impl Polianka.EventStore.Behaviour
-  def info(store \\ __MODULE__, timeout \\ @default_timeout), do: call(store, :info, timeout)
+  def info(store \\ __MODULE__, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, :info, timeout)
 
   @doc "Current banner for the hub UI (nil when healthy). Cheap: persistent_term."
   def banner(store \\ __MODULE__), do: :persistent_term.get({__MODULE__, store, :banner}, nil)
@@ -363,7 +359,7 @@ defmodule Polianka.EventStore do
       segments_dir: opts[:segments_dir] || Path.join(bdir, "segments"),
       backups_dir: opts[:backups_dir] || Path.join(bdir, "backups"),
       blobs_dir: opts[:blobs_dir] || Path.join(dir, "blobs"),
-      stale_ms: opts[:stale_ms] || @stale_ms,
+      stale_ms: opts[:stale_ms] || Polianka.Config.get(:store_stale_ms),
       heartbeat_ms: opts[:heartbeat_ms] || @heartbeat_ms,
       segment_ms: Keyword.get(opts, :segment_ms, 60_000),
       disk_ms: Keyword.get(opts, :disk_ms, 60_000),
@@ -428,7 +424,7 @@ defmodule Polianka.EventStore do
           Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, why}) end)
           {:stop, why, %{st | pending: []}}
         else
-          Process.send_after(self(), :open_retry, min(@retry_ms, max(st.deadline - now_ms(), 0)))
+          Process.send_after(self(), :open_retry, min(Polianka.Config.get(:store_open_retry_ms), max(st.deadline - now_ms(), 0)))
           {:noreply, %{st | last_msg: msg}}
         end
     end

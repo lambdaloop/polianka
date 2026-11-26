@@ -18,8 +18,6 @@ defmodule Polianka.Topic.Tables do
   @meta :polianka_topic_tables
   @slim_drop ~w(effective_access access sandbox prompt)
   @slim_tables ["sessions"]
-  @call_timeout 5_000
-
   # A standalone owner (see start_owner/0) gives way to the supervised one: its tables die with it and the
   # topic servers that watch it (watch/0) stop and restore on the new tables.
   def start_link(_) do
@@ -75,7 +73,7 @@ defmodule Polianka.Topic.Tables do
   def drop(topic), do: call({:drop, topic})
 
   defp call(msg) do
-    GenServer.call(__MODULE__, msg, @call_timeout)
+    GenServer.call(__MODULE__, msg, Polianka.Config.get(:tables_call_ms))
   catch
     :exit, {:noproc, _} ->
       # hot-loaded node: the owner is not in the tree yet, start it once
@@ -87,7 +85,7 @@ defmodule Polianka.Topic.Tables do
   end
 
   defp retry(msg) do
-    GenServer.call(__MODULE__, msg, @call_timeout)
+    GenServer.call(__MODULE__, msg, Polianka.Config.get(:tables_call_ms))
   catch
     :exit, reason -> raise "topic tables unavailable: #{inspect(reason)}"
   end

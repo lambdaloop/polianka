@@ -38,7 +38,6 @@ defmodule Polianka.Root.Server do
   alias Polianka.Wake.{AutoResume, Items}
 
   @call_ms 2_000
-  @retry_ms 5_000
   # TS mgrqueue groupWaitMs: what collects within 60 s wakes the manager once
   @group_wait_ms 60_000
   # TS jcode-root.ts: export to pi 15 s after the manager settles (debounced)
@@ -364,7 +363,7 @@ defmodule Polianka.Root.Server do
     # D3: what the session accepted is in its persisted queue (or already in jcode's history); sending it
     # again made the manager see each batch twice. It stays in flight until a turn settles it.
     Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); accepted messages stay with its saved queue")
-    Process.send_after(self(), :resubscribe, st.o[:retry_ms] || @retry_ms)
+    Process.send_after(self(), :resubscribe, st.o[:retry_ms] || Polianka.Config.get(:root_retry_ms))
     {:noreply, %{st | sub: nil, sub_ref: nil} |> retry()}
   end
 
@@ -604,7 +603,7 @@ defmodule Polianka.Root.Server do
 
   defp retry(st) do
     if st.flush_t, do: Process.cancel_timer(st.flush_t)
-    %{st | flush_t: Process.send_after(self(), :flush, st.o[:retry_ms] || @retry_ms)}
+    %{st | flush_t: Process.send_after(self(), :flush, st.o[:retry_ms] || Polianka.Config.get(:root_retry_ms))}
   end
 
   # enqueue a wake item (and count it), or drop `drop_key` (keep-last: a later quiet report ends the need)

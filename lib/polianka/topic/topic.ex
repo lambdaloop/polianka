@@ -16,8 +16,6 @@ defmodule Polianka.Topic do
   """
   alias Polianka.Topic.{Server, Tables}
 
-  @default_timeout 10_000
-
   def config, do: Polianka.Config.module_opts(__MODULE__)
   def store, do: Keyword.get(config(), :store, Polianka.EventStore)
   def store_name, do: Keyword.get(config(), :store_name, Polianka.EventStore)
@@ -163,30 +161,30 @@ defmodule Polianka.Topic do
   # ---- calls (all bounded) ----
 
   @doc "Append hub-origin events (maps with type/payload/node/takeaway/class). {:ok, [seq]}."
-  def append(topic, events, timeout \\ @default_timeout), do: call(topic, {:append, events}, timeout)
+  def append(topic, events, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:append, events}, timeout)
 
   @doc "Projection state of the topic."
-  def projection_state(topic, timeout \\ @default_timeout), do: call(topic, :projection, timeout)
-  def rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {:rows, table}, timeout)
+  def projection_state(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :projection, timeout)
+  def rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table}, timeout)
   @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
-  def slim_rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {:rows, table, :slim}, timeout)
+  def slim_rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table, :slim}, timeout)
   @doc "One row by primary key ({:ok, nil} when absent)."
-  def row(topic, table, key, timeout \\ @default_timeout), do: cached(topic, {:row, table, key}, timeout)
-  def info(topic, timeout \\ @default_timeout), do: call(topic, :info, timeout)
+  def row(topic, table, key, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:row, table, key}, timeout)
+  def info(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :info, timeout)
 
   @doc """
   Create a command for the topic's root (hub.py `create_command`): sent now when the root is connected,
   queued when the op is queueable (wire `x-op-meta` q), else `{:error, :offline_node}`.
   `attrs`: %{"op", "args", "node", "actor", "via", "idem_key"}.
   """
-  def command(topic, attrs, timeout \\ @default_timeout), do: call(topic, {:command, attrs}, timeout)
+  def command(topic, attrs, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:command, attrs}, timeout)
 
   @doc "Wait for a command's result. {:ok, cmd} (done or still pending at timeout)."
-  def await_command(topic, id, timeout \\ @default_timeout) do
+  def await_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)) do
     call(topic, {:await_command, id, timeout}, timeout + 1_000)
   end
 
-  def get_command(topic, id, timeout \\ @default_timeout), do: call(topic, {:get_command, id}, timeout)
+  def get_command(topic, id, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:get_command, id}, timeout)
 
   # Reads come straight from the topic's tables (`Polianka.Topic.Tables`, no call into the server). A miss means the
   # table is not ready: the server is still restoring (the call waits in its mailbox until init is done, then the

@@ -259,7 +259,6 @@ defmodule PoliankaWeb.Sidebar do
   defp cache?, do: Pages.read_mod() == PoliankaWeb.Read and :ets.whereis(@cache) != :undefined
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  @retry_ms 2_000
   @retries 30
   # cold start: keep reloading until every topic loaded (bounded)
   defp load_into(s, max_age \\ nil) do
@@ -267,7 +266,7 @@ defmodule PoliankaWeb.Sidebar do
     n = s.assigns[:side_retries] || 0
 
     if not complete and connected?(s) and n < @retries and not (s.assigns[:side_reload_pending] || false) do
-      Process.send_after(self(), :side_reload, @retry_ms)
+      Process.send_after(self(), :side_reload, Polianka.Config.get(:sidebar_retry_ms))
       s |> put_side(side) |> assign(:side_retries, n + 1) |> assign(:side_reload_pending, true)
     else
       s |> put_side(side) |> assign(:side_retries, if(complete, do: 0, else: n))

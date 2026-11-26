@@ -10,8 +10,6 @@ defmodule Polianka.Egress.Conn do
   @max_line 8192
   @max_head 32_768
   @max_lines 100
-  @head_timeout 15_000
-
   def run(c, cfg) do
     :inet.setopts(c, packet: :line, buffer: @max_line)
 
@@ -48,7 +46,7 @@ defmodule Polianka.Egress.Conn do
   defp read_head(_c, _acc, n, _size) when n > @max_lines, do: {:bad, "too many header lines"}
 
   defp read_head(c, acc, n, size) do
-    case :gen_tcp.recv(c, 0, @head_timeout) do
+    case :gen_tcp.recv(c, 0, Polianka.Config.get(:egress_head_ms)) do
       {:ok, line} when byte_size(line) + size > @max_head ->
         {:bad, "header too large"}
 

@@ -15,8 +15,6 @@ defmodule Polianka.Persist.Db do
 
   @vsn 1
   @flush_ms 200
-  @call_timeout 10_000
-
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Supervisor child list: the store under `<data_dir>/edge_state.db`, none when no data dir is configured (tests)."
@@ -52,7 +50,7 @@ defmodule Polianka.Persist.Db do
   def snapshot(dest, name \\ __MODULE__), do: call(name, {:snapshot, dest})
 
   defp call(name, msg) do
-    if GenServer.whereis(name), do: GenServer.call(name, msg, @call_timeout), else: {:error, :not_running}
+    if GenServer.whereis(name), do: GenServer.call(name, msg, Polianka.Config.get(:singleton_call_ms)), else: {:error, :not_running}
   end
 
   @impl true
