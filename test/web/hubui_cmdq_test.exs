@@ -19,7 +19,10 @@ defmodule PoliankaWeb.HubuiCmdqTest do
     Polianka.Config.put_test(:test_web_read, FakeRead)
     Polianka.Config.put_test(:test_web_actions, FakeActions)
     Application.put_env(:polianka, :hubui_test_pid, self())
-    on_exit(fn -> for k <- [:test_web_read, :test_web_actions, :hubui_test_pid], do: Application.delete_env(:polianka, k) end)
+    on_exit(fn ->
+      for k <- [:test_web_read, :test_web_actions, :hubui_test_pid],
+          do: Application.delete_env(:polianka, k)
+    end)
   end
 
   test "90/103: the composer queue loads a session's commands and resends one" do

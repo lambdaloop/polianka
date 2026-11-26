@@ -194,10 +194,12 @@ defmodule Polianka.ConfigTest do
 
   describe "model prices" do
     test "one table prices both the cost meter and the sub-call catalog" do
-      assert Polianka.EdgeLink.Native.Cost.price("anthropic", "claude-haiku-5-5") == {0.1, 0.5, 0.01}
-      assert Polianka.EdgeLink.Native.Cost.price(nil, "gpt-5.4-mini") == {0.75, 4.5, 0.075}
-      assert Polianka.EdgeLink.Native.Cost.price("anthropic", "claude-opus-5-5[1m]") == {4, 20, 0.2}
-      assert Polianka.EdgeLink.Native.Cost.price("anthropic", "claude-unknown") == nil
+      alias Polianka.EdgeLink.Native.Cost
+
+      assert Cost.price("anthropic", "claude-haiku-5-5") == {0.1, 0.5, 0.01}
+      assert Cost.price(nil, "gpt-5.4-mini") == {0.75, 4.5, 0.075}
+      assert Cost.price("anthropic", "claude-opus-5-5[1m]") == {4, 20, 0.2}
+      assert Cost.price("anthropic", "claude-unknown") == nil
 
       assert [%{id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
               %{id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: +0.0}}] =
@@ -205,8 +207,10 @@ defmodule Polianka.ConfigTest do
     end
 
     test "a user price override reaches the cost meter" do
+      alias Polianka.EdgeLink.Native.Cost
+
       Config.put_test(:model_prices, %{"claude-haiku-5-5" => [1, 2, 3]})
-      assert Polianka.EdgeLink.Native.Cost.price("anthropic", "claude-haiku-5-5") == {1, 2, 3}
+      assert Cost.price("anthropic", "claude-haiku-5-5") == {1, 2, 3}
     end
   end
 

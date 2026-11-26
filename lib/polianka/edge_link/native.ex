@@ -517,14 +517,12 @@ defmodule Polianka.EdgeLink.Native.Cost do
   @doc "List price `{input, output, cache_read}` USD per million tokens, or nil."
   def price(provider, model) do
     id = String.replace(to_string(model || ""), ~r/\[1m\]$/, "")
-    cond do
-      provider in ["anthropic", "openai"] or String.starts_with?(id, "claude-") or String.starts_with?(id, "gpt-") ->
-        case Map.get(Polianka.Config.get(:model_prices), id) do
-          [i, o, r] -> {i, o, r}
-          _ -> nil
-        end
+    known = provider in ["anthropic", "openai"] or String.starts_with?(id, "claude-") or String.starts_with?(id, "gpt-")
 
-      true -> nil
+    with true <- known, [i, o, r] <- Map.get(Polianka.Config.get(:model_prices), id) do
+      {i, o, r}
+    else
+      _ -> nil
     end
   end
 

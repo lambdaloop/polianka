@@ -30,7 +30,7 @@ defmodule Polianka.Config.Toml do
     lines = String.split(text, "\n")
 
     if Enum.any?(lines, &key_line?(&1, key)) do
-      lines |> Enum.map(fn l -> if key_line?(l, key), do: line, else: l end) |> Enum.join("\n")
+      Enum.map_join(lines, "\n", fn l -> if key_line?(l, key), do: line, else: l end)
     else
       String.trim_trailing(text, "\n") |> Kernel.<>(if(String.trim(text) == "", do: "", else: "\n")) |> Kernel.<>(line <> "\n")
     end

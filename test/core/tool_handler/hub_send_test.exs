@@ -15,7 +15,10 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     {:ok, _} = Core.start_link(name: core, store: store)
     Application.put_env(:polianka, :test_edge_core, core)
     Application.put_env(:polianka, :resume_ack_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
+    on_exit(fn ->
+      Application.delete_env(:polianka, :test_edge_core)
+      Application.delete_env(:polianka, :resume_ack_ms)
+    end)
     at = "2024-11-20T00:00:00Z"
     hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
               "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}

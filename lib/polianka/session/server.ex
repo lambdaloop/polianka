@@ -2605,7 +2605,8 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  # exponential backoff from :test_session_errored_retry_ms (30 s) to :test_session_errored_retry_max_ms (30 min), +-20 % jitter
+  # exponential backoff from :test_session_errored_retry_ms (30 s) to
+  # :test_session_errored_retry_max_ms (30 min), +-20 % jitter
   def errored_delay(n, base \\ Polianka.Config.get(:test_session_errored_retry_ms),
                     cap \\ Polianka.Config.get(:test_session_errored_retry_max_ms)) do
     raw = min(base * Integer.pow(2, min(n, 20)), cap)

@@ -51,7 +51,8 @@ defmodule PoliankaWeb.PagesATest do
     Process.register(self(), :pa_test)
     tmp = Path.join(System.tmp_dir!(), "pa-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
-    old = for k <- [:test_web_read, :test_web_actions, :test_pages_a_actions, :data_dir, :autologin], into: %{}, do: {k, Application.fetch_env(:polianka, k)}
+    keys = [:test_web_read, :test_web_actions, :test_pages_a_actions, :data_dir, :autologin]
+    old = for k <- keys, into: %{}, do: {k, Application.fetch_env(:polianka, k)}
     Polianka.Config.put_test(:test_web_read, FakeRead)
     Polianka.Config.put_test(:test_web_actions, FakeWebActions)
     Polianka.Config.put_test(:test_pages_a_actions, FakeActions)

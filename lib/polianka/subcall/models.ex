@@ -35,7 +35,10 @@ defmodule Polianka.Subcall.Models do
   # $ per million tokens from the one price table; Anthropic cache writes cost 1.25x input, OpenAI has none
   defp catalog_cost(provider, id) do
     case Map.get(Polianka.Config.get(:model_prices), id) do
-      [i, o, r] -> %{input: i / 1, output: o / 1, cache_read: r / 1, cache_write: if(provider == "anthropic", do: i * 1.25, else: 0.0)}
+      [i, o, r] ->
+        write = if provider == "anthropic", do: i * 1.25, else: 0.0
+        %{input: i / 1, output: o / 1, cache_read: r / 1, cache_write: write}
+
       _ -> %{}
     end
   end
