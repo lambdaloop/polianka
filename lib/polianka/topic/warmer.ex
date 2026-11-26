@@ -74,9 +74,6 @@ defmodule Polianka.Topic.Warmer do
     put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
     settle(opts)
     t0 = System.monotonic_time(:millisecond)
-    start = Keyword.get(opts, :start, &Polianka.Topic.ensure_started(&1, warm: true))
-    running? = Keyword.get(opts, :running?, &(Polianka.Topic.whereis(&1) != nil))
-
     tids =
       case opts[:topics] || recent_topics() do
         tids when is_list(tids) -> tids
@@ -84,29 +81,7 @@ defmodule Polianka.Topic.Warmer do
       end
 
     put(%{state() | total: length(tids)})
-
-    # one at a time by default: each replay is a run of store calls on the single writer
-    stats =
-      tids
-      |> Task.async_stream(
-        fn tid ->
-          if running?.(tid) do
-            :running
-          else
-            yield(opts)
-            r = start.(tid)
-            Process.sleep(opts[:gap_ms])
-            r
-          end
-        end,
-        max_concurrency: opts[:concurrency], timeout: 120_000, on_timeout: :kill_task, ordered: false
-      )
-      |> Enum.map(fn r -> put(%{state() | done: state().done + 1}) && r end)
-      |> Enum.frequencies_by(fn
-        {:ok, :running} -> :already_running
-        {:ok, {:ok, _}} -> :started
-        _ -> :failed
-      end)
+    stats = warm_all(tids, opts)
 
     finish()
 
@@ -115,6 +90,33 @@ defmodule Polianka.Topic.Warmer do
     e -> finish(); Logger.warning("topic warm-up failed: #{Exception.message(e)}")
   catch
     :exit, r -> finish(); Logger.warning("topic warm-up failed: #{inspect(r)}")
+  end
+
+  # one at a time by default: each replay is a run of store calls on the single writer
+  defp warm_all(tids, opts) do
+    start = Keyword.get(opts, :start, &Polianka.Topic.ensure_started(&1, warm: true))
+    running? = Keyword.get(opts, :running?, &(Polianka.Topic.whereis(&1) != nil))
+
+    tids
+    |> Task.async_stream(
+      fn tid ->
+        if running?.(tid) do
+          :running
+        else
+          yield(opts)
+          r = start.(tid)
+          Process.sleep(opts[:gap_ms])
+          r
+        end
+      end,
+      max_concurrency: opts[:concurrency], timeout: 120_000, on_timeout: :kill_task, ordered: false
+    )
+    |> Enum.map(fn r -> put(%{state() | done: state().done + 1}) && r end)
+    |> Enum.frequencies_by(fn
+      {:ok, :running} -> :already_running
+      {:ok, {:ok, _}} -> :started
+      _ -> :failed
+    end)
   end
 
   # boot has settled once the core indexes are rebuilt from the store (the big boot-time store user)
