@@ -552,45 +552,46 @@ defmodule Polianka.Worktrees.Repo do
   defp maintain(%{ready?: false} = st), do: st
 
   defp maintain(st) do
-    # move ready spares forward
-    st =
-      Enum.reduce(st.spares, st, fn
-        {path, %{state: :ready, commit: c}}, st when c != st.tip ->
-          tip = st.tip
-          to = st.checkout_timeout
-          File.rm(path <> ".ready")
-          st = put_in(st.spares[path], %{state: :refreshing, commit: tip})
-
-          run_free(
-            st,
-            fn -> Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to) end,
-            {:refreshed, path, tip}
-          )
-
-        _, st ->
-          st
-      end)
-
+    st = refresh_spares(st)
     live = Enum.count(st.spares, fn {_, s} -> s.state != :taken end)
     need = min(st.target - live, st.cap - map_size(st.spares))
+    if need > 0, do: add_spares(st, need), else: st
+  end
 
-    if need > 0 do
-      Enum.reduce(1..need, st, fn _, st ->
-        {spare, st} = spare_path(st)
+  # move ready spares forward
+  defp refresh_spares(st) do
+    Enum.reduce(st.spares, st, fn
+      {path, %{state: :ready, commit: c}}, st when c != st.tip ->
         tip = st.tip
-        st = put_in(st.spares[spare], %{state: :building, commit: tip})
+        to = st.checkout_timeout
+        File.rm(path <> ".ready")
+        st = put_in(st.spares[path], %{state: :refreshing, commit: tip})
 
-        fun = fn ->
-          Git.run(st.repo, ["worktree", "add", "-q", "--detach", "--no-checkout", spare, tip],
-            timeout: Polianka.Config.get(:repo_admin_ms)
-          )
-        end
+        run_free(
+          st,
+          fn -> Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to) end,
+          {:refreshed, path, tip}
+        )
 
-        enqueue(st, :low, fun, {:spare_added, spare, tip})
-      end)
-    else
-      st
-    end
+      _, st ->
+        st
+    end)
+  end
+
+  defp add_spares(st, need) do
+    Enum.reduce(1..need, st, fn _, st ->
+      {spare, st} = spare_path(st)
+      tip = st.tip
+      st = put_in(st.spares[spare], %{state: :building, commit: tip})
+
+      fun = fn ->
+        Git.run(st.repo, ["worktree", "add", "-q", "--detach", "--no-checkout", spare, tip],
+          timeout: Polianka.Config.get(:repo_admin_ms)
+        )
+      end
+
+      enqueue(st, :low, fun, {:spare_added, spare, tip})
+    end)
   end
 
   defp take_spare_fun(st, spare, req) do

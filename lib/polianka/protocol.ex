@@ -87,48 +87,47 @@ defmodule Polianka.Protocol do
   defp check(true, _, _), do: []
   defp check(false, _, p), do: ["#{p}: not allowed"]
 
-  defp check(s, v, p) when is_map(s) do
-    Enum.flat_map(s, fn
-      {"type", t} ->
-        type(t, v, p)
+  defp check(s, v, p) when is_map(s), do: Enum.flat_map(s, &keyword(&1, s, v, p))
 
-      {"enum", e} ->
-        if v in e, do: [], else: ["#{p}: #{inspect(v)} not in enum"]
+  # One schema keyword of the object schema `s` checked against the value `v` at path `p`.
+  defp keyword({"type", t}, _s, v, p), do: type(t, v, p)
+  defp keyword({"enum", e}, _s, v, p), do: if(v in e, do: [], else: ["#{p}: #{inspect(v)} not in enum"])
+  defp keyword({"const", c}, _s, v, p), do: if(v == c, do: [], else: ["#{p}: expected #{inspect(c)}"])
 
-      {"const", c} ->
-        if v == c, do: [], else: ["#{p}: expected #{inspect(c)}"]
-
-      {"properties", props} when is_map(v) ->
-        Enum.flat_map(props, fn {k, ps} ->
-          case Map.fetch(v, k) do
-            {:ok, x} -> check(ps, x, "#{p}.#{k}")
-            :error -> []
-          end
-        end)
-
-      {"required", req} when is_map(v) ->
-        for k <- req, not Map.has_key?(v, k), do: "#{p}: missing #{k}"
-
-      {"additionalProperties", ap} when is_map(v) and ap != true ->
-        known = Map.get(s, "properties", %{})
-        for {k, x} <- v, not Map.has_key?(known, k), e <- check(ap, x, "#{p}.#{k}"), do: e
-
-      {"items", is} when is_list(v) and is_map(is) ->
-        v |> Enum.with_index() |> Enum.flat_map(fn {x, i} -> check(is, x, "#{p}[#{i}]") end)
-
-      {"anyOf", alts} ->
-        if Enum.any?(alts, &(check(&1, v, p) == [])), do: [], else: ["#{p}: matches no anyOf branch"]
-
-      {"oneOf", alts} ->
-        case Enum.count(alts, &(check(&1, v, p) == [])) do
-          1 -> []
-          n -> ["#{p}: matches #{n} oneOf branches"]
-        end
-
-      _ ->
-        []
+  defp keyword({"properties", props}, _s, v, p) when is_map(v) do
+    Enum.flat_map(props, fn {k, ps} ->
+      case Map.fetch(v, k) do
+        {:ok, x} -> check(ps, x, "#{p}.#{k}")
+        :error -> []
+      end
     end)
   end
+
+  defp keyword({"required", req}, _s, v, p) when is_map(v) do
+    for k <- req, not Map.has_key?(v, k), do: "#{p}: missing #{k}"
+  end
+
+  defp keyword({"additionalProperties", ap}, s, v, p) when is_map(v) and ap != true do
+    known = Map.get(s, "properties", %{})
+    for {k, x} <- v, not Map.has_key?(known, k), e <- check(ap, x, "#{p}.#{k}"), do: e
+  end
+
+  defp keyword({"items", is}, _s, v, p) when is_list(v) and is_map(is) do
+    v |> Enum.with_index() |> Enum.flat_map(fn {x, i} -> check(is, x, "#{p}[#{i}]") end)
+  end
+
+  defp keyword({"anyOf", alts}, _s, v, p) do
+    if Enum.any?(alts, &(check(&1, v, p) == [])), do: [], else: ["#{p}: matches no anyOf branch"]
+  end
+
+  defp keyword({"oneOf", alts}, _s, v, p) do
+    case Enum.count(alts, &(check(&1, v, p) == [])) do
+      1 -> []
+      n -> ["#{p}: matches #{n} oneOf branches"]
+    end
+  end
+
+  defp keyword(_, _s, _v, _p), do: []
 
   defp type(ts, v, p) when is_list(ts),
     do: if(Enum.any?(ts, &(type(&1, v, p) == [])), do: [], else: ["#{p}: expected #{Enum.join(ts, "|")}"])

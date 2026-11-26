@@ -12,13 +12,7 @@ defmodule Polianka.Health do
     %{
       ok: banner == nil and not watch.wedged,
       store_banner: banner && inspect(banner),
-      store: %{
-        wedged: watch.wedged,
-        misses: watch.misses,
-        latency_ms: watch.latency_ms,
-        last_ok_at: watch.last_ok_at,
-        writer: watch.writer
-      },
+      store: store_report(watch),
       warming: warm,
       backup: Polianka.BackupStatus.report(),
       growth: Polianka.Growth.report(),
@@ -38,15 +32,28 @@ defmodule Polianka.Health do
       builds: Polianka.Jcode.Builds.health(),
       commands_stuck: Stuck.report(),
       queues: Sampler.report(),
-      warnings:
-        Polianka.Health.Alive.warnings() ++
-          Polianka.Health.Signals.all_warnings() ++
-          Polianka.Counters.warnings() ++
-          Polianka.Jcode.Builds.warnings() ++
-          Polianka.Growth.warnings(Polianka.Growth.report()) ++
-          Polianka.Drill.warnings(Polianka.BackupStatus.report()) ++
-          Stuck.warnings() ++ Sampler.warnings()
+      warnings: warnings()
     }
+  end
+
+  defp store_report(watch) do
+    %{
+      wedged: watch.wedged,
+      misses: watch.misses,
+      latency_ms: watch.latency_ms,
+      last_ok_at: watch.last_ok_at,
+      writer: watch.writer
+    }
+  end
+
+  defp warnings do
+    Polianka.Health.Alive.warnings() ++
+      Polianka.Health.Signals.all_warnings() ++
+      Polianka.Counters.warnings() ++
+      Polianka.Jcode.Builds.warnings() ++
+      Polianka.Growth.warnings(Polianka.Growth.report()) ++
+      Polianka.Drill.warnings(Polianka.BackupStatus.report()) ++
+      Stuck.warnings() ++ Sampler.warnings()
   end
 
   defp count(sup) do

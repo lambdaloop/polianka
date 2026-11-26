@@ -67,8 +67,9 @@ defmodule Polianka.CLI do
     end
   end
 
-  def run(argv, api, cwd, env) do
-    api = api || Polianka.Config.get(:test_cli_sessions)
+  def run(argv, api, cwd, env), do: dispatch(argv, api || Polianka.Config.get(:test_cli_sessions), cwd, env)
+
+  defp dispatch(argv, api, cwd, env) do
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
 
     case argv do

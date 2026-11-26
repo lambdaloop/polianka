@@ -232,26 +232,7 @@ defmodule Polianka.Import do
       {:ok, rows} ->
         last_rowid = rows |> List.last() |> hd()
 
-        ents =
-          Enum.map(rows, fn [_, node, entry_id, ord, ts, kind, role, body] ->
-            body =
-              case body && JSON.decode(body) do
-                {:ok, b} -> b
-                _ -> body
-              end
-
-            data = %{
-              "node" => node,
-              "entry_id" => entry_id,
-              "ord" => ord,
-              "ts" => ts,
-              "kind" => kind,
-              "role" => role,
-              "body" => body
-            }
-
-            {"transcript_entry", "#{node}/#{entry_id}", node, data}
-          end)
+        ents = Enum.map(rows, &transcript_entity/1)
 
         # Normal imports resume at a batch boundary. Refreshes restart the full scan.
         with :ok <- EventStore.entity_put_many(st.store, ents, 120_000),
@@ -262,6 +243,26 @@ defmodule Polianka.Import do
       e ->
         e
     end
+  end
+
+  defp transcript_entity([_, node, entry_id, ord, ts, kind, role, body]) do
+    body =
+      case body && JSON.decode(body) do
+        {:ok, b} -> b
+        _ -> body
+      end
+
+    data = %{
+      "node" => node,
+      "entry_id" => entry_id,
+      "ord" => ord,
+      "ts" => ts,
+      "kind" => kind,
+      "role" => role,
+      "body" => body
+    }
+
+    {"transcript_entry", "#{node}/#{entry_id}", node, data}
   end
 
   defp save_transcript_cursor(st, rowid),

@@ -119,65 +119,71 @@ defmodule Polianka.Review.Reviewer do
 
   def settled(info, rec, "done", rep, now) do
     res = info["result"]
+    if valid?(rep, res), do: accepted_report(rec, rep, res, now), else: rejected_report(info, rec, res)
+  end
 
-    if not valid?(rep, res) do
-      info = Map.update(info, "attempts", 1, &(&1 + 1))
+  # no valid report.json: one nudge, then the review fails
+  defp rejected_report(info, rec, res) do
+    info = Map.update(info, "attempts", 1, &(&1 + 1))
 
-      if info["attempts"] <= 1 do
-        {info,
-         [
-           {:nudge,
-            "[polianka] Write dev/sessions/#{rec["name"]}/report.json per the schema in your task card (schema polianka.review_report/1, result #{res}, verdict, reproduced, items, summary), then end your turn."}
-         ]}
-      else
-        {nil,
-         [
-           {:finish, "failed"},
-           {:post, "Reviewer #{rec["name"]} failed to write a valid report for #{res}", nil},
-           {:kill, "review failed"}
-         ]}
-      end
+    if info["attempts"] <= 1 do
+      {info,
+       [
+         {:nudge,
+          "[polianka] Write dev/sessions/#{rec["name"]}/report.json per the schema in your task card (schema polianka.review_report/1, result #{res}, verdict, reproduced, items, summary), then end your turn."}
+       ]}
     else
-      review = %{
-        "by" => rec["id"],
-        "verdict" => rep["verdict"],
-        "note" => rep["summary"],
-        "at" => now,
-        "reproduced" => rep["reproduced"],
-        "model" => rec["model"],
-        "thinking" => rec["thinking"]
-      }
-
-      md =
-        Enum.join(
-          [
-            "**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{rep["reproduced"] || "?"})",
-            "",
-            rep["summary"],
-            ""
-          ] ++
-            Enum.map(rep["items"], fn it ->
-              ev =
-                case it["evidence"] do
-                  [_ | _] = e -> " (#{Enum.join(e, ", ")})"
-                  _ -> ""
-                end
-
-              "- [#{it["severity"]}] #{it["claim_part"]}: #{it["finding"]}#{ev}"
-            end),
-          "\n"
-        )
-
       {nil,
        [
-         {:review, review},
-         {:finish, "done"},
-         {:post, "Review #{res}: #{rep["verdict"]} — #{String.slice(rep["summary"], 0, 90)}", md},
-         {:root,
-          "[polianka] Reviewer #{rec["name"]} (#{rec["model"]} #{rec["thinking"]}) verdict on #{res}: #{rep["verdict"]} — #{rep["summary"]}. Lili decides the status."},
-         {:kill, "review_done"}
+         {:finish, "failed"},
+         {:post, "Reviewer #{rec["name"]} failed to write a valid report for #{res}", nil},
+         {:kill, "review failed"}
        ]}
     end
+  end
+
+  defp accepted_report(rec, rep, res, now) do
+    review = %{
+      "by" => rec["id"],
+      "verdict" => rep["verdict"],
+      "note" => rep["summary"],
+      "at" => now,
+      "reproduced" => rep["reproduced"],
+      "model" => rec["model"],
+      "thinking" => rec["thinking"]
+    }
+
+    {nil,
+     [
+       {:review, review},
+       {:finish, "done"},
+       {:post, "Review #{res}: #{rep["verdict"]} — #{String.slice(rep["summary"], 0, 90)}",
+        report_markdown(rec, rep, res)},
+       {:root,
+        "[polianka] Reviewer #{rec["name"]} (#{rec["model"]} #{rec["thinking"]}) verdict on #{res}: #{rep["verdict"]} — #{rep["summary"]}. Lili decides the status."},
+       {:kill, "review_done"}
+     ]}
+  end
+
+  defp report_markdown(rec, rep, res) do
+    Enum.join(
+      [
+        "**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{rep["reproduced"] || "?"})",
+        "",
+        rep["summary"],
+        ""
+      ] ++
+        Enum.map(rep["items"], fn it ->
+          ev =
+            case it["evidence"] do
+              [_ | _] = e -> " (#{Enum.join(e, ", ")})"
+              _ -> ""
+            end
+
+          "- [#{it["severity"]}] #{it["claim_part"]}: #{it["finding"]}#{ev}"
+        end),
+      "\n"
+    )
   end
 
   @doc "Apply a review to a result map (reviews appended; `review` kept when Lili already reviewed)."
