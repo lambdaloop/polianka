@@ -100,7 +100,17 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb("status", _pos, flags, topic, api) do
+  defp verb("status", _pos, flags, topic, api), do: status(flags, topic, api)
+  defp verb("asks", _pos, flags, topic, api), do: asks(flags, topic, api)
+  defp verb(v, pos, flags, topic, api) when v in ["answer", "withdraw"], do: answer(v, pos, flags, topic, api)
+  defp verb(v, pos, flags, topic, api) when v in ["send", "abort"], do: send_abort(v, pos, flags, topic, api)
+  defp verb(v, pos, flags, topic, api) when v in ["pause", "kill", "resume"], do: node_op(v, pos, flags, topic, api)
+  defp verb(v, pos, _flags, topic, api) when v in ["hold", "ask", "assume"], do: autonomy(v, pos, topic, api)
+  defp verb(v, pos, flags, topic, api) when v in ["here", "away"], do: presence(v, pos, flags, topic, api)
+  defp verb("inbox", _pos, flags, topic, api), do: inbox(flags, topic, api)
+  defp verb(_, _, _, _, _), do: usage()
+
+  defp status(flags, topic, api) do
     ss = Enum.filter(api.sessions(), &(&1["topic"] == topic))
     asks = open_asks(api, topic, false)
 
@@ -120,7 +130,7 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb("asks", _pos, flags, topic, api) do
+  defp asks(flags, topic, api) do
     asks = open_asks(api, topic, flags["all"] == true)
 
     cond do
@@ -138,7 +148,7 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(v, pos, flags, topic, api) when v in ["answer", "withdraw"] do
+  defp answer(v, pos, flags, topic, api) do
     with {:ok, ref} <- arg(pos, 1),
          {:ok, ask} <- find_ask(api, topic, ref) do
       args = %{"ask" => ask["id"], "ask_record" => ask}
@@ -158,7 +168,7 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(v, pos, flags, topic, api) when v in ["send", "abort"] do
+  defp send_abort(v, pos, flags, topic, api) do
     with {:ok, name} <- arg(pos, 1),
          {:ok, sid} <- resolve(api, topic, name) do
       rpc =
@@ -172,7 +182,7 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(v, pos, flags, topic, api) when v in ["pause", "kill", "resume"] do
+  defp node_op(v, pos, flags, topic, api) do
     with {:ok, name} <- arg(pos, 1),
          {:ok, sid} <- resolve(api, topic, name) do
       args = %{"node" => sid}
@@ -182,7 +192,7 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(v, pos, _flags, topic, api) when v in ["hold", "ask", "assume"] do
+  defp autonomy(v, pos, topic, api) do
     node =
       case Enum.at(pos, 1) do
         nil -> {:ok, nil}
@@ -194,13 +204,13 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(v, pos, flags, topic, api) when v in ["here", "away"] do
+  defp presence(v, pos, flags, topic, api) do
     until = flags["until"] || if(Enum.at(pos, 1) == "until", do: Enum.at(pos, 2))
     args = %{"state" => if(v == "here", do: "present", else: "away"), "until" => until, "topic" => topic}
     reply(api.cmd(human(%{"op" => "presence", "topic" => topic, "args" => args})), "presence: #{v}")
   end
 
-  defp verb("inbox", _pos, flags, topic, api) do
+  defp inbox(flags, topic, api) do
     case api.query(topic, "inbox", %{"scope" => if(flags["all"], do: "all", else: "topic")}) do
       {:ok, d} ->
         items = if is_list(d), do: d, else: d["items"] || []
@@ -211,7 +221,6 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-  defp verb(_, _, _, _, _), do: usage()
 
   # ------------------------------------------------------------ helpers
 
