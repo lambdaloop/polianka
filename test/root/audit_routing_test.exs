@@ -4,12 +4,12 @@ defmodule Polianka.Root.AuditRoutingTest do
   alias Polianka.Root.{AskRouting, Audit}
 
   setup do
-    on_exit(fn -> Application.delete_env(:polianka, :audit_mover) end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_audit_mover) end)
   end
 
   test "Move to a worktree on a stored audit card (gate only, no audit key) runs the move hook" do
     me = self()
-    Application.put_env(:polianka, :audit_mover, fn repo, patch, owner -> send(me, {:move, repo, patch, owner}); {:ok, "audit-x"} end)
+    Application.put_env(:polianka, :test_audit_mover, fn repo, patch, owner -> send(me, {:move, repo, patch, owner}); {:ok, "audit-x"} end)
     card = Audit.card(["lib/a.ex"], ["s_child"], "dev/guards/p.patch", ["s_child"])
     # the asks projection drops the payload "audit" key; the hub routes on what was stored
     stored = card |> Map.delete("audit") |> Map.merge(%{"id" => "q1", "session" => "s_child"})
@@ -22,7 +22,7 @@ defmodule Polianka.Root.AuditRoutingTest do
   end
 
   test "keep on a stored audit card does not move" do
-    Application.put_env(:polianka, :audit_mover, fn _, _, _ -> flunk("moved") end)
+    Application.put_env(:polianka, :test_audit_mover, fn _, _, _ -> flunk("moved") end)
     stored = Audit.card(["a"], [], "p") |> Map.delete("audit") |> Map.merge(%{"id" => "q1", "session" => "s_root"})
     extra = fn kind, ask, ans -> Runtime.root_extra("t", "/repo", kind, ask, ans) end
     assert {:manager, "ok", _} = AskRouting.route(stored, "ok", %{"option" => "keep"}, %{root_sid: "s_root", extra: extra})
