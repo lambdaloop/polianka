@@ -1,12 +1,25 @@
 defmodule Polianka.Edge.Runtime.Stale do
   @moduledoc false
-  alias Polianka.Jcode.Daemon
-  alias Polianka.Jcode.Builds
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Runtime.Hosts
+  alias Polianka.Jcode.Builds
+  alias Polianka.Jcode.Daemon
   require Logger
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Launch, Roots, Sessions}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
   # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
   @mgr_backoff_ms [5_000, 30_000, 120_000, 600_000]

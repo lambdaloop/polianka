@@ -1,18 +1,33 @@
 defmodule Polianka.Edge.Runtime.Roots do
   @moduledoc false
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Review.Reviewer
   require Logger
-  alias Polianka.Jcode.Effort
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.Slow
-  alias Polianka.Edge.{Tick, TopicEdge}
+  alias Polianka.Edge.Tick
+  alias Polianka.Edge.TopicEdge
   alias Polianka.Flags
+  alias Polianka.Jcode.Effort
   alias Polianka.Root.Text, as: RootText
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Cmd, Sessions, Stale}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cmd
+  alias Polianka.Edge.Runtime.Hosts
+  alias Polianka.Edge.Runtime.JobsFeed
+  alias Polianka.Edge.Runtime.Sessions
+  alias Polianka.Edge.Runtime.Stale
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   @call_ms 5_000
   @live ~w(starting live)
@@ -267,7 +282,29 @@ defmodule Polianka.Edge.Runtime.Roots do
     end
   end
 
+  # a continuation job (io_then/6): its result goes to Sessions.io_cont/3; a late one (past the deadline) is dropped
+  def io_finished(st, {:cont, _} = key, nil, _res) do
+    Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
+    st
+  end
+
+  def io_finished(st, {:cont, _}, e, res), do: Sessions.io_cont(st, e.ctx, res)
+
   def io_finished(st, _key, _e, _res), do: st
+
+  @doc """
+  Runs `fun` off the runtime (flag `:runtime_async_io`, inline when off) and then `Sessions.io_cont(st, ctx, result)`
+  on the runtime. One job per `key`: a second one while it runs is dropped (its continuation is already coming).
+  """
+  def io_then(st, topic, key, fun, ms, ctx) do
+    async = Flags.on?(topic, :runtime_async_io)
+
+    case Slow.run_io(st, {:cont, key}, fun, ms, async: async, ctx: ctx) do
+      {:started, st} -> st
+      {:busy, st} -> st
+      {:inline, res} -> Sessions.io_cont(st, ctx, res)
+    end
+  end
 
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
@@ -297,15 +334,36 @@ defmodule Polianka.Edge.Runtime.Roots do
   # G45/C28 (TS resultsrt.ts onChildSettled): a reviewer's turn ended; read its report and apply Review.Reviewer's plan
   @doc false
   def review_settled(st, sid, outcome) do
+    case st.sessions[sid] do
+      %{"review" => %{}} = s ->
+        # the report is read from the checkout (NFS), off the runtime
+        job = fn -> read_report(host_repo(st, s) || "", s["name"] || sid) end
+        io_then(st, s["topic"], {:review_settled, sid}, job, 30_000, {:review_settled, sid, outcome})
+
+      _ ->
+        st
+    end
+  end
+
+  defp read_report(repo, name) do
+    with {:ok, b} <- File.read(Path.join([repo, "dev", "sessions", name, "report.json"])),
+         {:ok, m} <- JSON.decode(b) do
+      m
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def review_report(st, sid, outcome, res) do
+    rep = if is_map(res), do: res
     with %{"review" => %{} = info} = s <- st.sessions[sid] do
-      repo = host_repo(st, s) || ""
-      rep = case File.read(Path.join([repo, "dev", "sessions", s["name"] || sid, "report.json"])) do
-        {:ok, b} -> (case JSON.decode(b) do {:ok, m} -> m; _ -> nil end)
-        _ -> nil
-      end
       rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || Effort.planned(s["model"])}
+
       case Reviewer.settled(info, rec, outcome, rep, RootText.iso(System.os_time(:millisecond))) do
-        :ignore -> st
+        :ignore ->
+          st
+
         {info2, actions} ->
           st = if info2, do: Runtime.update(st, sid, %{"review" => info2}), else: st
           Enum.reduce(actions, st, &review_action(&2, s, info, &1))
@@ -427,6 +485,27 @@ defmodule Polianka.Edge.Runtime.Roots do
     %{st | host_fails: Map.put(st.host_fails, topic, n)}
   end
 
+  defp restore_rows(topic, hub, ws, gs, wk) do
+    wk = Enum.filter(wk || [], &(&1["state"] in ["queued", "held"]))
+    armed = Enum.count(ws || [], &(&1["state"] in ["armed", nil]))
+
+    if hub && (ws != [] or gs != [] or wk != []) do
+      r = try do
+        Polianka.Watches.restore(hub, ws || [], gs || [], wk)
+      catch
+        k, e -> {:error, {k, e}}
+      end
+      c = try do
+        Polianka.Watches.carryover(hub)
+      catch
+        _, _ -> nil
+      end
+      counts = if is_map(c), do: Map.take(c, [:started, :converted, :closed, :failed]), else: r
+      Logger.info("edge runtime: watches carried over for #{topic}: #{length(ws || [])} rows (#{armed} live), #{length(gs || [])} guards, #{length(wk)} wakes -> #{inspect(counts)}")
+      r
+    end
+  end
+
   @doc false
   def restore_watches(topic, rows, try_n \\ 1) do
     hub = Hosts.watches(topic)
@@ -443,24 +522,7 @@ defmodule Polianka.Edge.Runtime.Roots do
                do: {:ok, {w, g, k}}
       end
     case read do
-      {:ok, {ws, gs, wk}} ->
-        wk = Enum.filter(wk || [], &(&1["state"] in ["queued", "held"]))
-        armed = Enum.count(ws || [], &(&1["state"] in ["armed", nil]))
-        if hub && (ws != [] or gs != [] or wk != []) do
-          r = try do
-            Polianka.Watches.restore(hub, ws || [], gs || [], wk)
-          catch
-            k, e -> {:error, {k, e}}
-          end
-          c = try do
-            Polianka.Watches.carryover(hub)
-          catch
-            _, _ -> nil
-          end
-          counts = if is_map(c), do: Map.take(c, [:started, :converted, :closed, :failed]), else: r
-          Logger.info("edge runtime: watches carried over for #{topic}: #{length(ws || [])} rows (#{armed} live), #{length(gs || [])} guards, #{length(wk)} wakes -> #{inspect(counts)}")
-          r
-        end
+      {:ok, {ws, gs, wk}} -> restore_rows(topic, hub, ws, gs, wk)
       e ->
         # the topic is still replaying at boot: never give up silently, a watch that is not
         # restored never checks again
