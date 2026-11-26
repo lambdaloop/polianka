@@ -10,10 +10,9 @@ defmodule Polianka.Edge.Commands.Model do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Model
-  alias Polianka.Edge.Runtime
+  alias Polianka.Edge.Effects
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Models
-  alias Polianka.Edge.Runtime.Rpc
 
   @doc "The rpc body of a model or thinking-level command."
   @spec request(String.t(), map) :: map
@@ -32,7 +31,7 @@ defmodule Polianka.Edge.Commands.Model do
     r = Model.request(op, c)
 
     Models.record_choice(st, c, r, fn st, r2 ->
-      Answers.with_live(c, st, fn s -> Runtime.run(st, fn -> Rpc.rpc(st, s, r2) end) end)
+      Answers.with_live(c, st, fn s -> Effects.rpc_async(st, s, r2) end)
     end)
   end
 end

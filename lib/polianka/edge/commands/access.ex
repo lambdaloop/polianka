@@ -10,12 +10,11 @@ defmodule Polianka.Edge.Commands.Access do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Broker.Glue, as: BrokerGlue
+  alias Polianka.Edge.Effects
   alias Polianka.Edge.Commands.Access
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Defer, Sessions, SettingsCache}
+  alias Polianka.Edge.Runtime.{Sessions, SettingsCache}
   # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
   # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
   # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
@@ -156,10 +155,10 @@ defmodule Polianka.Edge.Commands.Access do
         {err(msg), st}
 
       {:create, attrs} ->
-        {ok(%{"grant" => BrokerGlue.create_grant(attrs, path)}), st}
+        {ok(%{"grant" => Effects.create_grant(st, attrs, path)}), st}
 
       {:revoke, gid} ->
-        BrokerGlue.revoke_grant(gid, sid(c), c["topic"], path)
+        Effects.revoke_grant(st, gid, sid(c), c["topic"], path)
         {ok(%{"grant" => gid, "revoked" => true}), st}
     end
   end
@@ -179,22 +178,11 @@ defmodule Polianka.Edge.Commands.Access do
     cond do
       not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
       bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
-      true -> Defer.run(c, st, fn -> {:done, write_all(root, files)} end, {__MODULE__, :files_written, [files]}, 20_000)
+      true -> Effects.defer(c, st, {:write_files, root, files}, {__MODULE__, :files_written, [files]}, 20_000)
     end
   end
 
-  # the files are written off the topic edge (Defer): the reply comes when the last one is on disk
-  defp write_all(root, files) do
-    Enum.reduce_while(files, :ok, fn f, :ok ->
-      dest = Path.join(root, f["path"])
-
-      with :ok <- File.mkdir_p(Path.dirname(dest)),
-           :ok <- Polianka.Persist.write_plain(dest, f["text"]),
-           do: {:cont, :ok},
-           else: (e -> {:halt, e})
-    end)
-  end
-
+  # the files are written off the topic edge (Effects.defer): the reply comes when the last one is on disk
   @doc false
   def files_written(st, {:done, :ok}, files), do: {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
   def files_written(st, {:done, {:error, e}}, _files), do: {err("write_files: #{inspect(e)}"), st}
@@ -216,7 +204,7 @@ defmodule Polianka.Edge.Commands.Access do
         st = Map.put(st, :topic_settings, all)
         st = SettingsCache.put(st, topic, all, patch)
 
-        Runtime.publish(
+        Effects.publish(
           st,
           %{"id" => topic, "topic" => topic},
           "topic.settings_changed",
