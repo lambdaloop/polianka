@@ -86,6 +86,7 @@ defmodule Polianka.Session.Server do
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
+  defdelegate submit(id, cmd), to: Polianka.Session.Submit
   def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
 
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
