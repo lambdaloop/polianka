@@ -63,7 +63,9 @@ defmodule Polianka.Persist.KindsTest do
     end
   end
 
-  test "the raw writers of the old Persist API are gone" do
+  test "the raw writers of the old Persist API are transitional shims, hidden from the docs and not used by lib/" do
+    Code.ensure_loaded!(Persist)
+
     for {fun, arity} <- [
           write_file: 2,
           write_file!: 2,
@@ -74,8 +76,20 @@ defmodule Polianka.Persist.KindsTest do
           rename: 2,
           rename!: 2
         ] do
-      refute function_exported?(Persist, fun, arity), "Persist.#{fun}/#{arity} is back"
+      # code loaded before an upgrade (a running Actions.Runner) still calls them: a hot load must not remove them
+      assert function_exported?(Persist, fun, arity),
+             "Persist.#{fun}/#{arity} is gone: a running old module would crash"
     end
+
+    used =
+      for f <- Path.wildcard("lib/**/*.ex"),
+          f != "lib/polianka/persist.ex",
+          f != "lib/mix/tasks/polianka.lint.ex",
+          src = File.read!(f),
+          Regex.match?(~r/Persist\.(write_file|write_plain|append|rename)!?\(/, src),
+          do: f
+
+    assert used == [], "lib/ calls a transitional Persist helper (use Persist.Raw): #{inspect(used)}"
   end
 
   @tag :tmp_dir

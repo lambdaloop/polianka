@@ -153,7 +153,7 @@ defmodule Polianka.Persist do
 
   @doc "Write already encoded bytes for `kind` (the `Persist.Latest` writer uses this)."
   def put_bytes(kind, key, bin) when is_atom(kind), do: put_bytes(kind!(kind), key, bin)
-  def put_bytes(%Kind{store: :file}, key, bin), do: write_file(key, bin)
+  def put_bytes(%Kind{store: :file}, key, bin), do: file_write(key, bin)
   def put_bytes(%Kind{durability: :sync} = k, key, bin), do: db_write(k, key, bin)
 
   def put_bytes(k, key, bin) do
@@ -240,5 +240,32 @@ defmodule Polianka.Persist do
   end
 
   # a `store: :file` write: atomic (temp, fsync, rename), directory created
-  defp write_file(path, bin), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
+  defp file_write(path, bin), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
+
+  # ---- transitional: the raw writers that Polianka.Persist.Raw replaced. Code loaded before the upgrade (a running
+  # Actions.Runner, an old Task) still calls them until it exits, so a hot load must not remove them in the same
+  # release. Nothing in lib/ may call them (lint rule state_write): delete them one release after Raw has been live.
+
+  @doc false
+  def write_file(path, bin) do
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
+  end
+
+  @doc false
+  def write_file!(path, bin), do: File.write!(path, bin)
+  @doc false
+  def append(path, data) do
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: File.write(path, data, [:append])
+  end
+
+  @doc false
+  def append!(path, data), do: File.write!(path, data, [:append])
+  @doc false
+  def write_plain(path, data), do: File.write(path, data)
+  @doc false
+  def write_plain!(path, data), do: File.write!(path, data)
+  @doc false
+  def rename(from, to), do: File.rename(from, to)
+  @doc false
+  def rename!(from, to), do: File.rename!(from, to)
 end
