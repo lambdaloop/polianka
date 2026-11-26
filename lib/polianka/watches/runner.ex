@@ -50,29 +50,9 @@ defmodule Polianka.Watches.Runner do
     if not Keyword.get(opts, :sandbox, false) do
       ["bash", "-lc", cmd]
     else
-      real = fn p ->
-        case :file.read_link_all(p) do
-          {:ok, r} -> to_string(r)
-          _ -> if File.exists?(p), do: Path.expand(p), else: nil
-        end
-      end
-
+      real = &real_path/1
       rcwd = real.(cwd) || cwd
-
-      argv = [
-        Keyword.get(opts, :bwrap, "bwrap"),
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev-bind",
-        "/dev",
-        "/dev",
-        "--tmpfs",
-        "/dev/shm",
-        "--proc",
-        "/proc"
-      ]
-
+      argv = bwrap_base(opts)
       argv = if rcwd == "/tmp" or String.starts_with?(rcwd, "/tmp/"), do: argv, else: argv ++ ["--tmpfs", "/tmp"]
       argv = if c = opts[:config_dir] && real.(opts[:config_dir]), do: argv ++ ["--tmpfs", c], else: argv
 
@@ -90,6 +70,29 @@ defmodule Polianka.Watches.Runner do
           cmd
         ]
     end
+  end
+
+  defp real_path(p) do
+    case :file.read_link_all(p) do
+      {:ok, r} -> to_string(r)
+      _ -> if File.exists?(p), do: Path.expand(p), else: nil
+    end
+  end
+
+  defp bwrap_base(opts) do
+    [
+      Keyword.get(opts, :bwrap, "bwrap"),
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev-bind",
+      "/dev",
+      "/dev",
+      "--tmpfs",
+      "/dev/shm",
+      "--proc",
+      "/proc"
+    ]
   end
 
   @doc "Returns `%{exit, stdout, stderr, ms, error}`. Never raises."

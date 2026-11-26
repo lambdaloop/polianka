@@ -142,45 +142,51 @@ defmodule Polianka.Watches.Step do
     if is_map(iw) and t >= (w["idle_next_at"] || 0) do
       w = put_in(w["idle_next_at"], t + round(iw["every"] * 1000))
       r = Map.get(obs, :idle) || %{stdout: ""}
-
-      v =
-        case Float.parse(String.trim(r.stdout || "")) do
-          {f, _} -> f
-          _ -> nil
-        end
-
-      a = w["alerts"]["idle"]
+      v = idle_metric(r)
 
       cond do
         v == nil ->
           {w, fx}
 
         if(iw["below"], do: v < iw["threshold"], else: v > iw["threshold"]) ->
-          since = Core.parse_iso(a["below_since"]) || t
-          w = put_in(w["alerts"]["idle"]["below_since"], Core.iso(since))
-
-          if t - since >= iw["for"] * 1000 and a["alerted_at"] == nil do
-            w =
-              put_in(w["alerts"]["idle"], %{
-                "active" => true,
-                "since" => Core.iso(since),
-                "alerted_at" => Core.iso(t),
-                "below_since" => Core.iso(since)
-              })
-
-            {w,
-             [
-               {:event, "idle", r,
-                "metric #{v} #{if iw["below"], do: "<", else: ">"} #{iw["threshold"]} for #{Core.fmt_dur((t - since) / 1000)}"}
-               | fx
-             ]}
-          else
-            {w, fx}
-          end
+          idle_breach({w, fx}, iw, {r, v}, t)
 
         true ->
           {put_in(w["alerts"]["idle"], Core.fresh_alerts()["idle"]), fx}
       end
+    else
+      {w, fx}
+    end
+  end
+
+  defp idle_metric(r) do
+    case Float.parse(String.trim(r.stdout || "")) do
+      {f, _} -> f
+      _ -> nil
+    end
+  end
+
+  # the metric is past its threshold: alert once it has been for `for` seconds
+  defp idle_breach({w, fx}, iw, {r, v}, t) do
+    a = w["alerts"]["idle"]
+    since = Core.parse_iso(a["below_since"]) || t
+    w = put_in(w["alerts"]["idle"]["below_since"], Core.iso(since))
+
+    if t - since >= iw["for"] * 1000 and a["alerted_at"] == nil do
+      w =
+        put_in(w["alerts"]["idle"], %{
+          "active" => true,
+          "since" => Core.iso(since),
+          "alerted_at" => Core.iso(t),
+          "below_since" => Core.iso(since)
+        })
+
+      {w,
+       [
+         {:event, "idle", r,
+          "metric #{v} #{if iw["below"], do: "<", else: ">"} #{iw["threshold"]} for #{Core.fmt_dur((t - since) / 1000)}"}
+         | fx
+       ]}
     else
       {w, fx}
     end
