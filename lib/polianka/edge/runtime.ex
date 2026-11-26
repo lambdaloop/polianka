@@ -54,6 +54,7 @@ defmodule Polianka.Edge.Runtime do
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
+  alias Polianka.Edge.Commands.{Autonomy, Message, Model}
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
@@ -810,11 +811,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
-    r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
-    cid = c["cmd_id"] || c["id"]
-    # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
-    r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
-          do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
+    {r, cid} = Message.normalize(c, System.os_time(:millisecond))
     cond do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> record_choice(st, c, r, &send_live(&1, &2, c, cid))
       message_starts?(st, sid(c), r, c) -> start_for_message(st, sid(c), r, c, cid)
@@ -824,7 +821,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
-    r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
+    r = Model.request(op, c)
     record_choice(st, c, r, fn st, r2 -> with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r2) end) end) end)
   end
 
@@ -1002,37 +999,31 @@ defmodule Polianka.Edge.Runtime do
   # autonomy hold | ask | assume | nil (inherit), per session (node) or per topic (node nil);
   # a held session's agent deliveries wait and go out when the hold ends
   defp apply_cmd("set_autonomy", c, st) do
-    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(level)))
-    node = if Map.has_key?(a, "node"), do: a["node"], else: sid(c)
-    lv = a["level"]
-    cond do
-      lv not in [nil, "hold", "ask", "assume"] -> {err("set_autonomy: level must be hold, ask, assume or null"), st}
-      node == nil ->
-        topic = c["topic"] || a["topic"]
-        if is_binary(topic) do
-          st = set_topic_autonomy(st, topic, lv, c, nil)
-          for s <- Map.values(st.sessions), s["topic"] == topic do
-            eff = effective_autonomy(st, s)
-            safe_held(s["id"], eff == "hold")
-            # C38: the board's autonomy column
-            publish(st, s, "session.status", %{"autonomy_effective" => eff})
-          end
-          {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
-        else
-          {err("set_autonomy: topic required for a topic level"), st}
-        end
-      st.sessions[node] == nil -> {err("set_autonomy: unknown session #{inspect(node)}"), st}
-      true ->
-        s = st.sessions[node]
-        from = s["autonomy"]
-        st = update(st, node, %{"autonomy" => lv})
-        eff = effective_autonomy(st, st.sessions[node])
-        safe_held(node, eff == "hold")
-        publish(st, s, "session.status", %{"autonomy_effective" => eff})
-        publish(st, s, "autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => lv, "effective" => eff,
-          "actor" => c["actor"], "via" => c["via"]})
-        if lv == "hold", do: publish(st, s, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]})
-        {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
+    case Autonomy.plan(c, sid(c)) do
+      {:error, msg} -> {err(msg), st}
+      {:topic, topic, lv} ->
+        st = set_topic_autonomy(st, topic, lv, c, nil)
+        publish_topic_autonomy(st, topic)
+        {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
+      {:session, node, lv} when is_map_key(st.sessions, node) -> set_session_autonomy(st, c, node, lv)
+      {:session, node, _} -> {err("set_autonomy: unknown session #{inspect(node)}"), st}
+    end
+  end
+
+  defp set_session_autonomy(st, c, node, lv) do
+    s = st.sessions[node]
+    st = update(st, node, %{"autonomy" => lv})
+    eff = effective_autonomy(st, st.sessions[node])
+    safe_held(node, eff == "hold")
+    for {t, p} <- Autonomy.session_events(c, node, s["autonomy"], lv, eff), do: publish(st, s, t, p)
+    {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
+  end
+
+  defp publish_topic_autonomy(st, topic) do
+    for s <- Map.values(st.sessions), s["topic"] == topic do
+      eff = effective_autonomy(st, s)
+      safe_held(s["id"], eff == "hold")
+      publish(st, s, "session.status", %{"autonomy_effective" => eff})
     end
   end
 
