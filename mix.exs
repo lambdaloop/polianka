@@ -66,8 +66,7 @@ defmodule Polianka.MixProject do
     end
   end
 
-  # `mix lint`: the land check. `format --check-formatted` joins once the tree-wide format commit has landed
-  # (add {"format", ["--check-formatted"]} first in the list below in that commit).
+  # `mix lint`: the land check (format check first, then credo diff and the size, boundary, comment and robust gates).
   # credo diff compares with the merge base of main, so it only reports issues in changed code.
   # POLIANKA_LINT_BASE names another base ref (a branch whose first commit is a pure module move, where every
   # moved finding would otherwise read as new because credo matches issues by module-qualified scope).
@@ -78,6 +77,7 @@ defmodule Polianka.MixProject do
     if not credo?, do: Mix.shell().info("lint: skipping credo diff, main has no .credo.exs yet")
 
     for {task, args} <- [
+          {"format", ["--check-formatted"]},
           # DuplicatedCode is global and reports old pairs as new in diff mode, so it stays out of the gate
           {"credo", ["diff", "--from-git-merge-base", base, "--strict", "--ignore-checks", "DuplicatedCode"]},
           {"lint.size", ["--since", base]},
