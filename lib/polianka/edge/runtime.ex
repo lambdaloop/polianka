@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime do
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Edge.Commands.{Asks, Autonomy, Lifecycle, Message, Model}
+  alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Lifecycle, Message, Model}
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
@@ -1077,38 +1077,26 @@ defmodule Polianka.Edge.Runtime do
       %{"role" => r} when r in ["manager", "root"] -> {ok(%{"text" => nil}), st}
       s ->
         cur = s["access"] || %{}
-        next = Polianka.Core.ToolHandler.Tools.merge_access(cur, %{"write" => [entry]})
-        next = Map.update(next, "write_notes", %{entry => note}, &Map.put(&1 || %{}, entry, note))
+        next = Access.auto_add_next(cur, entry, note)
         if PoliankaWeb.Actions.Access.widens(cur, next) == [] do
           {ok(%{"text" => nil}), st}
         else
           {r, st} = set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
           restart = r["applies"] == "next_turn"
-          {Map.put(r, "text", "Added #{entry} to your writes (#{note})#{if restart, do: "; it becomes writable when your session restarts at your next tool call", else: ""}."), st}
+          {Map.put(r, "text", Access.auto_add_text(entry, note, restart)), st}
         end
     end
   end
 
   # standing grants (TS guard.grantCmd): create / revoke on this edge's broker grant projection
   defp apply_cmd("grant", c, st) do
-    a = c["args"] || c
     path = st.o[:grants_path] || Polianka.Broker.Grants.path()
-    case a["op"] do
-      "create" ->
-        cls = a["d12_class"] || a["class"]
-        if is_binary(cls) and is_map(a["scope"] || %{}) do
-          attrs = reject_nil(%{"class" => cls, "scope" => a["scope"] || %{}, "topic" => c["topic"], "session" => a["session"] || sid(c),
-            "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]), "via" => a["via"] || "web", "when" => a["when"],
-            "expires_at" => a["expires_at"], "allows" => a["allows"] || a["note"], "note" => a["note"]})
-          {ok(%{"grant" => Polianka.Broker.Glue.create_grant(attrs, path)}), st}
-        else
-          {err("grant: d12_class required"), st}
-        end
-      "revoke" ->
-        gid = a["policy"] || a["grant"]
-        if is_binary(gid), do: (Polianka.Broker.Glue.revoke_grant(gid, sid(c), c["topic"], path); {ok(%{"grant" => gid, "revoked" => true}), st}),
-          else: {err("grant: policy id required"), st}
-      op -> {err("grant: unknown op #{inspect(op)}"), st}
+    case Access.grant_plan(c, sid(c)) do
+      {:error, msg} -> {err(msg), st}
+      {:create, attrs} -> {ok(%{"grant" => Polianka.Broker.Glue.create_grant(attrs, path)}), st}
+      {:revoke, gid} ->
+        Polianka.Broker.Glue.revoke_grant(gid, sid(c), c["topic"], path)
+        {ok(%{"grant" => gid, "revoked" => true}), st}
     end
   end
 
