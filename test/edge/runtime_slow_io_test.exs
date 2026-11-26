@@ -237,7 +237,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
         if Slow.running?(Runtime.topic_state(rt, "t1"), {:cont, {:settings_flush, "t1"}}), do: Process.sleep(20)
       end)
 
-      assert Polianka.EdgeStore.kv_get(Runtime.topic_state(rt, "t1").db, "topic_settings")["t1"]["llm_ranking"] == true
+      assert Polianka.EdgeStore.kv_get(Runtime.topic_state(rt, "t1").db, "topic_settings:t1")["llm_ranking"] == true
     end
   end
 

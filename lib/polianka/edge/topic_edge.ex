@@ -101,7 +101,7 @@ defmodule Polianka.Edge.TopicEdge do
         autonomy: Env.autonomy(inst, topic),
         builds: builds,
         builds_at: builds_at,
-        topic_settings: Polianka.Edge.Runtime.SettingsCache.seed(topic)
+        topic_settings: Polianka.Edge.Runtime.SettingsCache.seed(topic, Env.get(inst).db)
       })
 
     sessions = Mirror.trows(st)

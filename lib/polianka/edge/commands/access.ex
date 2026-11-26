@@ -46,6 +46,8 @@ defmodule Polianka.Edge.Commands.Access do
          "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]),
          "via" => a["via"] || "web",
          "when" => a["when"],
+         # Carried as a note only: topic grants never expire, they stand until revoked (Lili's design, see
+         # Broker.Grants.list/1). Nothing enforces this value.
          "expires_at" => a["expires_at"],
          "allows" => a["allows"] || a["note"],
          "note" => a["note"]
