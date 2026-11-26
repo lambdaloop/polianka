@@ -93,18 +93,32 @@ defmodule Polianka.Worktrees.Repo do
   # ---------------------------------------------------------------- calls
 
   @impl true
-  def handle_call({:spawn, dest, branch, base, owner}, from, st) do
-    base = base || st.tip
+  def handle_call({:spawn, dest, branch, base, owner}, from, st), do: spawn_call(st, from, dest, branch, base || st.tip, owner)
+  def handle_call({:await, handle}, from, st), do: await_call(st, from, handle)
+  def handle_call({:adopt, path, owner}, _from, st), do: adopt_call(st, path, owner)
+  def handle_call({:recycle, path, delete_branch}, from, st), do: recycle_call(st, from, path, delete_branch)
+  def handle_call({:commit, path, message, paths}, from, st), do: commit_call(st, from, path, message, paths)
+  def handle_call({:land, branch}, from, st), do: land_call(st, from, branch)
+  def handle_call(:status, _from, st), do: {:reply, status(st), st}
+  def handle_call(:trees, _from, st), do: {:reply, st.trees, st}
+  def handle_call({:set_trees, trees}, _from, st), do: {:reply, :ok, %{st | trees: trees}}
 
+  @impl true
+  def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref), do: {:noreply, task_done(st, ref, result)}
+  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref), do: {:noreply, task_crashed(st, ref, reason)}
+  def handle_info({:DOWN, mref, :process, _pid, _}, st), do: {:noreply, owner_down(st, mref)}
+  def handle_info({:sync_slow, id}, st), do: {:noreply, sync_slow(st, id)}
+  def handle_info(:poll, st), do: {:noreply, poll(st)}
+  def handle_info(_, st), do: {:noreply, st}
+
+  # ---------------------------------------------------------------- calls
+
+  defp spawn_call(st, from, dest, branch, base, owner) do
     cond do
       # a retry of a spawn that already finished (its caller timed out or crashed before the
       # answer): same dest and branch, answer with the existing lease instead of failing
       l = File.exists?(dest) && st.leases[dest] ->
-        if l.branch == branch and l.commit == base do
-          {:reply, {:ok, %{path: dest, branch: branch, commit: base, from_spare: false}}, st}
-        else
-          {:reply, {:error, :dest_exists}, st}
-        end
+        {:reply, spawn_retry(l, dest, branch, base), st}
 
       File.exists?(dest) ->
         {:reply, {:error, :dest_exists}, st}
@@ -137,7 +151,12 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  def handle_call({:await, handle}, from, st) do
+  defp spawn_retry(%{branch: branch, commit: base}, dest, branch, base),
+    do: {:ok, %{path: dest, branch: branch, commit: base, from_spare: false}}
+
+  defp spawn_retry(_lease, _dest, _branch, _base), do: {:error, :dest_exists}
+
+  defp await_call(st, from, handle) do
     case Map.fetch(st.done, handle) do
       {:ok, res} -> {:reply, res, st}
       :error when is_map_key(st.notify, handle) -> {:noreply, update_in(st.waiters[handle], &[from | &1 || []])}
@@ -145,14 +164,14 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  def handle_call({:adopt, path, owner}, _from, st) do
+  defp adopt_call(st, path, owner) do
     branch = Map.get(Map.get(st.leases, path, %{}), :branch)
     st = drop_lease(st, path)
     st = lease(st, path, owner, branch, nil)
     {:reply, :ok, %{st | orphans: MapSet.delete(st.orphans, path)}}
   end
 
-  def handle_call({:recycle, path, delete_branch}, from, st) do
+  defp recycle_call(st, from, path, delete_branch) do
     {handle, st} = new_handle(st, from)
     lease = Map.get(st.leases, path)
     st = drop_lease(st, path)
@@ -171,7 +190,7 @@ defmodule Polianka.Worktrees.Repo do
     {:reply, {:ok, handle}, run_free(st, fun, {:recycle_reset, path, branch, tip, handle})}
   end
 
-  def handle_call({:commit, path, message, paths}, from, st) do
+  defp commit_call(st, from, path, message, paths) do
     {handle, st} = new_handle(st, from)
 
     fun = fn ->
@@ -185,85 +204,103 @@ defmodule Polianka.Worktrees.Repo do
     {:reply, {:ok, handle}, run_free(st, fun, {:job, handle})}
   end
 
-  def handle_call({:land, branch}, from, st) do
+  defp land_call(st, from, branch) do
     {handle, st} = new_handle(st, from)
     {:reply, {:ok, handle}, enqueue(st, :high, fn -> land(st, branch) end, {:landed, handle})}
   end
 
-  def handle_call(:status, _from, st) do
-    {:reply,
-     %{
-       repo: st.repo,
-       main: st.main,
-       tip: st.tip,
-       ready: st.ready?,
-       pool_dir: st.pool_dir,
-       spares: st.spares,
-       leases: Map.new(st.leases, fn {p, l} -> {p, Map.take(l, [:owner, :branch])} end),
-       orphans: MapSet.to_list(st.orphans),
-       pending_spawns: length(st.pending_spawns),
-       serial_queued: :queue.len(elem(st.serial, 0)) + :queue.len(elem(st.serial, 1)),
-       serial_running: st.serial_running != nil
-     }, st}
+  defp status(st) do
+    %{
+      repo: st.repo,
+      main: st.main,
+      tip: st.tip,
+      ready: st.ready?,
+      pool_dir: st.pool_dir,
+      spares: st.spares,
+      leases: Map.new(st.leases, fn {p, l} -> {p, Map.take(l, [:owner, :branch])} end),
+      orphans: MapSet.to_list(st.orphans),
+      pending_spawns: length(st.pending_spawns),
+      serial_queued: :queue.len(elem(st.serial, 0)) + :queue.len(elem(st.serial, 1)),
+      serial_running: st.serial_running != nil
+    }
   end
 
   # ---------------------------------------------------------------- task results
 
-  @impl true
-  def handle_call(:trees, _from, st), do: {:reply, st.trees, st}
-
-  def handle_call({:set_trees, trees}, _from, st), do: {:reply, :ok, %{st | trees: trees}}
-
-  @impl true
-  def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref) do
+  defp task_done(st, ref, result) do
     Process.demonitor(ref, [:flush])
     {tag, st} = pop_task(st, ref)
-    {:noreply, result(tag, result, st)}
+    result(tag, result, st)
   end
 
-  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref) do
+  defp task_crashed(st, ref, reason) do
     {tag, st} = pop_task(st, ref)
     Logger.error("worktrees #{st.repo}: task #{inspect(task_name(tag))} crashed: #{inspect(reason)}")
-    {:noreply, result(tag, {:error, {:crashed, reason}}, st)}
+    result(tag, {:error, {:crashed, reason}}, st)
   end
 
-  def handle_info({:DOWN, mref, :process, _pid, _}, st) do
+  defp owner_down(st, mref) do
     case Enum.find(st.leases, fn {_, l} -> l.mref == mref end) do
       {path, _} ->
         Logger.info("worktrees: owner of #{path} exited; kept as orphan")
-        {:noreply, %{st | leases: Map.delete(st.leases, path), orphans: MapSet.put(st.orphans, path)}}
+        %{st | leases: Map.delete(st.leases, path), orphans: MapSet.put(st.orphans, path)}
 
       nil ->
-        {:noreply, st}
+        st
     end
   end
 
-  def handle_info({:sync_slow, id}, st) do
+  defp sync_slow(st, id) do
     case Map.pop(st.sync, id) do
       {nil, _} ->
-        {:noreply, st}
+        st
 
       {from, sync} ->
         {handle, st} = new_handle(%{st | sync: sync}, from)
         GenServer.reply(from, {:pending, handle})
-        {:noreply, %{st | converted: Map.put(st.converted, id, handle)}}
+        %{st | converted: Map.put(st.converted, id, handle)}
     end
   end
 
-  def handle_info(:poll, st) do
+  defp poll(st) do
     if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
     ref = "refs/heads/" <> st.main
     st = run_free(st, fn -> Git.rev(st.repo, ref, timeout: 10_000) end, :tip)
-    {:noreply, run_trees(st)}
+    run_trees(st)
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   @doc false
   def task_name(tag) when is_tuple(tag) and tuple_size(tag) > 0, do: elem(tag, 0)
   def task_name(tag), do: tag
 
-  defp result(:boot_list, {:ok, out}, st) do
+  defp result(:boot_list, {:ok, out}, st), do: boot_listed(st, out)
+  defp result(:boot_list, err, st), do: boot_list_failed(st, err)
+  defp result(:tip, {:ok, sha}, st) when sha != st.tip, do: maintain(%{st | tip: sha})
+  defp result(:tip, _, st), do: st
+  defp result(:trees, {:ok, out}, st), do: %{st | trees: Git.parse_worktrees(out)}
+  defp result(:trees, err, st), do: trees_failed(st, err)
+  # spare build: admin add done -> checkout outside the lane
+  defp result({:spare_added, path, commit}, {:ok, _}, st), do: spare_checkout(st, path, commit)
+  defp result({:spare_added, path, _}, err, st), do: spare_failed(st, "spare add", path, err)
+  defp result({:spare_ready, path, commit}, {:ok, _}, st), do: spare_ready(st, path, commit)
+  defp result({:spare_ready, path, _}, err, st), do: spare_failed(st, "spare checkout", path, err)
+  defp result({:spawn_moved, spare, req}, res, st), do: spawn_moved(st, spare, req, res)
+  defp result({:fresh_added, req}, {:ok, _}, st), do: fresh_checkout(st, req)
+  defp result({:fresh_added, req}, err, st), do: reply_req(st, req, {:error, err})
+  defp result({:fresh_ready, req}, res, st), do: fresh_ready(st, req, res)
+  defp result({:refreshed, path, commit}, res, st), do: refreshed(st, path, commit, res)
+  defp result({:recycle_reset, path, branch, commit, handle}, res, st), do: recycle_reset(st, path, branch, commit, handle, res)
+  defp result({:recycled, spare, commit, handle}, res, st), do: recycled(st, spare, commit, handle, res)
+  defp result({:landed, handle}, res, st), do: landed(st, handle, res)
+  defp result({:trash_moved, trash}, _, st), do: run_free(st, fn -> File.rm_rf(trash) end, :trash_removed)
+
+  defp result(:trash_removed, _, st),
+    do: enqueue(st, :low, fn -> Git.run(st.repo, ["worktree", "prune"], timeout: Polianka.Config.get(:repo_admin_ms)) end, :ignore)
+
+  defp result({:job, handle}, res, st), do: finish(st, handle, res)
+  defp result(:ignore, _, st), do: st
+
+  defp boot_listed(st, out) do
     spares =
       for {path, head} <- parse_worktrees(out), String.starts_with?(path, st.pool_dir <> "/spare-"), into: %{} do
         if File.exists?(path <> ".ready"), do: {path, %{state: :ready, commit: head}}, else: {path, %{state: :broken, commit: head}}
@@ -275,23 +312,17 @@ defmodule Polianka.Worktrees.Repo do
     maintain(st)
   end
 
-  defp result(:boot_list, err, st) do
+  defp boot_list_failed(st, err) do
     Logger.error("worktrees #{st.repo}: worktree list failed: #{inspect(err)}")
     maintain(%{st | ready?: true})
   end
 
-  defp result(:tip, {:ok, sha}, st) when sha != st.tip, do: maintain(%{st | tip: sha})
-  defp result(:tip, _, st), do: st
-
-  defp result(:trees, {:ok, out}, st), do: %{st | trees: Git.parse_worktrees(out)}
-
-  defp result(:trees, err, st) do
+  defp trees_failed(st, err) do
     Logger.error("worktrees #{st.repo}: tree list failed, keeping the last one: #{inspect(err)}")
     st
   end
 
-  # spare build: admin add done -> checkout outside the lane
-  defp result({:spare_added, path, commit}, {:ok, _}, st) do
+  defp spare_checkout(st, path, commit) do
     w = st.workers
     to = st.checkout_timeout
 
@@ -304,23 +335,18 @@ defmodule Polianka.Worktrees.Repo do
     run_free(st, fun, {:spare_ready, path, commit})
   end
 
-  defp result({:spare_added, path, _}, err, st) do
-    Logger.error("worktrees: spare add #{path} failed: #{inspect(err)}")
+  defp spare_failed(st, what, path, err) do
+    Logger.error("worktrees: #{what} #{path} failed: #{inspect(err)}")
     trash(%{st | spares: Map.delete(st.spares, path)}, path)
   end
 
-  defp result({:spare_ready, path, commit}, {:ok, _}, st) do
+  defp spare_ready(st, path, commit) do
     Polianka.Persist.write_plain!(path <> ".ready", commit)
     st = put_in(st.spares[path], %{state: :ready, commit: commit})
     st |> serve_pending(path) |> maintain()
   end
 
-  defp result({:spare_ready, path, _}, err, st) do
-    Logger.error("worktrees: spare checkout #{path} failed: #{inspect(err)}")
-    trash(%{st | spares: Map.delete(st.spares, path)}, path)
-  end
-
-  defp result({:spawn_moved, spare, req}, res, st) do
+  defp spawn_moved(st, spare, req, res) do
     st = %{st | spares: Map.delete(st.spares, spare)}
 
     case res do
@@ -338,7 +364,7 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  defp result({:fresh_added, req}, {:ok, _}, st) do
+  defp fresh_checkout(st, req) do
     w = st.workers
     to = st.checkout_timeout
 
@@ -351,9 +377,7 @@ defmodule Polianka.Worktrees.Repo do
     run_free(st, fun, {:fresh_ready, req})
   end
 
-  defp result({:fresh_added, req}, err, st), do: reply_req(st, req, {:error, err})
-
-  defp result({:fresh_ready, req}, res, st) do
+  defp fresh_ready(st, req, res) do
     case res do
       {:ok, _} ->
         st = lease(st, req.dest, req.owner, req.branch, req.commit)
@@ -364,7 +388,7 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  defp result({:refreshed, path, commit}, res, st) do
+  defp refreshed(st, path, commit, res) do
     case res do
       {:ok, _} ->
         Polianka.Persist.write_plain!(path <> ".ready", commit)
@@ -377,7 +401,7 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  defp result({:recycle_reset, path, branch, commit, handle}, res, st) do
+  defp recycle_reset(st, path, branch, commit, handle, res) do
     if res == :ok and map_size(st.spares) < st.cap and commit == st.tip do
       {spare, st} = spare_path(st)
       st = put_in(st.spares[spare], %{state: :building, commit: commit})
@@ -397,7 +421,7 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  defp result({:recycled, spare, commit, handle}, res, st) do
+  defp recycled(st, spare, commit, handle, res) do
     case res do
       :ok ->
         st = put_in(st.spares[spare], %{state: :ready, commit: commit})
@@ -408,7 +432,7 @@ defmodule Polianka.Worktrees.Repo do
     end
   end
 
-  defp result({:landed, handle}, res, st) do
+  defp landed(st, handle, res) do
     st = finish(st, handle, res)
 
     case res do
@@ -416,14 +440,6 @@ defmodule Polianka.Worktrees.Repo do
       _ -> st
     end
   end
-
-  defp result({:trash_moved, trash}, _, st), do: run_free(st, fn -> File.rm_rf(trash) end, :trash_removed)
-
-  defp result(:trash_removed, _, st),
-    do: enqueue(st, :low, fn -> Git.run(st.repo, ["worktree", "prune"], timeout: Polianka.Config.get(:repo_admin_ms)) end, :ignore)
-
-  defp result({:job, handle}, res, st), do: finish(st, handle, res)
-  defp result(:ignore, _, st), do: st
 
   # ---------------------------------------------------------------- pool logic
 
