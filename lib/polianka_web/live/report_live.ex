@@ -374,10 +374,7 @@ defmodule PoliankaWeb.ReportLive do
     n_cl = length(Map.get(m, :cl, []))
     cms = Enum.filter(m.commits, &is_map/1)
 
-    has_dev =
-      cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or
-        (m[:follow] || []) != [] or m[:change] != nil
-
+    has_dev = dev_content?(m, cms)
     tabs = n_cl > 0 or has_dev
     tab = if assigns[:tab] == "dev", do: "dev", else: "research"
 
@@ -396,6 +393,15 @@ defmodule PoliankaWeb.ReportLive do
         tab: tab
       )
 
+    report_body(assigns)
+  end
+
+  defp dev_content?(m, cms) do
+    cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or
+      (m[:follow] || []) != [] or m[:change] != nil
+  end
+
+  defp report_body(assigns) do
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
     <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if !@m.fallback, do: "v#{@m.rev}"}{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>

@@ -39,27 +39,30 @@ defmodule PoliankaWeb.ReportLive.Links do
       {from, cid, v, at}
     end
     |> Enum.group_by(fn {from, cid, _, _} -> {from, cid} end)
-    |> Enum.map(fn {{from, cid}, l} ->
-      {_, _, v, at} = Enum.max_by(l, &elem(&1, 2))
-      c = chains[cid]
-      head = List.last(c)
-      cur = length(c)
-      d = if is_map(head["detail"]), do: head["detail"], else: %{}
-
-      %{
-        from: from,
-        to: head["node"],
-        claim_id: cid,
-        claim_v: v,
-        cur_v: cur,
-        kind: if(cur > v, do: d["version_kind"] || "revised"),
-        reason: if(cur > v, do: one(d["reason"])),
-        title: title(head),
-        head: head["id"],
-        at: at
-      }
-    end)
+    |> Enum.map(&use_link(&1, chains))
     |> Enum.sort_by(&(&1.at || ""), :desc)
+  end
+
+  # one link per (citing session, claim) from the newest cited version
+  defp use_link({{from, cid}, l}, chains) do
+    {_, _, v, at} = Enum.max_by(l, &elem(&1, 2))
+    c = chains[cid]
+    head = List.last(c)
+    cur = length(c)
+    d = if is_map(head["detail"]), do: head["detail"], else: %{}
+
+    %{
+      from: from,
+      to: head["node"],
+      claim_id: cid,
+      claim_v: v,
+      cur_v: cur,
+      kind: if(cur > v, do: d["version_kind"] || "revised"),
+      reason: if(cur > v, do: one(d["reason"])),
+      title: title(head),
+      head: head["id"],
+      at: at
+    }
   end
 
   @doc "A stale use's one line: \"uses v1 of <title>, now narrowed: <reason>\"."

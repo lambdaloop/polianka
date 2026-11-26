@@ -310,6 +310,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         cur_listed: assigns.cur in refs
       )
 
+    picker(assigns)
+  end
+
+  defp picker(assigns) do
     ~H"""
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
