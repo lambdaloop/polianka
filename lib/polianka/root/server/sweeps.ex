@@ -149,23 +149,31 @@ defmodule Polianka.Root.Server.Sweeps do
     %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
   end
 
+  # the `live` and `gate` callbacks reach into the edge: they run in a task, which sends the context back
   def stale_tick(st) do
     case st.o[:release] do
       %{live: live} = rel ->
-        {d, w} =
-          Stale.tick(st.watch, %{
-            now: now(st),
-            live: safe(live),
-            auto: Map.get(rel, :auto, true),
-            gate: (rel[:gate] && safe(rel[:gate])) || %{idle: true, why: nil}
-          })
+        me = self()
+        {n, auto} = {now(st), Map.get(rel, :auto, true)}
 
-        if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
-        save(%{st | watch: w})
+        run_task(fn ->
+          gate = (rel[:gate] && safe(rel[:gate])) || %{idle: true, why: nil}
+          send(me, {:stale_ctx, %{now: n, live: safe(live), auto: auto, gate: gate}})
+        end)
+
+        st
 
       _ ->
         st
     end
+  end
+
+  # the answer of `stale_tick`: advance the watch, relaunch when it says so
+  def stale_decide(st, ctx) do
+    {d, w} = Stale.tick(st.watch, ctx)
+    rel = st.o[:release] || %{}
+    if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
+    save(%{st | watch: w})
   end
 
   # R13: presence no longer changes anything; every sweep converts asks open for 10 min

@@ -533,6 +533,15 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "a slow release `live` callback does not block the server: the sweep leaves it to a task", %{dir: dir} do
+    rel = %{mine: "A", live: fn -> Process.sleep(1_500) && "B" end, relaunch: fn _ -> :ok end}
+    s = start(dir, release: rel, sweep_ms: 30)
+    Process.sleep(100)
+    {us, _} = :timer.tc(fn -> Server.state(s) end)
+    assert us < 300_000
+    GenServer.stop(s)
+  end
+
   test "code_change upgrades a v1 plain-map state (and v0 without held) to the v2 struct", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     _ = Server.state(s)
