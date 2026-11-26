@@ -296,7 +296,7 @@ defmodule Polianka.EdgeLinkTest do
 
   # ---------------------------------------------------------------- commands, ownership, policy
 
-  test "edges, owner and prepare_command answer from the mirror while the core is busy", ctx do
+  test "edges and owner answer from the mirror while the core is busy", ctx do
     c = client(ctx, ctx.port)
     until(fn -> Client.status(c).up end)
     assert :ok = EventStore.entity_put(ctx.store, "session_owner", "s9", "edge:edge1", %{"edge" => "edge1", "at" => 1})
@@ -307,14 +307,12 @@ defmodule Polianka.EdgeLinkTest do
       assert %{"edge1" => %{up: true}} = Core.edges(ctx.core)
       assert "edge1" = Core.owner("s9", ctx.core)
       assert nil == Core.owner("nobody", ctx.core)
-      assert {:new, {"edge_cmd", "p1", "edge:edge1", %{"status" => "pending"}}, store} = Core.prepare_command("edge1", "p1", %{"op" => "x"}, 1_000, ctx.core)
-      assert store == ctx.store
     after
       :sys.resume(ctx.core)
     end
 
     assert {:ok, "pending"} = Core.command("edge1", "p2", %{"op" => "x"}, 60_000, ctx.core)
-    assert {:dup, "pending"} = Core.prepare_command("edge1", "p2", %{"op" => "x"}, 1_000, ctx.core)
+    assert %{"status" => "pending"} = Core.command_status("p2", ctx.core)
   end
 
   test "commands: exactly once across redelivery; expired reported, not applied", ctx do
@@ -327,7 +325,7 @@ defmodule Polianka.EdgeLinkTest do
     assert {:ok, "applied"} = Core.command("edge1", "k1", %{"op" => "abort"}, 60_000, ctx.core)
     # redelivery of the same key (lost ack): not applied again
     {pid, _} = :sys.get_state(ctx.core).conns["edge1"]
-    send(pid, {:edge_push, %{"t" => "cmd", "id" => "k1", "cmd" => %{"op" => "abort"}, "expires_at" => System.os_time(:millisecond) + 60_000}})
+    send(pid, {:edge_push, %{"t" => "cmds", "items" => [%{"id" => "k1", "cmd" => %{"op" => "abort"}, "expires_at" => System.os_time(:millisecond) + 60_000}]}})
     refute_receive {:applied, _}, 300
 
     # queued while the edge is down, expires before it returns
