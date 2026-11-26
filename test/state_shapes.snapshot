@@ -2,7 +2,7 @@
 Polianka.Actions.Server vsn=2 fields=-
 Polianka.Broker vsn=1 fields=-
 Polianka.BuildSlots.Pool vsn=2 fields=leases,slots,vsn,waiting
-Polianka.Commands.Queue vsn=2 fields=-
+Polianka.Commands.Queue vsn=3 fields=cell,done,items,released,running,timer,topic
 Polianka.Edge.Node.Env vsn=1 fields=-
 Polianka.Edge.Node.Tick vsn=1 fields=-
 Polianka.Edge.SessionTable vsn=1 fields=-

@@ -73,17 +73,26 @@ defmodule Polianka.Commands.Queue do
   @doc false
   def cell_spec(topic), do: Supervisor.child_spec({__MODULE__, {topic, :cell}}, id: {:cmd_queue, topic}, restart: :permanent)
 
-  @vsn 2
+  @vsn 3
+
+  defmodule State do
+    @moduledoc false
+    # vsn 3: struct (vsn 2 was a plain map with the same keys; vsn 1 had no released/done)
+    @enforce_keys [:topic]
+    defstruct [:topic, :timer, items: [], running: %{}, cell: false, released: %{}, done: %{}]
+  end
 
   @impl true
   def init({topic, cell?}) do
     Process.send_after(self(), :sweep, Polianka.Config.get(:cmd_sweep_ms))
-    {:ok, %{topic: topic, items: [], running: %{}, timer: nil, cell: cell?, released: %{}, done: %{}}}
+    {:ok, %State{topic: topic, cell: cell?}}
   end
 
   @impl true
-  def code_change(1, st, _), do: {:ok, Map.merge(%{released: %{}, done: %{}}, st)}
-  def code_change(_, st, _), do: {:ok, st}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   @impl true
   def handle_cast({:submit, item}, st) do
