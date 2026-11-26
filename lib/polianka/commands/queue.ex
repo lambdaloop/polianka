@@ -153,15 +153,32 @@ defmodule Polianka.Commands.Queue do
   defp settle(st, i, {:ok, reply}), do: report(st, i, {:ok, reply})
 
   defp settle(st, i, {:error, err}) do
-    case Retry.decide(err, i.attempts, now() - i.born + i.age_ms, i.cmd["op"]) do
+    case decide(err, i) do
       {:retry, ms} -> %{st | items: [%{i | next_at: now() + ms, last_error: err} | st.items]}
       kind -> report(st, i, {:error, kind, err, i.attempts})
     end
   end
 
+  # a `patient` item (a message for a session) keeps retrying until its own deadline, not five attempts
+  defp decide(err, i) do
+    attempts = if i[:patient], do: min(i.attempts, Retry.max_attempts() - 1), else: i.attempts
+    Retry.decide(err, attempts, now() - i.born + i.age_ms, i.cmd["op"], i[:deadline_ms])
+  end
+
   defp expire(st) do
-    {dead, live} = Enum.split_with(st.items, &(now() - &1.born + &1.age_ms >= Retry.deadline_ms(&1.cmd["op"])))
+    {dead, live} = Enum.split_with(st.items, &(now() - &1.born + &1.age_ms >= (&1[:deadline_ms] || Retry.deadline_ms(&1.cmd["op"]))))
     Enum.reduce(dead, %{st | items: live}, fn i, acc -> report(acc, i, {:error, :expired, i.last_error || "not sent in time", i.attempts}) end)
+  end
+
+  # an item with `on_done` (a message for a session) is answered by calling it, not by a topic server cast
+  defp report(st, %{on_done: f} = i, outcome) when is_function(f, 1) do
+    try do
+      f.(Dispatch.to_result(i.frame, outcome))
+    catch
+      _, _ -> :ok
+    end
+
+    st
   end
 
   defp report(st, i, outcome) do

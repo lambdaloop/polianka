@@ -4106,7 +4106,7 @@ defmodule Polianka.Edge.Runtime do
         other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
       end
     end
-    # the first failure decides (Outbox retries :noproc/:errored/:timeout until the session is back)
+    # the first failure decides (Delivery retries :noproc/:errored/:timeout until the session is back)
     Enum.find(results, :ok, &match?({:error, _}, &1))
   end
 
@@ -4448,7 +4448,7 @@ defmodule Polianka.Edge.Runtime do
   # a message for a session: ordered per session and retried while its server is briefly gone
   # (relaunch, hot reload); fire-and-forget run/2 lost these on :noproc
   defp deliver(st, sid, f, opts \\ []) do
-    if st.o[:deliver] == :inline, do: run(st, f), else: Polianka.Edge.Outbox.deliver(sid, f, opts)
+    if st.o[:deliver] == :inline or Polianka.Edge.Delivery.deliver(sid, f, opts) == :no_supervisor, do: run(st, f)
     :ok
   end
 
