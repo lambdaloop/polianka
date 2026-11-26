@@ -2424,6 +2424,32 @@
       ],
       "additionalProperties": true
     },
+    "ConfigSetPayload": {
+      "type": "object",
+      "description": "hub-origin: a per-topic override of one tunable (`Polianka.Config`, layer 'topic'). `key` is a schema key that allows topic scope, `value` its new value (null clears the override). The reducer keeps the validated overrides in the projection (`Projection.config/1`).",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {},
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": true
+    },
     "ArchivedPayload": {
       "type": "object",
       "description": "hub-origin: a topic was archived/unarchived (web ⋯ → Archive, /topic archive). Archived topics are hidden from the sidebar, inbox and pickers; nothing is stopped unless stop_sessions.",
@@ -3811,6 +3837,11 @@
       "class": "control",
       "takeaway_required": false,
       "payload": "RenamedPayload"
+    },
+    "config.set": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "ConfigSetPayload"
     },
     "session.access_proposed": {
       "class": "control",

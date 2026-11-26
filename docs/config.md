@@ -7,11 +7,11 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `default_session_model` | string | `"claude/claude-haiku-5-5"` | global, user | model of a session started without one (provider/id, Haiku 5.5 xhigh) |
-| `effort_defaults` | map | `%{"haiku-5.5" => "xhigh", "opus-5.5" => "medium", "sonnet-5.5" => "high"}` | global, user | planned thinking level per model family |
+| `default_session_model` | string | `"claude/claude-haiku-5-5"` | global, user, topic | model of a session started without one (provider/id, Haiku 5.5 xhigh) |
+| `effort_defaults` | map | `%{"haiku-5.5" => "xhigh", "opus-5.5" => "medium", "sonnet-5.5" => "high"}` | global, user, topic | planned thinking level per model family |
 | `model_catalog` | list | `[%{id: "claude-haiku-5-5", provider: "anthropic"}, %{id: "gpt-5-mini", provider: "openai"}]` | global, user | sub-call models (provider and id), priced from model_prices |
 | `model_prices` | map | `%{"claude-fable-5" => [10, 50, 1], "claude-fable-5-1" => [10, 50, 0.25], "claude-fable-5-2" => [8, 40, 0.2], "claude-haiku-4-5" => [1, 5, 0.1], "claude-haiku-5-5" => [0.1, 0.5, 0.01], "claude-opus-4-5" => [5, 25, 0.5], "claude-opus-4-6" => [5, 25, 0.5], "claude-opus-4-7" => [5, 25, 0.5], "claude-opus-4-8" => [5, 25, 0.5], "claude-opus-5" => [5, 25, 0.5], "claude-opus-5-5" => [4, 20, 0.2], "claude-sonnet-4-20250514" => [3, 15, 0.3], "claude-sonnet-4-5" => [3, 15, 0.3], "claude-sonnet-4-6" => [3, 15, 0.3], "claude-sonnet-5" => [2, 10, 0.2], "claude-sonnet-5-5" => [2, 10, 0.1], "gpt-5" => [1.25, 10, 0.125], "gpt-5-mini" => [0.25, 2, 0.025], "gpt-5-nano" => [0.05, 0.4, 0.005], "gpt-5.1" => [1.25, 10, 0.125], "gpt-5.1-codex" => [1.25, 10, 0.125], "gpt-5.2" => [1.75, 14, 0.175], "gpt-5.2-codex" => [1.75, 14, 0.175], "gpt-5.3-codex" => [1.75, 14, 0.175], "gpt-5.4" => [2.5, 15, 0.25], "gpt-5.4-mini" => [0.75, 4.5, 0.075], "gpt-5.4-nano" => [0.2, 1.25, 0.02], "gpt-5.5" => [5, 30, 0.5], "gpt-6-astra" => [10, 50, 1], "gpt-6.1-sol" => [2, 10, 0.1]}` | global, user | list price [input, output, cache_read] in dollars per million tokens, by model id (jcode's pricing.rs) |
-| `thread_model` | string | `"claude-haiku-5-5"` | global, user | model for thread titles, descriptions and thinking summaries |
+| `thread_model` | string | `"claude-haiku-5-5"` | global, user, topic | model for thread titles, descriptions and thinking summaries |
 
 ## timeouts
 
@@ -23,21 +23,31 @@ Read values with `Polianka.Config.get/2`.
 | `catalog_refresh_ms` | ms | `4000` | global, user | catalog refresh ms |
 | `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
 | `counters_window_s` | seconds | `600` | global, user | counters window s |
+| `dirty_stale_ms` | ms | `30000` | global, user | worktree dirty cache max age |
 | `doc_fetch_timeout_ms` | ms | `15000` | global, user | doc fetch timeout ms |
+| `egress_head_ms` | ms | `15000` | global, user | egress connection head timeout |
 | `fsync_dir_ms` | ms | `20000` | global, user | fsync dir ms |
+| `git_default_ms` | ms | `30000` | global, user | default timeout of one git command |
 | `git_kill_grace_ms` | ms | `5000` | global, user | git kill grace ms |
 | `git_stale_lock_s` | seconds | `60` | global, user | git stale lock s |
 | `jcode_bin_check_ms` | ms | `5000` | global, user | jcode bin check ms |
+| `land_check_caller_ms` | ms | `120000` | global, user | timeout of a land check given by the caller |
+| `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
 | `live_stall_ms` | ms | `nil` | global, user | live stall ms |
 | `live_text_grace_ms` | ms | `nil` | global, user | live text grace ms |
-| `outbox_deadline_ms` | ms | `600000` | global, user | outbox deadline ms |
+| `outbox_deadline_ms` | ms | `600000` | global, user, topic | outbox deadline ms |
+| `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
 | `pend_confirm_ms` | ms | `8000` | global, user | pend confirm ms |
 | `ping_every_s` | seconds | `60` | global, user | ping every s |
+| `render_timeout_ms` | ms | `20000` | global, user | export render timeout |
+| `repo_admin_ms` | ms | `60000` | global, user | worktree repo admin command timeout |
+| `repo_checkout_ms` | ms | `600000` | global, user | worktree checkout timeout |
 | `report_refresh_ms` | ms | `500` | global, user | report refresh ms |
 | `report_seen_ms` | ms | `3000` | global, user | report seen ms |
 | `restore_model_poll_ms` | ms | `200` | global, user | restore model poll ms |
 | `restore_model_wait_ms` | ms | `180000` | global, user | restore model wait ms |
 | `resume_ack_ms` | ms | `40000` | global, user | resume ack ms |
+| `root_retry_ms` | ms | `5000` | global, user | root server resubscribe and flush retry delay |
 | `runtime_call_ms` | ms | `nil` | global, user | runtime call ms |
 | `session_backoff_base_ms` | ms | `250` | test | session backoff base ms |
 | `session_connect_retry_ms` | ms | `2000` | test | session connect retry ms |
@@ -50,10 +60,21 @@ Read values with `Polianka.Config.get/2`.
 | `session_history_timeout_ms` | ms | `30000` | test | session history timeout ms |
 | `session_launch_retry_ms` | ms | `1500` | test | session launch retry ms |
 | `session_stall_ms` | ms | `120000` | test | session stall ms |
+| `sidebar_retry_ms` | ms | `2000` | global, user | sidebar reload retry delay |
+| `singleton_call_ms` | ms | `10000` | global, user | GenServer call timeout of the worktree, persist and build-slot singletons |
+| `store_call_ms` | ms | `5000` | global, user | default call timeout of the event store |
+| `store_open_retry_ms` | ms | `1000` | global, user | event store: delay between open retries |
+| `store_stale_ms` | ms | `30000` | global, user | event store: age after which a held open is stale |
+| `subcall_default_ms` | ms | `20000` | global, user | subcall timeout when the request names none |
+| `subcall_max_ms` | ms | `30000` | global, user | upper bound for a subcall timeout |
 | `switch_connect_wait_ms` | ms | `15000` | global, user | switch connect wait ms |
 | `switch_reply_ms` | ms | `600` | global, user | switch reply ms |
-| `tool_deadline_ms` | ms | `100000` | global, user | tool deadline ms |
-| `tool_progress_ms` | ms | `60000` | global, user | tool_progress heartbeat of a parked tool, ms |
+| `tables_call_ms` | ms | `5000` | global, user | call timeout of the topic tables server |
+| `tool_deadline_ms` | ms | `100000` | global, user, topic | tool deadline ms |
+| `tool_progress_ms` | ms | `60000` | global, user, topic | tool_progress heartbeat of a parked tool, ms |
+| `topic_call_ms` | ms | `10000` | global, user | default call timeout of a topic server |
+| `triage_stale_ms` | ms | `43200000` | global, user | intent age after which triage marks it stale |
+| `watch_hub_ms` | ms | `15000` | global, user | watch hub call timeout |
 | `watch_restore_retry_ms` | ms | `2000` | global, user | watch restore retry ms |
 | `web_view_after_s` | seconds | `60` | global, user | web view after s |
 

@@ -5,10 +5,12 @@ defmodule Polianka.Config do
   Resolution, first hit wins:
 
     1. a process-local test override (`put_test/2`, visible to the process and its `$callers`)
-    2. project file `<cwd>/.polianka.toml`
-    3. user file `~/.config/polianka/config.toml`
-    4. app env (`config/*.exs`, `runtime.exs`, `Application.put_env` in tests)
-    5. the default declared in `Polianka.Config.Schema`
+    2. a topic override (`get(key, topic: t)` only, keys whose scopes include `:topic`): a `config.set` event on the
+       topic folded into its projection (`set/3`, `Polianka.Projection.config/1`)
+    3. project file `<cwd>/.polianka.toml`
+    4. user file `~/.config/polianka/config.toml` (`write_user/2` is the only writer, used by /settings)
+    5. app env (`config/*.exs`, `runtime.exs`, `Application.put_env` in tests)
+    6. the default declared in `Polianka.Config.Schema`
 
   The two files are TOML (`Polianka.Config.Toml`) with flat `key = value` lines. A file is validated whole
   against the schema (known key, `:user` scope, type, bounds): one bad line rejects the file, the last good
@@ -24,14 +26,14 @@ defmodule Polianka.Config do
   @layers [:project, :user]
   @topic "_config"
 
-  @doc "Effective value of `key`. `scope` is `:global` (default) or `topic: t` (topic overrides land in a later commit)."
+  @doc "Effective value of `key`. `scope` is `:global` (default) or `topic: t`, which also sees the topic's overrides."
   @spec get(atom, :global | keyword) :: term
   def get(key, scope \\ :global) when is_atom(key) do
     {value, _layer} = lookup(key, scope)
     value
   end
 
-  @doc "The layer that decides `key`: `:test`, `:project`, `:user`, `:app_env` or `:default`."
+  @doc "The layer that decides `key`: `:test`, `:topic`, `:project`, `:user`, `:app_env` or `:default`."
   @spec source(atom, :global | keyword) :: atom
   def source(key, scope \\ :global), do: lookup(key, scope) |> elem(1)
 
@@ -62,10 +64,11 @@ defmodule Polianka.Config do
     :ok
   end
 
-  defp lookup(key, _scope) do
+  defp lookup(key, scope) do
     k = schema!(key)
 
     with :error <- test_override(key),
+         :error <- topic_value(key, k, scope),
          :error <- layer_value(key),
          :error <- app_env(key) do
       {default(k), :default}
@@ -102,6 +105,17 @@ defmodule Polianka.Config do
       :none -> nil
     end
   end
+
+  defp topic_value(key, %Key{scopes: scopes}, topic: t) when is_binary(t) do
+    with true <- :topic in scopes,
+         {:ok, v} <- :persistent_term.get({__MODULE__, :topic, t}, %{}) |> Map.fetch(key) do
+      {v, :topic}
+    else
+      _ -> :error
+    end
+  end
+
+  defp topic_value(_key, _k, _scope), do: :error
 
   defp layer_value(key) do
     layers = :persistent_term.get({__MODULE__, :layers}, %{})
@@ -186,7 +200,7 @@ defmodule Polianka.Config do
   def validate(raw) do
     {ok, errs} =
       Enum.reduce(raw, {%{}, []}, fn {name, v}, {ok, errs} ->
-        case check(name, v) do
+        case check(name, v, [:global, :user]) do
           {:ok, key} -> {Map.put(ok, key, v), errs}
           {:error, msg} -> {ok, [msg | errs]}
         end
@@ -195,13 +209,13 @@ defmodule Polianka.Config do
     if errs == [], do: {:ok, ok}, else: {:error, Enum.sort(errs)}
   end
 
-  defp check(name, v) do
+  defp check(name, v, allowed) do
     key = known_atom(name)
     k = key && Schema.get(key)
 
     cond do
       is_nil(k) -> {:error, "#{name}: unknown key"}
-      not Enum.any?([:global, :user], &(&1 in k.scopes)) -> {:error, "#{name}: not settable from a file (scopes #{inspect(k.scopes)})"}
+      not Enum.any?(allowed, &(&1 in k.scopes)) -> {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of #{inspect(allowed)})"}
       not type_ok?(k.type, v) -> {:error, "#{name}: expected #{k.type}, got #{inspect(v)}"}
       is_number(v) and k.min && v < k.min -> {:error, "#{name}: #{v} is below the minimum #{k.min}"}
       is_number(v) and k.max && v > k.max -> {:error, "#{name}: #{v} is above the maximum #{k.max}"}
@@ -223,6 +237,85 @@ defmodule Polianka.Config do
   defp type_ok?(:list, v), do: is_list(v)
   defp type_ok?(:map, v), do: is_map(v)
   defp type_ok?(_, _), do: false
+
+  # ---- topic overrides ----
+
+  @doc """
+  Validate a topic override (`config.set` payload): known key, `:topic` in its scopes, type and bounds.
+  `{:ok, atom}` or `{:error, message}`. A nil value (clear) is always fine for a known topic-scoped key.
+  """
+  @spec validate_topic(String.t() | atom, term) :: {:ok, atom} | {:error, String.t()}
+  def validate_topic(name, nil) do
+    key = known_atom(name)
+    k = key && Schema.get(key)
+
+    cond do
+      is_nil(k) -> {:error, "#{name}: unknown key"}
+      :topic not in k.scopes -> {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of [:topic])"}
+      true -> {:ok, key}
+    end
+  end
+
+  def validate_topic(name, value), do: check(name, value, [:topic])
+
+  defp known(name), do: if(known_atom(name) && Schema.get(known_atom(name)), do: {:ok, known_atom(name)}, else: {:error, "#{name}: unknown key"})
+
+  @doc "Remember the validated overrides of `topic` (called by the topic server when it folds a `config.set`)."
+  @spec put_topic(String.t(), map) :: :ok
+  def put_topic(topic, map) when is_binary(topic) and is_map(map) do
+    if map == %{},
+      do: :persistent_term.erase({__MODULE__, :topic, topic}),
+      else: :persistent_term.put({__MODULE__, :topic, topic}, map)
+
+    :ok
+  end
+
+  @doc "The overrides of `topic`, `%{atom => value}`."
+  @spec topic_overrides(String.t()) :: map
+  def topic_overrides(topic), do: :persistent_term.get({__MODULE__, :topic, topic}, %{})
+
+  @doc """
+  Override `key` for `topic` (a `config.set` event appended to the topic, `value` nil clears it).
+  The key must allow topic scope: a user-only key is refused here and by the reducer.
+  """
+  @spec set(atom, term, keyword) :: :ok | {:error, String.t()}
+  def set(key, value, opts) when is_atom(key) do
+    topic = Keyword.fetch!(opts, :topic)
+
+    with {:ok, _} <- validate_topic(key, value) do
+      ev = %{"type" => "config.set", "payload" => %{"key" => Atom.to_string(key), "topic" => topic, "value" => value, "actor" => opts[:actor]}}
+
+      with {:ok, _} <- Polianka.Topic.ensure_started(topic),
+           r when r == :ok or elem(r, 0) == :ok <- Polianka.Topic.append(topic, [ev]) do
+        :ok
+      else
+        other -> {:error, "could not append: #{inspect(other)}"}
+      end
+    end
+  end
+
+  @doc """
+  Write `key` into the user layer file (`~/.config/polianka/config.toml`), or remove it when `value` is nil, then
+  reload. The key must be user-settable and the value valid; comments and unrelated lines of the file stay.
+  """
+  @spec write_user(atom, term) :: :ok | {:error, String.t()}
+  def write_user(key, value) when is_atom(key) do
+    path = files()[:user]
+    name = Atom.to_string(key)
+
+    with true <- is_binary(path) or {:error, "no user config file"},
+         {:ok, _} <- if(is_nil(value), do: known(name), else: check(name, value, [:user])) do
+      text = if File.exists?(path), do: File.read!(path), else: ""
+      new = if is_nil(value), do: Toml.delete(text, name), else: Toml.put(text, name, value)
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, new)
+
+      case reload() do
+        :ok -> :ok
+        {:error, errs} -> {:error, errs |> Map.values() |> List.flatten() |> Enum.join("; ")}
+      end
+    end
+  end
 
   # error card: an event on the `_config` topic, best effort (no store, no card)
   defp report(errors) do

@@ -20,6 +20,35 @@ defmodule Polianka.Config.Toml do
     end)
   end
 
+  @doc """
+  `text` with `key` set to `value` (replacing its line, or appended). Comments and other lines stay as they are.
+  `value` is an integer, boolean, string or a list of those.
+  """
+  @spec put(String.t(), String.t(), term) :: String.t()
+  def put(text, key, value) do
+    line = "#{key} = #{encode_value(value)}"
+    lines = String.split(text, "\n")
+
+    if Enum.any?(lines, &key_line?(&1, key)) do
+      lines |> Enum.map(fn l -> if key_line?(l, key), do: line, else: l end) |> Enum.join("\n")
+    else
+      String.trim_trailing(text, "\n") |> Kernel.<>(if(String.trim(text) == "", do: "", else: "\n")) |> Kernel.<>(line <> "\n")
+    end
+  end
+
+  @doc "`text` without the line of `key`."
+  @spec delete(String.t(), String.t()) :: String.t()
+  def delete(text, key), do: text |> String.split("\n") |> Enum.reject(&key_line?(&1, key)) |> Enum.join("\n")
+
+  defp key_line?(line, key), do: Regex.match?(~r/^\s*#{Regex.escape(key)}\s*=/, line)
+
+  @doc "TOML text of a scalar or a one-line array of scalars."
+  @spec encode_value(term) :: String.t()
+  def encode_value(v) when is_integer(v) or is_boolean(v), do: to_string(v)
+  def encode_value(v) when is_float(v), do: Float.to_string(v)
+  def encode_value(v) when is_binary(v), do: JSON.encode!(v)
+  def encode_value(v) when is_list(v), do: "[" <> Enum.map_join(v, ", ", &encode_value/1) <> "]"
+
   defp strip_comment(line) do
     {out, _} =
       line

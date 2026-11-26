@@ -7,7 +7,8 @@ defmodule Polianka.Config.Schema do
 
   Types: `:ms` / `:seconds` / `:int` (non-negative integers, `min`/`max` apply), `:bool`, `:string`, `:path`,
   `:list`, `:map`, `:module`, `:fun`, `:any`. Scopes: `:global` (code default), `:user` (the user and project
-  file may set it), `:test` (test seam, never read from files). A default may be a 0-arity function for values
+  file may set it), `:topic` (a `config.set` event on a topic may override it for that topic), `:test` (test seam,
+  never read from files). A default may be a 0-arity function for values
   computed from other keys.
   """
 
@@ -47,7 +48,7 @@ defmodule Polianka.Config.Schema do
     %Key{name: name, type: type, default: default, min: min, group: group, scopes: scopes, doc: doc}
   end
 
-  defp declared, do: declared_0() ++ declared_1() ++ declared_2() ++ declared_3() ++ declared_4() ++ declared_5()
+  defp declared, do: declared_0() ++ declared_1() ++ declared_2() ++ declared_3() ++ declared_4() ++ declared_5() ++ declared_6()
 
   defp declared_0 do
     [
@@ -89,7 +90,7 @@ defmodule Polianka.Config.Schema do
     key(:edge_id, :any, nil, :misc, [:test], "edge id"),
     key(:edge_link, :any, nil, :misc, [:test], "edge link"),
     key(:edge_runtime, :any, nil, :misc, [:test], "edge runtime"),
-    key(:effort_defaults, :map, %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}, :models, [:global, :user], "planned thinking level per model family"),
+    key(:effort_defaults, :map, %{"opus-5.5" => "medium", "sonnet-5.5" => "high", "haiku-5.5" => "xhigh"}, :models, [:global, :user, :topic], "planned thinking level per model family"),
     key(:repos, :map, %{}, :repos, [:global, :user], "per-repo main_branch, land_check and env_links, keyed by repo path"),
     key(:egress, :bool, false, :features, [:global, :user], "egress"),
     key(:export_dir, :path, nil, :paths, [:global, :user], "export dir"),
@@ -126,7 +127,7 @@ defmodule Polianka.Config.Schema do
     key(:topic_idle_stop_ms, :ms, 1_800_000, :intervals, [:global, :test], "idle time before a holderless topic stops (flag topic_idle_stop)"),
     key(:parity_dir, :path, "var/parity", :paths, [:global, :test], "command log parity directory"),
     key(:native_command_sender, :module, nil, :seams, [:test], "native command sender"),
-    key(:outbox_deadline_ms, :ms, 600_000, :timeouts, [:global, :user], "outbox deadline ms"),
+    key(:outbox_deadline_ms, :ms, 600_000, :timeouts, [:global, :user, :topic], "outbox deadline ms"),
     key(:pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test], "pages a actions"),
     key(:pages_a_command, :module, nil, :seams, [:test], "pages a command"),
     key(:pages_c_actions, :module, nil, :seams, [:test], "pages c actions"),
@@ -184,8 +185,8 @@ defmodule Polianka.Config.Schema do
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
     key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
-    key(:thread_model, :string, "claude-haiku-5-5", :models, [:global, :user], "model for thread titles, descriptions and thinking summaries"),
-    key(:default_session_model, :string, "claude/claude-haiku-5-5", :models, [:global, :user], "model of a session started without one (provider/id, Haiku 5.5 xhigh)"),
+    key(:thread_model, :string, "claude-haiku-5-5", :models, [:global, :user, :topic], "model for thread titles, descriptions and thinking summaries"),
+    key(:default_session_model, :string, "claude/claude-haiku-5-5", :models, [:global, :user, :topic], "model of a session started without one (provider/id, Haiku 5.5 xhigh)"),
     key(:model_prices, :map, %{
       "claude-opus-5-5" => [4, 20, 0.2], "claude-fable-5-2" => [8, 40, 0.2], "claude-fable-5-1" => [10, 50, 0.25], "claude-fable-5" => [10, 50, 1],
       "claude-opus-5" => [5, 25, 0.5], "claude-opus-4-8" => [5, 25, 0.5], "claude-opus-4-7" => [5, 25, 0.5], "claude-opus-4-6" => [5, 25, 0.5],
@@ -202,8 +203,8 @@ defmodule Polianka.Config.Schema do
     ], :models, [:global, :user], "sub-call models (provider and id), priced from model_prices"),
     key(:switch_connect_wait_ms, :ms, 15_000, :timeouts, [:global, :user], "switch connect wait ms"),
     key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
-    key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user], "tool deadline ms"),
-    key(:tool_progress_ms, :ms, 60_000, :timeouts, [:global, :user], "tool_progress heartbeat of a parked tool, ms"),
+    key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user, :topic], "tool deadline ms"),
+    key(:tool_progress_ms, :ms, 60_000, :timeouts, [:global, :user, :topic], "tool_progress heartbeat of a parked tool, ms"),
     key(:unread_baseline, :any, nil, :misc, [:test], "unread baseline"),
     key(:upload_dir, :path, nil, :paths, [:global, :user], "upload dir"),
     key(:upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "upload free"),
@@ -224,6 +225,32 @@ defmodule Polianka.Config.Schema do
     key(:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"),
     key(:janitor_log_days, :int, 7, :limits, [:global, :user], "var/log and var/parity entries older than this many days are deleted"),
     key(:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases")
+    ]
+  end
+
+  defp declared_6 do
+    [
+    key(:singleton_call_ms, :ms, 10_000, :timeouts, [:global, :user], "GenServer call timeout of the worktree, persist and build-slot singletons"),
+    key(:tables_call_ms, :ms, 5_000, :timeouts, [:global, :user], "call timeout of the topic tables server"),
+    key(:git_default_ms, :ms, 30_000, :timeouts, [:global, :user], "default timeout of one git command"),
+    key(:store_call_ms, :ms, 5_000, :timeouts, [:global, :user], "default call timeout of the event store"),
+    key(:store_stale_ms, :ms, 30_000, :timeouts, [:global, :user], "event store: age after which a held open is stale"),
+    key(:store_open_retry_ms, :ms, 1_000, :timeouts, [:global, :user], "event store: delay between open retries"),
+    key(:topic_call_ms, :ms, 10_000, :timeouts, [:global, :user], "default call timeout of a topic server"),
+    key(:subcall_default_ms, :ms, 20_000, :timeouts, [:global, :user], "subcall timeout when the request names none"),
+    key(:subcall_max_ms, :ms, 30_000, :timeouts, [:global, :user], "upper bound for a subcall timeout"),
+    key(:dirty_stale_ms, :ms, 30_000, :timeouts, [:global, :user], "worktree dirty cache max age"),
+    key(:parity_stale_ms, :ms, 600_000, :timeouts, [:global, :user], "parity run age after which it counts as stale"),
+    key(:triage_stale_ms, :ms, 43_200_000, :timeouts, [:global, :user], "intent age after which triage marks it stale"),
+    key(:sidebar_retry_ms, :ms, 2_000, :timeouts, [:global, :user], "sidebar reload retry delay"),
+    key(:root_retry_ms, :ms, 5_000, :timeouts, [:global, :user], "root server resubscribe and flush retry delay"),
+    key(:render_timeout_ms, :ms, 20_000, :timeouts, [:global, :user], "export render timeout"),
+    key(:repo_admin_ms, :ms, 60_000, :timeouts, [:global, :user], "worktree repo admin command timeout"),
+    key(:repo_checkout_ms, :ms, 600_000, :timeouts, [:global, :user], "worktree checkout timeout"),
+    key(:land_check_caller_ms, :ms, 120_000, :timeouts, [:global, :user], "timeout of a land check given by the caller"),
+    key(:land_check_repo_ms, :ms, 3_600_000, :timeouts, [:global, :user], "timeout of the repo's own land check"),
+    key(:watch_hub_ms, :ms, 15_000, :timeouts, [:global, :user], "watch hub call timeout"),
+    key(:egress_head_ms, :ms, 15_000, :timeouts, [:global, :user], "egress connection head timeout")
     ]
   end
 

@@ -115,6 +115,7 @@ defmodule Polianka.Topic.Server do
 
     st = %{st | proj: st.proj |> Polianka.Projection.MessageStatus.backfill(st.commands) |> TableSync.flush(st.topic)}
     st = replay(st, seq)
+    TableSync.publish_config(st.topic, st.proj)
     # the tables now are the projection at st.seq: readers may use them, pages reload
     Tables.ready(st.topic, st.seq)
     TableSync.announce_all(st.topic, st.seq)
