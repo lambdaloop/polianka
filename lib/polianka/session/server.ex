@@ -33,6 +33,8 @@ defmodule Polianka.Session.Server do
   `{:block, "guard error"}` (`safe_decide/1`).
   """
   @behaviour :gen_statem
+  alias Polianka.Persist.Raw
+
   require Logger
   import Polianka.Session.Server.Base
   alias Polianka.Fs
@@ -238,9 +240,9 @@ defmodule Polianka.Session.Server do
         t = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false) |> binary_part(0, 32)
         Fs.mkdir_p!(home)
         tmp = f <> ".tmp"
-        Fs.write!(tmp, t)
+        Raw.write!(:secret, tmp, t)
         File.chmod(tmp, 0o600)
-        Polianka.Persist.rename!(tmp, f)
+        Raw.rename!(:secret, tmp, f)
         t
     end
   end

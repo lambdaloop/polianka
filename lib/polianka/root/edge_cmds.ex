@@ -12,6 +12,8 @@ defmodule Polianka.Root.EdgeCmds do
     * `:watches` - the topic's watch hub name (or nil), `:git` - `fn repo, args -> {out, code} end` (tests)
   """
 
+  alias Polianka.Persist.Raw
+
   @ops ~w(edit_doc doc_get revert_commit watch_ctl intent_resolve transcript_pull subagent_pull request_review)
   @max_doc 256 * 1024
 
@@ -196,7 +198,7 @@ defmodule Polianka.Root.EdgeCmds do
 
   defp write_doc_edit(c, a, ctx, r, text) do
     File.mkdir_p!(Path.dirname(r.file))
-    Polianka.Persist.write_plain!(r.file, text)
+    Raw.write!(:workfile, r.file, text)
     new = hash(text)
     node = node_of(c, ctx)
     doc = a["doc"]
@@ -268,7 +270,8 @@ defmodule Polianka.Root.EdgeCmds do
     tj = Path.join(Path.dirname(task_md), "task.json")
 
     with {:ok, b} <- File.read(tj), {:ok, j} when is_map(j) <- JSON.decode(b) do
-      Polianka.Persist.write_plain(
+      Raw.write(
+        :workfile,
         tj,
         JSON.encode!(Map.merge(j, %{"task" => text, "edited_at" => DateTime.utc_now() |> DateTime.to_iso8601()}))
       )

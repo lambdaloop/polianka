@@ -12,6 +12,7 @@ defmodule Polianka.Edge.Commands.Access do
   alias Polianka.Access.Envelope, as: AccessEnvelope
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Commands.Access
+  alias Polianka.Persist.Raw
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -191,7 +192,7 @@ defmodule Polianka.Edge.Commands.Access do
       dest = Path.join(root, f["path"])
 
       with :ok <- File.mkdir_p(Path.dirname(dest)),
-           :ok <- Polianka.Persist.write_plain(dest, f["text"]),
+           :ok <- Raw.write(:workfile, dest, f["text"]),
            do: {:cont, :ok},
            else: (e -> {:halt, e})
     end)

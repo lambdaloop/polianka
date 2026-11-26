@@ -243,7 +243,7 @@ defmodule PoliankaWeb.Sidebar do
          true <- is_nil(last) or now_ms() - last > @persist_every_ms do
       :ets.insert(@cache, {:side_persisted_at, now_ms()})
       File.mkdir_p!(Path.dirname(path))
-      Polianka.Persist.write_file!(path, :erlang.term_to_binary(%{v: 1, side: side}))
+      Polianka.Persist.put_bytes!(:sidebar_pref, path, :erlang.term_to_binary(%{v: 1, side: side}))
     end
 
     :ok

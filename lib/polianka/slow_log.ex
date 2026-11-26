@@ -31,6 +31,8 @@ defmodule Polianka.SlowLog do
   Options: `:dir` (default the `:data_dir` env), `:max_bytes` (5 MB),
   `:keep` (2), `:thresholds` (map of kind => ms), `:name`.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
@@ -192,7 +194,7 @@ defmodule Polianka.SlowLog do
 
     st = maybe_rotate(st, byte_size(line))
 
-    case Polianka.Persist.append(st.file, line) do
+    case Raw.append(:log, st.file, line) do
       :ok ->
         {:noreply, %{st | size: st.size + byte_size(line)}}
 
@@ -216,8 +218,8 @@ defmodule Polianka.SlowLog do
   # slow.log -> slow.log.1 -> ... -> slow.log.<keep>; the oldest is dropped
   defp maybe_rotate(%{size: size, max: max} = st, add) when size > 0 and size + add > max do
     File.rm(st.file <> ".#{st.keep}")
-    for i <- (st.keep - 1)..1//-1, do: Polianka.Persist.rename(st.file <> ".#{i}", st.file <> ".#{i + 1}")
-    if st.keep > 0, do: Polianka.Persist.rename(st.file, st.file <> ".1"), else: File.rm(st.file)
+    for i <- (st.keep - 1)..1//-1, do: Raw.rename(:log, st.file <> ".#{i}", st.file <> ".#{i + 1}")
+    if st.keep > 0, do: Raw.rename(:log, st.file, st.file <> ".1"), else: File.rm(st.file)
     %{st | size: 0}
   end
 

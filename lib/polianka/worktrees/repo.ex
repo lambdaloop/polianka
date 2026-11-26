@@ -14,6 +14,8 @@ defmodule Polianka.Worktrees.Repo do
     is dropped and the worktree listed as an orphan until adopted or recycled.
   - **Boot**: one `git worktree list` (no filesystem scan) to find existing spares.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer, restart: :transient
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
@@ -403,7 +405,7 @@ defmodule Polianka.Worktrees.Repo do
   end
 
   defp spare_ready(st, path, commit) do
-    Polianka.Persist.write_plain!(path <> ".ready", commit)
+    Raw.write!(:marker, path <> ".ready", commit)
     st = put_in(st.spares[path], %{state: :ready, commit: commit})
     st |> serve_pending(path) |> maintain()
   end
@@ -455,7 +457,7 @@ defmodule Polianka.Worktrees.Repo do
   defp refreshed(st, path, commit, res) do
     case res do
       {:ok, _} ->
-        Polianka.Persist.write_plain!(path <> ".ready", commit)
+        Raw.write!(:marker, path <> ".ready", commit)
         st = put_in(st.spares[path], %{state: :ready, commit: commit})
         st |> serve_pending(path) |> maintain()
 
@@ -474,7 +476,7 @@ defmodule Polianka.Worktrees.Repo do
         with {:ok, _} <-
                Git.run(st.repo, ["worktree", "move", path, spare], timeout: Polianka.Config.get(:repo_admin_ms)) do
           if branch, do: Git.run(st.repo, ["branch", "-D", branch], timeout: Polianka.Config.get(:repo_admin_ms))
-          Polianka.Persist.write_plain!(spare <> ".ready", commit)
+          Raw.write!(:marker, spare <> ".ready", commit)
           :ok
         end
       end
@@ -658,7 +660,7 @@ defmodule Polianka.Worktrees.Repo do
              timeout: Polianka.Config.get(:repo_admin_ms)
            ) do
         {:ok, _} -> :ok
-        _ -> if File.exists?(path), do: Polianka.Persist.rename(path, trash), else: :ok
+        _ -> if File.exists?(path), do: Raw.rename(:workfile, path, trash), else: :ok
       end
     end
 

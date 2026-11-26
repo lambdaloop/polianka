@@ -7,6 +7,8 @@ defmodule PoliankaWeb.HubSettings do
   `<data_dir>/web_settings.json` moves it into the row (Persist renames the file to `.migrated-<date>`). A legacy file
   that does not decode is kept aside and the `.last-good` copy it left is used instead.
   """
+  alias Polianka.Persist.Raw
+
   require Logger
   alias Polianka.Persist
   alias Polianka.Persist.Db
@@ -72,11 +74,11 @@ defmodule PoliankaWeb.HubSettings do
     case last_good() do
       m when map_size(m) > 0 ->
         :ok = Persist.put(@kind, p, m)
-        Polianka.Persist.rename(p, aside)
+        Raw.rename(:quarantine, p, aside)
         m
 
       _ ->
-        File.cp(p, aside)
+        Raw.copy(:quarantine, p, aside)
         raise "HubSettings: #{p} is unusable (#{inspect(why)}) and there is no last good copy; fix or remove it"
     end
   end

@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
   The hub_git read and apply ops: allowlisted read-only git and patch application.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
@@ -230,7 +231,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
 
   defp apply_patch_file(w, patch) do
     pf = Path.join(System.tmp_dir!(), "pk-patch-#{System.unique_integer([:positive])}")
-    Polianka.Persist.write_plain!(pf, patch)
+    Raw.write!(:export, pf, patch)
 
     try do
       case Git.run(w["path"], ["apply", "--check", "--whitespace=nowarn", pf]) do

@@ -6,6 +6,8 @@ defmodule Polianka.ReadTiming do
   The decision rule for PageCache keys: keep a memo only if the compute from rows is over 20 ms at p50.
   Handlers only cast, so a read never waits on this process.
   """
+  alias Polianka.Persist.Raw
+
   use GenServer
 
   @vsn 2
@@ -111,7 +113,7 @@ defmodule Polianka.ReadTiming do
         }) <> "\n"
       end
 
-    Polianka.Persist.append(st.file, lines)
+    Raw.append(:log, st.file, lines)
     %{st | samples: %{}}
   end
 

@@ -10,6 +10,7 @@ defmodule Polianka.EdgeStore do
   """
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.Sql
+  alias Polianka.Persist.Raw
 
   def open(path) do
     File.mkdir_p!(Path.dirname(path))
@@ -335,7 +336,7 @@ defmodule Polianka.EdgeStore do
 
     unless File.exists?(path) do
       File.mkdir_p!(Path.dirname(path))
-      Polianka.Persist.write_file!(path, bytes)
+      Raw.write_atomic!(:blob, path, bytes)
     end
 
     %{"sha256" => sha, "size" => byte_size(bytes)}

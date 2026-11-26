@@ -191,7 +191,7 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   defp write_lease(run, mine) do
-    case Polianka.Persist.write_plain(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
+    case Polianka.Persist.put_bytes(:run_file, lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
       :ok ->
         :ok
 
@@ -424,14 +424,14 @@ defmodule Polianka.Jcode.Daemon do
   defp self_test(res, _opts), do: res
 
   defp launched(run, p, id) do
-    if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
+    if id, do: Polianka.Persist.put_bytes(:run_file, p.bin, id <> "\n")
     res = Procs.wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
 
     with {:ok, _} <- res,
          {:ok, txt} <- File.read(p.pid),
          [pid] <- String.split(String.trim(txt)),
          {:ok, st} <- Bridge.start_time(pid) do
-      Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
+      Polianka.Persist.put_bytes(:run_file, p.pid, "#{pid} #{st}\n")
     end
 
     with {:ok, _} <- res, do: Bridge.kill_ghosts(run)
@@ -544,7 +544,7 @@ defmodule Polianka.Jcode.Daemon do
       access: Polianka.Access.from_spec(spec, inp)
     }
 
-    Polianka.EventStore.Fsync.write_atomic(Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
+    Polianka.Persist.put_bytes(:run_file, Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
     if is_binary(inp[:session]), do: Polianka.Access.announce(inp[:session], rec.access)
     spec
   end

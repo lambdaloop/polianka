@@ -259,7 +259,8 @@ defmodule Polianka.EventStore.Open do
     Sql.exec!(db, "COMMIT")
     :global.re_register_name({EventStore, st.path}, self())
 
-    Polianka.Persist.write_plain(
+    Polianka.Persist.put_bytes(
+      :run_file,
       st.path <> ".lease",
       JSON.encode!(%{host: st.host, os_pid: System.pid(), boot: st.boot, since: since})
     )

@@ -6,6 +6,7 @@ defmodule Polianka.Edge.Runtime.LaunchHome do
   """
   alias Polianka.Fs
   alias Polianka.Persist
+  alias Polianka.Persist.Raw
 
   @doc false
   def short_run(home),
@@ -28,13 +29,13 @@ defmodule Polianka.Edge.Runtime.LaunchHome do
 
         match?({:ok, _}, Fs.read_link(src)) ->
           {:ok, target} = Fs.read_link(src)
-          File.ln_s(Path.expand(target, from), dst)
+          Raw.symlink(:env, Path.expand(target, from), dst)
 
         n == "config.toml" and Fs.regular?(src) ->
-          File.cp(src, dst)
+          Raw.copy(:env, src, dst)
 
         Fs.regular?(src) ->
-          File.ln_s(src, dst)
+          Raw.symlink(:env, src, dst)
 
         true ->
           :ok
@@ -54,7 +55,7 @@ defmodule Polianka.Edge.Runtime.LaunchHome do
       Fs.mkdir_p!(Path.join(to, "sessions"))
 
       for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])),
-          do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
+          do: Raw.copy(:env, f, Path.join([to, "sessions", Path.basename(f)]))
 
       Persist.move(:session_state, old, new)
     end

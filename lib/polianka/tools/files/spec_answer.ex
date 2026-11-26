@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.SpecAnswer do
   Lili's answer to a spec card (TS `onAskAnswered`): approve, reject or edit.
   """
 
+  alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.SpecText
   alias Polianka.Tools.Files.Store
 
@@ -174,7 +175,8 @@ defmodule Polianka.Tools.Files.SpecAnswer do
       t = File.read!(abs) |> String.trim_trailing()
       t = t <> if(String.contains?(t, "\n## Approval notes\n"), do: "\n", else: "\n\n## Approval notes\n")
 
-      Polianka.Persist.write_plain!(
+      Raw.write!(
+        :workfile,
         abs,
         t <>
           "- #{text |> String.trim() |> String.replace("\n", "\n  ")} (Lili, #{String.slice(Store.now(ctx), 0, 10)})\n"
