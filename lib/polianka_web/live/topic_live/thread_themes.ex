@@ -15,6 +15,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   - Every change posts one muted note by the topic's manager.
   """
   alias Polianka.Subcall
+  alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted
   alias PoliankaWeb.TopicLive.Threads
 
@@ -387,6 +388,6 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
   end
 
   defp model(deps) do
-    deps |> Keyword.get_lazy(:models, &Polianka.Subcall.Models.available/0) |> Polianka.Subcall.Models.thread_model()
+    deps |> Keyword.get_lazy(:models, &Models.available/0) |> Models.thread_model()
   end
 end
