@@ -218,8 +218,16 @@ defmodule Polianka.Actions.Runner do
   defp shell_path do
     sh = System.get_env("SHELL") || "/bin/bash"
     sh = if File.exists?(sh), do: sh, else: "/bin/bash"
+    out = login_path(sh)
+    if is_binary(out) and String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
+  rescue
+    _ -> nil
+  catch
+    _, _ -> nil
+  end
 
-    # unlinked child: a login shell that fails to start must not take the caller down with it
+  # unlinked child: a login shell that fails to start must not take the caller down with it
+  defp login_path(sh) do
     me = self()
     ref = make_ref()
 
@@ -254,11 +262,7 @@ defmodule Polianka.Actions.Runner do
       0 -> :ok
     end
 
-    if is_binary(out) and String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
-  rescue
-    _ -> nil
-  catch
-    _, _ -> nil
+    out
   end
 
   @doc false
@@ -320,123 +324,130 @@ defmodule Polianka.Actions.Runner do
   | "failed" | "rollback_failed").
   """
   def run(decl, values, d) do
-    t0 = d.now.()
     {:ok, st} = Agent.start_link(fn -> %{steps: [], prev: nil} end)
+    c = %{decl: decl, values: values, d: d, st: st, t0: d.now.()}
 
-    result = fn outcome, failed_at ->
-      s = Agent.get(st, & &1)
-      Agent.stop(st)
-      %{ok: outcome == "ok", outcome: outcome, failed_at: failed_at, steps: Enum.reverse(s.steps), previous_ref: s.prev, ms: d.now.() - t0}
-    end
-
-    exec = fn step, argv, timeout_ms, capture ->
-      s0 = d.now.()
-      d.log.("$ [#{step}] #{q(argv)}")
-      on = if capture, do: nil, else: fn c -> d.log.(String.replace(c, ~r/\n$/, "")) end
-      r = d.exec.(argv, %{cwd: d.cwd, timeout_ms: timeout_ms, env: d[:env], on_output: on})
-      if is_binary(r[:stderr]) and String.trim(r.stderr) != "", do: d.log.(String.trim_trailing(r.stderr))
-      ok = r.code == 0 and not r.timed_out and is_nil(r[:error])
-
-      note =
-        cond do
-          r[:error] -> "error: #{r.error}"
-          r.timed_out -> "timed out after #{round(timeout_ms / 1000)}s"
-          r[:signal] -> "signal #{r.signal}"
-          true -> nil
-        end
-
-      ms = d.now.() - s0
-      rec = %{step: step, argv: argv, code: r.code, ok: ok, ms: ms} |> then(&if(note, do: Map.put(&1, :note, note), else: &1))
-      Agent.update(st, &%{&1 | steps: [rec | &1.steps]})
-      fail = "failed#{if r.code != nil, do: " (exit #{r.code})"}#{if note, do: ": #{note}"}"
-      d.log.("[#{step}] #{if ok, do: "ok", else: fail} · #{:erlang.float_to_binary(ms / 1000, decimals: 1)}s")
-      r
-    end
-
-    ok? = fn r -> r.code == 0 and not r.timed_out and is_nil(r[:error]) end
-    prev_vals = fn -> case Agent.get(st, & &1.prev) do nil -> values; p -> Map.put(values, "previous_ref", p) end end
-
-    # After a rollback the live ref is the previous one: a health check templated on {ref} must test that, not the failed deploy's ref.
-    rolled_back_vals = fn ->
-      vals = prev_vals.()
-      case Agent.get(st, & &1.prev) do
-        nil -> vals
-        p -> if Map.has_key?(vals, "ref"), do: Map.put(vals, "ref", p), else: vals
-      end
-    end
-
-    health = fn label, vals ->
-      if decl.health == nil do
-        true
-      else
-        argv = Decl.build_argv(decl.health, vals)
-
-        Enum.reduce_while(0..decl.health_retries, false, fn i, _ ->
-          r = exec.("#{label}#{if i > 0, do: " retry #{i}"}", argv, decl.health_timeout_s * 1000, true)
-
-          cond do
-            ok?.(r) -> {:halt, true}
-            i < decl.health_retries -> d.sleep.(decl.health_interval_s * 1000); {:cont, false}
-            true -> {:cont, false}
-          end
-        end)
-      end
-    end
-
-    needs_prev = decl.rollback != nil and Enum.any?(decl.rollback, &String.contains?(&1, "{previous_ref}"))
-
-    abort =
-      if decl.previous do
-        r = exec.("previous", Decl.build_argv(decl.previous, values), 30_000, true)
-        ref = r.stdout |> String.trim() |> String.split("\n") |> hd() |> String.trim()
-
-        cond do
-          r.code == 0 and Regex.match?(Decl.ref_re(), ref) and not String.starts_with?(ref, "-") ->
-            Agent.update(st, &%{&1 | prev: ref})
-            d.log.("previous_ref = #{ref}")
-            false
-
-          needs_prev ->
-            d.log.("previous did not print a usable ref (#{JSON.encode!(String.slice(ref, 0, 60))}); not running: the rollback needs it")
-            true
-
-          true ->
-            d.log.("previous did not print a usable ref; continuing (the rollback does not use it)")
-            false
-        end
-      else
-        false
-      end
-
-    if abort do
-      result.("failed", "previous")
+    if abort_for_previous?(c) do
+      result(c, "failed", "previous")
     else
-      run = exec.("run", Decl.build_argv(decl.run, values), decl.timeout_s * 1000, false)
+      run = exec(c, "run", Decl.build_argv(decl.run, values), decl.timeout_s * 1000, false)
 
       failed_at =
         cond do
-          not ok?.(run) -> "run"
-          not health.("health", prev_vals.()) -> "health"
+          not ok?(run) -> "run"
+          not health(c, "health", prev_vals(c)) -> "health"
           true -> nil
         end
 
-      cond do
-        failed_at == nil ->
-          result.("ok", nil)
+      finish(c, failed_at)
+    end
+  end
 
-        decl.rollback == nil ->
-          result.("failed", failed_at)
+  defp result(%{st: st, d: d, t0: t0}, outcome, failed_at) do
+    s = Agent.get(st, & &1)
+    Agent.stop(st)
+    %{ok: outcome == "ok", outcome: outcome, failed_at: failed_at, steps: Enum.reverse(s.steps), previous_ref: s.prev, ms: d.now.() - t0}
+  end
+
+  defp ok?(r), do: r.code == 0 and not r.timed_out and is_nil(r[:error])
+
+  defp exec(%{d: d, st: st}, step, argv, timeout_ms, capture) do
+    s0 = d.now.()
+    d.log.("$ [#{step}] #{q(argv)}")
+    on = if capture, do: nil, else: fn c -> d.log.(String.replace(c, ~r/\n$/, "")) end
+    r = d.exec.(argv, %{cwd: d.cwd, timeout_ms: timeout_ms, env: d[:env], on_output: on})
+    if is_binary(r[:stderr]) and String.trim(r.stderr) != "", do: d.log.(String.trim_trailing(r.stderr))
+    note = exec_note(r, timeout_ms)
+    ms = d.now.() - s0
+    rec = %{step: step, argv: argv, code: r.code, ok: ok?(r), ms: ms} |> then(&if(note, do: Map.put(&1, :note, note), else: &1))
+    Agent.update(st, &%{&1 | steps: [rec | &1.steps]})
+    fail = "failed#{if r.code != nil, do: " (exit #{r.code})"}#{if note, do: ": #{note}"}"
+    d.log.("[#{step}] #{if ok?(r), do: "ok", else: fail} · #{:erlang.float_to_binary(ms / 1000, decimals: 1)}s")
+    r
+  end
+
+  defp exec_note(r, timeout_ms) do
+    cond do
+      r[:error] -> "error: #{r.error}"
+      r.timed_out -> "timed out after #{round(timeout_ms / 1000)}s"
+      r[:signal] -> "signal #{r.signal}"
+      true -> nil
+    end
+  end
+
+  defp prev_vals(%{st: st, values: values}) do
+    case Agent.get(st, & &1.prev) do
+      nil -> values
+      p -> Map.put(values, "previous_ref", p)
+    end
+  end
+
+  # After a rollback the live ref is the previous one: a health check templated on {ref} must test that, not the failed deploy's ref.
+  defp rolled_back_vals(%{st: st} = c) do
+    vals = prev_vals(c)
+
+    case Agent.get(st, & &1.prev) do
+      nil -> vals
+      p -> if Map.has_key?(vals, "ref"), do: Map.put(vals, "ref", p), else: vals
+    end
+  end
+
+  defp health(%{decl: decl, d: d} = c, label, vals) do
+    if decl.health == nil do
+      true
+    else
+      argv = Decl.build_argv(decl.health, vals)
+
+      Enum.reduce_while(0..decl.health_retries, false, fn i, _ ->
+        r = exec(c, "#{label}#{if i > 0, do: " retry #{i}"}", argv, decl.health_timeout_s * 1000, true)
+
+        cond do
+          ok?(r) -> {:halt, true}
+          i < decl.health_retries -> d.sleep.(decl.health_interval_s * 1000); {:cont, false}
+          true -> {:cont, false}
+        end
+      end)
+    end
+  end
+
+  # runs the `previous` step; true when the run must not start (the rollback needs a ref it did not print)
+  defp abort_for_previous?(%{decl: decl, values: values, st: st, d: d} = c) do
+    needs_prev = decl.rollback != nil and Enum.any?(decl.rollback, &String.contains?(&1, "{previous_ref}"))
+
+    if decl.previous do
+      r = exec(c, "previous", Decl.build_argv(decl.previous, values), 30_000, true)
+      ref = r.stdout |> String.trim() |> String.split("\n") |> hd() |> String.trim()
+
+      cond do
+        r.code == 0 and Regex.match?(Decl.ref_re(), ref) and not String.starts_with?(ref, "-") ->
+          Agent.update(st, &%{&1 | prev: ref})
+          d.log.("previous_ref = #{ref}")
+          false
+
+        needs_prev ->
+          d.log.("previous did not print a usable ref (#{JSON.encode!(String.slice(ref, 0, 60))}); not running: the rollback needs it")
+          true
 
         true ->
-          d.log.("#{failed_at} failed: rolling back")
-          rb = exec.("rollback", Decl.build_argv(decl.rollback, prev_vals.()), decl.timeout_s * 1000, false)
-
-          cond do
-            not ok?.(rb) -> result.("rollback_failed", failed_at)
-            not health.("health after rollback", rolled_back_vals.()) -> result.("rollback_failed", failed_at)
-            true -> result.("rolled_back", failed_at)
-          end
+          d.log.("previous did not print a usable ref; continuing (the rollback does not use it)")
+          false
       end
+    else
+      false
+    end
+  end
+
+  defp finish(c, nil), do: result(c, "ok", nil)
+  defp finish(%{decl: %{rollback: nil}} = c, failed_at), do: result(c, "failed", failed_at)
+
+  defp finish(%{decl: decl, d: d} = c, failed_at) do
+    d.log.("#{failed_at} failed: rolling back")
+    rb = exec(c, "rollback", Decl.build_argv(decl.rollback, prev_vals(c)), decl.timeout_s * 1000, false)
+
+    cond do
+      not ok?(rb) -> result(c, "rollback_failed", failed_at)
+      not health(c, "health after rollback", rolled_back_vals(c)) -> result(c, "rollback_failed", failed_at)
+      true -> result(c, "rolled_back", failed_at)
     end
   end
 
