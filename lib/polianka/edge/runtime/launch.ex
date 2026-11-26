@@ -326,9 +326,10 @@ defmodule Polianka.Edge.Runtime.Launch do
       adopted: if(s["adopted"], do: true)
     ]
 
-    base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
     troot = sbx_root(mgr, s)
-    base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base, troot)), else: base
+    sbx = if s["cwd"], do: sandbox_opts(o, s, base, troot)
+    base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false, sbx), else: base
+    base = if s["cwd"], do: Keyword.put(base, :sandbox, sbx && Session.input(sbx)), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
   end
 
@@ -471,6 +472,13 @@ defmodule Polianka.Edge.Runtime.Launch do
   # the session's own dev/sessions/<name> (topic folder and cwd) is always writable
   @doc false
   def sandbox(o, s, base, troot) do
+    if opts = sandbox_opts(o, s, base, troot), do: Session.input(opts)
+  end
+
+  # the sandbox input options of a launch (nil when sandboxing is off): the one source of the sandbox
+  # bind list (`Session.input/1`) and of the tool gate's write roots (`with_policy/5`)
+  @doc false
+  def sandbox_opts(o, s, base, troot) do
     if Session.enabled?() do
       access =
         cond do
@@ -490,7 +498,7 @@ defmodule Polianka.Edge.Runtime.Launch do
           s["cwd"]
         )
 
-      Session.input(
+      [
         id: s["id"],
         access: access,
         repo: troot || s["cwd"],
@@ -503,7 +511,7 @@ defmodule Polianka.Edge.Runtime.Launch do
         git_repos: Enum.reject([o[:repo]], &is_nil/1),
         worktree_dirs: worktree_dirs(access, troot, s["topic"]),
         worktree_topic: s["topic"]
-      )
+      ]
     end
   end
 
@@ -531,10 +539,16 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   # prompt? false: policy only (runtime process); the prompt is added by with_prompt/3 in a task
   @doc false
-  def with_policy(opts, st, s, cwd, prompt? \\ true) do
+  def with_policy(opts, st, s, cwd, prompt? \\ true, sandbox_opts \\ nil) do
     o = st.o
 
-    writes = Polianka.Guard.Policy.launch_writes(s, cwd)
+    # a launch that built its sandbox input already has the record's write list: keep it for the gate
+    writes =
+      case opts[:policy] do
+        %{writes: w} when is_list(w) and sandbox_opts == nil -> w
+        _ -> Polianka.Guard.Policy.launch_writes(s, cwd, sandbox_opts)
+      end
+
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts

@@ -116,9 +116,26 @@ defmodule Polianka.Sandbox.Session do
     Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
-  # the sandbox write list: the access record's resolved paths plus the session's own and worktree dirs
+  @doc """
+  The session's effective access record (`Polianka.Access.Policy.effective/2`): the declared access
+  resolved against the repo and cwd, plus the session's own folders and worktree dirs. The sandbox bind
+  list and the tool gate (`Polianka.Guard.Policy.launch_writes/3`) both read this record.
+  """
+  def record(o) do
+    o = Map.new(o)
+    cwd = o[:cwd] || o[:run]
+    acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+
+    Polianka.Access.Policy.effective(acc, %{
+      root: o[:repo] || cwd,
+      cwd: cwd,
+      extra_write: own_dirs(o, cwd) ++ worktree_dirs(o)
+    })
+  end
+
+  # the sandbox write list: the effective record's write paths
   defp write_list(acc, o, cwd) do
-    rec = Polianka.Access.from_declared(acc, o[:repo] || cwd, cwd)
+    rec = o |> Map.put(:access, acc) |> record()
     # a folder the access declared as a glob (`dir/**`) stays one when missing so the sandbox creates it
     # (a bare missing path binds its parent and polianka-exec would fail on the --rw path)
     globbed =
@@ -128,8 +145,8 @@ defmodule Polianka.Sandbox.Session do
           p <- Polianka.Access.from_declared(%{"write" => [w]}, o[:repo] || cwd, cwd)["rw"],
           do: p
 
-    grants = for p <- rec["rw"], do: if(p in globbed and not File.exists?(p), do: p <> "/**", else: p)
-    Enum.uniq(grants ++ own_dirs(o, cwd) ++ worktree_dirs(o))
+    for(p <- rec.write, do: if(p in globbed and not File.exists?(p), do: p <> "/**", else: p))
+    |> Enum.uniq()
   end
 
   @doc """
