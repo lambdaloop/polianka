@@ -1,7 +1,7 @@
 defmodule Polianka.Boundary.Report do
   @moduledoc """
   Boundary parser for a stored report doc (`reports` entity `"report"`, the map
-  `Polianka.Core.ToolHandler.Report` builds). Only `"session"` is required; `blocks` and `folded`
+  `Polianka.Tools.Hub.Report` builds). Only `"session"` is required; `blocks` and `folded`
   default to `[]`, `rev` to 0. Unknown keys (answer, pin, variant, ...) stay in `extra`.
   """
   alias Polianka.Boundary.Parse

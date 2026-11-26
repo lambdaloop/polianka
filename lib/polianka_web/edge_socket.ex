@@ -7,7 +7,7 @@ defmodule PoliankaWeb.EdgeSocket do
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
   `evs {items: [{seq, sid, topic, ev}]}`, `stream {sid, topic, ev}` (live text delta, relayed, not stored), `ping`, 
   `check {ref, class, args}`, `tool_req` (ToolReqFrame, answered `tool_res` by
-  `Polianka.Core.ToolHandler` off the writer loop), `blob {ref, sha256, data (base64) | error}`. Core -> edge:
+  `Polianka.Tools.Dispatch` off the writer loop), `blob {ref, sha256, data (base64) | error}`. Core -> edge:
   `welcome {ack, policy, proto}` (`proto` = the negotiated version, the edge speaks it),
   `blob_get {ref, sha256}` (lazy blob fetch, see `Polianka.EdgeLink.Core.fetch_blob/3`), `ack {seq, nacks}`, `pong`,
   `cmds {items: [{id, cmd, expires_at}]}` (answered by `command.result` events in `evs`), `policy {policy}`, `check_r {ref, ok}`.

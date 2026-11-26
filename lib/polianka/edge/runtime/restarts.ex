@@ -398,7 +398,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   @doc false
   def access_request_answered(st, sid, ask, ans, c) do
     m = Runtime.mod(st)
-    case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
+    case Polianka.Tools.Hub.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
         {_, st} = Commands.run("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)

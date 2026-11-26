@@ -1,9 +1,9 @@
 defmodule Polianka.Parity do
   @moduledoc """
   Replay parity support: a SYNTHETIC, deterministic event stream and the canonical form of a
-  projection (`Projection.dump/1` as sorted JSON), so the same events can be folded four ways
-  (plain `Projection`, `Topic.Server` replay, `Topic.Server` restore from a half checkpoint,
-  `Core.ToolHandler` global projection) and compared with each other and with a golden file.
+  projection (`Projection.dump/1` as sorted JSON), so the same events can be folded three ways
+  (plain `Projection`, `Topic.Server` replay, `Topic.Server` restore from a half checkpoint)
+  and compared with each other and with a golden file.
 
   The stream is generated, never copied from a live `core.db` (that file is never read by tests or
   tasks): ids and timestamps are derived from the index, so a rerun is byte-identical.

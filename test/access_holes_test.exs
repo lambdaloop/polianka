@@ -3,7 +3,8 @@ defmodule Polianka.AccessHolesTest do
   use ExUnit.Case, async: true
 
   alias Polianka.PathSafe
-  alias Polianka.Core.ToolHandler.{Tools, Starts, SpawnPlan}
+  alias Polianka.Tools.Hub
+  alias Polianka.Tools.Hub.{SpawnPlan, Starts}
   alias PoliankaWeb.Actions.{Access, Grants}
 
   describe "PathSafe" do
@@ -24,12 +25,12 @@ defmodule Polianka.AccessHolesTest do
 
   # item 1: a delete target is not approved just because it is a substring of the task
   test "task_paths: delete targets must be inside a named path, not a substring" do
-    named = Tools.task_paths("please clean /data/run7/tmp then report")
+    named = Hub.task_paths("please clean /data/run7/tmp then report")
     assert "/data/run7/tmp" in named
     refute Enum.any?(named, &PathSafe.under?("/data", &1))
     refute Enum.any?(named, &PathSafe.under?("/", &1))
     assert Enum.any?(named, &PathSafe.under?("/data/run7/tmp/a", &1))
-    assert Tools.task_paths("rm /a/../etc") == []
+    assert Hub.task_paths("rm /a/../etc") == []
   end
 
   # item 2: child write paths with ".." are not within the parent's access

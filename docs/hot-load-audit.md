@@ -29,7 +29,6 @@ neither checked nor listed as an exception.
 | `Polianka.BuildSlots.Pool` | none | map, `@vsn`, code_change | OK (tested) |
 | `Polianka.BuildSlots.TestCache` | none | map | OK (named dets, not run) |
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
-| `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
 | `Polianka.Topic.Tables` | none | `nil` (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
 | `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
