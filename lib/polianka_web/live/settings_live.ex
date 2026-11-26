@@ -2,6 +2,7 @@ defmodule PoliankaWeb.SettingsLive do
   @moduledoc "/settings : account, sign-ins, workstations, default models, data saver, about (port of hub settings.html)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
+  on_mount {PoliankaWeb.ConfigSection, :user}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.{Account, ConfigRows, HubSettings, SessionModels}
 
@@ -56,17 +57,6 @@ defmodule PoliankaWeb.SettingsLive do
 
   def handle_event("data_saver", _, s), do: {:noreply, s}
 
-  # the user layer file is the writer: a blank value removes the key (back to the layer below)
-  def handle_event("config", %{"key" => k, "value" => v}, s) do
-    r =
-      with {:ok, val} <- if(String.trim(v) == "", do: {:ok, nil}, else: ConfigRows.parse(k, v)),
-           do: Polianka.Config.write_user(String.to_existing_atom(k), val)
-
-    {:noreply, say(s, case r do :ok -> "#{k} saved to the user config."; {:error, m} -> m end)}
-  rescue
-    ArgumentError -> {:noreply, say(s, "#{k}: unknown key")}
-  end
-
   defp ds_mode(true), do: "on"
   defp ds_mode(m) when m in ~w(auto on off), do: m
   defp ds_mode(_), do: "auto"
@@ -113,19 +103,7 @@ defmodule PoliankaWeb.SettingsLive do
         <pre :if={@token} id="new-token">{@token.alias}: {@token.token}</pre>
       </section>
 
-      <section class="card" id="models"><h2>Default models for new sessions</h2>
-        <form phx-submit="models" id="models-form">
-          <div :for={m <- SessionModels.modes()} class="small">
-            <label>{m}</label>
-            <input name={"model_#{m}"} value={get_in(@models, [m, "model"])} placeholder="model"/>
-            <select name={"thinking_#{m}"}>
-              <option value="">thinking: default</option>
-              <option :for={t <- SessionModels.thinking_levels()} value={t} selected={get_in(@models, [m, "thinking"]) == t}>{t}</option>
-            </select>
-          </div>
-          <button class="btn">Save</button>
-        </form>
-      </section>
+      <.models_form models={@models}/>
 
       <section class="card" id="data-saver"><h2>Data saver</h2>
         <p class="small">Load images and media only on tap. Auto turns it on when the browser asks to save data or the connection is 2G/3G. Mode: <strong>{@data_saver}</strong> · <span id="ds-state"></span></p>
@@ -135,7 +113,7 @@ defmodule PoliankaWeb.SettingsLive do
       </section>
 
       <.paths_in_use flags={@flags}/>
-      <.config_rows groups={@config} errors={@config_errors}/>
+      <PoliankaWeb.ConfigSection.user groups={@config} errors={@config_errors}/>
       <section :if={@about} class="card" id="about"><h2>About</h2>
         <div class="small">Version {@about.version} · core.db {kb(@about.db_bytes)} ·
           last backup {if @about.last_backup, do: @about.last_backup.at, else: "never"}</div>
@@ -145,26 +123,22 @@ defmodule PoliankaWeb.SettingsLive do
     """
   end
 
-  attr :groups, :list, required: true
-  attr :errors, :map, required: true
+  attr :models, :map, required: true
 
-  defp config_rows(assigns) do
+  defp models_form(assigns) do
     ~H"""
-    <section class="card" id="config"><h2>Configuration</h2>
-      <p class="small muted">Every tunable with its effective value and the layer that decides it
-        (test, topic, project file, user file, app env, default). Saving writes the user file <code>~/.config/polianka/config.toml</code>;
-        a blank value removes the key.</p>
-      <p :for={{layer, msgs} <- @errors} class="small" id={"config-invalid-#{layer}"}>The {layer} file is ignored: {Enum.join(msgs, "; ")}</p>
-      <details :for={{group, rows} <- @groups} id={"config-#{group}"}>
-        <summary>{group} ({length(rows)})</summary>
-        <div :for={r <- rows} class="small" id={"cfg-#{r.key}"}>
-          <strong>{r.key}</strong> <span class="chip" data-source={r.source}>{r.source}</span>
-          <form :if={r.editable} phx-submit="config"><input type="hidden" name="key" value={r.key}/>
-            <input name="value" value={r.value} aria-label={r.key}/> <button class="btn">Save</button></form>
-          <code :if={!r.editable}>{r.value}</code>
-          <span class="muted">{r.doc}</span>
+    <section class="card" id="models"><h2>Default models for new sessions</h2>
+      <form phx-submit="models" id="models-form">
+        <div :for={m <- SessionModels.modes()} class="small">
+          <label>{m}</label>
+          <input name={"model_#{m}"} value={get_in(@models, [m, "model"])} placeholder="model"/>
+          <select name={"thinking_#{m}"}>
+            <option value="">thinking: default</option>
+            <option :for={t <- SessionModels.thinking_levels()} value={t} selected={get_in(@models, [m, "thinking"]) == t}>{t}</option>
+          </select>
         </div>
-      </details>
+        <button class="btn">Save</button>
+      </form>
     </section>
     """
   end

@@ -2,8 +2,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @moduledoc "/t/:tid/settings : topic switches, per-topic models, presence, archive (port of hub topic_settings.html)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  alias PoliankaWeb.HomeLive.Pages
+  on_mount {PoliankaWeb.ConfigSection, :topic}
   alias PoliankaWeb.{ConfigRows, SessionModels}
+  alias PoliankaWeb.HomeLive.Pages
 
   @switches [{"auto_approve_starts", "Auto-approve session starts"}, {"auto_relaunch", "Relaunch crashed sessions automatically"},
              {"llm_ranking", "Rank the ledger with the LLM"}]
@@ -61,17 +62,6 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("toggle", %{"key" => k}, s) do
     on = settings(s.assigns.row)[k] == true
     {:noreply, say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem: Pages.idem()]]), "Saved.")}
-  end
-
-  # a `config.set` event on this topic (blank clears the override): the value then reads from the layer below
-  def handle_event("config", %{"key" => k, "value" => v}, s) do
-    r =
-      with {:ok, val} <- if(String.trim(v) == "", do: {:ok, nil}, else: ConfigRows.parse(k, v)),
-           do: Polianka.Config.set(String.to_existing_atom(k), val, topic: s.assigns.tid, actor: "web")
-
-    {:noreply, say(s, r, "#{k} saved for this topic.")}
-  rescue
-    ArgumentError -> {:noreply, assign(s, :flash_msg, "#{k}: unknown key")}
   end
 
   def handle_event("models", params, s) do
@@ -225,30 +215,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
         <button :for={st <- ~w(present away auto)} class="btn" phx-click="presence" phx-value-state={st} id={"presence-#{st}"}>{st}</button>
       </section>
 
-      <section class="card" id="models"><h2>Models for new sessions here</h2>
-        <form phx-submit="models" id="models-form">
-          <div :for={m <- SessionModels.modes()} class="small">
-            <label>{m}</label>
-            <input name={"model_#{m}"} value={get_in(@models, [m, "model"])} placeholder={get_in(@global, [m, "model"]) || "default"}/>
-            <select name={"thinking_#{m}"}>
-              <option value="">thinking: default</option>
-              <option :for={t <- SessionModels.thinking_levels()} value={t} selected={get_in(@models, [m, "thinking"]) == t}>{t}</option>
-            </select>
-          </div>
-          <button class="btn">Save</button>
-        </form>
-      </section>
+      <.models_form models={@models} global={@global}/>
 
-      <section class="card" id="config"><h2>Settings for this topic</h2>
-        <p class="small muted">Overrides apply to this topic only. The chip names the layer that decides the value now.</p>
-        <div :for={r <- @config} class="small" id={"cfg-#{r.key}"}>
-          <strong>{r.key}</strong> <span class="chip" data-source={r.source}>{r.source}</span>
-          <form :if={r.editable} phx-submit="config"><input type="hidden" name="key" value={r.key}/>
-            <input name="value" value={r.value} aria-label={r.key}/> <button class="btn">Save</button></form>
-          <code :if={!r.editable}>{r.value}</code>
-          <span class="muted">{r.doc}</span>
-        </div>
-      </section>
+      <PoliankaWeb.ConfigSection.topic rows={@config}/>
 
       <section class="card" id="archive">
         <button :if={!(@row && @row["archived"] in [1, true])} class="btn" phx-click="archive" data-confirm="Archive this topic?" id="archive-btn">Archive topic</button>
@@ -256,6 +225,27 @@ defmodule PoliankaWeb.TopicSettingsLive do
       </section>
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :models, :map, required: true
+  attr :global, :map, required: true
+
+  defp models_form(assigns) do
+    ~H"""
+    <section class="card" id="models"><h2>Models for new sessions here</h2>
+      <form phx-submit="models" id="models-form">
+        <div :for={m <- SessionModels.modes()} class="small">
+          <label>{m}</label>
+          <input name={"model_#{m}"} value={get_in(@models, [m, "model"])} placeholder={get_in(@global, [m, "model"]) || "default"}/>
+          <select name={"thinking_#{m}"}>
+            <option value="">thinking: default</option>
+            <option :for={t <- SessionModels.thinking_levels()} value={t} selected={get_in(@models, [m, "thinking"]) == t}>{t}</option>
+          </select>
+        </div>
+        <button class="btn">Save</button>
+      </form>
+    </section>
     """
   end
 end
