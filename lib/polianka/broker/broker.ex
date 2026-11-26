@@ -67,6 +67,8 @@ defmodule Polianka.Broker do
   @timeout_ms 600_000
   @cap 256 * 1024
   @unknown "state unknown, not re-run"
+  @settled_states ["done", "denied", "unknown"]
+  @settled_keep_days 7
 
   # ------------------------------------------------------------------ API
 
@@ -413,6 +415,7 @@ defmodule Polianka.Broker do
     recs =
       for f <- Polianka.Persist.list(:broker_request, st.dir),
           %{"id" => id} = rec <- [Polianka.Persist.get(:broker_request, f)],
+          rec = prune_settled(f, rec),
           into: %{},
           do: {id, rec}
 
@@ -725,10 +728,40 @@ defmodule Polianka.Broker do
     end
   end
 
+  # A finished request (done, denied, unknown) is kept `@settled_keep_days` for a retried id, then its row
+  # is deleted (rows used to pile up for good). A finished row from before `settled_at` existed is stamped now.
+  @doc false
+  def prune_settled(file, %{"state" => s} = rec) when s in @settled_states do
+    case rec["settled_at"] do
+      at when is_binary(at) ->
+        with {:ok, t, _} <- DateTime.from_iso8601(at),
+             true <- DateTime.diff(DateTime.utc_now(), t, :day) >= @settled_keep_days do
+          Polianka.Persist.delete(:broker_request, file)
+          nil
+        else
+          _ -> rec
+        end
+
+      _ ->
+        rec = Map.put(rec, "settled_at", now())
+        _ = Polianka.Persist.put(:broker_request, file, rec)
+        rec
+    end
+  end
+
+  def prune_settled(_file, rec), do: rec
+
   # ------------------------------------------------------------------ persistence
 
   defp put(st, rec) do
-    :ok = Polianka.Persist.put(:broker_request, Path.join(st.dir, rec["id"] <> ".json"), rec)
+    rec = if rec["state"] in @settled_states, do: Map.put_new(rec, "settled_at", now()), else: rec
+
+    # a lost row is logged, never a crash: the request keeps running and its answer is delivered from memory
+    case Polianka.Persist.put(:broker_request, Path.join(st.dir, rec["id"] <> ".json"), rec) do
+      :ok -> :ok
+      {:error, e} -> Logger.error("broker request #{rec["id"]}: state write failed: #{inspect(e)}")
+    end
+
     %{st | recs: Map.put(st.recs, rec["id"], rec)}
   end
 
