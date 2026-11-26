@@ -34,7 +34,7 @@ defmodule PoliankaWeb.BrowserChecksTest do
 
   test "web_checks.py cases pass", %{ids: ids, url: url} do
     script = System.get_env("PE_BROWSER_SCRIPT") || Path.expand("../../scripts/web_checks.sh", __DIR__)
-    {out, code} = System.cmd("bash", [script, url, ids.child, ids.topic], stderr_to_stdout: true)
+    {out, code} = System.cmd("bash", [script, url, ids.child, ids.topic], stderr_to_stdout: true, env: [{"AWS_SECRET_ACCESS_KEY", nil}])
     IO.puts(out)
     assert code == 0, out
     refute out =~ "FAIL "
