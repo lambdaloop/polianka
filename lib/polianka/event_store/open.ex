@@ -211,9 +211,10 @@ defmodule Polianka.EventStore.Open do
 
   @doc false
   def pid_alive?(pid) do
-    cond do
-      File.dir?("/proc/self") -> File.dir?("/proc/#{pid}")
-      true -> match?({_, 0}, System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true))
+    if File.dir?("/proc/self") do
+      File.dir?("/proc/#{pid}")
+    else
+      match?({_, 0}, System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true))
     end
   end
 

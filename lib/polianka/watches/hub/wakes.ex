@@ -116,11 +116,11 @@ defmodule Polianka.Watches.Hub.Wakes do
     old? = Wake.old?(b.first, t, st.cfg.batch_ms)
 
     tref =
-      cond do
-        b.tref && old? -> b.tref
-        true ->
-          if b.tref, do: Process.cancel_timer(b.tref)
-          Process.send_after(self(), {:flush, owner}, Wake.flush_delay(items, st.cfg.batch_ms))
+      if b.tref && old? do
+        b.tref
+      else
+        if b.tref, do: Process.cancel_timer(b.tref)
+        Process.send_after(self(), {:flush, owner}, Wake.flush_delay(items, st.cfg.batch_ms))
       end
 
     put_in(st.wake_buf[owner], %{b | items: items, tref: tref})

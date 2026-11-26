@@ -95,12 +95,12 @@ defmodule Polianka.Projection.Posts do
     post = por(p["post"], %{})
     rid = res["id"]
 
-    if not truthy?(rid) do
-      st
-    else
+    if truthy?(rid) do
       st = insert_post(st, ev, post, rid)
       st = store_result(st, ev, res, post, rid)
       supersede(st, ev, res, rid)
+    else
+      st
     end
   end
 

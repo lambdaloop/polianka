@@ -221,7 +221,6 @@ defmodule Polianka.CLI.Hub do
     end
   end
 
-
   # ------------------------------------------------------------ helpers
 
   defp send_type(%{"steer" => true}), do: "steer"
