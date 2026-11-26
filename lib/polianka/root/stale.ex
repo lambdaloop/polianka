@@ -5,12 +5,11 @@ defmodule Polianka.Root.Stale do
   when the decision is `%{kind: "relaunch"}` and persists `attempts`.
   """
 
-  @stale_after_ms 10 * 60_000
   @settle_ms 2 * 60_000
   @backoff_ms [30 * 60_000, 2 * 3_600_000, 8 * 3_600_000]
   @busy_status ~w(working waiting_ask errored)
 
-  def stale_after_ms, do: @stale_after_ms
+  def stale_after_ms, do: Polianka.Config.get(:root_stale_ms)
 
   @doc "The release id of an ext checkout at …/polianka-releases/<sha>/ext, or nil."
   def release_id_of(ext_dir) do
@@ -85,7 +84,7 @@ defmodule Polianka.Root.Stale do
     do: %ReleaseWatch{mine: mine, settle_ms: opts[:settle_ms], attempts: opts[:attempts] || %{}}
 
   def stale_for_ms(%ReleaseWatch{stale_since: s}, now), do: if(s != 0, do: now - s, else: 0)
-  def stale?(%ReleaseWatch{} = w, now), do: w.stale_since > 0 and stale_for_ms(w, now) > @stale_after_ms
+  def stale?(%ReleaseWatch{} = w, now), do: w.stale_since > 0 and stale_for_ms(w, now) > stale_after_ms()
 
   @doc "Advance the watch. ctx: %{now, live, auto (default true), gate (%{idle, why}, default idle)}. Returns {decision, watch}."
   def tick(%ReleaseWatch{} = w, ctx) do
