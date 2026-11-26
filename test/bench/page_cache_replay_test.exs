@@ -65,10 +65,14 @@ defmodule Polianka.PageCacheReplayTest do
         nid = root["id"]
 
         keys = %{"ets" => measure(tid, nid)}
+        tp = Polianka.Topic.TablesParity.report(:tables, tid)
+        node_reads = node_reads(tid, sessions)
 
         %{
           topic: tid,
-          parity_mismatches: length(mism),
+          parity_mismatches: length(mism) + length(tp.diffs),
+          tables_parity: tp,
+          node_reads: node_reads,
           mismatch: inspect(mism, limit: 5),
           events: last,
           sessions: length(sessions),
@@ -84,6 +88,22 @@ defmodule Polianka.PageCacheReplayTest do
     File.write!(path, JSON.encode!(out))
     assert out != []
     assert Enum.all?(out, &(&1.parity_mismatches == 0)), inspect(Enum.map(out, & &1.mismatch))
+  end
+
+  # one sample per call: the node-level reads (a session row, the session rows, the slim rows, a row's table select)
+  defp node_reads(tid, sessions) do
+    ids = sessions |> Enum.map(& &1["id"]) |> Enum.take(200)
+
+    samples = fn f ->
+      for _ <- 1..5, id <- ids, do: elem(:timer.tc(fn -> f.(id) end), 0) / 1000
+    end
+
+    %{
+      "calls" => length(ids) * 5,
+      "row" => ReadTiming.percentiles(samples.(&Tables.row(tid, "sessions", &1))),
+      "rows" => ReadTiming.percentiles(samples.(fn _ -> Tables.rows(tid, "sessions") end)),
+      "slim_rows" => ReadTiming.percentiles(samples.(fn _ -> Tables.slim_rows(tid, "sessions") end))
+    }
   end
 
   defp measure(tid, nid) do
