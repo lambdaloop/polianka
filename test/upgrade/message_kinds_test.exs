@@ -79,7 +79,7 @@ defmodule Polianka.Upgrade.MessageKindsTest do
       mod = @mod
       {old, msgs} = cases()[mod]
       assert {:ok, st0} = mod.code_change(0, old, [])
-      state = Module.concat(mod, State)
+      state = Module.safe_concat(mod, State)
       assert %{__struct__: ^state} = st0
 
       capture_log(fn ->
@@ -145,7 +145,7 @@ defmodule Polianka.Upgrade.MessageKindsTest do
     {_, acc} =
       Macro.prewalk(ast, [], fn
         {:defmodule, _, [{:__aliases__, _, parts}, [do: body]]} = node, acc ->
-          {node, [{Module.concat(parts), body} | acc]}
+          {node, [{Module.safe_concat(parts), body} | acc]}
 
         node, acc ->
           {node, acc}
@@ -170,7 +170,7 @@ defmodule Polianka.Upgrade.MessageKindsTest do
   defp tuple_kind([first | _] = elems) do
     case first do
       a when is_atom(a) -> {a, length(elems)}
-      {:__aliases__, _, parts} -> {Module.concat(parts), length(elems)}
+      {:__aliases__, _, parts} -> {Module.safe_concat(parts), length(elems)}
       _ -> :other
     end
   end

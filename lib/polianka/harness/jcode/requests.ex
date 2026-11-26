@@ -66,7 +66,7 @@ defmodule Polianka.Harness.Jcode.Requests do
       |> Msg.with_images(m)
       |> Acks.tag(m, d)
 
-  # H1: a human steer must not wait for the whole tool round: urgent makes jcode take it at the next
+  # A human steer must not wait for the whole tool round: urgent makes jcode take it at the next
   # tool boundary (remaining tools of the round are skipped, the turn is not cancelled). System
   # notices (bg-task, resume) stay polite and join after the round.
   def steer_urgent?(%{"actor" => a}) when a in ["human", "lili"], do: true
@@ -87,7 +87,7 @@ defmodule Polianka.Harness.Jcode.Requests do
 
   def set_effort(level), do: %{req: "set_reasoning_effort", effort: level}
 
-  # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); jcode never sees it
+  # A cancel may name who stopped the turn (turn.ended.stopped_by); jcode never sees it
   def pop_stopped_by(body), do: Map.pop(body, :stopped_by)
 
   def compact, do: %{req: "compact"}
