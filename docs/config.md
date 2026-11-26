@@ -43,6 +43,7 @@ Read values with `Polianka.Config.get/2`.
 | `switch_connect_wait_ms` | ms | `15000` | global, user | switch connect wait ms |
 | `switch_reply_ms` | ms | `600` | global, user | switch reply ms |
 | `tool_deadline_ms` | ms | `100000` | global, user | tool deadline ms |
+| `tool_progress_ms` | ms | `60000` | global, user | tool_progress heartbeat of a parked tool, ms |
 | `watch_restore_retry_ms` | ms | `2000` | global, user | watch restore retry ms |
 | `web_view_after_s` | seconds | `60` | global, user | web view after s |
 
@@ -51,7 +52,11 @@ Read values with `Polianka.Config.get/2`.
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `cmd_sweep_ms` | ms | `30000` | global, test | command queue expiry sweep |
+| `hibernate_after_ms` | ms | `60000` | global, test | idle time before a topic or session server hibernates |
 | `parity_ms` | ms | `10000` | global, test | command log parity tick |
+| `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops (flag topic_idle_stop) |
+| `topic_idle_tick_ms` | ms | `5000` | global, test | topic cell idle check tick |
+| `warm_recent_ms` | ms | `86400000` | global, test | boot warmer only warms topics written within this window |
 
 ## limits
 
@@ -111,7 +116,6 @@ Read values with `Polianka.Config.get/2`.
 | `sandbox` | bool | `false` | global, user | sandbox |
 | `sandbox_selftest` | bool | `true` | global, user | sandbox selftest |
 | `search` | bool | `true` | global, user | search |
-| `single_commit_cmds` | bool | `true` | global, user | single commit cmds |
 | `spike_metrics` | bool | `false` | global, user | spike metrics |
 | `warm_topics` | bool | `true` | global, user | warm topics |
 
@@ -160,6 +164,7 @@ Read values with `Polianka.Config.get/2`.
 | `ext_hosts` | map | `%{}` | global, user | ext hosts |
 | `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg |
 | `fsync_sync_bin` | any | `nil` | test | fsync sync bin |
+| `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
 | `home_topic_edge` | any | `nil` | test | home topic edge |
 | `host_id` | any | `nil` | global, user | host id |
 | `host_pull_cmd` | any | `nil` | global, user | host pull cmd |
@@ -171,7 +176,6 @@ Read values with `Polianka.Config.get/2`.
 | `pagesb_cmd` | any | `nil` | test | pagesb cmd |
 | `polianka_exec` | any | `nil` | global, user | polianka exec |
 | `recovery_latest_event` | any | `nil` | test | recovery latest event |
-| `rollback_db` | any | `nil` | test | rollback db |
 | `sandbox_deny_tcp` | any | `nil` | global, user | sandbox deny tcp |
 | `session_max_age` | any | `nil` | test | session max age |
 | `unread_baseline` | any | `nil` | test | unread baseline |

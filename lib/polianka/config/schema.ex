@@ -155,7 +155,6 @@ defmodule Polianka.Config.Schema do
     key(:restore_model_wait_ms, :ms, 180_000, :timeouts, [:global, :user], "restore model wait ms"),
     key(:resume_ack_ms, :ms, 40_000, :timeouts, [:global, :user], "resume ack ms"),
     key(:roles, :list, [], :policy, [:global, :user], "roles"),
-    key(:rollback_db, :any, nil, :misc, [:test], "rollback db"),
     key(:runtime_call_ms, :ms, nil, :timeouts, [:global, :user], "runtime call ms"),
     key(:config_ttl_ms, :ms, 5_000, :timeouts, [:global, :user], "how long a home config.toml read is cached"),
     key(:sandbox, :bool, false, :features, [:global, :user], "sandbox"),

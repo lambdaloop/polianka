@@ -1,5 +1,7 @@
 # Parity checklist (Lili: implement every missing/partial item of both reviews, except spec drops)
 
+Retired with the TS stack: the adopt, rollback, `/ws/ext` and `/ext/*` rows below stay as history. What remains is import only (docs/ts_free.md).
+
 Sources: jcode/dev/sessions/elixir-host-parity/{parity,bugfix-parity,still-open}.md (host, @631eeef), jcode/dev/sessions/hub-parity-review/{parity,bugfixes,robustness}.md (hub).
 State: open | done <sha> | dropped <reason> | verify (lane must first check whether a later commit already fixed it).
 
@@ -85,7 +87,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | done 7152ea9 | visible | host-session | done 7152ea9 (test: test/edge/runtime_test.exs) |
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
-| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt) |
+| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt; the adopt flow is retired, pi import now runs through `mix polianka.import_pi`) |
 | J63 | Root: ui.notify → polianka.notice custom message | done 5c6526c | visible | host-session | done 5c6526c (test: test/root/server_test.exs) | Root.Server.notice: passive line, rides next manager message |
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
@@ -147,7 +149,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J46 | Initial model/thinking/name on spawn | partial | minor | host-session | done 6f9d18c |
 | J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | done 799b61f |
 | J55 | Startup phase timings | done 55ecd93 | minor | host-session | done 55ecd93 (test: test/root/server_test.exs) | Root.Server timings: root_started/state_loaded/manager_ready |
-| J56 | Root: topic slug, hub.json create, topic.json identity | done 23f0ab1 | minor | host-session | done 23f0ab1 (test: test/adopt/ts_topic_j56_test.exs) |
+| J56 | Root: topic slug, hub.json create, topic.json identity | done 23f0ab1 | minor | host-session | done 23f0ab1 (the TS adopt test and module are retired; native topic create keeps the identity files) |
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
 | J62 | Root: catalog reload on runtime_info push | done ea0e3b7 | minor | host-session | done ea0e3b7 (test: test/web/read_test.exs) |
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | done ccdf821 |
@@ -177,7 +179,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | done 11f0411 | visible | host-tools | Decisions chip folds them under Open questions + quiet badge; inbox already fyi |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | done 11f0411 | visible | host-tools | pi child GIT_CEILING+loader bound; access cwd kept; dev/ overlay + jcode ceiling pre-existing |
-| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | done 46c8e80 (Pi.Switch prepare/finish wired in adopt.ex + root/server.ex; model+cost carried, switch_test/sync_test) |
+| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | done 46c8e80 (Pi.Switch prepare/finish wired in root/server.ex and `mix polianka.import_pi`; model+cost carried, switch_test/sync_test) |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
 | B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | done 212ebe7 (held during compaction: controls_test; refused prompt now an error) |
 | B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | done bd67a9c (lock read needs /tmp/starts-glue.diff) |
