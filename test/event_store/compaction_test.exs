@@ -65,8 +65,34 @@ defmodule Polianka.EventStore.CompactionTest do
     assert {:ok, []} = Compact.plan(read, nil)
   end
 
-  test "flag defaults to dry run" do
-    :persistent_term.put({Flags, :compaction}, %{default: false, topics: MapSet.new()})
+  test "the step 22 flags default on, each can be turned off per topic" do
+    reg = Flags.registry()
+    assert for(f <- [:compaction, :payload_zstd, :status_dedupe], do: reg[f].default) == [true, true, true]
+    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new()})
+    assert Flags.on?("core", :compaction)
+    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new(["core"])})
     refute Flags.on?("core", :compaction)
+    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new()})
+  end
+
+  test "apply then vacuum frees the pages when auto_vacuum is incremental", %{tmp_dir: dir} do
+    # the file must be converted once (`mix polianka.vacuum`): auto_vacuum is fixed at creation otherwise
+    db = Path.join(dir, "core.db")
+    s = start(dir)
+    big = String.duplicate("x", 3_000)
+    {:ok, _} = EventStore.append(s, "t", Enum.map(1..40, &%{"type" => "node.snapshot", "node" => "n", "payload" => %{"i" => &1, "b" => big <> "#{&1}"}}))
+    :ok = EventStore.checkpoint_put(s, "t", 40, %{})
+    {:ok, _} = EventStore.export_segments(s)
+    {:ok, _} = EventStore.append(s, "t", [snap("n", 41)])
+    GenServer.stop(s)
+    {:ok, c} = Exqlite.Sqlite3.open(db)
+    Polianka.EventStore.Sql.exec!(c, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM")
+    Exqlite.Sqlite3.close(c)
+    s = start(dir)
+    size = fn -> {:ok, [[n]]} = EventStore.pool_read(s, "SELECT page_count FROM pragma_page_count", [], 5_000); n end
+    free = fn -> {:ok, [[n]]} = EventStore.pool_read(s, "PRAGMA freelist_count", [], 5_000); n end
+    before = size.()
+    assert %{deleted: 39} = Compaction.run(s, EventStore.info(s).segments_dir, true)
+    assert free.() == 0 and size.() < before
   end
 end

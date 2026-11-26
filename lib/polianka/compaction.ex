@@ -1,9 +1,11 @@
 defmodule Polianka.Compaction do
   @moduledoc """
   Periodic storage compaction (spec 22). Every `:every_ms` it plans the superseded rows
-  (`Polianka.EventStore.Compact.plan/4`) on a read connection in a task. With the `:compaction` flag
-  off (default) it only logs what it would delete. With it on, it deletes the rows through the writer
-  in batches of 500 and runs `PRAGMA incremental_vacuum`.
+  (`Polianka.EventStore.Compact.plan/4`) on a read connection in a task. The `:compaction` flag is on
+  by default (guards: covered by an exported segment, below the topic checkpoint, newest row per key
+  kept). With it off (operator rollback `Flags.set(:compaction, "core", false)`) it only logs what it
+  would delete. With it on, it deletes the rows through the writer in batches of 500, re-encodes old
+  rows when :payload_zstd is on, then returns the freed pages in bounded `incremental_vacuum` steps.
   """
   use GenServer
   alias Polianka.{EventStore, Flags}
@@ -13,6 +15,8 @@ defmodule Polianka.Compaction do
   @every 6 * 3_600_000
   @flag_topic "core"
   @max_batches 200
+  @vacuum_pages 2_000
+  @max_vacuum_steps 500
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
@@ -53,8 +57,22 @@ defmodule Polianka.Compaction do
     read = fn sql, params -> EventStore.pool_read(store, sql, params, 60_000) end
     ctx = %{store: store, read: read, cov: Compact.covered(dir), apply?: apply?}
     acc = pass(ctx, %{dry_run: not apply?, candidates: 0, deleted: 0}, 0, 0)
-    if apply? and acc.deleted > 0, do: EventStore.incremental_vacuum(store, 0)
-    Map.put(acc, :reencoded, if(apply?, do: reencode(store, read, 0, 0), else: 0))
+    reencoded = if(apply?, do: reencode(store, read, 0, 0), else: 0)
+    if apply? and acc.deleted + reencoded > 0, do: vacuum(store, read, 0)
+    Map.put(acc, :reencoded, reencoded)
+  end
+
+  # return freed pages to the OS in bounded writer calls (a no-op unless auto_vacuum is incremental,
+  # see `mix polianka.vacuum`), so one pass never holds the single writer for the whole file
+  defp vacuum(_store, _read, @max_vacuum_steps), do: :ok
+
+  defp vacuum(store, read, n) do
+    with {:ok, [[free]]} when free > 0 <- read.("PRAGMA freelist_count", []),
+         {:ok, _} <- EventStore.incremental_vacuum(store, @vacuum_pages) do
+      vacuum(store, read, n + 1)
+    else
+      _ -> :ok
+    end
   end
 
   @doc "Compress old plain rows of topics with :payload_zstd on, batch by batch. Returns the row count."
