@@ -410,7 +410,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   end
 
   @doc false
-  def root_after_turn(rt, sid, t), do: GenServer.cast(rt, {:review_settled, sid, t["outcome"]})
+  def root_after_turn(rt, sid, t), do: Polianka.Edge.Router.cast(rt, {:sid, sid}, {:review_settled, sid, t["outcome"]})
 
   @doc false
   def root_nudge(m, sid, text), do: m.send_message(sid, text)

@@ -77,7 +77,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
 
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
       Process.sleep(100)
-      assert Slow.running?(:sys.get_state(rt), {:root, "t1"})
+      assert Slow.running?(Runtime.topic_state(rt, "t1"), {:root, "t1"})
 
       for f <- [fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end, fn -> Runtime.sessions(rt) end] do
         t0 = System.monotonic_time(:millisecond)
@@ -85,12 +85,12 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
         assert System.monotonic_time(:millisecond) - t0 < 100
       end
 
-      waiter = Task.async(fn -> GenServer.call(rt, {:hosts, "t1"}, 10_000) end)
+      waiter = Task.async(fn -> Polianka.Edge.Router.call(rt, {:topic, "t1"}, {:hosts, "t1"}, 10_000) end)
       Process.sleep(50)
       assert Task.yield(waiter, 100) == nil
       assert Task.await(waiter, 10_000) == nil
-      assert is_pid(:sys.get_state(rt).roots["t1"])
-      refute Slow.running?(:sys.get_state(rt), {:root, "t1"})
+      assert is_pid(Runtime.topic_state(rt, "t1").roots["t1"])
+      refute Slow.running?(Runtime.topic_state(rt, "t1"), {:root, "t1"})
     end
   end
 
@@ -112,7 +112,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       refute_received :root_up
       refute_received {:start, _}
       assert_receive :root_up, 3_000
-      assert Enum.any?(1..50, fn _ -> Process.sleep(20); is_pid(:sys.get_state(rt).roots["t1"]) end)
+      assert Enum.any?(1..50, fn _ -> Process.sleep(20); is_pid(Runtime.topic_state(rt, "t1").roots["t1"]) end)
       assert Map.has_key?(Runtime.sessions(rt), "c1")
     end
   end
