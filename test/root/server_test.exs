@@ -2,13 +2,24 @@ defmodule Polianka.Root.ServerTest do
   use ExUnit.Case, async: false
   alias Polianka.Root.{MgrQueue, Server}
 
+  setup_all do
+    unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
+    unless Process.whereis(Polianka.Commands.QueueSup),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+    :ok
+  end
+
   setup do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     dir = Path.join(System.tmp_dir!(), "root-srv-#{System.unique_integer([:positive])}")
-    kill_queue = fn -> if pid = Polianka.Commands.Queue.whereis("t"), do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid) end
-    kill_queue.()
-    on_exit(fn -> kill_queue.(); File.rm_rf(dir) end)
+    # a command queue is per topic and keeps a hung send running: every test starts with a fresh one
+    stop_queue()
+    on_exit(fn -> stop_queue(); File.rm_rf(dir) end)
     %{dir: dir}
+  end
+
+  defp stop_queue do
+    if pid = Polianka.Commands.Queue.whereis("t"), do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid)
   end
 
   defp item(key, needs \\ true), do: %{"key" => key, "kind" => "report", "needs" => needs, "line" => "#{key} blocked", "item" => %{"name" => key}}
@@ -162,43 +173,46 @@ defmodule Polianka.Root.ServerTest do
     assert [%{"items" => items}] = saved(dir)["inflight"]
     assert Enum.map(items, & &1["key"]) |> Enum.sort() == ["a", "b"]
     Process.exit(s1, :kill)
-    # the core restarts: the command queue goes too, the saved open batch is handed over again
-    if pid = Polianka.Commands.Queue.whereis("t"), do: DynamicSupervisor.terminate_child(Polianka.Commands.QueueSup, pid)
+    # the node restarted: the in-memory command queue went with it
+    stop_queue()
 
     s2 = start(dir, deliver: deliver_to(me))
     assert_receive {:delivered, "mgr", text, _}, 2_000
     assert text =~ "a blocked" and text =~ "b blocked"
-    # only the restart briefing may follow, never the batch a second time
-    Process.sleep(300)
-    refute Enum.any?(Process.info(self(), :messages) |> elem(1), &match?({:delivered, _, <<_::binary>>, _}, &1) and elem(&1, 2) =~ "a blocked")
-    eventually(fn -> Enum.all?(saved(dir)["inflight"], & &1["accepted"]) end)
+    # the restart briefing is its own line: the batch itself is not sent a second time
+    receive do
+      {:delivered, _, note, _} -> refute note =~ "a blocked"
+    after
+      300 -> :ok
+    end
+    refute_receive {:delivered, _, _, _}, 300
+    eventually(fn -> saved(dir)["inflight"] != [] and Enum.all?(saved(dir)["inflight"], & &1["accepted"]) end)
     send(s2, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s2)
 
     # a third start has nothing left to send
-    flush = fn f -> receive do {:delivered, _, _, _} -> f.(f) after 0 -> :ok end end
-    flush.(flush)
     s3 = start(dir, deliver: deliver_to(me))
     refute_receive {:delivered, _, _, _}, 300
     GenServer.stop(s3)
   end
 
-  test "a transient delivery error keeps the batch and the command queue retries", %{dir: dir} do
+  test "a failed or timed-out delivery keeps the batch and retries", %{dir: dir} do
     me = self()
     n = :counters.new(1, [])
     flaky = fn sid, text, how ->
       :counters.add(n, 1, 1)
       case :counters.get(n, 1) do
-        1 -> {:error, :busy}
+        1 -> throw(:boom)
+        2 -> Process.sleep(:infinity)
         _ -> send(me, {:delivered, sid, text, how}); :ok
       end
     end
 
     s = start(dir, deliver: flaky, deliver_ms: 100, retry_ms: 50, confirm_on_send: true)
     :ok = Server.enqueue(s, item("a"))
-    assert_receive {:delivered, "mgr", _, _}, 5_000
-    assert :counters.get(n, 1) == 2
+    assert_receive {:delivered, "mgr", _, _}, 3_000
+    assert :counters.get(n, 1) == 3
     eventually(fn -> saved(dir)["inflight"] == [] end)
     GenServer.stop(s)
   end
