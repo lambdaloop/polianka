@@ -2,11 +2,12 @@ defmodule Polianka.Upgrade.OldStatesTest do
   @moduledoc "code_change from state terms saved in test/upgrade/states (the shape of the previous version)."
   use ExUnit.Case, async: false
   @moduletag :upgrade
+  alias Polianka.Watches.Hub
 
   defp state(name), do: Path.join([__DIR__, "states", name]) |> Code.eval_file() |> elem(0)
 
   test "Hub: old state gains the new fields and the live Hub keeps answering" do
-    {:ok, st} = Polianka.Watches.Hub.code_change(1, state("hub_v1.term"), [])
+    {:ok, st} = Hub.code_change(1, state("hub_v1.term"), [])
     assert st.name == :old_hub and is_map(st.restarts)
     pid = start_supervised!(
       {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
@@ -18,7 +19,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
   end
 
   test "Hub v2: held, retrying and task wakes are batched again, wakes in the queue keep reporting" do
-    {:ok, st} = Polianka.Watches.Hub.code_change(2, state("hub_v2.term"), [])
+    {:ok, st} = Hub.code_change(2, state("hub_v2.term"), [])
     for k <- [:pending, :retrying, :tsup], do: refute(Map.has_key?(st, k))
     assert Map.keys(st.wakes) == ["wake:abc"] and st.wakes["wake:abc"].owner == "s4"
     assert Map.keys(st.wake_buf) |> Enum.sort() == ["s1", "s2", "s3"]

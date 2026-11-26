@@ -61,11 +61,14 @@ defmodule Polianka.Watches.Hub do
         guards: Map.get(saved, :guards, %{})
       })
 
-    # open wake commands of the previous Hub (or node): the queue knows them by id, so this never sends one twice
-    st = Enum.reduce(WakeRows.load(cfg), st, fn {cmd, owner, items}, st -> submit(st, cmd, owner, items) end)
-    # batches that were waiting on the old Hub's timers go out again now
-    st = Enum.reduce(Map.get(saved, :wake_buf, %{}), st, fn {owner, items}, st -> buffer(st, owner, items) end)
-    {:ok, persist(st)}
+    {:ok, persist(reopen(st, saved))}
+  end
+
+  # open wake commands of the previous Hub (or node): the queue knows them by id, so this never sends one twice.
+  # Batches that were waiting on the old Hub's timers go out again now.
+  defp reopen(st, saved) do
+    st = Enum.reduce(WakeRows.load(st.cfg), st, fn {cmd, owner, items}, st -> submit(st, cmd, owner, items) end)
+    Enum.reduce(Map.get(saved, :wake_buf, %{}), st, fn {owner, items}, st -> buffer(st, owner, items) end)
   end
 
   defp defaults do
