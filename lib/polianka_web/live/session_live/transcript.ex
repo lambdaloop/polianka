@@ -1,0 +1,202 @@
+defmodule PoliankaWeb.SessionLive.Transcript do
+  @moduledoc """
+  Transcript stream, tool pairing, ask and inline-card loading for the session page.
+  """
+  use Phoenix.Component
+  import Phoenix.LiveView
+  alias PoliankaWeb.Components.Data
+  alias PoliankaWeb.Folded
+  alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.SessionLive.Cards
+  alias PoliankaWeb.SessionLive.LiveTools
+  alias PoliankaWeb.SessionLive.ThinkSum
+  alias PoliankaWeb.SessionLive.{Load, Model, Pending}
+  import PoliankaWeb.Components.Data, only: [g: 2]
+
+  @page 100
+  @max_dom 1000
+
+  def load_latest(socket), do: apply_page(socket, Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]))
+
+  def apply_page(socket, res, keep \\ nil) do
+    case res do
+      {:ok, page} ->
+        entries = g(page, :entries) || []
+        first? = socket.assigns.cursor == nil and socket.assigns.empty
+        cur = socket.assigns.cursor
+        # a refresh never inserts what lies before the first page (it would land at the bottom)
+        entries = if first? or not is_number(cur), do: entries, else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
+        entries = if keep, do: Enum.filter(entries, keep), else: entries
+
+        if not first? and out_of_order?(entries, socket) do
+          socket |> reorder_reset() |> apply_page(res) |> then(fn sk -> Enum.reduce(sk.assigns[:pending] || [], sk, &Pending.put_pending(&2, &1)) end)
+        else
+          apply_entries(socket, page, entries, first?)
+        end
+
+      {:error, _} ->
+        assign(socket, tx_error: true)
+    end
+  end
+
+  # B32 (TS 0c776d3): rows are placed by their one position key (ord). A stream insert lands at the bottom, so
+  # an entry new to the page whose ord lies below the newest shown one (a late entry stored mid-session) would
+  # show out of order: the page rebuilds its newest window in ord order instead (rare; same dom ids, no dupes).
+  defp out_of_order?(entries, socket) do
+    top = socket.assigns.top
+    ids = socket.assigns[:shown] || MapSet.new()
+
+    is_number(top) and
+      Enum.any?(entries, fn e -> o = g(e, :ord); is_number(o) and o < top and not MapSet.member?(ids, Model.entry_key(e)) end)
+  end
+
+  def card_events?(socket, evs) do
+    Model.truthy(g(socket.assigns.node, :is_root)) and not Folded.live?(Model.topic_id(socket.assigns.node)) and
+      Enum.any?(List.wrap(evs), &Timeline.card_event?/1)
+  end
+
+  def shown(socket, entries) do
+    ids = for e <- entries, g(e, :entry_id), into: socket.assigns[:shown] || MapSet.new(), do: Model.entry_key(e)
+    assign(socket, shown: ids, live_tools: LiveTools.settle(socket.assigns[:live_tools], entries))
+  end
+
+  defp reorder_reset(socket) do
+    socket
+    |> stream(:entries, [], reset: true)
+    |> assign(pend_alias: %{})
+    |> assign(cursor: nil, empty: true, top: nil, shown: MapSet.new(), vis_n: 0, calls: %{}, older_n: 0, more: false)
+  end
+
+  defp apply_entries(socket, page, entries, first?) do
+    before = socket.assigns[:shown] || MapSet.new()
+    socket = shown(socket, entries)
+    entries = Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
+    {paired, socket} = pair(entries, socket, page)
+    {paired, socket} = Pending.adopt_pending(paired, socket, before)
+    socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
+    ThinkSum.ensure_all(entries)
+    socket = assign(socket, cache_us: Model.cache_track(socket.assigns.cache_us, entries))
+    top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
+    top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
+    # newest committed assistant message: once it lies past where the live draft began, the draft is a duplicate
+    atop = for(e <- entries, to_string(g(e, :kind)) == "assistant_text", o = g(e, :ord), is_number(o), do: o) |> Enum.max(fn -> nil end)
+    atop = Enum.max([atop, socket.assigns[:atop]] |> Enum.reject(&is_nil/1), fn -> nil end)
+
+    socket
+    |> assign(empty: socket.assigns.empty and entries == [], top: top, atop: atop)
+    |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
+    |> Pending.clear_pending(entries)
+    |> then(fn s -> if first?, do: assign(s, card_lo: Model.card_lo(entries, g(page, :cursor))), else: s end)
+  end
+
+  # A tool call and its result are one row (keyed by call id, like the Python hub): the call carries
+  # its result (`_res`), the result entry stays in the stream as a hidden placeholder. A result whose
+  # call arrived in an earlier batch re-inserts that call (same dom id, updates in place).
+  # B87: a pair the page window cuts in two stays one row: `ext_results` (results stored after the page) attach
+  # to their calls, a result whose call lies before the page (`ext_calls`) is hidden until that page loads.
+  def pair(entries, socket, page) do
+    cid = fn e -> g(g(g(e, :body) || %{}, :tool) || %{}, :call_id) end
+    kind = fn e -> to_string(g(e, :kind)) end
+    ext = g(page, :ext_results) || %{}
+    results = for e <- entries, kind.(e) == "tool_result", c = cid.(e), into: ext, do: {c, e}
+    known = socket.assigns[:calls] || %{}
+    in_batch = for e <- entries, kind.(e) == "tool_call", c = cid.(e), into: MapSet.new(), do: c
+    before = MapSet.new(g(page, :ext_calls) || [])
+
+    paired =
+      Enum.flat_map(entries, fn e ->
+        c = cid.(e)
+
+        case kind.(e) do
+          "tool_call" ->
+            e = Model.job_of(e, socket.assigns[:wmap] || %{})
+            [if(r = results[c], do: Map.put(e, :_res, r), else: e)]
+
+          "tool_result" ->
+            cond do
+              MapSet.member?(in_batch, c) -> [Map.put(e, :_folded, true)]
+              call = known[c] -> [Map.put(call, :_res, e), Map.put(e, :_folded, true)]
+              MapSet.member?(before, c) -> [Map.put(e, :_folded, true)]
+              true -> [e]
+            end
+
+          _ ->
+            [e]
+        end
+      end)
+
+    calls =
+      Enum.reduce(entries, known, fn e, acc ->
+        if kind.(e) == "tool_call" and cid.(e), do: Map.put(acc, cid.(e), e), else: acc
+      end)
+
+    calls = if map_size(calls) > 400, do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)), else: calls
+    {paired, assign(socket, calls: calls)}
+  end
+
+  # snapshot asks; a root page needs the topic-wide ask table (Timeline.load), so it reads it here
+  def apply_asks(socket, res) do
+    cond do
+      Model.truthy(g(socket.assigns.node, :is_root)) and connected?(socket) and Load.snap_on?() ->
+        send(self(), {:root_asks, socket.assigns.nid})   # topic-wide asks + cards: right after the first paint
+        socket
+
+      Model.truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
+      Model.truthy(g(socket.assigns.node, :is_root)) -> socket
+      match?({:ok, l} when is_list(l), res) -> socket |> assign(asks: elem(res, 1)) |> post_cards()
+      true -> post_cards(socket)
+    end
+  end
+
+  # the mount painted memo'd (possibly stale) cards; re-read them off the LiveView process after paint
+  defp post_cards(socket) do
+    if connected?(socket) do
+      {nid, tid} = {socket.assigns.nid, Model.topic_id(socket.assigns.node)}
+      start_async(socket, :post_cards, fn -> {nid, Timeline.cards(nid, tid, false)} end)
+    else
+      socket
+    end
+  end
+
+  def load_asks(socket) do
+    root = Model.truthy(g(socket.assigns.node, :is_root))
+
+    case Timeline.load(socket.assigns.nid, Model.topic_id(socket.assigns.node), root) do
+      {:ok, %{open: open, decided: decided}} -> assign(socket, asks: open, decided: decided)
+      :error -> socket
+    end
+    |> load_cards(root)
+  end
+
+  # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest).
+  # Cards older than the loaded transcript window stay out (they come in with "load older"), except open asks:
+  # those must stay answerable, so an old open ask is shown at the bottom.
+  defp load_cards(socket, root),
+    do: Cards.merge(socket, Timeline.cards(socket.assigns.nid, Model.topic_id(socket.assigns.node), root))
+
+  # "Load earlier messages": the page before the cursor, inserted at the top of the stream
+  def load_older(%{assigns: %{cursor: nil}} = socket), do: socket
+  def load_older(%{assigns: %{older_n: n}} = socket) when n >= @max_dom, do: socket
+
+  def load_older(socket) do
+    case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
+      {:ok, page} -> insert_older(socket, page)
+      {:error, _} -> Pending.err(socket, "Couldn't load earlier messages, try again.")
+    end
+  end
+
+  defp insert_older(socket, page) do
+    entries = g(page, :entries) || []
+    entries = Timeline.merge(entries, Load.all_cards(socket), complete: g(page, :cursor) == nil, newest: false)
+    {paired, socket} = pair(entries, shown(socket, entries), page)
+    socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
+    ThinkSum.ensure_all(entries)
+    socket = assign(socket, cache_us: Model.cache_track(socket.assigns.cache_us, entries))
+    lo = Model.card_lo(entries, g(page, :cursor))
+    lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
+    # robustness 14: older pages stop once @max_dom entries were added, so the DOM stays bounded
+    n = (socket.assigns[:older_n] || 0) + length(paired)
+    more = g(page, :cursor) != nil and n < @max_dom
+    assign(socket, cursor: g(page, :cursor), more: more, empty: false, card_lo: lo, older_n: n)
+  end
+end
