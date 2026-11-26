@@ -32,7 +32,8 @@ defmodule Polianka.Root.Server.Outbox do
         receive do
           {:batch_out, b} ->
             {st, text} = with_notices(st, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]")
-            {true, submit_batch(st, b["id"], text)}
+            # the exact text (notice lines included) is kept with the batch, so a restart resubmits the same message
+            {true, submit_batch(save(%{st | q: MgrCmd.remember_text(st.q, b["id"], text)}), b["id"], text)}
         after
           0 -> {true, st}
         end
