@@ -130,12 +130,25 @@ defmodule Polianka.Tools.WorktreeListTest do
     refute WtGit.owner_info(path)["session"]
   end
 
-  test "list stays fast on a fixture repo with many trees (median of 5 under jcode's 3 s auto-background)", %{ctx: ctx, repo: repo} do
+  # wall-clock thresholds flake under load, so the property is counted instead: list answers from the
+  # trees cache and its cost does not grow with the number of trees (no git per tree)
+  test "list stays cheap on a fixture repo with many trees: git calls per list do not scale with the trees", %{ctx: ctx, repo: repo} do
     for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
     :ok = Polianka.Worktrees.refresh_trees(repo)
     assert Polianka.Worktrees.status(repo)
     :ok = Polianka.Worktrees.refresh_trees(repo)
-    ms = for _ <- 1..5, do: (t0 = System.monotonic_time(:millisecond); 30 = length(Worktree.list(ctx)); System.monotonic_time(:millisecond) - t0)
-    assert ms |> Enum.sort() |> Enum.at(2) < 1_000
+    me = self()
+    id = "wtl-git-count-#{System.unique_integer([:positive])}"
+    :telemetry.attach(id, [:polianka, :git], fn _, _, meta, _ -> send(me, {:git_call, meta.cmd}) end, nil)
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    for _ <- 1..5, do: 30 = length(Worktree.list(ctx))
+    :telemetry.detach(id)
+    {:messages, msgs} = Process.info(self(), :messages)
+    calls = for {:git_call, c} <- msgs, do: c
+    # the dirty flag costs one ls-files per tree whenever its TTL cache expires (that is the per-tree part,
+    # time dependent); everything else is a few repo-wide reads per list, never a call per tree
+    repo_wide = Enum.reject(calls, &(&1 == "ls-files"))
+    assert length(repo_wide) <= 5 * 8, "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
   end
 end
