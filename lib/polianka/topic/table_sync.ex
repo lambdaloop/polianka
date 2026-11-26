@@ -53,6 +53,7 @@ defmodule Polianka.Topic.TableSync do
     if Tables.ready?(topic) do
       rows = for {t, k, op} <- changes, do: {t, k, if(op == :put, do: {:put, row(proj, t, k)}, else: :delete)}
       Tables.write(topic, rows, seq)
+      announce(topic, seq, changes)
     else
       snapshot(topic, proj, seq)
     end
@@ -60,6 +61,22 @@ defmodule Polianka.Topic.TableSync do
     e ->
       Counters.crash(:table_sync, {topic, Exception.message(e)})
       Tables.unready(topic)
+  end
+
+  @max_keys 50
+
+  # `{:folded, seq, tables, keys}` on "topic:<tid>" (keys: `[{table, key}]`, or `:many` past #{@max_keys}); LiveViews
+  # reload only what the changed tables feed. `{:events, evs}` from Topic.Server stays for one release.
+  defp announce(_topic, _seq, []), do: :ok
+
+  defp announce(topic, seq, changes) do
+    if Process.whereis(Polianka.PubSub) do
+      tables = changes |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      keys = if length(changes) > @max_keys, do: :many, else: Enum.map(changes, fn {t, k, _} -> {t, k} end)
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, tables, keys})
+    end
+
+    :ok
   end
 
   defp snapshot(topic, proj, seq) do
