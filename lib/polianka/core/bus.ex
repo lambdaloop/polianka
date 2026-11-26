@@ -1,7 +1,6 @@
 defmodule Polianka.Core.Bus do
   @moduledoc """
-  PubSub and the processes that follow the event store through it (tool handler, export
-  view, search), with their own restart budget.
+  PubSub and the processes that follow the event store through it (export view, search, capture), with their own restart budget.
 
   A PubSub crash kills its linked subscribers. Under the core supervisor that cost one
   restart per subscriber and could use up the core's whole budget, which restarts the

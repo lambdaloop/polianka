@@ -5,7 +5,7 @@ defmodule Polianka.Topic.Warmer do
   later first reads are fast, and stays out of the way of demand and of the single store
   writer:
 
-    * it waits for boot to settle (the tool handler's projection restored, at most
+    * it waits for boot to settle (the core indexes rebuilt, at most
       `settle_max_ms`) plus `settle_ms`;
     * most recently written topics first;
     * one at a time (`concurrency`), with a `gap_ms` pause between starts;
@@ -117,20 +117,17 @@ defmodule Polianka.Topic.Warmer do
     :exit, r -> finish(); Logger.warning("topic warm-up failed: #{inspect(r)}")
   end
 
-  # boot has settled once the tool handler's projection is up (its checkpoint read and
-  # tail replay are the big boot-time store users) or settle_max_ms passed
+  # boot has settled once the core indexes are rebuilt from the store (the big boot-time store user)
+  # or settle_max_ms passed
   defp settle(opts) do
     deadline = System.monotonic_time(:millisecond) + opts[:settle_max_ms]
-    ready? = Keyword.get(opts, :ready?, &tool_handler_ready?/0)
+    ready? = Keyword.get(opts, :ready?, &indexes_ready?/0)
     wait_until(ready?, deadline, 200)
     Process.sleep(opts[:settle_ms])
   end
 
-  defp tool_handler_ready? do
-    case Process.whereis(Polianka.Core.ToolHandler) do
-      nil -> true
-      pid -> (try do Polianka.Core.ToolHandler.last_replay(pid) != nil catch _, _ -> false end)
-    end
+  defp indexes_ready? do
+    Process.whereis(Polianka.Core.Indexes) == nil or Polianka.Core.Indexes.ready?()
   end
 
   # demand first: wait while a page/hello/command is starting a topic or the store is slow

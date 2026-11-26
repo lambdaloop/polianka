@@ -5,7 +5,7 @@ defmodule Polianka.Topic.TableSync do
   state's overlay, `fold/2` commits the overlay to ETS in one write, bumps the table sequence and announces
   `{:folded, seq, tables, keys}` on "topic:<tid>" so LiveViews reload only what the changed tables feed.
 
-  A state whose `tables` is a plain map (the global `Core.ToolHandler` projection, unit tests) is folded with
+  A state whose `tables` is a plain map (unit tests) is folded with
   `Projection.apply/2` and written nowhere.
   """
   alias Polianka.{Counters, Projection}

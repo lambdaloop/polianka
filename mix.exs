@@ -65,17 +65,20 @@ defmodule Polianka.MixProject do
   # `mix lint`: the land check. `format --check-formatted` joins once the tree-wide format commit has landed
   # (add {"format", ["--check-formatted"]} first in the list below in that commit).
   # credo diff compares with the merge base of main, so it only reports issues in changed code.
+  # POLIANKA_LINT_BASE names another base ref (a branch whose first commit is a pure module move, where every
+  # moved finding would otherwise read as new because credo matches issues by module-qualified scope).
   defp lint_alias(_args) do
+    base = System.get_env("POLIANKA_LINT_BASE", "main")
     # until .credo.exs is on main, the base run would use Credo defaults and report thousands of "new" issues
-    credo? = match?({_, 0}, System.cmd("git", ["cat-file", "-e", "main:.credo.exs"], stderr_to_stdout: true))
+    credo? = match?({_, 0}, System.cmd("git", ["cat-file", "-e", base <> ":.credo.exs"], stderr_to_stdout: true))
     if not credo?, do: Mix.shell().info("lint: skipping credo diff, main has no .credo.exs yet")
 
     for {task, args} <- [
           # DuplicatedCode is global and reports old pairs as new in diff mode, so it stays out of the gate
-          {"credo", ["diff", "--from-git-merge-base", "main", "--strict", "--ignore-checks", "DuplicatedCode"]},
-          {"lint.size", ["--since", "main"]},
+          {"credo", ["diff", "--from-git-merge-base", base, "--strict", "--ignore-checks", "DuplicatedCode"]},
+          {"lint.size", ["--since", base]},
           {"lint.boundary", []},
-          {"lint.comments", ["--since", "main"]},
+          {"lint.comments", ["--since", base]},
           {"lint.robust", []},
           {"config.docs", ["--check"]},
           {"polianka.lint", []}
