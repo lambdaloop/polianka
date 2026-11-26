@@ -28,6 +28,6 @@ Polianka.Session.Server vsn=6 fields=accept_q,adopted,ask,backoff_ms,bg,bin_chec
 Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=2 fields=cell,idle_ms,last,topic
 Polianka.Topic.Server vsn=4 fields=-
-Polianka.Topic.Writer vsn=1 fields=-
+Polianka.Topic.Writer vsn=2 fields=nowait,owners,topic,vsn
 Polianka.Watches.Hub vsn=3 fields=-
 Polianka.Watches.Watch vsn=2 fields=-
