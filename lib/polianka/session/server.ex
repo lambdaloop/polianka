@@ -715,13 +715,7 @@ defmodule Polianka.Session.Server do
 
   def handle_event(:info, {:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
     ev = JcodeFrame.to_map(frame)
-    seq0 = Map.get(d, :jcode_seq)
-    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st) |> Acks.seq(ev)
-    d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
-    case ev |> frame(st, d) |> SinkHold.settle(seq0, st, &write_state/2) do
-      {:keep_state, d2} -> d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
-      {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
-    end
+    ev |> frame(st, frame_in(d, ev, st)) |> SinkHold.settle(Map.get(d, :jcode_seq), st, &write_state/2) |> frame_out(ev, st)
   end
 
   # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
@@ -1271,6 +1265,14 @@ defmodule Polianka.Session.Server do
   end
 
   # ------------------------------------------------------------ frames
+
+  defp frame_in(d, ev, st) do
+    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st) |> Acks.seq(ev)
+    if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
+  end
+
+  defp frame_out({:keep_state, d2}, ev, st), do: (d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)})
+  defp frame_out({:next_state, s2, d2}, ev, _st), do: (d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)})
 
   # J36 (TS jcode-host held): on hold, the gate and custom tools refuse so the turn ends
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid} = ev, _st, %{on_hold: true} = d) do

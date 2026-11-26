@@ -22,25 +22,8 @@ defmodule Polianka.Edge.Supervisor do
     # the runtime starts before the link so the link's command handler finds it
     runtime = if edge? and is_list(rt_cfg), do: [{Runtime, rt_cfg}], else: []
 
-    link =
-      case {edge?, Polianka.Config.get(:edge_link)} do
-        {true, cfg} when is_list(cfg) ->
-          cfg =
-            if runtime != [],
-              do: Keyword.put_new(cfg, :command_handler, Runtime.handler()),
-              else: cfg
-
-          [{Client, cfg}]
-
-        _ ->
-          []
-      end
-
-    # in-node edge: commands, blobs and owner lookups are answered by the core's own stores, no link processes
-    local =
-      if edge? and Polianka.Config.get(:local_edge) and link == [],
-        do: [{Local, local_opts(runtime)}],
-        else: []
+    link = link(edge?, runtime)
+    local = local(edge?, runtime, link)
 
     # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
     machine =
@@ -68,6 +51,23 @@ defmodule Polianka.Edge.Supervisor do
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
   end
+
+  defp link(true, runtime) do
+    case Polianka.Config.get(:edge_link) do
+      cfg when is_list(cfg) ->
+        cfg = if runtime != [], do: Keyword.put_new(cfg, :command_handler, Runtime.handler()), else: cfg
+        [{Client, cfg}]
+
+      _ ->
+        []
+    end
+  end
+
+  defp link(_edge?, _runtime), do: []
+
+  # in-node edge: commands, blobs and owner lookups are answered by the core's own stores, no link processes
+  defp local(true, runtime, []), do: if(Polianka.Config.get(:local_edge), do: [{Local, local_opts(runtime)}], else: [])
+  defp local(_edge?, _runtime, _link), do: []
 
   defp local_opts(runtime) do
     base = [edge: Daemon.edge_id()]

@@ -14,7 +14,7 @@ defmodule Polianka.Topic.Writer do
   use GenServer
   require Logger
   alias Polianka.EdgeLink.Native
-  alias Polianka.{EventStore, Topic}
+  alias Polianka.{EventStore, Latency, Topic}
 
   @vsn 1
   @drain 50
@@ -182,6 +182,7 @@ defmodule Polianka.Topic.Writer do
 
     live = Enum.reverse(live)
     all = Enum.flat_map(live, &elem(&1, 1))
+    Latency.mark(:core_recv, all)
 
     case all do
       [] -> {st, []}

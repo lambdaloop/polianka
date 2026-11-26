@@ -9,6 +9,7 @@ defmodule Polianka.Events.Sink.Local do
   @behaviour Polianka.Events.Sink
   alias Polianka.EdgeLink.Native
   alias Polianka.Jcode.Daemon
+  alias Polianka.Latency
   alias Polianka.Topic.Writer
 
   @deadline 2_000
@@ -32,7 +33,10 @@ defmodule Polianka.Events.Sink.Local do
   def publish_live(_target, sid, topic, ev), do: Native.relay_delta(sid, topic, ev)
 
   @doc "Append `evs` (EventStore shape) of session `sid`; `{:ok, ids}` | `{:error, reason}`."
-  def write(sid, topic, evs), do: Writer.write(topic, sid, Daemon.edge_id(), evs, @deadline)
+  def write(sid, topic, evs) do
+    Enum.each(evs, &Latency.start(&1["id"]))
+    Writer.write(topic, sid, Daemon.edge_id(), evs, @deadline)
+  end
 
   @doc "True when the store answers now (the backlog retry probes with it)."
   def ready?(topic), do: Writer.ready?(topic)
