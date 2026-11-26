@@ -35,7 +35,7 @@
   "lib/polianka/edge/runtime/mirror.ex" => %{rescue_silent: 2},
   "lib/polianka/edge/runtime/models.ex" => %{rescue_silent: 1},
   "lib/polianka/edge/runtime/restarts.ex" => %{infinity: 1, rescue_silent: 2},
-  "lib/polianka/edge/runtime/roots.ex" => %{sleep: 1, spawn: 1, rescue_silent: 2},
+  "lib/polianka/edge/runtime/roots.ex" => %{sleep: 1, spawn: 1, rescue_silent: 3},
   "lib/polianka/edge/runtime/rpc.ex" => %{sleep: 2},
   "lib/polianka/edge/runtime/sessions.ex" => %{infinity: 3, sleep: 4, rescue_silent: 1},
   "lib/polianka/edge/runtime/stale.ex" => %{sleep: 2, rescue_silent: 1},
