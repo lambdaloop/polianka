@@ -1,0 +1,125 @@
+defmodule Polianka.Session.Server.Msg do
+  @moduledoc "Message shaping helpers for a session: images, reminders, display text and inflight bookkeeping."
+
+  require Logger
+  alias Polianka.Metrics
+  alias Polianka.Session.Server.{Fanout}
+
+  # J65: images ride along as jcode's [mime, base64] pairs
+  def with_images(req, %{"images" => [_ | _] = imgs}), do: Map.put(req, :images, Enum.map(imgs, &image_pair/1))
+
+  def with_images(req, _), do: req
+
+  # jcode send_message system_reminder: hub context for the model that is not part of the user's text
+  @doc false
+  def with_reminder(req, %{"reminder" => r}) when is_binary(r) and r != "", do: Map.put(req, :system_reminder, r)
+
+  def with_reminder(req, _), do: req
+
+  # typed notice for the host UI: additive next to the legacy `[polianka]` text (old jcode still sniffs the text)
+  @doc false
+  def with_display(%{content: c} = req) when is_binary(c) do
+    case Polianka.Notice.display(c) do
+      nil -> req
+      d -> Map.put(req, :display, d)
+    end
+  end
+
+  def with_display(req), do: req
+
+  def image_pair([m, b]), do: [m, b]
+  def image_pair(%{"mime" => m, "data" => b}), do: [m, b]
+  def image_pair(%{"mimeType" => m, "data" => b}), do: [m, b]
+
+  @doc false
+  def put_images(msg, nil), do: msg
+
+  def put_images(msg, []), do: msg
+  def put_images(msg, imgs) when is_list(imgs), do: Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "images", imgs)
+
+  def msg_text(%{"text" => t}), do: t
+  def msg_text(t), do: t
+
+  # What the agent receives: Lili's messages carry an explicit "[Lili · <time>]" header on every
+  # path (send, steer, queued, re-sent after restart); the durable transcript keeps msg_text.
+  def wire_text(%{"actor" => a} = m) when a in ["human", "lili"], do: lili_mark(msg_text(m), m["at"])
+
+  def wire_text(m), do: msg_text(m)
+
+  @doc "Prefix `text` with Lili's header (idempotent)."
+  def lili_mark(text, at \\ nil) do
+    if String.starts_with?(text, "[Lili · "), do: text, else: lili_header(at) <> "\n" <> text
+  end
+
+  @doc "`[Lili · 2026-11-23 21:49Z]`: the marker the agent sees on every message Lili sends."
+  def lili_header(at \\ nil) do
+    t = case at && DateTime.from_iso8601(at) do {:ok, dt, _} -> dt; _ -> DateTime.utc_now() end
+    "[Lili · " <> Calendar.strftime(t, "%Y-%m-%d %H:%MZ") <> "]"
+  end
+
+  def stamp_human(%{"actor" => a} = m) when a in ["human", "lili"], do: Map.put_new(m, "at", DateTime.utc_now() |> DateTime.to_iso8601())
+  def stamp_human(m), do: m
+
+  # D1/F3: only what a person (or a session) wrote is worth sending again after a crash: system
+  # lines (background-task notes, resume and relaunch notes, the continue nudge) are rebuilt by the
+  # session itself when needed, and replaying them is what flooded sessions with old notices
+  def inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1))
+
+  @doc false
+  def replayable?(%{"actor" => "system"}), do: false
+
+  def replayable?(%{"resume" => true}), do: false
+  def replayable?(_), do: true
+
+  # D1/F2: a message jcode acknowledged is delivered: it leaves the recovery list now, not at turn end
+  def inflight_ack(d, _msg) when :erlang.map_get(:harness_branch, d) == :v2, do: d
+
+  def inflight_ack(d, msg) do
+    inflight = Map.get(d, :inflight, [])
+    case Enum.find_index(inflight, &(&1 == msg)) do
+      nil -> d
+      i -> Map.put(d, :inflight, List.delete_at(inflight, i))
+    end
+  end
+
+  def bump_seq(d), do: Map.put(d, :turn_seq, Map.get(d, :turn_seq, 0) + 1)
+
+  # R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its
+  # client_msg_id; one without it gets them again (at least once beats losing her message).
+  def recover_inputs(d), do: requeue_inputs(d)
+
+  def requeue_inputs(d) do
+    inflight = Map.get(d, :inflight, [])
+    marked = Enum.map(inflight, fn m when is_map(m) -> Map.put(m, "recovered", true); t -> %{"text" => t, "recovered" => true} end)
+    # a resume note queued at connect stays first
+    {lead, rest} = Enum.split_while(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
+    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, [])
+    if inflight != [] do
+      Metrics.event(d.id, :inputs_recovered, %{resent: length(inflight), delivered: 0})
+      sample = Enum.map(inflight, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+      Logger.warning("session #{d.id}: #{length(inflight)} unacknowledged inputs sent again: #{inspect(sample)}")
+      Fanout.fanout(d, %{"ev" => "inputs_recovered", "resent" => length(inflight), "delivered" => 0, "how" => "unacked", "reason" => "not acknowledged", "texts" => sample})
+    else
+      d
+    end
+  end
+
+  # Durable record of the prompt (message_accepted carries no content); id is deterministic
+  # per turn and text so a re-emit after restart dedups in core.
+  def user_event(d, msg) do
+    text = Polianka.ContextRef.strip(msg_text(msg))
+    # H10: the command id keeps two identical texts sent in one turn as separate rows (a re-emit of the same command still dedups)
+    cid = if is_map(msg) and is_binary(msg["cmd_id"]), do: msg["cmd_id"], else: ""
+    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text, 0, cid]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
+    d = Map.put(d, :own_sent, Polianka.Tools.HumanInput.note_send(Map.get(d, :own_sent, []), text))
+    actor = if is_map(msg), do: msg["actor"]
+    # A turn Lili started stays hers: notices and steers injected later don't take it over.
+    turn_actor = if actor == "human" or Map.get(d, :turn_actor) == "human", do: "human", else: actor || "agent"
+    d = d |> Map.put(:turn_actor, turn_actor) |> bump_seq()
+    d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
+    ev = if actor, do: Map.put(ev, "actor", actor), else: ev
+    ev = if is_map(msg) and is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
+    Fanout.fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
+  end
+end
