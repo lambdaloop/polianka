@@ -7,7 +7,15 @@ defmodule Polianka.Watches.Watch do
   use GenServer, restart: :temporary
   alias Polianka.Watches.{Core, Step}
 
-  @vsn 2
+  @vsn 3
+
+  # vsn 3: struct (vsn 2 was a plain map; `scope` and `good_scope` were set by the first probe)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:w, :hub, :cfg]
+    defstruct [:w, :hub, :cfg, first: false, last: nil, probe: nil, waiters: [], tref: nil, scope: nil, good_scope: nil]
+  end
+
   # a runtime that does not answer in time keeps the last good owner scope for this long (Lili 02:52Z)
   @scope_reuse_ms 10 * 60 * 1000
 
@@ -15,14 +23,17 @@ defmodule Polianka.Watches.Watch do
 
   @impl true
   def init(opts) do
-    st = %{w: opts[:w], hub: opts[:hub], cfg: opts[:cfg], first: Keyword.get(opts, :first_check, false), last: nil, probe: nil, waiters: [], tref: nil}
+    st = %State{w: opts[:w], hub: opts[:hub], cfg: opts[:cfg], first: Keyword.get(opts, :first_check, false)}
     {:ok, if(st.first, do: st, else: schedule(st))}
   end
 
   defp now(st), do: st.cfg.now.()
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{first: false, last: nil, probe: nil, waiters: [], tref: nil}, st)}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   # the Hub is addressed by name (it may restart); a slow or restarting Hub must not kill the watch
   defp hub_call(st, msg, default) do
