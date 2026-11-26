@@ -13,12 +13,9 @@
     file: "/tmp/pe-beam-2940226/cap_root_1795656087608748588_79362_271879397/root.json",
     label: "cap-root-79874"
   },
-  q: %Polianka.Root.MgrQueue{
-    group_wait_ms: 60000,
-    redeliver_ms: 300000,
-    pending: [],
-    inflight: []
-  },
+  # the release that captured this state still had :redeliver_ms (dropped by the command log); a live
+  # struct keeps the stale key after a reload, so it is put back here
+  q: Map.put(%Polianka.Root.MgrQueue{group_wait_ms: 60000, pending: [], inflight: []}, :redeliver_ms, 300000),
   wakes: [],
   obl: %{"msgs" => [], "needs" => %{}, "nudged" => %{}, "waits" => %{}},
   ledger: [],
