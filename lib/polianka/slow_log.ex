@@ -11,7 +11,7 @@ defmodule Polianka.SlowLog do
   | `[:polianka, :turn_call]` (Session.Server calls on the turn path) | `ms` | 1 s |
   | `[:polianka, :edge, :runtime, :msg, :stop]` (every Edge.Runtime callback, tagged `call:cmd/spawn`) | `duration` | 1 s |
   | `[:polianka, :root, :call]` (Root.Server sweep and root view build, tagged `call`) | `ms` | 100 ms |
-  | `[:polianka, :topic, :rows]` (Topic.Server `{:rows, _}` handle_call) | `ms` | 50 ms |
+  | `[:polianka, :topic, :rows]` (a topic row read; reads are ETS lookups now, nothing in lib emits it) | `ms` | 50 ms |
   | `[:polianka, :page_read, :stop]` (`Pages.read` / `Data.read` spans) | `duration` | 200 ms |
   | `[:phoenix, :live_view, :mount, :stop]` | `duration` | 200 ms |
   | `[:phoenix, :live_view, :handle_event, :stop]` | `duration` | 200 ms |
