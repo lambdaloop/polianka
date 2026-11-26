@@ -34,6 +34,7 @@ defmodule Polianka.Topic.TableSyncTest do
     on = "t_ts_on_#{System.unique_integer([:positive])}"
     off = "t_ts_off_#{System.unique_integer([:positive])}"
     :ok = Flags.set(:read_tables, on, true, store)
+    :ok = Flags.set(:read_tables, off, false, store)
     feed(store, on)
     feed(store, off)
     {:ok, _} = Topic.ensure_started(on)
@@ -76,6 +77,6 @@ defmodule Polianka.Topic.TableSyncTest do
     end)
 
     assert_receive {:folded, seq, tables, keys}, 2_000
-    assert is_integer(seq) and is_list(tables) and (keys == :many or is_list(keys))
+    assert is_integer(seq) and (tables == :all or is_list(tables)) and (keys == :many or is_list(keys))
   end
 end

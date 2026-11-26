@@ -25,10 +25,8 @@ defmodule PoliankaWeb.FoldedTest do
     Tables.ensure(tid)
     Tables.rebuild(tid, [], 1)
 
-    if on? do
-      :ok = Flags.set(:read_tables, tid, true, store)
-      :ok = Flags.set(:ets_reads, tid, true, store)
-    end
+    :ok = Flags.set(:read_tables, tid, on?, store)
+    :ok = Flags.set(:ets_reads, tid, on?, store)
 
     tid
   end

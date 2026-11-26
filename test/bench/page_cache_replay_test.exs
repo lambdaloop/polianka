@@ -8,7 +8,7 @@ defmodule Polianka.PageCacheReplayTest do
   use ExUnit.Case, async: false
 
   alias Polianka.{EventStore, Flags, ReadTiming, Topic}
-  alias Polianka.Topic.Tables
+  alias Polianka.Topic.{Tables, TableSync}
   alias PoliankaWeb.Fixtures
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.{Jobs, Timeline}
@@ -56,6 +56,8 @@ defmodule Polianka.PageCacheReplayTest do
         :ok = Flags.set(:read_tables, tid, true, name)
         :ok = Flags.set(:ets_reads, tid, true, name)
         {t_start, _} = :timer.tc(fn -> {:ok, _} = Topic.ensure_started(tid); {:ok, _} = Topic.projection_state(tid) end)
+        {:ok, proj} = Topic.projection_state(tid)
+        mism = for t <- Polianka.Projection.Schema.tables(), r = TableSync.parity(tid, proj, t), r not in [:ok, :skip], do: {t, r}
         sessions = Tables.rows(tid, "sessions") |> then(fn {:ok, r} -> r; r -> r end) |> List.wrap()
         root = Enum.find(sessions, &(&1["is_root"] in [1, true])) || List.first(sessions) || %{}
         nid = root["id"]
@@ -65,13 +67,22 @@ defmodule Polianka.PageCacheReplayTest do
         keys = Map.put(keys, "map", measure(tid, nid))
         :ok = Flags.set(:ets_reads, tid, true, name)
 
-        %{topic: tid, events: last, sessions: length(sessions), replay_ms: t_start / 1000, keys: keys}
+        %{
+          topic: tid,
+          parity_mismatches: length(mism),
+          mismatch: inspect(mism, limit: 5),
+          events: last,
+          sessions: length(sessions),
+          replay_ms: t_start / 1000,
+          keys: keys
+        }
       end
 
     path = Path.join(System.get_env("PAGE_CACHE_OUT") || dir, "page_cache_replay.json")
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, JSON.encode!(out))
     assert out != []
+    assert Enum.all?(out, &(&1.parity_mismatches == 0)), inspect(Enum.map(out, & &1.mismatch))
   end
 
   defp measure(tid, nid) do
