@@ -12,7 +12,13 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   def sync_rpc_result(r, req, ctx \\ %{})
 
   # TS get_state / get_session_stats / get_messages, from the session's info and jcode history
-  def sync_rpc_result(%{"type" => "get_state"}, _req, ctx) do
+  def sync_rpc_result(%{"type" => "get_state"}, _req, ctx), do: state_reply(ctx)
+  def sync_rpc_result(%{"type" => "get_session_stats"}, _req, ctx), do: stats_reply(ctx)
+  def sync_rpc_result(%{"type" => "get_messages"}, req, _ctx), do: messages_reply(req)
+
+  def sync_rpc_result(r, req, ctx), do: sync_more(r, req, ctx)
+
+  defp state_reply(ctx) do
     i = info_of(ctx)
 
     ok(%{
@@ -31,7 +37,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
     })
   end
 
-  def sync_rpc_result(%{"type" => "get_session_stats"}, _req, ctx) do
+  defp stats_reply(ctx) do
     i = info_of(ctx)
 
     ok(%{
@@ -42,7 +48,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
     })
   end
 
-  def sync_rpc_result(%{"type" => "get_messages"}, req, _ctx) do
+  defp messages_reply(req) do
     case req.(%{req: "get_history"}) do
       {:ok, %{"messages" => ms}} -> ok(%{"messages" => ms})
       {:ok, ms} when is_list(ms) -> ok(%{"messages" => ms})
@@ -50,8 +56,6 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
       {:error, e} -> err("get_messages: #{inspect(e)}")
     end
   end
-
-  def sync_rpc_result(r, req, ctx), do: sync_more(r, req, ctx)
 
   # clear_queue: the queued follow-ups (session server) and jcode's pending soft interrupts
   defp sync_more(%{"type" => "clear_queue"}, req, ctx) do
@@ -213,8 +217,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   def resolve_short(pair, _req), do: {:ok, pair}
 
   @doc false
-  # moved unchanged from the runtime; the split is planned with the TS retirement cleanup
-  # credo:disable-for-next-line
+  # moved unchanged from the runtime
   def rpc_requests(r) do
     level =
       case r["level"] || r["thinking"] do
@@ -223,47 +226,41 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         l -> l
       end
 
-    case r["type"] do
-      # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
-      "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" ->
-        [{:steer, r["message"]}]
-
-      t when t in ["prompt", nil] ->
-        [{:send, r["message"]}]
-
-      # After turn: waits for the running turn to end (the session server holds it)
-      "follow_up" ->
-        [{:follow_up, r["message"]}]
-
-      "steer" ->
-        [{:steer, r["message"]}]
-
-      "compact" ->
-        [{:request, %{req: "compact"}}]
-
-      "abort" ->
-        if(r["send_now"] == true,
-          do: [:send_now],
-          else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}]
-        )
-
-      "set_thinking_level" ->
-        if(level,
-          do: [{:request, %{req: "set_reasoning_effort", effort: level}}],
-          else: [{:error, "set_thinking_level: no level"}]
-        )
-
-      "set_model" ->
-        model = if(is_binary(r["modelId"]), do: H.model_spec(r["provider"], r["modelId"]), else: r["model"])
-
-        [{:request, %{req: "set_model", model: model}}] ++
-          if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
-
-      "get_available_models" ->
-        [{:error, "get_available_models needs a session that answers requests"}]
-
-      t ->
-        [{:error, "unknown rpc type #{inspect(t)}"}]
-    end
+    rpc_for_type(r["type"], r, level)
   end
+
+  # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
+  defp rpc_for_type("prompt", %{"streamingBehavior" => "steer"} = r, _level), do: [{:steer, r["message"]}]
+  defp rpc_for_type(t, r, _level) when t in ["prompt", nil], do: [{:send, r["message"]}]
+
+  # After turn: waits for the running turn to end (the session server holds it)
+  defp rpc_for_type("follow_up", r, _level), do: [{:follow_up, r["message"]}]
+  defp rpc_for_type("steer", r, _level), do: [{:steer, r["message"]}]
+  defp rpc_for_type("compact", _r, _level), do: [{:request, %{req: "compact"}}]
+
+  defp rpc_for_type("abort", r, _level) do
+    if(r["send_now"] == true,
+      do: [:send_now],
+      else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}]
+    )
+  end
+
+  defp rpc_for_type("set_thinking_level", _r, level) do
+    if(level,
+      do: [{:request, %{req: "set_reasoning_effort", effort: level}}],
+      else: [{:error, "set_thinking_level: no level"}]
+    )
+  end
+
+  defp rpc_for_type("set_model", r, level) do
+    model = if(is_binary(r["modelId"]), do: H.model_spec(r["provider"], r["modelId"]), else: r["model"])
+
+    [{:request, %{req: "set_model", model: model}}] ++
+      if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
+  end
+
+  defp rpc_for_type("get_available_models", _r, _level),
+    do: [{:error, "get_available_models needs a session that answers requests"}]
+
+  defp rpc_for_type(t, _r, _level), do: [{:error, "unknown rpc type #{inspect(t)}"}]
 end

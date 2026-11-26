@@ -69,24 +69,8 @@ defmodule Polianka.Edge.TopicEdge.Infos do
 
   defp do_info_2(msg, st), do: do_info_2_2(msg, st)
 
-  defp do_info_2_2({:restart_hosts, topic}, st),
-    do:
-      {:noreply,
-       Enum.find_value(
-         Map.values(trows(st)),
-         st,
-         &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live &&
-             Roots.ensure_hosts(st, &1))
-       )}
-
-  defp do_info_2_2({:restart_root, topic}, st),
-    do:
-      {:noreply,
-       Enum.find_value(
-         Map.values(trows(st)),
-         st,
-         &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1))
-       )}
+  defp do_info_2_2({:restart_hosts, topic}, st), do: {:noreply, restart_hosts(st, topic)}
+  defp do_info_2_2({:restart_root, topic}, st), do: {:noreply, restart_root(st, topic)}
 
   defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Restarts.access_restart(st, sid)}
   defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, Sessions.boundary_hit(st, sid)}
@@ -104,19 +88,38 @@ defmodule Polianka.Edge.TopicEdge.Infos do
     {:noreply, rearm_stale(st)}
   end
 
-  defp do_info_2_2({:resume_closed, sid}, st) do
+  defp do_info_2_2({:resume_closed, sid}, st), do: {:noreply, resume_closed(st, sid)}
+
+  defp do_info_2_2(msg, st), do: do_info_3(msg, st)
+
+  defp restart_hosts(st, topic) do
+    Enum.find_value(
+      Map.values(trows(st)),
+      st,
+      &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live &&
+          Roots.ensure_hosts(st, &1))
+    )
+  end
+
+  defp restart_root(st, topic) do
+    Enum.find_value(
+      Map.values(trows(st)),
+      st,
+      &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1))
+    )
+  end
+
+  defp resume_closed(st, sid) do
     case row(st, sid) do
       %{"status" => "paused", "status_reason" => "manager_close"} = s ->
         Logger.info("edge runtime: #{sid} resumes (its manager reopened)")
         {_, st} = Sessions.do_resume(sid, s, st)
-        {:noreply, st}
+        st
 
       _ ->
-        {:noreply, st}
+        st
     end
   end
-
-  defp do_info_2_2(msg, st), do: do_info_3(msg, st)
 
   defp do_info_3({:root_looks, looks}, st), do: {:noreply, Roots.apply_root_looks(st, looks)}
   defp do_info_3({:rehome_looks, looks}, st), do: {:noreply, Restarts.apply_rehome_looks(st, looks)}

@@ -44,8 +44,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         if Stale.turns_idle?(st, sid) do
           Stale.close_session(st, sid)
         else
-          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
-          st
+          recheck_access_restart(st, sid)
         end
 
       %{"access_pending_restart" => true, "restart_reason" => r, "status" => s0} = s
@@ -54,8 +53,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
           Stale.stale_restart(st, sid, s)
         else
           # a turn, ask, background task, child or swarm helper runs on the run: check again later
-          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
-          st
+          recheck_access_restart(st, sid)
         end
 
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
@@ -65,18 +63,27 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
       # the relaunch did not happen (session gone meanwhile): release what was held for it
       s when is_map(s) ->
-        Logger.info(
-          "edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})"
-        )
-
-        if s["role"] in ["manager", "root"], do: Stale.hold_actions(s["topic"], false)
-        # never drop a grant notice: release what was parked (the session queues it until it is up)
-        st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
-        Parked.release_ready(st, sid)
+        access_restart_skipped(st, sid, s)
 
       _ ->
         st
     end
+  end
+
+  defp recheck_access_restart(st, sid) do
+    Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+    st
+  end
+
+  defp access_restart_skipped(st, sid, s) do
+    Logger.info(
+      "edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})"
+    )
+
+    if s["role"] in ["manager", "root"], do: Stale.hold_actions(s["topic"], false)
+    # never drop a grant notice: release what was parked (the session queues it until it is up)
+    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
+    Parked.release_ready(st, sid)
   end
 
   # off the runtime: the new options, then the old daemon stopped (and reaped when it was its own)
@@ -229,17 +236,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     me = self()
     stale = st.o[:stale_fun] || (&H.stale_sandbox/1)
     build = st.o[:respec_opts] || (&Launch.session_opts(st, &1))
-    now = System.monotonic_time(:millisecond)
-    seen = st.respec.seen
-    every = st.o[:respec_every_ms] || 600_000
-    # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
-    cands =
-      for s <- Map.values(trows(st)),
-          s["status"] == "live",
-          s["role"] not in ["manager", "root"],
-          s["access_pending_restart"] != true,
-          (t = Map.get(seen, s["id"])) == nil or now - t > every,
-          do: s
+    cands = respec_candidates(st)
 
     ref = make_ref()
     st = if cands != [] and st.respec.busy == nil, do: put_in(st.respec.busy, ref), else: st
@@ -247,20 +244,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     if cands != [] and st.respec.busy == ref do
       Runtime.run(st, fn ->
         try do
-          for s <- cands do
-            opts = Polianka.Safe.run(:respec_build, fn -> build.(s) end, nil)
-
-            if opts && own_daemon?(st, s, opts) do
-              why =
-                try do
-                  stale.(Keyword.put(opts, :respec, true))
-                catch
-                  _, _ -> nil
-                end
-
-              if why, do: send(me, {:respec_stale, s["id"], why})
-            end
-          end
+          for s <- cands, do: respec_check(st, s, build, stale, me)
         after
           send(me, {:respec_done, ref})
         end
@@ -268,6 +252,35 @@ defmodule Polianka.Edge.Runtime.Restarts do
     end
 
     st
+  end
+
+  # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
+  defp respec_candidates(st) do
+    now = System.monotonic_time(:millisecond)
+    seen = st.respec.seen
+    every = st.o[:respec_every_ms] || 600_000
+
+    for s <- Map.values(trows(st)),
+        s["status"] == "live",
+        s["role"] not in ["manager", "root"],
+        s["access_pending_restart"] != true,
+        (t = Map.get(seen, s["id"])) == nil or now - t > every,
+        do: s
+  end
+
+  defp respec_check(st, s, build, stale, me) do
+    opts = Polianka.Safe.run(:respec_build, fn -> build.(s) end, nil)
+
+    if opts && own_daemon?(st, s, opts) do
+      why =
+        try do
+          stale.(Keyword.put(opts, :respec, true))
+        catch
+          _, _ -> nil
+        end
+
+      if why, do: send(me, {:respec_stale, s["id"], why})
+    end
   end
 
   # A foreign process (e.g. a TUI-spawned "replacement" server) listening on a live session's main
@@ -356,11 +369,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     yes? = opt in ~w(approve approved allow yes grant ok resume retry restart)
     c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
 
-    if kind == :access,
-      do:
-        Logger.info(
-          "edge runtime: access answer #{ask["id"]} for #{sid}: #{opt} (op #{inspect(get_in(ask, ["access", "op"]))})"
-        )
+    log_access_answer(kind, ask, sid, opt)
 
     cond do
       row(st, sid) == nil ->
@@ -371,43 +380,56 @@ defmodule Polianka.Edge.Runtime.Restarts do
       kind == :hold ->
         hold_for_restart(st, sid, ans["text"])
 
-      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "project_roots" ->
-        roots_answered(st, sid, ask, ans, yes?)
-
-      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "topic_grant" ->
-        topic_grant_answered(st, sid, ask, ans, yes?)
-
-      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
-        access_request_answered(st, sid, ask, ans, c)
-
-      # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
-      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "start" ->
-        st
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] in ~w(project_roots topic_grant request start) ->
+        access_op_answered(ask["access"]["op"], st, sid, ask, ans, c, yes?)
 
       kind == :access and yes? and is_map(ask["access"]) ->
-        {_, st} =
-          Commands.run(
-            "set_access",
-            Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}),
-            st
-          )
-
-        st
+        internal_set_access(st, c, sid, ask["access"])
 
       kind in [:recovery, :sandbox] and yes? and not Roots.live?(st, sid) ->
         {_, st} = Commands.run("resume", c, st)
         st
 
       Roots.live?(st, sid) ->
-        m = Runtime.mod(st)
-        text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
-        Answers.deliver(st, sid, fn -> m.send_message(sid, text) end)
-        st
+        deliver_answer(st, sid, ask, ans)
 
       true ->
         st
     end
   end
+
+  defp internal_set_access(st, c, sid, access) do
+    {_, st} =
+      Commands.run(
+        "set_access",
+        Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => access}}),
+        st
+      )
+
+    st
+  end
+
+  defp deliver_answer(st, sid, ask, ans) do
+    m = Runtime.mod(st)
+    text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
+    Answers.deliver(st, sid, fn -> m.send_message(sid, text) end)
+    st
+  end
+
+  defp log_access_answer(:access, ask, sid, opt) do
+    Logger.info(
+      "edge runtime: access answer #{ask["id"]} for #{sid}: #{opt} (op #{inspect(get_in(ask, ["access", "op"]))})"
+    )
+  end
+
+  defp log_access_answer(_kind, _ask, _sid, _opt), do: nil
+
+  defp access_op_answered("project_roots", st, sid, ask, ans, _c, yes?), do: roots_answered(st, sid, ask, ans, yes?)
+  defp access_op_answered("topic_grant", st, sid, ask, ans, _c, yes?), do: topic_grant_answered(st, sid, ask, ans, yes?)
+  defp access_op_answered("request", st, sid, ask, ans, c, _yes?), do: access_request_answered(st, sid, ask, ans, c)
+
+  # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
+  defp access_op_answered("start", st, _sid, _ask, _ans, _c, _yes?), do: st
 
   # Rule 3: Lili's first Start card of a topic carries the bounds it proposed; saved once as the
   # topic's project roots (as if she approved them in settings) while the topic has none
@@ -460,36 +482,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         st
 
       yes? and human? ->
-        cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
-        at = DateTime.utc_now() |> DateTime.to_iso8601()
-
-        list =
-          Enum.reduce(paths, cur, fn p, acc ->
-            case Polianka.ProjectRoots.add(acc, p, at) do
-              {:ok, l} -> l
-              _ -> acc
-            end
-          end)
-
-        {res, st} =
-          Commands.run(
-            "topic_settings",
-            %{
-              "topic" => topic,
-              "actor" => "human",
-              "via" => ans["via"] || "web",
-              "args" => %{"patch" => %{"project_roots" => list}}
-            },
-            st
-          )
-
-        line =
-          if res["accepted"] == true,
-            do: "Lili approved project roots: #{Enum.join(paths, ", ")}.",
-            else: "Saving the approved project roots failed: #{inspect(res)}"
-
-        Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
-        st
+        approve_roots(st, sid, topic, paths, ans)
 
       yes? ->
         Logger.warning("edge runtime: project roots card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored")
@@ -525,37 +518,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         st
 
       yes? and human? ->
-        scope = %{"access" => proposed, "ask" => ask["id"], "topic" => topic}
-
-        {res, st} =
-          Commands.run(
-            "grant",
-            %{
-              "topic" => topic,
-              "session" => sid,
-              "actor" => "human",
-              "args" => %{
-                "op" => "create",
-                "class" => Polianka.TopicAccess.class(),
-                "scope" => scope,
-                "via" => ans["via"] || "web",
-                "when" => "topic",
-                "note" => Enum.join(lines, ", ")
-              }
-            },
-            st
-          )
-
-        ok? = is_binary(res["grant"])
-
-        line =
-          if ok?,
-            do:
-              "Lili allowed topic-wide access (#{Enum.join(lines, ", ")}). Your manager may now approve session requests inside it; sessions get nothing automatically. Upload, publish and data_delete still need one card per action.",
-            else: "Saving the topic access grant failed: #{inspect(res)}"
-
-        Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
-        st
+        approve_topic_grant(st, sid, topic, ask, ans, proposed, lines)
 
       yes? ->
         Logger.warning("edge runtime: topic access card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored")
@@ -571,6 +534,73 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
         st
     end
+  end
+
+  defp approve_roots(st, sid, topic, paths, ans) do
+    cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
+    at = DateTime.utc_now() |> DateTime.to_iso8601()
+
+    list =
+      Enum.reduce(paths, cur, fn p, acc ->
+        case Polianka.ProjectRoots.add(acc, p, at) do
+          {:ok, l} -> l
+          _ -> acc
+        end
+      end)
+
+    {res, st} =
+      Commands.run(
+        "topic_settings",
+        %{
+          "topic" => topic,
+          "actor" => "human",
+          "via" => ans["via"] || "web",
+          "args" => %{"patch" => %{"project_roots" => list}}
+        },
+        st
+      )
+
+    line =
+      if res["accepted"] == true,
+        do: "Lili approved project roots: #{Enum.join(paths, ", ")}.",
+        else: "Saving the approved project roots failed: #{inspect(res)}"
+
+    Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
+    st
+  end
+
+  defp approve_topic_grant(st, sid, topic, ask, ans, proposed, lines) do
+    scope = %{"access" => proposed, "ask" => ask["id"], "topic" => topic}
+
+    {res, st} =
+      Commands.run(
+        "grant",
+        %{
+          "topic" => topic,
+          "session" => sid,
+          "actor" => "human",
+          "args" => %{
+            "op" => "create",
+            "class" => Polianka.TopicAccess.class(),
+            "scope" => scope,
+            "via" => ans["via"] || "web",
+            "when" => "topic",
+            "note" => Enum.join(lines, ", ")
+          }
+        },
+        st
+      )
+
+    ok? = is_binary(res["grant"])
+
+    line =
+      if ok?,
+        do:
+          "Lili allowed topic-wide access (#{Enum.join(lines, ", ")}). Your manager may now approve session requests inside it; sessions get nothing automatically. Upload, publish and data_delete still need one card per action.",
+        else: "Saving the topic access grant failed: #{inspect(res)}"
+
+    Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
+    st
   end
 
   # hub_access_request card (accessrt.ts onAnswer): allow applies the proposed (or edited) access,

@@ -109,33 +109,10 @@ defmodule Polianka.Edge.Runtime.Prompts do
   def task_md(name, spawn, opts \\ []) do
     spawn = if is_map(spawn), do: spawn, else: %{}
     scratch = opts[:scratch] || "dev/sessions/#{name}"
-    str = fn v -> if is_binary(v), do: v, else: JSON.encode!(v) end
-
-    done =
-      case spawn["done_when"] do
-        l when is_list(l) and l != [] -> ["## Done when" | Enum.map(l, &"- #{str.(&1)}")] |> Enum.join("\n")
-        v when v in [nil, "", []] -> nil
-        v -> "## Done when\n" <> str.(v)
-      end
-
-    dnt =
-      if opts[:role] == "reviewer",
-        do:
-          "## do_not_trust\n" <>
-            ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
-               "The reviewed work's own report, captions and claims: check the artifacts yourself.")
-
-    wt =
-      cond do
-        is_binary(opts[:branch]) and is_binary(opts[:cwd]) ->
-          "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`, a tree of the repo `#{opts[:repo] || "?"}`: edit, test and commit there (do not create another worktree)."
-
-        is_binary(opts[:repo]) and is_binary(opts[:cwd]) ->
-          "## Checkout\nNo checkout: this session has no worktree and edits nothing in the repo. Its folder is `#{opts[:cwd]}` (write your files there); the repo `#{opts[:repo]}` is read only."
-
-        true ->
-          nil
-      end
+    str = &card_str/1
+    done = card_done_when(spawn["done_when"], str)
+    dnt = card_do_not_trust(spawn, opts[:role], str)
+    wt = card_worktree(opts)
 
     ledger = if opts[:ledger] not in [nil, ""], do: "## Relevant ledger entries\n" <> opts[:ledger]
 
@@ -153,6 +130,36 @@ defmodule Polianka.Edge.Runtime.Prompts do
     |> Enum.filter(&is_binary/1)
     |> Enum.join("\n\n")
     |> Kernel.<>("\n")
+  end
+
+  defp card_str(v) when is_binary(v), do: v
+  defp card_str(v), do: JSON.encode!(v)
+
+  defp card_done_when(l, str) when is_list(l) and l != [],
+    do: ["## Done when" | Enum.map(l, &"- #{str.(&1)}")] |> Enum.join("\n")
+
+  defp card_done_when(v, _str) when v in [nil, "", []], do: nil
+  defp card_done_when(v, str), do: "## Done when\n" <> str.(v)
+
+  defp card_do_not_trust(spawn, "reviewer", str) do
+    "## do_not_trust\n" <>
+      ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
+         "The reviewed work's own report, captions and claims: check the artifacts yourself.")
+  end
+
+  defp card_do_not_trust(_spawn, _role, _str), do: nil
+
+  defp card_worktree(opts) do
+    cond do
+      is_binary(opts[:branch]) and is_binary(opts[:cwd]) ->
+        "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`, a tree of the repo `#{opts[:repo] || "?"}`: edit, test and commit there (do not create another worktree)."
+
+      is_binary(opts[:repo]) and is_binary(opts[:cwd]) ->
+        "## Checkout\nNo checkout: this session has no worktree and edits nothing in the repo. Its folder is `#{opts[:cwd]}` (write your files there); the repo `#{opts[:repo]}` is read only."
+
+      true ->
+        nil
+    end
   end
 
   @doc """

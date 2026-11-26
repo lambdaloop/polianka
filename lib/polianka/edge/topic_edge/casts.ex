@@ -23,12 +23,10 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   end
 
   defp do_cast({:host_note, sid, text, wake?}, st) do
-    m = mod(st)
-
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do
       {:noreply, Sessions.hold_input(st, sid, text, true)}
     else
-      Host.host_note(st, m, sid, text, wake?)
+      Host.host_note(st, mod(st), sid, text, wake?)
     end
   end
 
@@ -46,24 +44,25 @@ defmodule Polianka.Edge.TopicEdge.Casts do
 
   defp do_cast({:review_settled, sid, outcome}, st), do: {:noreply, Roots.review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
-  defp do_cast({:turn_started, sid}, st) do
-    case row(st, sid) do
-      %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) ->
-        {:noreply, st}
-
-      %{"first_turn_at" => t} when is_binary(t) ->
-        {:noreply, update(st, sid, %{"in_turn" => true})}
-
-      %{} ->
-        {:noreply,
-         update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})}
-
-      _ ->
-        {:noreply, st}
-    end
-  end
+  defp do_cast({:turn_started, sid}, st), do: {:noreply, turn_started(st, sid)}
 
   defp do_cast(msg, st), do: do_cast_2(msg, st)
+
+  defp turn_started(st, sid) do
+    case row(st, sid) do
+      %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) ->
+        st
+
+      %{"first_turn_at" => t} when is_binary(t) ->
+        update(st, sid, %{"in_turn" => true})
+
+      %{} ->
+        update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})
+
+      _ ->
+        st
+    end
+  end
 
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
   defp do_cast_2({:turn_ended, sid}, st) do

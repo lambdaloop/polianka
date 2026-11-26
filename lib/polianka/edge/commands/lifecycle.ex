@@ -119,53 +119,59 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {ok(%{"session" => sid, "dup" => true}), st}
 
       true ->
-        # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
-        pick = blank_nil(c["thinking"]) || blank_nil(Models.spawn_effort_arg(c))
-
-        s =
-          %{
-            "id" => sid,
-            "topic" => c["topic"] || sid,
-            "role" => c["role"] || Runtime.child_role(c),
-            "name" => c["name"] || sid,
-            "parent" => c["parent"],
-            "spawn" => c["spawn"],
-            "model" => c["model"],
-            # the planned access (core SpawnPlan) shapes the child's sandbox; without it the child got code_rw only
-            "access" => c["access"],
-            "mode" => c["mode"],
-            # a folder topic's manager (Topic.Create via `polianka topic open`): its folder and slug
-            "cwd" => if(c["role"] in ["manager", "root"], do: c["cwd"]),
-            "slug" => if(c["role"] in ["manager", "root"], do: c["slug"]),
-            "status" => "starting",
-            "at" => now()
-          }
-          |> reject_nil()
-
-        # a spawn without a model or thinking runs the planned ones (parent's, else Lili's ~/.jcode/config.toml,
-        # else the home's), and they are SENT at start: before, the row showed the plan while jcode ran its
-        # seeded home default (opus, effort low)
-        s = Models.put_new_blank(s, "model", Models.planned_model(st, s))
-
-        case Models.spawn_effort(s, pick) do
-          {:error, e} ->
-            {err(e), st}
-
-          {:ok, s} ->
-            st = st |> Runtime.put(s) |> Roots.ensure_root(s) |> Restarts.save_first_bounds(s, c["bounds"])
-
-            if s["model"],
-              do:
-                Runtime.publish(
-                  st,
-                  s,
-                  "session.status",
-                  reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]})
-                )
-
-            {ok(%{"session" => sid}), Launch.launch(st, s, true)}
-        end
+        spawn_session(c, st, sid)
     end
+  end
+
+  defp spawn_session(c, st, sid) do
+    # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
+    pick = blank_nil(c["thinking"]) || blank_nil(Models.spawn_effort_arg(c))
+    s = spawn_row(c, sid)
+
+    # a spawn without a model or thinking runs the planned ones (parent's, else Lili's ~/.jcode/config.toml,
+    # else the home's), and they are SENT at start: before, the row showed the plan while jcode ran its
+    # seeded home default (opus, effort low)
+    s = Models.put_new_blank(s, "model", Models.planned_model(st, s))
+
+    case Models.spawn_effort(s, pick) do
+      {:error, e} ->
+        {err(e), st}
+
+      {:ok, s} ->
+        st = st |> Runtime.put(s) |> Roots.ensure_root(s) |> Restarts.save_first_bounds(s, c["bounds"])
+
+        if s["model"],
+          do:
+            Runtime.publish(
+              st,
+              s,
+              "session.status",
+              reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]})
+            )
+
+        {ok(%{"session" => sid}), Launch.launch(st, s, true)}
+    end
+  end
+
+  defp spawn_row(c, sid) do
+    %{
+      "id" => sid,
+      "topic" => c["topic"] || sid,
+      "role" => c["role"] || Runtime.child_role(c),
+      "name" => c["name"] || sid,
+      "parent" => c["parent"],
+      "spawn" => c["spawn"],
+      "model" => c["model"],
+      # the planned access (core SpawnPlan) shapes the child's sandbox; without it the child got code_rw only
+      "access" => c["access"],
+      "mode" => c["mode"],
+      # a folder topic's manager (Topic.Create via `polianka topic open`): its folder and slug
+      "cwd" => if(c["role"] in ["manager", "root"], do: c["cwd"]),
+      "slug" => if(c["role"] in ["manager", "root"], do: c["slug"]),
+      "status" => "starting",
+      "at" => now()
+    }
+    |> reject_nil()
   end
 
   # complete_session (TS children.ts complete, D53): `when` "after_turn" on a working session marks it
@@ -190,15 +196,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
             do: Sessions.complete_children(st, sid, when_, c),
             else: {[], st}
 
-        comp =
-          reject_nil(%{
-            "outcome" => a["outcome"] || c["outcome"],
-            "parent_completed" => a["parent_completed"],
-            "quiet" => c["quiet"],
-            "actor" => c["actor"],
-            "via" => c["via"],
-            "at" => now()
-          })
+        comp = completion_record(c, a)
 
         if op == "complete_session" and when_ == "after_turn" and s["status"] in @live do
           # the busy probe asks the session (up to 250 ms): off the topic edge, the command answers from its job
@@ -215,6 +213,17 @@ defmodule Polianka.Edge.Commands.Lifecycle do
           complete_apply(st, op, c, s, comp, done, false)
         end
     end
+  end
+
+  defp completion_record(c, a) do
+    reject_nil(%{
+      "outcome" => a["outcome"] || c["outcome"],
+      "parent_completed" => a["parent_completed"],
+      "quiet" => c["quiet"],
+      "actor" => c["actor"],
+      "via" => c["via"],
+      "at" => now()
+    })
   end
 
   # the busy probe of complete_session answered (Defer): a probe that failed counts as busy, like one that timed out
@@ -329,52 +338,49 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
       %{"status" => s0} = s when s0 in @live ->
         # still running yet ✔ in the core: record the reopen so the core clears complete
-        Runtime.publish(
-          st,
-          s,
-          "session.reopened",
-          reject_nil(%{
-            "actor" => c["actor"] || "human",
-            "via" => c["via"],
-            "prev_status" => s0,
-            "with_message" => text != nil
-          })
-        )
+        publish_reopened(st, s, c, s0, text)
 
         if text, do: Runtime.mod(st).send_message(sid, text)
         {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
 
       s ->
-        st = Runtime.update(st, sid, %{"completing" => nil, "stopped_by" => nil})
-
-        Runtime.publish(
-          st,
-          s,
-          "session.reopened",
-          reject_nil(%{
-            "actor" => c["actor"] || "human",
-            "via" => c["via"],
-            "prev_status" => s["status"],
-            "with_message" => text != nil
-          })
-        )
-
-        st = Notes.session_delta(st, s, "↺ #{s["name"] || sid} reopened")
-        # a stop still running off the runtime: the message goes out with the resume (stop_done/2)
-        stopping = row(st, sid)["stopping"] == true
-        {r, st} = Sessions.do_resume(sid, row(st, sid), st, if(stopping, do: List.wrap(text), else: []))
-
-        if text != nil and not stopping do
-          m = Runtime.mod(st)
-          deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
-
-          Runtime.run(st, fn ->
-            Sessions.wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text)
-          end)
-        end
-
-        {Map.put(r, "reopened", true), st}
+        reopen_stopped(st, s, c, sid, text)
     end
+  end
+
+  defp publish_reopened(st, s, c, prev_status, text) do
+    Runtime.publish(
+      st,
+      s,
+      "session.reopened",
+      reject_nil(%{
+        "actor" => c["actor"] || "human",
+        "via" => c["via"],
+        "prev_status" => prev_status,
+        "with_message" => text != nil
+      })
+    )
+  end
+
+  defp reopen_stopped(st, s, c, sid, text) do
+    st = Runtime.update(st, sid, %{"completing" => nil, "stopped_by" => nil})
+    publish_reopened(st, s, c, s["status"], text)
+
+    st = Notes.session_delta(st, s, "↺ #{s["name"] || sid} reopened")
+    # a stop still running off the runtime: the message goes out with the resume (stop_done/2)
+    stopping = row(st, sid)["stopping"] == true
+    {r, st} = Sessions.do_resume(sid, row(st, sid), st, if(stopping, do: List.wrap(text), else: []))
+
+    if text != nil and not stopping do
+      m = Runtime.mod(st)
+      deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
+
+      Runtime.run(st, fn ->
+        Sessions.wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text)
+      end)
+    end
+
+    {Map.put(r, "reopened", true), st}
   end
 
   # C51 (TS handoff.ts): Lili's handoff choice (web op handoff) and the session's hub_handoff note
@@ -463,38 +469,42 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {err("delegate: manager #{mgr["id"]} is #{mgr["status"]}"), st}
 
       true ->
-        text =
-          Prompts.delegate_text(%{
-            task: task,
-            mode: mode,
-            name: name,
-            model: blank_nil(a["model"]),
-            thinking: blank_nil(a["thinking"]),
-            via: c["via"]
-          })
-
-        cid = c["cmd_id"] || c["id"]
-
-        Runtime.publish(
-          st,
-          mgr,
-          "input.received",
-          reject_nil(%{
-            "node" => mgr["id"],
-            "kind" => "delegate",
-            "actor" => c["actor"],
-            "via" => c["via"],
-            "text_excerpt" => String.slice(task, 0, 2048),
-            "chars" => String.length(task),
-            "cmd_id" => cid,
-            "mode" => mode
-          })
-        )
-
-        {r, st} = Notes.with_notes(st, mgr["id"], %{"type" => "prompt", "message" => text})
-        Answers.deliver(st, mgr["id"], fn -> Rpc.rpc(st, mgr, r, cid, c["actor"] || "human") end)
-        {ok(%{"session" => mgr["id"], "mode" => mode}), st}
+        send_delegate(st, c, a, mgr, task, mode, name)
     end
+  end
+
+  defp send_delegate(st, c, a, mgr, task, mode, name) do
+    text =
+      Prompts.delegate_text(%{
+        task: task,
+        mode: mode,
+        name: name,
+        model: blank_nil(a["model"]),
+        thinking: blank_nil(a["thinking"]),
+        via: c["via"]
+      })
+
+    cid = c["cmd_id"] || c["id"]
+
+    Runtime.publish(
+      st,
+      mgr,
+      "input.received",
+      reject_nil(%{
+        "node" => mgr["id"],
+        "kind" => "delegate",
+        "actor" => c["actor"],
+        "via" => c["via"],
+        "text_excerpt" => String.slice(task, 0, 2048),
+        "chars" => String.length(task),
+        "cmd_id" => cid,
+        "mode" => mode
+      })
+    )
+
+    {r, st} = Notes.with_notes(st, mgr["id"], %{"type" => "prompt", "message" => text})
+    Answers.deliver(st, mgr["id"], fn -> Rpc.rpc(st, mgr, r, cid, c["actor"] || "human") end)
+    {ok(%{"session" => mgr["id"], "mode" => mode}), st}
   end
 
   # R39 (TS relaunch_root): Lili's Relaunch button. The manager restarts once its turn ends (or now
@@ -538,39 +548,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {ok(%{"dry_run" => true, "probed" => true, "current" => cur, "as_of" => st.builds_at, "sessions" => rows}), st}
 
       %{current: cur, rows: rows} ->
-        {st, out} =
-          Enum.reduce(rows, {st, []}, fn row, {acc_st, acc} ->
-            sid = row["session"]
-            s = row(acc_st, sid)
-
-            cond do
-              row["state"] != "stale" ->
-                {acc_st, [row | acc]}
-
-              s == nil or s["status"] not in @live ->
-                {acc_st, [Map.put(row, "action", "skipped: session not live") | acc]}
-
-              s["access_pending_restart"] == true and s["restart_reason"] == "stale_build" ->
-                # queued before, possibly by a runtime that has since restarted: make sure a waiter exists
-                waiting = MapSet.member?(Map.get(acc_st, :stale_waiters, MapSet.new()), sid)
-                acc_st = if waiting, do: acc_st, else: Sessions.restart_when_idle(acc_st, sid)
-                {acc_st, [Map.put(row, "action", "queued") | acc]}
-
-              s["access_pending_restart"] == true ->
-                {acc_st, [Map.put(row, "action", "skipped: restart already pending") | acc]}
-
-              true ->
-                acc_st =
-                  Runtime.update(acc_st, sid, %{
-                    "access_pending_restart" => true,
-                    "restart_reason" => "stale_build",
-                    "access_now" => nil,
-                    "access_boundary" => nil
-                  })
-
-                {Sessions.restart_when_idle(acc_st, sid), [Map.put(row, "action", "queued") | acc]}
-            end
-          end)
+        {st, out} = Enum.reduce(rows, {st, []}, &queue_stale_row/2)
 
         {ok(%{
            "dry_run" => false,
@@ -579,6 +557,39 @@ defmodule Polianka.Edge.Commands.Lifecycle do
            "as_of" => st.builds_at,
            "sessions" => Enum.reverse(out)
          }), st}
+    end
+  end
+
+  defp queue_stale_row(row, {acc_st, acc}) do
+    sid = row["session"]
+    s = row(acc_st, sid)
+
+    cond do
+      row["state"] != "stale" ->
+        {acc_st, [row | acc]}
+
+      s == nil or s["status"] not in @live ->
+        {acc_st, [Map.put(row, "action", "skipped: session not live") | acc]}
+
+      s["access_pending_restart"] == true and s["restart_reason"] == "stale_build" ->
+        # queued before, possibly by a runtime that has since restarted: make sure a waiter exists
+        waiting = MapSet.member?(Map.get(acc_st, :stale_waiters, MapSet.new()), sid)
+        acc_st = if waiting, do: acc_st, else: Sessions.restart_when_idle(acc_st, sid)
+        {acc_st, [Map.put(row, "action", "queued") | acc]}
+
+      s["access_pending_restart"] == true ->
+        {acc_st, [Map.put(row, "action", "skipped: restart already pending") | acc]}
+
+      true ->
+        acc_st =
+          Runtime.update(acc_st, sid, %{
+            "access_pending_restart" => true,
+            "restart_reason" => "stale_build",
+            "access_now" => nil,
+            "access_boundary" => nil
+          })
+
+        {Sessions.restart_when_idle(acc_st, sid), [Map.put(row, "action", "queued") | acc]}
     end
   end
 end

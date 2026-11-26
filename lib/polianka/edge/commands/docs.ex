@@ -148,48 +148,56 @@ defmodule Polianka.Edge.Commands.Docs do
             {err("refused: busy: the session is mid-turn; undo once the turn ends"), st}
 
           true ->
-            case (try do
-                    Polianka.Studio.Turns.undo(cwd, sid, force: a["force"] == true)
-                  rescue
-                    e -> {:error, "git_failed", Exception.message(e)}
-                  end) do
-              {:error, code, msg} ->
-                {err("#{if code == "not_found", do: "invalid_args", else: "refused"}: #{code}: #{msg}"), st}
-
-              {:ok, r} ->
-                by = c["actor"] || "human"
-                name = s["name"] || sid
-                nf = length(r["restored"])
-
-                Runtime.publish(st, s, "studio.turn", %{
-                  "op" => "undone",
-                  "node" => sid,
-                  "n" => r["n"],
-                  "files" => r["files"],
-                  "restored" => r["restored"],
-                  "commits_kept" => r["commits_kept"],
-                  "by" => by,
-                  "via" => c["via"],
-                  "takeaway" => "#{name}: turn #{r["n"]} undone (#{nf} file(s))"
-                })
-
-                msg =
-                  "[polianka.studio_undo] Lili undid your turn #{r["n"]}: #{Enum.join(r["restored"], ", ")} #{if nf == 1, do: "is", else: "are"} back to the text before it." <>
-                    if(r["commits_kept"],
-                      do:
-                        " Your commit from that turn stays in history; the checkout now has the earlier text as uncommitted edits.",
-                      else: ""
-                    ) <> " Re-read before editing again."
-
-                m = Runtime.mod(st)
-                if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, msg) end)
-                {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
-            end
+            studio_undo_turn(c, st, s, sid, cwd, a)
         end
 
       _ ->
         {err("studio_undo: unknown session #{inspect(sid)}"), st}
     end
+  end
+
+  defp studio_undo_turn(c, st, s, sid, cwd, a) do
+    case (try do
+            Polianka.Studio.Turns.undo(cwd, sid, force: a["force"] == true)
+          rescue
+            e -> {:error, "git_failed", Exception.message(e)}
+          end) do
+      {:error, code, msg} ->
+        {err("#{if code == "not_found", do: "invalid_args", else: "refused"}: #{code}: #{msg}"), st}
+
+      {:ok, r} ->
+        studio_undone(c, st, s, sid, r)
+    end
+  end
+
+  defp studio_undone(c, st, s, sid, r) do
+    by = c["actor"] || "human"
+    name = s["name"] || sid
+    nf = length(r["restored"])
+
+    Runtime.publish(st, s, "studio.turn", %{
+      "op" => "undone",
+      "node" => sid,
+      "n" => r["n"],
+      "files" => r["files"],
+      "restored" => r["restored"],
+      "commits_kept" => r["commits_kept"],
+      "by" => by,
+      "via" => c["via"],
+      "takeaway" => "#{name}: turn #{r["n"]} undone (#{nf} file(s))"
+    })
+
+    msg =
+      "[polianka.studio_undo] Lili undid your turn #{r["n"]}: #{Enum.join(r["restored"], ", ")} #{if nf == 1, do: "is", else: "are"} back to the text before it." <>
+        if(r["commits_kept"],
+          do:
+            " Your commit from that turn stays in history; the checkout now has the earlier text as uncommitted edits.",
+          else: ""
+        ) <> " Re-read before editing again."
+
+    m = Runtime.mod(st)
+    if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, msg) end)
+    {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
   end
 
   # R8: web ledger edits (append / supersede / revert) become ledger.appended on the topic
@@ -198,34 +206,7 @@ defmodule Polianka.Edge.Commands.Docs do
     e = a["entry"] || %{}
     topic = c["topic"] || a["topic"] || (row(st, sid(c)) || %{})["topic"]
     by = reject_nil(%{"kind" => c["actor"] || "human", "via" => c["via"], "node" => c["node"]})
-    ts = System.os_time(:millisecond)
-
-    payload =
-      case {a["op"], e} do
-        {_, %{"kind" => "status"}} ->
-          %{
-            "kind" => "status",
-            "status" =>
-              reject_nil(%{"target" => e["target"], "op" => e["op"], "by" => by, "note" => e["note"], "ts" => ts})
-          }
-
-        {"revert", %{"id" => id}} ->
-          %{
-            "kind" => "status",
-            "status" => reject_nil(%{"target" => id, "op" => "revert", "by" => by, "note" => e["note"], "ts" => ts})
-          }
-
-        {op, %{"text" => t}} when op in ["append", "supersede", nil] and is_binary(t) ->
-          id = e["id"] || "L" <> Integer.to_string(ts, 36) <> Integer.to_string(:rand.uniform(1295), 36)
-
-          %{
-            "kind" => "entry",
-            "entry" => reject_nil(Map.merge(e, %{"id" => id, "type" => e["type"] || "note", "by" => by, "ts" => ts}))
-          }
-
-        _ ->
-          nil
-      end
+    payload = ledger_payload(a["op"], e, by, System.os_time(:millisecond))
 
     cond do
       not is_binary(topic) ->
@@ -238,6 +219,34 @@ defmodule Polianka.Edge.Commands.Docs do
         Runtime.publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
         st = Notes.ledger_delta(st, topic, c["node"], payload)
         {ok(%{"topic" => topic, "ledger" => payload}), st}
+    end
+  end
+
+  defp ledger_payload(op, e, by, ts) do
+    case {op, e} do
+      {_, %{"kind" => "status"}} ->
+        %{
+          "kind" => "status",
+          "status" =>
+            reject_nil(%{"target" => e["target"], "op" => e["op"], "by" => by, "note" => e["note"], "ts" => ts})
+        }
+
+      {"revert", %{"id" => id}} ->
+        %{
+          "kind" => "status",
+          "status" => reject_nil(%{"target" => id, "op" => "revert", "by" => by, "note" => e["note"], "ts" => ts})
+        }
+
+      {op, %{"text" => t}} when op in ["append", "supersede", nil] and is_binary(t) ->
+        id = e["id"] || "L" <> Integer.to_string(ts, 36) <> Integer.to_string(:rand.uniform(1295), 36)
+
+        %{
+          "kind" => "entry",
+          "entry" => reject_nil(Map.merge(e, %{"id" => id, "type" => e["type"] || "note", "by" => by, "ts" => ts}))
+        }
+
+      _ ->
+        nil
     end
   end
 
