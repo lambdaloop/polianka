@@ -24,6 +24,10 @@ defmodule PoliankaWeb.InboxLive do
 
   defp all_live?(socket), do: (t = socket.assigns[:tids]) != nil and t != [] and Enum.all?(t, &Folded.live?/1)
 
+  defp assigned(socket, ts, items, asks, snames) do
+    socket |> assign(tids: Enum.map(ts, &g(&1, :id))) |> assign(sections(items, Map.values(asks), snames))
+  end
+
   defp blank(v) when v in [nil, ""], do: nil
   defp blank(v), do: v
 
@@ -34,34 +38,43 @@ defmodule PoliankaWeb.InboxLive do
         ts = if t = socket.assigns.only, do: Enum.filter(ts, &(g(&1, :id) == t)), else: ts
         if connected?(socket), do: for(t <- ts, do: Pages.subscribe("topic:" <> g(t, :id)))
         names = Map.new(ts, &{g(&1, :id), g(&1, :title) || g(&1, :slug) || g(&1, :id)})
-        human = Human.all()
-
-        per =
-          Enum.map(ts, fn t ->
-            tid = g(t, :id)
-            items = Enum.map(rows(tid, "inbox_items"), &Map.put_new(&1, "topic", tid))
-            {items, Enum.map(rows(tid, "asks"), &Map.put_new(&1, "topic", tid)), rows(tid, "sessions")}
-          end)
-
-        asks = Map.new(Enum.flat_map(per, &elem(&1, 1)), &{&1["id"], &1})
-        snames = Map.new(Enum.flat_map(per, &elem(&1, 2)), &{&1["id"], &1["name"]})
-
-        items =
-          per
-          |> Enum.flat_map(&elem(&1, 0))
-          |> visible(human)
-          |> PoliankaWeb.TopicLive.Overview.latest_versions()
-          |> Enum.map(fn it ->
-            ask = if it["source_type"] in ["ask", "dialog"], do: asks[it["source_id"]]
-            it |> Map.put("topic_name", names[it["topic"]] || it["topic"]) |> Map.put("ask", ask)
-            |> Map.put("node_name", snames[it["node"]]) |> Map.put("type", card_type(it, ask))
-          end)
-
-        socket |> assign(tids: Enum.map(ts, &g(&1, :id))) |> assign(sections(items, Map.values(asks), snames))
+        build(socket, ts, names)
 
       {:error, why} ->
         assign(socket, sections([], [], %{}) |> Map.put(:load_error, Pages.format_err(why)))
     end
+  end
+
+  defp build(socket, ts, names) do
+    human = Human.all()
+
+    per =
+      Enum.map(ts, fn t ->
+        tid = g(t, :id)
+        items = Enum.map(rows(tid, "inbox_items"), &Map.put_new(&1, "topic", tid))
+        {items, Enum.map(rows(tid, "asks"), &Map.put_new(&1, "topic", tid)), rows(tid, "sessions")}
+      end)
+
+    asks = Map.new(Enum.flat_map(per, &elem(&1, 1)), &{&1["id"], &1})
+    snames = Map.new(Enum.flat_map(per, &elem(&1, 2)), &{&1["id"], &1["name"]})
+
+    items = per |> Enum.flat_map(&elem(&1, 0)) |> visible(human) |> decorate(asks, names, snames)
+
+    assigned(socket, ts, items, asks, snames)
+  end
+
+  defp decorate(items, asks, names, snames) do
+    items
+    |> PoliankaWeb.TopicLive.Overview.latest_versions()
+    |> Enum.map(fn it ->
+      ask = if it["source_type"] in ["ask", "dialog"], do: asks[it["source_id"]]
+
+      it
+      |> Map.put("topic_name", names[it["topic"]] || it["topic"])
+      |> Map.put("ask", ask)
+      |> Map.put("node_name", snames[it["node"]])
+      |> Map.put("type", card_type(it, ask))
+    end)
   end
 
   defp rows(tid, table) do
@@ -284,7 +297,9 @@ defmodule PoliankaWeb.InboxLive do
 
   # table-driven reload (flag :ets_reads): only when the changed tables feed an inbox row
   def handle_info({:folded, _seq, tables, _keys}, socket) do
-    if all_live?(socket) and Folded.touches?(tables, @folded_tables), do: {:noreply, load(socket)}, else: {:noreply, socket}
+    if all_live?(socket) and Folded.touches?(tables, @folded_tables),
+      do: {:noreply, load(socket)},
+      else: {:noreply, socket}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}

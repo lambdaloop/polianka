@@ -8,8 +8,19 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   lands. Until then (and when no model is available or the call fails) the page shows `first_sentence/1`.
   Retry ≤ 3 when the answer runs over 80 chars, then cut at a word with "…".
   """
+  import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias Polianka.Subcall
   alias Polianka.Subcall.Untrusted
+
+  @doc "Start a summary for each thinking entry that has none cached."
+  def ensure_all(entries) do
+    for e <- entries, to_string(g(e, :kind)) == "thinking" do
+      text = to_string(g(g(e, :body) || %{}, :text) || g(e, :text) || "")
+      if line(text) == nil, do: ensure(text, dom_key(text))
+    end
+
+    :ok
+  end
 
   @table :polianka_think_sum
   @max 80
