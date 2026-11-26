@@ -26,17 +26,27 @@ defmodule Polianka.Edge.Commands.Review do
 
   @doc "Reply of review_result."
   @spec result_reply(map, boolean) :: map
-  def result_reply(c, delivered?), do: %{"result" => get_in(c, ["args", "result"]), "fact" => get_in(c, ["args", "fact"]), "delivered" => delivered?}
+  def result_reply(c, delivered?),
+    do: %{"result" => get_in(c, ["args", "result"]), "fact" => get_in(c, ["args", "fact"]), "delivered" => delivered?}
 
   @doc "The result row a request_review names, or nil."
   @spec find_result([term], map) :: map | nil
-  def find_result(rows, c), do: Enum.find(rows, &(is_map(&1) and &1["id"] == ((c["args"] || %{})["result"] || c["result"])))
+  def find_result(rows, c),
+    do: Enum.find(rows, &(is_map(&1) and &1["id"] == ((c["args"] || %{})["result"] || c["result"])))
 
   @doc "Context the reviewer planner gets: the producer's model, name, mode and thinking."
   @spec context(map, map, map, [term], [term]) :: map
   def context(a, res, prod, cands, series) do
-    %{producer_model: prod["model"], producer_name: prod["name"] || res["node"], producer_mode: prod["mode"] || prod["role"],
-      thinking: prod["thinking"], model: a["model"], cands: cands, focus: a["focus"], series: series}
+    %{
+      producer_model: prod["model"],
+      producer_name: prod["name"] || res["node"],
+      producer_mode: prod["mode"] || prod["role"],
+      thinking: prod["thinking"],
+      model: a["model"],
+      cands: cands,
+      focus: a["focus"],
+      series: series
+    }
   end
 
   @doc "Request id: the command's own id, else the reviewer session id."
@@ -51,7 +61,15 @@ defmodule Polianka.Edge.Commands.Review do
   @doc "Spawn command for the reviewer session."
   @spec spawn_cmd(String.t(), String.t(), map, map | nil, String.t()) :: map
   def spawn_cmd(rsid, topic, spawn, root, model),
-    do: %{"session" => rsid, "topic" => topic, "role" => "reviewer", "name" => spawn["name"], "parent" => root && root["id"], "model" => model, "spawn" => spawn}
+    do: %{
+      "session" => rsid,
+      "topic" => topic,
+      "role" => "reviewer",
+      "name" => spawn["name"],
+      "parent" => root && root["id"],
+      "model" => model,
+      "spawn" => spawn
+    }
 
   @doc "Every op this family owns."
   @spec ops() :: [String.t()]
@@ -71,24 +89,43 @@ defmodule Polianka.Edge.Commands.Review do
     rows = Roots.results_of(st, topic)
     res = Review.find_result(rows, c)
     root = Roots.topic_root(st, topic)
+
     cond do
-      not is_binary(topic) -> {err("request_review: topic required"), st}
-      res == nil -> {err("unknown_result"), st}
+      not is_binary(topic) ->
+        {err("request_review: topic required"), st}
+
+      res == nil ->
+        {err("unknown_result"), st}
+
       true ->
         prod = row(st, res["node"]) || root || %{}
         ctx = Review.context(a, res, prod, st.o[:review_models] || [], Roots.series_of(rows, res))
+
         case Polianka.Review.Reviewer.request(res, ctx) do
-          {:error, e} -> {err(e), st}
+          {:error, e} ->
+            {err(e), st}
+
           {:ok, plan} ->
             rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
             sp = plan.spawn
             {rep, st} = Lifecycle.run("spawn", Review.spawn_cmd(rsid, topic, sp, root, plan.model), st)
+
             if rep["accepted"] do
               req_id = Review.request_id(c, rsid)
-              st = Runtime.update(st, rsid, %{"review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}})
+
+              st =
+                Runtime.update(st, rsid, %{
+                  "review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}
+                })
+
               reqs = Review.requests(res, plan.request, req_id, rsid, RootText.iso(now()))
-              Runtime.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated",
-                      %{"result" => res["id"], "patch" => %{"review_requests" => reqs}, "takeaway" => "review requested for #{res["id"]} (#{plan.model})"})
+
+              Runtime.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated", %{
+                "result" => res["id"],
+                "patch" => %{"review_requests" => reqs},
+                "takeaway" => "review requested for #{res["id"]} (#{plan.model})"
+              })
+
               {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
             else
               {rep, st}
@@ -101,9 +138,17 @@ defmodule Polianka.Edge.Commands.Review do
   defp do_review_result("review_result", c, st) do
     sent =
       case Review.delivery(c) do
-        {owner, text} -> Roots.live?(st, owner) and (Runtime.mod(st).send_message(owner, text); true)
-        nil -> false
+        {owner, text} ->
+          Roots.live?(st, owner) and
+            (
+              Runtime.mod(st).send_message(owner, text)
+              true
+            )
+
+        nil ->
+          false
       end
+
     {ok(Review.result_reply(c, sent)), st}
   end
 end

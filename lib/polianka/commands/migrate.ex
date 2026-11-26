@@ -20,8 +20,20 @@ defmodule Polianka.Commands.Migrate do
   end
 
   defp event("hub_command", id, topic, d) do
-    %{"id" => "mig-" <> id, "topic" => topic, "type" => "command.created", "node" => d["node"],
-      "payload" => %{"cmd_id" => id, "op" => d["op"], "target" => d["node"], "actor" => d["actor"], "via" => d["via"], "cmd" => d}}
+    %{
+      "id" => "mig-" <> id,
+      "topic" => topic,
+      "type" => "command.created",
+      "node" => d["node"],
+      "payload" => %{
+        "cmd_id" => id,
+        "op" => d["op"],
+        "target" => d["node"],
+        "actor" => d["actor"],
+        "via" => d["via"],
+        "cmd" => d
+      }
+    }
   end
 
   # an edge command goes to the hidden command topic of its edge, in the record shape CmdLog folds

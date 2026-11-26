@@ -16,12 +16,17 @@ defmodule Polianka.Root.Settle do
   @doc "Why a turn end is not final, or nil. Keys: finalReport, watches, asks, kids, replies, text (string or atom keys)."
   def waiting_why(s) do
     g = fn k -> s[k] || s[String.to_atom(k)] end
+
     if g.("finalReport") do
       nil
     else
       parts =
-        [cnt(g.("watches"), "a watch", "watches"), cnt(g.("asks"), "an ask", "asks"), cnt(g.("kids"), "a session", "sessions"),
-         if((g.("replies") || 0) > 0, do: "a reply")]
+        [
+          cnt(g.("watches"), "a watch", "watches"),
+          cnt(g.("asks"), "an ask", "asks"),
+          cnt(g.("kids"), "a session", "sessions"),
+          if((g.("replies") || 0) > 0, do: "a reply")
+        ]
         |> Enum.reject(&is_nil/1)
 
       parts = if parts == [] and says_waiting(g.("text")), do: ["a run"], else: parts
@@ -31,6 +36,7 @@ defmodule Polianka.Root.Settle do
 
   defp cnt(n, one, many) do
     n = n || 0
+
     cond do
       n <= 0 -> nil
       n == 1 -> one
@@ -69,7 +75,10 @@ defmodule Polianka.Root.Outstanding do
         if(agents != [], do: plural(length(agents), "sub-agent")),
         if(children != [], do: "child #{first3(children)}"),
         if(waiting != [], do: "waiting on #{first3(waiting)}"),
-        if(lost != [], do: "#{plural(length(lost), "background task")} lost with the host (#{lost |> Enum.take(3) |> Enum.join(", ")})"),
+        if(lost != [],
+          do:
+            "#{plural(length(lost), "background task")} lost with the host (#{lost |> Enum.take(3) |> Enum.join(", ")})"
+        ),
         if(intents != [], do: plural(length(intents), "in-flight side effect")),
         if(f["tool"] not in [nil, ""], do: "#{f["tool"]} in flight"),
         if(q > 0, do: plural(q, "queued delivery", "queued deliveries"))

@@ -7,11 +7,29 @@ defmodule Polianka.Upgrade.EventStoreStateTest do
   # a vsn 3 process state: the State struct with the flat backup_*, disk_* and segment_* keys
   defp v3_state do
     flat = %{
-      vsn: 3, name: :s, path: "/tmp/x.db", dir: "/tmp", segments_dir: "/tmp/seg", backups_dir: "/tmp/bk",
-      blobs_dir: "/tmp/blobs", stale_ms: 1, heartbeat_ms: 2, segment_ms: 3_000, disk_ms: 4_000, backup_hour: 5,
-      backup_hours: [1, 2], backup_day: {~D[2026-01-01], 3}, backup_retry: 2, df: &__MODULE__.df/1,
-      free_pct: %{pct: 40}, disk_task: nil, disk: :low, seg: %{last: 7, task: nil, waiters: [:w]},
-      backup: nil, phase: :ready, mode: :full
+      vsn: 3,
+      name: :s,
+      path: "/tmp/x.db",
+      dir: "/tmp",
+      segments_dir: "/tmp/seg",
+      backups_dir: "/tmp/bk",
+      blobs_dir: "/tmp/blobs",
+      stale_ms: 1,
+      heartbeat_ms: 2,
+      segment_ms: 3_000,
+      disk_ms: 4_000,
+      backup_hour: 5,
+      backup_hours: [1, 2],
+      backup_day: {~D[2026-01-01], 3},
+      backup_retry: 2,
+      df: &__MODULE__.df/1,
+      free_pct: %{pct: 40},
+      disk_task: nil,
+      disk: :low,
+      seg: %{last: 7, task: nil, waiters: [:w]},
+      backup: nil,
+      phase: :ready,
+      mode: :full
     }
 
     flat |> Map.put(:__struct__, State) |> Map.merge(%{pool: nil, db: nil})
@@ -34,9 +52,25 @@ defmodule Polianka.Upgrade.EventStoreStateTest do
 
   test "a vsn 2 plain map migrates to the nested struct with defaults" do
     old = %{
-      vsn: 2, name: :s, path: "/tmp/x.db", dir: "/tmp", phase: :ready, pending: [], fenced: false, stmts: %{},
-      queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok, seg: %{last: 0, task: nil, waiters: []},
-      backup: nil, backup_day: nil, pool: nil, db: nil
+      vsn: 2,
+      name: :s,
+      path: "/tmp/x.db",
+      dir: "/tmp",
+      phase: :ready,
+      pending: [],
+      fenced: false,
+      stmts: %{},
+      queue: [],
+      qn: 0,
+      flush: false,
+      seqs: %{},
+      mode: :ok,
+      disk: :ok,
+      seg: %{last: 0, task: nil, waiters: []},
+      backup: nil,
+      backup_day: nil,
+      pool: nil,
+      db: nil
     }
 
     st = Migrate.state(old)

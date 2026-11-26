@@ -18,7 +18,16 @@ defmodule Polianka.Edge.Node.LegacyRowsTest do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     tab = :"lr_test_#{System.unique_integer([:positive])}"
     {:ok, pid} = SessionTable.start_link(table: tab, db: db)
-    :ok = SessionTable.put(pid, %{"id" => "old", "topic" => "t", "status" => "stopped", "held" => ["x"], "after_restart" => ["y"]})
+
+    :ok =
+      SessionTable.put(pid, %{
+        "id" => "old",
+        "topic" => "t",
+        "status" => "stopped",
+        "held" => ["x"],
+        "after_restart" => ["y"]
+      })
+
     :ok = SessionTable.put(pid, %{"id" => "new", "topic" => "t", "status" => "live"})
     st = %{stab: tab, stab_pid: pid, inst: :no_such_inst, mirror: nil, o: %{}}
 

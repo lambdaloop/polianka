@@ -8,8 +8,13 @@ defmodule Polianka.Root.AuditWritersTest do
   # audit-MWTR593L-WVWOX: intent-phrasing-prompt (write jcode/**, commit) had ended, so it was not in
   # the live registry; its granted access from the topic's session row must still cover its edits
   test "an ended session's absolute write glob covers its edits" do
-    row = %{"id" => "s_01m8533xhybpv0145mmcatqsnq", "name" => "intent-phrasing-prompt", "cwd" => @repo,
-            "access" => %{"write" => [@repo <> "/**"], "commit" => true}}
+    row = %{
+      "id" => "s_01m8533xhybpv0145mmcatqsnq",
+      "name" => "intent-phrasing-prompt",
+      "cwd" => @repo,
+      "access" => %{"write" => [@repo <> "/**"], "commit" => true}
+    }
+
     roots = Polianka.Access.writable(Polianka.Access.of_row(row))
     w = AuditScan.writers([%{"id" => row["id"], "name" => row["name"], "roots" => roots}], @repo)
     assert AuditScan.unauthorized(@paths, w) == []

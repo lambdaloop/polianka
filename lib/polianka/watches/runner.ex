@@ -58,10 +58,37 @@ defmodule Polianka.Watches.Runner do
       end
 
       rcwd = real.(cwd) || cwd
-      argv = [Keyword.get(opts, :bwrap, "bwrap"), "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"]
+
+      argv = [
+        Keyword.get(opts, :bwrap, "bwrap"),
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev-bind",
+        "/dev",
+        "/dev",
+        "--tmpfs",
+        "/dev/shm",
+        "--proc",
+        "/proc"
+      ]
+
       argv = if rcwd == "/tmp" or String.starts_with?(rcwd, "/tmp/"), do: argv, else: argv ++ ["--tmpfs", "/tmp"]
       argv = if c = opts[:config_dir] && real.(opts[:config_dir]), do: argv ++ ["--tmpfs", c], else: argv
-      argv ++ ["--unshare-user", "--unshare-pid", "--share-net", "--die-with-parent", "--chdir", rcwd, "--", "bash", "-lc", cmd]
+
+      argv ++
+        [
+          "--unshare-user",
+          "--unshare-pid",
+          "--share-net",
+          "--die-with-parent",
+          "--chdir",
+          rcwd,
+          "--",
+          "bash",
+          "-lc",
+          cmd
+        ]
     end
   end
 

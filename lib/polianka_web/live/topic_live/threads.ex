@@ -22,7 +22,10 @@ defmodule PoliankaWeb.TopicLive.Threads do
   def preds(sessions, manager) do
     ss = Enum.sort_by(sessions, &(g(&1, :created_at) || ""))
     ids = MapSet.new(ss, &g(&1, :id))
-    by_name = ss |> Enum.reject(&(g(&1, :id) == manager)) |> Enum.map(&{key(&1), &1}) |> Enum.reject(&(elem(&1, 0) == ""))
+
+    by_name =
+      ss |> Enum.reject(&(g(&1, :id) == manager)) |> Enum.map(&{key(&1), &1}) |> Enum.reject(&(elem(&1, 0) == ""))
+
     n = max(length(by_name), 1)
 
     mentions =
@@ -47,8 +50,10 @@ defmodule PoliankaWeb.TopicLive.Threads do
     explicit = g(s, :thread)
 
     named =
-      is_binary(explicit) and explicit != "" &&
-        Enum.find_value(others, fn o -> if g(o, :id) == explicit or key(o) == String.downcase(explicit), do: g(o, :id) end)
+      (is_binary(explicit) and explicit != "") &&
+        Enum.find_value(others, fn o ->
+          if g(o, :id) == explicit or key(o) == String.downcase(explicit), do: g(o, :id)
+        end)
 
     cond do
       named ->
@@ -65,7 +70,10 @@ defmodule PoliankaWeb.TopicLive.Threads do
   defp by_prefix(others, k) do
     prefix =
       others
-      |> Enum.filter(fn o -> ko = key(o); ko != "" and (ko == k or String.starts_with?(k, ko <> "-")) end)
+      |> Enum.filter(fn o ->
+        ko = key(o)
+        ko != "" and (ko == k or String.starts_with?(k, ko <> "-"))
+      end)
       |> Enum.max_by(&String.length(key(&1)), fn -> nil end)
 
     prefix && g(prefix, :id)
@@ -77,8 +85,12 @@ defmodule PoliankaWeb.TopicLive.Threads do
     others
     |> Enum.flat_map(fn o ->
       case mentions[key(o)] do
-        {re, cnt} when cnt <= max(n * 0.15, 3) -> (k != key(o) and Regex.match?(re, t) && [{length(Regex.scan(re, t)), g(o, :created_at) || "", g(o, :id)}]) || []
-        _ -> []
+        {re, cnt} when cnt <= max(n * 0.15, 3) ->
+          ((k != key(o) and Regex.match?(re, t)) && [{length(Regex.scan(re, t)), g(o, :created_at) || "", g(o, :id)}]) ||
+            []
+
+        _ ->
+          []
       end
     end)
     |> Enum.max(fn -> nil end)
@@ -110,9 +122,23 @@ defmodule PoliankaWeb.TopicLive.Threads do
     |> Enum.map(fn {k, chains} ->
       ss = chains |> Enum.flat_map(&elem(&1, 1)) |> Enum.sort_by(at, :desc)
       ans = Enum.find_value(ss, &answer[g(&1, :id)])
-      {id, nm} = case k do {:chain, rid} -> {rid, name(by_id[rid])}; t -> {"theme:" <> t, t} end
-      %{id: id, name: nm, theme: not match?({:chain, _}, k), sessions: ss,
-        link: g(hd(ss), :id), at: at.(hd(ss)), answer: ans, state: state(ss)}
+
+      {id, nm} =
+        case k do
+          {:chain, rid} -> {rid, name(by_id[rid])}
+          t -> {"theme:" <> t, t}
+        end
+
+      %{
+        id: id,
+        name: nm,
+        theme: not match?({:chain, _}, k),
+        sessions: ss,
+        link: g(hd(ss), :id),
+        at: at.(hd(ss)),
+        answer: ans,
+        state: state(ss)
+      }
     end)
     |> Enum.sort_by(& &1.at, :desc)
   end
@@ -122,22 +148,38 @@ defmodule PoliankaWeb.TopicLive.Threads do
   ids from `fields.sessions`; `fields.match` a case-insensitive regex). Retired or superseded entries drop out.
   """
   def themes(ledger) do
-    for e <- ledger, is_map(e), e["type"] == "thread", e["status"] in [nil, "active", "confirmed"],
-        f = fields(e["fields"]), nm = to_string(f["name"] || e["text"] || "") |> String.trim(), nm != "" do
-      re = with m when is_binary(m) and m != "" <- f["match"], {:ok, r} <- Regex.compile(m, "i"), do: r, else: (_ -> nil)
+    for e <- ledger,
+        is_map(e),
+        e["type"] == "thread",
+        e["status"] in [nil, "active", "confirmed"],
+        f = fields(e["fields"]),
+        nm = to_string(f["name"] || e["text"] || "") |> String.trim(),
+        nm != "" do
+      re =
+        with m when is_binary(m) and m != "" <- f["match"], {:ok, r} <- Regex.compile(m, "i"), do: r, else: (_ -> nil)
+
       %{name: nm, ids: MapSet.new(List.wrap(f["sessions"])), match: re}
     end
   end
 
   defp fields(f) when is_map(f), do: f
-  defp fields(f) when is_binary(f), do: (case JSON.decode(f) do {:ok, m} when is_map(m) -> m; _ -> %{} end)
+
+  defp fields(f) when is_binary(f),
+    do:
+      (case JSON.decode(f) do
+         {:ok, m} when is_map(m) -> m
+         _ -> %{}
+       end)
+
   defp fields(_), do: %{}
 
   defp theme_of(root, ss, themes, keys) do
     label =
       Enum.find_value(ss, fn s ->
         t = g(s, :thread)
-        if is_binary(t) and String.trim(t) != "" and not MapSet.member?(keys, String.downcase(String.trim(t))) and not String.starts_with?(t, "s_"), do: String.trim(t)
+
+        if is_binary(t) and String.trim(t) != "" and not MapSet.member?(keys, String.downcase(String.trim(t))) and
+             not String.starts_with?(t, "s_"), do: String.trim(t)
       end)
 
     named = label && Enum.find_value(themes, &(String.downcase(&1.name) == String.downcase(label) && &1.name))

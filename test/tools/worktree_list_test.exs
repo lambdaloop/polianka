@@ -9,17 +9,22 @@ defmodule Polianka.Tools.WorktreeListTest do
     base = Path.join(System.tmp_dir!(), "wtl_#{System.unique_integer([:positive])}") |> Path.expand()
     repo = Path.join(base, "repo")
     File.mkdir_p!(repo)
-    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: repo)
+
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)],
+        do: {_, 0} = System.cmd("git", a, cd: repo)
+
     File.write!(Path.join(repo, "a.txt"), "a\n")
     {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
     {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo)
     prev = Application.get_env(:polianka, :data_dir)
     Polianka.Config.put_test(:data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
+
     on_exit(fn ->
       if prev, do: Polianka.Config.put_test(:data_dir, prev), else: Polianka.Config.delete_test(:data_dir)
       File.rm_rf(base)
     end)
+
     # creates run git under 8-BEAM load; the default 10 s reply budget returns "still running" and the list misses the tree
     ctx = Ctx.build("s1", "t_list", repo, "build", wt_root: base, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, repo: repo}
@@ -75,7 +80,13 @@ defmodule Polianka.Tools.WorktreeListTest do
   # trees made with plain git plus an owner line: fast, no create op
   defp mktree(repo, topic, name, owner \\ "s1") do
     path = Path.join([repo, "dev", "worktrees", name])
-    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/#{topic}/#{name}", path, "HEAD"], cd: repo, env: [])
+
+    {_, 0} =
+      System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/#{topic}/#{name}", path, "HEAD"],
+        cd: repo,
+        env: []
+      )
+
     WtGit.write_owner(path, owner, topic)
     path
   end
@@ -100,7 +111,10 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert Enum.sort(Map.keys(rows(ctx))) == ["c1", "c2"]
   end
 
-  test "no polianka.main and no origin/HEAD: the local main is the main, so a merged tree is landed", %{ctx: ctx, repo: repo} do
+  test "no polianka.main and no origin/HEAD: the local main is the main, so a merged tree is landed", %{
+    ctx: ctx,
+    repo: repo
+  } do
     p = mktree(repo, "t_list", "m1")
     mktree(repo, "t_list", "m2")
     File.write!(Path.join(p, "x.txt"), "x")
@@ -122,7 +136,10 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   test "a worktrees.json file is ignored: a tree without an owner line has no owner", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "dev", "worktrees", "old"])
-    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_list/old", path, "HEAD"], cd: repo, env: [])
+
+    {_, 0} =
+      System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_list/old", path, "HEAD"], cd: repo, env: [])
+
     file = Path.join([Worktree.root(ctx), "dev", "topics", "t_list", "worktrees.json"])
     File.mkdir_p!(Path.dirname(file))
     File.write!(file, JSON.encode!(%{"worktrees" => [%{"name" => "old", "path" => path, "owner" => "s9"}]}))
@@ -132,7 +149,10 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   # wall-clock thresholds flake under load, so the property is counted instead: list answers from the
   # trees cache and its cost does not grow with the number of trees (no git per tree)
-  test "list stays cheap on a fixture repo with many trees: git calls per list do not scale with the trees", %{ctx: ctx, repo: repo} do
+  test "list stays cheap on a fixture repo with many trees: git calls per list do not scale with the trees", %{
+    ctx: ctx,
+    repo: repo
+  } do
     for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
     :ok = Polianka.Worktrees.refresh_trees(repo)
     assert Polianka.Worktrees.status(repo)
@@ -149,6 +169,8 @@ defmodule Polianka.Tools.WorktreeListTest do
     # the dirty flag costs one ls-files per tree whenever its TTL cache expires (that is the per-tree part,
     # time dependent); everything else is a few repo-wide reads per list, never a call per tree
     repo_wide = Enum.reject(calls, &(&1 == "ls-files"))
-    assert length(repo_wide) <= 5 * 8, "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
+
+    assert length(repo_wide) <= 5 * 8,
+           "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
   end
 end

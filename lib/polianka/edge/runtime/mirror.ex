@@ -53,8 +53,10 @@ defmodule Polianka.Edge.Runtime.Mirror do
   @doc false
   def inflight(tab, cmd, dir, topic \\ "")
   def inflight(nil, _cmd, _dir, _topic), do: :ok
+
   def inflight(tab, cmd, dir, topic) when is_map(cmd) do
     key = {:inflight, sid(cmd) || {:any, topic}}
+
     try do
       if dir == :inc,
         do: :ets.update_counter(tab, key, {2, 1}, {key, 0}),
@@ -62,8 +64,10 @@ defmodule Polianka.Edge.Runtime.Mirror do
     rescue
       ArgumentError -> :ok
     end
+
     :ok
   end
+
   def inflight(_tab, _cmd, _dir, _topic), do: :ok
 
   @doc false
@@ -95,7 +99,17 @@ defmodule Polianka.Edge.Runtime.Mirror do
          0 <- inflight_count(tab, sid),
          0 <- inflight_count(tab, {:any, topic}),
          %{} = base <- mget(tab, :base),
-         st = %{o: base.o, mirror: tab, stab: stab, server: edge, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new(), topic: topic, inst: inst},
+         st = %{
+           o: base.o,
+           mirror: tab,
+           stab: stab,
+           server: edge,
+           autonomy: base.autonomy,
+           roots: %{},
+           view_busy: MapSet.new(),
+           topic: topic,
+           inst: inst
+         },
          false <- Sessions.held?(st, sid) do
       {:ok, st}
     else
@@ -118,10 +132,14 @@ defmodule Polianka.Edge.Runtime.Mirror do
     cid = c["cmd_id"] || c["id"]
     Sessions.note_human(st, sid, r, c)
     rn = Launch.with_prompt_refresh(st, sid, r)
+
     {reply, _} =
       Answers.with_live(c, st, fn s ->
-        Answers.deliver(st, sid, fn -> Rpc.rpc(st, s, rn, cid, c["actor"]) end, on_fail: Runtime.delivery_failed(st, s, c, cid))
+        Answers.deliver(st, sid, fn -> Rpc.rpc(st, s, rn, cid, c["actor"]) end,
+          on_fail: Runtime.delivery_failed(st, s, c, cid)
+        )
       end)
+
     if reply["accepted"] do
       try do
         reply = Sessions.busy_reply(reply, st, sid)
@@ -139,7 +157,8 @@ defmodule Polianka.Edge.Runtime.Mirror do
   # J36: hold/unhold the session's queued sends; a session that isn't running is a no-op
   @doc false
   def safe_held(id, held?) do
-    if function_exported?(Polianka.Session.Server, :set_held, 2) and Registry.lookup(Polianka.Registry, {:session, id}) != [] do
+    if function_exported?(Polianka.Session.Server, :set_held, 2) and
+         Registry.lookup(Polianka.Registry, {:session, id}) != [] do
       Polianka.Session.Server.set_held(id, held?)
     end
   catch

@@ -18,14 +18,21 @@ defmodule Polianka.Root.PromptsRt do
 
   def node_info(st, sid) do
     root = st["root_sid"]
+
     if sid == root do
       %{id: sid, ancestors: [], is_root: true, mode: nil}
     else
       anc =
         Stream.unfold({child(st, sid), 0}, fn
-          {nil, _} -> nil
-          {_, 20} -> nil
-          {c, i} -> p = c["parent"] || root; {p, {child(st, p), i + 1}}
+          {nil, _} ->
+            nil
+
+          {_, 20} ->
+            nil
+
+          {c, i} ->
+            p = c["parent"] || root
+            {p, {child(st, p), i + 1}}
         end)
         |> Enum.to_list()
 
@@ -37,7 +44,10 @@ defmodule Polianka.Root.PromptsRt do
 
   def card_for(st, sid) do
     t = st["topic"]
-    label = if sid == st["root_sid"], do: "topic #{t["name"]}", else: "session #{node_name(st, sid)} of topic #{t["name"]}"
+
+    label =
+      if sid == st["root_sid"], do: "topic #{t["name"]}", else: "session #{node_name(st, sid)} of topic #{t["name"]}"
+
     budget = get_in(t, ["settings", "ledger", "task_card_budget"]) || 1500
     Ledger.card(fold(st), node_info(st, sid), label, to_num(budget), st["now"])
   end
@@ -76,13 +86,16 @@ defmodule Polianka.Root.PromptsRt do
 
   # R13: no present/away modes and no autonomy levels; the section only states the ask timeout
   def presence_section(_st, _sid),
-    do: "Every ask waits up to 10 min for Lili's answer. After that, a reversible ask goes ahead with your recommendation " <>
-          "(you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting."
+    do:
+      "Every ask waits up to 10 min for Lili's answer. After that, a reversible ask goes ahead with your recommendation " <>
+        "(you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting."
 
   @doc "The per-turn sections (TS recomposes the manager's prompt every turn): ledger card with obligations, and presence."
   def dynamic_for(st, sid),
-    do: "<polianka_ledger_card>\n" <> with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)) <>
-          "\n</polianka_ledger_card>\n\n<polianka_presence>\n" <> presence_section(st, sid) <> "\n</polianka_presence>"
+    do:
+      "<polianka_ledger_card>\n" <>
+        with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)) <>
+        "\n</polianka_ledger_card>\n\n<polianka_presence>\n" <> presence_section(st, sid) <> "\n</polianka_presence>"
 
   @doc "Compose one session's sections. Raises PromptError. opts: :read_task (fn abs_path -> text | nil), :over (%{mode, role})."
   def compose_for(st, lib, sid, opts \\ []) do
@@ -113,7 +126,11 @@ defmodule Polianka.Root.PromptsRt do
 
     access =
       if s,
-        do: Access.effective_prompt_line(s["effective"], Access.access_line(s["access"] || Access.template_for(mode, role))),
+        do:
+          Access.effective_prompt_line(
+            s["effective"],
+            Access.access_line(s["access"] || Access.template_for(mode, role))
+          ),
         else: nil
 
     paths = session_paths(repo, s)
@@ -121,15 +138,20 @@ defmodule Polianka.Root.PromptsRt do
     pf = settings["plan_fyi"]
 
     %{
-      mode: mode, role: role, is_root: root?, depth: if(root?, do: 0, else: to_num((s && s["depth"]) || 1)),
+      mode: mode,
+      role: role,
+      is_root: root?,
+      depth: if(root?, do: 0, else: to_num((s && s["depth"]) || 1)),
       max_depth: to_num(settings["max_depth"] || 3),
       topic: %{name: t["name"], title: t["title"], dir: st["dir_key"]},
       session: %{name: if(root?, do: t["name"], else: (s && s["name"]) || sid), parent_name: parent_name},
       model: if(root?, do: st["root_model"], else: (s && s["model"]) || "?"),
       thinking: if(root?, do: st["root_thinking"], else: (s && s["thinking"]) || "off"),
-      paths: paths, commit_policy: settings["commit_policy"],
+      paths: paths,
+      commit_policy: settings["commit_policy"],
       plan_fyi: pf && %{jobs: pf["jobs"], lines: pf["lines"], hours: pf["hours"], spawns: pf["spawns"]},
-      explore: root? and !!st["explore"], access: access,
+      explore: root? and !!st["explore"],
+      access: access,
       models: if(root?, do: st["models_line"], else: nil),
       sections: %{
         polianka_ledger_card: with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)),
@@ -156,7 +178,9 @@ defmodule Polianka.Root.PromptsRt do
 
   defp run_of(st, sid, s) do
     case Enum.find(st["tv"] || [], &(&1["initializer"] == sid or &1["reviewer"] == sid)) do
-      %{"name" => n} -> %{name: n}
+      %{"name" => n} ->
+        %{name: n}
+
       _ ->
         case Regex.run(~r/^tv[ir]-(.+)$/, to_string((s || %{})["name"] || "")) do
           [_, n] -> %{name: n}
@@ -166,6 +190,13 @@ defmodule Polianka.Root.PromptsRt do
   end
 
   defp to_num(n) when is_number(n), do: n
-  defp to_num(n) when is_binary(n), do: (case Float.parse(n) do {f, ""} -> if f == trunc(f), do: trunc(f), else: f; _ -> n end)
+
+  defp to_num(n) when is_binary(n),
+    do:
+      (case Float.parse(n) do
+         {f, ""} -> if f == trunc(f), do: trunc(f), else: f
+         _ -> n
+       end)
+
   defp to_num(n), do: n
 end

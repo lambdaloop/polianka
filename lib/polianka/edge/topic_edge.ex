@@ -26,7 +26,8 @@ defmodule Polianka.Edge.TopicEdge do
   @doc "Run `fun` in the topic's order; `{:ok, result}` or `{:error, reason}`."
   def run(topic, fun, timeout \\ @call_ms), do: run_in(@default, topic, fun, timeout)
 
-  def run_in(server, topic, fun, timeout \\ @call_ms) when is_function(fun, 0), do: call(server, topic, {:run, fun}, timeout)
+  def run_in(server, topic, fun, timeout \\ @call_ms) when is_function(fun, 0),
+    do: call(server, topic, {:run, fun}, timeout)
 
   @doc "Start `fun` as the io job `key`; `:busy` while the same key still runs. Returns at once."
   def io(topic, key, fun, deadline_ms \\ 30_000), do: io_in(@default, topic, key, fun, deadline_ms)
@@ -81,7 +82,8 @@ defmodule Polianka.Edge.TopicEdge do
   @doc "Start the boot of the edge's sessions and wait until its roots are up and its sessions reattached."
   def await_boot(pid, timeout), do: GenServer.call(pid, :await_boot, timeout)
 
-  def child_spec({_inst, topic} = arg), do: %{id: {__MODULE__, topic}, start: {__MODULE__, :start_link, [arg]}, restart: :permanent, type: :worker}
+  def child_spec({_inst, topic} = arg),
+    do: %{id: {__MODULE__, topic}, start: {__MODULE__, :start_link, [arg]}, restart: :permanent, type: :worker}
 
   def start_link({inst, topic} = arg),
     do: GenServer.start_link(__MODULE__, arg, name: {:via, Registry, {Polianka.Registry, {:topic_edge, inst, topic}}})
@@ -92,8 +94,16 @@ defmodule Polianka.Edge.TopicEdge do
   def init({inst, topic}) do
     Process.flag(:trap_exit, true)
     {builds, builds_at} = builds(inst)
-    st = Env.base_st(inst, %{topic: topic, autonomy: Env.autonomy(inst, topic), builds: builds, builds_at: builds_at,
-                             topic_settings: Polianka.Edge.Runtime.SettingsCache.seed(topic)})
+
+    st =
+      Env.base_st(inst, %{
+        topic: topic,
+        autonomy: Env.autonomy(inst, topic),
+        builds: builds,
+        builds_at: builds_at,
+        topic_settings: Polianka.Edge.Runtime.SettingsCache.seed(topic)
+      })
+
     sessions = Mirror.trows(st)
     Enum.each(Map.keys(sessions), &Roots.reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
@@ -133,7 +143,12 @@ defmodule Polianka.Edge.TopicEdge do
   defp do_call({:run, fun}, _from, st) do
     t0 = System.monotonic_time(:microsecond)
     r = attempt(fun)
-    :telemetry.execute([:polianka, :edge, :topic_edge, :msg], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, tag: :run})
+
+    :telemetry.execute([:polianka, :edge, :topic_edge, :msg], %{us: System.monotonic_time(:microsecond) - t0}, %{
+      topic: st.topic,
+      tag: :run
+    })
+
     {:reply, r, st}
   end
 
@@ -156,11 +171,17 @@ defmodule Polianka.Edge.TopicEdge do
 
   defp span(kind, msg, fun) do
     tag = msg_tag(kind, msg)
-    :telemetry.span([:polianka, :edge, :runtime, :msg], %{kind: kind, tag: tag}, fn -> {fun.(), %{kind: kind, tag: tag}} end)
+
+    :telemetry.span([:polianka, :edge, :runtime, :msg], %{kind: kind, tag: tag}, fn ->
+      {fun.(), %{kind: kind, tag: tag}}
+    end)
   end
 
   defp msg_tag(kind, {op, %{} = cmd}) when op in [:cmd, :cmd_async], do: "#{kind}:#{op}:#{Cmd.cmd_label(cmd)}"
-  defp msg_tag(kind, msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0)), do: "#{kind}:#{elem(msg, 0)}"
+
+  defp msg_tag(kind, msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0)),
+    do: "#{kind}:#{elem(msg, 0)}"
+
   defp msg_tag(kind, msg) when is_atom(msg), do: "#{kind}:#{msg}"
   defp msg_tag(kind, _), do: "#{kind}:other"
 end

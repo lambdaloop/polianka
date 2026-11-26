@@ -94,9 +94,14 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
         nil
 
       m ->
-        req = %{model: m, purpose: "thinking_line", max_tokens: 60, timeout_ms: 15_000,
-                system: @system <> "\n" <> Untrusted.rule(),
-                messages: [Untrusted.wrap(text, source: "agent-thinking", max: 6000)]}
+        req = %{
+          model: m,
+          purpose: "thinking_line",
+          max_tokens: 60,
+          timeout_ms: 15_000,
+          system: @system <> "\n" <> Untrusted.rule(),
+          messages: [Untrusted.wrap(text, source: "agent-thinking", max: 6000)]
+        }
 
         attempt(req, deps, @tries, nil)
     end
@@ -123,15 +128,25 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
     end
   end
 
-  defp clean(t), do: t |> to_string() |> String.split("\n", trim: true) |> List.first("") |> String.trim() |> String.trim("\"") |> String.trim_trailing(".")
+  defp clean(t),
+    do:
+      t
+      |> to_string()
+      |> String.split("\n", trim: true)
+      |> List.first("")
+      |> String.trim()
+      |> String.trim("\"")
+      |> String.trim_trailing(".")
 
   @doc "Fallback line: the block's first sentence, cut at a word to ≤ 80 chars."
   def first_sentence(text) do
     t = text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
-    s = case Regex.run(~r/^(.+?[.!?])(\s|$)/, t) do
-      [_, s, _] -> s
-      _ -> t
-    end
+
+    s =
+      case Regex.run(~r/^(.+?[.!?])(\s|$)/, t) do
+        [_, s, _] -> s
+        _ -> t
+      end
 
     clip(String.trim_trailing(s, "."))
   end
@@ -142,10 +157,12 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
       s
     else
       head = String.slice(s, 0, @max - 1)
-      cut = case Regex.run(~r/^(.*\S)\s/u, head) do
-        [_, h] when byte_size(h) > 20 -> h
-        _ -> head
-      end
+
+      cut =
+        case Regex.run(~r/^(.*\S)\s/u, head) do
+          [_, h] when byte_size(h) > 20 -> h
+          _ -> head
+        end
 
       String.trim_trailing(cut, ",;:") <> "…"
     end

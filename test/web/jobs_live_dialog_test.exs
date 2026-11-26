@@ -7,7 +7,15 @@ defmodule PoliankaWeb.JobsLiveDialogTest do
   defmodule DlgRead do
     def node("n1"), do: {:ok, %{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running", "model" => "m"}}
     def node(_), do: {:error, :not_found}
-    def topic("t1"), do: {:ok, %{topic: %{"online" => true}, sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]}}
+
+    def topic("t1"),
+      do:
+        {:ok,
+         %{
+           topic: %{"online" => true},
+           sessions: [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"}]
+         }}
+
     def watches("t1"), do: {:ok, []}
     def transcript("n1", _), do: {:ok, %{entries: [], cursor: nil}}
     def open_asks(_), do: {:ok, []}
@@ -16,17 +24,34 @@ defmodule PoliankaWeb.JobsLiveDialogTest do
     def table("t1", "subagents") do
       now = System.os_time(:second)
       n = :persistent_term.get({__MODULE__, :n}, 1)
-      {:ok, for(i <- 1..n, do: %{"id" => "bg:#{i}", "node" => "n1", "kind" => "task", "name" => "job#{i}", "status" => "running",
-               "started_at" => now |> Kernel.-(60) |> DateTime.from_unix!() |> DateTime.to_iso8601()})}
+
+      {:ok,
+       for(
+         i <- 1..n,
+         do: %{
+           "id" => "bg:#{i}",
+           "node" => "n1",
+           "kind" => "task",
+           "name" => "job#{i}",
+           "status" => "running",
+           "started_at" => now |> Kernel.-(60) |> DateTime.from_unix!() |> DateTime.to_iso8601()
+         }
+       )}
     end
 
     def table(_, _), do: {:ok, []}
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, DlgRead)

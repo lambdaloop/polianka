@@ -20,7 +20,12 @@ defmodule Polianka.Projection.Changes do
     st = st |> then(&Projection.apply(&1, ev)) |> finalize_touched(before)
     {raw, aux} = Map.pop(st.aux, :__changes, [])
     st = %{st | aux: aux}
-    {st, raw |> Enum.reverse() |> Enum.uniq() |> Enum.map(fn {t, k} -> {t, k, if(Db.exists?(st, t, k), do: :put, else: :delete)} end)}
+
+    {st,
+     raw
+     |> Enum.reverse()
+     |> Enum.uniq()
+     |> Enum.map(fn {t, k} -> {t, k, if(Db.exists?(st, t, k), do: :put, else: :delete)} end)}
   end
 
   # Incremental finalize: rollups only for topics whose sessions/inbox/topic rows changed, topic_ingest only where the

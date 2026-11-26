@@ -64,7 +64,9 @@ defmodule Polianka.Topic.Cell.Idle do
   defp tick(st, t) do
     with pid when is_pid(pid) <- Polianka.Topic.whereis(st.topic),
          [reductions: r, message_queue_len: 0] <- Process.info(pid, [:reductions, :message_queue_len]) do
-      if is_integer(st.last) and r - st.last < @quiet, do: idle(%{st | last: r, idle_ms: st.idle_ms + t.tick}, t), else: %{st | last: r, idle_ms: 0}
+      if is_integer(st.last) and r - st.last < @quiet,
+        do: idle(%{st | last: r, idle_ms: st.idle_ms + t.tick}, t),
+        else: %{st | last: r, idle_ms: 0}
     else
       _ -> %{st | idle_ms: 0}
     end

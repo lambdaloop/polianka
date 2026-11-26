@@ -23,9 +23,15 @@ defmodule Polianka.Jcode.DaemonCgroupTest do
 
   defp wait_for(path, tries \\ 50) do
     cond do
-      File.exists?(path) and File.read!(path) != "" -> :ok
-      tries == 0 -> flunk("#{path} never appeared")
-      true -> Process.sleep(100); wait_for(path, tries - 1)
+      File.exists?(path) and File.read!(path) != "" ->
+        :ok
+
+      tries == 0 ->
+        flunk("#{path} never appeared")
+
+      true ->
+        Process.sleep(100)
+        wait_for(path, tries - 1)
     end
   end
 
@@ -47,7 +53,11 @@ defmodule Polianka.Jcode.DaemonCgroupTest do
     File.mkdir_p!(Path.join(root, "user.slice/user-67621.slice/user@67621.service"))
     t = Daemon.cgroup_target("/r/a", @node_cg, root)
 
-    assert String.starts_with?(t, Path.join(root, "user.slice/user-67621.slice/user@67621.service/polianka-jcode/jcode-"))
+    assert String.starts_with?(
+             t,
+             Path.join(root, "user.slice/user-67621.slice/user@67621.service/polianka-jcode/jcode-")
+           )
+
     assert t == Daemon.cgroup_target("/r/a", @node_cg, root)
     refute t == Daemon.cgroup_target("/r/b", @node_cg, root)
     assert nil == Daemon.cgroup_target("/r/a", "0::/system.slice/x.service\n", root)

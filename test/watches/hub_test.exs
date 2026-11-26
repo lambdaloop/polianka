@@ -16,7 +16,10 @@ defmodule Polianka.Watches.HubTest do
 
     base = %{
       emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end,
-      wake: fn o, text, d, mode -> send(me, {:wake, o, text, d, mode}); :delivered end,
+      wake: fn o, text, d, mode ->
+        send(me, {:wake, o, text, d, mode})
+        :delivered
+      end,
       batch_ms: 20,
       min_every: 1
     }
@@ -26,7 +29,21 @@ defmodule Polianka.Watches.HubTest do
   end
 
   defp by_cmd(map), do: fn cmd, _, _, _ -> Map.fetch!(map, cmd) end
-  defp spec(name, extra \\ %{}), do: Map.merge(%{name: name, check: "squeue", done_when: %{regex: "DONE"}, fail_when: %{regex: "FAILED"}, wake: "look", every: 60}, extra)
+
+  defp spec(name, extra \\ %{}),
+    do:
+      Map.merge(
+        %{
+          name: name,
+          check: "squeue",
+          done_when: %{regex: "DONE"},
+          fail_when: %{regex: "FAILED"},
+          wake: "look",
+          every: 60
+        },
+        extra
+      )
+
   defp reg(hub, s, owner \\ "s1"), do: Watches.register(hub, s, %{owner: owner, node: owner})
 
   test "a check command that cannot run (exit 127) does not count toward the guard" do
@@ -54,7 +71,14 @@ defmodule Polianka.Watches.HubTest do
 
   test "runaway hard stop blocks registration and submits" do
     me = self()
-    hub = start(%{run: by_cmd(%{"bad" => r("FAILED")}), hard_stop: fn g, text -> send(me, {:hard_stop, g, text}) end, guard_config: fn _ -> %{"submit_regex" => "^sbatch"} end})
+
+    hub =
+      start(%{
+        run: by_cmd(%{"bad" => r("FAILED")}),
+        hard_stop: fn g, text -> send(me, {:hard_stop, g, text}) end,
+        guard_config: fn _ -> %{"submit_regex" => "^sbatch"} end
+      })
+
     for i <- 1..9, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
     assert_receive {:hard_stop, "default", text}
     assert text =~ "hard-stopped"
@@ -89,7 +113,16 @@ defmodule Polianka.Watches.HubTest do
     {now, adv} = clock()
     run = by_cmd(%{"squeue" => r("RUNNING"), "du" => r("100"), "util" => r("1")})
     hub = start(%{run: run, now: now})
-    {:ok, _, _} = reg(hub, spec("st", %{stalled_when: %{size_cmd: "du", no_log_growth: 60}, idle_when: %{cmd: "util", threshold: 5, for: 60, grace: 0, every: 1}}))
+
+    {:ok, _, _} =
+      reg(
+        hub,
+        spec("st", %{
+          stalled_when: %{size_cmd: "du", no_log_growth: 60},
+          idle_when: %{cmd: "util", threshold: 5, for: 60, grace: 0, every: 1}
+        })
+      )
+
     adv.(120_000)
     {:ok, _} = Watches.check_now(hub, "st")
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "stalled"}, _}
@@ -111,7 +144,15 @@ defmodule Polianka.Watches.HubTest do
   end
 
   test "a stopped owner hands the wake to its parent" do
-    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), resolve_owner: fn "s1" -> {"p1", "stopped"}; o -> {o, nil} end})
+    hub =
+      start(%{
+        run: by_cmd(%{"squeue" => r("DONE")}),
+        resolve_owner: fn
+          "s1" -> {"p1", "stopped"}
+          o -> {o, nil}
+        end
+      })
+
     {:ok, _, _} = reg(hub, spec("j"))
     assert_receive {:wake, "p1", text, _, _}, 1000
     assert text =~ "re-owned"
@@ -121,7 +162,13 @@ defmodule Polianka.Watches.HubTest do
   test "wakes for an away owner are held, persisted and redelivered on resume" do
     me = self()
     {:ok, mode} = Agent.start_link(fn -> :pending_resume end)
-    wake = fn o, text, d, m -> send(me, {:wake_try, o}); (Agent.get(mode, & &1) == :delivered && send(me, {:wake, o, text, d, m})); Agent.get(mode, & &1) end
+
+    wake = fn o, text, d, m ->
+      send(me, {:wake_try, o})
+      Agent.get(mode, & &1) == :delivered && send(me, {:wake, o, text, d, m})
+      Agent.get(mode, & &1)
+    end
+
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake})
     {:ok, _, _} = reg(hub, spec("j"))
     assert_receive {:wake_try, "s1"}, 1000
@@ -137,7 +184,17 @@ defmodule Polianka.Watches.HubTest do
   test "held wakes come back from the projection on restore" do
     hub = start(%{run: by_cmd(%{"squeue" => r("x")})})
     s = Polianka.Watches.Core.normalize(spec("j"), min_every: 1)
-    row = %{"id" => "w1", "name" => "j", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j DONE"}]}
+
+    row = %{
+      "id" => "w1",
+      "name" => "j",
+      "owner" => "s1",
+      "spec" => JSON.encode!(s),
+      "state" => "done",
+      "created_at" => "2026-01-01T00:00:00Z",
+      "held_wakes" => [%{"kind" => "done", "digest" => "j DONE"}]
+    }
+
     assert {:ok, 0} = Watches.restore(hub, [row], [])
     Watches.owner_resumed(hub, "s1")
     assert_receive {:wake, "s1", "j DONE", _, _}, 1000
@@ -149,13 +206,32 @@ defmodule Polianka.Watches.HubTest do
   test "a row from before v3 (integer held_wakes, no held, no checkpoint) restores and rearms" do
     hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
     s = Polianka.Watches.Core.normalize(spec("old"), min_every: 1)
-    row = %{"id" => "w_old", "name" => "old", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "armed", "created_at" => DateTime.to_iso8601(DateTime.utc_now()), "held_wakes" => 2}
+
+    row = %{
+      "id" => "w_old",
+      "name" => "old",
+      "owner" => "s1",
+      "spec" => JSON.encode!(s),
+      "state" => "armed",
+      "created_at" => DateTime.to_iso8601(DateTime.utc_now()),
+      "held_wakes" => 2
+    }
+
     assert {:ok, 1} = Watches.restore(hub, [row], [])
     assert [%{"id" => "w_old", "state" => "armed"} = w] = Watches.list(hub)
     refute Map.has_key?(w, "held_wakes")
   end
 
-  defp ev(i, type, p), do: %{"id" => "e#{i}", "topic" => "t_1", "node" => "s1", "ts" => "2026-11-10T00:00:0#{i}.000Z", "received_at" => "2026-11-10T00:00:0#{i}.000Z", "type" => type, "payload" => JSON.decode!(JSON.encode!(p))}
+  defp ev(i, type, p),
+    do: %{
+      "id" => "e#{i}",
+      "topic" => "t_1",
+      "node" => "s1",
+      "ts" => "2026-11-10T00:00:0#{i}.000Z",
+      "received_at" => "2026-11-10T00:00:0#{i}.000Z",
+      "type" => type,
+      "payload" => JSON.decode!(JSON.encode!(p))
+    }
 
   test "wakes survive a node restart through the outbox: the transition event opens the row, restore redelivers it" do
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: fn _, _, _, _ -> :pending_resume end})
@@ -163,8 +239,15 @@ defmodule Polianka.Watches.HubTest do
     assert_receive {:emit, "watch.registered", "s1", w, nil}, 2000
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "done", "wake" => wid} = done, _}, 2000
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"} = held, _}, 2000
-    proj = Polianka.Projection.new() |> Polianka.Projection.apply(ev(1, "watch.registered", w)) |> Polianka.Projection.apply(ev(2, "watch.event", done))
-    assert [%{"id" => ^wid, "state" => "queued", "owner" => "s1", "kind" => "done"}] = Polianka.Projection.rows(proj, "watch_wakes")
+
+    proj =
+      Polianka.Projection.new()
+      |> Polianka.Projection.apply(ev(1, "watch.registered", w))
+      |> Polianka.Projection.apply(ev(2, "watch.event", done))
+
+    assert [%{"id" => ^wid, "state" => "queued", "owner" => "s1", "kind" => "done"}] =
+             Polianka.Projection.rows(proj, "watch_wakes")
+
     proj = Polianka.Projection.apply(proj, ev(3, "watch.event", held))
     assert [%{"state" => "held"} = wk] = Polianka.Projection.rows(proj, "watch_wakes")
     # the wake bookkeeping event is not a watch transition
@@ -172,22 +255,42 @@ defmodule Polianka.Watches.HubTest do
     # rows read back from SQLite carry JSON text
     row = Map.update!(row, "spec", &JSON.encode!/1)
     me = self()
-    hub2 = start(%{run: by_cmd(%{"squeue" => r("x")}), wake: fn o, text, d, _ -> send(me, {:wake2, o, text, d}); :delivered end})
+
+    hub2 =
+      start(%{
+        run: by_cmd(%{"squeue" => r("x")}),
+        wake: fn o, text, d, _ ->
+          send(me, {:wake2, o, text, d})
+          :delivered
+        end
+      })
+
     assert {:ok, 0} = Watches.restore(hub2, [row], [], [wk])
     Watches.restore(hub2, [row], [], [wk])
     assert_receive {:wake2, "s1", text, %{"kinds" => ["done"]}}, 1000
     assert text =~ "j — DONE"
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered", "wakes" => [^wid]}, _}, 1000
     refute_receive {:wake2, _, _, _}, 200
-    proj = Polianka.Projection.apply(proj, ev(4, "watch.event", %{"watch" => "x", "kind" => "wake", "wakes" => [wid], "state" => "delivered"}))
+
+    proj =
+      Polianka.Projection.apply(
+        proj,
+        ev(4, "watch.event", %{"watch" => "x", "kind" => "wake", "wakes" => [wid], "state" => "delivered"})
+      )
+
     assert [%{"state" => "delivered"}] = Polianka.Projection.rows(proj, "watch_wakes")
   end
 
   test "a slow check does not hide the watch: get, list and edit answer while it runs" do
     me = self()
+
     run = fn
-      "slow", _, _, _ -> send(me, {:slow_started, self()}); receive(do: (:go -> r("RUNNING")))
-      cmd, _, _, _ -> by_cmd(%{"squeue" => r("RUNNING")}).(cmd, nil, nil, nil)
+      "slow", _, _, _ ->
+        send(me, {:slow_started, self()})
+        receive(do: (:go -> r("RUNNING")))
+
+      cmd, _, _, _ ->
+        by_cmd(%{"squeue" => r("RUNNING")}).(cmd, nil, nil, nil)
     end
 
     hub = start(%{run: run})
@@ -207,7 +310,13 @@ defmodule Polianka.Watches.HubTest do
 
   test "a slow host wake does not block the hub or the watches, the queue times it out and tries again" do
     me = self()
-    wake = fn _, _, _, _ -> send(me, :wake_try); Process.sleep(5_000); :delivered end
+
+    wake = fn _, _, _, _ ->
+      send(me, :wake_try)
+      Process.sleep(5_000)
+      :delivered
+    end
+
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: wake, wake_timeout_ms: 100})
     {:ok, _, _} = reg(hub, spec("a"))
     Process.sleep(60)
@@ -223,7 +332,11 @@ defmodule Polianka.Watches.HubTest do
     for _ <- 1..3 do
       pid = GenServer.call(hub, {:lookup, "c"})
       Process.exit(pid, :boom)
-      assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after watch process crashed" <> _}, _}, 1000
+
+      assert_receive {:emit, "watch.event", "s1",
+                      %{"kind" => "restarted", "digest" => "restarted after watch process crashed" <> _}, _},
+                     1000
+
       new = GenServer.call(hub, {:lookup, "c"})
       assert is_pid(new) and new != pid
       assert %{"name" => "c", "state" => "armed"} = Watches.get(hub, "c")
@@ -248,7 +361,11 @@ defmodule Polianka.Watches.HubTest do
     assert GenServer.call(hub, {:lookup, "stuck"}) == pid
     adv.(60_000 + 120_000 + 120_000 + 1_000)
     send(Process.whereis(hub), :sweep)
-    assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after it stopped checking" <> _}, _}, 1000
+
+    assert_receive {:emit, "watch.event", "s1",
+                    %{"kind" => "restarted", "digest" => "restarted after it stopped checking" <> _}, _},
+                   1000
+
     new = GenServer.call(hub, {:lookup, "stuck"})
     assert is_pid(new) and new != pid and not Process.alive?(pid)
   end
@@ -329,12 +446,23 @@ defmodule Polianka.Watches.HubTest do
     # the heartbeat carrying the new state reaches the hub just after check_now answers
     Process.sleep(50)
     send(Process.whereis(hub), :checkpoint)
-    assert_receive {:emit, "watch.event", "s1", %{"kind" => "checkpoint", "state" => %{"checks" => %{"count" => 2}}} = ck, _}, 1000
+
+    assert_receive {:emit, "watch.event", "s1",
+                    %{"kind" => "checkpoint", "state" => %{"checks" => %{"count" => 2}}} = ck, _},
+                   1000
+
     # nothing new checked: no second checkpoint
     send(Process.whereis(hub), :checkpoint)
     refute_receive {:emit, "watch.event", _, %{"kind" => "checkpoint"}, _}, 200
-    proj = Polianka.Projection.new() |> Polianka.Projection.apply(ev(1, "watch.registered", w)) |> Polianka.Projection.apply(ev(2, "watch.event", ck))
-    assert [%{"state" => "armed", "checkpoint" => c, "last_check_at" => last, "next_check_at" => nxt} = row] = Polianka.Projection.rows(proj, "watches")
+
+    proj =
+      Polianka.Projection.new()
+      |> Polianka.Projection.apply(ev(1, "watch.registered", w))
+      |> Polianka.Projection.apply(ev(2, "watch.event", ck))
+
+    assert [%{"state" => "armed", "checkpoint" => c, "last_check_at" => last, "next_check_at" => nxt} = row] =
+             Polianka.Projection.rows(proj, "watches")
+
     assert c != nil and last != nil and nxt != nil
     # the node was down 3 h: without the checkpoint the 2 h max_runtime would expire the watch at once
     t = now.() + 3 * 3_600_000
@@ -348,7 +476,17 @@ defmodule Polianka.Watches.HubTest do
   test "restore twice does not duplicate held wakes" do
     hub = start(%{run: by_cmd(%{"squeue" => r("x")})})
     s = Polianka.Watches.Core.normalize(spec("j"), min_every: 1)
-    row = %{"id" => "w1", "name" => "j", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j DONE", "at" => "2026-01-01T00:00:00Z"}]}
+
+    row = %{
+      "id" => "w1",
+      "name" => "j",
+      "owner" => "s1",
+      "spec" => JSON.encode!(s),
+      "state" => "done",
+      "created_at" => "2026-01-01T00:00:00Z",
+      "held_wakes" => [%{"kind" => "done", "digest" => "j DONE", "at" => "2026-01-01T00:00:00Z"}]
+    }
+
     Watches.restore(hub, [row], [])
     Watches.restore(hub, [row], [])
     Watches.owner_resumed(hub, "s1")
@@ -360,18 +498,38 @@ defmodule Polianka.Watches.HubTest do
     File.mkdir_p!(Path.join(d, "wt"))
     on_exit(fn -> File.rm_rf(d) end)
     access = %{"network" => network}
-    {d, Polianka.Sandbox.Session.input(id: "s1", access: access, cwd: Path.join(d, "wt"), run: Path.join(d, "run"), home: Path.join(d, "home"), user_home: d, landlock: nil, role: "worker")}
+
+    {d,
+     Polianka.Sandbox.Session.input(
+       id: "s1",
+       access: access,
+       cwd: Path.join(d, "wt"),
+       run: Path.join(d, "run"),
+       home: Path.join(d, "home"),
+       user_home: d,
+       landlock: nil,
+       role: "worker"
+     )}
   end
 
   test "a sandboxed owner's check runs inside its sandbox, network off" do
     me = self()
     {d, inp} = sbx_input(false)
-    hub = start(%{
-      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-      run_sandboxed: fn cmd, _, _, _, o -> send(me, {:sbx_run, cmd, o[:argv]}); r("RUNNING") end,
-      scope_of: fn _ -> %{sandbox: inp, roots: [d]} end,
-      sandboxed: true
-    })
+
+    hub =
+      start(%{
+        run: fn cmd, _, _, _ ->
+          send(me, {:host_run, cmd})
+          r("RUNNING")
+        end,
+        run_sandboxed: fn cmd, _, _, _, o ->
+          send(me, {:sbx_run, cmd, o[:argv]})
+          r("RUNNING")
+        end,
+        scope_of: fn _ -> %{sandbox: inp, roots: [d]} end,
+        sandboxed: true
+      })
+
     {:ok, _, _} = reg(hub, spec("s", %{cwd: Path.join(d, "wt")}))
     assert_receive {:sbx_run, "squeue", argv}, 1000
     assert "--die-with-parent" in argv and "--unshare-net" in argv
@@ -381,13 +539,22 @@ defmodule Polianka.Watches.HubTest do
 
   test "a sandboxed hub refuses checks when the owner's sandbox is unknown or can't be built" do
     me = self()
+
     for scope <- [fn _ -> nil end, fn _ -> %{sandbox: %{bogus: true}, roots: []} end] do
-      hub = start(%{
-        run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-        run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
-        scope_of: scope,
-        sandboxed: true
-      })
+      hub =
+        start(%{
+          run: fn cmd, _, _, _ ->
+            send(me, {:host_run, cmd})
+            r("RUNNING")
+          end,
+          run_sandboxed: fn cmd, _, _, _, _ ->
+            send(me, {:sbx_run, cmd})
+            r("RUNNING")
+          end,
+          scope_of: scope,
+          sandboxed: true
+        })
+
       _ = reg(hub, spec("x#{System.unique_integer([:positive])}"))
       Process.sleep(150)
       refute_received {:host_run, _}
@@ -395,26 +562,36 @@ defmodule Polianka.Watches.HubTest do
     end
   end
 
-
   # an owner whose scope can't be resolved yet: each check is refused with the reason (never run unsandboxed),
   # and the same armed watch runs in the sandbox on the first check after the scope resolves
   defp unknown_then_resolves(kind, extra, expect, d, inp) do
     me = self()
     counter = start_supervised!({Agent, fn -> 0 end})
-    hub = start(%{
-      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-      run_sandboxed: fn cmd, _, _, _, o -> send(me, {:sbx_run, cmd, o[:argv]}); r("RUNNING") end,
-      scope_of: fn _ ->
-        n = Agent.get_and_update(counter, &{&1, &1 + 1})
-        if n < 3,
-          do: {:error, "the session's runtime did not answer within 10 s"},
-          else: {:ok, %{sandbox: inp, roots: [d]}}
-      end,
-      sandboxed: true
-    })
+
+    hub =
+      start(%{
+        run: fn cmd, _, _, _ ->
+          send(me, {:host_run, cmd})
+          r("RUNNING")
+        end,
+        run_sandboxed: fn cmd, _, _, _, o ->
+          send(me, {:sbx_run, cmd, o[:argv]})
+          r("RUNNING")
+        end,
+        scope_of: fn _ ->
+          n = Agent.get_and_update(counter, &{&1, &1 + 1})
+
+          if n < 3,
+            do: {:error, "the session's runtime did not answer within 10 s"},
+            else: {:ok, %{sandbox: inp, roots: [d]}}
+        end,
+        sandboxed: true
+      })
+
     # a bare spec: the default check, done and fail fields would override the kind's own check
     name = "#{kind}-#{System.unique_integer([:positive])}"
     {:ok, _, _} = reg(hub, Map.merge(%{name: name, kind: kind, wake: "look", every: 1, cwd: Path.join(d, "wt")}, extra))
+
     # run the checks now instead of waiting out the error backoff (1 s, 2 s, 4 s): three refusals, then the scope resolves
     for _ <- 1..3, do: {:ok, _} = Watches.check_now(hub, name)
     # the third consecutive error alert names the reason the scope could not be resolved
@@ -444,25 +621,39 @@ defmodule Polianka.Watches.HubTest do
     {now, adv} = clock()
     mode = start_supervised!({Agent, fn -> :ok end})
 
-    hub = start(%{
-      now: now,
-      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-      run_sandboxed: fn cmd, _, _, _, o -> send(me, {:sbx_run, cmd, o[:argv]}); r("RUNNING") end,
-      scope_of: fn _ ->
-        case Agent.get(mode, & &1) do
-          :ok -> {:ok, %{sandbox: inp, roots: [d]}}
-          :timeout -> {:timeout, "the session's runtime did not answer within 10 s"}
-        end
-      end,
-      sandboxed: true
-    })
+    hub =
+      start(%{
+        now: now,
+        run: fn cmd, _, _, _ ->
+          send(me, {:host_run, cmd})
+          r("RUNNING")
+        end,
+        run_sandboxed: fn cmd, _, _, _, o ->
+          send(me, {:sbx_run, cmd, o[:argv]})
+          r("RUNNING")
+        end,
+        scope_of: fn _ ->
+          case Agent.get(mode, & &1) do
+            :ok -> {:ok, %{sandbox: inp, roots: [d]}}
+            :timeout -> {:timeout, "the session's runtime did not answer within 10 s"}
+          end
+        end,
+        sandboxed: true
+      })
 
     name = "#{kind}-#{System.unique_integer([:positive])}"
-    {:ok, _, _} = reg(hub, Map.merge(%{name: name, kind: kind, wake: "look", every: 60, cwd: Path.join(d, "wt")}, extra))
+
+    {:ok, _, _} =
+      reg(hub, Map.merge(%{name: name, kind: kind, wake: "look", every: 60, cwd: Path.join(d, "wt")}, extra))
+
     assert_receive {:sbx_run, cmd, _}, 1000
     assert cmd =~ expect
     pid = GenServer.call(hub, {:lookup, name})
-    check = fn -> {:ok, w, res} = GenServer.call(pid, :check_now, 660_000); {w, res} end
+
+    check = fn ->
+      {:ok, w, res} = GenServer.call(pid, :check_now, 660_000)
+      {w, res}
+    end
 
     # the runtime stops answering: the check runs in the scope read at arm, logged with a quiet note
     Agent.update(mode, fn _ -> :timeout end)
@@ -486,7 +677,10 @@ defmodule Polianka.Watches.HubTest do
     {w, res} = check.()
     refute_received {:sbx_run, _, _}
     assert res.error
-    assert res.stderr =~ "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; the last good scope is over 10 min old"
+
+    assert res.stderr =~
+             "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; the last good scope is over 10 min old"
+
     assert w["alerts"]["scope"] == nil
 
     # the owner's scope is read again: the check runs in the sandbox
@@ -513,18 +707,28 @@ defmodule Polianka.Watches.HubTest do
     {d, _inp} = sbx_input(false)
     name = "timeout-first-#{System.unique_integer([:positive])}"
 
-    hub = start(%{
-      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-      run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
-      scope_of: fn _ -> {:timeout, "the session's runtime did not answer within 10 s"} end,
-      sandboxed: true
-    })
+    hub =
+      start(%{
+        run: fn cmd, _, _, _ ->
+          send(me, {:host_run, cmd})
+          r("RUNNING")
+        end,
+        run_sandboxed: fn cmd, _, _, _, _ ->
+          send(me, {:sbx_run, cmd})
+          r("RUNNING")
+        end,
+        scope_of: fn _ -> {:timeout, "the session's runtime did not answer within 10 s"} end,
+        sandboxed: true
+      })
 
     {:ok, _, _} = reg(hub, Map.merge(spec(name), %{cwd: Path.join(d, "wt")}))
     pid = GenServer.call(hub, {:lookup, name})
     {:ok, _w, res} = GenServer.call(pid, :check_now, 660_000)
     assert res.error
-    assert res.stderr =~ "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; no scope was read before to reuse"
+
+    assert res.stderr =~
+             "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; no scope was read before to reuse"
+
     refute_received {:sbx_run, _}
     refute_received {:host_run, _}
   end
@@ -535,17 +739,24 @@ defmodule Polianka.Watches.HubTest do
     mode = start_supervised!({Agent, fn -> :ok end})
     name = "gone-#{System.unique_integer([:positive])}"
 
-    hub = start(%{
-      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
-      run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
-      scope_of: fn _ ->
-        case Agent.get(mode, & &1) do
-          :ok -> {:ok, %{sandbox: inp, roots: [d]}}
-          :gone -> {:error, "the session was removed"}
-        end
-      end,
-      sandboxed: true
-    })
+    hub =
+      start(%{
+        run: fn cmd, _, _, _ ->
+          send(me, {:host_run, cmd})
+          r("RUNNING")
+        end,
+        run_sandboxed: fn cmd, _, _, _, _ ->
+          send(me, {:sbx_run, cmd})
+          r("RUNNING")
+        end,
+        scope_of: fn _ ->
+          case Agent.get(mode, & &1) do
+            :ok -> {:ok, %{sandbox: inp, roots: [d]}}
+            :gone -> {:error, "the session was removed"}
+          end
+        end,
+        sandboxed: true
+      })
 
     {:ok, _, _} = reg(hub, Map.merge(spec(name), %{cwd: Path.join(d, "wt")}))
     assert_receive {:sbx_run, _}, 1000
@@ -560,16 +771,24 @@ defmodule Polianka.Watches.HubTest do
 
   test "watches killed mid-check release their inflight slot" do
     me = self()
+
     run = fn
-      "hang", _, _, _ -> send(me, {:hanging, self()}); Process.sleep(:infinity)
-      _, _, _, _ -> r("RUNNING")
+      "hang", _, _, _ ->
+        send(me, {:hanging, self()})
+        Process.sleep(:infinity)
+
+      _, _, _, _ ->
+        r("RUNNING")
     end
+
     hub = start(%{run: run, max_parallel: 2})
     for i <- 1..4, do: spawn(fn -> reg(hub, spec("h#{i}", %{check: "hang"})) end)
+
     for _ <- 1..2 do
       assert_receive {:hanging, pid}, 2000
       Process.exit(pid, :kill)
     end
+
     # the freed slots go to the two watches that were waiting
     assert_receive {:hanging, _}, 3000
     assert_receive {:hanging, _}, 3000

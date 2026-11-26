@@ -5,10 +5,46 @@ defmodule PoliankaWeb.SessionLiveTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubRead do
-    def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: :persistent_term.get({__MODULE__, :status}, "idle"),
-      model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
-    def node("n2"), do: {:ok, %{id: "n2", name: "worker-b", status: "idle", model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
-    def node("nr"), do: {:ok, %{id: "nr", name: "manager", status: "idle", is_root: true, model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
+    def node("n1"),
+      do:
+        {:ok,
+         %{
+           id: "n1",
+           name: "worker-a",
+           status: :persistent_term.get({__MODULE__, :status}, "idle"),
+           model: "claude-opus",
+           thinking: "high",
+           topic: "t1",
+           topic_name: "Topic One"
+         }}
+
+    def node("n2"),
+      do:
+        {:ok,
+         %{
+           id: "n2",
+           name: "worker-b",
+           status: "idle",
+           model: "claude-opus",
+           thinking: "high",
+           topic: "t1",
+           topic_name: "Topic One"
+         }}
+
+    def node("nr"),
+      do:
+        {:ok,
+         %{
+           id: "nr",
+           name: "manager",
+           status: "idle",
+           is_root: true,
+           model: "claude-opus",
+           thinking: "high",
+           topic: "t1",
+           topic_name: "Topic One"
+         }}
+
     def node(_), do: {:error, :not_found}
 
     def transcript("n1", opts) do
@@ -22,26 +58,50 @@ defmodule PoliankaWeb.SessionLiveTest do
     end
 
     def transcript("nr", _opts), do: {:ok, %{entries: [], cursor: nil}}
-    def transcript("n2", _opts), do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
+
+    def transcript("n2", _opts),
+      do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
 
     defp transcript_n1(opts) do
       case opts[:before] do
         nil ->
           extra = :persistent_term.get({__MODULE__, :extra}, [])
-          {:ok, %{entries: [%{entry_id: "3", kind: "user", text: "hello there"},
-                            %{entry_id: "4", kind: "assistant_text", text: "hi back"}] ++ extra, cursor: "c3"}}
-        "c3" -> {:ok, %{entries: [%{entry_id: "1", kind: "user", text: "very first"},
-                                 %{entry_id: "2", kind: "tool_call", text: "", tool: %{name: "bash", call_id: "x", args_summary: "ls"}}], cursor: nil}}
+
+          {:ok,
+           %{
+             entries:
+               [
+                 %{entry_id: "3", kind: "user", text: "hello there"},
+                 %{entry_id: "4", kind: "assistant_text", text: "hi back"}
+               ] ++ extra,
+             cursor: "c3"
+           }}
+
+        "c3" ->
+          {:ok,
+           %{
+             entries: [
+               %{entry_id: "1", kind: "user", text: "very first"},
+               %{entry_id: "2", kind: "tool_call", text: "", tool: %{name: "bash", call_id: "x", args_summary: "ls"}}
+             ],
+             cursor: nil
+           }}
       end
     end
+
     def open_asks("n2"), do: {:ok, []}
     def open_asks("nr"), do: {:ok, []}
     def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
     def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
 
     def spawn_task("n1"),
-      do: %{"task" => "## Task\nGoal: port the parser to Rust.\nKeep the old API.\n\nMore detail here.", "done_when" => ["tests pass", "bench ok", "docs", "ci green"],
-            "access" => %{"cwd" => "repo", "write" => ["repo/**"], "commit" => true, "network" => "off"}, "mode" => "build", "title" => "Parser port"}
+      do: %{
+        "task" => "## Task\nGoal: port the parser to Rust.\nKeep the old API.\n\nMore detail here.",
+        "done_when" => ["tests pass", "bench ok", "docs", "ci green"],
+        "access" => %{"cwd" => "repo", "write" => ["repo/**"], "commit" => true, "network" => "off"},
+        "mode" => "build",
+        "title" => "Parser port"
+      }
 
     def spawn_task(_), do: nil
     def commands(_), do: {:ok, :persistent_term.get({__MODULE__, :cmds}, [])}
@@ -53,11 +113,40 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   defmodule StubActions do
-    def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"})
-    def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
-    def clear_queue(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :clear_queue, nid}); {:ok, "c5"})
-    def allow_all_actions(tid, w, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts}); {:ok, "c4"})
-    def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); if ans == "boom", do: {:error, {:bad_arg, "answers: required"}}, else: {:ok, "c3"})
+    def send(nid, text, opts),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts})
+          if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"}
+        )
+
+    def abort(nid),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid})
+          {:ok, "c2"}
+        )
+
+    def clear_queue(nid),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :clear_queue, nid})
+          {:ok, "c5"}
+        )
+
+    def allow_all_actions(tid, w, opts),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts})
+          {:ok, "c4"}
+        )
+
+    def answer_ask(id, ans, opts),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts})
+          if ans == "boom", do: {:error, {:bad_arg, "answers: required"}}, else: {:ok, "c3"}
+        )
   end
 
   # the view handles `:events` asynchronously and the stub read is global: wait until this batch was
@@ -69,17 +158,25 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, StubRead)
     Application.put_env(:polianka, :test_web_actions, StubActions)
+
     on_exit(fn ->
       Application.delete_env(:polianka, :test_web_read)
       Application.delete_env(:polianka, :test_web_actions)
     end)
+
     :ok
   end
 
@@ -168,7 +265,11 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   test "bubble states: queued while busy, read once the turn takes it, the same states after a reload", %{conn: conn} do
-    on_exit(fn -> :persistent_term.erase({StubRead, :cmds}); :persistent_term.erase({StubRead, :extra}) end)
+    on_exit(fn ->
+      :persistent_term.erase({StubRead, :cmds})
+      :persistent_term.erase({StubRead, :extra})
+    end)
+
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "wait for me"}) |> render_submit(%{"as" => "send", "idem" => "k-q"})
     ms_at("c1", "queued")
@@ -181,10 +282,18 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :cmds}, [
       %{"id" => "c7", "idem_key" => "r-q", "delivered" => %{"how" => "queued"}},
       %{"id" => "c8", "idem_key" => "r-d", "delivered" => %{"how" => "prompt"}},
-      %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}])
-    ms_at("c7", "queued"); ms_at("c8", "prompt"); ms_at("c9", :failed)
+      %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}
+    ])
+
+    ms_at("c7", "queued")
+    ms_at("c8", "prompt")
+    ms_at("c9", :failed)
     {:ok, lv2, _} = live(conn, "/n/n1")
-    render_hook(lv2, "restore_pending", %{"items" => for(i <- ~w(r-q r-d r-f r-x), do: %{"idem" => i, "text" => "m " <> i})})
+
+    render_hook(lv2, "restore_pending", %{
+      "items" => for(i <- ~w(r-q r-d r-f r-x), do: %{"idem" => i, "text" => "m " <> i})
+    })
+
     assert has_element?(lv2, "#e-pend-r-q.pend-queued")
     # delivered: its row comes with the transcript, a bubble at the bottom would repeat it
     refute has_element?(lv2, "#e-pend-r-d")
@@ -194,19 +303,33 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   test "across a hot-reload: queued (restarting), then read once the marked row lands, ack lost or not", %{conn: conn} do
-    on_exit(fn -> :persistent_term.erase({StubRead, :cmds}); :persistent_term.erase({StubRead, :extra}) end)
+    on_exit(fn ->
+      :persistent_term.erase({StubRead, :cmds})
+      :persistent_term.erase({StubRead, :extra})
+    end)
+
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "during reload"}) |> render_submit(%{"as" => "send", "idem" => "k-h"})
     ms_at("c1", "restarting")
-    push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "restarting"}}])
+
+    push_events(lv, [
+      %{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "restarting"}}
+    ])
+
     assert has_element?(lv, "#e-pend-k-h.pend-restarting", "session restarting")
     # the LiveView process dies with the reload; the new page restores the bubble from the browser
-    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-h", "delivered" => %{"how" => "restarting"}}])
+    :persistent_term.put({StubRead, :cmds}, [
+      %{"id" => "c1", "idem_key" => "k-h", "delivered" => %{"how" => "restarting"}}
+    ])
+
     {:ok, lv2, _} = live(conn, "/n/n1")
     render_hook(lv2, "restore_pending", %{"items" => [%{"idem" => "k-h", "text" => "during reload"}]})
     assert has_element?(lv2, "#e-pend-k-h.pend-restarting")
     # the session comes back and its turn takes the message (row carries Lili's header); no ack event needed
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "7", kind: "user", text: "[Lili · 2026-11-23 21:59Z] during reload"}])
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "7", kind: "user", text: "[Lili · 2026-11-23 21:59Z] during reload"}
+    ])
+
     send(lv2.pid, {:events, [%{node: "n1", kind: "entry"}]})
     refute has_element?(lv2, "#e-pend-k-h")
     assert has_element?(lv2, "#e-7.entry.user", "read")
@@ -217,25 +340,37 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "after a reload, old sends the browser restores never reappear at the bottom", %{conn: conn} do
     on_exit(fn -> for k <- [:cmds, :extra, :fail_once], do: :persistent_term.erase({StubRead, k}) end)
     ts = fn s -> DateTime.utc_now() |> DateTime.add(s) |> DateTime.to_iso8601() end
-    old = [%{entry_id: "u1", kind: "user", text: "awesome", ts: ts.(-1100)},
-           %{entry_id: "a1", kind: "assistant_text", text: "ok 1", ts: ts.(-1090)},
-           %{entry_id: "u2", kind: "user", text: "okay mark stuff done", ts: ts.(-900)},
-           %{entry_id: "a2", kind: "assistant_text", text: "ok 2", ts: ts.(-890)},
-           %{entry_id: "u3", kind: "user", text: "token usage?", ts: ts.(-20)}]
+
+    old = [
+      %{entry_id: "u1", kind: "user", text: "awesome", ts: ts.(-1100)},
+      %{entry_id: "a1", kind: "assistant_text", text: "ok 1", ts: ts.(-1090)},
+      %{entry_id: "u2", kind: "user", text: "okay mark stuff done", ts: ts.(-900)},
+      %{entry_id: "a2", kind: "assistant_text", text: "ok 2", ts: ts.(-890)},
+      %{entry_id: "u3", kind: "user", text: "token usage?", ts: ts.(-20)}
+    ]
+
     :persistent_term.put({StubRead, :extra}, old)
     items = [%{"idem" => "k-1", "text" => "awesome"}, %{"idem" => "k-2", "text" => "okay mark stuff done"}]
+
     once_in_order = fn lv ->
       html = render(lv)
-      for t <- ["awesome", "okay mark stuff done", "token usage?"], do: assert(length(String.split(html, ">" <> t <> "<")) == 2, t)
+
+      for t <- ["awesome", "okay mark stuff done", "token usage?"],
+          do: assert(length(String.split(html, ">" <> t <> "<")) == 2, t)
+
       idx = for id <- ~w(e-u1 e-a1 e-u2 e-a2 e-u3), do: :binary.match(html, ~s(id="#{id}")) |> elem(0)
       assert idx == Enum.sort(idx)
       refute has_element?(lv, ".pend")
     end
 
     # 1: the hub delivered both, and the transcript read on restore timed out
-    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-1", "delivered" => %{"how" => "prompt"}},
-                                             %{"id" => "c2", "idem_key" => "k-2", "delivered" => %{"how" => "prompt"}}])
-    ms_at("c1", "prompt"); ms_at("c2", "prompt")
+    :persistent_term.put({StubRead, :cmds}, [
+      %{"id" => "c1", "idem_key" => "k-1", "delivered" => %{"how" => "prompt"}},
+      %{"id" => "c2", "idem_key" => "k-2", "delivered" => %{"how" => "prompt"}}
+    ])
+
+    ms_at("c1", "prompt")
+    ms_at("c2", "prompt")
     {:ok, lv, _} = live(conn, "/n/n1")
     :persistent_term.put({StubRead, :fail_once}, true)
     render_hook(lv, "restore_pending", %{"items" => items})
@@ -261,7 +396,11 @@ defmodule PoliankaWeb.SessionLiveTest do
 
   test "a message the edge took but could not confirm yet shows queued, not failed or sending", %{conn: conn} do
     on_exit(fn -> :persistent_term.erase({StubRead, :cmds}) end)
-    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c9", "idem_key" => "k-q", "status" => "ok", "data" => %{"accepted" => true, "queued" => true}}])
+
+    :persistent_term.put({StubRead, :cmds}, [
+      %{"id" => "c9", "idem_key" => "k-q", "status" => "ok", "data" => %{"accepted" => true, "queued" => true}}
+    ])
+
     ms_at("c9", {:accepted, "queued"})
     {:ok, lv, _} = live(conn, "/n/n1")
     render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "k-q", "text" => "busy send"}]})
@@ -271,10 +410,23 @@ defmodule PoliankaWeb.SessionLiveTest do
 
   # Lili 00:10-00:15Z: a steer sent during a 7-min tool call read "not confirmed" with Resend, though the edge
   # had accepted it at once. An accepted command leaves the hub's open queue, so the bubble lost its command.
-  test "a steer sent during a long tool call reads queued until jcode injects it, then delivered and read", %{conn: conn} do
+  test "a steer sent during a long tool call reads queued until jcode injects it, then delivered and read", %{
+    conn: conn
+  } do
     on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
     started = DateTime.utc_now() |> DateTime.add(-200) |> DateTime.to_iso8601()
-    running = [%{entry_id: "t9", kind: "tool_call", text: "", ts: started, tool: %{name: "bash", call_id: "run-1", args_summary: "sleep 420"}, body: %{tool: %{call_id: "run-1"}}}]
+
+    running = [
+      %{
+        entry_id: "t9",
+        kind: "tool_call",
+        text: "",
+        ts: started,
+        tool: %{name: "bash", call_id: "run-1", args_summary: "sleep 420"},
+        body: %{tool: %{call_id: "run-1"}}
+      }
+    ]
+
     result = %{entry_id: "t10", kind: "tool_result", text: "ok", body: %{tool: %{call_id: "run-1"}}}
     :persistent_term.put({StubRead, :extra}, running)
     {:ok, lv, _} = live(conn, "/n/n1")
@@ -302,7 +454,10 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "details.entry.tool.ok")
 
     # jcode injects the steer: delivered, then read once its row lands in the transcript
-    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok", "delivered" => %{"how" => "steer"}}])
+    :persistent_term.put({StubRead, :cmds}, [
+      %{"id" => "c1", "idem_key" => "k-long", "status" => "ok", "delivered" => %{"how" => "steer"}}
+    ])
+
     ms_at("c1", "steer")
     push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}])
     assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
@@ -318,7 +473,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     refute has_element?(lv, "details.entry.tool")
 
-    send(lv.pid, {:stream, "n1", %{"ev" => "tool_start", "call_id" => "lc1", "name" => "bash", "input" => %{"command" => "ls"}}})
+    send(
+      lv.pid,
+      {:stream, "n1", %{"ev" => "tool_start", "call_id" => "lc1", "name" => "bash", "input" => %{"command" => "ls"}}}
+    )
+
     _ = render(lv)
     assert has_element?(lv, "details.entry.tool.running")
     assert length(Regex.scan(~r/id="e-tc_lc1"/, render(lv))) == 1, "one row for the live call"
@@ -342,7 +501,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-pend-k-hh.pend")
     now = DateTime.utc_now() |> DateTime.to_iso8601()
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "8", kind: "user", text: "hello", ts: old}, %{entry_id: "9", kind: "user", text: "[Lili · 2026-11-23 22:02Z]\nhello", ts: now}])
+
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "8", kind: "user", text: "hello", ts: old},
+      %{entry_id: "9", kind: "user", text: "[Lili · 2026-11-23 22:02Z]\nhello", ts: now}
+    ])
+
     push_events(lv, [%{node: "n1", kind: "entry"}])
     assert has_element?(lv, "#e-8") and has_element?(lv, "#e-pend-k-hh.entry.user")
     refute has_element?(lv, "#e-9")
@@ -379,7 +543,16 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :cmds}, [%{"id" => "c2", "idem_key" => "k-l", "status" => "ok"}])
     now = DateTime.utc_now() |> DateTime.to_iso8601()
     reply = %{entry_id: "22", ord: 22, kind: "assistant_text", text: "reply to it", ts: now}
-    note = %{entry_id: "23", ord: 23, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e2"}}}
+
+    note = %{
+      entry_id: "23",
+      ord: 23,
+      kind: "tool_result",
+      text: "",
+      ts: now,
+      body: %{tool: %{name: "edit", call_id: "e2"}}
+    }
+
     :persistent_term.put({StubRead, :extra}, [reply, note])
     push_events(lv, [%{node: "n1", kind: "entry"}])
     user = %{entry_id: "21", ord: 21, kind: "user", text: "steer late", ts: now}
@@ -400,7 +573,16 @@ defmodule PoliankaWeb.SessionLiveTest do
     push_events(lv, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}])
     now = DateTime.utc_now() |> DateTime.to_iso8601()
     reply = %{entry_id: "32", ord: 32, kind: "assistant_text", text: "reply dl", ts: now}
-    note = %{entry_id: "33", ord: 33, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e3"}}}
+
+    note = %{
+      entry_id: "33",
+      ord: 33,
+      kind: "tool_result",
+      text: "",
+      ts: now,
+      body: %{tool: %{name: "edit", call_id: "e3"}}
+    }
+
     :persistent_term.put({StubRead, :extra}, [reply, note])
     push_events(lv, [%{node: "n1", kind: "entry"}])
     user = %{entry_id: "31", ord: 31, kind: "user", text: "steer dl", ts: now}
@@ -475,7 +657,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "[data-send]", "Send") and not has_element?(lv, "[data-later]")
   end
 
-  test "manager chat header: Settings link and a 'manager may run actions without asking' grant (24 h / 7 d / until revoked)", %{conn: conn} do
+  test "manager chat header: Settings link and a 'manager may run actions without asking' grant (24 h / 7 d / until revoked)",
+       %{conn: conn} do
     {:ok, lv, html} = live(conn, "/n/nr")
     assert html =~ ~s(href="/t/t1/settings") and html =~ "Manager may run actions without asking"
     assert html =~ ~s(id="menu-topic-settings")
@@ -517,13 +700,31 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "TS root stream frames show live text, and a finished message reloads the transcript", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     frame = fn ev -> %{"t" => "stream", "node" => "n1", "ev" => ev} end
-    Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1", {:ext_stream, "t1", frame.(%{"type" => "message_start", "role" => "assistant"})})
+
+    Phoenix.PubSub.broadcast(
+      Polianka.PubSub,
+      "stream:t1",
+      {:ext_stream, "t1", frame.(%{"type" => "message_start", "role" => "assistant"})}
+    )
+
     for d <- ["live ", "words"] do
-      Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1",
-        {:ext_stream, "t1", frame.(%{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}})})
+      Phoenix.PubSub.broadcast(
+        Polianka.PubSub,
+        "stream:t1",
+        {:ext_stream, "t1", frame.(%{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}})}
+      )
     end
-    Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1",
-      {:ext_stream, "t1", %{"node" => "other", "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => "NOT-MINE"}}}})
+
+    Phoenix.PubSub.broadcast(
+      Polianka.PubSub,
+      "stream:t1",
+      {:ext_stream, "t1",
+       %{
+         "node" => "other",
+         "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => "NOT-MINE"}}
+       }}
+    )
+
     Process.sleep(200)
     html = render(lv)
     assert html =~ "live words"
@@ -536,17 +737,27 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ "live words"
   end
 
-  test "live draft is replaced as soon as the committed message lands (no double message), native node: path", %{conn: conn} do
+  test "live draft is replaced as soon as the committed message lands (no double message), native node: path", %{
+    conn: conn
+  } do
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}])
     {:ok, lv, _} = live(conn, "/n/n1")
     send(lv.pid, {:live, "n1", :chunk, "draft words"})
     assert render(lv) =~ "draft words"
     # a user entry landing mid-stream (steer) keeps the draft
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "user", text: "steer"}])
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "4b", ord: 4, kind: "user", text: "q"},
+      %{entry_id: "5", ord: 5, kind: "user", text: "steer"}
+    ])
+
     push_events(lv, [%{node: "n1"}])
     assert render(lv) =~ "draft words"
     # the final entry arrives before the stream's done: the draft goes at once
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", ord: 5, kind: "user", text: "steer"}, %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}])
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "5", ord: 5, kind: "user", text: "steer"},
+      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}
+    ])
+
     push_events(lv, [%{node: "n1"}])
     html = render(lv)
     assert html =~ "committed reply"
@@ -558,7 +769,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:live, "n1", :chunk, "second"})
     assert render(lv) =~ "second"
     send(lv.pid, {:live, "n1", :done})
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}, %{entry_id: "7", ord: 7, kind: "assistant_text", text: "second final"}])
+
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"},
+      %{entry_id: "7", ord: 7, kind: "assistant_text", text: "second final"}
+    ])
+
     push_events(lv, [%{node: "n1"}])
     html = render(lv)
     assert html =~ "second final"
@@ -574,21 +790,32 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:live, "n1", :done})
     assert render(lv) =~ "streamed reply"
     # Native stores it, then turn_done/message_end gives a second :done (no node event in between)
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "assistant_text", text: "streamed reply"}])
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "4b", ord: 4, kind: "user", text: "q"},
+      %{entry_id: "5", ord: 5, kind: "assistant_text", text: "streamed reply"}
+    ])
+
     send(lv.pid, {:live, "n1", :done})
     # the second :done reloads the transcript asynchronously: wait for it
     html =
       Enum.reduce_while(1..100, nil, fn _, _ ->
         h = render(lv)
+
         if h =~ ~r/id="live-n1"[^>]*hidden/ and length(Regex.scan(~r/streamed reply/, h)) == 1,
           do: {:halt, h},
-          else: (Process.sleep(20); {:cont, h})
+          else:
+            (
+              Process.sleep(20)
+              {:cont, h}
+            )
       end)
+
     assert length(Regex.scan(~r/streamed reply/, html)) == 1
     assert html =~ ~r/id="live-n1"[^>]*hidden/
   end
 
-  test "87: a send the hub never saw is not sent and gets Resend (same idem); restored items already in the transcript are dropped", %{conn: conn} do
+  test "87: a send the hub never saw is not sent and gets Resend (same idem); restored items already in the transcript are dropped",
+       %{conn: conn} do
     # the confirm check is driven by hand: a long timer keeps the state from changing under load
     Application.put_env(:polianka, :pend_confirm_ms, 60_000)
     on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
@@ -605,7 +832,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     lv |> element("#e-pend-k1 button", "Discard") |> render_click()
     refute has_element?(lv, "#e-pend-k1")
     assert_push_event(lv, "pend_done", %{nid: "n1", idems: ["k1"]})
-    render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "r1", "text" => "hello there"}, %{"idem" => "r2", "text" => "never arrived"}]})
+
+    render_hook(lv, "restore_pending", %{
+      "items" => [%{"idem" => "r1", "text" => "hello there"}, %{"idem" => "r2", "text" => "never arrived"}]
+    })
+
     refute has_element?(lv, "#e-pend-r1")
     assert has_element?(lv, "#e-pend-r2.pend-failed")
     assert_push_event(lv, "pend_done", %{idems: ["r1"]})
@@ -615,7 +846,13 @@ defmodule PoliankaWeb.SessionLiveTest do
     Application.put_env(:polianka, :live_stall_ms, 0)
     on_exit(fn -> Application.delete_env(:polianka, :live_stall_ms) end)
     {:ok, lv, _} = live(conn, "/n/n1")
-    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => "half a thought"}})
+
+    Phoenix.PubSub.broadcast(
+      Polianka.PubSub,
+      "node:n1",
+      {:stream, "n1", %{"ev" => "text_delta", "text" => "half a thought"}}
+    )
+
     Process.sleep(200)
     {:ok, lv2, _} = live(conn, "/n/n1")
     assert render(lv2) =~ "half a thought"
@@ -624,7 +861,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
   end
 
-  test "a rejected answer raises a toast that stays until dismissed, and a question-set form sends answers", %{conn: conn} do
+  test "a rejected answer raises a toast that stays until dismissed, and a question-set form sends answers", %{
+    conn: conn
+  } do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> render_hook("answer", %{"ask" => "a1", "answer" => "boom"})
     assert_push_event(lv, "toast", %{kind: "err", text: "Answer not sent (answers: required)."})
@@ -632,25 +871,53 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert PoliankaWeb.Layouts.shell_js() =~ "phx:toast"
     refute PoliankaWeb.Layouts.shell_js() =~ ~r/kind===.err.[^;]*setTimeout/
 
-    lv |> render_hook("answer", %{"ask" => "a1", "answers" => %{"q1" => %{"text" => "idea 3"}, "q2" => %{"text" => ""}, "q3" => %{"options" => ["", "m"]}}})
-    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m},
+    lv
+    |> render_hook("answer", %{
+      "ask" => "a1",
+      "answers" => %{"q1" => %{"text" => "idea 3"}, "q2" => %{"text" => ""}, "q3" => %{"options" => ["", "m"]}}
+    })
+
+    assert_receive {:act, :answer, "a1",
+                    %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m},
                     [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
+
     refute Map.has_key?(m, "q2")
   end
 
   test "several-question cards render one form with a field per question" do
-    a = %{"id" => "qs1", "takeaway" => "Two things", "status" => "open", "allow_partial" => true,
-          "questions" => [%{"id" => "a", "question" => "Which?", "options" => [%{"id" => "x", "label" => "Ex"}], "recommended" => "x"},
-                          %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"]},
-                          %{"id" => "c", "question" => "Free?"}]}
+    a = %{
+      "id" => "qs1",
+      "takeaway" => "Two things",
+      "status" => "open",
+      "allow_partial" => true,
+      "questions" => [
+        %{"id" => "a", "question" => "Which?", "options" => [%{"id" => "x", "label" => "Ex"}], "recommended" => "x"},
+        %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"]},
+        %{"id" => "c", "question" => "Free?"}
+      ]
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
-    assert html =~ ~s(name="answers[a][option]") and html =~ ~s(name="answers[b][options][]") and html =~ ~s(name="answers[c][text]")
+
+    assert html =~ ~s(name="answers[a][option]") and html =~ ~s(name="answers[b][options][]") and
+             html =~ ~s(name="answers[c][text]")
+
     refute html =~ ~s(name="answer")
   end
 
   test "access cards send option ids and hide edit" do
-    a = %{"id" => "a1", "takeaway" => "More access", "irreversible_class" => "access", "status" => "open",
-          "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "deny", "label" => "Deny"}]}
+    a = %{
+      "id" => "a1",
+      "takeaway" => "More access",
+      "irreversible_class" => "access",
+      "status" => "open",
+      "options" => [
+        %{"id" => "allow", "label" => "Allow"},
+        %{"id" => "edit", "label" => "Edit"},
+        %{"id" => "deny", "label" => "Deny"}
+      ]
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
     assert html =~ ~s(phx-value-answer="allow")
     assert html =~ ~s(phx-value-answer="deny")
@@ -660,23 +927,42 @@ defmodule PoliankaWeb.SessionLiveTest do
 
   test "action cards render a button for every option (approve, always-allow, reject)" do
     ids = ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic reject)
-    a = %{"id" => "a2", "takeaway" => "Run deploy?", "irreversible_class" => "action", "status" => "open",
-          "options" => Enum.map(ids, &%{"id" => &1, "label" => &1, "consequence" => "c"})}
+
+    a = %{
+      "id" => "a2",
+      "takeaway" => "Run deploy?",
+      "irreversible_class" => "action",
+      "status" => "open",
+      "options" => Enum.map(ids, &%{"id" => &1, "label" => &1, "consequence" => "c"})
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
     for id <- ids, do: assert(html =~ ~s(phx-value-answer="#{id}"), id)
   end
 
   test "row 98: grant_* options go on the Always allow row, allow-once stays in the main buttons" do
-    a = %{"id" => "a3", "takeaway" => "Upload?", "irreversible_class" => "action", "status" => "open",
-          "gate" => %{"allows" => "upload to a.example"}, "grant_ref" => "g7",
-          "options" => Enum.map(~w(approve grant_session grant_24h reject), &%{"id" => &1, "label" => &1})}
+    a = %{
+      "id" => "a3",
+      "takeaway" => "Upload?",
+      "irreversible_class" => "action",
+      "status" => "open",
+      "gate" => %{"allows" => "upload to a.example"},
+      "grant_ref" => "g7",
+      "options" => Enum.map(~w(approve grant_session grant_24h reject), &%{"id" => &1, "label" => &1})
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
     [main, always] = String.split(html, "data-ask-always", parts: 2)
     assert main =~ ~s(phx-value-answer="approve") and main =~ ~s(phx-value-answer="reject")
     refute main =~ "grant_session"
     assert always =~ "Always allow" and always =~ ~s(phx-value-answer="grant_24h") and always =~ "upload to a.example"
     assert html =~ "grant g7 did not cover this."
-    closed = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: Map.put(a, "status", "answered"))
+
+    closed =
+      Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1,
+        a: Map.put(a, "status", "answered")
+      )
+
     refute closed =~ "data-ask-always"
   end
 
@@ -691,7 +977,11 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "dblstream: one assistant copy at every step of a streamed reply, and after a reconnect", %{conn: conn} do
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}])
     {:ok, lv, _} = live(conn, "/n/n1")
-    d = fn t -> Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => t}}) end
+
+    d = fn t ->
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => t}})
+    end
+
     d.("Zeta ")
     Process.sleep(150)
     assert bubbles(lv, "Zeta") == 1
@@ -699,17 +989,24 @@ defmodule PoliankaWeb.SessionLiveTest do
     d.("Omega ")
     {:ok, lv2, _} = live(conn, "/n/n1")
     Process.sleep(150)
+
     for v <- [lv, lv2] do
       assert bubbles(v, "Zeta") == 1
       assert bubbles(v, "Omega") == 1
     end
+
     d.("Kappa")
     Process.sleep(150)
     for v <- [lv, lv2], do: assert(bubbles(v, "Kappa") == 1)
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_done"}})
     Process.sleep(150)
     for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "6", ord: 6, kind: "assistant_text", text: "Zeta Omega Kappa"}])
+
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "4b", ord: 4, kind: "user", text: "q"},
+      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "Zeta Omega Kappa"}
+    ])
+
     for v <- [lv, lv2], do: send(v.pid, {:events, [%{node: "n1"}]})
     Process.sleep(100)
     for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
@@ -736,7 +1033,17 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   # the projected rows come from the real reducer
-  defp ms_ev(type, p, sec), do: %{"id" => "e#{sec}#{type}", "topic" => "t1", "seq" => sec, "type" => type, "class" => "control", "origin" => "core", "ts" => "2026-11-25T00:00:0#{sec}Z", "payload" => p}
+  defp ms_ev(type, p, sec),
+    do: %{
+      "id" => "e#{sec}#{type}",
+      "topic" => "t1",
+      "seq" => sec,
+      "type" => type,
+      "class" => "control",
+      "origin" => "core",
+      "ts" => "2026-11-25T00:00:0#{sec}Z",
+      "payload" => p
+    }
 
   defp put_ms(evs) do
     st = Enum.reduce(evs, Polianka.Projection.new(), &Polianka.Projection.apply(&2, &1))
@@ -747,6 +1054,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   defp ms_at(cid, kind) do
     evs = :persistent_term.get({StubRead, :ms_evs}, [])
     n = length(evs) + 1
+
     new =
       case kind do
         :sending -> [ms_ev("command.created", %{"cmd_id" => cid, "target" => "n1"}, n)]
@@ -754,6 +1062,7 @@ defmodule PoliankaWeb.SessionLiveTest do
         {:accepted, st} -> [ms_ev("command.result", %{"cmd_id" => cid, "state" => st, "node" => "n1"}, n)]
         how when is_binary(how) -> [ms_ev("input.delivered", %{"node" => "n1", "cmd_id" => cid, "how" => how}, n)]
       end
+
     evs = evs ++ new
     :persistent_term.put({StubRead, :ms_evs}, evs)
     put_ms(evs)
@@ -788,12 +1097,16 @@ defmodule PoliankaWeb.SessionLiveTest do
     test "failed and restarting bubbles", %{conn: conn} do
       :persistent_term.put({StubRead, :cmds}, [
         %{"id" => "c8", "idem_key" => "r-h", "delivered" => %{"how" => "restarting"}},
-        %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}])
+        %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}
+      ])
+
       put_ms([
         ms_ev("command.created", %{"cmd_id" => "c8", "target" => "n1"}, 1),
         ms_ev("command.result", %{"cmd_id" => "c8", "state" => "restarting", "node" => "n1"}, 2),
         ms_ev("command.created", %{"cmd_id" => "c9", "target" => "n1"}, 1),
-        ms_ev("command.result", %{"cmd_id" => "c9", "state" => "failed", "reason" => "x"}, 2)])
+        ms_ev("command.result", %{"cmd_id" => "c9", "state" => "failed", "reason" => "x"}, 2)
+      ])
+
       {:ok, lv, _} = live(conn, "/n/n1")
       render_hook(lv, "restore_pending", %{"items" => for(i <- ~w(r-h r-f), do: %{"idem" => i, "text" => "m " <> i})})
       assert has_element?(lv, "#e-pend-r-h.pend-restarting", "session restarting")

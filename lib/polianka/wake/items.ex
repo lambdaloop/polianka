@@ -16,15 +16,26 @@ defmodule Polianka.Wake.Items do
     needs = reason in ["blocked", "errored", "aborted"] or r["next"] == "manager"
 
     cond do
-      r["retrying"] == true and reason == "errored" -> nil
+      r["retrying"] == true and reason == "errored" ->
+        nil
+
       needs or opts[:fyi] ->
         sid = r["session"]
         name = r["name"] || sid || "a session"
         tk = String.replace(to_string(r["takeaway"] || ""), ~r/\s+/u, " ")
         nxt = if r["next"] == "manager", do: " (next: manager)", else: ""
-        %{"key" => "report:#{sid}", "kind" => "report", "needs" => needs, "at" => Text.iso(now),
-          "line" => "#{name} #{reason}#{nxt}: #{tk}", "item" => Map.put_new(r, "name", name)}
-      true -> nil
+
+        %{
+          "key" => "report:#{sid}",
+          "kind" => "report",
+          "needs" => needs,
+          "at" => Text.iso(now),
+          "line" => "#{name} #{reason}#{nxt}: #{tk}",
+          "item" => Map.put_new(r, "name", name)
+        }
+
+      true ->
+        nil
     end
   end
 
@@ -37,15 +48,23 @@ defmodule Polianka.Wake.Items do
     retrying = is_map(plan) and plan["auto_retrying"] == true
 
     case t["outcome"] do
-      "errored" when retrying -> nil
+      "errored" when retrying ->
+        nil
+
       o when o in ["errored", "aborted"] ->
         if o == "aborted" and t["stopped_by"] do
           nil
         else
-          tk = if o == "errored", do: "turn failed: #{t["error"] || "no reason recorded"}", else: t["last_text"] || "turn aborted"
+          tk =
+            if o == "errored",
+              do: "turn failed: #{t["error"] || "no reason recorded"}",
+              else: t["last_text"] || "turn aborted"
+
           report(%{"session" => sid, "name" => t["name"], "reason" => o, "takeaway" => tk}, now)
         end
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
@@ -53,7 +72,14 @@ defmodule Polianka.Wake.Items do
   def action(a, now) do
     st = to_string(a["status"] || a["outcome"] || "done")
     needs = st in ["failed", "error", "errored", "not_run", "cancelled", "timeout"] or a["needs"] == true
-    %{"key" => "action:#{a["id"] || a["name"]}", "kind" => "action", "needs" => needs, "at" => Text.iso(now),
-      "line" => "action #{a["name"] || a["id"]} #{st}#{if s = a["summary"], do: ": " <> to_string(s), else: ""}", "item" => a}
+
+    %{
+      "key" => "action:#{a["id"] || a["name"]}",
+      "kind" => "action",
+      "needs" => needs,
+      "at" => Text.iso(now),
+      "line" => "action #{a["name"] || a["id"]} #{st}#{if s = a["summary"], do: ": " <> to_string(s), else: ""}",
+      "item" => a
+    }
   end
 end

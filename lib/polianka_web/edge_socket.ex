@@ -34,7 +34,11 @@ defmodule PoliankaWeb.EdgeSocket do
 
   defp upgrade(conn, opts) do
     conn
-    |> WebSockAdapter.upgrade(PoliankaWeb.EdgeSocket.Conn, Map.new(opts), timeout: :infinity, max_frame_size: 16 * 1_048_576, compress: false)
+    |> WebSockAdapter.upgrade(PoliankaWeb.EdgeSocket.Conn, Map.new(opts),
+      timeout: :infinity,
+      max_frame_size: 16 * 1_048_576,
+      compress: false
+    )
     |> Plug.Conn.halt()
   end
 
@@ -52,7 +56,8 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   alias Polianka.EdgeLink.Core
   alias Polianka.Topic.HostAuth
 
-  defp opt(st, k, d), do: Map.get(st.opts, k) || (Polianka.Config.module_opts(PoliankaWeb.EdgeSocket) |> Keyword.get(k, d))
+  defp opt(st, k, d),
+    do: Map.get(st.opts, k) || Polianka.Config.module_opts(PoliankaWeb.EdgeSocket) |> Keyword.get(k, d)
 
   @impl WebSock
   def init(opts) do
@@ -64,6 +69,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   @impl WebSock
   def handle_in({data, opcode: :text}, st) do
     st = %{st | last_rx: now()}
+
     case JSON.decode(data) do
       {:ok, %{} = raw} ->
         case Parse.check(:edge_frame, raw, &EdgeFrame.parse/1) do
@@ -84,7 +90,12 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
     cond do
       f["proto"] not in PoliankaWeb.EdgeSocket.versions() ->
         Logger.warning("edge #{inspect(edge)}: proto #{inspect(f["proto"])} refused")
-        close(4003, "proto_unsupported: edge #{String.slice(inspect(f["proto"]), 0, 40)}, core accepts #{Enum.join(PoliankaWeb.EdgeSocket.versions(), ",")}", st)
+
+        close(
+          4003,
+          "proto_unsupported: edge #{String.slice(inspect(f["proto"]), 0, 40)}, core accepts #{Enum.join(PoliankaWeb.EdgeSocket.versions(), ",")}",
+          st
+        )
 
       not is_binary(edge) or HostAuth.check(f["token"], edge) == :error ->
         Logger.warning("edge auth failure for #{inspect(edge)}")
@@ -108,7 +119,8 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   end
 
   # live coalesced text delta of an Elixir-hosted session (never stored)
-  defp live("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st) when is_binary(sid) and is_binary(topic) and is_map(ev) do
+  defp live("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st)
+       when is_binary(sid) and is_binary(topic) and is_map(ev) do
     Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)
     {:ok, st}
   end
@@ -152,6 +164,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
 
   def handle_info(:idle_check, st) do
     idle = opt(st, :idle_ms, 30_000)
+
     if now() - st.last_rx > idle do
       close(1001, "idle_timeout", st)
     else

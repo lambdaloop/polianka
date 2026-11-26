@@ -38,13 +38,29 @@ defmodule Polianka.Pi.Switch do
     sid = Import.new_session_id()
     n = Import.seed_session(home, sid, pi, cwd, name)
     cost = Sync.pi_total_cost(pi.file)
-    if cost > 0, do: Import.write_atomic(Path.join(home, "polianka-cost.json"), JSON.encode!(%{"total" => cost, "byModel" => %{"pi/earlier" => cost}, "unpriced" => %{}}))
+
+    if cost > 0,
+      do:
+        Import.write_atomic(
+          Path.join(home, "polianka-cost.json"),
+          JSON.encode!(%{"total" => cost, "byModel" => %{"pi/earlier" => cost}, "unpriced" => %{}})
+        )
+
     sync = %{"pi_file" => pi.file, "pi_leaf" => Sync.pi_leaf(pi.file), "jcode_msgs" => n, "cost" => cost}
 
     ident =
-      %{"entry" => pi.entry, "sid" => sid, "sync" => sync,
-        "imported_from" => %{"harness" => "pi", "file" => pi.file, "at" => DateTime.utc_now() |> DateTime.to_iso8601()}}
-      |> then(&case Sync.pi_model_pref(pi.file) do nil -> &1; pm -> Map.put(&1, "pending_model", pm) end)
+      %{
+        "entry" => pi.entry,
+        "sid" => sid,
+        "sync" => sync,
+        "imported_from" => %{"harness" => "pi", "file" => pi.file, "at" => DateTime.utc_now() |> DateTime.to_iso8601()}
+      }
+      |> then(
+        &case Sync.pi_model_pref(pi.file) do
+          nil -> &1
+          pm -> Map.put(&1, "pending_model", pm)
+        end
+      )
 
     Import.write_atomic(identity, JSON.encode!(ident))
     Logger.info("pi switch: adopted pi topic #{pi.entry["topic_id"]} (#{name}): #{n} messages from #{pi.file}")
@@ -57,7 +73,9 @@ defmodule Polianka.Pi.Switch do
         try do
           Sync.import_pi_delta(%{home: home, sid: sid, identity: identity})
         rescue
-          e -> Logger.warning("pi sync (import) failed: #{Exception.message(e)}"); 0
+          e ->
+            Logger.warning("pi sync (import) failed: #{Exception.message(e)}")
+            0
         end
 
       _ ->
@@ -70,8 +88,12 @@ defmodule Polianka.Pi.Switch do
     identity = identity(home)
 
     case Import.read_json(identity) do
-      %{"pending_model" => pm} = ident -> Import.write_atomic(identity, JSON.encode!(Map.delete(ident, "pending_model"))); pm
-      _ -> nil
+      %{"pending_model" => pm} = ident ->
+        Import.write_atomic(identity, JSON.encode!(Map.delete(ident, "pending_model")))
+        pm
+
+      _ ->
+        nil
     end
   end
 

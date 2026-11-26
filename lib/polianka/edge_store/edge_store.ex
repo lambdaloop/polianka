@@ -14,6 +14,7 @@ defmodule Polianka.EdgeStore do
   def open(path) do
     File.mkdir_p!(Path.dirname(path))
     {:ok, db} = Sqlite3.open(path)
+
     for s <- [
           "PRAGMA locking_mode=EXCLUSIVE",
           "PRAGMA journal_mode=WAL",
@@ -26,24 +27,30 @@ defmodule Polianka.EdgeStore do
           "CREATE TABLE IF NOT EXISTS applied_cmds (id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)"
         ],
         do: Sql.exec!(db, s)
+
     move_cmd_keys(db)
     incremental_vacuum(db)
     # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
     # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
     {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
+
     unless Enum.any?(cols, fn [_, n | _] -> n == "acked_at" end),
       do: Sql.exec!(db, "ALTER TABLE outbox ADD COLUMN acked_at INTEGER")
+
     check_schema_version!(db)
     # Force the exclusive lock now so a second opener fails fast instead of later.
     Sql.exec!(db, "BEGIN IMMEDIATE")
     Sql.exec!(db, "COMMIT")
     # A fresh file after a delete must not restart seqs below what core already acked.
     case kv_get(db, "acked") do
-      nil -> :ok
+      nil ->
+        :ok
+
       a ->
         {:ok, max} = Sql.one(db, "SELECT coalesce(max(seq), 0) FROM outbox")
         if max < a, do: Sql.exec!(db, "INSERT OR REPLACE INTO sqlite_sequence(name, seq) VALUES ('outbox', #{a})")
     end
+
     db
   end
 
@@ -66,7 +73,11 @@ defmodule Polianka.EdgeStore do
   @doc "Append one event; returns its seq, or `{:error, reason}` on an IO/sqlite failure (nothing written)."
   def put(db, sid, topic, id, body, delta? \\ false) do
     case Sql.all(db, "INSERT INTO outbox(sid, topic, id, delta, body) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING seq", [
-           sid, topic, id, if(delta?, do: 1, else: 0), JSON.encode!(body)
+           sid,
+           topic,
+           id,
+           if(delta?, do: 1, else: 0),
+           JSON.encode!(body)
          ]) do
       {:ok, [[seq]]} -> seq
       {:ok, other} -> {:error, {:unexpected, other}}
@@ -76,16 +87,21 @@ defmodule Polianka.EdgeStore do
 
   @doc "Append `[{sid, topic, ev, delta?}]` in one transaction (one fsync); the seqs in order, or `{:error, reason}` with nothing written."
   def put_many(_db, []), do: []
-  def put_many(db, [{sid, topic, ev, delta?}]), do: with(seq when is_integer(seq) <- put(db, sid, topic, ev["id"], ev, delta?), do: [seq])
+
+  def put_many(db, [{sid, topic, ev, delta?}]),
+    do: with(seq when is_integer(seq) <- put(db, sid, topic, ev["id"], ev, delta?), do: [seq])
+
   def put_many(db, rows) do
-    txn(db, fn -> safe(fn ->
-      for {sid, topic, ev, delta?} <- rows do
-        case put(db, sid, topic, ev["id"], ev, delta?) do
-          seq when is_integer(seq) -> seq
-          {:error, e} -> throw({:sqlite, e})
+    txn(db, fn ->
+      safe(fn ->
+        for {sid, topic, ev, delta?} <- rows do
+          case put(db, sid, topic, ev["id"], ev, delta?) do
+            seq when is_integer(seq) -> seq
+            {:error, e} -> throw({:sqlite, e})
+          end
         end
-      end
-    end) end)
+      end)
+    end)
   end
 
   # Run `fun` in a transaction; any {:error, _} or raise rolls back and is returned.
@@ -93,15 +109,24 @@ defmodule Polianka.EdgeStore do
     with :ok <- Sqlite3.execute(db, "BEGIN") do
       try do
         case fun.() do
-          {:error, _} = e -> Sqlite3.execute(db, "ROLLBACK"); e
+          {:error, _} = e ->
+            Sqlite3.execute(db, "ROLLBACK")
+            e
+
           res ->
             case Sqlite3.execute(db, "COMMIT") do
-              :ok -> res
-              {:error, e} -> Sqlite3.execute(db, "ROLLBACK"); {:error, e}
+              :ok ->
+                res
+
+              {:error, e} ->
+                Sqlite3.execute(db, "ROLLBACK")
+                {:error, e}
             end
         end
       rescue
-        x -> Sqlite3.execute(db, "ROLLBACK"); {:error, Exception.message(x)}
+        x ->
+          Sqlite3.execute(db, "ROLLBACK")
+          {:error, Exception.message(x)}
       end
     end
   end
@@ -117,10 +142,15 @@ defmodule Polianka.EdgeStore do
 
   @doc "Rows with seq > after, ascending: `[%{seq, sid, topic, ev}]`."
   def page(db, after_seq, limit) do
-    rows = case Sql.all(db, "SELECT seq, sid, topic, body FROM outbox WHERE seq > ?1 ORDER BY seq LIMIT ?2", [after_seq, limit]) do
-      {:ok, rows} -> rows
-      {:error, _} -> []
-    end
+    rows =
+      case Sql.all(db, "SELECT seq, sid, topic, body FROM outbox WHERE seq > ?1 ORDER BY seq LIMIT ?2", [
+             after_seq,
+             limit
+           ]) do
+        {:ok, rows} -> rows
+        {:error, _} -> []
+      end
+
     for [s, sid, t, b] <- rows, do: %{"seq" => s, "sid" => sid, "topic" => t, "ev" => JSON.decode!(b)}
   end
 
@@ -128,11 +158,21 @@ defmodule Polianka.EdgeStore do
   Mark rows up to and including `seq` acked by core (kept until `prune/2`) and remember the ack.
   """
   def ack(db, seq, now \\ System.os_time(:millisecond)) do
-    txn(db, fn -> safe(fn ->
-      ok!(Sql.all(db, "UPDATE outbox SET acked_at = ?2 WHERE seq <= ?1 AND acked_at IS NULL", [seq, now]))
-      ok!(Sql.all(db, "INSERT INTO kv(k, v) VALUES ('acked', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(v AS INTEGER) < CAST(excluded.v AS INTEGER)", [JSON.encode!(seq)]))
-      :ok
-    end) end)
+    txn(db, fn ->
+      safe(fn ->
+        ok!(Sql.all(db, "UPDATE outbox SET acked_at = ?2 WHERE seq <= ?1 AND acked_at IS NULL", [seq, now]))
+
+        ok!(
+          Sql.all(
+            db,
+            "INSERT INTO kv(k, v) VALUES ('acked', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(v AS INTEGER) < CAST(excluded.v AS INTEGER)",
+            [JSON.encode!(seq)]
+          )
+        )
+
+        :ok
+      end)
+    end)
   end
 
   @doc "Delete acked rows acked before `before_ms`. Returns the number deleted."
@@ -151,13 +191,15 @@ defmodule Polianka.EdgeStore do
   seqs above `seq` that were already pruned and cannot be re-sent.
   """
   def unack(db, seq, acked) do
-    txn(db, fn -> safe(fn ->
-      ok!(Sql.all(db, "UPDATE outbox SET acked_at = NULL WHERE seq > ?1", [seq]))
-      first = ok!(Sql.one(db, "SELECT min(seq) FROM outbox WHERE seq > ?1", [seq]))
-      ok!(Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES ('acked', ?1)", [JSON.encode!(seq)]))
-      lost = if first == nil, do: acked - seq, else: max(min(first - 1, acked) - seq, 0)
-      {first, lost}
-    end) end)
+    txn(db, fn ->
+      safe(fn ->
+        ok!(Sql.all(db, "UPDATE outbox SET acked_at = NULL WHERE seq > ?1", [seq]))
+        first = ok!(Sql.one(db, "SELECT min(seq) FROM outbox WHERE seq > ?1", [seq]))
+        ok!(Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES ('acked', ?1)", [JSON.encode!(seq)]))
+        lost = if first == nil, do: acked - seq, else: max(min(first - 1, acked) - seq, 0)
+        {first, lost}
+      end)
+    end)
   end
 
   @doc "Rows not yet acked by core."
@@ -170,8 +212,13 @@ defmodule Polianka.EdgeStore do
 
   @doc "Queue a tool_req frame durably; a req_id already queued is kept as is (dedupe)."
   def tool_put(db, %{"req_id" => id} = frame) when is_binary(id) do
-    with {:ok, _} <- Sql.all(db, "INSERT OR IGNORE INTO tool_outbox(req_id, body, at) VALUES (?1, ?2, ?3)",
-                             [id, JSON.encode!(frame), System.os_time(:millisecond)]), do: :ok
+    with {:ok, _} <-
+           Sql.all(db, "INSERT OR IGNORE INTO tool_outbox(req_id, body, at) VALUES (?1, ?2, ?3)", [
+             id,
+             JSON.encode!(frame),
+             System.os_time(:millisecond)
+           ]),
+         do: :ok
   end
 
   @doc "Drop a queued tool_req once core answered it."
@@ -181,10 +228,12 @@ defmodule Polianka.EdgeStore do
 
   @doc "All queued tool_req frames, oldest first."
   def tool_all(db) do
-    rows = case Sql.all(db, "SELECT body FROM tool_outbox ORDER BY at, req_id") do
-      {:ok, rows} -> rows
-      {:error, _} -> []
-    end
+    rows =
+      case Sql.all(db, "SELECT body FROM tool_outbox ORDER BY at, req_id") do
+        {:ok, rows} -> rows
+        {:error, _} -> []
+      end
+
     for [b] <- rows, do: JSON.decode!(b)
   end
 
@@ -201,7 +250,11 @@ defmodule Polianka.EdgeStore do
 
   # records of the old per-command kv keys move into applied_cmds once
   defp move_cmd_keys(db) do
-    Sql.exec!(db, "INSERT OR IGNORE INTO applied_cmds(id, body, at) SELECT substr(k, 5), v, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM kv WHERE k LIKE 'cmd:%'")
+    Sql.exec!(
+      db,
+      "INSERT OR IGNORE INTO applied_cmds(id, body, at) SELECT substr(k, 5), v, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM kv WHERE k LIKE 'cmd:%'"
+    )
+
     Sql.exec!(db, "DELETE FROM kv WHERE k LIKE 'cmd:%'")
   end
 
@@ -217,8 +270,17 @@ defmodule Polianka.EdgeStore do
 
   @doc "Store the record of command `id`; only the newest #{@applied_keep} are kept."
   def applied_put(db, id, rec) do
-    with {:ok, _} <- Sql.all(db, "INSERT OR REPLACE INTO applied_cmds(id, body, at) VALUES (?1, ?2, ?3)", [id, JSON.encode!(rec), System.os_time(:millisecond)]),
-         {:ok, _} <- Sql.all(db, "DELETE FROM applied_cmds WHERE id IN (SELECT id FROM applied_cmds ORDER BY at DESC, id LIMIT -1 OFFSET #{@applied_keep})") do
+    with {:ok, _} <-
+           Sql.all(db, "INSERT OR REPLACE INTO applied_cmds(id, body, at) VALUES (?1, ?2, ?3)", [
+             id,
+             JSON.encode!(rec),
+             System.os_time(:millisecond)
+           ]),
+         {:ok, _} <-
+           Sql.all(
+             db,
+             "DELETE FROM applied_cmds WHERE id IN (SELECT id FROM applied_cmds ORDER BY at DESC, id LIMIT -1 OFFSET #{@applied_keep})"
+           ) do
       :ok
     end
   end
@@ -238,7 +300,12 @@ defmodule Polianka.EdgeStore do
   def kv_put_many(_db, []), do: :ok
 
   def kv_put_many(db, pairs) do
-    case txn(db, fn -> safe(fn -> Enum.each(pairs, &kv_write!(db, &1)); :ok end) end) do
+    case txn(db, fn ->
+           safe(fn ->
+             Enum.each(pairs, &kv_write!(db, &1))
+             :ok
+           end)
+         end) do
       :ok -> :ok
       {:error, _} = e -> e
       other -> {:error, other}
@@ -259,10 +326,12 @@ defmodule Polianka.EdgeStore do
   def blob_put(dir, bytes) when is_binary(bytes) do
     sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
     path = blob_path(dir, sha)
+
     unless File.exists?(path) do
       File.mkdir_p!(Path.dirname(path))
       Polianka.Persist.write_file!(path, bytes)
     end
+
     %{"sha256" => sha, "size" => byte_size(bytes)}
   end
 

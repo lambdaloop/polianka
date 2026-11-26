@@ -10,7 +10,9 @@ defmodule Polianka.Sandbox.LandlockTest do
   @bwrap System.find_executable("bwrap")
 
   # /tmp is read-only inside some outer sandboxes; then the ext4 case cannot run here
-  @tmp_ok (fn p -> File.write(p, "") == :ok and File.rm(p) == :ok end).("/tmp/.ll-probe-#{System.unique_integer([:positive])}")
+  @tmp_ok (fn p -> File.write(p, "") == :ok and File.rm(p) == :ok end).(
+            "/tmp/.ll-probe-#{System.unique_integer([:positive])}"
+          )
 
   @fs [tmp: "/tmp", nfs: Path.join(@root, "var/ll-test")]
 
@@ -33,7 +35,13 @@ defmodule Polianka.Sandbox.LandlockTest do
     base = [plain: fn _dir -> [] end]
 
     if @bwrap,
-      do: base ++ [bwrap: fn dir -> [@bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--bind", dir, dir, "--unshare-user", "--unshare-pid"] end],
+      do:
+        base ++
+          [
+            bwrap: fn dir ->
+              [@bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--bind", dir, dir, "--unshare-user", "--unshare-pid"]
+            end
+          ],
       else: base
   end
 
@@ -69,6 +77,7 @@ defmodule Polianka.Sandbox.LandlockTest do
   for {fs, base} <- @fs, w <- [:plain, :bwrap] do
     @tag fs: fs, wrap: w, bwrap: w == :bwrap
     if fs == :tmp and not @tmp_ok, do: @tag(skip: "/tmp is not writable here")
+
     test "filesystem profiles on #{fs} (#{w})", %{fs: _} do
       base = unquote(base)
       wrap = Keyword.get(wrappers(), unquote(w)) || flunk("bwrap missing")
@@ -128,7 +137,12 @@ defmodule Polianka.Sandbox.LandlockTest do
       on_exit(fn -> :gen_tcp.close(s1) && :gen_tcp.close(s2) end)
 
       ok!(run(wrap, dir, [], connect_cmd(denied)), "no net rules")
-      denied!(run(wrap, dir, ["--deny-tcp-connect", "#{denied}", "--deny-tcp-connect", "22"], connect_cmd(denied)), "deny port")
+
+      denied!(
+        run(wrap, dir, ["--deny-tcp-connect", "#{denied}", "--deny-tcp-connect", "22"], connect_cmd(denied)),
+        "deny port"
+      )
+
       ok!(run(wrap, dir, ["--deny-tcp-connect", "#{denied}"], connect_cmd(allowed)), "other port")
 
       deny_all = ["--net-default", "deny", "--allow-tcp-connect", "#{allowed}"]
@@ -161,7 +175,10 @@ defmodule Polianka.Sandbox.LandlockTest do
       IO.puts("skipped: an outer sandbox already denies /proc/self writes")
     else
       shm = "/dev/shm/pe-ll-#{System.unique_integer([:positive])}"
-      code = "import os; os.close(os.open('/proc/self/task/%d/comm' % os.getpid(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)); open('#{shm}', 'w').write('x'); os.remove('#{shm}'); print('ok')"
+
+      code =
+        "import os; os.close(os.open('/proc/self/task/%d/comm' % os.getpid(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)); open('#{shm}', 'w').write('x'); os.remove('#{shm}'); print('ok')"
+
       {out, rc} = System.cmd(@bin, ["--", "python3", "-c", code], stderr_to_stdout: true)
       assert {rc, String.trim(out)} == {0, "ok"}, out
       # the broad write rights are scoped: /proc grants nothing outside it

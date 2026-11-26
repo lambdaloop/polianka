@@ -6,9 +6,10 @@ defmodule PoliankaWeb.Read.Reports do
   alias PoliankaWeb.Read.{Nodes, Topics}
 
   @doc "Results of a topic, newest first, each with `\"node_name\"`. `status:` filter."
-  @spec results(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec results(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def results(tid, opts \\ []) do
-    with {:ok, l} <- Topics.topic_table(tid, "results", opts), {:ok, ss} <- Read.rows(tid, "sessions", Read.timeout(opts)) do
+    with {:ok, l} <- Topics.topic_table(tid, "results", opts),
+         {:ok, ss} <- Read.rows(tid, "sessions", Read.timeout(opts)) do
       names = Map.new(ss, &{&1["id"], &1["name"]})
       l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
       l = Enum.map(l, &Map.put(&1, "node_name", names[&1["node"]]))
@@ -17,7 +18,7 @@ defmodule PoliankaWeb.Read.Reports do
   end
 
   @doc "Ledger entries of a topic (newest first). `status:` filter (\"active\", \"proposed\", ...)."
-  @spec ledger(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec ledger(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def ledger(tid, opts \\ []) do
     with {:ok, l} <- Topics.topic_table(tid, "ledger_entries", opts) do
       l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
@@ -26,9 +27,10 @@ defmodule PoliankaWeb.Read.Reports do
   end
 
   @doc "Watches of a topic (newest first)."
-  @spec watches(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec watches(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def watches(tid, opts \\ []) do
-    with {:ok, l} <- Topics.topic_table(tid, "watches", opts), do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+    with {:ok, l} <- Topics.topic_table(tid, "watches", opts),
+         do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
   end
 
   @doc """
@@ -37,7 +39,7 @@ defmodule PoliankaWeb.Read.Reports do
   `results`, `attachments`, `asks`, `intents`, `worktrees`, `build_gates`, `revisions`, `reported` (session.reported
   payloads, newest first) and `chat` (last 6 user / assistant_text transcript entries, oldest first).
   """
-  @spec report(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(map)
+  @spec report(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result(map)
   def report(nid, opts \\ []) do
     t = Read.timeout(opts)
 
@@ -50,6 +52,7 @@ defmodule PoliankaWeb.Read.Reports do
       ids = MapSet.new(posts, & &1["id"])
       results = mine.("results", "node")
       rids = MapSet.new(results, & &1["post"])
+
       {:ok,
        %{
          report: rep,
@@ -58,13 +61,26 @@ defmodule PoliankaWeb.Read.Reports do
          blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
          topic: tid,
          topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
-         node: (case Read.row(tid, "sessions", nid, t) do {:ok, %{} = s} -> s; _ -> nil end),
-         sessions: (case Read.slim_rows(tid, "sessions", t) do {:ok, l} when is_list(l) -> l; _ -> [] end),
+         node:
+           case Read.row(tid, "sessions", nid, t) do
+             {:ok, %{} = s} -> s
+             _ -> nil
+           end,
+         sessions:
+           case Read.slim_rows(tid, "sessions", t) do
+             {:ok, l} when is_list(l) -> l
+             _ -> []
+           end,
          reports: Enum.map(reps, & &1["session"]),
          posts: posts,
          results: results,
-         attachments: rep_rows(tid, "attachments", t) |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
-         asks: rep_rows(tid, "asks", t) |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid)) |> Enum.map(&Nodes.slim_ask/1),
+         attachments:
+           rep_rows(tid, "attachments", t)
+           |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
+         asks:
+           rep_rows(tid, "asks", t)
+           |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
+           |> Enum.map(&Nodes.slim_ask/1),
          intents: mine.("intents", "node"),
          worktrees: mine.("worktrees", "node"),
          build_gates: mine.("build_gates", "node"),
@@ -81,7 +97,9 @@ defmodule PoliankaWeb.Read.Reports do
       task: spawn_task(nid, t),
       topic_results: rep_rows(tid, "results", t),
       topic_posts: rep_rows(tid, "posts", t),
-      ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["by_node"] == nid and &1["type"] in ~w(agreement assumption))),
+      ledger:
+        rep_rows(tid, "ledger_entries", t)
+        |> Enum.filter(&(&1["by_node"] == nid and &1["type"] in ~w(agreement assumption))),
       watches: rep_rows(tid, "watches", t) |> Enum.filter(&(&1["owner"] == nid)),
       chat: rep_chat(nid, t)
     }
@@ -145,7 +163,9 @@ defmodule PoliankaWeb.Read.Reports do
 
   defp check_rows(nid, rows, t) do
     res =
-      for [d] <- rows, e = JSON.decode!(d), o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
+      for [d] <- rows,
+          e = JSON.decode!(d),
+          o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
         {e, o}
       end
 
@@ -154,7 +174,13 @@ defmodule PoliankaWeb.Read.Reports do
 
     for {e, o} <- res do
       cid = get_in(e, ["body", "tool", "call_id"])
-      %{"at" => e["ts"], "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])), "outcome" => o, "failed" => o =~ "failed"}
+
+      %{
+        "at" => e["ts"],
+        "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])),
+        "outcome" => o,
+        "failed" => o =~ "failed"
+      }
     end
   end
 
@@ -165,12 +191,19 @@ defmodule PoliankaWeb.Read.Reports do
     |> Enum.chunk_every(200)
     |> Enum.flat_map(fn part ->
       ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 1}")
-      sql = "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_call' " <>
-              "AND json_extract(data, '$.body.tool.call_id') IN (#{ph})"
+
+      sql =
+        "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_call' " <>
+          "AND json_extract(data, '$.body.tool.call_id') IN (#{ph})"
 
       case Read.q(sql, [nid | part], t) do
-        {:ok, rows} -> for [d] <- rows, e = JSON.decode!(d), do: {get_in(e, ["body", "tool", "call_id"]), get_in(e, ["body", "tool", "args"])}
-        _ -> []
+        {:ok, rows} ->
+          for [d] <- rows,
+              e = JSON.decode!(d),
+              do: {get_in(e, ["body", "tool", "call_id"]), get_in(e, ["body", "tool", "args"])}
+
+        _ ->
+          []
       end
     end)
     |> Map.new()
@@ -189,10 +222,22 @@ defmodule PoliankaWeb.Read.Reports do
 
   @doc "A session's turn reports (session.reported payloads, `at` filled from the event), newest first."
   def reported(nid, t \\ 2_000) do
-    case Read.q("SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC", [nid], t) do
+    case Read.q(
+           "SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC",
+           [nid],
+           t
+         ) do
       {:ok, rows} ->
         for [ts, p] <- rows do
-          p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+          p =
+            if is_binary(p),
+              do:
+                (case JSON.decode(p) do
+                   {:ok, m} when is_map(m) -> m
+                   _ -> %{}
+                 end),
+              else: p || %{}
+
           Map.put_new(p, "at", ts)
         end
 
@@ -212,15 +257,31 @@ defmodule PoliankaWeb.Read.Reports do
 
     case Read.q(sql, [nid], t) do
       {:ok, [[p | ts] | _]} ->
-        p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+        p =
+          if is_binary(p),
+            do:
+              (case JSON.decode(p) do
+                 {:ok, m} when is_map(m) -> m
+                 _ -> %{}
+               end),
+            else: p || %{}
+
         sp = if is_map(p["spawn"]), do: p["spawn"], else: %{}
         s = if is_map(p["session"]), do: p["session"], else: %{}
         task = sp["task"] || p["task_excerpt"]
 
         if task in [nil, ""],
           do: nil,
-          else: %{"task" => to_string(task), "done_when" => List.wrap(sp["done_when"]), "access" => sp["access"],
-                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"], "at" => List.first(ts)}
+          else: %{
+            "task" => to_string(task),
+            "done_when" => List.wrap(sp["done_when"]),
+            "access" => sp["access"],
+            "mode" => s["mode"],
+            "role" => s["role"],
+            "model" => s["model"],
+            "title" => s["title"],
+            "at" => List.first(ts)
+          }
 
       _ ->
         nil
@@ -242,14 +303,26 @@ defmodule PoliankaWeb.Read.Reports do
   def result(rid, opts \\ []) do
     tids =
       case opts[:topic] do
-        nil -> case Topics.topics(opts) do {:ok, ts} -> Enum.map(ts, & &1.id); _ -> [] end
-        t -> [t]
+        nil ->
+          case Topics.topics(opts) do
+            {:ok, ts} -> Enum.map(ts, & &1.id)
+            _ -> []
+          end
+
+        t ->
+          [t]
       end
 
     Enum.find_value(tids, {:error, :not_found}, fn tid ->
       case Read.table(tid, "results", opts) do
-        {:ok, rs} -> case Enum.find(rs, &(&1["id"] == rid)) do nil -> nil; r -> {:ok, Map.put_new(r, "topic", tid)} end
-        _ -> nil
+        {:ok, rs} ->
+          case Enum.find(rs, &(&1["id"] == rid)) do
+            nil -> nil
+            r -> {:ok, Map.put_new(r, "topic", tid)}
+          end
+
+        _ ->
+          nil
       end
     end)
   end

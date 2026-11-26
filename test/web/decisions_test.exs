@@ -4,19 +4,39 @@ defmodule PoliankaWeb.DecisionsTest do
   alias PoliankaWeb.Components.Decisions
 
   defp ask(id, created, extra \\ %{}) do
-    Map.merge(%{"id" => id, "status" => "open", "takeaway" => "take #{id}", "question" => "q #{id}",
-      "options" => ["yes", "no"], "node" => "s_child", "topic" => "t_1", "created" => created}, extra)
+    Map.merge(
+      %{
+        "id" => id,
+        "status" => "open",
+        "takeaway" => "take #{id}",
+        "question" => "q #{id}",
+        "options" => ["yes", "no"],
+        "node" => "s_child",
+        "topic" => "t_1",
+        "created" => created
+      },
+      extra
+    )
   end
 
   test "nothing open renders nothing" do
-    assert render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z", %{"status" => "answered"})]) == ""
+    assert render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z", %{"status" => "answered"})]) ==
+             ""
   end
 
   test "counts open asks only, oldest first, with the asking session, answer buttons and a jump link" do
     html =
       render_component(&Decisions.chip/1,
-        open: [ask("a2", "2026-01-02T00:00:00Z"), ask("a1", "2026-01-01T00:00:00Z"), ask("a3", "2026-01-03T00:00:00Z", %{"status" => "denied"}), ask("a1", "2026-01-01T00:00:00Z")],
-        names: %{"s_child" => "worker-x"}, nid: "s_root", tid: "t_1")
+        open: [
+          ask("a2", "2026-01-02T00:00:00Z"),
+          ask("a1", "2026-01-01T00:00:00Z"),
+          ask("a3", "2026-01-03T00:00:00Z", %{"status" => "denied"}),
+          ask("a1", "2026-01-01T00:00:00Z")
+        ],
+        names: %{"s_child" => "worker-x"},
+        nid: "s_root",
+        tid: "t_1"
+      )
 
     assert html =~ ~s(data-n="2")
     assert html =~ ~s(<b class="dec-n">2</b>)
@@ -32,12 +52,22 @@ defmodule PoliankaWeb.DecisionsTest do
   end
 
   test "own asks get no session label" do
-    html = render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z", %{"node" => "s_me"})], nid: "s_me", names: %{"s_me" => "me"})
+    html =
+      render_component(&Decisions.chip/1,
+        open: [ask("a1", "2026-01-01T00:00:00Z", %{"node" => "s_me"})],
+        nid: "s_me",
+        names: %{"s_me" => "me"}
+      )
+
     refute html =~ ~s(class="dec-from")
   end
 
   test "B33: non-blocking asks fold under Open questions with a quiet badge" do
-    html = render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z"), ask("q1", "2026-01-02T00:00:00Z", %{"blocking" => 0})])
+    html =
+      render_component(&Decisions.chip/1,
+        open: [ask("a1", "2026-01-01T00:00:00Z"), ask("q1", "2026-01-02T00:00:00Z", %{"blocking" => 0})]
+      )
+
     assert html =~ ~s(data-n="1")
     assert html =~ ~s(data-nq="1")
     assert html =~ "Open questions"

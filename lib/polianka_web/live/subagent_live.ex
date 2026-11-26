@@ -12,7 +12,7 @@ defmodule PoliankaWeb.SubagentLive do
   alias PoliankaWeb.Read
 
   # tests swap the read source (topic_of/1, table/2)
-  defp src, do: (Polianka.Config.get(:test_subagent_src) || Read)
+  defp src, do: Polianka.Config.get(:test_subagent_src) || Read
 
   defp ps(p, s), do: if(is_map(p), do: p, else: s["params"] || %{})
 
@@ -20,7 +20,13 @@ defmodule PoliankaWeb.SubagentLive do
   def mount(params, session, socket) do
     p = ps(params, session)
     s = assign(socket, nid: p["nid"], sid: p["sid"], page_title: "Sub-agent")
-    tid = case src().topic_of(p["nid"]) do {:ok, t} -> t; _ -> nil end
+
+    tid =
+      case src().topic_of(p["nid"]) do
+        {:ok, t} -> t
+        _ -> nil
+      end
+
     if tid && connected?(s), do: PoliankaWeb.HomeLive.Pages.subscribe("topic:" <> tid)
     s = s |> assign(tid: tid, pulled: [], log: nil, more: false, pull: nil) |> load()
     {:ok, if(connected?(s) and s.assigns.row, do: pull(s), else: s)}
@@ -30,16 +36,32 @@ defmodule PoliankaWeb.SubagentLive do
 
   defp pull(s) do
     {nid, sid} = {s.assigns.nid, s.assigns.sid}
-    since = case List.last(s.assigns.pulled) do %{"id" => id} -> id; _ -> nil end
-    s |> assign(pull: :busy) |> start_async(:pull, fn -> PoliankaWeb.HostPull.run(nid, "subagent_pull", %{"subagent" => sid, "since" => since, "max_bytes" => @max_page}) end)
+
+    since =
+      case List.last(s.assigns.pulled) do
+        %{"id" => id} -> id
+        _ -> nil
+      end
+
+    s
+    |> assign(pull: :busy)
+    |> start_async(:pull, fn ->
+      PoliankaWeb.HostPull.run(nid, "subagent_pull", %{"subagent" => sid, "since" => since, "max_bytes" => @max_page})
+    end)
   end
 
   @impl true
   def handle_async(:pull, {:ok, {:ok, %{} = d}}, s) do
     ents = for e <- List.wrap(d["entries"]), is_map(e), do: e
     seen = MapSet.new(s.assigns.pulled, & &1["id"])
-    {:noreply, assign(s, pull: :ok, pulled: s.assigns.pulled ++ Enum.reject(ents, &(&1["id"] && MapSet.member?(seen, &1["id"]))),
-      log: d["log"] || s.assigns.log, more: d["more"] == true)}
+
+    {:noreply,
+     assign(s,
+       pull: :ok,
+       pulled: s.assigns.pulled ++ Enum.reject(ents, &(&1["id"] && MapSet.member?(seen, &1["id"]))),
+       log: d["log"] || s.assigns.log,
+       more: d["more"] == true
+     )}
   end
 
   def handle_async(:pull, {:ok, {:error, why}}, s), do: {:noreply, assign(s, pull: {:error, to_string(why)})}
@@ -50,9 +72,19 @@ defmodule PoliankaWeb.SubagentLive do
 
   @doc false
   def rows(tid, nid, sid) do
-    pick = fn tab, f -> case tid && src().table(tid, tab) do {:ok, l} when is_list(l) -> Enum.filter(l, f); _ -> [] end end
+    pick = fn tab, f ->
+      case tid && src().table(tid, tab) do
+        {:ok, l} when is_list(l) -> Enum.filter(l, f)
+        _ -> []
+      end
+    end
+
     row = pick.("subagents", &(g(&1, :node) == nid and g(&1, :id) == sid)) |> List.first()
-    msgs = pick.("subagent_messages", &(g(&1, :node) == nid and g(&1, :subagent) == sid)) |> Enum.sort_by(&{to_string(g(&1, :ts)), to_string(g(&1, :entry_id))})
+
+    msgs =
+      pick.("subagent_messages", &(g(&1, :node) == nid and g(&1, :subagent) == sid))
+      |> Enum.sort_by(&{to_string(g(&1, :ts)), to_string(g(&1, :entry_id))})
+
     {row, msgs}
   end
 

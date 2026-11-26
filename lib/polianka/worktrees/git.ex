@@ -39,7 +39,13 @@ defmodule Polianka.Worktrees.Git do
     t0 = System.monotonic_time(:millisecond)
     r = exec(dir, args, opts)
     ms = System.monotonic_time(:millisecond) - t0
-    status = case r do {:ok, _, c} -> c; {:error, e} -> e end
+
+    status =
+      case r do
+        {:ok, _, c} -> c
+        {:error, e} -> e
+      end
+
     :telemetry.execute([:polianka, :git], %{ms: ms}, %{cmd: hd(args), status: status})
 
     case r do
@@ -112,13 +118,23 @@ defmodule Polianka.Worktrees.Git do
     out
     |> String.split("\n\n", trim: true)
     |> Enum.map(fn block ->
-      Enum.reduce(String.split(block, "\n", trim: true), %{path: nil, head: nil, branch: nil, prunable: false}, fn line, acc ->
+      Enum.reduce(String.split(block, "\n", trim: true), %{path: nil, head: nil, branch: nil, prunable: false}, fn line,
+                                                                                                                   acc ->
         cond do
-          String.starts_with?(line, "worktree ") -> %{acc | path: String.replace_prefix(line, "worktree ", "")}
-          String.starts_with?(line, "HEAD ") -> %{acc | head: String.replace_prefix(line, "HEAD ", "")}
-          String.starts_with?(line, "branch refs/heads/") -> %{acc | branch: String.replace_prefix(line, "branch refs/heads/", "")}
-          String.starts_with?(line, "prunable") -> %{acc | prunable: true}
-          true -> acc
+          String.starts_with?(line, "worktree ") ->
+            %{acc | path: String.replace_prefix(line, "worktree ", "")}
+
+          String.starts_with?(line, "HEAD ") ->
+            %{acc | head: String.replace_prefix(line, "HEAD ", "")}
+
+          String.starts_with?(line, "branch refs/heads/") ->
+            %{acc | branch: String.replace_prefix(line, "branch refs/heads/", "")}
+
+          String.starts_with?(line, "prunable") ->
+            %{acc | prunable: true}
+
+          true ->
+            acc
         end
       end)
     end)
@@ -128,10 +144,22 @@ defmodule Polianka.Worktrees.Git do
   @doc "True for a subcommand that only reads (gets GIT_OPTIONAL_LOCKS=0 and no write lock)."
   def read_only?(args) do
     case skip_globals(args) do
-      ["worktree", sub | _] -> sub in @ro_worktree
-      ["branch" | rest] -> rest == [] or Enum.all?(rest, &(&1 in ~w(--list -l -a -r -v -vv --show-current) or String.starts_with?(&1, "--format=") or String.starts_with?(&1, "--sort=")))
-      [sub | _] -> sub not in @writes
-      [] -> true
+      ["worktree", sub | _] ->
+        sub in @ro_worktree
+
+      ["branch" | rest] ->
+        rest == [] or
+          Enum.all?(
+            rest,
+            &(&1 in ~w(--list -l -a -r -v -vv --show-current) or String.starts_with?(&1, "--format=") or
+                String.starts_with?(&1, "--sort="))
+          )
+
+      [sub | _] ->
+        sub not in @writes
+
+      [] ->
+        true
     end
   end
 
@@ -142,7 +170,12 @@ defmodule Polianka.Worktrees.Git do
 
   @doc "The environment a git call gets (exposed for tests)."
   def env_for(args, extra \\ []) do
-    base = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"}, {"PK_GIT_GRACE_SECS", :erlang.float_to_binary(max(Polianka.GitLock.grace_ms(), 100) / 1000, decimals: 3)}]
+    base = [
+      {"GIT_TERMINAL_PROMPT", "0"},
+      {"LC_ALL", "C"},
+      {"PK_GIT_GRACE_SECS", :erlang.float_to_binary(max(Polianka.GitLock.grace_ms(), 100) / 1000, decimals: 3)}
+    ]
+
     ro = if read_only?(args), do: [{"GIT_OPTIONAL_LOCKS", "0"}], else: []
     base ++ ro ++ extra
   end
@@ -229,7 +262,11 @@ defmodule Polianka.Worktrees.Git do
 
     try do
       case MuonTrap.cmd("sh", ["-c", @wrapper, git(), "-C", dir | args],
-             timeout: timeout, stderr_to_stdout: stderr?, env: env, delay_to_sigkill: grace + 2_000) do
+             timeout: timeout,
+             stderr_to_stdout: stderr?,
+             env: env,
+             delay_to_sigkill: grace + 2_000
+           ) do
         {_out, :timeout} -> {:error, :timeout}
         {out, c} -> {:ok, out, c}
       end

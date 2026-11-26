@@ -35,7 +35,9 @@ defmodule PoliankaWeb.SessionLive.LiveTools do
   def settle(live, _entries) when live in [nil, %{}], do: live
 
   def settle(live, entries) do
-    stored = for e <- entries, is_number(e["ord"] || e[:ord]), into: MapSet.new(), do: to_string(e["entry_id"] || e[:entry_id])
+    stored =
+      for e <- entries, is_number(e["ord"] || e[:ord]), into: MapSet.new(), do: to_string(e["entry_id"] || e[:entry_id])
+
     Map.reject(live, fn {cid, _} -> MapSet.member?(stored, "tc:" <> cid) end)
   end
 

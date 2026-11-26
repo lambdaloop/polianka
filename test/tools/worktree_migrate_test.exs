@@ -7,7 +7,10 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
     base = Path.join(System.tmp_dir!(), "wtm_#{System.unique_integer([:positive])}") |> Path.expand()
     repo = Path.join(base, "repo")
     File.mkdir_p!(repo)
-    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: repo, env: [])
+
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)],
+        do: {_, 0} = System.cmd("git", a, cd: repo, env: [])
+
     File.write!(Path.join(repo, "a.txt"), "a\n")
     {_, 0} = System.cmd("git", ~w(add -A), cd: repo, env: [])
     {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo, env: [])
@@ -37,7 +40,8 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
     assert File.dir?(keep) and File.dir?(gone)
   end
 
-  test "apply moves unlanded work to dev/worktrees on polianka/wt/<topic>/<name> with an owner line, removes the landed tree", %{repo: repo} do
+  test "apply moves unlanded work to dev/worktrees on polianka/wt/<topic>/<name> with an owner line, removes the landed tree",
+       %{repo: repo} do
     keep = old_tree(repo, "keep", true)
     gone = old_tree(repo, "gone", false)
     assert [{_, :ok}, {_, :ok}] = Migrate.run(repo, "t1", true)

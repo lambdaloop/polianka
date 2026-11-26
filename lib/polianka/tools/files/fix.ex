@@ -14,9 +14,14 @@ defmodule Polianka.Tools.Files.Fix do
   def fixes(ctx) do
     case File.ls(fix_dir(ctx)) do
       {:ok, names} ->
-        names |> Enum.filter(&Regex.match?(~r/^F\d+\.json$/, &1)) |> Enum.map(&Store.read_json(Path.join(fix_dir(ctx), &1), nil)) |> Enum.filter(&(is_map(&1) and Store.fix_n(&1["id"]) > 0))
+        names
+        |> Enum.filter(&Regex.match?(~r/^F\d+\.json$/, &1))
+        |> Enum.map(&Store.read_json(Path.join(fix_dir(ctx), &1), nil))
+        |> Enum.filter(&(is_map(&1) and Store.fix_n(&1["id"]) > 0))
         |> Enum.sort_by(&Store.fix_n(&1["id"]))
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -24,8 +29,16 @@ defmodule Polianka.Tools.Files.Fix do
   defp fix_save(ctx, r), do: Store.write_json(Path.join(fix_dir(ctx), "#{r["id"]}.json"), r)
 
   defp fix_gate(ctx, op, r, extra \\ %{}, takeaway \\ nil) do
-    Store.emit(ctx, "build.gate", r["session"], Map.merge(%{"op" => op, "node" => r["session"], "fix" => r["id"], "diff_sha" => r["diff_sha"], "state" => r["state"]}, extra),
-      takeaway || "fix #{r["id"]} #{String.replace(op, "fix_", "")}")
+    Store.emit(
+      ctx,
+      "build.gate",
+      r["session"],
+      Map.merge(
+        %{"op" => op, "node" => r["session"], "fix" => r["id"], "diff_sha" => r["diff_sha"], "state" => r["state"]},
+        extra
+      ),
+      takeaway || "fix #{r["id"]} #{String.replace(op, "fix_", "")}"
+    )
   end
 
   @doc false
@@ -53,7 +66,8 @@ defmodule Polianka.Tools.Files.Fix do
 
       {:ok,
        %{
-         "text" => "Fix #{rec["id"]} submitted (ask #{ask_id}). The root commits exactly this diff after Lili approves. #{if p, do: "End your turn now.", else: "She is away; do only unblocked work."}",
+         "text" =>
+           "Fix #{rec["id"]} submitted (ask #{ask_id}). The root commits exactly this diff after Lili approves. #{if p, do: "End your turn now.", else: "She is away; do only unblocked work."}",
          "details" => %{"fix" => rec["id"], "ask" => ask_id, "terminate" => p}
        }}
     end
@@ -64,7 +78,9 @@ defmodule Polianka.Tools.Files.Fix do
     strip = fn p -> p |> String.replace(~r/^"|"$/, "") |> String.replace(~r/^[ab]\//, "") end
 
     {files, add, del, _, _, _} =
-      patch |> String.split("\n") |> Enum.reduce({[], 0, 0, 0, 0, nil}, fn line, {fs, a, d, ol, nl, op} ->
+      patch
+      |> String.split("\n")
+      |> Enum.reduce({[], 0, 0, 0, 0, nil}, fn line, {fs, a, d, ol, nl, op} ->
         cond do
           ol > 0 or nl > 0 ->
             cond do
@@ -73,22 +89,29 @@ defmodule Polianka.Tools.Files.Fix do
               String.starts_with?(line, "\\") -> {fs, a, d, ol, nl, op}
               true -> {fs, a, d, ol - 1, nl - 1, op}
             end
+
           String.starts_with?(line, "diff --git ") ->
             case Regex.run(~r/^diff --git (\S+) (\S+)$/, line) do
               [_, _, b] -> {add_u(fs, strip.(b)), a, d, ol, nl, nil}
               _ -> {fs, a, d, ol, nl, nil}
             end
+
           String.starts_with?(line, "--- ") ->
             p = line |> String.slice(4..-1//1) |> String.split("\t") |> hd()
             {fs, a, d, ol, nl, if(p == "/dev/null", do: nil, else: strip.(p))}
+
           String.starts_with?(line, "+++ ") ->
             p = line |> String.slice(4..-1//1) |> String.split("\t") |> hd()
-            fs = cond do
-              p != "/dev/null" -> add_u(fs, strip.(p))
-              op -> add_u(fs, op)
-              true -> fs
-            end
+
+            fs =
+              cond do
+                p != "/dev/null" -> add_u(fs, strip.(p))
+                op -> add_u(fs, op)
+                true -> fs
+              end
+
             {fs, a, d, ol, nl, op}
+
           true ->
             hunk_header(line, {fs, a, d, ol, nl, op})
         end
@@ -100,7 +123,12 @@ defmodule Polianka.Tools.Files.Fix do
   defp hunk_header(line, {fs, a, d, ol, nl, op}) do
     case Regex.run(~r/^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/, line) do
       [_ | caps] ->
-        [o, n] = Enum.map(caps ++ List.duplicate("", 2 - length(caps)), fn "" -> 1; x -> String.to_integer(x) end)
+        [o, n] =
+          Enum.map(caps ++ List.duplicate("", 2 - length(caps)), fn
+            "" -> 1
+            x -> String.to_integer(x)
+          end)
+
         {fs, a, d, o, n, op}
 
       _ ->
@@ -112,7 +140,9 @@ defmodule Polianka.Tools.Files.Fix do
 
   def bad_paths(files) do
     Enum.filter(files, fn f ->
-      f == "" or String.starts_with?(f, "/") or ".." in String.split(f, "/") or f == "dev" or String.starts_with?(f, "dev/") or f == ".git" or String.starts_with?(f, ".git/") or String.contains?(f, "/.git/")
+      f == "" or String.starts_with?(f, "/") or ".." in String.split(f, "/") or f == "dev" or
+        String.starts_with?(f, "dev/") or f == ".git" or String.starts_with?(f, ".git/") or
+        String.contains?(f, "/.git/")
     end)
   end
 
@@ -120,8 +150,13 @@ defmodule Polianka.Tools.Files.Fix do
 
   defp fix_submit(ctx, a) do
     rc = String.trim(to_string(a["root_cause"] || ""))
-    errs = (if rc == "", do: ["root_cause: one paragraph; its first line becomes the commit subject"], else: []) ++
-           (if !a["diff_path"] && !a["worktree"], do: ["diff_path: the proposed diff (or worktree: your fix worktree)"], else: [])
+
+    errs =
+      if(rc == "", do: ["root_cause: one paragraph; its first line becomes the commit subject"], else: []) ++
+        if !a["diff_path"] && !a["worktree"],
+          do: ["diff_path: the proposed diff (or worktree: your fix worktree)"],
+          else: []
+
     if errs != [], do: Store.fail("invalid", Enum.join(errs, "; "))
     ids = Enum.map(fixes(ctx), &Store.fix_n(&1["id"]))
     id = "F#{if ids == [], do: 1, else: Enum.max(ids) + 1}"
@@ -130,7 +165,15 @@ defmodule Polianka.Tools.Files.Fix do
     cancel = supersede_open(ctx, id)
     rec = fix_record(ctx, a, %{id: id, rc: rc, patch: patch, diff_rel: diff_rel, st: st})
     fix_save(ctx, rec)
-    fix_gate(ctx, "fix_submitted", rec, %{"stats" => rec["stats"], "files" => rec["files"]}, "fix #{id} submitted: #{rc |> String.split("\n") |> hd() |> String.slice(0, 100)}")
+
+    fix_gate(
+      ctx,
+      "fix_submitted",
+      rec,
+      %{"stats" => rec["stats"], "files" => rec["files"]},
+      "fix #{id} submitted: #{rc |> String.split("\n") |> hd() |> String.slice(0, 100)}"
+    )
+
     {rec, fix_ask(rec, patch), cancel}
   end
 
@@ -164,14 +207,29 @@ defmodule Polianka.Tools.Files.Fix do
     nf = length(st.files)
 
     if st.lines > m["lines"] or nf > m["files"],
-      do: Store.fail("too_big", "too big for a fix — draft a build spec (hub_spec): #{st.lines} changed lines in #{nf} files (limit #{m["lines"]} lines / #{m["files"]} files)")
+      do:
+        Store.fail(
+          "too_big",
+          "too big for a fix — draft a build spec (hub_spec): #{st.lines} changed lines in #{nf} files (limit #{m["lines"]} lines / #{m["files"]} files)"
+        )
 
     bad = bad_paths(patch_paths(patch))
-    if bad != [], do: Store.fail("bad_paths", "a fix may only change files of the main checkout (not dev/, .git or outside the repo): #{Enum.join(bad, ", ")}")
+
+    if bad != [],
+      do:
+        Store.fail(
+          "bad_paths",
+          "a fix may only change files of the main checkout (not dev/, .git or outside the repo): #{Enum.join(bad, ", ")}"
+        )
+
     chk = Store.git(Store.repo(ctx), ["apply", "--check", "--whitespace=nowarn", "-"], patch)
 
     if chk.code != 0,
-      do: Store.fail("not_applies", "the diff doesn't apply to the current checkout; rebase it on HEAD and resubmit: #{chk.stdout |> String.trim() |> String.slice(0, 500)}")
+      do:
+        Store.fail(
+          "not_applies",
+          "the diff doesn't apply to the current checkout; rebase it on HEAD and resubmit: #{chk.stdout |> String.trim() |> String.slice(0, 500)}"
+        )
 
     st
   end
@@ -190,12 +248,30 @@ defmodule Polianka.Tools.Files.Fix do
   end
 
   defp fix_record(ctx, a, %{id: id, rc: rc, patch: patch, diff_rel: diff_rel, st: st}) do
-    evidence = Enum.map(a["evidence"] || [], fn e when is_binary(e) -> %{"ref" => e}; e -> e end)
+    evidence =
+      Enum.map(a["evidence"] || [], fn
+        e when is_binary(e) -> %{"ref" => e}
+        e -> e
+      end)
 
     %{
-      "schema" => "polianka.fix/1", "id" => id, "session" => ctx.session_id, "state" => "submitted", "root_cause" => rc, "evidence" => evidence,
-      "diff_path" => diff_rel, "diff_sha" => sha_tagged(patch), "base_commit" => Store.head(ctx, nil), "stats" => %{"lines" => st.lines, "files" => length(st.files)},
-      "files" => st.files, "tests" => a["tests"] || [], "risk" => a["risk"], "ask" => nil, "commit" => nil, "why" => nil, "submitted_at" => Store.now(ctx),
+      "schema" => "polianka.fix/1",
+      "id" => id,
+      "session" => ctx.session_id,
+      "state" => "submitted",
+      "root_cause" => rc,
+      "evidence" => evidence,
+      "diff_path" => diff_rel,
+      "diff_sha" => sha_tagged(patch),
+      "base_commit" => Store.head(ctx, nil),
+      "stats" => %{"lines" => st.lines, "files" => length(st.files)},
+      "files" => st.files,
+      "tests" => a["tests"] || [],
+      "risk" => a["risk"],
+      "ask" => nil,
+      "commit" => nil,
+      "why" => nil,
+      "submitted_at" => Store.now(ctx),
       "worktree" => a["worktree"]
     }
   end
@@ -205,53 +281,98 @@ defmodule Polianka.Tools.Files.Fix do
   defp full_wt_diff(text, ctx) do
     [head | rest] = String.split(text, "\n", parts: 2)
     body = Enum.join(rest, "")
+
     cond do
       m = Regex.run(~r/\(truncated; full diff at (.+)\)$/, head) ->
         p = Polianka.GitLock.realpath(List.last(m))
         d = Polianka.GitLock.realpath(Store.dev_dir(ctx))
         unless String.starts_with?(p, d <> "/"), do: Store.fail("not_found", "the full worktree diff is not under dev/")
+
         case File.read(p) do
           {:ok, t} -> t
           _ -> Store.fail("not_found", "the worktree diff was truncated and the full diff #{p} is unreadable")
         end
-      Regex.match?(~r/^\d+ files, \d+ lines/, head) -> body
-      true -> text
+
+      Regex.match?(~r/^\d+ files, \d+ lines/, head) ->
+        body
+
+      true ->
+        text
     end
   end
 
   @doc "Every path a patch touches, including rename/copy sources and deleted files."
   def patch_paths(patch) do
-    strip = fn p -> p |> String.split("\t") |> hd() |> String.replace(~r/^"|"$/, "") |> String.replace(~r/^[ab]\//, "") end
+    strip = fn p ->
+      p |> String.split("\t") |> hd() |> String.replace(~r/^"|"$/, "") |> String.replace(~r/^[ab]\//, "")
+    end
+
     extra =
       for line <- String.split(patch, "\n"),
           [_, p] <- [Regex.run(~r/^(?:--- |rename from |copy from )(.+)$/, line)],
-          q = strip.(p), q != "/dev/null", do: q
+          q = strip.(p),
+          q != "/dev/null",
+          do: q
+
     Enum.uniq(patch_stats(patch).files ++ extra)
   end
 
   defp fix_ask(r, patch) do
     first = r["root_cause"] |> String.split("\n") |> hd() |> String.slice(0, 90)
-    tests = if r["tests"] != [], do: Enum.map_join(r["tests"], "\n", fn t -> "- `#{t["cmd"]}`: #{t["before"] || "?"} → #{t["after"] || "?"}#{if t["where"], do: " (#{t["where"]})", else: ""}" end), else: "- (no tests given)"
+
+    tests =
+      if r["tests"] != [],
+        do:
+          Enum.map_join(r["tests"], "\n", fn t ->
+            "- `#{t["cmd"]}`: #{t["before"] || "?"} → #{t["after"] || "?"}#{if t["where"], do: " (#{t["where"]})", else: ""}"
+          end),
+        else: "- (no tests given)"
 
     ev =
       if r["evidence"] != [],
-        do: Enum.map_join(r["evidence"], "\n", fn e -> "- #{e["ref"]}#{if e["excerpt"], do: "\n  > " <> (e["excerpt"] |> String.replace("\n", "\n  > ") |> String.slice(0, 600)), else: ""}" end),
+        do:
+          Enum.map_join(r["evidence"], "\n", fn e ->
+            "- #{e["ref"]}#{if e["excerpt"], do: "\n  > " <> (e["excerpt"] |> String.replace("\n", "\n  > ") |> String.slice(0, 600)), else: ""}"
+          end),
         else: "- (none)"
 
     shown = if String.length(patch) > 9000, do: String.slice(patch, 0, 9000) <> "\n… (truncated)\n", else: patch
-    passing = r["tests"] != [] and Enum.all?(r["tests"], &Regex.match?(~r/pass|ok|green/i, to_string(&1["after"] || "")))
+
+    passing =
+      r["tests"] != [] and Enum.all?(r["tests"], &Regex.match?(~r/pass|ok|green/i, to_string(&1["after"] || "")))
 
     %{
-      "kind" => "review", "takeaway" => String.slice("Approve fix #{r["id"]}: #{first}", 0, 120),
-      "body" => "**Root cause:** #{r["root_cause"]}\n\n**Evidence:**\n#{ev}\n\n**Tests:**\n#{tests}\n\n**Risk:** #{r["risk"] || "(not stated)"}\n\n**Diff** (#{r["stats"]["lines"]} lines, #{r["stats"]["files"]} files, #{String.slice(r["diff_sha"], 0, 19)}):\n```diff\n#{shown}```",
+      "kind" => "review",
+      "takeaway" => String.slice("Approve fix #{r["id"]}: #{first}", 0, 120),
+      "body" =>
+        "**Root cause:** #{r["root_cause"]}\n\n**Evidence:**\n#{ev}\n\n**Tests:**\n#{tests}\n\n**Risk:** #{r["risk"] || "(not stated)"}\n\n**Diff** (#{r["stats"]["lines"]} lines, #{r["stats"]["files"]} files, #{String.slice(r["diff_sha"], 0, 19)}):\n```diff\n#{shown}```",
       "options" => [
-        %{"id" => "approve", "label" => "Approve and commit", "consequence" => "the root applies exactly this diff and commits it"},
-        %{"id" => "edit", "label" => "Edit diagnosis", "consequence" => "your text goes to the fix session; it resubmits"},
+        %{
+          "id" => "approve",
+          "label" => "Approve and commit",
+          "consequence" => "the root applies exactly this diff and commits it"
+        },
+        %{
+          "id" => "edit",
+          "label" => "Edit diagnosis",
+          "consequence" => "your text goes to the fix session; it resubmits"
+        },
         %{"id" => "reject", "label" => "Reject", "consequence" => "nothing changes"},
         %{"id" => "spec", "label" => "Make it a build spec", "consequence" => "the session drafts a spec instead"}
       ],
-      "recommended" => if(passing, do: "approve", else: nil), "allow_free_text" => true, "blocking" => true, "auto_assume" => false, "irreversible_class" => "fix_diff",
-      "gate" => %{"module" => "fix", "fix" => r["id"], "diff" => if(String.length(patch) > 60000, do: nil, else: patch), "diff_sha" => r["diff_sha"], "diff_path" => r["diff_path"], "stats" => r["stats"]},
+      "recommended" => if(passing, do: "approve", else: nil),
+      "allow_free_text" => true,
+      "blocking" => true,
+      "auto_assume" => false,
+      "irreversible_class" => "fix_diff",
+      "gate" => %{
+        "module" => "fix",
+        "fix" => r["id"],
+        "diff" => if(String.length(patch) > 60000, do: nil, else: patch),
+        "diff_sha" => r["diff_sha"],
+        "diff_path" => r["diff_path"],
+        "stats" => r["stats"]
+      },
       "meanwhile" => "the fix session waits; the checkout is unchanged"
     }
   end
@@ -264,24 +385,50 @@ defmodule Polianka.Tools.Files.Fix do
     text = ans["text"]
 
     cond do
-      is_nil(r) -> %{"outcome" => "failed", "deliver" => "Fix #{id} has no record."}
-      ans["actor"] != "human" -> %{"outcome" => "ignored", "deliver" => "A fix diff is approved only by Lili; the ask stays open."}
-      r["state"] != "submitted" and not (r["state"] == "approved" and opt == "approve") -> %{"outcome" => "ignored", "deliver" => "Fix #{id} is #{r["state"]}; nothing to do."}
+      is_nil(r) ->
+        %{"outcome" => "failed", "deliver" => "Fix #{id} has no record."}
+
+      ans["actor"] != "human" ->
+        %{"outcome" => "ignored", "deliver" => "A fix diff is approved only by Lili; the ask stays open."}
+
+      r["state"] != "submitted" and not (r["state"] == "approved" and opt == "approve") ->
+        %{"outcome" => "ignored", "deliver" => "Fix #{id} is #{r["state"]}; nothing to do."}
+
       true ->
-        why = %{"summary" => if(Store.blank?(text), do: "Lili chose #{if opt == "", do: "free text", else: opt}", else: "Lili: #{text}"), "by" => "human", "evidence" => [%{"ref" => ask["id"]}]}
+        why = %{
+          "summary" =>
+            if(Store.blank?(text), do: "Lili chose #{if opt == "", do: "free text", else: opt}", else: "Lili: #{text}"),
+          "by" => "human",
+          "evidence" => [%{"ref" => ask["id"]}]
+        }
 
         cond do
-          opt == "approve" -> fix_commit(ctx, r, id, why, text)
+          opt == "approve" ->
+            fix_commit(ctx, r, id, why, text)
+
           opt == "spec" ->
             r = Map.merge(r, %{"state" => "rejected", "why" => why, "note" => "converted to a build spec"})
             fix_save(ctx, r)
             fix_gate(ctx, "fix_to_spec", r, %{"by" => "human", "why" => why})
-            %{"outcome" => "spec", "convert" => "spec", "deliver" => "Lili wants fix #{id} as a build spec instead. Draft it with hub_spec{op:\"draft\"} (link the diff #{r["diff_path"]}).#{if Store.blank?(text), do: "", else: " Her note: \"#{text}\""}"}
+
+            %{
+              "outcome" => "spec",
+              "convert" => "spec",
+              "deliver" =>
+                "Lili wants fix #{id} as a build spec instead. Draft it with hub_spec{op:\"draft\"} (link the diff #{r["diff_path"]}).#{if Store.blank?(text), do: "", else: " Her note: \"#{text}\""}"
+            }
+
           opt == "edit" or (opt == "" and not Store.blank?(text)) ->
             r = Map.merge(r, %{"state" => "drafting", "why" => why})
             fix_save(ctx, r)
             fix_gate(ctx, "fix_edit", r, %{"by" => "human", "why" => why})
-            %{"outcome" => "edit", "deliver" => "Lili edited the diagnosis of fix #{id}: \"#{text || ""}\". Update the diff and resubmit (hub_fix submit); this is a new F-number."}
+
+            %{
+              "outcome" => "edit",
+              "deliver" =>
+                "Lili edited the diagnosis of fix #{id}: \"#{text || ""}\". Update the diff and resubmit (hub_fix submit); this is a new F-number."
+            }
+
           true ->
             r = Map.merge(r, %{"state" => "rejected", "why" => why})
             fix_save(ctx, r)
@@ -300,7 +447,13 @@ defmodule Polianka.Tools.Files.Fix do
     r = Regex.match?(~r/^F\d+$/, id) && fix_get(ctx, id)
 
     if is_map(r) and r["state"] in ["approved", "submitted"] do
-      res = on_fix_answered(ctx, %{"id" => r["ask"] || "recovery", "gate" => %{"fix" => id}}, %{"option" => "approve", "actor" => "human", "via" => "recovery"})
+      res =
+        on_fix_answered(ctx, %{"id" => r["ask"] || "recovery", "gate" => %{"fix" => id}}, %{
+          "option" => "approve",
+          "actor" => "human",
+          "via" => "recovery"
+        })
+
       if res["outcome"] == "committed", do: {:ok, res["commit"]}, else: {:error, res["deliver"] || "not applicable"}
     else
       {:error, "fix #{id} is not awaiting a commit"}
@@ -308,33 +461,71 @@ defmodule Polianka.Tools.Files.Fix do
   end
 
   defp fix_commit(ctx, r, id, why, text) do
-    patch = case File.read(Store.abs(ctx, r["diff_path"])) do
-      {:ok, p} -> p
-      _ -> ""
-    end
+    patch =
+      case File.read(Store.abs(ctx, r["diff_path"])) do
+        {:ok, p} -> p
+        _ -> ""
+      end
 
     if patch == "" or sha_tagged(patch) != r["diff_sha"] do
       r = Map.merge(r, %{"state" => "stale", "note" => "the diff file changed after submission"})
       fix_save(ctx, r)
       fix_gate(ctx, "fix_stale", r, %{"why" => %{"summary" => r["note"], "by" => "rule", "rule" => "diff_sha"}})
-      %{"outcome" => "stale", "deliver" => "Fix #{id}: the diff file changed after you submitted it, so the approval doesn't bind. Resubmit (hub_fix submit)."}
+
+      %{
+        "outcome" => "stale",
+        "deliver" =>
+          "Fix #{id}: the diff file changed after you submitted it, so the approval doesn't bind. Resubmit (hub_fix submit)."
+      }
     else
       fix_save(ctx, %{r | "state" => "approved"})
-      subject = r["root_cause"] |> String.split("\n") |> hd() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 72)
+
+      subject =
+        r["root_cause"]
+        |> String.split("\n")
+        |> hd()
+        |> String.replace(~r/\s+/, " ")
+        |> String.trim()
+        |> String.slice(0, 72)
 
       case commit_patch(Store.repo(ctx), patch, subject) do
         {:ok, sha, files} ->
           r = Map.merge(r, %{"state" => "committed", "commit" => sha, "why" => why})
           fix_save(ctx, r)
-          fix_gate(ctx, "fix_committed", r, %{"commit" => sha, "by" => "human", "files" => files, "why" => why}, "fix #{id} committed as #{String.slice(sha, 0, 8)}: #{subject}")
-          %{"outcome" => "committed", "commit" => sha, "remove_worktree" => r["worktree"],
-            "deliver" => "Lili approved fix #{id}; the root committed it as #{String.slice(sha, 0, 12)} (\"#{subject}\").#{if Store.blank?(text), do: "", else: " Her note: \"#{text}\""}"}
+
+          fix_gate(
+            ctx,
+            "fix_committed",
+            r,
+            %{"commit" => sha, "by" => "human", "files" => files, "why" => why},
+            "fix #{id} committed as #{String.slice(sha, 0, 8)}: #{subject}"
+          )
+
+          %{
+            "outcome" => "committed",
+            "commit" => sha,
+            "remove_worktree" => r["worktree"],
+            "deliver" =>
+              "Lili approved fix #{id}; the root committed it as #{String.slice(sha, 0, 12)} (\"#{subject}\").#{if Store.blank?(text), do: "", else: " Her note: \"#{text}\""}"
+          }
 
         {:error, code, detail} ->
           r = Map.merge(r, %{"state" => "stale", "note" => "#{code}: #{detail}"})
           fix_save(ctx, r)
-          fix_gate(ctx, "fix_stale", r, %{"why" => %{"summary" => r["note"], "by" => "rule", "rule" => code}}, "fix #{id} no longer applies")
-          %{"outcome" => "stale", "deliver" => "Fix #{id} was approved but no longer applies to the checkout (#{code}: #{detail}). Rebase the diff on HEAD and resubmit (hub_fix submit)."}
+
+          fix_gate(
+            ctx,
+            "fix_stale",
+            r,
+            %{"why" => %{"summary" => r["note"], "by" => "rule", "rule" => code}},
+            "fix #{id} no longer applies"
+          )
+
+          %{
+            "outcome" => "stale",
+            "deliver" =>
+              "Fix #{id} was approved but no longer applies to the checkout (#{code}: #{detail}). Rebase the diff on HEAD and resubmit (hub_fix submit)."
+          }
       end
     end
   end
@@ -350,17 +541,32 @@ defmodule Polianka.Tools.Files.Fix do
 
   defp commit_patch_locked(repo, patch, msg) do
     files = patch_paths(patch)
-    dirty = Store.git(repo, ["status", "--porcelain", "--" | files]).stdout |> String.split("\n") |> Enum.reject(&(String.trim(&1) == "")) |> Enum.map(&String.slice(&1, 3..-1//1))
+
+    dirty =
+      Store.git(repo, ["status", "--porcelain", "--" | files]).stdout
+      |> String.split("\n")
+      |> Enum.reject(&(String.trim(&1) == ""))
+      |> Enum.map(&String.slice(&1, 3..-1//1))
 
     cond do
-      files == [] -> {:error, "empty", "the diff is empty"}
-      dirty != [] -> {:error, "conflict", "uncommitted changes in #{Enum.join(dirty, ", ")}"}
-      (c = Store.git(repo, ["apply", "--check", "--index", "--whitespace=nowarn", "-"], patch)).code != 0 -> {:error, "not_applies", String.trim(c.stdout) |> String.slice(0, 1000)}
-      (c = Store.git(repo, ["apply", "--index", "--whitespace=nowarn", "-"], patch)).code != 0 -> {:error, "not_applies", String.trim(c.stdout) |> String.slice(0, 1000)}
+      files == [] ->
+        {:error, "empty", "the diff is empty"}
+
+      dirty != [] ->
+        {:error, "conflict", "uncommitted changes in #{Enum.join(dirty, ", ")}"}
+
+      (c = Store.git(repo, ["apply", "--check", "--index", "--whitespace=nowarn", "-"], patch)).code != 0 ->
+        {:error, "not_applies", String.trim(c.stdout) |> String.slice(0, 1000)}
+
+      (c = Store.git(repo, ["apply", "--index", "--whitespace=nowarn", "-"], patch)).code != 0 ->
+        {:error, "not_applies", String.trim(c.stdout) |> String.slice(0, 1000)}
+
       (c = Store.git(repo, ["commit", "-q", "-m", msg, "--" | files])).code != 0 ->
         Store.git(repo, ["apply", "-R", "--index", "--whitespace=nowarn", "-"], patch)
         {:error, "commit_failed", String.trim(c.stdout) |> String.slice(0, 1000)}
-      true -> {:ok, String.trim(Store.git(repo, ["rev-parse", "HEAD"]).stdout), files}
+
+      true ->
+        {:ok, String.trim(Store.git(repo, ["rev-parse", "HEAD"]).stdout), files}
     end
   end
 end

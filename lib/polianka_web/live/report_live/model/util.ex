@@ -13,8 +13,12 @@ defmodule PoliankaWeb.ReportLive.Model.Util do
   # ledger fields and agent-written blocks sometimes hold maps or lists: take their text, never crash the page
   def one(v) do
     case Polianka.Boundary.Ledger.parse_text(v) do
-      {:ok, ""} -> nil
-      {:ok, s} -> s
+      {:ok, ""} ->
+        nil
+
+      {:ok, s} ->
+        s
+
       {:error, why} ->
         Polianka.Boundary.rejected(:ledger_text, v, why)
         nil

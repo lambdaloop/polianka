@@ -3,7 +3,18 @@ defmodule PoliankaWeb.TopicThreadsTest do
   alias PoliankaWeb.TopicLive.{Overview, Threads}
 
   defp s(id, name, at, extra \\ %{}),
-    do: Map.merge(%{"id" => id, "name" => name, "parent" => "m", "status" => "complete", "created_at" => at, "last_activity_at" => at}, extra)
+    do:
+      Map.merge(
+        %{
+          "id" => id,
+          "name" => name,
+          "parent" => "m",
+          "status" => "complete",
+          "created_at" => at,
+          "last_activity_at" => at
+        },
+        extra
+      )
 
   test "prefix, task mention, parent and explicit thread link sessions; manager left out" do
     ss = [
@@ -29,7 +40,19 @@ defmodule PoliankaWeb.TopicThreadsTest do
   end
 
   test "older versions of a proposal fold into the newest" do
-    it = fn id, at -> %{"id" => id, "state" => "open", "source_type" => "proposal", "subkind" => "proposal:build_suggestion", "node" => "a", "topic" => "t", "created_at" => at, "takeaway" => id} end
+    it = fn id, at ->
+      %{
+        "id" => id,
+        "state" => "open",
+        "source_type" => "proposal",
+        "subkind" => "proposal:build_suggestion",
+        "node" => "a",
+        "topic" => "t",
+        "created_at" => at,
+        "takeaway" => id
+      }
+    end
+
     w = Overview.waits([it.("old", "1"), it.("new", "2")], %{"a" => "report"})
     assert [%{id: "new", older: 1, kind: "build suggestion"}] = w
     assert [%{"id" => "new"}] = Overview.latest_versions([it.("old", "1"), it.("new", "2")])

@@ -29,14 +29,29 @@ defmodule PoliankaWeb.Actions.Access do
     out =
       Enum.reduce(~w(commit jobs), out, fn k, acc ->
         v = acc[k]
-        Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
+
+        Map.put(
+          acc,
+          k,
+          if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0])
+        )
       end)
 
     out = if Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
 
     case out["notes"] do
-      nil -> out
-      n -> Map.put(out, "notes", case String.trim(to_string(n)) do "" -> nil; s -> s end)
+      nil ->
+        out
+
+      n ->
+        Map.put(
+          out,
+          "notes",
+          case String.trim(to_string(n)) do
+            "" -> nil
+            s -> s
+          end
+        )
     end
   end
 

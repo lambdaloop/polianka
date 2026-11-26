@@ -8,10 +8,12 @@ defmodule Polianka.EdgeLink.Adapter do
   @type client :: GenServer.server()
 
   @doc "Publish an event and wait for its stored acknowledgement."
-  @callback publish(client(), sid :: String.t(), topic :: String.t(), event :: map()) :: {:ok, term()} | {:error, term()}
+  @callback publish(client(), sid :: String.t(), topic :: String.t(), event :: map()) ::
+              {:ok, term()} | {:error, term()}
 
   @doc "Publish an event that survives a restart of the link."
-  @callback publish_durable(client(), sid :: String.t(), topic :: String.t(), event :: map()) :: {:ok, term()} | {:error, term()}
+  @callback publish_durable(client(), sid :: String.t(), topic :: String.t(), event :: map()) ::
+              {:ok, term()} | {:error, term()}
 
   @doc "Publish without waiting."
   @callback publish_nowait(client(), sid :: String.t(), topic :: String.t(), event :: map()) :: :ok | term()

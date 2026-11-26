@@ -30,6 +30,7 @@ defmodule Polianka.Test.ToolHost do
 
     store_opts = [path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
     start_supervised!({EventStore, store_opts})
+
     unless Process.whereis(Polianka.Core.Indexes),
       do: start_supervised!({Polianka.Core.Indexes, store: @store, rebuild: false})
 

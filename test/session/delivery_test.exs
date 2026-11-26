@@ -15,11 +15,13 @@ defmodule Polianka.Session.DeliveryTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api, opts)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> status(id) == :idle end)
     {id, h}
@@ -27,12 +29,27 @@ defmodule Polianka.Session.DeliveryTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   defp sdata(id), do: :sys.get_state(Server.via(id)) |> elem(1)
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp sends(h), do: reqs(h, "send_message")
@@ -184,7 +201,13 @@ defmodule Polianka.Session.DeliveryTest do
     run = Path.join(base, "run")
     File.mkdir_p!(home)
     File.mkdir_p!(run)
-    on_exit(fn -> Supervisor.stop(id); :global.del_lock({{Daemon, run}, :holder}, [node()]); File.rm_rf(base) end)
+
+    on_exit(fn ->
+      Supervisor.stop(id)
+      :global.del_lock({{Daemon, run}, :holder}, [node()])
+      File.rm_rf(base)
+    end)
+
     true = :global.set_lock({{Daemon, run}, :holder}, [node()], 0)
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{}, connect_ms: 300)
     wait(fn -> status(id) == :errored end, 3_000)
@@ -289,10 +312,12 @@ defmodule Polianka.Session.DeliveryTest do
     test "during a quiet foreign turn a message goes out now, not after the stale timer" do
       Application.put_env(:polianka, :test_session_foreign_stale_ms, 60_000)
       Application.put_env(:polianka, :test_session_foreign_live_ms, 0)
+
       on_exit(fn ->
         Application.delete_env(:polianka, :test_session_foreign_stale_ms)
         Application.delete_env(:polianka, :test_session_foreign_live_ms)
       end)
+
       {id, h} = boot()
       jsid = Server.info(id).jsid
       :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
@@ -324,21 +349,26 @@ defmodule Polianka.Session.DeliveryTest do
       info_logs()
       Application.put_env(:polianka, :test_session_foreign_stale_ms, 150)
       Application.put_env(:polianka, :test_session_foreign_live_ms, 0)
+
       on_exit(fn ->
         Application.delete_env(:polianka, :test_session_foreign_stale_ms)
         Application.delete_env(:polianka, :test_session_foreign_live_ms)
       end)
+
       {id, h} = boot()
       jsid = Server.info(id).jsid
       :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
       wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
-      log = ExUnit.CaptureLog.capture_log(fn ->
-        :ok = Server.send_message(id, "after that", cmd_id: "q-3", actor: "human", after_turn: true)
-        Process.sleep(40)
-        assert sends(h) == []
-        assert reqs(h, "soft_interrupt") == []
-        wait(fn -> length(sends(h)) == 1 end, 2_000)
-      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          :ok = Server.send_message(id, "after that", cmd_id: "q-3", actor: "human", after_turn: true)
+          Process.sleep(40)
+          assert sends(h) == []
+          assert reqs(h, "soft_interrupt") == []
+          wait(fn -> length(sends(h)) == 1 end, 2_000)
+        end)
+
       assert [%{"content" => c}] = sends(h)
       assert String.ends_with?(c, "\nafter that")
       assert log =~ "delivery #{id} cmd=q-3 queued reason=foreign turn running"
@@ -357,10 +387,13 @@ defmodule Polianka.Session.DeliveryTest do
     test "each step of a person's message is logged with its command id and time" do
       info_logs()
       {id, h} = boot()
-      log = ExUnit.CaptureLog.capture_log(fn ->
-        :ok = Server.send_message(id, "traced", cmd_id: "q-5", actor: "human")
-        wait(fn -> length(sends(h)) == 1 end)
-      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          :ok = Server.send_message(id, "traced", cmd_id: "q-5", actor: "human")
+          wait(fn -> length(sends(h)) == 1 end)
+        end)
+
       assert log =~ "delivery #{id} cmd=q-5 received state=idle"
       assert log =~ "delivery #{id} cmd=q-5 sent reason=idle, turn starts at="
     end
@@ -370,13 +403,19 @@ defmodule Polianka.Session.DeliveryTest do
       {id, h} = boot()
       :ok = Server.send_message(id, "hold on")
       wait(fn -> status(id) == :working end)
-      log = ExUnit.CaptureLog.capture_log(fn ->
-        :ok = Server.steer(id, "go", cmd_id: "q-6", actor: "human")
-        wait(fn -> reqs(h, "soft_interrupt") != [] end)
-        [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
-        :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
-        wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] =~ "go")) end)
-      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          :ok = Server.steer(id, "go", cmd_id: "q-6", actor: "human")
+          wait(fn -> reqs(h, "soft_interrupt") != [] end)
+          [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+
+          :ok =
+            FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
+
+          wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] =~ "go")) end)
+        end)
+
       assert log =~ "delivery #{id} cmd=q-6 steered state=working"
       assert log =~ "delivery #{id} cmd=q-6 injected"
     end

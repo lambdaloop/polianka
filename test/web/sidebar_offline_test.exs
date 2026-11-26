@@ -20,8 +20,12 @@ defmodule PoliankaWeb.SidebarOfflineTest do
 
   defp loop(info) do
     receive do
-      {:"$gen_call", from, :info} -> GenServer.reply(from, {:ok, info}); loop(info)
-      _ -> loop(info)
+      {:"$gen_call", from, :info} ->
+        GenServer.reply(from, {:ok, info})
+        loop(info)
+
+      _ ->
+        loop(info)
     end
   end
 
@@ -29,7 +33,9 @@ defmodule PoliankaWeb.SidebarOfflineTest do
     tid = "tp_side_#{System.unique_integer([:positive])}"
     fake_topic(tid, %{connected: false, online: true})
     refute Sidebar.topic_offline?(tid, %{"online" => 0})
-    assert Sidebar.disp(%{"status" => "working", "_offline" => Sidebar.topic_offline?(tid, %{"online" => 0})}) == "working"
+
+    assert Sidebar.disp(%{"status" => "working", "_offline" => Sidebar.topic_offline?(tid, %{"online" => 0})}) ==
+             "working"
   end
 
   test "a topic server without a root or edge is offline even if the row says online" do

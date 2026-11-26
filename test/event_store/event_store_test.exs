@@ -72,7 +72,16 @@ defmodule Polianka.EventStoreTest do
     :ok = EventStore.await_ready(s, 10_000)
     Process.flag(:trap_exit, true)
     # init never blocks: the open (and the lock wait) runs after start_link returns
-    {:ok, s1} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, lock_wait: 1_500, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+    {:ok, s1} =
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        lock_wait: 1_500,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil
+      )
+
     assert {:error, {:locked, _}} = EventStore.append(s1, "t", [ev("a.x")])
     assert_receive {:EXIT, ^s1, {:locked, _}}, 5_000
     GenServer.stop(s)
@@ -82,7 +91,15 @@ defmodule Polianka.EventStoreTest do
 
   test "disk check sets level and banner, low blocks spawns", %{tmp_dir: dir} do
     me = self()
-    s = start(dir, df: fn _ -> send(me, :df); {:ok, %{size: 1_000_000_000_000, avail: 5_000_000_000}} end)
+
+    s =
+      start(dir,
+        df: fn _ ->
+          send(me, :df)
+          {:ok, %{size: 1_000_000_000_000, avail: 5_000_000_000}}
+        end
+      )
+
     assert {:low, %{pct: 0.5}} = EventStore.check_disk(s)
     assert EventStore.spawns_allowed?(s) == false
     assert EventStore.banner(s) =~ "Disk almost full"
@@ -120,7 +137,6 @@ defmodule Polianka.EventStoreTest do
     {:ok, st} = Exqlite.Sqlite3.prepare(db, "SELECT count(*) FROM entities")
     assert {:row, [1]} = Exqlite.Sqlite3.step(db, st)
   end
-
 
   test "checkpoint weight scales with its size so a big chunk fills a batch alone", _ do
     assert EventStore.request_weight({:checkpoint, "t", 1, "x"}) == 1

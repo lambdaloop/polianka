@@ -9,9 +9,12 @@ defmodule Polianka.Upgrade.OldStatesTest do
   test "Hub: old state gains the new fields and the live Hub keeps answering" do
     {:ok, st} = Hub.code_change(1, state("hub_v1.term"), [])
     assert st.name == :old_hub and is_map(st.restarts)
-    pid = start_supervised!(
-      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
-    )
+
+    pid =
+      start_supervised!(
+        {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+      )
+
     :ok = :sys.suspend(pid)
     :ok = :sys.change_code(pid, Polianka.Watches.Hub, 1, [])
     :ok = :sys.resume(pid)
@@ -54,16 +57,38 @@ defmodule Polianka.Upgrade.OldStatesTest do
 
   test "Session.Server: v3, v4, v5, v6 and v1 states all come out as a v7 Data" do
     alias Polianka.Session.Server.Data
-    for old <- [%Data{id: "s1", vsn: 3}, %Data{id: "s1", vsn: 4}, %Data{id: "s1", vsn: 5}, %Data{id: "s1", vsn: 6}, %{id: "s1", status: :idle}] do
+
+    for old <- [
+          %Data{id: "s1", vsn: 3},
+          %Data{id: "s1", vsn: 4},
+          %Data{id: "s1", vsn: 5},
+          %Data{id: "s1", vsn: 6},
+          %{id: "s1", status: :idle}
+        ] do
       assert {:ok, :idle, %Data{vsn: 7}} = Polianka.Session.Server.code_change(1, :idle, old, [])
     end
   end
 
   test "Session.Server: a v6 state that carried ad-hoc keys keeps them as declared fields" do
     alias Polianka.Session.Server.Data
-    old = %Data{id: "s1", vsn: 6} |> Map.from_struct() |> Map.merge(%{steers: [{"c1", "x"}], inflight: [%{"cmd_id" => "c"}], seen_cmds: ["c"], foreign_turn: true, junk: 1}) |> Map.put(:__struct__, Data)
+
+    old =
+      %Data{id: "s1", vsn: 6}
+      |> Map.from_struct()
+      |> Map.merge(%{
+        steers: [{"c1", "x"}],
+        inflight: [%{"cmd_id" => "c"}],
+        seen_cmds: ["c"],
+        foreign_turn: true,
+        junk: 1
+      })
+      |> Map.put(:__struct__, Data)
+
     assert {:ok, :idle, %Data{vsn: 7} = d} = Polianka.Session.Server.code_change(1, :idle, old, [])
-    assert d.steers == [{"c1", "x"}] and d.inflight == [%{"cmd_id" => "c"}] and d.seen_cmds == ["c"] and d.foreign_turn == true
+
+    assert d.steers == [{"c1", "x"}] and d.inflight == [%{"cmd_id" => "c"}] and d.seen_cmds == ["c"] and
+             d.foreign_turn == true
+
     assert d.committed_seq == :none and d.turn_seq == 0
     refute Map.has_key?(d, :junk)
   end
@@ -72,7 +97,10 @@ defmodule Polianka.Upgrade.OldStatesTest do
     cur = state("root_server_v2.term")
     assert {:ok, %Polianka.Root.Server.State{vsn: 2} = st} = Polianka.Root.Server.code_change(2, cur, [])
     assert st == cur
-    {:ok, st1} = Polianka.Root.Server.code_change(1, cur |> Map.from_struct() |> Map.drop([:held, :vsn]) |> Map.put(:vsn, 1), [])
+
+    {:ok, st1} =
+      Polianka.Root.Server.code_change(1, cur |> Map.from_struct() |> Map.drop([:held, :vsn]) |> Map.put(:vsn, 1), [])
+
     assert %Polianka.Root.Server.State{vsn: 2, held: []} = st1
   end
 

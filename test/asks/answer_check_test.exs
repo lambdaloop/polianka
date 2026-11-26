@@ -10,7 +10,9 @@ defmodule Polianka.Asks.AnswerCheckTest do
   end
 
   test "free text off: an option is required" do
-    assert {:error, "option required" <> _} = C.check(%{"options" => @opts, "allow_free_text" => false}, %{"text" => "hi"})
+    assert {:error, "option required" <> _} =
+             C.check(%{"options" => @opts, "allow_free_text" => false}, %{"text" => "hi"})
+
     assert {:ok, _} = C.check(%{"options" => @opts}, %{"text" => "hi"})
   end
 
@@ -22,13 +24,24 @@ defmodule Polianka.Asks.AnswerCheckTest do
   end
 
   test "question sets: every question, known ids and options, one unless multi" do
-    ask = %{"questions" => [%{"id" => "q1", "options" => ["x", "y"], "allow_free_text" => false}, %{"id" => "q2", "multi" => true, "options" => ["m", "n"]}]}
+    ask = %{
+      "questions" => [
+        %{"id" => "q1", "options" => ["x", "y"], "allow_free_text" => false},
+        %{"id" => "q2", "multi" => true, "options" => ["m", "n"]}
+      ]
+    }
+
     assert {:error, "answers: unknown question q9"} = C.check(ask, %{"answers" => %{"q9" => "x"}})
     assert {:error, "answers.q1: option must be" <> _} = C.check(ask, %{"answers" => %{"q1" => "z", "q2" => "m"}})
-    assert {:error, "answers.q1: an option is required"} = C.check(ask, %{"answers" => %{"q1" => %{"text" => "t"}, "q2" => "m"}})
+
+    assert {:error, "answers.q1: an option is required"} =
+             C.check(ask, %{"answers" => %{"q1" => %{"text" => "t"}, "q2" => "m"}})
+
     assert {:error, "answers.q2: an option or text" <> _} = C.check(ask, %{"answers" => %{"q1" => "x"}})
+
     assert {:ok, %{"answers" => %{"q1" => %{"option" => "x"}, "q2" => %{"options" => ["m", "n"]}}}} =
              C.check(ask, %{"answers" => %{"q1" => "x", "q2" => %{"options" => ["m", "n"]}}})
+
     assert {:error, "answers: this ask is not a question set"} = C.check(%{"options" => @opts}, %{"answers" => %{}})
   end
 end

@@ -6,14 +6,29 @@ defmodule Polianka.Tools.Hub.AssumptionTest do
   @topic "tp_asm"
   defp proj(presence) do
     at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}}}
+
+    hello = %{
+      "id" => "hello",
+      "seq" => 0,
+      "rowid" => 0,
+      "type" => "topic.hello",
+      "topic" => @topic,
+      "ts" => at,
+      "received_at" => at,
+      "payload" => %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}}
+    }
+
     p = Polianka.Projection.apply(Polianka.Projection.new(), hello)
     Db.update(p, "topics", @topic, %{"presence" => presence})
   end
 
-  defp ask(p, a), do: Hub.build("hub_ask", Map.put_new(a, "takeaway", "which db?"),
-    Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, p))
+  defp ask(p, a),
+    do:
+      Hub.build(
+        "hub_ask",
+        Map.put_new(a, "takeaway", "which db?"),
+        Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, p)
+      )
 
   @opts [%{"id" => "a", "label" => "sqlite"}, %{"id" => "b", "label" => "pg"}]
 
@@ -22,6 +37,7 @@ defmodule Polianka.Tools.Hub.AssumptionTest do
     for p <- ["away", "present"] do
       assert {:ok, [%{"type" => "ask.created"}], _} = ask(proj(p), %{"options" => @opts, "recommended" => "b"})
     end
+
     qs = [%{"id" => "q1", "question" => "x?", "options" => @opts, "recommended" => "a"}]
     assert {:ok, [%{"type" => "ask.created"}], _} = ask(proj("away"), %{"questions" => qs})
   end

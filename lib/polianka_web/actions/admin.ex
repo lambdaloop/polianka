@@ -12,7 +12,8 @@ defmodule PoliankaWeb.Actions.Admin do
   Change a session's access (TS /api/nodes/{nid}/access, D51): `set_access {node, access, confirm_widen}`. The manager's
   access is fixed (`{:refused, _}`); a widening without `confirm_widen: true` is `{:confirm_needed, msg, widens}`.
   """
-  @spec set_access(String.t(), map | String.t(), keyword) :: PoliankaWeb.Actions.cmd_result() | {:error, {:confirm_needed, String.t(), [String.t()]}}
+  @spec set_access(String.t(), map | String.t(), keyword) ::
+          PoliankaWeb.Actions.cmd_result() | {:error, {:confirm_needed, String.t(), [String.t()]}}
   def set_access(nid, access, opts \\ []) do
     with {:ok, s} <- Read.node(nid, opts) do
       acc = Access.arg(access)
@@ -20,10 +21,17 @@ defmodule PoliankaWeb.Actions.Admin do
       wide = if acc, do: Access.widens(Cmd.dec(s["access"]), acc), else: []
 
       cond do
-        s["is_root"] in [true, 1] -> {:error, {:refused, "the manager's access is fixed (read-only)"}}
-        acc == nil -> {:error, {:bad_arg, "access must be an Access object"}}
-        wide != [] and not confirm -> {:error, {:confirm_needed, "widens access (#{Enum.join(wide, "; ")}): confirm first", wide}}
-        true -> Cmd.cmd(s["topic"], nid, "set_access", %{"node" => nid, "access" => acc, "confirm_widen" => confirm}, opts)
+        s["is_root"] in [true, 1] ->
+          {:error, {:refused, "the manager's access is fixed (read-only)"}}
+
+        acc == nil ->
+          {:error, {:bad_arg, "access must be an Access object"}}
+
+        wide != [] and not confirm ->
+          {:error, {:confirm_needed, "widens access (#{Enum.join(wide, "; ")}): confirm first", wide}}
+
+        true ->
+          Cmd.cmd(s["topic"], nid, "set_access", %{"node" => nid, "access" => acc, "confirm_widen" => confirm}, opts)
       end
     end
   end
@@ -35,22 +43,47 @@ defmodule PoliankaWeb.Actions.Admin do
   @spec allow_grant(String.t(), String.t(), map | String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def allow_grant(tid, cls, scope, w, opts \\ []) do
     cls = if cls == "action", do: "topic_action", else: cls
-    raw = if is_binary(scope), do: (case JSON.decode(scope) do {:ok, m} -> m; _ -> nil end), else: scope
+
+    raw =
+      if is_binary(scope),
+        do:
+          (case JSON.decode(scope) do
+             {:ok, m} -> m
+             _ -> nil
+           end),
+        else: scope
 
     cond do
-      cls == "tracked_code" -> {:error, :tracked_code_not_grantable}
-      cls not in Grants.classes() -> {:error, {:bad_arg, "class must be " <> Enum.join(Grants.classes(), "|")}}
-      w not in ~w(24h topic) -> {:error, {:bad_arg, "when must be 24h|topic"}}
+      cls == "tracked_code" ->
+        {:error, :tracked_code_not_grantable}
+
+      cls not in Grants.classes() ->
+        {:error, {:bad_arg, "class must be " <> Enum.join(Grants.classes(), "|")}}
+
+      w not in ~w(24h topic) ->
+        {:error, {:bad_arg, "when must be 24h|topic"}}
+
       not is_map(raw) or raw["any"] not in [nil, false] or raw["cmd_regex"] not in [nil, ""] ->
-        {:error, {:grant_scope_too_broad, "only a narrow scope (hosts, remotes, paths, actions) can be allowed in one tap"}}
+        {:error,
+         {:grant_scope_too_broad, "only a narrow scope (hosts, remotes, paths, actions) can be allowed in one tap"}}
+
       true ->
         sc = for k <- Grants.narrow_keys(), raw[k] not in [nil, "", []], into: %{}, do: {k, Grants.split(raw[k])}
 
         case Grants.scope_problem(sc) do
           nil ->
             allows = Grants.describe(cls, sc)
-            args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "via" => "suggestion", "allows" => allows, "when" => w,
-                     "note" => "#{allows} (allowed from a suggestion, until revoked)"}
+
+            args = %{
+              "op" => "create",
+              "d12_class" => cls,
+              "scope" => sc,
+              "via" => "suggestion",
+              "allows" => allows,
+              "when" => w,
+              "note" => "#{allows} (allowed from a suggestion, until revoked)"
+            }
+
             Cmd.root_cmd(tid, "grant", args, opts)
 
           p ->
@@ -68,8 +101,15 @@ defmodule PoliankaWeb.Actions.Admin do
   def allow_all_actions(tid, w, opts \\ []) do
     # grants never expire: the old 24h / 7d answers are accepted and mean "until revoked"
     if w in ["24h", "7d", "topic"] do
-      args = %{"op" => "create", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "via" => "settings", "when" => "topic",
-               "allows" => "run any action without asking", "note" => "manager runs actions without a tap (until revoked)"}
+      args = %{
+        "op" => "create",
+        "d12_class" => "topic_action",
+        "scope" => %{"actions" => ["*"]},
+        "via" => "settings",
+        "when" => "topic",
+        "allows" => "run any action without asking",
+        "note" => "manager runs actions without a tap (until revoked)"
+      }
 
       Cmd.root_cmd(tid, "grant", args, opts)
     else
@@ -90,13 +130,19 @@ defmodule PoliankaWeb.Actions.Admin do
 
       cls when cls in ~w(data_delete publish upload) ->
         sc = if is_map(b["scope"]), do: Map.take(b["scope"], ~w(paths hosts remotes actions cmd_regex any)), else: %{}
-        sc = Enum.reduce(~w(paths hosts remotes), sc, fn k, a -> if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a end)
+
+        sc =
+          Enum.reduce(~w(paths hosts remotes), sc, fn k, a ->
+            if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a
+          end)
+
         sc = if b["cmd_regex"] not in [nil, ""], do: Map.put(sc, "cmd_regex", b["cmd_regex"]), else: sc
 
         case Grants.scope_problem(sc) do
           nil ->
             args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "note" => b["note"] || "", "via" => "form"}
             args = if b["expires_at"] not in [nil, ""], do: Map.put(args, "expires_at", b["expires_at"]), else: args
+
             case if(b["max_uses"] in [nil, ""], do: :none, else: Cmd.to_int(b["max_uses"])) do
               :none -> Cmd.root_cmd(tid, "grant", args, opts)
               n when is_integer(n) and n > 0 -> Cmd.root_cmd(tid, "grant", Map.put(args, "max_uses", n), opts)
@@ -110,8 +156,27 @@ defmodule PoliankaWeb.Actions.Admin do
       nil ->
         text = (b["text"] || b["note"] || "allowed") |> to_string() |> String.split() |> Enum.join(" ")
         m = for k <- ~w(class cmd_regex path_glob), b[k] not in [nil, ""], into: %{}, do: {k, b[k]}
-        f = %{"effect" => "allow", "match" => m, "enforce" => if(m == %{}, do: "prompt", else: "code"), "verbatim" => text}
-        e = %{"kind" => "entry", "type" => "policy", "topic" => tid, "text" => text, "body" => nil, "tags" => [], "status" => "active", "fields" => f} |> Map.merge(Cmd.by_human())
+
+        f = %{
+          "effect" => "allow",
+          "match" => m,
+          "enforce" => if(m == %{}, do: "prompt", else: "code"),
+          "verbatim" => text
+        }
+
+        e =
+          %{
+            "kind" => "entry",
+            "type" => "policy",
+            "topic" => tid,
+            "text" => text,
+            "body" => nil,
+            "tags" => [],
+            "status" => "active",
+            "fields" => f
+          }
+          |> Map.merge(Cmd.by_human())
+
         Cmd.ledger_cmd(tid, "append", e, opts)
 
       _ ->
@@ -125,7 +190,13 @@ defmodule PoliankaWeb.Actions.Admin do
     with {:ok, tid} <- Cmd.need_topic(opts),
          {:ok, %{} = c} <- Cmd.safe(fn -> Topic.get_command(tid, cid, Read.timeout(opts)) end) |> found() do
       # R4: a resend keeps the stored command's actor (an agent command is never laundered into a human one)
-      Cmd.cmd(tid, c["node"], c["op"], c["args"] || %{}, opts |> Keyword.delete(:idem_key) |> Keyword.put(:actor, replay_actor(c["actor"])))
+      Cmd.cmd(
+        tid,
+        c["node"],
+        c["op"],
+        c["args"] || %{},
+        opts |> Keyword.delete(:idem_key) |> Keyword.put(:actor, replay_actor(c["actor"]))
+      )
     end
   end
 
@@ -146,7 +217,15 @@ defmodule PoliankaWeb.Actions.Admin do
   @spec rename_topic(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
   def rename_topic(tid, new_name, opts \\ []) do
     raw = String.trim(new_name || "")
-    name = raw |> String.downcase() |> String.replace(~r/[^a-z0-9-]+/, "-") |> String.replace(~r/-+/, "-") |> String.trim("-") |> String.slice(0, 40)
+
+    name =
+      raw
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9-]+/, "-")
+      |> String.replace(~r/-+/, "-")
+      |> String.trim("-")
+      |> String.slice(0, 40)
+
     t = Read.timeout(opts)
 
     with {:ok, ts} <- Read.table(tid, "topics", opts),
@@ -161,20 +240,42 @@ defmodule PoliankaWeb.Actions.Admin do
         end
 
       cond do
-        name == "" -> {:error, :empty_name}
-        name == old -> {:ok, %{"topic" => tid, "name" => old, "title" => old_title, "from" => old, "unchanged" => true}}
-        taken -> {:error, {:name_taken, taken}}
+        name == "" ->
+          {:error, :empty_name}
+
+        name == old ->
+          {:ok, %{"topic" => tid, "name" => old, "title" => old_title, "from" => old, "unchanged" => true}}
+
+        taken ->
+          {:error, {:name_taken, taken}}
+
         true ->
           title = if old_title in ["", old], do: name, else: old_title
 
-          ev = %{"type" => "topic.renamed", "node" => row["root_session"], "takeaway" => "renamed from #{old} to #{name}",
-                 "payload" => %{"topic" => tid, "from" => old, "to" => name, "title_from" => old_title, "title_to" => title,
-                                "actor" => "human", "via" => "web"}}
+          ev = %{
+            "type" => "topic.renamed",
+            "node" => row["root_session"],
+            "takeaway" => "renamed from #{old} to #{name}",
+            "payload" => %{
+              "topic" => tid,
+              "from" => old,
+              "to" => name,
+              "title_from" => old_title,
+              "title_to" => title,
+              "actor" => "human",
+              "via" => "web"
+            }
+          }
 
           case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
-            {:ok, _} -> {:ok, %{"topic" => tid, "name" => name, "title" => title, "from" => old, "slug_changed" => raw != name}}
-            {:error, e} -> {:error, e}
-            other -> {:error, other}
+            {:ok, _} ->
+              {:ok, %{"topic" => tid, "name" => name, "title" => title, "from" => old, "slug_changed" => raw != name}}
+
+            {:error, e} ->
+              {:error, e}
+
+            other ->
+              {:error, other}
           end
       end
     end

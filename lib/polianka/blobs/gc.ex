@@ -44,16 +44,18 @@ defmodule Polianka.Blobs.Gc do
 
     {cands, kept} =
       Enum.split_with(files, fn %{sha: s, mtime: t} ->
-        not MapSet.member?(refs, s) and not MapSet.member?(pins, s) and not MapSet.member?(derived, s) and now - t >= min_age
+        not MapSet.member?(refs, s) and not MapSet.member?(pins, s) and not MapSet.member?(derived, s) and
+          now - t >= min_age
       end)
 
     why = fn %{sha: s} = f ->
-      r = cond do
-        MapSet.member?(refs, s) -> :referenced
-        MapSet.member?(pins, s) -> :pinned
-        MapSet.member?(derived, s) -> :derived
-        true -> :young
-      end
+      r =
+        cond do
+          MapSet.member?(refs, s) -> :referenced
+          MapSet.member?(pins, s) -> :pinned
+          MapSet.member?(derived, s) -> :derived
+          true -> :young
+        end
 
       Map.put(f, :kept, r)
     end
@@ -72,18 +74,33 @@ defmodule Polianka.Blobs.Gc do
   end
 
   defp list(dir) do
-    for a <- ls(dir), String.match?(a, ~r/\A[0-9a-f]{2}\z/), r <- ls(Path.join(dir, a)),
-        sha = a <> r, String.match?(sha, ~r/\A[0-9a-f]{64}\z/),
+    for a <- ls(dir),
+        String.match?(a, ~r/\A[0-9a-f]{2}\z/),
+        r <- ls(Path.join(dir, a)),
+        sha = a <> r,
+        String.match?(sha, ~r/\A[0-9a-f]{64}\z/),
         {:ok, %{type: :regular, size: n, mtime: t}} <- [File.stat(Path.join([dir, a, r]), time: :posix)],
         do: %{sha: sha, bytes: n, mtime: t}
   end
 
-  defp ls(d), do: (case File.ls(d) do {:ok, l} -> l; _ -> [] end)
+  defp ls(d),
+    do:
+      (case File.ls(d) do
+         {:ok, l} -> l
+         _ -> []
+       end)
 
   # every 64-hex string in every non-`blobs` table, read in rowid pages
   @doc false
   def referenced(store) do
-    {:ok, tabs} = Reader.q(store, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('blobs') AND name NOT LIKE 'sqlite_%'", [], 30_000)
+    {:ok, tabs} =
+      Reader.q(
+        store,
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('blobs') AND name NOT LIKE 'sqlite_%'",
+        [],
+        30_000
+      )
+
     Enum.reduce(tabs, MapSet.new(), fn [t], acc -> scan(store, t, 0, acc) end)
   end
 
@@ -107,7 +124,9 @@ defmodule Polianka.Blobs.Gc do
     end
   end
 
-  defp shas(v, acc) when is_binary(v), do: @hex |> Regex.scan(String.downcase(v)) |> Enum.reduce(acc, fn [s], a -> MapSet.put(a, s) end)
+  defp shas(v, acc) when is_binary(v),
+    do: @hex |> Regex.scan(String.downcase(v)) |> Enum.reduce(acc, fn [s], a -> MapSet.put(a, s) end)
+
   defp shas(_, acc), do: acc
 
   defp derived(store) do
@@ -127,8 +146,13 @@ defmodule Polianka.Blobs.Gc do
     Polianka.Persist.write_plain!(Path.join(td, s <> ".json"), JSON.encode!(%{trashed_at: now, bytes: n}))
 
     case Polianka.Persist.rename(Blobs.path(dir, s), Path.join(td, s)) do
-      :ok -> drop_caches(dir, s); [s]
-      _ -> File.rm(Path.join(td, s <> ".json")); []
+      :ok ->
+        drop_caches(dir, s)
+        [s]
+
+      _ ->
+        File.rm(Path.join(td, s <> ".json"))
+        []
     end
   end
 
@@ -167,7 +191,14 @@ defmodule Polianka.Blobs.Gc do
     cutoff = System.os_time(:second) - Keyword.get(opts, :trash_days, 14) * 86_400
     td = trash_dir(opts)
     old = Enum.filter(trash_list(opts), &(&1.trashed_at <= cutoff))
-    if apply?(opts), do: Enum.each(old, fn e -> File.rm(Path.join(td, e.sha)); File.rm(Path.join(td, e.sha <> ".json")) end)
+
+    if apply?(opts),
+      do:
+        Enum.each(old, fn e ->
+          File.rm(Path.join(td, e.sha))
+          File.rm(Path.join(td, e.sha <> ".json"))
+        end)
+
     %{dry_run: !apply?(opts), purged: Enum.map(old, & &1.sha), bytes: Enum.sum(Enum.map(old, &(&1.bytes || 0)))}
   end
 
@@ -177,7 +208,9 @@ defmodule Polianka.Blobs.Gc do
     cutoff = System.os_time(:second) - Keyword.get(opts, :cache_days, 14) * 86_400
 
     old =
-      for base <- [Blobs.plain_dir(dir), Blobs.Derive.derived_dir(dir)], a <- ls(base), f <- ls(Path.join(base, a)),
+      for base <- [Blobs.plain_dir(dir), Blobs.Derive.derived_dir(dir)],
+          a <- ls(base),
+          f <- ls(Path.join(base, a)),
           p = Path.join([base, a, f]),
           {:ok, %{type: :regular, atime: at, mtime: mt, size: n}} <- [File.stat(p, time: :posix)],
           max(at, mt) <= cutoff,
@@ -192,8 +225,10 @@ defmodule Polianka.Blobs.Gc do
 
   @doc "Pinned shas (kept by GC)."
   def pins(opts \\ []) do
-    with {:ok, b} <- File.read(pins_file(opts)), {:ok, l} when is_list(l) <- JSON.decode(b),
-         do: MapSet.new(l), else: (_ -> MapSet.new())
+    with {:ok, b} <- File.read(pins_file(opts)),
+         {:ok, l} when is_list(l) <- JSON.decode(b),
+         do: MapSet.new(l),
+         else: (_ -> MapSet.new())
   end
 
   def pin(shas, opts \\ []), do: write_pins(MapSet.union(pins(opts), MapSet.new(valid(shas))), opts)

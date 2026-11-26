@@ -26,8 +26,15 @@ defmodule Polianka.Access.Apply do
 
     event =
       Map.reject(
-        %{"node" => sid, "from" => s["access"], "access" => new, "widened" => widened,
-          "actor" => opts[:actor], "via" => opts[:via], "applies" => applies},
+        %{
+          "node" => sid,
+          "from" => s["access"],
+          "access" => new,
+          "widened" => widened,
+          "actor" => opts[:actor],
+          "via" => opts[:via],
+          "applies" => applies
+        },
         fn {_, v} -> is_nil(v) end
       )
 

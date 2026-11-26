@@ -33,7 +33,18 @@ defmodule Polianka.EventStore.ReadPool do
   defmodule State do
     @moduledoc false
     @enforce_keys [:path, :size, :max_queue]
-    defstruct [:path, :size, :max_queue, free: [], busy: %{}, queue: :queue.new(), qlen: 0, restarts: 0, backoff: 100, snap: nil]
+    defstruct [
+      :path,
+      :size,
+      :max_queue,
+      free: [],
+      busy: %{},
+      queue: :queue.new(),
+      qlen: 0,
+      restarts: 0,
+      backoff: 100,
+      snap: nil
+    ]
   end
 
   require Logger
@@ -93,7 +104,9 @@ defmodule Polianka.EventStore.ReadPool do
 
   defp spawn_worker(st) do
     case GenServer.start_link(__MODULE__.Worker, {st.path, self()}) do
-      {:ok, pid} -> %{st | free: [pid | st.free]}
+      {:ok, pid} ->
+        %{st | free: [pid | st.free]}
+
       {:error, why} ->
         Logger.error("event store reader failed to open: #{inspect(why)}")
         Process.send_after(self(), :respawn, st.backoff)
@@ -112,12 +125,14 @@ defmodule Polianka.EventStore.ReadPool do
   end
 
   def handle_call(:status, _from, st) do
-    {:reply, %{size: st.size, free: length(st.free), busy: map_size(st.busy), queued: st.qlen, restarts: st.restarts}, st}
+    {:reply, %{size: st.size, free: length(st.free), busy: map_size(st.busy), queued: st.qlen, restarts: st.restarts},
+     st}
   end
 
   def handle_call(:workers, _from, st), do: {:reply, st.free ++ Map.keys(st.busy), st}
 
-  def handle_call({:snapshot, _, _}, _from, %{snap: s} = st) when s != nil, do: {:reply, {:error, :snapshot_running}, st}
+  def handle_call({:snapshot, _, _}, _from, %{snap: s} = st) when s != nil,
+    do: {:reply, {:error, :snapshot_running}, st}
 
   def handle_call({:snapshot, dest, dl}, from, st) do
     path = st.path
@@ -273,7 +288,11 @@ defmodule Polianka.EventStore.ReadPool do
       r = EventStore.bounded_read(st.db, sql, params, dl)
       GenServer.reply(from, r)
       send(st.mgr, {:done, self()})
-      :telemetry.execute([:polianka, :store, :read], %{us: System.monotonic_time(:microsecond) - t0}, %{sql: String.slice(sql, 0, 80)})
+
+      :telemetry.execute([:polianka, :store, :read], %{us: System.monotonic_time(:microsecond) - t0}, %{
+        sql: String.slice(sql, 0, 80)
+      })
+
       {:noreply, st}
     end
 

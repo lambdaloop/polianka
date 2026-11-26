@@ -9,8 +9,16 @@ defmodule Polianka.Root.Audit do
 
   @options [
     %{"id" => "keep", "label" => "It's fine", "consequence" => "keep the changes in the checkout; nothing is reverted"},
-    %{"id" => "revert", "label" => "Revert", "consequence" => "save the patch to dev/guards/, then git checkout -- <paths>; delete new files"},
-    %{"id" => "worktree", "label" => "Move to a worktree", "consequence" => "revert, then apply the patch on a new worktree branch so the trial continues there"}
+    %{
+      "id" => "revert",
+      "label" => "Revert",
+      "consequence" => "save the patch to dev/guards/, then git checkout -- <paths>; delete new files"
+    },
+    %{
+      "id" => "worktree",
+      "label" => "Move to a worktree",
+      "consequence" => "revert, then apply the patch on a new worktree branch so the trial continues there"
+    }
   ]
   def options, do: @options
 
@@ -20,8 +28,14 @@ defmodule Polianka.Root.Audit do
 
     %{
       "kind" => "review",
-      "takeaway" => String.slice("Tracked code changed outside a session's access: #{Enum.join(Enum.take(paths, 3), ", ")}#{more}", 0, 120),
-      "body" => "Changed in the main checkout (not authorized): #{Enum.join(paths, ", ")}\nSuspects: #{if suspect_names == [], do: "unknown", else: Enum.join(suspect_names, ", ")}\nPatch saved: #{patch_rel}",
+      "takeaway" =>
+        String.slice(
+          "Tracked code changed outside a session's access: #{Enum.join(Enum.take(paths, 3), ", ")}#{more}",
+          0,
+          120
+        ),
+      "body" =>
+        "Changed in the main checkout (not authorized): #{Enum.join(paths, ", ")}\nSuspects: #{if suspect_names == [], do: "unknown", else: Enum.join(suspect_names, ", ")}\nPatch saved: #{patch_rel}",
       "options" => @options,
       "blocking" => false,
       "auto_assume" => false,
@@ -51,9 +65,18 @@ defmodule Polianka.Root.Audit do
     opt = ans["option"]
 
     cond do
-      paths == [] -> %{"outcome" => "ignored"}
-      ans["actor"] != "human" -> %{"outcome" => "ignored"}
-      opt == "keep" -> %{"outcome" => "kept", "deliver" => "Lili said it's fine: the changes to #{Enum.join(paths, ", ")} stay in the checkout."}
+      paths == [] ->
+        %{"outcome" => "ignored"}
+
+      ans["actor"] != "human" ->
+        %{"outcome" => "ignored"}
+
+      opt == "keep" ->
+        %{
+          "outcome" => "kept",
+          "deliver" => "Lili said it's fine: the changes to #{Enum.join(paths, ", ")} stay in the checkout."
+        }
+
       opt in ["revert", "worktree"] ->
         case revert(repo, paths, rec["patch"]) do
           :ok -> reverted(rec, paths, opt)
@@ -61,14 +84,18 @@ defmodule Polianka.Root.Audit do
           {:error, e} -> %{"outcome" => "refused", "deliver" => "Not reverted: #{inspect(e)}. Nothing was changed."}
         end
 
-      true -> %{"outcome" => "ignored"}
+      true ->
+        %{"outcome" => "ignored"}
     end
   end
 
   defp reverted(rec, paths, opt) do
-        base = %{"outcome" => if(opt == "revert", do: "reverted", else: "moved"),
-                 "deliver" => "Reverted #{Enum.join(paths, ", ")} in the checkout (patch: #{rec["patch"]})."}
-        if opt == "worktree", do: Map.put(base, "move", rec["patch"]), else: base
+    base = %{
+      "outcome" => if(opt == "revert", do: "reverted", else: "moved"),
+      "deliver" => "Reverted #{Enum.join(paths, ", ")} in the checkout (patch: #{rec["patch"]})."
+    }
+
+    if opt == "worktree", do: Map.put(base, "move", rec["patch"]), else: base
   end
 
   alias Polianka.Worktrees.Git
@@ -100,8 +127,12 @@ defmodule Polianka.Root.Audit do
 
   defp reverse_patch(repo, _tracked, patch) do
     cond do
-      not File.regular?(patch) -> {:refused, "the saved patch #{patch} is missing"}
-      File.stat!(patch).size == 0 -> :ok
+      not File.regular?(patch) ->
+        {:refused, "the saved patch #{patch} is missing"}
+
+      File.stat!(patch).size == 0 ->
+        :ok
+
       true ->
         case Git.run(repo, ["apply", "-R", "--check", patch], timeout: @git_ms) do
           {:ok, _} ->
@@ -110,8 +141,11 @@ defmodule Polianka.Root.Audit do
               {:error, e} -> {:error, e}
             end
 
-          {:error, :timeout} -> {:error, :timeout}
-          {:error, _} -> {:refused, "files changed since the card"}
+          {:error, :timeout} ->
+            {:error, :timeout}
+
+          {:error, _} ->
+            {:refused, "files changed since the card"}
         end
     end
   end

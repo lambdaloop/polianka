@@ -37,9 +37,11 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   defp event_like do
-    gen all type <- one_of([string(:alphanumeric), integer(), constant(nil)]),
-            payload <- one_of([any_term(), constant(nil), constant(~s({"a":1})), constant("{bad")]),
-            extra <- map_of(atom(:alphanumeric), any_term(), max_length: 2) do
+    gen all(
+          type <- one_of([string(:alphanumeric), integer(), constant(nil)]),
+          payload <- one_of([any_term(), constant(nil), constant(~s({"a":1})), constant("{bad")]),
+          extra <- map_of(atom(:alphanumeric), any_term(), max_length: 2)
+        ) do
       Map.merge(extra, %{"type" => type, "payload" => payload})
     end
   end
@@ -55,7 +57,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "Ledger text parsers never raise and return ok string or error" do
-    check all t <- any_term(), max_runs: @runs do
+    check all(t <- any_term(), max_runs: @runs) do
       for f <- [&Ledger.parse_text/1, &Ledger.parse_why/1, &Ledger.parse_takeaway/1] do
         assert match?({:ok, s} when is_binary(s), f.(t)) or match?({:error, _}, f.(t))
       end
@@ -68,7 +70,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "Ledger.parse_done_when never raises and an ok item has text and a known state" do
-    check all t <- any_term(), max_runs: @runs do
+    check all(t <- any_term(), max_runs: @runs) do
       case Ledger.parse_done_when(t) do
         {:ok, %{"text" => text, "state" => st}} ->
           assert is_binary(text)
@@ -81,7 +83,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "EdgeRun.parse_cmd_run never raises and an ok value is a map" do
-    check all t <- any_term(), max_runs: @runs do
+    check all(t <- any_term(), max_runs: @runs) do
       case EdgeRun.parse_cmd_run(t) do
         {:ok, m} -> assert is_map(m)
         {:error, _} -> :ok
@@ -90,7 +92,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "Event parsers never raise and every ok event has a binary type and a map payload" do
-    check all t <- one_of([any_term(), event_like(), list_of(event_like(), max_length: 4)]), max_runs: @runs do
+    check all(t <- one_of([any_term(), event_like(), list_of(event_like(), max_length: 4)]), max_runs: @runs) do
       case Event.parse_event(t) do
         {:ok, %{"type" => ty, "payload" => p}} ->
           assert is_binary(ty)
@@ -108,7 +110,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "ToolArgs.parse_tool_args never raises and an ok value is a string-keyed map" do
-    check all t <- one_of([any_term(), map_of(atom(:alphanumeric), any_term(), max_length: 3)]), max_runs: @runs do
+    check all(t <- one_of([any_term(), map_of(atom(:alphanumeric), any_term(), max_length: 3)]), max_runs: @runs) do
       case ToolArgs.parse_tool_args(t) do
         {:ok, m} ->
           assert is_map(m)
@@ -121,7 +123,7 @@ defmodule Polianka.BoundaryPropertiesTest do
   end
 
   property "Health.parse_health never raises and an ok report encodes as JSON" do
-    check all t <- one_of([any_term(), map_of(atom(:alphanumeric), any_term(), max_length: 4)]), max_runs: @runs do
+    check all(t <- one_of([any_term(), map_of(atom(:alphanumeric), any_term(), max_length: 4)]), max_runs: @runs) do
       case Health.parse_health(t) do
         {:ok, h} -> assert is_binary(JSON.encode!(h))
         {:error, :not_a_map} -> :ok

@@ -6,10 +6,19 @@ defmodule Polianka.Commands.Shadow do
 
   @result_keys ~w(status error detail data done_at)
 
-  def created(c), do: %{"cmd_id" => c["id"], "op" => c["op"], "target" => c["node"], "actor" => c["actor"], "via" => c["via"], "cmd" => c}
+  def created(c),
+    do: %{
+      "cmd_id" => c["id"],
+      "op" => c["op"],
+      "target" => c["node"],
+      "actor" => c["actor"],
+      "via" => c["via"],
+      "cmd" => c
+    }
 
   @doc "Fold one command event into a commands map (`id => command`); other events leave it as is."
-  def fold(cmds, %{"type" => "command.created", "payload" => %{"cmd" => %{"id" => id} = c}}), do: Map.put_new(cmds, id, c)
+  def fold(cmds, %{"type" => "command.created", "payload" => %{"cmd" => %{"id" => id} = c}}),
+    do: Map.put_new(cmds, id, c)
 
   def fold(cmds, %{"type" => "command.result", "payload" => %{"cmd_id" => id, "result" => r}}) when is_map(r) do
     case cmds do
@@ -22,6 +31,13 @@ defmodule Polianka.Commands.Shadow do
 
   def result(%{"status" => status} = done) do
     state = if status == "ok", do: "done", else: if(status == "expired", do: "expired", else: "failed")
-    %{"cmd_id" => done["id"], "state" => state, "reason" => done["error"], "node" => done["node"], "result" => Map.take(done, @result_keys)}
+
+    %{
+      "cmd_id" => done["id"],
+      "state" => state,
+      "reason" => done["error"],
+      "node" => done["node"],
+      "result" => Map.take(done, @result_keys)
+    }
   end
 end

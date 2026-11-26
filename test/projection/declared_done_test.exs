@@ -5,9 +5,24 @@ defmodule Polianka.DeclaredDoneTest do
   alias Polianka.Projection
 
   defp ev(type, payload, extra \\ %{}) do
-    Map.merge(%{"id" => "e_" <> Integer.to_string(System.unique_integer([:positive])), "topic" => "t_1", "seq" => nil,
-      "node" => "s_1", "gen" => 1, "ts" => "2026-11-10T00:00:00.000Z", "received_at" => "2026-11-10T00:00:00.000Z",
-      "type" => type, "class" => nil, "takeaway" => nil, "origin" => "ext", "v" => 1, "payload" => payload}, extra)
+    Map.merge(
+      %{
+        "id" => "e_" <> Integer.to_string(System.unique_integer([:positive])),
+        "topic" => "t_1",
+        "seq" => nil,
+        "node" => "s_1",
+        "gen" => 1,
+        "ts" => "2026-11-10T00:00:00.000Z",
+        "received_at" => "2026-11-10T00:00:00.000Z",
+        "type" => type,
+        "class" => nil,
+        "takeaway" => nil,
+        "origin" => "ext",
+        "v" => 1,
+        "payload" => payload
+      },
+      extra
+    )
   end
 
   defp base do
@@ -22,7 +37,15 @@ defmodule Polianka.DeclaredDoneTest do
   test "a session starts not declared done, hub_status done: true sets the flag with its time" do
     st = base()
     refute done?(st)
-    st = Projection.apply(st, ev("session.status", %{"status_detail" => "finished", "declared_done" => true}, %{"received_at" => "2026-11-10T01:00:00.000Z"}))
+
+    st =
+      Projection.apply(
+        st,
+        ev("session.status", %{"status_detail" => "finished", "declared_done" => true}, %{
+          "received_at" => "2026-11-10T01:00:00.000Z"
+        })
+      )
+
     assert row(st)["declared_done_at"] == "2026-11-10T01:00:00.000Z"
   end
 
@@ -32,6 +55,7 @@ defmodule Polianka.DeclaredDoneTest do
       |> Projection.apply(ev("session.status", %{"declared_done" => true}))
       |> Projection.apply(ev("session.status", %{"status" => "working", "status_detail" => "hub_report"}))
       |> Projection.apply(ev("session.status", %{"status" => "idle", "status_detail" => "finished"}))
+
     assert done?(st)
   end
 
@@ -39,7 +63,10 @@ defmodule Polianka.DeclaredDoneTest do
     st =
       base()
       |> Projection.apply(ev("session.status", %{"declared_done" => true}))
-      |> Projection.apply(ev("session.status", %{"status" => "working", "status_detail" => "thinking", "turn_start" => true}))
+      |> Projection.apply(
+        ev("session.status", %{"status" => "working", "status_detail" => "thinking", "turn_start" => true})
+      )
+
     refute done?(st)
   end
 
@@ -48,6 +75,7 @@ defmodule Polianka.DeclaredDoneTest do
       base()
       |> Projection.apply(ev("session.status", %{"declared_done" => true}))
       |> Projection.apply(ev("session.status", %{"declared_done" => false}))
+
     refute done?(st)
   end
 
@@ -64,6 +92,7 @@ defmodule Polianka.DeclaredDoneTest do
       base()
       |> Projection.apply(ev("session.status", %{"declared_done" => true}))
       |> Projection.apply(ev("session.completed", %{"outcome" => "ok"}))
+
     assert row(st)["status"] == "complete"
     refute done?(st)
     st = Projection.apply(st, ev("session.status", %{"declared_done" => true}))

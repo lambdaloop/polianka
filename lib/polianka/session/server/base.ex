@@ -1,7 +1,6 @@
 defmodule Polianka.Session.Server.Base do
   @moduledoc "Tiny shared helpers for the session server modules."
 
-
   def trunc_line(t, n) do
     l = t |> String.trim() |> String.split("\n") |> hd()
     if String.length(l) > n, do: String.slice(l, 0, n - 1) <> "…", else: l

@@ -7,19 +7,39 @@ defmodule Polianka.Tools.Hub.InlineTest do
   @topic "tp_inl"
   defp proj do
     at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}}}
+
+    hello = %{
+      "id" => "hello",
+      "seq" => 0,
+      "rowid" => 0,
+      "type" => "topic.hello",
+      "topic" => @topic,
+      "ts" => at,
+      "received_at" => at,
+      "payload" => %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}}
+    }
+
     Polianka.Projection.apply(Polianka.Projection.new(), hello)
   end
 
-  defp ctx, do: Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
+  defp ctx,
+    do: Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
 
   defp payload(events, type), do: Enum.find(events, &(&1["type"] == type))["payload"]
 
   test "hub_post stores tables and markdown as attachments" do
-    a = %{"takeaway" => "numbers",
-          "tables" => [%{"title" => "Loss", "columns" => ["run", %{"name" => "loss", "better" => "lower"}], "rows" => [["a", 0.5], %{"run" => "b", "loss" => 0.3}]}],
-          "markdown" => %{"title" => "Notes", "body" => "Some *words* here.\n\n## Detail\n\nmore"}}
+    a = %{
+      "takeaway" => "numbers",
+      "tables" => [
+        %{
+          "title" => "Loss",
+          "columns" => ["run", %{"name" => "loss", "better" => "lower"}],
+          "rows" => [["a", 0.5], %{"run" => "b", "loss" => 0.3}]
+        }
+      ],
+      "markdown" => %{"title" => "Notes", "body" => "Some *words* here.\n\n## Detail\n\nmore"}
+    }
+
     assert {:ok, evs, %{"text" => text}} = Hub.build("hub_post", a, ctx())
     [t, m] = payload(evs, "post.created")["attachments"]
     assert t["kind"] == "table" and t["mime"] == "text/csv" and String.starts_with?(t["blob"], "sha256:")
@@ -39,9 +59,12 @@ defmodule Polianka.Tools.Hub.InlineTest do
   test "bad tables and markdown are refused" do
     assert {:error, "hub_post: table.columns: duplicate name" <> _} =
              Hub.build("hub_post", %{"takeaway" => "t", "table" => %{"columns" => ["a", "a"], "rows" => []}}, ctx())
+
     assert {:error, "hub_result: table.rows[0]: 3 cells for 1 columns"} =
              Hub.build("hub_result", %{"claim" => "c", "table" => %{"columns" => ["a"], "rows" => [[1, 2, 3]]}}, ctx())
-    assert {:error, "hub_post: markdown.body: empty"} = Hub.build("hub_post", %{"takeaway" => "t", "markdown" => " "}, ctx())
+
+    assert {:error, "hub_post: markdown.body: empty"} =
+             Hub.build("hub_post", %{"takeaway" => "t", "markdown" => " "}, ctx())
   end
 
   test "csv quotes" do

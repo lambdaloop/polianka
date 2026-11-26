@@ -52,7 +52,7 @@ defmodule Polianka.HotLoad.Watch do
   end
 
   def verdict(health \\ :unknown) do
-    mods = (for {:mods, m} <- safe_lookup(:mods), do: m) |> List.flatten()
+    mods = for({:mods, m} <- safe_lookup(:mods), do: m) |> List.flatten()
     Polianka.HotLoad.Decide.watch_verdict(events(), health, mods)
   end
 

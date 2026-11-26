@@ -18,8 +18,20 @@ defmodule Polianka.Session.BudgetTest do
   end
 
   # like a supervisor restart: the members are dead before the next start
-  defp die({c, s, {:conn, r}}), do: (send(c, r); send(s, :shutdown); gone([c, s]))
-  defp die({_c, s, r}), do: (send(s, r); gone([s]))
+  defp die({c, s, {:conn, r}}),
+    do:
+      (
+        send(c, r)
+        send(s, :shutdown)
+        gone([c, s])
+      )
+
+  defp die({_c, s, r}),
+    do:
+      (
+        send(s, r)
+        gone([s])
+      )
 
   defp gone(pids) do
     for p <- pids do
@@ -33,6 +45,7 @@ defmodule Polianka.Session.BudgetTest do
       assert Budget.check(id) == :ok, "start #{i}"
       gen(id, :boom) |> die()
     end
+
     assert Budget.check(id) == :exhausted
   end
 
@@ -40,6 +53,7 @@ defmodule Polianka.Session.BudgetTest do
     for r <- [:normal, :shutdown, {:shutdown, :bye}, :normal, :shutdown, :normal] do
       gen(id, r) |> die()
     end
+
     assert Budget.check(id) == :ok
     assert Budget.failures(id) == []
     refute Budget.failure?(:normal)

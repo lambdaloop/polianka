@@ -80,9 +80,11 @@ defmodule Polianka.WorktreesTest do
     owner = spawn(fn -> receive do: (:stop -> :ok) end)
     {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "o"), "s/o", owner: owner), repo)
     send(owner, :stop)
+
     assert Enum.find_value(1..100, fn _ ->
              info.path in Worktrees.status(repo).orphans || (Process.sleep(5) && false)
            end)
+
     assert :ok = Worktrees.adopt(repo, info.path)
     refute info.path in Worktrees.status(repo).orphans
   end
@@ -151,6 +153,7 @@ defmodule Polianka.WorktreesTest do
 
     assert {:ok, %{from_spare: true, commit: ^new, path: p}} =
              finish(Worktrees.spawn(repo, Path.join(root, "m1"), "s/m1", base: "main"), repo)
+
     assert File.read!(Path.join(p, "b.txt")) == "b\n"
     assert git!(p, ~w(status --porcelain)) == ""
     assert git!(p, ~w(rev-parse HEAD)) == new
@@ -159,7 +162,10 @@ defmodule Polianka.WorktreesTest do
     assert Enum.find_value(1..200, fn _ -> Worktrees.status(repo).tip == new || (Process.sleep(25) && false) end)
   end
 
-  test "a spare take that outlasts sync_ms answers {:pending, handle} instead of timing the caller out", %{root: root, repo: repo} do
+  test "a spare take that outlasts sync_ms answers {:pending, handle} instead of timing the caller out", %{
+    root: root,
+    repo: repo
+  } do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, sync_ms: 1, pool_dir: Path.join(root, "pool"))
     wait_spares(repo, 1)
     tip = git!(repo, ~w(rev-parse HEAD))
@@ -169,7 +175,10 @@ defmodule Polianka.WorktreesTest do
     assert Map.has_key?(Worktrees.status(repo).leases, p)
   end
 
-  test "retrying a spawn that already finished returns the existing worktree, not a branch-exists error", %{root: root, repo: repo} do
+  test "retrying a spawn that already finished returns the existing worktree, not a branch-exists error", %{
+    root: root,
+    repo: repo
+  } do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
     wait_spares(repo, 1)
     dest = Path.join(root, "again")

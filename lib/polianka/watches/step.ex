@@ -20,11 +20,11 @@ defmodule Polianka.Watches.Step do
   def wants(w, r, t) do
     s = w["spec"]
 
-    if r.error or Core.cond_matches(s["fail_when"], r) || Core.cond_matches(s["done_when"], r) do
+    if (r.error or Core.cond_matches(s["fail_when"], r)) || Core.cond_matches(s["done_when"], r) do
       []
     else
-      (if is_map(s["stalled_when"]), do: [:size], else: []) ++
-        (if is_map(s["idle_when"]) and t >= (w["idle_next_at"] || 0), do: [:idle], else: [])
+      if(is_map(s["stalled_when"]), do: [:size], else: []) ++
+        if is_map(s["idle_when"]) and t >= (w["idle_next_at"] || 0), do: [:idle], else: []
     end
   end
 
@@ -39,7 +39,10 @@ defmodule Polianka.Watches.Step do
         "last_exit" => r.exit,
         "last_ms" => r.ms,
         "last_excerpt" =>
-          Core.truncate(Core.clean(String.trim("#{r.stdout}#{r.stderr}")) |> String.split("\n") |> List.last() |> to_string(), 160)
+          Core.truncate(
+            Core.clean(String.trim("#{r.stdout}#{r.stderr}")) |> String.split("\n") |> List.last() |> to_string(),
+            160
+          )
       })
 
     %{w | "checks" => c, "updated_at" => Core.iso(t)}
@@ -64,7 +67,10 @@ defmodule Polianka.Watches.Step do
     {w, fx} =
       if e["consecutive"] >= 3 and e["alerted_at"] == nil do
         {put_in(w["alerts"]["error"]["alerted_at"], Core.iso(t)),
-         [{:event, "error", r, "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}"}]}
+         [
+           {:event, "error", r,
+            "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}"}
+         ]}
       else
         {w, []}
       end
@@ -76,7 +82,13 @@ defmodule Polianka.Watches.Step do
   defp on_ok(w, obs, t) do
     r = obs.result
     fx = if w["alerts"]["error"]["alerted_at"], do: [{:recovered}], else: []
-    w = w |> put_in(["alerts", "error"], Core.fresh_alerts()["error"]) |> put_in(["checks", "backoff_s"], 0) |> next_at(t, w["spec"]["every"])
+
+    w =
+      w
+      |> put_in(["alerts", "error"], Core.fresh_alerts()["error"])
+      |> put_in(["checks", "backoff_s"], 0)
+      |> next_at(t, w["spec"]["every"])
+
     {w, prog} = Core.update_progress(w, r, t)
     fx = if prog, do: [{:progress, elem(prog, 0), elem(prog, 1)} | fx], else: fx
 
@@ -106,8 +118,15 @@ defmodule Polianka.Watches.Step do
       a = w["alerts"]["stalled"]
       realert = (sw["realert_after"] || 7200) * 1000
 
-      if t - grew >= sw["no_log_growth"] * 1000 and (a["alerted_at"] == nil or t - Core.parse_iso(a["alerted_at"]) >= realert) do
-        w = put_in(w["alerts"]["stalled"], %{"active" => true, "since" => a["since"] || Core.iso(grew), "alerted_at" => Core.iso(t)})
+      if t - grew >= sw["no_log_growth"] * 1000 and
+           (a["alerted_at"] == nil or t - Core.parse_iso(a["alerted_at"]) >= realert) do
+        w =
+          put_in(w["alerts"]["stalled"], %{
+            "active" => true,
+            "since" => a["since"] || Core.iso(grew),
+            "alerted_at" => Core.iso(t)
+          })
+
         {w, [{:event, "stalled", obs.result, "no log growth for #{Core.fmt_dur((t - grew) / 1000)}"} | fx]}
       else
         {w, fx}
@@ -141,8 +160,20 @@ defmodule Polianka.Watches.Step do
           w = put_in(w["alerts"]["idle"]["below_since"], Core.iso(since))
 
           if t - since >= iw["for"] * 1000 and a["alerted_at"] == nil do
-            w = put_in(w["alerts"]["idle"], %{"active" => true, "since" => Core.iso(since), "alerted_at" => Core.iso(t), "below_since" => Core.iso(since)})
-            {w, [{:event, "idle", r, "metric #{v} #{if iw["below"], do: "<", else: ">"} #{iw["threshold"]} for #{Core.fmt_dur((t - since) / 1000)}"} | fx]}
+            w =
+              put_in(w["alerts"]["idle"], %{
+                "active" => true,
+                "since" => Core.iso(since),
+                "alerted_at" => Core.iso(t),
+                "below_since" => Core.iso(since)
+              })
+
+            {w,
+             [
+               {:event, "idle", r,
+                "metric #{v} #{if iw["below"], do: "<", else: ">"} #{iw["threshold"]} for #{Core.fmt_dur((t - since) / 1000)}"}
+               | fx
+             ]}
           else
             {w, fx}
           end

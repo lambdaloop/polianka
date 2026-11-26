@@ -48,6 +48,7 @@ defmodule Polianka.Broker.Glue do
   catch
     :exit, _ -> []
   end
+
   @doc false
   def cb_create_grant(sid, gr), do: Defaults.deps().create_grant.(grant_attrs(sid, gr))
   @doc false
@@ -112,7 +113,6 @@ defmodule Polianka.Broker.Glue do
 
   def map_tmp(p, _), do: p
 
-
   @doc "The edge runtime's registry entry for a session (nil when unknown or no runtime)."
   def session_info(sid) do
     Map.get(Polianka.Edge.Runtime.sessions(), sid)
@@ -141,8 +141,15 @@ defmodule Polianka.Broker.Glue do
     topic = topic || payload["topic"] || topic_of(sid)
 
     ev =
-      %{"type" => type, "node" => sid, "ts" => DateTime.utc_now() |> DateTime.to_iso8601(),
-        "class" => "agent", "origin" => "elixir", "takeaway" => takeaway, "payload" => payload}
+      %{
+        "type" => type,
+        "node" => sid,
+        "ts" => DateTime.utc_now() |> DateTime.to_iso8601(),
+        "class" => "agent",
+        "origin" => "elixir",
+        "takeaway" => takeaway,
+        "payload" => payload
+      }
       |> Map.reject(fn {_, v} -> v == nil end)
 
     case Polianka.Config.get(:test_broker_publish) do
@@ -151,6 +158,7 @@ defmodule Polianka.Broker.Glue do
 
       _ ->
         link = Polianka.EdgeLink.Client
+
         if Process.whereis(link),
           do: Polianka.EdgeLink.Client.publish(link, sid, topic, ev),
           else: Polianka.Events.Sink.edge_publish(link, sid, topic, ev)
@@ -221,18 +229,32 @@ defmodule Polianka.Broker.Glue do
         {:error, "refused: #{why}"}
 
       {:run, id} ->
-        {:ok, %{"id" => id, "state" => "running",
-                "text" => "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."}}
+        {:ok,
+         %{
+           "id" => id,
+           "state" => "running",
+           "text" => "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."
+         }}
 
       {:attached, id} ->
-        {:ok, %{"id" => id, "state" => "attached",
-                "text" => "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."}}
+        {:ok,
+         %{
+           "id" => id,
+           "state" => "attached",
+           "text" =>
+             "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."
+         }}
 
       {:ask, spec} ->
         emit_card(ctx, manager_route(spec, req, ctx[:topic], ctx[:grants_path] || Grants.path()))
 
-        {:ok, %{"id" => spec["id"], "state" => "asked",
-                "text" => "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."}}
+        {:ok,
+         %{
+           "id" => spec["id"],
+           "state" => "asked",
+           "text" =>
+             "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."
+         }}
     end
   catch
     :exit, _ -> {:error, "hub_run_approved: broker not running on this edge"}
@@ -260,7 +282,13 @@ defmodule Polianka.Broker.Glue do
   @doc "Emit the broker card as `ask.created`."
   def emit_card(ctx, spec) do
     emit = ctx[:emit] || (&Defaults.emit/4)
-    payload = spec |> Map.put("topic", spec["topic"] || ctx[:topic]) |> Map.put("node", spec["session"]) |> Map.put("status", "open")
+
+    payload =
+      spec
+      |> Map.put("topic", spec["topic"] || ctx[:topic])
+      |> Map.put("node", spec["session"])
+      |> Map.put("status", "open")
+
     emit.("ask.created", spec["session"], payload, spec["takeaway"])
   end
 

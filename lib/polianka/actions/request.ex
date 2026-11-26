@@ -14,7 +14,10 @@ defmodule Polianka.Actions.Request do
 
     case key && Enum.find(st.keys, &match?([^key, _], &1)) do
       [_, "pending"] ->
-        {:reply, {:error, "unknown", "this request (same idempotency key) was in flight when the root restarted: its outcome is unknown, check the log (hub_action runs) before requesting again"}, st}
+        {:reply,
+         {:error, "unknown",
+          "this request (same idempotency key) was in flight when the root restarted: its outcome is unknown, check the log (hub_action runs) before requesting again"},
+         st}
 
       [_, reply] ->
         {:reply, decode_reply(reply), st}
@@ -30,9 +33,19 @@ defmodule Polianka.Actions.Request do
     safe(st, fn ->
       a = withdrawable!(st, sid, to_string(p["id"] || ""))
       why = String.trim(to_string(p["reason"] || ""))
-      if why == "", do: fail!("invalid_args", "reason is required (one line; Lili sees it on the card and the requester is told)")
+
+      if why == "",
+        do: fail!("invalid_args", "reason is required (one line; Lili sees it on the card and the requester is told)")
+
       st = withdraw(st, a["id"], why, if(who(st, sid).manager, do: "manager", else: who(st, sid).name))
-      {{:ok, %{text: "Withdrew #{a["action_req"]["summary"]} (#{a["id"]}): it did not run and its card is gone from Lili's list.", details: %{ask: a["id"], status: "cancelled"}, terminate: false}}, st}
+
+      {{:ok,
+        %{
+          text:
+            "Withdrew #{a["action_req"]["summary"]} (#{a["id"]}): it did not run and its card is gone from Lili's list.",
+          details: %{ask: a["id"], status: "cancelled"},
+          terminate: false
+        }}, st}
     end)
   end
 
@@ -47,7 +60,9 @@ defmodule Polianka.Actions.Request do
           {{:error, "refused", msg}, st}
 
         _ ->
-          {{:error, "refused", "deploy refused: could not check in time that #{p["args"]["ref"]} is landed on main (git was slow). Nothing ran; request it again."}, st}
+          {{:error, "refused",
+            "deploy refused: could not check in time that #{p["args"]["ref"]} is landed on main (git was slow). Nothing ran; request it again."},
+           st}
       end
 
     {reply, st} = settle_key(st, key, reply)
@@ -55,9 +70,19 @@ defmodule Polianka.Actions.Request do
     st
   end
 
-  defp encode_reply({:ok, m}), do: %{"ok" => true, "text" => m.text, "details" => JSON.decode!(JSON.encode!(m.details)), "terminate" => m[:terminate] || false}
+  defp encode_reply({:ok, m}),
+    do: %{
+      "ok" => true,
+      "text" => m.text,
+      "details" => JSON.decode!(JSON.encode!(m.details)),
+      "terminate" => m[:terminate] || false
+    }
+
   defp encode_reply({:error, c, m}), do: %{"ok" => false, "code" => c, "msg" => m}
-  defp decode_reply(%{"ok" => true} = r), do: {:ok, %{text: r["text"], details: r["details"], terminate: r["terminate"]}}
+
+  defp decode_reply(%{"ok" => true} = r),
+    do: {:ok, %{text: r["text"], details: r["details"], terminate: r["terminate"]}}
+
   defp decode_reply(%{"ok" => false} = r), do: {:error, r["code"], r["msg"]}
   defp decode_reply(r), do: r
 
@@ -102,7 +127,16 @@ defmodule Polianka.Actions.Request do
   defp settle_key(st, nil, reply), do: {decode_reply(encode_reply(reply)), st}
 
   defp settle_key(st, key, reply),
-    do: {decode_reply(encode_reply(reply)), save(%{st | keys: Enum.map(st.keys, fn [^key, _] -> [key, encode_reply(reply)]; k -> k end)})}
+    do:
+      {decode_reply(encode_reply(reply)),
+       save(%{
+         st
+         | keys:
+             Enum.map(st.keys, fn
+               [^key, _] -> [key, encode_reply(reply)]
+               k -> k
+             end)
+       })}
 
   defp do_request(st, sid, p) do
     explicit = if p["supersedes"], do: withdrawable!(st, sid, to_string(p["supersedes"]))["id"]
@@ -118,7 +152,12 @@ defmodule Polianka.Actions.Request do
 
     st =
       if fresh,
-        do: Enum.reduce(stale_cards(st, sid, fresh), st, fn old, st -> if old["id"] == explicit, do: st, else: withdraw(st, old["id"], "superseded by newer request #{fresh} ", nil) end),
+        do:
+          Enum.reduce(stale_cards(st, sid, fresh), st, fn old, st ->
+            if old["id"] == explicit,
+              do: st,
+              else: withdraw(st, old["id"], "superseded by newer request #{fresh} ", nil)
+          end),
         else: st
 
     {reply, st}
@@ -128,16 +167,31 @@ defmodule Polianka.Actions.Request do
     w = who(st, sid) || fail!("no_such_node", sid)
     rd = read(st)
     name = String.trim(to_string(p["name"] || ""))
-    visible = rd.actions |> Map.values() |> Enum.filter(&Decl.mode_allowed?(&1, w.mode)) |> Enum.map(& &1.name) |> Enum.sort()
+
+    visible =
+      rd.actions |> Map.values() |> Enum.filter(&Decl.mode_allowed?(&1, w.mode)) |> Enum.map(& &1.name) |> Enum.sort()
 
     if name == "" do
-      {{:ok, %{text: if(visible != [], do: "Available actions: #{Enum.join(visible, ", ")}.", else: "This topic declares no actions you can request."), details: %{actions: visible}, terminate: false}}, st}
+      {{:ok,
+        %{
+          text:
+            if(visible != [],
+              do: "Available actions: #{Enum.join(visible, ", ")}.",
+              else: "This topic declares no actions you can request."
+            ),
+          details: %{actions: visible},
+          terminate: false
+        }}, st}
     else
       if rd.error, do: fail!("invalid_args", "actions: #{rd.error}")
       decl = find_decl(rd, name, visible)
 
       unless Decl.mode_allowed?(decl, w.mode),
-        do: fail!("refused", "action #{name} is not available to #{w.mode || "reviewer"} sessions (modes: #{Enum.join(decl.modes, ", ")}). Ask a session of an allowed mode.")
+        do:
+          fail!(
+            "refused",
+            "action #{name} is not available to #{w.mode || "reviewer"} sessions (modes: #{Enum.join(decl.modes, ", ")}). Ask a session of an allowed mode."
+          )
 
       values =
         case Decl.validate_args(decl, p["args"]) do
@@ -148,7 +202,16 @@ defmodule Polianka.Actions.Request do
       if decl.name == "deploy" and values["ref"] not in [nil, ""] and p["__landed_ok"] != true,
         do: throw({:needs_landed, values["ref"]})
 
-      c = %{sid: sid, w: w, decl: decl, values: values, name: name, summary: Decl.summary_of(decl, values), why: String.trim(to_string(p["why"] || ""))}
+      c = %{
+        sid: sid,
+        w: w,
+        decl: decl,
+        values: values,
+        name: name,
+        summary: Decl.summary_of(decl, values),
+        why: String.trim(to_string(p["why"] || ""))
+      }
+
       dispatch(st, c)
     end
   end
@@ -157,7 +220,12 @@ defmodule Polianka.Actions.Request do
     rd.actions[name] ||
       if(rd.invalid[name],
         do: fail!("invalid_args", "action #{name} is invalid in .pi/hub.json and cannot run: #{rd.invalid[name]}"),
-        else: fail!("invalid_args", "no action #{name}. #{if visible != [], do: "Available: #{Enum.join(visible, ", ")}.", else: "This topic declares none."} To add one, ask Lili (a build session can propose it; she approves the edit)."))
+        else:
+          fail!(
+            "invalid_args",
+            "no action #{name}. #{if visible != [], do: "Available: #{Enum.join(visible, ", ")}.", else: "This topic declares none."} To add one, ask Lili (a build session can propose it; she approves the edit)."
+          )
+      )
   end
 
   # what happens to a valid request: join, queue, run now, or ask Lili
@@ -168,14 +236,34 @@ defmodule Polianka.Actions.Request do
     granted = if decl.approve == "auto", do: nil, else: Grants.find_grant(st, name, values, w.mode, sid)
 
     cond do
-      live && live["args"] == values -> join_live(st, c, live)
-      dup_q -> join_queued(st, c, dup_q, live)
-      dup -> ok(st, "Action #{summary} is already waiting for Lili (#{dup["id"]}). End your turn; the outcome arrives as a message.", %{ask: dup["id"], duplicate: true}, true)
-      live && (decl.approve != "ask" || granted) -> queue_behind(st, c, live, granted)
-      st.held and (decl.approve == "auto" or granted) -> queue_held(st, c, granted)
-      decl.approve == "auto" -> run_auto(st, c)
-      granted -> run_granted(st, c, granted)
-      true -> Cards.open_card(st, sid, w, decl, values, summary, c.why)
+      live && live["args"] == values ->
+        join_live(st, c, live)
+
+      dup_q ->
+        join_queued(st, c, dup_q, live)
+
+      dup ->
+        ok(
+          st,
+          "Action #{summary} is already waiting for Lili (#{dup["id"]}). End your turn; the outcome arrives as a message.",
+          %{ask: dup["id"], duplicate: true},
+          true
+        )
+
+      live && (decl.approve != "ask" || granted) ->
+        queue_behind(st, c, live, granted)
+
+      st.held and (decl.approve == "auto" or granted) ->
+        queue_held(st, c, granted)
+
+      decl.approve == "auto" ->
+        run_auto(st, c)
+
+      granted ->
+        run_granted(st, c, granted)
+
+      true ->
+        Cards.open_card(st, sid, w, decl, values, summary, c.why)
     end
   end
 
@@ -184,12 +272,25 @@ defmodule Polianka.Actions.Request do
   defp join_live(st, c, live) do
     st = put_run(st, add_requester(live, me(c))) |> save()
     ago = div(now(st) - ms_of(live["started_at"]), 1000)
-    ok(st, "#{live["summary"]} is already running (started #{ago}s ago for #{live["session_name"]}). You'll get the same outcome message when it ends; continue other work or end your turn.", %{run: live["id"], joined: true})
+
+    ok(
+      st,
+      "#{live["summary"]} is already running (started #{ago}s ago for #{live["session_name"]}). You'll get the same outcome message when it ends; continue other work or end your turn.",
+      %{run: live["id"], joined: true}
+    )
   end
 
   defp join_queued(st, c, dup_q, live) do
-    st = %{st | queued: Enum.map(st.queued, &if(&1["id"] == dup_q["id"], do: add_requester(&1, me(c)), else: &1))} |> save()
-    ok(st, "#{dup_q["summary"]} is already approved and queued behind #{(live && live["summary"]) || "the running " <> c.name}; it starts when that ends. You'll get a message at its start and its end.", %{queued: dup_q["id"], joined: true}, true)
+    st =
+      %{st | queued: Enum.map(st.queued, &if(&1["id"] == dup_q["id"], do: add_requester(&1, me(c)), else: &1))}
+      |> save()
+
+    ok(
+      st,
+      "#{dup_q["summary"]} is already approved and queued behind #{(live && live["summary"]) || "the running " <> c.name}; it starts when that ends. You'll get a message at its start and its end.",
+      %{queued: dup_q["id"], joined: true},
+      true
+    )
   end
 
   # how the run was approved, charging a grant use when a standing grant covers it
@@ -203,33 +304,59 @@ defmodule Polianka.Actions.Request do
     else
       {how, st} = approval(st, c, granted)
       {q, st} = Runs.enqueue(st, c.sid, c.w, decl, c.values, c.summary, how, nil, live, nil)
-      ok(st, "#{c.summary} is queued: #{live["summary"]} is running; it starts when that ends and you'll get a message at its start and its end. Continue other work or end your turn.", %{queued: q["id"]})
+
+      ok(
+        st,
+        "#{c.summary} is queued: #{live["summary"]} is running; it starts when that ends and you'll get a message at its start and its end. Continue other work or end your turn.",
+        %{queued: q["id"]}
+      )
     end
   end
 
   defp queue_held(st, %{decl: decl} = c, granted) do
     {how, st} = approval(st, c, granted)
     {q, st} = Runs.enqueue(st, c.sid, c.w, decl, c.values, c.summary, how, nil, Runs.hold(), nil)
-    ok(st, "#{c.summary} is queued: the root is restarting; it starts right after and you'll get a message at its start and its end. End your turn.", %{queued: q["id"]})
+
+    ok(
+      st,
+      "#{c.summary} is queued: the root is restarting; it starts right after and you'll get a message at its start and its end. End your turn.",
+      %{queued: q["id"]}
+    )
   end
 
   defp run_auto(st, %{decl: decl} = c) do
     {run, st} = Runs.start(st, c.sid, decl, c.values, "auto", nil, nil)
-    ok(st, "Running #{c.summary} now (no approval needed). You'll get one message with the outcome (#{run["id"]}); continue other work or end your turn.", %{run: run["id"]})
+
+    ok(
+      st,
+      "Running #{c.summary} now (no approval needed). You'll get one message with the outcome (#{run["id"]}); continue other work or end your turn.",
+      %{run: run["id"]}
+    )
   end
 
   defp run_granted(st, %{decl: decl} = c, granted) do
     st = Grants.use_grant(st, granted, c.sid, c.summary)
     {run, st} = Runs.start(st, c.sid, decl, c.values, "grant #{granted}", nil, nil)
-    ok(st, "Running #{c.summary} (standing grant #{granted}). You'll get one message with the outcome; continue other work or end your turn.", %{run: run["id"], grant: granted})
+
+    ok(
+      st,
+      "Running #{c.summary} (standing grant #{granted}). You'll get one message with the outcome; continue other work or end your turn.",
+      %{run: run["id"], grant: granted}
+    )
   end
 
   defp withdrawable!(st, sid, id) do
     a = st.cards[id] || fail!("invalid_args", "unknown ask #{id}")
-    if not (who(st, sid) || %{manager: false}).manager and a["session"] != sid, do: fail!("refused", "not your action request")
+
+    if not (who(st, sid) || %{manager: false}).manager and a["session"] != sid,
+      do: fail!("refused", "not your action request")
 
     if a["status"] != "open",
-      do: fail!("already_answered", "#{id} is already #{if a["status"] == "cancelled", do: "withdrawn", else: a["status"]}: nothing to withdraw")
+      do:
+        fail!(
+          "already_answered",
+          "#{id} is already #{if a["status"] == "cancelled", do: "withdrawn", else: a["status"]}: nothing to withdraw"
+        )
 
     a
   end
@@ -237,14 +364,22 @@ defmodule Polianka.Actions.Request do
   defp withdraw(st, id, why, by) do
     case st.cards[id] do
       %{"status" => "open"} = a ->
-        reason = "#{if by in ["manager", nil], do: "withdrawn by manager", else: "withdrawn by #{by}"}: #{trunc(why, 200)}"
+        reason =
+          "#{if by in ["manager", nil], do: "withdrawn by manager", else: "withdrawn by #{by}"}: #{trunc(why, 200)}"
+
         emit(st, "ask.cancelled", a["session"], %{"ask" => id, "reason" => reason}, nil)
         st = %{st | cards: Map.put(st.cards, id, Map.put(a, "status", "cancelled"))} |> save()
         req = a["action_req"]
         rsid = req["session"] || a["session"]
 
         if rsid && rsid != st.root_sid,
-          do: note(st, rsid, "[polianka action] The manager withdrew #{req["summary"]}: #{trunc(why, 200)}. It did not run#{if String.starts_with?(why, "superseded"), do: "; a newer request replaces it"}. Don't re-request it unless that changes.", false)
+          do:
+            note(
+              st,
+              rsid,
+              "[polianka action] The manager withdrew #{req["summary"]}: #{trunc(why, 200)}. It did not run#{if String.starts_with?(why, "superseded"), do: "; a newer request replaces it"}. Don't re-request it unless that changes.",
+              false
+            )
 
         st
 
@@ -262,10 +397,12 @@ defmodule Polianka.Actions.Request do
     |> Map.values()
     |> Enum.filter(fn a ->
       r = a["action_req"]
+
       a["id"] != new_id and a["status"] == "open" and r["name"] == nr["name"] and (r["session"] || a["session"]) == sid and
         key.(r["args"]) == key.(nr["args"]) and refs.(r["args"]) != refs.(nr["args"])
     end)
   end
 
-  defp open_cards(st, sid), do: st.cards |> Map.values() |> Enum.filter(&(&1["status"] == "open" and &1["session"] == sid))
+  defp open_cards(st, sid),
+    do: st.cards |> Map.values() |> Enum.filter(&(&1["status"] == "open" and &1["session"] == sid))
 end

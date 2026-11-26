@@ -54,14 +54,19 @@ defmodule Polianka.Root.PromptFile do
 
           e ->
             meta = parse_front_matter(binary_part(t, 4, e - 4))
-            body = case index_of(t, "\n", e + 1) do
-              nil -> t
-              nl -> binary_part(t, nl + 1, byte_size(t) - nl - 1)
-            end
+
+            body =
+              case index_of(t, "\n", e + 1) do
+                nil -> t
+                nl -> binary_part(t, nl + 1, byte_size(t) - nl - 1)
+              end
+
             {meta, body}
         end
       else
-        if src == "shipped", do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need front matter"))
+        if src == "shipped",
+          do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need front matter"))
+
         {%{}, t}
       end
 
@@ -69,13 +74,40 @@ defmodule Polianka.Root.PromptFile do
       do: raise(PromptError.new("bad_front_matter", ~s|#{id}: front matter id "#{meta["id"]}" must equal its path|))
 
     version = if is_integer(meta["version"]), do: meta["version"], else: nil
-    if src == "shipped" and version == nil, do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need an integer version"))
+
+    if src == "shipped" and version == nil,
+      do: raise(PromptError.new("bad_front_matter", "#{id}: shipped prompt files need an integer version"))
+
     norm = normalize_text(body)
     vars = vars_of(norm)
-    bad = Enum.reject(vars, &(MapSet.member?(@allowed_vars, &1) or (src == "folder" and MapSet.member?(@legacy_folder_vars, &1))))
-    if bad != [], do: raise(PromptError.new("unknown_var", "#{id}: unknown template variable(s) #{Enum.map_join(bad, ", ", &"{{#{&1}}}")}"))
+
+    bad =
+      Enum.reject(
+        vars,
+        &(MapSet.member?(@allowed_vars, &1) or (src == "folder" and MapSet.member?(@legacy_folder_vars, &1)))
+      )
+
+    if bad != [],
+      do:
+        raise(
+          PromptError.new(
+            "unknown_var",
+            "#{id}: unknown template variable(s) #{Enum.map_join(bad, ", ", &"{{#{&1}}}")}"
+          )
+        )
+
     applies = if is_map(meta["applies_to"]), do: meta["applies_to"], else: %{}
-    %__MODULE__{id: id, version: version, applies_to: applies, body: norm, sha256: sha256hex(norm), src: src, path: path, vars: vars}
+
+    %__MODULE__{
+      id: id,
+      version: version,
+      applies_to: applies,
+      body: norm,
+      sha256: sha256hex(norm),
+      src: src,
+      path: path,
+      vars: vars
+    }
   end
 
   @doc "Render `{{var}}`; a used variable with no value raises `missing_var`. `vars` keys are strings."
@@ -117,14 +149,23 @@ defmodule Polianka.Root.PromptFile do
         |> Enum.reject(&(String.trim(&1) == ""))
         |> Map.new(fn part ->
           case :binary.match(part, ":") do
-            :nomatch -> raise PromptError.new("bad_front_matter", "bad map entry: #{part}")
-            {i, _} -> {String.trim(binary_part(part, 0, i)), to_string(scalar(binary_part(part, i + 1, byte_size(part) - i - 1)))}
+            :nomatch ->
+              raise PromptError.new("bad_front_matter", "bad map entry: #{part}")
+
+            {i, _} ->
+              {String.trim(binary_part(part, 0, i)),
+               to_string(scalar(binary_part(part, i + 1, byte_size(part) - i - 1)))}
           end
         end)
 
-      Regex.match?(~r/^-?\d+$/, v) -> String.to_integer(v)
-      Regex.match?(~r/^(['"]).*\1$/, v) -> binary_part(v, 1, byte_size(v) - 2)
-      true -> v
+      Regex.match?(~r/^-?\d+$/, v) ->
+        String.to_integer(v)
+
+      Regex.match?(~r/^(['"]).*\1$/, v) ->
+        binary_part(v, 1, byte_size(v) - 2)
+
+      true ->
+        v
     end
   end
 

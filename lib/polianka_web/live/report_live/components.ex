@@ -19,7 +19,9 @@ defmodule PoliankaWeb.ReportLive.Components do
     end
   end
 
-  def miss_js, do: "var h=this.closest('a.lb')||this,s=document.createElement('span');s.className='f-miss'+(h.classList.contains('pinimg')?' pinimg':'');s.setAttribute('role','img');s.setAttribute('data-src',this.getAttribute('src')||'');s.textContent='figure unavailable';h.replaceWith(s)"
+  def miss_js,
+    do:
+      "var h=this.closest('a.lb')||this,s=document.createElement('span');s.className='f-miss'+(h.classList.contains('pinimg')?' pinimg':'');s.setAttribute('role','img');s.setAttribute('data-src',this.getAttribute('src')||'');s.textContent='figure unavailable';h.replaceWith(s)"
 
   def plural(n, w), do: "#{n} #{w}#{if n != 1, do: "s"}"
 
@@ -38,7 +40,14 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   @doc "Feed layout (feed.js apply): [{item, card_on, tile_on, fday}] plus tail count."
   def layout(feed, view, filter, cap) do
-    capn = if cap == "all", do: :infinity, else: (case Integer.parse(to_string(cap)) do {n, ""} when n >= 0 -> n; _ -> 8 end)
+    capn =
+      if cap == "all",
+        do: :infinity,
+        else:
+          (case Integer.parse(to_string(cap)) do
+             {n, ""} when n >= 0 -> n
+             _ -> 8
+           end)
 
     {rows, {_, _, tail, any}} =
       Enum.map_reduce(feed, {0, nil, 0, 0}, fn it, {rank, prev, tail, any} ->
@@ -47,7 +56,10 @@ defmodule PoliankaWeb.ReportLive.Components do
         as_tile = ok and not as_card
         day = sl(it.at, 0, 10)
         fday = as_card and day != prev
-        {{it, as_card, as_tile, fday}, {rank + if(ok, do: 1, else: 0), if(as_card, do: day, else: prev), tail + if(as_tile, do: 1, else: 0), any + if(ok, do: 1, else: 0)}}
+
+        {{it, as_card, as_tile, fday},
+         {rank + if(ok, do: 1, else: 0), if(as_card, do: day, else: prev), tail + if(as_tile, do: 1, else: 0),
+          any + if(ok, do: 1, else: 0)}}
       end)
 
     {rows, tail, any}
@@ -117,8 +129,21 @@ defmodule PoliankaWeb.ReportLive.Components do
     a = assigns.a
     name = doc_name(a)
     sha = bare(a["blob"])
-    assigns = assign(assigns, name: name, sha: sha, text: text_doc?(a, name), size: size(a["bytes"]),
-      icon: cond do a["kind"] == "markdown" -> "📄"; a["kind"] == "diff" -> "±"; text_doc?(a, name) -> "🗒"; true -> "📎" end)
+
+    assigns =
+      assign(assigns,
+        name: name,
+        sha: sha,
+        text: text_doc?(a, name),
+        size: size(a["bytes"]),
+        icon:
+          cond do
+            a["kind"] == "markdown" -> "📄"
+            a["kind"] == "diff" -> "±"
+            text_doc?(a, name) -> "🗒"
+            true -> "📎"
+          end
+      )
 
     cond do
       vega?(a) and sha -> vega(assigns)
@@ -147,10 +172,20 @@ defmodule PoliankaWeb.ReportLive.Components do
     open = assigns[:solo] == true and inline_size?(assigns.a)
 
     assigns =
-      assign(assigns, title: title, words: is_integer(words) && words > 0 && words, preview: one_line(meta["preview"]),
-        fid: "mdx-#{assigns.key}-#{String.slice(assigns.sha, 0, 12)}", src: src, open: open,
-        page: if(assigns[:src], do: "/blob/#{assigns.sha}/d/text?name=#{URI.encode_www_form(assigns.name)}", else: "/md/#{assigns.sha}"),
-        icon: if(assigns[:src], do: assigns.icon, else: "📄"))
+      assign(assigns,
+        title: title,
+        words: is_integer(words) && words > 0 && words,
+        preview: one_line(meta["preview"]),
+        fid: "mdx-#{assigns.key}-#{String.slice(assigns.sha, 0, 12)}",
+        src: src,
+        open: open,
+        page:
+          if(assigns[:src],
+            do: "/blob/#{assigns.sha}/d/text?name=#{URI.encode_www_form(assigns.name)}",
+            else: "/md/#{assigns.sha}"
+          ),
+        icon: if(assigns[:src], do: assigns.icon, else: "📄")
+      )
 
     ~H"""
     <details class={if @open, do: "mdx inl", else: "mdx"} id={@fid} phx-update="ignore" data-src={@src} data-no-pop open={@open}><summary class="mdx-head"><span class="mdx-row"><span class="mdx-chev" aria-hidden="true"></span><span class="mdx-ico" aria-hidden="true">{@icon}</span><span class="mdx-title">{@title}</span><span :if={@words} class="mdx-meta">{@words} words</span><span :if={!@words && @size} class="mdx-meta">{@size}</span></span><span :if={@preview} class="mdx-preview">{@preview}</span></summary><div class="mdx-panel"><div class="mdx-bar"><a class="mbtn" href={@page} target="_blank" rel="noopener" title="open as a readable page">⤢ Full page</a><a class="mbtn" href={"/blob/#{@sha}"} download={@name}>↓ Download</a><span class="grow"></span><button type="button" class="mbtn" data-mdclose title="collapse">▴ Collapse</button></div><div class="mdx-body md"><span class="small muted">loading…</span></div></div></details>
@@ -165,7 +200,13 @@ defmodule PoliankaWeb.ReportLive.Components do
     (is_integer(b) and b <= @inline_bytes) or (not is_integer(b) and is_integer(w) and w <= 400)
   end
 
-  defp one_line(s) when is_binary(s), do: (case String.trim(s) do "" -> nil; t -> t end)
+  defp one_line(s) when is_binary(s),
+    do:
+      (case String.trim(s) do
+         "" -> nil
+         t -> t
+       end)
+
   defp one_line(_), do: nil
 
   @doc "Vega-Lite spec attachments render as charts (the hub's `data-vega` island)."
@@ -178,16 +219,22 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   @doc "A card whose only attachment is one text document (no figures, tables or other docs)."
-  def solo_doc?(it), do: length(Map.get(it, :docs) || []) == 1 and (Map.get(it, :figures) || []) == [] and (Map.get(it, :tables) || []) == []
+  def solo_doc?(it),
+    do:
+      length(Map.get(it, :docs) || []) == 1 and (Map.get(it, :figures) || []) == [] and
+        (Map.get(it, :tables) || []) == []
 
   @text_ext ~w(.md .markdown .txt .log .json .jsonl .py .ex .exs .ts .js .rs .sh .toml .yaml .yml .csv .tsv .tex .diff .patch .html .css)
   def text_doc?(a, name) do
     m = to_string(a["mime"])
+
     a["kind"] in ["markdown", "diff", "html"] or String.starts_with?(m, "text/") or m == "application/json" or
       String.downcase(Path.extname(name)) in @text_ext
   end
 
-  defp doc_name(a), do: (get_in(a, ["meta", "name"]) || a["name"] || Path.basename(to_string(a["local_path"] || "file"))) |> to_string()
+  defp doc_name(a),
+    do: (get_in(a, ["meta", "name"]) || a["name"] || Path.basename(to_string(a["local_path"] || "file"))) |> to_string()
+
   defp bare("sha256:" <> s), do: s
   defp bare(s) when is_binary(s) and s != "", do: s
   defp bare(_), do: nil
@@ -206,7 +253,9 @@ defmodule PoliankaWeb.ReportLive.Components do
         if(it.kind == "result" and it.status != "accepted", do: it.status || ""),
         if(it.files > 0, do: "#{it.files} #{if it.files == 1, do: "file", else: "files"}"),
         if(length(it.figures) > 1, do: "#{length(it.figures)} figures"),
-        if(length(it.tables) > 1, do: "+#{length(it.tables) - 1} more #{if length(it.tables) == 2, do: "table", else: "tables"}")
+        if(length(it.tables) > 1,
+          do: "+#{length(it.tables) - 1} more #{if length(it.tables) == 2, do: "table", else: "tables"}"
+        )
       ]
       |> Enum.reject(&(&1 in [nil, ""]))
 
@@ -278,8 +327,14 @@ defmodule PoliankaWeb.ReportLive.Components do
     v = assigns.it.rep
     thumb = v[:thumb]
     blob = if is_map(thumb), do: get_in(thumb, ["derivs", "thumb480"]) || thumb["blob"]
-    assigns = assign(assigns, v: v, blob: blob, cap: (is_map(thumb) && thumb["caption"]) || "figure",
-      can_done: v.reason == "done" and v.session != nil and v[:status] != "complete")
+
+    assigns =
+      assign(assigns,
+        v: v,
+        blob: blob,
+        cap: (is_map(thumb) && thumb["caption"]) || "figure",
+        can_done: v.reason == "done" and v.session != nil and v[:status] != "complete"
+      )
 
     ~H"""
     <div class={"xcard rx rr-#{@v.reason} r-alert"} id={"xa-#{@it.id}"}>
@@ -415,10 +470,18 @@ defmodule PoliankaWeb.ReportLive.Components do
   def dev(assigns) do
     cs = Enum.filter(assigns.commits, &is_map/1)
     ck = Enum.filter(assigns.checks, &is_map/1)
-    assigns = assign(assigns, cs: cs, ck: ck, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end),
-      n_checked: Enum.count(cs, &((&1["checks"] || []) != [])), n_failed: Enum.count(ck, & &1["failed"]),
-      ft: PoliankaWeb.ReportLive.Git.files_touched(cs), dw_done: Enum.count(assigns.done_when, &(&1["state"] == "done")),
-      dw_n: Enum.count(assigns.done_when, &(&1["state"] != "dropped")))
+
+    assigns =
+      assign(assigns,
+        cs: cs,
+        ck: ck,
+        last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end),
+        n_checked: Enum.count(cs, &((&1["checks"] || []) != [])),
+        n_failed: Enum.count(ck, & &1["failed"]),
+        ft: PoliankaWeb.ReportLive.Git.files_touched(cs),
+        dw_done: Enum.count(assigns.done_when, &(&1["state"] == "done")),
+        dw_n: Enum.count(assigns.done_when, &(&1["state"] != "dropped"))
+      )
 
     ~H"""
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
@@ -603,7 +666,12 @@ defmodule PoliankaWeb.ReportLive.Components do
     """
   end
 
-  defp meta_line(c), do: Enum.join(Enum.reject([c.label, c.state == "ruled_out" && "ruled out", c.v > 1 && "v#{c.v}"], &(&1 in [nil, false, ""])), " · ")
+  defp meta_line(c),
+    do:
+      Enum.join(
+        Enum.reject([c.label, c.state == "ruled_out" && "ruled out", c.v > 1 && "v#{c.v}"], &(&1 in [nil, false, ""])),
+        " · "
+      )
 
   # read-time migration reasons ("migrated", "migrated (v3 in text)") are bookkeeping, not news
   defp shown_reason(r) when is_binary(r), do: not String.starts_with?(r, "migrated")
@@ -648,8 +716,20 @@ defmodule PoliankaWeb.ReportLive.Components do
     f = assigns.f
     part = assigns[:part] || "all"
     ch = if part in ["all", "choices"], do: f.choices, else: []
-    {co, pr, cp} = if part in ["all", "rest"], do: {f.connected, f.problems, f.compute}, else: {[], [], %{watches: 0, jobs: 0, running: 0}}
-    assigns = assign(assigns, ch: ch, co: co, pr: pr, cp: cp, any: ch != [] or co != [] or pr != [] or cp.watches > 0 or cp.jobs > 0)
+
+    {co, pr, cp} =
+      if part in ["all", "rest"],
+        do: {f.connected, f.problems, f.compute},
+        else: {[], [], %{watches: 0, jobs: 0, running: 0}}
+
+    assigns =
+      assign(assigns,
+        ch: ch,
+        co: co,
+        pr: pr,
+        cp: cp,
+        any: ch != [] or co != [] or pr != [] or cp.watches > 0 or cp.jobs > 0
+      )
 
     ~H"""
     <section :if={@any} class="rp-foot" id={"rp-s-foot" <> if(@part == "all", do: "", else: "-" <> @part)} aria-label="Choices, connections, problems, compute">
@@ -679,5 +759,4 @@ defmodule PoliankaWeb.ReportLive.Components do
     </section>
     """
   end
-
 end

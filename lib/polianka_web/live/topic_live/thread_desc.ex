@@ -34,7 +34,10 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   def hash(th) do
     names = (th[:sessions] || []) |> Enum.map(&to_string(g(&1, :name) || g(&1, :id))) |> Enum.sort()
     cls = (th[:claims] || []) |> Enum.map(&claim_text/1) |> Enum.sort()
-    :crypto.hash(:sha256, :erlang.term_to_binary({th[:name], names, cls})) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+
+    :crypto.hash(:sha256, :erlang.term_to_binary({th[:name], names, cls}))
+    |> Base.encode16(case: :lower)
+    |> binary_part(0, 16)
   end
 
   @doc "Stored descriptions for a topic: `%{name => %{\"hash\", \"text\", \"at\"}}`."
@@ -47,7 +50,8 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
 
         :ets.match_object(@table, {{:desc, tid, :_}, :_}) |> Map.new(fn {{:desc, _, k}, v} -> {k, v} end)
 
-      _ -> from_file(tid)
+      _ ->
+        from_file(tid)
     end
   end
 
@@ -96,6 +100,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   @doc "Attach `:desc` and `:title` (stored text or nil) to each thread."
   def attach(ths, tid) when is_list(ths) do
     m = stored(tid)
+
     Enum.map(ths, fn th ->
       e = m[to_string(th[:name])] || %{}
       th |> Map.put(:desc, e["text"]) |> Map.put(:title, e["title"])
@@ -125,7 +130,8 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
                   save(tid, name, %{"hash" => h, "text" => t, "title" => title, "at" => System.system_time(:second)})
                   send(pid, {:thread_desc, name, t, title})
 
-                _ -> save(tid, name, Map.put(old, "at", System.system_time(:second)))
+                _ ->
+                  save(tid, name, Map.put(old, "at", System.system_time(:second)))
               end
             after
               :ets.delete(@table, {tid, name})
@@ -159,9 +165,14 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
         nil
 
       m ->
-        req = %{model: m, purpose: "thread_desc", max_tokens: 200, timeout_ms: 30_000,
-                system: @system <> "\n" <> Untrusted.rule(),
-                messages: [Untrusted.wrap(input(th) <> current(deps[:current]), source: "thread-content", max: 8000)]}
+        req = %{
+          model: m,
+          purpose: "thread_desc",
+          max_tokens: 200,
+          timeout_ms: 30_000,
+          system: @system <> "\n" <> Untrusted.rule(),
+          messages: [Untrusted.wrap(input(th) <> current(deps[:current]), source: "thread-content", max: 8000)]
+        }
 
         case Subcall.run(req, Keyword.delete(deps, :current)) do
           {:ok, %{text: t}} -> parse_out(t)
@@ -194,7 +205,13 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
 
   @doc "The model input: thread name, session names and claims."
   def input(th) do
-    ss = (th[:sessions] || []) |> Enum.map_join("\n", &("- " <> to_string(g(&1, :name) || g(&1, :id)) <> " (" <> to_string(g(&1, :status)) <> ")"))
+    ss =
+      (th[:sessions] || [])
+      |> Enum.map_join(
+        "\n",
+        &("- " <> to_string(g(&1, :name) || g(&1, :id)) <> " (" <> to_string(g(&1, :status)) <> ")")
+      )
+
     cs = (th[:claims] || []) |> Enum.take(25) |> Enum.map_join("\n", &("- " <> String.slice(claim_text(&1), 0, 240)))
     "Thread: #{th[:name]}\nSessions:\n#{ss}\nFindings:\n#{if cs == "", do: "(none yet)", else: cs}"
   end
@@ -235,15 +252,16 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
     if :ets.whereis(@table) == :undefined do
       me = self()
 
-      pid = spawn(fn ->
-        try do
-          :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-          send(me, {:td_table, self()})
-          Process.sleep(:infinity)
-        rescue
-          ArgumentError -> send(me, {:td_table, self()})
-        end
-      end)
+      pid =
+        spawn(fn ->
+          try do
+            :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+            send(me, {:td_table, self()})
+            Process.sleep(:infinity)
+          rescue
+            ArgumentError -> send(me, {:td_table, self()})
+          end
+        end)
 
       receive do
         {:td_table, ^pid} -> :ok

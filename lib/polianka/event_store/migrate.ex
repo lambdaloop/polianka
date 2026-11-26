@@ -9,6 +9,7 @@ defmodule Polianka.EventStore.Migrate do
 
   @doc "Any older state (plain map or `State` struct) -> the current `State`."
   def state(%State{vsn: v} = st) when v >= 4, do: st
+
   def state(st) do
     old = if is_struct(st), do: Map.from_struct(st), else: st
     nested = %{vsn: EventStore.vsn(), backups: backups(old), disk: disk(old), seg: seg(old)}
@@ -26,7 +27,13 @@ defmodule Polianka.EventStore.Migrate do
   end
 
   defp disk(old) do
-    %{mode: old[:disk] || :ok, ms: Map.get(old, :disk_ms, 60_000), df: old[:df], free_pct: old[:free_pct], task: old[:disk_task]}
+    %{
+      mode: old[:disk] || :ok,
+      ms: Map.get(old, :disk_ms, 60_000),
+      df: old[:df],
+      free_pct: old[:free_pct],
+      task: old[:disk_task]
+    }
   end
 
   defp seg(old) do

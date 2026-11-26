@@ -12,7 +12,15 @@ defmodule Polianka.Root.StatefulGoldenTest do
     |> Enum.zip(@exp["obligations"])
     |> Enum.each(fn {sc, exp} ->
       now = sc["now"]
-      v = %{root_sid: sc["root_sid"], asks: sc["asks"], actions_queued: sc["actions_queued"], children: sc["children"], store: sc["store"]}
+
+      v = %{
+        root_sid: sc["root_sid"],
+        asks: sc["asks"],
+        actions_queued: sc["actions_queued"],
+        children: sc["children"],
+        store: sc["store"]
+      }
+
       assert Obligations.list(v, now) == exp["list"]
       assert Obligations.lines(v, nil, now) == exp["lines_all"]
       assert Map.new(sc["lines_for"], &{&1, Obligations.lines(v, &1, now)}) == exp["lines_for"]
@@ -57,21 +65,46 @@ defmodule Polianka.Root.StatefulGoldenTest do
           fail = op["fail"] == true
           send = fn b -> if fail, do: raise("boom"), else: Process.put(:sent, b) end
           Process.delete(:sent)
-          opts = [now: a.now, ready: a.ready, send: send, force: op["force"] == true, id: "mq#{length(a.sent)}_#{a.now}"]
+
+          opts = [
+            now: a.now,
+            ready: a.ready,
+            send: send,
+            force: op["force"] == true,
+            id: "mq#{length(a.sent)}_#{a.now}"
+          ]
 
           {r, q} =
             case op["op"] do
-              "add" -> {nil, MgrQueue.add(a.q, op["item"])}
-              "drop" -> MgrQueue.drop(a.q, op["key"])
-              "flush" -> MgrQueue.flush(a.q, opts)
-              "confirm" -> MgrQueue.confirm(a.q, if(op["batch"] != nil, do: Enum.at(a.sent, op["batch"])["id"], else: "nope"))
-              "sweep" -> {nil, ts_sweep(a.q, opts, sc["redeliver_ms"])}
-              "tick" -> {nil, a.q}
+              "add" ->
+                {nil, MgrQueue.add(a.q, op["item"])}
+
+              "drop" ->
+                MgrQueue.drop(a.q, op["key"])
+
+              "flush" ->
+                MgrQueue.flush(a.q, opts)
+
+              "confirm" ->
+                MgrQueue.confirm(a.q, if(op["batch"] != nil, do: Enum.at(a.sent, op["batch"])["id"], else: "nope"))
+
+              "sweep" ->
+                {nil, ts_sweep(a.q, opts, sc["redeliver_ms"])}
+
+              "tick" ->
+                {nil, a.q}
             end
 
           sent = if b = Process.get(:sent), do: a.sent ++ [b], else: a.sent
           a = %{a | q: q, sent: sent}
-          row = %{"r" => r, "pending" => Enum.map(q.pending, & &1["key"]), "inflight" => length(q.inflight), "sent" => Enum.map(sent, fn b -> Enum.map(b["items"], & &1["key"]) end)}
+
+          row = %{
+            "r" => r,
+            "pending" => Enum.map(q.pending, & &1["key"]),
+            "inflight" => length(q.inflight),
+            "sent" => Enum.map(sent, fn b -> Enum.map(b["items"], & &1["key"]) end)
+          }
+
           {row, a}
         end)
 

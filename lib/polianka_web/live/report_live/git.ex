@@ -23,7 +23,11 @@ defmodule PoliankaWeb.ReportLive.Git do
 
   @doc "Commits of the worktree rows, newest first: [%{sha, msg, at, ins, del, files, paths, repo}]."
   def commits(worktrees) do
-    for w <- worktrees || [], is_map(w), repo = repo_of(w), base = w["base_commit"], head = w["last_commit_sha"],
+    for w <- worktrees || [],
+        is_map(w),
+        repo = repo_of(w),
+        base = w["base_commit"],
+        head = w["last_commit_sha"],
         is_binary(base) and is_binary(head) and base != "" and head != "",
         c <- cached({:v2, repo, base, head}, fn -> log(repo, base, head) end) do
       c
@@ -34,24 +38,38 @@ defmodule PoliankaWeb.ReportLive.Git do
 
   @doc "Parse `git log --numstat --format=%x1e%H%x1f%cI%x1f%s` output."
   def parse_log(out) do
-    for chunk <- String.split(out, "\x1e", trim: true), [h | rest] = String.split(chunk, "\n"), [sha, at, msg] <- [String.split(h, "\x1f", parts: 3)] do
+    for chunk <- String.split(out, "\x1e", trim: true),
+        [h | rest] = String.split(chunk, "\n"),
+        [sha, at, msg] <- [String.split(h, "\x1f", parts: 3)] do
       stats =
         for l <- rest, [a, d, f] <- [String.split(l, "\t", parts: 3)] do
           {int(a), int(d), f}
         end
 
-      %{"sha" => sha, "at" => at, "msg" => msg, "ins" => stats |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
-        "del" => stats |> Enum.map(&elem(&1, 1)) |> Enum.sum(), "files" => length(stats), "paths" => Enum.map(stats, &elem(&1, 2)),
-        "stat" => Enum.map(stats, fn {a, d, f} -> [f, a, d] end)}
+      %{
+        "sha" => sha,
+        "at" => at,
+        "msg" => msg,
+        "ins" => stats |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
+        "del" => stats |> Enum.map(&elem(&1, 1)) |> Enum.sum(),
+        "files" => length(stats),
+        "paths" => Enum.map(stats, &elem(&1, 2)),
+        "stat" => Enum.map(stats, fn {a, d, f} -> [f, a, d] end)
+      }
     end
   end
 
   @doc "Files touched across commits (aggregated numstat), most changed lines first: `[%{path, ins, del, n}]`."
   def files_touched(commits) do
     commits
-    |> Enum.flat_map(&(if is_map(&1), do: &1["stat"] || [], else: []))
+    |> Enum.flat_map(&if is_map(&1), do: &1["stat"] || [], else: [])
     |> Enum.reduce(%{}, fn [f, a, d], acc ->
-      Map.update(acc, f, %{"path" => f, "ins" => a, "del" => d, "n" => 1}, &%{&1 | "ins" => &1["ins"] + a, "del" => &1["del"] + d, "n" => &1["n"] + 1})
+      Map.update(
+        acc,
+        f,
+        %{"path" => f, "ins" => a, "del" => d, "n" => 1},
+        &%{&1 | "ins" => &1["ins"] + a, "del" => &1["del"] + d, "n" => &1["n"] + 1}
+      )
     end)
     |> Map.values()
     |> Enum.sort_by(&{-(&1["ins"] + &1["del"]), &1["path"]})
@@ -63,7 +81,9 @@ defmodule PoliankaWeb.ReportLive.Git do
       case git(repo, ["show", "--stat", "--patch", "--format=%H%n%an · %cI%n%n%B", sha]) do
         {:ok, out} ->
           lines = String.split(out, "\n")
-          {:ok, %{sha: sha, text: lines |> Enum.take(@max_diff) |> Enum.join("\n"), cut: max(length(lines) - @max_diff, 0)}}
+
+          {:ok,
+           %{sha: sha, text: lines |> Enum.take(@max_diff) |> Enum.join("\n"), cut: max(length(lines) - @max_diff, 0)}}
 
         _ ->
           :error
@@ -81,7 +101,14 @@ defmodule PoliankaWeb.ReportLive.Git do
   end
 
   defp git(repo, args) do
-    t = Task.async(fn -> Polianka.Safe.run(:report_git, fn -> System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) end, {"", 1}) end)
+    t =
+      Task.async(fn ->
+        Polianka.Safe.run(
+          :report_git,
+          fn -> System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) end,
+          {"", 1}
+        )
+      end)
 
     case Task.yield(t, @timeout) || Task.shutdown(t, :brutal_kill) do
       {:ok, {out, 0}} -> {:ok, out}
@@ -89,16 +116,27 @@ defmodule PoliankaWeb.ReportLive.Git do
     end
   end
 
-  defp int(s), do: (case Integer.parse(s) do {i, _} -> i; _ -> 0 end)
+  defp int(s),
+    do:
+      (case Integer.parse(s) do
+         {i, _} -> i
+         _ -> 0
+       end)
 
   # only successful reads are cached, so a repo that comes back is read again
   defp cached(key, f) do
     case table() == :ok && :ets.lookup(@table, key) do
-      [{_, v}] -> v
+      [{_, v}] ->
+        v
+
       _ ->
         case f.() do
-          {:ok, v} -> if table() == :ok, do: :ets.insert(@table, {key, v}); v
-          _ -> []
+          {:ok, v} ->
+            if table() == :ok, do: :ets.insert(@table, {key, v})
+            v
+
+          _ ->
+            []
         end
     end
   end

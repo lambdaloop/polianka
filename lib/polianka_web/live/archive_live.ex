@@ -12,7 +12,12 @@ defmodule PoliankaWeb.ArchiveLive do
 
   @impl true
   def handle_event("restore", %{"tid" => tid}, s) do
-    msg = case Pages.action(:unarchive_topic, [tid, []]) do {:ok, _} -> "Restored."; {:error, m} -> Pages.format_err(m) end
+    msg =
+      case Pages.action(:unarchive_topic, [tid, []]) do
+        {:ok, _} -> "Restored."
+        {:error, m} -> Pages.format_err(m)
+      end
+
     {:noreply, s |> assign(:flash_msg, msg) |> load()}
   end
 

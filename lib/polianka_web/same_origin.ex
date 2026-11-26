@@ -16,12 +16,18 @@ defmodule PoliankaWeb.SameOrigin do
   def call(%Plug.Conn{method: m} = conn, _) when m in @safe, do: conn
 
   def call(conn, _) do
-    if ok?(conn), do: conn, else: conn |> put_resp_content_type("application/json") |> send_resp(403, ~s({"error":"cross-origin request refused"})) |> halt()
+    if ok?(conn),
+      do: conn,
+      else:
+        conn
+        |> put_resp_content_type("application/json")
+        |> send_resp(403, ~s({"error":"cross-origin request refused"}))
+        |> halt()
   end
 
   def ok?(conn) do
     site = conn |> get_req_header("sec-fetch-site") |> List.first()
-    src = (conn |> get_req_header("origin") |> List.first()) || (conn |> get_req_header("referer") |> List.first())
+    src = conn |> get_req_header("origin") |> List.first() || conn |> get_req_header("referer") |> List.first()
 
     site != "cross-site" and is_binary(src) and src != "null" and authority(URI.parse(src)) in own(conn)
   end

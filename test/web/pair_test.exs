@@ -13,7 +13,12 @@ defmodule PoliankaWeb.PairTest do
     dir = Fixtures.tmp_dir!("pe_pair")
     Application.put_env(:polianka, HostStore, path: Path.join(dir, "ext_hosts.db"))
     HostStore.reset_rate_limits()
-    on_exit(fn -> Application.delete_env(:polianka, HostStore); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      Application.delete_env(:polianka, HostStore)
+      File.rm_rf(dir)
+    end)
+
     %{dir: dir}
   end
 
@@ -33,7 +38,9 @@ defmodule PoliankaWeb.PairTest do
     PairController.call(c, PairController.init(action))
   end
 
-  defp start(alias \\ "laptop"), do: ext("/api/pair/start", %{"host_alias" => alias, "hostname" => "lap.local"}) |> elem(1)
+  defp start(alias \\ "laptop"),
+    do: ext("/api/pair/start", %{"host_alias" => alias, "hostname" => "lap.local"}) |> elem(1)
+
   defp poll(s), do: ext("/api/pair/poll", %{"pair_id" => s["pair_id"], "poll_secret" => s["poll_secret"]})
 
   test "approve_url points at the /pair/<code> page" do
@@ -45,7 +52,10 @@ defmodule PoliankaWeb.PairTest do
     s = start()
     c = web(:get, :show, %{"code" => s["code"]})
     assert c.status == 200
-    for want <- [s["code"], "laptop", "lap.local", "scope", "Approve", "Deny", "core.css", "viewport"], do: assert(c.resp_body =~ want)
+
+    for want <- [s["code"], "laptop", "lap.local", "scope", "Approve", "Deny", "core.css", "viewport"],
+        do: assert(c.resp_body =~ want)
+
     assert c.resp_body =~ "pair-match"
 
     c = web(:post, :approve, %{"code" => s["code"]})

@@ -108,7 +108,10 @@ defmodule PoliankaWeb.Sidebar do
           topics
           |> Enum.reject(&Pages.g(&1, :archived))
           |> Task.async_stream(fn t -> {t, Model.sessions(Pages.g(t, :id))} end,
-            timeout: 2_500, on_timeout: :kill_task, max_concurrency: 16)
+            timeout: 2_500,
+            on_timeout: :kill_task,
+            max_concurrency: 16
+          )
           |> Enum.map(fn
             {:ok, {t, {mgr, ss}}} -> Model.model_topic(t, mgr, ss)
             _ -> nil
@@ -144,7 +147,13 @@ defmodule PoliankaWeb.Sidebar do
           if connected?(s) and (now_ms() - at > @fresh_ms or not elem(val, 1)), do: reload_soon(s), else: s
 
         nil ->
-          if connected?(s), do: s |> assign(:side, []) |> reload_soon(), else: (warm_async(); assign(s, :side, []))
+          if connected?(s),
+            do: s |> assign(:side, []) |> reload_soon(),
+            else:
+              (
+                warm_async()
+                assign(s, :side, [])
+              )
       end
     else
       load_into(s)
@@ -173,11 +182,27 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   @doc "Drop the shared sidebar copy (tests, admin)."
-  def invalidate, do: (try do :ets.delete(@cache, :side) rescue ArgumentError -> true end; :ok)
+  def invalidate,
+    do:
+      (
+        try do
+          :ets.delete(@cache, :side)
+        rescue
+          ArgumentError -> true
+        end
+
+        :ok
+      )
 
   defp fill do
     val = load_status() |> keep_unloaded(cache_get())
-    try do :ets.insert(@cache, {:side, now_ms(), val}) rescue ArgumentError -> true end
+
+    try do
+      :ets.insert(@cache, {:side, now_ms(), val})
+    rescue
+      ArgumentError -> true
+    end
+
     persist(val)
     val
   end
@@ -210,12 +235,17 @@ defmodule PoliankaWeb.Sidebar do
 
   defp persist({side, true}) do
     with path when is_binary(path) <- persist_path(),
-         last = (case :ets.lookup(@cache, :side_persisted_at) do [{_, t}] -> t; _ -> nil end),
+         last =
+           (case :ets.lookup(@cache, :side_persisted_at) do
+              [{_, t}] -> t
+              _ -> nil
+            end),
          true <- is_nil(last) or now_ms() - last > @persist_every_ms do
       :ets.insert(@cache, {:side_persisted_at, now_ms()})
       File.mkdir_p!(Path.dirname(path))
       Polianka.Persist.write_file!(path, :erlang.term_to_binary(%{v: 1, side: side}))
     end
+
     :ok
   rescue
     _ -> :ok
@@ -242,8 +272,21 @@ defmodule PoliankaWeb.Sidebar do
   defp warm_async do
     lock = {:side_lock, div(now_ms(), 5_000)}
 
-    if (try do :ets.insert_new(@cache, {lock}) rescue ArgumentError -> false end),
-      do: Task.start(fn -> fill(); try do :ets.delete(@cache, lock) rescue ArgumentError -> true end end)
+    if (try do
+          :ets.insert_new(@cache, {lock})
+        rescue
+          ArgumentError -> false
+        end),
+       do:
+         Task.start(fn ->
+           fill()
+
+           try do
+             :ets.delete(@cache, lock)
+           rescue
+             ArgumentError -> true
+           end
+         end)
   end
 
   defp cache_get do
@@ -304,22 +347,53 @@ defmodule PoliankaWeb.Sidebar do
   defp icon_body(n) do
     Phoenix.HTML.raw(
       case n do
-        "search" -> ~s(<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>)
-        "bell" -> ~s(<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>)
-        "fold" -> ~s(<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>)
-        "unfold" -> ~s(<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>)
-        "more" -> ~s(<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>)
-        "sun" -> ~s(<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>)
-        "moon" -> ~s(<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>)
-        "menu" -> ~s(<path d="M4 6h16M4 12h16M4 18h16"/>)
-        "x" -> ~s(<path d="M18 6 6 18M6 6l12 12"/>)
-        "topic" -> ~s(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>)
-        "chev" -> ~s(<path d="m9 6 6 6-6 6"/>)
-        "lock" -> ~s(<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>)
-        "clip" -> ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>)
-        "job" -> ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>)
-        "pause" -> ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>)
-        _ -> ""
+        "search" ->
+          ~s(<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>)
+
+        "bell" ->
+          ~s(<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>)
+
+        "fold" ->
+          ~s(<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>)
+
+        "unfold" ->
+          ~s(<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>)
+
+        "more" ->
+          ~s(<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>)
+
+        "sun" ->
+          ~s(<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>)
+
+        "moon" ->
+          ~s(<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>)
+
+        "menu" ->
+          ~s(<path d="M4 6h16M4 12h16M4 18h16"/>)
+
+        "x" ->
+          ~s(<path d="M18 6 6 18M6 6l12 12"/>)
+
+        "topic" ->
+          ~s(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>)
+
+        "chev" ->
+          ~s(<path d="m9 6 6 6-6 6"/>)
+
+        "lock" ->
+          ~s(<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>)
+
+        "clip" ->
+          ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>)
+
+        "job" ->
+          ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>)
+
+        "pause" ->
+          ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>)
+
+        _ ->
+          ""
       end
     )
   end
@@ -472,6 +546,7 @@ defmodule PoliankaWeb.Sidebar do
   @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), green dot (the session declared its whole task done, only your complete is left), blue dot (turn ended, not opened yet)."
   def mark(assigns) do
     c = elem(Model.state_word(assigns.n), 0)
+
     # the green dot is the only right-side mark of a declared-done session: it outranks the blue report and faint ended dots, never an ask (waiting on you)
     c = if c != "ask" and Map.get(assigns.n, :declared_done) == true, do: "declared", else: c
     assigns = assign(assigns, :c, c)

@@ -9,7 +9,13 @@ defmodule Polianka.Tools.HumanInputTest do
 
   test "a wrapped host send is the host's and is consumed once; other rows are Lili's" do
     sent = H.note_send([], "[polianka] job finished")
-    assert {:own, []} = H.classify(sent, "[2026-11-22T00:00:00Z] <system-reminder>x</system-reminder> [polianka] job finished (ok)")
+
+    assert {:own, []} =
+             H.classify(
+               sent,
+               "[2026-11-22T00:00:00Z] <system-reminder>x</system-reminder> [polianka] job finished (ok)"
+             )
+
     assert {:human, "please continue"} = H.classify(sent, "please continue")
     assert {:own, []} = H.classify(sent, "[polianka] job finished")
     assert {:human, _} = H.classify([], "[polianka] job finished")

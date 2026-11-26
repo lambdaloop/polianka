@@ -87,7 +87,6 @@ defmodule Polianka.Actions.Server do
   @doc "Prompt lines for a session mode (the actions this mode may request)."
   def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, call_timeout())
 
-
   # ------------------------------------------------------------------ init / recover
 
   # tests raise this under full-suite load (config :polianka, :actions_call_timeout)
@@ -131,7 +130,14 @@ defmodule Polianka.Actions.Server do
 
     case Polianka.Persist.get(:actions_state, st.file) do
       j when map_size(j) > 0 ->
-        %{st | runs: j["runs"] || [], queued: j["queued"] || [], cards: j["cards"] || %{}, grant_uses: j["grant_uses"] || %{}, keys: j["keys"] || []}
+        %{
+          st
+          | runs: j["runs"] || [],
+            queued: j["queued"] || [],
+            cards: j["cards"] || %{},
+            grant_uses: j["grant_uses"] || %{},
+            keys: j["keys"] || []
+        }
 
       _ ->
         st
@@ -152,18 +158,29 @@ defmodule Polianka.Actions.Server do
 
     st =
       Enum.reduce(handoff, st, fn r, st ->
-        Process.send_after(self(), {:poll_result, r["id"], System.monotonic_time(:millisecond) + st.handoff_wait_ms}, st.handoff_poll_ms)
+        Process.send_after(
+          self(),
+          {:poll_result, r["id"], System.monotonic_time(:millisecond) + st.handoff_wait_ms},
+          st.handoff_poll_ms
+        )
+
         %{st | live: Map.put(st.live, r["name"], r["id"])}
       end)
 
     st =
-      Enum.reduce(open, st, fn r, st -> Runs.abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)") end)
+      Enum.reduce(open, st, fn r, st ->
+        Runs.abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)")
+      end)
 
     # B68: held for a root restart: they survive it and start after it; the rest is dropped
     {keep, dropped} = Enum.split_with(st.queued, &(&1["behind"] == Runs.hold_id()))
 
     for q <- dropped, r <- q["requesters"] || [] do
-      note(st, r["sid"], "[polianka action] #{q["summary"]} was approved and queued, but the root restarted before it could start (the run ahead of it is in an unknown state). It did NOT run; check the state, then request it again.")
+      note(
+        st,
+        r["sid"],
+        "[polianka action] #{q["summary"]} was approved and queued, but the root restarted before it could start (the run ahead of it is in an unknown state). It did NOT run; check the state, then request it again."
+      )
     end
 
     st = %{st | queued: keep}
@@ -183,7 +200,8 @@ defmodule Polianka.Actions.Server do
 
   defp replied({reply, st}), do: {:reply, reply, st}
 
-  defp snapshot_of(st), do: %{runs: st.runs, queued: st.queued, cards: st.cards, live: st.live, grant_uses: st.grant_uses}
+  defp snapshot_of(st),
+    do: %{runs: st.runs, queued: st.queued, cards: st.cards, live: st.live, grant_uses: st.grant_uses}
 
   defp flush(st) do
     if w = Map.get(st, :wr), do: Latest.flush(w)

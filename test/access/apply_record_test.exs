@@ -32,7 +32,13 @@ defmodule Polianka.Access.ApplyRecordTest do
   end
 
   test "Guard.Policy.from_record write list is the record's full write list" do
-    rec = Access.from_declared(%{"write" => ["/w/x"], "data_write" => ["/d"], "commit" => true, "network" => "off"}, "/w", "/w")
+    rec =
+      Access.from_declared(
+        %{"write" => ["/w/x"], "data_write" => ["/d"], "commit" => true, "network" => "off"},
+        "/w",
+        "/w"
+      )
+
     p = GPolicy.from_record(rec, %{repo: "/w"})
     assert p.write == Access.writable(rec)
     assert p.commit and p.network == "off"
@@ -40,7 +46,12 @@ defmodule Polianka.Access.ApplyRecordTest do
 
   test "Grants.rebuild writes the cache from core rows, revoked stay revoked" do
     path = Path.join(System.tmp_dir!(), "bg_#{System.unique_integer([:positive])}.json")
-    rows = [%{"id" => "g1", "state" => "open", "scope" => %{"topic" => "t"}}, %{"id" => "g2", "state" => "revoked", "scope" => %{}}]
+
+    rows = [
+      %{"id" => "g1", "state" => "open", "scope" => %{"topic" => "t"}},
+      %{"id" => "g2", "state" => "revoked", "scope" => %{}}
+    ]
+
     g = Grants.rebuild(rows, path)
     assert g["g1"]["state"] == "open" and g["g2"]["state"] == "revoked"
     assert Grants.load(path) == g
@@ -51,7 +62,19 @@ defmodule Polianka.Access.ApplyRecordTest do
     topic = "t_rec_#{System.unique_integer([:positive])}"
     run = Path.join(System.tmp_dir!(), "run_#{topic}")
     File.mkdir_p!(run)
-    inp = Polianka.Sandbox.Session.input(id: "s", access: %{"write" => ["/tmp/zz_rec/**"]}, cwd: "/tmp", repo: "/tmp", run: run, role: "root", worktree_topic: topic, landlock: false)
+
+    inp =
+      Polianka.Sandbox.Session.input(
+        id: "s",
+        access: %{"write" => ["/tmp/zz_rec/**"]},
+        cwd: "/tmp",
+        repo: "/tmp",
+        run: run,
+        role: "root",
+        worktree_topic: topic,
+        landlock: false
+      )
+
     assert Enum.any?(inp.access["write"], &String.starts_with?(&1, "/tmp/zz_rec"))
     File.rm_rf(run)
   end

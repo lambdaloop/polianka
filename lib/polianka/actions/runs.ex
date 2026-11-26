@@ -12,21 +12,52 @@ defmodule Polianka.Actions.Runs do
   def hold_id, do: @hold_id
 
   def enqueue(st, sid, w, decl, values, summary, how, ask, behind, hash) do
-    q = %{"id" => new_id("actq"), "name" => decl.name, "args" => values, "summary" => summary, "session" => sid, "session_name" => w.name, "mode" => w.mode,
-          "how" => how, "ask" => ask, "decl_hash" => hash || Decl.decl_hash(decl), "queued_at" => iso(st), "behind" => behind["id"],
-          "requesters" => [%{"sid" => sid, "name" => w.name, "ask" => ask}]}
+    q = %{
+      "id" => new_id("actq"),
+      "name" => decl.name,
+      "args" => values,
+      "summary" => summary,
+      "session" => sid,
+      "session_name" => w.name,
+      "mode" => w.mode,
+      "how" => how,
+      "ask" => ask,
+      "decl_hash" => hash || Decl.decl_hash(decl),
+      "queued_at" => iso(st),
+      "behind" => behind["id"],
+      "requesters" => [%{"sid" => sid, "name" => w.name, "ask" => ask}]
+    }
 
     st = %{st | queued: st.queued ++ [q]} |> save()
     held? = behind["id"] == @hold_id
-    note(st, sid, "[polianka action] #{if ask, do: "Lili approved", else: "Accepted"} #{summary}, but #{if held?, do: "the root is restarting right now. It is queued and starts right after the restart", else: "#{behind["summary"]} is still running (for #{behind["session_name"]}). It is queued and starts when that ends"}; the approval stays valid. You'll get a message at its start and its end.", false)
-    unless held?, do: manager_line(st, sid, "[polianka action] #{summary} for #{w.name} is queued behind #{behind["summary"]}.")
+
+    note(
+      st,
+      sid,
+      "[polianka action] #{if ask, do: "Lili approved", else: "Accepted"} #{summary}, but #{if held?, do: "the root is restarting right now. It is queued and starts right after the restart", else: "#{behind["summary"]} is still running (for #{behind["session_name"]}). It is queued and starts when that ends"}; the approval stays valid. You'll get a message at its start and its end.",
+      false
+    )
+
+    unless held?,
+      do: manager_line(st, sid, "[polianka action] #{summary} for #{w.name} is queued behind #{behind["summary"]}.")
+
     {q, st}
   end
 
   def not_run(st, reqs, summary, why, session) do
     text = "[polianka action] Approved, but #{summary} was NOT run: #{why}. Request it again if it is still needed."
     names = Enum.map_join(reqs, ", ", & &1["name"])
-    post = call(st, :post, [%{"takeaway" => trunc("#{summary} ✗ approved but not run: #{why}", 200), "level" => "milestone", "text" => "requested by #{names}"}, session])
+
+    post =
+      call(st, :post, [
+        %{
+          "takeaway" => trunc("#{summary} ✗ approved but not run: #{why}", 200),
+          "level" => "milestone",
+          "text" => "requested by #{names}"
+        },
+        session
+      ])
+
     for r <- reqs, do: note(st, r["sid"], if(post, do: "#{text} (post #{post})", else: text))
     manager_line(st, session, "[polianka action] #{summary} for #{names} was approved but not run: #{why}.")
     st
@@ -40,7 +71,9 @@ defmodule Polianka.Actions.Runs do
   end
 
   defp next_queued(st, name) do
-    if live_run(st, name), do: nil, else: Enum.find(st.queued, &(&1["name"] == name and not (st.held and &1["behind"] == @hold_id)))
+    if live_run(st, name),
+      do: nil,
+      else: Enum.find(st.queued, &(&1["name"] == name and not (st.held and &1["behind"] == @hold_id)))
   end
 
   defp run_queued(st, q) do
@@ -49,11 +82,20 @@ defmodule Polianka.Actions.Runs do
     w = who(st, q["session"])
 
     cond do
-      decl == nil -> fail.("the declaration is gone or invalid in .pi/hub.json")
-      Decl.decl_hash(decl) != q["decl_hash"] -> fail.("its declaration changed after it was approved")
-      w == nil and q["session"] != st.root_sid -> fail.("its requester is gone")
-      not Decl.mode_allowed?(decl, (w || %{mode: q["mode"]}).mode) -> fail.("it is not available to #{(w && w.mode) || "this session"} any more")
-      true -> start_queued(st, q, decl, fail)
+      decl == nil ->
+        fail.("the declaration is gone or invalid in .pi/hub.json")
+
+      Decl.decl_hash(decl) != q["decl_hash"] ->
+        fail.("its declaration changed after it was approved")
+
+      w == nil and q["session"] != st.root_sid ->
+        fail.("its requester is gone")
+
+      not Decl.mode_allowed?(decl, (w || %{mode: q["mode"]}).mode) ->
+        fail.("it is not available to #{(w && w.mode) || "this session"} any more")
+
+      true ->
+        start_queued(st, q, decl, fail)
     end
   end
 
@@ -66,7 +108,16 @@ defmodule Polianka.Actions.Runs do
         {run, st} = start(st, q["session"], decl, values, "#{q["how"]}, queued", q["ask"], q["requesters"])
         rs = run["requesters"]
         who_all = Enum.map_join(rs, ", ", & &1["name"])
-        for r <- rs, do: note(st, r["sid"], "[polianka action] #{run["summary"]} started (#{run["id"]}#{if length(rs) > 1, do: "; requested by #{who_all}"}). You'll get one message when it ends.", false)
+
+        for r <- rs,
+            do:
+              note(
+                st,
+                r["sid"],
+                "[polianka action] #{run["summary"]} started (#{run["id"]}#{if length(rs) > 1, do: "; requested by #{who_all}"}). You'll get one message when it ends.",
+                false
+              )
+
         st
     end
   end
@@ -76,27 +127,76 @@ defmodule Polianka.Actions.Runs do
     id = new_id("act")
     log = Path.join([st.dev_dir, "actions", "#{id}.log"])
 
-    run = %{"id" => id, "name" => decl.name, "args" => values, "summary" => Decl.summary_of(decl, values), "session" => sid, "session_name" => w.name,
-            "mode" => w.mode, "ask" => ask, "how" => how, "state" => "running", "started_at" => iso(st), "ended_at" => nil, "outcome" => nil,
-            "line" => nil, "log" => log, "intent" => nil, "post" => nil, "requesters" => reqs || [%{"sid" => sid, "name" => w.name, "ask" => ask}]}
+    run = %{
+      "id" => id,
+      "name" => decl.name,
+      "args" => values,
+      "summary" => Decl.summary_of(decl, values),
+      "session" => sid,
+      "session_name" => w.name,
+      "mode" => w.mode,
+      "ask" => ask,
+      "how" => how,
+      "state" => "running",
+      "started_at" => iso(st),
+      "ended_at" => nil,
+      "outcome" => nil,
+      "line" => nil,
+      "log" => log,
+      "intent" => nil,
+      "post" => nil,
+      "requesters" => reqs || [%{"sid" => sid, "name" => w.name, "ask" => ask}]
+    }
 
     # intent first, then the persisted "running" record: a restart from here on reports instead of re-running
     cmd = Enum.join(Decl.build_argv(decl.run, values), " ")
     intent = "int_" <> id
 
-    details = %{"summary" => "action #{run["summary"]}", "cmd" => cmd, "expected_effect" => decl.description || "action #{decl.name}", "outputs" => [log],
-                "action" => decl.name, "args" => values, "ask" => ask, "cmd_hash" => cmd_hash(cmd)}
+    details = %{
+      "summary" => "action #{run["summary"]}",
+      "cmd" => cmd,
+      "expected_effect" => decl.description || "action #{decl.name}",
+      "outputs" => [log],
+      "action" => decl.name,
+      "args" => values,
+      "ask" => ask,
+      "cmd_hash" => cmd_hash(cmd)
+    }
 
-    emit(st, "intent.recorded", sid, %{"id" => intent, "node" => sid, "ts" => iso(st), "action" => "custom", "auto" => false, "details" => details}, "action #{run["summary"]}")
+    emit(
+      st,
+      "intent.recorded",
+      sid,
+      %{"id" => intent, "node" => sid, "ts" => iso(st), "action" => "custom", "auto" => false, "details" => details},
+      "action #{run["summary"]}"
+    )
+
     run = Map.put(run, "intent", intent)
     st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save_sync()
 
-    header = "# #{run["summary"]} · requested by #{run["session_name"]} (#{run["mode"]}) · approved: #{how} · #{run["started_at"]}"
+    header =
+      "# #{run["summary"]} · requested by #{run["session_name"]} (#{run["mode"]}) · approved: #{how} · #{run["started_at"]}"
+
     me = self()
     d = st.deps
     cwd = Path.expand(decl.cwd, st.repo)
 
-    pid = spawn_link(Polianka.Actions.Job, :run, [me, id, decl, values, %{log: log, header: header, cwd: cwd, env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}], exec: d.exec, sleep: d.sleep, now: d.now_ms}])
+    pid =
+      spawn_link(Polianka.Actions.Job, :run, [
+        me,
+        id,
+        decl,
+        values,
+        %{
+          log: log,
+          header: header,
+          cwd: cwd,
+          env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}],
+          exec: d.exec,
+          sleep: d.sleep,
+          now: d.now_ms
+        }
+      ])
 
     mref = Process.monitor(pid)
 
@@ -111,7 +211,12 @@ defmodule Polianka.Actions.Runs do
     call(st, :post, [%{"takeaway" => trunc(line, 200), "level" => "milestone", "attachments" => att}, r["session"]])
 
     for q <- requesters(r),
-        do: note(st, q["sid"], "[polianka action] #{line}. Check the state by hand (log: #{rel(st, r["log"])}) before re-running.")
+        do:
+          note(
+            st,
+            q["sid"],
+            "[polianka action] #{line}. Check the state by hand (log: #{rel(st, r["log"])}) before re-running."
+          )
 
     put_run(st, r)
   end
@@ -119,7 +224,10 @@ defmodule Polianka.Actions.Runs do
   def release_held(%{held: true} = st), do: st
 
   def release_held(st) do
-    st.queued |> Enum.filter(&(&1["behind"] == @hold_id)) |> Enum.map(& &1["name"]) |> Enum.uniq()
+    st.queued
+    |> Enum.filter(&(&1["behind"] == @hold_id))
+    |> Enum.map(& &1["name"])
+    |> Enum.uniq()
     |> Enum.reduce(st, &drain(&2, &1))
   end
 
@@ -130,10 +238,26 @@ defmodule Polianka.Actions.Runs do
     restart_note(run, decl, res)
     emit(st, "intent.completed", run["session"], intent_end(run["intent"], if(res.ok, do: "ok", else: "failed")), line)
 
-    post = call(st, :post, [%{"takeaway" => trunc(line, 200), "level" => "milestone", "text" => "#{steps_text(res)}\n\nrequested by #{run["session_name"]}",
-                              "attachments" => [%{"path" => run["log"], "caption" => "log #{id}"}]}, run["session"]])
+    post =
+      call(st, :post, [
+        %{
+          "takeaway" => trunc(line, 200),
+          "level" => "milestone",
+          "text" => "#{steps_text(res)}\n\nrequested by #{run["session_name"]}",
+          "attachments" => [%{"path" => run["log"], "caption" => "log #{id}"}]
+        },
+        run["session"]
+      ])
 
-    run = Map.merge(run, %{"state" => "done", "ended_at" => iso(st), "outcome" => res.outcome, "line" => line, "post" => post})
+    run =
+      Map.merge(run, %{
+        "state" => "done",
+        "ended_at" => iso(st),
+        "outcome" => res.outcome,
+        "line" => line,
+        "post" => post
+      })
+
     st = %{put_run(st, run) | live: Map.delete(st.live, decl.name)} |> save()
     report(st, run, line, post, res)
 
@@ -151,7 +275,10 @@ defmodule Polianka.Actions.Runs do
         append_log(run["log"], "# session hosts restart once, with the root relaunch (each daemon swaps when idle)")
 
       res.ok and decl.restart_hosts != "none" ->
-        append_log(run["log"], "# restart_hosts=#{decl.restart_hosts}: session daemons swap to the new binary when idle")
+        append_log(
+          run["log"],
+          "# restart_hosts=#{decl.restart_hosts}: session daemons swap to the new binary when idle"
+        )
 
       true ->
         :ok
@@ -174,12 +301,19 @@ defmodule Polianka.Actions.Runs do
 
   # tells every requester (and the manager) how the run ended
   defp report(st, run, line, post, res) do
-    text = "[polianka action] #{line}#{if post, do: " (post #{post})"}. Log: #{rel(st, run["log"])}.#{if !res.ok, do: " Don't re-run it blindly: read the log and decide, or tell Lili."}#{log_tail(run, res)}"
+    text =
+      "[polianka action] #{line}#{if post, do: " (post #{post})"}. Log: #{rel(st, run["log"])}.#{if !res.ok, do: " Don't re-run it blindly: read the log and decide, or tell Lili."}#{log_tail(run, res)}"
+
     reqs = requesters(run)
     for r <- reqs, do: note(st, r["sid"], text)
 
     unless Enum.any?(reqs, &(&1["sid"] == st.root_sid)),
-      do: manager_line(st, run["session"], "[polianka action] #{line} (requested by #{Enum.map_join(reqs, ", ", & &1["name"])}#{if post, do: "; post #{post}"}).")
+      do:
+        manager_line(
+          st,
+          run["session"],
+          "[polianka action] #{line} (requested by #{Enum.map_join(reqs, ", ", & &1["name"])}#{if post, do: "; post #{post}"})."
+        )
   end
 
   # ------------------------------------------------------------------ handle_info bodies
@@ -212,7 +346,9 @@ defmodule Polianka.Actions.Runs do
     else
       case read_result(r) do
         {:done, res} ->
-          decl = read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
+          decl =
+            read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
+
           append_out(r)
           finish(st, id, decl, res)
 
@@ -247,10 +383,22 @@ defmodule Polianka.Actions.Runs do
           ok = m["ok"] == true
           ms = if is_integer(m["ms"]), do: m["ms"], else: 0
           step = %{step: "restart", ok: ok, ms: ms, note: m["line"] || "finished after the node restart"}
-          {:done, %{ok: ok, outcome: if(ok, do: "ok", else: "failed"), failed_at: if(ok, do: nil, else: "run"), steps: [step], previous_ref: nil, ms: ms}}
 
-        %{"state" => _} -> :pending
-        _ -> nil
+          {:done,
+           %{
+             ok: ok,
+             outcome: if(ok, do: "ok", else: "failed"),
+             failed_at: if(ok, do: nil, else: "run"),
+             steps: [step],
+             previous_ref: nil,
+             ms: ms
+           }}
+
+        %{"state" => _} ->
+          :pending
+
+        _ ->
+          nil
       end
     else
       _ -> nil

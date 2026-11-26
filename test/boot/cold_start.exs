@@ -23,7 +23,12 @@ loaders =
     spawn(fn ->
       Stream.repeatedly(fn ->
         try do
-          Polianka.EventStore.Reader.q(Polianka.EventStore, "SELECT count(*), sum(length(payload)) FROM events WHERE rowid % ?1 = 0 OR payload LIKE '%zz#{i}qq%'", [i + 2], 30_000)
+          Polianka.EventStore.Reader.q(
+            Polianka.EventStore,
+            "SELECT count(*), sum(length(payload)) FROM events WHERE rowid % ?1 = 0 OR payload LIKE '%zz#{i}qq%'",
+            [i + 2],
+            30_000
+          )
         catch
           _, _ -> Process.sleep(5)
         end
@@ -42,7 +47,14 @@ store = ms.()
 tid =
   System.get_env("CS_TOPIC") ||
     (
-      {:ok, [[t]]} = Polianka.EventStore.Reader.q(Polianka.EventStore, "SELECT topic FROM events ORDER BY rowid DESC LIMIT 1", [], 60_000)
+      {:ok, [[t]]} =
+        Polianka.EventStore.Reader.q(
+          Polianka.EventStore,
+          "SELECT topic FROM events ORDER BY rowid DESC LIMIT 1",
+          [],
+          60_000
+        )
+
       t
     )
 
@@ -59,12 +71,31 @@ end
 # a user with the topic's tab open reloads it as soon as the socket is back
 page = Task.async(fn -> poll.(poll, fn -> match?({:ok, _}, PoliankaWeb.Read.topic(tid, timeout: 5_000)) end) end)
 list = Task.async(fn -> poll.(poll, fn -> match?({:ok, [_ | _]}, PoliankaWeb.Read.topics(timeout: 5_000)) end) end)
-th = Task.async(fn -> poll.(poll, fn -> (try do Polianka.Core.Indexes.ready?() catch _, _ -> false end) end) end)
-warm = Task.async(fn -> poll.(poll, fn -> match?(%{finished_at: f} when f != nil, Polianka.Topic.Warmer.state()) end) end)
+
+th =
+  Task.async(fn ->
+    poll.(poll, fn ->
+      try do
+        Polianka.Core.Indexes.ready?()
+      catch
+        _, _ -> false
+      end
+    end)
+  end)
+
+warm =
+  Task.async(fn -> poll.(poll, fn -> match?(%{finished_at: f} when f != nil, Polianka.Topic.Warmer.state()) end) end)
 
 [page, list, th, warm] = Task.await_many([page, list, th, warm], :infinity)
 Enum.each(loaders, &Process.exit(&1, :kill))
-lr = try do Polianka.Core.Indexes.ready?() catch _, _ -> nil end
+
+lr =
+  try do
+    Polianka.Core.Indexes.ready?()
+  catch
+    _, _ -> nil
+  end
+
 ws = Polianka.Topic.Warmer.state()
 
 IO.puts(

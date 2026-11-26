@@ -14,9 +14,17 @@ defmodule Polianka.Session.Server.ToolSetup do
   @tool_budget_ms 9_000
   # The model as the picker and TS rows name it ("anthropic/claude-sonnet-5-5"): jcode's model_info
   # carries the provider's display name ("Claude"), so map it to the provider key.
-  @provider_keys %{"claude" => "anthropic", "anthropic" => "anthropic", "claude-oauth" => "anthropic",
-                   "openai" => "openai", "chatgpt" => "openai", "deepseek" => "deepseek", "gemini" => "google",
-                   "google" => "google", "openrouter" => "openrouter"}
+  @provider_keys %{
+    "claude" => "anthropic",
+    "anthropic" => "anthropic",
+    "claude-oauth" => "anthropic",
+    "openai" => "openai",
+    "chatgpt" => "openai",
+    "deepseek" => "deepseek",
+    "gemini" => "google",
+    "google" => "google",
+    "openrouter" => "openrouter"
+  }
 
   def present?(nil), do: false
   def present?(""), do: false
@@ -45,7 +53,9 @@ defmodule Polianka.Session.Server.ToolSetup do
     case policy[:system_prompt_append] do
       p when is_binary(p) and p != "" ->
         String.slice(String.trim("You run under polianka-elixir.\n\n" <> String.replace(p, <<0>>, "")), 0, 60_000)
-      _ -> "You run under polianka-elixir."
+
+      _ ->
+        "You run under polianka-elixir."
     end
   end
 
@@ -66,10 +76,17 @@ defmodule Polianka.Session.Server.ToolSetup do
 
   def default_ctx(d) do
     id = d.id
-    Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
-      wt_root: Connect.topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4, on_landed: &Polianka.Edge.Runtime.HostDeps.landed/1,
-      actor: Map.get(d, :turn_actor), last_human: Map.get(d, :last_human), last_settled_at: Map.get(d, :last_settled_at),
-      wake: fn handle, r -> Server.send_message(id, wake_text(handle, r)) end)
+
+    Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role,
+      budget_ms: @tool_budget_ms,
+      wt_root: Connect.topic_folder(d.cwd),
+      emit: &Polianka.Edge.Runtime.HostDeps.emit/4,
+      on_landed: &Polianka.Edge.Runtime.HostDeps.landed/1,
+      actor: Map.get(d, :turn_actor),
+      last_human: Map.get(d, :last_human),
+      last_settled_at: Map.get(d, :last_settled_at),
+      wake: fn handle, r -> Server.send_message(id, wake_text(handle, r)) end
+    )
   end
 
   # what a finished async tool call tells the session: its output, or the real error (never an empty wake)

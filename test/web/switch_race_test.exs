@@ -51,6 +51,10 @@ defmodule PoliankaWeb.SwitchRaceTest do
     assert :binary.match(layout, ~s|Assets.url("stepfold.js")|) < :binary.match(layout, ~s|Assets.url("app.js")|)
     refute app =~ "var stepFold = window.plkStepFold"
     assert app =~ "function stepFold(el) { if (window.plkStepFold)"
-    assert "stepfold.js" in String.split(File.read!(Path.expand("../../lib/polianka_web/pwa_controller.ex", __DIR__)), ~r/[\s~w()]+/)
+
+    assert "stepfold.js" in String.split(
+             File.read!(Path.expand("../../lib/polianka_web/pwa_controller.ex", __DIR__)),
+             ~r/[\s~w()]+/
+           )
   end
 end

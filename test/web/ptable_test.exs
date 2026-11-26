@@ -32,7 +32,13 @@ defmodule PoliankaWeb.PtableTest do
 
     test "wide tables scroll horizontally, short rows are padded, long ones cut" do
       cols = Enum.map_join(1..30, " | ", &"col#{&1}")
-      h = Md.render("| #{cols} |\n|#{String.duplicate("---|", 30)}\n| 1 | 2 |\n" <> "| " <> Enum.map_join(1..40, " | ", & &1) <> " |")
+
+      h =
+        Md.render(
+          "| #{cols} |\n|#{String.duplicate("---|", 30)}\n| 1 | 2 |\n" <>
+            "| " <> Enum.map_join(1..40, " | ", & &1) <> " |"
+        )
+
       assert h =~ ~s(<div class="tscroll">)
       [_, body] = String.split(h, "<tbody>")
       [r1, r2 | _] = String.split(body, "</tr>")
@@ -62,10 +68,10 @@ defmodule PoliankaWeb.PtableTest do
       assert Ptable.fmt_number(0.000012345) == "1.234e-5" or Ptable.fmt_number(0.000012345) == "1.235e-5"
       assert Ptable.fmt_number(0.9123, ".1%") == "91.2%"
       assert Ptable.fmt_number(0.5, "%") == "50%"
-      assert Ptable.fmt_number(1234567.891, ",.2f") == "1,234,567.89"
+      assert Ptable.fmt_number(1_234_567.891, ",.2f") == "1,234,567.89"
       assert Ptable.fmt_number(-1234.5, ",d") == "-1,235" or Ptable.fmt_number(-1234.5, ",d") == "-1,234"
       assert Ptable.fmt_number(3.14159, ".2f") == "3.14"
-      assert Ptable.fmt_number(123456, ".2e") == "1.23e+5"
+      assert Ptable.fmt_number(123_456, ".2e") == "1.23e+5"
       assert Ptable.fmt_number(0.000123456, ".3g") == "0.000123"
       assert Ptable.fmt_number(7.6, "d") == "8"
     end
@@ -100,7 +106,13 @@ defmodule PoliankaWeb.PtableTest do
       assert acc["arrow"] == "↑" and lat["arrow"] == "↓" and par["arrow"] == nil
       assert lat["unit"] == "ms"
       texts = Enum.map(v.rows, fn r -> Enum.map(r, & &1.text) end)
-      assert texts == [["base", "81.2%", "1,520.3", "110"], ["large", "87.4%", "3,010.5", "340"], ["tiny", "70.1%", "450.0", "14"]]
+
+      assert texts == [
+               ["base", "81.2%", "1,520.3", "110"],
+               ["large", "87.4%", "3,010.5", "340"],
+               ["tiny", "70.1%", "450.0", "14"]
+             ]
+
       bests = for {r, i} <- Enum.with_index(v.rows), {c, j} <- Enum.with_index(r), c.best, do: {i, j}
       assert bests == [{1, 1}, {2, 2}]
     end
@@ -117,7 +129,13 @@ defmodule PoliankaWeb.PtableTest do
     end
 
     test "highlight false, single values and map rows" do
-      v = Ptable.view(%{"columns" => [%{"name" => "a", "better" => "higher"}], "rows" => [[1], [2]], "highlight" => false})
+      v =
+        Ptable.view(%{
+          "columns" => [%{"name" => "a", "better" => "higher"}],
+          "rows" => [[1], [2]],
+          "highlight" => false
+        })
+
       refute Enum.any?(List.flatten(v.rows), & &1.best)
       v = Ptable.view(%{"columns" => [%{"name" => "a", "better" => "higher"}], "rows" => [[1]]})
       refute Enum.any?(List.flatten(v.rows), & &1.best)
@@ -136,7 +154,13 @@ defmodule PoliankaWeb.PtableTest do
     end
 
     test "attachment views: inline meta.table, remote csv" do
-      a = %{"kind" => "table", "blob" => "sha256:" <> String.duplicate("a", 64), "caption" => "cap", "meta" => %{"table" => @spec_t}}
+      a = %{
+        "kind" => "table",
+        "blob" => "sha256:" <> String.duplicate("a", 64),
+        "caption" => "cap",
+        "meta" => %{"table" => @spec_t}
+      }
+
       v = Ptable.attachment_view(a)
       assert v.local and v.sha == String.duplicate("a", 64)
       r = Ptable.attachment_view(%{"kind" => "file", "name" => "x.csv", "blob" => String.duplicate("b", 64)})

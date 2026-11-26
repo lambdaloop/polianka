@@ -17,7 +17,8 @@ defmodule Polianka.Edge.Commands.Model do
 
   @doc "The rpc body of a model or thinking-level command."
   @spec request(String.t(), map) :: map
-  def request(op, c), do: Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
+  def request(op, c),
+    do: Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
 
   @doc "Every op this family owns."
   @spec ops() :: [String.t()]
@@ -29,6 +30,9 @@ defmodule Polianka.Edge.Commands.Model do
 
   defp do_set_model(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Model.request(op, c)
-    Models.record_choice(st, c, r, fn st, r2 -> Answers.with_live(c, st, fn s -> Runtime.run(st, fn -> Rpc.rpc(st, s, r2) end) end) end)
+
+    Models.record_choice(st, c, r, fn st, r2 ->
+      Answers.with_live(c, st, fn s -> Runtime.run(st, fn -> Rpc.rpc(st, s, r2) end) end)
+    end)
   end
 end

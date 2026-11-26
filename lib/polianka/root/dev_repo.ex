@@ -21,10 +21,13 @@ defmodule Polianka.Root.DevRepo do
   @start "# >>> polianka managed (edit settings.dev_git.* instead) >>>"
   @stop "# <<< polianka managed <<<"
   @managed [
-    "# media & binary data (kept on disk, referenced by path from results/ and posts)"
-    | ~w(*.mp4 *.mov *.avi *.mkv *.webm *.gif *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.svgz *.npy *.npz *.h5 *.hdf5 *.zarr/ *.pt *.pth *.ckpt *.safetensors *.onnx *.parquet *.feather *.arrow *.pkl *.pickle *.mat *.nwb *.slp *.db *.sqlite *.zip *.tar *.tar.gz *.tgz *.7z __pycache__/ .ipynb_checkpoints/ .pixi/ .venv/ node_modules/ wandb/ lightning_logs/ mlruns/ outputs/**/checkpoints/ .polianka/ worktrees/ scratch/ treevee/*/.treevee/cache/)
-  ] ++ ["# live-written files: rewritten while `git add` hashes them, never history"
-        | ~w(*.log *.log.[0-9]* *.pid *.lock *-wal *-shm *.db-wal *.db-shm *.db-journal hub-data/ .pi/)]
+             "# media & binary data (kept on disk, referenced by path from results/ and posts)"
+             | ~w(*.mp4 *.mov *.avi *.mkv *.webm *.gif *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.svgz *.npy *.npz *.h5 *.hdf5 *.zarr/ *.pt *.pth *.ckpt *.safetensors *.onnx *.parquet *.feather *.arrow *.pkl *.pickle *.mat *.nwb *.slp *.db *.sqlite *.zip *.tar *.tar.gz *.tgz *.7z __pycache__/ .ipynb_checkpoints/ .pixi/ .venv/ node_modules/ wandb/ lightning_logs/ mlruns/ outputs/**/checkpoints/ .polianka/ worktrees/ scratch/ treevee/*/.treevee/cache/)
+           ] ++
+             [
+               "# live-written files: rewritten while `git add` hashes them, never history"
+               | ~w(*.log *.log.[0-9]* *.pid *.lock *-wal *-shm *.db-wal *.db-shm *.db-journal hub-data/ .pi/)
+             ]
   @max_file 5 * 1024 * 1024
 
   defp git(dir, args) do
@@ -37,6 +40,7 @@ defmodule Polianka.Root.DevRepo do
   def init_repo(repo, host \\ "host") do
     dev = Path.join(repo, "dev")
     File.mkdir_p!(dev)
+
     note =
       if File.exists?(Path.join(repo, ".git")) and elem(git(repo, ["check-ignore", "-q", "dev/"]), 1) != 0 do
         {gd, 0} = git(repo, ["rev-parse", "--absolute-git-dir"])
@@ -45,36 +49,61 @@ defmodule Polianka.Root.DevRepo do
         Polianka.Persist.append!(ex, "\n# polianka: the dev/ repo\n/dev/\n")
         "dev/ was not ignored by the outer repo; added it to .git/info/exclude (consider adding dev/ to .gitignore)"
       end
+
     write_gitignore(dev)
+
     unless File.exists?(Path.join(dev, ".git")) do
       git(dev, ["init", "-q", "-b", "main"])
       Polianka.Persist.write_plain!(Path.join(dev, ".gitattributes"), "*.jsonl merge=union\n")
-      for {k, v} <- [{"user.name", "polianka"}, {"user.email", "polianka@#{host}.local"}, {"commit.gpgsign", "false"}, {"gc.auto", "0"}], do: git(dev, ["config", k, v])
+
+      for {k, v} <- [
+            {"user.name", "polianka"},
+            {"user.email", "polianka@#{host}.local"},
+            {"commit.gpgsign", "false"},
+            {"gc.auto", "0"}
+          ],
+          do: git(dev, ["config", k, v])
+
       size_cap(dev)
       git(dev, ["add", "-A"])
       git(dev, ["commit", "-q", "--no-verify", "--allow-empty", "-m", "polianka: init dev repo"])
     end
+
     note
   end
 
   defp write_gitignore(dev) do
     f = Path.join(dev, ".gitignore")
     block = Enum.join([@start | @managed] ++ [@stop], "\n")
-    cur = case File.read(f) do {:ok, b} -> b; _ -> "" end
+
+    cur =
+      case File.read(f) do
+        {:ok, b} -> b
+        _ -> ""
+      end
+
     next =
       case {:binary.match(cur, @start), :binary.match(cur, @stop)} do
-        {{i, _}, {j, l}} when j > i -> binary_part(cur, 0, i) <> block <> binary_part(cur, j + l, byte_size(cur) - j - l)
-        _ -> (if cur == "", do: "", else: String.trim_trailing(cur, "\n") <> "\n") <> block <> "\n"
+        {{i, _}, {j, l}} when j > i ->
+          binary_part(cur, 0, i) <> block <> binary_part(cur, j + l, byte_size(cur) - j - l)
+
+        _ ->
+          if(cur == "", do: "", else: String.trim_trailing(cur, "\n") <> "\n") <> block <> "\n"
       end
+
     if next != cur, do: Polianka.Persist.write_plain!(f, next)
   end
 
   defp size_cap(dev) do
     {st, _} = git(dev, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
     ex = Path.join([dev, ".git", "info", "exclude"])
-    for rec <- String.split(st, "\0"), byte_size(rec) >= 4, rel = binary_part(rec, 3, byte_size(rec) - 3),
+
+    for rec <- String.split(st, "\0"),
+        byte_size(rec) >= 4,
+        rel = binary_part(rec, 3, byte_size(rec) - 3),
         not String.starts_with?(rel, ["worktrees/", "scratch/"]),
-        {:ok, %{type: :regular, size: n}} <- [File.stat(Path.join(dev, rel))], n > @max_file do
+        {:ok, %{type: :regular, size: n}} <- [File.stat(Path.join(dev, rel))],
+        n > @max_file do
       File.mkdir_p!(Path.dirname(ex))
       Polianka.Persist.append!(ex, "# polianka size-cap\n/#{rel}\n")
       git(dev, ["rm", "-q", "--cached", "--", rel])
@@ -88,21 +117,49 @@ defmodule Polianka.Root.DevRepo do
     if not File.exists?(Path.join(dev, ".git")), do: init_repo(repo)
     excluded = size_cap(dev)
     {add_out, add_rc} = git(dev, ["add", "-A"])
+
     case git(dev, ["diff", "--cached", "--numstat"]) do
-      {"", 0} when add_rc != 0 -> {:error, {:add, String.trim(add_out)}}
-      {"", 0} -> :clean
+      {"", 0} when add_rc != 0 ->
+        {:error, {:add, String.trim(add_out)}}
+
+      {"", 0} ->
+        :clean
+
       {num, 0} ->
         rows = num |> String.split("\n", trim: true) |> Enum.map(&String.split(&1, "\t"))
-        bytes = Enum.reduce(rows, 0, fn [_, _, p | _], acc -> acc + case File.stat(Path.join(dev, p)) do {:ok, s} -> s.size; _ -> 0 end end)
+
+        bytes =
+          Enum.reduce(rows, 0, fn [_, _, p | _], acc ->
+            acc +
+              case File.stat(Path.join(dev, p)) do
+                {:ok, s} -> s.size
+                _ -> 0
+              end
+          end)
+
         msg = "polianka: #{reason}" <> if(nodes != [], do: " (#{Enum.join(nodes, ", ")})", else: "")
+
         case git(dev, ["commit", "-q", "--no-verify", "-m", msg]) do
           {_, 0} ->
             {sha, _} = git(dev, ["rev-parse", "HEAD"])
-            {:ok, %{"sha" => String.trim(sha), "files" => length(rows), "bytes" => bytes, "excluded" => excluded, "reason" => reason,
-                    "message" => msg, "nodes" => nodes}}
-          {out, _} -> {:error, String.slice(String.trim(out), 0, 300)}
+
+            {:ok,
+             %{
+               "sha" => String.trim(sha),
+               "files" => length(rows),
+               "bytes" => bytes,
+               "excluded" => excluded,
+               "reason" => reason,
+               "message" => msg,
+               "nodes" => nodes
+             }}
+
+          {out, _} ->
+            {:error, String.slice(String.trim(out), 0, 300)}
         end
-      {out, _} -> {:error, String.slice(String.trim(out), 0, 300)}
+
+      {out, _} ->
+        {:error, String.slice(String.trim(out), 0, 300)}
     end
   end
 
@@ -111,6 +168,7 @@ defmodule Polianka.Root.DevRepo do
   @doc "Mark dev/ dirty: a debounced commit follows. Starts the repo's debouncer on first use."
   def touch(repo, reason, node, on_commit, opts \\ []) do
     name = {:global, {__MODULE__, Path.expand(repo)}}
+
     pid =
       case GenServer.whereis(name) do
         nil ->
@@ -118,8 +176,11 @@ defmodule Polianka.Root.DevRepo do
             {:ok, p} -> p
             {:error, {:already_started, p}} -> p
           end
-        p -> p
+
+        p ->
+          p
       end
+
     GenServer.cast(pid, {:touch, reason, node, on_commit})
     pid
   end
@@ -129,8 +190,12 @@ defmodule Polianka.Root.DevRepo do
 
   @impl true
   def init({repo, opts}) do
-    {:ok, %State{repo: repo, debounce: opts[:debounce_ms] || String.to_integer(System.get_env("POLIANKA_DEV_COMMIT_DEBOUNCE_MS", "20000")),
-                 max_delay: opts[:max_delay_ms] || 300_000}}
+    {:ok,
+     %State{
+       repo: repo,
+       debounce: opts[:debounce_ms] || String.to_integer(System.get_env("POLIANKA_DEV_COMMIT_DEBOUNCE_MS", "20000")),
+       max_delay: opts[:max_delay_ms] || 300_000
+     }}
   end
 
   @impl true
@@ -163,6 +228,7 @@ defmodule Polianka.Root.DevRepo do
   defp do_flush(%{pending: p} = st) do
     if st.timer, do: Process.cancel_timer(st.timer)
     r = if File.dir?(Path.join(st.repo, "dev")), do: safe_commit(st.repo, p), else: :gone
+
     case r do
       {:ok, res} -> p.cb && p.cb.(res)
       :clean -> :ok

@@ -12,7 +12,7 @@ defmodule PoliankaWeb.Read.Nodes do
   # ------------------------------------------------------------------ nodes
 
   @doc "Session row of `nid` (model, thinking, status, cost_usd, mode, parent, topic, ...)."
-  @spec node(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(PoliankaWeb.Read.row)
+  @spec node(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result(PoliankaWeb.Read.row())
   def node(nid, opts \\ []) do
     t = Read.timeout(opts)
 
@@ -27,7 +27,8 @@ defmodule PoliankaWeb.Read.Nodes do
   `limit:` (default 100, max 500). Returns `%{entries: [entry], cursor: ord_of_oldest | nil}`; `cursor` is nil
   when there is nothing older. Entry: `%{"node", "entry_id", "ord", "ts", "kind", "role", "body"}`.
   """
-  @spec transcript(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(%{entries: [PoliankaWeb.Read.entry], cursor: number | nil})
+  @spec transcript(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) ::
+          PoliankaWeb.Read.result(%{entries: [PoliankaWeb.Read.entry()], cursor: number | nil})
   def transcript(nid, opts \\ []) do
     t = Read.timeout(opts)
     limit = opts |> Keyword.get(:limit, 100) |> max(1) |> min(500)
@@ -44,7 +45,10 @@ defmodule PoliankaWeb.Read.Nodes do
 
     with {:ok, rows} <- Read.q(sql, params, t) do
       more = length(rows) > limit
-      entries = rows |> Enum.take(limit) |> Enum.map(fn [d] -> d |> JSON.decode!() |> clean_entry() end) |> Enum.reverse()
+
+      entries =
+        rows |> Enum.take(limit) |> Enum.map(fn [d] -> d |> JSON.decode!() |> clean_entry() end) |> Enum.reverse()
+
       cursor = if more and entries != [], do: hd(entries)["ord"], else: nil
       {ext_results, ext_calls} = outside_pairs(nid, entries, t)
       {:ok, %{entries: entries, cursor: cursor, ext_results: ext_results, ext_calls: ext_calls}}
@@ -57,7 +61,8 @@ defmodule PoliankaWeb.Read.Nodes do
   after the page, `[call_id]` of the page's results whose call is stored before it`}`. The page folds a result
   into its call row by call id, so a pair stays together however the window falls (TS 809fca4).
   """
-  @spec outside_pairs(PoliankaWeb.Read.nid, [PoliankaWeb.Read.entry], timeout) :: {%{optional(String.t()) => PoliankaWeb.Read.entry}, [String.t()]}
+  @spec outside_pairs(PoliankaWeb.Read.nid(), [PoliankaWeb.Read.entry()], timeout) ::
+          {%{optional(String.t()) => PoliankaWeb.Read.entry()}, [String.t()]}
   def outside_pairs(_nid, [], _t), do: {%{}, []}
 
   def outside_pairs(nid, entries, t) do
@@ -77,6 +82,7 @@ defmodule PoliankaWeb.Read.Nodes do
         |> Enum.chunk_every(200)
         |> Enum.flat_map(fn part ->
           ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 4}")
+
           sql =
             "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = ?2 " <>
               "AND json_extract(data, '$.ord') #{cmp_sql(cmp)} AND json_extract(data, '$.body.tool.call_id') IN (#{ph}) " <>
@@ -93,7 +99,11 @@ defmodule PoliankaWeb.Read.Nodes do
         look.("tool_result", MapSet.difference(calls, results), hi, hi + @pair_span, :after)
         |> Map.new(&{cid.(&1), &1})
 
-      ext_calls = look.("tool_call", MapSet.difference(results, calls), lo - @pair_span, lo, :before) |> Enum.map(cid) |> Enum.uniq()
+      ext_calls =
+        look.("tool_call", MapSet.difference(results, calls), lo - @pair_span, lo, :before)
+        |> Enum.map(cid)
+        |> Enum.uniq()
+
       {ext_res, ext_calls}
     end
   end
@@ -102,13 +112,16 @@ defmodule PoliankaWeb.Read.Nodes do
   defp cmp_sql(:before), do: ">= ?3 AND json_extract(data, '$.ord') < ?4"
 
   @doc "Open asks addressed by `nid` (oldest first)."
-  @spec open_asks(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec open_asks(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def open_asks(nid, opts \\ []) do
     t = Read.timeout(opts)
 
     with {:ok, tid} <- Topics.topic_of(nid, t),
          {:ok, asks} <- Read.rows(tid, "asks", t) do
-      {:ok, asks |> Enum.filter(&(&1["status"] == "open" and (&1["node"] == nid or &1["session"] == nid))) |> Read.by_created()}
+      {:ok,
+       asks
+       |> Enum.filter(&(&1["status"] == "open" and (&1["node"] == nid or &1["session"] == nid)))
+       |> Read.by_created()}
     end
   end
 
@@ -117,7 +130,7 @@ defmodule PoliankaWeb.Read.Nodes do
   Opts: `status` (a list, `["all"]` for every status) and `ids` (command or idem_keys, so a pending
   message is found in any status: an accepted one leaves the queue at once).
   """
-  @spec commands(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec commands(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def commands(nid, opts \\ []) do
     t = Read.timeout(opts)
     q = %{"node" => nid} |> put_query("status", opts[:status]) |> put_query("ids", opts[:ids])
@@ -134,11 +147,13 @@ defmodule PoliankaWeb.Read.Nodes do
   @doc "Marks a session seen up to its topic's newest event (hub row 82); `{:ok, %{\"prev\", \"seen\"}}`."
   def mark_seen(nid, opts \\ []) do
     t = Read.timeout(opts)
-    with {:ok, tid} <- Topics.topic_of(nid, t), do: Read.safe_call(fn -> Polianka.Topic.call(tid, {:mark_seen, nid}, t) end)
+
+    with {:ok, tid} <- Topics.topic_of(nid, t),
+         do: Read.safe_call(fn -> Polianka.Topic.call(tid, {:mark_seen, nid}, t) end)
   end
 
   @doc "Asks of a topic (all states, newest first). `state:` \"open\" to filter."
-  @spec asks(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  @spec asks(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def asks(tid, opts \\ []) do
     with {:ok, l} <- Topics.topic_table(tid, "asks", opts) do
       l = if s = opts[:state], do: Enum.filter(l, &(&1["status"] == s)), else: l
@@ -147,7 +162,7 @@ defmodule PoliankaWeb.Read.Nodes do
   end
 
   @doc "One ask by id within a known topic (`topic:` opt) or via its node (`node:` opt)."
-  @spec ask(String.t(), PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(PoliankaWeb.Read.row)
+  @spec ask(String.t(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result(PoliankaWeb.Read.row())
   def ask(aid, opts) do
     t = Read.timeout(opts)
 
@@ -167,7 +182,8 @@ defmodule PoliankaWeb.Read.Nodes do
   Topic feed: posts, newest first; each gets `"kind"` ("result" | "post"), `"claim"` and its result row under `"result"`.
   `before:` created_at cursor (exclusive), `limit:` (default 50). `%{items: [post row], cursor}`.
   """
-  @spec feed(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(%{items: [PoliankaWeb.Read.row], cursor: String.t() | nil})
+  @spec feed(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) ::
+          PoliankaWeb.Read.result(%{items: [PoliankaWeb.Read.row()], cursor: String.t() | nil})
   def feed(tid, opts \\ []) do
     t = Read.timeout(opts)
     limit = Keyword.get(opts, :limit, 50)
@@ -187,8 +203,13 @@ defmodule PoliankaWeb.Read.Nodes do
         |> Enum.take(limit)
         |> Enum.map(fn p ->
           r = by_id[p["result_id"]]
-          p |> Map.put("result", r) |> Map.put("kind", if(r, do: "result", else: "post")) |> Map.put("claim", r && r["claim"])
+
+          p
+          |> Map.put("result", r)
+          |> Map.put("kind", if(r, do: "result", else: "post"))
+          |> Map.put("claim", r && r["claim"])
         end)
+
       cursor = if length(items) > limit, do: List.last(page)["created_at"], else: nil
       {:ok, %{items: page, cursor: cursor}}
     end
@@ -198,7 +219,7 @@ defmodule PoliankaWeb.Read.Nodes do
   Artifacts of a topic (attachments of its posts/results), newest first:
   `[%{"name", "sha", "url" ("/blob/<sha>"), "mime", "kind", "bytes", "caption", "preview_sha", "post", "result_id", "node", "created_at"}]`.
   """
-  @spec media(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([map])
+  @spec media(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([map])
   def media(tid, opts \\ []) do
     t = Read.timeout(opts)
 
@@ -209,10 +230,20 @@ defmodule PoliankaWeb.Read.Nodes do
         for a <- atts, p = by_post[a["post"]], is_binary(a["blob"]) do
           meta = a["meta"] || %{}
 
-          %{"name" => meta["name"] || a["caption"] || (a["local_path"] && Path.basename(a["local_path"])) || a["blob"],
-            "sha" => a["blob"], "url" => "/blob/" <> a["blob"], "mime" => a["mime"], "kind" => a["kind"],
-            "bytes" => a["bytes"], "caption" => a["caption"], "preview_sha" => a["preview_blob"], "post" => a["post"],
-            "result_id" => p["result_id"], "node" => p["node"], "created_at" => p["created_at"]}
+          %{
+            "name" => meta["name"] || a["caption"] || (a["local_path"] && Path.basename(a["local_path"])) || a["blob"],
+            "sha" => a["blob"],
+            "url" => "/blob/" <> a["blob"],
+            "mime" => a["mime"],
+            "kind" => a["kind"],
+            "bytes" => a["bytes"],
+            "caption" => a["caption"],
+            "preview_sha" => a["preview_blob"],
+            "post" => a["post"],
+            "result_id" => p["result_id"],
+            "node" => p["node"],
+            "created_at" => p["created_at"]
+          }
         end
 
       {:ok, Enum.sort_by(items, &(&1["created_at"] || ""), :desc)}
@@ -226,9 +257,17 @@ defmodule PoliankaWeb.Read.Nodes do
 
     if a["status"] == "answered" do
       case a["body"] do
-        b when is_binary(b) and byte_size(b) > @ask_body_max -> Map.put(a, "body", String.slice(b, 0, @ask_body_max) <> "…")
-        %{} = b -> Map.new(a, fn {"body", _} -> {"body", Map.new(b, fn {k, v} -> {k, cut(v)} end)}; kv -> kv end)
-        _ -> a
+        b when is_binary(b) and byte_size(b) > @ask_body_max ->
+          Map.put(a, "body", String.slice(b, 0, @ask_body_max) <> "…")
+
+        %{} = b ->
+          Map.new(a, fn
+            {"body", _} -> {"body", Map.new(b, fn {k, v} -> {k, cut(v)} end)}
+            kv -> kv
+          end)
+
+        _ ->
+          a
       end
     else
       a
@@ -244,10 +283,12 @@ defmodule PoliankaWeb.Read.Nodes do
   # jcode's model-facing `[context-ref: m…]` labels never reach the page (older entries were stored with them)
   def clean_entry(%{} = e) do
     e = if is_binary(e["text"]), do: Map.update!(e, "text", &Polianka.ContextRef.strip/1), else: e
+
     case e["body"] do
       %{"text" => t} = b when is_binary(t) -> Map.put(e, "body", Map.put(b, "text", Polianka.ContextRef.strip(t)))
       _ -> e
     end
   end
+
   def clean_entry(e), do: e
 end

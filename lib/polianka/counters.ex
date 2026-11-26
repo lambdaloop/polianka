@@ -38,12 +38,18 @@ defmodule Polianka.Counters do
     now = System.os_time(:second)
     key = {kind, site}
     tab = table()
+
     {total, recent} =
       case :ets.lookup(tab, key) do
         [{_, total, _last, recent}] -> {total, recent}
         _ -> {0, []}
       end
-    :ets.insert(tab, {key, total + 1, inspect(meta[:reason], limit: 8, printable_limit: 120), Enum.take([now | recent], @keep)})
+
+    :ets.insert(
+      tab,
+      {key, total + 1, inspect(meta[:reason], limit: 8, printable_limit: 120), Enum.take([now | recent], @keep)}
+    )
+
     :ok
   end
 
@@ -69,7 +75,11 @@ defmodule Polianka.Counters do
   @doc "Hub alert lines: one per site with more than `threshold/0` events in `window_s/0`."
   def warnings(now \\ System.os_time(:second)) do
     for {{kind, site}, v} <- all(now), v.recent > threshold() do
-      %{topic: nil, warning: "#{v.recent} #{kind}s at #{site} in the last #{div(window_s(), 60)} min (last: #{v.last}). Silent fallbacks are piling up."}
+      %{
+        topic: nil,
+        warning:
+          "#{v.recent} #{kind}s at #{site} in the last #{div(window_s(), 60)} min (last: #{v.last}). Silent fallbacks are piling up."
+      }
     end
     |> Enum.sort_by(& &1.warning)
   end
@@ -91,22 +101,29 @@ defmodule Polianka.Counters do
     case :ets.whereis(@tab) do
       :undefined ->
         me = self()
-        pid = spawn(fn ->
-          try do
-            :ets.new(@tab, [:named_table, :public, :set])
-          rescue
-            ArgumentError -> :ok
-          end
-          send(me, {@tab, :ready})
-          Process.sleep(:infinity)
-        end)
+
+        pid =
+          spawn(fn ->
+            try do
+              :ets.new(@tab, [:named_table, :public, :set])
+            rescue
+              ArgumentError -> :ok
+            end
+
+            send(me, {@tab, :ready})
+            Process.sleep(:infinity)
+          end)
+
         receive do
           {@tab, :ready} -> :ok
         after
           1000 -> Process.exit(pid, :kill)
         end
+
         @tab
-      _ -> @tab
+
+      _ ->
+        @tab
     end
   end
 end

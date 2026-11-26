@@ -42,6 +42,7 @@ defmodule Polianka.HarnessParityTest do
 
   test "requests are ApiRequest variants with known fields" do
     variants = parse_enum(File.read!(Path.join(@api, "requests.rs")), "ApiRequest")
+
     for {req, fields} <- @requests do
       assert Map.has_key?(variants, req), "ApiRequest has no #{req}"
       missing = fields -- variants[req]
@@ -51,6 +52,7 @@ defmodule Polianka.HarnessParityTest do
 
   test "events we consume are ApiEvent variants with the fields we read" do
     variants = parse_enum(File.read!(Path.join(@api, "events.rs")), "ApiEvent")
+
     for {ev, fields} <- @events do
       assert Map.has_key?(variants, ev), "ApiEvent has no #{ev}"
       missing = fields -- variants[ev]
@@ -75,9 +77,12 @@ defmodule Polianka.HarnessParityTest do
   defp parse_enum(src, name) do
     [body] = Regex.run(~r/pub enum #{name}\s*\{(.*?)\n\}/s, src, capture: :all_but_first)
     body = Regex.replace(~r{//[^\n]*}, body, "")
+
     Regex.scan(~r/^\s{4}(\w+)\s*(\{(?:[^{}]|\{[^{}]*\})*\})?/m, body)
     |> Map.new(fn
-      [_, v] -> {snake(v), []}
+      [_, v] ->
+        {snake(v), []}
+
       [_, v, fields] ->
         fs = Regex.scan(~r/(?:^|[{,\s])(?:pub\s+)?(\w+)\s*:\s*[A-Za-z(<&]/, fields, capture: :all_but_first)
         renamed = Regex.scan(~r/rename\s*=\s*"(\w+)"/, fields, capture: :all_but_first)

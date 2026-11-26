@@ -52,7 +52,9 @@ defmodule Polianka.Drill do
         File.rm_rf(scratch)
       end
 
-    res |> Map.put(:at_ms, System.system_time(:millisecond)) |> Map.put(:took_ms, System.monotonic_time(:millisecond) - t0)
+    res
+    |> Map.put(:at_ms, System.system_time(:millisecond))
+    |> Map.put(:took_ms, System.monotonic_time(:millisecond) - t0)
   end
 
   defp do_run(o, scratch) do
@@ -75,10 +77,22 @@ defmodule Polianka.Drill do
           {parity, problems} = parity(db, o[:live], top, problems)
           {missing, checked} = blobs(db, o[:mirror_dir])
           problems = if qc == "ok", do: problems, else: ["quick_check: #{qc}" | problems]
-          problems = if missing == [], do: problems, else: ["#{length(missing)} blobs missing from the mirror" | problems]
 
-          %{ok: problems == [], copy: copy, events: n, max_rowid: max, replayed: replayed, restored_rowid: top,
-            parity: parity, blobs_checked: checked, blobs_missing: Enum.take(missing, 20), problems: problems}
+          problems =
+            if missing == [], do: problems, else: ["#{length(missing)} blobs missing from the mirror" | problems]
+
+          %{
+            ok: problems == [],
+            copy: copy,
+            events: n,
+            max_rowid: max,
+            replayed: replayed,
+            restored_rowid: top,
+            parity: parity,
+            blobs_checked: checked,
+            blobs_missing: Enum.take(missing, 20),
+            problems: problems
+          }
         after
           Sqlite3.close(db)
         end
@@ -97,8 +111,12 @@ defmodule Polianka.Drill do
           if c.zst, do: Backup.extract(path, dest), else: File.cp(path, dest)
 
         case ok do
-          :ok -> {:ok, c.file, bad}
-          _ -> File.rm(dest); pick(dir, dest, [c.file | bad])
+          :ok ->
+            {:ok, c.file, bad}
+
+          _ ->
+            File.rm(dest)
+            pick(dir, dest, [c.file | bad])
         end
     end
   end
@@ -111,7 +129,9 @@ defmodule Polianka.Drill do
 
   defp replay_dir(db, dir, max, p) do
     cols = Sql.event_cols()
-    sql = "INSERT OR IGNORE INTO events(#{Enum.join(cols, ",")}) VALUES (#{Enum.map_join(1..length(cols), ",", &"?#{&1}")})"
+
+    sql =
+      "INSERT OR IGNORE INTO events(#{Enum.join(cols, ",")}) VALUES (#{Enum.map_join(1..length(cols), ",", &"?#{&1}")})"
 
     segs = Segments.infos(dir) |> Enum.filter(&(&1.last > max))
     gap? = segs != [] and hd(segs).first > max + 1
@@ -134,13 +154,18 @@ defmodule Polianka.Drill do
     {:ok, rows} = Sql.all(db, "SELECT topic FROM events GROUP BY topic ORDER BY count(*) DESC LIMIT 3")
     keep = "type NOT IN (#{Enum.map_join(Supersedes.types(), ",", &"'#{&1}'")})"
     q = "SELECT count(*), coalesce(max(seq), 0) FROM events WHERE topic = ?1 AND rowid <= ?2 AND #{keep}"
+
     {per_topic, p} =
       Enum.map_reduce(rows, p, fn [t], p ->
         {:ok, [[c, s]] = mine} = Sql.all(db, q, [t, top])
 
         case live.(q, [t, top]) do
-          {:ok, ^mine} -> {%{topic: t, events: c, last_seq: s, match: true}, p}
-          other -> {%{topic: t, events: c, last_seq: s, match: false}, ["parity differs on #{t}: restored #{c}/#{s}, live #{inspect(other)}" | p]}
+          {:ok, ^mine} ->
+            {%{topic: t, events: c, last_seq: s, match: true}, p}
+
+          other ->
+            {%{topic: t, events: c, last_seq: s, match: false},
+             ["parity differs on #{t}: restored #{c}/#{s}, live #{inspect(other)}" | p]}
         end
       end)
 
@@ -179,7 +204,9 @@ defmodule Polianka.Drill do
   end
 
   @doc "Health warnings from a `BackupStatus.report`: the last drill failed, or none ran for 10 days."
-  def warnings(%{drill: %{ok: false} = d}), do: [%{topic: nil, warning: "Last restore drill failed: #{Enum.join(d.problems, "; ")}"}]
+  def warnings(%{drill: %{ok: false} = d}),
+    do: [%{topic: nil, warning: "Last restore drill failed: #{Enum.join(d.problems, "; ")}"}]
+
   def warnings(%{drill: %{age_days: a}}) when a > 10, do: [%{topic: nil, warning: "No restore drill for #{a} days."}]
   def warnings(_), do: []
 

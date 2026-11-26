@@ -8,18 +8,32 @@ defmodule Polianka.Jcode.Ping do
   """
   def run(run, ms \\ 10_000) do
     opts = [:binary, active: false, packet: :line, buffer: 1_048_576]
+
     case :gen_tcp.connect({:local, Daemon.paths(run).api}, 0, opts, ms) do
       {:ok, s} ->
         res = ping_exchange(s, System.monotonic_time(:millisecond) + ms)
         :gen_tcp.close(s)
         res
-      {:error, e} when e in [:enoent, :econnrefused] -> :down
-      {:error, _} -> :unknown
+
+      {:error, e} when e in [:enoent, :econnrefused] ->
+        :down
+
+      {:error, _} ->
+        :unknown
     end
   end
 
   defp ping_exchange(s, deadline) do
-    hello = %{v: 1, id: 1, req: "hello", min_version: 1, max_version: 1, client: "polianka-elixir/probe", caps_wanted: ["ready"]}
+    hello = %{
+      v: 1,
+      id: 1,
+      req: "hello",
+      min_version: 1,
+      max_version: 1,
+      client: "polianka-elixir/probe",
+      caps_wanted: ["ready"]
+    }
+
     with :ok <- :gen_tcp.send(s, JSON.encode!(hello) <> "\n"),
          :ok <- await(s, deadline, 1),
          :ok <- :gen_tcp.send(s, JSON.encode!(%{v: 1, id: 2, req: "ping"}) <> "\n"),
@@ -39,7 +53,9 @@ defmodule Polianka.Jcode.Ping do
           {:ok, %{"reply_to" => ^id}} -> :error
           _ -> await(s, deadline, id)
         end
-      _ -> :error
+
+      _ ->
+        :error
     end
   end
 end

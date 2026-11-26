@@ -60,14 +60,36 @@ defmodule Polianka.Watches.WakePinTest do
   end
 
   defp held_row(i) do
-    s = Core.normalize(%{name: "j#{i}", check: "squeue", done_when: %{regex: "DONE"}, wake: "look", every: 60}, min_every: 1)
-    %{"id" => "w#{i}", "name" => "j#{i}", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j#{i} DONE", "at" => "2026-01-01T00:00:0#{rem(i, 10)}Z"}]}
+    s =
+      Core.normalize(%{name: "j#{i}", check: "squeue", done_when: %{regex: "DONE"}, wake: "look", every: 60},
+        min_every: 1
+      )
+
+    %{
+      "id" => "w#{i}",
+      "name" => "j#{i}",
+      "owner" => "s1",
+      "spec" => JSON.encode!(s),
+      "state" => "done",
+      "created_at" => "2026-01-01T00:00:00Z",
+      "held_wakes" => [%{"kind" => "done", "digest" => "j#{i} DONE", "at" => "2026-01-01T00:00:0#{rem(i, 10)}Z"}]
+    }
   end
 
   test "wakes held for an away owner come out as one batch on resume" do
     me = self()
     {:ok, live} = Agent.start_link(fn -> false end)
-    wake = fn o, text, d, m -> if Agent.get(live, & &1), do: (send(me, {:wake, o, text, d, m}); :delivered), else: :pending_resume end
+
+    wake = fn o, text, d, m ->
+      if Agent.get(live, & &1),
+        do:
+          (
+            send(me, {:wake, o, text, d, m})
+            :delivered
+          ),
+        else: :pending_resume
+    end
+
     hub = start(:pin_hub_one, %{wake: wake})
     assert {:ok, 0} = Watches.restore(hub, Enum.map(1..3, &held_row/1), [])
     refute_receive {:wake, _, _, _, _}, 100

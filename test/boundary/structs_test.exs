@@ -6,11 +6,24 @@ defmodule Polianka.BoundaryStructsTest do
   alias Polianka.Counters
 
   # map_of/2 gives up when a small key space repeats; a list of pairs does not
-  defp map_gen(key, val), do: StreamData.map(StreamData.list_of(StreamData.tuple({key, val}), max_length: 6), &Map.new/1)
+  defp map_gen(key, val),
+    do: StreamData.map(StreamData.list_of(StreamData.tuple({key, val}), max_length: 6), &Map.new/1)
 
   defp term_gen do
-    scalar = StreamData.one_of([StreamData.constant(nil), StreamData.integer(), StreamData.string(:printable), StreamData.boolean()])
-    key = StreamData.one_of([StreamData.string(:alphanumeric), StreamData.atom(:alphanumeric), StreamData.member_of(~w(type payload v node session blocks to text))])
+    scalar =
+      StreamData.one_of([
+        StreamData.constant(nil),
+        StreamData.integer(),
+        StreamData.string(:printable),
+        StreamData.boolean()
+      ])
+
+    key =
+      StreamData.one_of([
+        StreamData.string(:alphanumeric),
+        StreamData.atom(:alphanumeric),
+        StreamData.member_of(~w(type payload v node session blocks to text))
+      ])
 
     StreamData.one_of([
       scalar,
@@ -20,8 +33,20 @@ defmodule Polianka.BoundaryStructsTest do
 
   describe "Event.parse" do
     test "input.received becomes a struct, unknown keys go to extra" do
-      raw = %{"type" => "input.received", "v" => 2, "seq" => 7, "payload" => %{"node" => "s1", "actor" => "human", "zzz" => 1}}
-      assert {:ok, %Event{type: "input.received", v: 2, extra: %{"seq" => 7}, payload: %Events.InputReceived{node: "s1", actor: "human", extra: %{"zzz" => 1}}}} = Event.parse(raw)
+      raw = %{
+        "type" => "input.received",
+        "v" => 2,
+        "seq" => 7,
+        "payload" => %{"node" => "s1", "actor" => "human", "zzz" => 1}
+      }
+
+      assert {:ok,
+              %Event{
+                type: "input.received",
+                v: 2,
+                extra: %{"seq" => 7},
+                payload: %Events.InputReceived{node: "s1", actor: "human", extra: %{"zzz" => 1}}
+              }} = Event.parse(raw)
     end
 
     test "a missing required key is an error naming it, and is counted" do
@@ -31,13 +56,18 @@ defmodule Polianka.BoundaryStructsTest do
     end
 
     test "session.status needs no key, command.* and unknown types parse" do
-      assert {:ok, %Event{payload: %Events.SessionStatus{status: "working"}}} = Event.parse(%{"type" => "session.status", "payload" => %{"status" => "working"}})
-      assert {:ok, %Event{payload: %Events.Command{cmd_id: "c1"}}} = Event.parse(%{"type" => "command.expired", "payload" => %{"cmd_id" => "c1"}})
+      assert {:ok, %Event{payload: %Events.SessionStatus{status: "working"}}} =
+               Event.parse(%{"type" => "session.status", "payload" => %{"status" => "working"}})
+
+      assert {:ok, %Event{payload: %Events.Command{cmd_id: "c1"}}} =
+               Event.parse(%{"type" => "command.expired", "payload" => %{"cmd_id" => "c1"}})
+
       assert {:ok, %Event{payload: %{"a" => 1}}} = Event.parse(%{"type" => "x.y", "payload" => %{"a" => 1}})
     end
 
     test "atom keys, JSON text payloads and unversioned events" do
-      assert {:ok, %Event{v: nil, payload: %Events.InputReceived{node: "n"}}} = Event.parse(%{type: "input.received", payload: ~s({"node":"n"})})
+      assert {:ok, %Event{v: nil, payload: %Events.InputReceived{node: "n"}}} =
+               Event.parse(%{type: "input.received", payload: ~s({"node":"n"})})
     end
 
     test "upcast brings a v1 payload to the current one" do
@@ -51,8 +81,13 @@ defmodule Polianka.BoundaryStructsTest do
     end
 
     property "typed payloads: parse never raises for random payloads" do
-      check all(p <- term_gen(), type <- StreamData.member_of(["input.received", "input.delivered", "session.status", "command.expired"]), max_runs: 300) do
-        assert match?({:ok, _}, Event.parse(%{"type" => type, "payload" => p})) or match?({:error, _}, Event.parse(%{"type" => type, "payload" => p}))
+      check all(
+              p <- term_gen(),
+              type <- StreamData.member_of(["input.received", "input.delivered", "session.status", "command.expired"]),
+              max_runs: 300
+            ) do
+        assert match?({:ok, _}, Event.parse(%{"type" => type, "payload" => p})) or
+                 match?({:error, _}, Event.parse(%{"type" => type, "payload" => p}))
       end
     end
   end
@@ -70,9 +105,15 @@ defmodule Polianka.BoundaryStructsTest do
     end
 
     property "never raises; to_map of a parsed struct equals the stringified non-nil args" do
-      check all(a <- map_gen(StreamData.member_of(~w(to text as model result ops zz)), StreamData.one_of([StreamData.integer(), StreamData.string(:printable)])),
-                tool <- StreamData.member_of(~w(hub_send contact_parent hub_status report_update other)),
-                max_runs: 200) do
+      check all(
+              a <-
+                map_gen(
+                  StreamData.member_of(~w(to text as model result ops zz)),
+                  StreamData.one_of([StreamData.integer(), StreamData.string(:printable)])
+                ),
+              tool <- StreamData.member_of(~w(hub_send contact_parent hub_status report_update other)),
+              max_runs: 200
+            ) do
         assert {:ok, s} = ToolCall.parse(tool, a)
         assert ToolCall.to_map(s) == a
       end

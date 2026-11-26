@@ -6,20 +6,42 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
   alias Polianka.Notice
 
-  @label %{"msg" => "Message", "resume" => "Resumed", "wake" => "Watch", "watch_nudge" => "Watch",
-    "recovery" => "Recovery", "ledger_delta" => "Ledger update", "ledger_refresh" => "Ledger",
-    "access" => "Access", "intent_note" => "Intent", "ask_answer" => "Answer", "untriaged" => "Ideas",
-    "cycle" => "Explore", "mode" => "Mode", "handoff" => "Handoff"}
+  @label %{
+    "msg" => "Message",
+    "resume" => "Resumed",
+    "wake" => "Watch",
+    "watch_nudge" => "Watch",
+    "recovery" => "Recovery",
+    "ledger_delta" => "Ledger update",
+    "ledger_refresh" => "Ledger",
+    "access" => "Access",
+    "intent_note" => "Intent",
+    "ask_answer" => "Answer",
+    "untriaged" => "Ideas",
+    "cycle" => "Explore",
+    "mode" => "Mode",
+    "handoff" => "Handoff"
+  }
 
-  @minor %{"ledger_delta" => {"ledger", "≡", "ledger"}, "ledger_refresh" => {"ledger", "≡", "ledger"},
-    "wake" => {"watch", "⧗", "watch"}, "watch_nudge" => {"watch", "⧗", "watch"},
-    "intent_note" => {"intent", "·", "intent"}, "obligations" => {"wait", "⧗", "waiting"},
-    "recovery" => {"recovery", "⟲", "recovery"}, "action" => {"action", "⚙", "action"},
-    "access" => {"access", "⚙", "access"}, "resume" => {"resume", "⟲", "resumed"},
-    "session_delta" => {"delta", "Δ", "session"}, "review_feedback" => {"feedback", "·", "feedback"},
-    "build_gate" => {"gate", "⚙", "build gate"}, "sibling" => {"delta", "Δ", "session"},
-    "edit_note" => {"action", "✎", "edit"}, "skill_nudge" => {"intent", "·", "skill"},
-    "pi-rlm-runtime.message" => {"sub", "·", "sub-agent"}}
+  @minor %{
+    "ledger_delta" => {"ledger", "≡", "ledger"},
+    "ledger_refresh" => {"ledger", "≡", "ledger"},
+    "wake" => {"watch", "⧗", "watch"},
+    "watch_nudge" => {"watch", "⧗", "watch"},
+    "intent_note" => {"intent", "·", "intent"},
+    "obligations" => {"wait", "⧗", "waiting"},
+    "recovery" => {"recovery", "⟲", "recovery"},
+    "action" => {"action", "⚙", "action"},
+    "access" => {"access", "⚙", "access"},
+    "resume" => {"resume", "⟲", "resumed"},
+    "session_delta" => {"delta", "Δ", "session"},
+    "review_feedback" => {"feedback", "·", "feedback"},
+    "build_gate" => {"gate", "⚙", "build gate"},
+    "sibling" => {"delta", "Δ", "session"},
+    "edit_note" => {"action", "✎", "edit"},
+    "skill_nudge" => {"intent", "·", "skill"},
+    "pi-rlm-runtime.message" => {"sub", "·", "sub-agent"}
+  }
 
   @doc "→ %{kind: ctx | note | cmd | minor | trace | hidden, ...}"
   def view(kind, ct, text) do
@@ -30,29 +52,44 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
     cond do
       kind == "compaction" or
-          (kind == "system" and String.length(text) > 280 and
-             not String.starts_with?(text, ["$ ", "retry · ", "error: "])) or
+        (kind == "system" and String.length(text) > 280 and
+           not String.starts_with?(text, ["$ ", "retry · ", "error: "])) or
           Enum.any?(~w(handoff kickoff summary task_card), &String.contains?(short, &1)) ->
         ctx_view(kind, short, text)
 
-      kind == "system" and String.starts_with?(text, "$ ") -> cmd_view(text)
-      kind == "system" -> system_view(text)
-      tv != nil -> tv
-      true -> note_view(ct, short, Regex.replace(~r/^\[polianka[^\]]*\]\s*/, text, "", global: false))
+      kind == "system" and String.starts_with?(text, "$ ") ->
+        cmd_view(text)
+
+      kind == "system" ->
+        system_view(text)
+
+      tv != nil ->
+        tv
+
+      true ->
+        note_view(ct, short, Regex.replace(~r/^\[polianka[^\]]*\]\s*/, text, "", global: false))
     end
   end
 
   defp ctx_view(kind, short, text) do
     label =
-      if kind in ["compaction", "system"], do: "Context summary",
+      if kind in ["compaction", "system"],
+        do: "Context summary",
         else: @label[short] || cap(short) || "Note"
 
-    %{kind: :ctx, label: label, text: text, preview: preview(text), chars: String.length(text),
-      sub: cond do
-        kind == "compaction" -> "context compacted"
-        kind == "system" -> "summary"
-        true -> ""
-      end}
+    %{
+      kind: :ctx,
+      label: label,
+      text: text,
+      preview: preview(text),
+      chars: String.length(text),
+      sub:
+        cond do
+          kind == "compaction" -> "context compacted"
+          kind == "system" -> "summary"
+          true -> ""
+        end
+    }
   end
 
   defp cmd_view(text) do
@@ -70,10 +107,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
       m = Regex.run(~r/^retry · ([^:]+): (.*)$/s, text) ->
         [_, label, raw] = m
         label = String.trim(label)
-        summ = case Regex.run(~r/^(\d{3})\b/, raw) do
-          [_, code] -> "#{label} (#{code})"
-          _ -> label
-        end
+
+        summ =
+          case Regex.run(~r/^(\d{3})\b/, raw) do
+            [_, code] -> "#{label} (#{code})"
+            _ -> label
+          end
+
         minor("retry", "↻", "retried", summ, raw) |> Map.merge(%{exp: true, raw: true})
 
       m = Regex.run(~r/^error: (.*)$/s, text) ->
@@ -91,17 +131,21 @@ defmodule PoliankaWeb.SessionLive.Notes do
         %{kind: :hidden}
 
       ct == "polianka.lili_note" ->
-        said = case Regex.run(~r/^Lili said to the manager, naming you: "(.*)"\s*$/s, body) do
-          [_, t] -> t
-          _ -> body
-        end
+        said =
+          case Regex.run(~r/^Lili said to the manager, naming you: "(.*)"\s*$/s, body) do
+            [_, t] -> t
+            _ -> body
+          end
+
         %{kind: :trace, who: "manager", text: said, ref: "", said: true}
 
       m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, body) ->
         [whole, from] = m
         rest = String.replace_prefix(body, whole, "")
         # a relay of Lili's own words stays open; other agent-to-agent messages fold to one line
-        if Regex.match?(~r/^Lili\b/, rest), do: Map.put(note("Message from #{from}", rest), :lili, true), else: msg(from, rest)
+        if Regex.match?(~r/^Lili\b/, rest),
+          do: Map.put(note("Message from #{from}", rest), :lili, true),
+          else: msg(from, rest)
 
       m = short == "msg" && Regex.run(~r/^message from ([^\s(:]{1,80})[^\n:]*:\s*/, body) ->
         [whole, from] = m
@@ -116,19 +160,25 @@ defmodule PoliankaWeb.SessionLive.Notes do
   end
 
   defp minor_view(ct, short, body) do
-    {k, icon, lab} = @minor[short] || @minor[ct] || {"note", "·", if(short == "", do: "note", else: String.replace(short, "_", " "))}
+    {k, icon, lab} =
+      @minor[short] || @minor[ct] || {"note", "·", if(short == "", do: "note", else: String.replace(short, "_", " "))}
+
     body = if ct == "pi-rlm-runtime.message", do: Regex.replace(~r/^Message from [^\n]*:\s*/, body, ""), else: body
     minor(k, icon, lab, minor_summary(short, body), body)
   end
 
   defp minor_summary(short, body) when short in ["ledger_delta", "ledger_refresh"] do
     ch = body |> String.split("\n") |> Enum.filter(&Regex.match?(~r/^\s*[+\-−~]\s/u, &1))
-    first = case ch do
-      [f | _] -> preview(f |> String.trim_leading() |> String.replace(~r/^[+\-−~ ]+/u, "") |> String.trim(), 1, 110)
-      _ -> ""
-    end
+
+    first =
+      case ch do
+        [f | _] -> preview(f |> String.trim_leading() |> String.replace(~r/^[+\-−~ ]+/u, "") |> String.trim(), 1, 110)
+        _ -> ""
+      end
+
     head = if short == "ledger_refresh", do: "refreshed after compaction", else: ""
     n = if ch != [], do: "#{length(ch)} change#{if length(ch) != 1, do: "s"}", else: ""
+
     case Enum.reject([head, n, first], &(&1 == "")) do
       [] -> preview(body, 1, 140)
       xs -> Enum.join(xs, " · ")
@@ -149,6 +199,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
   """
   def provenance(body, id \\ nil) do
     actor = body_get(body, "actor")
+
     cond do
       actor in @human_actors -> :human
       is_binary(actor) and actor != "" -> :system
@@ -167,6 +218,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
   """
   def user_split(text, body, id \\ nil) do
     {notes, rest} = harness_split(text)
+
     case provenance(body, id) do
       :human -> {notes, rest}
       :system -> if rest == "", do: {notes, ""}, else: {notes ++ [generic(rest)], ""}
@@ -198,7 +250,9 @@ defmodule PoliankaWeb.SessionLive.Notes do
     # a jcode batch (several paragraphs, at least two segments) is split first so one notice at the
     # top can't swallow the notices and Lili text after it
     case batch_segments(rest) do
-      [_, _ | _] -> split_batch(rems, rest)
+      [_, _ | _] ->
+        split_batch(rems, rest)
+
       _ ->
         case harness_view(rest) do
           nil -> {rems, rest}
@@ -268,10 +322,12 @@ defmodule PoliankaWeb.SessionLive.Notes do
   defp harness_a(t, tt) do
     cond do
       m = Regex.run(~r/^Agent (\S+) finished their work and is ready for more\./, t) ->
-        fin = case Regex.run(~r/\nFinal response:\s*\n(.*)/s, t) do
-          [_, r] -> " · " <> preview(r, 1, 140)
-          _ -> ""
-        end
+        fin =
+          case Regex.run(~r/\nFinal response:\s*\n(.*)/s, t) do
+            [_, r] -> " · " <> preview(r, 1, 140)
+            _ -> ""
+          end
+
         minor("agent", "✓", "agent", "#{Enum.at(m, 1)} finished#{fin}", t)
 
       String.starts_with?(t, "🐝 **Swarm await finished**") ->
@@ -280,10 +336,16 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
       m = Regex.run(~r/^\*\*Background task\*\* `([^`]+)`((?: · [^\n]*)?)/u, t) ->
         [_, id, tail] = m
-        parts = tail |> String.split(" · ", trim: true) |> Enum.map(&String.trim/1) |> Enum.map(&String.replace(&1, "`", ""))
-        err = Enum.any?(parts, &Regex.match?(~r/failed|✗|error|cancel/u, &1)) or
-          Regex.match?(~r/exit [1-9]/, tail)
+
+        parts =
+          tail |> String.split(" · ", trim: true) |> Enum.map(&String.trim/1) |> Enum.map(&String.replace(&1, "`", ""))
+
+        err =
+          Enum.any?(parts, &Regex.match?(~r/failed|✗|error|cancel/u, &1)) or
+            Regex.match?(~r/exit [1-9]/, tail)
+
         summ = Enum.join([id | parts], " · ")
+
         minor("bg", if(err, do: "✕", else: "⚙"), "background task", summ, t)
         |> Map.merge(%{exp: true, err: err})
 
@@ -291,6 +353,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
       m = Regex.run(~r/^hub_run_approved (\S+): ([^\n]*)/u, tt) ->
         [_, id, head] = m
         err = Regex.match?(~r/exit [1-9]|refused|denied|failed|timed out/u, head)
+
         minor("bg", if(err, do: "✕", else: "⚙"), "approved run", "#{id} · #{short(head, 140)}", t)
         |> Map.merge(%{exp: true, err: err})
 
@@ -327,10 +390,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
       m = Regex.run(~r/^\[polianka\] report from ([^\s(:]{1,80})\s*(?:\(([^)\n]{1,40})\))?:?\s*/, tt) ->
         [whole, from | why] = m
         body = String.replace_prefix(tt, whole, "")
-        r = case why do
-          [w] when w != "" -> "report (#{w})"
-          _ -> "report"
-        end
+
+        r =
+          case why do
+            [w] when w != "" -> "report (#{w})"
+            _ -> "report"
+          end
+
         msg(from, body) |> Map.merge(%{k: "report", icon: "⚑", label: "#{from} · #{r}"})
 
       m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, tt) ->
@@ -349,6 +415,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
       # [polianka.mode], [re: …] [polianka] ... (one classifier, Polianka.Notice)
       tg = Notice.tag(tt) ->
         {sub, body} = tg
+
         {k, icon, label} =
           case sub do
             "action" -> {"action", "⚙", "action"}
@@ -357,18 +424,39 @@ defmodule PoliankaWeb.SessionLive.Notes do
             "polianka" -> {"note", "◈", "polianka"}
             s -> {"note", "◈", String.replace(s, "_", " ")}
           end
+
         minor(k, icon, label, preview(body, 1, 160), t)
 
       # hub session deltas: "✔ name complete[: outcome]", "↺ name reopened"
       m = not String.contains?(tt, "\n\n") && Regex.run(~r/^([✔↺]) (\S+) (complete|reopened)\b:?\s*(.*)/su, tt) ->
         [_, icon, who, what, rest] = m
-        minor("session", icon, "session", "#{who} #{what}" <> if(rest != "", do: " · " <> preview(rest, 1, 140), else: ""), t)
+
+        minor(
+          "session",
+          icon,
+          "session",
+          "#{who} #{what}" <> if(rest != "", do: " · " <> preview(rest, 1, 140), else: ""),
+          t
+        )
 
       String.starts_with?(t, "[lane updated by coordinator]") ->
-        minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
+        minor(
+          "todo",
+          "☐",
+          "lane updated",
+          preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140),
+          t
+        )
 
       String.starts_with?(t, "Resume your task.") ->
-        minor("resume", "⟲", "resume", preview(String.replace_prefix(t, "Resume your task.", ""), 1, 140) |> then(&if(&1 == "", do: "nudge", else: &1)), t)
+        minor(
+          "resume",
+          "⟲",
+          "resume",
+          preview(String.replace_prefix(t, "Resume your task.", ""), 1, 140)
+          |> then(&if(&1 == "", do: "nudge", else: &1)),
+          t
+        )
 
       m = Regex.run(~r/^\[Attached image associated with the preceding tool result: ([^\]]+)\]$/, t) ->
         minor("action", "▣", "image", tail(Enum.at(m, 1)), t)
@@ -384,15 +472,33 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
   defp note(label, body) do
     lines = body |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
-    %{kind: :note, label: label, text: body, preview: preview(body),
-      long: String.length(body) > 360 or length(lines) > 4, chars: String.length(body)}
+
+    %{
+      kind: :note,
+      label: label,
+      text: body,
+      preview: preview(body),
+      long: String.length(body) > 360 or length(lines) > 4,
+      chars: String.length(body)
+    }
   end
 
   @doc "Agent-to-agent message: one folded line `sender → receiver · first line` (receiver filled in by the page)."
   def msg(from, body) do
     first = body |> String.split("\n") |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
-    %{kind: :minor, k: "msg", icon: "✉", label: from, from: from, summary: preview(first, 1, 120), text: body,
-      exp: true, raw: false, err: false}
+
+    %{
+      kind: :minor,
+      k: "msg",
+      icon: "✉",
+      label: from,
+      from: from,
+      summary: preview(first, 1, 120),
+      text: body,
+      exp: true,
+      raw: false,
+      err: false
+    }
   end
 
   defp minor(k, icon, label, summary, text) do
@@ -444,20 +550,25 @@ defmodule PoliankaWeb.SessionLive.Notes do
       [_, code] when is_binary(code) ->
         if String.contains?(raw, "{") do
           rest = raw |> String.slice(3..-1//1) |> String.trim()
+
           case JSON.decode(rest) do
             {:ok, %{"error" => %{} = e}} ->
               String.trim("#{code} #{if e["type"], do: String.replace(e["type"], "_", " "), else: e["message"]}")
-            _ -> code <> " error"
+
+            _ ->
+              code <> " error"
           end
         else
           shorten(raw)
         end
 
       _ ->
-        raw = case :binary.match(raw, "{") do
-          {i, _} -> raw |> binary_part(0, i) |> String.trim()
-          :nomatch -> raw
-        end
+        raw =
+          case :binary.match(raw, "{") do
+            {i, _} -> raw |> binary_part(0, i) |> String.trim()
+            :nomatch -> raw
+          end
+
         shorten(raw)
     end
   end
@@ -558,9 +669,9 @@ defmodule PoliankaWeb.SessionLive.Notes do
     to = if name == "hub_send", do: a["to"], else: "parent"
     why = if name == "contact_parent", do: a["reason"], else: a["as"]
 
-    (if to, do: "→ #{to}", else: "") <>
-      (if why && why != "follow_up", do: " (#{why})", else: "") <>
-      (if to, do: ": ", else: "") <> first_line(msg)
+    if(to, do: "→ #{to}", else: "") <>
+      if(why && why != "follow_up", do: " (#{why})", else: "") <>
+      if(to, do: ": ", else: "") <> first_line(msg)
   end
 
   defp generic_key(a) do
@@ -568,13 +679,21 @@ defmodule PoliankaWeb.SessionLive.Notes do
       k = Enum.find(@key_order, &(is_binary(a[&1]) and String.trim(a[&1]) != "")) ->
         first_line(a[k])
 
-      k = Enum.find(~w(queries urls files paths), &(is_list(a[&1]) and a[&1] != [] and Enum.all?(a[&1], fn x -> is_binary(x) end))) ->
+      k =
+          Enum.find(
+            ~w(queries urls files paths),
+            &(is_list(a[&1]) and a[&1] != [] and Enum.all?(a[&1], fn x -> is_binary(x) end))
+          ) ->
         v = a[k]
         hd(v) <> if(length(v) > 1, do: "  (+#{length(v) - 1})", else: "")
 
       true ->
         strs =
-          (Enum.filter(@md_keys ++ ~w(question questions query queries), &(is_binary(a[&1]) and String.trim(a[&1]) != "")) |> Enum.map(&a[&1])) ++
+          (Enum.filter(
+             @md_keys ++ ~w(question questions query queries),
+             &(is_binary(a[&1]) and String.trim(a[&1]) != "")
+           )
+           |> Enum.map(&a[&1])) ++
             (a |> Map.values() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")))
 
         case strs do
@@ -609,17 +728,34 @@ defmodule PoliankaWeb.SessionLive.Notes do
   """
   def tool_outcome(name, out, err?) do
     t = to_string(out || "")
+
     o =
       cond do
-        t == "" -> nil
-        r = tests_outcome(t) -> r
-        r = traceback_line(t) -> r
-        err? -> err_line(t)
-        r = bsub_outcome(t) -> r
-        r = git_outcome(t) -> r
-        String.starts_with?(to_string(name), "hub_") or name in ["contact_parent", "report_update", "ledger_append"] -> hub_outcome(t)
-        true -> nil
+        t == "" ->
+          nil
+
+        r = tests_outcome(t) ->
+          r
+
+        r = traceback_line(t) ->
+          r
+
+        err? ->
+          err_line(t)
+
+        r = bsub_outcome(t) ->
+          r
+
+        r = git_outcome(t) ->
+          r
+
+        String.starts_with?(to_string(name), "hub_") or name in ["contact_parent", "report_update", "ledger_append"] ->
+          hub_outcome(t)
+
+        true ->
+          nil
       end
+
     o && clip80(o)
   end
 
@@ -632,7 +768,10 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
   defp err_line(t) do
     ls = lines(t)
-    l = Enum.find(Enum.reverse(ls), &Regex.match?(~r/(Error|Exception|error:|failed|FAILED|fatal:)/, &1)) || List.last(ls)
+
+    l =
+      Enum.find(Enum.reverse(ls), &Regex.match?(~r/(Error|Exception|error:|failed|FAILED|fatal:)/, &1)) || List.last(ls)
+
     l && "✕ " <> l
   end
 
@@ -649,33 +788,48 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
   defp tests_outcome(t) do
     failed = Regex.scan(~r/^(?:FAILED|ERROR)\s+\S+?::(\S+)/m, t) |> Enum.map(&List.last/1) |> Enum.uniq()
+
     cond do
       # pytest summary: "==== 2 failed, 9 passed in 1.2s ===="
       m = Regex.run(~r/=+ (.*?\b(?:passed|failed|error)s?\b.*?) in [\d.]+s/, t) ->
         nf = cnt(m, ~r/(\d+) failed/) + cnt(m, ~r/(\d+) errors?/)
         np = cnt(m, ~r/(\d+) passed/)
         fail_or_pass(nf, np, failed)
+
       # cargo: "test result: FAILED. 7 passed; 2 failed;"
       ms = Regex.scan(~r/test result: \w+\. (\d+) passed; (\d+) failed/, t) |> nonempty() ->
         np = ms |> Enum.map(&String.to_integer(Enum.at(&1, 1))) |> Enum.sum()
         nf = ms |> Enum.map(&String.to_integer(Enum.at(&1, 2))) |> Enum.sum()
         cf = Regex.scan(~r/^test (\S+) \.\.\. FAILED/m, t) |> Enum.map(&List.last/1)
         fail_or_pass(nf, np, cf)
+
       # ExUnit: "31 tests, 2 failures" or the hub's "Result: 30/31 passed"
       m = Regex.run(~r/(\d+) tests?, (\d+) failures?/, t) ->
         [_, n, f] = m
         fail_or_pass(String.to_integer(f), String.to_integer(n) - String.to_integer(f), exunit_failed(t))
+
       m = Regex.run(~r/Result: (\d+)\/(\d+) passed/, t) ->
         [_, p, n] = m
         fail_or_pass(String.to_integer(n) - String.to_integer(p), String.to_integer(p), exunit_failed(t))
-      m = Regex.run(~r/Result: (\d+) passed/, t) -> "#{Enum.at(m, 1)} passed"
-      true -> nil
+
+      m = Regex.run(~r/Result: (\d+) passed/, t) ->
+        "#{Enum.at(m, 1)} passed"
+
+      true ->
+        nil
     end
   end
 
   defp nonempty([]), do: nil
   defp nonempty(l), do: l
-  defp cnt(m, re), do: (case Regex.run(re, hd(m)) do [_, n] -> String.to_integer(n); _ -> 0 end)
+
+  defp cnt(m, re),
+    do:
+      (case Regex.run(re, hd(m)) do
+         [_, n] -> String.to_integer(n)
+         _ -> 0
+       end)
+
   defp exunit_failed(t), do: Regex.scan(~r/^\s*\d+\) test (.+?) \(/m, t) |> Enum.map(&List.last/1)
 
   defp fail_or_pass(0, np, _), do: "#{np} passed"
@@ -692,11 +846,14 @@ defmodule PoliankaWeb.SessionLive.Notes do
   defp git_outcome(t) do
     with [_, sha] <- Regex.run(~r/^\[[^\]\s]+(?: \(root-commit\))? ([0-9a-f]{7,})\]/m, t) do
       st = Regex.run(~r/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/, t)
+
       case st do
         [_, f | rest] ->
           [i, d] = (rest ++ ["0", "0"]) |> Enum.take(2) |> Enum.map(&if(&1 == "", do: "0", else: &1))
           "#{sha}, #{f} file#{if f == "1", do: "", else: "s"} +#{i}/−#{d}"
-        _ -> sha
+
+        _ ->
+          sha
       end
     else
       _ -> nil
@@ -710,6 +867,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
         {:ok, _} -> nil
         _ -> t
       end
+
     s && s |> lines() |> List.first()
   end
 end

@@ -22,7 +22,14 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   defp text(r), do: r["text"] || get_in(r, ["result", "text"]) || inspect(r)
 
   defp inject(h, type, payload, node) do
-    ev = %{"id" => "ev_#{System.unique_integer([:positive])}", "type" => type, "node" => node, "ts" => "2024-11-21T00:00:00Z", "payload" => payload}
+    ev = %{
+      "id" => "ev_#{System.unique_integer([:positive])}",
+      "type" => type,
+      "node" => node,
+      "ts" => "2024-11-21T00:00:00Z",
+      "payload" => payload
+    }
+
     {:ok, _} = Polianka.Topic.append(h, [ev])
   end
 
@@ -50,8 +57,24 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
 
   test "hub_kill withdraws the killed session's open access card (G29)", %{h: h} do
     kid = child(h)
-    inject(h, "ask.created", %{"id" => "a_acc", "session" => @root, "node" => @root, "kind" => "question", "takeaway" => "start kid?",
-      "status" => "open", "irreversible_class" => "access", "access" => %{"op" => "start", "session" => kid}, "options" => []}, @root)
+
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => "a_acc",
+        "session" => @root,
+        "node" => @root,
+        "kind" => "question",
+        "takeaway" => "start kid?",
+        "status" => "open",
+        "irreversible_class" => "access",
+        "access" => %{"op" => "start", "session" => kid},
+        "options" => []
+      },
+      @root
+    )
+
     assert call(h, 2, "hub_kill", %{"id" => "kid"}, @root)["ok"]
     assert Db.get(ToolHost.projection(h), "asks", "a_acc")["status"] == "cancelled"
   end
@@ -68,8 +91,12 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root)
     refute r["ok"]
     assert text(r) =~ "only Lili marks sessions complete"
-    r = call(h, 3, "hub_session", %{"op" => "complete", "name" => "kid", "outcome" => "shipped"}, @root,
-             %{"last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}})
+
+    r =
+      call(h, 3, "hub_session", %{"op" => "complete", "name" => "kid", "outcome" => "shipped"}, @root, %{
+        "last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}
+      })
+
     assert r["ok"], inspect(r)
     assert text(r) =~ "✔ kid marked complete: shipped"
     assert_receive {:pushed, %{"cmd" => %{"op" => "complete_session", "session" => ^kid, "quiet" => true}}}
@@ -84,8 +111,11 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   end
 
   defp complete!(h, kid, n) do
-    r = call(h, n, "hub_session", %{"op" => "complete", "name" => "kid"}, @root,
-             %{"last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}})
+    r =
+      call(h, n, "hub_session", %{"op" => "complete", "name" => "kid"}, @root, %{
+        "last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}
+      })
+
     assert r["ok"], inspect(r)
     assert status(h, kid) == "complete"
   end
@@ -111,8 +141,13 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
 
   test "complete gate compares epoch-ms timestamps numerically", %{h: h} do
     child(h)
-    r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root,
-             %{"last_human" => %{"text" => "mark stuff done", "at" => 10_000}, "last_settled_at" => 9_999})
+
+    r =
+      call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root, %{
+        "last_human" => %{"text" => "mark stuff done", "at" => 10_000},
+        "last_settled_at" => 9_999
+      })
+
     assert r["ok"], inspect(r)
   end
 
@@ -143,9 +178,29 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     r = call(h, 3, "hub_delegate", args, @root, @human)
     assert r["ok"], inspect(r)
     assert text(r) =~ "Delegation D"
-    gate = %{"fingerprint" => "fp1", "classes" => ["upload"], "hosts" => ["example.org"], "allows" => "upload to example.org"}
-    inject(h, "ask.created", %{"id" => "ask_g", "node" => kid, "session" => kid, "irreversible_class" => "upload", "gate" => gate,
-                                "options" => [%{"id" => "approve"}, %{"id" => "reject"}], "takeaway" => "upload?"}, kid)
+
+    gate = %{
+      "fingerprint" => "fp1",
+      "classes" => ["upload"],
+      "hosts" => ["example.org"],
+      "allows" => "upload to example.org"
+    }
+
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => "ask_g",
+        "node" => kid,
+        "session" => kid,
+        "irreversible_class" => "upload",
+        "gate" => gate,
+        "options" => [%{"id" => "approve"}, %{"id" => "reject"}],
+        "takeaway" => "upload?"
+      },
+      kid
+    )
+
     # grant_ options are never delegated
     r = call(h, 4, "hub_approve", %{"ask" => "ask_g", "option" => "grant_always"}, @root)
     refute r["ok"]
@@ -159,20 +214,43 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   test "hub_delegate refuses home, shallow, relative and too many extra_paths (delegation.ts:61-64)", %{h: h} do
     _kid = child(h)
     home = System.get_env("HOME")
-    d = fn n, paths, quote -> text(call(h, n, "hub_delegate", %{"sessions" => ["kid"], "extra_paths" => paths, "quote" => quote}, @root, @human)) end
+
+    d = fn n, paths, quote ->
+      text(
+        call(h, n, "hub_delegate", %{"sessions" => ["kid"], "extra_paths" => paths, "quote" => quote}, @root, @human)
+      )
+    end
+
     for {p, n} <- Enum.with_index(["/", "/data", "/a/b", home, "rel/x/y", "/a/b/../c", "/a/b/*"], 2) do
       assert d.(n, [p], "use #{p}") =~ "must be an absolute folder at least 3 levels deep", p
     end
+
     many = for i <- 1..11, do: "/a/b/c#{i}"
     assert d.(20, many, Enum.join(many, " ")) =~ "up to 10 absolute folders"
     names = for i <- 1..21, do: "k#{i}"
-    assert text(call(h, 21, "hub_delegate", %{"sessions" => names, "quote" => "x"}, @root, @human)) =~ "up to 20 session names"
+
+    assert text(call(h, 21, "hub_delegate", %{"sessions" => names, "quote" => "x"}, @root, @human)) =~
+             "up to 20 session names"
+
     assert d.(22, ["/a/b/proj/"], "also /a/b/proj") =~ "Delegation D"
   end
 
   test "hub_approve without a delegation stays Lili's", %{h: h} do
     kid = child(h)
-    inject(h, "ask.created", %{"id" => "ask_x", "node" => kid, "session" => kid, "irreversible_class" => "upload", "gate" => %{"fingerprint" => "f"}}, kid)
+
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => "ask_x",
+        "node" => kid,
+        "session" => kid,
+        "irreversible_class" => "upload",
+        "gate" => %{"fingerprint" => "f"}
+      },
+      kid
+    )
+
     r = call(h, 2, "hub_approve", %{"ask" => "ask_x", "option" => "reject"}, @root)
     refute r["ok"]
     assert text(r) =~ "no delegation is active"
@@ -184,12 +262,35 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     proj = ToolHost.projection(h)
     assert Db.get(proj, "sessions", kid)
     inject(h, "session.access_changed", %{"node" => kid, "access" => %{"write" => ["./out/**"]}}, kid)
-    assert text(call(h, 2, "hub_delegate", %{"sessions" => ["kid"], "classes" => ["data_delete"], "quote" => "manager handles kid", "hours" => 2}, @root, @human)) =~ "Delegation D"
+
+    assert text(
+             call(
+               h,
+               2,
+               "hub_delegate",
+               %{"sessions" => ["kid"], "classes" => ["data_delete"], "quote" => "manager handles kid", "hours" => 2},
+               @root,
+               @human
+             )
+           ) =~ "Delegation D"
+
     mk = fn id, targets ->
-      inject(h, "ask.created", %{"id" => id, "node" => kid, "session" => kid, "irreversible_class" => "data_delete",
-        "gate" => %{"fingerprint" => "f" <> id, "classes" => ["data_delete"], "targets" => targets},
-        "options" => [%{"id" => "approve"}, %{"id" => "reject"}], "takeaway" => "rm?"}, kid)
+      inject(
+        h,
+        "ask.created",
+        %{
+          "id" => id,
+          "node" => kid,
+          "session" => kid,
+          "irreversible_class" => "data_delete",
+          "gate" => %{"fingerprint" => "f" <> id, "classes" => ["data_delete"], "targets" => targets},
+          "options" => [%{"id" => "approve"}, %{"id" => "reject"}],
+          "takeaway" => "rm?"
+        },
+        kid
+      )
     end
+
     mk.("ask_a", ["/w/out/x.txt"])
     r = call(h, 3, "hub_approve", %{"ask" => "ask_a", "option" => "approve"}, @root)
     assert r["ok"], inspect(r)

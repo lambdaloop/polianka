@@ -34,6 +34,7 @@ defmodule Polianka.Broker.ApproveAsyncTest do
       start(ctx,
         create_grant: fn _s, _gr ->
           send(me, {:grant_writing, self()})
+
           receive do
             :release -> :ok
           after

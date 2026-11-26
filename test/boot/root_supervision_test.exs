@@ -33,9 +33,15 @@ defmodule Polianka.Boot.RootSupervisionTest do
 
   defp wait_new(name, old, n \\ 100) do
     case pid(name) do
-      p when is_pid(p) and p != old -> p
-      _ when n > 0 -> Process.sleep(50); wait_new(name, old, n - 1)
-      _ -> nil
+      p when is_pid(p) and p != old ->
+        p
+
+      _ when n > 0 ->
+        Process.sleep(50)
+        wait_new(name, old, n - 1)
+
+      _ ->
+        nil
     end
   end
 end

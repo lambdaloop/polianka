@@ -39,10 +39,11 @@ defmodule Polianka.Notice do
         nil
 
       [whole | sub] ->
-        s = case sub do
-          [x] -> x |> String.trim() |> String.replace_prefix("polianka.", "")
-          _ -> ""
-        end
+        s =
+          case sub do
+            [x] -> x |> String.trim() |> String.replace_prefix("polianka.", "")
+            _ -> ""
+          end
 
         {if(s == "", do: "polianka", else: s), String.replace_prefix(t, whole, "")}
     end
@@ -82,15 +83,22 @@ defmodule Polianka.Notice do
   def segments(text) do
     paras = text |> to_string() |> String.split(~r/\n\s*\n/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
     starts = Enum.map(paras, &start?/1)
-    later = starts |> Enum.reverse() |> Enum.scan(false, &(&1 or &2)) |> Enum.reverse() |> tl_or_empty() |> Kernel.++([false])
+
+    later =
+      starts |> Enum.reverse() |> Enum.scan(false, &(&1 or &2)) |> Enum.reverse() |> tl_or_empty() |> Kernel.++([false])
 
     paras
     |> Enum.zip(Enum.zip(starts, later))
     |> Enum.reduce([], fn {p, {start, notice_after}}, acc ->
       cond do
-        acc == [] or start -> acc ++ [p]
-        start?(List.last(acc)) and (notice_after or body?(List.last(acc))) -> List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
-        true -> acc ++ [p]
+        acc == [] or start ->
+          acc ++ [p]
+
+        start?(List.last(acc)) and (notice_after or body?(List.last(acc))) ->
+          List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
+
+        true ->
+          acc ++ [p]
       end
     end)
   end

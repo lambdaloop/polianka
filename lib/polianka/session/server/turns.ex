@@ -21,7 +21,14 @@ defmodule Polianka.Session.Server.Turns do
   def turn_notes(d, %{"ev" => k} = ev) when k in @step_ends, do: quiet_note(close_thinking(d), ev)
   def turn_notes(d, %{"ev" => "connection_phase", "phase" => "retrying" <> _} = ev), do: retry_note(d, ev)
 
-  def turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev), do: quiet_note(d, Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input)) |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name))
+  def turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev),
+    do:
+      quiet_note(
+        d,
+        Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input))
+        |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name)
+      )
+
   # J62 (TS jcode-root.ts:383): jcode pushed its discovered catalog: the picker re-reads it (bounded, 5 s)
   def turn_notes(d, %{"ev" => "runtime_info"}) do
     PoliankaWeb.Read.models_stale(d.id)
@@ -37,10 +44,15 @@ defmodule Polianka.Session.Server.Turns do
 
   defp close_thinking(d) do
     case IO.iodata_to_binary(Map.get(d, :thinking, [])) do
-      "" -> d
+      "" ->
+        d
+
       t ->
         n = Map.get(d, :thinking_n, 0) + 1
-        d |> Map.put(:thinking, []) |> Map.put(:thinking_n, n)
+
+        d
+        |> Map.put(:thinking, [])
+        |> Map.put(:thinking_n, n)
         |> Fanout.fanout(%{"ev" => "thinking", "text" => t, "id" => "#{d.jsid}:thinking:#{d.turns}:#{n}"})
     end
   end
@@ -50,65 +62,117 @@ defmodule Polianka.Session.Server.Turns do
     d = Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
     # jcode-map.ts:461: a provider fallback is a model change divider
     case ev["phase"] do
-      "retrying on " <> to -> Fanout.fanout(d, %{"ev" => "model_change", "text" => "Serving #{to}", "id" => "#{d.jsid}:serving:#{d.turns}:#{r["count"]}"})
-      _ -> d
+      "retrying on " <> to ->
+        Fanout.fanout(d, %{
+          "ev" => "model_change",
+          "text" => "Serving #{to}",
+          "id" => "#{d.jsid}:serving:#{d.turns}:#{r["count"]}"
+        })
+
+      _ ->
+        d
     end
   end
 
   defp model_note(d, ev) do
     Logger.info("session #{d.id}: request runs model #{ev["model"]} effort #{ev["reasoning_effort"]}")
     now = {ev["model"], ev["reasoning_effort"]}
+
     case Map.get(d, :model_seen) do
       # the first served model reaches the session row (no transcript divider): a spawn without a model
       # showed nothing (or only the planned default) until a switch
       nil ->
         d = Map.put(d, :model_seen, now)
         {m, e} = now
+
         if is_binary(m) or is_binary(e),
-          do: Fanout.fanout(d, %{"ev" => "model_change", "silent" => true, "model" => is_binary(m) && ToolSetup.model_spec(ev["provider"], m) || nil,
-                          "level" => e, "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"}),
+          do:
+            Fanout.fanout(d, %{
+              "ev" => "model_change",
+              "silent" => true,
+              "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
+              "level" => e,
+              "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"
+            }),
           else: d
+
       # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
       # recorded or adopted value may have overwritten it since the last change); a silent "applied" event, not a transcript row
       ^now ->
         {m, e} = now
+
         if is_binary(e),
-          do: Fanout.fanout(d, %{"ev" => "applied", "model" => is_binary(m) && ToolSetup.model_spec(ev["provider"], m) || nil, "level" => e,
-                          "id" => "#{d.jsid}:applied:#{System.unique_integer([:positive])}"}),
+          do:
+            Fanout.fanout(d, %{
+              "ev" => "applied",
+              "model" => (is_binary(m) && ToolSetup.model_spec(ev["provider"], m)) || nil,
+              "level" => e,
+              "id" => "#{d.jsid}:applied:#{System.unique_integer([:positive])}"
+            }),
           else: d
+
       {m0, e0} ->
         {m, e} = now
         d = Map.put(d, :model_seen, now)
         spec = ToolSetup.model_spec(ev["provider"], m)
         id = "#{d.jsid}:model:#{System.unique_integer([:positive])}"
+
         cond do
-          m != m0 and is_binary(m) -> Fanout.fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
-          e != e0 and is_binary(e) -> Fanout.fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
-          true -> d
+          m != m0 and is_binary(m) ->
+            Fanout.fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
+
+          e != e0 and is_binary(e) ->
+            Fanout.fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
+
+          true ->
+            d
         end
     end
   end
 
   defp compacted_note(d, ev) do
-    d = if Map.get(d, :compact_state), do: Map.put(d, :compact_state, Polianka.Root.Compact.done(d.compact_state, ev["tokens_after"] || ev["estimated_tokens_after"])), else: d
+    d =
+      if Map.get(d, :compact_state),
+        do:
+          Map.put(
+            d,
+            :compact_state,
+            Polianka.Root.Compact.done(d.compact_state, ev["tokens_after"] || ev["estimated_tokens_after"])
+          ),
+        else: d
+
     n = Map.get(d, :compactions, 0) + 1
     msg = if is_binary(ev["message"]) and ev["message"] != "", do: ev["message"], else: "compacted"
-    d |> Map.put(:compactions, n) |> Fanout.fanout(%{"ev" => "compaction", "text" => msg, "id" => "#{d.jsid}:compaction:#{d.turns}:#{n}"})
+
+    d
+    |> Map.put(:compactions, n)
+    |> Fanout.fanout(%{"ev" => "compaction", "text" => msg, "id" => "#{d.jsid}:compaction:#{d.turns}:#{n}"})
   end
 
   def quiet_note(d, %{"name" => name, "input" => input}) when name in ["hub_status", "contact_parent"] do
-    a = case input do
-      m when is_map(m) -> m
-      x when is_binary(x) or is_list(x) -> (case JSON.decode(IO.iodata_to_binary(x)) do {:ok, m} when is_map(m) -> m; _ -> %{} end)
-      _ -> %{}
-    end
+    a =
+      case input do
+        m when is_map(m) ->
+          m
+
+        x when is_binary(x) or is_list(x) ->
+          case JSON.decode(IO.iodata_to_binary(x)) do
+            {:ok, m} when is_map(m) -> m
+            _ -> %{}
+          end
+
+        _ ->
+          %{}
+      end
+
     if a["quiet"] == true or a["turn_kind"] == "housekeeping", do: Map.put(d, :quiet, true), else: d
   end
 
   def quiet_note(d, _), do: d
 
   # a turn end settles everything sent into it (in flight inputs are in the jcode history now)
-  def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs and :erlang.map_get(:harness_branch, d) == :v2, do: Map.put(d, :last_outcome, k)
+  def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs and :erlang.map_get(:harness_branch, d) == :v2,
+    do: Map.put(d, :last_outcome, k)
 
   def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs,
     do: d |> Map.put(:inflight, []) |> Map.put(:last_outcome, k)
@@ -120,6 +184,7 @@ defmodule Polianka.Session.Server.Turns do
 
   def continue_timer(d, %{"ev" => "turn_failed"}) do
     seq = Map.get(d, :turn_seq, 0)
+
     if Map.get(d, :compaction_seq) == seq,
       do: [{{:timeout, :continue}, Polianka.Config.get(:test_session_continue_ms), seq}],
       else: []
@@ -139,7 +204,8 @@ defmodule Polianka.Session.Server.Turns do
   # noted, never reported as "turn failed"; the next prompt ends the window
   def turn_track(d, %{"ev" => kind} = ev) when kind != "user" and :erlang.map_get(:compacting, d) != nil do
     t = Map.get(d, :turn)
-    if not compacting?(d) or (t && t.active and not Map.get(d, :compact_turn, false)) do
+
+    if not compacting?(d) or ((t && t.active) and not Map.get(d, :compact_turn, false)) do
       turn_track(Map.put(d, :compacting, nil), ev)
     else
       compaction_frame(Map.put(d, :compact_turn, true), kind, ev)
@@ -152,16 +218,23 @@ defmodule Polianka.Session.Server.Turns do
     ev = new_turn_mark(ev, t)
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
-    {t, ev} = if kind == "text_done", do: (case Turn.take_usage(t) do
-      {nil, t} -> {t, ev}
-      {u, t} -> {t, Map.put(ev, "usage", u)}
-    end), else: {t, ev}
+
+    {t, ev} =
+      if kind == "text_done",
+        do:
+          (case Turn.take_usage(t) do
+             {nil, t} -> {t, ev}
+             {u, t} -> {t, Map.put(ev, "usage", u)}
+           end),
+        else: {t, ev}
+
     ev = if kind == "turn_stopped", do: Map.put_new(ev, "id", "#{d.jsid}:turn_stopped:#{d.turns}"), else: ev
     if kind == "user", do: root_wake(d, &Polianka.Root.Server.turn_started(&1, d.id))
     # C17: the edge registry records first_turn_at (kickoff-on-restart only for sessions that never ran a turn)
     if kind == "user", do: Polianka.Edge.Runtime.turn_started(d.id)
     # C29: the edge registry closes an open studio turn (record + changed-files chip)
     if kind in @turn_ends, do: Polianka.Edge.Runtime.turn_ended(d.id)
+
     if kind in @turn_ends and not Map.has_key?(ev, "turn"),
       do: finish_turn(d, t, ev, kind),
       else: {Map.put(d, :turn, t), ev}
@@ -171,32 +244,46 @@ defmodule Polianka.Session.Server.Turns do
 
   # a user row that carries a command id: whether it opens the turn (`new_turn`) or is injected into a running
   # one (a steer); EdgeLink.Native turns it into `turn.started` for the message's `read` state
-  defp new_turn_mark(%{"ev" => "user", "cmd_id" => c} = ev, %Turn{active: a}) when is_binary(c), do: Map.put(ev, "new_turn", not a)
+  defp new_turn_mark(%{"ev" => "user", "cmd_id" => c} = ev, %Turn{active: a}) when is_binary(c),
+    do: Map.put(ev, "new_turn", not a)
+
   defp new_turn_mark(ev, _t), do: ev
 
   defp finish_turn(d, t, ev, kind) do
-    started_wall = t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
+    started_wall =
+      t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
+
     {s, t} = Turn.finish(t, ev)
     # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the
     # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
-    te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
-           "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
-           "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and d.send_now_at == nil && d.stop_by) || nil,
-           # C30: an unsandboxed session's turn is audited at once (no throttle)
-           "unsandboxed" => Map.get(d, :sandbox) == nil}
-    s = s
-        |> put_some("stopped_by", te["stopped_by"])
-        |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")
-        |> put_some("retried", Map.get(d, :retried))
-        |> put_some("quiet", Map.get(d, :quiet))
-        |> put_some("name", Map.get(d, :name))
-        |> put_some("role", d.role && to_string(d.role))
-        |> put_some("settle", settle_signals(d, started_wall))
+    te = %{
+      "outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
+      "error" => s["error"] || ev["reason"] || ev["error"],
+      "name" => Map.get(d, :name),
+      "last_text" => s["last_text"],
+      "stopped_by" => ev["stopped_by"] || ((kind == "turn_stopped" and d.send_now_at == nil) && d.stop_by) || nil,
+      # C30: an unsandboxed session's turn is audited at once (no throttle)
+      "unsandboxed" => Map.get(d, :sandbox) == nil
+    }
+
+    s =
+      s
+      |> put_some("stopped_by", te["stopped_by"])
+      |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")
+      |> put_some("retried", Map.get(d, :retried))
+      |> put_some("quiet", Map.get(d, :quiet))
+      |> put_some("name", Map.get(d, :name))
+      |> put_some("role", d.role && to_string(d.role))
+      |> put_some("settle", settle_signals(d, started_wall))
+
     d = Map.merge(d, %{stop_by: nil, send_now_at: nil, retried: nil, quiet: nil})
-    s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
-      plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
-      _ -> s
-    end
+
+    s =
+      case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
+        plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
+        _ -> s
+      end
+
     d = d |> Map.put(:last_settled_at, System.system_time(:millisecond)) |> Map.put(:turn_actor, nil)
     {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
   end
@@ -206,14 +293,17 @@ defmodule Polianka.Session.Server.Turns do
   @doc false
   def settle_signals(d, started_wall) do
     name = Map.get(d, :name) || d.id
+
     final? =
       with cwd when is_binary(cwd) <- d.cwd,
            folder when is_binary(folder) <- Connect.topic_folder(cwd) || cwd,
-           {:ok, %File.Stat{mtime: mt}} <- File.stat(Path.join([folder, "dev", "sessions", to_string(name), "report.json"]), time: :posix) do
+           {:ok, %File.Stat{mtime: mt}} <-
+             File.stat(Path.join([folder, "dev", "sessions", to_string(name), "report.json"]), time: :posix) do
         mt * 1000 >= (started_wall || 0) - 1000
       else
         _ -> false
       end
+
     watches =
       try do
         case Polianka.Edge.Runtime.Hosts.watches(d.topic || d.id) do
@@ -223,6 +313,7 @@ defmodule Polianka.Session.Server.Turns do
       catch
         _, _ -> 0
       end
+
     %{"final_report" => final?, "watches" => watches}
   end
 
@@ -244,8 +335,13 @@ defmodule Polianka.Session.Server.Turns do
 
   # best effort: never let the root (or its absence) break the session loop
   def root_wake(d, f) do
-    with topic when is_binary(topic) <- Map.get(d, :topic), pid when is_pid(pid) <- Polianka.Locality.root_server(topic) do
-      try do f.(pid) catch _, _ -> nil end
+    with topic when is_binary(topic) <- Map.get(d, :topic),
+         pid when is_pid(pid) <- Polianka.Locality.root_server(topic) do
+      try do
+        f.(pid)
+      catch
+        _, _ -> nil
+      end
     else
       _ -> nil
     end
@@ -261,7 +357,9 @@ defmodule Polianka.Session.Server.Turns do
         d = %{d | accept_q: q}
         Persist.write_state(d, :idle)
         {:next_state, :idle, d}
-      {:empty, _} -> {:keep_state, Fanout.fanout(d, ev)}
+
+      {:empty, _} ->
+        {:keep_state, Fanout.fanout(d, ev)}
     end
   end
 
@@ -281,9 +379,13 @@ defmodule Polianka.Session.Server.Turns do
       kind == "error" or kind == "turn_failed" ->
         why = Turn.reason_text(ev, "compaction #{kind}")
         Logger.warning("session #{d.id}: compaction failed: #{why}")
-        {Map.merge(d, %{compacting: nil, compact_turn: nil}) |> Map.put(:compact_failed, why), Map.put(ev, "compaction", true)}
+
+        {Map.merge(d, %{compacting: nil, compact_turn: nil}) |> Map.put(:compact_failed, why),
+         Map.put(ev, "compaction", true)}
+
       kind in ~w(turn_done turn_stopped compacted compact_result) ->
         {Map.merge(d, %{compacting: nil, compact_turn: nil}), Map.put(ev, "compaction", true)}
+
       true ->
         {d, ev}
     end
@@ -293,12 +395,16 @@ defmodule Polianka.Session.Server.Turns do
   @doc false
   def lost_notice(d, note) do
     case H.lost_text(note) do
-      nil -> d
+      nil ->
+        d
+
       line ->
         Logger.info("session #{d.id}: #{line}")
+
         case :queue.out(d.follow_ups) do
           {{:value, %{"resume" => true} = f}, rest} ->
             %{d | follow_ups: :queue.in_r(Map.update!(f, "text", &(line <> "\n" <> &1)), rest)}
+
           _ ->
             %{d | follow_ups: :queue.in(%{"text" => line, "actor" => "system"}, d.follow_ups)}
         end

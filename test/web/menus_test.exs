@@ -6,8 +6,22 @@ defmodule PoliankaWeb.MenusTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubRead do
-    def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: "idle", model: "claude-opus", thinking: "high",
-      topic: "t1", topic_name: "Topic One", cost_usd: 1.25, rollup_cost: 3.5, access: %{"read" => ["**"]}}}
+    def node("n1"),
+      do:
+        {:ok,
+         %{
+           id: "n1",
+           name: "worker-a",
+           status: "idle",
+           model: "claude-opus",
+           thinking: "high",
+           topic: "t1",
+           topic_name: "Topic One",
+           cost_usd: 1.25,
+           rollup_cost: 3.5,
+           access: %{"read" => ["**"]}
+         }}
+
     def node(_), do: {:error, :not_found}
     def transcript("n1", _), do: {:ok, %{entries: [%{entry_id: "1", kind: "user", text: "hello"}], cursor: nil}}
     def open_asks(_), do: {:ok, []}
@@ -16,31 +30,53 @@ defmodule PoliankaWeb.MenusTest do
 
   defmodule StubActions do
     defp tell(m), do: send(:persistent_term.get(:menus_test_pid), m)
+
     def clear_queue(nid) do
       tell({:act, :clear_queue, nid})
       if :persistent_term.get({__MODULE__, :fail}, false), do: {:error, :offline_node}, else: {:ok, "c1"}
     end
-    def pause(nid), do: (tell({:act, :pause, nid}); {:ok, "c2"})
+
+    def pause(nid),
+      do:
+        (
+          tell({:act, :pause, nid})
+          {:ok, "c2"}
+        )
   end
 
   defmodule Host do
     use Phoenix.LiveView
-    def mount(_, _, s), do: (Process.put(:plk_side_menu, true); {:ok, s})
-  def render(assigns), do: ~H(<.live_component module={PoliankaWeb.Controls.SideMenu} id="side-smenu" />)
+
+    def mount(_, _, s),
+      do:
+        (
+          Process.put(:plk_side_menu, true)
+          {:ok, s}
+        )
+
+    def render(assigns), do: ~H(<.live_component module={PoliankaWeb.Controls.SideMenu} id="side-smenu" />)
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
-        secret_key_base: String.duplicate("k", 64), server: false))
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, StubRead)
     Application.put_env(:polianka, :test_web_actions, StubActions)
+
     on_exit(fn ->
       Application.delete_env(:polianka, :test_web_read)
       Application.delete_env(:polianka, :test_web_actions)
     end)
+
     :ok
   end
 
@@ -101,10 +137,12 @@ defmodule PoliankaWeb.MenusTest do
     {:ok, lv, html} = live(conn, "/n/n1")
     refute has_element?(lv, ".shead .chip.acc")
     refute has_element?(lv, "#accpop-n1")
+
     for {chip, pop} <- [{"button.cost", "#costpop-n1"}] do
       assert has_element?(lv, ".shead #{chip}[aria-controls]")
       assert has_element?(lv, "#{pop}.chpop[hidden]")
     end
+
     refute has_element?(lv, ".shead .chip.view")
     # a session with no cost yet still shows a clickable "$0", never an empty button
     assert PoliankaWeb.Sidebar.money(nil, "$0") == "$0"
@@ -137,5 +175,4 @@ defmodule PoliankaWeb.MenusTest do
     lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "nope"})
     refute has_element?(lv, "dialog.smenu")
   end
-
 end

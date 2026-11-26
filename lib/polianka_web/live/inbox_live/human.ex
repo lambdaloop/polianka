@@ -8,8 +8,9 @@ defmodule PoliankaWeb.InboxLive.Human do
   @keep 30 * 86_400
 
   def path,
-    do: Polianka.Config.get(:inbox_human_path) ||
-          Path.join(Polianka.Config.get(:data_dir), "inbox_human.json")
+    do:
+      Polianka.Config.get(:inbox_human_path) ||
+        Path.join(Polianka.Config.get(:data_dir), "inbox_human.json")
 
   @spec all() :: map
   def all do

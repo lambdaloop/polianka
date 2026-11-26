@@ -47,8 +47,13 @@ defmodule Polianka.Capture do
 
   @impl true
   def init(opts) do
-    st = %State{deps: Keyword.get(opts, :deps, []), store: Keyword.get(opts, :store, EventStore),
-                settings: Keyword.get(opts, :settings, %{correction_capture: true}), notify: Keyword.get(opts, :notify)}
+    st = %State{
+      deps: Keyword.get(opts, :deps, []),
+      store: Keyword.get(opts, :store, EventStore),
+      settings: Keyword.get(opts, :settings, %{correction_capture: true}),
+      notify: Keyword.get(opts, :notify)
+    }
+
     {:ok, subscribe(st)}
   end
 
@@ -62,7 +67,8 @@ defmodule Polianka.Capture do
   @impl true
   def handle_info(:resubscribe, st), do: {:noreply, subscribe(st)}
 
-  def handle_info({:appended, topic, evs}, st) when is_list(evs), do: {:noreply, Enum.reduce(evs, st, &on_event(topic, &1, &2))}
+  def handle_info({:appended, topic, evs}, st) when is_list(evs),
+    do: {:noreply, Enum.reduce(evs, st, &on_event(topic, &1, &2))}
 
   def handle_info({ref, result}, st) when is_reference(ref) do
     Process.demonitor(ref, [:flush])
@@ -110,9 +116,17 @@ defmodule Polianka.Capture do
       |> Enum.filter(&(&1["status"] == "active" and &1["type"] in ~w(fact policy agreement)))
       |> Enum.map(&%{id: &1["id"], text: &1["text"], type: &1["type"], human: Polianka.Root.Ledger.human_owned?(&1)})
 
-    prompt = Classifier.build_prompt(Classifier.template(), %{message: job.text, context: job[:context], entries: entries})
-    req = %{purpose: "capture", system: prompt.system, messages: [prompt.user], max_tokens: 1200, timeout_ms: 20_000,
-            model: Keyword.get(deps, :model) || triage_model(deps)}
+    prompt =
+      Classifier.build_prompt(Classifier.template(), %{message: job.text, context: job[:context], entries: entries})
+
+    req = %{
+      purpose: "capture",
+      system: prompt.system,
+      messages: [prompt.user],
+      max_tokens: 1200,
+      timeout_ms: 20_000,
+      model: Keyword.get(deps, :model) || triage_model(deps)
+    }
 
     with {:ok, r} <- Subcall.run(req, deps) do
       parsed = Classifier.parse_output(r.text, entry_ids: Enum.map(entries, & &1.id))
@@ -141,7 +155,12 @@ defmodule Polianka.Capture do
     EventStore.stream(store, topic, fn
       %{"type" => "ledger.appended", "payload" => %{"kind" => k} = p} ->
         :counters.add(i, 1, 1)
-        line = if k == "entry", do: Map.put(p["entry"] || %{}, "kind", "entry"), else: Map.put(p["status"] || %{}, "kind", "status")
+
+        line =
+          if k == "entry",
+            do: Map.put(p["entry"] || %{}, "kind", "entry"),
+            else: Map.put(p["status"] || %{}, "kind", "status")
+
         :ets.insert(acc, {:counters.get(i, 1), line})
 
       _ ->
@@ -165,20 +184,41 @@ defmodule Polianka.Capture do
     e =
       Classifier.entry_draft(d, %{node: m.node, msg_ref: m.msg_ref, via: m.via, prompt_hash: m.prompt_hash})
       |> Map.merge(%{
-        "id" => id, "ts" => m.ts, "status" => if(a == :append, do: "active", else: "proposed"),
+        "id" => id,
+        "ts" => m.ts,
+        "status" => if(a == :append, do: "active", else: "proposed"),
         "by" => %{"kind" => "human", "node" => nil, "via" => "auto_capture"},
         "source" => %{"by" => "human", "node" => m.node, "msg" => nil, "quote" => verbatim},
-        "why" => %{"summary" => "from Lili's message: \"#{clip(verbatim, 120)}\"", "by" => "model", "model" => m.model,
-                   "rule" => "capture", "evidence" => [%{"ref" => m.msg_ref}]}
+        "why" => %{
+          "summary" => "from Lili's message: \"#{clip(verbatim, 120)}\"",
+          "by" => "model",
+          "model" => m.model,
+          "rule" => "capture",
+          "evidence" => [%{"ref" => m.msg_ref}]
+        }
       })
 
-    [ev(m, i, "ledger.appended", %{"kind" => "entry", "entry" => e},
-        "#{if a == :propose, do: "proposed ", else: ""}#{e["type"]} #{id}: #{e["text"]}")]
+    [
+      ev(
+        m,
+        i,
+        "ledger.appended",
+        %{"kind" => "entry", "entry" => e},
+        "#{if a == :propose, do: "proposed ", else: ""}#{e["type"]} #{id}: #{e["text"]}"
+      )
+    ]
   end
 
   def events(%{action: :reaffirm} = d, i, m) do
-    s = %{"target" => d.item.duplicate_of, "op" => "confirm", "by" => %{"kind" => "system", "node" => nil, "via" => "auto_capture"},
-          "note" => "reaffirmed: #{clip(d.item.verbatim |> nonempty(m.text), 120)}", "ts" => m.ts, "data" => nil}
+    s = %{
+      "target" => d.item.duplicate_of,
+      "op" => "confirm",
+      "by" => %{"kind" => "system", "node" => nil, "via" => "auto_capture"},
+      "note" => "reaffirmed: #{clip(d.item.verbatim |> nonempty(m.text), 120)}",
+      "ts" => m.ts,
+      "data" => nil
+    }
+
     [ev(m, i, "ledger.appended", %{"kind" => "status", "status" => s}, "reaffirmed #{d.item.duplicate_of}")]
   end
 
@@ -186,9 +226,19 @@ defmodule Polianka.Capture do
     what = if a == :grant_fyi, do: "standing grant", else: "write root"
     take = "You said \"#{clip(d.item.verbatim |> nonempty(m.text), 100)}\" — want a #{what}?"
     pid = "P_cap_" <> key(m, i)
-    post = %{"id" => pid, "node" => m.node, "takeaway" => take, "text" => d.item.text <> paths(d.item), "level" => "fyi",
-             "kind" => if(a == :grant_fyi, do: "grant_suggestion", else: "write_root_suggestion"),
-             "links" => %{}, "created_at" => m.ts, "attachments" => []}
+
+    post = %{
+      "id" => pid,
+      "node" => m.node,
+      "takeaway" => take,
+      "text" => d.item.text <> paths(d.item),
+      "level" => "fyi",
+      "kind" => if(a == :grant_fyi, do: "grant_suggestion", else: "write_root_suggestion"),
+      "links" => %{},
+      "created_at" => m.ts,
+      "attachments" => []
+    }
+
     [ev(m, i, "post.created", %{"post" => post}, take)]
   end
 
@@ -201,8 +251,17 @@ defmodule Polianka.Capture do
   defp key(m, i), do: :crypto.hash(:sha256, "#{m.msg_ref}|#{i}") |> Base.encode16(case: :lower) |> binary_part(0, 12)
 
   defp ev(m, i, type, payload, take) do
-    %{"id" => "cap_" <> key(m, i), "type" => type, "node" => m.node, "ts" => m.ts, "received_at" => m.ts,
-      "class" => "agent", "origin" => "elixir", "takeaway" => clip(take, 199), "payload" => payload}
+    %{
+      "id" => "cap_" <> key(m, i),
+      "type" => type,
+      "node" => m.node,
+      "ts" => m.ts,
+      "received_at" => m.ts,
+      "class" => "agent",
+      "origin" => "elixir",
+      "takeaway" => clip(take, 199),
+      "payload" => payload
+    }
   end
 
   defp triage_model(deps) do

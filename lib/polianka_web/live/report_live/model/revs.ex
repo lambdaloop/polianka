@@ -4,8 +4,19 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
   """
   alias PoliankaWeb.ReportLive.Model.Util
 
-  @kind_label %{"now" => "Now", "text" => "Note", "list" => "List", "figure" => "Figure", "table" => "Numbers", "claim" => "Finding",
-    "commits" => "Commits", "assumptions" => "Assumptions", "notdone" => "Not done", "decision" => "Decision", "link" => "Link"}
+  @kind_label %{
+    "now" => "Now",
+    "text" => "Note",
+    "list" => "List",
+    "figure" => "Figure",
+    "table" => "Numbers",
+    "claim" => "Finding",
+    "commits" => "Commits",
+    "assumptions" => "Assumptions",
+    "notdone" => "Not done",
+    "decision" => "Decision",
+    "link" => "Link"
+  }
 
   @doc "When the current one line was first set: the oldest revision of the trailing run carrying `line`."
   def result_at(_revs, nil), do: nil
@@ -21,7 +32,16 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
 
   defp rev_result(r) do
     doc = r["report"]
-    doc = if is_binary(doc), do: (case JSON.decode(doc) do {:ok, d} -> d; _ -> %{} end), else: doc
+
+    doc =
+      if is_binary(doc),
+        do:
+          (case JSON.decode(doc) do
+             {:ok, d} -> d
+             _ -> %{}
+           end),
+        else: doc
+
     if is_map(doc), do: Util.one(doc["result"]), else: nil
   end
 
@@ -34,7 +54,9 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
 
   def et(iso) do
     case DateTime.from_iso8601(to_string(iso)) do
-      {:ok, dt, _} -> fmt_et(dt)
+      {:ok, dt, _} ->
+        fmt_et(dt)
+
       _ ->
         case NaiveDateTime.from_iso8601(to_string(iso)) do
           {:ok, n} -> fmt_et(DateTime.from_naive!(n, "Etc/UTC"))
@@ -77,34 +99,87 @@ defmodule PoliankaWeb.ReportLive.Model.Revs do
       cur = rev_blocks(r)
       ids = MapSet.new(cur, & &1["id"])
       changed = MapSet.new(List.wrap(r["changed"]) |> Enum.map(&to_string/1))
-      row = fn b -> %{id: b["id"], kind: @kind_label[b["kind"]] || to_string(b["kind"]), gist: gist(b), chg: MapSet.member?(changed, to_string(b["id"]))} end
 
-      %{rev: rev, at: r["at"], note: r["note"], diff_line: r["diff_line"], rows: Enum.map(cur, row),
-        gone: if(prev, do: prev |> rev_blocks() |> Enum.reject(&MapSet.member?(ids, &1["id"])) |> Enum.map(row), else: []),
-        prev: if(i > 0, do: Enum.at(nums, i - 1)), next: Enum.at(nums, i + 1), latest: List.last(nums)}
+      row = fn b ->
+        %{
+          id: b["id"],
+          kind: @kind_label[b["kind"]] || to_string(b["kind"]),
+          gist: gist(b),
+          chg: MapSet.member?(changed, to_string(b["id"]))
+        }
+      end
+
+      %{
+        rev: rev,
+        at: r["at"],
+        note: r["note"],
+        diff_line: r["diff_line"],
+        rows: Enum.map(cur, row),
+        gone:
+          if(prev, do: prev |> rev_blocks() |> Enum.reject(&MapSet.member?(ids, &1["id"])) |> Enum.map(row), else: []),
+        prev: if(i > 0, do: Enum.at(nums, i - 1)),
+        next: Enum.at(nums, i + 1),
+        latest: List.last(nums)
+      }
     end
   end
 
   defp rev_blocks(r) do
     doc = r["report"]
-    doc = if is_binary(doc), do: (case JSON.decode(doc) do {:ok, d} -> d; _ -> %{} end), else: doc
+
+    doc =
+      if is_binary(doc),
+        do:
+          (case JSON.decode(doc) do
+             {:ok, d} -> d
+             _ -> %{}
+           end),
+        else: doc
+
     if is_map(doc), do: Enum.filter(doc["blocks"] || [], &is_map/1), else: []
   end
 
   defp gist(b) do
     t = Util.one(b["title"])
+
     case b["kind"] do
-      "now" -> "#{Util.one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{Util.one(b["next"])}"}" <>
-        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &(Polianka.Tools.Hub.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"; _ -> "" end)
-      "claim" -> Util.one(b["text"]) || ""
-      "figure" -> Util.one(b["caption"]) || "figure"
-      "table" -> "#{t || "table"} (#{length(List.wrap(b["rows"]))} rows)"
-      "decision" -> t || "decision"
-      "link" -> t || to_string(b["href"])
-      "text" -> t || String.slice(to_string(b["md"] || b["text"]), 0, 160)
+      "now" ->
+        "#{Util.one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{Util.one(b["next"])}"}" <>
+          case b["done_when"] do
+            l when is_list(l) and l != [] ->
+              " · done #{Enum.count(l, &(Polianka.Tools.Hub.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"
+
+            _ ->
+              ""
+          end
+
+      "claim" ->
+        Util.one(b["text"]) || ""
+
+      "figure" ->
+        Util.one(b["caption"]) || "figure"
+
+      "table" ->
+        "#{t || "table"} (#{length(List.wrap(b["rows"]))} rows)"
+
+      "decision" ->
+        t || "decision"
+
+      "link" ->
+        t || to_string(b["href"])
+
+      "text" ->
+        t || String.slice(to_string(b["md"] || b["text"]), 0, 160)
+
       k ->
         l = List.wrap(b["items"])
-        first = case List.first(l) do %{} = x -> x["text"] || x["label"] || ""; x -> to_string(x || "") end
+
+        first =
+          case List.first(l) do
+            %{} = x -> x["text"] || x["label"] || ""
+            x -> to_string(x || "")
+          end
+
         t || "#{k}: #{length(l)} items#{if first != "", do: " — #{first}"}"
     end
   end

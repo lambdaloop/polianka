@@ -31,7 +31,11 @@ defmodule Polianka.Access.Policy do
   ["manager", "root"]`) never writes.
   """
   def effective(declared, ctx \\ %{}) do
-    declared = if ctx[:role] in ["manager", "root"], do: Map.put(Map.new(declared || %{}, fn {k, v} -> {to_string(k), v} end), "write", false), else: declared
+    declared =
+      if ctx[:role] in ["manager", "root"],
+        do: Map.put(Map.new(declared || %{}, fn {k, v} -> {to_string(k), v} end), "write", false),
+        else: declared
+
     declared |> Access.from_declared(ctx[:root], ctx[:cwd], ctx[:source] || "declared") |> Record.from_map()
   end
 

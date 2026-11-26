@@ -11,7 +11,9 @@ defmodule PoliankaWeb.MdMermaidTest do
     assert h =~ "A--&gt;B&lt;script&gt;"
     refute h =~ "<script>"
     # same source, same id (stable across renders); other fences stay code
-    assert Regex.run(~r/mmd-[0-9a-f]+/, h) == Regex.run(~r/mmd-[0-9a-f]+/, html("```mermaid\nflowchart TB\n  A-->B<script>\n```"))
+    assert Regex.run(~r/mmd-[0-9a-f]+/, h) ==
+             Regex.run(~r/mmd-[0-9a-f]+/, html("```mermaid\nflowchart TB\n  A-->B<script>\n```"))
+
     assert html("```elixir\nx = 1\n```") =~ ~s(<pre><code class="language-elixir">)
   end
 
@@ -27,7 +29,16 @@ defmodule PoliankaWeb.MdMermaidTest do
 
   test "entry images render as thumbnails opening the original" do
     sha = String.duplicate("ab", 32)
-    e = %{kind: "tool_result", body: %{text: "done", tool: %{name: "read"}, images: [%{"blob" => sha, "mime" => "image/png"}, %{"blob" => "../etc"}]}}
+
+    e = %{
+      kind: "tool_result",
+      body: %{
+        text: "done",
+        tool: %{name: "read"},
+        images: [%{"blob" => sha, "mime" => "image/png"}, %{"blob" => "../etc"}]
+      }
+    }
+
     h = render_component(&Components.entry/1, e: e, id: "e-1")
     assert h =~ ~s(src="/blob/#{sha}/d/thumb480")
     assert h =~ ~s(href="/blob/#{sha}")

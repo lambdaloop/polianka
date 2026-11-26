@@ -5,12 +5,19 @@ defmodule Polianka.Root.MgrCmdTest do
   setup_all do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
+
     unless Process.whereis(Polianka.Commands.QueueSup),
       do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+
     dir = Path.join(System.tmp_dir!(), "pe_mgrcmd_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
-    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: :mgrcmd_store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+    start_supervised!(
+      {Polianka.EventStore,
+       path: Path.join(dir, "core.db"), name: :mgrcmd_store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
     :ok
   end
 
@@ -21,7 +28,8 @@ defmodule Polianka.Root.MgrCmdTest do
     %{t: t, dir: dir}
   end
 
-  defp item(key), do: %{"key" => key, "kind" => "report", "needs" => true, "line" => "#{key} blocked", "item" => %{"name" => key}}
+  defp item(key),
+    do: %{"key" => key, "kind" => "report", "needs" => true, "line" => "#{key} blocked", "item" => %{"name" => key}}
 
   defp start(t, dir, deliver) do
     opts = [topic: t, root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0, deliver: deliver]
@@ -53,7 +61,12 @@ defmodule Polianka.Root.MgrCmdTest do
   test "a dead command puts the items back to pending", %{t: t, dir: dir} do
     s = start(t, dir, fn _, _, _ -> {:error, :bad_request} end)
     :ok = Server.enqueue(s, item("a"))
-    eventually(fn -> st = Server.state(s).q; st.inflight == [] and match?([%{"key" => "a"}], st.pending) end)
+
+    eventually(fn ->
+      st = Server.state(s).q
+      st.inflight == [] and match?([%{"key" => "a"}], st.pending)
+    end)
+
     GenServer.stop(s)
   end
 
@@ -79,9 +92,15 @@ defmodule Polianka.Root.MgrCmdTest do
 
   defp eventually(f, n \\ 50) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("condition not reached")
-      true -> Process.sleep(40); eventually(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("condition not reached")
+
+      true ->
+        Process.sleep(40)
+        eventually(f, n - 1)
     end
   end
 end

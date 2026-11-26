@@ -19,7 +19,13 @@ defmodule Polianka.Tools.Worktree.Changes do
   @doc false
   def commit(ctx, name, message, node) do
     w = Trees.must(ctx, name)
-    msg = case String.trim(to_string(message || "")) do "" -> "Save work in progress"; m -> m end
+
+    msg =
+      case String.trim(to_string(message || "")) do
+        "" -> "Save work in progress"
+        m -> m
+      end
+
     skipped = untracked_tool_dirs(w["path"])
     Util.gitok!(w["path"], ["add", "-A", "--", "." | Enum.map(skipped, &":(exclude,literal,top)#{&1}")], "git_failed")
 
@@ -33,13 +39,26 @@ defmodule Polianka.Tools.Worktree.Changes do
           {:ok, _} -> :ok
           {:error, e} -> Util.fail("commit_failed", "git commit failed in #{name}: #{Util.detail(e)}")
         end
+
         sha = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
         s = Util.shortstat(w["path"], [w["base_commit"], "HEAD"])
         ent = Map.merge(w, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
         Util.safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
-        Trees.emit(ctx, node || w["owner"], Trees.payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
-        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped,
-          overlaps: overlaps(ctx, Trees.repo_of(ctx, w), w["branch"])}
+
+        Trees.emit(
+          ctx,
+          node || w["owner"],
+          Trees.payload(ent, "committed", %{"sha" => sha}),
+          "worktree #{name} committed #{String.slice(sha, 0, 8)}"
+        )
+
+        %{
+          sha: sha,
+          diff_lines: ent["diff_lines"],
+          diff_files: ent["diff_files"],
+          skipped: skipped,
+          overlaps: overlaps(ctx, Trees.repo_of(ctx, w), w["branch"])
+        }
     end
   end
 
@@ -53,24 +72,42 @@ defmodule Polianka.Tools.Worktree.Changes do
   def untracked_tool_dirs(path) do
     case Git.run(path, ["ls-files", "-z", "--others", "--exclude-standard", "--directory"], timeout: 120_000) do
       {:ok, o} ->
-        for e <- String.split(o, <<0>>, trim: true), p = String.trim_trailing(e, "/"), x <- skip_walk(path, p, String.ends_with?(e, "/"), 0), do: x
-      _ -> []
+        for e <- String.split(o, <<0>>, trim: true),
+            p = String.trim_trailing(e, "/"),
+            x <- skip_walk(path, p, String.ends_with?(e, "/"), 0),
+            do: x
+
+      _ ->
+        []
     end
   end
 
   defp skip_walk(root, rel, dir?, depth) do
     base = Path.basename(rel)
+
     cond do
-      base in @commit_skip or rel in @commit_skip -> [rel]
-      dir? and String.starts_with?(base, ".") -> [rel]
+      base in @commit_skip or rel in @commit_skip ->
+        [rel]
+
+      dir? and String.starts_with?(base, ".") ->
+        [rel]
+
       dir? and depth < 6 ->
         case File.ls(Path.join(root, rel)) do
           {:ok, l} ->
-            for c <- Enum.sort(l), r = Path.join(rel, c), a = Path.join(root, r),
-                match?({:ok, %{type: :directory}}, File.lstat(a)), x <- skip_walk(root, r, true, depth + 1), do: x
-          _ -> []
+            for c <- Enum.sort(l),
+                r = Path.join(rel, c),
+                a = Path.join(root, r),
+                match?({:ok, %{type: :directory}}, File.lstat(a)),
+                x <- skip_walk(root, r, true, depth + 1),
+                do: x
+
+          _ ->
+            []
         end
-      true -> []
+
+      true ->
+        []
     end
   end
 
@@ -83,6 +120,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   """
   def git_write_dirs(repo, topic) do
     g = Path.join(repo, ".git")
+
     if File.dir?(g) do
       [Path.join(g, "worktrees") | GitDirs.branch_dirs(g, GitDirs.branch_prefix(topic))]
     else
@@ -94,9 +132,11 @@ defmodule Polianka.Tools.Worktree.Changes do
   defp with_full_index(w, fun) do
     idx = Util.gitok!(w["path"], ["rev-parse", "--git-path", "index"]) |> Path.expand(w["path"])
     tmp = Path.join(System.tmp_dir!(), "pk-wt-index-#{System.unique_integer([:positive])}")
+
     try do
       if File.exists?(idx), do: File.cp!(idx, tmp)
       env = [{"GIT_INDEX_FILE", tmp}]
+
       case Git.run(w["path"], ["add", "-A"], env: env, timeout: 120_000) do
         {:ok, _} -> fun.(env)
         {:error, e} -> Util.fail("git_failed", Util.detail(e))
@@ -108,7 +148,9 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   defp stats(w, base) do
     with_full_index(w, fn env ->
-      {:ok, o} = Git.run(w["path"], ["diff", "--cached", "--shortstat", base || w["base_commit"]], env: env, timeout: 120_000)
+      {:ok, o} =
+        Git.run(w["path"], ["diff", "--cached", "--shortstat", base || w["base_commit"]], env: env, timeout: 120_000)
+
       s = Util.parse_shortstat(o)
       %{lines: s.ins + s.del, files: s.files}
     end)
@@ -117,21 +159,33 @@ defmodule Polianka.Tools.Worktree.Changes do
   @doc false
   def diff(ctx, name, base) do
     w = Trees.must(ctx, name)
-    text = with_full_index(w, fn env ->
-      case Git.run(w["path"], ["diff", "--cached", "--binary", base || w["base_commit"]], env: env, timeout: 120_000) do
-        {:ok, o} -> o
-        {:error, e} -> Util.fail("git_failed", Util.detail(e))
-      end
-    end)
+
+    text =
+      with_full_index(w, fn env ->
+        case Git.run(w["path"], ["diff", "--cached", "--binary", base || w["base_commit"]], env: env, timeout: 120_000) do
+          {:ok, o} -> o
+          {:error, e} -> Util.fail("git_failed", Util.detail(e))
+        end
+      end)
+
     st = stats(w, base)
     bytes = byte_size(text)
+
     if bytes <= @diff_cap do
       %{text: text, bytes: bytes, truncated: false, path: nil, lines: st.lines, files: st.files}
     else
       out = Path.join([Trees.dev(ctx), "sessions", to_string(w["owner"] || "root"), "wt-#{w["name"]}.diff"])
       File.mkdir_p!(Path.dirname(out))
       Polianka.Persist.write_plain!(out, text)
-      %{text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n", bytes: bytes, truncated: true, path: out, lines: st.lines, files: st.files}
+
+      %{
+        text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n",
+        bytes: bytes,
+        truncated: true,
+        path: out,
+        lines: st.lines,
+        files: st.files
+      }
     end
   end
 
@@ -145,7 +199,10 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   defp parse_porcelain([], acc), do: Enum.reverse(acc)
   defp parse_porcelain([e | rest], acc) when byte_size(e) < 4, do: parse_porcelain(rest, acc)
-  defp parse_porcelain([<<x, _, _, f::binary>> | rest], acc) when x in [?R, ?C], do: parse_porcelain(Enum.drop(rest, 1), [f | acc])
+
+  defp parse_porcelain([<<x, _, _, f::binary>> | rest], acc) when x in [?R, ?C],
+    do: parse_porcelain(Enum.drop(rest, 1), [f | acc])
+
   defp parse_porcelain([<<_, _, _, f::binary>> | rest], acc), do: parse_porcelain(rest, [f | acc])
 
   @doc false
@@ -162,7 +219,9 @@ defmodule Polianka.Tools.Worktree.Changes do
           _, acc -> acc
         end)
         |> Enum.reverse()
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -209,7 +268,9 @@ defmodule Polianka.Tools.Worktree.Changes do
       {:ok, o} ->
         merged = Trees.merged_branches(repo)
         o |> String.split("\n", trim: true) |> Enum.reject(&MapSet.member?(merged, &1))
-      _ -> []
+
+      _ ->
+        []
     end
   end
 
@@ -219,15 +280,21 @@ defmodule Polianka.Tools.Worktree.Changes do
     mt = ref_sha(repo, "refs/heads/" <> main)
     key = {__MODULE__, :files, repo, branch}
     cached = :persistent_term.get(key, nil)
+
     cond do
-      is_nil(tip) or is_nil(mt) -> []
-      match?({^tip, ^mt, _}, cached) -> elem(cached, 2)
+      is_nil(tip) or is_nil(mt) ->
+        []
+
+      match?({^tip, ^mt, _}, cached) ->
+        elem(cached, 2)
+
       true ->
         files =
           case Git.run(repo, ["diff", "--name-only", "#{mt}...#{tip}"], timeout: 30_000) do
             {:ok, o} -> String.split(o, "\n", trim: true)
             _ -> []
           end
+
         :persistent_term.put(key, {tip, mt, files})
         files
     end
@@ -235,20 +302,30 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   defp ref_sha(repo, ref) do
     case Git.run(repo, ["rev-parse", "--verify", "-q", ref], timeout: 10_000) do
-      {:ok, o} -> case String.trim(o) do "" -> nil; sha -> sha end
-      _ -> nil
+      {:ok, o} ->
+        case String.trim(o) do
+          "" -> nil
+          sha -> sha
+        end
+
+      _ ->
+        nil
     end
   end
 
   # committed files this tree shares with the other unlanded trees of its repo (rule 4: warn early)
   defp overlaps(ctx, repo, branch) do
     case Trees.main_branch(repo) do
-      nil -> []
+      nil ->
+        []
+
       main ->
         own = branch_files(repo, main, branch)
         others = if own == [], do: [], else: unlanded_trees(repo) -- [branch]
+
         Enum.flat_map(others, fn other ->
           theirs = branch_files(repo, main, other)
+
           case Enum.filter(own, &(&1 in theirs)) do
             [] -> []
             shared -> [%{"tree" => tree_label(other, ctx[:topic]), "branch" => other, "files" => shared}]
@@ -264,6 +341,7 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   defp tree_label(branch, topic) do
     own = "polianka/wt/#{topic}/"
+
     if String.starts_with?(branch, own),
       do: String.replace_prefix(branch, own, ""),
       else: String.replace_prefix(branch, "polianka/wt/", "")
@@ -274,12 +352,14 @@ defmodule Polianka.Tools.Worktree.Changes do
   def based_on_tree(ctx, repo, base) do
     br = base |> to_string() |> String.replace_prefix("refs/heads/", "")
     main = Trees.main_branch(repo)
-    if main && String.starts_with?(br, "polianka/wt/") && (br in unlanded_trees(repo)),
+
+    if main && String.starts_with?(br, "polianka/wt/") && br in unlanded_trees(repo),
       do: %{"tree" => tree_label(br, ctx[:topic]), "branch" => br, "files" => branch_files(repo, main, br)}
   end
 
   @doc false
   def based_text(nil), do: ""
+
   def based_text(b) do
     " Based on unlanded tree #{b["tree"]}, which changes #{Enum.join(b["files"], ", ")}: land that tree first; this one lands after it."
   end

@@ -54,7 +54,9 @@ defmodule PoliankaWeb.Read.PagesB do
       |> Enum.map(&norm/1)
       |> Enum.reject(&(&1["id"] == rid or &1["status"] in ["superseded", "rejected"]))
       |> Enum.filter(fn r ->
-        if me["series"], do: r["series"] == me["series"], else: not MapSet.disjoint?(names, MapSet.new(Map.keys(r["metrics"])))
+        if me["series"],
+          do: r["series"] == me["series"],
+          else: not MapSet.disjoint?(names, MapSet.new(Map.keys(r["metrics"])))
       end)
       |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
       |> Enum.take(n)
@@ -66,14 +68,21 @@ defmodule PoliankaWeb.Read.PagesB do
 
   defp norm(r) do
     r
-    |> Map.update("metrics", %{}, &(map_or(&1)))
-    |> Map.update("provenance", %{}, &(map_or(&1)))
+    |> Map.update("metrics", %{}, &map_or(&1))
+    |> Map.update("provenance", %{}, &map_or(&1))
     |> Map.put_new("metrics", %{})
     |> Map.put_new("provenance", %{})
   end
 
   defp map_or(m) when is_map(m), do: m
-  defp map_or(s) when is_binary(s), do: (case JSON.decode(s) do {:ok, %{} = m} -> m; _ -> %{} end)
+
+  defp map_or(s) when is_binary(s),
+    do:
+      (case JSON.decode(s) do
+         {:ok, %{} = m} -> m
+         _ -> %{}
+       end)
+
   defp map_or(_), do: %{}
 
   @doc "The TS `results.compare` shape: metrics rows with best and delta-vs-first cells, provenance and params rows (`differs`)."
@@ -88,13 +97,25 @@ defmodule PoliankaWeb.Read.PagesB do
         best = if nums == [], do: nil, else: if(better == "lower", do: Enum.min(nums), else: Enum.max(nums))
         first = if is_number(hd(vals)), do: hd(vals)
 
-        %{name: n, better: better,
-          cells: Enum.map(vals, &%{v: &1, best: &1 != nil and &1 == best, delta: if(is_number(&1) and first != nil, do: &1 - first)})}
+        %{
+          name: n,
+          better: better,
+          cells:
+            Enum.map(
+              vals,
+              &%{v: &1, best: &1 != nil and &1 == best, delta: if(is_number(&1) and first != nil, do: &1 - first)}
+            )
+        }
       end
 
     prov =
       Enum.map(@prov_keys, fn k -> row(k, Enum.map(rs, & &1["provenance"][k])) end) ++
-        [row("model", Enum.map(rs, &Enum.join(Enum.reject([&1["model"], &1["thinking"]], fn x -> x in [nil, ""] end), " · ")))]
+        [
+          row(
+            "model",
+            Enum.map(rs, &Enum.join(Enum.reject([&1["model"], &1["thinking"]], fn x -> x in [nil, ""] end), " · "))
+          )
+        ]
 
     pkeys = rs |> Enum.flat_map(&Map.keys(map_or(&1["provenance"]["params"]))) |> Enum.uniq()
     params = Enum.map(pkeys, fn k -> row(k, Enum.map(rs, &map_or(&1["provenance"]["params"])[k])) end)
@@ -117,19 +138,37 @@ defmodule PoliankaWeb.Read.PagesB do
     end
   end
 
-  @tables [{"sessions", "sessions_started"}, {"results", "results_created"}, {"asks", "asks_opened"}, {"ledger_entries", "ledger_entries"}]
+  @tables [
+    {"sessions", "sessions_started"},
+    {"results", "results_created"},
+    {"asks", "asks_opened"},
+    {"ledger_entries", "ledger_entries"}
+  ]
 
   @doc "`{:ok, %{days: [day], names: [metric], series: %{day => %{metric => n}}, snapshot: [{metric, value}]}}` for `scope`."
   def metrics(scope, days \\ 14, today \\ Date.utc_today()) do
     tids =
       case scope do
-        "topic:" <> tid -> [tid]
-        _ -> scopes() |> Enum.flat_map(fn "topic:" <> t -> [t]; _ -> [] end)
+        "topic:" <> tid ->
+          [tid]
+
+        _ ->
+          scopes()
+          |> Enum.flat_map(fn
+            "topic:" <> t -> [t]
+            _ -> []
+          end)
       end
 
     tabs =
       Map.new(@tables, fn {tab, _} ->
-        {tab, Enum.flat_map(tids, fn tid -> case src().table(tid, tab, timeout: @t) do {:ok, l} -> l; _ -> [] end end)}
+        {tab,
+         Enum.flat_map(tids, fn tid ->
+           case src().table(tid, tab, timeout: @t) do
+             {:ok, l} -> l
+             _ -> []
+           end
+         end)}
       end)
 
     {:ok, Map.put(series(tabs, days, today), :snapshot, snapshot(tabs))}
@@ -164,9 +203,14 @@ defmodule PoliankaWeb.Read.PagesB do
     rej = if rev == [], do: nil, else: Float.round(Enum.count(rev, &(&1["status"] == "rejected")) / length(rev), 3)
     cost = ss |> Enum.map(&(&1["cost_usd"] || 0)) |> Enum.filter(&is_number/1) |> Enum.sum()
 
-    [{"sessions", length(ss)}, {"results", length(rs)}, {"inbox_open", open},
-     {"missing_model", Enum.count(ss, &(&1["model"] in [nil, ""]))},
-     {"key_result_reject_share", rej}, {"cost_usd", Float.round(cost * 1.0, 2)}]
+    [
+      {"sessions", length(ss)},
+      {"results", length(rs)},
+      {"inbox_open", open},
+      {"missing_model", Enum.count(ss, &(&1["model"] in [nil, ""]))},
+      {"key_result_reject_share", rej},
+      {"cost_usd", Float.round(cost * 1.0, 2)}
+    ]
   end
 
   # ------------------------------------------------------------------ evals (row 24)
@@ -180,7 +224,9 @@ defmodule PoliankaWeb.Read.PagesB do
   def evals(topic \\ nil) do
     root = evals_root()
 
-    for t <- ls(root), topic in [nil, t], File.dir?(Path.join(root, t)),
+    for t <- ls(root),
+        topic in [nil, t],
+        File.dir?(Path.join(root, t)),
         r <- Enum.sort(ls(Path.join(root, t)), :desc),
         d = Path.join([root, t, r]),
         {:ok, meta} <- [json(Path.join(d, "meta.json"))],
@@ -195,14 +241,26 @@ defmodule PoliankaWeb.Read.PagesB do
 
     with true <- Regex.match?(@run, run) and run not in [".", ".."] and Regex.match?(@topic, topic),
          {:ok, md} <- File.read(Path.join(d, "report.md")) do
-      {:ok, %{topic: topic, run_id: run, report: md,
-              meta: ok_or(json(Path.join(d, "meta.json"))), metrics: ok_or(json(Path.join(d, "metrics.json")))}}
+      {:ok,
+       %{
+         topic: topic,
+         run_id: run,
+         report: md,
+         meta: ok_or(json(Path.join(d, "meta.json"))),
+         metrics: ok_or(json(Path.join(d, "metrics.json")))
+       }}
     else
       _ -> {:error, :not_found}
     end
   end
 
-  defp ls(d), do: (case File.ls(d) do {:ok, l} -> Enum.sort(l); _ -> [] end)
+  defp ls(d),
+    do:
+      (case File.ls(d) do
+         {:ok, l} -> Enum.sort(l)
+         _ -> []
+       end)
+
   defp ok_or({:ok, m}), do: m
   defp ok_or(_), do: %{}
 
@@ -252,7 +310,11 @@ defmodule PoliankaWeb.Read.PagesB do
   def word_diff(old, new) do
     tok = &Regex.split(~r/(\s+)/, &1, include_captures: true, trim: true)
     ops = List.myers_difference(tok.(old), tok.(new)) |> Enum.map(fn {k, l} -> {k, Enum.join(l)} end)
-    words = fn k -> ops |> Enum.filter(&(elem(&1, 0) == k)) |> Enum.map(&length(String.split(elem(&1, 1)))) |> Enum.sum() end
+
+    words = fn k ->
+      ops |> Enum.filter(&(elem(&1, 0) == k)) |> Enum.map(&length(String.split(elem(&1, 1)))) |> Enum.sum()
+    end
+
     a = words.(:ins)
     d = words.(:del)
     %{ops: ops, added: a, removed: d, same: a == 0 and d == 0}

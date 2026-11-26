@@ -17,11 +17,13 @@ defmodule Polianka.Edge.TickTest do
       "w" => %{"id" => "w", "role" => "worker", "status" => "idle", "topic" => "t"},
       "n" => %{"id" => "n", "role" => "manager", "status" => "idle", "topic" => nil}
     }
+
     assert Tick.targets(s, ["idle"]) == ["m"]
   end
 
   test "probe and looks classify answers" do
     looks = Map.new(Tick.looks(M, ["ok", "err", "slow", "boom", "gone"]))
+
     assert Map.new(looks, fn {k, v} -> {k, Tick.classify(v)} end) ==
              %{"ok" => :healthy, "err" => :errored, "slow" => :slow, "boom" => :gone, "gone" => :gone}
   end

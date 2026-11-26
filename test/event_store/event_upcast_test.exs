@@ -41,12 +41,38 @@ defmodule Polianka.EventStore.EventUpcastTest do
   end
 
   test "stored v-less rows decode to the current shape, and new events are written with v", %{tmp_dir: dir} do
-    row = [1, "e1", "t", 1, nil, nil, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "turn.ended", "x", nil, "hub", 0, ~s({"tools_used":{"z":1,"a":2}}), nil]
+    row = [
+      1,
+      "e1",
+      "t",
+      1,
+      nil,
+      nil,
+      "2026-01-01T00:00:00Z",
+      "2026-01-01T00:00:00Z",
+      "turn.ended",
+      "x",
+      nil,
+      "hub",
+      0,
+      ~s({"tools_used":{"z":1,"a":2}}),
+      nil
+    ]
+
     ev = Reader.decode(row)
     assert ev["v"] == @cur
     assert ev["payload"]["tools_used"] == ["a", "z"]
 
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    {:ok, store} =
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
+
     {:ok, _} = EventStore.append(store, "t1", [%{"type" => "post.created", "payload" => %{}}])
     assert {:ok, [[v]]} = Reader.q(store, "SELECT v FROM events WHERE topic = 't1'", [], 2_000)
     assert v == @cur

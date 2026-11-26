@@ -38,7 +38,10 @@ defmodule Polianka.Session.SinkHold do
         %{d | dropped: d.dropped + 1}
 
       n == 0 ->
-        Logger.warning("session #{d.id}: event sink down (#{inspect(reason)}), reading continues up to #{@high} held events")
+        Logger.warning(
+          "session #{d.id}: event sink down (#{inspect(reason)}), reading continues up to #{@high} held events"
+        )
+
         Process.send_after(self(), :sink_retry, @first_wait)
         d |> Map.merge(%{sink_backlog: {1, [ev]}, sink_wait: @first_wait}) |> Map.put(:published, d.published + 1)
 
@@ -64,8 +67,12 @@ defmodule Polianka.Session.SinkHold do
 
   defp hold(d, seq0, st, persist) do
     cond do
-      not holding?(d) -> d
-      is_nil(d.jcode_seq) -> %{d | committed_seq: :none, seen_seq: nil}
+      not holding?(d) ->
+        d
+
+      is_nil(d.jcode_seq) ->
+        %{d | committed_seq: :none, seen_seq: nil}
+
       true ->
         first? = d.committed_seq == :none
         committed = if first?, do: seq0, else: d.committed_seq

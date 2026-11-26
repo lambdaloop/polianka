@@ -14,7 +14,14 @@ defmodule Polianka.Actions.Job do
 
     res =
       try do
-        Polianka.Actions.Runner.run(decl, values, %{exec: opts.exec, sleep: opts.sleep, now: opts.now, log: sink, cwd: opts.cwd, env: opts.env})
+        Polianka.Actions.Runner.run(decl, values, %{
+          exec: opts.exec,
+          sleep: opts.sleep,
+          now: opts.now,
+          log: sink,
+          cwd: opts.cwd,
+          env: opts.env
+        })
       rescue
         e ->
           sink.("runner error: #{Exception.message(e)}")

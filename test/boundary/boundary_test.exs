@@ -59,7 +59,13 @@ defmodule Polianka.BoundaryTest do
     test "one bad row is dropped, the rest of the batch is read" do
       good = %{"type" => "x", "payload" => %{"a" => 1}}
 
-      evs = [good, %{"type" => "y", "payload" => "not json"}, :junk, %{type: "z"}, %{"type" => "w", "payload" => ~s({"k":2})}]
+      evs = [
+        good,
+        %{"type" => "y", "payload" => "not json"},
+        :junk,
+        %{type: "z"},
+        %{"type" => "w", "payload" => ~s({"k":2})}
+      ]
 
       assert [%Event{type: "x"}, %Event{type: "z", payload: %{}}, %Event{type: "w", payload: %{"k" => 2}}] =
                Event.parse_events(evs)

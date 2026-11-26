@@ -98,10 +98,21 @@ defmodule Polianka.Watches.Hub do
   @impl true
   def handle_cast({:cmd_result, _, %{"id" => id, "ok" => ok}}, st), do: {:noreply, persist(Wakes.cmd_done(st, id, ok))}
   def handle_cast({:cmd_held, id}, st), do: {:noreply, persist(Wakes.cmd_held(st, id))}
-  def handle_cast(msg, st), do: (({:noreply, st} = do_cast(msg, st)); {:noreply, persist(st)})
+
+  def handle_cast(msg, st),
+    do:
+      (
+        {:noreply, st} = do_cast(msg, st)
+        {:noreply, persist(st)}
+      )
 
   @impl true
-  def handle_info(msg, st), do: (({:noreply, st} = do_info(msg, st)); {:noreply, persist(st)})
+  def handle_info(msg, st),
+    do:
+      (
+        {:noreply, st} = do_info(msg, st)
+        {:noreply, persist(st)}
+      )
 
   # survives a Hub restart (the Store is started before the Hub under rest_for_one)
   defp persist(%{store: nil} = st), do: st
@@ -117,7 +128,10 @@ defmodule Polianka.Watches.Hub do
 
   def do_call({:register, spec, caller}, _from, st), do: reply(Armed.register(st, spec, caller))
   def do_call({:restore, rows, guard_rows}, from, st), do: do_call({:restore, rows, guard_rows, []}, from, st)
-  def do_call({:restore, rows, guard_rows, wake_rows}, _from, st), do: reply(Armed.restore(st, rows, guard_rows, wake_rows))
+
+  def do_call({:restore, rows, guard_rows, wake_rows}, _from, st),
+    do: reply(Armed.restore(st, rows, guard_rows, wake_rows))
+
   def do_call(:carryover, _from, st), do: {:reply, Map.get(st, :carryover), st}
   def do_call({:lookup, id_or_name}, _from, st), do: {:reply, Armed.lookup(st, id_or_name), st}
   def do_call(:armed, _from, st), do: {:reply, Enum.map(st.armed, fn {id, a} -> {id, a.pid} end), st}
@@ -125,8 +139,21 @@ defmodule Polianka.Watches.Hub do
   # a watch ended (done/failed/expired): guard accounting, returns the trigger text to use
   def do_call({:end_guard, w, state, r, trigger}, _from, st), do: reply(Guards.end_guard(st, w, state, r, trigger))
   def do_call({:reset_guard, group, by}, _from, st), do: reset_guard(st, group, by)
-  def do_call(:guards, _from, st), do: (st = Guards.expire_guards(st); {:reply, st.guards, st})
-  def do_call({:tripped_for, cmd}, _from, st), do: (st = Guards.expire_guards(st); {:reply, Guards.tripped_for(st, cmd), st})
+
+  def do_call(:guards, _from, st),
+    do:
+      (
+        st = Guards.expire_guards(st)
+        {:reply, st.guards, st}
+      )
+
+  def do_call({:tripped_for, cmd}, _from, st),
+    do:
+      (
+        st = Guards.expire_guards(st)
+        {:reply, Guards.tripped_for(st, cmd), st}
+      )
+
   def do_call({:submit_verdict, cmd, node}, _from, st), do: reply(Guards.submit_verdict(st, cmd, node))
 
   def do_call({:on_diagnosis, node, type, manager?}, _from, st) when type in ["fact", "dead_end"],
@@ -144,7 +171,10 @@ defmodule Polianka.Watches.Hub do
   end
 
   def do_cast({:queue_wake, w, kind, digest, pid}, st), do: do_cast({:queue_wake, w, kind, digest, pid, nil}, st)
-  def do_cast({:queue_wake, w, kind, digest, pid, wid}, st), do: {:noreply, Wakes.queue_wake(st, w, kind, digest, pid, wid)}
+
+  def do_cast({:queue_wake, w, kind, digest, pid, wid}, st),
+    do: {:noreply, Wakes.queue_wake(st, w, kind, digest, pid, wid)}
+
   def do_cast({:beat, pid, w}, st), do: {:noreply, Armed.beat(st, pid, w)}
   def do_cast({:untrack, id}, st), do: {:noreply, Armed.untrack(st, id)}
   def do_cast({:release, pid}, st), do: {:noreply, Armed.free_slot(st, pid)}

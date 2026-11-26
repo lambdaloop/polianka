@@ -76,19 +76,30 @@ defmodule Polianka.Worktrees do
 
   @doc "Re-take the lease on an existing worktree (e.g. a restarted session)."
   def adopt(repo, path, owner \\ self()) do
-    with {:ok, pid} <- ensure_repo(repo), do: call(pid, {:adopt, Path.expand(path), owner}, Polianka.Config.get(:singleton_call_ms))
+    with {:ok, pid} <- ensure_repo(repo),
+         do: call(pid, {:adopt, Path.expand(path), owner}, Polianka.Config.get(:singleton_call_ms))
   end
 
   @doc "Return a finished (landed) worktree to the pool with its `target/`. Background; returns a handle."
   def recycle(repo, path, opts \\ []) do
     with {:ok, pid} <- ensure_repo(repo),
-         do: call(pid, {:recycle, Path.expand(path), Keyword.get(opts, :delete_branch, true)}, Polianka.Config.get(:singleton_call_ms))
+         do:
+           call(
+             pid,
+             {:recycle, Path.expand(path), Keyword.get(opts, :delete_branch, true)},
+             Polianka.Config.get(:singleton_call_ms)
+           )
   end
 
   @doc "Commit everything tracked + `paths` in `path`. Background task; returns `{:ok, handle}`."
   def commit(repo, path, message, opts \\ []) do
     with {:ok, pid} <- ensure_repo(repo),
-         do: call(pid, {:commit, Path.expand(path), message, Keyword.get(opts, :paths, [])}, Polianka.Config.get(:singleton_call_ms))
+         do:
+           call(
+             pid,
+             {:commit, Path.expand(path), message, Keyword.get(opts, :paths, [])},
+             Polianka.Config.get(:singleton_call_ms)
+           )
   end
 
   @doc "Fast-forward main to `branch` (serialized). Background; returns `{:ok, handle}`."

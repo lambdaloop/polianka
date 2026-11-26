@@ -31,7 +31,11 @@ defmodule Polianka.Tools.Files.SpecAnswer do
 
       # an answer to an older submission's ask never decides a newer one
       stale_answer?(g, ask) ->
-        %{"outcome" => "ignored", "deliver" => "That answer was for an older version of #{rel}; the current submission still needs its own approval."}
+        %{
+          "outcome" => "ignored",
+          "deliver" =>
+            "That answer was for an older version of #{rel}; the current submission still needs its own approval."
+        }
 
       opt == "reject" or (opt == "" and Store.blank?(text)) ->
         answer_reject(ctx, g, rel, text)
@@ -48,10 +52,22 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     if opt == "reject" or (opt == "" and not Store.blank?(text)) do
       g = Map.merge(g, %{"state" => "drafting", "spec" => nil, "fast" => nil, "submitted" => nil})
       Store.put(ctx, g)
-      Store.emit_gate(ctx, "spec_rejected", g, g["owner"], %{"by" => "human", "why" => %{"summary" => text || "Lili wants a full spec", "by" => "human"}}, "small fix rejected: #{g["title"] || rel}")
 
-      %{"outcome" => "rejected", "restart" => %{"sessions" => sessions},
-        "deliver" => "Lili says this is not a small fix#{Store.q(text)}. Stop editing, write the full spec in #{rel} (Changes, Files and interfaces, Acceptance tests, Out of scope) and submit it with hub_spec submit (without label fix)."}
+      Store.emit_gate(
+        ctx,
+        "spec_rejected",
+        g,
+        g["owner"],
+        %{"by" => "human", "why" => %{"summary" => text || "Lili wants a full spec", "by" => "human"}},
+        "small fix rejected: #{g["title"] || rel}"
+      )
+
+      %{
+        "outcome" => "rejected",
+        "restart" => %{"sessions" => sessions},
+        "deliver" =>
+          "Lili says this is not a small fix#{Store.q(text)}. Stop editing, write the full spec in #{rel} (Changes, Files and interfaces, Acceptance tests, Out of scope) and submit it with hub_spec submit (without label fix)."
+      }
     else
       %{"outcome" => "ignored", "deliver" => ""}
     end
@@ -59,10 +75,28 @@ defmodule Polianka.Tools.Files.SpecAnswer do
 
   defp answer_reject(ctx, g, rel, text) do
     sub = g["submitted"]
-    g = Map.merge(g, %{"state" => if(g["spec"] && sub && sub["revise"], do: g["state"], else: "drafting"), "submitted" => nil})
+
+    g =
+      Map.merge(g, %{
+        "state" => if(g["spec"] && sub && sub["revise"], do: g["state"], else: "drafting"),
+        "submitted" => nil
+      })
+
     Store.put(ctx, g)
-    Store.emit_gate(ctx, "spec_rejected", g, g["owner"], %{"by" => "human", "why" => %{"summary" => text || "rejected by Lili", "by" => "human"}}, "build spec rejected: #{g["title"] || rel}")
-    %{"outcome" => "rejected", "deliver" => "Lili rejected the spec #{rel}#{Store.q(text)}. Revise it and submit again (hub_spec submit)."}
+
+    Store.emit_gate(
+      ctx,
+      "spec_rejected",
+      g,
+      g["owner"],
+      %{"by" => "human", "why" => %{"summary" => text || "rejected by Lili", "by" => "human"}},
+      "build spec rejected: #{g["title"] || rel}"
+    )
+
+    %{
+      "outcome" => "rejected",
+      "deliver" => "Lili rejected the spec #{rel}#{Store.q(text)}. Revise it and submit again (hub_spec submit)."
+    }
   end
 
   defp stale_answer?(g, ask) do
@@ -88,6 +122,7 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     if sub && sub["sha"] != before do
       snap = Store.read_snap(sub["snap"])
       cur = SpecText.parse_spec(File.read!(abs))
+
       if snap && cur.errors == [] && SpecText.widened_files(SpecText.parse_spec(snap).gate_files, cur.gate_files) == [],
         do: "the file changed after you submitted it, but it lists no new files, so the approval covers the new text"
     end
@@ -96,15 +131,40 @@ defmodule Polianka.Tools.Files.SpecAnswer do
   defp approve_changed(ctx, g, rel, ask, sub) do
     g =
       Map.merge(g, %{
-        "last_approved" => %{"sha" => sub["sha"], "snap" => sub["snap"], "base_commit" => (g["spec"] && g["spec"]["base_commit"]) || Store.head(ctx, g), "ask" => ask["id"], "agreement" => nil},
-        "state" => if(g["spec"] && sub["revise"], do: g["state"], else: "drafting"), "submitted" => nil
+        "last_approved" => %{
+          "sha" => sub["sha"],
+          "snap" => sub["snap"],
+          "base_commit" => (g["spec"] && g["spec"]["base_commit"]) || Store.head(ctx, g),
+          "ask" => ask["id"],
+          "agreement" => nil
+        },
+        "state" => if(g["spec"] && sub["revise"], do: g["state"], else: "drafting"),
+        "submitted" => nil
       })
 
     Store.put(ctx, g)
-    Store.emit_gate(ctx, "state", g, g["owner"], %{"by" => "root", "why" => %{"summary" => "the spec changed after it was submitted; resubmit", "by" => "rule", "rule" => "spec_sha"}}, "build spec changed after submission: #{g["title"] || rel}")
 
-    %{"outcome" => "stale",
-      "deliver" => "The spec #{rel} changed after you submitted it and now lists new files, so Lili's approval doesn't cover it. Submit it again (hub_spec submit): ONE card will show her only what changed since the version she approved."}
+    Store.emit_gate(
+      ctx,
+      "state",
+      g,
+      g["owner"],
+      %{
+        "by" => "root",
+        "why" => %{
+          "summary" => "the spec changed after it was submitted; resubmit",
+          "by" => "rule",
+          "rule" => "spec_sha"
+        }
+      },
+      "build spec changed after submission: #{g["title"] || rel}"
+    )
+
+    %{
+      "outcome" => "stale",
+      "deliver" =>
+        "The spec #{rel} changed after you submitted it and now lists new files, so Lili's approval doesn't cover it. Submit it again (hub_spec submit): ONE card will show her only what changed since the version she approved."
+    }
   end
 
   defp approve_now(ctx, g, rel, ask, {opt, text}, %{late: late, sessions: sessions}) do
@@ -113,21 +173,32 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     if opt == "edit" and not Store.blank?(text) do
       t = File.read!(abs) |> String.trim_trailing()
       t = t <> if(String.contains?(t, "\n## Approval notes\n"), do: "\n", else: "\n\n## Approval notes\n")
-      Polianka.Persist.write_plain!(abs, t <> "- #{text |> String.trim() |> String.replace("\n", "\n  ")} (Lili, #{String.slice(Store.now(ctx), 0, 10)})\n")
+
+      Polianka.Persist.write_plain!(
+        abs,
+        t <>
+          "- #{text |> String.trim() |> String.replace("\n", "\n  ")} (Lili, #{String.slice(Store.now(ctx), 0, 10)})\n"
+      )
     end
 
     body = File.read!(abs)
     p = SpecText.parse_spec(body)
 
     if p.errors != [] do
-      %{"outcome" => "stale", "deliver" => "The spec #{rel} no longer has the four required sections (#{Enum.join(p.errors, "; ")}); fix and resubmit."}
+      %{
+        "outcome" => "stale",
+        "deliver" =>
+          "The spec #{rel} no longer has the four required sections (#{Enum.join(p.errors, "; ")}); fix and resubmit."
+      }
     else
       approved(ctx, g, rel, ask, %{body: body, p: p, notes: approval_notes(opt, text), late: late, sessions: sessions})
     end
   end
 
   defp approval_notes(opt, text) do
-    if opt == "edit" and not Store.blank?(text), do: " with notes (appended under ## Approval notes): \"#{String.trim(text)}\"", else: ""
+    if opt == "edit" and not Store.blank?(text),
+      do: " with notes (appended under ## Approval notes): \"#{String.trim(text)}\"",
+      else: ""
   end
 
   defp approved(ctx, g, rel, ask, %{body: body, p: p, notes: notes, late: late, sessions: sessions}) do
@@ -135,26 +206,84 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     sha = SpecText.spec_sha(body)
     at = Store.now(ctx)
     prev_agreement = (g["spec"] && g["spec"]["agreement"]) || g["last_agreement"]
-    prior_base = if g["spec"] && sub && sub["revise"], do: g["spec"]["base_commit"], else: (g["last_approved"] && g["last_approved"]["base_commit"]) || Store.head(ctx, g)
+
+    prior_base =
+      if g["spec"] && sub && sub["revise"],
+        do: g["spec"]["base_commit"],
+        else: (g["last_approved"] && g["last_approved"]["base_commit"]) || Store.head(ctx, g)
 
     g =
       Map.merge(g, %{
-        "state" => "approved", "last_approved" => nil, "gate_files" => p.gate_files, "submitted" => nil,
-        "spec" => %{"sha" => sha, "base_commit" => prior_base, "approved_at" => at, "ask" => ask["id"], "agreement" => prev_agreement, "rebound" => [], "snap" => Store.snapshot(ctx, rel, body, sha)},
-        "amendments" => (g["amendments"] || []) ++ if(late, do: [%{"at" => at, "sha" => sha, "note" => "edited after submission, no new files", "kind" => "auto", "added_files" => [], "removed_files" => []}], else: [])
+        "state" => "approved",
+        "last_approved" => nil,
+        "gate_files" => p.gate_files,
+        "submitted" => nil,
+        "spec" => %{
+          "sha" => sha,
+          "base_commit" => prior_base,
+          "approved_at" => at,
+          "ask" => ask["id"],
+          "agreement" => prev_agreement,
+          "rebound" => [],
+          "snap" => Store.snapshot(ctx, rel, body, sha)
+        },
+        "amendments" =>
+          (g["amendments"] || []) ++
+            if(late,
+              do: [
+                %{
+                  "at" => at,
+                  "sha" => sha,
+                  "note" => "edited after submission, no new files",
+                  "kind" => "auto",
+                  "added_files" => [],
+                  "removed_files" => []
+                }
+              ],
+              else: []
+            )
       })
 
     g = Map.put(g, "branch", g["branch"] || Store.branch_name(ctx, g))
     Store.put(ctx, g)
-    Store.emit_gate(ctx, "spec_approved", g, g["owner"], %{"by" => "human", "spec_sha" => sha, "gate_files" => g["gate_files"], "ask" => ask["id"], "base_commit" => prior_base}, "build spec approved: #{g["title"] || rel}")
+
+    Store.emit_gate(
+      ctx,
+      "spec_approved",
+      g,
+      g["owner"],
+      %{
+        "by" => "human",
+        "spec_sha" => sha,
+        "gate_files" => g["gate_files"],
+        "ask" => ask["id"],
+        "base_commit" => prior_base
+      },
+      "build spec approved: #{g["title"] || rel}"
+    )
 
     %{
       "outcome" => "approved",
-      "deliver" => "Lili approved your spec #{rel} (sha #{String.slice(sha, 0, 12)})#{notes}#{if late, do: "; #{late}", else: ""}. You may now change only these files: #{Enum.join(g["gate_files"], ", ")}. Anything else is a deviation (hub_spec revise).",
-      "agreement" => %{"type" => "agreement", "text" => "Build spec #{g["title"] || rel} approved", "tags" => ["build-spec-approved"], "links" => [rel], "meta" => %{"sha" => sha, "spec_path" => rel},
-        "supersedes" => prev_agreement, "pinned" => true, "by" => %{"kind" => "system", "via" => "spec_approval"}, "source" => %{"by" => "auto"},
-        "why" => %{"summary" => "Lili approved the spec (#{ask["id"]})", "by" => "human", "evidence" => [%{"ref" => ask["id"]}]}},
-      "restart" => %{"sessions" => sessions}, "gate_files" => g["gate_files"]
+      "deliver" =>
+        "Lili approved your spec #{rel} (sha #{String.slice(sha, 0, 12)})#{notes}#{if late, do: "; #{late}", else: ""}. You may now change only these files: #{Enum.join(g["gate_files"], ", ")}. Anything else is a deviation (hub_spec revise).",
+      "agreement" => %{
+        "type" => "agreement",
+        "text" => "Build spec #{g["title"] || rel} approved",
+        "tags" => ["build-spec-approved"],
+        "links" => [rel],
+        "meta" => %{"sha" => sha, "spec_path" => rel},
+        "supersedes" => prev_agreement,
+        "pinned" => true,
+        "by" => %{"kind" => "system", "via" => "spec_approval"},
+        "source" => %{"by" => "auto"},
+        "why" => %{
+          "summary" => "Lili approved the spec (#{ask["id"]})",
+          "by" => "human",
+          "evidence" => [%{"ref" => ask["id"]}]
+        }
+      },
+      "restart" => %{"sessions" => sessions},
+      "gate_files" => g["gate_files"]
     }
   end
 end

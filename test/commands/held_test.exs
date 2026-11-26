@@ -33,7 +33,10 @@ defmodule Polianka.Commands.HeldTest do
     end
   end
 
-  test "a wake for an away owner is parked, not retried, and does not block other commands of the node", %{topic: t, live: live} do
+  test "a wake for an away owner is parked, not retried, and does not block other commands of the node", %{
+    topic: t,
+    live: live
+  } do
     Queue.submit(t, wake_item("wake:a", "s1", "A", live))
     assert_receive {:wake, "s1", "A", _}, 1_000
     assert_receive {:"$gen_cast", {:cmd_held, "wake:a"}}, 1_000
@@ -47,8 +50,13 @@ defmodule Polianka.Commands.HeldTest do
     assert cast("rpc1")["ok"]
   end
 
-  test "release merges the parked follow-up wakes of an owner into one message, each answered under its own id", %{topic: t, live: live} do
-    for {id, text} <- [{"wake:a", "A"}, {"wake:b", "B"}, {"wake:c", "C"}], do: Queue.submit(t, wake_item(id, "s1", text, live))
+  test "release merges the parked follow-up wakes of an owner into one message, each answered under its own id", %{
+    topic: t,
+    live: live
+  } do
+    for {id, text} <- [{"wake:a", "A"}, {"wake:b", "B"}, {"wake:c", "C"}],
+        do: Queue.submit(t, wake_item(id, "s1", text, live))
+
     for _ <- 1..3, do: assert_receive({:"$gen_cast", {:cmd_held, _}}, 1_000)
     flush()
     Agent.update(live, fn _ -> true end)

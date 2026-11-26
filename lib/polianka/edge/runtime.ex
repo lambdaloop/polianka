@@ -125,13 +125,27 @@ defmodule Polianka.Edge.Runtime do
   def timed_out(server, cmd) do
     cond do
       message_cmd?(cmd) ->
-        Map.merge(%{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, delivering as soon as it is free"}, Confirm.waiting("runtime_busy"))
+        Map.merge(
+          %{
+            "accepted" => true,
+            "queued" => true,
+            "session" => sid(cmd),
+            "detail" => "queued: the runtime is busy, delivering as soon as it is free"
+          },
+          Confirm.waiting("runtime_busy")
+        )
 
       match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], Roots.sync_rpc(cmd)) ->
         # the choice is applied (and recorded for the next start) once the topic edge is free
         inflight(mirror_for(server), cmd, :inc, Router.topic_for(Router.inst(server), cmd))
         Router.cast(server, cmd, {:cmd_async, cmd})
-        %{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, applying the switch as soon as it is free"}
+
+        %{
+          "accepted" => true,
+          "queued" => true,
+          "session" => sid(cmd),
+          "detail" => "queued: the runtime is busy, applying the switch as soon as it is free"
+        }
 
       true ->
         %{"accepted" => false, "error" => "runtime busy: no answer in #{call_ms()} ms, try again"}
@@ -166,7 +180,8 @@ defmodule Polianka.Edge.Runtime do
   def session_row(server \\ __MODULE__, sid), do: SessionTable.get(SessionTable.table_of(server), sid)
 
   @doc "J29: deliver a root custom message (`msg_id`, `customType`, `content`, `triggerTurn`) to a session."
-  def deliver_custom(server \\ __MODULE__, sid, f), do: Router.call(server, {:sid, sid}, {:custom_deliver, sid, f}, @call_ms)
+  def deliver_custom(server \\ __MODULE__, sid, f),
+    do: Router.call(server, {:sid, sid}, {:custom_deliver, sid, f}, @call_ms)
 
   @doc "C12: register a process node (`name`, `mode`, `parent`, `process`); returns its id."
   def register_process(server \\ __MODULE__, spec) do

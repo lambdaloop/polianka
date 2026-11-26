@@ -20,14 +20,30 @@ defmodule Polianka.Edge.Runtime.Rpc do
   @doc false
   def sync(server, cmd, r) do
     case Router.call(server, cmd, {:live_session, cmd}, Runtime.call_ms()) do
-      {:error, e} -> e
-      :record -> Cmd.call_cmd(server, cmd)
+      {:error, e} ->
+        e
+
+      :record ->
+        Cmd.call_cmd(server, cmd)
+
       {:ok, sid, m, s} ->
         if function_exported?(m, :call, 3) do
-          req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
-          ctx = %{sid: sid, info: fn -> Answers.safe_info(m, sid) end, stored: s,
-            store: fn choice, origin -> Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms()) end,
-            clear: fn -> if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported} end}
+          req = fn body ->
+            call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms())
+          end
+
+          ctx = %{
+            sid: sid,
+            info: fn -> Answers.safe_info(m, sid) end,
+            stored: s,
+            store: fn choice, origin ->
+              Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms())
+            end,
+            clear: fn ->
+              if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported}
+            end
+          }
+
           Map.put(Runtime.sync_rpc_result(r, req, ctx), "session", sid)
         else
           # a session module without request->reply: the old fire-and-forget path
@@ -41,14 +57,18 @@ defmodule Polianka.Edge.Runtime.Rpc do
   @doc false
   def call_when_connected(m, sid, body, deadline, any? \\ false) do
     case m.call(sid, body, sync_timeout(body)) do
-      {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and (any? or (is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"])) ->
+      {:error, {:not_connected, s}} = e
+      when s in [:connecting, :errored] and
+             (any? or (is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"])) ->
         if System.monotonic_time(:millisecond) >= deadline do
           e
         else
           Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
           call_when_connected(m, sid, body, deadline, any?)
         end
-      other -> other
+
+      other ->
+        other
     end
   end
 
@@ -107,17 +127,28 @@ defmodule Polianka.Edge.Runtime.Rpc do
     %{m: m, id: id, cid: cid, actor: actor, imgs: imgs} = ctx
 
     cond do
-      (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) -> m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
-      function_exported?(m, :steer, 2) -> m.steer(id, msg)
-      match?(%{status: :idle}, Answers.safe_info(m, id)) -> rpc_send(ctx, msg)
-      true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
+      (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) ->
+        m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
+
+      function_exported?(m, :steer, 2) ->
+        m.steer(id, msg)
+
+      match?(%{status: :idle}, Answers.safe_info(m, id)) ->
+        rpc_send(ctx, msg)
+
+      true ->
+        m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
     end
   end
 
   # a switch waits for the session's connection (a raw request sent while it connects was dropped)
-  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r) when rq in ["set_model", "set_reasoning_effort"] do
+  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r)
+       when rq in ["set_model", "set_reasoning_effort"] do
     res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
-    if rq == "set_reasoning_effort", do: Models.log_effort(st, s, body.effort, r["origin"] || "switch", Models.effort_outcome(res))
+
+    if rq == "set_reasoning_effort",
+      do: Models.log_effort(st, s, body.effort, r["origin"] || "switch", Models.effort_outcome(res))
+
     res
   end
 
@@ -125,14 +156,21 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
   # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
   defp rpc_one(:send_now, %{m: m, id: id}, _st, _s, _r) do
-    if function_exported?(m, :send_now, 1), do: m.send_now(id), else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
+    if function_exported?(m, :send_now, 1),
+      do: m.send_now(id),
+      else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
   end
 
   defp rpc_one(other, %{id: id}, _st, _s, _r), do: Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
 
   @doc false
   def request_when_connected(m, sid, body, deadline) do
-    r = try do m.request(sid, body) catch k, e -> {:error, {k, e}} end
+    r =
+      try do
+        m.request(sid, body)
+      catch
+        k, e -> {:error, {k, e}}
+      end
 
     case r do
       {:error, {:not_connected, _}} = e -> retry_request(m, sid, body, deadline, e)

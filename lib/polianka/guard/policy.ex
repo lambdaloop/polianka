@@ -9,9 +9,19 @@ defmodule Polianka.Guard.Policy do
     * `root?`       the manager session: not access-checked (manager guard)
     * layout: `repo`, `home`, `tmp`, `mounts`, `scratch` and `protect` globs
   """
-  defstruct write: [], data_write: [], commit: false, network: "on", jobs: false,
-            root?: false, enabled: nil,
-            repo: "/", home: nil, tmp: "/tmp", mounts: [], scratch: [], protect: []
+  defstruct write: [],
+            data_write: [],
+            commit: false,
+            network: "on",
+            jobs: false,
+            root?: false,
+            enabled: nil,
+            repo: "/",
+            home: nil,
+            tmp: "/tmp",
+            mounts: [],
+            scratch: [],
+            protect: []
 
   @type t :: %__MODULE__{}
 
@@ -23,6 +33,7 @@ defmodule Polianka.Guard.Policy do
   def from_access(access, layout \\ %{}) do
     a = Map.new(access || %{}, fn {k, v} -> {to_string(k), v} end)
     l = Map.new(layout || %{}, fn {k, v} -> {to_string(k), v} end)
+
     %__MODULE__{
       write: List.wrap(a["write"]),
       data_write: Enum.map(List.wrap(a["data_write"]), &norm_glob/1),
@@ -39,6 +50,7 @@ defmodule Polianka.Guard.Policy do
   """
   def from_record(rec, layout \\ %{}) when is_map(rec) do
     l = Map.new(layout || %{}, fn {k, v} -> {to_string(k), v} end)
+
     %__MODULE__{
       write: Polianka.Access.writable(rec),
       data_write: [],
@@ -79,13 +91,16 @@ defmodule Polianka.Guard.Policy do
   @doc "Accept a Policy, an old-style map (`:writes` roots), or nil."
   def coerce(%__MODULE__{} = p), do: p
   def coerce(nil), do: %__MODULE__{root?: true}
+
   def coerce(m) when is_map(m) do
     cond do
       Map.has_key?(m, :access) or Map.has_key?(m, "access") ->
         from_access(m[:access] || m["access"], m[:layout] || m["layout"] || %{})
+
       Map.has_key?(m, :writes) ->
         # spike shape: absolute write roots
         %__MODULE__{data_write: Enum.map(m.writes, &(String.trim_trailing(&1, "/") <> "/**")), enabled: m[:enabled]}
+
       true ->
         %__MODULE__{root?: true, enabled: m[:enabled]}
     end
@@ -105,6 +120,7 @@ defmodule Polianka.Guard.Policy do
       |> String.replace("/\\*\\*", "(?:/.*)?")
       |> String.replace("\\*\\*", ".*")
       |> String.replace("\\*", "[^/]*")
+
     Regex.match?(~r/\A#{re}\z/, path)
   end
 

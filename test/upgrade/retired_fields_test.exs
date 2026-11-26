@@ -12,8 +12,13 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
     topic = "t_up_" <> Integer.to_string(System.unique_integer([:positive]))
 
     old = %{
-      vsn: 1, topic: topic, conn: %{pid: self(), gen: 3}, ts_host: "h1", hello: %{"x" => 1},
-      ext_offline: true, seq: 41
+      vsn: 1,
+      topic: topic,
+      conn: %{pid: self(), gen: 3},
+      ts_host: "h1",
+      hello: %{"x" => 1},
+      ext_offline: true,
+      seq: 41
     }
 
     {:ok, new} = TS.code_change(1, old, [])

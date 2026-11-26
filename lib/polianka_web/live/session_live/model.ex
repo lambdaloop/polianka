@@ -54,14 +54,15 @@ defmodule PoliankaWeb.SessionLive.Model do
 
   def report?(tid, nid) do
     ~w(reports results posts asks intents)
-    |> Task.async_stream(fn tb ->
-      key = if tb == "reports", do: :session, else: :node
+    |> Task.async_stream(
+      fn tb ->
+        key = if tb == "reports", do: :session, else: :node
 
-      case Data.read(:table, [tid, tb]) do
-        {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
-        _ -> false
-      end
-    end, timeout: 5_000, on_timeout: :kill_task)
+        case Data.read(:table, [tid, tb]) do
+          {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
+          _ -> false
+        end
+      end, timeout: 5_000, on_timeout: :kill_task)
     |> Enum.any?(&match?({:ok, true}, &1))
   end
 
@@ -137,7 +138,7 @@ defmodule PoliankaWeb.SessionLive.Model do
     args = g(tool, :args)
     name = is_map(args) && (g(args, :name) || g(args, :id))
 
-    if to_string(g(tool, :name)) == "hub_watch" and name && wmap[to_string(name)],
+    if (to_string(g(tool, :name)) == "hub_watch" and name) && wmap[to_string(name)],
       do: Map.put(e, :_job, wmap[to_string(name)]),
       else: e
   end
@@ -147,11 +148,21 @@ defmodule PoliankaWeb.SessionLive.Model do
   defdelegate card_lo(entries, cursor), to: Cards
 
   # a row new to the page that shows below an earlier bubble (a tool result only closes its call row above)
-  def new_row?(e, before), do: to_string(g(e, :kind)) not in ["user", "tool_result"] and not MapSet.member?(before, entry_key(e))
+  def new_row?(e, before),
+    do: to_string(g(e, :kind)) not in ["user", "tool_result"] and not MapSet.member?(before, entry_key(e))
 
   def pend_dom(idem), do: "e-pend-" <> String.replace(to_string(idem), ~r/[^A-Za-z0-9_-]/, "_")
 
-  def pend_row(p), do: %{entry_id: "pend-" <> to_string(p.idem), _dom: pend_dom(p.idem), kind: "pend", text: p[:text] || "", idem: p.idem, state: pend_state(p), mode: p[:mode]}
+  def pend_row(p),
+    do: %{
+      entry_id: "pend-" <> to_string(p.idem),
+      _dom: pend_dom(p.idem),
+      kind: "pend",
+      text: p[:text] || "",
+      idem: p.idem,
+      state: pend_state(p),
+      mode: p[:mode]
+    }
 
   @doc false
   # a sent message landed when a user row has its text: the same text, or (sent from this page, a row
@@ -167,6 +178,7 @@ defmodule PoliankaWeb.SessionLive.Model do
     # as :sent_at: it bounds "written before this send" the same way
     at = if is_integer(p[:at]), do: p[:at], else: p[:sent_at]
     recent = not (is_integer(at) and is_integer(ms)) or ms >= at - 10_000
+
     cond do
       pt == "" or not recent -> false
       text == pt -> true
@@ -180,9 +192,17 @@ defmodule PoliankaWeb.SessionLive.Model do
 
   def entry_ms(e) do
     case g(e, :ts) || g(e, :at) do
-      t when is_binary(t) -> case DateTime.from_iso8601(t) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end
-      t when is_integer(t) -> t
-      _ -> nil
+      t when is_binary(t) ->
+        case DateTime.from_iso8601(t) do
+          {:ok, d, _} -> DateTime.to_unix(d, :millisecond)
+          _ -> nil
+        end
+
+      t when is_integer(t) ->
+        t
+
+      _ ->
+        nil
     end
   end
 
@@ -194,13 +214,17 @@ defmodule PoliankaWeb.SessionLive.Model do
     opt = present(v["option"])
     opts = for o <- List.wrap(v["options"]), present(o), do: o
     text = present(v["text"])
-    m = %{"option" => opt, "options" => (if opts == [], do: nil, else: opts), "text" => text} |> Map.reject(fn {_, x} -> is_nil(x) end)
+
+    m =
+      %{"option" => opt, "options" => if(opts == [], do: nil, else: opts), "text" => text}
+      |> Map.reject(fn {_, x} -> is_nil(x) end)
+
     if m == %{}, do: nil, else: m
   end
 
   def clean_answer(_), do: nil
 
-  def stall_ms, do: (Polianka.Config.get(:live_stall_ms) || @stall_ms)
+  def stall_ms, do: Polianka.Config.get(:live_stall_ms) || @stall_ms
 
   # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the
   # burst is coalesced into one trailing refresh per ev_ms() (app env :test_session_ev_ms, 0 disables).
@@ -220,10 +244,15 @@ defmodule PoliankaWeb.SessionLive.Model do
   def refresh_flags(evs) do
     ts = Enum.map(evs, &etype/1)
     meta = fn t -> t != "" and String.starts_with?(t, ["presence.", "autonomy.", "mode.", "watch.", "job."]) end
+
     %{
       asks: Enum.any?(evs, &asks_event?/1),
       tx: Enum.any?(ts, &(not meta.(&1))),
-      node: Enum.any?(ts, &(&1 == "" or String.starts_with?(&1, ["session.", "control.", "input.", "node.", "studio.", "subagent."])))
+      node:
+        Enum.any?(
+          ts,
+          &(&1 == "" or String.starts_with?(&1, ["session.", "control.", "input.", "node.", "studio.", "subagent."]))
+        )
     }
   end
 
@@ -253,15 +282,27 @@ defmodule PoliankaWeb.SessionLive.Model do
   # transcript's scroller at the bottom before the first frame, so the page opens on the newest
   # message without a visible scroll. Inert after LiveView patches (scripts are not re-run).
   def pin_script(nid) do
-    Phoenix.HTML.raw(~s|<script>(function(){try{history.scrollRestoration="manual";var e=document.getElementById("transcript-#{nid}");| <>
-      ~s|for(var n=e&&e.parentElement;n&&n!==document.body;n=n.parentElement){var o=getComputedStyle(n).overflowY;| <>
-      ~s|if((o==="auto"\|\|o==="scroll")&&n.scrollHeight>n.clientHeight+1){n.scrollTop=n.scrollHeight;return}}| <>
-      ~s|var s=document.scrollingElement\|\|document.documentElement;s.scrollTop=s.scrollHeight}catch(x){}})();</script>|)
+    Phoenix.HTML.raw(
+      ~s|<script>(function(){try{history.scrollRestoration="manual";var e=document.getElementById("transcript-#{nid}");| <>
+        ~s|for(var n=e&&e.parentElement;n&&n!==document.body;n=n.parentElement){var o=getComputedStyle(n).overflowY;| <>
+        ~s|if((o==="auto"\|\|o==="scroll")&&n.scrollHeight>n.clientHeight+1){n.scrollTop=n.scrollHeight;return}}| <>
+        ~s|var s=document.scrollingElement\|\|document.documentElement;s.scrollTop=s.scrollHeight}catch(x){}})();</script>|
+    )
   end
 
   def model_label(s) do
-    m = case g(s, :model) do m when m in [nil, ""] -> "default model"; m -> m |> to_string() |> String.split("/") |> List.last() end
-    t = case g(s, :thinking) do t when t in [nil, ""] -> "default thinking"; t -> t end
+    m =
+      case g(s, :model) do
+        m when m in [nil, ""] -> "default model"
+        m -> m |> to_string() |> String.split("/") |> List.last()
+      end
+
+    t =
+      case g(s, :thinking) do
+        t when t in [nil, ""] -> "default thinking"
+        t -> t
+      end
+
     "#{m} · #{t}"
   end
 
@@ -272,14 +313,22 @@ defmodule PoliankaWeb.SessionLive.Model do
   """
   def cache_track(us, entries) do
     new =
-      for e <- entries, b = g(e, :body) || %{}, u = g(b, :usage) || g(e, :usage), is_map(u),
-          read = g(u, :cache_read), is_number(read), into: %{} do
+      for e <- entries,
+          b = g(e, :body) || %{},
+          u = g(b, :usage) || g(e, :usage),
+          is_map(u),
+          read = g(u, :cache_read),
+          is_number(read),
+          into: %{} do
         prompt = read + num0(g(u, :input)) + num0(g(u, :cache_write))
         {to_string(g(e, :entry_id) || g(b, :entry_id)), {g(e, :ord) || 0, read, prompt}}
       end
 
     us = Map.merge(us || %{}, new)
-    if map_size(us) > @cache_keep, do: us |> Enum.sort_by(fn {_, {o, _, _}} -> -o end) |> Enum.take(@cache_keep) |> Map.new(), else: us
+
+    if map_size(us) > @cache_keep,
+      do: us |> Enum.sort_by(fn {_, {o, _, _}} -> -o end) |> Enum.take(@cache_keep) |> Map.new(),
+      else: us
   end
 
   defp num0(n) when is_number(n), do: n
@@ -290,30 +339,50 @@ defmodule PoliankaWeb.SessionLive.Model do
     vals = us |> Map.values() |> Enum.filter(fn {_, _, p} -> p > 0 end)
 
     case Enum.max_by(vals, fn {o, _, _} -> o end, fn -> nil end) do
-      nil -> nil
+      nil ->
+        nil
+
       {_, read, prompt} ->
         ar = vals |> Enum.map(&elem(&1, 1)) |> Enum.sum()
         ap = vals |> Enum.map(&elem(&1, 2)) |> Enum.sum()
-        %{pct: round(read * 100 / prompt), read: read, prompt: prompt, all_pct: round(ar * 100 / ap), all_read: ar, all_prompt: ap, n: length(vals)}
+
+        %{
+          pct: round(read * 100 / prompt),
+          read: read,
+          prompt: prompt,
+          all_pct: round(ar * 100 / ap),
+          all_read: ar,
+          all_prompt: ap,
+          n: length(vals)
+        }
     end
   end
 
   @doc false
   # follow-ups sent with After turn that the transcript doesn't show yet (cleared when their row lands)
   def queued(pending) do
-    for p <- List.wrap(pending), p[:mode] == :follow_up, is_binary(p[:text]), p[:text] != "",
-        pend_state(p) in [:sending, :queued, :delivered], do: p
+    for p <- List.wrap(pending),
+        p[:mode] == :follow_up,
+        is_binary(p[:text]),
+        p[:text] != "",
+        pend_state(p) in [:sending, :queued, :delivered],
+        do: p
   end
 
   # session id -> name for the Decisions control, from the inline ask cards (Timeline.cards' `from`)
   def dec_names(cards) do
-    for %{_card: :ask, row: row, from: from} <- List.wrap(cards), from not in [nil, ""],
-        node = g(row, :node) || g(row, :session), node != nil, into: %{}, do: {to_string(node), from}
+    for %{_card: :ask, row: row, from: from} <- List.wrap(cards),
+        from not in [nil, ""],
+        node = g(row, :node) || g(row, :session),
+        node != nil,
+        into: %{},
+        do: {to_string(node), from}
   end
 
   @doc false
   def job_event?(e) do
     t = to_string(g(e, :type) || "")
+
     String.starts_with?(t, "subagent.") or String.starts_with?(t, "watch.") or String.starts_with?(t, "job.") or
       t in ~w(session.status session.stopped session.completed)
   end

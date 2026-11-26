@@ -18,8 +18,14 @@ defmodule Polianka.WatchesTest do
       assert s["every"] == 60 and s["timeout"] == 60 and s["guard"] == "default"
       assert "done" in s["wake_on"]
       assert_raise ArgumentError, ~r/name/, fn -> Core.normalize(%{name: "Bad Name"}) end
-      assert_raise ArgumentError, ~r/every: at least/, fn -> Core.normalize(%{name: "a", check: "x", done_when: %{}, wake: "w", every: 5}) end
-      assert_raise ArgumentError, ~r/check_has_side_effects/, fn -> Core.normalize(%{name: "a", check: "rm -rf x", done_when: %{}, wake: "w"}) end
+
+      assert_raise ArgumentError, ~r/every: at least/, fn ->
+        Core.normalize(%{name: "a", check: "x", done_when: %{}, wake: "w", every: 5})
+      end
+
+      assert_raise ArgumentError, ~r/check_has_side_effects/, fn ->
+        Core.normalize(%{name: "a", check: "rm -rf x", done_when: %{}, wake: "w"})
+      end
     end
 
     test "a done or fail regex that matches empty output is refused" do
@@ -27,20 +33,39 @@ defmodule Polianka.WatchesTest do
         Core.normalize(%{name: "a", check: "x", done_when: %{regex: "DONE"}, fail_when: %{regex: ""}, wake: "w"})
       end
 
-      assert_raise ArgumentError, ~r/done_when.regex/, fn -> Core.normalize(%{name: "a", check: "x", done_when: %{regex: "(ok)?"}, wake: "w"}) end
+      assert_raise ArgumentError, ~r/done_when.regex/, fn ->
+        Core.normalize(%{name: "a", check: "x", done_when: %{regex: "(ok)?"}, wake: "w"})
+      end
+
       assert %{"name" => "a"} = Core.normalize(%{name: "a", check: "x", done_when: %{regex: "^ok$"}, wake: "w"})
     end
 
     test "kind job and kind timer fill the check and rules" do
-      s = Core.normalize(%{name: "j", kind: "job", jobs: ["155417294", 155417295], host: "login1.int.janelia.org", wake: "w"})
-      assert s["check"] =~ ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 login1.int.janelia.org "bjobs -a -noheader -o 'jobid stat' 155417294 155417295 2>&1")
+      s =
+        Core.normalize(%{
+          name: "j",
+          kind: "job",
+          jobs: ["155417294", 155_417_295],
+          host: "login1.int.janelia.org",
+          wake: "w"
+        })
+
+      assert s["check"] =~
+               ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 login1.int.janelia.org "bjobs -a -noheader -o 'jobid stat' 155417294 155417295 2>&1")
+
       assert Core.side_effect_reason(s["check"]) == nil
       assert Core.cond_matches(s["done_when"], r("jobs 2/2 finished: active=0 done=2 exit=0 lost=0"))
       refute Core.cond_matches(s["done_when"], r("jobs 1/2 finished: active=1 done=1 exit=0 lost=0"))
       assert Core.cond_matches(s["fail_when"], r("jobs 2/2 finished: active=0 done=1 exit=1 lost=0"))
       assert s["every"] == 120
-      assert_raise ArgumentError, ~r/jobs:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: ["1; rm -rf ~"], wake: "w"}) end
-      assert_raise ArgumentError, ~r/host:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: [1], host: "a b", wake: "w"}) end
+
+      assert_raise ArgumentError, ~r/jobs:/, fn ->
+        Core.normalize(%{name: "j", kind: "job", jobs: ["1; rm -rf ~"], wake: "w"})
+      end
+
+      assert_raise ArgumentError, ~r/host:/, fn ->
+        Core.normalize(%{name: "j", kind: "job", jobs: [1], host: "a b", wake: "w"})
+      end
 
       t = Core.normalize(%{name: "t", kind: "timer", in: "30m", wake: "w"})
       assert t["check"] =~ ~r/^test "\$\(date \+%s\)" -ge \d+ && echo "timer due"/
@@ -56,9 +81,15 @@ defmodule Polianka.WatchesTest do
       File.mkdir_p!(d)
       on_exit(fn -> File.rm_rf(d) end)
       f = Path.join(d, "run.exit")
-      sh = fn s -> {out, _} = System.cmd("bash", ["-c", s["check"]]); %{exit: 0, stdout: out, stderr: "", ms: 1, error: false} end
+
+      sh = fn s ->
+        {out, _} = System.cmd("bash", ["-c", s["check"]])
+        %{exit: 0, stdout: out, stderr: "", ms: 1, error: false}
+      end
+
       state = fn s ->
         o = sh.(s)
+
         cond do
           s["fail_when"] && Core.cond_matches(s["fail_when"], o) -> :failed
           Core.cond_matches(s["done_when"], o) -> :done
@@ -76,7 +107,10 @@ defmodule Polianka.WatchesTest do
       assert state.(ex) == :failed
       File.write!(f, "log\nall 12 epochs done\n")
       assert state.(has) == :done
-      assert_raise ArgumentError, ~r/path:/, fn -> Core.normalize(%{name: "f", kind: "file", path: "a'b", wake: "w"}) end
+
+      assert_raise ArgumentError, ~r/path:/, fn ->
+        Core.normalize(%{name: "f", kind: "file", path: "a'b", wake: "w"})
+      end
     end
 
     test "side effects" do
@@ -94,7 +128,15 @@ defmodule Polianka.WatchesTest do
     end
 
     test "progress emits on 5% steps" do
-      s = Core.normalize(%{name: "p", check: "x", done_when: %{regex: "Z"}, wake: "w", progress: %{regex: "(?<pct>\\d+)%", source: "check"}})
+      s =
+        Core.normalize(%{
+          name: "p",
+          check: "x",
+          done_when: %{regex: "Z"},
+          wake: "w",
+          progress: %{regex: "(?<pct>\\d+)%", source: "check"}
+        })
+
       w = Core.new_watch(s, %{owner: "o", node: "o"}, 0, id: "w_1")
       {w, e} = Core.update_progress(w, r("10%"), 1000)
       assert {%{"pct" => 10}, "watch p: 10%"} = e
@@ -115,7 +157,10 @@ defmodule Polianka.WatchesTest do
 
     base = %{
       emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end,
-      wake: fn o, text, d, mode -> send(me, {:wake, o, text, d, mode}); :delivered end,
+      wake: fn o, text, d, mode ->
+        send(me, {:wake, o, text, d, mode})
+        :delivered
+      end,
       batch_ms: 20,
       min_every: 1
     }
@@ -135,7 +180,14 @@ defmodule Polianka.WatchesTest do
     end
   end
 
-  @spec_ %{name: "job", check: "squeue", done_when: %{regex: "DONE"}, fail_when: %{regex: "FAILED"}, wake: "check results", every: 1}
+  @spec_ %{
+    name: "job",
+    check: "squeue",
+    done_when: %{regex: "DONE"},
+    fail_when: %{regex: "FAILED"},
+    wake: "check results",
+    every: 1
+  }
 
   test "register runs a first check and reports" do
     hub = start(%{run: script([r("RUNNING")])})
@@ -148,19 +200,32 @@ defmodule Polianka.WatchesTest do
   end
 
   test "register warns when the check command is broken or fail_when fires at once" do
-    hub = start(%{run: script([%{exit: 127, stdout: "", stderr: "sh: squeue: command not found", ms: 1, error: false}])})
+    hub =
+      start(%{run: script([%{exit: 127, stdout: "", stderr: "sh: squeue: command not found", ms: 1, error: false}])})
+
     {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
     assert text =~ "check command looks broken (exit 127"
     assert [_ | _] = d["warnings"]
 
     hub = start(%{run: script([r("job FAILED")])})
-    {:ok, text, %{"first_check" => %{"matched" => true}}} = Watches.register(hub, %{@spec_ | name: "j2"}, %{owner: "s1", node: "s1"})
+
+    {:ok, text, %{"first_check" => %{"matched" => true}}} =
+      Watches.register(hub, %{@spec_ | name: "j2"}, %{owner: "s1", node: "s1"})
+
     assert text =~ "fail_when matched on the very first check"
     assert Watches.list(hub) == []
   end
 
   test "register explains a refused sandbox and a failed hub ssh instead of calling the command broken" do
-    refused = %{exit: nil, stdout: "", stderr: "check not run: the owner's sandbox is unknown: the hub holds no runtime for session s1 (check exit null)\n", ms: 0, error: true}
+    refused = %{
+      exit: nil,
+      stdout: "",
+      stderr:
+        "check not run: the owner's sandbox is unknown: the hub holds no runtime for session s1 (check exit null)\n",
+      ms: 0,
+      error: true
+    }
+
     hub = start(%{run: script([refused])})
     {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
     assert text =~ "could not find this session's sandbox"
@@ -189,7 +254,8 @@ defmodule Polianka.WatchesTest do
     hub = start(%{run: script([r("FAILED")])})
 
     for i <- 1..3 do
-      {:ok, _, %{"first_check" => %{"matched" => true}}} = Watches.register(hub, %{@spec_ | name: "j#{i}"}, %{owner: "s1", node: "s1"})
+      {:ok, _, %{"first_check" => %{"matched" => true}}} =
+        Watches.register(hub, %{@spec_ | name: "j#{i}"}, %{owner: "s1", node: "s1"})
     end
 
     assert_receive {:emit, "watch.guard", _, %{"state" => "tripped", "kind" => "advisory"}, _}
@@ -231,20 +297,33 @@ defmodule Polianka.WatchesTest do
     assert_receive {:hard, "default"}, 2000
     assert %{"default" => %{"state" => "tripped", "kind" => "hard"}} = Watches.guards(hub)
     assert {:ok, "ok"} = Watches.ctl(hub, %{"op" => "reset_guard", "guard" => "default"}, nil)
-    assert %{"default" => %{"state" => "ok", "kind" => "advisory", "reset" => %{"by" => "human", "via" => "web"}}} = Watches.guards(hub)
+
+    assert %{"default" => %{"state" => "ok", "kind" => "advisory", "reset" => %{"by" => "human", "via" => "web"}}} =
+             Watches.guards(hub)
+
     assert {:error, _} = Watches.ctl(hub, %{"op" => "nope"}, nil)
   end
 
   test "a watch ends with its owner session unless on_owner_end is keep" do
     hub = start(%{run: script([r("RUNNING")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
-    {:ok, _, _} = Watches.register(hub, Map.merge(@spec_, %{name: "kept", on_owner_end: "keep"}), %{owner: "s1", node: "s1"})
+
+    {:ok, _, _} =
+      Watches.register(hub, Map.merge(@spec_, %{name: "kept", on_owner_end: "keep"}), %{owner: "s1", node: "s1"})
+
     {:ok, _, _} = Watches.register(hub, %{@spec_ | name: "other"}, %{owner: "s2", node: "s2"})
     Watches.owner_ended(hub, "s1", "completed")
-    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "owner session completed", "by" => "system"}, "watch job removed"}, 1000
+
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "owner session completed", "by" => "system"},
+                    "watch job removed"},
+                   1000
+
     Process.sleep(50)
     assert Watches.list(hub) |> Enum.map(& &1["name"]) |> Enum.sort() == ["kept", "other"]
-    assert_raise ArgumentError, ~r/on_owner_end/, fn -> Core.normalize(Map.merge(@spec_, %{every: 60, on_owner_end: "x"})) end
+
+    assert_raise ArgumentError, ~r/on_owner_end/, fn ->
+      Core.normalize(Map.merge(@spec_, %{every: 60, on_owner_end: "x"}))
+    end
   end
 
   test "edit and unregister" do
@@ -260,14 +339,34 @@ defmodule Polianka.WatchesTest do
   test "restore rearms armed rows from the projection" do
     hub = start(%{run: script([r("x")])})
     spec = Core.normalize(@spec_, min_every: 1)
-    row = %{"id" => "w_old", "name" => "job", "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => Core.iso(System.system_time(:millisecond))}
+
+    row = %{
+      "id" => "w_old",
+      "name" => "job",
+      "owner" => "s1",
+      "spec" => JSON.encode!(spec),
+      "state" => "armed",
+      "created_at" => Core.iso(System.system_time(:millisecond))
+    }
+
     assert {:ok, 1} = Watches.restore(hub, [row, %{row | "id" => "w_done", "state" => "done"}], [])
     assert %{"id" => "w_old"} = Watches.get(hub, "job")
   end
 
   defp legacy_row(id, name, spec, extra \\ %{}) do
     now = Core.iso(System.system_time(:millisecond))
-    Map.merge(%{"id" => id, "name" => name, "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => now}, extra)
+
+    Map.merge(
+      %{
+        "id" => id,
+        "name" => name,
+        "owner" => "s1",
+        "spec" => JSON.encode!(spec),
+        "state" => "armed",
+        "created_at" => now
+      },
+      extra
+    )
   end
 
   test "restore converts a pre-v3 (TS-era) row into a running v3 watch with the same id, owner and name" do
@@ -276,13 +375,17 @@ defmodule Polianka.WatchesTest do
     assert {:ok, 1} = Watches.restore(hub, [legacy_row("w_ts", "r4merge-eval", ts)], [])
     assert %{started: 1, converted: 1, closed: 0, failed: 0} = Watches.carryover(hub)
     assert_receive {:emit, "watch.registered", "s1", %{"id" => "w_ts", "spec" => %{"v" => 3}}, _}
-    assert [%{"id" => "w_ts", "owner" => "s1", "name" => "r4merge-eval", "spec" => %{"v" => 3, "check" => "squeue"}}] = Watches.list(hub)
+
+    assert [%{"id" => "w_ts", "owner" => "s1", "name" => "r4merge-eval", "spec" => %{"v" => 3, "check" => "squeue"}}] =
+             Watches.list(hub)
+
     assert Watches.list_text(hub) =~ "r4merge-eval"
   end
 
   test "restore closes unconvertible or expired rows visibly instead of leaving them armed" do
     hub = start(%{run: script([r("x")])})
     good = Core.normalize(@spec_, min_every: 1)
+
     rows = [
       legacy_row("w_bad", "nocheck", %{"every" => 60}),
       legacy_row("w_old", "ancient", good, %{"created_at" => Core.iso(0)}),
@@ -297,7 +400,8 @@ defmodule Polianka.WatchesTest do
     assert Enum.sort(c.ids.closed) == ~w(w_bad w_dup w_old w_orphan)
 
     for id <- ~w(w_bad w_dup w_old w_orphan) do
-      assert_receive {:emit, "watch.removed", _, %{"watch" => ^id, "reason" => "closed at hub restart: " <> _, "by" => "system"}, _}
+      assert_receive {:emit, "watch.removed", _,
+                      %{"watch" => ^id, "reason" => "closed at hub restart: " <> _, "by" => "system"}, _}
     end
 
     assert_receive {:wake, "s1", text, _, _}, 1000

@@ -5,7 +5,13 @@ defmodule PoliankaWeb.LedgerLive do
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
-  @groups [{"policy", "Policies"}, {"agreement", "Agreements"}, {"decision", "Decisions"}, {"fact", "Facts"}, {:other, "Other"}]
+  @groups [
+    {"policy", "Policies"},
+    {"agreement", "Agreements"},
+    {"decision", "Decisions"},
+    {"fact", "Facts"},
+    {:other, "Other"}
+  ]
 
   @impl true
   def mount(params, session, socket) do
@@ -17,6 +23,7 @@ defmodule PoliankaWeb.LedgerLive do
   defp load(socket), do: Pages.assign_read(socket, :entries, :ledger, [socket.assigns.tid], [])
 
   def proposed(es), do: Enum.filter(es, &(g(&1, :status) == "proposed"))
+
   def group(es, :other) do
     known = for {t, _} <- @groups, is_binary(t), do: t
     Enum.filter(es, &(g(&1, :status) != "proposed" and g(&1, :type) not in known))
@@ -46,13 +53,22 @@ defmodule PoliankaWeb.LedgerLive do
     msg =
       if text == "",
         do: "Write the replacement first.",
-        else: res(Pages.action(:supersede_ledger, [eid, text, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]), "Replaced.")
+        else:
+          res(
+            Pages.action(:supersede_ledger, [eid, text, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]),
+            "Replaced."
+          )
 
     {:noreply, socket |> assign(flash_msg: msg, editing: nil) |> load()}
   end
 
   def handle_event("status", %{"eid" => eid, "op" => op}, socket) when op in ~w(pin unpin reject revert) do
-    msg = res(Pages.action(:ledger_status, [eid, op, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]), "Done: #{op}.")
+    msg =
+      res(
+        Pages.action(:ledger_status, [eid, op, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]),
+        "Done: #{op}."
+      )
+
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 

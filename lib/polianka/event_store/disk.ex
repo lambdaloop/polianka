@@ -42,9 +42,15 @@ defmodule Polianka.EventStore.Disk do
       end
 
     case res do
-      {:ok, _} -> res
-      _ when tries > 1 -> Process.sleep(500); safe_df(df, dir, tries - 1)
-      _ -> res
+      {:ok, _} ->
+        res
+
+      _ when tries > 1 ->
+        Process.sleep(500)
+        safe_df(df, dir, tries - 1)
+
+      _ ->
+        res
     end
   end
 
@@ -58,7 +64,10 @@ defmodule Polianka.EventStore.Disk do
         {:ok, %{size: _, avail: _} = info} ->
           info = Map.put(info, :pct, pct(info))
           level = level(info)
-          if level != st.disk.mode, do: Logger.warning("event store disk: #{level}, #{gb(info.avail)} GB (#{info.pct}%) free in #{st.dir}")
+
+          if level != st.disk.mode,
+            do: Logger.warning("event store disk: #{level}, #{gb(info.avail)} GB (#{info.pct}%) free in #{st.dir}")
+
           EventStore.put_term(st, :disk, level)
           if st.mode != :full, do: EventStore.put_term(st, :banner, EventStore.disk_banner(level, info))
           %{st | disk: %{st.disk | mode: level, free_pct: info}}

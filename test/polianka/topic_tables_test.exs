@@ -61,7 +61,8 @@ defmodule Polianka.Topic.TablesTest do
       full = Projection.finalize(p)
 
       for t <- ~w(sessions topics topic_ingest) do
-        assert Projection.Db.all(p, t) |> Enum.sort() == Projection.Db.all(full, t) |> Enum.sort(), "#{t} after #{ev["type"]}"
+        assert Projection.Db.all(p, t) |> Enum.sort() == Projection.Db.all(full, t) |> Enum.sort(),
+               "#{t} after #{ev["type"]}"
       end
 
       p

@@ -30,8 +30,16 @@ defmodule Polianka.Access do
   alias Polianka.Access.Policy
 
   @schema "polianka.access/1"
-  @blank %{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
-           "job_hosts" => [], "data_write" => [], "notes" => nil}
+  @blank %{
+    "read" => ["**"],
+    "write" => [],
+    "commit" => false,
+    "network" => "off",
+    "jobs" => false,
+    "job_hosts" => [],
+    "data_write" => [],
+    "notes" => nil
+  }
   @glob ~r/[*?\[{]/
 
   def schema, do: @schema
@@ -64,10 +72,19 @@ defmodule Polianka.Access do
     rw = for x <- all, x.kind not in [:host, :tmp, :data_write], uniq: true, do: x.path
 
     rec(acc, %{
-      "source" => "sandbox", "session" => spec[:session] || inp[:session], "profile" => spec.profile,
-      "rw" => rw, "nodelete" => Enum.uniq(data) -- rw, "tmp" => %{"host" => eff.tmp.host, "inside" => eff.tmp.inside},
-      "host" => host, "ro" => spec.ro_overlays, "masked" => spec.masked, "landlock" => spec.landlock,
-      "argv_sha" => spec.argv_sha, "root" => eff.root, "cwd" => eff.cwd
+      "source" => "sandbox",
+      "session" => spec[:session] || inp[:session],
+      "profile" => spec.profile,
+      "rw" => rw,
+      "nodelete" => Enum.uniq(data) -- rw,
+      "tmp" => %{"host" => eff.tmp.host, "inside" => eff.tmp.inside},
+      "host" => host,
+      "ro" => spec.ro_overlays,
+      "masked" => spec.masked,
+      "landlock" => spec.landlock,
+      "argv_sha" => spec.argv_sha,
+      "root" => eff.root,
+      "cwd" => eff.cwd
     })
   end
 
@@ -79,22 +96,44 @@ defmodule Polianka.Access do
     acc = strkeys(acc)
     root = root && Path.expand(root)
     cwd = (cwd && Path.expand(cwd, root || "/")) || root
-    write = case acc["write"] do
-      false -> []
-      w when w in [nil, true] -> List.wrap(cwd)
-      w -> List.wrap(w)
-    end
+
+    write =
+      case acc["write"] do
+        false -> []
+        w when w in [nil, true] -> List.wrap(cwd)
+        w -> List.wrap(w)
+      end
+
     rw = for w <- write, is_binary(w), p = resolve(w, root, cwd), uniq: true, do: p
     data = for w <- List.wrap(acc["data_write"]), is_binary(w), p = resolve(w, root, cwd), uniq: true, do: p
 
     rec(Map.put(acc, "write", write), %{
-      "source" => source, "profile" => nil, "rw" => rw, "nodelete" => data -- rw, "tmp" => nil, "host" => [],
-      "ro" => [], "masked" => [], "landlock" => false, "root" => root, "cwd" => cwd
+      "source" => source,
+      "profile" => nil,
+      "rw" => rw,
+      "nodelete" => data -- rw,
+      "tmp" => nil,
+      "host" => [],
+      "ro" => [],
+      "masked" => [],
+      "landlock" => false,
+      "root" => root,
+      "cwd" => cwd
     })
   end
 
   @doc "No access at all (an unknown session: every request is refused)."
-  def none, do: rec(%{"write" => []}, %{"source" => "none", "rw" => [], "nodelete" => [], "tmp" => nil, "host" => [], "ro" => [], "masked" => []})
+  def none,
+    do:
+      rec(%{"write" => []}, %{
+        "source" => "none",
+        "rw" => [],
+        "nodelete" => [],
+        "tmp" => nil,
+        "host" => [],
+        "ro" => [],
+        "masked" => []
+      })
 
   @doc """
   What a planned child gets (`SpawnPlan` access): its declared access resolved against the topic
@@ -107,14 +146,22 @@ defmodule Polianka.Access do
 
   defp rec(acc, extra) do
     acc = strkeys(acc)
+
     decl = %{
-      "write" => List.wrap(acc["write"]) |> Enum.filter(&is_binary/1), "data_write" => List.wrap(acc["data_write"]),
-      "commit" => acc["commit"] == true, "network" => net(acc["network"]), "jobs" => acc["jobs"] == true or List.wrap(acc["job_hosts"]) != [],
+      "write" => List.wrap(acc["write"]) |> Enum.filter(&is_binary/1),
+      "data_write" => List.wrap(acc["data_write"]),
+      "commit" => acc["commit"] == true,
+      "network" => net(acc["network"]),
+      "jobs" => acc["jobs"] == true or List.wrap(acc["job_hosts"]) != [],
       "job_hosts" => List.wrap(acc["job_hosts"])
     }
+
     r = Map.merge(decl, extra) |> Map.put("access_schema", @schema) |> Map.put("record_v", 2)
-    Map.put(r, "lines", %{"writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
-                          "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]})
+
+    Map.put(r, "lines", %{
+      "writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
+      "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]
+    })
     |> json_safe()
   end
 
@@ -137,19 +184,22 @@ defmodule Polianka.Access do
 
   defp net(n) when n in [true, nil], do: "on"
   defp net(n) when n in [false, "off"], do: "off"
-  defp net(n) when is_binary(n), do: (if Policy.level?(n), do: n, else: "on")
+  defp net(n) when is_binary(n), do: if(Policy.level?(n), do: n, else: "on")
   defp net(_), do: "on"
 
   # a relative entry is relative to the session's working dir (`cwd`, else `root`); `**` is the root
   defp resolve(entry, root, cwd) do
     base = cwd || root
-    abs = cond do
-      String.starts_with?(entry, "/") -> entry
-      entry == "**" -> root
-      entry in [".", ""] -> base
-      base == nil -> nil
-      true -> Path.join(base, entry)
-    end
+
+    abs =
+      cond do
+        String.starts_with?(entry, "/") -> entry
+        entry == "**" -> root
+        entry in [".", ""] -> base
+        base == nil -> nil
+        true -> Path.join(base, entry)
+      end
+
     abs && static_prefix(Path.expand(abs))
   end
 
@@ -159,7 +209,9 @@ defmodule Polianka.Access do
   """
   def canon(entry, cwd) when is_binary(entry) do
     case resolve(entry, cwd, cwd) do
-      nil -> nil
+      nil ->
+        nil
+
       p ->
         case Polianka.PathSafe.realpath_loose(p) do
           {:ok, r} -> r
@@ -170,7 +222,9 @@ defmodule Polianka.Access do
 
   defp static_prefix(p) do
     case Regex.run(@glob, p, return: :index) do
-      nil -> p
+      nil ->
+        p
+
       [{i, _}] ->
         case p |> binary_part(0, i) |> Path.dirname() do
           "." -> "/"
@@ -200,10 +254,24 @@ defmodule Polianka.Access do
   def read(_), do: nil
 
   defp legacy(%{"rw" => rw} = m, run) when is_list(rw) do
-    tmp = case m["tmp"] do %{"host" => h} = t when is_binary(h) -> t; _ -> nil end
-    rec(%{}, %{"source" => "sandbox", "profile" => m["profile"], "rw" => Enum.filter(rw, &is_binary/1) -- [run],
-               "nodelete" => [], "tmp" => tmp, "host" => [run], "ro" => m["ro_overlays"] || [], "masked" => m["masked"] || [],
-               "landlock" => m["landlock"] == true, "argv_sha" => m["argv_sha"]})
+    tmp =
+      case m["tmp"] do
+        %{"host" => h} = t when is_binary(h) -> t
+        _ -> nil
+      end
+
+    rec(%{}, %{
+      "source" => "sandbox",
+      "profile" => m["profile"],
+      "rw" => Enum.filter(rw, &is_binary/1) -- [run],
+      "nodelete" => [],
+      "tmp" => tmp,
+      "host" => [run],
+      "ro" => m["ro_overlays"] || [],
+      "masked" => m["masked"] || [],
+      "landlock" => m["landlock"] == true,
+      "argv_sha" => m["argv_sha"]
+    })
   end
 
   defp legacy(_, _), do: nil
@@ -224,10 +292,14 @@ defmodule Polianka.Access do
       %{} = r ->
         skip = Enum.reject([run, home], &is_nil/1)
         Map.update!(r, "rw", &(&1 -- skip))
+
       nil ->
         case safe(reg, sid) do
-          %{} = s -> s["access"] |> Kernel.||(%{}) |> from_declared(s["repo"] || s["cwd"], s["cwd"]) |> Map.put("session", sid)
-          _ -> none()
+          %{} = s ->
+            s["access"] |> Kernel.||(%{}) |> from_declared(s["repo"] || s["cwd"], s["cwd"]) |> Map.put("session", sid)
+
+          _ ->
+            none()
         end
     end
   end
@@ -260,7 +332,13 @@ defmodule Polianka.Access do
     from_declared(acc, root || row["cwd"], row["cwd"]) |> Map.put("session", row["id"])
   end
 
-  defp dec(v) when is_binary(v), do: (case JSON.decode(v) do {:ok, x} -> x; _ -> nil end)
+  defp dec(v) when is_binary(v),
+    do:
+      (case JSON.decode(v) do
+         {:ok, x} -> x
+         _ -> nil
+       end)
+
   defp dec(v), do: v
 
   # ------------------------------------------------------------------ query
@@ -275,7 +353,8 @@ defmodule Polianka.Access do
   """
   def own_dirs(name, bases) do
     if Polianka.PathSafe.valid_name?(name),
-      do: bases |> Enum.reject(&(&1 in [nil, ""])) |> Enum.map(&Path.join([&1, "dev", "sessions", name])) |> Enum.uniq(),
+      do:
+        bases |> Enum.reject(&(&1 in [nil, ""])) |> Enum.map(&Path.join([&1, "dev", "sessions", name])) |> Enum.uniq(),
       else: []
   end
 
@@ -288,6 +367,7 @@ defmodule Polianka.Access do
     cwd = ctx[:cwd]
     run = ctx[:run]
     own = own_dirs(ctx[:name], [cwd, ctx[:topic_root]])
+
     (writable(rec) ++ [cwd | own] ++ [run, run && Path.join(run, "tmp"), ctx[:private_tmp]])
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
@@ -300,12 +380,20 @@ defmodule Polianka.Access do
   @doc "A path as the session sees it, onto the host: /tmp/... is its private tmp."
   def host_path(r, p) when is_binary(p) do
     case tmp_host(r) do
-      nil -> p
-      t -> cond do
-        p == "/tmp" -> t
-        String.starts_with?(p, "/tmp/") and not String.starts_with?(p, t) -> Path.join(t, String.replace_prefix(p, "/tmp/", ""))
-        true -> p
-      end
+      nil ->
+        p
+
+      t ->
+        cond do
+          p == "/tmp" ->
+            t
+
+          String.starts_with?(p, "/tmp/") and not String.starts_with?(p, t) ->
+            Path.join(t, String.replace_prefix(p, "/tmp/", ""))
+
+          true ->
+            p
+        end
     end
   end
 
@@ -347,6 +435,7 @@ defmodule Polianka.Access do
   @doc "One line for prompts and cards."
   def line(r) do
     w = r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)"))
+
     Enum.join(
       [if(w != [], do: "writes #{Enum.join(w, ", ")}", else: "read-only")] ++
         if(t = tmp_host(r), do: ["/tmp private (#{t})"], else: []) ++
@@ -364,11 +453,21 @@ defmodule Polianka.Access do
   """
   def routes(r) do
     hosts = r["job_hosts"] || []
+
     [
-      %{"name" => "commands outside the sandbox", "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
-        "call" => "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\", class: \"jobs\"} (class: jobs, publish, upload or data_delete)",
-        "allowed_hosts" => hosts},
-      %{"name" => "job watch", "for" => "checking a running cluster job", "call" => "hub_watch {kind: \"job\", jobs: [\"<id>\"], host: \"<login host>\"} (runs hub-side, no access needed)"}
+      %{
+        "name" => "commands outside the sandbox",
+        "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
+        "call" =>
+          "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\", class: \"jobs\"} (class: jobs, publish, upload or data_delete)",
+        "allowed_hosts" => hosts
+      },
+      %{
+        "name" => "job watch",
+        "for" => "checking a running cluster job",
+        "call" =>
+          "hub_watch {kind: \"job\", jobs: [\"<id>\"], host: \"<login host>\"} (runs hub-side, no access needed)"
+      }
     ]
   end
 
@@ -379,13 +478,21 @@ defmodule Polianka.Access do
   """
   def view(r) do
     %{
-      "cwd" => r["cwd"], "root" => r["root"], "source" => r["source"],
-      "writable" => Enum.map(r["rw"] || [], &%{"path" => &1, "delete" => true}) ++
-                    Enum.map(r["nodelete"] || [], &%{"path" => &1, "delete" => false}),
-      "tmp" => tmp_host(r), "read_only" => r["ro"] || [], "masked" => r["masked"] || [],
-      "network" => r["network"], "commit" => r["commit"] == true, "jobs" => r["jobs"] == true,
+      "cwd" => r["cwd"],
+      "root" => r["root"],
+      "source" => r["source"],
+      "writable" =>
+        Enum.map(r["rw"] || [], &%{"path" => &1, "delete" => true}) ++
+          Enum.map(r["nodelete"] || [], &%{"path" => &1, "delete" => false}),
+      "tmp" => tmp_host(r),
+      "read_only" => r["ro"] || [],
+      "masked" => r["masked"] || [],
+      "network" => r["network"],
+      "commit" => r["commit"] == true,
+      "jobs" => r["jobs"] == true,
       "job_hosts" => r["job_hosts"] || [],
-      "routes" => routes(r), "line" => line(r)
+      "routes" => routes(r),
+      "line" => line(r)
     }
   end
 
@@ -399,10 +506,19 @@ defmodule Polianka.Access do
   def announce(sid, r) when is_binary(sid) and is_map(r) do
     case Polianka.Config.get(:test_access_announce) do
       {m, f, a} ->
-        payload = %{"node" => sid, "state" => "on", "profile" => r["profile"], "argv_sha" => r["argv_sha"],
-                    "reason" => "launched", "effective_access" => r}
+        payload = %{
+          "node" => sid,
+          "state" => "on",
+          "profile" => r["profile"],
+          "argv_sha" => r["argv_sha"],
+          "reason" => "launched",
+          "effective_access" => r
+        }
+
         apply(m, f, a ++ ["sandbox.changed", sid, payload, nil])
-      _ -> :ok
+
+      _ ->
+        :ok
     end
   catch
     _, _ -> :ok

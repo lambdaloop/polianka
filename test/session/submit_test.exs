@@ -36,7 +36,13 @@ defmodule Polianka.Session.SubmitTest do
   test "submit/2 keeps a command for a session that is not there yet and calls on_fail at the deadline" do
     id = "sub-gone-" <> Integer.to_string(System.unique_integer([:positive]))
     me = self()
-    assert :ok = Polianka.Session.Submit.submit(id, %{"op" => "steer", "text" => "x"}, on_fail: &send(me, {:failed, &1}), deadline_ms: 300)
+
+    assert :ok =
+             Polianka.Session.Submit.submit(id, %{"op" => "steer", "text" => "x"},
+               on_fail: &send(me, {:failed, &1}),
+               deadline_ms: 300
+             )
+
     assert_receive {:failed, _}, 3_000
   end
 end

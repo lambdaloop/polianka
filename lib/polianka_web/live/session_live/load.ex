@@ -18,8 +18,37 @@ defmodule PoliankaWeb.SessionLive.Load do
   @snap_ms 10_000
 
   def blank(nid) do
-    [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, atop: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka", tname: nil]
+    [
+      nid: nid,
+      node: nil,
+      error: nil,
+      cursor: nil,
+      more: false,
+      empty: true,
+      top: nil,
+      tx_error: nil,
+      pending: [],
+      partial: nil,
+      live: nil,
+      live_ms: 0,
+      live_top: nil,
+      atop: nil,
+      live_stalled: false,
+      calls: %{},
+      asks: [],
+      decided: [],
+      cards: [],
+      card_lo: :unloaded,
+      cache_us: %{},
+      older_n: 0,
+      cmds: [],
+      seen_prev: nil,
+      seen_now: nil,
+      menu_open: false,
+      send_error: nil,
+      page_title: "polianka",
+      tname: nil
+    ]
   end
 
   @doc false
@@ -89,7 +118,14 @@ defmodule PoliankaWeb.SessionLive.Load do
     Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
     LiveText.watch(Model.topic_id(node), nid)
     send(self(), :load_cmds)
-    unless Process.get(:jobs_ticking), do: (Process.put(:jobs_ticking, true); Process.send_after(self(), :jobs_tick, @jobs_tick_ms))
+
+    unless Process.get(:jobs_ticking),
+      do:
+        (
+          Process.put(:jobs_ticking, true)
+          Process.send_after(self(), :jobs_tick, @jobs_tick_ms)
+        )
+
     send(self(), :mark_seen)
     if resync? == true, do: send(self(), :resync)
     if resync? == :late, do: late(nid, tid_of(node))
@@ -139,7 +175,12 @@ defmodule PoliankaWeb.SessionLive.Load do
   def job_badge(nid, node, tid) do
     case slim_topic_read(tid) do
       {:ok, %{} = m} ->
-        ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
+        ws =
+          case Data.read(:watches, [tid]) do
+            {:ok, l} when is_list(l) -> l
+            _ -> []
+          end
+
         alias PoliankaWeb.Read.Jobs
         Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
 
@@ -152,6 +193,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   # in tests may only have topic/1
   defp slim_topic_read(tid) do
     mod = Data.read_mod()
+
     if Code.ensure_loaded?(mod) and function_exported?(mod, :topic, 2),
       do: Data.read(:topic, [tid, [slim: true]]),
       else: Data.read(:topic, [tid])

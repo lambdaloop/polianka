@@ -33,7 +33,12 @@ defmodule PoliankaWeb.PageCache do
     mods =
       case :persistent_term.get({__MODULE__, :mods}, nil) do
         nil ->
-          m = case :application.get_key(:polianka, :modules) do {:ok, l} -> l; _ -> [] end
+          m =
+            case :application.get_key(:polianka, :modules) do
+              {:ok, l} -> l
+              _ -> []
+            end
+
           # all loaded up front, so that lazy loading (dev/test) does not look like a code change
           Enum.each(m, &Code.ensure_loaded/1)
           :persistent_term.put({__MODULE__, :mods}, m)
@@ -174,7 +179,10 @@ defmodule PoliankaWeb.PageCache do
   """
   def invalidate_transcript(tid) when is_binary(tid) do
     :ets.insert(@cache, {{:memo_inv, tid}, :erlang.monotonic_time(:microsecond)})
-    keys = :ets.select(@cache, [{{{:memo, :_, :"$1"}, :_, :_, tid}, [], [:"$1"]}]) |> Enum.reject(&keep_on_transcript?/1)
+
+    keys =
+      :ets.select(@cache, [{{{:memo, :_, :"$1"}, :_, :_, tid}, [], [:"$1"]}]) |> Enum.reject(&keep_on_transcript?/1)
+
     Enum.each(keys, fn k -> :ets.select_delete(@cache, [{{{:memo, :_, k}, :_, :_, tid}, [], [true]}]) end)
     :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, tid}, [], [true]}])
     keys

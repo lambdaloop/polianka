@@ -11,21 +11,53 @@ defmodule PoliankaWeb.PagesBTest do
 
   defmodule Src do
     @rs %{
-      "r1" => %{"id" => "r1", "topic" => "t1", "title" => "base", "series" => "s", "created_at" => "2026-11-20T00:00:00Z",
-                "metrics" => %{"acc" => %{"value" => 0.5}, "loss" => %{"value" => 2.0, "better" => "lower"}},
-                "provenance" => %{"commit" => "aaa", "params" => %{"lr" => 1}}, "status" => "accepted", "key" => true},
-      "r2" => %{"id" => "r2", "topic" => "t1", "title" => "new", "series" => "s", "created_at" => "2026-11-21T00:00:00Z",
-                "metrics" => %{"acc" => %{"value" => 0.75}, "loss" => %{"value" => 1.0, "better" => "lower"}},
-                "provenance" => %{"commit" => "bbb", "params" => %{"lr" => 1}}, "status" => "rejected", "key" => true},
-      "r3" => %{"id" => "r3", "topic" => "t1", "title" => "other", "series" => "s", "created_at" => "2026-11-22T00:00:00Z",
-                "metrics" => %{"acc" => 0.6}, "status" => "proposed"}
+      "r1" => %{
+        "id" => "r1",
+        "topic" => "t1",
+        "title" => "base",
+        "series" => "s",
+        "created_at" => "2026-11-20T00:00:00Z",
+        "metrics" => %{"acc" => %{"value" => 0.5}, "loss" => %{"value" => 2.0, "better" => "lower"}},
+        "provenance" => %{"commit" => "aaa", "params" => %{"lr" => 1}},
+        "status" => "accepted",
+        "key" => true
+      },
+      "r2" => %{
+        "id" => "r2",
+        "topic" => "t1",
+        "title" => "new",
+        "series" => "s",
+        "created_at" => "2026-11-21T00:00:00Z",
+        "metrics" => %{"acc" => %{"value" => 0.75}, "loss" => %{"value" => 1.0, "better" => "lower"}},
+        "provenance" => %{"commit" => "bbb", "params" => %{"lr" => 1}},
+        "status" => "rejected",
+        "key" => true
+      },
+      "r3" => %{
+        "id" => "r3",
+        "topic" => "t1",
+        "title" => "other",
+        "series" => "s",
+        "created_at" => "2026-11-22T00:00:00Z",
+        "metrics" => %{"acc" => 0.6},
+        "status" => "proposed"
+      }
     }
-    def result(id, _), do: (if r = @rs[id], do: {:ok, r}, else: {:error, :not_found})
+    def result(id, _), do: if(r = @rs[id], do: {:ok, r}, else: {:error, :not_found})
     def topics(_), do: {:ok, [%{id: "t1"}]}
     def table("t1", "results", _), do: {:ok, Map.values(@rs)}
-    def table("t1", "sessions", _), do: {:ok, [%{"started_at" => "2026-11-22T01:00:00Z", "cost_usd" => 1.25}, %{"created_at" => "2026-11-21T01:00:00Z", "model" => "m", "cost_usd" => 1}]}
+
+    def table("t1", "sessions", _),
+      do:
+        {:ok,
+         [
+           %{"started_at" => "2026-11-22T01:00:00Z", "cost_usd" => 1.25},
+           %{"created_at" => "2026-11-21T01:00:00Z", "model" => "m", "cost_usd" => 1}
+         ]}
+
     def table("t1", "asks", _), do: {:ok, [%{"created_at" => "2026-11-22T00:00:00Z", "status" => "open"}]}
     def table(_, _, _), do: {:ok, []}
+
     def blob(s) do
       cond do
         s == String.duplicate("a", 64) -> {:ok, Application.get_env(:polianka, :pagesb_blob, "")}
@@ -37,12 +69,20 @@ defmodule PoliankaWeb.PagesBTest do
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
+
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
       on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
     end
+
     :ok
   end
 
@@ -87,7 +127,10 @@ defmodule PoliankaWeb.PagesBTest do
     assert m.series["2026-11-22"]["sessions_started"] == 1
     assert m.series["2026-11-20"]["results_created"] == 1
     snap = Map.new(m.snapshot)
-    assert snap["inbox_open"] == 1 and snap["missing_model"] == 1 and snap["cost_usd"] == 2.25 and snap["key_result_reject_share"] == 0.5
+
+    assert snap["inbox_open"] == 1 and snap["missing_model"] == 1 and snap["cost_usd"] == 2.25 and
+             snap["key_result_reject_share"] == 0.5
+
     html = render(elem(live_with(conn, L.MetricsLive, %{"scope" => "topic:t1", "days" => "7"}), 1))
     assert html =~ "inbox_open" and html =~ "topic:t1" and html =~ "sessions_started"
   end
@@ -110,7 +153,9 @@ defmodule PoliankaWeb.PagesBTest do
 
   # row 30
   test "diff: unified classes, cap, word diff", %{conn: conn} do
-    assert {[{"meta", _}, {"hunk", _}, {"del", _}, {"add", _}, {"ctx", _}], 5} = PagesB.diff_lines("--- a\n@@ -1 +1 @@\n-x\n+y\n z\n")
+    assert {[{"meta", _}, {"hunk", _}, {"del", _}, {"add", _}, {"ctx", _}], 5} =
+             PagesB.diff_lines("--- a\n@@ -1 +1 @@\n-x\n+y\n z\n")
+
     {l, n} = PagesB.diff_lines(Enum.map_join(1..5_010, "\n", &"+#{&1}"))
     assert length(l) == 5_000 and n == 5_010
     assert %{added: 1, removed: 1, same: false} = PagesB.word_diff("the quick fox", "the slow fox")
@@ -128,8 +173,10 @@ defmodule PoliankaWeb.PagesBTest do
   # row 23
   test "doc: view, edit, conflict", %{conn: conn} do
     me = self()
+
     Polianka.Config.put_test(:test_pagesb_cmd, fn nid, op, args, _t ->
       send(me, {op, nid, args})
+
       case {op, args["text"]} do
         {"doc_get", _} -> {:ok, %{"text" => "# Plan\n\nstep one", "path" => "/w/plan.md", "hash" => "h1"}}
         {"edit_doc", "clash"} -> {:error, %{"error" => "conflict", "detail" => "changed"}}

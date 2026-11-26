@@ -4,7 +4,8 @@ import Config
 # the hub's sandbox): every POLIANKA_*/RELEASE_* variable is dropped before config reads it,
 # so a test run can't reach the live data dir, port or cookie (ledger L-7JGF-0087).
 if config_env() == :test do
-  for {k, _} <- System.get_env(), String.starts_with?(k, ["POLIANKA_", "RELEASE_"]),
+  for {k, _} <- System.get_env(),
+      String.starts_with?(k, ["POLIANKA_", "RELEASE_"]),
       k not in ["POLIANKA_SCHEMAS", "POLIANKA_PARITY_DB"],
       do: System.delete_env(k)
 end
@@ -52,6 +53,7 @@ if "core" in roles do
   if System.get_env("POLIANKA_AUTOLOGIN") == "1" and port not in [8442, 8452] do
     config :polianka, autologin: "lili"
   end
+
   # Random secret kept in the data dir (0600), so session cookies cannot be forged.
   data_dir = System.get_env("POLIANKA_DATA", Path.expand("var/data"))
   secret_file = Path.join(data_dir, "secret_key_base")
@@ -94,7 +96,9 @@ if "edge" in roles and "core" in roles and is_nil(System.get_env("POLIANKA_CORE_
   if System.get_env("POLIANKA_REMOTE_EDGES") in ["1", "true"], do: config(:polianka, remote_edges: true)
 end
 
-if config_env() != :test, do: config(:polianka, export_dir: System.get_env("POLIANKA_EXPORT", Path.expand("var/export")))
+if config_env() != :test,
+  do: config(:polianka, export_dir: System.get_env("POLIANKA_EXPORT", Path.expand("var/export")))
+
 if config_env() != :test, do: config(:polianka, cache_dir: System.get_env("POLIANKA_CACHE", Path.expand("var/cache")))
 
 if "edge" in roles and System.get_env("POLIANKA_CORE_URL") do

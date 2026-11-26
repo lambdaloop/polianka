@@ -26,6 +26,7 @@ defmodule Polianka.Jcode.Catalog do
   def model_spec(provider, id) do
     p = provider_key(provider)
     known = if p == "jcode", do: provider_of_model(id), else: p
+
     cond do
       known == "jcode" -> id
       known == "anthropic" -> "claude:" <> id
@@ -37,24 +38,30 @@ defmodule Polianka.Jcode.Catalog do
   def catalog(models, routes) do
     routes = Enum.filter(routes || [], &(is_map(&1) and &1["model"] != nil))
     by = Enum.group_by(routes, &to_string(&1["model"]))
+
     ids =
       case models || [] do
         [] -> routes |> Enum.filter(& &1["available"]) |> Enum.map(&to_string(&1["model"])) |> Enum.uniq()
         ms -> ms
       end
+
     rows =
       for id <- ids, provider <- providers(by[id], id) do
         %{"provider" => provider, "id" => id, "name" => id, "reasoning" => true}
       end
+
     Enum.uniq_by(rows, &{&1["provider"], &1["id"]})
   end
 
   defp providers(rs, id) when rs in [nil, []], do: [provider_of_model(id)]
-  defp providers(rs, _id), do: rs |> Enum.filter(& &1["available"]) |> Enum.map(&provider_key(&1["provider"])) |> Enum.uniq()
+
+  defp providers(rs, _id),
+    do: rs |> Enum.filter(& &1["available"]) |> Enum.map(&provider_key(&1["provider"])) |> Enum.uniq()
 
   @doc "One line saying why jcode cannot run provider/id (missing login), or nil."
   def unavailable(routes, provider, id) do
     rs = Enum.filter(routes || [], &(is_map(&1) and &1["model"] == id and provider_key(&1["provider"]) == provider))
+
     if rs == [] or Enum.any?(rs, & &1["available"]) do
       nil
     else
@@ -68,7 +75,7 @@ defmodule Polianka.Jcode.Catalog do
 
   @doc "A jcode refusal as one line: first line, `invalid_request:` prefix and auth-retry tail dropped."
   def refusal(e) do
-    (if is_binary(e), do: e, else: inspect(e))
+    if(is_binary(e), do: e, else: inspect(e))
     |> String.split("\n")
     |> hd()
     |> String.replace(~r/^invalid_request:\s*/, "")
@@ -91,6 +98,7 @@ defmodule Polianka.Jcode.Catalog do
   @doc "The rows jcode can switch to now; `refresh: true` re-discovers and waits up to `wait_ms` (4 s) for a changed list."
   def live(req, opts \\ []) do
     first = read(req)
+
     if opts[:refresh] do
       _ = req.(%{req: "runtime_command", command: "refresh_model_list", args: []})
       deadline = now() + Keyword.get(opts, :wait_ms, 4_000)
@@ -118,6 +126,7 @@ defmodule Polianka.Jcode.Catalog do
         {:ok, %{"models" => ms}} when is_list(ms) -> ms
         _ -> []
       end
+
     catalog(models, routes(req))
   end
 
@@ -129,6 +138,7 @@ defmodule Polianka.Jcode.Catalog do
     case unavailable(routes(req), provider, id) do
       nil ->
         nil
+
       why ->
         _ = req.(%{req: "notify_auth_changed", provider: login_name(provider), session_id: nil})
         deadline = now() + Keyword.get(opts, :wait_ms, 2_000)
@@ -138,6 +148,7 @@ defmodule Polianka.Jcode.Catalog do
 
   defp recheck(req, provider, id, why, deadline, step) do
     Process.sleep(step)
+
     cond do
       unavailable(routes(req), provider, id) == nil -> nil
       now() >= deadline -> why
@@ -152,6 +163,7 @@ defmodule Polianka.Jcode.Catalog do
   """
   def apply_thinking(req, level) do
     tries = if level == "minimal", do: ["minimal", "low"], else: [level]
+
     Enum.reduce_while(tries, {:error, "no level"}, fn l, _ ->
       case req.(%{req: "set_reasoning_effort", effort: effort(l)}) do
         {:ok, _} -> {:halt, {:ok, l}}

@@ -115,9 +115,14 @@ defmodule Polianka.Projection.Watches do
     ids = watch_event_ids(st, wid)
 
     st
-    |> Db.where("inbox_items", &(&1["source_type"] == "watch" and &1["state"] == "open" and MapSet.member?(ids, &1["source_id"])))
+    |> Db.where(
+      "inbox_items",
+      &(&1["source_type"] == "watch" and &1["state"] == "open" and MapSet.member?(ids, &1["source_id"]))
+    )
     |> Enum.sort_by(& &1["id"])
-    |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, "watch", it["source_id"], "auto_resolved", "source", reason, at) end)
+    |> Enum.reduce(st, fn it, st ->
+      Inbox.resolve_item(st, "watch", it["source_id"], "auto_resolved", "source", reason, at)
+    end)
   end
 
   # the wake outbox: a transition event that wakes its owner opens a row; "wake" events mark rows delivered or held
@@ -128,7 +133,11 @@ defmodule Polianka.Projection.Watches do
   defp wake_marked(st, ev, p) do
     Enum.reduce(List.wrap(p["wakes"]), st, fn id, st ->
       if is_binary(id) and Db.get(st, "watch_wakes", id),
-        do: Db.update(st, "watch_wakes", id, %{"state" => p["state"], "done_at" => if(p["state"] == "delivered", do: ev["ts"])}),
+        do:
+          Db.update(st, "watch_wakes", id, %{
+            "state" => p["state"],
+            "done_at" => if(p["state"] == "delivered", do: ev["ts"])
+          }),
         else: st
     end)
   end
@@ -140,7 +149,12 @@ defmodule Polianka.Projection.Watches do
       %{"state" => "armed"} ->
         c = por(p["state"], %{})
         checks = por(c["checks"], %{})
-        Db.update(st, "watches", wid, %{"checkpoint" => jd_if(c), "last_check_at" => g(checks, "last_at"), "next_check_at" => g(checks, "next_at")})
+
+        Db.update(st, "watches", wid, %{
+          "checkpoint" => jd_if(c),
+          "last_check_at" => g(checks, "last_at"),
+          "next_check_at" => g(checks, "next_at")
+        })
 
       _ ->
         st
@@ -170,7 +184,12 @@ defmodule Polianka.Projection.Watches do
     sets = %{"last_kind" => kind, "last_digest" => p["digest"], "updated_at" => at, "last_check_at" => ev["ts"]}
     sets = if p["pct"] != nil, do: Map.put(sets, "pct", p["pct"]), else: sets
     sets = if p["eta"] != nil, do: Map.put(sets, "eta", p["eta"]), else: sets
-    sets = if Map.has_key?(@terminal, kind), do: Map.merge(sets, %{"state" => @terminal[kind], "ended_at" => ev["ts"]}), else: sets
+
+    sets =
+      if Map.has_key?(@terminal, kind),
+        do: Map.merge(sets, %{"state" => @terminal[kind], "ended_at" => ev["ts"]}),
+        else: sets
+
     st = if w, do: Db.update(st, "watches", wid, sets), else: st
     owner = if w, do: w["owner"], else: ev["node"]
 
@@ -187,7 +206,11 @@ defmodule Polianka.Projection.Watches do
     reason = if kind == "stalled", do: por(reason, "no log growth"), else: reason
     name = if w, do: w["name"], else: wid
     name_s = if is_binary(name), do: name, else: inspect(name)
-    grp = name_s |> String.split("-") |> then(fn parts -> if length(parts) > 1, do: Enum.drop(parts, -1) |> Enum.join("-"), else: name_s end)
+
+    grp =
+      name_s
+      |> String.split("-")
+      |> then(fn parts -> if length(parts) > 1, do: Enum.drop(parts, -1) |> Enum.join("-"), else: name_s end)
 
     item(st, ev,
       source_type: "watch",
@@ -262,14 +285,22 @@ defmodule Polianka.Projection.Watches do
       tier: "fyi",
       protected: false,
       rule: if(kind != "hard", do: "watch_guard.repeat", else: "watch_guard.hard"),
-      reason: if(kind != "hard", do: "keeps tripping; the manager can clear it", else: "runaway stopped; the manager can clear it"),
+      reason:
+        if(kind != "hard",
+          do: "keeps tripping; the manager can clear it",
+          else: "runaway stopped; the manager can clear it"
+        ),
       node: nil
     )
   end
 
   defp guard_reset(st, ev, grp) do
     st
-    |> Db.where("inbox_items", &(&1["source_type"] == "watch" and &1["subkind"] == "watch:guard" and &1["state"] == "open" and &1["topic"] == ev["topic"]))
+    |> Db.where(
+      "inbox_items",
+      &(&1["source_type"] == "watch" and &1["subkind"] == "watch:guard" and &1["state"] == "open" and
+          &1["topic"] == ev["topic"])
+    )
     |> Enum.sort_by(& &1["id"])
     |> Enum.reduce(st, fn it, st ->
       case Db.aux(st, {:guard_group, it["source_id"]}, :missing) do
@@ -314,7 +345,12 @@ defmodule Polianka.Projection.Watches do
     p = ev["payload"]
     iid = p["intent"]
     sets = %{"outcome" => p["outcome"], "ended_at" => ev["ts"]}
-    sets = Enum.reduce(["verdict", "by", "note", "watch", "extracted"], sets, fn k, s -> if p[k] != nil, do: Map.put(s, k, p[k]), else: s end)
+
+    sets =
+      Enum.reduce(["verdict", "by", "note", "watch", "extracted"], sets, fn k, s ->
+        if p[k] != nil, do: Map.put(s, k, p[k]), else: s
+      end)
+
     st = Db.update(st, "intents", iid, sets)
 
     if p["by"] == "recovery",

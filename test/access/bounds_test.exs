@@ -16,7 +16,12 @@ defmodule Polianka.Access.BoundsTest do
     assert acc["write"] == ["src/**", @root <> "/**", dir <> "/**"]
     assert acc["commit"] == true
 
-    for {mode, role} <- [{"research", "researcher"}, {"audit", "auditor"}, {"build", "reviewer"}, {"manager", "manager"}] do
+    for {mode, role} <- [
+          {"research", "researcher"},
+          {"audit", "auditor"},
+          {"build", "reviewer"},
+          {"manager", "manager"}
+        ] do
       declared = %{"write" => ["x/**"]}
       assert Bounds.launch_access(declared, mode, role, b, dir, "/wt/a") == declared
     end
@@ -38,7 +43,9 @@ defmodule Polianka.Access.BoundsTest do
   end
 
   test "proposed bounds are the topic folder plus write folders outside it" do
-    assert Bounds.proposed("/groups/x/home/y/projects/pi/jcode", %{"write" => ["/groups/x/home/y/projects/pi/polianka-elixir/**", "dev/**"]}) ==
+    assert Bounds.proposed("/groups/x/home/y/projects/pi/jcode", %{
+             "write" => ["/groups/x/home/y/projects/pi/polianka-elixir/**", "dev/**"]
+           }) ==
              ["/groups/x/home/y/projects/pi/jcode", "/groups/x/home/y/projects/pi/polianka-elixir"]
 
     assert Bounds.proposed("/", %{}) == []

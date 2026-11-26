@@ -63,7 +63,8 @@ defmodule Polianka.Harness.Jcode do
   @impl Polianka.Harness.Models
   def live(req, opts), do: Catalog.live(req, opts)
   @impl Polianka.Harness.Models
-  def unavailable_after_auth_refresh(req, provider, id, opts), do: Catalog.unavailable_after_auth_refresh(req, provider, id, opts)
+  def unavailable_after_auth_refresh(req, provider, id, opts),
+    do: Catalog.unavailable_after_auth_refresh(req, provider, id, opts)
 
   @impl Polianka.Harness.Home
   def api_socket(run), do: Daemon.paths(run).api

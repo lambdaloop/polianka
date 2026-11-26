@@ -24,8 +24,20 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, loaded: false, models: [], error: nil, state: :idle, state_msg: nil, loading: false,
-      cur: nil, dflt: nil, dflt_thinking: nil, sel_model: nil, sel_thinking: nil)}
+    {:ok,
+     assign(socket,
+       loaded: false,
+       models: [],
+       error: nil,
+       state: :idle,
+       state_msg: nil,
+       loading: false,
+       cur: nil,
+       dflt: nil,
+       dflt_thinking: nil,
+       sel_model: nil,
+       sel_thinking: nil
+     )}
   end
 
   @impl true
@@ -37,14 +49,18 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     # `cur` follows the session row (a switch made here or elsewhere), never the row seen when the list loaded
     socket =
       if socket.assigns.loaded and get(node, :model),
-        do: assign(socket, cur: match_ref(get(node, :model), Enum.map(socket.assigns.models, &ref/1)) || get(node, :model)),
+        do:
+          assign(socket,
+            cur: match_ref(get(node, :model), Enum.map(socket.assigns.models, &ref/1)) || get(node, :model)
+          ),
         else: socket
+
     # a node update that reports the model we asked for confirms the switch
     socket =
       if socket.assigns.state in [:pending, :queued] and same_model?(get(node, :model), socket.assigns.sel_model) and
            (is_nil(socket.assigns.sel_thinking) or get(node, :thinking) == socket.assigns.sel_thinking),
-        do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
-        else: socket
+         do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
+         else: socket
 
     {:ok, socket}
   end
@@ -91,7 +107,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   @impl true
   def handle_async(:load, {:ok, res}, socket), do: {:noreply, socket |> assign(loading: false) |> loaded(res, true)}
-  def handle_async(:load, {:exit, r}, socket), do: {:noreply, socket |> assign(loading: false) |> loaded({:error, r}, true)}
+
+  def handle_async(:load, {:exit, r}, socket),
+    do: {:noreply, socket |> assign(loading: false) |> loaded({:error, r}, true)}
+
   def handle_async(:switch, {:ok, res}, socket), do: {:noreply, switched(socket, res)}
   def handle_async(:switch, {:exit, r}, socket), do: {:noreply, switched(socket, {:error, r})}
 
@@ -108,7 +127,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             assign(socket, state: :failed, state_msg: "the session still runs #{model_short(m)}#{if l, do: " · #{l}"}")
 
           is_binary(l) and is_binary(a.sel_thinking) and l != a.sel_thinking ->
-            assign(socket, state: :failed, state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}")
+            assign(socket,
+              state: :failed,
+              state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}"
+            )
 
           # a busy session applies it before its next request: the chip keeps the pick until the row confirms
           d["queued"] == true ->
@@ -136,10 +158,12 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     nid = get(a.node, :id)
     mod = read_mod(a)
     cached = if not refresh and function_exported?(mod, :models_cached, 1), do: safe(fn -> mod.models_cached(nid) end)
-    socket = case cached do
-      {:ok, v} when v != nil -> loaded(socket, {:ok, v}, false)
-      _ -> socket
-    end
+
+    socket =
+      case cached do
+        {:ok, v} when v != nil -> loaded(socket, {:ok, v}, false)
+        _ -> socket
+      end
 
     fetch = fn ->
       safe(if(refresh, do: 16_000, else: 6_000), fn ->
@@ -163,13 +187,23 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         refs = Enum.map(models, &ref/1)
         cur = match_ref(get(a.node, :model) || get(info, :current), refs) || get(a.node, :model) || get(info, :current)
 
-        socket = assign(socket,
-          loaded: true, error: get(info, :error), models: models, cur: cur,
-          dflt: get(info, :default), dflt_thinking: get(info, :default_thinking))
+        socket =
+          assign(socket,
+            loaded: true,
+            error: get(info, :error),
+            models: models,
+            cur: cur,
+            dflt: get(info, :default),
+            dflt_thinking: get(info, :default_thinking)
+          )
 
         if keep_sel and a.loaded,
           do: socket,
-          else: assign(socket, sel_model: cur, sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort))
+          else:
+            assign(socket,
+              sel_model: cur,
+              sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort)
+            )
 
       # a failed refresh behind a shown (cached) list keeps the list and says why
       {:error, r} ->
@@ -191,6 +225,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   # the session row may carry "claude-opus-4" while the list says "anthropic/claude-opus-4"
   defp match_ref(nil, _), do: nil
+
   defp match_ref(m, refs) do
     Enum.find(refs, &(&1 == m)) || Enum.find(refs, &(model_short(&1) == model_short(m)))
   end
@@ -205,8 +240,17 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     |> Enum.map(fn {p, l} -> {p, Enum.map(l, &elem(&1, 0))} end)
   end
 
-  @provs %{"anthropic" => "Anthropic", "claude" => "Anthropic", "openai" => "OpenAI", "openai-codex" => "OpenAI (Codex)",
-           "deepseek" => "DeepSeek", "google" => "Google", "gemini" => "Google", "openrouter" => "OpenRouter", "xai" => "xAI"}
+  @provs %{
+    "anthropic" => "Anthropic",
+    "claude" => "Anthropic",
+    "openai" => "OpenAI",
+    "openai-codex" => "OpenAI (Codex)",
+    "deepseek" => "DeepSeek",
+    "google" => "Google",
+    "gemini" => "Google",
+    "openrouter" => "OpenRouter",
+    "xai" => "xAI"
+  }
   @doc false
   def prov_label(p), do: Map.get(@provs, p, p)
 
@@ -246,7 +290,9 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
-  defp shown(%{state: state} = a) when state in [:pending, :queued], do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
+  defp shown(%{state: state} = a) when state in [:pending, :queued],
+    do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
+
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
 
   @impl true
@@ -255,7 +301,14 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     {model, thinking} = shown(assigns)
 
     assigns =
-      assign(assigns, form: Map.get(assigns, :form), thinks: @thinks, nid: get(assigns.node, :id), model: model, thinking: thinking, cur_listed: assigns.cur in refs)
+      assign(assigns,
+        form: Map.get(assigns, :form),
+        thinks: @thinks,
+        nid: get(assigns.node, :id),
+        model: model,
+        thinking: thinking,
+        cur_listed: assigns.cur in refs
+      )
 
     ~H"""
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>

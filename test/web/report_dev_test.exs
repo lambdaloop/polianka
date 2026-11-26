@@ -20,14 +20,22 @@ defmodule PoliankaWeb.ReportDevTest do
     assert Git.repo_of(%{"path" => "/nonexistent/x/dev/worktrees/w"}) == nil
     assert Git.repo_of(%{}) == nil
     assert Git.show("/tmp", "not a sha; rm -rf") == :error
-    assert Git.commits([%{"path" => "/nonexistent/dev/worktrees/w", "base_commit" => "a", "last_commit_sha" => "b"}]) == []
+
+    assert Git.commits([%{"path" => "/nonexistent/dev/worktrees/w", "base_commit" => "a", "last_commit_sha" => "b"}]) ==
+             []
   end
 
   test "commits come from this repo's git log" do
     {head, 0} = System.cmd("git", ["rev-parse", "HEAD"])
     {base, 0} = System.cmd("git", ["rev-parse", "HEAD~2"])
     repo = File.cwd!() |> String.split("/dev/worktrees/") |> hd()
-    w = %{"path" => repo <> "/dev/worktrees/x", "base_commit" => String.trim(base), "last_commit_sha" => String.trim(head)}
+
+    w = %{
+      "path" => repo <> "/dev/worktrees/x",
+      "base_commit" => String.trim(base),
+      "last_commit_sha" => String.trim(head)
+    }
+
     cs = Git.commits([w])
     assert Enum.any?(cs, &(&1["sha"] == String.trim(head)))
     assert {:ok, %{text: t}} = Git.show(repo, String.trim(head))
@@ -54,10 +62,18 @@ defmodule PoliankaWeb.ReportDevTest do
   end
 
   test "attach_checks gives each commit the runs since the commit before it" do
-    cs = [%{"sha" => "b", "at" => "2026-11-23T20:00:00Z"}, %{"sha" => "a", "at" => "2026-11-23T19:00:00Z"}, %{"sha" => "x"}]
-    ks = [%{"at" => "2026-11-23T19:30:00Z", "cmd" => "mix test", "outcome" => "3 passed", "failed" => false},
-          %{"at" => "2026-11-23T18:30:00Z", "cmd" => "mix test", "outcome" => "1 failed", "failed" => true},
-          %{"at" => "2026-11-23T21:00:00Z", "cmd" => "late", "outcome" => "2 passed", "failed" => false}]
+    cs = [
+      %{"sha" => "b", "at" => "2026-11-23T20:00:00Z"},
+      %{"sha" => "a", "at" => "2026-11-23T19:00:00Z"},
+      %{"sha" => "x"}
+    ]
+
+    ks = [
+      %{"at" => "2026-11-23T19:30:00Z", "cmd" => "mix test", "outcome" => "3 passed", "failed" => false},
+      %{"at" => "2026-11-23T18:30:00Z", "cmd" => "mix test", "outcome" => "1 failed", "failed" => true},
+      %{"at" => "2026-11-23T21:00:00Z", "cmd" => "late", "outcome" => "2 passed", "failed" => false}
+    ]
+
     [b, a, x] = Model.attach_checks(cs, ks)
     assert Enum.map(b["checks"], & &1["outcome"]) == ["3 passed"]
     assert Enum.map(a["checks"], & &1["outcome"]) == ["1 failed"]
@@ -67,7 +83,12 @@ defmodule PoliankaWeb.ReportDevTest do
   test "dev shows per-commit checks and a folded Checks list, amber when one failed" do
     k1 = %{"at" => "2026-11-23T19:30:00Z", "cmd" => "mix test test/web", "outcome" => "3 passed", "failed" => false}
     k2 = %{"at" => "2026-11-23T18:30:00Z", "cmd" => "mix test", "outcome" => "1 failed", "failed" => true}
-    cs = [%{"sha" => "bbbbbbb2", "msg" => "B", "at" => "2026-11-23T20:00:00Z", "checks" => [k1]}, %{"sha" => "aaaaaaa1", "msg" => "A", "checks" => []}]
+
+    cs = [
+      %{"sha" => "bbbbbbb2", "msg" => "B", "at" => "2026-11-23T20:00:00Z", "checks" => [k1]},
+      %{"sha" => "aaaaaaa1", "msg" => "A", "checks" => []}
+    ]
+
     html = render_component(&Components.dev/1, commits: cs, checks: [k1, k2])
     assert html =~ "checks 1 passed"
     assert html =~ ~s(id="rp-checks") and html =~ "1/2 commits checked" and html =~ "1 failed"
@@ -76,7 +97,11 @@ defmodule PoliankaWeb.ReportDevTest do
   end
 
   test "files touched aggregates numstat across commits, folded" do
-    cs = Git.parse_log(@log <> "\x1eccccccc3333333333333333333333333333333\x1f2026-11-23T21:00:00Z\x1fMore\n5\t5\tlib/a.ex\n")
+    cs =
+      Git.parse_log(
+        @log <> "\x1eccccccc3333333333333333333333333333333\x1f2026-11-23T21:00:00Z\x1fMore\n5\t5\tlib/a.ex\n"
+      )
+
     [a | _] = ft = Git.files_touched(cs)
     assert a == %{"path" => "lib/a.ex", "ins" => 15, "del" => 7, "n" => 2}
     assert length(ft) == 3

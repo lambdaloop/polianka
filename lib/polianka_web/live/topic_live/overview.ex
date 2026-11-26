@@ -12,8 +12,10 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
     for s <- raw[:sessions] || [], is_map(s) do
       x = sp[s["id"]] || %{}
-      s |> Map.put_new("thread", x["thread"])
-      |> Map.update("task_excerpt", x["task"], &(if &1 in [nil, ""], do: x["task"], else: &1))
+
+      s
+      |> Map.put_new("thread", x["thread"])
+      |> Map.update("task_excerpt", x["task"], &if(&1 in [nil, ""], do: x["task"], else: &1))
     end
   end
 
@@ -32,8 +34,13 @@ defmodule PoliankaWeb.TopicLive.Overview do
     stats = stats(sessions, claims, wts, dws)
 
     stale =
-      for l <- PoliankaWeb.ReportLive.Links.uses(raw[:results] || [], raw[:posts] || []), PoliankaWeb.ReportLive.Links.stale?(l),
-          do: %{at: l.at, node: l.from, text: "#{names[l.from] || "a session"} #{PoliankaWeb.ReportLive.Links.stale_line(l)}"}
+      for l <- PoliankaWeb.ReportLive.Links.uses(raw[:results] || [], raw[:posts] || []),
+          PoliankaWeb.ReportLive.Links.stale?(l),
+          do: %{
+            at: l.at,
+            node: l.from,
+            text: "#{names[l.from] || "a session"} #{PoliankaWeb.ReportLive.Links.stale_line(l)}"
+          }
 
     answer =
       claims
@@ -42,8 +49,14 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
     threads = threads(sessions, raw, stats, claims, answer, dws)
 
-    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale, threads: threads,
-      waits: waits(raw[:inbox] || [], names)}
+    %{
+      stats: stats,
+      claims: claims,
+      decisions: decisions(raw[:ledger] || [], names),
+      stale: stale,
+      threads: threads,
+      waits: waits(raw[:inbox] || [], names)
+    }
   end
 
   defp stats(sessions, claims, wts, dws) do
@@ -54,9 +67,13 @@ defmodule PoliankaWeb.TopicLive.Overview do
       dw = Map.get(dws, id, [])
       live = Enum.reject(dw, &(&1["state"] == "dropped"))
 
-      {id, %{claims: Map.get(ncl, id, 0), commits: length(Git.commits(Map.get(wts, id, []))),
-             dw: if(live == [], do: nil, else: "#{Enum.count(live, &(&1["state"] == "done"))}/#{length(live)}"),
-             last: s["last_update_at"] || s["updated_at"]}}
+      {id,
+       %{
+         claims: Map.get(ncl, id, 0),
+         commits: length(Git.commits(Map.get(wts, id, []))),
+         dw: if(live == [], do: nil, else: "#{Enum.count(live, &(&1["state"] == "done"))}/#{length(live)}"),
+         last: s["last_update_at"] || s["updated_at"]
+       }}
     end)
   end
 
@@ -67,7 +84,10 @@ defmodule PoliankaWeb.TopicLive.Overview do
     PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, themes)
     |> Enum.map(fn th ->
       ids = MapSet.new(th.sessions, & &1["id"])
-      th |> Map.put(:chips, chips(th.sessions, dws)) |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))
+
+      th
+      |> Map.put(:chips, chips(th.sessions, dws))
+      |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))
     end)
   end
 
@@ -76,17 +96,26 @@ defmodule PoliankaWeb.TopicLive.Overview do
   `:now` for the first open one, `:todo` after it.
   """
   def chips(sessions, dws) do
-    dw = Enum.find_value(sessions, fn s -> case Enum.reject(Map.get(dws, s["id"], []), &(&1["state"] == "dropped")) do [] -> nil; l -> l end end) || []
+    dw =
+      Enum.find_value(sessions, fn s ->
+        case Enum.reject(Map.get(dws, s["id"], []), &(&1["state"] == "dropped")) do
+          [] -> nil
+          l -> l
+        end
+      end) || []
+
     {cs, _} =
       Enum.map_reduce(dw, false, fn d, seen ->
         t = d["text"] |> to_string() |> String.split(~r/[.;:(]/, parts: 2) |> hd() |> String.trim()
         t = if String.length(t) > 28, do: String.slice(t, 0, 27) <> "…", else: t
+
         cond do
           d["state"] == "done" -> {%{text: t, st: :on}, seen}
           not seen -> {%{text: t, st: :now}, true}
           true -> {%{text: t, st: :todo}, seen}
         end
       end)
+
     cs
   end
 
@@ -97,17 +126,29 @@ defmodule PoliankaWeb.TopicLive.Overview do
   """
   def waits(items, names) do
     items
-    |> Enum.filter(&(is_map(&1) and &1["state"] == "open" and PoliankaWeb.InboxLive.card_type(&1) in [:approve, :decide, :problem]))
+    |> Enum.filter(
+      &(is_map(&1) and &1["state"] == "open" and PoliankaWeb.InboxLive.card_type(&1) in [:approve, :decide, :problem])
+    )
     |> Enum.group_by(fn it -> if it["source_type"] == "proposal", do: {it["node"], it["subkind"]}, else: it["id"] end)
     |> Enum.map(fn {_, vs} ->
       [it | older] = Enum.sort_by(vs, &(&1["created_at"] || ""), :desc)
-      %{id: it["id"], text: it["takeaway"] || "", kind: kind_word(it), node: it["node"], name: names[it["node"]],
-        at: it["created_at"], older: length(older)}
+
+      %{
+        id: it["id"],
+        text: it["takeaway"] || "",
+        kind: kind_word(it),
+        node: it["node"],
+        name: names[it["node"]],
+        at: it["created_at"],
+        older: length(older)
+      }
     end)
     |> Enum.sort_by(&(&1.at || ""), :desc)
   end
 
-  defp kind_word(%{"source_type" => "proposal", "subkind" => s}) when is_binary(s), do: s |> String.split(":") |> List.last() |> String.replace("_", " ")
+  defp kind_word(%{"source_type" => "proposal", "subkind" => s}) when is_binary(s),
+    do: s |> String.split(":") |> List.last() |> String.replace("_", " ")
+
   defp kind_word(%{"source_type" => t}) when t in ["ask", "dialog"], do: "decision"
   defp kind_word(%{"source_type" => t}) when is_binary(t), do: String.replace(t, "_", " ")
   defp kind_word(_), do: "item"
@@ -120,7 +161,10 @@ defmodule PoliankaWeb.TopicLive.Overview do
       |> Enum.group_by(&{&1["topic"], &1["node"], &1["subkind"]})
       |> Map.new(fn {k, vs} -> {k, vs |> Enum.max_by(&(&1["created_at"] || "")) |> Map.get("id")} end)
 
-    Enum.filter(items, &(&1["source_type"] != "proposal" or newest[{&1["topic"], &1["node"], &1["subkind"]}] == &1["id"]))
+    Enum.filter(
+      items,
+      &(&1["source_type"] != "proposal" or newest[{&1["topic"], &1["node"], &1["subkind"]}] == &1["id"])
+    )
   end
 
   @doc """
@@ -137,7 +181,11 @@ defmodule PoliankaWeb.TopicLive.Overview do
       ans = MapSet.new(Model.answer_ids(Map.get(docs, node, %{}), items))
       items = Enum.map(items, &Map.put(&1, :ans, MapSet.member?(ans, &1.id)))
       newest = items |> Enum.map(&(&1.at || "")) |> Enum.max(fn -> "" end)
-      {newest, Enum.sort_by(items, &{!&1.ans, &1.at || ""}, fn {a1, t1}, {a2, t2} -> if a1 == a2, do: t1 >= t2, else: a1 <= a2 end)}
+
+      {newest,
+       Enum.sort_by(items, &{!&1.ans, &1.at || ""}, fn {a1, t1}, {a2, t2} ->
+         if a1 == a2, do: t1 >= t2, else: a1 <= a2
+       end)}
     end)
     |> Enum.sort_by(&elem(&1, 0), :desc)
     |> Enum.flat_map(&elem(&1, 1))
@@ -147,7 +195,11 @@ defmodule PoliankaWeb.TopicLive.Overview do
   def line(nil), do: ""
 
   def line(st) do
-    [st.claims > 0 && "#{st.claims} claim#{if st.claims != 1, do: "s"}", st.commits > 0 && "#{st.commits} commit#{if st.commits != 1, do: "s"}", st.dw && "done #{st.dw}"]
+    [
+      st.claims > 0 && "#{st.claims} claim#{if st.claims != 1, do: "s"}",
+      st.commits > 0 && "#{st.commits} commit#{if st.commits != 1, do: "s"}",
+      st.dw && "done #{st.dw}"
+    ]
     |> Enum.filter(& &1)
     |> Enum.join(" · ")
   end
@@ -160,7 +212,12 @@ defmodule PoliankaWeb.TopicLive.Overview do
       end
 
     from_docs =
-      for r <- reports, is_map(r), doc = r["report"], is_map(doc), nb = Enum.find(List.wrap(doc["blocks"]), &(is_map(&1) and &1["kind"] == "now")), into: %{} do
+      for r <- reports,
+          is_map(r),
+          doc = r["report"],
+          is_map(doc),
+          nb = Enum.find(List.wrap(doc["blocks"]), &(is_map(&1) and &1["kind"] == "now")),
+          into: %{} do
         {r["session"], Model.done_when(nb, nil)}
       end
 
@@ -175,8 +232,14 @@ defmodule PoliankaWeb.TopicLive.Overview do
           true -> "assumed by " <> to_string(names[e["by_node"]] || "a session")
         end
 
-      %{id: e["id"], at: e["ts"], text: Model.one(e["text"]) || "", who: who, assumed: e["type"] == "assumption" and e["by_kind"] != "human",
-        node: e["by_node"]}
+      %{
+        id: e["id"],
+        at: e["ts"],
+        text: Model.one(e["text"]) || "",
+        who: who,
+        assumed: e["type"] == "assumption" and e["by_kind"] != "human",
+        node: e["by_node"]
+      }
     end
     |> Enum.sort_by(&(&1.at || ""), :desc)
   end

@@ -5,6 +5,7 @@ defmodule Polianka.Root.Timed do
   """
   def call(what, f) do
     t0 = System.monotonic_time(:millisecond)
+
     try do
       f.()
     after

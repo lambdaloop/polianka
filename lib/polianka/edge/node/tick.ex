@@ -55,7 +55,9 @@ defmodule Polianka.Edge.Node.Tick do
 
   @impl true
   def code_change(_old, %State{} = ctx, _extra), do: {:ok, %{ctx | vsn: @vsn, st: migrate_st(ctx.st)}}
-  def code_change(_old, %{} = ctx, _extra), do: {:ok, struct(State, Map.put(ctx, :vsn, @vsn)) |> then(&%{&1 | st: migrate_st(&1.st)})}
+
+  def code_change(_old, %{} = ctx, _extra),
+    do: {:ok, struct(State, Map.put(ctx, :vsn, @vsn)) |> then(&%{&1 | st: migrate_st(&1.st)})}
 
   # the base state of the ticks: the topic edge state of an older vsn (a plain map before the struct) is migrated
   defp migrate_st(nil), do: nil

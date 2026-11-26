@@ -39,7 +39,8 @@ defmodule Polianka.Auth do
 
     with true <- File.exists?(path),
          {:ok, db} <- Exqlite.Sqlite3.open(path, mode: :readonly),
-         {:ok, st} <- Exqlite.Sqlite3.prepare(db, "select username, password_hash from users where password_hash is not null"),
+         {:ok, st} <-
+           Exqlite.Sqlite3.prepare(db, "select username, password_hash from users where password_hash is not null"),
          {:ok, rows} <- Exqlite.Sqlite3.fetch_all(db, st) do
       Exqlite.Sqlite3.release(db, st)
       Exqlite.Sqlite3.close(db)

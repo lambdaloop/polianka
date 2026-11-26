@@ -14,13 +14,30 @@ defmodule Polianka.ReadTimingTest do
     name = :"rt_#{System.unique_integer([:positive])}"
     {:ok, pid} = ReadTiming.start_link(dir: dir, name: name, flush_ms: 600_000)
     :telemetry.execute([:polianka, :topic, :rows], %{us: 2_000}, %{table: "sessions"})
-    ReadTiming.handle_event([:polianka, :page_read, :stop], %{duration: System.convert_time_unit(30, :millisecond, :native)}, %{via: :pages, read: &String.trim/1}, name)
+
+    ReadTiming.handle_event(
+      [:polianka, :page_read, :stop],
+      %{duration: System.convert_time_unit(30, :millisecond, :native)},
+      %{via: :pages, read: &String.trim/1},
+      name
+    )
+
     :ok = ReadTiming.flush(name)
-    lines = dir |> Path.join("parity/read_timing.jsonl") |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1)
+
+    lines =
+      dir
+      |> Path.join("parity/read_timing.jsonl")
+      |> File.read!()
+      |> String.split("\n", trim: true)
+      |> Enum.map(&JSON.decode!/1)
+
     assert Enum.any?(lines, &(&1["kind"] == "rows" and &1["p50_ms"] == 2.0))
     assert Enum.any?(lines, &(&1["kind"] == "page" and &1["p50_ms"] == 30.0))
     :ok = ReadTiming.flush(name)
-    assert length(File.read!(Path.join(dir, "parity/read_timing.jsonl")) |> String.split("\n", trim: true)) == length(lines)
+
+    assert length(File.read!(Path.join(dir, "parity/read_timing.jsonl")) |> String.split("\n", trim: true)) ==
+             length(lines)
+
     GenServer.stop(pid)
   end
 end

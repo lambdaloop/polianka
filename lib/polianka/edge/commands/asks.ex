@@ -38,7 +38,12 @@ defmodule Polianka.Edge.Commands.Asks do
   end
 
   # grant answers (and grant_* options) come only from a human
-  defp check_grant(c, a), do: if(Confirm.grant_answer?(a) and not human?(c), do: {:error, "refused: grant_needs_lili: only Lili creates standing grants"}, else: :ok)
+  defp check_grant(c, a),
+    do:
+      if(Confirm.grant_answer?(a) and not human?(c),
+        do: {:error, "refused: grant_needs_lili: only Lili creates standing grants"},
+        else: :ok
+      )
 
   # option C: an access card inside the topic's approved project roots is answered by core itself
   defp check_class(c, a, cls) do
@@ -52,7 +57,10 @@ defmodule Polianka.Edge.Commands.Asks do
   defp check_option(a, "action") do
     opt = a["option"] || a["answer"]
     known = Actions.answer_options()
-    if opt != nil and to_string(opt) not in known, do: {:error, "invalid_args: option must be one of #{Enum.join(known, ", ")}"}, else: :ok
+
+    if opt != nil and to_string(opt) not in known,
+      do: {:error, "invalid_args: option must be one of #{Enum.join(known, ", ")}"},
+      else: :ok
   end
 
   defp check_option(_, _), do: :ok
@@ -72,6 +80,7 @@ defmodule Polianka.Edge.Commands.Asks do
 
   defp do_answer_ask("answer_ask", c, st) do
     a = Asks.args(c)
+
     case Asks.decide(c, a, Answers.broker_card?(st, a["ask"])) do
       {:error, msg} -> {err(msg), st}
       :broker -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
@@ -83,6 +92,7 @@ defmodule Polianka.Edge.Commands.Asks do
   # broker; the ask id is the broker's idempotency key, so a resent command never runs twice
   defp do_broker_answer("broker_answer", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option approver)))
+
     case BrokerGlue.answer(st.o[:broker] || Polianka.Broker, a["ask"], a["approver"] || "lili", a["option"]) do
       {:error, why} -> {err("broker_answer: #{inspect(why)}"), st}
       r -> {ok(%{"ask" => a["ask"], "result" => inspect(r)}), st}

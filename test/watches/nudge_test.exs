@@ -2,7 +2,13 @@ defmodule Polianka.Watches.NudgeTest do
   use ExUnit.Case, async: true
   alias Polianka.Watches.Nudge
 
-  @i %{"id" => "i1", "node" => "s1", "action" => "compute_submit", "began_at" => 2000, "details" => %{"job_id" => "4242"}}
+  @i %{
+    "id" => "i1",
+    "node" => "s1",
+    "action" => "compute_submit",
+    "began_at" => 2000,
+    "details" => %{"job_id" => "4242"}
+  }
 
   test "nudges an unwatched job started this run, once" do
     t = Nudge.text([@i], [], "s1", 1000)

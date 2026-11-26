@@ -15,11 +15,21 @@ defmodule Polianka.JanitorTest do
     touch(Path.join(d, "tmp/a/2026-01-01/f"), 9, now)
     File.touch!(Path.join(d, "tmp/a/2026-01-01"), now - 9 * 86_400)
     touch(Path.join(d, "tmp/a/2026-02-01/f"), 1, now)
-    for i <- 1..12, do: (File.mkdir_p!(Path.join(d, "releases/r#{i}")); File.touch!(Path.join(d, "releases/r#{i}"), now - i * 3600))
+
+    for i <- 1..12,
+        do:
+          (
+            File.mkdir_p!(Path.join(d, "releases/r#{i}"))
+            File.touch!(Path.join(d, "releases/r#{i}"), now - i * 3600)
+          )
+
     File.ln_s!("r1", Path.join(d, "releases/current"))
-    File.mkdir_p!(Path.join(d, "build/live")); File.mkdir_p!(Path.join(d, "build/gone"))
-    wt = Path.join(d, "wt"); File.mkdir_p!(Path.join(wt, "live"))
-    touch(Path.join(d, "log/old.log"), 8, now); touch(Path.join(d, "log/new.log"), 1, now)
+    File.mkdir_p!(Path.join(d, "build/live"))
+    File.mkdir_p!(Path.join(d, "build/gone"))
+    wt = Path.join(d, "wt")
+    File.mkdir_p!(Path.join(wt, "live"))
+    touch(Path.join(d, "log/old.log"), 8, now)
+    touch(Path.join(d, "log/new.log"), 1, now)
     touch(Path.join(d, "parity/o"), 10, now)
 
     dry = Janitor.sweep(root: d, worktrees: wt, apply: false, now: now)

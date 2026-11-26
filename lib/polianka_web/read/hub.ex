@@ -17,10 +17,15 @@ defmodule PoliankaWeb.Read.Hub do
       with true <- File.exists?(p),
            {:ok, db} <- Exqlite.Sqlite3.open(p, mode: :readonly) do
         try do
-          {:ok, st} = Exqlite.Sqlite3.prepare(db, "SELECT alias, hostname, created_at, revoked_at FROM hosts ORDER BY alias")
+          {:ok, st} =
+            Exqlite.Sqlite3.prepare(db, "SELECT alias, hostname, created_at, revoked_at FROM hosts ORDER BY alias")
+
           {:ok, rs} = Exqlite.Sqlite3.fetch_all(db, st)
           Exqlite.Sqlite3.release(db, st)
-          Enum.map(rs, fn [a, h, c, r] -> %{"alias" => a, "hostname" => h, "created_at" => c, "revoked_at" => r, "source" => "paired"} end)
+
+          Enum.map(rs, fn [a, h, c, r] ->
+            %{"alias" => a, "hostname" => h, "created_at" => c, "revoked_at" => r, "source" => "paired"}
+          end)
         after
           Exqlite.Sqlite3.close(db)
         end
@@ -71,7 +76,10 @@ defmodule PoliankaWeb.Read.Hub do
 
     size =
       Enum.reduce([db, db <> "-wal"], 0, fn f, acc ->
-        case File.stat(f) do {:ok, %{size: s}} -> acc + s; _ -> acc end
+        case File.stat(f) do
+          {:ok, %{size: s}} -> acc + s
+          _ -> acc
+        end
       end)
 
     last =
@@ -79,14 +87,25 @@ defmodule PoliankaWeb.Read.Hub do
         {:ok, fs} ->
           fs
           |> Enum.map(&Path.join(bdir, &1))
-          |> Enum.flat_map(fn f -> case File.stat(f, time: :posix) do {:ok, %{type: :regular, mtime: m}} -> [{m, f}]; _ -> [] end end)
+          |> Enum.flat_map(fn f ->
+            case File.stat(f, time: :posix) do
+              {:ok, %{type: :regular, mtime: m}} -> [{m, f}]
+              _ -> []
+            end
+          end)
           |> Enum.max(fn -> nil end)
 
-        _ -> nil
+        _ ->
+          nil
       end
 
-    {:ok, %{db_path: db, db_bytes: size, backups_dir: bdir,
-            last_backup: last && %{path: elem(last, 1), at: DateTime.from_unix!(elem(last, 0)) |> DateTime.to_iso8601()},
-            version: to_string(Application.spec(:polianka, :vsn) || "")}}
+    {:ok,
+     %{
+       db_path: db,
+       db_bytes: size,
+       backups_dir: bdir,
+       last_backup: last && %{path: elem(last, 1), at: DateTime.from_unix!(elem(last, 0)) |> DateTime.to_iso8601()},
+       version: to_string(Application.spec(:polianka, :vsn) || "")
+     }}
   end
 end

@@ -13,7 +13,9 @@ defmodule PoliankaWeb.PwaTest do
     assert hd(get_resp_header(conn, "content-type")) =~ "application/manifest+json"
     m = JSON.decode!(conn.resp_body)
     assert m["display"] == "standalone" and m["start_url"] == "/"
-    for %{"src" => "/static/" <> f} <- m["icons"], do: assert(File.exists?(Path.join(PoliankaWeb.Assets.static_dir(), f)))
+
+    for %{"src" => "/static/" <> f} <- m["icons"],
+        do: assert(File.exists?(Path.join(PoliankaWeb.Assets.static_dir(), f)))
   end
 
   test "row 125: /sw.js has its version and app shell filled in, /offline is public" do
@@ -48,7 +50,15 @@ defmodule PoliankaWeb.PwaTest do
 
   test "rows 120/121/H25: keys.js covers tree nav, M/R/?, aria-expanded" do
     js = static("keys.js")
-    for s <- ["[role=treeitem]", "#sess-tab-report", ".composer textarea", "kb-help", "aria-expanded", "[data-load-older]"],
-      do: assert(js =~ s, s)
+
+    for s <- [
+          "[role=treeitem]",
+          "#sess-tab-report",
+          ".composer textarea",
+          "kb-help",
+          "aria-expanded",
+          "[data-load-older]"
+        ],
+        do: assert(js =~ s, s)
   end
 end

@@ -22,12 +22,18 @@ defmodule PoliankaWeb.Fixtures do
 
   @doc "Call from setup_all. Idempotent per test module."
   def start_core do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
     unless Process.whereis(@store) do
       dir = tmp_dir!("pe_web")
-      start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+
+      start_supervised!(
+        {Polianka.EventStore,
+         path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+      )
     end
 
     Application.put_env(:polianka, Polianka.Topic,
@@ -47,7 +53,12 @@ defmodule PoliankaWeb.Fixtures do
   store already holds the same topic/event ids (deduped appends, missing rows).
   """
   def tmp_dir!(prefix) do
-    dir = Path.join(System.tmp_dir!(), "#{prefix}_#{System.os_time(:nanosecond)}_#{:erlang.unique_integer([:positive])}_#{:rand.uniform(1_000_000_000)}")
+    dir =
+      Path.join(
+        System.tmp_dir!(),
+        "#{prefix}_#{System.os_time(:nanosecond)}_#{:erlang.unique_integer([:positive])}_#{:rand.uniform(1_000_000_000)}"
+      )
+
     File.rm_rf!(dir)
     File.mkdir_p!(dir)
     ExUnit.Callbacks.on_exit(fn -> File.rm_rf(dir) end)
@@ -60,11 +71,35 @@ defmodule PoliankaWeb.Fixtures do
     tid = opts[:topic] || "t_web#{u}"
     root = "s_root#{u}"
     child = "s_child#{u}"
-    ids = %{topic: tid, root: root, child: child, ask: "a_#{u}", post: "p_#{u}", result: "r_#{u}", ledger: "l_#{u}", watch: "w_#{u}", access_ask: "a_acc#{u}"}
+
+    ids = %{
+      topic: tid,
+      root: root,
+      child: child,
+      ask: "a_#{u}",
+      post: "p_#{u}",
+      result: "r_#{u}",
+      ledger: "l_#{u}",
+      watch: "w_#{u}",
+      access_ask: "a_acc#{u}"
+    }
 
     evs = [
-      ev(root, "topic.hello", %{"topic" => %{"id" => tid, "name" => "web-#{u}", "title" => "Web topic #{u}", "root_session" => root}, "host" => "h", "gen" => "g1"}),
-      ev(root, "session.spawned", %{"session" => %{"id" => root, "name" => "manager", "title" => "Manager", "model" => "anthropic/claude", "thinking" => "medium", "status" => "idle"}}),
+      ev(root, "topic.hello", %{
+        "topic" => %{"id" => tid, "name" => "web-#{u}", "title" => "Web topic #{u}", "root_session" => root},
+        "host" => "h",
+        "gen" => "g1"
+      }),
+      ev(root, "session.spawned", %{
+        "session" => %{
+          "id" => root,
+          "name" => "manager",
+          "title" => "Manager",
+          "model" => "anthropic/claude",
+          "thinking" => "medium",
+          "status" => "idle"
+        }
+      }),
       ev(child, "session.spawned", %{
         "session" => %{
           "id" => child,
@@ -76,13 +111,53 @@ defmodule PoliankaWeb.Fixtures do
           "parent" => root
         }
       }),
-      ev(child, "ask.created", %{"id" => ids.ask, "node" => child, "takeaway" => "Pick one", "body" => "A or B?", "options" => ["A", "B"], "status" => "open"}),
-      ev(child, "ask.created", %{"id" => ids.access_ask, "node" => child, "takeaway" => "More access", "irreversible_class" => "access", "status" => "open",
-        "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "deny", "label" => "Deny"}]}),
-      ev(child, "post.created", %{"id" => ids.post, "node" => child, "takeaway" => "Progress", "text" => "halfway", "level" => "info"}),
-      ev(child, "result.created", %{"result" => %{"id" => ids.result, "claim" => "It works", "status" => "proposed"}, "post" => %{"id" => "p_r#{u}", "node" => child, "text" => "It works",
-        "attachments" => [%{"blob" => String.duplicate("ab", 32), "kind" => "image", "mime" => "image/png", "name" => "plot.png", "bytes" => 10}]}}),
-      ev(root, "ledger.appended", %{"entry" => %{"id" => ids.ledger, "type" => "decision", "text" => "Use X", "status" => "proposed"}}),
+      ev(child, "ask.created", %{
+        "id" => ids.ask,
+        "node" => child,
+        "takeaway" => "Pick one",
+        "body" => "A or B?",
+        "options" => ["A", "B"],
+        "status" => "open"
+      }),
+      ev(child, "ask.created", %{
+        "id" => ids.access_ask,
+        "node" => child,
+        "takeaway" => "More access",
+        "irreversible_class" => "access",
+        "status" => "open",
+        "options" => [
+          %{"id" => "allow", "label" => "Allow"},
+          %{"id" => "edit", "label" => "Edit"},
+          %{"id" => "deny", "label" => "Deny"}
+        ]
+      }),
+      ev(child, "post.created", %{
+        "id" => ids.post,
+        "node" => child,
+        "takeaway" => "Progress",
+        "text" => "halfway",
+        "level" => "info"
+      }),
+      ev(child, "result.created", %{
+        "result" => %{"id" => ids.result, "claim" => "It works", "status" => "proposed"},
+        "post" => %{
+          "id" => "p_r#{u}",
+          "node" => child,
+          "text" => "It works",
+          "attachments" => [
+            %{
+              "blob" => String.duplicate("ab", 32),
+              "kind" => "image",
+              "mime" => "image/png",
+              "name" => "plot.png",
+              "bytes" => 10
+            }
+          ]
+        }
+      }),
+      ev(root, "ledger.appended", %{
+        "entry" => %{"id" => ids.ledger, "type" => "decision", "text" => "Use X", "status" => "proposed"}
+      }),
       ev(child, "watch.registered", %{"id" => ids.watch, "name" => "ci", "owner" => child, "state" => "active"})
     ]
 
@@ -94,8 +169,15 @@ defmodule PoliankaWeb.Fixtures do
       ents =
         for i <- 1..n do
           {"transcript_entry", "#{child}/e#{i}", child,
-           %{"node" => child, "entry_id" => "e#{i}", "ord" => i, "ts" => "2026-01-01T00:00:0#{rem(i, 10)}Z", "kind" => "message",
-             "role" => if(rem(i, 2) == 1, do: "user", else: "assistant"), "body" => %{"text" => "msg #{i}"}}}
+           %{
+             "node" => child,
+             "entry_id" => "e#{i}",
+             "ord" => i,
+             "ts" => "2026-01-01T00:00:0#{rem(i, 10)}Z",
+             "kind" => "message",
+             "role" => if(rem(i, 2) == 1, do: "user", else: "assistant"),
+             "body" => %{"text" => "msg #{i}"}
+           }}
         end
 
       :ok = normalize(Polianka.EventStore.entity_put_many(@store, ents, 5_000))
@@ -110,7 +192,14 @@ defmodule PoliankaWeb.Fixtures do
 
   @doc "An event map for `EventStore.append` / `Topic.append`."
   def ev(node, type, payload) do
-    %{"id" => "e_#{System.unique_integer([:positive])}", "node" => node, "gen" => "g1", "ts" => "2026-01-01T00:00:00Z",
-      "type" => type, "v" => 2, "payload" => payload}
+    %{
+      "id" => "e_#{System.unique_integer([:positive])}",
+      "node" => node,
+      "gen" => "g1",
+      "ts" => "2026-01-01T00:00:00Z",
+      "type" => type,
+      "v" => 2,
+      "payload" => payload
+    }
   end
 end

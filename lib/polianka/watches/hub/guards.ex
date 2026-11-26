@@ -99,7 +99,8 @@ defmodule Polianka.Watches.Hub.Guards do
          hard: false,
          group: grp,
          why: g["why"],
-         reason: "#{advisory_text(st, grp, g)}\nNext: re-run the same command to go ahead anyway, or record a fact/dead_end with your diagnosis first."
+         reason:
+           "#{advisory_text(st, grp, g)}\nNext: re-run the same command to go ahead anyway, or record a fact/dead_end with your diagnosis first."
        }, st}
     end
   end
@@ -109,7 +110,10 @@ defmodule Polianka.Watches.Hub.Guards do
     Enum.reduce(st.guards, st, fn {grp, g}, st ->
       mine = Enum.any?(g["fail_log"] || [], &(&1["owner"] == node))
       ok = if g["kind"] == "hard", do: manager?, else: manager? or mine
-      if g["state"] == "tripped" and ok, do: do_reset(st, grp, %{"kind" => "diagnosis", "via" => "ledger", "reason" => "#{type} recorded"}), else: st
+
+      if g["state"] == "tripped" and ok,
+        do: do_reset(st, grp, %{"kind" => "diagnosis", "via" => "ledger", "reason" => "#{type} recorded"}),
+        else: st
     end)
   end
 
@@ -157,7 +161,8 @@ defmodule Polianka.Watches.Hub.Guards do
     end
   end
 
-  def cooldown_ms(g, trips), do: min((g["cooldown_min"] || @default_cooldown_min) * 60_000 * Integer.pow(2, max(0, trips - 1)), @max_cooldown_ms)
+  def cooldown_ms(g, trips),
+    do: min((g["cooldown_min"] || @default_cooldown_min) * 60_000 * Integer.pow(2, max(0, trips - 1)), @max_cooldown_ms)
 
   def expire_guards(st) do
     t = now(st)
@@ -167,7 +172,9 @@ defmodule Polianka.Watches.Hub.Guards do
         if g["state"] == "tripped",
           do: Core.parse_iso(g["cooldown_until"]) || ((tr = Core.parse_iso(g["tripped_at"])) && tr + cooldown_ms(g, 1))
 
-      if until && t >= until, do: do_reset(st, grp, %{"kind" => "auto", "via" => "cooldown", "reason" => "cooldown over"}), else: st
+      if until && t >= until,
+        do: do_reset(st, grp, %{"kind" => "auto", "via" => "cooldown", "reason" => "cooldown over"}),
+        else: st
     end)
   end
 
@@ -187,7 +194,9 @@ defmodule Polianka.Watches.Hub.Guards do
         "fail_log" => [],
         "advised" => [],
         "cooldown_until" => nil,
-        "reset" => %{"by" => kind, "via" => by["via"] || "tui", "at" => Core.iso(now(st))} |> then(&if(reason, do: Map.put(&1, "reason", reason), else: &1)),
+        "reset" =>
+          %{"by" => kind, "via" => by["via"] || "tui", "at" => Core.iso(now(st))}
+          |> then(&if(reason, do: Map.put(&1, "reason", reason), else: &1)),
         "why" => nil
       })
 
@@ -286,7 +295,8 @@ defmodule Polianka.Watches.Hub.Guards do
     end
   end
 
-  defp sig(w), do: w["spec"]["check"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 240)
+  defp sig(w),
+    do: w["spec"]["check"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 240)
 
   def count_failure(st, w) do
     group = w["spec"]["guard"]
@@ -298,7 +308,15 @@ defmodule Polianka.Watches.Hub.Guards do
       g
       |> Map.update!("failures_in_a_row", &(&1 + 1))
       |> Map.update!("recent", &Enum.take(&1 ++ [w["id"]], -10))
-      |> Map.update("fail_log", [], &Enum.take((&1 || []) ++ [%{"at" => Core.iso(t), "watch" => w["id"], "name" => w["name"], "owner" => w["owner"], "sig" => s}], -30))
+      |> Map.update(
+        "fail_log",
+        [],
+        &Enum.take(
+          (&1 || []) ++
+            [%{"at" => Core.iso(t), "watch" => w["id"], "name" => w["name"], "owner" => w["owner"], "sig" => s}],
+          -30
+        )
+      )
 
     same = Enum.count(g["fail_log"], &(&1["sig"] == s and (Core.parse_iso(&1["at"]) || 0) >= t - @runaway_window_ms))
 
@@ -311,8 +329,10 @@ defmodule Polianka.Watches.Hub.Guards do
 
   defp hard_trip(st, w, g, same, t) do
     group = w["spec"]["guard"]
+
     why = %{
-      "summary" => "#{same} failures of the same job (#{Core.truncate(w["name"], 40)}) in #{round(@runaway_window_ms / 60_000)} min",
+      "summary" =>
+        "#{same} failures of the same job (#{Core.truncate(w["name"], 40)}) in #{round(@runaway_window_ms / 60_000)} min",
       "by" => "rule",
       "rule" => "watch_guard:#{group}:runaway",
       "evidence" => g["fail_log"] |> Enum.take(-same) |> Enum.map(&%{"ref" => &1["watch"]}),
@@ -320,13 +340,31 @@ defmodule Polianka.Watches.Hub.Guards do
       "fail_log" => g["fail_log"]
     }
 
-    g = Map.merge(g, %{"state" => "tripped", "kind" => "hard", "tripped_at" => g["tripped_at"] || Core.iso(t), "cooldown_until" => Core.iso(t + @hard_expiry_ms), "why" => why})
+    g =
+      Map.merge(g, %{
+        "state" => "tripped",
+        "kind" => "hard",
+        "tripped_at" => g["tripped_at"] || Core.iso(t),
+        "cooldown_until" => Core.iso(t + @hard_expiry_ms),
+        "why" => why
+      })
+
     text = "watch guard '#{group}' hard-stopped: #{why["summary"]}"
 
-    emit(st,
+    emit(
+      st,
       "watch.guard",
       w["owner"],
-      %{"group" => group, "state" => "tripped", "kind" => "hard", "failures" => g["failures_in_a_row"], "threshold" => g["threshold"], "why" => why, "cooldown_until" => g["cooldown_until"], "repeat" => true},
+      %{
+        "group" => group,
+        "state" => "tripped",
+        "kind" => "hard",
+        "failures" => g["failures_in_a_row"],
+        "threshold" => g["threshold"],
+        "why" => why,
+        "cooldown_until" => g["cooldown_until"],
+        "repeat" => true
+      },
       text
     )
 
@@ -352,9 +390,19 @@ defmodule Polianka.Watches.Hub.Guards do
       "fail_log" => g["fail_log"]
     }
 
-    g = Map.merge(g, %{"trips" => trips, "state" => "tripped", "kind" => "advisory", "tripped_at" => Core.iso(t), "advised" => [], "cooldown_until" => Core.iso(t + cd), "why" => why})
+    g =
+      Map.merge(g, %{
+        "trips" => trips,
+        "state" => "tripped",
+        "kind" => "advisory",
+        "tripped_at" => Core.iso(t),
+        "advised" => [],
+        "cooldown_until" => Core.iso(t + cd),
+        "why" => why
+      })
 
-    emit(st,
+    emit(
+      st,
       "watch.guard",
       w["owner"],
       %{

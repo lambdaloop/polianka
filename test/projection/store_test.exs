@@ -75,7 +75,11 @@ defmodule Polianka.Projection.StoreTest do
     before = st
 
     # what Projection.apply does with a raising reducer: the new state is dropped, the given one stays
-    _ = try(do: st |> Db.update("sessions", "s1", %{"topic" => "b"}) |> then(fn _ -> raise "boom" end), rescue: (_ -> :skipped))
+    _ =
+      try(
+        do: st |> Db.update("sessions", "s1", %{"topic" => "b"}) |> then(fn _ -> raise "boom" end),
+        rescue: (_ -> :skipped)
+      )
 
     assert st == before
     assert Db.get(st, "sessions", "s1")["topic"] == "a"

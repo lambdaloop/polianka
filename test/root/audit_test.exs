@@ -40,7 +40,10 @@ defmodule Polianka.Root.AuditTest do
   test "revert refuses when a file changed again since the card, and keeps the later change", %{tmp_dir: dir} do
     c = repo(dir)
     File.write!(Path.join(dir, "a.ex"), "three\n")
-    assert %{"outcome" => "refused", "deliver" => d} = Audit.on_answer(dir, c, %{"option" => "revert", "actor" => "human"})
+
+    assert %{"outcome" => "refused", "deliver" => d} =
+             Audit.on_answer(dir, c, %{"option" => "revert", "actor" => "human"})
+
     assert d =~ "files changed since the card"
     assert File.read!(Path.join(dir, "a.ex")) == "three\n"
     assert File.exists?(Path.join(dir, "new.ex"))

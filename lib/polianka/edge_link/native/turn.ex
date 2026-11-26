@@ -6,8 +6,18 @@ defmodule Polianka.EdgeLink.Native.Turn do
   Mirrors TS root.ts: tools_used (sorted names), duration_s, cost_delta_usd, last text, error.
   """
   alias Polianka.EdgeLink.Native.Cost
-  defstruct active: false, started_ms: nil, tools: MapSet.new(), error: nil, last_text: nil,
-            cost: %Cost{}, cost_at_start: 0.0, tokens_at_start: 0, model: nil, provider: nil, usage: nil
+
+  defstruct active: false,
+            started_ms: nil,
+            tools: MapSet.new(),
+            error: nil,
+            last_text: nil,
+            cost: %Cost{},
+            cost_at_start: 0.0,
+            tokens_at_start: 0,
+            model: nil,
+            provider: nil,
+            usage: nil
 
   @type t :: %__MODULE__{
           active: boolean(),
@@ -30,20 +40,33 @@ defmodule Polianka.EdgeLink.Native.Turn do
   def observe(t, ev, now_ms \\ System.monotonic_time(:millisecond))
 
   def observe(%__MODULE__{} = t, %{"ev" => kind} = ev, now) do
-    t = if not t.active and kind in ~w(user message_accepted tool_start text_delta token_usage session_status), do: start(t, now), else: t
+    t =
+      if not t.active and kind in ~w(user message_accepted tool_start text_delta token_usage session_status),
+        do: start(t, now),
+        else: t
 
     case kind do
       k when k in ~w(tool_start tool_done tool_call) ->
         if is_binary(ev["name"]), do: %{t | tools: MapSet.put(t.tools, ev["name"])}, else: t
+
       "token_usage" ->
         model = ev["model"] || t.model
-        if model, do: add_usage(%{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, t.cost), else: t
+
+        if model,
+          do: add_usage(%{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, t.cost),
+          else: t
+
       # a refused request ("Already processing a message") is not the running turn's error
       # nor is the daemon refusing a late tool_result (a callback that outlived jcode's 120 s
       # timeout, e.g. across a hot-load): the agent already got the timeout as the tool's error
-      "error" -> if t.active and not request_error?(ev), do: %{t | error: reason_text(ev, "error frame")}, else: t
-      "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
-      _ -> t
+      "error" ->
+        if t.active and not request_error?(ev), do: %{t | error: reason_text(ev, "error frame")}, else: t
+
+      "text_done" ->
+        if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
+
+      _ ->
+        t
     end
   end
 
@@ -52,13 +75,29 @@ defmodule Polianka.EdgeLink.Native.Turn do
   # usage of the calls since the last text_done (tool-only steps roll into the next one), for the
   # assistant_text entry: input / cache_read / cache_write let the web show the cache hit rate (TS e44ad9d)
   defp add_usage(%__MODULE__{cost: %Cost{last: l} = c} = t, %Cost{last: l0} = c0) when l != l0 do
-    same = l0 != nil and l0.key == l.key and l0.input == l.input and l0.cache_read == l.cache_read and l0.cache_write == l.cache_write
-    d = if same, do: %{input: 0, cache_read: 0, cache_write: 0, output: l.output - l0.output},
-          else: %{input: l.input, cache_read: l.cache_read, cache_write: l.cache_write, output: l.output}
-    u = t.usage || %{"input" => 0, "cache_read" => 0, "cache_write" => 0, "output" => 0, "total_tokens" => 0, "cost_usd" => 0.0}
-    u = %{u | "input" => u["input"] + d.input, "cache_read" => u["cache_read"] + d.cache_read, "cache_write" => u["cache_write"] + d.cache_write,
-              "output" => u["output"] + d.output, "total_tokens" => u["total_tokens"] + d.input + d.cache_read + d.cache_write + d.output,
-              "cost_usd" => u["cost_usd"] + (c.total - c0.total)}
+    same =
+      l0 != nil and l0.key == l.key and l0.input == l.input and l0.cache_read == l.cache_read and
+        l0.cache_write == l.cache_write
+
+    d =
+      if same,
+        do: %{input: 0, cache_read: 0, cache_write: 0, output: l.output - l0.output},
+        else: %{input: l.input, cache_read: l.cache_read, cache_write: l.cache_write, output: l.output}
+
+    u =
+      t.usage ||
+        %{"input" => 0, "cache_read" => 0, "cache_write" => 0, "output" => 0, "total_tokens" => 0, "cost_usd" => 0.0}
+
+    u = %{
+      u
+      | "input" => u["input"] + d.input,
+        "cache_read" => u["cache_read"] + d.cache_read,
+        "cache_write" => u["cache_write"] + d.cache_write,
+        "output" => u["output"] + d.output,
+        "total_tokens" => u["total_tokens"] + d.input + d.cache_read + d.cache_write + d.output,
+        "cost_usd" => u["cost_usd"] + (c.total - c0.total)
+    }
+
     %{t | usage: u}
   end
 
@@ -77,6 +116,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
     win = context_window(t.model)
     %{"tokens" => tok, "context_window" => win, "percent" => win && Float.round(tok / win * 100, 1)}
   end
+
   def context(_), do: nil
 
   @doc """
@@ -86,17 +126,23 @@ defmodule Polianka.EdgeLink.Native.Turn do
   """
   def context_due(t, last, now_ms) do
     case context(t) do
-      nil -> nil
+      nil ->
+        nil
+
       %{"tokens" => tok, "percent" => pct} = c ->
-        lvl = cond do
-          is_number(pct) and pct >= 95 -> 2
-          is_number(pct) and pct >= 80 -> 1
-          true -> 0
-        end
-        due = case last do
-          {ltok, llvl, at} -> lvl != llvl or (abs(tok - ltok) >= 1000 and now_ms - at >= 15_000)
-          _ -> true
-        end
+        lvl =
+          cond do
+            is_number(pct) and pct >= 95 -> 2
+            is_number(pct) and pct >= 80 -> 1
+            true -> 0
+          end
+
+        due =
+          case last do
+            {ltok, llvl, at} -> lvl != llvl or (abs(tok - ltok) >= 1000 and now_ms - at >= 15_000)
+            _ -> true
+          end
+
         if due, do: {c, {tok, lvl, now_ms}}
     end
   end
@@ -104,14 +150,25 @@ defmodule Polianka.EdgeLink.Native.Turn do
   @doc "A model's context window (TS jcodeContextWindow); nil when unknown (a wrong denominator is worse than none)."
   def context_window(id) do
     m = id |> to_string() |> String.downcase() |> String.replace(~r{^[^/]*/}, "")
+
     cond do
-      m == "" -> nil
+      m == "" ->
+        nil
+
       String.starts_with?(m, "claude") ->
         case Regex.run(~r/(opus|sonnet|haiku|fable)[-_ ]?(\d+)(?:[-_.](\d+))?/, m) do
-          nil -> 200_000
+          nil ->
+            200_000
+
           [_, fam, a | rest] ->
-            b = case rest do [x] when byte_size(x) <= 2 -> String.to_integer(x); _ -> 0 end
+            b =
+              case rest do
+                [x] when byte_size(x) <= 2 -> String.to_integer(x)
+                _ -> 0
+              end
+
             ver = String.to_integer(a) * 100 + b
+
             cond do
               fam == "haiku" and ver < 500 -> 200_000
               ver >= 407 -> 1_000_000
@@ -119,21 +176,47 @@ defmodule Polianka.EdgeLink.Native.Turn do
               true -> 200_000
             end
         end
-      Regex.match?(~r/^gpt-5\.3-codex-spark|^gpt-5(\.\d)?-chat/, m) -> 128_000
-      Regex.match?(~r/^gpt-5\.([4-9]|\d\d)|^gpt-([6-9]|\d\d)/, m) -> 1_000_000
-      String.starts_with?(m, "gpt-5") -> 272_000
-      Regex.match?(~r/^gemini-(2\.0-flash|2\.5|3)/, m) -> 1_000_000
-      Regex.match?(~r/glm-?(5[.p]?[23])/, m) -> 1_000_000
-      String.contains?(m, "glm") -> 200_000
-      true -> nil
+
+      Regex.match?(~r/^gpt-5\.3-codex-spark|^gpt-5(\.\d)?-chat/, m) ->
+        128_000
+
+      Regex.match?(~r/^gpt-5\.([4-9]|\d\d)|^gpt-([6-9]|\d\d)/, m) ->
+        1_000_000
+
+      String.starts_with?(m, "gpt-5") ->
+        272_000
+
+      Regex.match?(~r/^gemini-(2\.0-flash|2\.5|3)/, m) ->
+        1_000_000
+
+      Regex.match?(~r/glm-?(5[.p]?[23])/, m) ->
+        1_000_000
+
+      String.contains?(m, "glm") ->
+        200_000
+
+      true ->
+        nil
     end
   end
 
   defp start(t, now),
-    do: %{t | active: true, started_ms: now, tools: MapSet.new(), error: nil, cost_at_start: t.cost.total, tokens_at_start: t.cost.tokens}
+    do: %{
+      t
+      | active: true,
+        started_ms: now,
+        tools: MapSet.new(),
+        error: nil,
+        cost_at_start: t.cost.total,
+        tokens_at_start: t.cost.tokens
+    }
 
-  @request_errors ["Already processing a message", "Unknown or expired SDK tool call",
-                   "SDK tool call belongs to another owner or session", "SDK tool call was cancelled"]
+  @request_errors [
+    "Already processing a message",
+    "Unknown or expired SDK tool call",
+    "SDK tool call belongs to another owner or session",
+    "SDK tool call was cancelled"
+  ]
   @doc "An error frame that refuses one of our requests (a send or a tool_result), not the turn's own failure."
   def request_error?(%{"message" => m}) when is_binary(m), do: Enum.any?(@request_errors, &String.starts_with?(m, &1))
   def request_error?(_), do: false
@@ -151,12 +234,17 @@ defmodule Polianka.EdgeLink.Native.Turn do
   """
   def reason_text(ev, what \\ "frame") do
     msg = Enum.find([ev["message"], ev["reason"], ev["error"], ev["detail"]], &(is_binary(&1) and not generic?(&1)))
-    msg = msg || Enum.find_value([ev["error"], ev["reason"]], fn
-      %{} = m -> m["message"] || m["reason"]
-      _ -> nil
-    end)
+
+    msg =
+      msg ||
+        Enum.find_value([ev["error"], ev["reason"]], fn
+          %{} = m -> m["message"] || m["reason"]
+          _ -> nil
+        end)
+
     code = ev["code"] && to_string(ev["code"])
     code = if code && not generic?(code), do: code
+
     cond do
       msg && code -> "#{msg} (code #{code})"
       msg -> to_string(msg)
@@ -174,6 +262,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
   # that still says what happened
   defp failed_text(ev, seen) do
     own = reason_text(ev, "turn_failed")
+
     cond do
       not String.starts_with?(own, "jcode turn_failed without") -> own
       seen && not generic?(seen) -> seen
@@ -184,6 +273,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
   @doc "`{summary, t}` for a turn end frame (`turn_done`, `turn_stopped`, `turn_failed`)."
   def finish(%__MODULE__{} = t, %{"ev" => kind} = ev, now \\ System.monotonic_time(:millisecond)) do
     error = if kind == "turn_failed", do: failed_text(ev, t.error), else: t.error
+
     outcome =
       case kind do
         "turn_stopped" -> "aborted"
@@ -201,7 +291,12 @@ defmodule Polianka.EdgeLink.Native.Turn do
         "cost" => Cost.stats(t.cost),
         "model" => t.model
       }
-      |> then(fn s -> case context(t) do nil -> s; c -> Map.put(s, "context", c) end end)
+      |> then(fn s ->
+        case context(t) do
+          nil -> s
+          c -> Map.put(s, "context", c)
+        end
+      end)
       |> then(fn s -> if error, do: Map.put(s, "error", error), else: s end)
 
     {s, %{t | active: false, started_ms: nil, tools: MapSet.new(), error: nil}}

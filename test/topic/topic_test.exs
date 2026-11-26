@@ -5,7 +5,9 @@ defmodule Polianka.TopicTest do
   alias Polianka.Topic.Ingest
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
     dir = Path.join(System.tmp_dir!(), "pe_topic_#{System.unique_integer([:positive])}")
@@ -23,6 +25,7 @@ defmodule Polianka.TopicTest do
       projection: Polianka.Projection,
       blobs: Polianka.Blobs
     )
+
     {:ok, []}
   end
 
@@ -40,7 +43,13 @@ defmodule Polianka.TopicTest do
     if f.() do
       true
     else
-      if n == 0, do: flunk("condition not met"), else: (Process.sleep(20); eventually(f, n - 1))
+      if n == 0,
+        do: flunk("condition not met"),
+        else:
+          (
+            Process.sleep(20)
+            eventually(f, n - 1)
+          )
     end
   end
 
@@ -60,7 +69,13 @@ defmodule Polianka.TopicTest do
 
   test "hub appends fold into the projection and survive a restart", %{topic: t} do
     {:ok, _} = Topic.ensure_started(t)
-    {:ok, [s1, s2]} = Topic.append(t, [%{type: "ledger.appended", payload: %{"entry" => %{"id" => "l1"}}}, %{"type" => "report.updated", "payload" => %{}}])
+
+    {:ok, [s1, s2]} =
+      Topic.append(t, [
+        %{type: "ledger.appended", payload: %{"entry" => %{"id" => "l1"}}},
+        %{"type" => "report.updated", "payload" => %{}}
+      ])
+
     assert s2 == s1 + 1
     assert [%{"type" => "ledger.appended", "origin" => "hub", "seq" => ^s1, "class" => _}, _] = events(t)
 
@@ -94,7 +109,12 @@ defmodule Polianka.TopicTest do
 
   test "a topic.hello with a native edge routes commands, a plain hello clears it", %{topic: t} do
     {:ok, _} = Topic.ensure_started(t)
-    {:ok, _} = Topic.append(t, [%{"type" => "topic.hello", "payload" => %{"host" => "edge-a", "native" => true, "edge" => "edge-a"}}])
+
+    {:ok, _} =
+      Topic.append(t, [
+        %{"type" => "topic.hello", "payload" => %{"host" => "edge-a", "native" => true, "edge" => "edge-a"}}
+      ])
+
     assert %{native: "edge-a", host: "edge-a"} = :sys.get_state(Topic.whereis(t))
     {:ok, _} = Topic.append(t, [%{"type" => "topic.hello", "payload" => %{"host" => "edge-a"}}])
     assert %{native: nil, host: "edge-a"} = :sys.get_state(Topic.whereis(t))
@@ -120,10 +140,12 @@ defmodule Polianka.TopicTest do
 
     for mod <- [DownStore, CkptDownStore] do
       Application.put_env(:polianka, Polianka.Topic, Keyword.put(cfg, :store, mod))
+
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           assert {:error, {:store_unavailable, _}} = Polianka.Topic.Server.start_link(topic: topic <> inspect(mod))
         end)
+
       assert log =~ "replay failed"
     end
   end

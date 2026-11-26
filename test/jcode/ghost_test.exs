@@ -13,6 +13,7 @@ defmodule Polianka.Jcode.GhostTest do
     proc = tmp()
     sock = "/run/x/jcode.sock"
     File.mkdir_p!(Path.join(proc, "net"))
+
     File.write!(Path.join(proc, "net/unix"), """
     Num       RefCount Protocol Flags    Type St Inode Path
     0000000000000000: 00000002 00000000 00010000 0001 01 111 #{sock}
@@ -21,11 +22,18 @@ defmodule Polianka.Jcode.GhostTest do
     0000000000000000: 00000002 00000000 00000000 0001 01 444 #{sock}
     0000000000000000: 00000002 00000000 00000000 0001 03 555
     """)
-    for {pid, links} <- [{"10", ["socket:[111]", "/dev/null"]}, {"11", ["socket:[222]"]}, {"12", ["socket:[333]"]}, {"13", ["socket:[444]"]}] do
+
+    for {pid, links} <- [
+          {"10", ["socket:[111]", "/dev/null"]},
+          {"11", ["socket:[222]"]},
+          {"12", ["socket:[333]"]},
+          {"13", ["socket:[444]"]}
+        ] do
       fd = Path.join([proc, pid, "fd"])
       File.mkdir_p!(fd)
       links |> Enum.with_index() |> Enum.each(fn {l, i} -> File.ln_s!(l, Path.join(fd, "#{i}")) end)
     end
+
     File.mkdir_p!(Path.join(proc, "self"))
     assert Daemon.listen_inodes(sock, proc) == ["111"]
     assert Daemon.listeners(sock, proc: proc) == ["10"]
@@ -35,7 +43,10 @@ defmodule Polianka.Jcode.GhostTest do
 
   defp listen(sock, env) do
     py = System.find_executable("python3") || flunk("python3 needed")
-    code = "import socket,time,sys;import os;os.path.exists(sys.argv[1]) and os.unlink(sys.argv[1]);s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(4);time.sleep(60)"
+
+    code =
+      "import socket,time,sys;import os;os.path.exists(sys.argv[1]) and os.unlink(sys.argv[1]);s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(4);time.sleep(60)"
+
     port = Port.open({:spawn_executable, py}, [:binary, args: ["-c", code, sock], env: env])
     {:os_pid, pid} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-KILL", "#{pid}"], stderr_to_stdout: true) end)
@@ -45,9 +56,15 @@ defmodule Polianka.Jcode.GhostTest do
 
   defp wait_until(f, n \\ 100) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("timeout")
-      true -> Process.sleep(50); wait_until(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("timeout")
+
+      true ->
+        Process.sleep(50)
+        wait_until(f, n - 1)
     end
   end
 
@@ -92,13 +109,18 @@ defmodule Polianka.Jcode.GhostTest do
     main = Daemon.paths(run).main
     py = System.find_executable("python3") || flunk("python3 needed")
     sh = System.find_executable("sh")
-    code = "import socket,time,sys;import os;os.path.exists(sys.argv[1]) and os.unlink(sys.argv[1]);s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(4);time.sleep(60)"
+
+    code =
+      "import socket,time,sys;import os;os.path.exists(sys.argv[1]) and os.unlink(sys.argv[1]);s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(4);time.sleep(60)"
+
     port = Port.open({:spawn_executable, sh}, [:binary, args: ["-c", "#{py} -c '#{code}' #{main} & wait"]])
     {:os_pid, wrapper} = Port.info(port, :os_pid)
+
     on_exit(fn ->
       System.cmd("pkill", ["-KILL", "-P", "#{wrapper}"], stderr_to_stdout: true)
       System.cmd("kill", ["-KILL", "#{wrapper}"], stderr_to_stdout: true)
     end)
+
     wait_until(fn -> Daemon.listen_inodes(main) != [] end)
     File.write!(Daemon.paths(run).pid, "#{wrapper}")
     refute Daemon.ghost?(run)

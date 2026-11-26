@@ -18,7 +18,11 @@ defmodule PoliankaWeb.Actions.PagesB do
   @doc "Command args for `doc` of `nid`, with `ref`/`path` from the query; `:error` for an unknown doc."
   def doc_args(nid, doc, q \\ %{}) do
     if doc in @docs,
-      do: {:ok, Enum.reduce(~w(ref path), %{"node" => nid, "doc" => doc}, fn k, a -> if q[k] in [nil, ""], do: a, else: Map.put(a, k, to_string(q[k])) end)},
+      do:
+        {:ok,
+         Enum.reduce(~w(ref path), %{"node" => nid, "doc" => doc}, fn k, a ->
+           if q[k] in [nil, ""], do: a, else: Map.put(a, k, to_string(q[k]))
+         end)},
       else: {:error, %{"error" => "not_found", "detail" => "unknown doc"}}
   end
 
@@ -35,8 +39,12 @@ defmodule PoliankaWeb.Actions.PagesB do
   @doc "Save `text` over `base_hash` (`edit_doc`); a changed file answers conflict."
   def doc_put(nid, doc, text, base_hash, q \\ %{}) do
     cond do
-      not is_binary(text) or base_hash in [nil, ""] -> {:error, %{"error" => "invalid_args", "detail" => "text and base_hash required"}}
-      byte_size(text) > @max_bytes -> {:error, %{"error" => "too_large", "detail" => "document too large (256 KiB)"}}
+      not is_binary(text) or base_hash in [nil, ""] ->
+        {:error, %{"error" => "invalid_args", "detail" => "text and base_hash required"}}
+
+      byte_size(text) > @max_bytes ->
+        {:error, %{"error" => "too_large", "detail" => "document too large (256 KiB)"}}
+
       true ->
         with {:ok, args} <- doc_args(nid, doc, q),
              do: run(nid, "edit_doc", Map.merge(args, %{"text" => text, "base_hash" => base_hash}), 10_000)
@@ -54,7 +62,16 @@ defmodule PoliankaWeb.Actions.PagesB do
   defp run_cmd(nid, op, args, t) do
     with {:ok, tid} <- wrap(Read.topic_of(nid, 2_000)),
          {:ok, _} <- wrap(Read.ensure_topic(tid, 2_000)),
-         {:ok, %{"id" => id}} <- wrap(safe(fn -> Topic.command(tid, %{"op" => op, "args" => args, "node" => nid, "actor" => "human", "via" => "web"}, 2_000) end)) do
+         {:ok, %{"id" => id}} <-
+           wrap(
+             safe(fn ->
+               Topic.command(
+                 tid,
+                 %{"op" => op, "args" => args, "node" => nid, "actor" => "human", "via" => "web"},
+                 2_000
+               )
+             end)
+           ) do
       case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
         {:ok, %{"status" => "failed"} = c} -> {:error, %{"error" => c["error"] || "failed", "detail" => c["detail"]}}
@@ -71,7 +88,10 @@ defmodule PoliankaWeb.Actions.PagesB do
   defp wrap({:error, %{"error" => _}} = e), do: e
   defp wrap({:error, :not_found}), do: {:error, %{"error" => "not_found", "detail" => "unknown session"}}
   defp wrap({:error, :timeout}), do: {:error, %{"error" => "timeout", "detail" => "the store is slow"}}
-  defp wrap({:error, {code, detail}}) when is_atom(code), do: {:error, %{"error" => to_string(code), "detail" => to_string(detail)}}
+
+  defp wrap({:error, {code, detail}}) when is_atom(code),
+    do: {:error, %{"error" => to_string(code), "detail" => to_string(detail)}}
+
   defp wrap({:error, e}) when is_binary(e), do: {:error, %{"error" => e, "detail" => nil}}
   defp wrap({:error, e}), do: {:error, %{"error" => inspect(e), "detail" => nil}}
   defp wrap(ok), do: ok

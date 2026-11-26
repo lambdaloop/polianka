@@ -16,7 +16,10 @@ defmodule Polianka.Topic.TablesParityTest do
     name = :"tparity_store_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      start_supervised({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+      start_supervised(
+        {EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: name
+      )
 
     saved = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(saved, :store_name, name))
@@ -26,7 +29,11 @@ defmodule Polianka.Topic.TablesParityTest do
 
   defp started(store) do
     topic = "t_tp_#{System.unique_integer([:positive])}"
-    for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+
+    for {t, e} <- Parity.events(:small),
+        t == Parity.topic_a(),
+        do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+
     {:ok, _} = Topic.ensure_started(topic)
     {:ok, _} = Topic.projection_state(topic)
     assert Polianka.TestWait.until(fn -> Tables.ready?(topic) end, 5_000)

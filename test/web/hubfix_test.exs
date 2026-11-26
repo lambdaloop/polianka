@@ -6,16 +6,45 @@ defmodule PoliankaWeb.HubfixTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubRead do
-    def node(id), do: {:ok, %{id: id, name: "worker-a", status: "idle", model: "m", thinking: "low", topic: "t1", topic_name: "T"}}
+    def node(id),
+      do: {:ok, %{id: id, name: "worker-a", status: "idle", model: "m", thinking: "low", topic: "t1", topic_name: "T"}}
 
-    defp call(eid, cid), do: %{entry_id: eid, ord: String.to_integer(eid), kind: "tool_call", body: %{text: "", tool: %{name: "bash", call_id: cid, args_summary: "cmd #{cid}"}}}
-    defp res(eid, cid, t), do: %{entry_id: eid, ord: String.to_integer(eid), kind: "tool_result", body: %{text: t, tool: %{name: "bash", call_id: cid, is_error: false}}}
+    defp call(eid, cid),
+      do: %{
+        entry_id: eid,
+        ord: String.to_integer(eid),
+        kind: "tool_call",
+        body: %{text: "", tool: %{name: "bash", call_id: cid, args_summary: "cmd #{cid}"}}
+      }
+
+    defp res(eid, cid, t),
+      do: %{
+        entry_id: eid,
+        ord: String.to_integer(eid),
+        kind: "tool_result",
+        body: %{text: t, tool: %{name: "bash", call_id: cid, is_error: false}}
+      }
 
     # B87: the page edge falls between call x (ord 2, older page) and its result (ord 3, newest page)
     def transcript("p87", opts) do
       case opts[:before] do
-        nil -> {:ok, %{entries: [res("3", "x", "RESULT-X"), %{entry_id: "4", ord: 4, kind: "user", text: "after"}], cursor: 3, ext_results: %{}, ext_calls: ["x"]}}
-        3 -> {:ok, %{entries: [%{entry_id: "1", ord: 1, kind: "user", text: "first"}, call("2", "x")], cursor: nil, ext_results: %{"x" => res("3", "x", "RESULT-X")}, ext_calls: []}}
+        nil ->
+          {:ok,
+           %{
+             entries: [res("3", "x", "RESULT-X"), %{entry_id: "4", ord: 4, kind: "user", text: "after"}],
+             cursor: 3,
+             ext_results: %{},
+             ext_calls: ["x"]
+           }}
+
+        3 ->
+          {:ok,
+           %{
+             entries: [%{entry_id: "1", ord: 1, kind: "user", text: "first"}, call("2", "x")],
+             cursor: nil,
+             ext_results: %{"x" => res("3", "x", "RESULT-X")},
+             ext_calls: []
+           }}
       end
     end
 
@@ -30,8 +59,15 @@ defmodule PoliankaWeb.HubfixTest do
   end
 
   setup_all do
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
-      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
+      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     :ok
@@ -41,11 +77,19 @@ defmodule PoliankaWeb.HubfixTest do
     setup do
       Fixtures.start_core()
       ids = Fixtures.seed_topic(transcript: 0)
+
       e = fn i, kind, cid ->
         {"transcript_entry", "#{ids.child}/t#{i}", ids.child,
-         %{"node" => ids.child, "entry_id" => "t#{i}", "ord" => i, "kind" => kind, "role" => "assistant",
-           "body" => %{"text" => "#{kind} #{cid}", "tool" => %{"call_id" => cid, "name" => "bash"}}}}
+         %{
+           "node" => ids.child,
+           "entry_id" => "t#{i}",
+           "ord" => i,
+           "kind" => kind,
+           "role" => "assistant",
+           "body" => %{"text" => "#{kind} #{cid}", "tool" => %{"call_id" => cid, "name" => "bash"}}
+         }}
       end
+
       ents = [e.(1, "tool_call", "a"), e.(2, "tool_call", "b"), e.(3, "tool_result", "a"), e.(4, "tool_result", "b")]
       Polianka.EventStore.entity_put_many(Fixtures.store(), ents, 5_000)
       {:ok, ids}
@@ -93,12 +137,16 @@ defmodule PoliankaWeb.HubfixTest do
       html = render(lv)
       pos = for i <- 1..5, do: :binary.match(html, "row-#{i}") |> elem(0)
       assert pos == Enum.sort(pos)
-      for i <- 1..5, do: assert(length(:binary.matches(html, "row-#{i}<")) <= 1 and length(Regex.scan(~r/id="e-m#{i}"/, html)) == 1)
+
+      for i <- 1..5,
+          do:
+            assert(length(:binary.matches(html, "row-#{i}<")) <= 1 and length(Regex.scan(~r/id="e-m#{i}"/, html)) == 1)
+
       # appends alone keep the stream (no rebuild needed) and stay in order
       :persistent_term.put({StubRead, :p32}, [1, 2, 3, 4, 5, 6])
       send(lv.pid, {:topic_events, "t1", [%{node: "p32"}]})
       html = render(lv)
-      assert (:binary.match(html, "row-5") |> elem(0)) < (:binary.match(html, "row-6") |> elem(0))
+      assert :binary.match(html, "row-5") |> elem(0) < :binary.match(html, "row-6") |> elem(0)
     end
   end
 

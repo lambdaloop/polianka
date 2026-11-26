@@ -39,13 +39,21 @@ defmodule PoliankaWeb.Uploads do
   @doc "Start (or resume) an upload. `{:ok, offset}`; offset == bytes when the hub already has the blob."
   def offer(sha, n, mime, name) do
     cond do
-      not hex?(sha) or not is_integer(n) or n <= 0 -> {:error, :invalid_args}
-      n > max_bytes() -> {:error, :too_large}
-      disk_low?(n) -> {:error, :disk_low}
+      not hex?(sha) or not is_integer(n) or n <= 0 ->
+        {:error, :invalid_args}
+
+      n > max_bytes() ->
+        {:error, :too_large}
+
+      disk_low?(n) ->
+        {:error, :disk_low}
+
       true ->
         d = dir()
         File.mkdir_p!(d)
-        if is_binary(name) and name != "", do: Polianka.Persist.write_plain!(name_path(d, sha), String.slice(name, 0, 200))
+
+        if is_binary(name) and name != "",
+          do: Polianka.Persist.write_plain!(name_path(d, sha), String.slice(name, 0, 200))
 
         if complete?(sha) do
           {:ok, n}
@@ -54,7 +62,17 @@ defmodule PoliankaWeb.Uploads do
           meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
           Polianka.Persist.write_plain!(meta_path(d, sha), JSON.encode!(meta))
           p = part_path(d, sha)
-          size = case File.stat(p) do {:ok, %{size: s}} when s <= n -> s; _ -> Polianka.Persist.write_plain!(p, ""); 0 end
+
+          size =
+            case File.stat(p) do
+              {:ok, %{size: s}} when s <= n ->
+                s
+
+              _ ->
+                Polianka.Persist.write_plain!(p, "")
+                0
+            end
+
           {:ok, size}
         end
     end
@@ -68,6 +86,7 @@ defmodule PoliankaWeb.Uploads do
   defp disk_low?(n) do
     free = Polianka.Config.get(:test_upload_free)
     d = existing(dir())
+
     case free.(d) do
       {:ok, %{avail: avail}} -> avail - n < @min_free
       _ -> false
@@ -95,11 +114,20 @@ defmodule PoliankaWeb.Uploads do
 
     with {:ok, mj} <- File.read(meta_path(d, sha)), %{"bytes" => n, "mime" => mime} <- JSON.decode!(mj) do
       p = part_path(d, sha)
-      cur = case File.stat(p) do {:ok, %{size: s}} -> s; _ -> 0 end
+
+      cur =
+        case File.stat(p) do
+          {:ok, %{size: s}} -> s
+          _ -> 0
+        end
 
       cond do
-        off != cur -> {:conflict, cur}
-        cur + byte_size(data) > n -> {:error, :too_large}
+        off != cur ->
+          {:conflict, cur}
+
+        cur + byte_size(data) > n ->
+          {:error, :too_large}
+
         true ->
           Polianka.Persist.append!(p, data)
           new = cur + byte_size(data)
@@ -155,8 +183,12 @@ defmodule PoliankaWeb.Uploads do
 
     files =
       for sha <- list(p["files"]), r = row(sha), r != nil do
-        %{"sha256" => sha, "name" => present(names[sha]) || name(sha) || String.slice(sha, 0, 12),
-          "bytes" => r["bytes"], "mime" => r["mime"]}
+        %{
+          "sha256" => sha,
+          "name" => present(names[sha]) || name(sha) || String.slice(sha, 0, 12),
+          "bytes" => r["bytes"],
+          "mime" => r["mime"]
+        }
       end
 
     {imgs, files}
@@ -193,7 +225,20 @@ defmodule PoliankaWeb.Uploads do
       Polianka.Persist.write_plain!(tmp, bytes)
 
       try do
-        case System.cmd(exe, [tmp <> "[0]", "-auto-orient", "-resize", "2048x2048>", "-background", "white", "-flatten", "-quality", "90", "jpeg:-"], stderr_to_stdout: false) do
+        case System.cmd(
+               exe,
+               [
+                 tmp <> "[0]",
+                 "-auto-orient",
+                 "-resize",
+                 "2048x2048>",
+                 "-background",
+                 "white",
+                 "-flatten",
+                 "-quality",
+                 "90",
+                 "jpeg:-"
+               ], stderr_to_stdout: false) do
           {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
           _ -> :error
         end
@@ -215,7 +260,13 @@ defmodule PoliankaWeb.Uploads do
     {imgs, files} = parts(p)
 
     with {:ok, s} <- Read.node(nid, opts) do
-      type = case Keyword.get(opts, :mode, :send) do :send -> "prompt"; :steer -> "steer"; :follow_up -> "follow_up" end
+      type =
+        case Keyword.get(opts, :mode, :send) do
+          :send -> "prompt"
+          :steer -> "steer"
+          :follow_up -> "follow_up"
+        end
+
       rpc = %{"type" => type, "message" => text}
       rpc = if type == "prompt", do: Map.put(rpc, "streamingBehavior", "steer"), else: rpc
       rpc = if list(p["images"]) != [], do: Map.put(rpc, "images", imgs), else: rpc
@@ -223,12 +274,18 @@ defmodule PoliankaWeb.Uploads do
       args = if list(p["files"]) != [], do: Map.put(args, "files", files), else: args
 
       cond do
-        String.trim(text) == "" and imgs == [] and files == [] -> {:error, :empty_message}
+        String.trim(text) == "" and imgs == [] and files == [] ->
+          {:error, :empty_message}
+
         # a ✔ session reopens with the text (attachments need it running: send them after)
         s["status"] == "complete" and String.trim(text) != "" ->
           PoliankaWeb.Actions.reopen(nid, Keyword.put(opts, :text, text))
-        s["status"] == "complete" -> {:error, :target_complete}
-        true -> cmd(s["topic"], nid, args, opts)
+
+        s["status"] == "complete" ->
+          {:error, :target_complete}
+
+        true ->
+          cmd(s["topic"], nid, args, opts)
       end
     end
   end
@@ -237,7 +294,14 @@ defmodule PoliankaWeb.Uploads do
     t = Read.timeout(opts)
 
     with {:ok, _} <- Read.ensure_topic(tid, t) do
-      c = %{"op" => "rpc", "args" => args, "node" => nid, "actor" => "human", "via" => "web", "idem_key" => opts[:idem_key]}
+      c = %{
+        "op" => "rpc",
+        "args" => args,
+        "node" => nid,
+        "actor" => "human",
+        "via" => "web",
+        "idem_key" => opts[:idem_key]
+      }
 
       case Topic.command(tid, c, t) do
         {:ok, %{"id" => id}} -> {:ok, id}

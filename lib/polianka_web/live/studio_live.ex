@@ -8,6 +8,7 @@ defmodule PoliankaWeb.StudioLive do
   @impl true
   def mount(params, session, socket) do
     tid = Pages.param(params, session, "tid")
+
     {:ok,
      socket
      |> assign(tid: tid, load_error: nil, page_title: "Studio")

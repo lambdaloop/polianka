@@ -44,7 +44,12 @@ defmodule PoliankaWeb.SessionLive.Pending do
     {done, items} = Enum.split_with(items, &(MsgStatus.state(socket, &1) in [:delivered, :read]))
     done_ids = MapSet.new(done, & &1.idem)
     socket = assign(socket, pending: Enum.reject(socket.assigns.pending, &MapSet.member?(done_ids, &1.idem)))
-    socket = if done != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(done, & &1.idem)}), else: socket
+
+    socket =
+      if done != [],
+        do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(done, & &1.idem)}),
+        else: socket
+
     Enum.reduce(items, socket, &restore_bubble/2)
   end
 
@@ -73,14 +78,21 @@ defmodule PoliankaWeb.SessionLive.Pending do
 
       _ ->
         case do_send(socket, it.text, it.idem, Map.get(it, :mode, :send), %{}) do
-          {:ok, socket} -> assign(socket, send_error: nil)
-          {:error, r, socket} -> socket |> put_pending(%{idem: it.idem, state: :failed}) |> err("Not sent (#{Model.fmt(r)}).")
+          {:ok, socket} ->
+            assign(socket, send_error: nil)
+
+          {:error, r, socket} ->
+            socket |> put_pending(%{idem: it.idem, state: :failed}) |> err("Not sent (#{Model.fmt(r)}).")
         end
     end
   end
 
   def clear_pending(socket, entries) do
-    users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text))), Model.entry_ms(e)}
+    users =
+      for e <- entries,
+          to_string(g(e, :kind)) == "user",
+          do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text))), Model.entry_ms(e)}
+
     pend = socket.assigns[:pending] || []
 
     {gone, pending} =
@@ -89,11 +101,15 @@ defmodule PoliankaWeb.SessionLive.Pending do
       end)
 
     adopted = Map.values(socket.assigns[:pend_alias] || %{})
+
     socket =
       gone
       |> Enum.reject(&(Model.pend_dom(&1.idem) in adopted))
       |> Enum.reduce(assign(socket, pending: pending), &stream_delete_by_dom_id(&2, :entries, Model.pend_dom(&1.idem)))
-    if gone != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(gone, & &1.idem)}), else: socket
+
+    if gone != [],
+      do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(gone, & &1.idem)}),
+      else: socket
   end
 
   # Seamless pending -> delivered: the pending bubble is a stream row ("e-pend-<idem>"); the user row
@@ -120,6 +136,7 @@ defmodule PoliankaWeb.SessionLive.Pending do
         nat = entry_dom_id(e)
         kind = to_string(g(e, :kind))
         tail2 = tail or Model.new_row?(e, before)
+
         cond do
           kind != "user" -> {e, {al, used, extra, tail2}}
           d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra, tail}}
@@ -143,11 +160,15 @@ defmodule PoliankaWeb.SessionLive.Pending do
       end)
 
     case hits do
-      [] -> {e, {al, used, extra, tail}}
+      [] ->
+        {e, {al, used, extra, tail}}
+
       [h | rest] ->
         # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
         used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
-        {Map.put(e, :_dom, Model.pend_dom(h.idem)), {Map.put(al, nat, Model.pend_dom(h.idem)), used, extra ++ Enum.map(rest, &Model.pend_dom(&1.idem)), tail}}
+
+        {Map.put(e, :_dom, Model.pend_dom(h.idem)),
+         {Map.put(al, nat, Model.pend_dom(h.idem)), used, extra ++ Enum.map(rest, &Model.pend_dom(&1.idem)), tail}}
     end
   end
 
@@ -162,8 +183,19 @@ defmodule PoliankaWeb.SessionLive.Pending do
     case sent do
       {:ok, cid} ->
         if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, Model.pend_ms())
-        {:ok, put_pending(socket, %{idem: idem, cid: (is_binary(cid) && cid) || nil, text: text, mode: mode, state: :sending, at: System.system_time(:millisecond)})}
-      {:error, r} -> {:error, r, socket}
+
+        {:ok,
+         put_pending(socket, %{
+           idem: idem,
+           cid: (is_binary(cid) && cid) || nil,
+           text: text,
+           mode: mode,
+           state: :sending,
+           at: System.system_time(:millisecond)
+         })}
+
+      {:error, r} ->
+        {:error, r, socket}
     end
   end
 
@@ -176,9 +208,13 @@ defmodule PoliankaWeb.SessionLive.Pending do
         else: pend ++ [Map.put_new(item, :vis_n, socket.assigns[:vis_n] || 0)]
 
     socket = assign(socket, pending: pend)
+
     case Enum.find(pend, &(&1.idem == item.idem)) do
-      %{text: t} = p when is_binary(t) and t != "" -> stream_insert(socket, :entries, Model.pend_row(p), limit: -@max_dom)
-      _ -> socket
+      %{text: t} = p when is_binary(t) and t != "" ->
+        stream_insert(socket, :entries, Model.pend_row(p), limit: -@max_dom)
+
+      _ ->
+        socket
     end
   end
 
@@ -197,7 +233,8 @@ defmodule PoliankaWeb.SessionLive.Pending do
 
   # the send's timer fired: re-read, and keep checking while the bubble is still on its way
   def check(socket, nid, idem) do
-    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and Model.pend_state(&1) in @in_flight)) do
+    if nid == socket.assigns.nid and
+         Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and Model.pend_state(&1) in @in_flight)) do
       socket = socket |> Transcript.load_latest() |> load_cmds()
       recheck(socket, nid, idem, Enum.find(socket.assigns.pending, &(&1.idem == idem)))
     else

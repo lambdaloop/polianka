@@ -12,15 +12,31 @@ defmodule PoliankaWeb.Actions.Extra do
     t = Read.timeout(opts)
 
     with {:ok, rows} <- Read.table(tid, "sessions", opts) do
-      todo = Enum.filter(rows, &(&1["status"] == "complete" and &1["is_root"] not in [true, 1] and &1["archived_at"] in [nil, ""]))
+      todo =
+        Enum.filter(
+          rows,
+          &(&1["status"] == "complete" and &1["is_root"] not in [true, 1] and &1["archived_at"] in [nil, ""])
+        )
 
       evs =
         for s <- todo do
-          %{"type" => "session.archived", "node" => s["id"], "takeaway" => "session #{s["name"] || s["id"]} archived",
-            "payload" => %{"node" => s["id"], "topic" => tid, "actor" => "human", "via" => "web", "bulk" => true}}
+          %{
+            "type" => "session.archived",
+            "node" => s["id"],
+            "takeaway" => "session #{s["name"] || s["id"]} archived",
+            "payload" => %{"node" => s["id"], "topic" => tid, "actor" => "human", "via" => "web", "bulk" => true}
+          }
         end
 
-      res = if evs == [], do: {:ok, []}, else: (try do Topic.append(tid, evs, t) catch :exit, e -> {:error, e} end)
+      res =
+        if evs == [],
+          do: {:ok, []},
+          else:
+            (try do
+               Topic.append(tid, evs, t)
+             catch
+               :exit, e -> {:error, e}
+             end)
 
       case res do
         {:ok, _} -> {:ok, %{"topic" => tid, "archived" => Enum.map(todo, & &1["id"])}}

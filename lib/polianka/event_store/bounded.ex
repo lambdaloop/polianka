@@ -20,10 +20,13 @@ defmodule Polianka.EventStore.Bounded do
   @doc false
   def timed(msg, t0) do
     us = System.monotonic_time(:microsecond) - t0
-    sql = case msg do
-      {:q, sql, _} -> String.slice(sql, 0, 80)
-      _ -> nil
-    end
+
+    sql =
+      case msg do
+        {:q, sql, _} -> String.slice(sql, 0, 80)
+        _ -> nil
+      end
+
     :telemetry.execute([:polianka, :store, :request], %{us: us}, %{req: req_kind(msg), sql: sql})
   end
 
@@ -70,6 +73,7 @@ defmodule Polianka.EventStore.Bounded do
   defp interrupted({:error, e} = err, sql, budget) do
     if is_binary(e) and String.contains?(e, "interrupt") do
       :telemetry.execute([:polianka, :store, :read_interrupted], %{budget_ms: budget}, %{sql: String.slice(sql, 0, 120)})
+
       Logger.warning("store read interrupted after #{budget} ms: #{String.slice(sql, 0, 120)}")
       {:error, :timeout}
     else

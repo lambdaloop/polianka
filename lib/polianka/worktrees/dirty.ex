@@ -15,7 +15,7 @@ defmodule Polianka.Worktrees.Dirty do
 
   defmodule State do
     @moduledoc false
-    defstruct [running: %{}]
+    defstruct running: %{}
   end
 
   alias Polianka.Worktrees.Git

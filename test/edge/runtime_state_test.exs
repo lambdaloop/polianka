@@ -20,11 +20,16 @@ defmodule Polianka.Edge.TopicEdge.StateTest do
 
   test "the old single-process Runtime state (vsn 7) maps onto the node's processes" do
     old = %{
-      vsn: 7, o: [], db: nil, tasks: %{},
+      vsn: 7,
+      o: [],
+      db: nil,
+      tasks: %{},
       sessions: %{"s1" => %{"id" => "s1", "topic" => "t1"}},
       autonomy: %{"topics" => %{"t1" => "auto"}},
-      roots: %{"t1" => self()}, hosts: %{"t2" => self()},
-      mgr_relaunch: %{"t1" => %{"n" => 1}}, topic_settings: %{"t2" => %{"x" => 1}}
+      roots: %{"t1" => self()},
+      hosts: %{"t2" => self()},
+      mgr_relaunch: %{"t1" => %{"n" => 1}},
+      topic_settings: %{"t2" => %{"x" => 1}}
     }
 
     m = Polianka.Edge.Node.migrate_old_state(old)

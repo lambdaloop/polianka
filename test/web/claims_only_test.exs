@@ -4,8 +4,33 @@ defmodule PoliankaWeb.ClaimsOnlyTest do
 
   defp it(id, o \\ []) do
     Map.merge(
-      %{id: id, kind: "post", level: "fyi", at: "2026-11-21T10:00:00Z", takeaway: "t #{id}", text: nil, figures: [], tables: [], files: 0, docs: [], key: false, status: nil,
-        cl: %{title: "t #{id}", summary: nil, full: nil, method: nil, limitations: [], ruled_out: [], label: nil, state: "current", reason: nil, v: 1, versions: []}},
+      %{
+        id: id,
+        kind: "post",
+        level: "fyi",
+        at: "2026-11-21T10:00:00Z",
+        takeaway: "t #{id}",
+        text: nil,
+        figures: [],
+        tables: [],
+        files: 0,
+        docs: [],
+        key: false,
+        status: nil,
+        cl: %{
+          title: "t #{id}",
+          summary: nil,
+          full: nil,
+          method: nil,
+          limitations: [],
+          ruled_out: [],
+          label: nil,
+          state: "current",
+          reason: nil,
+          v: 1,
+          versions: []
+        }
+      },
       Map.new(o)
     )
   end
@@ -24,13 +49,25 @@ defmodule PoliankaWeb.ClaimsOnlyTest do
 
     {cl, notes, rest} = Model.classify(items, [])
     assert Enum.map(cl, & &1.id) == ~w(fig tab file)
-    assert Enum.map(notes, &{&1.id, &1.kind}) == [{"txt", "note"}, {"dep", "update"}, {"hot", "update"}, {"plan", "note"}]
+
+    assert Enum.map(notes, &{&1.id, &1.kind}) == [
+             {"txt", "note"},
+             {"dep", "update"},
+             {"hot", "update"},
+             {"plan", "note"}
+           ]
+
     assert Enum.map(rest, & &1.id) == ["rep"]
     assert Enum.all?(cl, &(&1.cl.from_post and &1.key == false))
   end
 
   test "a result cited by the answer is a claim without evidence and is marked key; a rejected one is ruled out" do
-    items = [it("r1", kind: "result", takeaway: "cited"), it("r2", kind: "result", figures: [%{}], status: "rejected"), it("r3", kind: "result")]
+    items = [
+      it("r1", kind: "result", takeaway: "cited"),
+      it("r2", kind: "result", figures: [%{}], status: "rejected"),
+      it("r3", kind: "result")
+    ]
+
     {cl, notes, _} = Model.classify(items, ["r1"])
     assert Enum.map(cl, &{&1.id, &1.key}) == [{"r1", true}, {"r2", false}]
     assert %{state: "ruled_out", reason: "retracted"} = Enum.find(cl, &(&1.id == "r2")).cl

@@ -48,7 +48,12 @@ defmodule Polianka.Core.Indexes do
 
     :ets.delete(@sessions, :ready)
     opts = if is_list(opts), do: opts, else: []
-    state = %State{store: Keyword.get(opts, :store, Polianka.Topic.store_name()), rebuild: Keyword.get(opts, :rebuild, true)}
+
+    state = %State{
+      store: Keyword.get(opts, :store, Polianka.Topic.store_name()),
+      rebuild: Keyword.get(opts, :rebuild, true)
+    }
+
     {:ok, state, {:continue, :rebuild}}
   end
 
@@ -83,7 +88,9 @@ defmodule Polianka.Core.Indexes do
   """
   def rebuild(store, after_rowid \\ 0, n \\ 0) do
     marks = Enum.map_join(1..length(@types), ",", &"?#{&1 + 2}")
-    sql = "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 AND type IN (#{marks}) ORDER BY rowid LIMIT ?2"
+
+    sql =
+      "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 AND type IN (#{marks}) ORDER BY rowid LIMIT ?2"
 
     case retry(fn -> Polianka.EventStore.Reader.q(store, sql, [after_rowid, @page | @types], 10_000) end, @retries) do
       {:ok, []} ->
@@ -106,11 +113,17 @@ defmodule Polianka.Core.Indexes do
 
   defp retry(fun, [wait | rest]) do
     case fun.() do
-      {:ok, _} = ok -> ok
-      _ -> Process.sleep(wait); retry(fun, rest)
+      {:ok, _} = ok ->
+        ok
+
+      _ ->
+        Process.sleep(wait)
+        retry(fun, rest)
     end
   catch
-    :exit, _ -> Process.sleep(wait); retry(fun, rest)
+    :exit, _ ->
+      Process.sleep(wait)
+      retry(fun, rest)
   end
 
   defp retry(fun, []), do: fun.()
@@ -125,8 +138,14 @@ defmodule Polianka.Core.Indexes do
 
   defp lookup(tab, key) do
     case :ets.whereis(tab) do
-      :undefined -> nil
-      _ -> case :ets.lookup(tab, key) do [{_, t}] -> t; _ -> nil end
+      :undefined ->
+        nil
+
+      _ ->
+        case :ets.lookup(tab, key) do
+          [{_, t}] -> t
+          _ -> nil
+        end
     end
   rescue
     ArgumentError -> nil

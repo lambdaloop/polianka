@@ -58,7 +58,9 @@ defmodule Polianka.Persist.Db do
   def snapshot(dest, name \\ __MODULE__), do: call(name, {:snapshot, dest})
 
   defp call(name, msg) do
-    if GenServer.whereis(name), do: GenServer.call(name, msg, Polianka.Config.get(:singleton_call_ms)), else: {:error, :not_running}
+    if GenServer.whereis(name),
+      do: GenServer.call(name, msg, Polianka.Config.get(:singleton_call_ms)),
+      else: {:error, :not_running}
   end
 
   @impl true
@@ -67,7 +69,12 @@ defmodule Polianka.Persist.Db do
     path = Keyword.fetch!(opts, :path)
     File.mkdir_p!(Path.dirname(path))
     {:ok, db} = Sqlite3.open(path)
-    Enum.each(["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA locking_mode=EXCLUSIVE"], &Sql.exec!(db, &1))
+
+    Enum.each(
+      ["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA locking_mode=EXCLUSIVE"],
+      &Sql.exec!(db, &1)
+    )
+
     {:ok, %State{db: db}}
   end
 
@@ -80,9 +87,15 @@ defmodule Polianka.Persist.Db do
 
   def handle_call({:get, kind, key}, _from, st) do
     case st.pending do
-      %{{^kind, ^key} => {v, body}} -> {:reply, {:ok, {v, body}}, st}
-      %{{^kind, ^key} => :deleted} -> {:reply, :none, st}
-      _ -> {r, st} = read(st, kind, key); {:reply, r, st}
+      %{{^kind, ^key} => {v, body}} ->
+        {:reply, {:ok, {v, body}}, st}
+
+      %{{^kind, ^key} => :deleted} ->
+        {:reply, :none, st}
+
+      _ ->
+        {r, st} = read(st, kind, key)
+        {:reply, r, st}
     end
   end
 
@@ -95,7 +108,11 @@ defmodule Polianka.Persist.Db do
   def handle_call({:list, kind}, _from, st) do
     st = flush_now(st)
     st = ensure(st, kind)
-    r = with {:ok, rows} <- Sql.all(st.db, "SELECT key FROM #{table(kind)} ORDER BY key"), do: {:ok, Enum.map(rows, fn [k] -> k end)}
+
+    r =
+      with {:ok, rows} <- Sql.all(st.db, "SELECT key FROM #{table(kind)} ORDER BY key"),
+           do: {:ok, Enum.map(rows, fn [k] -> k end)}
+
     {:reply, r, st}
   end
 
@@ -147,7 +164,13 @@ defmodule Polianka.Persist.Db do
         Sql.exec!(st.db, "BEGIN IMMEDIATE")
 
         for {kind, key, v, body} <- rows do
-          {:ok, _} = Sql.all(st.db, "INSERT OR REPLACE INTO #{table(kind)}(key, v, body, updated_ms) VALUES (?1, ?2, ?3, ?4)", [key, v, {:blob, body}, now])
+          {:ok, _} =
+            Sql.all(st.db, "INSERT OR REPLACE INTO #{table(kind)}(key, v, body, updated_ms) VALUES (?1, ?2, ?3, ?4)", [
+              key,
+              v,
+              {:blob, body},
+              now
+            ])
         end
 
         Sql.exec!(st.db, "COMMIT")
@@ -177,7 +200,11 @@ defmodule Polianka.Persist.Db do
     if MapSet.member?(st.tables, kind) do
       st
     else
-      Sql.exec!(st.db, "CREATE TABLE IF NOT EXISTS #{table(kind)} (key TEXT PRIMARY KEY, v INTEGER NOT NULL, body BLOB NOT NULL, updated_ms INTEGER NOT NULL)")
+      Sql.exec!(
+        st.db,
+        "CREATE TABLE IF NOT EXISTS #{table(kind)} (key TEXT PRIMARY KEY, v INTEGER NOT NULL, body BLOB NOT NULL, updated_ms INTEGER NOT NULL)"
+      )
+
       %{st | tables: MapSet.put(st.tables, kind)}
     end
   end

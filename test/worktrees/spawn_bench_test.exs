@@ -35,13 +35,18 @@ defmodule Polianka.Worktrees.SpawnBenchTest do
   end
 
   test "spawn from a ready spare on NFS", %{clone: clone, run: run} do
-    {:ok, _} = Worktrees.ensure_repo(clone, spares: 2, cap: 3, poll_ms: 0, main: "master", pool_dir: Path.join(run, "pool"))
+    {:ok, _} =
+      Worktrees.ensure_repo(clone, spares: 2, cap: 3, poll_ms: 0, main: "master", pool_dir: Path.join(run, "pool"))
+
     {fill_us, _} = :timer.tc(fn -> wait_ready(clone, 2, 4800) end)
 
     times =
       for i <- 1..String.to_integer(System.get_env("PE_BENCH_N", "6")) do
         if i > 1, do: wait_ready(clone, 1, 4800)
-        {us, res} = :timer.tc(fn -> Worktrees.spawn(clone, Path.join(run, "w#{i}"), "bench/#{Path.basename(run)}/#{i}") end)
+
+        {us, res} =
+          :timer.tc(fn -> Worktrees.spawn(clone, Path.join(run, "w#{i}"), "bench/#{Path.basename(run)}/#{i}") end)
+
         assert {:ok, %{from_spare: true, path: p}} = res
         assert File.exists?(Path.join(p, "Cargo.toml"))
         us
@@ -49,7 +54,11 @@ defmodule Polianka.Worktrees.SpawnBenchTest do
 
     ms = Enum.map(times, &div(&1, 1000))
     p50 = Enum.at(Enum.sort(ms), div(length(ms), 2))
-    IO.puts("\n[bench] spare fill (2 spares) #{div(fill_us, 1000)} ms, spawns #{inspect(ms)} ms, p50 #{p50} ms, max #{Enum.max(ms)} ms")
+
+    IO.puts(
+      "\n[bench] spare fill (2 spares) #{div(fill_us, 1000)} ms, spawns #{inspect(ms)} ms, p50 #{p50} ms, max #{Enum.max(ms)} ms"
+    )
+
     assert Enum.all?(times, &(&1 < 2_000_000))
   end
 

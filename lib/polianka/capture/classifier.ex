@@ -34,18 +34,30 @@ defmodule Polianka.Capture.Classifier do
         head = binary_part(template, 0, cut)
         tail = binary_part(template, cut, byte_size(template) - cut)
 
-        system = String.trim_trailing(head) <> "\n\n" <> Untrusted.rule() <> " Lili's MESSAGE is not wrapped and is the only text to classify."
+        system =
+          String.trim_trailing(head) <>
+            "\n\n" <> Untrusted.rule() <> " Lili's MESSAGE is not wrapped and is the only text to classify."
+
         ents = Enum.take(inp[:entries] || [], inp[:max_entries] || 80)
         human = for e <- ents, e[:human], do: "#{e.id}★: #{one_line(e.text)}"
         agent = for e <- ents, !e[:human], do: "#{e.id}: #{one_line(e.text)}"
 
         entries =
-          [Enum.join(human, "\n") |> nonempty("(none from Lili)"),
-           if(agent != [], do: Untrusted.wrap(Enum.join(agent, "\n"), source: "ledger", note: "entries written by agents", max: 8000), else: "")]
+          [
+            Enum.join(human, "\n") |> nonempty("(none from Lili)"),
+            if(agent != [],
+              do:
+                Untrusted.wrap(Enum.join(agent, "\n"), source: "ledger", note: "entries written by agents", max: 8000),
+              else: ""
+            )
+          ]
           |> Enum.reject(&(&1 == ""))
           |> Enum.join("\n")
 
-        context = if inp[:context] not in [nil, ""], do: Untrusted.wrap(inp[:context], source: "agent", note: "last agent message", max: 2000), else: "(none)"
+        context =
+          if inp[:context] not in [nil, ""],
+            do: Untrusted.wrap(inp[:context], source: "agent", note: "last agent message", max: 2000),
+            else: "(none)"
 
         user =
           tail
@@ -54,14 +66,20 @@ defmodule Polianka.Capture.Classifier do
           |> sub(~r/\{\{\s*message\s*\}\}/, String.trim(inp[:message] || ""))
           |> String.trim_trailing()
 
-        %{system: system, user: user, prompt_hash: "sha256:" <> Base.encode16(:crypto.hash(:sha256, template), case: :lower)}
+        %{
+          system: system,
+          user: user,
+          prompt_hash: "sha256:" <> Base.encode16(:crypto.hash(:sha256, template), case: :lower)
+        }
     end
   end
 
   defp sub(s, re, val), do: Regex.replace(re, s, fn _ -> val end, global: false)
   defp nonempty("", d), do: d
   defp nonempty(s, _), do: s
-  defp one_line(s), do: (s || "") |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 300)
+
+  defp one_line(s),
+    do: (s || "") |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, 300)
 
   @secret ~r/\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10,}|[A-Za-z0-9_\-]{32,})\b/
 
@@ -127,7 +145,11 @@ defmodule Polianka.Capture.Classifier do
     {t1, c1} = redact_secrets(it["text"] |> str() |> String.trim() |> String.slice(0, 300))
     {t2, c2} = redact_secrets(it["verbatim"] |> str() |> String.trim() |> String.slice(0, 600))
 
-    dup = case it["duplicate_of"] do d when is_binary(d) and d not in ["", "null"] -> d; _ -> nil end
+    dup =
+      case it["duplicate_of"] do
+        d when is_binary(d) and d not in ["", "null"] -> d
+        _ -> nil
+      end
 
     {dup, es} =
       if dup && !String.starts_with?(dup, "builtin:") && !MapSet.member?(ids, dup),
@@ -139,8 +161,16 @@ defmodule Polianka.Capture.Classifier do
     if kind == "policy" and policy == nil do
       {:drop, es ++ ["item #{i}: policy item without a valid policy"]}
     else
-      x = %{kind: kind, text: t1, verbatim: t2, policy: policy, scope: if(it["scope"] == "session", do: "session", else: "topic"),
-            duplicate_of: dup, confidence: conf}
+      x = %{
+        kind: kind,
+        text: t1,
+        verbatim: t2,
+        policy: policy,
+        scope: if(it["scope"] == "session", do: "session", else: "topic"),
+        duplicate_of: dup,
+        confidence: conf
+      }
+
       x = if c1 or c2, do: Map.put(x, :redacted, true), else: x
       x = if kind == "write_root_suggestion", do: Map.put(x, :paths, suggested_paths(it, policy)), else: x
 
@@ -157,16 +187,30 @@ defmodule Polianka.Capture.Classifier do
   defp policy(p, i, es) when is_map(p) do
     effect = if p["effect"] in @effects, do: p["effect"]
     cls = if p["class"] in @classes, do: p["class"], else: "command"
-    cmd = case p["cmd_regex"] do s when is_binary(s) and s != "" -> s; _ -> nil end
+
+    cmd =
+      case p["cmd_regex"] do
+        s when is_binary(s) and s != "" -> s
+        _ -> nil
+      end
 
     {cmd, es} =
-      if cmd && match?({:error, _}, Regex.compile(cmd)), do: {nil, es ++ ["item #{i}: invalid cmd_regex"]}, else: {cmd, es}
+      if cmd && match?({:error, _}, Regex.compile(cmd)),
+        do: {nil, es ++ ["item #{i}: invalid cmd_regex"]},
+        else: {cmd, es}
 
     s_or_nil = fn v -> if is_binary(v) and v != "", do: v end
 
     if effect,
-      do: {%{effect: effect, sticky: p["sticky"] not in [nil, false, 0, ""], class: cls, cmd_regex: cmd,
-             path_glob: s_or_nil.(p["path_glob"]), expires: s_or_nil.(p["expires"])}, es},
+      do:
+        {%{
+           effect: effect,
+           sticky: p["sticky"] not in [nil, false, 0, ""],
+           class: cls,
+           cmd_regex: cmd,
+           path_glob: s_or_nil.(p["path_glob"]),
+           expires: s_or_nil.(p["expires"])
+         }, es},
       else: {nil, es ++ ["item #{i}: bad policy.effect"]}
   end
 
@@ -176,12 +220,14 @@ defmodule Polianka.Capture.Classifier do
   defp num(true), do: 1
   defp num(false), do: 0
   defp num(nil), do: 0
+
   defp num(s) when is_binary(s) do
     case Float.parse(String.trim(s)) do
       {f, ""} -> f
       _ -> if String.trim(s) == "", do: 0, else: nil
     end
   end
+
   defp num(_), do: nil
 
   @doc "03 §7.2 per-item rules: `[%{item, action, reason, enforce?}]`."
@@ -191,23 +237,45 @@ defmodule Polianka.Capture.Classifier do
 
       cond do
         it.kind == "none" ->
-          %{item: it, action: :log, reason: if(it.duplicate_of && String.starts_with?(it.duplicate_of, "builtin:"), do: "restates #{it.duplicate_of}", else: "kind none")}
+          %{
+            item: it,
+            action: :log,
+            reason:
+              if(it.duplicate_of && String.starts_with?(it.duplicate_of, "builtin:"),
+                do: "restates #{it.duplicate_of}",
+                else: "kind none"
+              )
+          }
 
         it.kind == "grant_suggestion" or (it.policy && it.policy.effect == "allow" && it.policy.class in @d12) ->
           %{item: it, action: if(c >= 0.5, do: :grant_fyi, else: :log), reason: "grants are created only by Lili"}
 
         it.kind == "write_root_suggestion" ->
-          %{item: it, action: if(c >= 0.5, do: :write_root_fyi, else: :log), reason: "write roots are created only by Lili"}
+          %{
+            item: it,
+            action: if(c >= 0.5, do: :write_root_fyi, else: :log),
+            reason: "write roots are created only by Lili"
+          }
 
-        c < 0.5 -> %{item: it, action: :log, reason: "confidence #{c} < 0.5"}
-        it.duplicate_of -> %{item: it, action: :reaffirm, reason: "restates #{it.duplicate_of}"}
+        c < 0.5 ->
+          %{item: it, action: :log, reason: "confidence #{c} < 0.5"}
+
+        it.duplicate_of ->
+          %{item: it, action: :reaffirm, reason: "restates #{it.duplicate_of}"}
 
         c < 0.75 or it[:redacted] ->
-          %{item: it, action: :propose, reason: if(it[:redacted], do: "contained a secret (redacted)", else: "confidence #{c} < 0.75")}
+          %{
+            item: it,
+            action: :propose,
+            reason: if(it[:redacted], do: "contained a secret (redacted)", else: "confidence #{c} < 0.75")
+          }
 
         true ->
           d = %{item: it, action: :append, reason: "confidence #{c} ≥ 0.75"}
-          if it.kind == "policy" and it.policy.effect == "deny", do: Map.put(d, :enforce, if(c >= 0.9, do: "code", else: "prompt")), else: d
+
+          if it.kind == "policy" and it.policy.effect == "deny",
+            do: Map.put(d, :enforce, if(c >= 0.9, do: "code", else: "prompt")),
+            else: d
       end
     end)
   end
@@ -219,16 +287,30 @@ defmodule Polianka.Capture.Classifier do
 
     fields =
       if p = it.policy do
-        Map.merge(fields, %{"effect" => p.effect, "sticky" => p.sticky, "expires_at" => p.expires,
+        Map.merge(fields, %{
+          "effect" => p.effect,
+          "sticky" => p.sticky,
+          "expires_at" => p.expires,
           "match" => %{"class" => p.class, "cmd_regex" => p.cmd_regex, "path_glob" => p.path_glob},
-          "enforce" => d[:enforce] || if(p.effect == "prefer", do: "prompt", else: "code")})
+          "enforce" => d[:enforce] || if(p.effect == "prefer", do: "prompt", else: "code")
+        })
       else
         fields
       end
 
-    %{"type" => it.kind, "text" => it.text,
+    %{
+      "type" => it.kind,
+      "text" => it.text,
       "scope" => if(it.scope == "session" and msg[:node], do: %{"nodes" => [msg[:node]]}),
-      "pinned" => true, "human_owned" => true, "fields" => fields,
-      "capture" => %{"confidence" => it.confidence, "msg_ref" => msg[:msg_ref], "via" => msg[:via], "prompt_hash" => msg[:prompt_hash]}}
+      "pinned" => true,
+      "human_owned" => true,
+      "fields" => fields,
+      "capture" => %{
+        "confidence" => it.confidence,
+        "msg_ref" => msg[:msg_ref],
+        "via" => msg[:via],
+        "prompt_hash" => msg[:prompt_hash]
+      }
+    }
   end
 end

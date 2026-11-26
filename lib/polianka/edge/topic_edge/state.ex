@@ -12,6 +12,7 @@ defmodule Polianka.Edge.TopicEdge.State do
   read and update their own keys on every event, and a nested layout would add a copy per update without
   hiding anything.
   """
+
   # credo:disable-for-this-file Credo.Check.Warning.StructFieldAmount
 
   @enforce_keys [:o]
@@ -61,5 +62,7 @@ defmodule Polianka.Edge.TopicEdge.State do
 
   @doc "The current struct from any older state: unknown (retired) keys are dropped, missing ones take the default."
   def migrate(%__MODULE__{vsn: @current} = st), do: st
-  def migrate(%{} = st), do: struct(__MODULE__, st |> then(&if(is_struct(&1), do: Map.from_struct(&1), else: &1)) |> Map.put(:vsn, @current))
+
+  def migrate(%{} = st),
+    do: struct(__MODULE__, st |> then(&if(is_struct(&1), do: Map.from_struct(&1), else: &1)) |> Map.put(:vsn, @current))
 end

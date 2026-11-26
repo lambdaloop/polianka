@@ -60,18 +60,26 @@ defmodule Polianka.Jcode.Conn do
   """
   def handshake(opts) do
     deadline = opts[:deadline] || now() + 10_000
+
     with {:ok, sock} <- connect(opts[:socket], deadline) do
       case do_handshake(sock, opts, deadline) do
-        {:ok, info} -> {:ok, info.sock, Map.delete(info, :sock)}
-        err -> :gen_tcp.close(sock); err
+        {:ok, info} ->
+          {:ok, info.sock, Map.delete(info, :sock)}
+
+        err ->
+          :gen_tcp.close(sock)
+          err
       end
     end
   end
 
   defp connect(path, deadline) do
-    :gen_tcp.connect({:local, path}, 0,
+    :gen_tcp.connect(
+      {:local, path},
+      0,
       [:binary, active: false, packet: :raw, send_timeout: @send_timeout_ms, send_timeout_close: true],
-      left(deadline))
+      left(deadline)
+    )
   end
 
   defp do_handshake(sock, opts, deadline) do
@@ -79,6 +87,7 @@ defmodule Polianka.Jcode.Conn do
     # One hello with our own name: it asks for the v2 caps and an explicit lifetime. A daemon that
     # ignores caps_wanted is on the legacy branch (no msg_ids): owner token only with both old caps.
     hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(@grace_ms))
+
     with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
       {reattach, _lifetime} = Hello.reattach(ok, reattach_caps())
       finish(w, ok, ok["capabilities"] || [], reattach, opts)
@@ -123,38 +132,65 @@ defmodule Polianka.Jcode.Conn do
 
   defp do_finish(w, ok, caps, reattach, opts) do
     attach = if opts[:jsid], do: Hello.attach(opts[:jsid], opts[:resume_after], Hello.granted(ok)), else: create(opts)
+
     case sync(w, attach) do
       {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
         tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
         tools = Hello.with_timeouts(tools, Hello.granted(ok), caps)
+
         case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
-          {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
+          {:ok, %{"ev" => "ok"}, w} ->
+            {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
+
           # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
           # a token owner whose config is identical, so take the overlay back with the
           # config sent last time and apply the new one after turn_done.
-          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} -> busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts)
-          {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:configure_tools, ev["message"]}}
-          {:ok, ev, _} -> {:error, {:configure_tools, ev}}
-          err -> err
+          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} ->
+            busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts)
+
+          {:ok, %{"ev" => "error"} = ev, _} ->
+            {:error, {:configure_tools, ev["message"]}}
+
+          {:ok, ev, _} ->
+            {:error, {:configure_tools, ev}}
+
+          err ->
+            err
         end
-      {:ok, %{"ev" => "error", "code" => "unknown_session"}, _} -> {:error, :unknown_session}
-      {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:attach, ev["code"], ev["message"]}}
-      {:ok, ev, _} -> {:error, {:attach, ev}}
-      err -> err
+
+      {:ok, %{"ev" => "error", "code" => "unknown_session"}, _} ->
+        {:error, :unknown_session}
+
+      {:ok, %{"ev" => "error"} = ev, _} ->
+        {:error, {:attach, ev["code"], ev["message"]}}
+
+      {:ok, ev, _} ->
+        {:error, {:attach, ev}}
+
+      err ->
+        err
     end
   end
 
   defp busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts) do
     prev = prev_tools(opts[:prev_tools], reattach, opts[:owner_token])
+
     if prev != nil and prev != tools do
       case sync(w, %{req: "configure_tools", session_id: jsid, tools: prev}) do
         {:ok, %{"ev" => "ok"}, w} ->
-          {:ok, info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:sent_tools, prev) |> Map.put(:rebound_prev, true)}
+          {:ok,
+           info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:sent_tools, prev) |> Map.put(:rebound_prev, true)}
+
         # not bound: the server logs it and applies the new config after turn_done
         {:ok, ev, w} ->
           Logger.warning("jcode conn: busy reattach rebind of #{jsid} refused: #{inspect(ev["message"] || ev)}")
-          {:ok, info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:rebind_failed, "previous config refused: #{ev["message"] || ev["ev"]}")}
-        err -> err
+
+          {:ok,
+           info(w, ok, caps, reattach, jsid, sess, tools)
+           |> Map.put(:rebind_failed, "previous config refused: #{ev["message"] || ev["ev"]}")}
+
+        err ->
+          err
       end
     else
       # older daemon or no config on file, reattached mid-turn: reconfigure after turn_done (finding 2)
@@ -169,6 +205,7 @@ defmodule Polianka.Jcode.Conn do
   defp prev_tools(%{} = prev, true, token) when is_binary(token) do
     if is_binary(prev["owner_token"]), do: prev, else: nil
   end
+
   defp prev_tools(_, _, _), do: nil
 
   defp create(opts) do
@@ -180,6 +217,7 @@ defmodule Polianka.Jcode.Conn do
   @doc "The ToolConfiguration frame: owner fields only when the daemon supports them."
   def tool_config(tools, reattach, token) do
     tools = Map.new(tools, fn {k, v} -> {to_string(k), v} end) |> Map.drop(["owner_token", "owner_grace_ms"])
+
     if reattach and is_binary(token),
       do: Map.merge(tools, %{"owner_token" => token, "owner_grace_ms" => @grace_ms}),
       else: tools
@@ -187,9 +225,19 @@ defmodule Polianka.Jcode.Conn do
 
   defp info(w, ok, caps, reattach, jsid, sess, pending) do
     %{
-      jsid: jsid, caps: caps, granted: Hello.granted(ok), branch: Hello.branch(Hello.granted(ok)), version: ok["version"], server: ok["server"], reattach: reattach,
-      tools_pending: pending, buffer: w.buf, early: Enum.reverse(w.extra), next_id: w.id + 1,
-      attached_status: sess["status"], sock: w.sock
+      jsid: jsid,
+      caps: caps,
+      granted: Hello.granted(ok),
+      branch: Hello.branch(Hello.granted(ok)),
+      version: ok["version"],
+      server: ok["server"],
+      reattach: reattach,
+      tools_pending: pending,
+      buffer: w.buf,
+      early: Enum.reverse(w.extra),
+      next_id: w.id + 1,
+      attached_status: sess["status"],
+      sock: w.sock
     }
   end
 
@@ -198,6 +246,7 @@ defmodule Polianka.Jcode.Conn do
   defp sync(w, body) do
     id = w.id + 1
     w = %{w | id: id}
+
     case :gen_tcp.send(w.sock, encode(Map.merge(%{v: 1, id: id}, body))) do
       :ok -> recv_reply(w, id)
       {:error, e} -> {:error, {:send, e}}
@@ -212,7 +261,10 @@ defmodule Polianka.Jcode.Conn do
           {:ok, ev} -> recv_reply(%{w | buf: rest, extra: [ev | w.extra]}, id)
           _ -> recv_reply(%{w | buf: rest}, id)
         end
-      :more when byte_size(w.buf) > @max_line -> {:error, :line_too_long}
+
+      :more when byte_size(w.buf) > @max_line ->
+        {:error, :line_too_long}
+
       :more ->
         case :gen_tcp.recv(w.sock, 0, left(w.deadline)) do
           {:ok, data} -> recv_reply(%{w | buf: w.buf <> data}, id)
@@ -293,6 +345,7 @@ defmodule Polianka.Jcode.Conn do
 
   def handle_call({:req, body}, _from, st) do
     id = st.next_id
+
     case :gen_tcp.send(st.sock, encode(Map.merge(%{v: 1, id: id}, stringify(body)))) do
       :ok -> {:reply, {:ok, id}, %{st | next_id: id + 1}}
       {:error, e} -> {:stop, {:send_failed, e}, {:error, e}, st}
@@ -324,6 +377,7 @@ defmodule Polianka.Jcode.Conn do
   @impl true
   def handle_info({:tcp, s, data}, %{sock: s} = st) do
     st = st |> skip_or_append(data) |> drain()
+
     st =
       if byte_size(st.buf) > @max_line do
         # one oversized frame (a history full of images): drop that frame, keep the
@@ -334,6 +388,7 @@ defmodule Polianka.Jcode.Conn do
       else
         st
       end
+
     if not st.paused, do: :inet.setopts(s, active: :once)
     {:noreply, st}
   end
@@ -357,7 +412,9 @@ defmodule Polianka.Jcode.Conn do
 
       sk ->
         case :binary.split(data, "\n") do
-          [_] -> %{st | skip: %{sk | bytes: sk.bytes + byte_size(data)}}
+          [_] ->
+            %{st | skip: %{sk | bytes: sk.bytes + byte_size(data)}}
+
           [tail, rest] ->
             forward(st, dropped_event(sk.head, sk.bytes + byte_size(tail)))
             %{st | buf: rest, skip: nil}
@@ -368,10 +425,22 @@ defmodule Polianka.Jcode.Conn do
   @doc false
   # what the dropped frame was, from its first bytes, so a waiter can give up
   def dropped_event(head, bytes) do
-    pick = fn re -> case Regex.run(re, head) do [_, v] -> v; _ -> nil end end
+    pick = fn re ->
+      case Regex.run(re, head) do
+        [_, v] -> v
+        _ -> nil
+      end
+    end
+
     rt = pick.(~r/"reply_to":(\d+)/)
-    %{"ev" => "frame_dropped", "bytes" => bytes, "orig_ev" => pick.(~r/"ev":"([a-z_]+)"/),
-      "reply_to" => rt && String.to_integer(rt), "call_id" => pick.(~r/"call_id":"([^"\\]+)"/)}
+
+    %{
+      "ev" => "frame_dropped",
+      "bytes" => bytes,
+      "orig_ev" => pick.(~r/"ev":"([a-z_]+)"/),
+      "reply_to" => rt && String.to_integer(rt),
+      "call_id" => pick.(~r/"call_id":"([^"\\]+)"/)
+    }
   end
 
   # the owner gets a `%JcodeFrame{}`; a frame the parser refuses is counted and dropped
@@ -389,10 +458,14 @@ defmodule Polianka.Jcode.Conn do
           {:ok, ev} when is_map(ev) ->
             forward(st, ev)
 
-          _ -> Logger.warning("jcode conn: undecodable frame (#{byte_size(line)} bytes)")
+          _ ->
+            Logger.warning("jcode conn: undecodable frame (#{byte_size(line)} bytes)")
         end
+
         drain(%{st | buf: rest, frames: st.frames + 1})
-      :more -> st
+
+      :more ->
+        st
     end
   end
 

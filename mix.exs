@@ -10,7 +10,11 @@ defmodule Polianka.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       # standalone scripts under test/ (run by hand), not test files
-      test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs"), &String.contains?(&1, "/support/"), &String.ends_with?(&1, "/boot/cold_start.exs")],
+      test_ignore_filters: [
+        &String.ends_with?(&1, "/boot_trace.exs"),
+        &String.contains?(&1, "/support/"),
+        &String.ends_with?(&1, "/boot/cold_start.exs")
+      ],
       aliases: [
         test: &test_alias/1,
         lint: &lint_alias/1,
@@ -55,8 +59,7 @@ defmodule Polianka.MixProject do
     else
       runner = Path.expand("scripts/test_partitioned.sh", __DIR__)
 
-      case System.cmd(runner, [Integer.to_string(beams) | args],
-             into: IO.stream(), stderr_to_stdout: true) do
+      case System.cmd(runner, [Integer.to_string(beams) | args], into: IO.stream(), stderr_to_stdout: true) do
         {_, 0} -> :ok
         {_, status} -> Mix.raise("partitioned test run failed with exit #{status}")
       end
@@ -93,7 +96,12 @@ defmodule Polianka.MixProject do
   # the 30 formerly untested behaviours and the live-pid upgrade tests, in one BEAM
   defp safety_alias(args) do
     Mix.Task.run("polianka.state_shapes", ["--check"])
-    Mix.Task.run("test", ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++ args)
+
+    Mix.Task.run(
+      "test",
+      ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++
+        args
+    )
   end
 
   # spec 04/00: every stored event and ledger entry of a scrubbed core.db copy goes through today's boundary

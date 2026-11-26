@@ -100,7 +100,9 @@ defmodule Polianka.Topic.CommandLog do
         {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
 
         case put_pull_result(st, c, f) do
-          :ok -> {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+          :ok ->
+            {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+
           e ->
             Logger.error("topic #{st.topic}: transcript pull not stored: #{inspect(e)}")
             {:noreply, finish(st, c, "failed", "store_unavailable", nil, nil)}
@@ -111,8 +113,11 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
-  defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args},
-         %{"ok" => true, "data" => %{"entries" => entries}}) when is_list(entries) do
+  defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args}, %{
+         "ok" => true,
+         "data" => %{"entries" => entries}
+       })
+       when is_list(entries) do
     since = if args["entry"], do: nil, else: args["since"] || :start
     put_transcript(st, node, entries, since)
   end
@@ -145,16 +150,31 @@ defmodule Polianka.Topic.CommandLog do
   # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
   def send_native(st, c) do
     edge = st.native
-    sender = Polianka.Config.get(:test_native_command_sender) || &Native.command/3
-    frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
+    sender = Polianka.Config.get(:test_native_command_sender) || (&Native.command/3)
+
+    frame = %{
+      "op" => c["op"],
+      "node" => c["node"],
+      "topic" => st.topic,
+      "args" => c["args"],
+      "actor" => c["actor"],
+      "cmd_id" => c["id"]
+    }
+
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
     frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
     send = fn -> sender.(edge, c["id"], frame) end
     me = self()
 
     case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
-      :ok -> :ok
-      other -> GenServer.cast(me, {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}})
+      :ok ->
+        :ok
+
+      other ->
+        GenServer.cast(
+          me,
+          {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}}
+        )
     end
   end
 
@@ -173,18 +193,29 @@ defmodule Polianka.Topic.CommandLog do
   defp record_created(st, c) do
     Parity.arm()
 
-    case Write.do_append(st, [Write.build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")]) do
+    case Write.do_append(st, [
+           Write.build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")
+         ]) do
       {:ok, _, st} -> {:ok, st}
       {:error, e, _st} -> {:error, e}
     end
   end
 
   defp finish(st, c, status, err, detail, data) do
-    done = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => Write.now_iso()})
+    done =
+      Map.merge(c, %{
+        "status" => status,
+        "error" => err,
+        "detail" => detail,
+        "data" => data,
+        "done_at" => Write.now_iso()
+      })
+
     finish_persist(st, done)
   end
 
-  defp cmd_result(done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
+  defp cmd_result(done),
+    do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
 
   def finish_persist(st, done) do
     ev = Write.build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")

@@ -28,7 +28,8 @@ defmodule Polianka.Access.ReplayParityTest do
     mismatches =
       for m <- ms,
           declared = declared_writes(m["acc"], run) |> Enum.map(&norm(&1, run)),
-          inp = Session.input(id: m["id"], access: m["acc"], cwd: run, repo: run, run: run, role: "root", landlock: false),
+          inp =
+            Session.input(id: m["id"], access: m["acc"], cwd: run, repo: run, run: run, role: "root", landlock: false),
           Enum.sort(Enum.map(inp.access["write"], &norm(&1, run))) != Enum.sort(declared),
           do: {m["id"], declared, inp.access["write"]}
 

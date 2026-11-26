@@ -6,7 +6,10 @@ defmodule Polianka.NoticeTest do
   test "display is the typed notice beside the legacy text" do
     assert %{kind: "notice", summary: "x landed", source: "polianka"} = Notice.display("[polianka] x landed\nmore")
     assert Notice.display("Lili's plain prompt") == nil
-    assert %{kind: "notice"} = Server.with_display(%{req: "send_message", content: "[polianka] hi"}) |> Map.get(:display)
+
+    assert %{kind: "notice"} =
+             Server.with_display(%{req: "send_message", content: "[polianka] hi"}) |> Map.get(:display)
+
     refute Map.has_key?(Server.with_display(%{req: "send_message", content: "hello"}), :display)
   end
 
@@ -23,20 +26,29 @@ defmodule Polianka.NoticeTest do
   end
 
   test "start? is shared by server and UI" do
-    for t <- ["[polianka.mode] x", "[polianka watch guard] x", "[re: d v1] [polianka] x", "[2026-01-01T00:00:00Z] [from a] hi",
-              "[2026-01-01T00:00:00Z] ✔ w complete", "Agent w finished their work and is ready for more."] do
+    for t <- [
+          "[polianka.mode] x",
+          "[polianka watch guard] x",
+          "[re: d v1] [polianka] x",
+          "[2026-01-01T00:00:00Z] [from a] hi",
+          "[2026-01-01T00:00:00Z] ✔ w complete",
+          "Agent w finished their work and is ready for more."
+        ] do
       assert Notice.start?(t), t
       assert Polianka.Session.Server.harness_row?(t), t
     end
+
     refute Notice.start?("fix the [polianka] bug please")
     refute Polianka.Session.Server.harness_row?("hello there")
   end
 
   test "compact makes one paragraph; notes_prefix uses it" do
     assert Notice.compact("[polianka] a\n\n  \nb\n") == "[polianka] a\nb"
+
     assert Polianka.Edge.Runtime.notes_prefix([%{"text" => "[polianka] a\n\nb"}, %{"text" => "[polianka.x] c"}]) ==
              "[polianka] a\nb\n\n[polianka.x] c"
   end
+
   @agent "Agent w1 finished their work and is ready for more.\n\nLane plan:\n- [completed] fix x\n\nFinal response:\nDone, sha abc123."
   @swarm "🐝 **Swarm await finished**\n\nAwait satisfied: all 2 members ready.\n\n- w1: ready\n- w2: ready"
   @bg "**Background task** `0912ab` · cargo test · ✓ completed · exit 0\n\nlast lines:\nok"

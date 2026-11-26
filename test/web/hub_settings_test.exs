@@ -19,7 +19,14 @@ defmodule PoliankaWeb.HubSettingsTest do
 
   test "concurrent saves of different keys all survive" do
     1..40
-    |> Enum.map(fn i -> Task.async(fn -> HubSettings.update("k#{i}", nil, fn _ -> Process.sleep(2); i end) end) end)
+    |> Enum.map(fn i ->
+      Task.async(fn ->
+        HubSettings.update("k#{i}", nil, fn _ ->
+          Process.sleep(2)
+          i
+        end)
+      end)
+    end)
     |> Enum.each(&Task.await(&1, 30_000))
 
     m = HubSettings.all()

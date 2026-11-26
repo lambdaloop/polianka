@@ -23,8 +23,11 @@ defmodule Mix.Tasks.Polianka.ImportPi do
     File.mkdir_p!(home)
 
     case Polianka.Pi.Switch.prepare_jcode_root(home, Path.expand(folder), topic) do
-      {:ok, %{seeded: nil, imported: 0}} -> Mix.shell().info("nothing to import for #{topic} in #{folder} (home #{home})")
-      {:ok, %{seeded: n, imported: i}} -> Mix.shell().info("imported pi topic #{topic}: seeded #{inspect(n)} messages, #{i} new (home #{home})")
+      {:ok, %{seeded: nil, imported: 0}} ->
+        Mix.shell().info("nothing to import for #{topic} in #{folder} (home #{home})")
+
+      {:ok, %{seeded: n, imported: i}} ->
+        Mix.shell().info("imported pi topic #{topic}: seeded #{inspect(n)} messages, #{i} new (home #{home})")
     end
   end
 end

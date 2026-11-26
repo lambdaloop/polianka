@@ -14,14 +14,34 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   # TS get_state / get_session_stats / get_messages, from the session's info and jcode history
   def sync_rpc_result(%{"type" => "get_state"}, _req, ctx) do
     i = info_of(ctx)
-    ok(%{"model" => i[:model], "provider" => i[:provider], "thinkingLevel" => i[:thinking] || i[:effort], "isStreaming" => i[:status] == :working,
-      "status" => i[:status] && to_string(i[:status]), "sessionId" => ctx[:sid] || i[:id], "pendingMessageCount" => (case i[:follow_ups] do n when is_integer(n) -> n; l -> length(List.wrap(l)) end),
-      "messageCount" => i[:turns] || 0})
+
+    ok(%{
+      "model" => i[:model],
+      "provider" => i[:provider],
+      "thinkingLevel" => i[:thinking] || i[:effort],
+      "isStreaming" => i[:status] == :working,
+      "status" => i[:status] && to_string(i[:status]),
+      "sessionId" => ctx[:sid] || i[:id],
+      "pendingMessageCount" =>
+        case i[:follow_ups] do
+          n when is_integer(n) -> n
+          l -> length(List.wrap(l))
+        end,
+      "messageCount" => i[:turns] || 0
+    })
   end
+
   def sync_rpc_result(%{"type" => "get_session_stats"}, _req, ctx) do
     i = info_of(ctx)
-    ok(%{"cost" => i[:cost], "contextUsage" => i[:context] || i[:context_usage], "compactions" => i[:compactions] || 0, "turns" => i[:turns] || 0})
+
+    ok(%{
+      "cost" => i[:cost],
+      "contextUsage" => i[:context] || i[:context_usage],
+      "compactions" => i[:compactions] || 0,
+      "turns" => i[:turns] || 0
+    })
   end
+
   def sync_rpc_result(%{"type" => "get_messages"}, req, _ctx) do
     case req.(%{req: "get_history"}) do
       {:ok, %{"messages" => ms}} -> ok(%{"messages" => ms})
@@ -30,20 +50,32 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
       {:error, e} -> err("get_messages: #{inspect(e)}")
     end
   end
+
   def sync_rpc_result(r, req, ctx), do: sync_more(r, req, ctx)
 
   # clear_queue: the queued follow-ups (session server) and jcode's pending soft interrupts
   defp sync_more(%{"type" => "clear_queue"}, req, ctx) do
     clear = ctx[:clear] || fn -> {:error, :unsupported} end
-    cleared = case clear.() do {:ok, n} -> n; n when is_integer(n) -> n; _ -> nil end
+
+    cleared =
+      case clear.() do
+        {:ok, n} -> n
+        n when is_integer(n) -> n
+        _ -> nil
+      end
+
     req.(%{req: "cancel_soft_interrupts"})
     if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
   end
+
   defp sync_more(%{"type" => "get_available_models"} = r, req, _ctx),
     do: ok(%{"models" => H.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms))})
+
   defp sync_more(%{"type" => "set_thinking_level"} = r, req, ctx) do
     case level_of(r) do
-      nil -> err("set_thinking_level: no level")
+      nil ->
+        err("set_thinking_level: no level")
+
       level ->
         case pick_refusal(level, (ctx[:stored] || %{})["model"]) do
           nil -> req_thinking(req, level, %{}, ctx, "pick")
@@ -51,6 +83,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         end
     end
   end
+
   defp sync_more(%{"type" => "set_model"} = r, req, ctx) do
     case r |> model_of() |> resolve_short(req) do
       {:error, why} -> err(why)
@@ -61,22 +94,40 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   @doc false
   def set_model_on(provider, id, r, req, ctx) do
     spec = "#{provider}/#{id}"
+
     cond do
-      id in [nil, ""] -> err("set_model: no model")
-      why = H.unavailable_after_auth_refresh(req, provider, id, wait_ms: auth_wait()) -> err(why)
-      why = pick_refusal(level_of(r), spec) -> err(why)
+      id in [nil, ""] ->
+        err("set_model: no model")
+
+      why = H.unavailable_after_auth_refresh(req, provider, id, wait_ms: auth_wait()) ->
+        err(why)
+
+      why = pick_refusal(level_of(r), spec) ->
+        err(why)
+
       true ->
         base = %{"model" => spec}
+
         case req.(%{req: "set_model", model: H.model_spec(provider, id)}) do
-          {:error, :timeout} -> after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req, ctx)
-          {:error, e} -> err("#{spec} not applied: #{H.refusal(e)}") |> Map.put("refused", H.refusal(e))
-          {:ok, _} -> after_model(base, r, req, ctx)
+          {:error, :timeout} ->
+            after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req, ctx)
+
+          {:error, e} ->
+            err("#{spec} not applied: #{H.refusal(e)}") |> Map.put("refused", H.refusal(e))
+
+          {:ok, _} ->
+            after_model(base, r, req, ctx)
         end
     end
   end
 
   @doc false
-  def info_of(ctx), do: (case ctx[:info] && ctx[:info].() do %{} = i -> i; _ -> %{} end)
+  def info_of(ctx),
+    do:
+      (case ctx[:info] && ctx[:info].() do
+         %{} = i -> i
+         _ -> %{}
+       end)
 
   # a model switch always sends an effort: the picked level, else the session's stored level for the new model
   @doc false
@@ -86,20 +137,24 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         nil -> {elem(Effort.resolve((ctx[:stored] || %{})["thinking"], base["model"]), 0), "model_switch"}
         l -> {l, "pick"}
       end
+
     req_thinking(req, level, base, ctx, origin, base["model"])
   end
 
   @doc false
   def req_thinking(req, level, base, ctx, origin, model \\ nil) do
     res = thinking_result(H.apply_thinking(req, level), base)
+
     if res["accepted"] == true and is_function(ctx[:store], 2),
       do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level}), origin)
+
     res
   end
 
   # the reason a picked level is refused for a model (off is not available where thinking is always on)
   @doc false
   def pick_refusal(nil, _model), do: nil
+
   def pick_refusal(level, model) do
     cond do
       level not in Effort.levels() -> "thinking not applied: #{level} is not a thinking level"
@@ -110,21 +165,33 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
 
   @doc false
   def thinking_result({:ok, l}, base), do: ok(Map.put(base, "level", l))
-  def thinking_result({:queued, l}, base), do: ok(Map.merge(base, %{"level" => l, "applies" => "next_request", "queued" => true}))
-  def thinking_result({:error, e}, base), do: base |> Map.merge(err("thinking not applied: #{e}")) |> Map.put("refused", e)
+
+  def thinking_result({:queued, l}, base),
+    do: ok(Map.merge(base, %{"level" => l, "applies" => "next_request", "queued" => true}))
+
+  def thinking_result({:error, e}, base),
+    do: base |> Map.merge(err("thinking not applied: #{e}")) |> Map.put("refused", e)
 
   @doc false
-  def level_of(r), do: (case r["level"] || r["thinking"] do l when is_binary(l) and l != "" -> l; _ -> nil end)
+  def level_of(r),
+    do:
+      (case r["level"] || r["thinking"] do
+         l when is_binary(l) and l != "" -> l
+         _ -> nil
+       end)
 
   # provider/modelId, or model as "provider/id", "provider:id" or a bare id
   @doc false
-  def model_of(%{"modelId" => id} = r) when is_binary(id) and id != "", do: {H.provider_key(r["provider"] || H.provider_of_model(id)), id}
+  def model_of(%{"modelId" => id} = r) when is_binary(id) and id != "",
+    do: {H.provider_key(r["provider"] || H.provider_of_model(id)), id}
+
   def model_of(%{"model" => m}) when is_binary(m) and m != "" do
     case Regex.run(~r{^([^/:]+)[/:](.+)$}, m) do
       [_, p, id] -> {H.provider_key(p), id}
       _ -> {H.provider_of_model(m), m}
     end
   end
+
   def model_of(_), do: {nil, nil}
 
   # A short name ("sonnet", "opus") or an id is checked against the session's live catalog before it is
@@ -135,11 +202,13 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   @doc false
   def resolve_short({"jcode", id}, req) when is_binary(id) and id != "" do
     rows = H.live(req)
+
     case ToolModels.resolve(id, rows) do
       {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {H.provider_key(p), i}}
       {:error, _} -> {:error, ToolModels.unknown_model(id, rows)}
     end
   end
+
   # a provider-qualified model (anthropic/..., openai/...) is sent as it is: jcode's own checks report it
   def resolve_short(pair, _req), do: {:ok, pair}
 
@@ -147,23 +216,54 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   # moved unchanged from the runtime; the split is planned with the TS retirement cleanup
   # credo:disable-for-next-line
   def rpc_requests(r) do
-    level = case r["level"] || r["thinking"] do "minimal" -> "low"; l when is_binary(l) -> H.effort(l); l -> l end
+    level =
+      case r["level"] || r["thinking"] do
+        "minimal" -> "low"
+        l when is_binary(l) -> H.effort(l)
+        l -> l
+      end
+
     case r["type"] do
       # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
-      "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" -> [{:steer, r["message"]}]
-      t when t in ["prompt", nil] -> [{:send, r["message"]}]
+      "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" ->
+        [{:steer, r["message"]}]
+
+      t when t in ["prompt", nil] ->
+        [{:send, r["message"]}]
+
       # After turn: waits for the running turn to end (the session server holds it)
-      "follow_up" -> [{:follow_up, r["message"]}]
-      "steer" -> [{:steer, r["message"]}]
-      "compact" -> [{:request, %{req: "compact"}}]
-      "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}])
-      "set_thinking_level" -> if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [{:error, "set_thinking_level: no level"}])
+      "follow_up" ->
+        [{:follow_up, r["message"]}]
+
+      "steer" ->
+        [{:steer, r["message"]}]
+
+      "compact" ->
+        [{:request, %{req: "compact"}}]
+
+      "abort" ->
+        if(r["send_now"] == true,
+          do: [:send_now],
+          else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}]
+        )
+
+      "set_thinking_level" ->
+        if(level,
+          do: [{:request, %{req: "set_reasoning_effort", effort: level}}],
+          else: [{:error, "set_thinking_level: no level"}]
+        )
+
       "set_model" ->
         model = if(is_binary(r["modelId"]), do: H.model_spec(r["provider"], r["modelId"]), else: r["model"])
+
         [{:request, %{req: "set_model", model: model}}] ++
           if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
-      "get_available_models" -> [{:error, "get_available_models needs a session that answers requests"}]
-      t -> [{:error, "unknown rpc type #{inspect(t)}"}]
+
+      "get_available_models" ->
+        [{:error, "get_available_models needs a session that answers requests"}]
+
+      t ->
+        [{:error, "unknown rpc type #{inspect(t)}"}]
     end
   end
 end

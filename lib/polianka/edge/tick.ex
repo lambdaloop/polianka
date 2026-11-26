@@ -7,7 +7,14 @@ defmodule Polianka.Edge.Tick do
   @doc "Ids of the sessions probed on a tick: live managers and roots that belong to a topic."
   @spec targets(map, [String.t()]) :: [String.t()]
   def targets(sessions, live),
-    do: for(s <- Map.values(sessions), s["role"] in ["manager", "root"], s["status"] in live, is_binary(s["topic"]), do: s["id"])
+    do:
+      for(
+        s <- Map.values(sessions),
+        s["role"] in ["manager", "root"],
+        s["status"] in live,
+        is_binary(s["topic"]),
+        do: s["id"]
+      )
 
   @doc "One info call: the reply, `:slow` on a timeout, nil on any other failure (no process)."
   @spec probe(module, String.t()) :: term
@@ -23,7 +30,10 @@ defmodule Polianka.Edge.Tick do
   def looks(m, targets) do
     targets
     |> Task.async_stream(fn id -> {id, probe(m, id)} end, max_concurrency: 16, timeout: :infinity, ordered: false)
-    |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
+    |> Enum.flat_map(fn
+      {:ok, l} -> [l]
+      _ -> []
+    end)
   end
 
   @doc "Verdict of one look: `:errored`, `:slow`, `:gone` or `:healthy`."

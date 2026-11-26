@@ -84,8 +84,12 @@ defmodule Polianka.Topic.Write do
 
   def catch_up(st) do
     case Restore.safe(fn -> st.store.read(st.store_name, st.topic, st.seq, 250) end) do
-      {:ok, l} when is_list(l) -> catch_up_page(st, l)
-      l when is_list(l) -> catch_up_page(st, l)
+      {:ok, l} when is_list(l) ->
+        catch_up_page(st, l)
+
+      l when is_list(l) ->
+        catch_up_page(st, l)
+
       e ->
         Logger.warning("topic #{st.topic}: catch-up read failed #{inspect(e, limit: 5)}")
         st

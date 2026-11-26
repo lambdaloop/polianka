@@ -3,12 +3,27 @@ defmodule Polianka.Access.RecordTest do
   alias Polianka.Access
   alias Polianka.Access.{GitDirs, Policy, Record}
 
-  @decl %{"write" => ["src"], "data_write" => ["/data/x"], "commit" => true, "network" => "hub-only", "jobs" => true,
-          "job_hosts" => ["h1"]}
+  @decl %{
+    "write" => ["src"],
+    "data_write" => ["/data/x"],
+    "commit" => true,
+    "network" => "hub-only",
+    "jobs" => true,
+    "job_hosts" => ["h1"]
+  }
 
   test "effective/2 gives a record whose map round-trips" do
     r = Policy.effective(@decl, %{root: "/r", cwd: "/r"})
-    assert %Record{write: ["/r/src"], nodelete: ["/data/x"], network: "hub-only", commit: true, jobs: true, job_hosts: ["h1"]} = r
+
+    assert %Record{
+             write: ["/r/src"],
+             nodelete: ["/data/x"],
+             network: "hub-only",
+             commit: true,
+             jobs: true,
+             job_hosts: ["h1"]
+           } = r
+
     assert ^r = %{Record.from_map(Record.to_map(r)) | session: r.session}
     assert Record.to_map(r)["record_v"] == 2
   end

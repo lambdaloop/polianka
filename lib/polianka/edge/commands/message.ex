@@ -39,11 +39,19 @@ defmodule Polianka.Edge.Commands.Message do
 
   defp do_rpc(op, c, st) when op in ["rpc", "send"] do
     {r, cid} = Message.normalize(c, System.os_time(:millisecond))
+
     cond do
-      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
-      Sessions.message_starts?(st, sid(c), r, c) -> Sessions.start_for_message(st, sid(c), r, c, cid)
-      Sessions.starting_hold?(row(st, sid(c)), r) -> Sessions.hold_starting(st, r, c, cid)
-      true -> Sessions.send_live(st, r, c, cid)
+      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] ->
+        Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
+
+      Sessions.message_starts?(st, sid(c), r, c) ->
+        Sessions.start_for_message(st, sid(c), r, c, cid)
+
+      Sessions.starting_hold?(row(st, sid(c)), r) ->
+        Sessions.hold_starting(st, r, c, cid)
+
+      true ->
+        Sessions.send_live(st, r, c, cid)
     end
   end
 end

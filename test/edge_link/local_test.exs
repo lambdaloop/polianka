@@ -25,7 +25,10 @@ defmodule Polianka.EdgeLinkLocalTest do
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, store))
 
     start_supervised!(
-      Elixir.Supervisor.child_spec({EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: store)
+      Elixir.Supervisor.child_spec(
+        {EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: store
+      )
     )
 
     on_exit(fn ->
@@ -48,15 +51,26 @@ defmodule Polianka.EdgeLinkLocalTest do
 
   defp until(f, ms \\ 5_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 
   test "a command runs once, its result goes to cmd:<id> and command_status", %{name: name} do
     me = self()
-    start_local(name, fn c -> send(me, {:ran, c["op"]}); %{"ok" => true} end)
+
+    start_local(name, fn c ->
+      send(me, {:ran, c["op"]})
+      %{"ok" => true}
+    end)
+
     Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:c1")
     until(fn -> match?({:ok, _}, cmd(name, "c1")) end)
     assert_receive {:ran, "x"}, 2_000
@@ -69,22 +83,41 @@ defmodule Polianka.EdgeLinkLocalTest do
 
   test "a command found started after a crash is unknown and never applied again", %{name: name} do
     me = self()
-    pid = start_local(name, fn _ -> send(me, {:started, self()}); Process.sleep(:infinity) end)
+
+    pid =
+      start_local(name, fn _ ->
+        send(me, {:started, self()})
+        Process.sleep(:infinity)
+      end)
+
     until(fn -> match?({:ok, _}, cmd(name, "c2")) end)
     assert_receive {:started, worker}, 2_000
     Process.exit(pid, :kill)
     Process.exit(worker, :kill)
     until(fn -> Process.whereis(name) == nil end)
 
-    start_local(name, fn _ -> send(me, :ran_again); %{} end)
-    until(fn -> match?(%{"status" => "applied", "result" => %{"status" => "unknown"}}, Core.command_status("c2", name)) or
-                match?(%{"status" => s} when s != "pending", Core.command_status("c2", name)) end)
+    start_local(name, fn _ ->
+      send(me, :ran_again)
+      %{}
+    end)
+
+    until(fn ->
+      match?(%{"status" => "applied", "result" => %{"status" => "unknown"}}, Core.command_status("c2", name)) or
+        match?(%{"status" => s} when s != "pending", Core.command_status("c2", name))
+    end)
+
     refute_receive :ran_again, 300
   end
 
   test "commands of one node run in order, other nodes side by side", %{name: name} do
     me = self()
-    start_local(name, fn c -> send(me, {:run, c["node"], c["n"]}); Process.sleep(60); :ok end)
+
+    start_local(name, fn c ->
+      send(me, {:run, c["node"], c["n"]})
+      Process.sleep(60)
+      :ok
+    end)
+
     until(fn -> match?({:ok, _}, cmd(name, "a1", %{"node" => "n1", "n" => 1})) end)
     {:ok, _} = cmd(name, "a2", %{"node" => "n1", "n" => 2})
     {:ok, _} = cmd(name, "b1", %{"node" => "n2", "n" => 1})

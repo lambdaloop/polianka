@@ -14,7 +14,14 @@ defmodule PoliankaWeb.Read.Models do
   (`refresh: true` bypasses the cache). Offline topic or no answer within the timeout: last cached list (or [])
   with `error` set; never fails the whole read.
   """
-  @spec models(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(%{models: [map], current: String.t() | nil, thinking: String.t() | nil, effort: term, error: String.t() | nil})
+  @spec models(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) ::
+          PoliankaWeb.Read.result(%{
+            models: [map],
+            current: String.t() | nil,
+            thinking: String.t() | nil,
+            effort: term,
+            error: String.t() | nil
+          })
   def models(nid, opts \\ []) do
     t = Read.timeout(opts)
 
@@ -33,6 +40,7 @@ defmodule PoliankaWeb.Read.Models do
   def models_stale(nid) do
     key = {PoliankaWeb.Read, :models_stale, nid}
     now = System.monotonic_time(:millisecond)
+
     case :persistent_term.get(key, nil) do
       at when is_integer(at) and now - at < 5_000 -> :ok
       _ -> :persistent_term.put(key, now)
@@ -44,7 +52,8 @@ defmodule PoliankaWeb.Read.Models do
   session, with the row's model and thinking. No rpc and no topic call: `{:ok, nil}` when nothing is cached.
   """
   def models_cached(nid) do
-    case :persistent_term.get({PoliankaWeb.Read, :models_nid, nid}, nil) || :persistent_term.get({PoliankaWeb.Read, :models_last}, nil) do
+    case :persistent_term.get({PoliankaWeb.Read, :models_nid, nid}, nil) ||
+           :persistent_term.get({PoliankaWeb.Read, :models_last}, nil) do
       {_, models} when is_list(models) and models != [] -> {:ok, %{models: models, error: nil}}
       _ -> {:ok, nil}
     end
@@ -71,6 +80,7 @@ defmodule PoliankaWeb.Read.Models do
             for k <- [{PoliankaWeb.Read, :models_nid, nid}, {PoliankaWeb.Read, :models_last}],
                 not match?({_, ^models}, :persistent_term.get(k, nil)),
                 do: :persistent_term.put(k, {now, models})
+
             {models, nil}
 
           {:error, :offline_node} ->

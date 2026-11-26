@@ -10,10 +10,18 @@ defmodule Polianka.Root.WakeTest do
     %{dir: dir}
   end
 
-  defp deliver_to(pid), do: fn sid, text, how -> send(pid, {:delivered, sid, text, how}); :ok end
+  defp deliver_to(pid),
+    do: fn sid, text, how ->
+      send(pid, {:delivered, sid, text, how})
+      :ok
+    end
 
   defp start(dir, extra) do
-    {:ok, pid} = Server.start_link(Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, deliver: deliver_to(self())], extra))
+    {:ok, pid} =
+      Server.start_link(
+        Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, deliver: deliver_to(self())], extra)
+      )
+
     Process.unlink(pid)
     pid
   end
@@ -51,7 +59,10 @@ defmodule Polianka.Root.WakeTest do
   describe "Items" do
     test "report wake classes" do
       assert Items.report(%{"session" => "c", "reason" => "done"}, 0) == nil
-      assert %{"needs" => true, "line" => "c done (next: manager): x"} = Items.report(%{"session" => "c", "reason" => "done", "next" => "manager", "takeaway" => "x"}, 0)
+
+      assert %{"needs" => true, "line" => "c done (next: manager): x"} =
+               Items.report(%{"session" => "c", "reason" => "done", "next" => "manager", "takeaway" => "x"}, 0)
+
       assert %{"needs" => true} = Items.report(%{"session" => "c", "reason" => "blocked"}, 0)
       assert Items.report(%{"session" => "c", "reason" => "errored", "retrying" => true}, 0) == nil
       assert Items.turn_end("c", %{"outcome" => "errored"}, %{"auto_retrying" => true}, 0) == nil
@@ -62,11 +73,23 @@ defmodule Polianka.Root.WakeTest do
     end
   end
 
-  test "a child's failed-for-good turn, next: manager report and action outcome wake the manager in one coalesced digest", %{dir: dir} do
+  test "a child's failed-for-good turn, next: manager report and action outcome wake the manager in one coalesced digest",
+       %{dir: dir} do
     # 1 s group window: the three calls below must land in one digest, and the 150 ms refute must end before the flush even when the box is loaded
     s = start(dir, group_wait_ms: 1_000)
-    assert %{"notify" => true, "in_s" => nil} = Server.turn_ended(s, "c1", %{"outcome" => "errored", "error" => "invalid api key 401", "name" => "kid"})
-    :ok = Server.report(s, %{"session" => "c2", "name" => "two", "reason" => "done", "next" => "manager", "takeaway" => "ready"})
+
+    assert %{"notify" => true, "in_s" => nil} =
+             Server.turn_ended(s, "c1", %{"outcome" => "errored", "error" => "invalid api key 401", "name" => "kid"})
+
+    :ok =
+      Server.report(s, %{
+        "session" => "c2",
+        "name" => "two",
+        "reason" => "done",
+        "next" => "manager",
+        "takeaway" => "ready"
+      })
+
     :ok = Server.action_outcome(s, %{"id" => "deploy", "name" => "deploy", "status" => "failed"})
     refute_receive {:delivered, _, _, _}, 150
     assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
@@ -131,7 +154,8 @@ defmodule Polianka.Root.WakeTest do
     GenServer.stop(s)
   end
 
-  test "a failed manager turn holds its accepted batch: no instant re-send, it rides with the auto-resume in one turn", %{dir: dir} do
+  test "a failed manager turn holds its accepted batch: no instant re-send, it rides with the auto-resume in one turn",
+       %{dir: dir} do
     s = start(dir, auto_resume: %{"delays_s" => [0.2]}, group_wait_ms: 0)
     :ok = Server.line(s, "l1", "build failed on main", true)
     assert_receive {:delivered, "mgr", first, "follow_up"}, 2_000
@@ -163,7 +187,14 @@ defmodule Polianka.Root.WakeTest do
   test "a turn that fails while its batch is still being sent holds that batch", %{dir: dir} do
     me = self()
     # each send blocks until the test releases it, so the turn failure can land while the first send runs
-    deliver = fn sid, text, how -> send(me, {:delivered, sid, text, how, self()}); receive do :go -> :ok end end
+    deliver = fn sid, text, how ->
+      send(me, {:delivered, sid, text, how, self()})
+
+      receive do
+        :go -> :ok
+      end
+    end
+
     s = start(dir, group_wait_ms: 0, deliver: deliver)
     :ok = Server.line(s, "l1", "deploy failed", true)
     assert_receive {:delivered, "mgr", _, _, first}, 2_000

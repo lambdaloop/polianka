@@ -8,7 +8,14 @@ defmodule Polianka.Broker.UploadClassTest do
 
   defp start(ctx, opts \\ []) do
     name = :"broker_up_#{System.unique_integer([:positive])}"
-    base = [name: name, data_dir: Path.join(ctx.tmp_dir, "data"), writable_roots: [ctx.tmp_dir], deliver: fn _, _ -> :ok end]
+
+    base = [
+      name: name,
+      data_dir: Path.join(ctx.tmp_dir, "data"),
+      writable_roots: [ctx.tmp_dir],
+      deliver: fn _, _ -> :ok end
+    ]
+
     {:ok, pid} = Broker.start_link(Keyword.merge(base, opts))
     on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
     name
@@ -25,7 +32,10 @@ defmodule Polianka.Broker.UploadClassTest do
 
   test "an upload asks with irreversible_class upload; one without a destination is refused", ctx do
     b = start(ctx)
-    assert {:ask, spec} = Broker.request(b, "s", %{argv: ["scp", "f", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+
+    assert {:ask, spec} =
+             Broker.request(b, "s", %{argv: ["scp", "f", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+
     assert spec["irreversible_class"] == "upload"
     assert {:error, msg} = Broker.request(b, "s", %{argv: ["cp", "a", "b"], cwd: ctx.tmp_dir, class: "upload"})
     assert msg =~ "destination"
@@ -33,8 +43,17 @@ defmodule Polianka.Broker.UploadClassTest do
 
   test "a topic24 upload grant is keyed by host and covers that host only", ctx do
     b = start(ctx, grants: fn "s" -> [%{class: "upload", pattern: "h.example"}] end)
-    assert {:run, _} = Broker.request(b, "s", %{argv: ["scp", "-o", "ConnectTimeout=1", "f", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
-    assert {:ask, _} = Broker.request(b, "s", %{argv: ["scp", "f", "other.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+
+    assert {:run, _} =
+             Broker.request(b, "s", %{
+               argv: ["scp", "-o", "ConnectTimeout=1", "f", "h.example:/x"],
+               cwd: ctx.tmp_dir,
+               class: "upload"
+             })
+
+    assert {:ask, _} =
+             Broker.request(b, "s", %{argv: ["scp", "f", "other.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+
     # B1: the grant covers a transfer tool to that host, not any argv that mentions it
     assert {:ask, _} = Broker.request(b, "s", %{argv: ["true", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
     assert Broker.grant_key(%{"class" => "upload", "argv" => ["scp", "f", "u@h.example:/x"]}) == "h.example"

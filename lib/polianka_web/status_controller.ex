@@ -51,9 +51,11 @@ defmodule PoliankaWeb.StatusController do
   def inspect_v(v) when is_binary(v), do: v
   def inspect_v(nil), do: ""
   def inspect_v(v) when is_atom(v) or is_number(v), do: to_string(v)
+
   def inspect_v(v) when is_map(v) and not is_struct(v) do
     Enum.map_join(Enum.sort_by(v, &to_string(elem(&1, 0))), "; ", fn {k, x} -> "#{k}: #{nested(x)}" end)
   end
+
   def inspect_v(v) when is_list(v), do: Enum.map_join(v, ", ", &nested/1)
   def inspect_v(v), do: inspect(v)
 

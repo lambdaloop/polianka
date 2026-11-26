@@ -7,32 +7,131 @@ defmodule PoliankaWeb.ControlsTest do
     # Calls run inside a Task (2 s cap); report to the test process via $callers.
     defp tell(msg), do: send(List.last(Process.get(:"$callers")), msg)
     def models("n_off"), do: {:error, "Topic offline: model switching needs the topic online."}
+
     def models(nid) do
       tell({:models, nid})
-      {:ok, %{models: [%{provider: "anthropic", id: "claude-opus-4", name: "Opus 4", tier: "top"},
-                       %{"provider" => "openai", "id" => "gpt-5", "name" => "GPT-5", "reasoning" => false}],
-              default: "openai/gpt-5", default_thinking: "high"}}
+
+      {:ok,
+       %{
+         models: [
+           %{provider: "anthropic", id: "claude-opus-4", name: "Opus 4", tier: "top"},
+           %{"provider" => "openai", "id" => "gpt-5", "name" => "GPT-5", "reasoning" => false}
+         ],
+         default: "openai/gpt-5",
+         default_thinking: "high"
+       }}
     end
-    def set_model(nid, m, t), do: (tell({:set_model, nid, m, t}); {:ok, "c1"})
+
+    def set_model(nid, m, t),
+      do:
+        (
+          tell({:set_model, nid, m, t})
+          {:ok, "c1"}
+        )
+
     def complete("n_bad", _), do: {:error, "topic offline"}
-    def complete(nid, opts), do: (tell({:complete, nid, opts}); {:ok, "c2"})
-    def adopt(id, opts), do: (tell({:adopt, id, opts}); {:ok, "c3"})
-    def reject_proposal(id, opts), do: (tell({:reject, id, opts}); {:ok, "c4"})
-    def defer_proposal(id, opts), do: (tell({:defer, id, opts}); {:ok, "c5"})
-    for op <- [:pause, :clear_queue, :send_now], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
-    def relaunch_root(tid), do: (tell({:relaunch_root, tid}); {:ok, "c"})
-    def pause_all(tid, o \\ []), do: (tell({:pause_all, tid, o}); {:ok, "c"})
-    def archive_topic(tid), do: (tell({:archive_topic, tid}); {:ok, %{}})
-    def handoff(nid, w), do: (tell({:handoff, nid, w}); {:ok, "c"})
+
+    def complete(nid, opts),
+      do:
+        (
+          tell({:complete, nid, opts})
+          {:ok, "c2"}
+        )
+
+    def adopt(id, opts),
+      do:
+        (
+          tell({:adopt, id, opts})
+          {:ok, "c3"}
+        )
+
+    def reject_proposal(id, opts),
+      do:
+        (
+          tell({:reject, id, opts})
+          {:ok, "c4"}
+        )
+
+    def defer_proposal(id, opts),
+      do:
+        (
+          tell({:defer, id, opts})
+          {:ok, "c5"}
+        )
+
+    for op <- [:pause, :clear_queue, :send_now],
+        do:
+          def(unquote(op)(nid),
+            do:
+              (
+                tell({unquote(op), nid})
+                {:ok, "c"}
+              )
+          )
+
+    def relaunch_root(tid),
+      do:
+        (
+          tell({:relaunch_root, tid})
+          {:ok, "c"}
+        )
+
+    def pause_all(tid, o \\ []),
+      do:
+        (
+          tell({:pause_all, tid, o})
+          {:ok, "c"}
+        )
+
+    def archive_topic(tid),
+      do:
+        (
+          tell({:archive_topic, tid})
+          {:ok, %{}}
+        )
+
+    def handoff(nid, w),
+      do:
+        (
+          tell({:handoff, nid, w})
+          {:ok, "c"}
+        )
+
     def rename_topic(_tid, ""), do: {:error, :empty_name}
-    def rename_topic(tid, n), do: (tell({:rename_topic, tid, n}); {:ok, %{"name" => n}})
-    def answer_ask(id, ans), do: (tell({:answer_ask, id, ans}); {:ok, "c"})
+
+    def rename_topic(tid, n),
+      do:
+        (
+          tell({:rename_topic, tid, n})
+          {:ok, %{"name" => n}}
+        )
+
+    def answer_ask(id, ans),
+      do:
+        (
+          tell({:answer_ask, id, ans})
+          {:ok, "c"}
+        )
+
     def set_access(nid, acc, opts) do
       if acc["commit"] and opts[:confirm_widen] != true,
         do: {:error, {:confirm_needed, "widens access (commits): confirm first", ["commits"]}},
-        else: (tell({:set_access, nid, acc, opts}); {:ok, "c"})
+        else:
+          (
+            tell({:set_access, nid, acc, opts})
+            {:ok, "c"}
+          )
     end
-    for op <- [:abort, :resume, :kill, :reopen, :archive, :unarchive], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
+
+    for op <- [:abort, :resume, :kill, :reopen, :archive, :unarchive],
+        do:
+          def(unquote(op)(nid),
+            do:
+              (
+                tell({unquote(op), nid})
+                {:ok, "c"}
+              )
+          )
   end
 
   defp sock(mod, assigns) do
@@ -41,7 +140,8 @@ defmodule PoliankaWeb.ControlsTest do
     s
   end
 
-  defp html(mod, s), do: render_component(mod, Map.drop(s.assigns, [:__changed__, :myself, :flash]) |> Map.put(:id, s.assigns.id))
+  defp html(mod, s),
+    do: render_component(mod, Map.drop(s.assigns, [:__changed__, :myself, :flash]) |> Map.put(:id, s.assigns.id))
 
   @node %{id: "n_1", name: "worker-a", model: "claude-opus-4", thinking: "medium", status: "idle"}
 
@@ -79,7 +179,9 @@ defmodule PoliankaWeb.ControlsTest do
       assert h =~ "GPT-5 · default"
       assert h =~ ~s(data-reasoning="0")
       assert h =~ "high · default"
-      assert h =~ ~r/<option[^>]*selected[^>]*value="anthropic\/claude-opus-4"|value="anthropic\/claude-opus-4"[^>]*selected/
+
+      assert h =~
+               ~r/<option[^>]*selected[^>]*value="anthropic\/claude-opus-4"|value="anthropic\/claude-opus-4"[^>]*selected/
 
       {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "low"}, s)
       assert_received {:set_model, "n_1", "openai/gpt-5", "low"}
@@ -89,7 +191,12 @@ defmodule PoliankaWeb.ControlsTest do
       assert h =~ "gpt-5 · low" and h =~ "mp-applying"
       refute h =~ "switching to"
       # a busy session queues it for its next request: the chip keeps the pick until the row confirms
-      q = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "low", "queued" => true, "applies" => "next_request"}})
+      q =
+        ModelPicker.switched(
+          s,
+          {:ok, %{"model" => "openai/gpt-5", "level" => "low", "queued" => true, "applies" => "next_request"}}
+        )
+
       assert q.assigns.state == :queued and html(ModelPicker, q) =~ "gpt-5 · low"
       {:ok, q} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "low"}}, q)
       assert q.assigns.state == :applied
@@ -108,7 +215,9 @@ defmodule PoliankaWeb.ControlsTest do
       shell = render_component(&ModelPicker.form_shell/1, id: "mpf-n_1", target: "#mp-n_1")
       assert shell =~ ~s(id="mpf-n_1") and shell =~ ~s(phx-submit="apply") and shell =~ ~s(phx-target="#mp-n_1")
       # same model, other thinking level: a thinking switch only; a bare row model confirms the provider ref
-      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "high"}, s)
+      {:noreply, s} =
+        ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "high"}, s)
+
       assert_received {:set_model, "n_1", nil, "high"}
       {:ok, s} = ModelPicker.update(%{node: %{@node | thinking: "high"}}, s)
       assert s.assigns.state == :applied
@@ -120,7 +229,10 @@ defmodule PoliankaWeb.ControlsTest do
       # the session now runs gpt-5 high (switched here or elsewhere); the list was loaded while it ran opus
       {:ok, s} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "high"}}, s)
       assert s.assigns.cur == "openai/gpt-5"
-      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "medium"}, s)
+
+      {:noreply, s} =
+        ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "medium"}, s)
+
       assert_received {:set_model, "n_1", "anthropic/claude-opus-4", "medium"}
       assert s.assigns.state == :pending
     end
@@ -142,8 +254,21 @@ defmodule PoliankaWeb.ControlsTest do
 
     defmodule CachedFake do
       def models_cached(_), do: {:ok, %{models: [%{provider: "openai", id: "gpt-5", name: "GPT-5"}], error: nil}}
-      def models(_), do: (Process.sleep(1_500); {:ok, %{models: [%{provider: "openai", id: "gpt-5", name: "GPT-5"},
-                                                                 %{provider: "anthropic", id: "claude-opus-4", name: "Opus 4"}]}})
+
+      def models(_),
+        do:
+          (
+            Process.sleep(1_500)
+
+            {:ok,
+             %{
+               models: [
+                 %{provider: "openai", id: "gpt-5", name: "GPT-5"},
+                 %{provider: "anthropic", id: "claude-opus-4", name: "Opus 4"}
+               ]
+             }}
+          )
+
       def set_model(_, _, _), do: {:ok, "c1"}
     end
 
@@ -206,7 +331,14 @@ defmodule PoliankaWeb.ControlsTest do
       assert h =~ ~s(value="found it")
 
       s = sock(CompleteDialog, a)
-      {:noreply, s} = CompleteDialog.handle_event("submit", %{"outcome" => " done ", "when" => "now", "children" => ["keep", "complete"]}, s)
+
+      {:noreply, s} =
+        CompleteDialog.handle_event(
+          "submit",
+          %{"outcome" => " done ", "when" => "now", "children" => ["keep", "complete"]},
+          s
+        )
+
       assert_received {:complete, "n_1", opts}
       assert opts[:outcome] == "done" and opts[:when] == :now and opts[:children] == :complete
       assert is_binary(opts[:idem_key])
@@ -225,9 +357,24 @@ defmodule PoliankaWeb.ControlsTest do
   end
 
   describe "AdoptCard" do
-    @sg %{id: "p_1", topic: "t_1", kind: "build_suggestion", state: "open", node: "n_1", node_name: "worker-a", created_at: "2h ago",
-          body: %{"title" => "Add cache", "what" => "a cache", "why" => "speed", "evidence" => ["r_9", "L-3", %{"ref" => "x"}],
-                  "path" => "lib/a.ex", "base_commit" => "0123456789ab", "patch" => "+x"}}
+    @sg %{
+      id: "p_1",
+      topic: "t_1",
+      kind: "build_suggestion",
+      state: "open",
+      node: "n_1",
+      node_name: "worker-a",
+      created_at: "2h ago",
+      body: %{
+        "title" => "Add cache",
+        "what" => "a cache",
+        "why" => "speed",
+        "evidence" => ["r_9", "L-3", %{"ref" => "x"}],
+        "path" => "lib/a.ex",
+        "base_commit" => "0123456789ab",
+        "patch" => "+x"
+      }
+    }
     test "renders and adopts once" do
       h = render_component(AdoptCard, id: "sg-p_1", sg: @sg, actions: Fake)
       assert h =~ "Add cache" and h =~ ~s(href="/r/r_9") and h =~ ~s(href="/ledger/L-3") and h =~ "<code>x</code>"
@@ -242,6 +389,7 @@ defmodule PoliankaWeb.ControlsTest do
 
     test "reject and defer resolve the proposal" do
       assert render_component(AdoptCard, id: "sg-p_1", sg: @sg, actions: Fake) =~ "Reject</button>"
+
       for {op, label} <- [{"reject", "rejected (sent)"}, {"defer", "deferred (sent)"}] do
         s = sock(AdoptCard, %{id: "sg-p_1", sg: @sg, actions: Fake, topic: "t_2"})
         {:noreply, s} = AdoptCard.handle_event(op, %{}, s)
@@ -269,7 +417,13 @@ defmodule PoliankaWeb.ControlsTest do
       refute r =~ "Mark complete"
       refute r =~ "Archive"
       assert c =~ "🗄 Archive" and not (w =~ "Archive")
-      a = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "complete", archived_at: "2026-01-01"}))
+
+      a =
+        render_component(SessionMenu,
+          id: "sm",
+          node: Map.merge(@node, %{status: "complete", archived_at: "2026-01-01"})
+        )
+
       assert a =~ "Unarchive"
     end
 
@@ -280,7 +434,13 @@ defmodule PoliankaWeb.ControlsTest do
     end
 
     test "ops call Actions and close; complete opens the dialog" do
-      for {st, op} <- [{"working", "abort"}, {"stopped", "resume"}, {"idle", "kill"}, {"complete", "reopen"}, {"complete", "archive"}] do
+      for {st, op} <- [
+            {"working", "abort"},
+            {"stopped", "resume"},
+            {"idle", "kill"},
+            {"complete", "reopen"},
+            {"complete", "archive"}
+          ] do
         s = sock(SessionMenu, %{id: "sm", node: %{@node | status: st}, actions: Fake, notify: self()})
         {:noreply, s} = SessionMenu.handle_event("op", %{"op" => op}, s)
         a = String.to_atom(op)
@@ -288,6 +448,7 @@ defmodule PoliankaWeb.ControlsTest do
         assert_received {:control_done, ^a, "n_1"}
         refute s.assigns.show
       end
+
       s = sock(SessionMenu, %{id: "sm", node: @node, actions: Fake})
       {:noreply, s} = SessionMenu.handle_event("complete", %{}, s)
       assert s.assigns.completing
@@ -296,26 +457,48 @@ defmodule PoliankaWeb.ControlsTest do
 
   describe "SessionMenu write ops" do
     test "pause / clear queue / send now / handoff / relaunch / rename" do
-      w = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "working", topic: "t_1"}), actions: Fake)
+      w =
+        render_component(SessionMenu,
+          id: "sm",
+          node: Map.merge(@node, %{status: "working", topic: "t_1"}),
+          actions: Fake
+        )
+
       assert w =~ "⏸ Pause" and w =~ "Clear queue" and w =~ "Send now" and w =~ "Handoff" and not (w =~ "Relaunch")
       r = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{is_root: true, topic: "t_1"}), actions: Fake)
-      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and r =~ "Archive topic" and r =~ "Model" and r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings")
+
+      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and
+               r =~ "Archive topic" and r =~ "Model" and r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings")
+
       refute w =~ "smenu-topic-settings"
       refute r =~ "Mark complete"
       root = Map.merge(@node, %{is_root: true, topic: "t_1"})
-      for {op, msg} <- [{"pause_all", {:pause_all, "t_1", []}}, {"resume_all", {:pause_all, "t_1", [resume: true]}}, {"archive_topic", {:archive_topic, "t_1"}}] do
+
+      for {op, msg} <- [
+            {"pause_all", {:pause_all, "t_1", []}},
+            {"resume_all", {:pause_all, "t_1", [resume: true]}},
+            {"archive_topic", {:archive_topic, "t_1"}}
+          ] do
         s = sock(SessionMenu, %{id: "sm", node: root, actions: Fake, notify: self()})
         {:noreply, _} = SessionMenu.handle_event("op", %{"op" => op}, s)
         assert_received ^msg
       end
+
       n = Map.merge(@node, %{status: "working", topic: "t_1"})
-      for {op, msg} <- [{"pause", {:pause, "n_1"}}, {"clear_queue", {:clear_queue, "n_1"}}, {"send_now", {:send_now, "n_1"}},
-                        {"relaunch", {:relaunch_root, "t_1"}}, {"handoff", {:handoff, "n_1", "after_task"}}] do
+
+      for {op, msg} <- [
+            {"pause", {:pause, "n_1"}},
+            {"clear_queue", {:clear_queue, "n_1"}},
+            {"send_now", {:send_now, "n_1"}},
+            {"relaunch", {:relaunch_root, "t_1"}},
+            {"handoff", {:handoff, "n_1", "after_task"}}
+          ] do
         s = sock(SessionMenu, %{id: "sm", node: n, actions: Fake, notify: self()})
         {:noreply, s} = SessionMenu.handle_event("op", %{"op" => op}, s)
         assert_received ^msg
         refute s.assigns.show
       end
+
       s = sock(SessionMenu, %{id: "sm", node: Map.put(n, :is_root, true), actions: Fake, notify: self()})
       {:noreply, s} = SessionMenu.handle_event("rename", %{}, s)
       assert s.assigns.renaming and html(SessionMenu, s) =~ "rename_save"
@@ -336,14 +519,20 @@ defmodule PoliankaWeb.ControlsTest do
       h = html(AccessEditor, s)
       assert h =~ "src/**" and h =~ "Allow edited"
       {:noreply, s} = AccessEditor.handle_event("save", %{"write" => "src/**\ndocs/", "network" => "off"}, s)
-      assert_received {:answer_ask, "a_1", %{"option" => "edit", "access" => %{"write" => ["src/**", "docs/"], "network" => "off"}}}
+
+      assert_received {:answer_ask, "a_1",
+                       %{"option" => "edit", "access" => %{"write" => ["src/**", "docs/"], "network" => "off"}}}
+
       assert s.assigns.done
     end
 
     test "session access: a widening asks to confirm first" do
       s = sock(AccessEditor, %{id: "acc", node: %{id: "n_1", access: %{"write" => []}}, actions: Fake, notify: self()})
       {:noreply, s} = AccessEditor.handle_event("save", %{"commit" => "true"}, s)
-      assert s.assigns.confirm =~ "commits" and html(AccessEditor, Map.update!(s, :assigns, &Map.put(&1, :open, true))) =~ "Confirm wider access"
+
+      assert s.assigns.confirm =~ "commits" and
+               html(AccessEditor, Map.update!(s, :assigns, &Map.put(&1, :open, true))) =~ "Confirm wider access"
+
       {:noreply, s} = AccessEditor.handle_event("save", %{"commit" => "true", "confirm_widen" => "true"}, s)
       assert_received {:set_access, "n_1", %{"commit" => true}, [confirm_widen: true]}
       assert_received {:control_done, :set_access, "n_1"}

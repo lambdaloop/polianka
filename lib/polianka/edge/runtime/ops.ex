@@ -17,10 +17,21 @@ defmodule Polianka.Edge.Runtime.Ops do
   def root_children(st, topic) do
     for {_, c} <- rows(st), c["topic"] == topic, c["role"] not in ["manager", "root"] do
       sp = c["spawn"] || %{}
-      reject_nil(%{"id" => c["id"], "name" => c["name"], "mode" => sp["mode"] || c["mode"],
-        "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]), "parent" => c["parent"],
-        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"],
-        "scratch_dir" => scratch_dir(c["name"]), "access" => c["access"]})
+
+      reject_nil(%{
+        "id" => c["id"],
+        "name" => c["name"],
+        "mode" => sp["mode"] || c["mode"],
+        "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]),
+        "parent" => c["parent"],
+        "depth" => c["depth"],
+        "model" => c["model"],
+        "thinking" => c["thinking"],
+        "status" => c["status"],
+        "cwd" => c["cwd"],
+        "scratch_dir" => scratch_dir(c["name"]),
+        "access" => c["access"]
+      })
     end
     |> Enum.sort_by(& &1["id"])
   end
@@ -47,7 +58,19 @@ defmodule Polianka.Edge.Runtime.Ops do
   def delivery_failed(st, s, c, cid) do
     fn cause ->
       Logger.warning("edge runtime: message #{inspect(cid)} to #{s["id"]} not delivered: #{inspect(cause, limit: 5)}")
-      publish(st, s, "input.delivered", reject_nil(%{"node" => s["id"], "cmd" => cid, "via" => c["via"], "how" => "failed", "reason" => inspect(cause, limit: 5)}))
+
+      publish(
+        st,
+        s,
+        "input.delivered",
+        reject_nil(%{
+          "node" => s["id"],
+          "cmd" => cid,
+          "via" => c["via"],
+          "how" => "failed",
+          "reason" => inspect(cause, limit: 5)
+        })
+      )
     end
   end
 
@@ -55,14 +78,16 @@ defmodule Polianka.Edge.Runtime.Ops do
   def run(_st, f) do
     # the start is a synchronous call into the one Polianka.Tasks supervisor: time it on its own
     Cmd.timed("run start_child", "edge", fn ->
-      {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn ->
-        try do
-          f.()
-        catch
-          k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
-        end
-      end)
+      {:ok, _} =
+        Task.Supervisor.start_child(Polianka.Tasks, fn ->
+          try do
+            f.()
+          catch
+            k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
+          end
+        end)
     end)
+
     :ok
   end
 
@@ -80,10 +105,15 @@ defmodule Polianka.Edge.Runtime.Ops do
   @doc false
   def clean_tmp_after(st, s, cause) do
     run = Launch.run_of(st, s)
+
     if st.o[:tmp_cleanup] != false and
          TmpCleanup.run_idle?(Launch.with_runs(st), run, Launch.default_run(st)) do
       reap = st.o[:reap] || (&H.reap/1)
-      background(fn -> reap.(run); TmpCleanup.clean_all([run], cause) end)
+
+      background(fn ->
+        reap.(run)
+        TmpCleanup.clean_all([run], cause)
+      end)
     end
   end
 
@@ -106,11 +136,20 @@ defmodule Polianka.Edge.Runtime.Ops do
   @doc false
   def publish(st, s, type, payload) do
     ev = %{"type" => type, "node" => s["id"], "payload" => payload}
+
     case st.o[:publish] do
-      f when is_function(f, 3) -> f.(s["id"], s["topic"], ev)
+      f when is_function(f, 3) ->
+        f.(s["id"], s["topic"], ev)
+
       _ ->
         # :link_mod is the Polianka.EdgeLink.Adapter implementation (a Mox mock in tests)
-        Polianka.Events.Sink.edge_publish(st.o[:link] || Polianka.EdgeLink.Client, s["id"], s["topic"], ev, st.o[:link_mod])
+        Polianka.Events.Sink.edge_publish(
+          st.o[:link] || Polianka.EdgeLink.Client,
+          s["id"],
+          s["topic"],
+          ev,
+          st.o[:link_mod]
+        )
     end
   end
 
@@ -118,7 +157,8 @@ defmodule Polianka.Edge.Runtime.Ops do
   # and the debounced write to runtime.db
   @doc false
   def put(st, s) do
-    sid = s["id"]; Roots.reg_sid(sid)
+    sid = s["id"]
+    Roots.reg_sid(sid)
     :ok = SessionTable.put(st.stab_pid, s)
     mirror_base(st)
   end

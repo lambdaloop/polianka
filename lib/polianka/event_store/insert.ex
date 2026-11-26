@@ -38,8 +38,11 @@ defmodule Polianka.EventStore.Insert do
   def plain_types, do: @plain_types
 
   @doc "`{payload column value, enc}`: with :payload_zstd on, a payload over 256 B is stored as a zstd blob (enc `z`)."
-  def encode_payload(%{"payload" => p, "topic" => topic, "type" => type}) when is_binary(p) and byte_size(p) > @zstd_min do
-    if type not in @plain_types and Polianka.Flags.on?(topic, :payload_zstd), do: {{:blob, EventStore.zstd(p)}, "z"}, else: {p, nil}
+  def encode_payload(%{"payload" => p, "topic" => topic, "type" => type})
+      when is_binary(p) and byte_size(p) > @zstd_min do
+    if type not in @plain_types and Polianka.Flags.on?(topic, :payload_zstd),
+      do: {{:blob, EventStore.zstd(p)}, "z"},
+      else: {p, nil}
   end
 
   def encode_payload(ev), do: {ev["payload"], nil}

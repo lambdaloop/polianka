@@ -97,7 +97,10 @@ defmodule PoliankaWeb.SessionLive.Components do
       body: body,
       ts: g(body, :ts) || g(e, :ts),
       res: g(e, :_res),
-      nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text) |> with_ref(g(body, :ref))),
+      nv:
+        if(kind in ["custom", "system", "compaction"] and ct != "polianka.report",
+          do: Notes.view(kind, ct, text) |> with_ref(g(body, :ref))
+        ),
       hs: if(kind == "user", do: Notes.user_split(text, body, g(e, :entry_id) || g(e, :id)))
     )
   end
@@ -145,7 +148,12 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   defp img_shas(l) when is_list(l) do
-    for im <- l, is_map(im), sha = g(im, :blob) || g(im, :sha), is_binary(sha), Regex.match?(~r/^[0-9a-f]{16,128}$/, sha), do: sha
+    for im <- l,
+        is_map(im),
+        sha = g(im, :blob) || g(im, :sha),
+        is_binary(sha),
+        Regex.match?(~r/^[0-9a-f]{16,128}$/, sha),
+        do: sha
   end
 
   defp img_shas(_), do: []
@@ -166,7 +174,9 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
-  defp cap(t) when byte_size(t) > 400_000, do: String.slice(t, 0, 200_000) <> "\n… (#{String.length(t) - 200_000} more chars)"
+  defp cap(t) when byte_size(t) > 400_000,
+    do: String.slice(t, 0, 200_000) <> "\n… (#{String.length(t) - 200_000} more chars)"
+
   defp cap(t), do: t
 
   attr :id, :string, required: true
@@ -186,11 +196,12 @@ defmodule PoliankaWeb.SessionLive.Components do
     assigns =
       assign(assigns,
         err: err,
-        cls: cond do
-          err -> "err"
-          res -> "ok"
-          true -> "running"
-        end,
+        cls:
+          cond do
+            err -> "err"
+            res -> "ok"
+            true -> "running"
+          end,
         name: name,
         key: Notes.tool_key(name, args, g(assigns.tool, :args_summary) || assigns.text),
         argv: tool_argv(name, args),
@@ -248,6 +259,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   @doc "Card popup URL for a hub tool call (hub_spawn, hub_send, contact_parent, hub_action), or nil."
   def tool_pop(nid, e, tool) do
     eid = g(e, :entry_id) || g(e, :id)
+
     if is_binary(nid) and eid not in [nil, ""] and g(tool, :name) in PoliankaWeb.ToolCardController.tools(),
       do: "/frag/toolcard/#{nid}/#{eid}"
   end
@@ -265,15 +277,21 @@ defmodule PoliankaWeb.SessionLive.Components do
       true -> nil
     end
   end
+
   defp tool_argv(_, _), do: nil
 
   # compress: the fold summary (or each range's) as markdown, start/end and the fold id as chips
   defp compress_argv(a) do
     kv = for k <- ["start", "end", "fold_id", "intent"], is_binary(a[k]) or is_integer(a[k]), do: {k, to_string(a[k])}
     ranges = if is_list(a["ranges"]), do: Enum.filter(a["ranges"], &is_map/1), else: []
+
     sums =
-      (case Enum.find([a["summary"], a["content"]], &is_binary/1) do nil -> []; s -> [{nil, s}] end) ++
+      case Enum.find([a["summary"], a["content"]], &is_binary/1) do
+        nil -> []
+        s -> [{nil, s}]
+      end ++
         for r <- ranges, is_binary(r["summary"]), do: {"#{r["start"]} → #{r["end"]}", r["summary"]}
+
     if kv == [] and sums == [], do: {:json, pretty_args(a)}, else: {:compress, kv, sums}
   end
 
@@ -281,16 +299,25 @@ defmodule PoliankaWeb.SessionLive.Components do
   def pretty_args(a), do: pj(a, "")
 
   defp pj(m, _) when is_map(m) and map_size(m) == 0, do: "{}"
+
   defp pj(m, i) when is_map(m) do
     j = i <> "  "
-    body = m |> Enum.sort_by(&to_string(elem(&1, 0))) |> Enum.map(fn {k, v} -> j <> JSON.encode!(to_string(k)) <> ": " <> pj(v, j) end)
+
+    body =
+      m
+      |> Enum.sort_by(&to_string(elem(&1, 0)))
+      |> Enum.map(fn {k, v} -> j <> JSON.encode!(to_string(k)) <> ": " <> pj(v, j) end)
+
     "{\n" <> Enum.join(body, ",\n") <> "\n" <> i <> "}"
   end
+
   defp pj([], _), do: "[]"
+
   defp pj(l, i) when is_list(l) do
     j = i <> "  "
     "[\n" <> Enum.map_join(l, ",\n", &(j <> pj(&1, j))) <> "\n" <> i <> "]"
   end
+
   defp pj(s, _) when is_binary(s), do: s |> JSON.encode!() |> String.replace("\\n", "\n")
   defp pj(x, _) when is_number(x) or is_boolean(x) or is_nil(x), do: JSON.encode!(x)
   defp pj(x, _), do: inspect(x)
@@ -364,9 +391,16 @@ defmodule PoliankaWeb.SessionLive.Components do
   def para(text), do: Md.html(text)
 
   attr :a, :map, required: true
-  attr :tid, :any, default: nil, doc: "topic of the ask: answers go with it (topic manager page shows other sessions' asks)"
+
+  attr :tid, :any,
+    default: nil,
+    doc: "topic of the ask: answers go with it (topic manager page shows other sessions' asks)"
+
   attr :from, :any, default: nil, doc: "asking session's name, shown on the topic manager's page"
-  attr :dom, :string, default: "ask", doc: "dom id prefix (inline chat copies use \"cask\" so they don't clash with the rail)"
+
+  attr :dom, :string,
+    default: "ask",
+    doc: "dom id prefix (inline chat copies use \"cask\" so they don't clash with the rail)"
 
   def ask_card(assigns) do
     assigns = ask_assigns(assigns)
@@ -447,27 +481,60 @@ defmodule PoliankaWeb.SessionLive.Components do
   defp ask_assigns(assigns) do
     a = assigns.a
     qs = g(a, :questions) || []
-    qs = if is_binary(qs), do: (case JSON.decode(qs) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: qs
+
+    qs =
+      if is_binary(qs),
+        do:
+          (case JSON.decode(qs) do
+             {:ok, l} when is_list(l) -> l
+             _ -> []
+           end),
+        else: qs
+
     # a question set of several questions answers through one form (answers[qid][option|options[]|text])
     qset = if length(qs) > 1, do: qs, else: []
-    q = g(a, :question) || (qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q))))
-    opts = g(a, :options) || (qs |> List.first() |> then(&(g(&1, :options) || [])))
-    opts = if is_binary(opts), do: (case JSON.decode(opts) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: opts
+    q = g(a, :question) || qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q)))
+    opts = g(a, :options) || qs |> List.first() |> then(&(g(&1, :options) || []))
+
+    opts =
+      if is_binary(opts),
+        do:
+          (case JSON.decode(opts) do
+             {:ok, l} when is_list(l) -> l
+             _ -> []
+           end),
+        else: opts
+
     # access asks: "edit" opens PoliankaWeb.Controls.AccessEditor (answer_ask option=edit + access)
     access? = to_string(g(a, :irreversible_class)) == "access"
     edit? = access? and Enum.any?(opts, &(opt_id(&1) == "edit"))
     opts = if access?, do: Enum.reject(opts, &(opt_id(&1) == "edit")), else: opts
     # TS _ask_card.html permissions revamp: standing grants (grant_*) go on one compact "Always allow" row
     # under the main (allow once) buttons; access cards keep theirs inline
-    {gopts, opts} = if access?, do: {[], opts}, else: Enum.split_with(opts, &String.starts_with?(to_string(opt_id(&1)), "grant_"))
+    {gopts, opts} =
+      if access?, do: {[], opts}, else: Enum.split_with(opts, &String.starts_with?(to_string(opt_id(&1)), "grant_"))
+
     status = to_string(g(a, :status) || "open")
     kind = PoliankaWeb.Read.Timeline.kind(a)
     node = g(a, :node) || g(a, :session)
     tid = assigns.tid || g(a, :topic)
 
-    assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, qset: qset, partial: g(a, :allow_partial) in [true, 1], opts: opts, gopts: gopts,
-      allows: g(g(a, :gate) || %{}, :allows), grant_ref: g(a, :grant_ref), status: status, kind: kind,
-      kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
+    assign(assigns,
+      id: to_string(g(a, :id)),
+      take: g(a, :takeaway),
+      q: q,
+      qset: qset,
+      partial: g(a, :allow_partial) in [true, 1],
+      opts: opts,
+      gopts: gopts,
+      allows: g(g(a, :gate) || %{}, :allows),
+      grant_ref: g(a, :grant_ref),
+      status: status,
+      kind: kind,
+      kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"),
+      node: node && to_string(node),
+      atid: tid && to_string(tid),
+      edit: edit?,
       # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
       pop: pop_url(a, access?, node, tid)
     )
@@ -475,9 +542,17 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   defp qopts(q) do
     case g(q, :options) do
-      l when is_list(l) -> l
-      b when is_binary(b) -> (case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end)
-      _ -> []
+      l when is_list(l) ->
+        l
+
+      b when is_binary(b) ->
+        case JSON.decode(b) do
+          {:ok, l} when is_list(l) -> l
+          _ -> []
+        end
+
+      _ ->
+        []
     end
   end
 
@@ -501,12 +576,21 @@ defmodule PoliankaWeb.SessionLive.Components do
   @doc "A decided ask (answered / allowed / denied / started / cancelled) as one muted line."
   def ask_outcome(assigns) do
     {kicker, take, verdict} = PoliankaWeb.Read.Timeline.outcome(assigns.a)
-    assigns = assign(assigns, id: to_string(g(assigns.a, :id)), kicker: kicker, take: take, verdict: verdict,
-      st: PoliankaWeb.Read.Timeline.status(assigns.a), at: PoliankaWeb.Read.Timeline.decided_time(assigns.a),
-      lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a),
-      # a decided build spec still opens its full spec on click
-      pop: PoliankaWeb.Components.SpecCard.spec?(stringify(assigns.a)) &&
-        pop_url(assigns.a, false, g(assigns.a, :node) || g(assigns.a, :session), g(assigns.a, :topic)))
+
+    assigns =
+      assign(assigns,
+        id: to_string(g(assigns.a, :id)),
+        kicker: kicker,
+        take: take,
+        verdict: verdict,
+        st: PoliankaWeb.Read.Timeline.status(assigns.a),
+        at: PoliankaWeb.Read.Timeline.decided_time(assigns.a),
+        lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a),
+        # a decided build spec still opens its full spec on click
+        pop:
+          PoliankaWeb.Components.SpecCard.spec?(stringify(assigns.a)) &&
+            pop_url(assigns.a, false, g(assigns.a, :node) || g(assigns.a, :session), g(assigns.a, :topic))
+      )
 
     ~H"""
     <div class={"mnr cline xrow ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"}
@@ -528,8 +612,15 @@ defmodule PoliankaWeb.SessionLive.Components do
   def chat_card(assigns) do
     c = assigns.c
     row = c.row
-    assigns = assign(assigns, type: c._card, row: row, from: c.from, ts: c.ts,
-      open: c._card == :ask and PoliankaWeb.Read.Timeline.status(row) == "open")
+
+    assigns =
+      assign(assigns,
+        type: c._card,
+        row: row,
+        from: c.from,
+        ts: c.ts,
+        open: c._card == :ask and PoliankaWeb.Read.Timeline.status(row) == "open"
+      )
 
     ~H"""
     <div class={"entry ccard ccard-#{@type}"} id={@id} data-ts={@ts}>
@@ -574,7 +665,11 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :badge, :string, default: ""
   attr :who, :any, default: nil
   attr :title, :string, default: ""
-  attr :open, :boolean, default: false, doc: "open by default (cards waiting on Lili); the browser session remembers each toggle"
+
+  attr :open, :boolean,
+    default: false,
+    doc: "open by default (cards waiting on Lili); the browser session remembers each toggle"
+
   attr :entry, :boolean, default: false, doc: "top-level transcript entry (gets the .entry class)"
   slot :inner_block, required: true
 
@@ -680,9 +775,12 @@ defmodule PoliankaWeb.SessionLive.Components do
         catch
           _, _ -> nil
         end
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
+
   def live_status(_), do: nil
 
   attr :s, :map, required: true
@@ -768,7 +866,10 @@ defmodule PoliankaWeb.SessionLive.Components do
     |> to_string()
     |> String.split("\n")
     |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#") or String.starts_with?(&1, "[") and String.contains?(&1, "polianka task")))
+    |> Enum.reject(
+      &(&1 == "" or String.starts_with?(&1, "#") or
+          (String.starts_with?(&1, "[") and String.contains?(&1, "polianka task")))
+    )
     |> List.first()
     |> case do
       nil -> nil
@@ -790,8 +891,8 @@ defmodule PoliankaWeb.SessionLive.Components do
       _ -> a
     end
   end
+
   defp access_text(_), do: nil
 
   defp present?(v), do: v not in [nil, "", false, 0]
-
 end

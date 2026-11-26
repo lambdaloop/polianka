@@ -64,7 +64,8 @@ defmodule Polianka.Jcode.LaunchGate do
     end
   end
 
-  def handle_call(:state, _from, st), do: {:reply, %{held: map_size(st.held), queued: :queue.len(st.q), slots: st.slots}, st}
+  def handle_call(:state, _from, st),
+    do: {:reply, %{held: map_size(st.held), queued: :queue.len(st.q), slots: st.slots}, st}
 
   @impl true
   def handle_cast({:release, mon}, st) do

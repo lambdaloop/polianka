@@ -13,7 +13,10 @@ defmodule Mix.Tasks.Commands.Migrate do
   @impl true
   def run([path]) do
     {:ok, db} = Sqlite3.open(path, mode: :readonly)
-    {:ok, st} = Sqlite3.prepare(db, "SELECT kind, id, topic, data FROM entities WHERE kind IN ('hub_command','edge_cmd')")
+
+    {:ok, st} =
+      Sqlite3.prepare(db, "SELECT kind, id, topic, data FROM entities WHERE kind IN ('hub_command','edge_cmd')")
+
     {:ok, rows} = Sqlite3.fetch_all(db, st)
     Sqlite3.release(db, st)
     Sqlite3.close(db)

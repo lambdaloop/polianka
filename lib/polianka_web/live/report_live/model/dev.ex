@@ -4,24 +4,50 @@ defmodule PoliankaWeb.ReportLive.Model.Dev do
   """
   alias PoliankaWeb.ReportLive.Model.Util
 
-  @reason %{"done" => "done", "blocked" => "blocked", "errored" => "errored", "aborted" => "stopped", "killed" => "killed",
-            "fyi" => "fyi", "waiting" => "waiting"}
+  @reason %{
+    "done" => "done",
+    "blocked" => "blocked",
+    "errored" => "errored",
+    "aborted" => "stopped",
+    "killed" => "killed",
+    "fyi" => "fyi",
+    "waiting" => "waiting"
+  }
 
   def action(r) do
     det = if is_map(r["details"]), do: r["details"], else: %{}
     ex = if is_map(r["extracted"]), do: r["extracted"], else: %{}
-    %{id: r["id"], action: r["action"], name: det["action"] || r["action"], args: if(is_map(det["args"]), do: det["args"], else: %{}),
-      summary: String.slice(Util.one(r["summary"] || r["cmd"]) || "", 0, 200), outcome: r["outcome"] || "running", extracted: ex,
-      began_at: r["began_at"], ended_at: r["ended_at"]}
+
+    %{
+      id: r["id"],
+      action: r["action"],
+      name: det["action"] || r["action"],
+      args: if(is_map(det["args"]), do: det["args"], else: %{}),
+      summary: String.slice(Util.one(r["summary"] || r["cmd"]) || "", 0, 200),
+      outcome: r["outcome"] || "running",
+      extracted: ex,
+      began_at: r["began_at"],
+      ended_at: r["ended_at"]
+    }
   end
 
   def deploys(actions) do
     for a <- actions, a.name == "deploy", ref = a.args["ref"] do
       secs =
-        with {:ok, t0, _} <- DateTime.from_iso8601(a.began_at || ""), {:ok, t1, _} <- DateTime.from_iso8601(a.ended_at || ""),
-             d when d >= 0 <- DateTime.diff(t1, t0), do: d, else: (_ -> nil)
+        with {:ok, t0, _} <- DateTime.from_iso8601(a.began_at || ""),
+             {:ok, t1, _} <- DateTime.from_iso8601(a.ended_at || ""),
+             d when d >= 0 <- DateTime.diff(t1, t0),
+             do: d,
+             else: (_ -> nil)
 
-      %{id: a.id, ref: to_string(ref), target: to_string(a.args["target"] || "both"), outcome: a.outcome, at: a.began_at || "", secs: secs}
+      %{
+        id: a.id,
+        ref: to_string(ref),
+        target: to_string(a.args["target"] || "both"),
+        outcome: a.outcome,
+        at: a.began_at || "",
+        secs: secs
+      }
     end
   end
 
@@ -36,7 +62,13 @@ defmodule PoliankaWeb.ReportLive.Model.Dev do
   checked the change before it was committed (spec 8.7). Commits without a time get none.
   """
   def attach_checks(commits, checks) do
-    ts = fn x -> case DateTime.from_iso8601(to_string(x)) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end end
+    ts = fn x ->
+      case DateTime.from_iso8601(to_string(x)) do
+        {:ok, d, _} -> DateTime.to_unix(d, :millisecond)
+        _ -> nil
+      end
+    end
+
     cks = for c <- checks, t = ts.(c["at"]), do: {t, c}
 
     {out, _} =
@@ -56,22 +88,45 @@ defmodule PoliankaWeb.ReportLive.Model.Dev do
   @doc "Claims (result heads) whose provenance, detail or text names the commit's sha (7+ chars)."
   def led_to(c, results) do
     s7 = String.slice(to_string(c["sha"]), 0, 7)
-    if String.length(s7) < 7, do: [],
-      else: for(r <- results, String.contains?(inspect(Map.take(r, ~w(provenance detail claim evidence post_text))), s7), do: Util.one(r["claim"]))
+
+    if String.length(s7) < 7,
+      do: [],
+      else:
+        for(
+          r <- results,
+          String.contains?(inspect(Map.take(r, ~w(provenance detail claim evidence post_text))), s7),
+          do: Util.one(r["claim"])
+        )
   end
 
   defp hub_commits(raw) do
-    ws = for w <- Util.get(raw, :worktrees) || [], w["last_commit_sha"], do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}", "at" => w["updated_at"]}
-    gs = for g <- Util.get(raw, :build_gates) || [], g["commit"], do: %{"sha" => g["commit"], "msg" => g["ref"], "at" => g["updated_at"]}
-    Enum.uniq_by(ws ++ gs, &(String.slice(&1["sha"] || "", 0, 7)))
+    ws =
+      for w <- Util.get(raw, :worktrees) || [],
+          w["last_commit_sha"],
+          do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}", "at" => w["updated_at"]}
+
+    gs =
+      for g <- Util.get(raw, :build_gates) || [],
+          g["commit"],
+          do: %{"sha" => g["commit"], "msg" => g["ref"], "at" => g["updated_at"]}
+
+    Enum.uniq_by(ws ++ gs, &String.slice(&1["sha"] || "", 0, 7))
   end
 
   def reported(evs) do
     for p <- evs, tk = String.trim(to_string(p["takeaway"] || "")), tk != "" do
       d = p["duration_s"]
       r = p["reason"] || "report"
-      %{at: p["at"], reason: r, label: @reason[r] || String.replace(to_string(r), "_", " "), takeaway: tk, cost: p["cost_usd"],
-        dur_min: if(is_number(d), do: round(d / 60)), raw: p}
+
+      %{
+        at: p["at"],
+        reason: r,
+        label: @reason[r] || String.replace(to_string(r), "_", " "),
+        takeaway: tk,
+        cost: p["cost_usd"],
+        dur_min: if(is_number(d), do: round(d / 60)),
+        raw: p
+      }
     end
   end
 
@@ -90,12 +145,22 @@ defmodule PoliankaWeb.ReportLive.Model.Dev do
   """
   def access_now(dw, worktrees) do
     needs = dw |> Enum.filter(&(&1["state"] == "open")) |> Enum.map(& &1["need"]) |> MapSet.new()
-    repos = worktrees |> Enum.filter(&is_map/1) |> Enum.map(&PoliankaWeb.ReportLive.Git.repo_of/1) |> Enum.reject(&is_nil/1) |> Enum.map(&Path.basename/1) |> Enum.uniq()
+
+    repos =
+      worktrees
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&PoliankaWeb.ReportLive.Git.repo_of/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.map(&Path.basename/1)
+      |> Enum.uniq()
 
     parts =
       ["read"] ++
         if(MapSet.member?(needs, "run"), do: ["jobs"], else: []) ++
-        if(MapSet.member?(needs, "land"), do: [if(repos == [], do: "commits", else: "commits to " <> Enum.join(repos, ", "))], else: []) ++
+        if(MapSet.member?(needs, "land"),
+          do: [if(repos == [], do: "commits", else: "commits to " <> Enum.join(repos, ", "))],
+          else: []
+        ) ++
         if(MapSet.member?(needs, "deploy"), do: ["deploy"], else: [])
 
     if MapSet.size(MapSet.delete(needs, nil)) == 0, do: nil, else: Enum.join(parts, " · ")

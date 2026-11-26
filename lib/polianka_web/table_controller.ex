@@ -31,9 +31,16 @@ defmodule PoliankaWeb.TableController do
         json(conn, page(t, offset, limit, sort, p["dir"] == "desc", p["q"]))
       end
     else
-      :bad -> conn |> put_status(400) |> json(%{error: "invalid_args"})
-      :parquet -> conn |> put_status(415) |> json(%{error: "parquet_unsupported", message: @parquet_msg, download: "/blob/" <> sha})
-      _ -> conn |> put_status(404) |> json(%{error: "table unavailable"})
+      :bad ->
+        conn |> put_status(400) |> json(%{error: "invalid_args"})
+
+      :parquet ->
+        conn
+        |> put_status(415)
+        |> json(%{error: "parquet_unsupported", message: @parquet_msg, download: "/blob/" <> sha})
+
+      _ ->
+        conn |> put_status(404) |> json(%{error: "table unavailable"})
     end
   end
 
@@ -48,14 +55,27 @@ defmodule PoliankaWeb.TableController do
 
       conn
       |> put_view(html: __MODULE__.HTML)
-      |> render(:show, page_title: v.title, t: v, sha: sha, pg: pg, offset: offset, sort: sort, desc: p["dir"] == "desc", q: p["q"])
+      |> render(:show,
+        page_title: v.title,
+        t: v,
+        sha: sha,
+        pg: pg,
+        offset: offset,
+        sort: sort,
+        desc: p["dir"] == "desc",
+        q: p["q"]
+      )
     else
       :parquet ->
         conn
         |> put_resp_content_type("text/html")
-        |> send_resp(415, ~s(<!doctype html><meta charset="utf-8"><title>Parquet table</title><body style="font:15px system-ui;margin:2rem"><p>#{@parquet_msg}</p><p><a href="/blob/#{sha}" download>Download the parquet file</a></p></body>))
+        |> send_resp(
+          415,
+          ~s(<!doctype html><meta charset="utf-8"><title>Parquet table</title><body style="font:15px system-ui;margin:2rem"><p>#{@parquet_msg}</p><p><a href="/blob/#{sha}" download>Download the parquet file</a></p></body>)
+        )
 
-      _ -> send_resp(conn, 404, "table unavailable")
+      _ ->
+        send_resp(conn, 404, "table unavailable")
     end
   end
 
@@ -74,7 +94,10 @@ defmodule PoliankaWeb.TableController do
       case q do
         q when is_binary(q) and q != "" ->
           ql = String.downcase(q)
-          Enum.filter(t.rows, fn r -> Enum.any?(r, &(&1 != nil and String.contains?(String.downcase(to_string(&1)), ql))) end)
+
+          Enum.filter(t.rows, fn r ->
+            Enum.any?(r, &(&1 != nil and String.contains?(String.downcase(to_string(&1)), ql)))
+          end)
 
         _ ->
           t.rows
@@ -131,8 +154,9 @@ defmodule PoliankaWeb.TableController do
 
   @doc false
   def parquet?(mime, name),
-    do: mime in ["application/vnd.apache.parquet", "application/x-parquet", "application/parquet"] or
-          String.ends_with?(String.downcase(name || ""), ".parquet")
+    do:
+      mime in ["application/vnd.apache.parquet", "application/x-parquet", "application/parquet"] or
+        String.ends_with?(String.downcase(name || ""), ".parquet")
 
   @doc false
   def kind(mime, name) do
@@ -157,7 +181,12 @@ defmodule PoliankaWeb.TableController do
     case csv(String.trim_leading(bytes, "\uFEFF"), sep) do
       [head | rows] ->
         n = length(head)
-        rows = rows |> Enum.reject(&(&1 == [""])) |> Enum.map(&(&1 |> Enum.take(n) |> then(fn r -> r ++ List.duplicate("", n - length(r)) end)))
+
+        rows =
+          rows
+          |> Enum.reject(&(&1 == [""]))
+          |> Enum.map(&(&1 |> Enum.take(n) |> then(fn r -> r ++ List.duplicate("", n - length(r)) end)))
+
         types = for j <- 0..(n - 1)//1, do: infer(Enum.map(rows, &Enum.at(&1, j)))
         rows = Enum.map(rows, fn r -> r |> Enum.zip(types) |> Enum.map(fn {v, t} -> cast(v, t) end) end)
         {:ok, Enum.zip_with(head, types, &%{"name" => &1, "type" => &2}), rows}
@@ -169,14 +198,26 @@ defmodule PoliankaWeb.TableController do
 
   def parse("json", bytes) do
     case JSON.decode(bytes) do
-      {:ok, l} when is_list(l) -> objs(l)
-      {:ok, %{"columns" => c, "rows" => r}} when is_list(c) and is_list(r) -> {:ok, Enum.map(c, &%{"name" => to_string(if is_map(&1), do: &1["name"], else: &1)}), r}
-      _ -> :error
+      {:ok, l} when is_list(l) ->
+        objs(l)
+
+      {:ok, %{"columns" => c, "rows" => r}} when is_list(c) and is_list(r) ->
+        {:ok, Enum.map(c, &%{"name" => to_string(if is_map(&1), do: &1["name"], else: &1)}), r}
+
+      _ ->
+        :error
     end
   end
 
   def parse("jsonl", bytes) do
-    bytes |> String.split("\n", trim: true) |> Enum.map(&JSON.decode/1) |> Enum.flat_map(fn {:ok, o} -> [o]; _ -> [] end) |> objs()
+    bytes
+    |> String.split("\n", trim: true)
+    |> Enum.map(&JSON.decode/1)
+    |> Enum.flat_map(fn
+      {:ok, o} -> [o]
+      _ -> []
+    end)
+    |> objs()
   end
 
   defp objs(l) do
@@ -201,7 +242,12 @@ defmodule PoliankaWeb.TableController do
     end
   end
 
-  defp fixnum(s), do: s |> String.replace_prefix("+", "") |> String.replace(~r/^(-?)\./, "\\g{1}0.") |> String.replace(~r/\.(e|$)/i, ".0\\1")
+  defp fixnum(s),
+    do:
+      s
+      |> String.replace_prefix("+", "")
+      |> String.replace(~r/^(-?)\./, "\\g{1}0.")
+      |> String.replace(~r/\.(e|$)/i, ".0\\1")
 
   defp cast("", _), do: nil
   defp cast(v, "BIGINT"), do: String.to_integer(String.replace_prefix(v, "+", ""))

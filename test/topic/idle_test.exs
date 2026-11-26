@@ -101,7 +101,14 @@ defmodule Polianka.Topic.IdleTest do
     seed(t)
     pid = Topic.whereis(t)
     for _ <- 1..30, do: Topic.rows(t, "reports")
-    assert eventually(fn -> match?({:current_function, {m, f, _}} when {m, f} in [{:erlang, :hibernate}, {:gen_server, :loop_hibernate}], Process.info(pid, :current_function)) end)
+
+    assert eventually(fn ->
+             match?(
+               {:current_function, {m, f, _}} when {m, f} in [{:erlang, :hibernate}, {:gen_server, :loop_hibernate}],
+               Process.info(pid, :current_function)
+             )
+           end)
+
     assert {:ok, %{}} = Topic.info(t)
     assert Process.alive?(pid)
   end

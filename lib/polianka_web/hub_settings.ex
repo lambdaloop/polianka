@@ -30,8 +30,11 @@ defmodule PoliankaWeb.HubSettings do
           other -> {:error, {:decode, other}}
         end
 
-      {:error, :enoent} -> {:ok, %{}}
-      {:error, why} -> {:error, {:read, why}}
+      {:error, :enoent} ->
+        {:ok, %{}}
+
+      {:error, why} ->
+        {:error, {:read, why}}
     end
   end
 

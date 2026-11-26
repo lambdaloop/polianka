@@ -41,11 +41,31 @@ defmodule Polianka.Edge.Commands.Autonomy do
   def session_events(c, node, from, to, eff) do
     base = [
       {"session.status", %{"autonomy_effective" => eff}},
-      {"autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => to, "effective" => eff, "actor" => c["actor"], "via" => c["via"]}}
+      {"autonomy.changed",
+       %{
+         "node" => node,
+         "scope" => "session",
+         "from" => from,
+         "to" => to,
+         "effective" => eff,
+         "actor" => c["actor"],
+         "via" => c["via"]
+       }}
     ]
 
     if to == "hold",
-      do: base ++ [{"control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]}}],
+      do:
+        base ++
+          [
+            {"control.applied",
+             %{
+               "cmd" => c["cmd_id"] || c["id"],
+               "op" => "hold",
+               "node" => node,
+               "affected" => [node],
+               "initiator" => c["actor"]
+             }}
+          ],
       else: base
   end
 
@@ -92,31 +112,65 @@ defmodule Polianka.Edge.Commands.Autonomy do
     topic = Lifecycle.topic(c, rows(st), sid(c))
     resume? = Lifecycle.flag?(c, "resume")
     pa = get_in(st.autonomy, ["pause_all", topic || ""])
+
     cond do
-      not is_binary(topic) -> {err("pause_all: topic required"), st}
-      resume? and pa == nil -> {err("pause_all: no pause_all in effect"), st}
+      not is_binary(topic) ->
+        {err("pause_all: topic required"), st}
+
+      resume? and pa == nil ->
+        {err("pause_all: no pause_all in effect"), st}
+
       resume? ->
         st = Sessions.set_topic_autonomy(st, topic, pa["prev"], c, "pause all undone")
         st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{}, &Map.delete(&1, topic))}
         Sessions.save_autonomy(st)
+
         {st, resumed} =
           Enum.reduce(pa["set"] || [], {st, []}, fn sid, {st, acc} ->
             case row(st, sid) do
               %{"status" => "paused", "paused_by_pause_all" => true} = s ->
-                {_, st} = Sessions.do_resume(sid, Map.delete(s, "paused_by_pause_all"), Runtime.update(st, sid, %{"paused_by_pause_all" => false}))
+                {_, st} =
+                  Sessions.do_resume(
+                    sid,
+                    Map.delete(s, "paused_by_pause_all"),
+                    Runtime.update(st, sid, %{"paused_by_pause_all" => false})
+                  )
+
                 {st, [sid | acc]}
-              _ -> {st, acc}
+
+              _ ->
+                {st, acc}
             end
           end)
+
         {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
+
       true ->
         set = Lifecycle.pause_all_set(rows(st), topic, @live)
         prev = get_in(st.autonomy, ["topics", topic])
         st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
         st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
-        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{topic => %{"set" => set, "prev" => prev}}, &Map.put(&1, topic, %{"set" => set, "prev" => prev}))}
+
+        st = %{
+          st
+          | autonomy:
+              Map.update(
+                st.autonomy,
+                "pause_all",
+                %{topic => %{"set" => set, "prev" => prev}},
+                &Map.put(&1, topic, %{"set" => set, "prev" => prev})
+              )
+        }
+
         Sessions.save_autonomy(st)
-        Runtime.publish(st, %{"id" => topic, "topic" => topic}, "control.applied", Lifecycle.control_applied(c, "pause_all", nil, set))
+
+        Runtime.publish(
+          st,
+          %{"id" => topic, "topic" => topic},
+          "control.applied",
+          Lifecycle.control_applied(c, "pause_all", nil, set)
+        )
+
         {ok(%{"topic" => topic, "affected" => set}), st}
     end
   end
@@ -125,12 +179,16 @@ defmodule Polianka.Edge.Commands.Autonomy do
   # a held session's agent deliveries wait and go out when the hold ends
   defp do_set_autonomy("set_autonomy", c, st) do
     case Autonomy.plan(c, sid(c)) do
-      {:error, msg} -> {err(msg), st}
+      {:error, msg} ->
+        {err(msg), st}
+
       {:topic, topic, lv} ->
         st = Sessions.set_topic_autonomy(st, topic, lv, c, nil)
         Sessions.publish_topic_autonomy(st, topic)
         {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), Sessions.flush_topic(st, topic)}
-      {:session, node, lv} -> set_session_autonomy(st, c, node, lv, row(st, node))
+
+      {:session, node, lv} ->
+        set_session_autonomy(st, c, node, lv, row(st, node))
     end
   end
 
@@ -141,15 +199,39 @@ defmodule Polianka.Edge.Commands.Autonomy do
   defp do_set_mode("set_mode", c, st) do
     sid = sid(c)
     mode = get_in(c, ["args", "mode"]) || c["mode"]
+
     case row(st, sid) do
-      nil -> {err("set_mode: unknown session #{inspect(sid)}"), st}
-      _ when not is_binary(mode) or mode == "" -> {err("set_mode: mode required"), st}
+      nil ->
+        {err("set_mode: unknown session #{inspect(sid)}"), st}
+
+      _ when not is_binary(mode) or mode == "" ->
+        {err("set_mode: mode required"), st}
+
       s ->
         st = Runtime.update(st, sid, %{"mode" => mode})
-        Runtime.publish(st, s, "mode.changed", reject_nil(%{"node" => sid, "from" => s["mode"] || get_in(s, ["spawn", "mode"]), "to" => mode, "actor" => c["actor"], "via" => c["via"]}))
+
+        Runtime.publish(
+          st,
+          s,
+          "mode.changed",
+          reject_nil(%{
+            "node" => sid,
+            "from" => s["mode"] || get_in(s, ["spawn", "mode"]),
+            "to" => mode,
+            "actor" => c["actor"],
+            "via" => c["via"]
+          })
+        )
+
         from = s["mode"] || get_in(s, ["spawn", "mode"]) || "default"
+
         if Roots.live?(st, sid),
-          do: Runtime.mod(st).send_message(sid, "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions.")
+          do:
+            Runtime.mod(st).send_message(
+              sid,
+              "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions."
+            )
+
         {ok(%{"session" => sid, "mode" => mode}), st}
     end
   end

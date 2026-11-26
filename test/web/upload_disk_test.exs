@@ -6,11 +6,13 @@ defmodule PoliankaWeb.UploadDiskTest do
   setup do
     d = Path.join(System.tmp_dir!(), "pk_updisk_#{System.unique_integer([:positive])}")
     Polianka.Config.put_test(:upload_dir, d)
+
     on_exit(fn ->
       Polianka.Config.delete_test(:upload_dir)
       Polianka.Config.delete_test(:test_upload_free)
       File.rm_rf(d)
     end)
+
     :ok
   end
 
@@ -20,6 +22,7 @@ defmodule PoliankaWeb.UploadDiskTest do
     Polianka.Config.put_test(:test_upload_free, fn _ ->
       {:ok, %{size: 10 * Uploads.min_free(), avail: Uploads.min_free() + 50}}
     end)
+
     assert {:error, :disk_low} = Uploads.offer(@sha, 100, "text/plain", "a.txt")
     assert {:ok, 0} = Uploads.offer(@sha, 10, "text/plain", "a.txt")
   end

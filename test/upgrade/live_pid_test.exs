@@ -60,11 +60,13 @@ defmodule Polianka.Upgrade.LivePidTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Polianka.Jcode.Daemon.paths(run).api, [])
+
     on_exit(fn ->
       Polianka.Session.Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Polianka.Session.Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     for _ <- 1..250, Polianka.Session.Server.info(id).status != :idle, do: Process.sleep(20)
     pid = GenServer.whereis(Polianka.Session.Server.via(id))

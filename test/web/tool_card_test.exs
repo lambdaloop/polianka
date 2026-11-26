@@ -4,29 +4,57 @@ defmodule PoliankaWeb.ToolCardTest do
   require Phoenix.LiveViewTest
 
   defp get(path) do
-    Plug.Test.conn(:get, path) |> Plug.Test.init_test_session(%{"user" => "lili"}) |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
+    Plug.Test.conn(:get, path)
+    |> Plug.Test.init_test_session(%{"user" => "lili"})
+    |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
   end
 
   defp call(ids, eid, name, args, out, ord) do
     [
       {"transcript_entry", "#{ids.root}/#{eid}", ids.root,
-       %{"node" => ids.root, "entry_id" => eid, "ord" => ord, "kind" => "tool_call", "role" => "assistant",
-         "body" => %{"text" => "", "tool" => %{"call_id" => "k#{eid}", "name" => name, "args" => args}}}},
+       %{
+         "node" => ids.root,
+         "entry_id" => eid,
+         "ord" => ord,
+         "kind" => "tool_call",
+         "role" => "assistant",
+         "body" => %{"text" => "", "tool" => %{"call_id" => "k#{eid}", "name" => name, "args" => args}}
+       }},
       {"transcript_entry", "#{ids.root}/#{eid}r", ids.root,
-       %{"node" => ids.root, "entry_id" => "#{eid}r", "ord" => ord + 1, "kind" => "tool_result", "role" => "tool",
-         "body" => %{"text" => out, "tool" => %{"call_id" => "k#{eid}", "name" => name}}}}
+       %{
+         "node" => ids.root,
+         "entry_id" => "#{eid}r",
+         "ord" => ord + 1,
+         "kind" => "tool_result",
+         "role" => "tool",
+         "body" => %{"text" => out, "tool" => %{"call_id" => "k#{eid}", "name" => name}}
+       }}
     ]
   end
 
   setup do
     Fixtures.start_core()
     ids = Fixtures.seed_topic(transcript: 0)
+
     ents =
-      call(ids, "sp", "hub_spawn", %{"name" => "worker", "task" => "Find the **bug**", "mode" => "build", "model" => "anthropic/claude-sonnet-5-5",
-        "done_when" => ["tests pass"]}, "spawned worker (#{ids.child})", 1) ++
-      call(ids, "hs", "hub_send", %{"to" => "worker", "message" => "please rebase"}, "Delivered to worker.", 3) ++
-      call(ids, "ha", "hub_action", %{"name" => "deploy", "intent" => "x"}, "act_ab12cd running", 5) ++
-      call(ids, "bx", "bash", %{"command" => "ls"}, "ok", 7)
+      call(
+        ids,
+        "sp",
+        "hub_spawn",
+        %{
+          "name" => "worker",
+          "task" => "Find the **bug**",
+          "mode" => "build",
+          "model" => "anthropic/claude-sonnet-5-5",
+          "done_when" => ["tests pass"]
+        },
+        "spawned worker (#{ids.child})",
+        1
+      ) ++
+        call(ids, "hs", "hub_send", %{"to" => "worker", "message" => "please rebase"}, "Delivered to worker.", 3) ++
+        call(ids, "ha", "hub_action", %{"name" => "deploy", "intent" => "x"}, "act_ab12cd running", 5) ++
+        call(ids, "bx", "bash", %{"command" => "ls"}, "ok", 7)
+
     Polianka.EventStore.entity_put_many(Fixtures.store(), ents, 5_000)
     {:ok, ids}
   end
@@ -35,7 +63,9 @@ defmodule PoliankaWeb.ToolCardTest do
     r = get("/frag/toolcard/#{c.root}/sp")
     assert r.status == 200
     b = r.resp_body
-    assert b =~ ~s(href="/n/#{c.child}") and b =~ "<strong>bug</strong>" and b =~ "tests pass" and b =~ "claude-sonnet-5-5"
+
+    assert b =~ ~s(href="/n/#{c.child}") and b =~ "<strong>bug</strong>" and b =~ "tests pass" and
+             b =~ "claude-sonnet-5-5"
   end
 
   test "hub_send opens the target session, hub_action the run; other tools have no card", c do
@@ -48,10 +78,22 @@ defmodule PoliankaWeb.ToolCardTest do
   end
 
   test "the tool row carries the popup url only for hub tools", c do
-    e = %{"entry_id" => "sp", "kind" => "tool_call", "body" => %{"tool" => %{"name" => "hub_spawn", "call_id" => "k", "args" => %{"name" => "worker"}}}}
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.entry/1, e: e, id: "e-sp", nid: c.root)
+    e = %{
+      "entry_id" => "sp",
+      "kind" => "tool_call",
+      "body" => %{"tool" => %{"name" => "hub_spawn", "call_id" => "k", "args" => %{"name" => "worker"}}}
+    }
+
+    html =
+      Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.entry/1, e: e, id: "e-sp", nid: c.root)
+
     assert html =~ ~s(data-pop="/frag/toolcard/#{c.root}/sp")
     e2 = put_in(e, ["body", "tool", "name"], "bash")
-    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.entry/1, e: e2, id: "e-b", nid: c.root) =~ "data-pop"
+
+    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.entry/1,
+             e: e2,
+             id: "e-b",
+             nid: c.root
+           ) =~ "data-pop"
   end
 end

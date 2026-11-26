@@ -59,8 +59,12 @@ defmodule Polianka.Locality do
   """
   def topic_rows(topic, table, opts \\ []) do
     cond do
-      remote?() -> link_rows(topic, table, opts)
-      Process.whereis(Polianka.Topics) -> local_rows(topic, table)
+      remote?() ->
+        link_rows(topic, table, opts)
+
+      Process.whereis(Polianka.Topics) ->
+        local_rows(topic, table)
+
       true ->
         # auto mode without core here: the direct read as before, the link when that fails
         with {:error, _} = e <- local_rows(topic, table) do
@@ -91,8 +95,13 @@ defmodule Polianka.Locality do
 
   defp link_rows(topic, table, opts, client) do
     if alive?(client) do
-      f = %{"t" => "tool_req", "req_id" => "rows-" <> Polianka.EdgeLink.Ulid.generate(), "tool" => "_topic_rows",
-            "topic" => topic, "args" => %{"table" => table}}
+      f = %{
+        "t" => "tool_req",
+        "req_id" => "rows-" <> Polianka.EdgeLink.Ulid.generate(),
+        "tool" => "_topic_rows",
+        "topic" => topic,
+        "args" => %{"table" => table}
+      }
 
       case Polianka.EdgeLink.Client.tool_req(client, f, opts[:timeout] || 10_000) do
         {:ok, %{"ok" => true, "details" => %{"rows" => rows}}} when is_list(rows) -> {:ok, Enum.filter(rows, &is_map/1)}

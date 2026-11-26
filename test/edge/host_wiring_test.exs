@@ -10,11 +10,24 @@ defmodule Polianka.Edge.HostWiringTest do
   defmodule FakeSession do
     @moduledoc false
     def send_message(id, text), do: note({:send_message, id, text})
-    def answer(id, text), do: (note({:answer, id, text}); {:error, :no_question})
+
+    def answer(id, text),
+      do:
+        (
+          note({:answer, id, text})
+          {:error, :no_question}
+        )
+
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
     def info(_id), do: %{status: :working}
-    defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
+
+    defp note(m),
+      do:
+        (
+          send(:persistent_term.get({__MODULE__, :test}), {:fake, m})
+          :ok
+        )
   end
 
   test "hosts give Actions.Server the topic and topic-scoped action grants" do
@@ -27,7 +40,13 @@ defmodule Polianka.Edge.HostWiringTest do
     root = Path.join(System.tmp_dir!(), "pe-hostwire-#{System.unique_integer([:positive])}")
     repo = Path.join(root, "repo")
     File.mkdir_p!(Path.join(repo, ".pi"))
-    hub = %{"actions" => %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}}}
+
+    hub = %{
+      "actions" => %{
+        "deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}
+      }
+    }
+
     File.write!(Path.join([repo, ".pi", "hub.json"]), JSON.encode!(hub))
     # best effort: background hosts may still be writing into root when the test ends
     on_exit(fn -> File.rm_rf(root) end)
@@ -36,17 +55,31 @@ defmodule Polianka.Edge.HostWiringTest do
     {:ok, outs} = Agent.start_link(fn -> ["RUNNING", "RUNNING", "all DONE"] end)
 
     run = fn _cmd, _cwd, _t, _env ->
-      out = Agent.get_and_update(outs, fn [x] -> {x, [x]}; [x | r] -> {x, r} end)
+      out =
+        Agent.get_and_update(outs, fn
+          [x] -> {x, [x]}
+          [x | r] -> {x, r}
+        end)
+
       %{exit: 0, stdout: out, stderr: "", ms: 1, error: false}
     end
 
     topic = "th#{System.unique_integer([:positive])}"
 
     opts = [
-      name: :"rt#{System.unique_integer([:positive])}", root: root, edge: "e1", repo: repo,
-      start: fn o -> send(me, {:start, o[:id]}); {:ok, self()} end,
+      name: :"rt#{System.unique_integer([:positive])}",
+      root: root,
+      edge: "e1",
+      repo: repo,
+      start: fn o ->
+        send(me, {:start, o[:id]})
+        {:ok, self()}
+      end,
       stop: fn _ -> :ok end,
-      worktree: fn _repo, dest, _br -> File.mkdir_p!(dest); {:ok, dest} end,
+      worktree: fn _repo, dest, _br ->
+        File.mkdir_p!(dest)
+        {:ok, dest}
+      end,
       session: FakeSession,
       publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end,
       watch_rows: {[], []},
@@ -58,7 +91,16 @@ defmodule Polianka.Edge.HostWiringTest do
     start_supervised!({Runtime, opts}, id: rt)
     Runtime.handle(rt, %{"op" => "spawn", "session" => "m-#{topic}", "topic" => topic, "role" => "manager"})
     w = "w-#{topic}"
-    Runtime.handle(rt, %{"op" => "spawn", "session" => w, "topic" => topic, "role" => "worker", "name" => "worker-1", "spawn" => %{"mode" => "build"}})
+
+    Runtime.handle(rt, %{
+      "op" => "spawn",
+      "session" => w,
+      "topic" => topic,
+      "role" => "worker",
+      "name" => "worker-1",
+      "spawn" => %{"mode" => "build"}
+    })
+
     assert_receive {:start, _}, 2_000
     assert_receive {:start, _}, 2_000
     wait(fn -> Hosts.actions(topic) && Hosts.watches(topic) && JobsFeed.whereis(w) end)
@@ -67,9 +109,15 @@ defmodule Polianka.Edge.HostWiringTest do
 
   defp wait(f, n \\ 100) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("timed out")
-      true -> Process.sleep(20); wait(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("timed out")
+
+      true ->
+        Process.sleep(20)
+        wait(f, n - 1)
     end
   end
 
@@ -93,7 +141,15 @@ defmodule Polianka.Edge.HostWiringTest do
     assert_receive {:pub, ^w, _, %{"type" => "ask.created", "payload" => %{"id" => ^ask, "action_req" => _}}}
 
     # the web answer arrives as a command with the human actor
-    assert %{"accepted" => true} = Runtime.handle(c.rt, %{"op" => "answer_ask", "session" => w, "actor" => "human", "ask" => ask, "option" => "approve"})
+    assert %{"accepted" => true} =
+             Runtime.handle(c.rt, %{
+               "op" => "answer_ask",
+               "session" => w,
+               "actor" => "human",
+               "ask" => ask,
+               "option" => "approve"
+             })
+
     assert_receive {:fake, {:send_message, ^w, done}}, 5_000
     assert done =~ ~r/deploy ext ✓ done/
     # the action server owns the outcome: no plain answer delivery
@@ -108,7 +164,15 @@ defmodule Polianka.Edge.HostWiringTest do
 
   test "hub_watch arms on the topic hub, fires, and wakes the session once", c do
     w = c.w
-    spec = %{"name" => "job", "check" => "squeue", "done_when" => %{"regex" => "DONE"}, "wake" => "check results", "every" => "1s"}
+
+    spec = %{
+      "name" => "job",
+      "check" => "squeue",
+      "done_when" => %{"regex" => "DONE"},
+      "wake" => "check results",
+      "every" => "1s"
+    }
+
     assert {:ok, %{"text" => text}} = Tools.call(ctx(c, "call-w"), "hub_watch", spec)
     assert text =~ ~s("job" armed)
     assert_receive {:pub, ^w, _, %{"type" => "watch.registered"}}
@@ -122,11 +186,23 @@ defmodule Polianka.Edge.HostWiringTest do
   test "background_progress from the session feeds the node's jobs rows", c do
     w = c.w
     feed = JobsFeed.whereis(w)
-    send(feed, {:session_event, w, %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "epoch 1", "done" => false}})
+
+    send(
+      feed,
+      {:session_event, w,
+       %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "epoch 1", "done" => false}}
+    )
+
     # the feed answers through the node under 8-BEAM load; 2 s was too tight
     assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => row}}, 10_000
     refute row["status"] in ["done", "completed", "finished"]
-    send(feed, {:session_event, w, %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "ok", "done" => true}})
+
+    send(
+      feed,
+      {:session_event, w,
+       %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "ok", "done" => true}}
+    )
+
     assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => done}}, 10_000
     assert done["status"] != row["status"]
   end

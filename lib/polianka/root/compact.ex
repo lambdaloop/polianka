@@ -17,21 +17,32 @@ defmodule Polianka.Root.Compact do
   def default, do: @default
 
   def instructions,
-    do: "Polianka session: keep the task, decisions and why, open loops (asks, watches, running jobs/sessions with ids), result/ledger ids and file paths. Facts in the ledger can be dropped (they are re-sent)."
+    do:
+      "Polianka session: keep the task, decisions and why, open loops (asks, watches, running jobs/sessions with ids), result/ledger ids and file paths. Facts in the ledger can be dropped (they are re-sent)."
 
   @doc "The topic's compaction limit in tokens (0 = off)."
   def limit(settings) do
     v = (is_map(settings) && Map.get(settings, "compact_at_tokens", @default)) || @default
+
     case v do
-      n when is_number(n) and n > 0 -> n
-      s when is_binary(s) -> (case Integer.parse(s) do {n, _} when n > 0 -> n; _ -> 0 end)
-      _ -> 0
+      n when is_number(n) and n > 0 ->
+        n
+
+      s when is_binary(s) ->
+        case Integer.parse(s) do
+          {n, _} when n > 0 -> n
+          _ -> 0
+        end
+
+      _ ->
+        0
     end
   end
 
   @doc "At a settled turn: `{:compact, state}` (state marked busy) or `{:skip, state}`."
   def decide(tokens, limit, state \\ %{}, idle? \\ true, now \\ System.system_time(:millisecond)) do
     state = state || %{}
+
     cond do
       not is_number(limit) or limit <= 0 or busy?(state, now) or not idle? or not is_number(tokens) -> {:skip, state}
       tokens < max(limit, (state["after"] || 0) + limit / 4) -> {:skip, state}

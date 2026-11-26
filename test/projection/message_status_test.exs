@@ -2,16 +2,38 @@ defmodule Polianka.Projection.MessageStatusTest do
   use ExUnit.Case, async: true
   alias Polianka.{Bubble, Projection}
 
-  defp ev(type, p, ts \\ "2026-11-25T00:00:00Z"), do: %{"id" => "e-#{:erlang.unique_integer([:positive])}", "topic" => "t", "seq" => 1, "type" => type, "class" => "control", "origin" => "core", "ts" => ts, "payload" => p}
+  defp ev(type, p, ts \\ "2026-11-25T00:00:00Z"),
+    do: %{
+      "id" => "e-#{:erlang.unique_integer([:positive])}",
+      "topic" => "t",
+      "seq" => 1,
+      "type" => type,
+      "class" => "control",
+      "origin" => "core",
+      "ts" => ts,
+      "payload" => p
+    }
+
   defp fold(evs), do: Enum.reduce(evs, Projection.new(), &Projection.apply(&2, &1))
   defp row(st), do: Projection.rows(st, "message_status") |> hd()
 
   defp created, do: ev("command.created", %{"cmd_id" => "c1", "op" => "rpc", "target" => "s1"}, "2026-11-25T00:00:01Z")
-  defp queued, do: ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "s1"}, "2026-11-25T00:00:02Z")
-  defp restarting, do: ev("command.result", %{"cmd_id" => "c1", "state" => "restarting", "node" => "s1"}, "2026-11-25T00:00:03Z")
-  defp delivered, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "steer"}, "2026-11-25T00:00:04Z")
+
+  defp queued,
+    do: ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "s1"}, "2026-11-25T00:00:02Z")
+
+  defp restarting,
+    do: ev("command.result", %{"cmd_id" => "c1", "state" => "restarting", "node" => "s1"}, "2026-11-25T00:00:03Z")
+
+  defp delivered,
+    do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "steer"}, "2026-11-25T00:00:04Z")
+
   defp user, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "injected"}, "2026-11-25T00:00:04Z")
-  defp received, do: ev("input.received", %{"node" => "s1", "cmd" => "c1", "kind" => "prompt", "text" => "hi"}, "2026-11-25T00:00:01Z")
+
+  defp received,
+    do:
+      ev("input.received", %{"node" => "s1", "cmd" => "c1", "kind" => "prompt", "text" => "hi"}, "2026-11-25T00:00:01Z")
+
   defp how(h), do: ev("input.delivered", %{"node" => "s1", "cmd" => "c1", "how" => h}, "2026-11-25T00:00:02Z")
   defp read, do: ev("turn.started", %{"node" => "s1", "cmd_id" => "c1"}, "2026-11-25T00:00:05Z")
 
@@ -20,7 +42,13 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert row(fold([created(), queued()]))["state"] == "queued"
     assert row(fold([created(), queued(), delivered()]))["state"] == "delivered"
     r = row(fold([created(), queued(), delivered(), read()]))
-    assert %{"state" => "read", "session" => "s1", "since" => "2026-11-25T00:00:01Z", "read_at" => "2026-11-25T00:00:05Z"} = r
+
+    assert %{
+             "state" => "read",
+             "session" => "s1",
+             "since" => "2026-11-25T00:00:01Z",
+             "read_at" => "2026-11-25T00:00:05Z"
+           } = r
   end
 
   test "failed, dead and expired are terminal" do
@@ -28,11 +56,15 @@ defmodule Polianka.Projection.MessageStatusTest do
     r = row(fold([created(), read(), f]))
     assert %{"state" => "failed", "reason" => "gave up after 5 tries"} = r
     assert row(fold([created(), f, ev("command.expired", %{"cmd_id" => "c1"})]))["state"] == "expired"
-    assert row(fold([created(), ev("input.delivered", %{"cmd_id" => "c1", "how" => "failed", "reason" => "x"})]))["state"] == "failed"
+
+    assert row(fold([created(), ev("input.delivered", %{"cmd_id" => "c1", "how" => "failed", "reason" => "x"})]))[
+             "state"
+           ] == "failed"
   end
 
   test "any permutation and duplication gives the in-order result" do
     f = ev("command.result", %{"cmd_id" => "c1", "state" => "failed", "reason" => "boom"})
+
     sets = [
       [created(), queued(), restarting(), delivered(), user(), read()],
       [created(), queued(), restarting(), f, delivered()],
@@ -57,12 +89,23 @@ defmodule Polianka.Projection.MessageStatusTest do
 
   test "the edge's input.received (key cmd, kind prompt) opens the row but proves no delivery; input.delivered how decides" do
     assert Bubble.status(row(fold([received()])), ~U[2026-11-25 00:01:00Z]) == :sending
-    hows = [{"held", :queued}, {"queued", :queued}, {"starting", :starting}, {"restarting", :restarting},
-            {"prompt", :delivered}, {"follow_up", :delivered}, {"steer", :delivered}, {"no_reply", :delivered},
-            {"sent", :delivered}, {"failed", :failed}]
+
+    hows = [
+      {"held", :queued},
+      {"queued", :queued},
+      {"starting", :starting},
+      {"restarting", :restarting},
+      {"prompt", :delivered},
+      {"follow_up", :delivered},
+      {"steer", :delivered},
+      {"no_reply", :delivered},
+      {"sent", :delivered},
+      {"failed", :failed}
+    ]
 
     for {h, want} <- hows do
-      for evs <- [[received(), how(h)], [how(h), received()]], do: assert(Bubble.status(row(fold(evs)), ~U[2026-11-25 00:01:00Z]) == want, h)
+      for evs <- [[received(), how(h)], [how(h), received()]],
+          do: assert(Bubble.status(row(fold(evs)), ~U[2026-11-25 00:01:00Z]) == want, h)
     end
 
     assert Bubble.status(row(fold([received(), user(), how("held")])), ~U[2026-11-25 00:01:00Z]) == :delivered
@@ -79,19 +122,37 @@ defmodule Polianka.Projection.MessageStatusTest do
   end
 
   test "turn.started reads the message whether or not it opened a turn; a v2 ack with a turn id is read" do
-    steer = ev("turn.started", %{"node" => "s1", "cmd_id" => "c1", "input_id" => "c1", "new_turn" => false}, "2026-11-25T00:00:06Z")
+    steer =
+      ev(
+        "turn.started",
+        %{"node" => "s1", "cmd_id" => "c1", "input_id" => "c1", "new_turn" => false},
+        "2026-11-25T00:00:06Z"
+      )
+
     assert row(fold([created(), delivered(), steer]))["state"] == "read"
     # a steer is no new turn: the turn marker of the session stays where the last real turn started
     node = &Map.put(&1, "node", "s1")
-    start = ev("turn.started", %{"node" => "s1", "cmd_id" => "c0", "new_turn" => true}, "2026-11-25T00:00:03Z") |> node.()
+
+    start =
+      ev("turn.started", %{"node" => "s1", "cmd_id" => "c0", "new_turn" => true}, "2026-11-25T00:00:03Z") |> node.()
+
     quiet = ev("turn.ended", %{"node" => "s1", "quiet" => true, "duration_s" => 1}, "2026-11-25T00:00:10Z") |> node.()
     st = fold([start, node.(steer), quiet])
     assert [%{"started_at" => started}] = Projection.rows(st, "quiet_turns")
     assert started =~ "00:00:03"
 
-    taken = ev("command.result", %{"cmd_id" => "c1", "state" => "delivered", "turn_id" => "turn-9", "node" => "s1"}, "2026-11-25T00:00:07Z")
+    taken =
+      ev(
+        "command.result",
+        %{"cmd_id" => "c1", "state" => "delivered", "turn_id" => "turn-9", "node" => "s1"},
+        "2026-11-25T00:00:07Z"
+      )
+
     assert row(fold([created(), taken]))["state"] == "read"
-    assert row(fold([created(), ev("command.result", %{"cmd_id" => "c1", "state" => "delivered", "node" => "s1"})]))["state"] == "delivered"
+
+    assert row(fold([created(), ev("command.result", %{"cmd_id" => "c1", "state" => "delivered", "node" => "s1"})]))[
+             "state"
+           ] == "delivered"
   end
 
   test "reload equivalence: events read back from the store (JSON) fold to the same rows" do
@@ -102,7 +163,12 @@ defmodule Polianka.Projection.MessageStatusTest do
   end
 
   test "backfill seeds rows for pre-06 hub commands, leaves existing rows, replay still moves forward" do
-    cmds = %{"old1" => %{"status" => "ok", "node" => "s1", "ts" => "2026-01-01T00:00:00Z"}, "old2" => %{"status" => "failed", "reason" => "x"}, "open" => %{"status" => "pending"}}
+    cmds = %{
+      "old1" => %{"status" => "ok", "node" => "s1", "ts" => "2026-01-01T00:00:00Z"},
+      "old2" => %{"status" => "failed", "reason" => "x"},
+      "open" => %{"status" => "pending"}
+    }
+
     st = Polianka.Projection.MessageStatus.backfill(Projection.new(), cmds)
     by = Map.new(Projection.rows(st, "message_status"), &{&1["cmd_id"], &1})
     assert by["old1"]["state"] == "delivered" and by["old2"]["state"] == "failed" and by["open"] == nil

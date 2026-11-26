@@ -16,11 +16,13 @@ defmodule Polianka.EdgeLinkToolReqTest do
     ToolHost.topic(@topic, @root)
     Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
+
     on_exit(fn ->
       Polianka.Config.delete_test(:ext_hosts)
       Polianka.Topic.HostAuth.reload()
       File.rm_rf(dir)
     end)
+
     Map.merge(ctx, %{store: host.store, dir: dir})
   end
 
@@ -40,8 +42,19 @@ defmodule Polianka.EdgeLinkToolReqTest do
 
   defp client(ctx, port) do
     name = :"cl_#{System.unique_integer([:positive])}"
-    opts = [name: name, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1", db: Path.join(ctx.dir, "edge.db"),
-            ping_ms: 200, dead_ms: 1_000, backoff_ms: 50, backoff_max_ms: 200]
+
+    opts = [
+      name: name,
+      url: "ws://127.0.0.1:#{port}/ws/edge",
+      token: "tok1",
+      edge: "edge1",
+      db: Path.join(ctx.dir, "edge.db"),
+      ping_ms: 200,
+      dead_ms: 1_000,
+      backoff_ms: 50,
+      backoff_max_ms: 200
+    ]
+
     {:ok, pid} = Client.start_link(opts)
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
@@ -50,9 +63,15 @@ defmodule Polianka.EdgeLinkToolReqTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 
@@ -95,16 +114,19 @@ defmodule Polianka.EdgeLinkToolReqTest do
       assert :ok = Client.queue_tool(cl, frame(4))
       Polianka.TestWait.until(fn -> EdgeStore.tool_all(:sys.get_state(pid).db) != [] end)
     end)
+
     assert [%{"req_id" => r4}] = EdgeStore.tool_all(:sys.get_state(pid).db)
     assert r4 == ToolHost.req(4)
 
     resume()
     # resend is periodic (5 s); a reconnect forces it, so drop the link
     {:ok, {_, port}} = ThousandIsland.listener_info(ctx.web)
+
     capture_log(fn ->
       :ok = Supervisor.stop(ctx.web)
       web(ctx, port)
     end)
+
     until(fn -> EdgeStore.tool_all(:sys.get_state(pid).db) == [] end)
     # both frames filed once, however often they were sent
     assert posts() == 2
@@ -116,12 +138,15 @@ defmodule Polianka.EdgeLinkToolReqTest do
     until(fn -> :sys.get_state(pid).up end)
     # a topic that does not answer within the client deadline
     suspend()
+
     capture_log(fn ->
       assert {:error, :timeout} = Client.tool_req(cl, frame(5), 300)
     end)
+
     resume()
     assert :sys.get_state(pid).tool_waits == %{}
   end
+
   test "a tool_req is answered while the core is busy committing a batch of events", ctx do
     ctx = web(ctx)
     {cl, pid} = client(ctx, ctx.port)

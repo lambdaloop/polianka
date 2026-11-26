@@ -30,7 +30,11 @@ defmodule Mix.Tasks.Polianka.Segments.Base do
       case Segments.export_base(read, out, Keyword.take(opts, [:upto, :rows])) do
         {:ok, r} ->
           cov = Segments.verify_coverage(read, out)
-          Mix.shell().info("base export: #{r.files} file(s), #{r.rows} rows, up to rowid #{r.upto}; coverage #{inspect(cov)}")
+
+          Mix.shell().info(
+            "base export: #{r.files} file(s), #{r.rows} rows, up to rowid #{r.upto}; coverage #{inspect(cov)}"
+          )
+
           if not cov.ok, do: Mix.raise("base export does not cover the db")
 
         {:error, e} ->

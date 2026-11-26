@@ -45,7 +45,8 @@ defmodule Polianka.Projection.Db do
   @doc "`where/3` for rows whose columns equal `eq` (`%{column => value}`) and pass `pred`: on a Store only matching rows leave ETS."
   def where_eq(st, t, eq, pred \\ fn _ -> true end)
 
-  def where_eq(%{tables: %Store{} = s}, t, eq, pred), do: s |> Store.entries_eq(t, eq) |> Enum.map(&elem(&1, 1)) |> Enum.filter(pred)
+  def where_eq(%{tables: %Store{} = s}, t, eq, pred),
+    do: s |> Store.entries_eq(t, eq) |> Enum.map(&elem(&1, 1)) |> Enum.filter(pred)
 
   def where_eq(st, t, eq, pred), do: where(st, t, fn r -> Enum.all?(eq, fn {c, v} -> r[c] == v end) and pred.(r) end)
 
@@ -100,7 +101,10 @@ defmodule Polianka.Projection.Db do
   def delete(st, t, k), do: %{st | tables: Map.update(st.tables, t, %{}, &Map.delete(&1, k))} |> note(t, k)
 
   def delete_where(%{tables: %Store{}} = st, t, pred) do
-    st |> entries(t) |> Enum.filter(fn {_, r} -> pred.(r) end) |> Enum.reduce(st, fn {k, _}, acc -> delete(acc, t, k) end)
+    st
+    |> entries(t)
+    |> Enum.filter(fn {_, r} -> pred.(r) end)
+    |> Enum.reduce(st, fn {k, _}, acc -> delete(acc, t, k) end)
   end
 
   def delete_where(st, t, pred) do
@@ -125,7 +129,9 @@ defmodule Polianka.Projection.Db do
   defp put_changed(st, t, k, old, new), do: if(old === new, do: st, else: put_row(st, t, k, new))
 
   defp put_row(%{tables: %Store{} = s} = st, t, k, row), do: %{st | tables: Store.put(s, t, k, row)} |> note(t, k)
-  defp put_row(st, t, k, row), do: %{st | tables: Map.update(st.tables, t, %{k => row}, &Map.put(&1, k, row))} |> note(t, k)
+
+  defp put_row(st, t, k, row),
+    do: %{st | tables: Map.update(st.tables, t, %{k => row}, &Map.put(&1, k, row))} |> note(t, k)
 
   # Change tracking: only while `Polianka.Projection.Changes` has put `:__changes` in aux (never during a plain
   # `apply/2`, so replays and checkpoints never carry it).

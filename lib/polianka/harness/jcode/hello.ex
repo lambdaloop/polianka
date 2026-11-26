@@ -53,6 +53,7 @@ defmodule Polianka.Harness.Jcode.Hello do
       do: %{tools | "custom" => Enum.map(c, &stamp/1)},
       else: tools
   end
+
   def with_timeouts(tools, _granted, _caps), do: tools
 
   defp stamp(%{"name" => n} = t) when is_binary(n), do: Map.put_new(t, "timeout_ms", tool_timeout_ms(n))

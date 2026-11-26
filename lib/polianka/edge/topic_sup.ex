@@ -15,5 +15,10 @@ defmodule Polianka.Edge.TopicSup do
 
   @impl true
   def init({inst, topic}),
-    do: Supervisor.init([{Polianka.Edge.TopicEdge, {inst, topic}}], strategy: :rest_for_one, max_restarts: 5, max_seconds: 60)
+    do:
+      Supervisor.init([{Polianka.Edge.TopicEdge, {inst, topic}}],
+        strategy: :rest_for_one,
+        max_restarts: 5,
+        max_seconds: 60
+      )
 end

@@ -12,8 +12,15 @@ defmodule Polianka.Root.ComposeGoldenTest do
     cases = Map.new(inp["compose_cases"], &{&1["name"], &1["state"]})
 
     for e <- exp do
-      st = cases[e["case"]] |> Map.put("utc_offset_min", 0)  # fixtures were generated with TZ=UTC
-      lib = PromptCompose.load_library(shipped_dir: Path.join(@fx, "prompts"), repo: if(st["folder"], do: Path.join(@fx, "folder_repo")))
+      # fixtures were generated with TZ=UTC
+      st = cases[e["case"]] |> Map.put("utc_offset_min", 0)
+
+      lib =
+        PromptCompose.load_library(
+          shipped_dir: Path.join(@fx, "prompts"),
+          repo: if(st["folder"], do: Path.join(@fx, "folder_repo"))
+        )
+
       sid = e["sid"]
       tag = "#{e["case"]}/#{sid}"
 
@@ -22,8 +29,13 @@ defmodule Polianka.Root.ComposeGoldenTest do
         card = PromptsRt.card_for(st, sid)
         refute Map.has_key?(e, "error"), "#{tag}: expected error #{e["error"]}"
         # R13 replaced the TS presence/autonomy section with one fixed ask-timeout line
-        assert Map.delete(j(Map.new(c.sections)), "polianka_presence") == Map.delete(e["sections"], "polianka_presence"), tag
-        if Map.has_key?(e["sections"], "polianka_presence"), do: assert(c.sections |> Map.new() |> Map.get("polianka_presence") =~ "10 min"), else: :ok
+        assert Map.delete(j(Map.new(c.sections)), "polianka_presence") == Map.delete(e["sections"], "polianka_presence"),
+               tag
+
+        if Map.has_key?(e["sections"], "polianka_presence"),
+          do: assert(c.sections |> Map.new() |> Map.get("polianka_presence") =~ "10 min"),
+          else: :ok
+
         assert Map.delete(j(c.record), "composed_at") == e["record"], tag
         assert j(c.warnings) == e["warnings"], tag
         assert {card.hash, card.ids, card.omitted} == {e["card_hash"], e["card_ids"], e["card_omitted"]}, tag

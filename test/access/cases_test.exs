@@ -46,7 +46,8 @@ defmodule Polianka.Access.CasesTest do
     assert Judge.covered?(m)
   end
 
-  test "case 18: a symlinked spelling of a granted folder is covered, a config file outside the bounds still reaches Lili", %{tmp_dir: d} do
+  test "case 18: a symlinked spelling of a granted folder is covered, a config file outside the bounds still reaches Lili",
+       %{tmp_dir: d} do
     {rec, pe, _pi, _t} = launch(d)
     File.ln_s!(pe, Path.join(d, "alias"))
     assert Judge.covered?(Judge.missing(rec, %{"write" => [Path.join(d, "alias/src")]}, pe))
@@ -57,7 +58,14 @@ defmodule Polianka.Access.CasesTest do
   test "cases 5, 14: an old expired grant is still honoured, a topic grant has no expiry" do
     now = System.system_time(:millisecond)
 
-    old = %{"class" => "jobs", "pattern" => "login2: bsub bjobs", "state" => "open", "topic" => "t1", "expires_at" => now - 3_600_000}
+    old = %{
+      "class" => "jobs",
+      "pattern" => "login2: bsub bjobs",
+      "state" => "open",
+      "topic" => "t1",
+      "expires_at" => now - 3_600_000
+    }
+
     assert [%{class: "jobs", pattern: "login2: bsub bjobs"}] = Glue.broker_grants([old], "s1", "t1", now)
     # a grant for another topic does not leak
     assert [] = Glue.broker_grants([old], "s1", "t2", now)
@@ -99,6 +107,7 @@ defmodule Polianka.Access.CasesTest do
 
   test "read-only modes never gain writes at launch (research, audit)", %{tmp_dir: d} do
     {_, pe, _pi, _t} = launch(d)
+
     for mode <- ["research", "audit"] do
       declared = %{"write" => false}
       assert Bounds.launch_access(declared, mode, "researcher", %{roots: [pe]}, nil, pe) == declared

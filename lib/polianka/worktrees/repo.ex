@@ -23,7 +23,15 @@ defmodule Polianka.Worktrees.Repo do
     @moduledoc false
     @enforce_keys [:repo, :pool_dir, :target, :cap, :poll_ms, :checkout_timeout, :workers, :sync_ms]
     defstruct [
-      :repo, :main, :pool_dir, :target, :cap, :poll_ms, :checkout_timeout, :workers, :sync_ms,
+      :repo,
+      :main,
+      :pool_dir,
+      :target,
+      :cap,
+      :poll_ms,
+      :checkout_timeout,
+      :workers,
+      :sync_ms,
       tip: nil,
       ready?: false,
       # the trees of this repo (`git worktree list`, parsed), from boot, the 30 s poll and refresh_trees
@@ -99,19 +107,30 @@ defmodule Polianka.Worktrees.Repo do
       end
 
     st = %{st | main: main, tip: tip}
-    st = run_free(st, fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end, :boot_list)
+
+    st =
+      run_free(
+        st,
+        fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end,
+        :boot_list
+      )
+
     if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
     {:noreply, st}
   end
 
   defp detect_main(repo) do
-    Enum.find(["main", "master"], "main", fn b -> match?({:ok, _}, Git.rev(repo, "refs/heads/" <> b, timeout: 10_000)) end)
+    Enum.find(["main", "master"], "main", fn b ->
+      match?({:ok, _}, Git.rev(repo, "refs/heads/" <> b, timeout: 10_000))
+    end)
   end
 
   # ---------------------------------------------------------------- calls
 
   @impl true
-  def handle_call({:spawn, dest, branch, base, owner}, from, st), do: spawn_call(st, from, dest, branch, base || st.tip, owner)
+  def handle_call({:spawn, dest, branch, base, owner}, from, st),
+    do: spawn_call(st, from, dest, branch, base || st.tip, owner)
+
   def handle_call({:await, handle}, from, st), do: await_call(st, from, handle)
   def handle_call({:adopt, path, owner}, _from, st), do: adopt_call(st, path, owner)
   def handle_call({:recycle, path, delete_branch}, from, st), do: recycle_call(st, from, path, delete_branch)
@@ -122,8 +141,12 @@ defmodule Polianka.Worktrees.Repo do
   def handle_call({:set_trees, trees}, _from, st), do: {:reply, :ok, %{st | trees: trees}}
 
   @impl true
-  def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref), do: {:noreply, task_done(st, ref, result)}
-  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref), do: {:noreply, task_crashed(st, ref, reason)}
+  def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref),
+    do: {:noreply, task_done(st, ref, result)}
+
+  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref),
+    do: {:noreply, task_crashed(st, ref, reason)}
+
   def handle_info({:DOWN, mref, :process, _pid, _}, st), do: {:noreply, owner_down(st, mref)}
   def handle_info({:sync_slow, id}, st), do: {:noreply, sync_slow(st, id)}
   def handle_info(:poll, st), do: {:noreply, poll(st)}
@@ -153,7 +176,10 @@ defmodule Polianka.Worktrees.Repo do
       spare = base != st.tip && any_ready_spare(st) ->
         if not upcoming_spare?(st, base), do: send(self(), :poll)
         st = put_in(st.spares[spare].state, :taken)
-        {req, st} = sync_req(st, %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil, reset: true})
+
+        {req, st} =
+          sync_req(st, %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil, reset: true})
+
         {:noreply, st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()}
 
       upcoming_spare?(st, base) ->
@@ -213,8 +239,13 @@ defmodule Polianka.Worktrees.Repo do
 
     fun = fn ->
       with {:ok, _} <- Git.run(path, ["add", "-u"], timeout: Polianka.Config.get(:repo_admin_ms)),
-           {:ok, _} <- (if paths == [], do: {:ok, ""}, else: Git.run(path, ["add", "--" | paths], timeout: Polianka.Config.get(:repo_admin_ms))),
-           {:ok, _} <- Git.run(path, ["commit", "-q", "--no-verify", "-m", message], timeout: Polianka.Config.get(:repo_admin_ms)) do
+           {:ok, _} <-
+             if(paths == [],
+               do: {:ok, ""},
+               else: Git.run(path, ["add", "--" | paths], timeout: Polianka.Config.get(:repo_admin_ms))
+             ),
+           {:ok, _} <-
+             Git.run(path, ["commit", "-q", "--no-verify", "-m", message], timeout: Polianka.Config.get(:repo_admin_ms)) do
         Git.rev(path, "HEAD")
       end
     end
@@ -307,13 +338,22 @@ defmodule Polianka.Worktrees.Repo do
   defp result({:fresh_added, req}, err, st), do: reply_req(st, req, {:error, err})
   defp result({:fresh_ready, req}, res, st), do: fresh_ready(st, req, res)
   defp result({:refreshed, path, commit}, res, st), do: refreshed(st, path, commit, res)
-  defp result({:recycle_reset, path, branch, commit, handle}, res, st), do: recycle_reset(st, path, branch, commit, handle, res)
+
+  defp result({:recycle_reset, path, branch, commit, handle}, res, st),
+    do: recycle_reset(st, path, branch, commit, handle, res)
+
   defp result({:recycled, spare, commit, handle}, res, st), do: recycled(st, spare, commit, handle, res)
   defp result({:landed, handle}, res, st), do: landed(st, handle, res)
   defp result({:trash_moved, trash}, _, st), do: run_free(st, fn -> File.rm_rf(trash) end, :trash_removed)
 
   defp result(:trash_removed, _, st),
-    do: enqueue(st, :low, fn -> Git.run(st.repo, ["worktree", "prune"], timeout: Polianka.Config.get(:repo_admin_ms)) end, :ignore)
+    do:
+      enqueue(
+        st,
+        :low,
+        fn -> Git.run(st.repo, ["worktree", "prune"], timeout: Polianka.Config.get(:repo_admin_ms)) end,
+        :ignore
+      )
 
   defp result({:job, handle}, res, st), do: finish(st, handle, res)
   defp result(:ignore, _, st), do: st
@@ -321,7 +361,9 @@ defmodule Polianka.Worktrees.Repo do
   defp boot_listed(st, out) do
     spares =
       for {path, head} <- parse_worktrees(out), String.starts_with?(path, st.pool_dir <> "/spare-"), into: %{} do
-        if File.exists?(path <> ".ready"), do: {path, %{state: :ready, commit: head}}, else: {path, %{state: :broken, commit: head}}
+        if File.exists?(path <> ".ready"),
+          do: {path, %{state: :ready, commit: head}},
+          else: {path, %{state: :broken, commit: head}}
       end
 
     {broken, good} = Enum.split_with(spares, fn {_, s} -> s.state == :broken end)
@@ -345,7 +387,9 @@ defmodule Polianka.Worktrees.Repo do
     to = st.checkout_timeout
 
     fun = fn ->
-      Git.run(path, ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard", commit],
+      Git.run(
+        path,
+        ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard", commit],
         timeout: to
       )
     end
@@ -387,7 +431,9 @@ defmodule Polianka.Worktrees.Repo do
     to = st.checkout_timeout
 
     fun = fn ->
-      Git.run(req.dest, ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard"],
+      Git.run(
+        req.dest,
+        ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard"],
         timeout: to
       )
     end
@@ -425,7 +471,8 @@ defmodule Polianka.Worktrees.Repo do
       st = put_in(st.spares[spare], %{state: :building, commit: commit})
 
       fun = fn ->
-        with {:ok, _} <- Git.run(st.repo, ["worktree", "move", path, spare], timeout: Polianka.Config.get(:repo_admin_ms)) do
+        with {:ok, _} <-
+               Git.run(st.repo, ["worktree", "move", path, spare], timeout: Polianka.Config.get(:repo_admin_ms)) do
           if branch, do: Git.run(st.repo, ["branch", "-D", branch], timeout: Polianka.Config.get(:repo_admin_ms))
           Polianka.Persist.write_plain!(spare <> ".ready", commit)
           :ok
@@ -434,7 +481,17 @@ defmodule Polianka.Worktrees.Repo do
 
       enqueue(st, :low, fun, {:recycled, spare, commit, handle})
     else
-      st = if branch, do: enqueue(st, :low, fn -> Git.run(st.repo, ["branch", "-D", branch], timeout: Polianka.Config.get(:repo_admin_ms)) end, :ignore), else: st
+      st =
+        if branch,
+          do:
+            enqueue(
+              st,
+              :low,
+              fn -> Git.run(st.repo, ["branch", "-D", branch], timeout: Polianka.Config.get(:repo_admin_ms)) end,
+              :ignore
+            ),
+          else: st
+
       st |> trash(path) |> finish(handle, {:ok, :removed})
     end
   end
@@ -503,7 +560,12 @@ defmodule Polianka.Worktrees.Repo do
           to = st.checkout_timeout
           File.rm(path <> ".ready")
           st = put_in(st.spares[path], %{state: :refreshing, commit: tip})
-          run_free(st, fn -> Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to) end, {:refreshed, path, tip})
+
+          run_free(
+            st,
+            fn -> Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to) end,
+            {:refreshed, path, tip}
+          )
 
         _, st ->
           st
@@ -517,7 +579,13 @@ defmodule Polianka.Worktrees.Repo do
         {spare, st} = spare_path(st)
         tip = st.tip
         st = put_in(st.spares[spare], %{state: :building, commit: tip})
-        fun = fn -> Git.run(st.repo, ["worktree", "add", "-q", "--detach", "--no-checkout", spare, tip], timeout: Polianka.Config.get(:repo_admin_ms)) end
+
+        fun = fn ->
+          Git.run(st.repo, ["worktree", "add", "-q", "--detach", "--no-checkout", spare, tip],
+            timeout: Polianka.Config.get(:repo_admin_ms)
+          )
+        end
+
         enqueue(st, :low, fun, {:spare_added, spare, tip})
       end)
     else
@@ -532,10 +600,15 @@ defmodule Polianka.Worktrees.Repo do
     fn ->
       File.mkdir_p!(Path.dirname(req.dest))
 
-      with {:ok, _} <- Git.run(repo, ["worktree", "move", spare, req.dest], timeout: Polianka.Config.get(:repo_admin_ms)),
+      with {:ok, _} <-
+             Git.run(repo, ["worktree", "move", spare, req.dest], timeout: Polianka.Config.get(:repo_admin_ms)),
            {:ok, _} <- Git.run(repo, ["branch", req.branch, req.commit], timeout: Polianka.Config.get(:repo_admin_ms)),
-           {:ok, _} <- Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch], timeout: Polianka.Config.get(:repo_admin_ms)),
-           {:ok, _} <- (if req[:reset], do: Git.run(req.dest, ["reset", "-q", "--hard", req.commit], timeout: to), else: {:ok, ""}) do
+           {:ok, _} <-
+             Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch],
+               timeout: Polianka.Config.get(:repo_admin_ms)
+             ),
+           {:ok, _} <-
+             if(req[:reset], do: Git.run(req.dest, ["reset", "-q", "--hard", req.commit], timeout: to), else: {:ok, ""}) do
         :ok
       end
     end
@@ -543,7 +616,10 @@ defmodule Polianka.Worktrees.Repo do
 
   defp fresh_add(st, req) do
     File.mkdir_p!(Path.dirname(req.dest))
-    Git.run(st.repo, ["worktree", "add", "-q", "--no-checkout", "-b", req.branch, req.dest, req.commit], timeout: Polianka.Config.get(:repo_admin_ms))
+
+    Git.run(st.repo, ["worktree", "add", "-q", "--no-checkout", "-b", req.branch, req.dest, req.commit],
+      timeout: Polianka.Config.get(:repo_admin_ms)
+    )
   end
 
   defp land(st, branch) do
@@ -552,14 +628,16 @@ defmodule Polianka.Worktrees.Repo do
 
     with {:ok, new} <- Git.rev(repo, "refs/heads/" <> branch, timeout: Polianka.Config.get(:repo_admin_ms)),
          {:ok, old} <- Git.rev(repo, main, timeout: Polianka.Config.get(:repo_admin_ms)),
-         {:ok, true} <- Git.test(repo, ["merge-base", "--is-ancestor", old, new], timeout: Polianka.Config.get(:repo_admin_ms)),
+         {:ok, true} <-
+           Git.test(repo, ["merge-base", "--is-ancestor", old, new], timeout: Polianka.Config.get(:repo_admin_ms)),
          {:ok, list} <- Git.run(repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) do
       case Enum.find(parse_worktree_branches(list), fn {_, b} -> b == main end) do
         {wt, _} ->
           with {:ok, _} <- Git.run(wt, ["merge", "--ff-only", "-q", new], timeout: st.checkout_timeout), do: {:ok, new}
 
         nil ->
-          with {:ok, _} <- Git.run(repo, ["update-ref", main, new, old], timeout: Polianka.Config.get(:repo_admin_ms)), do: {:ok, new}
+          with {:ok, _} <- Git.run(repo, ["update-ref", main, new, old], timeout: Polianka.Config.get(:repo_admin_ms)),
+               do: {:ok, new}
       end
     else
       {:ok, false} -> {:error, :not_fast_forward}
@@ -575,7 +653,9 @@ defmodule Polianka.Worktrees.Repo do
     trash = Path.join(st.pool_dir, "trash-#{System.unique_integer([:positive])}")
 
     fun = fn ->
-      case Git.run(repo, ["worktree", "move", "--force", "--force", path, trash], timeout: Polianka.Config.get(:repo_admin_ms)) do
+      case Git.run(repo, ["worktree", "move", "--force", "--force", path, trash],
+             timeout: Polianka.Config.get(:repo_admin_ms)
+           ) do
         {:ok, _} -> :ok
         _ -> if File.exists?(path), do: Polianka.Persist.rename(path, trash), else: :ok
       end
@@ -674,7 +754,11 @@ defmodule Polianka.Worktrees.Repo do
 
   # one `git worktree list` per refresh, read by the list op from the cache (never git per tree)
   defp run_trees(st) do
-    run_free(st, fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end, :trees)
+    run_free(
+      st,
+      fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end,
+      :trees
+    )
   end
 
   defp run_free(st, fun, tag) do

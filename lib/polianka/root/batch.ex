@@ -26,11 +26,18 @@ defmodule Polianka.Root.Batch do
             true -> "1 thing needs the manager"
           end
 
-        ["[polianka] #{head} (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:"] ++
+        [
+          "[polianka] #{head} (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:"
+        ] ++
           lines.(needs) ++
-          if(fyi != [], do: ["", "Also, for information (no action unless one changes a plan):"] ++ lines.(fyi), else: [])
+          if(fyi != [],
+            do: ["", "Also, for information (no action unless one changes a plan):"] ++ lines.(fyi),
+            else: []
+          )
       else
-        ["[polianka] #{length(fyi)} update#{if length(fyi) == 1, do: "", else: "s"} for you, for information. Act only if one changes a plan or needs a relay to Lili; if none does, end your turn without text:"] ++
+        [
+          "[polianka] #{length(fyi)} update#{if length(fyi) == 1, do: "", else: "s"} for you, for information. Act only if one changes a plan or needs a relay to Lili; if none does, end your turn without text:"
+        ] ++
           lines.(fyi)
       end
 

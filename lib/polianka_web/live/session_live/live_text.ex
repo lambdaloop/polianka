@@ -86,10 +86,17 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   def handle_info({:ext_stream, _tid, %{"node" => n, "ev" => %{} = ev}}, st) when is_binary(n) do
     {:noreply,
      case ev do
-       %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}} when is_binary(d) -> add(st, n, d)
-       %{"type" => "message_start", "role" => "assistant"} -> reset(st, n)
-       %{"type" => t} when t in ["message_end", "agent_end"] -> done(st, n)
-       _ -> st
+       %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}} when is_binary(d) ->
+         add(st, n, d)
+
+       %{"type" => "message_start", "role" => "assistant"} ->
+         reset(st, n)
+
+       %{"type" => t} when t in ["message_end", "agent_end"] ->
+         done(st, n)
+
+       _ ->
+         st
      end}
   end
 
@@ -128,7 +135,15 @@ defmodule PoliankaWeb.SessionLive.LiveText do
       end
 
     # text after a finished message is a new one: the pages drop the old copy first
-    st = if state == :new, do: (pub(n, :reset); st), else: st
+    st =
+      if state == :new,
+        do:
+          (
+            pub(n, :reset)
+            st
+          ),
+        else: st
+
     :ets.insert(@table, {n, text <> d, :on, now()})
     # each chunk carries the byte offset it starts at: a page that replayed `get/1` skips what it already has
     st = %{st | buf: Map.update(st.buf, n, {byte_size(text), [d]}, fn {o, l} -> {o, [d | l]} end)}
@@ -146,8 +161,12 @@ defmodule PoliankaWeb.SessionLive.LiveText do
     st = flush_one(st, n)
 
     case :ets.lookup(@table, n) do
-      [{_, _, :on, _}] -> :ets.delete(@table, n); pub(n, :done)
-      _ -> pub(n, :done)
+      [{_, _, :on, _}] ->
+        :ets.delete(@table, n)
+        pub(n, :done)
+
+      _ ->
+        pub(n, :done)
     end
 
     st
@@ -157,9 +176,16 @@ defmodule PoliankaWeb.SessionLive.LiveText do
 
   defp flush_one(st, n) do
     case Map.pop(st.buf, n) do
-      {nil, _} -> st
-      {{o, b}, rest} -> pub(n, {:chunk, o, IO.iodata_to_binary(Enum.reverse(b))}); %{st | buf: rest}
-      {b, rest} when is_list(b) -> pub(n, {:chunk, IO.iodata_to_binary(Enum.reverse(b))}); %{st | buf: rest}
+      {nil, _} ->
+        st
+
+      {{o, b}, rest} ->
+        pub(n, {:chunk, o, IO.iodata_to_binary(Enum.reverse(b))})
+        %{st | buf: rest}
+
+      {b, rest} when is_list(b) ->
+        pub(n, {:chunk, IO.iodata_to_binary(Enum.reverse(b))})
+        %{st | buf: rest}
     end
   end
 
@@ -170,7 +196,9 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   # ------------------------------------------------------------------ subscriptions
 
   defp sub(st, key) do
-    if Map.get(st.subs, key, 0) <= 0 and not Map.has_key?(st.subs, key), do: Phoenix.PubSub.subscribe(Polianka.PubSub, key)
+    if Map.get(st.subs, key, 0) <= 0 and not Map.has_key?(st.subs, key),
+      do: Phoenix.PubSub.subscribe(Polianka.PubSub, key)
+
     %{st | subs: Map.update(st.subs, key, 1, &(max(&1, 0) + 1))}
   end
 
@@ -192,6 +220,6 @@ defmodule PoliankaWeb.SessionLive.LiveText do
     end
   end
 
-  defp grace, do: (Polianka.Config.get(:live_text_grace_ms) || @grace_ms)
+  defp grace, do: Polianka.Config.get(:live_text_grace_ms) || @grace_ms
   defp now, do: System.monotonic_time(:millisecond)
 end

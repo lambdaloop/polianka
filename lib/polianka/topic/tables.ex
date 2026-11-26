@@ -48,8 +48,13 @@ defmodule Polianka.Topic.Tables do
   def handle_call({:create, topic}, _from, st) do
     tid =
       case :ets.lookup(@meta, {:tab, topic}) do
-        [{_, tid}] -> tid
-        [] -> tid = :ets.new(:topic_tables, [:ordered_set, :public, read_concurrency: true]); :ets.insert(@meta, [{{:tab, topic}, tid}, {{:ready, topic}, false}]); tid
+        [{_, tid}] ->
+          tid
+
+        [] ->
+          tid = :ets.new(:topic_tables, [:ordered_set, :public, read_concurrency: true])
+          :ets.insert(@meta, [{{:tab, topic}, tid}, {{:ready, topic}, false}])
+          tid
       end
 
     {:reply, tid, st}
@@ -122,8 +127,13 @@ defmodule Polianka.Topic.Tables do
   @doc "Insert `rows` (`[{table, key, row}]`) without touching ready/seq (checkpoint import)."
   def load(topic, rows) do
     case tab(topic) do
-      nil -> :miss
-      tid -> rows |> Stream.chunk_every(2_000) |> Enum.each(fn chunk -> :ets.insert(tid, Enum.flat_map(chunk, &entries/1)) end)
+      nil ->
+        :miss
+
+      tid ->
+        rows
+        |> Stream.chunk_every(2_000)
+        |> Enum.each(fn chunk -> :ets.insert(tid, Enum.flat_map(chunk, &entries/1)) end)
     end
   end
 
@@ -136,7 +146,9 @@ defmodule Polianka.Topic.Tables do
   @doc "Apply `[{table, key, {:put, row} | :delete}]`, then bump the table sequence to `seq`."
   def write(topic, changes, seq) do
     case tab(topic) do
-      nil -> :miss
+      nil ->
+        :miss
+
       tid ->
         {puts, dels} = Enum.split_with(changes, fn {_, _, op} -> match?({:put, _}, op) end)
         :ets.insert(tid, Enum.flat_map(puts, fn {t, k, {:put, r}} -> entries({t, k, r}) end))
@@ -211,14 +223,35 @@ defmodule Polianka.Topic.Tables do
     if tries > 1 and seq(topic) != s, do: stable(topic, f, tries - 1), else: r
   end
 
-  defp lookup(tid, key), do: safe(fn -> (case :ets.lookup(tid, key) do [{_, r}] -> {:ok, r}; [] -> {:ok, nil} end) end, :miss)
+  defp lookup(tid, key),
+    do:
+      safe(
+        fn ->
+          case :ets.lookup(tid, key) do
+            [{_, r}] -> {:ok, r}
+            [] -> {:ok, nil}
+          end
+        end,
+        :miss
+      )
 
   defp tab(topic), do: meta({:tab, topic})
 
   defp meta(key) do
     case :ets.whereis(@meta) do
-      :undefined -> nil
-      _ -> safe(fn -> (case :ets.lookup(@meta, key) do [{_, v}] -> v; [] -> nil end) end, nil)
+      :undefined ->
+        nil
+
+      _ ->
+        safe(
+          fn ->
+            case :ets.lookup(@meta, key) do
+              [{_, v}] -> v
+              [] -> nil
+            end
+          end,
+          nil
+        )
     end
   end
 

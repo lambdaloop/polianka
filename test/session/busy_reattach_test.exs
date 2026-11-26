@@ -15,11 +15,13 @@ defmodule Polianka.Session.BusyReattachTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api, opts)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> status(id) == :idle end)
     {id, h}
@@ -27,12 +29,26 @@ defmodule Polianka.Session.BusyReattachTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
 
   defp configs(h), do: for(%{"req" => "configure_tools", "tools" => t} <- FakeHarness.frames(h), do: t)
 
@@ -109,11 +125,14 @@ defmodule Polianka.Session.BusyReattachTest do
     wait(fn -> Server.info(id).status == :working end)
     # the new config is refused as busy, then the previous one fails too
     :ok = FakeHarness.fail_tools(h, 1)
-    log = ExUnit.CaptureLog.capture_log(fn ->
-      :ok = FakeHarness.drop_clients(h)
-      wait(fn -> status(id) == :working and length(configs(h)) >= 3 end)
-      Process.sleep(300)
-    end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        :ok = FakeHarness.drop_clients(h)
+        wait(fn -> status(id) == :working and length(configs(h)) >= 3 end)
+        Process.sleep(300)
+      end)
+
     assert log =~ "could not take the tools back"
     # the config goes out again after the turn
     n = length(configs(h))
@@ -137,10 +156,13 @@ defmodule Polianka.Session.BusyReattachTest do
   end
 
   test "a refused send never marks the running turn failed" do
-    t = Polianka.EdgeLink.Native.Turn.observe(%Polianka.EdgeLink.Native.Turn{}, %{"ev" => "text_delta", "text" => "x"}, 0)
+    t =
+      Polianka.EdgeLink.Native.Turn.observe(%Polianka.EdgeLink.Native.Turn{}, %{"ev" => "text_delta", "text" => "x"}, 0)
+
     t = Polianka.EdgeLink.Native.Turn.observe(t, %{"ev" => "error", "message" => "Already processing a message"}, 1)
     assert t.error == nil
   end
+
   defp sdata(id), do: :sys.get_state(Polianka.Session.Server.via(id)) |> elem(1)
 
   # Bug 2 (06:58Z): a hub message to an idle session whose jcode was in a background swarm wait
@@ -180,5 +202,4 @@ defmodule Polianka.Session.BusyReattachTest do
     :ok = Server.send_message(id, "hub message")
     wait(fn -> length(sends(h)) == 1 end)
   end
-
 end

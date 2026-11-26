@@ -16,11 +16,13 @@ defmodule Polianka.Session.TranscriptFramesTest do
     File.mkdir_p!(home)
     File.mkdir_p!(run)
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+
     on_exit(fn ->
       Supervisor.stop(id)
       if Process.alive?(h), do: FakeHarness.stop(h)
       File.rm_rf(base)
     end)
+
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> status(id) == :idle end)
     :ok = Server.subscribe(id)
@@ -29,19 +31,41 @@ defmodule Polianka.Session.TranscriptFramesTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> f.() end)
-    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    |> Enum.find(fn v ->
+      v ||
+        (
+          Process.sleep(20)
+          System.monotonic_time(:millisecond) > deadline
+        )
+    end)
+
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id),
+    do:
+      (try do
+         Server.info(id).status
+       catch
+         _, _ -> nil
+       end)
+
   defp push(h, ev), do: FakeHarness.push(h, Map.put(ev, "session_id", "fake-1"))
 
   test "J20: a compaction is a transcript row and counts in info", %{id: id, h: h} do
     push(h, %{"ev" => "compacted", "message" => "context compacted (12k tokens)"})
-    assert_receive {:session_event, ^id, %{"ev" => "compaction", "text" => "context compacted (12k tokens)", "id" => cid}}, 2_000
+
+    assert_receive {:session_event, ^id,
+                    %{"ev" => "compaction", "text" => "context compacted (12k tokens)", "id" => cid}},
+                   2_000
+
     assert Server.info(id).compactions == 1
-    [e] = Native.entries(%{"type" => "compaction", "id" => cid, "payload" => %{"text" => "context compacted (12k tokens)"}})
+
+    [e] =
+      Native.entries(%{"type" => "compaction", "id" => cid, "payload" => %{"text" => "context compacted (12k tokens)"}})
+
     assert e["kind"] == "compaction" and e["text"] =~ "12k"
   end
 
@@ -65,14 +89,28 @@ defmodule Polianka.Session.TranscriptFramesTest do
 
   test "J36: on hold, the gate and custom tools refuse; released, they run again", %{id: id, h: h} do
     Server.set_held(id, true)
-    push(h, %{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => "g1", "input" => %{"tool" => "bash", "input" => %{"command" => "ls"}}})
+
+    push(h, %{
+      "ev" => "tool_call",
+      "name" => "jcode_tool_gate",
+      "call_id" => "g1",
+      "input" => %{"tool" => "bash", "input" => %{"command" => "ls"}}
+    })
+
     push(h, %{"ev" => "tool_call", "name" => "hub_status", "call_id" => "c1", "input" => %{}})
     wait(fn -> length(results(h)) == 2 end)
     [g, c] = results(h)
     assert JSON.decode!(g["output"]) == %{"allow" => false, "reason" => "On hold, waiting for Lili. End your turn."}
     assert c["error"] =~ "On hold"
     Server.set_held(id, false)
-    push(h, %{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => "g2", "input" => %{"tool" => "read", "input" => %{"path" => "/tmp/x"}}})
+
+    push(h, %{
+      "ev" => "tool_call",
+      "name" => "jcode_tool_gate",
+      "call_id" => "g2",
+      "input" => %{"tool" => "read", "input" => %{"path" => "/tmp/x"}}
+    })
+
     wait(fn -> length(results(h)) == 3 end)
     refute List.last(results(h))["output"] =~ "On hold"
   end

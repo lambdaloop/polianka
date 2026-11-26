@@ -16,7 +16,8 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   @page 100
   @max_dom 1000
 
-  def load_latest(socket), do: apply_page(socket, Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]))
+  def load_latest(socket),
+    do: apply_page(socket, Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]))
 
   def apply_page(socket, res, keep \\ nil) do
     case res do
@@ -25,11 +26,18 @@ defmodule PoliankaWeb.SessionLive.Transcript do
         first? = socket.assigns.cursor == nil and socket.assigns.empty
         cur = socket.assigns.cursor
         # a refresh never inserts what lies before the first page (it would land at the bottom)
-        entries = if first? or not is_number(cur), do: entries, else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
+        entries =
+          if first? or not is_number(cur),
+            do: entries,
+            else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
+
         entries = if keep, do: Enum.filter(entries, keep), else: entries
 
         if not first? and out_of_order?(entries, socket) do
-          socket |> reorder_reset() |> apply_page(res) |> then(fn sk -> Enum.reduce(sk.assigns[:pending] || [], sk, &Pending.put_pending(&2, &1)) end)
+          socket
+          |> reorder_reset()
+          |> apply_page(res)
+          |> then(fn sk -> Enum.reduce(sk.assigns[:pending] || [], sk, &Pending.put_pending(&2, &1)) end)
         else
           apply_entries(socket, page, entries, first?)
         end
@@ -47,7 +55,10 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     ids = socket.assigns[:shown] || MapSet.new()
 
     is_number(top) and
-      Enum.any?(entries, fn e -> o = g(e, :ord); is_number(o) and o < top and not MapSet.member?(ids, Model.entry_key(e)) end)
+      Enum.any?(entries, fn e ->
+        o = g(e, :ord)
+        is_number(o) and o < top and not MapSet.member?(ids, Model.entry_key(e))
+      end)
   end
 
   def card_events?(socket, evs) do
@@ -70,7 +81,10 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   defp apply_entries(socket, page, entries, first?) do
     before = socket.assigns[:shown] || MapSet.new()
     socket = shown(socket, entries)
-    entries = Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
+
+    entries =
+      Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
+
     {paired, socket} = pair(entries, socket, page)
     {paired, socket} = Pending.adopt_pending(paired, socket, before)
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
@@ -79,7 +93,10 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
     top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
     # newest committed assistant message: once it lies past where the live draft began, the draft is a duplicate
-    atop = for(e <- entries, to_string(g(e, :kind)) == "assistant_text", o = g(e, :ord), is_number(o), do: o) |> Enum.max(fn -> nil end)
+    atop =
+      for(e <- entries, to_string(g(e, :kind)) == "assistant_text", o = g(e, :ord), is_number(o), do: o)
+      |> Enum.max(fn -> nil end)
+
     atop = Enum.max([atop, socket.assigns[:atop]] |> Enum.reject(&is_nil/1), fn -> nil end)
 
     socket
@@ -130,7 +147,11 @@ defmodule PoliankaWeb.SessionLive.Transcript do
         if kind.(e) == "tool_call" and cid.(e), do: Map.put(acc, cid.(e), e), else: acc
       end)
 
-    calls = if map_size(calls) > 400, do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)), else: calls
+    calls =
+      if map_size(calls) > 400,
+        do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)),
+        else: calls
+
     {paired, assign(socket, calls: calls)}
   end
 
@@ -138,13 +159,21 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   def apply_asks(socket, res) do
     cond do
       Model.truthy(g(socket.assigns.node, :is_root)) and connected?(socket) and Load.snap_on?() ->
-        send(self(), {:root_asks, socket.assigns.nid})   # topic-wide asks + cards: right after the first paint
+        # topic-wide asks + cards: right after the first paint
+        send(self(), {:root_asks, socket.assigns.nid})
         socket
 
-      Model.truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
-      Model.truthy(g(socket.assigns.node, :is_root)) -> socket
-      match?({:ok, l} when is_list(l), res) -> socket |> assign(asks: elem(res, 1)) |> post_cards()
-      true -> post_cards(socket)
+      Model.truthy(g(socket.assigns.node, :is_root)) and connected?(socket) ->
+        load_asks(socket)
+
+      Model.truthy(g(socket.assigns.node, :is_root)) ->
+        socket
+
+      match?({:ok, l} when is_list(l), res) ->
+        socket |> assign(asks: elem(res, 1)) |> post_cards()
+
+      true ->
+        post_cards(socket)
     end
   end
 

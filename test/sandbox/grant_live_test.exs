@@ -14,15 +14,37 @@ defmodule Polianka.GrantLiveTest do
   end
 
   defp inp(dir, access, extra \\ []) do
-    SbSession.input([id: "s1", access: access, repo: Path.join(dir, "topic"), cwd: Path.join(dir, "topic"),
-      home: Path.join(dir, "home"), run: Path.join(dir, "run"), user_home: Path.join(dir, "uhome"), landlock: nil,
-      git_repos: [Path.join(dir, "repo")]] ++ extra)
+    SbSession.input(
+      [
+        id: "s1",
+        access: access,
+        repo: Path.join(dir, "topic"),
+        cwd: Path.join(dir, "topic"),
+        home: Path.join(dir, "home"),
+        run: Path.join(dir, "run"),
+        user_home: Path.join(dir, "uhome"),
+        landlock: nil,
+        git_repos: [Path.join(dir, "repo")]
+      ] ++ extra
+    )
   end
 
-  defp real(p), do: Path.expand(p) |> then(&(case :file.read_link_all(&1) do _ -> &1 end))
+  defp real(p),
+    do:
+      Path.expand(p)
+      |> then(
+        &case :file.read_link_all(&1) do
+          _ -> &1
+        end
+      )
 
-  test "(c) commit: true makes the .git of the repo holding the write grants writable (hooks/config stay read-only)", %{dir: dir, repo: repo} do
-    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/test/**"], "commit" => true}), :argv, []))
+  test "(c) commit: true makes the .git of the repo holding the write grants writable (hooks/config stay read-only)", %{
+    dir: dir,
+    repo: repo
+  } do
+    spec =
+      Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/test/**"], "commit" => true}), :argv, []))
+
     git = real(Path.join(repo, ".git"))
     assert git in spec.rw
     refute git in spec.ro_overlays
@@ -33,12 +55,19 @@ defmodule Polianka.GrantLiveTest do
     refute git in spec2.rw
   end
 
-  test "(c) commit: true on a polianka tree grants its admin dir, the objects and its topic's refs, not main", %{dir: dir, repo: repo} do
+  test "(c) commit: true on a polianka tree grants its admin dir, the objects and its topic's refs, not main", %{
+    dir: dir,
+    repo: repo
+  } do
     wt = Path.join(repo, "dev/worktrees/x")
     gd = Path.join(repo, ".git/worktrees/x")
     common = Path.join(repo, ".git")
-    File.mkdir_p!(Path.join(wt, "lib")); File.mkdir_p!(gd)
-    for d <- ["objects", "refs/heads/polianka/wt/t1", "logs/refs/heads/polianka/wt/t1"], do: File.mkdir_p!(Path.join(common, d))
+    File.mkdir_p!(Path.join(wt, "lib"))
+    File.mkdir_p!(gd)
+
+    for d <- ["objects", "refs/heads/polianka/wt/t1", "logs/refs/heads/polianka/wt/t1"],
+        do: File.mkdir_p!(Path.join(common, d))
+
     File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
     File.write!(Path.join(gd, "commondir"), "../..\n")
     File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t1/x\n")
@@ -52,7 +81,10 @@ defmodule Polianka.GrantLiveTest do
     refute Path.join(common, "refs/heads") in spec.rw
   end
 
-  test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{dir: dir, repo: repo} do
+  test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{
+    dir: dir,
+    repo: repo
+  } do
     spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]}), :argv, []))
     git = Path.join(repo, ".git")
     assert git in spec.rw
@@ -71,7 +103,9 @@ defmodule Polianka.GrantLiveTest do
     assert i_ro && i_rw && i_rw > i_ro
   end
 
-  test "a write grant nested in another grant is created when missing: polianka-exec fails on a missing --rw path", %{dir: dir} do
+  test "a write grant nested in another grant is created when missing: polianka-exec fails on a missing --rw path", %{
+    dir: dir
+  } do
     wt = Path.join(dir, "topic")
     nested = Path.join(wt, "dev/specs")
     refute File.exists?(nested)
@@ -79,7 +113,12 @@ defmodule Polianka.GrantLiveTest do
     spec = Daemon.sandbox_spec(inp, ["/bin/jc"], Path.join(dir, "run"))
     assert File.dir?(nested)
     # every --rw/--nodelete argument of the Landlock prefix exists on disk
-    paths = spec.argv |> Enum.chunk_every(2, 1, :discard) |> Enum.filter(fn [f, _] -> f in ["--rw", "--nodelete"] end) |> Enum.map(&List.last/1)
+    paths =
+      spec.argv
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.filter(fn [f, _] -> f in ["--rw", "--nodelete"] end)
+      |> Enum.map(&List.last/1)
+
     assert nested in paths
     for p <- paths, do: assert(File.exists?(p), "missing #{p}")
   end
@@ -91,7 +130,11 @@ defmodule Polianka.GrantLiveTest do
       :ok
     end
 
-    test "stale_sandbox: names the missing grant; same access or no respec or another owner: nil", %{dir: dir, run: run, repo: repo} do
+    test "stale_sandbox: names the missing grant; same access or no respec or another owner: nil", %{
+      dir: dir,
+      run: run,
+      repo: repo
+    } do
       new = inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]})
       assert Daemon.stale_sandbox(run: run, sandbox: new, respec: true) =~ ".git"
       assert Daemon.stale_sandbox(run: run, sandbox: inp(dir, %{"write" => ["#{repo}/lib/**"]}), respec: true) == nil
@@ -99,11 +142,25 @@ defmodule Polianka.GrantLiveTest do
       assert Daemon.stale_sandbox(run: run, sandbox: Map.put(new, :session, "other"), respec: true) == nil
     end
 
-    test "ensure (resume/restart) with a stale spec reaps and relaunches; a matching spec is reused", %{dir: dir, run: run, repo: repo} do
+    test "ensure (resume/restart) with a stale spec reaps and relaunches; a matching spec is reused", %{
+      dir: dir,
+      run: run,
+      repo: repo
+    } do
       me = self()
-      base = [run: run, respec: true, probe_fun: fn _, _ -> :up end, lock_retries: 1,
-              reap_fun: fn r -> send(me, {:reap, r}) end,
-              launch_fun: fn o -> send(me, {:launch, o[:sandbox]}); {:ok, :launched} end]
+
+      base = [
+        run: run,
+        respec: true,
+        probe_fun: fn _, _ -> :up end,
+        lock_retries: 1,
+        reap_fun: fn r -> send(me, {:reap, r}) end,
+        launch_fun: fn o ->
+          send(me, {:launch, o[:sandbox]})
+          {:ok, :launched}
+        end
+      ]
+
       new = inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]})
       assert Daemon.ensure(base ++ [sandbox: new]) == {:ok, :respec}
       assert_received {:reap, ^run}
@@ -118,7 +175,11 @@ defmodule Polianka.GrantLiveTest do
 
   describe "(b) access pending until applied" do
     test "notice text and the projection flag" do
-      assert Polianka.Edge.Runtime.access_added(%{"write" => ["lib/**"]}, %{"write" => ["lib/**", ".git/**"], "commit" => true}) == [".git/**", "commit"]
+      assert Polianka.Edge.Runtime.access_added(%{"write" => ["lib/**"]}, %{
+               "write" => ["lib/**", ".git/**"],
+               "commit" => true
+             }) == [".git/**", "commit"]
+
       assert Polianka.Edge.Runtime.applied_notice([".git/**"]) == "access applied: .git/**"
       assert PoliankaWeb.Sidebar.access_pending?(%{"sandbox" => %{"access_pending" => true}})
       assert PoliankaWeb.Sidebar.access_pending?(%{"sandbox" => ~s({"access_pending":true})})

@@ -19,14 +19,22 @@ defmodule Polianka.Tools.Hub.HubSendTest do
 
   defp fwd(me) do
     receive do
-      {:edge_push, f} -> pushed(me, f); fwd(me)
-      {:answer_resume, core, result} -> answer(me, core, result)
-      _ -> fwd(me)
+      {:edge_push, f} ->
+        pushed(me, f)
+        fwd(me)
+
+      {:answer_resume, core, result} ->
+        answer(me, core, result)
+
+      _ ->
+        fwd(me)
     end
   end
 
   # a `cmds` frame is seen as one `cmd` frame per item
-  defp pushed(me, %{"t" => "cmds", "items" => items}), do: for(i <- items, do: send(me, {:pushed, Map.put(i, "t", "cmd")}))
+  defp pushed(me, %{"t" => "cmds", "items" => items}),
+    do: for(i <- items, do: send(me, {:pushed, Map.put(i, "t", "cmd")}))
+
   defp pushed(me, f), do: send(me, {:pushed, f})
 
   # an edge whose resume start fails: acks the resume command with the host's error
@@ -36,15 +44,27 @@ defmodule Polianka.Tools.Hub.HubSendTest do
         pushed(me, f)
 
         for %{"id" => id, "cmd" => %{"op" => "resume"}} <- items do
-          ev = %{"id" => "res-" <> id, "type" => "command.result", "payload" => %{"cmd_id" => id, "status" => "applied", "result" => result}}
+          ev = %{
+            "id" => "res-" <> id,
+            "type" => "command.result",
+            "payload" => %{"cmd_id" => id, "status" => "applied", "result" => result}
+          }
+
           seq = (Process.get(:res_seq) || 0) + 1
           Process.put(:res_seq, seq)
-          {:ok, _, _} = Core.events("ws1", [%{"seq" => seq, "sid" => "cmd:ws1", "topic" => "_cmd:ws1", "ev" => ev}], core)
+
+          {:ok, _, _} =
+            Core.events("ws1", [%{"seq" => seq, "sid" => "cmd:ws1", "topic" => "_cmd:ws1", "ev" => ev}], core)
         end
 
         answer(me, core, result)
-      {:edge_push, f} -> pushed(me, f); answer(me, core, result)
-      _ -> answer(me, core, result)
+
+      {:edge_push, f} ->
+        pushed(me, f)
+        answer(me, core, result)
+
+      _ ->
+        answer(me, core, result)
     end
   end
 
@@ -65,14 +85,29 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert call(h, 3, "hub_send", %{"to" => "kid", "text" => "hi"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid}}}
     {:ok, evs} = Polianka.EventStore.read(store, "_cmd:ws1", 0, 100)
-    assert Enum.any?(evs, fn e -> e["type"] == "command.created" and e["payload"]["cmd"]["op"] == "rpc" and e["payload"]["cmd"]["session"] == kid end)
+
+    assert Enum.any?(evs, fn e ->
+             e["type"] == "command.created" and e["payload"]["cmd"]["op"] == "rpc" and
+               e["payload"]["cmd"]["session"] == kid
+           end)
   end
 
   test "hub_send reaches the target session's edge as a steer by default (interleaved)", %{h: h} do
     kid = child(h)
     r = call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)
     assert r["ok"], inspect(r)
-    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent", "rpc" => %{"type" => "steer", "message" => m}}}}
+
+    assert_receive {:pushed,
+                    %{
+                      "t" => "cmd",
+                      "cmd" => %{
+                        "op" => "rpc",
+                        "session" => ^kid,
+                        "actor" => "agent",
+                        "rpc" => %{"type" => "steer", "message" => m}
+                      }
+                    }}
+
     assert m =~ "please rebase"
     # a notice, never a user prompt: jcode's TUI renders "[polianka] ..." as one dim row
     assert String.starts_with?(m, "[polianka] message from ")
@@ -90,7 +125,10 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     _kid = child(h)
     kid = "s_" <> String.downcase(req(1))
     assert call(h, 3, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+
+    assert_receive {:pushed,
+                    %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+
     assert String.starts_with?(m, "[polianka] report from kid (done)")
     assert m =~ "built it"
     assert call(h, 4, "contact_parent", %{"reason" => "message", "message" => "which branch?"}, kid)["ok"]
@@ -104,6 +142,7 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     refute call(h, 6, "hub_send", %{"to" => @root, "text" => "x"}, @root)["ok"]
     refute call(h, 7, "hub_send", %{"to" => "nobody", "text" => "x"}, @root)["ok"]
   end
+
   test "hub_send to manager reaches the topic root; to parent the caller's parent", %{h: h} do
     kid = child(h)
     assert call(h, 20, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
@@ -131,7 +170,11 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert m =~ "carry on"
   end
 
-  test "an explicit resume whose start fails returns the host's error, not a delivered message", %{h: h, core: core, edge: edge} do
+  test "an explicit resume whose start fails returns the host's error, not a delivered message", %{
+    h: h,
+    core: core,
+    edge: edge
+  } do
     _kid = child(h)
     assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
     flush_pushed()
@@ -141,8 +184,11 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert r["text"] =~ "resume failed: refusing writable bind /w"
   end
 
-  @models [%{"provider" => "anthropic", "id" => "claude-opus-5-5"}, %{"provider" => "anthropic", "id" => "claude-sonnet-5-5"},
-           %{"provider" => "openai", "id" => "gpt-5"}]
+  @models [
+    %{"provider" => "anthropic", "id" => "claude-opus-5-5"},
+    %{"provider" => "anthropic", "id" => "claude-sonnet-5-5"},
+    %{"provider" => "openai", "id" => "gpt-5"}
+  ]
 
   defp call_m(h, n, args, from) do
     ToolHost.call(h, n, "hub_send", args, from, %{"models" => @models})
@@ -153,19 +199,48 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     r = call_m(h, 30, %{"to" => "kid", "model" => "sonnet", "thinking" => "high"}, @root)
     assert r["ok"], inspect(r)
     assert r["text"] =~ "claude-sonnet-5-5" and r["text"] =~ "thinking high"
-    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent",
-                    "rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "claude-sonnet-5-5", "level" => "high"}}}}
+
+    assert_receive {:pushed,
+                    %{
+                      "cmd" => %{
+                        "op" => "rpc",
+                        "session" => ^kid,
+                        "actor" => "agent",
+                        "rpc" => %{
+                          "type" => "set_model",
+                          "provider" => "anthropic",
+                          "modelId" => "claude-sonnet-5-5",
+                          "level" => "high"
+                        }
+                      }
+                    }}
+
     # nothing else was sent: no text, no message
     refute_receive {:pushed, %{"cmd" => %{"rpc" => %{"message" => _}}}}, 100
     # thinking alone
     assert call_m(h, 31, %{"to" => "kid", "thinking" => "low"}, @root)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_thinking_level", "level" => "low"}}}}
+
+    assert_receive {:pushed,
+                    %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_thinking_level", "level" => "low"}}}}
   end
 
   test "hub_send model with a text switches first, then delivers the message", %{h: h} do
     kid = child(h)
     assert call_m(h, 32, %{"to" => "kid", "model" => "gpt-5:xhigh", "text" => "go on"}, @root)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_model", "modelId" => "gpt-5", "provider" => "openai", "level" => "xhigh"}}}}
+
+    assert_receive {:pushed,
+                    %{
+                      "cmd" => %{
+                        "session" => ^kid,
+                        "rpc" => %{
+                          "type" => "set_model",
+                          "modelId" => "gpt-5",
+                          "provider" => "openai",
+                          "level" => "xhigh"
+                        }
+                      }
+                    }}
+
     assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "steer", "message" => m}}}}
     assert m =~ "go on"
   end
@@ -173,7 +248,14 @@ defmodule Polianka.Tools.Hub.HubSendTest do
   test "hub_send model without a catalog passes the name to the host", %{h: h} do
     kid = child(h)
     assert call(h, 33, "hub_send", %{"to" => "kid", "model" => "anthropic/claude-sonnet-5-5:high"}, @root)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_model", "model" => "anthropic/claude-sonnet-5-5", "level" => "high"}}}}
+
+    assert_receive {:pushed,
+                    %{
+                      "cmd" => %{
+                        "session" => ^kid,
+                        "rpc" => %{"type" => "set_model", "model" => "anthropic/claude-sonnet-5-5", "level" => "high"}
+                      }
+                    }}
   end
 
   test "hub_send model is for descendants only; an unknown model or level is refused and nothing is sent", %{h: h} do
@@ -200,5 +282,4 @@ defmodule Polianka.Tools.Hub.HubSendTest do
       100 -> :ok
     end
   end
-
 end

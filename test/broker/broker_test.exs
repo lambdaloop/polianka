@@ -56,7 +56,9 @@ defmodule Polianka.BrokerTest do
              Why: ship fix\
              """
 
-    assert Polianka.Persist.get(:broker_request, Path.join([ctx.tmp_dir, "data", "broker", spec["id"] <> ".json"]))["id"] == spec["id"]
+    assert Polianka.Persist.get(:broker_request, Path.join([ctx.tmp_dir, "data", "broker", spec["id"] <> ".json"]))[
+             "id"
+           ] == spec["id"]
   end
 
   test "validation", ctx do
@@ -195,6 +197,7 @@ defmodule Polianka.BrokerTest do
     assert_receive {:delivered, _, %{id: ^id, exit: nil, output_tail: out}}, 10_000
     assert out =~ "timed out"
     pid = pidf |> File.read!() |> String.trim()
+
     alive? = fn ->
       case File.read("/proc/#{pid}/stat") do
         {:ok, stat} -> not (stat =~ ") Z ")
@@ -226,8 +229,7 @@ defmodule Polianka.BrokerTest do
     File.write!(Path.join(dir, "brX.json"), JSON.encode!(rec))
     b = start(ctx)
 
-    assert_receive {:delivered, "s",
-                    %{id: "brX", exit: nil, output_tail: "state unknown, not re-run"}},
+    assert_receive {:delivered, "s", %{id: "brX", exit: nil, output_tail: "state unknown, not re-run"}},
                    2000
 
     assert {:ok, %{state: "unknown"}} = Broker.approve(b, "brX")
@@ -284,8 +286,7 @@ defmodule Polianka.BrokerTest do
 
     Broker.approve(b, id, "lili", "topic24")
 
-    assert_receive {:grant, "s",
-                    %{class: "publish", pattern: "git@example.org:x/y.git", ttl_ms: 86_400_000}}
+    assert_receive {:grant, "s", %{class: "publish", pattern: "git@example.org:x/y.git", ttl_ms: 86_400_000}}
 
     assert_receive {:delivered, "s", %{id: ^id}}, 5000
     assert {:run, _} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: repo, class: "publish"})

@@ -39,6 +39,10 @@ defmodule Mix.Tasks.Lint.BoundaryTest do
   end
 
   test "defined_modules finds nested modules with full names" do
-    assert Boundary.defined_modules("defmodule A.B do\n defmodule C do\n end\nend\ndefmodule D do end") == ["A.B", "A.B.C", "D"]
+    assert Boundary.defined_modules("defmodule A.B do\n defmodule C do\n end\nend\ndefmodule D do end") == [
+             "A.B",
+             "A.B.C",
+             "D"
+           ]
   end
 end

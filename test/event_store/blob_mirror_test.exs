@@ -8,10 +8,12 @@ defmodule Polianka.EventStore.BlobMirrorTest do
     src = Path.join(root, "blobs")
     dst = Path.join(root, "mirror")
     on_exit(fn -> File.rm_rf(root) end)
+
     for {d, f, body} <- [{"ab", "cdef", "one"}, {"12", "3456", "two"}] do
       File.mkdir_p!(Path.join(src, d))
       File.write!(Path.join([src, d, f]), body)
     end
+
     File.write!(Path.join(src, "ab/x.tmp-1"), "partial")
     File.mkdir_p!(Path.join(dst, "12"))
     File.write!(Path.join(dst, "12/3456"), "two")

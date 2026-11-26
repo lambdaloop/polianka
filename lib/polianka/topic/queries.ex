@@ -79,7 +79,12 @@ defmodule Polianka.Topic.Queries do
       |> Enum.filter(&((&1["event_rowid"] || 0) > since))
       |> Enum.sort_by(&(&1["event_rowid"] || 0))
 
-    cursor = case List.last(lines) do nil -> since; l -> l["event_rowid"] end
+    cursor =
+      case List.last(lines) do
+        nil -> since
+        l -> l["event_rowid"]
+      end
+
     {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
   end
 
@@ -93,8 +98,10 @@ defmodule Polianka.Topic.Queries do
     cmds =
       st.commands
       |> Map.values()
-      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want) and
-                         (ids == nil or MapSet.member?(ids, &1["id"]) or MapSet.member?(ids, &1["idem_key"]))))
+      |> Enum.filter(
+        &((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want) and
+            (ids == nil or MapSet.member?(ids, &1["id"]) or MapSet.member?(ids, &1["idem_key"])))
+      )
       |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
       |> Enum.take(limit(args, 50))
       |> Enum.map(&command_row/1)
@@ -108,14 +115,29 @@ defmodule Polianka.Topic.Queries do
 
     rows =
       st.proj_mod.rows(st.proj, "message_status")
-      |> Enum.filter(&((args["node"] == nil or &1["session"] == args["node"]) and (ids == nil or MapSet.member?(ids, &1["cmd_id"]))))
+      |> Enum.filter(
+        &((args["node"] == nil or &1["session"] == args["node"]) and (ids == nil or MapSet.member?(ids, &1["cmd_id"])))
+      )
 
     {:ok, %{"message_status" => rows}}
   end
 
   defp command_row(c) do
     c
-    |> Map.take(["id", "node", "op", "args", "status", "created_at", "sent_at", "actor", "idem_key", "delivered", "error", "queueable"])
+    |> Map.take([
+      "id",
+      "node",
+      "op",
+      "args",
+      "status",
+      "created_at",
+      "sent_at",
+      "actor",
+      "idem_key",
+      "delivered",
+      "error",
+      "queueable"
+    ])
     |> Map.put("queued", get_in(c, ["data", "queued"]) == true)
   end
 
@@ -123,15 +145,21 @@ defmodule Polianka.Topic.Queries do
   @doc false
   def search_query(args, topic, server \\ Polianka.Search) do
     scope = args["scope"] || "topic"
-    opts = [limit: search_limit(args["limit"]), server: server] ++ if(scope in ["topic", "project"], do: [topic: topic], else: [])
+
+    opts =
+      [limit: search_limit(args["limit"]), server: server] ++
+        if(scope in ["topic", "project"], do: [topic: topic], else: [])
 
     case Polianka.Search.search(to_string(args["query"] || ""), opts) do
       {:ok, res} ->
         hits = Enum.map(res[:hits] || res["hits"] || [], &hit/1)
         {:ok, %{"hits" => hits, "total" => res[:total] || res["total"] || length(hits)}}
 
-      {:error, e} -> {:error, "search: #{inspect(e)}"}
-      other -> {:error, "search: #{inspect(other)}"}
+      {:error, e} ->
+        {:error, "search: #{inspect(e)}"}
+
+      other ->
+        {:error, "search: #{inspect(other)}"}
     end
   catch
     :exit, _ -> {:error, "search: unavailable"}
@@ -140,10 +168,21 @@ defmodule Polianka.Topic.Queries do
   defp search_limit(n) when is_integer(n) and n > 0, do: min(n, 50)
   defp search_limit(_), do: 10
 
-  defp hit(h), do: Map.new(~w(kind doc_id node topic ts title snippet)a, fn k -> {Atom.to_string(k), h[k] || h[Atom.to_string(k)]} end)
+  defp hit(h),
+    do:
+      Map.new(~w(kind doc_id node topic ts title snippet)a, fn k ->
+        {Atom.to_string(k), h[k] || h[Atom.to_string(k)]}
+      end)
 
   defp int_arg(n) when is_integer(n) and n >= 0, do: n
-  defp int_arg(s) when is_binary(s), do: (case Integer.parse(s) do {n, ""} when n >= 0 -> n; _ -> nil end)
+
+  defp int_arg(s) when is_binary(s),
+    do:
+      (case Integer.parse(s) do
+         {n, ""} when n >= 0 -> n
+         _ -> nil
+       end)
+
   defp int_arg(_), do: nil
 
   defp limit(args, d) do

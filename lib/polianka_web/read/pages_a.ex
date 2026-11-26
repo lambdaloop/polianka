@@ -13,21 +13,26 @@ defmodule PoliankaWeb.Read.PagesA do
 
   @doc "Build page data for a topic: gates, worktrees, suggestions (row 17)."
   def build(tid) do
-    with {:ok, gates} <- tbl(tid, "build_gates"), {:ok, wts} <- tbl(tid, "worktrees"),
-         {:ok, props} <- tbl(tid, "proposals"), {:ok, ss} <- tbl(tid, "sessions") do
+    with {:ok, gates} <- tbl(tid, "build_gates"),
+         {:ok, wts} <- tbl(tid, "worktrees"),
+         {:ok, props} <- tbl(tid, "proposals"),
+         {:ok, ss} <- tbl(tid, "sessions") do
       {:ok, build_view(gates, wts, props, names(ss))}
     end
   end
 
   @doc "Audit rows for a topic, newest first (row 20)."
   def audit(tid) do
-    with {:ok, rows} <- tbl(tid, "audit_rows"), {:ok, ss} <- tbl(tid, "sessions"),
+    with {:ok, rows} <- tbl(tid, "audit_rows"),
+         {:ok, ss} <- tbl(tid, "sessions"),
          do: {:ok, audit_view(rows, names(ss))}
   end
 
   @doc "Policies (ledger policy entries), open grants and each session's access (row 19)."
   def policies(tid) do
-    with {:ok, led} <- tbl(tid, "ledger_entries"), {:ok, grants} <- tbl(tid, "grants"), {:ok, ss} <- tbl(tid, "sessions"),
+    with {:ok, led} <- tbl(tid, "ledger_entries"),
+         {:ok, grants} <- tbl(tid, "grants"),
+         {:ok, ss} <- tbl(tid, "sessions"),
          do: {:ok, policies_view(led, grants, ss)}
   end
 
@@ -56,7 +61,12 @@ defmodule PoliankaWeb.Read.PagesA do
       |> Enum.map(&Map.put(&1, "node_name", names[&1["node"]]))
       |> Enum.sort_by(&to_string(&1["updated_at"]), :desc)
 
-    wts = wts |> Enum.map(&strmap/1) |> Enum.map(&Map.put(&1, "node_name", names[&1["node"]])) |> Enum.sort_by(&to_string(&1["name"]))
+    wts =
+      wts
+      |> Enum.map(&strmap/1)
+      |> Enum.map(&Map.put(&1, "node_name", names[&1["node"]]))
+      |> Enum.sort_by(&to_string(&1["name"]))
+
     {removed, live} = Enum.split_with(wts, &(&1["state"] == "removed"))
 
     sug =
@@ -68,14 +78,22 @@ defmodule PoliankaWeb.Read.PagesA do
 
     {open_sg, done_sg} = Enum.split_with(sug, &(&1["state"] == "open"))
 
-    %{gates: gates, open_gates: Enum.filter(gates, & &1["open"]), closed_gates: Enum.reject(gates, & &1["open"]),
-      worktrees: live, removed_worktrees: removed, suggestions: open_sg, resolved_suggestions: done_sg}
+    %{
+      gates: gates,
+      open_gates: Enum.filter(gates, & &1["open"]),
+      closed_gates: Enum.reject(gates, & &1["open"]),
+      worktrees: live,
+      removed_worktrees: removed,
+      suggestions: open_sg,
+      resolved_suggestions: done_sg
+    }
   end
 
   @doc "One gate (build.gate_dict): decoded history, rebounds, open flag."
   def gate(r) do
     r = strmap(r)
     h = List.wrap(dec(r["history"]) || [])
+
     r
     |> Map.put("history", h)
     |> Map.put("rebounds", Enum.filter(h, &(is_map(&1) and &1["op"] == "spec_rebound")))
@@ -86,7 +104,12 @@ defmodule PoliankaWeb.Read.PagesA do
   def audit_view(rows, names \\ %{}) do
     rows
     |> Enum.map(&strmap/1)
-    |> Enum.map(&(&1 |> Map.put("why", dec(&1["why"]) || &1["why"]) |> Map.put("undo", dec(&1["undo"])) |> Map.put("node_name", names[&1["node"]])))
+    |> Enum.map(
+      &(&1
+        |> Map.put("why", dec(&1["why"]) || &1["why"])
+        |> Map.put("undo", dec(&1["undo"]))
+        |> Map.put("node_name", names[&1["node"]]))
+    )
     |> Enum.sort_by(&to_int(&1["event_rowid"]), :desc)
   end
 
@@ -104,7 +127,12 @@ defmodule PoliankaWeb.Read.PagesA do
       |> Enum.reject(&(&1["fields"]["role"] == "grant" or &1["role"] == "grant"))
       |> Enum.sort_by(&to_string(&1["ts"]), :desc)
 
-    gr = grants |> Enum.map(&strmap/1) |> Enum.filter(&(&1["state"] == "open")) |> Enum.sort_by(&to_string(&1["created_at"]), :desc)
+    gr =
+      grants
+      |> Enum.map(&strmap/1)
+      |> Enum.filter(&(&1["state"] == "open"))
+      |> Enum.sort_by(&to_string(&1["created_at"]), :desc)
+
     %{policies: pol, grants: gr, sessions: sandbox_view(ss)}
   end
 
@@ -126,6 +154,7 @@ defmodule PoliankaWeb.Read.PagesA do
     |> Enum.reject(&(&1["status"] in ~w(archived)))
     |> Enum.map(fn s ->
       acc = dec(s["effective_access"]) || dec(s["access"]) || %{}
+
       s
       |> Map.put("sandbox", dec(s["sandbox"]))
       |> Map.put("sandbox_state", s["sandbox_state"] || get_in_map(dec(s["sandbox"]), "state") || "off")
@@ -140,9 +169,13 @@ defmodule PoliankaWeb.Read.PagesA do
     acc = if is_map(acc), do: acc, else: %{}
     w = acc["writes"] || acc["write"] || acc["paths"] || roots
     w = w |> List.wrap() |> Enum.map(&to_string/1) |> Enum.reject(&(&1 == ""))
-    parts = [if(w == [], do: "read-only", else: "writes " <> Enum.join(w, ", ")),
-             if(net = acc["network"] || acc["net"], do: "net #{fmt(net)}"),
-             if(m = acc["mode"], do: "mode #{m}")]
+
+    parts = [
+      if(w == [], do: "read-only", else: "writes " <> Enum.join(w, ", ")),
+      if(net = acc["network"] || acc["net"], do: "net #{fmt(net)}"),
+      if(m = acc["mode"], do: "mode #{m}")
+    ]
+
     parts |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
   end
 
@@ -160,10 +193,23 @@ defmodule PoliankaWeb.Read.PagesA do
 
   defp strmap(%{} = m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
-  defp dec(v) when is_binary(v), do: (case JSON.decode(v) do {:ok, x} -> x; _ -> nil end)
+  defp dec(v) when is_binary(v),
+    do:
+      (case JSON.decode(v) do
+         {:ok, x} -> x
+         _ -> nil
+       end)
+
   defp dec(v), do: v
 
   defp to_int(v) when is_integer(v), do: v
-  defp to_int(v) when is_binary(v), do: (case Integer.parse(v) do {n, _} -> n; _ -> 0 end)
+
+  defp to_int(v) when is_binary(v),
+    do:
+      (case Integer.parse(v) do
+         {n, _} -> n
+         _ -> 0
+       end)
+
   defp to_int(_), do: 0
 end

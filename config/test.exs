@@ -15,9 +15,12 @@ config :polianka, :test_session_backoff_base_ms, 1
 config :polianka, :worktree_spares, 0
 
 # local.json socket (pi adapters) in a private tmp dir
-config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.pid()}-#{System.os_time(:millisecond)}")
+config :polianka,
+       :runtime_dir,
+       Path.join(System.tmp_dir!(), "pe-test-run-#{System.pid()}-#{System.os_time(:millisecond)}")
 
-config :polianka, warm_topics: false,
+config :polianka,
+  warm_topics: false,
   search: false,
   capture: false
 

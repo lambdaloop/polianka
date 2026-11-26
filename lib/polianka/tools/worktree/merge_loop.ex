@@ -20,33 +20,62 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
           [] -> "no local branches"
           xs -> "branches: " <> Enum.join(Enum.take(xs, 8), ", ") <> if(length(xs) > 8, do: ", …", else: "")
         end
-      _ -> "no local branches"
+
+      _ ->
+        "no local branches"
     end
   end
 
   defp resolve_side(ctx, repo, ref, side) do
     r = String.trim(to_string(ref || ""))
-    if r == "", do: Util.fail("bad_args", "#{side}: a branch, a worktree name#{if side == :from, do: ", a tag or a sha", else: ""}")
-    if Regex.match?(~r/[\s\x00]/, r) or String.starts_with?(r, "-"), do: Util.fail("bad_args", "#{side}: #{inspect(r)} is not a ref")
+
+    if r == "",
+      do:
+        Util.fail("bad_args", "#{side}: a branch, a worktree name#{if side == :from, do: ", a tag or a sha", else: ""}")
+
+    if Regex.match?(~r/[\s\x00]/, r) or String.starts_with?(r, "-"),
+      do: Util.fail("bad_args", "#{side}: #{inspect(r)} is not a ref")
+
     w = Trees.get(ctx, r)
     branch = if w && Trees.repo_of(ctx, w) == repo, do: w["branch"], else: String.replace_prefix(r, "refs/heads/", "")
+
     case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{branch}^{commit}"]) do
-      {:ok, 0, o} -> %{label: branch, branch: branch, commit: String.trim(o)}
+      {:ok, 0, o} ->
+        %{label: branch, branch: branch, commit: String.trim(o)}
+
       _ ->
-        if side == :into, do: Util.fail("unknown_ref", "into: no local branch or worktree named #{r} in #{Path.basename(repo)} (#{branch_hint(repo)}). The target must be a branch; to start one: hub_worktree{op:\"create\", name, base}.")
+        if side == :into,
+          do:
+            Util.fail(
+              "unknown_ref",
+              "into: no local branch or worktree named #{r} in #{Path.basename(repo)} (#{branch_hint(repo)}). The target must be a branch; to start one: hub_worktree{op:\"create\", name, base}."
+            )
+
         case Git.code(repo, ["rev-parse", "--verify", "-q", "#{r}^{commit}"]) do
-          {:ok, 0, o} -> %{label: r, branch: nil, commit: String.trim(o)}
-          _ -> Util.fail("unknown_ref", "from: #{r} is not a branch, worktree, tag or commit in #{Path.basename(repo)} (#{branch_hint(repo)}).")
+          {:ok, 0, o} ->
+            %{label: r, branch: nil, commit: String.trim(o)}
+
+          _ ->
+            Util.fail(
+              "unknown_ref",
+              "from: #{r} is not a branch, worktree, tag or commit in #{Path.basename(repo)} (#{branch_hint(repo)})."
+            )
         end
     end
   end
 
   defp with_temp_tree(repo, sha, link?, fun) do
-    dir = Path.join(Trees.realpath(System.tmp_dir!()), "pk-merge-#{System.unique_integer([:positive])}-#{:erlang.phash2(make_ref())}")
+    dir =
+      Path.join(
+        Trees.realpath(System.tmp_dir!()),
+        "pk-merge-#{System.unique_integer([:positive])}-#{:erlang.phash2(make_ref())}"
+      )
+
     case Git.run(repo, ["worktree", "add", "-q", "--detach", dir, sha], timeout: @long) do
       {:ok, _} -> :ok
       {:error, e} -> Util.fail("git_failed", "could not create a temporary worktree: #{Util.detail(e)}")
     end
+
     try do
       if link?, do: Lifecycle.link_deps(repo, dir)
       fun.(dir)
@@ -55,35 +84,79 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
         {:ok, _} -> :ok
         _ -> File.rm_rf(dir)
       end
+
       Git.run(repo, ["worktree", "prune"])
     end
   end
 
   defp conflict_of(dir, label, into, what),
-    do: %Fail{code: "conflict", message: "#{what} #{label} into #{into} conflicts in #{Changes.conflict_files(dir)}. Nothing changed (the merge ran in a temporary worktree and was aborted; no ref moved). Next: resolve it on a branch of your own: hub_worktree{op:\"merge\", from:\"#{into}\", into:\"<your worktree>\"} fixes the conflicts there, commit, then merge again."}
+    do: %Fail{
+      code: "conflict",
+      message:
+        "#{what} #{label} into #{into} conflicts in #{Changes.conflict_files(dir)}. Nothing changed (the merge ran in a temporary worktree and was aborted; no ref moved). Next: resolve it on a branch of your own: hub_worktree{op:\"merge\", from:\"#{into}\", into:\"<your worktree>\"} fixes the conflicts there, commit, then merge again."
+    }
 
   @doc false
   def merge(ctx, a) do
     strategy = a[:strategy] || "merge"
     strategy = if strategy == "", do: "merge", else: to_string(strategy)
-    unless strategy in @strategies, do: Util.fail("bad_args", "strategy: one of #{Enum.join(@strategies, ", ")} (default merge: a fast-forward when the target is simply behind, else a merge commit)")
+
+    unless strategy in @strategies,
+      do:
+        Util.fail(
+          "bad_args",
+          "strategy: one of #{Enum.join(@strategies, ", ")} (default merge: a fast-forward when the target is simply behind, else a merge commit)"
+        )
+
     named = Trees.get(ctx, to_string(a.into)) || Trees.get(ctx, to_string(a.from))
+
     repo =
       cond do
         a[:repo] -> Trees.resolve_repo(ctx, Path.expand(to_string(a.repo), ctx[:cwd] || Trees.root(ctx)))
         named -> Trees.repo_of(ctx, named)
         true -> default_repo(ctx)
       end
+
     from = resolve_side(ctx, repo, a.from, :from)
     into = resolve_side(ctx, repo, a.into, :into)
-    if from.branch && from.branch == into.branch, do: Util.fail("bad_args", "from and into are the same branch (#{into.label})")
+
+    if from.branch && from.branch == into.branch,
+      do: Util.fail("bad_args", "from and into are the same branch (#{into.label})")
+
     tests = String.trim(to_string(a[:tests] || ""))
     check = if a[:check] in [nil, ""], do: nil, else: to_string(a.check)
     main = Trees.main_branch(repo)
-    if into.branch == main and tests == "" and check == nil, do: Util.fail("tests_required", "#{into.label} is the checkout's main branch: say what you ran: {tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run on the merged result first)")
-    msg0 = if strategy == "squash", do: "Squash #{from.label} into #{into.label}", else: "Merge #{from.label} into #{into.label}"
-    message = case String.trim(to_string(a[:message] || "")) do "" -> msg0; m -> m end
-    st = %{repo: repo, from: from, into: into, strategy: strategy, message: message, check: check, main: main, tests: tests, node: a[:node]}
+
+    if into.branch == main and tests == "" and check == nil,
+      do:
+        Util.fail(
+          "tests_required",
+          "#{into.label} is the checkout's main branch: say what you ran: {tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run on the merged result first)"
+        )
+
+    msg0 =
+      if strategy == "squash",
+        do: "Squash #{from.label} into #{into.label}",
+        else: "Merge #{from.label} into #{into.label}"
+
+    message =
+      case String.trim(to_string(a[:message] || "")) do
+        "" -> msg0
+        m -> m
+      end
+
+    st = %{
+      repo: repo,
+      from: from,
+      into: into,
+      strategy: strategy,
+      message: message,
+      check: check,
+      main: main,
+      tests: tests,
+      node: a[:node]
+    }
+
     Trees.with_land_lock(ctx, fn -> merge_loop(ctx, st, 0) end)
   end
 
@@ -92,19 +165,43 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
   rescue
     _ in Fail ->
       known = Trees.known_repos(ctx)
+
       case known do
-        [one] -> one
-        _ -> Util.fail("bad_repo", "which repo? #{if known != [], do: "known: #{Enum.map_join(known, ", ", &Path.basename/1)}; ", else: ""}pass repo:<a dir inside it>")
+        [one] ->
+          one
+
+        _ ->
+          Util.fail(
+            "bad_repo",
+            "which repo? #{if known != [], do: "known: #{Enum.map_join(known, ", ", &Path.basename/1)}; ", else: ""}pass repo:<a dir inside it>"
+          )
       end
   end
 
-  defp noop(st, before), do: %{sha: before, before: before, into: st.into.label, from: st.from.label, strategy: st.strategy, noop: true, commits: 0, files: 0, lines: 0, checked: false, checked_out_at: nil, main: st.into.branch == st.main}
+  defp noop(st, before),
+    do: %{
+      sha: before,
+      before: before,
+      into: st.into.label,
+      from: st.from.label,
+      strategy: st.strategy,
+      noop: true,
+      commits: 0,
+      files: 0,
+      lines: 0,
+      checked: false,
+      checked_out_at: nil,
+      main: st.into.branch == st.main
+    }
 
-  defp merge_loop(_ctx, _st, attempt) when attempt >= 3, do: Util.fail("ref_moved", "the target kept moving; nothing changed. Retry.")
+  defp merge_loop(_ctx, _st, attempt) when attempt >= 3,
+    do: Util.fail("ref_moved", "the target kept moving; nothing changed. Retry.")
 
   defp merge_loop(ctx, st, attempt) do
     before = Util.gitok!(st.repo, ["rev-parse", "refs/heads/#{st.into.branch}"])
-    from_sha = if st.from.branch, do: Util.gitok!(st.repo, ["rev-parse", "refs/heads/#{st.from.branch}"]), else: st.from.commit
+
+    from_sha =
+      if st.from.branch, do: Util.gitok!(st.repo, ["rev-parse", "refs/heads/#{st.from.branch}"]), else: st.from.commit
 
     if Util.ancestor?(st.repo, from_sha, before) do
       noop(st, before)
@@ -119,17 +216,28 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     tip = merge_tip(st, can_ff, before, from_sha)
 
     cond do
-      tip == before -> noop(st, before)
+      tip == before ->
+        noop(st, before)
+
       not Util.ancestor?(st.repo, before, tip) ->
-        Util.fail("rewrites_history", "refusing: merging #{st.from.label} would rewrite #{st.into.label} (its tip #{Util.short(before)} is not an ancestor of the result). Nothing changed.")
-      true -> merge_move(ctx, st, attempt, before, tip)
+        Util.fail(
+          "rewrites_history",
+          "refusing: merging #{st.from.label} would rewrite #{st.into.label} (its tip #{Util.short(before)} is not an ancestor of the result). Nothing changed."
+        )
+
+      true ->
+        merge_move(ctx, st, attempt, before, tip)
     end
   end
 
   defp ff_check(%{strategy: "ff"} = st, false, before, from_sha) do
     %{from: from, into: into} = st
     n = Util.count(st.repo, "#{from_sha}..#{before}")
-    Util.fail("not_ff", "#{into.label} is not an ancestor of #{from.label} (#{into.label} has #{n} commit#{Util.pl(n)} that #{from.label} lacks), so it cannot fast-forward. Nothing changed. Next: strategy:\"merge\" (merge commit), \"rebase\" (replay #{from.label} on #{into.label}, then fast-forward) or \"squash\".")
+
+    Util.fail(
+      "not_ff",
+      "#{into.label} is not an ancestor of #{from.label} (#{into.label} has #{n} commit#{Util.pl(n)} that #{from.label} lacks), so it cannot fast-forward. Nothing changed. Next: strategy:\"merge\" (merge commit), \"rebase\" (replay #{from.label} on #{into.label}, then fast-forward) or \"squash\"."
+    )
   end
 
   defp ff_check(_st, _can_ff, _before, _from_sha), do: :ok
@@ -139,7 +247,9 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     needs_tree = strategy in ["squash", "rebase"] or (strategy == "merge" and not can_ff) or st.check != nil
 
     if needs_tree do
-      start_at = if strategy == "rebase" or strategy == "ff" or (strategy == "merge" and can_ff), do: from_sha, else: before
+      start_at =
+        if strategy == "rebase" or strategy == "ff" or (strategy == "merge" and can_ff), do: from_sha, else: before
+
       with_temp_tree(st.repo, start_at, st.check != nil, fn dir ->
         t = merge_build(st, dir, can_ff, before, from_sha)
         merge_check(st, dir)
@@ -154,8 +264,14 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
 
   defp merge_check(st, dir) do
     case Util.run_check(st.check, dir) do
-      :ok -> :ok
-      {:error, why, out} -> Util.fail("tests_failed", "check `#{st.check}` failed#{why} on the merge of #{st.from.label} into #{st.into.label}; #{st.into.label} was not changed. Fix, then merge again.\n#{Util.tail(out)}")
+      :ok ->
+        :ok
+
+      {:error, why, out} ->
+        Util.fail(
+          "tests_failed",
+          "check `#{st.check}` failed#{why} on the merge of #{st.from.label} into #{st.into.label}; #{st.into.label} was not changed. Fix, then merge again.\n#{Util.tail(out)}"
+        )
     end
   end
 
@@ -183,7 +299,9 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     end
 
     case Git.code(dir, ["diff", "--cached", "--quiet"]) do
-      {:ok, 0, _} -> before
+      {:ok, 0, _} ->
+        before
+
       _ ->
         case Git.run(dir, ["commit", "-q", "--no-verify", "-m", st.message], timeout: 120_000) do
           {:ok, _} -> Util.gitok!(dir, ["rev-parse", "HEAD"])
@@ -194,7 +312,9 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
 
   defp merge_rebase(st, dir, before) do
     case Git.code(dir, ["rebase", before], timeout: @long) do
-      {:ok, 0, _} -> Util.gitok!(dir, ["rev-parse", "HEAD"])
+      {:ok, 0, _} ->
+        Util.gitok!(dir, ["rev-parse", "HEAD"])
+
       _ ->
         e = conflict_of(dir, st.from.label, st.into.label, "rebasing")
         Git.code(dir, ["rebase", "--abort"])
@@ -203,7 +323,10 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
   end
 
   defp merge_move(ctx, st, attempt, before, tip) do
-    where = Enum.find_value(Changes.git_worktrees(st.repo), fn g -> if g.branch == st.into.branch and not g.prunable, do: g.path end)
+    where =
+      Enum.find_value(Changes.git_worktrees(st.repo), fn g ->
+        if g.branch == st.into.branch and not g.prunable, do: g.path
+      end)
 
     case merge_ref_move(st, attempt, before, tip, where) do
       :retry -> merge_loop(ctx, st, attempt + 1)
@@ -212,27 +335,61 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
   end
 
   defp merge_ref_move(st, attempt, before, tip, nil) do
-    case Git.code(st.repo, ["update-ref", "-m", "polianka merge #{st.from.label}", "refs/heads/#{st.into.branch}", tip, before]) do
-      {:ok, 0, _} -> :ok
-      _ -> if attempt < 2, do: :retry, else: Util.fail("ref_moved", "#{st.into.label} moved while merging; nothing changed. Retry.")
+    case Git.code(st.repo, [
+           "update-ref",
+           "-m",
+           "polianka merge #{st.from.label}",
+           "refs/heads/#{st.into.branch}",
+           tip,
+           before
+         ]) do
+      {:ok, 0, _} ->
+        :ok
+
+      _ ->
+        if attempt < 2,
+          do: :retry,
+          else: Util.fail("ref_moved", "#{st.into.label} moved while merging; nothing changed. Retry.")
     end
   end
 
   defp merge_ref_move(st, attempt, before, tip, where) do
     case Git.code(where, ["merge", "--ff-only", tip], timeout: @long) do
-      {:ok, 0, _} -> :ok
+      {:ok, 0, _} ->
+        :ok
+
       {_, _, out} ->
-        if String.trim(Util.gitok!(st.repo, ["rev-parse", "refs/heads/#{st.into.branch}"])) != before and attempt < 2, do: :retry,
-          else: Util.fail("ff_failed", "fast-forwarding #{st.into.label} to #{Util.short(tip)} in #{where} failed: #{Util.first_lines(out, 6)}. That working tree may have uncommitted edits on the same files; wait for them to commit, then merge again.")
-      _ -> Util.fail("ff_failed", "fast-forwarding #{st.into.label} timed out")
+        if String.trim(Util.gitok!(st.repo, ["rev-parse", "refs/heads/#{st.into.branch}"])) != before and attempt < 2,
+          do: :retry,
+          else:
+            Util.fail(
+              "ff_failed",
+              "fast-forwarding #{st.into.label} to #{Util.short(tip)} in #{where} failed: #{Util.first_lines(out, 6)}. That working tree may have uncommitted edits on the same files; wait for them to commit, then merge again."
+            )
+
+      _ ->
+        Util.fail("ff_failed", "fast-forwarding #{st.into.label} timed out")
     end
   end
 
   defp merge_done(ctx, st, before, tip, where) do
     s = Util.shortstat(st.repo, [before, tip])
-    res = %{sha: tip, before: before, into: st.into.label, from: st.from.label, strategy: st.strategy, noop: false,
-      commits: Util.count(st.repo, "#{before}..#{tip}"), files: s.files, lines: s.ins + s.del, checked: st.check != nil,
-      checked_out_at: where, main: st.into.branch == st.main}
+
+    res = %{
+      sha: tip,
+      before: before,
+      into: st.into.label,
+      from: st.from.label,
+      strategy: st.strategy,
+      noop: false,
+      commits: Util.count(st.repo, "#{before}..#{tip}"),
+      files: s.files,
+      lines: s.ins + s.del,
+      checked: st.check != nil,
+      checked_out_at: where,
+      main: st.into.branch == st.main
+    }
+
     log_merge(ctx, res, st.node, st.tests)
     if st.into.branch == st.main, do: Util.safe(fn -> Polianka.Worktrees.main_moved(st.repo) end)
     res
@@ -242,11 +399,31 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     Util.safe(fn ->
       f = Path.join(Trees.topic_dir(ctx), "merges.jsonl")
       File.mkdir_p!(Path.dirname(f))
-      line = %{"at" => DateTime.utc_now() |> DateTime.to_iso8601(), "node" => node, "from" => r.from, "into" => r.into, "strategy" => r.strategy,
-        "before" => r.before, "sha" => r.sha, "commits" => r.commits, "files" => r.files, "lines" => r.lines, "tests" => if(tests == "", do: nil, else: tests)}
+
+      line = %{
+        "at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+        "node" => node,
+        "from" => r.from,
+        "into" => r.into,
+        "strategy" => r.strategy,
+        "before" => r.before,
+        "sha" => r.sha,
+        "commits" => r.commits,
+        "files" => r.files,
+        "lines" => r.lines,
+        "tests" => if(tests == "", do: nil, else: tests)
+      }
+
       Polianka.Persist.append!(f, JSON.encode!(line) <> "\n")
     end)
+
     if w = Enum.find(Trees.load(ctx), &(&1["branch"] == r.into)),
-      do: Trees.emit(ctx, node || w["owner"], Trees.payload(w, "committed", %{"sha" => r.sha, "merged_from" => r.from}), "worktree #{w["name"]} merged #{r.from} (#{String.slice(r.sha, 0, 8)})")
+      do:
+        Trees.emit(
+          ctx,
+          node || w["owner"],
+          Trees.payload(w, "committed", %{"sha" => r.sha, "merged_from" => r.from}),
+          "worktree #{w["name"]} merged #{r.from} (#{String.slice(r.sha, 0, 8)})"
+        )
   end
 end

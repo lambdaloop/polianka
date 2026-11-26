@@ -25,7 +25,12 @@ defmodule Mix.Tasks.Polianka.ToolHandler.DropCheckpoint do
     {:ok, db} = Sqlite3.open(path)
 
     try do
-      {:ok, rows} = Sql.all(db, "SELECT topic, seq, length(term) FROM checkpoints WHERE substr(topic, 1, ?1) = ?2", [byte_size(@prefix), @prefix])
+      {:ok, rows} =
+        Sql.all(db, "SELECT topic, seq, length(term) FROM checkpoints WHERE substr(topic, 1, ?1) = ?2", [
+          byte_size(@prefix),
+          @prefix
+        ])
+
       for [topic, seq, bytes] <- rows, do: Mix.shell().info("#{topic} seq=#{seq} bytes=#{bytes}")
       Mix.shell().info("#{length(rows)} tool handler checkpoint row(s)")
 
@@ -34,7 +39,9 @@ defmodule Mix.Tasks.Polianka.ToolHandler.DropCheckpoint do
           :ok
 
         opts[:yes_this_is_a_copy] ->
-          {:ok, _} = Sql.all(db, "DELETE FROM checkpoints WHERE substr(topic, 1, ?1) = ?2", [byte_size(@prefix), @prefix])
+          {:ok, _} =
+            Sql.all(db, "DELETE FROM checkpoints WHERE substr(topic, 1, ?1) = ?2", [byte_size(@prefix), @prefix])
+
           Mix.shell().info("deleted #{length(rows)} row(s)")
 
         true ->

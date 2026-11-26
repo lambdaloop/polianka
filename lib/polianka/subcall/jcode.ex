@@ -43,8 +43,23 @@ defmodule Polianka.Subcall.Jcode do
          auth when is_binary(auth) <- login() || {:error, "no jcode Claude login"},
          :ok <- prepare(home(), auth) do
       timeout_s = max(div((opts[:timeout_ms] || 20_000) + 999, 1000), 1)
-      args = ["-s", "KILL", Integer.to_string(timeout_s), b, "--no-update", "run", "--json", "--tool-profile", "none",
-              "-p", "claude", "-m", model.id, prompt(context)]
+
+      args = [
+        "-s",
+        "KILL",
+        Integer.to_string(timeout_s),
+        b,
+        "--no-update",
+        "run",
+        "--json",
+        "--tool-profile",
+        "none",
+        "-p",
+        "claude",
+        "-m",
+        model.id,
+        prompt(context)
+      ]
 
       case System.cmd("timeout", args, env: env(home()), stderr_to_stdout: false, cd: home()) do
         {out, 0} -> decode(out)
@@ -70,8 +85,14 @@ defmodule Polianka.Subcall.Jcode do
       {:ok, %{"text" => text} = r} ->
         forget(r["session_id"])
         u = r["usage"] || %{}
-        usage = %{input: u["input_tokens"] || 0, output: u["output_tokens"] || 0,
-                  cache_read: u["cache_read_input_tokens"] || 0, cache_write: u["cache_creation_input_tokens"] || 0}
+
+        usage = %{
+          input: u["input_tokens"] || 0,
+          output: u["output_tokens"] || 0,
+          cache_read: u["cache_read_input_tokens"] || 0,
+          cache_write: u["cache_creation_input_tokens"] || 0
+        }
+
         usage = Map.put(usage, :total_tokens, usage.input + usage.output + usage.cache_read + usage.cache_write)
         {:ok, %{content: [%{type: "text", text: text || ""}], usage: usage, stop_reason: "stop"}}
 
@@ -87,7 +108,9 @@ defmodule Polianka.Subcall.Jcode do
     link = Path.join(home, "auth.json")
 
     case File.read_link(link) do
-      {:ok, ^auth} -> :ok
+      {:ok, ^auth} ->
+        :ok
+
       _ ->
         _ = File.rm(link)
         File.ln_s(auth, link)
@@ -97,8 +120,13 @@ defmodule Polianka.Subcall.Jcode do
   # every inherited JCODE_* var is unset, then the private ones are set
   @doc false
   def env(home) do
-    own = [{"JCODE_HOME", home}, {"JCODE_RUNTIME_DIR", Path.join(home, "run")}, {"JCODE_TEST_SESSION", "1"},
-           {"JCODE_NO_AUTO_UPDATE", "1"}]
+    own = [
+      {"JCODE_HOME", home},
+      {"JCODE_RUNTIME_DIR", Path.join(home, "run")},
+      {"JCODE_TEST_SESSION", "1"},
+      {"JCODE_NO_AUTO_UPDATE", "1"}
+    ]
+
     keep = Enum.map(own, &elem(&1, 0))
     inherited = for {k, _} <- System.get_env(), String.starts_with?(k, "JCODE_"), k not in keep, do: {k, nil}
     inherited ++ own
@@ -107,8 +135,16 @@ defmodule Polianka.Subcall.Jcode do
   defp forget(sid) when is_binary(sid) do
     if String.match?(sid, ~r/^[A-Za-z0-9_-]+$/) do
       dir = Path.join(home(), "sessions")
-      for f <- (case File.ls(dir) do {:ok, l} -> l; _ -> [] end), String.starts_with?(f, sid), do: File.rm(Path.join(dir, f))
+
+      for f <-
+            (case File.ls(dir) do
+               {:ok, l} -> l
+               _ -> []
+             end),
+          String.starts_with?(f, sid),
+          do: File.rm(Path.join(dir, f))
     end
+
     :ok
   end
 

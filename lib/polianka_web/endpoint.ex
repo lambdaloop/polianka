@@ -15,7 +15,12 @@ defmodule PoliankaWeb.Endpoint do
   # compressed (zstd/gzip, once per file version) before Plug.Static, which would send the raw file
   plug PoliankaWeb.StaticZip
   plug Plug.Static, at: "/assets/phoenix", from: {:phoenix, "priv/static"}, only: ~w(phoenix.js phoenix.min.js)
-  plug Plug.Static, at: "/assets/lv", from: {:phoenix_live_view, "priv/static"}, only: ~w(phoenix_live_view.js phoenix_live_view.min.js)
+
+  plug Plug.Static,
+    at: "/assets/lv",
+    from: {:phoenix_live_view, "priv/static"},
+    only: ~w(phoenix_live_view.js phoenix_live_view.min.js)
+
   plug Plug.Static, at: "/static", from: {:polianka, "priv/static"}, gzip: false
 
   plug Plug.RequestId

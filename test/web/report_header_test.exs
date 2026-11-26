@@ -30,7 +30,14 @@ defmodule PoliankaWeb.ReportHeaderTest do
   defp raw(revs, results) do
     %{
       node: %{"id" => "s1", "name" => "s1", "status" => "working", "last_activity_at" => "2026-11-21T12:00:00Z"},
-      report: %{"session" => "s1", "rev" => 2, "variant" => "full", "title" => "T", "result" => "It works", "updated_at" => "2026-11-21T10:20:00Z"},
+      report: %{
+        "session" => "s1",
+        "rev" => 2,
+        "variant" => "full",
+        "title" => "T",
+        "result" => "It works",
+        "updated_at" => "2026-11-21T10:20:00Z"
+      },
       revisions: revs,
       results: results
     }

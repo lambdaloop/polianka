@@ -5,25 +5,45 @@ defmodule PoliankaWeb.ClaimsChatTest do
   alias PoliankaWeb.Read.Timeline
   alias PoliankaWeb.ReportLive.Model
 
-  defp att(post), do: %{"post" => post, "idx" => 0, "blob" => "sha256:" <> String.duplicate("a", 64), "kind" => "image", "mime" => "image/png", "name" => "f.png", "caption" => "f"}
+  defp att(post),
+    do: %{
+      "post" => post,
+      "idx" => 0,
+      "blob" => "sha256:" <> String.duplicate("a", 64),
+      "kind" => "image",
+      "mime" => "image/png",
+      "name" => "f.png",
+      "caption" => "f"
+    }
 
   defp post(id, level, take, at, text \\ ""),
     do: %{"id" => id, "node" => "n1", "level" => level, "takeaway" => take, "text" => text, "created_at" => at}
 
   defp cards(root?) do
-    ps = [post("note1", "fyi", "Checking the gap between runs", "2026-11-23T10:00:00Z", "more words"),
-          post("fig1", "fyi", "Error halves with k=6", "2026-11-23T10:01:00Z"),
-          post("plan1", "plan", "Plan: three runs", "2026-11-23T10:02:00Z"),
-          post("mile1", "milestone", "Landed the claims table", "2026-11-23T10:03:00Z"),
-          post("mile2", "milestone", "Cluster contact sheet", "2026-11-23T10:04:00Z")]
+    ps = [
+      post("note1", "fyi", "Checking the gap between runs", "2026-11-23T10:00:00Z", "more words"),
+      post("fig1", "fyi", "Error halves with k=6", "2026-11-23T10:01:00Z"),
+      post("plan1", "plan", "Plan: three runs", "2026-11-23T10:02:00Z"),
+      post("mile1", "milestone", "Landed the claims table", "2026-11-23T10:03:00Z"),
+      post("mile2", "milestone", "Cluster contact sheet", "2026-11-23T10:04:00Z")
+    ]
 
-    items = Model.chat_items(ps, [], [att("fig1"), att("mile2")], if(root?, do: [all: true, notes: true], else: [only: "n1"]))
+    items =
+      Model.chat_items(ps, [], [att("fig1"), att("mile2")], if(root?, do: [all: true, notes: true], else: [only: "n1"]))
+
     Timeline.build_cards("root", root?, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "hidra" end)
   end
 
   test "notes are muted lines; the figure post is a claim item" do
     cs = cards(true)
-    assert Enum.map(cs, &{&1._card, &1.row.id}) == [{:note, "note1"}, {:item, "fig1"}, {:note, "plan1"}, {:note, "mile1"}, {:item, "mile2"}]
+
+    assert Enum.map(cs, &{&1._card, &1.row.id}) == [
+             {:note, "note1"},
+             {:item, "fig1"},
+             {:note, "plan1"},
+             {:note, "mile1"},
+             {:item, "mile2"}
+           ]
   end
 
   test "manager chat: a claim is one folded line, a milestone without evidence a muted note, with a figure a claim" do
@@ -44,12 +64,38 @@ defmodule PoliankaWeb.ClaimsChatTest do
 
   test "a narrowed or retracted claim adds a muted change line dated at that version" do
     rs = [
-      %{"id" => "r1", "node" => "n1", "claim" => "forecast halves error", "created_at" => "2026-11-23T09:00:00Z", "status" => "accepted"},
-      %{"id" => "r2", "node" => "n1", "claim" => "only on held-out flies", "created_at" => "2026-11-23T10:00:00Z", "status" => "accepted",
-        "supersedes" => "r1", "detail" => %{"version_kind" => "narrowed", "reason" => "train flies leak"}},
-      %{"id" => "r3", "node" => "n1", "claim" => "lags help", "created_at" => "2026-11-23T08:00:00Z", "status" => "accepted"},
-      %{"id" => "r4", "node" => "n1", "claim" => "lags help more", "created_at" => "2026-11-23T08:30:00Z", "status" => "accepted",
-        "supersedes" => "r3", "detail" => %{"version_kind" => "revised", "reason" => "more data"}}
+      %{
+        "id" => "r1",
+        "node" => "n1",
+        "claim" => "forecast halves error",
+        "created_at" => "2026-11-23T09:00:00Z",
+        "status" => "accepted"
+      },
+      %{
+        "id" => "r2",
+        "node" => "n1",
+        "claim" => "only on held-out flies",
+        "created_at" => "2026-11-23T10:00:00Z",
+        "status" => "accepted",
+        "supersedes" => "r1",
+        "detail" => %{"version_kind" => "narrowed", "reason" => "train flies leak"}
+      },
+      %{
+        "id" => "r3",
+        "node" => "n1",
+        "claim" => "lags help",
+        "created_at" => "2026-11-23T08:00:00Z",
+        "status" => "accepted"
+      },
+      %{
+        "id" => "r4",
+        "node" => "n1",
+        "claim" => "lags help more",
+        "created_at" => "2026-11-23T08:30:00Z",
+        "status" => "accepted",
+        "supersedes" => "r3",
+        "detail" => %{"version_kind" => "revised", "reason" => "more data"}
+      }
     ]
 
     items = Model.chat_items([], rs, [], all: true, notes: true)

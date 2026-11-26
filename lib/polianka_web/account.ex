@@ -37,8 +37,14 @@ defmodule PoliankaWeb.Account do
   # ---------------------------------------------------------------- logins
 
   def record_login(user, id, ip, ua) do
-    row = %{"id" => id, "user" => user, "at" => DateTime.utc_now() |> DateTime.to_iso8601(), "ip" => ip,
-            "ua" => String.slice(ua || "", 0, 160)}
+    row = %{
+      "id" => id,
+      "user" => user,
+      "at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "ip" => ip,
+      "ua" => String.slice(ua || "", 0, 160)
+    }
+
     HubSettings.update("logins", [], fn l -> Enum.take([row | List.wrap(l)], @max_logins) end)
     :ok
   end

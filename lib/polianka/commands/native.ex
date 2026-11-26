@@ -13,7 +13,8 @@ defmodule Polianka.Commands.Native do
         wait = if frame["op"] == "resume", do: max(timeout, 45_000), else: timeout
         await(core, "topic:" <> id, wait)
 
-      other -> {:error, other}
+      other ->
+        {:error, other}
     end
   end
 

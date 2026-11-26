@@ -82,14 +82,28 @@ defmodule Polianka.CLI.Hub do
   end
 
   def pick_root(roots, cwd, _) do
-    here = Enum.filter(roots, &(&1["folder"] not in [nil, ""] and (cwd == &1["folder"] or String.starts_with?(cwd, &1["folder"] <> "/"))))
+    here =
+      Enum.filter(
+        roots,
+        &(&1["folder"] not in [nil, ""] and (cwd == &1["folder"] or String.starts_with?(cwd, &1["folder"] <> "/")))
+      )
 
     cond do
-      length(here) == 1 -> {:ok, hd(here)}
-      here != [] -> {:error, "several topics live here: #{Enum.map_join(here, ", ", & &1["topic_name"])} (use --topic)", 2}
-      length(roots) == 1 -> {:ok, hd(roots)}
-      roots == [] -> {:error, "no live polianka root on this host", 3}
-      true -> {:error, "several live roots: #{Enum.map_join(roots, ", ", &"#{&1["topic_name"]} (#{&1["folder"]})")} (use --topic)", 2}
+      length(here) == 1 ->
+        {:ok, hd(here)}
+
+      here != [] ->
+        {:error, "several topics live here: #{Enum.map_join(here, ", ", & &1["topic_name"])} (use --topic)", 2}
+
+      length(roots) == 1 ->
+        {:ok, hd(roots)}
+
+      roots == [] ->
+        {:error, "no live polianka root on this host", 3}
+
+      true ->
+        {:error,
+         "several live roots: #{Enum.map_join(roots, ", ", &"#{&1["topic_name"]} (#{&1["folder"]})")} (use --topic)", 2}
     end
   end
 
@@ -121,10 +135,14 @@ defmodule Polianka.CLI.Hub do
         ["#{topic} · #{length(ss)} sessions · #{length(asks)} open asks"] ++
           Enum.map(ss, fn s ->
             root = s["role"] in ["manager", "root"]
+
             "  #{if root, do: "▸ ", else: "  └ "}#{s["name"] || s["id"]}#{if root, do: " (root)", else: ""}  #{s["status"]}  #{s["status_detail"] || ""}"
             |> String.trim_trailing()
           end) ++
-          Enum.map(asks, &"  ❓ #{&1["id"]} [#{&1["node"]}] #{&1["takeaway"]}#{if blocking?(&1), do: " (blocking)", else: ""}")
+          Enum.map(
+            asks,
+            &"  ❓ #{&1["id"]} [#{&1["node"]}] #{&1["takeaway"]}#{if blocking?(&1), do: " (blocking)", else: ""}"
+          )
 
       {:print, Enum.join(lines, "\n")}
     end
@@ -134,15 +152,25 @@ defmodule Polianka.CLI.Hub do
     asks = open_asks(api, topic, flags["all"] == true)
 
     cond do
-      flags["json"] -> {:print, JSON.encode!(asks)}
-      asks == [] -> {:print, "no open asks"}
+      flags["json"] ->
+        {:print, JSON.encode!(asks)}
+
+      asks == [] ->
+        {:print, "no open asks"}
+
       true ->
         {:print,
          asks
          |> Enum.with_index(1)
          |> Enum.map_join("\n", fn {a, i} ->
-           head = "#{i}. #{a["id"]} · #{a["node"]} · #{if blocking?(a), do: "blocking", else: "non-blocking"}#{if a["status"] != "open", do: " · #{a["status"]}", else: ""}"
-           opts = for o <- a["options"] || [], do: "     #{o["id"]}  #{o["label"]}#{if o["consequence"], do: " — #{o["consequence"]}", else: ""}#{if o["id"] == a["recommended"], do: "  ★", else: ""}"
+           head =
+             "#{i}. #{a["id"]} · #{a["node"]} · #{if blocking?(a), do: "blocking", else: "non-blocking"}#{if a["status"] != "open", do: " · #{a["status"]}", else: ""}"
+
+           opts =
+             for o <- a["options"] || [],
+                 do:
+                   "     #{o["id"]}  #{o["label"]}#{if o["consequence"], do: " — #{o["consequence"]}", else: ""}#{if o["id"] == a["recommended"], do: "  ★", else: ""}"
+
            Enum.join([head, "   #{a["takeaway"]}" | opts], "\n")
          end)}
     end
@@ -156,11 +184,16 @@ defmodule Polianka.CLI.Hub do
       args =
         if v == "withdraw",
           do: Map.put(args, "withdraw", true),
-          else: args |> put_if("option", Enum.at(pos, 2)) |> put_if("text", if(is_binary(flags["text"]), do: flags["text"]))
+          else:
+            args |> put_if("option", Enum.at(pos, 2)) |> put_if("text", if(is_binary(flags["text"]), do: flags["text"]))
 
       cond do
-        v == "answer" and not (Map.has_key?(args, "option") or Map.has_key?(args, "text")) -> usage()
-        v == "answer" and ask["status"] != "open" -> {:error, "pi-hub: ask #{ask["id"]} already #{ask["status"]}", 5}
+        v == "answer" and not (Map.has_key?(args, "option") or Map.has_key?(args, "text")) ->
+          usage()
+
+        v == "answer" and ask["status"] != "open" ->
+          {:error, "pi-hub: ask #{ask["id"]} already #{ask["status"]}", 5}
+
         true ->
           c = %{"op" => "answer_ask", "session" => ask["session"] || ask["node"], "topic" => topic, "args" => args}
           reply(api.cmd(human(c)), if(v == "withdraw", do: "withdrawn #{ask["id"]}", else: "answered #{ask["id"]}"))
@@ -178,7 +211,11 @@ defmodule Polianka.CLI.Hub do
 
       if v == "send" and rpc["message"] == "",
         do: usage(),
-        else: reply(api.cmd(human(%{"op" => "rpc", "session" => sid, "topic" => topic, "rpc" => rpc})), if(v == "abort", do: "aborted", else: "sent"))
+        else:
+          reply(
+            api.cmd(human(%{"op" => "rpc", "session" => sid, "topic" => topic, "rpc" => rpc})),
+            if(v == "abort", do: "aborted", else: "sent")
+          )
     end
   end
 
@@ -186,7 +223,12 @@ defmodule Polianka.CLI.Hub do
     with {:ok, name} <- arg(pos, 1),
          {:ok, sid} <- resolve(api, topic, name) do
       args = %{"node" => sid}
-      args = if v == "resume", do: Map.merge(args, %{"reason" => "manual"}) |> put_if("idle", flags["idle"] == true || nil), else: args
+
+      args =
+        if v == "resume",
+          do: Map.merge(args, %{"reason" => "manual"}) |> put_if("idle", flags["idle"] == true || nil),
+          else: args
+
       c = %{"op" => v, "session" => sid, "topic" => topic, "args" => args}
       reply(api.cmd(human(c)), "#{v}: #{name}")
     end
@@ -200,7 +242,12 @@ defmodule Polianka.CLI.Hub do
       end
 
     with {:ok, sid} <- node do
-      reply(api.cmd(human(%{"op" => "set_autonomy", "topic" => topic, "args" => %{"node" => sid, "level" => v, "topic" => topic}})), "autonomy #{v}")
+      reply(
+        api.cmd(
+          human(%{"op" => "set_autonomy", "topic" => topic, "args" => %{"node" => sid, "level" => v, "topic" => topic}})
+        ),
+        "autonomy #{v}"
+      )
     end
   end
 
@@ -214,7 +261,10 @@ defmodule Polianka.CLI.Hub do
     case api.query(topic, "inbox", %{"scope" => if(flags["all"], do: "all", else: "topic")}) do
       {:ok, d} ->
         items = if is_list(d), do: d, else: d["items"] || []
-        if items == [], do: {:print, "inbox empty"}, else: {:print, Enum.map_join(items, "\n", &"#{&1["priority"]}\t#{&1["takeaway"]}\t#{&1["node"]}")}
+
+        if items == [],
+          do: {:print, "inbox empty"},
+          else: {:print, Enum.map_join(items, "\n", &"#{&1["priority"]}\t#{&1["takeaway"]}\t#{&1["node"]}")}
 
       {:error, e} ->
         {:error, "pi-hub: #{inspect(e)}", 4}
@@ -229,7 +279,9 @@ defmodule Polianka.CLI.Hub do
 
   defp human(c), do: Map.merge(c, %{"actor" => "lili", "via" => "cli"})
 
-  defp reply(%{"accepted" => false} = r, _ok), do: {:error, "pi-hub: #{r["error"]}#{if r["detail"], do: ": #{r["detail"]}", else: ""}", 4}
+  defp reply(%{"accepted" => false} = r, _ok),
+    do: {:error, "pi-hub: #{r["error"]}#{if r["detail"], do: ": #{r["detail"]}", else: ""}", 4}
+
   defp reply(%{"ok" => false} = r, _ok), do: {:error, "pi-hub: #{r["error"]}", 4}
   defp reply(_, ok), do: {:print, ok}
 

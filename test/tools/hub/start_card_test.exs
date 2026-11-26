@@ -13,7 +13,10 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   setup %{tmp_dir: dir} = tags do
     ToolHost.boot(dir)
     ToolHost.topic(@topic, @root, name: "t", folder: "/w", settings: tags[:settings] || %{})
-    for ev <- tags[:seed] || [], do: {:ok, _} = Polianka.Topic.append(@topic, [Map.drop(ev, ["seq", "rowid", "received_at"])])
+
+    for ev <- tags[:seed] || [],
+        do: {:ok, _} = Polianka.Topic.append(@topic, [Map.drop(ev, ["seq", "rowid", "received_at"])])
+
     %{h: @topic}
   end
 
@@ -24,10 +27,17 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   # the topic folds its own events synchronously: the projection is current at once
   defp await(h, f, tries \\ 200) do
     p = ToolHost.projection(h)
+
     cond do
-      f.(p) -> p
-      tries == 0 -> flunk("state never reached")
-      true -> Process.sleep(5); await(h, f, tries - 1)
+      f.(p) ->
+        p
+
+      tries == 0 ->
+        flunk("state never reached")
+
+      true ->
+        Process.sleep(5)
+        await(h, f, tries - 1)
     end
   end
 
@@ -61,18 +71,50 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     refute_received {:pushed, _}
   end
 
-  @tag seed: [%{"id" => "sp", "seq" => 1, "rowid" => 1, "type" => "session.spawned", "topic" => "tp_start", "ts" => "2024-11-20T00:00:00Z", "received_at" => "2024-11-20T00:00:00Z",
-                "payload" => %{"session" => %{"id" => "s_kid", "name" => "kid", "parent" => "s_root", "mode" => "build", "status" => "idle",
-                                              "access" => %{"write" => ["/data/x/**", "dev/specs/**"], "network" => "on", "commit" => true}}}}]
+  @tag seed: [
+         %{
+           "id" => "sp",
+           "seq" => 1,
+           "rowid" => 1,
+           "type" => "session.spawned",
+           "topic" => "tp_start",
+           "ts" => "2024-11-20T00:00:00Z",
+           "received_at" => "2024-11-20T00:00:00Z",
+           "payload" => %{
+             "session" => %{
+               "id" => "s_kid",
+               "name" => "kid",
+               "parent" => "s_root",
+               "mode" => "build",
+               "status" => "idle",
+               "access" => %{"write" => ["/data/x/**", "dev/specs/**"], "network" => "on", "commit" => true}
+             }
+           }
+         }
+       ]
   test "G23: access within the parent's starts at once", %{h: h} do
-    r = spawn_call(h, 4, %{"task" => "edit data", "name" => "g", "access" => %{"write" => ["/data/x/y"]}}, %{"session_id" => "s_kid", "actor" => "human"})
+    r =
+      spawn_call(h, 4, %{"task" => "edit data", "name" => "g", "access" => %{"write" => ["/data/x/y"]}}, %{
+        "session_id" => "s_kid",
+        "actor" => "human"
+      })
+
     assert r["details"]["launch"] == true, inspect(r)
-    r = spawn_call(h, 5, %{"task" => "edit other", "name" => "g2", "access" => %{"write" => ["/data/z/**"]}}, %{"session_id" => "s_kid", "actor" => "human"})
+
+    r =
+      spawn_call(h, 5, %{"task" => "edit other", "name" => "g2", "access" => %{"write" => ["/data/z/**"]}}, %{
+        "session_id" => "s_kid",
+        "actor" => "human"
+      })
+
     assert r["details"]["access_pending"] == true, inspect(r)
   end
 
   test "G31/C52: respawn revises; an agent cannot start; Lili's card Start launches and resolves", %{h: h} do
-    assert spawn_call(h, 6, %{"task" => "v1", "name" => "w", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    assert spawn_call(h, 6, %{"task" => "v1", "name" => "w", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})[
+             "ok"
+           ]
+
     p = await(h, &(prop(&1, "w") != nil))
     first = prop(p, "w")["ask"]
     r = spawn_call(h, 7, %{"task" => "v2", "name" => "w", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})
@@ -95,7 +137,13 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   end
 
   test "start card: v1 -> v2 (access only) -> Start launches with the task as first turn", %{h: h} do
-    assert spawn_call(h, 30, %{"task" => "redesign the composer", "name" => "cr", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    assert spawn_call(h, 30, %{
+             "task" => "redesign the composer",
+             "name" => "cr",
+             "access" => %{"write" => ["src/**"]},
+             "host" => "ws1"
+           })["ok"]
+
     await(h, &(prop(&1, "cr") != nil))
     r = spawn_call(h, 31, %{"name" => "cr", "access" => %{"write" => ["src/**", "lib/**"]}, "host" => "ws1"})
     assert r["details"]["version"] == 2, inspect(r)
@@ -111,9 +159,18 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   end
 
   test "revision: task_edits patch the waiting task instead of resending it", %{h: h} do
-    assert spawn_call(h, 40, %{"task" => "redesign the composer bar", "name" => "te", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    assert spawn_call(h, 40, %{
+             "task" => "redesign the composer bar",
+             "name" => "te",
+             "access" => %{"write" => ["src/**"]},
+             "host" => "ws1"
+           })["ok"]
+
     await(h, &(prop(&1, "te") != nil))
-    r = spawn_call(h, 41, %{"name" => "te", "task_edits" => [%{"old" => "composer", "new" => "status"}], "host" => "ws1"})
+
+    r =
+      spawn_call(h, 41, %{"name" => "te", "task_edits" => [%{"old" => "composer", "new" => "status"}], "host" => "ws1"})
+
     assert r["details"]["version"] == 2, inspect(r)
     p = await(h, &(prop(&1, "te")["version"] == 2))
     assert prop(p, "te")["body"]["task_md"] == "redesign the status bar"
@@ -126,7 +183,10 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     assert spawn_call(h, 43, %{"task" => "build the card", "name" => "ka", "access" => acc, "host" => "ws1"})["ok"]
     p1 = await(h, &(prop(&1, "ka") != nil))
     a1 = prop(p1, "ka")["body"]["access"]
-    r = spawn_call(h, 44, %{"name" => "ka", "task_edits" => [%{"old" => "card", "new" => "card well"}], "host" => "ws1"})
+
+    r =
+      spawn_call(h, 44, %{"name" => "ka", "task_edits" => [%{"old" => "card", "new" => "card well"}], "host" => "ws1"})
+
     assert r["details"]["version"] == 2, inspect(r)
     p = await(h, &(prop(&1, "ka")["version"] == 2 and ask(&1, prop(&1, "ka")["ask"]) != nil))
     row = prop(p, "ka")
@@ -170,10 +230,21 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   end
 
   test "start_card_followups: an answered start card yields the start events; other answers none", %{h: h} do
-    assert spawn_call(h, 11, %{"task" => "v1", "name" => "k", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    assert spawn_call(h, 11, %{"task" => "v1", "name" => "k", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})[
+             "ok"
+           ]
+
     p = await(h, &(prop(&1, "k") != nil and ask(&1, prop(&1, "k")["ask"]) != nil))
     id = prop(p, "k")["ask"]
-    ans = %{"id" => "ans", "type" => "ask.answered", "topic" => @topic, "ts" => "2024-11-20T00:02:00Z", "payload" => %{"ask" => id, "answer" => %{"option" => "start"}}}
+
+    ans = %{
+      "id" => "ans",
+      "type" => "ask.answered",
+      "topic" => @topic,
+      "ts" => "2024-11-20T00:02:00Z",
+      "payload" => %{"ask" => id, "answer" => %{"option" => "start"}}
+    }
+
     evs = Hub.start_card_followups(p, @topic, [ans])
     assert Enum.any?(evs, &(&1["type"] == "session.spawned"))
     assert [] == Hub.start_card_followups(p, @topic, [put_in(ans, ["payload", "ask"], "nope")])
@@ -188,7 +259,10 @@ defmodule Polianka.Tools.Hub.StartCardTest do
       assert {false, [_ | _]} = Starts.routine(%{"write" => [".git/**"]}, "build", nil, "/w")
       assert {false, [_ | _]} = Starts.routine(%{"write" => ["**"]}, "build", nil, "/w")
       assert {false, [_ | _]} = Starts.routine(%{"write" => ["/elsewhere/x"]}, "build", nil, "/w")
-      assert {true, []} = Starts.routine(%{"write" => ["/data/proj/lab/x"]}, "build", nil, "/w", %{extra_roots: ["/data/proj/lab"]})
+
+      assert {true, []} =
+               Starts.routine(%{"write" => ["/data/proj/lab/x"]}, "build", nil, "/w", %{extra_roots: ["/data/proj/lab"]})
+
       assert Starts.routine_roots(["/data/proj/lab/", "/a/b", "/x/../y/z", "/h/me/u"], "/h/me/u") == ["/data/proj/lab"]
     end
   end
@@ -200,13 +274,19 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     [row] = Projection.rows(p, "proposals")
     r2 = spawn_call(h, 21, %{"task" => "Edit  src ", "access" => %{"write" => ["src/**", "test/**"]}})
     assert r2["ok"], inspect(r2)
-    p = await(h, &(match?([%{"body" => %{"access" => %{"write" => [_, _]}}}], Projection.rows(&1, "proposals"))))
+    p = await(h, &match?([%{"body" => %{"access" => %{"write" => [_, _]}}}], Projection.rows(&1, "proposals")))
     assert [%{"id" => id}] = Projection.rows(p, "proposals")
     assert id == row["id"]
   end
 
   test "pre-spawn coverage: a task naming paths outside the planned access warns once", %{h: h} do
-    r = spawn_call(h, 22, %{"task" => "fix /elsewhere/repo/a.py then commit", "name" => "c", "access" => %{"write" => ["src/**"]}})
+    r =
+      spawn_call(h, 22, %{
+        "task" => "fix /elsewhere/repo/a.py then commit",
+        "name" => "c",
+        "access" => %{"write" => ["src/**"]}
+      })
+
     assert r["ok"], inspect(r)
     assert r["text"] =~ "Not covered by the planned access"
     assert "writes /elsewhere/repo/a.py" in r["details"]["not_covered"]

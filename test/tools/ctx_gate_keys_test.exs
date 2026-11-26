@@ -10,7 +10,9 @@ defmodule Polianka.Tools.CtxGateKeysTest do
   end
 
   test "the complete gate matches Lili's phrasing" do
-    re = ~r/(\b(complete[ds]?|done|finish(ed)?|resolved?|close[ds]?|wrap(ped)?\s+(it\s+)?up|mark\s+(it\s+)?(as\s+)?(complete|done|resolved))\b|✔|✅)/iu
+    re =
+      ~r/(\b(complete[ds]?|done|finish(ed)?|resolved?|close[ds]?|wrap(ped)?\s+(it\s+)?up|mark\s+(it\s+)?(as\s+)?(complete|done|resolved))\b|✔|✅)/iu
+
     for t <- ["mark stuff as done", "okay mark it done", "these are finished"], do: assert(t =~ re)
   end
 end

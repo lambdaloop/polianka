@@ -10,8 +10,22 @@ defmodule Polianka.Boundary.Events do
   defmodule InputReceived do
     @moduledoc "`input.received`: a message recorded for session `node`."
     @enforce_keys [:node, :extra]
-    defstruct [:node, :actor, :kind, :via, :cmd_id, :reason, :text, :text_excerpt, :chars, :from, :as,
-               :streaming_behavior, extra: %{}]
+    defstruct [
+      :node,
+      :actor,
+      :kind,
+      :via,
+      :cmd_id,
+      :reason,
+      :text,
+      :text_excerpt,
+      :chars,
+      :from,
+      :as,
+      :streaming_behavior,
+      extra: %{}
+    ]
+
     @type t :: %__MODULE__{}
   end
 
@@ -25,9 +39,26 @@ defmodule Polianka.Boundary.Events do
   defmodule SessionStatus do
     @moduledoc "`session.status`: a partial update of a session row (every field optional)."
     @enforce_keys [:extra]
-    defstruct [:node, :status, :status_detail, :status_reason, :model, :thinking, :waiting_on, :next_step, :report_at,
-               :report_reason, :report_takeaway, :autonomy_effective, :pending_inputs_count, :context_tokens,
-               :context_window, :cost_usd, extra: %{}]
+    defstruct [
+      :node,
+      :status,
+      :status_detail,
+      :status_reason,
+      :model,
+      :thinking,
+      :waiting_on,
+      :next_step,
+      :report_at,
+      :report_reason,
+      :report_takeaway,
+      :autonomy_effective,
+      :pending_inputs_count,
+      :context_tokens,
+      :context_window,
+      :cost_usd,
+      extra: %{}
+    ]
+
     @type t :: %__MODULE__{}
   end
 
@@ -40,7 +71,8 @@ defmodule Polianka.Boundary.Events do
 
   @specs %{
     "input.received" =>
-      {InputReceived, ~w(node actor kind via reason cmd_id text text_excerpt chars from as streaming_behavior), ~w(node)},
+      {InputReceived, ~w(node actor kind via reason cmd_id text text_excerpt chars from as streaming_behavior),
+       ~w(node)},
     "input.delivered" => {InputDelivered, ~w(node cmd_id msg_id at how disposition behind dropped), ~w(node)},
     "session.status" =>
       {SessionStatus,

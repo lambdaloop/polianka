@@ -39,7 +39,9 @@ defmodule PoliankaWeb.ConfigSection do
   defp saved(:user, k), do: "#{k} saved to the user config."
   defp saved(:topic, k), do: "#{k} saved for this topic."
 
-  defp refresh(s, :user), do: assign(s, config: ConfigRows.grouped(ConfigRows.rows()), config_errors: Polianka.Config.errors())
+  defp refresh(s, :user),
+    do: assign(s, config: ConfigRows.grouped(ConfigRows.rows()), config_errors: Polianka.Config.errors())
+
   defp refresh(s, :topic), do: assign(s, config: ConfigRows.rows(s.assigns.tid))
 
   attr :groups, :list, required: true

@@ -16,7 +16,9 @@ defmodule Polianka.Subcall.Http do
       {url, headers, body} = request(model, context, opts, key)
       timeout = opts[:timeout_ms] || 20_000
 
-      case :httpc.request(:post, {String.to_charlist(url), headers, ~c"application/json", JSON.encode!(body)},
+      case :httpc.request(
+             :post,
+             {String.to_charlist(url), headers, ~c"application/json", JSON.encode!(body)},
              [timeout: timeout, connect_timeout: min(timeout, 10_000), ssl: ssl_opts()], body_format: :binary) do
         {:ok, {{_, status, _}, _h, resp}} when status in 200..299 -> decode(model, resp)
         {:ok, {{_, status, _}, _h, resp}} -> {:error, "HTTP #{status}: #{String.slice(to_string(resp), 0, 300)}"}
@@ -26,14 +28,22 @@ defmodule Polianka.Subcall.Http do
   end
 
   defp ssl_opts do
-    [verify: :verify_peer, cacerts: :public_key.cacerts_get(), depth: 4,
-     customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]]
+    [
+      verify: :verify_peer,
+      cacerts: :public_key.cacerts_get(),
+      depth: 4,
+      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
+    ]
   end
 
   def request(%{provider: "anthropic"} = m, ctx, opts, key) do
     body =
-      %{"model" => m.id, "max_tokens" => opts[:max_tokens] || 1024, "system" => ctx.system,
-        "messages" => Enum.map(ctx.messages, &%{"role" => &1.role, "content" => &1.content})}
+      %{
+        "model" => m.id,
+        "max_tokens" => opts[:max_tokens] || 1024,
+        "system" => ctx.system,
+        "messages" => Enum.map(ctx.messages, &%{"role" => &1.role, "content" => &1.content})
+      }
       |> put_if("temperature", opts[:temperature])
 
     {Models.base_url("anthropic") <> "/v1/messages",
@@ -41,7 +51,10 @@ defmodule Polianka.Subcall.Http do
   end
 
   def request(m, ctx, opts, key) do
-    msgs = [%{"role" => "system", "content" => ctx.system} | Enum.map(ctx.messages, &%{"role" => &1.role, "content" => &1.content})]
+    msgs = [
+      %{"role" => "system", "content" => ctx.system}
+      | Enum.map(ctx.messages, &%{"role" => &1.role, "content" => &1.content})
+    ]
 
     body =
       %{"model" => m.id, "messages" => msgs}
@@ -58,15 +71,38 @@ defmodule Polianka.Subcall.Http do
     case JSON.decode(resp) do
       {:ok, %{"content" => content} = r} when is_list(content) ->
         u = r["usage"] || %{}
-        usage = %{input: u["input_tokens"] || 0, output: u["output_tokens"] || 0,
-                  cache_read: u["cache_read_input_tokens"] || 0, cache_write: u["cache_creation_input_tokens"] || 0}
-        {:ok, %{content: Enum.map(content, &%{type: &1["type"], text: &1["text"]}), usage: total(usage), stop_reason: stop(r["stop_reason"])}}
+
+        usage = %{
+          input: u["input_tokens"] || 0,
+          output: u["output_tokens"] || 0,
+          cache_read: u["cache_read_input_tokens"] || 0,
+          cache_write: u["cache_creation_input_tokens"] || 0
+        }
+
+        {:ok,
+         %{
+           content: Enum.map(content, &%{type: &1["type"], text: &1["text"]}),
+           usage: total(usage),
+           stop_reason: stop(r["stop_reason"])
+         }}
 
       {:ok, %{"choices" => [c | _]} = r} ->
         u = r["usage"] || %{}
         cached = get_in(u, ["prompt_tokens_details", "cached_tokens"]) || 0
-        usage = %{input: (u["prompt_tokens"] || 0) - cached, output: u["completion_tokens"] || 0, cache_read: cached, cache_write: 0}
-        {:ok, %{content: [%{type: "text", text: get_in(c, ["message", "content"]) || ""}], usage: total(usage), stop_reason: stop(c["finish_reason"])}}
+
+        usage = %{
+          input: (u["prompt_tokens"] || 0) - cached,
+          output: u["completion_tokens"] || 0,
+          cache_read: cached,
+          cache_write: 0
+        }
+
+        {:ok,
+         %{
+           content: [%{type: "text", text: get_in(c, ["message", "content"]) || ""}],
+           usage: total(usage),
+           stop_reason: stop(c["finish_reason"])
+         }}
 
       {:ok, other} ->
         {:error, "unexpected #{model.provider} answer: #{String.slice(inspect(other), 0, 200)}"}

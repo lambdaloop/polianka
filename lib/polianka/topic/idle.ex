@@ -21,7 +21,8 @@ defmodule Polianka.Topic.Idle do
       Enum.any?(Map.get(st, :commands, %{}), fn {_, c} -> c["status"] not in @done end) and :open_command,
       Map.get(st, :native) != nil and native_up?(st) and :edge_link
     ]
-    |> Enum.filter(& &1) |> Enum.uniq()
+    |> Enum.filter(& &1)
+    |> Enum.uniq()
   end
 
   @doc """

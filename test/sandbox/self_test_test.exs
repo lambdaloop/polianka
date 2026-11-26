@@ -7,7 +7,12 @@ defmodule Polianka.Sandbox.SelfTestTest do
     File.mkdir_p!(Path.join(dir, "ok"))
     File.mkdir_p!(Path.join(dir, "ro"))
     File.chmod!(Path.join(dir, "ro"), 0o555)
-    on_exit(fn -> File.chmod(Path.join(dir, "ro"), 0o755); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      File.chmod(Path.join(dir, "ro"), 0o755)
+      File.rm_rf(dir)
+    end)
+
     {:ok, dir: dir}
   end
 
@@ -41,12 +46,17 @@ defmodule Polianka.Sandbox.SelfTestTest do
       assert git_names(spec([repo, repo <> "/.git"], repo)) == ["git metadata"]
       assert git_names(spec([repo <> "/.git"], repo)) == ["git metadata"]
       # a grant re-bound on top of its own read-only overlay still counts
-      assert git_names(Map.put(spec([repo, repo <> "/.git"], repo), :ro_overlays, [repo <> "/.git/hooks"])) == ["git metadata"]
+      assert git_names(Map.put(spec([repo, repo <> "/.git"], repo), :ro_overlays, [repo <> "/.git/hooks"])) == [
+               "git metadata"
+             ]
     end
 
     test "a broken git dir still fails loudly when it is probed", %{repo: repo} do
       if System.get_env("USER") == "root", do: flunk("root ignores modes")
-      assert [%{name: "git metadata"}] = SelfTest.checks(spec([repo <> "/.git"], repo)) |> Enum.filter(&(&1.kind == :git))
+
+      assert [%{name: "git metadata"}] =
+               SelfTest.checks(spec([repo <> "/.git"], repo)) |> Enum.filter(&(&1.kind == :git))
+
       System.cmd("git", ["init", "-q", repo <> "/g2"])
       {out, 0} = System.cmd("sh", ["-c", SelfTest.script([%{name: "git metadata", kind: :git, path: repo <> "/g2"}])])
       assert [%{ok: true}] = SelfTest.parse(out)
@@ -61,7 +71,13 @@ defmodule Polianka.Sandbox.SelfTestTest do
     if System.get_env("USER") == "root", do: flunk("root ignores modes")
     nd = dir <> "/nodel"
     File.mkdir_p!(nd)
-    sp = %{rw: [dir <> "/ok", nd], effective: %{tmp: nil, writes: [%{path: nd, kind: :data_write}]}, inputs: %{cwd: dir}}
+
+    sp = %{
+      rw: [dir <> "/ok", nd],
+      effective: %{tmp: nil, writes: [%{path: nd, kind: :data_write}]},
+      inputs: %{cwd: dir}
+    }
+
     checks = SelfTest.checks(sp) |> Enum.filter(&String.starts_with?(&1.name, "write "))
     assert Enum.find(checks, &(&1.path == nd)).kind == :append
     assert Enum.find(checks, &(&1.path == dir <> "/ok")).kind == :write
@@ -76,8 +92,13 @@ defmodule Polianka.Sandbox.SelfTestTest do
   end
 
   test "the probe script reports ok and fail per check", %{dir: dir} do
-    if File.stat!(dir <> "/ro").access == :read_write and System.get_env("USER") == "root", do: flunk("root ignores modes")
-    checks = SelfTest.checks(spec([dir <> "/ok", dir <> "/ro"], dir)) |> Enum.reject(&(&1.kind == :proc or &1.name == "/dev/shm"))
+    if File.stat!(dir <> "/ro").access == :read_write and System.get_env("USER") == "root",
+      do: flunk("root ignores modes")
+
+    checks =
+      SelfTest.checks(spec([dir <> "/ok", dir <> "/ro"], dir))
+      |> Enum.reject(&(&1.kind == :proc or &1.name == "/dev/shm"))
+
     {out, 0} = System.cmd("sh", ["-c", SelfTest.script(checks)])
     res = SelfTest.parse(out)
     assert Enum.find(res, &(&1.name == "write #{dir}/ok")).ok
@@ -89,7 +110,9 @@ defmodule Polianka.Sandbox.SelfTestTest do
   test "failures become one manager line that says hub bug, successes none" do
     assert SelfTest.message([%{name: "a", ok: true, error: nil}], "s1") == nil
     msg = SelfTest.message([%{name: "/dev/shm", ok: false, error: "Permission denied"}], "s1", "code_rw")
-    assert msg =~ "s1" and msg =~ "/dev/shm (Permission denied)" and msg =~ "hub bug" and msg =~ "do not tell the session"
+
+    assert msg =~ "s1" and msg =~ "/dev/shm (Permission denied)" and msg =~ "hub bug" and
+             msg =~ "do not tell the session"
   end
 
   test "parse tolerates odd output" do
@@ -104,9 +127,17 @@ defmodule Polianka.Sandbox.SelfTestTest do
     home = Path.join(dir, "home")
     for d <- [repo, home, Path.join(home, ".config/polianka"), Path.join(dir, "ptmp")], do: File.mkdir_p!(d)
 
-    inp = %{session: "s_probe", access: %{write: [repo <> "/**"], data_write: [], commit: false}, repo: repo, cwd: repo,
-            private_tmp: Path.join(dir, "ptmp"), home: home, config_dir: Path.join(home, ".config/polianka"),
-            host_rw: [], landlock: File.exists?(exec) && exec || nil}
+    inp = %{
+      session: "s_probe",
+      access: %{write: [repo <> "/**"], data_write: [], commit: false},
+      repo: repo,
+      cwd: repo,
+      private_tmp: Path.join(dir, "ptmp"),
+      home: home,
+      config_dir: Path.join(home, ".config/polianka"),
+      host_rw: [],
+      landlock: (File.exists?(exec) && exec) || nil
+    }
 
     assert {:ok, results} = SelfTest.run(inp)
     assert Enum.all?(results, & &1.ok), inspect(Enum.reject(results, & &1.ok))

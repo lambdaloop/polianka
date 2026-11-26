@@ -10,14 +10,27 @@ defmodule Polianka.Topic.NativeAnswer do
   alias Polianka.Topic.{CommandLog, Effects, Write}
 
   # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
-  defp checked(ask, args), do: Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+  defp checked(ask, args),
+    do:
+      Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
 
   defp native_record(st, ask, aid, option, args, cmd) do
     ans =
-      %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => Write.now_iso()}
+      %{
+        "option" => option && to_string(option),
+        "text" => args["text"],
+        "actor" => cmd["actor"] || "human",
+        "via" => cmd["via"] || "web",
+        "at" => Write.now_iso()
+      }
       |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
 
-    ev = Write.build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+    ev =
+      Write.build(
+        st,
+        %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}},
+        "hub"
+      )
 
     case Write.do_append(st, [ev]) do
       {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
@@ -42,17 +55,31 @@ defmodule Polianka.Topic.NativeAnswer do
     aid = args["ask"]
     ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
     option = args["option"] || args["answer"]
-    ids = for o <- List.wrap(ask && ask["options"]), do: (if is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+
+    ids =
+      for o <- List.wrap(ask && ask["options"]),
+          do: if(is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
 
     cond do
-      ask == nil -> {:ok, st, cmd}
+      ask == nil ->
+        {:ok, st, cmd}
+
       # approval.delegated closed the card for Lili; the delegated answer itself is still delivered
       ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
-          to_string(option) == to_string(ask["answer"]["option"]) -> native_record(st, ask, aid, option, args, cmd)
-      ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
-      option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
-      match?({:error, _}, checked(ask, args)) -> {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
-      true -> native_record(st, ask, aid, option, Map.merge(args, elem(checked(ask, args), 1)), cmd)
+          to_string(option) == to_string(ask["answer"]["option"]) ->
+        native_record(st, ask, aid, option, args, cmd)
+
+      ask["status"] != "open" ->
+        {:refused, {:already_answered, ask["status"]}, st}
+
+      option != nil and ids != [] and to_string(option) not in ids ->
+        {:refused, {:invalid_option, ids}, st}
+
+      match?({:error, _}, checked(ask, args)) ->
+        {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
+
+      true ->
+        native_record(st, ask, aid, option, Map.merge(args, elem(checked(ask, args), 1)), cmd)
     end
   end
 
@@ -60,14 +87,21 @@ defmodule Polianka.Topic.NativeAnswer do
   # result.reviewed (+ the accepted ledger fact or its revert); the edge then delivers the notice.
   defp review_result(st, cmd) do
     case Polianka.Broker.ResultReview.review(cmd, &st.proj_mod.rows(st.proj, &1), Write.now_iso()) do
-      {:error, why} -> {:refused, why, st}
+      {:error, why} ->
+        {:refused, why, st}
+
       {:ok, evs, info} ->
         evs = Enum.map(evs, &Write.build(st, &1, "hub"))
+
         case Write.do_append(st, evs) do
           {:ok, _, st} ->
-            args = Map.merge(cmd["args"] || %{}, %{"owner" => info.owner, "deliver" => info.deliver, "fact" => info.fact})
+            args =
+              Map.merge(cmd["args"] || %{}, %{"owner" => info.owner, "deliver" => info.deliver, "fact" => info.fact})
+
             {:ok, st, Map.put(cmd, "args", args)}
-          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+
+          {:error, e, st} ->
+            {:refused, {:store_unavailable, e}, st}
         end
     end
   end
@@ -77,11 +111,24 @@ defmodule Polianka.Topic.NativeAnswer do
     id = a["intent"]
     v = a["verdict"]
     i = is_binary(id) && Enum.find(st.proj_mod.rows(st.proj, "intents"), &(&1["id"] == id))
+
     cond do
-      v not in ~w(happened did_not_happen unknown) -> {:refused, "verdict: happened|did_not_happen|unknown", st}
-      !i -> {:refused, "unknown intent #{inspect(id)}", st}
+      v not in ~w(happened did_not_happen unknown) ->
+        {:refused, "verdict: happened|did_not_happen|unknown", st}
+
+      !i ->
+        {:refused, "unknown intent #{inspect(id)}", st}
+
       true ->
-        p = %{"intent" => id, "outcome" => i["outcome"] || "unknown", "verdict" => v, "by" => "human", "note" => a["note"], "why" => nil}
+        p = %{
+          "intent" => id,
+          "outcome" => i["outcome"] || "unknown",
+          "verdict" => v,
+          "by" => "human",
+          "note" => a["note"],
+          "why" => nil
+        }
+
         case Write.do_append(st, [Write.build(st, %{type: "intent.completed", node: i["node"], payload: p}, "hub")]) do
           {:ok, _, st} -> {:ok, st, put_in(cmd, ["args", "node"], a["node"] || i["node"])}
           {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
@@ -95,24 +142,83 @@ defmodule Polianka.Topic.NativeAnswer do
     rows = &st.proj_mod.rows(st.proj, &1)
     r = is_binary(a["result"]) && Enum.find(rows.("results"), &(&1["id"] == a["result"]))
     reqs = if r, do: dec_list(r["review_requests"]), else: []
+
     cond do
-      !r -> {:refused, "unknown_result", st}
-      Enum.any?(reqs, &(&1["state"] == "running")) -> {:refused, "review_running", st}
+      !r ->
+        {:refused, "unknown_result", st}
+
+      Enum.any?(reqs, &(&1["state"] == "running")) ->
+        {:refused, "review_running", st}
+
       true ->
         root = Enum.find(rows.("sessions"), &(&1["depth"] in [0, "0"] or &1["parent"] in [nil, ""]))
         name = review_name(r)
         sid = "s_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
         cid = cmd["id"] || sid
-        req = %{"id" => cid, "reviewer" => sid, "model" => a["model"], "thinking" => "high", "at" => Write.now_iso(), "state" => "running"}
+
+        req = %{
+          "id" => cid,
+          "reviewer" => sid,
+          "model" => a["model"],
+          "thinking" => "high",
+          "at" => Write.now_iso(),
+          "state" => "running"
+        }
+
         task = review_task(r, name, a)
+
         evs = [
-          Write.build(st, %{type: "session.spawned", node: sid, payload: %{"session" => %{"id" => sid, "name" => name, "parent" => root && root["id"], "depth" => 1, "kind" => "jcode", "status" => "starting", "role" => "reviewer", "mode" => "research"}}}, "hub"),
-          Write.build(st, %{type: "result.updated", node: r["node"], payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs ++ [req]}}, takeaway: "review requested for #{r["id"]}"}, "hub")
+          Write.build(
+            st,
+            %{
+              type: "session.spawned",
+              node: sid,
+              payload: %{
+                "session" => %{
+                  "id" => sid,
+                  "name" => name,
+                  "parent" => root && root["id"],
+                  "depth" => 1,
+                  "kind" => "jcode",
+                  "status" => "starting",
+                  "role" => "reviewer",
+                  "mode" => "research"
+                }
+              }
+            },
+            "hub"
+          ),
+          Write.build(
+            st,
+            %{
+              type: "result.updated",
+              node: r["node"],
+              payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs ++ [req]}},
+              takeaway: "review requested for #{r["id"]}"
+            },
+            "hub"
+          )
         ]
+
         case Write.do_append(st, evs) do
           {:ok, _, st} ->
-            {:ok, st, Map.merge(cmd, %{"op" => "spawn", "wire" => %{"session" => sid, "name" => name, "role" => "reviewer", "mode" => "research", "thinking" => "high", "model" => a["model"], "parent" => root && root["id"], "spawn" => %{"task" => task, "context" => "fresh", "mode" => "research"}}})}
-          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+            {:ok, st,
+             Map.merge(cmd, %{
+               "op" => "spawn",
+               "wire" => %{
+                 "session" => sid,
+                 "name" => name,
+                 "role" => "reviewer",
+                 "mode" => "research",
+                 "thinking" => "high",
+                 "model" => a["model"],
+                 "parent" => root && root["id"],
+                 "spawn" => %{"task" => task, "context" => "fresh", "mode" => "research"}
+               }
+             })}
+
+          {:error, e, st} ->
+            {:refused, {:store_unavailable, e}, st}
         end
     end
   end
@@ -123,16 +229,29 @@ defmodule Polianka.Topic.NativeAnswer do
     folder = Effects.topic_folder(st)
 
     cond do
-      a["kind"] != "fix" -> {:refused, {:not_supported, "recovery_apply kind #{inspect(a["kind"])}"}, st}
-      not is_binary(folder) -> {:refused, {:refused, "the topic has no folder"}, st}
+      a["kind"] != "fix" ->
+        {:refused, {:not_supported, "recovery_apply kind #{inspect(a["kind"])}"}, st}
+
+      not is_binary(folder) ->
+        {:refused, {:refused, "the topic has no folder"}, st}
+
       true ->
-        {r, evs} = run_files(st, folder, a["node"] || cmd["node"], fn ctx -> Polianka.Tools.Files.apply_approved(ctx, a["ref"]) end)
+        {r, evs} =
+          run_files(st, folder, a["node"] || cmd["node"], fn ctx ->
+            Polianka.Tools.Files.apply_approved(ctx, a["ref"])
+          end)
 
         st =
           case evs != [] && Write.do_append(st, evs) do
-            {:ok, _, st} -> st
-            {:error, e, st} -> Logger.warning("topic #{st.topic}: recovery_apply events not recorded: #{inspect(e)}"); st
-            _ -> st
+            {:ok, _, st} ->
+              st
+
+            {:error, e, st} ->
+              Logger.warning("topic #{st.topic}: recovery_apply events not recorded: #{inspect(e)}")
+              st
+
+            _ ->
+              st
           end
 
         case r do
@@ -145,8 +264,15 @@ defmodule Polianka.Topic.NativeAnswer do
   defp run_files(st, folder, session, fun) do
     key = {__MODULE__, :gate_events}
     Process.put(key, [])
-    ctx = %{session_id: session, topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
-            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+
+    ctx = %{
+      session_id: session,
+      topic: st.topic,
+      cwd: folder,
+      repo: folder,
+      present: fn -> true end,
+      emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end
+    }
 
     r =
       try do
@@ -155,35 +281,56 @@ defmodule Polianka.Topic.NativeAnswer do
         e -> {:error, "recovery action failed: #{Exception.message(e)}"}
       end
 
-    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
-              do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+    evs =
+      for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+          do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
 
     {r, evs}
   end
 
   defp dec_list(l) when is_list(l), do: l
-  defp dec_list(s) when is_binary(s) and s != "", do: (case JSON.decode(s) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+
+  defp dec_list(s) when is_binary(s) and s != "",
+    do:
+      (case JSON.decode(s) do
+         {:ok, l} when is_list(l) -> l
+         _ -> []
+       end)
+
   defp dec_list(_), do: []
 
   defp review_name(r) do
-    base = r["series"] || (to_string(r["claim"]) |> String.downcase() |> String.replace(~r/[^a-z0-9 ]/, "") |> String.split() |> Enum.take(3) |> Enum.join("-"))
+    base =
+      r["series"] ||
+        to_string(r["claim"])
+        |> String.downcase()
+        |> String.replace(~r/[^a-z0-9 ]/, "")
+        |> String.split()
+        |> Enum.take(3)
+        |> Enum.join("-")
+
     base = if base in [nil, ""], do: "result", else: base
-    String.replace(String.slice("review-" <> base, 0, 34), ~r/-+$/, "") <> "-" <> String.downcase(String.slice(r["id"], -4, 4))
+
+    String.replace(String.slice("review-" <> base, 0, 34), ~r/-+$/, "") <>
+      "-" <> String.downcase(String.slice(r["id"], -4, 4))
   end
 
   defp review_task(r, name, a) do
-    Enum.join([
-      "You are an independent REVIEWER for one result card. You did not produce it; its author cannot see your work.",
-      "Result #{r["id"]}: \"#{r["claim"]}\"  (key=#{r["key"]}, by session #{r["node"]})",
-      "Focus from Lili: #{a["focus"] || "none"}",
-      "",
-      "Task: decide whether the claim follows from the evidence.",
-      "1. Check each part of the claim against the artifacts. Open the files yourself; do not trust captions.",
-      "2. Where cheap (< ~10 min compute), recompute key numbers or re-run the command in dev/sessions/#{name}/. You run read-only except dev/sessions/#{name}/ and /tmp. Never submit large jobs.",
-      "3. Look for the usual failures: wrong split/data, cherry-picked examples, metric on the wrong subset, numbers that don't match the table, comparisons across different conditions.",
-      "4. Write dev/sessions/#{name}/report.json: {\"schema\":\"polianka.review_report/1\",\"result\":\"#{r["id"]}\",\"verdict\":\"pass|pass_with_notes|fail\",\"reproduced\":\"yes|partial|no|not_attempted\",\"items\":[...],\"summary\":\"one line\"}. Every item cites evidence.",
-      "5. Then end your turn. Do not post result cards or ask Lili questions. Your verdict is advisory; Lili decides."
-    ], "\n")
+    Enum.join(
+      [
+        "You are an independent REVIEWER for one result card. You did not produce it; its author cannot see your work.",
+        "Result #{r["id"]}: \"#{r["claim"]}\"  (key=#{r["key"]}, by session #{r["node"]})",
+        "Focus from Lili: #{a["focus"] || "none"}",
+        "",
+        "Task: decide whether the claim follows from the evidence.",
+        "1. Check each part of the claim against the artifacts. Open the files yourself; do not trust captions.",
+        "2. Where cheap (< ~10 min compute), recompute key numbers or re-run the command in dev/sessions/#{name}/. You run read-only except dev/sessions/#{name}/ and /tmp. Never submit large jobs.",
+        "3. Look for the usual failures: wrong split/data, cherry-picked examples, metric on the wrong subset, numbers that don't match the table, comparisons across different conditions.",
+        "4. Write dev/sessions/#{name}/report.json: {\"schema\":\"polianka.review_report/1\",\"result\":\"#{r["id"]}\",\"verdict\":\"pass|pass_with_notes|fail\",\"reproduced\":\"yes|partial|no|not_attempted\",\"items\":[...],\"summary\":\"one line\"}. Every item cites evidence.",
+        "5. Then end your turn. Do not post result cards or ask Lili questions. Your verdict is advisory; Lili decides."
+      ],
+      "\n"
+    )
   end
 
   # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
@@ -221,9 +368,15 @@ defmodule Polianka.Topic.NativeAnswer do
 
       st =
         case evs != [] && Write.do_append(st, evs) do
-          {:ok, _, st} -> st
-          {:error, e, st} -> Logger.warning("topic #{st.topic}: gate events not recorded: #{inspect(e)}"); st
-          _ -> st
+          {:ok, _, st} ->
+            st
+
+          {:error, e, st} ->
+            Logger.warning("topic #{st.topic}: gate events not recorded: #{inspect(e)}")
+            st
+
+          _ ->
+            st
         end
 
       deliver = r["deliver"] || ""
@@ -238,8 +391,14 @@ defmodule Polianka.Topic.NativeAnswer do
     key = {__MODULE__, :gate_events}
     Process.put(key, [])
 
-    ctx = %{session_id: ask["session"] || ask["node"], topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
-            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+    ctx = %{
+      session_id: ask["session"] || ask["node"],
+      topic: st.topic,
+      cwd: folder,
+      repo: folder,
+      present: fn -> true end,
+      emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end
+    }
 
     r =
       try do
@@ -251,17 +410,42 @@ defmodule Polianka.Topic.NativeAnswer do
         e -> %{"outcome" => "failed", "deliver" => "(#{mod} action failed: #{Exception.message(e)})"}
       end
 
-    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
-              do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+    evs =
+      for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+          do: Write.build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
 
     {r, evs}
   end
 
   defp agreement_events(st, %{"agreement" => a}, ask) when is_map(a) do
-    entry = %{"id" => "L" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "type" => "agreement", "text" => a["text"], "tags" => a["tags"] || [],
-              "links" => Enum.map(List.wrap(a["links"]), &%{"kind" => "ref", "ref" => &1}), "pinned" => true, "fields" => a["meta"] || %{},
-              "source" => a["source"], "supersedes" => a["supersedes"], "status" => "active", "by" => a["by"], "created_at" => Write.now_iso(), "ask" => ask["id"]}
-    [Write.build(st, %{type: "ledger.appended", node: ask["node"], payload: %{"kind" => "entry", "entry" => entry}, takeaway: "agreement: #{a["text"]}"}, "hub")]
+    entry = %{
+      "id" => "L" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
+      "type" => "agreement",
+      "text" => a["text"],
+      "tags" => a["tags"] || [],
+      "links" => Enum.map(List.wrap(a["links"]), &%{"kind" => "ref", "ref" => &1}),
+      "pinned" => true,
+      "fields" => a["meta"] || %{},
+      "source" => a["source"],
+      "supersedes" => a["supersedes"],
+      "status" => "active",
+      "by" => a["by"],
+      "created_at" => Write.now_iso(),
+      "ask" => ask["id"]
+    }
+
+    [
+      Write.build(
+        st,
+        %{
+          type: "ledger.appended",
+          node: ask["node"],
+          payload: %{"kind" => "entry", "entry" => entry},
+          takeaway: "agreement: #{a["text"]}"
+        },
+        "hub"
+      )
+    ]
   end
 
   defp agreement_events(_st, _r, _ask), do: []
@@ -269,7 +453,9 @@ defmodule Polianka.Topic.NativeAnswer do
   @doc "An audit answer task replied (audit R5): git ran off the topic process, the command goes to the edge now."
   def audit_reply(st, ref, r) do
     case Map.pop(st.audit_tasks, ref) do
-      {nil, _} -> {:noreply, st}
+      {nil, _} ->
+        {:noreply, st}
+
       {cmd, rest} ->
         Process.demonitor(ref, [:flush])
         {:noreply, audit_done(%{st | audit_tasks: rest}, cmd, r)}

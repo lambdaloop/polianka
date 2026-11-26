@@ -15,7 +15,8 @@ defmodule Polianka.Jcode.HarnessHelloTest do
   defp hellos do
     receive do
       {:peer_got, _, %{"req" => "hello"} = f} -> [f | hellos()]
-    after 50 -> []
+    after
+      50 -> []
     end
   end
 

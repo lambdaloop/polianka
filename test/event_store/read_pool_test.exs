@@ -6,13 +6,27 @@ defmodule Polianka.EventStore.ReadPoolTest do
   @moduletag :tmp_dir
 
   defp start(dir, opts \\ []) do
-    base = [path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000]
+    base = [
+      path: Path.join(dir, "core.db"),
+      name: nil,
+      segment_ms: nil,
+      disk_ms: nil,
+      backup_hour: nil,
+      lock_wait: 2_000
+    ]
+
     {:ok, pid} = EventStore.start_link(Keyword.merge(base, opts))
     {:ok, _} = EventStore.append(pid, "t", [ev(0)])
     pid
   end
 
-  defp ev(i), do: %{"id" => "e_rp#{i}_#{System.unique_integer([:positive])}", "type" => "post.created", "payload" => %{"i" => i, "pad" => String.duplicate("x", 200)}}
+  defp ev(i),
+    do: %{
+      "id" => "e_rp#{i}_#{System.unique_integer([:positive])}",
+      "type" => "post.created",
+      "payload" => %{"i" => i, "pad" => String.duplicate("x", 200)}
+    }
+
   defp pool(s), do: :persistent_term.get({EventStore, s, :pool})
   defp p(xs, q), do: Enum.at(Enum.sort(xs), min(length(xs) - 1, trunc(length(xs) * q)))
 
@@ -67,7 +81,11 @@ defmodule Polianka.EventStore.ReadPoolTest do
     s = start(dir)
     {reads, lat} = storm(s, 100)
     p99 = p(lat, 0.99) / 1000
-    IO.puts("read storm (pool of 4): #{reads} heavy reads, append p50 #{p(lat, 0.5) / 1000} ms, p99 #{p99} ms, max #{Enum.max(lat) / 1000} ms")
+
+    IO.puts(
+      "read storm (pool of 4): #{reads} heavy reads, append p50 #{p(lat, 0.5) / 1000} ms, p99 #{p99} ms, max #{Enum.max(lat) / 1000} ms"
+    )
+
     # how many heavy reads fit in the append window depends on machine load; just require a real storm
     assert reads >= 1
     # a read on the writer blocked appends for about 2 s here (measured p50 2231 ms); the pool keeps p99 near 4 ms.
@@ -79,7 +97,10 @@ defmodule Polianka.EventStore.ReadPoolTest do
 
   test "a slow read is interrupted at its deadline, on its own connection", %{tmp_dir: dir} do
     s = start(dir)
-    slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
+    slow =
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
     {us, r} = :timer.tc(fn -> Reader.q(s, slow, [], 300) end)
     assert r == {:error, :timeout}
     assert us < 1_000_000
@@ -88,7 +109,10 @@ defmodule Polianka.EventStore.ReadPoolTest do
 
   test "the queue is bounded and expired requests are dropped", %{tmp_dir: dir} do
     s = start(dir, read_pool: 1)
-    slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
+    slow =
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
     t = Task.async(fn -> Reader.q(s, slow, [], 500) end)
     Process.sleep(50)
     # queued behind the slow read, gives up first
@@ -146,7 +170,10 @@ defmodule Polianka.EventStore.ReadPoolTest do
       py ->
         _s = start(dir)
         path = Path.join(dir, "core.db")
-        code = "import sqlite3,sys\ntry:\n  c=sqlite3.connect(sys.argv[1],timeout=0.2); c.execute('select count(*) from events').fetchall(); print('opened')\nexcept Exception as e: print('err', e)\n"
+
+        code =
+          "import sqlite3,sys\ntry:\n  c=sqlite3.connect(sys.argv[1],timeout=0.2); c.execute('select count(*) from events').fetchall(); print('opened')\nexcept Exception as e: print('err', e)\n"
+
         {out, 0} = System.cmd(py, ["-c", code, path])
         assert out =~ "locked"
         refute File.exists?(path <> "-shm")
@@ -176,7 +203,11 @@ defmodule Polianka.EventStore.ReadPoolTest do
     assert {:ok, info} = EventStore.snapshot(s, dest, 60_000)
     :atomics.put(stop, 1, 1)
     {n, lat} = Task.await(writer, 30_000)
-    IO.puts("snapshot: #{info.bytes} bytes, #{info.events} events in #{info.ms} ms; #{n} appends meanwhile, max #{Enum.max(lat) / 1000} ms")
+
+    IO.puts(
+      "snapshot: #{info.bytes} bytes, #{info.events} events in #{info.ms} ms; #{n} appends meanwhile, max #{Enum.max(lat) / 1000} ms"
+    )
+
     assert info.events >= 5_001
     assert info.path == dest
     assert Enum.max(lat) < 250_000
@@ -191,7 +222,14 @@ defmodule Polianka.EventStore.ReadPoolTest do
 
   test "mix polianka.snapshot --local", %{tmp_dir: dir} do
     {:ok, s} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: EventStore, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: EventStore,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     try do
       {:ok, _} = EventStore.append(s, "t", [ev(1)])
@@ -218,14 +256,23 @@ defmodule Polianka.EventStore.ReadPoolTest do
     expr = File.read!(bin <> ".expr")
 
     {:ok, s} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: EventStore, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: EventStore,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     try do
       {:ok, _} = EventStore.append(s, "t", [ev(1)])
       out = ExUnit.CaptureIO.capture_io(fn -> Code.eval_string(expr) end)
       assert JSON.decode!(out)["events"] == 1
       assert File.exists?(dest)
-      {_, 1} = System.cmd("bash", ["scripts/db-snapshot.sh", dest], env: [{"POLIANKA_BIN", bin}], stderr_to_stdout: true)
+
+      {_, 1} =
+        System.cmd("bash", ["scripts/db-snapshot.sh", dest], env: [{"POLIANKA_BIN", bin}], stderr_to_stdout: true)
     after
       GenServer.stop(s)
     end

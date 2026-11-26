@@ -67,8 +67,12 @@ defmodule Polianka.Access.Bounds do
     entries = List.wrap(access["write"]) ++ List.wrap(access["data_write"])
 
     extra =
-      for e <- entries, is_binary(e), d = Polianka.ProjectRoots.glob_dir(e, base), d != nil,
-          not (base && Polianka.PathSafe.under?(d, base)), do: d
+      for e <- entries,
+          is_binary(e),
+          d = Polianka.ProjectRoots.glob_dir(e, base),
+          d != nil,
+          not (base && Polianka.PathSafe.under?(d, base)),
+          do: d
 
     for p <- List.wrap(base) ++ extra, {:ok, v} <- [Polianka.ProjectRoots.validate(p)], uniq: true, do: v
   end

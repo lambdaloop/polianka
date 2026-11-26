@@ -62,7 +62,16 @@ defmodule PoliankaWeb.PageWarmer do
 
   @doc "Build every topic's Overview once: regroup themes (waits for the model), then start missing descriptions."
   def overviews do
-    tids = safe(fn -> case PoliankaWeb.Read.topics() do {:ok, l} -> Enum.map(l, &(&1[:id] || &1["id"] || &1[:tid])); _ -> [] end end, [])
+    tids =
+      safe(
+        fn ->
+          case PoliankaWeb.Read.topics() do
+            {:ok, l} -> Enum.map(l, &(&1[:id] || &1["id"] || &1[:tid]))
+            _ -> []
+          end
+        end,
+        []
+      )
 
     for tid <- tids, is_binary(tid) do
       safe(fn -> overview(tid) end, :ok)
@@ -73,11 +82,19 @@ defmodule PoliankaWeb.PageWarmer do
 
   @doc "One topic's Overview warm-up (see `overviews/0`)."
   def overview(tid) do
-    mgr = case safe(fn -> Data.read(:topic, [tid, [slim: true]]) end, nil) do {:ok, %{manager: m}} -> m; _ -> nil end
+    mgr =
+      case safe(fn -> Data.read(:topic, [tid, [slim: true]]) end, nil) do
+        {:ok, %{manager: m}} -> m
+        _ -> nil
+      end
+
     ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr, sync: true)
     # the regroup may have changed the threads: build once more with the new themes, then describe
     ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr) || ov
-    if is_map(ov) and is_list(ov[:threads]), do: PoliankaWeb.TopicLive.ThreadDesc.ensure(tid, ov.threads, self(), sync: true)
+
+    if is_map(ov) and is_list(ov[:threads]),
+      do: PoliankaWeb.TopicLive.ThreadDesc.ensure(tid, ov.threads, self(), sync: true)
+
     :ok
   end
 

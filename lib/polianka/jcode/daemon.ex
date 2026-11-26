@@ -22,7 +22,14 @@ defmodule Polianka.Jcode.Daemon do
       to_string(node())
   end
 
-  def paths(run), do: %{api: Path.join(run, "jcode-api.sock"), main: Path.join(run, "jcode.sock"), pid: Path.join(run, "bridge.pid"), log: Path.join(run, "bridge.log"), bin: Path.join(run, "bridge.bin")}
+  def paths(run),
+    do: %{
+      api: Path.join(run, "jcode-api.sock"),
+      main: Path.join(run, "jcode.sock"),
+      pid: Path.join(run, "bridge.pid"),
+      log: Path.join(run, "bridge.log"),
+      bin: Path.join(run, "bridge.bin")
+    }
 
   @doc """
   The jcode binary to launch: `config :polianka, :jcode_bin` (what a deploy
@@ -72,9 +79,15 @@ defmodule Polianka.Jcode.Daemon do
   """
   def probe(run, timeout \\ 1000) do
     case :gen_tcp.connect({:local, paths(run).api}, 0, [:binary, active: false], timeout) do
-      {:ok, s} -> :gen_tcp.close(s); :up
-      {:error, e} when e in [:enoent, :econnrefused] -> :down
-      {:error, _} -> :unknown
+      {:ok, s} ->
+        :gen_tcp.close(s)
+        :up
+
+      {:error, e} when e in [:enoent, :econnrefused] ->
+        :down
+
+      {:error, _} ->
+        :unknown
     end
   end
 
@@ -94,13 +107,21 @@ defmodule Polianka.Jcode.Daemon do
   def ensure(opts) do
     run = opts[:run]
     retries = opts[:lock_retries] || 60
+
     try do
-      case :global.trans({{__MODULE__, run}, self()}, fn -> with_lease(opts, fn -> ensure_locked(opts) end) end, [node()], retries) do
+      case :global.trans(
+             {{__MODULE__, run}, self()},
+             fn -> with_lease(opts, fn -> ensure_locked(opts) end) end,
+             [node()],
+             retries
+           ) do
         :aborted -> {:error, :locked}
         res -> res
       end
     rescue
-      e -> Logger.error("daemon ensure #{run}: #{Exception.message(e)}"); {:error, {:ensure_failed, Exception.message(e)}}
+      e ->
+        Logger.error("daemon ensure #{run}: #{Exception.message(e)}")
+        {:error, {:ensure_failed, Exception.message(e)}}
     end
   end
 
@@ -116,6 +137,7 @@ defmodule Polianka.Jcode.Daemon do
     run = opts[:run]
     File.mkdir_p(run)
     deadline = now() + (opts[:lease_wait_ms] || 60_000)
+
     case acquire_lease(run, opts[:lease_ms] || 120_000, deadline) do
       :ok ->
         try do
@@ -123,7 +145,9 @@ defmodule Polianka.Jcode.Daemon do
         after
           release_lease(run)
         end
-      :timeout -> {:error, :locked}
+
+      :timeout ->
+        {:error, :locked}
     end
   end
 
@@ -131,34 +155,53 @@ defmodule Polianka.Jcode.Daemon do
     me = System.pid()
     {:ok, my_st} = Bridge.start_time(me)
     mine = "#{me} #{my_st}"
+
     held =
       case File.read(lease_path(run)) do
         {:ok, txt} ->
           case String.split(String.trim(txt)) do
             [pid, st, at] ->
               holder = "#{pid} #{st}"
-              fresh = case Integer.parse(at) do
-                {t, ""} -> System.os_time(:millisecond) - t < ttl
-                _ -> false
-              end
+
+              fresh =
+                case Integer.parse(at) do
+                  {t, ""} -> System.os_time(:millisecond) - t < ttl
+                  _ -> false
+                end
+
               holder != mine and fresh and Bridge.start_time(pid) == {:ok, st}
-            _ -> false
+
+            _ ->
+              false
           end
-        _ -> false
+
+        _ ->
+          false
       end
+
     cond do
       not held ->
         case Polianka.Persist.write_plain(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
-          :ok -> :ok
-          {:error, e} -> Logger.warning("daemon lease #{run}: #{inspect(e)}"); :ok
+          :ok ->
+            :ok
+
+          {:error, e} ->
+            Logger.warning("daemon lease #{run}: #{inspect(e)}")
+            :ok
         end
-      now() > deadline -> :timeout
-      true -> Process.sleep(100); acquire_lease(run, ttl, deadline)
+
+      now() > deadline ->
+        :timeout
+
+      true ->
+        Process.sleep(100)
+        acquire_lease(run, ttl, deadline)
     end
   end
 
   defp release_lease(run) do
     me = System.pid()
+
     case File.read(lease_path(run)) do
       {:ok, txt} -> if hd(String.split(txt, " ", parts: 2)) == me, do: File.rm(lease_path(run))
       _ -> :ok
@@ -174,26 +217,34 @@ defmodule Polianka.Jcode.Daemon do
   # did not move during the deadline is the only thing that replaces a daemon.
   defp probe_once(opts, act0) do
     run = opts[:run]
-    case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) |> pinged(opts) do
+
+    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> pinged(opts) do
       :up ->
         case stale_sandbox(opts) do
-          nil -> {:ok, :reused}
+          nil ->
+            {:ok, :reused}
+
           why ->
             # the sandbox is fixed at launch: a live daemon whose spec differs from the session's
             # current access would keep the old binds (a granted path stays read-only)
             Logger.info("daemon ensure #{run}: sandbox spec differs (#{why}); relaunching")
             Lost.note_lost(run, "its sandbox changed (#{why})")
-            (opts[:reap_fun] || &Procs.reap/1).(run)
-            with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
+            (opts[:reap_fun] || (&Procs.reap/1)).(run)
+            with {:ok, _} <- (opts[:launch_fun] || (&launch/1)).(opts), do: {:ok, :respec}
         end
-      :down -> launch(opts)
-      :unknown -> unanswered(opts, act0)
+
+      :down ->
+        launch(opts)
+
+      :unknown ->
+        unanswered(opts, act0)
     end
   end
 
   # the probe (or ping) went unanswered for its whole deadline: replace the bridge only if nothing moved
   defp unanswered(opts, act0) do
     run = opts[:run]
+
     cond do
       not Bridge.bridge_running?(run) -> launch(opts)
       activity(run) != act0 -> {:error, :daemon_unresponsive}
@@ -212,6 +263,7 @@ defmodule Polianka.Jcode.Daemon do
   # touches either during the window is busy, not hung
   defp activity(run) do
     p = paths(run)
+
     for f <- [p.log, p.api] do
       case File.stat(f, time: :posix) do
         {:ok, st} -> {st.size, st.mtime}
@@ -230,7 +282,11 @@ defmodule Polianka.Jcode.Daemon do
     t1 = now()
     stop_old(run, p, fresh, opts)
     t2 = now()
-    bin = opts[:jcode_bin] || Polianka.Actions.Runner.resolve("jcode", "/", [{"PATH", Polianka.Actions.Runner.child_path()}])
+
+    bin =
+      opts[:jcode_bin] ||
+        Polianka.Actions.Runner.resolve("jcode", "/", [{"PATH", Polianka.Actions.Runner.child_path()}])
+
     id = bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
@@ -241,7 +297,16 @@ defmodule Polianka.Jcode.Daemon do
     case booted do
       {:ok, tg, t4, res} ->
         t5 = now()
-        log_steps(run, t5 - t0, ghosts_pre: t1 - t0, stop_old: t2 - t1, seed_homes: t3 - t2, gate_wait: tg - t3, spawn: t4 - tg, wait_ready_and_post: t5 - t4)
+
+        log_steps(run, t5 - t0,
+          ghosts_pre: t1 - t0,
+          stop_old: t2 - t1,
+          seed_homes: t3 - t2,
+          gate_wait: tg - t3,
+          spawn: t4 - tg,
+          wait_ready_and_post: t5 - t4
+        )
+
         self_test(res, opts)
 
       {:failed, out, code} ->
@@ -264,10 +329,13 @@ defmodule Polianka.Jcode.Daemon do
     want = "JCODE_RUNTIME_DIR=" <> run
 
     cond do
-      fresh -> :ok
+      fresh ->
+        :ok
+
       Procs.main_state(p.main) != :down ->
         Bridge.term_kill(Bridge.pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
         for f <- [p.api, p.pid, p.bin], do: File.rm(f)
+
       true ->
         Bridge.term_kill(Procs.procs(run) |> Procs.stamp(), &(want in &1), opts[:term_ms] || 3000)
         for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
@@ -277,7 +345,17 @@ defmodule Polianka.Jcode.Daemon do
   defp spawn_cmd(opts, run, p, bin) do
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{Procs.shq(v)}" end)
-    unset = Enum.map_join(Enum.uniq(ToolHomes.inherited_jcode_vars(env) ++ ToolHomes.node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
+
+    unset =
+      Enum.map_join(
+        Enum.uniq(
+          ToolHomes.inherited_jcode_vars(env) ++
+            ToolHomes.node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)
+        ),
+        "",
+        &" -u #{&1}"
+      )
+
     launch_cmd(Keyword.put(opts, :cgroup, Procs.cgroup_for(run)), bin, p, envs, unset)
   end
 
@@ -311,7 +389,8 @@ defmodule Polianka.Jcode.Daemon do
   defp self_test({:ok, _} = res, opts) do
     sb = opts[:sandbox]
 
-    if (is_map(sb) or (is_list(sb) and sb != [])) and (if is_nil(opts[:selftest]), do: Polianka.Config.get(:sandbox_selftest), else: opts[:selftest]) do
+    if (is_map(sb) or (is_list(sb) and sb != [])) and
+         if(is_nil(opts[:selftest]), do: Polianka.Config.get(:sandbox_selftest), else: opts[:selftest]) do
       Task.start(fn -> Polianka.Sandbox.SelfTest.run_and_report(Map.new(sb), opts[:sandbox_fs]) end)
     end
 
@@ -323,10 +402,14 @@ defmodule Polianka.Jcode.Daemon do
   defp launched(run, p, id) do
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
     res = Procs.wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
-    with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
+
+    with {:ok, _} <- res,
+         {:ok, txt} <- File.read(p.pid),
+         [pid] <- String.split(String.trim(txt)),
          {:ok, st} <- Bridge.start_time(pid) do
       Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
     end
+
     with {:ok, _} <- res, do: Bridge.kill_ghosts(run)
     res
   end
@@ -343,13 +426,17 @@ defmodule Polianka.Jcode.Daemon do
   def launch_cmd(opts, bin, p, envs, unset) do
     run = opts[:run]
     jcode = [bin, "--no-update", "api-bridge", "--api-socket", p.api]
+
     inner =
       case opts[:sandbox] do
         sb when is_map(sb) or (is_list(sb) and sb != []) ->
           spec = sandbox_spec(sb, jcode, run, opts[:sandbox_fs])
           Enum.map_join(spec.argv, " ", &Procs.shq/1)
-        _ -> Enum.map_join(jcode, " ", &Procs.shq/1)
+
+        _ ->
+          Enum.map_join(jcode, " ", &Procs.shq/1)
       end
+
     "cd #{Procs.shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{Procs.shq("echo $$ > #{Procs.shq(p.pid)}; " <> Procs.cgroup_move(opts[:cgroup]) <> "exec " <> inner)} >> #{Procs.shq(p.log)} 2>&1 < /dev/null"
   end
 
@@ -363,32 +450,53 @@ defmodule Polianka.Jcode.Daemon do
   """
   def stale_sandbox(opts) do
     sb = opts[:sandbox]
+
     with true <- opts[:respec] == true,
          true <- is_map(sb) or (is_list(sb) and sb != []) do
       inp = sb |> Map.new() |> Map.put(:argv, [])
       want = if opts[:sandbox_fs], do: Polianka.Sandbox.build(inp, opts[:sandbox_fs]), else: Polianka.Sandbox.build(inp)
+
       case recorded_sandbox(opts[:run]) do
-        nil -> "no sandbox.json"
+        nil ->
+          "no sandbox.json"
+
         rec ->
           owner = get_in(rec, ["access", "session"])
+
           cond do
-            is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] -> nil
-            Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) -> "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
-            Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) -> "read-only overlays"
-            (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] -> "masks #{inspect(miss)}"
-            (rec["landlock"] == true) != want.landlock -> "landlock"
-            true -> nil
+            is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] ->
+              nil
+
+            Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) ->
+              "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
+
+            Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) ->
+              "read-only overlays"
+
+            (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] ->
+              "masks #{inspect(miss)}"
+
+            rec["landlock"] == true != want.landlock ->
+              "landlock"
+
+            true ->
+              nil
           end
       end
     else
       _ -> nil
     end
   rescue
-    e -> Logger.warning("daemon ensure #{opts[:run]}: sandbox compare failed: #{Exception.message(e)}"); nil
+    e ->
+      Logger.warning("daemon ensure #{opts[:run]}: sandbox compare failed: #{Exception.message(e)}")
+      nil
   end
 
   defp recorded_sandbox(run) do
-    with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")), {:ok, %{} = m} <- JSON.decode(bin), do: m, else: (_ -> nil)
+    with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),
+         {:ok, %{} = m} <- JSON.decode(bin),
+         do: m,
+         else: (_ -> nil)
   end
 
   @doc "Build the sandbox spec for jcode, create its mkdirs and record it in `<run>/sandbox.json`."
@@ -397,9 +505,20 @@ defmodule Polianka.Jcode.Daemon do
     for d <- inp[:host_rw] || [], do: File.mkdir_p!(d)
     spec = if fs, do: Polianka.Sandbox.build(inp, fs), else: Polianka.Sandbox.build(inp)
     for d <- spec.mkdir, do: File.mkdir_p!(d)
-    rec = %{schema: "polianka.daemon_sandbox/1", argv_sha: spec.argv_sha, profile: spec.profile, masked: spec.masked,
-            landlock: spec.landlock, rw: spec.rw, ro_overlays: spec.ro_overlays, argv: spec.argv,
-            tmp: spec.effective.tmp, access: Polianka.Access.from_spec(spec, inp)}
+
+    rec = %{
+      schema: "polianka.daemon_sandbox/1",
+      argv_sha: spec.argv_sha,
+      profile: spec.profile,
+      masked: spec.masked,
+      landlock: spec.landlock,
+      rw: spec.rw,
+      ro_overlays: spec.ro_overlays,
+      argv: spec.argv,
+      tmp: spec.effective.tmp,
+      access: Polianka.Access.from_spec(spec, inp)
+    }
+
     Polianka.EventStore.Fsync.write_atomic(Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
     if is_binary(inp[:session]), do: Polianka.Access.announce(inp[:session], rec.access)
     spec
@@ -436,7 +555,9 @@ defmodule Polianka.Jcode.Daemon do
       {"JCODE_SWARM_MODEL", "inherit"},
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
-    ] ++ ToolHomes.tool_home_env(run) ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd])}], else: [])
+    ] ++
+      ToolHomes.tool_home_env(run) ++
+      if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd])}], else: [])
   end
 
   defdelegate pid_bridge(a), to: Polianka.Jcode.Daemon.Bridge

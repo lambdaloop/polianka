@@ -56,7 +56,10 @@ defmodule Polianka.Config do
     pk = {__MODULE__, :test, self(), key}
     if :persistent_term.get(pk, :none) == :none, do: erase_on_exit(pk)
     :persistent_term.put(pk, {value})
-    if not :persistent_term.get({__MODULE__, :test_overrides}, false), do: :persistent_term.put({__MODULE__, :test_overrides}, true)
+
+    if not :persistent_term.get({__MODULE__, :test_overrides}, false),
+      do: :persistent_term.put({__MODULE__, :test_overrides}, true)
+
     :ok
   end
 
@@ -225,12 +228,23 @@ defmodule Polianka.Config do
     k = key && Schema.get(key)
 
     cond do
-      is_nil(k) -> {:error, "#{name}: unknown key"}
-      not Enum.any?(allowed, &(&1 in k.scopes)) -> {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of #{inspect(allowed)})"}
-      not type_ok?(k.type, v) -> {:error, "#{name}: expected #{k.type}, got #{inspect(v)}"}
-      is_number(v) and k.min && v < k.min -> {:error, "#{name}: #{v} is below the minimum #{k.min}"}
-      is_number(v) and k.max && v > k.max -> {:error, "#{name}: #{v} is above the maximum #{k.max}"}
-      true -> {:ok, key}
+      is_nil(k) ->
+        {:error, "#{name}: unknown key"}
+
+      not Enum.any?(allowed, &(&1 in k.scopes)) ->
+        {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of #{inspect(allowed)})"}
+
+      not type_ok?(k.type, v) ->
+        {:error, "#{name}: expected #{k.type}, got #{inspect(v)}"}
+
+      (is_number(v) and k.min) && v < k.min ->
+        {:error, "#{name}: #{v} is below the minimum #{k.min}"}
+
+      (is_number(v) and k.max) && v > k.max ->
+        {:error, "#{name}: #{v} is above the maximum #{k.max}"}
+
+      true ->
+        {:ok, key}
     end
   end
 
@@ -261,15 +275,25 @@ defmodule Polianka.Config do
     k = key && Schema.get(key)
 
     cond do
-      is_nil(k) -> {:error, "#{name}: unknown key"}
-      :topic not in k.scopes -> {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of [:topic])"}
-      true -> {:ok, key}
+      is_nil(k) ->
+        {:error, "#{name}: unknown key"}
+
+      :topic not in k.scopes ->
+        {:error, "#{name}: not settable here (scopes #{inspect(k.scopes)}, needs one of [:topic])"}
+
+      true ->
+        {:ok, key}
     end
   end
 
   def validate_topic(name, value), do: check(name, value, [:topic])
 
-  defp known(name), do: if(known_atom(name) && Schema.get(known_atom(name)), do: {:ok, known_atom(name)}, else: {:error, "#{name}: unknown key"})
+  defp known(name),
+    do:
+      if(known_atom(name) && Schema.get(known_atom(name)),
+        do: {:ok, known_atom(name)},
+        else: {:error, "#{name}: unknown key"}
+      )
 
   @doc "Remember the validated overrides of `topic` (called by the topic server when it folds a `config.set`)."
   @spec put_topic(String.t(), map) :: :ok
@@ -294,7 +318,10 @@ defmodule Polianka.Config do
     topic = Keyword.fetch!(opts, :topic)
 
     with {:ok, _} <- validate_topic(key, value) do
-      ev = %{"type" => "config.set", "payload" => %{"key" => Atom.to_string(key), "topic" => topic, "value" => value, "actor" => opts[:actor]}}
+      ev = %{
+        "type" => "config.set",
+        "payload" => %{"key" => Atom.to_string(key), "topic" => topic, "value" => value, "actor" => opts[:actor]}
+      }
 
       with {:ok, _} <- Polianka.Topic.ensure_started(topic),
            r when r == :ok or elem(r, 0) == :ok <- Polianka.Topic.append(topic, [ev]) do

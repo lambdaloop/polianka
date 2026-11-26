@@ -6,7 +6,21 @@ defmodule Polianka.Watches.StepTest do
   defp err(msg), do: %{exit: nil, stdout: "", stderr: msg, ms: 1, error: true}
 
   defp watch(extra \\ %{}) do
-    s = Core.normalize(Map.merge(%{name: "s", check: "x", done_when: %{regex: "DONE"}, fail_when: %{regex: "Traceback"}, wake: "w", max_runtime: "2h"}, extra))
+    s =
+      Core.normalize(
+        Map.merge(
+          %{
+            name: "s",
+            check: "x",
+            done_when: %{regex: "DONE"},
+            fail_when: %{regex: "Traceback"},
+            wake: "w",
+            max_runtime: "2h"
+          },
+          extra
+        )
+      )
+
     Core.new_watch(s, %{owner: "o", node: "o"}, 0, id: "w_1")
   end
 

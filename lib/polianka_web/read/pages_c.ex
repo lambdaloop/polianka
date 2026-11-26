@@ -36,9 +36,11 @@ defmodule PoliankaWeb.Read.PagesC do
 
   @doc "Counts for the page head: `%{live, done, failed, total}`."
   def sub_counts(rows) do
-    %{live: Enum.count(rows, & &1["live"]),
+    %{
+      live: Enum.count(rows, & &1["live"]),
       failed: Enum.count(rows, &(g(&1, :status) in ["failed", "error"])),
-      total: length(rows)}
+      total: length(rows)
+    }
   end
 
   # ------------------------------------------------------------------ prompt versions (row 37: prompts kept)
@@ -72,9 +74,14 @@ defmodule PoliankaWeb.Read.PagesC do
       p = l |> Enum.map(&elem(&1, 1)) |> Enum.find(&is_list(&1["layers"])) || elem(hd(l), 1)
       ts = ss |> Enum.map(&(g(&1, :created_at) || g(&1, :updated_at) || "")) |> Enum.reject(&(&1 == ""))
 
-      %{hash: h, label: p["label"] || p["record"] || short(h), layers: layer_list(p["layers"]),
-        sessions: Enum.sort_by(ss, &to_string(g(&1, :name))), first_seen: Enum.min(ts, fn -> nil end),
-        last_seen: Enum.max(ts, fn -> nil end)}
+      %{
+        hash: h,
+        label: p["label"] || p["record"] || short(h),
+        layers: layer_list(p["layers"]),
+        sessions: Enum.sort_by(ss, &to_string(g(&1, :name))),
+        first_seen: Enum.min(ts, fn -> nil end),
+        last_seen: Enum.max(ts, fn -> nil end)
+      }
     end)
     |> Enum.sort_by(&(&1.last_seen || ""), :desc)
   end
@@ -87,9 +94,17 @@ defmodule PoliankaWeb.Read.PagesC do
 
   def prompt_of(s) do
     case g(s, :prompt) do
-      %{} = p -> p
-      b when is_binary(b) -> (case JSON.decode(b) do {:ok, %{} = p} -> p; _ -> %{} end)
-      _ -> %{}
+      %{} = p ->
+        p
+
+      b when is_binary(b) ->
+        case JSON.decode(b) do
+          {:ok, %{} = p} -> p
+          _ -> %{}
+        end
+
+      _ ->
+        %{}
     end
   end
 
@@ -97,10 +112,12 @@ defmodule PoliankaWeb.Read.PagesC do
 
   @doc "Admin overview: workstations, pending pairings, users, store info, backup dir."
   def admin do
-    %{hosts: ok_list(Pages.read(:workstations, [])),
+    %{
+      hosts: ok_list(Pages.read(:workstations, [])),
       pairings: ok_list(Pages.read(:pairings_pending, [])),
       users: users(),
-      store: store_info()}
+      store: store_info()
+    }
   end
 
   defp ok_list({:ok, l}) when is_list(l), do: l
@@ -115,7 +132,9 @@ defmodule PoliankaWeb.Read.PagesC do
 
   defp store_info do
     case Polianka.Config.get(:test_pages_c_store_info) do
-      %{} = m -> m
+      %{} = m ->
+        m
+
       _ ->
         try do
           case Polianka.EventStore.info(Polianka.EventStore, 2_000) do
@@ -178,8 +197,12 @@ defmodule PoliankaWeb.Read.PagesC do
 
     {sql, params} =
       if is_integer(since),
-        do: {"SELECT #{cols} FROM events WHERE topic = ?1 AND rowid > ?2 ORDER BY rowid DESC LIMIT ?3", [tid, since, limit]},
-        else: {"SELECT #{cols} FROM events WHERE topic = ?1 AND received_at >= ?2 ORDER BY rowid DESC LIMIT ?3", [tid, day_ago(), limit]}
+        do:
+          {"SELECT #{cols} FROM events WHERE topic = ?1 AND rowid > ?2 ORDER BY rowid DESC LIMIT ?3",
+           [tid, since, limit]},
+        else:
+          {"SELECT #{cols} FROM events WHERE topic = ?1 AND received_at >= ?2 ORDER BY rowid DESC LIMIT ?3",
+           [tid, day_ago(), limit]}
 
     try do
       with {:ok, rows} <- Reader.q(Polianka.EventStore, sql, params, 5_000),
@@ -196,7 +219,14 @@ defmodule PoliankaWeb.Read.PagesC do
   Lines: `%{"rowid", "node", "node_name", "kind", "text", "class", "group", "count"}`.
   """
   def build(events, names, since, cap \\ @cap) do
-    init = %{lines: [], asked: %{}, watch: %{}, fyi: %{}, missing: 0, counts: %{results: 0, key: 0, asks: 0, open: 0, watch_fail: 0}}
+    init = %{
+      lines: [],
+      asked: %{},
+      watch: %{},
+      fyi: %{},
+      missing: 0,
+      counts: %{results: 0, key: 0, asks: 0, open: 0, watch_fail: 0}
+    }
 
     acc = Enum.reduce(events, init, &step(&1, &2, names))
     lines = Enum.reverse(acc.lines)
@@ -212,8 +242,15 @@ defmodule PoliankaWeb.Read.PagesC do
     shown = Enum.take(all, cap)
     max_rowid = Enum.max([since || 0 | Enum.map(events, &(&1["rowid"] || 0))])
 
-    %{since: since, behavior: Enum.reject(shown, &(&1["class"] == "infra")), infra: Enum.filter(shown, &(&1["class"] == "infra")),
-      more: max(0, length(all) - cap) + hidden, max_rowid: max_rowid, counts: counts, missing_takeaway: acc.missing}
+    %{
+      since: since,
+      behavior: Enum.reject(shown, &(&1["class"] == "infra")),
+      infra: Enum.filter(shown, &(&1["class"] == "infra")),
+      more: max(0, length(all) - cap) + hidden,
+      max_rowid: max_rowid,
+      counts: counts,
+      missing_takeaway: acc.missing
+    }
   end
 
   defp include?(%{"type" => t} = e) do
@@ -239,7 +276,7 @@ defmodule PoliankaWeb.Read.PagesC do
 
     cond do
       not include?(e) -> acc
-      (take in [nil, ""]) and t not in @no_take -> %{acc | missing: acc.missing + 1}
+      take in [nil, ""] and t not in @no_take -> %{acc | missing: acc.missing + 1}
       true -> line(e, t, acc, names)
     end
   end
@@ -248,8 +285,16 @@ defmodule PoliankaWeb.Read.PagesC do
     p = e["payload"] || %{}
     cls = if e["class"] == "infra" or t in ~w(turn.error topic.offline watch.guard), do: "infra", else: e["class"]
 
-    l = %{"rowid" => e["rowid"] || 0, "node" => e["node"], "node_name" => names[e["node"]], "kind" => t,
-          "text" => blank(e["takeaway"]) || t, "class" => cls, "group" => "posts", "id" => e["id"]}
+    l = %{
+      "rowid" => e["rowid"] || 0,
+      "node" => e["node"],
+      "node_name" => names[e["node"]],
+      "kind" => t,
+      "text" => blank(e["takeaway"]) || t,
+      "class" => cls,
+      "group" => "posts",
+      "id" => e["id"]
+    }
 
     case t do
       "result.created" -> line_result(acc, l, p)
@@ -286,7 +331,10 @@ defmodule PoliankaWeb.Read.PagesC do
 
   defp line_watch(acc, l, p) do
     wid = p["watch"]
-    acc = if p["kind"] == "failed", do: %{acc | counts: %{acc.counts | watch_fail: acc.counts.watch_fail + 1}}, else: acc
+
+    acc =
+      if p["kind"] == "failed", do: %{acc | counts: %{acc.counts | watch_fail: acc.counts.watch_fail + 1}}, else: acc
+
     prev = acc.watch[wid]
     n = if prev, do: prev["count"] + 1, else: 1
     lines = if prev, do: Enum.reject(acc.lines, &(&1["rowid"] == prev["rowid"])), else: acc.lines
@@ -318,7 +366,8 @@ defmodule PoliankaWeb.Read.PagesC do
 
   defp settled_assumption(_), do: nil
 
-  defp drop_assumption(acc, lid), do: %{acc | lines: Enum.reject(acc.lines, &(&1["kind"] == "assumption.made" and &1["lid"] == lid))}
+  defp drop_assumption(acc, lid),
+    do: %{acc | lines: Enum.reject(acc.lines, &(&1["kind"] == "assumption.made" and &1["lid"] == lid))}
 
   defp push(acc, l), do: %{acc | lines: [l | acc.lines]}
 
@@ -331,7 +380,10 @@ defmodule PoliankaWeb.Read.PagesC do
 
   defp answer_text(ans) do
     n = if is_map(ans["answers"]), do: map_size(ans["answers"]), else: 0
-    if n > 0, do: "#{n} answers", else: to_string_safe(ans["option"] || String.slice(to_string_safe(ans["text"] || ""), 0, 60))
+
+    if n > 0,
+      do: "#{n} answers",
+      else: to_string_safe(ans["option"] || String.slice(to_string_safe(ans["text"] || ""), 0, 60))
   end
 
   defp to_string_safe(v) when is_binary(v) or is_atom(v) or is_number(v), do: to_string(v)

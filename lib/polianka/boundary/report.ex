@@ -24,7 +24,12 @@ defmodule Polianka.Boundary.Report do
              {:ok, folded} <- list(m, "folded") do
           {f, extra} = Parse.split(__MODULE__, m, @keys)
           rev = if is_integer(f.rev), do: f.rev, else: 0
-          {:ok, struct!(__MODULE__, %{f | session: session, rev: rev, blocks: blocks, folded: folded} |> Map.put(:extra, extra))}
+
+          {:ok,
+           struct!(
+             __MODULE__,
+             %{f | session: session, rev: rev, blocks: blocks, folded: folded} |> Map.put(:extra, extra)
+           )}
         end
 
       _ ->
@@ -35,8 +40,16 @@ defmodule Polianka.Boundary.Report do
   @doc "The doc as the string-keyed map the report code reads."
   @spec to_map(t()) :: map()
   def to_map(%__MODULE__{extra: e} = r) do
-    Map.merge(e, %{"session" => r.session, "rev" => r.rev, "title" => r.title, "subtitle" => r.subtitle, "result" => r.result,
-                   "blocks" => r.blocks, "folded" => r.folded, "updated_at" => r.updated_at})
+    Map.merge(e, %{
+      "session" => r.session,
+      "rev" => r.rev,
+      "title" => r.title,
+      "subtitle" => r.subtitle,
+      "result" => r.result,
+      "blocks" => r.blocks,
+      "folded" => r.folded,
+      "updated_at" => r.updated_at
+    })
   end
 
   defp session(s) when is_binary(s) and s != "", do: {:ok, s}

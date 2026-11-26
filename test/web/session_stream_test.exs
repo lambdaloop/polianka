@@ -14,7 +14,8 @@ defmodule PoliankaWeb.SessionStreamTest do
     :ok
   end
 
-  defp delta(n, d), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> n, {:stream, n, %{"ev" => "text_delta", "text" => d}})
+  defp delta(n, d),
+    do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> n, {:stream, n, %{"ev" => "text_delta", "text" => d}})
 
   test "robustness 8: only appended text is sent, coalesced, to the viewed session only" do
     n = "ls_#{System.unique_integer([:positive])}"
@@ -41,7 +42,12 @@ defmodule PoliankaWeb.SessionStreamTest do
     Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(n))
     LiveText.watch("tt_" <> n, n)
     Process.sleep(50)
-    f = fn node, d -> {:ext_stream, "tt_" <> n, %{"node" => node, "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}}}} end
+
+    f = fn node, d ->
+      {:ext_stream, "tt_" <> n,
+       %{"node" => node, "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}}}}
+    end
+
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:tt_" <> n, f.("x", "NOPE"))
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:tt_" <> n, f.(n, "mine"))
     assert_receive {:live, ^n, :chunk, 0, "mine"}, 500

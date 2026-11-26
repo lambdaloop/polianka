@@ -11,7 +11,12 @@ defmodule Polianka.Session.Server.Gate do
 
   # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
   def run_custom(d, cid, name, input) do
-    ctx = (d.tool_ctx || ToolSetup.default_ctx(d)) |> Map.put_new(:call_id, ToolSetup.call_key(d, cid)) |> Map.put_new(:catalog, fn -> ToolSetup.catalog_rows(d.id) end) |> Polianka.Tools.Ctx.with_hosts()
+    ctx =
+      (d.tool_ctx || ToolSetup.default_ctx(d))
+      |> Map.put_new(:call_id, ToolSetup.call_key(d, cid))
+      |> Map.put_new(:catalog, fn -> ToolSetup.catalog_rows(d.id) end)
+      |> Polianka.Tools.Ctx.with_hosts()
+
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
     # backstop under jcode's 120 s callback timeout: the agent always gets an answer from us
     Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, Acks.deadline_ms(d, name, tool_deadline_ms()))
@@ -31,6 +36,7 @@ defmodule Polianka.Session.Server.Gate do
 
   def custom_output({:ok, %{} = r}) do
     text = r["text"] || ""
+
     case r["details"] do
       d when d in [nil, %{}] -> {text, nil}
       d -> {JSON.encode!(%{"text" => text, "details" => d}), nil}
@@ -58,9 +64,15 @@ defmodule Polianka.Session.Server.Gate do
   """
   def safe_decide(f, tracked_ok? \\ false) do
     case f.() do
-      :allow -> :allow
-      {:block, why} when is_binary(why) -> {:block, why}
-      {:check_tracked, path} when tracked_ok? and is_binary(path) -> {:check_tracked, path}
+      :allow ->
+        :allow
+
+      {:block, why} when is_binary(why) ->
+        {:block, why}
+
+      {:check_tracked, path} when tracked_ok? and is_binary(path) ->
+        {:check_tracked, path}
+
       other ->
         Logger.error("guard: unexpected result #{inspect(other, limit: 20)}")
         {:block, "guard error"}
@@ -72,7 +84,14 @@ defmodule Polianka.Session.Server.Gate do
   end
 
   def unknown_tool(d, cid, name) do
-    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
+    H.cast(d.conn, %{
+      req: "tool_result",
+      session_id: d.jsid,
+      call_id: cid,
+      output: "",
+      error: "unknown custom tool #{name}"
+    })
+
     {:keep_state, d}
   end
 
@@ -91,14 +110,20 @@ defmodule Polianka.Session.Server.Gate do
   def studio_checkpoint(id, runtime \\ Polianka.Edge.Runtime) do
     case Polianka.Edge.Runtime.studio_checkpoint(runtime, id) do
       {:snap, cwd} ->
-        open = try do
-          Polianka.Studio.Turns.begin(cwd)
-        rescue
-          e -> Logger.warning("session #{id}: studio checkpoint: #{Exception.message(e)}"); nil
-        end
+        open =
+          try do
+            Polianka.Studio.Turns.begin(cwd)
+          rescue
+            e ->
+              Logger.warning("session #{id}: studio checkpoint: #{Exception.message(e)}")
+              nil
+          end
+
         Polianka.Edge.Runtime.studio_opened(runtime, id, open)
         open
-      _ -> nil
+
+      _ ->
+        nil
     end
   end
 
@@ -107,25 +132,44 @@ defmodule Polianka.Session.Server.Gate do
   def guard_decision_event(sid, gi, why) do
     cmd = gi["cmd"] || ""
     check = gi["check"] || "policy"
-    %{"ev" => "guard_decision", "sid" => sid, "id" => "#{sid}:guard:#{System.unique_integer([:positive])}",
-      "tool" => gi["tool"], "tool_call_id" => gi["tool_call_id"], "check" => check, "decision" => "blocked",
-      "cmd_excerpt" => String.slice(cmd, 0, 200), "reason" => why}
+
+    %{
+      "ev" => "guard_decision",
+      "sid" => sid,
+      "id" => "#{sid}:guard:#{System.unique_integer([:positive])}",
+      "tool" => gi["tool"],
+      "tool_call_id" => gi["tool_call_id"],
+      "check" => check,
+      "decision" => "blocked",
+      "cmd_excerpt" => String.slice(cmd, 0, 200),
+      "reason" => why
+    }
   end
 
   def gate_reply(d, cid, t0, decision, kind, gi) do
-    decision = case decision do
-      :allow -> :allow
-      {:block, w} when is_binary(w) -> {:block, w}
-      _ -> {:block, "guard error"}
-    end
-    out = case decision do
-      :allow -> %{allow: true}
-      {:block, why} -> %{allow: false, reason: why}
-    end
+    decision =
+      case decision do
+        :allow -> :allow
+        {:block, w} when is_binary(w) -> {:block, w}
+        _ -> {:block, "guard error"}
+      end
+
+    out =
+      case decision do
+        :allow -> %{allow: true}
+        {:block, why} -> %{allow: false, reason: why}
+      end
+
     H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: JSON.encode!(out)})
     us = System.monotonic_time(:microsecond) - t0
     Metrics.gate(d.id, kind, us)
-    {dec, why} = case decision do :allow -> {"allow", nil}; {:block, r} -> {"block", r} end
+
+    {dec, why} =
+      case decision do
+        :allow -> {"allow", nil}
+        {:block, r} -> {"block", r}
+      end
+
     Metrics.event(d.id, :gate_decision, %{decision: dec, reason: why, kind: kind, us: us})
     if dec == "block", do: Fanout.fanout(d, guard_decision_event(d.id, gi, why)), else: d
   end
@@ -133,11 +177,24 @@ defmodule Polianka.Session.Server.Gate do
   # git ls-files under coreutils timeout (<3 s): the OS kills a hung git.
   def git_tracked(git, path) do
     secs = max(div(@git_timeout_ms, 1000), 1)
-    case System.cmd("timeout", ["-s", "KILL", "#{secs}", git, "-C", Path.dirname(path), "ls-files", "--error-unmatch", "--", Path.basename(path)], stderr_to_stdout: true, env: []) do
+
+    case System.cmd(
+           "timeout",
+           [
+             "-s",
+             "KILL",
+             "#{secs}",
+             git,
+             "-C",
+             Path.dirname(path),
+             "ls-files",
+             "--error-unmatch",
+             "--",
+             Path.basename(path)
+           ], stderr_to_stdout: true, env: []) do
       {_, 0} -> true
       {_, c} when c in [124, 137] -> :timeout
       _ -> false
     end
   end
-
 end

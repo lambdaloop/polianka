@@ -10,7 +10,11 @@ defmodule PoliankaWeb.SpecCardTest do
     "status" => "open",
     "takeaway" => "Approve build spec: Jobs sheet",
     "irreversible_class" => "build_spec",
-    "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "reject", "label" => "Reject"}],
+    "options" => [
+      %{"id" => "approve", "label" => "Approve"},
+      %{"id" => "edit", "label" => "Edit"},
+      %{"id" => "reject", "label" => "Reject"}
+    ],
     "gate" => %{
       "module" => "spec",
       "spec_path" => "dev/specs/jobs-sheet.md",

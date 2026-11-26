@@ -12,14 +12,25 @@ defmodule Polianka.HotLoad.DecideTest do
     end
 
     test "explicit @vsn change on a process module restarts, md5 vsn does not" do
-      assert {:restart, r} = Decide.preload(%{mod: G, loaded?: true, behaviours: [GenServer], old_vsn: [1], new_vsn: [2]})
+      assert {:restart, r} =
+               Decide.preload(%{mod: G, loaded?: true, behaviours: [GenServer], old_vsn: [1], new_vsn: [2]})
+
       assert r =~ "@vsn changed"
       big = 123_456_789_012_345
-      assert {:ok, G} = Decide.preload(%{mod: G, loaded?: true, behaviours: [GenServer], old_vsn: [big], new_vsn: [big + 1]})
+
+      assert {:ok, G} =
+               Decide.preload(%{mod: G, loaded?: true, behaviours: [GenServer], old_vsn: [big], new_vsn: [big + 1]})
     end
 
     test "struct keys changed while processes hold it: refuse unless the holder has code_change/3" do
-      base = %{mod: S, loaded?: true, old_struct: [:a, :b], new_struct: [:a, :c], live_structs: %{S => [{self(), Holder}]}}
+      base = %{
+        mod: S,
+        loaded?: true,
+        old_struct: [:a, :b],
+        new_struct: [:a, :c],
+        live_structs: %{S => [{self(), Holder}]}
+      }
+
       assert {:restart, r} = Decide.preload(base)
       assert r =~ "struct keys changed (+[:c] -[:b])" and r =~ "Holder" and r =~ "no code_change/3"
       assert {:ok, S} = Decide.preload(Map.put(base, :code_change?, [Holder]))
@@ -47,9 +58,19 @@ defmodule Polianka.HotLoad.DecideTest do
 
   describe "watch verdict" do
     test "stale closures and old state shapes restart at once" do
-      assert {:restart, [r]} = Decide.watch_verdict([{:error, "GenServer X terminating ** (BadFunctionError) function #Function<0.1/0 in Foo> is invalid"}], true)
+      assert {:restart, [r]} =
+               Decide.watch_verdict(
+                 [
+                   {:error, "GenServer X terminating ** (BadFunctionError) function #Function<0.1/0 in Foo> is invalid"}
+                 ],
+                 true
+               )
+
       assert r =~ "BadFunctionError"
-      assert {:restart, [r]} = Decide.watch_verdict([{:error, "crash_reason: {%KeyError{key: :new_field}, []}"}], :unknown)
+
+      assert {:restart, [r]} =
+               Decide.watch_verdict([{:error, "crash_reason: {%KeyError{key: :new_field}, []}"}], :unknown)
+
       assert r =~ "KeyError"
       assert {:restart, _} = Decide.watch_verdict([{:error, "{:badkey, :foo}"}], true)
     end

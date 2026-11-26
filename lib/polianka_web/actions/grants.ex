@@ -12,7 +12,13 @@ defmodule PoliankaWeb.Actions.Grants do
   @doc "`upload → api.figshare.com` (mirrors ext describeGrant)."
   def describe(cls, scope) do
     sc = scope || %{}
-    parts = for k <- ~w(hosts remotes paths actions), l = sc[k], l not in [nil, []], do: Enum.map_join(List.wrap(l), ", ", &to_string/1)
+
+    parts =
+      for k <- ~w(hosts remotes paths actions),
+          l = sc[k],
+          l not in [nil, []],
+          do: Enum.map_join(List.wrap(l), ", ", &to_string/1)
+
     parts = if sc["cmd_regex"] not in [nil, ""], do: parts ++ ["commands like #{sc["cmd_regex"]}"], else: parts
     "#{String.replace(cls || "other", "_", " ")} → #{if parts == [], do: "anything", else: Enum.join(parts, "; ")}"
   end
@@ -35,12 +41,14 @@ defmodule PoliankaWeb.Actions.Grants do
   defp wild_dest?(d) do
     d = d |> to_string() |> String.trim() |> String.downcase()
     rest = String.replace_prefix(d, "*.", "")
+
     d in ["", "*", "any", "all"] or String.contains?(rest, ["*", "?", "["]) or
       (rest != d and length(String.split(rest, ".", trim: true)) < 2)
   end
 
   defp broad_regex?(nil), do: false
   defp broad_regex?(""), do: false
+
   defp broad_regex?(r) do
     case Regex.compile(to_string(r)) do
       {:ok, re} -> Regex.match?(re, "") or Regex.match?(re, "x") or Regex.match?(re, "rm -rf /")
@@ -50,7 +58,16 @@ defmodule PoliankaWeb.Actions.Grants do
 
   defp broad_path?(p) do
     p = to_string(p)
-    p = if String.starts_with?(p, "/"), do: (case Polianka.PathSafe.normalize(p) do {:ok, n} -> n; :error -> "/" end), else: p
+
+    p =
+      if String.starts_with?(p, "/"),
+        do:
+          (case Polianka.PathSafe.normalize(p) do
+             {:ok, n} -> n
+             :error -> "/"
+           end),
+        else: p
+
     pre = p |> to_string() |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
     pre in ["", "~", "$HOME"] or pre in @broad or length(String.split(pre, "/", trim: true)) < 2
   end

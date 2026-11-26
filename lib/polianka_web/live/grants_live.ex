@@ -13,7 +13,8 @@ defmodule PoliankaWeb.GrantsLive do
     {:ok, socket}
   end
 
-  defp load(socket), do: Pages.assign_read(socket, :grants, :table, [socket.assigns.tid, "grants"], Map.get(socket.assigns, :grants, []))
+  defp load(socket),
+    do: Pages.assign_read(socket, :grants, :table, [socket.assigns.tid, "grants"], Map.get(socket.assigns, :grants, []))
 
   @impl true
   def handle_info({:events, _}, socket), do: {:noreply, load(socket)}
@@ -39,9 +40,14 @@ defmodule PoliankaWeb.GrantsLive do
   @doc "Short scope text."
   def scope(r) do
     case g(r, :scope) do
-      %{} = m when map_size(m) > 0 -> m |> Enum.map(fn {k, v} -> "#{k}: #{v |> List.wrap() |> Enum.join(", ")}" end) |> Enum.join("; ")
-      s when is_binary(s) -> s
-      _ -> "any"
+      %{} = m when map_size(m) > 0 ->
+        m |> Enum.map(fn {k, v} -> "#{k}: #{v |> List.wrap() |> Enum.join(", ")}" end) |> Enum.join("; ")
+
+      s when is_binary(s) ->
+        s
+
+      _ ->
+        "any"
     end
   end
 

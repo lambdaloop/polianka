@@ -28,6 +28,7 @@ defmodule Polianka.Tools.Hub.SlowEdgeIoTest do
   test "a spawn waiting on a slow edge link does not hold other sessions' tool calls", %{core: core} do
     silent_link(core, "ws2")
     :sys.suspend(core)
+
     try do
       parked = Task.async(fn -> call(1, "hub_spawn", %{"task" => "train", "host" => "ws2"}, %{"edge" => "ws2"}) end)
       # give the first call time to reach the slow link

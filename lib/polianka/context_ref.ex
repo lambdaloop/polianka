@@ -28,6 +28,7 @@ defmodule Polianka.ContextRef do
       text
     end
   end
+
   def strip(other), do: other
 
   @doc "Feed one delta with the held tail; returns `{safe_text, held}`."
@@ -36,7 +37,10 @@ defmodule Polianka.ContextRef do
     chars = String.graphemes(buf)
     n = length(chars)
     start = max(0, n - @hold_ws - String.length(@open) - @hold_digits - @hold_sized)
-    cut = Enum.find(start..max(n - 1, 0)//1, n, fn i -> n > 0 and could_become?(chars |> Enum.drop(i) |> Enum.join()) end)
+
+    cut =
+      Enum.find(start..max(n - 1, 0)//1, n, fn i -> n > 0 and could_become?(chars |> Enum.drop(i) |> Enum.join()) end)
+
     {chars |> Enum.take(cut) |> Enum.join(), chars |> Enum.drop(cut) |> Enum.join()}
   end
 
@@ -46,15 +50,23 @@ defmodule Polianka.ContextRef do
   defp could_become?(s) do
     r = String.trim_leading(s, " ") |> trim_tabs()
     ws = String.length(s) - String.length(r)
+
     cond do
-      ws > @hold_ws -> false
-      r == "" -> ws > 0
-      String.length(r) <= String.length(@open) -> String.starts_with?(@open, r)
+      ws > @hold_ws ->
+        false
+
+      r == "" ->
+        ws > 0
+
+      String.length(r) <= String.length(@open) ->
+        String.starts_with?(@open, r)
+
       true ->
         rest = String.slice(r, String.length(@open)..-1//1)
         String.starts_with?(r, @open) and (rest == "" or Regex.match?(@sized_prefix, rest))
     end
   end
 
-  defp trim_tabs(s), do: s |> String.trim_leading(" ") |> String.trim_leading("\t") |> then(&if(&1 == s, do: s, else: trim_tabs(&1)))
+  defp trim_tabs(s),
+    do: s |> String.trim_leading(" ") |> String.trim_leading("\t") |> then(&if(&1 == s, do: s, else: trim_tabs(&1)))
 end

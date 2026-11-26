@@ -17,7 +17,11 @@ defmodule Polianka.Tools.Worktree.Sweep do
   @doc false
   def sweep(ctx) do
     if ctx[:role] != "manager",
-      do: Util.fail("manager_only", "hub_worktree sweep is the manager's: it lists every repo's trees for one delete card")
+      do:
+        Util.fail(
+          "manager_only",
+          "hub_worktree sweep is the manager's: it lists every repo's trees for one delete card"
+        )
 
     rows = Trees.known_repos(ctx) |> Enum.flat_map(&sweep_scan/1)
     offered = Enum.filter(rows, &(&1.verdict == :offer))
@@ -83,13 +87,33 @@ defmodule Polianka.Tools.Worktree.Sweep do
         true -> :offer
       end
 
-    %{verdict: verdict, kind: :tree, repo: repo, main: main, path: t.path, branch: t.branch, sha: head, owner: sid,
-      name: String.replace_prefix(t.branch, "polianka/wt/", ""), kb: du_kb(t.path)}
+    %{
+      verdict: verdict,
+      kind: :tree,
+      repo: repo,
+      main: main,
+      path: t.path,
+      branch: t.branch,
+      sha: head,
+      owner: sid,
+      name: String.replace_prefix(t.branch, "polianka/wt/", ""),
+      kb: du_kb(t.path)
+    }
   end
 
   defp sweep_branch(repo, main, b) do
-    %{verdict: :offer, kind: :branch, repo: repo, main: main, path: "-", branch: b,
-      sha: git_out(repo, ["rev-parse", "refs/heads/#{b}"]), owner: nil, name: b, kb: 0}
+    %{
+      verdict: :offer,
+      kind: :branch,
+      repo: repo,
+      main: main,
+      path: "-",
+      branch: b,
+      sha: git_out(repo, ["rev-parse", "refs/heads/#{b}"]),
+      owner: nil,
+      name: b,
+      kb: 0
+    }
   end
 
   defp sweep_strays(repo, trees) do
@@ -100,8 +124,20 @@ defmodule Polianka.Tools.Worktree.Sweep do
         names
         |> Enum.map(&Trees.real(Path.join(Trees.wt_dir(repo), &1)))
         |> Enum.filter(&(File.dir?(&1) and not MapSet.member?(known, &1)))
-        |> Enum.map(&%{verdict: :stray, kind: :stray, repo: repo, main: nil, path: &1, branch: nil, sha: nil, owner: nil,
-          name: Path.basename(&1), kb: du_kb(&1)})
+        |> Enum.map(
+          &%{
+            verdict: :stray,
+            kind: :stray,
+            repo: repo,
+            main: nil,
+            path: &1,
+            branch: nil,
+            sha: nil,
+            owner: nil,
+            name: Path.basename(&1),
+            kb: du_kb(&1)
+          }
+        )
 
       _ ->
         []
@@ -115,8 +151,14 @@ defmodule Polianka.Tools.Worktree.Sweep do
   # the delete script is the polianka-elixir checkout's: the known repo with that name
   defp sweep_script(ctx) do
     case Enum.find(Trees.known_repos(ctx), &(Path.basename(&1) == "polianka-elixir")) do
-      nil -> Util.fail("no_checkout", "no polianka-elixir checkout is known here, so the sweep cannot name its delete script")
-      repo -> Path.join(repo, "scripts/sweep-delete.sh")
+      nil ->
+        Util.fail(
+          "no_checkout",
+          "no polianka-elixir checkout is known here, so the sweep cannot name its delete script"
+        )
+
+      repo ->
+        Path.join(repo, "scripts/sweep-delete.sh")
     end
   end
 
@@ -124,7 +166,8 @@ defmodule Polianka.Tools.Worktree.Sweep do
     do: Enum.join([to_string(r.kind), r.repo, r.main, r.path, r.branch, r.sha || "-", r.owner || "-"], "\t") <> "\n"
 
   defp sweep_line(tag, r),
-    do: "  #{tag} #{r.kind} #{r.name} (#{Path.basename(r.repo)}) #{r.kb || 0} KB#{if r.owner, do: ", owner #{r.owner}", else: ""}"
+    do:
+      "  #{tag} #{r.kind} #{r.name} (#{Path.basename(r.repo)}) #{r.kb || 0} KB#{if r.owner, do: ", owner #{r.owner}", else: ""}"
 
   defp git_out(dir, args) do
     case Git.run(dir, args, timeout: 60_000) do

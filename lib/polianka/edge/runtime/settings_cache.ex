@@ -63,8 +63,11 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
         Logger.warning("edge runtime: topic settings cache of #{topic} not written: #{inspect(e, limit: 5)}")
         flush(st, topic)
 
-      {seq, {newest, _}} when is_integer(seq) and newest > seq -> flush(st, topic)
-      _ -> st
+      {seq, {newest, _}} when is_integer(seq) and newest > seq ->
+        flush(st, topic)
+
+      _ ->
+        st
     end
   end
 end

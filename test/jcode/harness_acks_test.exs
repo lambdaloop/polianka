@@ -18,18 +18,28 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert %{req: "send_message", client_msg_id: "c1~1"} = Acks.tag(%{req: "send_message"}, m, @v2)
     assert %{req: "send_message", client_msg_id: "c1~2"} = Acks.tag(%{req: "send_message"}, Acks.resend(@v2, m), @v2)
     assert Acks.resend(@old, %{"cmd_id" => "c1"}) == %{"cmd_id" => "c1"}
-    assert %{"cmd_id" => "c1", "state" => "delivered"} = Acks.result(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1~1"})
+
+    assert %{"cmd_id" => "c1", "state" => "delivered"} =
+             Acks.result(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1~1"})
+
     d = Map.put(@v2, :inflight, [m, %{"cmd_id" => "c2"}])
     assert [%{"cmd_id" => "c2"}] = Acks.settle(d, %{"ev" => "message_injected", "client_msg_id" => "c1~1"}).inflight
   end
 
   test "frames map to command.result states" do
     acc = Acks.result(@v2, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "steer"})
-    assert %{"ev" => "command.result", "cmd_id" => "c1", "state" => "accepted", "reason" => "steer", "node" => "s1"} = acc
-    assert %{"state" => "delivered", "turn_id" => "t1"} = Acks.result(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1", "turn_id" => "t1"})
+
+    assert %{"ev" => "command.result", "cmd_id" => "c1", "state" => "accepted", "reason" => "steer", "node" => "s1"} =
+             acc
+
+    assert %{"state" => "delivered", "turn_id" => "t1"} =
+             Acks.result(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1", "turn_id" => "t1"})
+
     assert %{"state" => "failed", "reason" => "session_closed", "retryable" => true} =
              Acks.result(@v2, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "session_closed"})
-    assert %{"retryable" => false} = Acks.result(@v2, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "cancelled"})
+
+    assert %{"retryable" => false} =
+             Acks.result(@v2, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "cancelled"})
   end
 
   test "duplicate accepted, no id and legacy branch give nothing" do
@@ -41,23 +51,39 @@ defmodule Polianka.Jcode.HarnessAcksTest do
   test "wake_ack is sent when the wake's own message (client_msg_id wake:<id>) was injected or is a duplicate" do
     inj = %{"ev" => "message_injected", "client_msg_id" => "wake:w1"}
     assert Acks.wake_frame(@v2, inj) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
-    assert Acks.wake_frame(@v2, %{"ev" => "message_accepted", "client_msg_id" => "wake:w1", "duplicate" => true}) |> is_map()
+
+    assert Acks.wake_frame(@v2, %{"ev" => "message_accepted", "client_msg_id" => "wake:w1", "duplicate" => true})
+           |> is_map()
+
     assert Acks.wake_frame(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1"}) == nil
     assert Acks.wake_frame(@old, inj) == nil
   end
 
   test "injected is terminal: accepted in any order never moves the bubble back from delivered" do
     cr = fn s, r, ts ->
-      %{"id" => "e#{ts}", "topic" => "t", "seq" => 1, "type" => "command.result", "class" => "control", "origin" => "edge",
-        "ts" => "2026-11-25T00:00:0#{ts}Z", "payload" => %{"cmd_id" => "c1", "state" => s, "reason" => r, "node" => "s1"}}
+      %{
+        "id" => "e#{ts}",
+        "topic" => "t",
+        "seq" => 1,
+        "type" => "command.result",
+        "class" => "control",
+        "origin" => "edge",
+        "ts" => "2026-11-25T00:00:0#{ts}Z",
+        "payload" => %{"cmd_id" => "c1", "state" => s, "reason" => r, "node" => "s1"}
+      }
     end
+
     fold = fn evs -> Enum.reduce(evs, Projection.new(), &Projection.apply(&2, &1)) end
     acc = cr.("accepted", "steer", 1)
     del = cr.("delivered", nil, 2)
     assert [%{"state" => "queued", "reason" => "steer"}] = Projection.rows(fold.([acc]), "message_status")
+
     for evs <- [[acc, del], [del, acc], [acc, del, acc]],
-        do: assert [%{"state" => "delivered"}] = Projection.rows(fold.(evs), "message_status")
+        do: assert([%{"state" => "delivered"}] = Projection.rows(fold.(evs), "message_status"))
+
     fail = cr.("failed", "session_closed", 3)
-    assert [%{"state" => "failed", "reason" => "session_closed"}] = Projection.rows(fold.([acc, fail]), "message_status")
+
+    assert [%{"state" => "failed", "reason" => "session_closed"}] =
+             Projection.rows(fold.([acc, fail]), "message_status")
   end
 end

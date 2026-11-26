@@ -16,15 +16,23 @@ defmodule Polianka.GuardGoldenTest do
 
   defp fs do
     exists = MapSet.new(@files ++ @dirs)
-    %{realpath: fn p ->
-      Enum.find_value(@links, fn {l, t} -> if p == l or String.starts_with?(p, l <> "/"), do: t <> String.replace_prefix(p, l, "") end) ||
-        if(MapSet.member?(exists, p), do: p)
-    end}
+
+    %{
+      realpath: fn p ->
+        Enum.find_value(@links, fn {l, t} ->
+          if p == l or String.starts_with?(p, l <> "/"), do: t <> String.replace_prefix(p, l, "")
+        end) ||
+          if(MapSet.member?(exists, p), do: p)
+      end
+    }
   end
 
   defp pol(access, layout \\ %{}),
-    do: Policy.from_access(Map.merge(%{write: [], data_write: [], commit: false, network: "on", jobs: false}, access),
-                           Map.merge(%{repo: @repo, home: "/home/u", tmp: "/tmp", mounts: ["/nrs"], scratch: ["dev/scratch/**"]}, layout))
+    do:
+      Policy.from_access(
+        Map.merge(%{write: [], data_write: [], commit: false, network: "on", jobs: false}, access),
+        Map.merge(%{repo: @repo, home: "/home/u", tmp: "/tmp", mounts: ["/nrs"], scratch: ["dev/scratch/**"]}, layout)
+      )
 
   @research %{}
   @b %{write: ["src/x.py", "notebooks/**"], commit: true, network: "hub-only", data_write: ["/data/out/**"]}
@@ -61,10 +69,15 @@ defmodule Polianka.GuardGoldenTest do
   test "a wider spec allows exactly its globs" do
     assert {:check_tracked, "/repo/src/x.py"} = wr("src/x.py", @b, "edit")
     assert allowed?(wr("notebooks/a/b.ipynb", @b))
-    assert reason!(wr("src/y.py", @b, "edit")) =~ "outside your access (write: src/x.py, notebooks/** · network: hub-only"
+
+    assert reason!(wr("src/y.py", @b, "edit")) =~
+             "outside your access (write: src/x.py, notebooks/** · network: hub-only"
+
     assert wr("/data/out/run1/x.csv", @b) == :allow
     assert reason!(wr("/data/other.csv", @b)) =~ "outside your access"
-    assert reason!(wr("/data2/x.csv", %{data_write: ["/data/**"]})) =~ "outside your access", "/data2 is not inside /data"
+
+    assert reason!(wr("/data2/x.csv", %{data_write: ["/data/**"]})) =~ "outside your access",
+           "/data2 is not inside /data"
   end
 
   test "whole checkout: never .git internals, skills or .pi" do
@@ -104,7 +117,9 @@ defmodule Polianka.GuardGoldenTest do
   test "data writes: granted dirs only, by path segments" do
     assert reason!(wr("/nrs/data/converted/a.mp4", @research)) =~ ~s(data_write:["/nrs/data/converted/**"])
     assert wr("/nrs/data/converted/a.mp4", %{data_write: ["/nrs/data/converted/**"]}) == :allow
-    assert wr("/nrs/data/converted/a.mp4", %{data_write: ["/nrs/data/converted"]}) == :allow, "a bare dir means everything under it"
+
+    assert wr("/nrs/data/converted/a.mp4", %{data_write: ["/nrs/data/converted"]}) == :allow,
+           "a bare dir means everything under it"
   end
 
   test "home and relative paths expand before the check; a missing path blocks" do

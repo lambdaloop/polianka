@@ -42,8 +42,13 @@ defmodule Polianka.Flags do
   @doc "Turn `flag` on or off for `topic` and record it. `:ok` or `{:error, reason}`."
   @spec set(atom, String.t(), boolean, atom | pid) :: :ok | {:error, term}
   def set(flag, topic, on, store \\ @store) when is_atom(flag) and is_binary(topic) and is_boolean(on) do
-    ev = %{"type" => "flag.changed", "class" => "behavior", "origin" => "core", "ts" => DateTime.to_iso8601(DateTime.utc_now()),
-           "payload" => %{"flag" => Atom.to_string(flag), "topic" => topic, "on" => on}}
+    ev = %{
+      "type" => "flag.changed",
+      "class" => "behavior",
+      "origin" => "core",
+      "ts" => DateTime.to_iso8601(DateTime.utc_now()),
+      "payload" => %{"flag" => Atom.to_string(flag), "topic" => topic, "on" => on}
+    }
 
     with {:ok, _} <- EventStore.append(store, @topic, [ev]) do
       put(flag, topic, on)
@@ -64,7 +69,8 @@ defmodule Polianka.Flags do
     # the stream callback runs in this process, in event order: later events win in `drain/2`
     res =
       EventStore.Reader.stream(store, @topic, fn
-        %{"type" => "flag.changed", "payload" => %{"flag" => f, "topic" => t, "on" => on}} when is_binary(f) and is_binary(t) ->
+        %{"type" => "flag.changed", "payload" => %{"flag" => f, "topic" => t, "on" => on}}
+        when is_binary(f) and is_binary(t) ->
           send(parent, {ref, f, t, on})
 
         _ ->
@@ -81,7 +87,14 @@ defmodule Polianka.Flags do
   def all do
     for {flag, meta} <- @flags do
       %{topics: topics} = term(flag)
-      %{flag: flag, default: meta.default, topics: Enum.sort(topics), owner_step: meta.owner_step, remove_by: meta.remove_by}
+
+      %{
+        flag: flag,
+        default: meta.default,
+        topics: Enum.sort(topics),
+        owner_step: meta.owner_step,
+        remove_by: meta.remove_by
+      }
     end
     |> Enum.sort_by(& &1.flag)
   end

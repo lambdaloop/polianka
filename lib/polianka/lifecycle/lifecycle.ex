@@ -33,7 +33,11 @@ defmodule Polianka.Lifecycle do
     {:ok, acc} = collect(store, topic, match)
     bytes = Enum.map_join(Enum.reverse(acc), &(JSON.encode!(&1) <> "\n"))
 
-    case Polianka.Blobs.put(bytes, store: store, mime: Keyword.get(opts, :mime, "application/x-ndjson"), origin: "lifecycle") do
+    case Polianka.Blobs.put(bytes,
+           store: store,
+           mime: Keyword.get(opts, :mime, "application/x-ndjson"),
+           origin: "lifecycle"
+         ) do
       {:ok, sha} -> {:ok, sha, length(acc)}
       e -> e
     end
@@ -96,7 +100,8 @@ defmodule Polianka.Lifecycle do
     blobs_dir = Keyword.fetch!(opts, :blobs_dir)
 
     with_db(db_path, fn db ->
-      topics = Keyword.get_lazy(opts, :topics, fn -> Enum.map(all!(db, "SELECT DISTINCT topic FROM events", []), &hd/1) end)
+      topics =
+        Keyword.get_lazy(opts, :topics, fn -> Enum.map(all!(db, "SELECT DISTINCT topic FROM events", []), &hd/1) end)
 
       res =
         for topic <- topics,
@@ -150,7 +155,10 @@ defmodule Polianka.Lifecycle do
   def archive_topic(db_path, topic, out_dir, opts \\ []) do
     with_db(db_path, fn db ->
       cols = Enum.join(Sql.event_cols(), ", ")
-      events = all!(db, "SELECT #{cols} FROM events WHERE topic = ?1 ORDER BY seq", [topic]) |> Enum.map(&Reader.decode/1)
+
+      events =
+        all!(db, "SELECT #{cols} FROM events WHERE topic = ?1 ORDER BY seq", [topic]) |> Enum.map(&Reader.decode/1)
+
       bytes = Enum.map_join(events, &(JSON.encode!(&1) <> "\n"))
       sha = Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
       File.mkdir_p!(out_dir)

@@ -138,7 +138,13 @@ defmodule Polianka.EventStore.Segments do
   end
 
   defp info(kind, date, m, i, name),
-    do: %{kind: kind, date: date, first: String.to_integer(Enum.at(m, i)), last: String.to_integer(Enum.at(m, i + 1)), path: Path.basename(name)}
+    do: %{
+      kind: kind,
+      date: date,
+      first: String.to_integer(Enum.at(m, i)),
+      last: String.to_integer(Enum.at(m, i + 1)),
+      path: Path.basename(name)
+    }
 
   @doc "Segment files in `dir`, ordered by first rowid (a larger file first when ranges start together)."
   def files(dir) do
@@ -169,8 +175,12 @@ defmodule Polianka.EventStore.Segments do
     upto = opts[:upto] || (first_seg && first_seg - 1)
 
     cond do
-      upto == nil -> {:error, :no_segments}
-      upto <= base_last -> {:ok, %{files: 0, rows: 0, upto: base_last}}
+      upto == nil ->
+        {:error, :no_segments}
+
+      upto <= base_last ->
+        {:ok, %{files: 0, rows: 0, upto: base_last}}
+
       true ->
         start = %{files: 0, rows: 0, upto: base_last}
         export_base_loop(read, dir, base_last, upto, opts[:rows] || @base_rows, start)
@@ -180,7 +190,8 @@ defmodule Polianka.EventStore.Segments do
   defp export_base_loop(_read, _dir, last, upto, _n, acc) when last >= upto, do: {:ok, acc}
 
   defp export_base_loop(read, dir, last, upto, n, acc) do
-    sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid LIMIT ?3"
+    sql =
+      "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid LIMIT ?3"
 
     case read.(sql, [last, upto, n]) do
       {:ok, []} ->
@@ -189,7 +200,11 @@ defmodule Polianka.EventStore.Segments do
       {:ok, rows} ->
         case write(dir, rows, fn f, l -> "base-#{pad(f)}-#{pad(l)}.jsonl.zst" end) do
           {:ok, new_last, _file} ->
-            export_base_loop(read, dir, new_last, upto, n, %{files: acc.files + 1, rows: acc.rows + length(rows), upto: new_last})
+            export_base_loop(read, dir, new_last, upto, n, %{
+              files: acc.files + 1,
+              rows: acc.rows + length(rows),
+              upto: new_last
+            })
 
           e ->
             e
@@ -222,8 +237,14 @@ defmodule Polianka.EventStore.Segments do
     # overlapping files (a day file beside leftover minute files) are counted once by rowid
     covered = covered_rows(dir, infos)
     uncovered = below - covered
-    %{ok: mismatched == [] and uncovered == 0, files: length(infos), rows: rows, uncovered: uncovered,
-      mismatched: Enum.reverse(mismatched)}
+
+    %{
+      ok: mismatched == [] and uncovered == 0,
+      files: length(infos),
+      rows: rows,
+      uncovered: uncovered,
+      mismatched: Enum.reverse(mismatched)
+    }
   end
 
   defp covered_rows(dir, infos) do

@@ -10,7 +10,10 @@ defmodule Polianka.Root.Server.Infos do
   alias Polianka.Root.Server.State
 
   def handle({:late_done, ids}, st), do: on_late_done(ids, st)
-  def handle({:late_deliver, sid, text}, st), do: {:noreply, Outbox.deliver_async(st, {:late, sid}, sid, text, "follow_up")}
+
+  def handle({:late_deliver, sid, text}, st),
+    do: {:noreply, Outbox.deliver_async(st, {:late, sid}, sid, text, "follow_up")}
+
   def handle(:flush, st), do: on_flush(st)
   def handle(:sweep, st), do: {:noreply, Timed.call(:sweep, fn -> Sweeps.sweep(st) end)}
   def handle({ref, res}, st) when is_reference(ref) and is_map_key(st.tasks, ref), do: on_task_done(ref, res, st)
@@ -20,7 +23,10 @@ defmodule Polianka.Root.Server.Infos do
   def handle(:resubscribe, st), do: {:noreply, Outbox.subscribe(st)}
   def handle({:session_event, sid, %{"ev" => "turn_done"} = ev}, %State{root_sid: sid} = st), do: on_turn_done(ev, st)
   def handle({:session_event, sid, %{"ev" => "turn_failed"}}, %State{root_sid: sid} = st), do: on_turn_failed(st)
-  def handle({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st), do: on_session_errored(st)
+
+  def handle({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st),
+    do: on_session_errored(st)
+
   def handle({:appended, topic, evs}, %State{topic: topic} = st), do: on_appended(evs, st)
   def handle({:appended, _, _}, st), do: {:noreply, st}
   # a timer armed before jcode → pi export was removed
@@ -35,7 +41,7 @@ defmodule Polianka.Root.Server.Infos do
   def handle(_m, st), do: {:noreply, st}
 
   def on_late_done(ids, st),
-    do: {:noreply, Map.put(st, :late_done, Enum.into(ids, (Map.get(st, :late_done) || MapSet.new())))}
+    do: {:noreply, Map.put(st, :late_done, Enum.into(ids, Map.get(st, :late_done) || MapSet.new()))}
 
   def on_flush(st) do
     {_, st} = Outbox.do_flush(%{st | flush_t: nil}, false)
@@ -55,7 +61,10 @@ defmodule Polianka.Root.Server.Infos do
   def on_sub_down(reason, st) do
     # D3: what the session accepted is in its persisted queue (or already in jcode's history); sending it
     # again made the manager see each batch twice. It stays in flight until a turn settles it.
-    Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); accepted messages stay with its saved queue")
+    Logger.warning(
+      "root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); accepted messages stay with its saved queue"
+    )
+
     Process.send_after(self(), :resubscribe, st.o[:retry_ms] || Polianka.Config.get(:root_retry_ms))
     {:noreply, %{st | sub: nil, sub_ref: nil} |> Outbox.retry()}
   end
@@ -88,9 +97,14 @@ defmodule Polianka.Root.Server.Infos do
     st = Outbox.arm(st)
     seq = st.seq
     me = self()
+
     case st.o[:idle] do
-      nil -> {:noreply, Outbox.confirm_accepted(st, seq)}
-      f -> run_task(fn -> send(me, {:idle_at, seq, safe(fn -> cb(f, []) end) == true}) end); {:noreply, st}
+      nil ->
+        {:noreply, Outbox.confirm_accepted(st, seq)}
+
+      f ->
+        run_task(fn -> send(me, {:idle_at, seq, safe(fn -> cb(f, []) end) == true}) end)
+        {:noreply, st}
     end
   end
 
@@ -99,7 +113,9 @@ defmodule Polianka.Root.Server.Infos do
   # anything else starts, or when the manager settles. Re-sending at once doubled the manager's
   # turns and, on a persistent error, looped every retry_ms past the auto-resume backoff.
   def on_turn_failed(st),
-    do: {:noreply, st |> Outbox.unsend_accepted() |> Outbox.mark_failed_in_flight() |> Outbox.hold() |> save() |> Outbox.arm()}
+    do:
+      {:noreply,
+       st |> Outbox.unsend_accepted() |> Outbox.mark_failed_in_flight() |> Outbox.hold() |> save() |> Outbox.arm()}
 
   def on_session_errored(st),
     do: {:noreply, st |> Outbox.unsend_accepted() |> Outbox.retry()}

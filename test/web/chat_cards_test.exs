@@ -9,13 +9,26 @@ defmodule PoliankaWeb.ChatCardsTest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubActions do
-    def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:cc_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c1"})
+    def answer_ask(id, ans, opts),
+      do:
+        (
+          send(:persistent_term.get(:cc_test_pid), {:act, :answer, id, ans, opts})
+          {:ok, "c1"}
+        )
   end
 
   setup_all do
     Fixtures.start_core()
-    Application.put_env(:polianka, PoliankaWeb.Endpoint,
-      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+
+    Application.put_env(
+      :polianka,
+      PoliankaWeb.Endpoint,
+      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+        secret_key_base: String.duplicate("k", 64),
+        server: false
+      )
+    )
+
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.delete_env(:polianka, :test_web_read)
     Application.put_env(:polianka, :test_web_actions, StubActions)
@@ -32,12 +45,31 @@ defmodule PoliankaWeb.ChatCardsTest do
     gone = "a_gone#{u}"
 
     evs = [
-      Fixtures.ev(ids.child, "ask.created", %{"id" => start, "node" => ids.child, "takeaway" => "Start reviewer", "irreversible_class" => "access",
-        "access" => %{"op" => "start"}, "kind" => "start", "status" => "open",
-        "options" => [%{"id" => "start", "label" => "Start"}, %{"id" => "cancel", "label" => "Cancel"}]}),
-      Fixtures.ev(ids.child, "ask.created", %{"id" => done, "node" => ids.child, "takeaway" => "Write to /data", "irreversible_class" => "access", "status" => "open",
-        "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "deny", "label" => "Deny"}]}),
-      Fixtures.ev(ids.child, "ask.created", %{"id" => gone, "node" => ids.child, "takeaway" => "Old question", "status" => "open", "options" => ["x"]})
+      Fixtures.ev(ids.child, "ask.created", %{
+        "id" => start,
+        "node" => ids.child,
+        "takeaway" => "Start reviewer",
+        "irreversible_class" => "access",
+        "access" => %{"op" => "start"},
+        "kind" => "start",
+        "status" => "open",
+        "options" => [%{"id" => "start", "label" => "Start"}, %{"id" => "cancel", "label" => "Cancel"}]
+      }),
+      Fixtures.ev(ids.child, "ask.created", %{
+        "id" => done,
+        "node" => ids.child,
+        "takeaway" => "Write to /data",
+        "irreversible_class" => "access",
+        "status" => "open",
+        "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "deny", "label" => "Deny"}]
+      }),
+      Fixtures.ev(ids.child, "ask.created", %{
+        "id" => gone,
+        "node" => ids.child,
+        "takeaway" => "Old question",
+        "status" => "open",
+        "options" => ["x"]
+      })
     ]
 
     {:ok, _} = Polianka.EventStore.append(Fixtures.store(), ids.topic, evs, 5_000)
@@ -50,8 +82,16 @@ defmodule PoliankaWeb.ChatCardsTest do
       %{"id" => "a1", "node" => "c1", "status" => "open", "created_at" => "2"},
       %{"id" => "a2", "node" => "c2", "status" => "open", "created_at" => "1"},
       %{"id" => "a1", "node" => "c1", "status" => "open", "created_at" => "2"},
-      %{"id" => "a3", "node" => "c1", "status" => "answered", "answer" => "allow", "closed_at" => "5",
-        "irreversible_class" => "access", "takeaway" => "T", "options" => [%{"id" => "allow", "label" => "Allow"}]},
+      %{
+        "id" => "a3",
+        "node" => "c1",
+        "status" => "answered",
+        "answer" => "allow",
+        "closed_at" => "5",
+        "irreversible_class" => "access",
+        "takeaway" => "T",
+        "options" => [%{"id" => "allow", "label" => "Allow"}]
+      },
       %{"id" => "a4", "node" => "c2", "status" => "cancelled", "closed_at" => "6", "kind" => "start", "takeaway" => "S"}
     ]
 
@@ -92,9 +132,17 @@ defmodule PoliankaWeb.ChatCardsTest do
   end
 
   test "decided outcome renders as one muted line" do
-    html = render_component(&Components.ask_outcome/1,
-      a: %{"id" => "a9", "status" => "answered", "answer" => ~s({"choice":"deny"}), "irreversible_class" => "access",
-           "takeaway" => "Write to /data", "options" => [%{"id" => "deny", "label" => "Deny"}]})
+    html =
+      render_component(&Components.ask_outcome/1,
+        a: %{
+          "id" => "a9",
+          "status" => "answered",
+          "answer" => ~s({"choice":"deny"}),
+          "irreversible_class" => "access",
+          "takeaway" => "Write to /data",
+          "options" => [%{"id" => "deny", "label" => "Deny"}]
+        }
+      )
 
     assert html =~ ~s(id="askd-a9")
     assert html =~ "muted"
@@ -137,8 +185,12 @@ defmodule PoliankaWeb.ChatCardsTest do
     e = fn id, ts -> %{"entry_id" => id, "ts" => ts, "kind" => "assistant"} end
     card = fn id, ts, st -> %{kind: "card", entry_id: id, ts: ts, _card: :ask, row: %{"status" => st}, from: "x"} end
     entries = [e.("e1", "2026-11-21T10:00:00Z"), e.("e2", "2026-11-21T12:00:00Z")]
-    cards = [card.("old-done", "2026-11-21T09:00:00Z", "answered"), card.("old-open", "2026-11-21T08:00:00Z", "open"),
-             card.("mid", "2026-11-21T11:00:00Z", "answered")]
+
+    cards = [
+      card.("old-done", "2026-11-21T09:00:00Z", "answered"),
+      card.("old-open", "2026-11-21T08:00:00Z", "open"),
+      card.("mid", "2026-11-21T11:00:00Z", "answered")
+    ]
 
     ids = fn l -> Enum.map(l, &(&1[:entry_id] || &1["entry_id"])) end
     assert ids.(Timeline.merge(entries, cards, complete: false, open_last: true)) == ["e1", "mid", "e2", "old-open"]

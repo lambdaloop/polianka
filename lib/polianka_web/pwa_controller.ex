@@ -19,7 +19,10 @@ defmodule PoliankaWeb.PwaController do
 
   @doc "Changes with any shell file, so a deploy installs a new worker and drops the old caches."
   def version do
-    :crypto.hash(:md5, Enum.join(shell(), "\n") <> PoliankaWeb.Assets.vsn("sw.js") <> PoliankaWeb.Assets.vsn("offline.html"))
+    :crypto.hash(
+      :md5,
+      Enum.join(shell(), "\n") <> PoliankaWeb.Assets.vsn("sw.js") <> PoliankaWeb.Assets.vsn("offline.html")
+    )
     |> Base.encode16(case: :lower)
     |> binary_part(0, 12)
   end
@@ -27,8 +30,11 @@ defmodule PoliankaWeb.PwaController do
   def sw(conn, _params) do
     body =
       case File.read(Path.join(PoliankaWeb.Assets.static_dir(), "sw.js")) do
-        {:ok, js} -> js |> String.replace("__VERSION__", version()) |> String.replace("__SHELL__", JSON.encode!(shell()))
-        _ -> ""
+        {:ok, js} ->
+          js |> String.replace("__VERSION__", version()) |> String.replace("__SHELL__", JSON.encode!(shell()))
+
+        _ ->
+          ""
       end
 
     conn
@@ -43,8 +49,11 @@ defmodule PoliankaWeb.PwaController do
 
   defp file(conn, name, type) do
     case File.read(Path.join(PoliankaWeb.Assets.static_dir(), name)) do
-      {:ok, bin} -> conn |> put_resp_content_type(type) |> put_resp_header("cache-control", "no-cache") |> send_resp(200, bin)
-      _ -> send_resp(conn, 404, "")
+      {:ok, bin} ->
+        conn |> put_resp_content_type(type) |> put_resp_header("cache-control", "no-cache") |> send_resp(200, bin)
+
+      _ ->
+        send_resp(conn, 404, "")
     end
   end
 end

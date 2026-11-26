@@ -143,9 +143,18 @@ defmodule Polianka.Actions.Decl do
 
     Map.merge(
       %{
-        name: name, run: run, args: args, health: health, previous: previous, rollback: rollback,
-        approve: approve, restart_hosts: restart_hosts, restart_root: rm["restart_root"] == true,
-        modes: Enum.uniq(modes), cwd: cwd, summary: summary
+        name: name,
+        run: run,
+        args: args,
+        health: health,
+        previous: previous,
+        rollback: rollback,
+        approve: approve,
+        restart_hosts: restart_hosts,
+        restart_root: rm["restart_root"] == true,
+        modes: Enum.uniq(modes),
+        cwd: cwd,
+        summary: summary
       },
       limits(rm)
     )
@@ -229,9 +238,15 @@ defmodule Polianka.Actions.Decl do
       toks ->
         Enum.find_value(toks, {:ok, toks}, fn tok ->
           cond do
-            Regex.match?(~r/['"`\\]/, tok) -> {:error, "#{JSON.encode!(tok)}: quotes and backslashes are not supported (no shell: one token is one argument)"}
-            Regex.match?(@ctl_re, tok) -> {:error, "control characters"}
-            true -> nil
+            Regex.match?(~r/['"`\\]/, tok) ->
+              {:error,
+               "#{JSON.encode!(tok)}: quotes and backslashes are not supported (no shell: one token is one argument)"}
+
+            Regex.match?(@ctl_re, tok) ->
+              {:error, "control characters"}
+
+            true ->
+              nil
           end
         end)
     end
@@ -250,12 +265,18 @@ defmodule Polianka.Actions.Decl do
     |> Enum.with_index()
     |> Enum.each(fn {tok, i} ->
       ph = for [_, n] <- Regex.scan(@ph_re, tok), do: n
-      if Regex.match?(~r/[{}]/, Regex.replace(@ph_re, tok, "")), do: bad("#{label}: #{JSON.encode!(tok)}: unbalanced braces")
+
+      if Regex.match?(~r/[{}]/, Regex.replace(@ph_re, tok, "")),
+        do: bad("#{label}: #{JSON.encode!(tok)}: unbalanced braces")
+
       if i == 0 and ph != [], do: bad("#{label}: the command itself (first word) cannot contain a placeholder")
 
       for n <- ph, n not in names and n not in extra do
         also = if extra == [], do: "", else: "; also " <> Enum.map_join(extra, ", ", &"{#{&1}}")
-        bad("#{label}: unknown placeholder {#{n}} (declared args: #{if names == [], do: "none", else: Enum.join(names, ", ")}#{also})")
+
+        bad(
+          "#{label}: unknown placeholder {#{n}} (declared args: #{if names == [], do: "none", else: Enum.join(names, ", ")}#{also})"
+        )
       end
     end)
 
@@ -295,7 +316,9 @@ defmodule Polianka.Actions.Decl do
   defp spec_pattern(spec, r, name) do
     if Map.has_key?(r, "pattern") do
       p = r["pattern"]
-      if not is_binary(p) or p == "" or String.length(p) > 300, do: bad("args.#{name}.pattern: a regular expression (≤ 300 chars)")
+
+      if not is_binary(p) or p == "" or String.length(p) > 300,
+        do: bad("args.#{name}.pattern: a regular expression (≤ 300 chars)")
 
       case Regex.compile("^(?:#{p})$", "u") do
         {:ok, _} -> Map.put(spec, "pattern", p)
@@ -317,7 +340,9 @@ defmodule Polianka.Actions.Decl do
           end
         end)
 
-      unless Map.has_key?(spec, "min") and Map.has_key?(spec, "max"), do: bad("args.#{name}: an int argument needs min and max")
+      unless Map.has_key?(spec, "min") and Map.has_key?(spec, "max"),
+        do: bad("args.#{name}: an int argument needs min and max")
+
       spec
     else
       if Map.has_key?(r, "min") or Map.has_key?(r, "max"), do: bad(~s(args.#{name}: min/max are for type:"int"))
@@ -334,7 +359,11 @@ defmodule Polianka.Actions.Decl do
   end
 
   defp spec_description(spec, r),
-    do: if(Map.has_key?(r, "description"), do: Map.put(spec, "description", String.slice(to_string(r["description"]), 0, 120)), else: spec)
+    do:
+      if(Map.has_key?(r, "description"),
+        do: Map.put(spec, "description", String.slice(to_string(r["description"]), 0, 120)),
+        else: spec
+      )
 
   defp spec_default(spec, r, name) do
     if Map.has_key?(r, "default") do
@@ -370,7 +399,9 @@ defmodule Polianka.Actions.Decl do
           :ok
         else
           _ ->
-            if Regex.match?(~r/^-?\d+$/, v), do: {:error, "an integer from #{spec["min"]} to #{spec["max"]}"}, else: {:error, "an integer"}
+            if Regex.match?(~r/^-?\d+$/, v),
+              do: {:error, "an integer from #{spec["min"]} to #{spec["max"]}"},
+              else: {:error, "an integer"}
         end
 
       v == "" ->
@@ -383,7 +414,9 @@ defmodule Polianka.Actions.Decl do
         if v in spec["enum"], do: :ok, else: {:error, "one of #{Enum.join(spec["enum"], ", ")}"}
 
       spec["pattern"] ->
-        if Regex.match?(Regex.compile!("^(?:#{spec["pattern"]})$", "u"), v), do: :ok, else: {:error, "must match #{spec["pattern"]}"}
+        if Regex.match?(Regex.compile!("^(?:#{spec["pattern"]})$", "u"), v),
+          do: :ok,
+          else: {:error, "must match #{spec["pattern"]}"}
 
       true ->
         :ok
@@ -402,8 +435,10 @@ defmodule Polianka.Actions.Decl do
       declared = Enum.map(decl.args, &elem(&1, 0))
 
       unknown =
-        for k <- Map.keys(given), k not in declared,
-            do: "args.#{k}: not an argument of #{decl.name} (declared: #{if declared == [], do: "none", else: Enum.join(declared, ", ")})"
+        for k <- Map.keys(given),
+            k not in declared,
+            do:
+              "args.#{k}: not an argument of #{decl.name} (declared: #{if declared == [], do: "none", else: Enum.join(declared, ", ")})"
 
       {errs, vals} =
         Enum.reduce(decl.args, {[], %{}}, fn {n, spec}, acc -> check_arg(acc, n, spec, given[n]) end)
@@ -454,7 +489,8 @@ defmodule Polianka.Actions.Decl do
   def mode_allowed?(decl, mode), do: is_binary(mode) and mode in decl.modes
 
   @doc "Card/post title: declared `summary` template, else the values in declared order."
-  def summary_of(%{summary: s}, values) when is_binary(s), do: Regex.replace(@ph_re, s, fn _, n -> Map.get(values, n, "") end)
+  def summary_of(%{summary: s}, values) when is_binary(s),
+    do: Regex.replace(@ph_re, s, fn _, n -> Map.get(values, n, "") end)
 
   def summary_of(d, values) do
     case for({n, _} <- d.args, Map.has_key?(values, n), do: values[n]) do
@@ -467,7 +503,12 @@ defmodule Polianka.Actions.Decl do
   def stable(%__MODULE__.Obj{} = o), do: stable(plain(o))
 
   def stable(m) when is_map(m) do
-    body = m |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort() |> Enum.map_join(",", fn {k, v} -> JSON.encode!(k) <> ":" <> stable(v) end)
+    body =
+      m
+      |> Enum.map(fn {k, v} -> {to_string(k), v} end)
+      |> Enum.sort()
+      |> Enum.map_join(",", fn {k, v} -> JSON.encode!(k) <> ":" <> stable(v) end)
+
     "{" <> body <> "}"
   end
 
@@ -499,7 +540,13 @@ defmodule Polianka.Actions.Decl do
   end
 
   defp num(n) when is_number(n), do: n
-  defp num(s), do: (case Float.parse(to_string(s)) do {f, _} -> f; _ -> 0 end)
+
+  defp num(s),
+    do:
+      (case Float.parse(to_string(s)) do
+         {f, _} -> f
+         _ -> 0
+       end)
 
   @doc "Prompt lines for a session's mode."
   def prompt_lines(actions, mode) do
@@ -508,7 +555,12 @@ defmodule Polianka.Actions.Decl do
     |> Enum.filter(&mode_allowed?(&1, mode))
     |> Enum.map(fn d ->
       bits =
-        ["approve: " <> %{"ask" => "Lili taps a card", "grant" => "standing grant or card", "auto" => "none (runs at once)"}[d.approve]] ++
+        [
+          "approve: " <>
+            %{"ask" => "Lili taps a card", "grant" => "standing grant or card", "auto" => "none (runs at once)"}[
+              d.approve
+            ]
+        ] ++
           if(d.health, do: ["health-checked"], else: []) ++ if(d.rollback, do: ["auto-rollback"], else: [])
 
       args = Enum.map_join(d.args, ", ", fn {n, s} -> arg_hint(n, s) end)
@@ -517,11 +569,12 @@ defmodule Polianka.Actions.Decl do
   end
 
   defp arg_hint(n, s) do
-    shape = cond do
-      s["enum"] -> Enum.join(s["enum"], "|")
-      s["type"] == "int" -> "int #{s["min"]}..#{s["max"]}"
-      true -> s["pattern"]
-    end
+    shape =
+      cond do
+        s["enum"] -> Enum.join(s["enum"], "|")
+        s["type"] == "int" -> "int #{s["min"]}..#{s["max"]}"
+        true -> s["pattern"]
+      end
 
     "#{n}=#{shape}#{if Map.has_key?(s, "default"), do: " (default #{s["default"]})"}"
   end

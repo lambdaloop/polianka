@@ -71,7 +71,8 @@ defmodule Polianka.Commands.Queue do
   end
 
   @doc false
-  def cell_spec(topic), do: Supervisor.child_spec({__MODULE__, {topic, :cell}}, id: {:cmd_queue, topic}, restart: :permanent)
+  def cell_spec(topic),
+    do: Supervisor.child_spec({__MODULE__, {topic, :cell}}, id: {:cmd_queue, topic}, restart: :permanent)
 
   @vsn 3
 
@@ -107,7 +108,12 @@ defmodule Polianka.Commands.Queue do
 
   @impl true
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
-  def handle_call(:snapshot, _from, st), do: {:reply, Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error, :held])) ++ Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
+
+  def handle_call(:snapshot, _from, st),
+    do:
+      {:reply,
+       Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error, :held])) ++
+         Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
 
   @impl true
   def handle_info(:sweep, st) do
@@ -134,10 +140,13 @@ defmodule Polianka.Commands.Queue do
     {:noreply, finished(st, ref, outcome)}
   end
 
-  def handle_info({:DOWN, ref, :process, _, why}, st), do: {:noreply, finished(st, ref, {:error, "native_crash: " <> Exception.format_exit(why)})}
+  def handle_info({:DOWN, ref, :process, _, why}, st),
+    do: {:noreply, finished(st, ref, {:error, "native_crash: " <> Exception.format_exit(why)})}
+
   def handle_info(_, st), do: {:noreply, st}
 
-  defp known?(st, id), do: Enum.any?(st.items, &(id in Held.ids(&1))) or Enum.any?(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
+  defp known?(st, id),
+    do: Enum.any?(st.items, &(id in Held.ids(&1))) or Enum.any?(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
 
   # a restarted topic server hands over the ids it still has open: the answer now goes to the new server
   defp retarget(st, %{id: id, reply_to: to}) do
@@ -145,7 +154,9 @@ defmodule Polianka.Commands.Queue do
     %{st | items: Enum.map(st.items, move), running: Map.new(st.running, fn {n, {r, i}} -> {n, {r, move.(i)}} end)}
   end
 
-  defp fresh(item), do: Map.merge(item, %{attempts: 0, next_at: now(), born: now(), last_error: nil, age_ms: age(item.cmd["created_at"])})
+  defp fresh(item),
+    do:
+      Map.merge(item, %{attempts: 0, next_at: now(), born: now(), last_error: nil, age_ms: age(item.cmd["created_at"])})
 
   defp age(iso) when is_binary(iso) do
     case DateTime.from_iso8601(iso) do
@@ -162,7 +173,14 @@ defmodule Polianka.Commands.Queue do
   defp pump(st) do
     t = now()
     busy = Map.keys(st.running)
-    heads = st.items |> Enum.reject(&Held.parked?/1) |> Retry.order_by(& &1.cmd) |> Enum.uniq_by(&node_of/1) |> Enum.reject(&(node_of(&1) in busy))
+
+    heads =
+      st.items
+      |> Enum.reject(&Held.parked?/1)
+      |> Retry.order_by(& &1.cmd)
+      |> Enum.uniq_by(&node_of/1)
+      |> Enum.reject(&(node_of(&1) in busy))
+
     {go, wait} = Enum.split_with(heads, &(&1.next_at <= t))
     st = Enum.reduce(go, st, &launch(&2, &1))
     st = arm(st, wait, t)
@@ -174,7 +192,12 @@ defmodule Polianka.Commands.Queue do
     task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(i.send.(), i.frame) end)
     # an item may bound one attempt (`attempt_ms`): a hung send is killed and counts as a transient `send_timeout`
     if ms = Map.get(i, :attempt_ms), do: Process.send_after(self(), {:attempt_timeout, task.ref, task.pid}, ms)
-    %{st | items: Enum.reject(st.items, &(&1.id == i.id)), running: Map.put(st.running, node_of(i), {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now()})})}
+
+    %{
+      st
+      | items: Enum.reject(st.items, &(&1.id == i.id)),
+        running: Map.put(st.running, node_of(i), {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now()})})
+    }
   end
 
   defp arm(%{timer: nil} = st, [_ | _] = wait, t) do
@@ -186,7 +209,9 @@ defmodule Polianka.Commands.Queue do
 
   defp finished(st, ref, outcome) do
     case Enum.find(st.running, fn {_, {r, _}} -> r == ref end) do
-      nil -> st
+      nil ->
+        st
+
       {node, {_, i}} ->
         st = %{st | running: Map.delete(st.running, node)}
         pump(settle(st, i, outcome))
@@ -211,8 +236,12 @@ defmodule Polianka.Commands.Queue do
   end
 
   defp expire(st) do
-    {dead, live} = Enum.split_with(st.items, &(now() - &1.born + &1.age_ms >= (&1[:deadline_ms] || Retry.deadline_ms(&1.cmd["op"]))))
-    Enum.reduce(dead, %{st | items: live}, fn i, acc -> report(acc, i, {:error, :expired, i.last_error || "not sent in time", i.attempts}) end)
+    {dead, live} =
+      Enum.split_with(st.items, &(now() - &1.born + &1.age_ms >= (&1[:deadline_ms] || Retry.deadline_ms(&1.cmd["op"]))))
+
+    Enum.reduce(dead, %{st | items: live}, fn i, acc ->
+      report(acc, i, {:error, :expired, i.last_error || "not sent in time", i.attempts})
+    end)
   end
 
   # an item with `on_done` (a message for a session) is answered by calling it, not by a topic server cast

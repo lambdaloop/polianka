@@ -70,7 +70,16 @@ defmodule Polianka.Session.DirectEventsTest do
 
   defp boot(%{id: id, opts: opts}) do
     {:ok, _} = Supervisor.start(opts)
-    wait(fn -> (try do Server.info(id).status rescue _ -> nil catch _, _ -> nil end) == :idle end)
+
+    wait(fn ->
+      try do
+        Server.info(id).status
+      rescue
+        _ -> nil
+      catch
+        _, _ -> nil
+      end == :idle
+    end)
   end
 
   defp rows(store, topic) do
@@ -80,12 +89,18 @@ defmodule Polianka.Session.DirectEventsTest do
     end
   end
 
-  defp types(c, kinds \\ ~w(text_done turn_done tool_done)), do: for(%{"type" => t} <- rows(c.store, c.topic), t in kinds, do: t)
+  defp types(c, kinds \\ ~w(text_done turn_done tool_done)),
+    do: for(%{"type" => t} <- rows(c.store, c.topic), t in kinds, do: t)
+
   defp tool_ids(c), do: for(%{"type" => "tool_done", "payload" => %{"call_id" => i}} <- rows(c.store, c.topic), do: i)
-  defp tool(h, i), do: FakeHarness.push(h, %{ev: "tool_done", session_id: "fake-1", call_id: "c#{i}", name: "bash", output: "o#{i}"})
+
+  defp tool(h, i),
+    do: FakeHarness.push(h, %{ev: "tool_done", session_id: "fake-1", call_id: "c#{i}", name: "bash", output: "o#{i}"})
+
   defp mailbox(id), do: Process.info(GenServer.whereis(Server.via(id)), :message_queue_len) |> elem(1)
 
-  test "events reach core.db through the topic writer, deltas only the page", %{id: id, topic: topic, h: h, store: store} = c do
+  test "events reach core.db through the topic writer, deltas only the page",
+       %{id: id, topic: topic, h: h, store: store} = c do
     boot(c)
     Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> id)
     :ok = Server.send_message(id, "hi", cmd_id: "d1")
@@ -98,7 +113,8 @@ defmodule Polianka.Session.DirectEventsTest do
     assert h
   end
 
-  test "store down mid-turn: reading pauses, every event lands once and in order after it is back", %{id: id, store: store, db: db, h: h} = c do
+  test "store down mid-turn: reading pauses, every event lands once and in order after it is back",
+       %{id: id, store: store, db: db, h: h} = c do
     boot(c)
     tool(h, 1)
     wait(fn -> tool_ids(c) == ["c1"] end)
@@ -114,7 +130,8 @@ defmodule Polianka.Session.DirectEventsTest do
     wait(fn -> (:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1)).sink_backlog == nil end)
   end
 
-  test "a restart of the session while the store is down resumes after the committed seq", %{id: id, store: store, db: db, h: h} = c do
+  test "a restart of the session while the store is down resumes after the committed seq",
+       %{id: id, store: store, db: db, h: h} = c do
     boot(c)
     tool(h, 1)
     wait(fn -> tool_ids(c) == ["c1"] end)
@@ -128,7 +145,8 @@ defmodule Polianka.Session.DirectEventsTest do
     assert tool_ids(c) == for(i <- 1..6, do: "c#{i}")
   end
 
-  test "a store that does not answer: the session waits 2 s per try and its mailbox stays small", %{id: id, store: store, h: h} = c do
+  test "a store that does not answer: the session waits 2 s per try and its mailbox stays small",
+       %{id: id, store: store, h: h} = c do
     boot(c)
     tool(h, 1)
     wait(fn -> tool_ids(c) == ["c1"] end)
@@ -148,7 +166,14 @@ defmodule Polianka.Session.DirectEventsTest do
     assert tool_ids(c) == for(i <- 1..300, do: "c#{i}")
   end
 
-  test "ring overflow while the store is down: resync_required, a full attach, events keep flowing", %{id: id, store: store, db: db, h: h, opts: opts, topic: topic} do
+  test "ring overflow while the store is down: resync_required, a full attach, events keep flowing", %{
+    id: id,
+    store: store,
+    db: db,
+    h: h,
+    opts: opts,
+    topic: topic
+  } do
     FakeHarness.stop(h)
     run = opts[:run]
     {:ok, h} = FakeHarness.start(Daemon.paths(run).api, v2: true, seq: true, ring: 10)
@@ -162,7 +187,21 @@ defmodule Polianka.Session.DirectEventsTest do
     pid = GenServer.whereis(Server.via(id))
     Process.exit(pid, :kill)
     start_store(store, db)
-    wait(fn -> (p = GenServer.whereis(Server.via(id))) && p != pid && (try do Server.info(id).status rescue _ -> nil catch _, _ -> nil end) == :idle end, 40_000)
+
+    wait(
+      fn ->
+        (p = GenServer.whereis(Server.via(id))) && p != pid &&
+          try do
+            Server.info(id).status
+          rescue
+            _ -> nil
+          catch
+            _, _ -> nil
+          end == :idle
+      end,
+      40_000
+    )
+
     assert Map.get(:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1), :jcode_seq) == nil
     tool(h, 41)
     wait(fn -> "c41" in tool_ids(c) end)

@@ -180,7 +180,12 @@ defmodule Polianka.ConfigTest do
       f = Path.join(d, "u.toml")
       File.write!(f, "# mine\nping_every_s = 5\n")
       Application.put_env(:polianka, :config_user_file, f)
-      on_exit(fn -> Application.delete_env(:polianka, :config_user_file); Config.reload(project: nil, user: nil) end)
+
+      on_exit(fn ->
+        Application.delete_env(:polianka, :config_user_file)
+        Config.reload(project: nil, user: nil)
+      end)
+
       assert :ok = Config.write_user(:ack_clear_ms, 123)
       assert File.read!(f) =~ "# mine"
       assert File.read!(f) =~ "ack_clear_ms = 123"
@@ -201,8 +206,10 @@ defmodule Polianka.ConfigTest do
       assert Cost.price("anthropic", "claude-opus-5-5[1m]") == {4, 20, 0.2}
       assert Cost.price("anthropic", "claude-unknown") == nil
 
-      assert [%{id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
-              %{id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: +0.0}}] =
+      assert [
+               %{id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
+               %{id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: +0.0}}
+             ] =
                Polianka.Subcall.Models.catalog()
     end
 

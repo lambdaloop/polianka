@@ -123,7 +123,8 @@ defmodule Polianka.Persist.Latest do
       :ok ->
         :ok
 
-      e -> Logger.error("state save failed #{inspect(label)}: #{inspect(e)}")
+      e ->
+        Logger.error("state save failed #{inspect(label)}: #{inspect(e)}")
     end
   rescue
     e -> Logger.error("state save failed #{inspect(label)}: #{Exception.message(e)}")

@@ -14,7 +14,12 @@ defmodule PoliankaWeb.HubcoreRowsTest do
     {:ok, Fixtures.seed_topic()}
   end
 
-  defp sessions(c), do: (({:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", [])); Enum.map(rows, & &1["id"]))
+  defp sessions(c),
+    do:
+      (
+        {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", [])
+        Enum.map(rows, & &1["id"])
+      )
 
   test "row 68: delete refuses root, live and unarchived sessions; deletes archived ones", c do
     assert {:error, :manager_cannot_delete} = Actions.delete_session(c.root)
@@ -34,9 +39,18 @@ defmodule PoliankaWeb.HubcoreRowsTest do
     Polianka.Config.put_test(:test_recovery_latest_event, fn _, _ -> {:ok, nil} end)
     assert {:ok, nil} = Actions.recovery_latest(c.topic)
 
-    ev = %{"id" => 7, "ts" => "2026-01-01T00:00:00Z", "takeaway" => "2 to look at",
-           "payload" => %{"items" => [%{"kind" => "session", "id" => c.child}, %{"kind" => "fix", "ref" => "f1"}]}}
-    Polianka.Config.put_test(:test_recovery_latest_event, fn tid, "recovery.briefing" -> send(self(), {:asked, tid}); {:ok, ev} end)
+    ev = %{
+      "id" => 7,
+      "ts" => "2026-01-01T00:00:00Z",
+      "takeaway" => "2 to look at",
+      "payload" => %{"items" => [%{"kind" => "session", "id" => c.child}, %{"kind" => "fix", "ref" => "f1"}]}
+    }
+
+    Polianka.Config.put_test(:test_recovery_latest_event, fn tid, "recovery.briefing" ->
+      send(self(), {:asked, tid})
+      {:ok, ev}
+    end)
+
     assert {:ok, b} = Actions.recovery_latest(c.topic)
     assert_received {:asked, tid} when tid == c.topic
     assert b["event_id"] == 7 and b["takeaway"] == "2 to look at"
@@ -45,7 +59,10 @@ defmodule PoliankaWeb.HubcoreRowsTest do
   end
 
   test "row 101: recovery_latest reads the event store by default", c do
-    e = Fixtures.ev(c.root, "recovery.briefing", %{"items" => [%{"kind" => "fix", "ref" => "f9"}]}) |> Map.put("takeaway", "1 fix")
+    e =
+      Fixtures.ev(c.root, "recovery.briefing", %{"items" => [%{"kind" => "fix", "ref" => "f9"}]})
+      |> Map.put("takeaway", "1 fix")
+
     {:ok, _} = PoliankaWeb.Read.table(c.topic, "sessions", [])
     {:ok, _} = Topic.append(c.topic, [e])
     assert {:ok, %{"items" => [%{"ref" => "f9"}]}} = Actions.recovery_latest(c.topic)
@@ -58,14 +75,22 @@ defmodule PoliankaWeb.HubcoreRowsTest do
 
     for {act, op} <- [{"resume", "resume"}, {"resume_idle", "resume"}, {"kill", "kill"}] do
       case Actions.recovery_row(c.child, act) do
-        {:ok, id} -> {:ok, cmd} = Topic.get_command(c.topic, id); assert cmd["op"] == op
-        {:error, :offline_node} -> :ok
+        {:ok, id} ->
+          {:ok, cmd} = Topic.get_command(c.topic, id)
+          assert cmd["op"] == op
+
+        {:error, :offline_node} ->
+          :ok
       end
     end
 
     case Actions.recovery_apply(c.topic, "fix", "f1") do
-      {:ok, id} when is_binary(id) -> {:ok, cmd} = Topic.get_command(c.topic, id); assert cmd["op"] == "recovery_apply"
-      {:error, why} -> assert why != nil
+      {:ok, id} when is_binary(id) ->
+        {:ok, cmd} = Topic.get_command(c.topic, id)
+        assert cmd["op"] == "recovery_apply"
+
+      {:error, why} ->
+        assert why != nil
     end
   end
 end

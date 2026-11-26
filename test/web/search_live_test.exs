@@ -9,8 +9,14 @@ defmodule PoliankaWeb.SearchLiveTest do
   setup_all do
     # same as PoliankaWeb.PagesTestEndpoint.ensure/0 (defined in pages_test.exs, absent when run alone)
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("k", 64),
+          server: false
+        )
+      )
 
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
@@ -29,15 +35,28 @@ defmodule PoliankaWeb.SearchLiveTest do
 
   setup do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe-search-live")
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+
+    {:ok, store} =
+      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+
     Process.unlink(store)
 
     {:ok, _} =
       EventStore.append(store, "t1", [
-        %{"type" => "post.created", "class" => "fact", "node" => "n1", "ts" => "2026-11-20T10:00:00Z",
-          "payload" => %{"id" => "p1", "text" => "gradient <b>checkpoint</b> saved", "takeaway" => "Checkpoint saved"}},
-        %{"type" => "ledger.appended", "class" => "fact", "node" => nil, "ts" => "2026-11-20T10:00:00Z",
-          "payload" => %{"entry" => %{"id" => "e1", "text" => "always checkpoint hourly"}}}
+        %{
+          "type" => "post.created",
+          "class" => "fact",
+          "node" => "n1",
+          "ts" => "2026-11-20T10:00:00Z",
+          "payload" => %{"id" => "p1", "text" => "gradient <b>checkpoint</b> saved", "takeaway" => "Checkpoint saved"}
+        },
+        %{
+          "type" => "ledger.appended",
+          "class" => "fact",
+          "node" => nil,
+          "ts" => "2026-11-20T10:00:00Z",
+          "payload" => %{"entry" => %{"id" => "e1", "text" => "always checkpoint hourly"}}
+        }
       ])
 
     {:ok, s} = Search.start_link(path: Path.join(dir, "search.db"), store: store, transcript_ms: nil, subscribe: false)
@@ -78,7 +97,9 @@ defmodule PoliankaWeb.SearchLiveTest do
   end
 
   test "GET /api/search returns JSON hits" do
-    conn = PoliankaWeb.SearchController.index(build_conn(:get, "/api/search"), %{"q" => "checkpoint", "kinds" => "post"})
+    conn =
+      PoliankaWeb.SearchController.index(build_conn(:get, "/api/search"), %{"q" => "checkpoint", "kinds" => "post"})
+
     body = JSON.decode!(conn.resp_body)
     assert [%{"doc_id" => "post:p1", "link" => "/n/n1", "snippet" => snip}] = body["hits"]
     assert snip =~ "⟦checkpoint⟧"

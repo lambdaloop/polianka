@@ -3,18 +3,39 @@ defmodule PoliankaWeb.AnswerFormatTest do
   import Phoenix.LiveViewTest
   alias PoliankaWeb.Read.Timeline
 
-  @action %{"id" => "a1", "status" => "answered", "takeaway" => "Run deploy jcode 572f8c2b26?",
+  @action %{
+    "id" => "a1",
+    "status" => "answered",
+    "takeaway" => "Run deploy jcode 572f8c2b26?",
     "irreversible_class" => "action",
     "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "deny", "label" => "Deny"}],
-    "answer" => ~s({"actor":"human","at":"2026-11-22T02:35:01.355Z","option":"approve","text":null,"via":"web"})}
+    "answer" => ~s({"actor":"human","at":"2026-11-22T02:35:01.355Z","option":"approve","text":null,"via":"web"})
+  }
 
-  @set %{"id" => "a2", "status" => "answered", "takeaway" => "Pick",
+  @set %{
+    "id" => "a2",
+    "status" => "answered",
+    "takeaway" => "Pick",
     "questions" => [
       %{"id" => "how", "question" => "How?", "options" => [%{"id" => "trunc", "label" => "Truncate"}]},
-      %{"id" => "which", "question" => "Which?", "options" => [%{"id" => "living", "label" => "Living"}, %{"id" => "posts", "label" => "Posts"}]}],
-    "answer" => %{"actor" => "human", "at" => "2026-11-12T17:21:55.675Z", "option" => nil, "text" => nil, "via" => "web",
-      "answers" => %{"how" => %{"option" => nil, "options" => ["trunc"], "text" => nil},
-                     "which" => %{"option" => nil, "options" => ["living", "posts"], "text" => "report cards"}}}}
+      %{
+        "id" => "which",
+        "question" => "Which?",
+        "options" => [%{"id" => "living", "label" => "Living"}, %{"id" => "posts", "label" => "Posts"}]
+      }
+    ],
+    "answer" => %{
+      "actor" => "human",
+      "at" => "2026-11-12T17:21:55.675Z",
+      "option" => nil,
+      "text" => nil,
+      "via" => "web",
+      "answers" => %{
+        "how" => %{"option" => nil, "options" => ["trunc"], "text" => nil},
+        "which" => %{"option" => nil, "options" => ["living", "posts"], "text" => "report cards"}
+      }
+    }
+  }
 
   test "a stored answer map shows the option label and time, never the raw map" do
     {_k, _t, verdict} = Timeline.outcome(@action)

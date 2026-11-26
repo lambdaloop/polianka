@@ -30,8 +30,10 @@ defmodule PoliankaWeb.HomeLive do
     all = Enum.flat_map(side, &Sidebar.flatten(&1.kids))
 
     need_sess =
-      for t <- side, s <- Sidebar.flatten(t.kids), s.status == "needs_you",
-        do: %{id: s.id, href: s.href, label: "Question", text: s.now, who: s.name, topic: t.name, at: s.at}
+      for t <- side,
+          s <- Sidebar.flatten(t.kids),
+          s.status == "needs_you",
+          do: %{id: s.id, href: s.href, label: "Question", text: s.now, who: s.name, topic: t.name, at: s.at}
 
     running =
       for t <- side, r <- t.running do

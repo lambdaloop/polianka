@@ -8,7 +8,12 @@ defmodule Polianka.FlagsTest do
     store = :"flags_store_#{System.unique_integer([:positive])}"
     start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: store, backups_dir: Path.join(dir, "b")})
     flag = :"flag_test_#{System.unique_integer([:positive])}"
-    on_exit(fn -> :persistent_term.erase({Flags, flag}); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      :persistent_term.erase({Flags, flag})
+      File.rm_rf(dir)
+    end)
+
     %{store: store, flag: flag}
   end
 
@@ -38,12 +43,19 @@ defmodule Polianka.FlagsTest do
 
   test "set writes a flag.changed event", %{store: store, flag: flag} do
     :ok = Flags.set(flag, "t1", true, store)
-    assert {:ok, [%{"type" => "flag.changed", "payload" => %{"flag" => f, "topic" => "t1", "on" => true}}]} = EventStore.read(store, Flags.topic(), 0, 10)
+
+    assert {:ok, [%{"type" => "flag.changed", "payload" => %{"flag" => f, "topic" => "t1", "on" => true}}]} =
+             EventStore.read(store, Flags.topic(), 0, 10)
+
     assert f == Atom.to_string(flag)
   end
 
   test "expired/2 lists flags past remove_by" do
-    flags = %{old: %{default: false, owner_step: "99", remove_by: ~D[2026-01-01]}, fresh: %{default: false, owner_step: "99", remove_by: ~D[2026-12-31]}}
+    flags = %{
+      old: %{default: false, owner_step: "99", remove_by: ~D[2026-01-01]},
+      fresh: %{default: false, owner_step: "99", remove_by: ~D[2026-12-31]}
+    }
+
     assert Flags.expired(flags, ~D[2026-06-01]) == [:old]
   end
 

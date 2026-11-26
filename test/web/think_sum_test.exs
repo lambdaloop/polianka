@@ -9,7 +9,13 @@ defmodule PoliankaWeb.ThinkSumTest do
 
     fn _m, ctx, _o ->
       send(self(), {:ctx, ctx})
-      a = Agent.get_and_update(ag, fn [h | t] -> {h, t}; [] -> {"", []} end)
+
+      a =
+        Agent.get_and_update(ag, fn
+          [h | t] -> {h, t}
+          [] -> {"", []}
+        end)
+
       {:ok, %{text: a, usage: %{input: 10, output: 5}, stop_reason: "end_turn"}}
     end
   end

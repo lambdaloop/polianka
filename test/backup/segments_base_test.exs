@@ -6,7 +6,16 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
   @moduletag :tmp_dir
 
   defp start(dir) do
-    {:ok, pid} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    {:ok, pid} =
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
+
     :ok = EventStore.await_ready(pid, 10_000)
     pid
   end
@@ -22,7 +31,9 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
     a = start(Path.join(dir, "a"))
     fill(a, 1, 50)
     # pretend the first 50 were never exported: remember the mark, export the rest
-    {:ok, _} = EventStore.call(a, {:q, "INSERT OR REPLACE INTO meta (k, v) VALUES ('segment_last_rowid', '50')", []}, 5_000)
+    {:ok, _} =
+      EventStore.call(a, {:q, "INSERT OR REPLACE INTO meta (k, v) VALUES ('segment_last_rowid', '50')", []}, 5_000)
+
     a
   end
 
@@ -45,7 +56,10 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
     assert {:ok, %{events: 40}} = Segments.restore(seg, b0)
 
     assert {:ok, %{files: 3, rows: 50, upto: 50}} = Segments.export_base(reader(a), seg, rows: 20)
-    assert [%{kind: :base, first: 1, last: 20}, %{kind: :base}, %{kind: :base, last: 50}, %{kind: :minute, first: 51}] = Segments.infos(seg)
+
+    assert [%{kind: :base, first: 1, last: 20}, %{kind: :base}, %{kind: :base, last: 50}, %{kind: :minute, first: 51}] =
+             Segments.infos(seg)
+
     assert %{ok: true, uncovered: 0, rows: 90} = Segments.verify_coverage(reader(a), seg)
 
     b = start(Path.join(dir, "b"))
@@ -76,7 +90,10 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
     sd = EventStore.info(a).segments_dir
     [all] = Segments.files(sd)
     cols = Sql.event_cols()
-    tail = all |> Segments.read_file() |> Enum.filter(&(&1["rowid"] > 50)) |> Enum.map(fn r -> Enum.map(cols, &r[&1]) end)
+
+    tail =
+      all |> Segments.read_file() |> Enum.filter(&(&1["rowid"] > 50)) |> Enum.map(fn r -> Enum.map(cols, &r[&1]) end)
+
     File.rm!(all)
     {:ok, 60, _} = Segments.write(sd, tail)
     File.cp_r!(seg, sd)

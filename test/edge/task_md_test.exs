@@ -7,8 +7,16 @@ defmodule Polianka.Edge.TaskMdTest do
   test "task.md carries the full card, When finished, the worktree and is read once", %{tmp_dir: d} do
     repo = Path.join(d, "repo")
     cwd = Path.join(repo, "dev/worktrees/s_1")
-    s = %{"id" => "s_1", "name" => "kid", "role" => "builder", "mode" => "build", "topic" => "t1",
-          "spawn" => %{"task" => "fix it", "done_when" => ["tests pass"], "access" => %{"write" => ["lib/**"]}}}
+
+    s = %{
+      "id" => "s_1",
+      "name" => "kid",
+      "role" => "builder",
+      "mode" => "build",
+      "topic" => "t1",
+      "spawn" => %{"task" => "fix it", "done_when" => ["tests pass"], "access" => %{"write" => ["lib/**"]}}
+    }
+
     assert :ok = Runtime.write_task_md(s, cwd, nil, repo)
     md = File.read!(Path.join(cwd, "dev/sessions/kid/task.md"))
     assert md =~ "# Task card — kid"
@@ -34,7 +42,11 @@ defmodule Polianka.Edge.TaskMdTest do
   end
 
   test "root_children passes scratch_dir and access" do
-    st = stab_of(%{"s_1" => %{"id" => "s_1", "topic" => "t", "name" => "kid", "role" => "thread", "access" => %{"write" => false}}})
+    st =
+      stab_of(%{
+        "s_1" => %{"id" => "s_1", "topic" => "t", "name" => "kid", "role" => "thread", "access" => %{"write" => false}}
+      })
+
     assert [%{"scratch_dir" => "dev/sessions/kid", "access" => %{"write" => false}}] = Runtime.root_children(st, "t")
   end
 
@@ -50,8 +62,17 @@ defmodule Polianka.Edge.TaskMdTest do
 
   test "the manager's per-turn sections: card with obligations and presence, tagged" do
     alias Polianka.Root.PromptsRt
-    st = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "topic" => %{"name" => "t"}, "ledger_lines" => [],
-           "obligation_lines" => ["kid waits on Lili: ask A1"], "presence_ping_at" => 990_000}
+
+    st = %{
+      "now" => 1_000_000,
+      "root_sid" => "r",
+      "children" => [],
+      "topic" => %{"name" => "t"},
+      "ledger_lines" => [],
+      "obligation_lines" => ["kid waits on Lili: ask A1"],
+      "presence_ping_at" => 990_000
+    }
+
     d = PromptsRt.dynamic_for(st, "r")
     assert d =~ ~r/^<polianka_ledger_card>\n/
     assert d =~ "kid waits on Lili: ask A1"
@@ -59,12 +80,18 @@ defmodule Polianka.Edge.TaskMdTest do
     assert PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
     # a non-manager message passes through untouched
     r = %{"type" => "prompt", "message" => "hi"}
-    assert Runtime.with_prompt_refresh(Map.put(stab_of(%{"s_1" => %{"id" => "s_1", "role" => "thread"}}), :roots, %{}), "s_1", r) == r
+
+    assert Runtime.with_prompt_refresh(
+             Map.put(stab_of(%{"s_1" => %{"id" => "s_1", "role" => "thread"}}), :roots, %{}),
+             "s_1",
+             r
+           ) == r
   end
 
   @tag :tmp_dir
   test "task.md gets the task-relevant ledger slice (TS ledger.slice)", %{tmp_dir: d} do
     alias Polianka.Root.PromptsRt
+
     lines = [
       %{"kind" => "entry", "id" => "L1", "type" => "dead_end", "text" => "parser rewrite in rust failed", "tags" => []},
       %{"kind" => "entry", "id" => "L2", "type" => "fact", "text" => "the parser lives in lib/parse", "tags" => []},
@@ -72,6 +99,7 @@ defmodule Polianka.Edge.TaskMdTest do
       %{"kind" => "entry", "id" => "L4", "type" => "question", "text" => "which tokenizer?", "fields" => %{}},
       %{"kind" => "entry", "id" => "L5", "type" => "fact", "text" => "pinned parser rule", "pinned" => true}
     ]
+
     st = %{"root_sid" => "r", "children" => [%{"id" => "s_1", "parent" => "r"}], "ledger_lines" => lines}
     sl = PromptsRt.slice_for(st, "s_1", "speed up the parser")
     assert sl =~ "Relevant notes:\n"
@@ -84,6 +112,8 @@ defmodule Polianka.Edge.TaskMdTest do
 
     s = %{"id" => "s_1", "name" => "kid", "role" => "builder", "spawn" => %{"task" => "speed up the parser"}}
     assert :ok = Runtime.write_task_md(s, d, sl)
-    assert File.read!(Path.join(d, "dev/sessions/kid/task.md")) =~ "## Relevant ledger entries\nRelevant notes:\n- dead_end"
+
+    assert File.read!(Path.join(d, "dev/sessions/kid/task.md")) =~
+             "## Relevant ledger entries\nRelevant notes:\n- dead_end"
   end
 end

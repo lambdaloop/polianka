@@ -15,8 +15,18 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
 
   # offline client: nothing listens on port 1
   defp client(dir) do
-    {:ok, pid} = Client.start_link(name: nil, url: "ws://127.0.0.1:1/ws/edge", token: "t", edge: "e",
-                                   db: Path.join(dir, "edge.db"), ping_ms: 50, backoff_ms: 60_000, backoff_max_ms: 60_000)
+    {:ok, pid} =
+      Client.start_link(
+        name: nil,
+        url: "ws://127.0.0.1:1/ws/edge",
+        token: "t",
+        edge: "e",
+        db: Path.join(dir, "edge.db"),
+        ping_ms: 50,
+        backoff_ms: 60_000,
+        backoff_max_ms: 60_000
+      )
+
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
     pid
@@ -24,9 +34,15 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
 
   defp until(f, ms \\ 10_000) do
     cond do
-      f.() -> :ok
-      ms <= 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, ms - 20)
+      f.() ->
+        :ok
+
+      ms <= 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, ms - 20)
     end
   end
 
@@ -51,13 +67,16 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     assert {:ok, a} = Client.publish(pid, "s", "t", %{"type" => "x", "payload" => %{}})
     db = :sys.get_state(pid).db
     :ok = Sqlite3.execute(db, "PRAGMA query_only=ON")
-    log = capture_log(fn ->
-      assert {:error, {:store, _}} = Client.publish_durable(pid, "s", "t", %{"type" => "x", "id" => "b"})
-      # the compat publish/4 never fails its caller's {:ok, _} match
-      assert {:ok, "c"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "c"})
-      assert Process.alive?(pid)
-      assert Client.status(pid).banner =~ "Edge store write failing (2 events"
-    end)
+
+    log =
+      capture_log(fn ->
+        assert {:error, {:store, _}} = Client.publish_durable(pid, "s", "t", %{"type" => "x", "id" => "b"})
+        # the compat publish/4 never fails its caller's {:ok, _} match
+        assert {:ok, "c"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "c"})
+        assert Process.alive?(pid)
+        assert Client.status(pid).banner =~ "Edge store write failing (2 events"
+      end)
+
     assert log =~ "edge.db write failed"
     :ok = Sqlite3.execute(db, "PRAGMA query_only=OFF")
     # the heartbeat retries the held events
@@ -99,7 +118,11 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
 
   test "concurrent durable publishes share commits, every caller is answered once its event is on disk", %{dir: dir} do
     pid = client(dir)
-    tasks = for n <- 1..50, do: Task.async(fn -> Client.publish(pid, "s#{rem(n, 5)}", "t", %{"type" => "x", "id" => "e#{n}"}) end)
+
+    tasks =
+      for n <- 1..50,
+          do: Task.async(fn -> Client.publish(pid, "s#{rem(n, 5)}", "t", %{"type" => "x", "id" => "e#{n}"}) end)
+
     assert Enum.all?(Task.await_many(tasks, 10_000), &match?({:ok, _}, &1))
     kill_and_wait(pid)
     db = EdgeStore.open(Path.join(dir, "edge.db"))
@@ -126,10 +149,16 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     pid = client(dir)
     bad = {"s", nil, %{"id" => "poison", "type" => "x"}, false}
     never = {"s", "t", %{"type" => "no id"}, false}
-    :sys.replace_state(pid, fn st -> %{st | unstored: [bad, never], store_err: "NOT NULL constraint failed: outbox.topic"} end)
-    log = capture_log(fn ->
-      assert {:ok, "after"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "after"})
+
+    :sys.replace_state(pid, fn st ->
+      %{st | unstored: [bad, never], store_err: "NOT NULL constraint failed: outbox.topic"}
     end)
+
+    log =
+      capture_log(fn ->
+        assert {:ok, "after"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "after"})
+      end)
+
     assert log =~ "dropped unstorable event"
     assert Client.status(pid).banner =~ "offline"
     kill_and_wait(pid)

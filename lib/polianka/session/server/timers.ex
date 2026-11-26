@@ -38,11 +38,15 @@ defmodule Polianka.Session.Server.Timers do
 
   defp foreign_stale(:idle, d) do
     cond do
-      Map.get(d, :foreign_turn) != true or :queue.is_empty(d.follow_ups) -> :keep_state_and_data
+      Map.get(d, :foreign_turn) != true or :queue.is_empty(d.follow_ups) ->
+        :keep_state_and_data
+
       History.foreign_stale?(d) ->
         Logger.info("session #{d.id}: foreign turn quiet for #{History.foreign_stale_ms()} ms, sending the queue")
         Delivery.kick_follow_up(Map.put(d, :foreign_turn, false))
-      true -> {:keep_state_and_data, [History.foreign_check(d)]}
+
+      true ->
+        {:keep_state_and_data, [History.foreign_check(d)]}
     end
   end
 
@@ -62,13 +66,20 @@ defmodule Polianka.Session.Server.Timers do
   # within :test_session_continue_ms): queue one continue message, at most 3 per hour
   defp continue(seq, st, d) when st in [:idle, :working] do
     recent = for t <- Map.get(d, :continuations, []), now() - t < 3_600_000, do: t
+
     cond do
-      Map.get(d, :turn_seq, 0) != seq or Map.get(d, :last_outcome) != "turn_failed" -> :keep_state_and_data
-      not :queue.is_empty(d.follow_ups) or :queue.len(d.accept_q) > 0 -> :keep_state_and_data
+      Map.get(d, :turn_seq, 0) != seq or Map.get(d, :last_outcome) != "turn_failed" ->
+        :keep_state_and_data
+
+      not :queue.is_empty(d.follow_ups) or :queue.len(d.accept_q) > 0 ->
+        :keep_state_and_data
+
       length(recent) >= 3 ->
         Logger.warning("session #{d.id}: stopped after compaction 3 times in an hour, not continuing again")
         :keep_state_and_data
-      true -> queue_continue(d, recent)
+
+      true ->
+        queue_continue(d, recent)
     end
   end
 

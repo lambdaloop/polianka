@@ -6,9 +6,14 @@ defmodule Polianka.Review.ReviewerTest do
   @rec %{"id" => "rv1", "name" => "review-loss-drops-20-abcd", "model" => "openai/gpt", "thinking" => "high"}
 
   test "picks another vendor and plans the spawn" do
-    assert %{model: "openai/gpt", same_vendor: false} = Reviewer.pick_model("anthropic/claude", nil, ["anthropic/x", "openai/gpt"])
+    assert %{model: "openai/gpt", same_vendor: false} =
+             Reviewer.pick_model("anthropic/claude", nil, ["anthropic/x", "openai/gpt"])
+
     assert %{model: "anthropic/x", same_vendor: true} = Reviewer.pick_model("anthropic/claude", nil, ["anthropic/x"])
-    assert {:ok, %{spawn: s}} = Reviewer.request(@r, producer_model: "anthropic/claude", cands: ["openai/gpt"], focus: "val split")
+
+    assert {:ok, %{spawn: s}} =
+             Reviewer.request(@r, producer_model: "anthropic/claude", cands: ["openai/gpt"], focus: "val split")
+
     assert s["name"] == "review-loss-drops-20-abcd" and s["role"] == "reviewer" and s["model"] == "openai/gpt"
     assert s["task"] =~ "Focus from Lili: val split"
     assert s["task"] =~ "dev/sessions/review-loss-drops-20-abcd/report.json"
@@ -27,14 +32,28 @@ defmodule Polianka.Review.ReviewerTest do
 
   test "valid report reviews the result and tells the root" do
     info = %{"result" => @r["id"], "req" => "c1", "attempts" => 0}
-    rep = %{"result" => @r["id"], "verdict" => "fail", "reproduced" => "no", "summary" => "wrong split", "items" => [%{"severity" => "major", "claim_part" => "20%", "finding" => "test set", "evidence" => ["a.csv"]}]}
+
+    rep = %{
+      "result" => @r["id"],
+      "verdict" => "fail",
+      "reproduced" => "no",
+      "summary" => "wrong split",
+      "items" => [%{"severity" => "major", "claim_part" => "20%", "finding" => "test set", "evidence" => ["a.csv"]}]
+    }
+
     assert {nil, acts} = Reviewer.settled(info, @rec, "done", rep, "t")
     assert {:review, rv} = List.keyfind(acts, :review, 0)
     assert {:root, root} = List.keyfind(acts, :root, 0)
     assert root =~ "verdict on R0001abcd: fail — wrong split. Lili decides"
     assert {:post, _, md} = List.keyfind(acts, :post, 0)
     assert md =~ "- [major] 20%: test set (a.csv)"
-    r = @r |> Map.put("review_requests", [%{"id" => "c1", "state" => "running"}]) |> Reviewer.apply_review(rv) |> Reviewer.finish("c1", "done")
+
+    r =
+      @r
+      |> Map.put("review_requests", [%{"id" => "c1", "state" => "running"}])
+      |> Reviewer.apply_review(rv)
+      |> Reviewer.finish("c1", "done")
+
     assert r["review"]["verdict"] == "fail"
     assert [%{"state" => "done"}] = r["review_requests"]
     human = Reviewer.apply_review(Map.put(@r, "review", %{"by" => "human"}), rv)

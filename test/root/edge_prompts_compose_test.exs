@@ -19,8 +19,11 @@ defmodule Polianka.Root.EdgePromptsComposeTest do
     for ch <- st["children"] do
       assert {:ok, t, _} = Prompts.compose(st, ch["id"], opts)
       assert is_binary(t) and t != ""
+
       if ch["scratch_dir"] do
-        assert {:ok, t2, _} = Prompts.compose(st, ch["id"], Keyword.put(opts, :read_task, fn _ -> "# Task card — x" end))
+        assert {:ok, t2, _} =
+                 Prompts.compose(st, ch["id"], Keyword.put(opts, :read_task, fn _ -> "# Task card — x" end))
+
         assert t2 =~ "<polianka_task>\n# Task card — x\n</polianka_task>"
       end
     end

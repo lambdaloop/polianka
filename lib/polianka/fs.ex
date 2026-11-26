@@ -87,8 +87,11 @@ defmodule Polianka.Fs do
   @doc "Like `File.mkdir_p!/1`."
   def mkdir_p!(path) do
     case mkdir_p(path) do
-      :ok -> :ok
-      {:error, reason} -> raise File.Error, reason: reason, action: "make directory (with -p)", path: IO.chardata_to_string(path)
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "make directory (with -p)", path: IO.chardata_to_string(path)
     end
   end
 

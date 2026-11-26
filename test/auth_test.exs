@@ -17,6 +17,7 @@ defmodule Polianka.AuthTest do
       Plug.Test.conn(:get, "/")
       |> Plug.Test.init_test_session(%{})
       |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
+
     assert conn.status == 302 and Plug.Conn.get_resp_header(conn, "location") == ["/login"]
   end
 end

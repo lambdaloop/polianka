@@ -6,21 +6,40 @@ defmodule PoliankaWeb.FullViewTest do
   require Phoenix.LiveViewTest
 
   defp get(path, session \\ %{"user" => "lili"}) do
-    Plug.Test.conn(:get, path) |> Plug.Test.init_test_session(session) |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
+    Plug.Test.conn(:get, path)
+    |> Plug.Test.init_test_session(session)
+    |> PoliankaWeb.Router.call(PoliankaWeb.Router.init([]))
   end
 
   setup do
     Fixtures.start_core()
     ids = Fixtures.seed_topic(transcript: 0)
     long = String.duplicate("x", 500_000) <> "TAIL"
+
     ents = [
       {"transcript_entry", "#{ids.child}/c1", ids.child,
-       %{"node" => ids.child, "entry_id" => "c1", "ord" => 1, "kind" => "tool_call", "role" => "assistant",
-         "body" => %{"text" => "", "tool" => %{"call_id" => "k", "name" => "bash", "args" => %{"command" => "echo <hi>"}}}}},
+       %{
+         "node" => ids.child,
+         "entry_id" => "c1",
+         "ord" => 1,
+         "kind" => "tool_call",
+         "role" => "assistant",
+         "body" => %{
+           "text" => "",
+           "tool" => %{"call_id" => "k", "name" => "bash", "args" => %{"command" => "echo <hi>"}}
+         }
+       }},
       {"transcript_entry", "#{ids.child}/r1", ids.child,
-       %{"node" => ids.child, "entry_id" => "r1", "ord" => 2, "kind" => "tool_result", "role" => "tool",
-         "body" => %{"text" => long, "tool" => %{"call_id" => "k", "name" => "bash"}}}}
+       %{
+         "node" => ids.child,
+         "entry_id" => "r1",
+         "ord" => 2,
+         "kind" => "tool_result",
+         "role" => "tool",
+         "body" => %{"text" => long, "tool" => %{"call_id" => "k", "name" => "bash"}}
+       }}
     ]
+
     Polianka.EventStore.entity_put_many(Fixtures.store(), ents, 5_000)
     {:ok, ids}
   end
@@ -37,10 +56,19 @@ defmodule PoliankaWeb.FullViewTest do
   test "row 31: /md/:sha renders a markdown blob with a toc" do
     Polianka.Config.put_test(:test_blob_store, Fixtures.store())
     on_exit(fn -> Polianka.Config.delete_test(:test_blob_store) end)
-    {:ok, sha} = Blobs.put("# Title\n\nhello **world**\n\n## Part A\n\n```\n# not a heading\n```\n", store: Fixtures.store(), mime: "text/markdown")
+
+    {:ok, sha} =
+      Blobs.put("# Title\n\nhello **world**\n\n## Part A\n\n```\n# not a heading\n```\n",
+        store: Fixtures.store(),
+        mime: "text/markdown"
+      )
+
     r = get("/md/" <> sha)
     assert r.status == 200
-    assert r.resp_body =~ "<title>Title</title>" and r.resp_body =~ ~s(href="#part-a") and r.resp_body =~ ~s(id="part-a")
+
+    assert r.resp_body =~ "<title>Title</title>" and r.resp_body =~ ~s(href="#part-a") and
+             r.resp_body =~ ~s(id="part-a")
+
     assert r.resp_body =~ "<strong>world</strong>"
     refute r.resp_body =~ "#not-a-heading"
     assert get("/md/" <> String.duplicate("0", 64)).status == 404
@@ -59,28 +87,57 @@ defmodule PoliankaWeb.FullViewTest do
 
   test "a markdown attachment renders as a collapsed fold titled by its heading" do
     sha = String.duplicate("b", 64)
-    a = %{"blob" => "sha256:" <> sha, "kind" => "markdown", "name" => "notes.md",
-          "meta" => %{"title" => "Why the scorer drifts", "words" => 420, "preview" => "First the loss…"}}
+
+    a = %{
+      "blob" => "sha256:" <> sha,
+      "kind" => "markdown",
+      "name" => "notes.md",
+      "meta" => %{"title" => "Why the scorer drifts", "words" => 420, "preview" => "First the loss…"}
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "r1")
     assert html =~ ~s(<details class="mdx")
     refute html =~ ~s(<details class="mdx" open)
     assert html =~ "Why the scorer drifts" and html =~ "420 words" and html =~ ~s(data-src="/frag/md/#{sha}")
     assert html =~ ~s(id="mdx-r1-bbbbbbbbbbbb") and html =~ ~s(href="/md/#{sha}")
     # a .md file posted without kind markdown folds too; other text files fold through /frag/text, binaries stay links
-    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "plan.md"}) =~ "mdx-title\">plan<"
-    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "run.log"}) =~ "/frag/text/#{sha}?name=run.log"
-    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "m.npz"}) =~ "mdx"
+    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1,
+             a: %{"blob" => sha, "name" => "plan.md"}
+           ) =~ "mdx-title\">plan<"
+
+    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1,
+             a: %{"blob" => sha, "name" => "run.log"}
+           ) =~ "/frag/text/#{sha}?name=run.log"
+
+    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1,
+             a: %{"blob" => sha, "name" => "m.npz"}
+           ) =~ "mdx"
   end
 
   test "row 98: action ask splits allow-once buttons from an Always allow row of standing grants" do
-    a = %{"id" => "a1", "status" => "open", "irreversible_class" => "action", "takeaway" => "deploy?", "node" => "s1",
-          "gate" => %{"allows" => "action deploy"}, "grant_ref" => "g9",
-          "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "reject", "label" => "Reject"},
-                        %{"id" => "grant_session", "label" => "This session"}, %{"id" => "grant_topic", "label" => "This topic · always"}]}
+    a = %{
+      "id" => "a1",
+      "status" => "open",
+      "irreversible_class" => "action",
+      "takeaway" => "deploy?",
+      "node" => "s1",
+      "gate" => %{"allows" => "action deploy"},
+      "grant_ref" => "g9",
+      "options" => [
+        %{"id" => "approve", "label" => "Approve"},
+        %{"id" => "reject", "label" => "Reject"},
+        %{"id" => "grant_session", "label" => "This session"},
+        %{"id" => "grant_topic", "label" => "This topic · always"}
+      ]
+    }
+
     html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
     [main, always] = String.split(html, "data-ask-always", parts: 2)
     assert main =~ "Approve" and not (main =~ "This session")
-    assert always =~ ~s(phx-value-answer="grant_session") and always =~ "This topic · always" and always =~ "action deploy"
+
+    assert always =~ ~s(phx-value-answer="grant_session") and always =~ "This topic · always" and
+             always =~ "action deploy"
+
     assert html =~ "grant g9 did not cover this."
   end
 
@@ -127,16 +184,33 @@ defmodule PoliankaWeb.FullViewTest do
 
     test "a .log attachment is a fold loading /frag/text; a short solo one opens inline as the card body" do
       sha = String.duplicate("c", 64)
-      a = %{"blob" => "sha256:" <> sha, "name" => "stdout.txt", "caption" => "check output", "bytes" => 1200, "mime" => "text/plain"}
+
+      a = %{
+        "blob" => "sha256:" <> sha,
+        "name" => "stdout.txt",
+        "caption" => "check output",
+        "bytes" => 1200,
+        "mime" => "text/plain"
+      }
+
       html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "p1")
       assert html =~ ~s(<details class="mdx") and html =~ ~s(data-src="/frag/text/#{sha}?name=stdout.txt")
       assert html =~ "check output" and html =~ "1 KB"
       refute html =~ ~s(class="f-doc")
       refute html =~ " open"
-      html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "p1", solo: true)
+
+      html =
+        Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "p1", solo: true)
+
       assert html =~ ~s(<details class="mdx inl") and html =~ " open"
       long = Map.put(a, "bytes", 90_000)
-      refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: long, key: "p1", solo: true) =~ " open"
+
+      refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1,
+               a: long,
+               key: "p1",
+               solo: true
+             ) =~ " open"
+
       assert PoliankaWeb.ReportLive.Components.solo_doc?(%{docs: [a], figures: [], tables: []})
       refute PoliankaWeb.ReportLive.Components.solo_doc?(%{docs: [a], figures: [%{}], tables: []})
     end

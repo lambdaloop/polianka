@@ -31,19 +31,50 @@ defmodule PoliankaWeb.ActionsTest do
     use GenServer
     def init(t), do: {:ok, t}
     def handle_call({:owner, sid}, _, t), do: {:reply, if(sid != nil, do: "ws1"), t}
-    def handle_call({:command, edge, idem_key, cmd, ttl}, _, t), do: (send(t, {:core_cmd, edge, idem_key, cmd, ttl}); {:reply, :ok, t})
+
+    def handle_call({:command, edge, idem_key, cmd, ttl}, _, t),
+      do:
+        (
+          send(t, {:core_cmd, edge, idem_key, cmd, ttl})
+          {:reply, :ok, t}
+        )
   end
 
   test "broker card answered remotely → EdgeLink broker_answer command to the session's edge", c do
     aid = "br#{System.unique_integer([:positive])}"
-    opts = [%{"id" => "once", "label" => "Run once"}, %{"id" => "topic24", "label" => "24h"}, %{"id" => "deny", "label" => "Deny"}]
+
+    opts = [
+      %{"id" => "once", "label" => "Run once"},
+      %{"id" => "topic24", "label" => "24h"},
+      %{"id" => "deny", "label" => "Deny"}
+    ]
+
     {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
-    {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Run sbatch",
-            "irreversible_class" => "jobs", "status" => "open", "options" => opts})])
+
+    {:ok, _} =
+      Topic.append(c.topic, [
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => aid,
+          "node" => c.child,
+          "takeaway" => "Run sbatch",
+          "irreversible_class" => "jobs",
+          "status" => "open",
+          "options" => opts
+        })
+      ])
+
     {:ok, core} = GenServer.start_link(FakeCore, self())
     r = Actions.answer_ask(aid, "once", topic: c.topic, broker: :no_such_broker, edge_core: core, approver: "lili")
     assert_receive {:core_cmd, "ws1", "broker:" <> ^aid, cmd, ttl}, 2000
-    assert cmd == %{"op" => "broker_answer", "ask" => aid, "option" => "once", "approver" => "lili", "session" => c.child}
+
+    assert cmd == %{
+             "op" => "broker_answer",
+             "ask" => aid,
+             "option" => "once",
+             "approver" => "lili",
+             "session" => c.child
+           }
+
     assert ttl > 0
     # the card itself still resolves on the session (answer_ask), which skips broker delivery
     check(c, r, "answer_ask", %{"ask" => aid, "option" => "once"})
@@ -52,14 +83,31 @@ defmodule PoliankaWeb.ActionsTest do
   defmodule RefusingBroker do
     use GenServer
     def init(t), do: {:ok, t}
-    def handle_call(msg, _, t), do: (send(t, {:broker_call, msg}); {:reply, {:error, :expired}, t})
+
+    def handle_call(msg, _, t),
+      do:
+        (
+          send(t, {:broker_call, msg})
+          {:reply, {:error, :expired}, t}
+        )
   end
 
   test "a broker refusal is returned and the card is not answered", c do
     aid = "br#{System.unique_integer([:positive])}"
     {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
-    {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Run sbatch",
-            "irreversible_class" => "jobs", "status" => "open", "options" => ["once", "deny"]})])
+
+    {:ok, _} =
+      Topic.append(c.topic, [
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => aid,
+          "node" => c.child,
+          "takeaway" => "Run sbatch",
+          "irreversible_class" => "jobs",
+          "status" => "open",
+          "options" => ["once", "deny"]
+        })
+      ])
+
     {:ok, b} = GenServer.start_link(RefusingBroker, self())
     assert Actions.answer_ask(aid, "once", topic: c.topic, broker: b) == {:error, {:broker, :expired}}
     assert_receive {:broker_call, {:approve, ^aid, "lili", "once"}}
@@ -77,11 +125,27 @@ defmodule PoliankaWeb.ActionsTest do
     aid = "ft#{System.unique_integer([:positive])}"
     rid = "rv#{System.unique_integer([:positive])}"
     {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
-    {:ok, _} = Topic.append(c.topic, [
-      Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Pick", "status" => "open", "allow_free_text" => false,
-                                             "options" => [%{"id" => "a", "label" => "Alpha"}, %{"id" => "b", "label" => "Beta"}]}),
-      Fixtures.ev(c.child, "ask.created", %{"id" => rid, "node" => c.child, "kind" => "review", "takeaway" => "Review", "status" => "open",
-                                             "options" => ["accept", "edit", "reject"]})])
+
+    {:ok, _} =
+      Topic.append(c.topic, [
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => aid,
+          "node" => c.child,
+          "takeaway" => "Pick",
+          "status" => "open",
+          "allow_free_text" => false,
+          "options" => [%{"id" => "a", "label" => "Alpha"}, %{"id" => "b", "label" => "Beta"}]
+        }),
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => rid,
+          "node" => c.child,
+          "kind" => "review",
+          "takeaway" => "Review",
+          "status" => "open",
+          "options" => ["accept", "edit", "reject"]
+        })
+      ])
+
     assert {:error, {:bad_arg, "option must be one of a, b"}} = Actions.answer_ask(aid, "Gamma", topic: c.topic)
     assert {:error, {:bad_arg, "edit/reject need a note"}} = Actions.answer_ask(rid, "reject", topic: c.topic)
     check(c, Actions.answer_ask(aid, "Beta", topic: c.topic), "answer_ask", %{"ask" => aid, "option" => "b"})
@@ -91,44 +155,105 @@ defmodule PoliankaWeb.ActionsTest do
     one = "q1#{System.unique_integer([:positive])}"
     two = "q2#{System.unique_integer([:positive])}"
     {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
-    {:ok, _} = Topic.append(c.topic, [
-      # the live shape: one free-text question without options
-      Fixtures.ev(c.child, "ask.created", %{"id" => one, "node" => c.child, "takeaway" => "7 ideas posted", "status" => "open", "allow_partial" => true,
-                                             "questions" => [%{"id" => "q1", "question" => "Which idea should run next?", "options" => [], "recommended" => nil}]}),
-      Fixtures.ev(c.child, "ask.created", %{"id" => two, "node" => c.child, "takeaway" => "Two things", "status" => "open", "allow_partial" => true,
-                                             "questions" => [%{"id" => "a", "question" => "Which?", "options" => [%{"id" => "x", "label" => "Ex"}, %{"id" => "y", "label" => "Why"}], "recommended" => "x"},
-                                                             %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"], "recommended" => ["m"]}]})])
 
-    check(c, Actions.answer_ask(one, "try idea 3", topic: c.topic), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "try idea 3"}}})
+    {:ok, _} =
+      Topic.append(c.topic, [
+        # the live shape: one free-text question without options
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => one,
+          "node" => c.child,
+          "takeaway" => "7 ideas posted",
+          "status" => "open",
+          "allow_partial" => true,
+          "questions" => [
+            %{"id" => "q1", "question" => "Which idea should run next?", "options" => [], "recommended" => nil}
+          ]
+        }),
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => two,
+          "node" => c.child,
+          "takeaway" => "Two things",
+          "status" => "open",
+          "allow_partial" => true,
+          "questions" => [
+            %{
+              "id" => "a",
+              "question" => "Which?",
+              "options" => [%{"id" => "x", "label" => "Ex"}, %{"id" => "y", "label" => "Why"}],
+              "recommended" => "x"
+            },
+            %{
+              "id" => "b",
+              "question" => "Which many?",
+              "multi" => true,
+              "options" => ["m", "n"],
+              "recommended" => ["m"]
+            }
+          ]
+        })
+      ])
+
+    check(c, Actions.answer_ask(one, "try idea 3", topic: c.topic), "answer_ask", %{
+      "ask" => one,
+      "answers" => %{"q1" => %{"text" => "try idea 3"}}
+    })
+
     r = Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem_key: "i4")
     check(c, r, "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
 
     # several questions: a bare answer is still refused, with the shape in the message; `answers` goes through
     assert {:error, {:bad_arg, "answers: {a, b: " <> _}} = Actions.answer_ask(two, "Ex", topic: c.topic)
     ans = %{"a" => %{"option" => "y"}, "b" => %{"options" => ["m", "n"]}}
-    check(c, Actions.answer_ask(two, %{"answers" => ans}, topic: c.topic), "answer_ask",
-      %{"ask" => two, "answers" => ans})
+
+    check(c, Actions.answer_ask(two, %{"answers" => ans}, topic: c.topic), "answer_ask", %{
+      "ask" => two,
+      "answers" => ans
+    })
+
     # partial: a skipped question is fine
-    check(c, Actions.answer_ask(two, %{"answers" => %{"a" => %{"option" => "x"}}}, topic: c.topic, idem_key: "p1"), "answer_ask", %{"ask" => two})
+    check(
+      c,
+      Actions.answer_ask(two, %{"answers" => %{"a" => %{"option" => "x"}}}, topic: c.topic, idem_key: "p1"),
+      "answer_ask",
+      %{"ask" => two}
+    )
   end
 
   test "op mapping", c do
     t = [topic: c.topic]
-    check(c, Actions.send(c.child, "hi"), "rpc", %{"rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}})
+
+    check(c, Actions.send(c.child, "hi"), "rpc", %{
+      "rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}
+    })
+
     check(c, Actions.send(c.child, "hi", mode: :steer), "rpc", %{"rpc" => %{"type" => "steer", "message" => "hi"}})
     check(c, Actions.abort(c.child), "rpc", %{"rpc" => %{"type" => "abort"}})
     check(c, Actions.answer_ask(c.ask, "A", t), "answer_ask", %{"ask" => c.ask, "option" => "A"})
     # access/action/start cards carry %{"id", "label"} options: the root gets the id, from either
     check(c, Actions.answer_ask(c.access_ask, "allow", t), "answer_ask", %{"ask" => c.access_ask, "option" => "allow"})
     check(c, Actions.answer_ask(c.access_ask, "Deny", t), "answer_ask", %{"ask" => c.access_ask, "option" => "deny"})
-    check(c, Actions.set_model(c.child, "anthropic/opus", "high"), "rpc",
-      %{"rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "opus", "level" => "high"}})
-    check(c, Actions.complete(c.child), "complete_session", %{"node" => c.child, "when" => "after_turn", "children" => "complete"})
+
+    check(c, Actions.set_model(c.child, "anthropic/opus", "high"), "rpc", %{
+      "rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "opus", "level" => "high"}
+    })
+
+    check(c, Actions.complete(c.child), "complete_session", %{
+      "node" => c.child,
+      "when" => "after_turn",
+      "children" => "complete"
+    })
+
     # the fake edge never answers: don't wait the 45 s host-answer window, only check the command pushed
     check(c, Actions.resume(c.child, resume_wait_ms: 100), "resume", %{"node" => c.child, "reason" => "manual"})
     check(c, Actions.kill(c.child), "kill", %{"node" => c.child})
     check(c, Actions.reopen(c.child), "reopen_session", %{"node" => c.child})
-    check(c, Actions.reject_result(c.result, "no", t), "review_result", %{"result" => c.result, "status" => "rejected", "note" => "no"})
+
+    check(c, Actions.reject_result(c.result, "no", t), "review_result", %{
+      "result" => c.result,
+      "status" => "rejected",
+      "note" => "no"
+    })
+
     check(c, Actions.confirm_ledger(c.ledger, t), "ledger", %{"op" => "append"})
     check(c, Actions.check_watch(c.watch, t), "watch_ctl", %{"watch" => c.watch, "op" => "check_now"})
     check(c, Actions.adopt("pr_1", t), "proposal_resolve", %{"proposal" => "pr_1", "outcome" => "adopted"})
@@ -137,7 +262,11 @@ defmodule PoliankaWeb.ActionsTest do
   end
 
   test "archive: only finished sessions, never the manager; unarchive restores", c do
-    sess = fn -> {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", []); Enum.find(rows, &(&1["id"] == c.child)) end
+    sess = fn ->
+      {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", [])
+      Enum.find(rows, &(&1["id"] == c.child))
+    end
+
     assert {:error, :live_session} = Actions.archive(c.child)
     assert {:error, :manager_cannot_archive} = Actions.archive(c.root)
     {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})])
@@ -155,7 +284,14 @@ defmodule PoliankaWeb.ActionsTest do
   end
 
   test "sending to a complete session reopens it with the message", c do
-    {:ok, _} = Polianka.EventStore.append(PoliankaWeb.Fixtures.store(), c.topic, [PoliankaWeb.Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})], 5_000)
+    {:ok, _} =
+      Polianka.EventStore.append(
+        PoliankaWeb.Fixtures.store(),
+        c.topic,
+        [PoliankaWeb.Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})],
+        5_000
+      )
+
     check(c, Actions.send(c.child, "one more"), "reopen_session", %{"node" => c.child, "text" => "one more"})
   end
 
@@ -178,9 +314,18 @@ defmodule PoliankaWeb.ActionsTest do
       check(c, Actions.pause_all(c.topic), "pause_all", %{"resume" => false})
       check(c, Actions.pause_all(c.topic, resume: true), "pause_all", %{"resume" => true})
       check(c, Actions.relaunch_root(c.topic), "relaunch_root", %{})
-      check(c, Actions.topic_settings(c.topic, %{"auto_relaunch" => "on"}), "topic_settings", %{"patch" => %{"auto_relaunch" => true}})
+
+      check(c, Actions.topic_settings(c.topic, %{"auto_relaunch" => "on"}), "topic_settings", %{
+        "patch" => %{"auto_relaunch" => true}
+      })
+
       check(c, Actions.accept_result(c.result, t), "review_result", %{"result" => c.result, "status" => "accepted"})
-      check(c, Actions.request_review(c.result, Keyword.put(t, :focus, "tests")), "request_review", %{"result" => c.result, "focus" => "tests"})
+
+      check(c, Actions.request_review(c.result, Keyword.put(t, :focus, "tests")), "request_review", %{
+        "result" => c.result,
+        "focus" => "tests"
+      })
+
       check(c, Actions.withdraw_ask(c.ask, t), "answer_ask", %{"ask" => c.ask, "withdraw" => true})
       check(c, Actions.keep_assumption(c.ledger, t), "ledger", %{"op" => "append"})
       check(c, Actions.override_assumption(c.ledger, Keyword.put(t, :text, "use B")), "ledger", %{"op" => "supersede"})
@@ -189,14 +334,36 @@ defmodule PoliankaWeb.ActionsTest do
       check(c, Actions.ledger_status(c.ledger, "revert", t), "ledger", %{"op" => "revert"})
       check(c, Actions.revoke_policy(c.ledger, t), "ledger", %{"op" => "revert"})
       check(c, Actions.reset_guard(c.topic, "net"), "watch_ctl", %{"guard" => "net", "op" => "reset_guard"})
-      check(c, Actions.allow_grant(c.topic, "upload", %{"hosts" => "a.example"}, "topic"), "grant",
-        %{"op" => "create", "d12_class" => "upload", "scope" => %{"hosts" => ["a.example"]}, "when" => "topic"})
-      for w <- ~w(24h 7d topic),  # legacy lifetimes all mean "until revoked"
-          do: check(c, Actions.allow_all_actions(c.topic, w), "grant",
-            %{"op" => "create", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "when" => "topic", "via" => "settings"})
-      check(c, Actions.create_grant(c.topic, %{"d12_class" => "publish", "remotes" => "origin"}), "grant", %{"op" => "create", "d12_class" => "publish"})
-      check(c, Actions.answer_ask(c.access_ask, %{"option" => "edit", "access" => %{"write" => ["src/"]}}, t), "answer_ask",
-        %{"ask" => c.access_ask, "option" => "edit"})
+
+      check(c, Actions.allow_grant(c.topic, "upload", %{"hosts" => "a.example"}, "topic"), "grant", %{
+        "op" => "create",
+        "d12_class" => "upload",
+        "scope" => %{"hosts" => ["a.example"]},
+        "when" => "topic"
+      })
+
+      # legacy lifetimes all mean "until revoked"
+      for w <- ~w(24h 7d topic),
+          do:
+            check(c, Actions.allow_all_actions(c.topic, w), "grant", %{
+              "op" => "create",
+              "d12_class" => "topic_action",
+              "scope" => %{"actions" => ["*"]},
+              "when" => "topic",
+              "via" => "settings"
+            })
+
+      check(c, Actions.create_grant(c.topic, %{"d12_class" => "publish", "remotes" => "origin"}), "grant", %{
+        "op" => "create",
+        "d12_class" => "publish"
+      })
+
+      check(
+        c,
+        Actions.answer_ask(c.access_ask, %{"option" => "edit", "access" => %{"write" => ["src/"]}}, t),
+        "answer_ask",
+        %{"ask" => c.access_ask, "option" => "edit"}
+      )
     end
 
     test "errors match TS", c do
@@ -218,7 +385,12 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:error, {:bad_arg, _}} = Actions.allow_all_actions(c.topic, "forever")
       assert {:error, {:refused, _}} = Actions.set_access(c.root, %{"write" => ["**"]})
       assert {:error, {:confirm_needed, _, ["commits"]}} = Actions.set_access(c.child, %{"commit" => true})
-      check(c, Actions.set_access(c.child, %{"commit" => true}, confirm_widen: true), "set_access", %{"node" => c.child, "confirm_widen" => true})
+
+      check(c, Actions.set_access(c.child, %{"commit" => true}, confirm_widen: true), "set_access", %{
+        "node" => c.child,
+        "confirm_widen" => true
+      })
+
       assert {:error, {:bad_arg, _}} = Actions.resolve_intent("i_x", "maybe")
       assert {:error, {:bad_arg, _}} = Actions.answer_ask(c.access_ask, %{"option" => "edit"}, t)
     end
@@ -226,12 +398,16 @@ defmodule PoliankaWeb.ActionsTest do
     test "stop_all, resend, rename_topic (hub-side event)", c do
       assert {:ok, ids} = Actions.stop_all(c.topic)
       assert is_list(ids)
+
       case Actions.pause(c.child) do
         {:ok, id} ->
           assert {:ok, id2} = Actions.resend_command(id, topic: c.topic)
           assert id2 != id
-        {:error, :offline_node} -> :ok
+
+        {:error, :offline_node} ->
+          :ok
       end
+
       assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ")
       assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic")
     end

@@ -98,7 +98,10 @@ defmodule Polianka.Egress do
 
         env =
           for {k, v} <- [
-                {"HTTPS_PROXY", url}, {"HTTP_PROXY", url}, {"ALL_PROXY", url}, {"NO_PROXY", no}
+                {"HTTPS_PROXY", url},
+                {"HTTP_PROXY", url},
+                {"ALL_PROXY", url},
+                {"NO_PROXY", no}
               ],
               name <- [k, String.downcase(k)],
               do: {name, v}

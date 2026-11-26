@@ -104,12 +104,23 @@ defmodule PoliankaWeb.Actions.Jobs do
   def await_cmd(nid, id, t) do
     with {:ok, tid} <- Read.topic_of(nid, min(t, 5_000)) do
       case Cmd.safe(fn -> Polianka.Commands.await(tid, id, t) end) do
-        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
-        {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
-        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || "no answer from the session's host"}
-        {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
-        {:error, e} -> {:error, e}
-        other -> {:error, other}
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
+          {:ok, unwrap(c["data"] || c["result"])}
+
+        {:ok, %{"status" => "failed"} = c} ->
+          {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
+
+        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] ->
+          {:error, c["error"] || "no answer from the session's host"}
+
+        {:ok, %{} = c} ->
+          {:error, c["error"] || c["status"]}
+
+        {:error, e} ->
+          {:error, e}
+
+        other ->
+          {:error, other}
       end
     end
   end
@@ -121,11 +132,20 @@ defmodule PoliankaWeb.Actions.Jobs do
          {:ok, id} <- Cmd.cmd(tid, nid, "rpc", %{"rpc" => rpc}, opts) do
       case Cmd.safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         # a finished command keeps the host's answer in "data" and a failure's reason in "detail"
-        {:ok, %{"status" => "ok"} = c} -> {:ok, unwrap(c["data"] || c["result"])}
-        {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
-        {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
-        {:error, e} -> {:error, e}
-        other -> {:error, other}
+        {:ok, %{"status" => "ok"} = c} ->
+          {:ok, unwrap(c["data"] || c["result"])}
+
+        {:ok, %{"status" => "failed"} = c} ->
+          {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
+
+        {:ok, %{} = c} ->
+          {:error, c["error"] || c["status"]}
+
+        {:error, e} ->
+          {:error, e}
+
+        other ->
+          {:error, other}
       end
     end
   end

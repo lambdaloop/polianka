@@ -6,44 +6,148 @@ defmodule PoliankaWeb.PagesATest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule FakeRead do
-    def table("t1", "audit_rows"), do: {:ok, [
-      %{"event_rowid" => 5, "topic" => "t1", "node" => "n1", "ts" => "2026-01-01T00:00:00Z", "kind" => "commit", "actor" => "root",
-        "takeaway" => "committed abc", "why" => ~s({"reason":"ship"}), "undo" => ~s({"op":"revert_commit","args":{"sha":"abcdef1234"}}), "undone_by" => nil},
-      %{"event_rowid" => 3, "topic" => "t1", "node" => "n1", "ts" => "2026-01-01T00:00:00Z", "kind" => "note", "actor" => "lili",
-        "takeaway" => "plain note", "why" => "because", "undo" => nil, "undone_by" => nil}]}
-    def table("t1", "build_gates"), do: {:ok, [
-      %{"node" => "n1", "gate_type" => "spec", "ref" => "r1", "state" => "submitted", "spec_path" => "docs/s.md", "updated_at" => "2026-01-02"},
-      %{"node" => "n1", "gate_type" => "fix", "ref" => "r2", "state" => "committed", "commit" => "c0ffee123456", "updated_at" => "2026-01-01"}]}
-    def table("t1", "worktrees"), do: {:ok, [%{"name" => "wt1", "node" => "n1", "branch" => "b1", "state" => "live", "dirty" => 1}]}
-    def table("t1", "proposals"), do: {:ok, [
-      %{"id" => "p1", "kind" => "build_suggestion", "state" => "open", "node" => "n1", "body" => ~s({"title":"Add thing","patch":"+a\\n-b"})},
-      %{"id" => "p2", "kind" => "other", "state" => "open"}]}
-    def table("t1", "sessions"), do: {:ok, [
-      %{"id" => "n1", "name" => "worker", "sandbox_state" => "on", "access" => ~s({"writes":["src"],"network":false})},
-      %{"id" => "n0", "name" => "boss", "is_root" => 1}]}
-    def table("t1", "ledger_entries"), do: {:ok, [
-      %{"id" => "pol1", "type" => "policy", "text" => "NEVER push to main", "status" => "active"},
-      %{"id" => "x", "type" => "decision", "text" => "nope"}]}
-    def table("t1", "grants"), do: {:ok, [%{"policy_id" => "g1", "state" => "open", "d12_class" => "net", "allows" => "pypi"}]}
+    def table("t1", "audit_rows"),
+      do:
+        {:ok,
+         [
+           %{
+             "event_rowid" => 5,
+             "topic" => "t1",
+             "node" => "n1",
+             "ts" => "2026-01-01T00:00:00Z",
+             "kind" => "commit",
+             "actor" => "root",
+             "takeaway" => "committed abc",
+             "why" => ~s({"reason":"ship"}),
+             "undo" => ~s({"op":"revert_commit","args":{"sha":"abcdef1234"}}),
+             "undone_by" => nil
+           },
+           %{
+             "event_rowid" => 3,
+             "topic" => "t1",
+             "node" => "n1",
+             "ts" => "2026-01-01T00:00:00Z",
+             "kind" => "note",
+             "actor" => "lili",
+             "takeaway" => "plain note",
+             "why" => "because",
+             "undo" => nil,
+             "undone_by" => nil
+           }
+         ]}
+
+    def table("t1", "build_gates"),
+      do:
+        {:ok,
+         [
+           %{
+             "node" => "n1",
+             "gate_type" => "spec",
+             "ref" => "r1",
+             "state" => "submitted",
+             "spec_path" => "docs/s.md",
+             "updated_at" => "2026-01-02"
+           },
+           %{
+             "node" => "n1",
+             "gate_type" => "fix",
+             "ref" => "r2",
+             "state" => "committed",
+             "commit" => "c0ffee123456",
+             "updated_at" => "2026-01-01"
+           }
+         ]}
+
+    def table("t1", "worktrees"),
+      do: {:ok, [%{"name" => "wt1", "node" => "n1", "branch" => "b1", "state" => "live", "dirty" => 1}]}
+
+    def table("t1", "proposals"),
+      do:
+        {:ok,
+         [
+           %{
+             "id" => "p1",
+             "kind" => "build_suggestion",
+             "state" => "open",
+             "node" => "n1",
+             "body" => ~s({"title":"Add thing","patch":"+a\\n-b"})
+           },
+           %{"id" => "p2", "kind" => "other", "state" => "open"}
+         ]}
+
+    def table("t1", "sessions"),
+      do:
+        {:ok,
+         [
+           %{
+             "id" => "n1",
+             "name" => "worker",
+             "sandbox_state" => "on",
+             "access" => ~s({"writes":["src"],"network":false})
+           },
+           %{"id" => "n0", "name" => "boss", "is_root" => 1}
+         ]}
+
+    def table("t1", "ledger_entries"),
+      do:
+        {:ok,
+         [
+           %{"id" => "pol1", "type" => "policy", "text" => "NEVER push to main", "status" => "active"},
+           %{"id" => "x", "type" => "decision", "text" => "nope"}
+         ]}
+
+    def table("t1", "grants"),
+      do: {:ok, [%{"policy_id" => "g1", "state" => "open", "d12_class" => "net", "allows" => "pypi"}]}
+
     def table(_, _), do: {:ok, []}
   end
 
   defmodule FakeActions do
-    def revert_commit(tid, sha, _), do: (send(:pa_test, {:revert, tid, sha}); {:ok, %{}})
-    def audit_undo(tid, row, _), do: (send(:pa_test, {:undo, tid, row}); {:ok, %{}})
-    def sandbox_ctl(tid, nid, op, _), do: (send(:pa_test, {:sb, tid, nid, op}); {:ok, %{}})
+    def revert_commit(tid, sha, _),
+      do:
+        (
+          send(:pa_test, {:revert, tid, sha})
+          {:ok, %{}}
+        )
+
+    def audit_undo(tid, row, _),
+      do:
+        (
+          send(:pa_test, {:undo, tid, row})
+          {:ok, %{}}
+        )
+
+    def sandbox_ctl(tid, nid, op, _),
+      do:
+        (
+          send(:pa_test, {:sb, tid, nid, op})
+          {:ok, %{}}
+        )
   end
 
   defmodule FakeWebActions do
-    def revoke_policy(pid, opts), do: (send(:pa_test, {:revoke, pid, opts}); {:ok, %{}})
+    def revoke_policy(pid, opts),
+      do:
+        (
+          send(:pa_test, {:revoke, pid, opts})
+          {:ok, %{}}
+        )
   end
 
   setup_all do
     unless Process.whereis(PoliankaWeb.Endpoint) do
-      Application.put_env(:polianka, PoliankaWeb.Endpoint,
-        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("a", 64), server: false))
+      Application.put_env(
+        :polianka,
+        PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+          secret_key_base: String.duplicate("a", 64),
+          server: false
+        )
+      )
+
       start_supervised!(PoliankaWeb.Endpoint)
     end
+
     :ok
   end
 

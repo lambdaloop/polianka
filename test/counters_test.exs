@@ -12,7 +12,9 @@ defmodule Polianka.CountersTest do
     Counters.fallback(:test_site, :boom2)
     Counters.crash(:other_site, {:error, "x"})
     assert Counters.count(:test_site) == 2
-    assert %{"fallback:test_site" => %{"count" => 2, "last" => ":boom2"}, "crash:other_site" => %{"count" => 1}} = Counters.report()
+
+    assert %{"fallback:test_site" => %{"count" => 2, "last" => ":boom2"}, "crash:other_site" => %{"count" => 1}} =
+             Counters.report()
   end
 
   test "telemetry events from outside the module are counted too" do

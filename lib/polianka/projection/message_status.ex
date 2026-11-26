@@ -27,8 +27,18 @@ defmodule Polianka.Projection.MessageStatus do
     Enum.reduce(commands, st, fn {id, c}, acc ->
       with {state, rank} <- Map.get(@hub, c["status"]), nil <- Db.get(acc, @table, id) do
         ts = c["ts"] || c["at"] || c["created_at"]
-        row = %{"cmd_id" => id, "session" => c["node"] || c["target"], "topic" => c["topic"], "state" => state, "rank" => rank}
-        {acc, _} = Db.insert_ignore(acc, @table, Map.merge(row, %{"since" => ts, "reason" => c["reason"], "attempts" => 0}))
+
+        row = %{
+          "cmd_id" => id,
+          "session" => c["node"] || c["target"],
+          "topic" => c["topic"],
+          "state" => state,
+          "rank" => rank
+        }
+
+        {acc, _} =
+          Db.insert_ignore(acc, @table, Map.merge(row, %{"since" => ts, "reason" => c["reason"], "attempts" => 0}))
+
         acc
       else
         _ -> acc
@@ -46,16 +56,30 @@ defmodule Polianka.Projection.MessageStatus do
 
     case p["state"] do
       # v2: jcode accepted it (disposition steer / follow_up / turn): still waiting for the injection ack
-      "accepted" -> touch(st, ev, cid(p), {"queued", p["reason"], 10}, p)
+      "accepted" ->
+        touch(st, ev, cid(p), {"queued", p["reason"], 10}, p)
 
       s when s in ["queued", "held", "starting", "restarting"] ->
-        touch(st, ev, cid(p), {"queued", p["reason"] || if(s == "queued", do: nil, else: s), Map.get(@queued_reasons, s, 10)}, p)
+        touch(
+          st,
+          ev,
+          cid(p),
+          {"queued", p["reason"] || if(s == "queued", do: nil, else: s), Map.get(@queued_reasons, s, 10)},
+          p
+        )
 
-      "failed" -> touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
-      "expired" -> touch(st, ev, cid(p), {"expired", p["reason"], 50}, p)
+      "failed" ->
+        touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
+
+      "expired" ->
+        touch(st, ev, cid(p), {"expired", p["reason"], 50}, p)
+
       # accepted, injected and delivered all mean the host took it
-      s when s in ["sent", "injected", "delivered", "done"] -> touch(st, ev, cid(p), taken(p), p)
-      _ -> st
+      s when s in ["sent", "injected", "delivered", "done"] ->
+        touch(st, ev, cid(p), taken(p), p)
+
+      _ ->
+        st
     end
   end
 
@@ -63,7 +87,8 @@ defmodule Polianka.Projection.MessageStatus do
   defp taken(%{"state" => "delivered", "turn_id" => t}) when is_binary(t) and t != "", do: {"read", nil, 30}
   defp taken(_p), do: {"delivered", nil, 20}
 
-  def command_expired(st, ev), do: touch(st, ev, cid(ev["payload"]), {"expired", ev["payload"]["reason"] || "expired", 50}, ev["payload"])
+  def command_expired(st, ev),
+    do: touch(st, ev, cid(ev["payload"]), {"expired", ev["payload"]["reason"] || "expired", 50}, ev["payload"])
 
   # `how` says what the host did with the input: "failed", a wait ("held", "starting", "restarting",
   # "queued" behind a running turn) or taken (prompt, follow_up, steer, no_reply, sent)
@@ -71,10 +96,17 @@ defmodule Polianka.Projection.MessageStatus do
     p = ev["payload"]
 
     case p["how"] do
-      "failed" -> touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
-      how when how in ["held", "starting", "restarting"] -> touch(st, ev, cid(p), {"queued", how, Map.fetch!(@queued_reasons, how)}, p)
-      "queued" -> touch(st, ev, cid(p), {"queued", nil, 10}, p)
-      _ -> touch(st, ev, cid(p), {"delivered", nil, 20}, p)
+      "failed" ->
+        touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
+
+      how when how in ["held", "starting", "restarting"] ->
+        touch(st, ev, cid(p), {"queued", how, Map.fetch!(@queued_reasons, how)}, p)
+
+      "queued" ->
+        touch(st, ev, cid(p), {"queued", nil, 10}, p)
+
+      _ ->
+        touch(st, ev, cid(p), {"delivered", nil, 20}, p)
     end
   end
 
@@ -99,7 +131,15 @@ defmodule Polianka.Projection.MessageStatus do
     row = Db.get(st, @table, id)
 
     if row == nil do
-      {st, _} = Db.insert_ignore(st, @table, %{"cmd_id" => id, "session" => p["node"] || p["target"], "topic" => ev["topic"], "state" => "sending", "rank" => 0})
+      {st, _} =
+        Db.insert_ignore(st, @table, %{
+          "cmd_id" => id,
+          "session" => p["node"] || p["target"],
+          "topic" => ev["topic"],
+          "state" => "sending",
+          "rank" => 0
+        })
+
       touch(st, ev, id, outcome, p)
     else
       change =
@@ -109,7 +149,11 @@ defmodule Polianka.Projection.MessageStatus do
         |> put_if(state == "read", "read_at", min_ts(row["read_at"], ts))
 
       # the winning (highest rank) event owns state and reason
-      change = if rank > (row["rank"] || 0), do: Map.merge(change, %{"state" => state, "rank" => rank, "reason" => reason}), else: change
+      change =
+        if rank > (row["rank"] || 0),
+          do: Map.merge(change, %{"state" => state, "rank" => rank, "reason" => reason}),
+          else: change
+
       Db.update(st, @table, id, change)
     end
   end

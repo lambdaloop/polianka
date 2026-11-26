@@ -32,8 +32,12 @@ defmodule PoliankaWeb.Ptable do
         fv = v * 1.0
 
         case t do
-          "%" -> fixed(fv * 100, prec || 0) <> "%"
-          "e" -> expo(fv, prec || 6)
+          "%" ->
+            fixed(fv * 100, prec || 0) <> "%"
+
+          "e" ->
+            expo(fv, prec || 6)
+
           _ ->
             s =
               case t do
@@ -86,12 +90,21 @@ defmodule PoliankaWeb.Ptable do
     end
   end
 
-  defp strip(s), do: if(String.contains?(s, "."), do: s |> String.trim_trailing("0") |> String.trim_trailing("."), else: s)
+  defp strip(s),
+    do: if(String.contains?(s, "."), do: s |> String.trim_trailing("0") |> String.trim_trailing("."), else: s)
 
   defp group(s) do
     {sign, s} = if String.starts_with?(s, "-"), do: {"-", String.slice(s, 1..-1//1)}, else: {"", s}
     [i | f] = String.split(s, ".", parts: 2)
-    i = i |> String.reverse() |> String.graphemes() |> Enum.chunk_every(3) |> Enum.map_join(",", &Enum.join/1) |> String.reverse()
+
+    i =
+      i
+      |> String.reverse()
+      |> String.graphemes()
+      |> Enum.chunk_every(3)
+      |> Enum.map_join(",", &Enum.join/1)
+      |> String.reverse()
+
     sign <> i <> Enum.map_join(f, &("." <> &1))
   end
 
@@ -157,9 +170,18 @@ defmodule PoliankaWeb.Ptable do
     highlight = g(spec, :highlight) != false
     best = if highlight, do: best_rows(columns, rows), else: List.duplicate(-1, n)
 
-    %{title: str(g(spec, :title)), note: str(g(spec, :note)), columns: head_cols(columns, num), rows: body_rows(rows, columns, best, n),
-      total: int(g(spec, :total_rows)) || if(rows0, do: length(rows0), else: 0), local: local,
-      sha: opts[:sha], name: opts[:name], caption: opts[:caption], highlight: highlight}
+    %{
+      title: str(g(spec, :title)),
+      note: str(g(spec, :note)),
+      columns: head_cols(columns, num),
+      rows: body_rows(rows, columns, best, n),
+      total: int(g(spec, :total_rows)) || if(rows0, do: length(rows0), else: 0),
+      local: local,
+      sha: opts[:sha],
+      name: opts[:name],
+      caption: opts[:caption],
+      highlight: highlight
+    }
   end
 
   defp columns_of([], [%{} | _] = rows0), do: rows0 |> hd() |> Map.keys() |> Enum.map(&%{"name" => to_string(&1)})
@@ -168,14 +190,25 @@ defmodule PoliankaWeb.Ptable do
   defp num_flags(columns, rows, n) do
     if rows != [],
       do: for(j <- 0..(n - 1)//1, do: numeric_col?(rows, j)),
-      else: for(c <- columns, do: String.upcase(to_string(c["type"] || "")) |> then(fn t -> Enum.any?(@num_types, &String.starts_with?(t, &1)) end))
+      else:
+        for(
+          c <- columns,
+          do:
+            String.upcase(to_string(c["type"] || ""))
+            |> then(fn t -> Enum.any?(@num_types, &String.starts_with?(t, &1)) end)
+        )
   end
 
   defp head_cols(columns, num) do
     for {c, j} <- Enum.with_index(columns) do
       align = c["align"] || if(Enum.at(num, j), do: "right", else: "left")
-      Map.merge(c, %{"num" => Enum.at(num, j), "align" => align, "label" => c["name"],
-        "arrow" => %{"higher" => "↑", "lower" => "↓"}[c["better"]]})
+
+      Map.merge(c, %{
+        "num" => Enum.at(num, j),
+        "align" => align,
+        "label" => c["name"],
+        "arrow" => %{"higher" => "↑", "lower" => "↓"}[c["better"]]
+      })
     end
   end
 
@@ -183,8 +216,13 @@ defmodule PoliankaWeb.Ptable do
     for {r, i} <- Enum.with_index(rows) do
       for {v, j} <- r |> Enum.take(n) |> Enum.with_index() do
         nv = num_value(v)
-        %{text: fmt_cell(v, Enum.at(columns, j)), raw: if(v == nil, do: "", else: raw(v)), sort: if(nv == nil, do: "", else: to_string(nv)),
-          best: Enum.at(best, j) == i and v != nil}
+
+        %{
+          text: fmt_cell(v, Enum.at(columns, j)),
+          raw: if(v == nil, do: "", else: raw(v)),
+          sort: if(nv == nil, do: "", else: to_string(nv)),
+          best: Enum.at(best, j) == i and v != nil
+        }
       end
     end
   end
@@ -255,8 +293,12 @@ defmodule PoliankaWeb.Ptable do
     meta = if is_map(a["meta"]), do: a["meta"], else: %{}
 
     cond do
-      a["kind"] == "table" -> true
-      a["kind"] not in ["file", nil] -> false
+      a["kind"] == "table" ->
+        true
+
+      a["kind"] not in ["file", nil] ->
+        false
+
       true ->
         name = a["name"] || meta["name"] || a["local_path"] || ""
         ext = name |> Path.extname() |> String.trim_leading(".") |> String.downcase()
@@ -271,7 +313,12 @@ defmodule PoliankaWeb.Ptable do
     a = Map.new(a, fn {k, v} -> {to_string(k), v} end)
 
     if tabular?(a) do
-      sha = case a["blob"] do b when is_binary(b) -> b |> String.replace_prefix("sha256:", "") |> str(); _ -> nil end
+      sha =
+        case a["blob"] do
+          b when is_binary(b) -> b |> String.replace_prefix("sha256:", "") |> str()
+          _ -> nil
+        end
+
       meta = if is_map(a["meta"]), do: a["meta"], else: %{}
       t = meta["table"]
       name = a["name"] || meta["name"]
@@ -282,7 +329,18 @@ defmodule PoliankaWeb.Ptable do
           if v.local or sha, do: v
 
         sha ->
-          %{title: nil, note: nil, columns: [], rows: [], total: nil, local: false, sha: sha, name: name, caption: a["caption"], highlight: true}
+          %{
+            title: nil,
+            note: nil,
+            columns: [],
+            rows: [],
+            total: nil,
+            local: false,
+            sha: sha,
+            name: name,
+            caption: a["caption"],
+            highlight: true
+          }
 
         true ->
           nil
@@ -310,8 +368,13 @@ defmodule PoliankaWeb.Ptable do
     id = assigns.id || "pt-" <> Integer.to_string(:erlang.phash2({t.title, t.columns, t.rows, t.sha}), 36)
 
     assigns =
-      assign(assigns, n: n, lim: limit, cid: id <> "-more", title: t.title || t[:caption] || (!t.local && t.name) || nil,
-        has_best: t.highlight and Enum.any?(t.rows, fn r -> Enum.any?(r, & &1.best) end))
+      assign(assigns,
+        n: n,
+        lim: limit,
+        cid: id <> "-more",
+        title: t.title || t[:caption] || (!t.local && t.name) || nil,
+        has_best: t.highlight and Enum.any?(t.rows, fn r -> Enum.any?(r, & &1.best) end)
+      )
 
     ~H"""
     <div class={["ptable", !@t.local && "remote", @class]} id={@id} data-ptable={if @t.local, do: "local", else: "remote"} data-sha={@t.sha}>

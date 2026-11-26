@@ -8,7 +8,14 @@ defmodule Polianka.EventStore.WedgeTest do
 
   defp start(dir) do
     {:ok, pid} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
 
     {:ok, _} = EventStore.append(pid, "t", [ev(0)])
     pid
@@ -41,7 +48,10 @@ defmodule Polianka.EventStore.WedgeTest do
 
   test "a slow read stops at its caller's deadline and the writer moves on", %{tmp_dir: dir} do
     s = start(dir)
-    slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
+    slow =
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000000000) SELECT count(*) FROM c"
+
     {us, r} = :timer.tc(fn -> Reader.q(s, slow, [], 300) end)
     assert r == {:error, :timeout}
     assert us < 1_000_000

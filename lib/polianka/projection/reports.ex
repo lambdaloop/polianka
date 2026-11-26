@@ -34,9 +34,16 @@ defmodule Polianka.Projection.Reports do
   defp insert_revision(st, ev, p, {sid, rev, at}, doc) do
     {st, _} =
       Db.insert_ignore(st, "report_revisions", %{
-        "session" => sid, "rev" => rev, "ops" => por(p["ops"], []), "diff_line" => p["diff_line"],
-        "changed" => por(p["changed_blocks"], []), "note" => p["note"], "report" => doc, "at" => at,
-        "event_rowid" => ev["rowid"]})
+        "session" => sid,
+        "rev" => rev,
+        "ops" => por(p["ops"], []),
+        "diff_line" => p["diff_line"],
+        "changed" => por(p["changed_blocks"], []),
+        "note" => p["note"],
+        "report" => doc,
+        "at" => at,
+        "event_rowid" => ev["rowid"]
+      })
 
     st
   end
@@ -44,9 +51,17 @@ defmodule Polianka.Projection.Reports do
   defp replace_report(st, ev, {sid, rev, at}, doc) do
     st =
       Db.replace(st, "reports", %{
-        "session" => sid, "topic" => ev["topic"], "rev" => rev, "variant" => por(doc["variant"], "full"),
-        "title" => doc["title"], "subtitle" => doc["subtitle"], "result" => doc["result"], "report" => doc,
-        "updated_at" => at, "event_rowid" => ev["rowid"]})
+        "session" => sid,
+        "topic" => ev["topic"],
+        "rev" => rev,
+        "variant" => por(doc["variant"], "full"),
+        "title" => doc["title"],
+        "subtitle" => doc["subtitle"],
+        "result" => doc["result"],
+        "report" => doc,
+        "updated_at" => at,
+        "event_rowid" => ev["rowid"]
+      })
       |> Db.delete_where("report_blocks", &(&1["session"] == sid))
 
     (doc["blocks"] || [])
@@ -54,8 +69,13 @@ defmodule Polianka.Projection.Reports do
     |> Enum.reduce(st, fn {b, i}, st ->
       if is_map(b) and truthy?(b["id"]) do
         Db.replace(st, "report_blocks", %{
-          "session" => sid, "block_id" => to_string(b["id"]), "kind" => to_string(por(b["kind"], "text")),
-          "body" => b, "rev" => ival(por(b["rev"], rev)), "pos" => i})
+          "session" => sid,
+          "block_id" => to_string(b["id"]),
+          "kind" => to_string(por(b["kind"], "text")),
+          "body" => b,
+          "rev" => ival(por(b["rev"], rev)),
+          "pos" => i
+        })
       else
         st
       end
@@ -70,8 +90,12 @@ defmodule Polianka.Projection.Reports do
       st
     else
       Db.replace(st, "report_snapshots", %{
-        "session" => sid, "rev" => ival(p["rev"]), "report_json" => p["report_json"], "at" => ev["ts"],
-        "event_rowid" => ev["rowid"]})
+        "session" => sid,
+        "rev" => ival(p["rev"]),
+        "report_json" => p["report_json"],
+        "at" => ev["ts"],
+        "event_rowid" => ev["rowid"]
+      })
     end
   end
 end

@@ -10,25 +10,55 @@ defmodule Polianka.Sandbox.BlocklistTest do
     home = Path.join(base, "home")
     data = Path.join(base, "live-data")
     repo = Path.join(base, "repo")
-    for d <- [home, data, Path.join(home, ".jcode/builds/versions/v1"), Path.join(home, ".config/systemd/user"),
-              Path.join(home, ".config/polianka"), repo, Path.join(repo, "src")], do: File.mkdir_p!(d)
+
+    for d <- [
+          home,
+          data,
+          Path.join(home, ".jcode/builds/versions/v1"),
+          Path.join(home, ".config/systemd/user"),
+          Path.join(home, ".config/polianka"),
+          repo,
+          Path.join(repo, "src")
+        ],
+        do: File.mkdir_p!(d)
+
     File.write!(Path.join(data, "core.db"), "")
     File.write!(Path.join(home, ".jcode/auth.json"), "{}")
     File.ln_s!(Path.join(home, ".jcode/builds/versions/v1"), Path.join(home, ".jcode/builds/shared-server"))
     old = Application.get_env(:polianka, :blocklist)
+
     Polianka.Config.put_test(:blocklist,
-      deny: [data], read_only: ~w(~/.jcode/auth.json ~/.config/systemd/user ~/.jcode/builds/shared-server))
+      deny: [data],
+      read_only: ~w(~/.jcode/auth.json ~/.config/systemd/user ~/.jcode/builds/shared-server)
+    )
+
     on_exit(fn ->
       if old, do: Polianka.Config.put_test(:blocklist, old), else: Polianka.Config.delete_test(:blocklist)
       File.rm_rf(base)
     end)
+
     l = %{base: base, home: home, data: data, repo: repo}
+
     mk = fn extra ->
-      Sandbox.build(Map.merge(%{session: "s_1", access: %{write: [], data_write: [], commit: false}, repo: repo, cwd: repo,
-                                private_tmp: Path.join(base, "ptmp"), home: home, user_home: home,
-                                config_dir: Path.join(home, ".config/polianka"), cred_masks: [],
-                                argv: ["jcode", "api-bridge"]}, extra))
+      Sandbox.build(
+        Map.merge(
+          %{
+            session: "s_1",
+            access: %{write: [], data_write: [], commit: false},
+            repo: repo,
+            cwd: repo,
+            private_tmp: Path.join(base, "ptmp"),
+            home: home,
+            user_home: home,
+            config_dir: Path.join(home, ".config/polianka"),
+            cred_masks: [],
+            argv: ["jcode", "api-bridge"]
+          },
+          extra
+        )
+      )
     end
+
     {:ok, l: l, mk: mk}
   end
 
@@ -77,6 +107,7 @@ defmodule Polianka.Sandbox.BlocklistTest do
     # a configured port block still works
     cfg = Application.get_env(:polianka, :blocklist, [])
     Polianka.Config.put_test(:blocklist, Keyword.put(cfg, :ports, [8442]))
+
     try do
       assert {:error, m} = Blocklist.check_request(["curl", "http://localhost:8442/api"], l.repo, [], o)
       assert m =~ "port"
@@ -136,6 +167,7 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert Polianka.Egress.Policy.decide(p, "example.com", 8080) == :allow
     cfg = Application.get_env(:polianka, :blocklist, [])
     Polianka.Config.put_test(:blocklist, Keyword.put(cfg, :ports, [8452]))
+
     try do
       assert Polianka.Egress.Policy.decide(p, "example.com", 8452) == :deny
     after
@@ -144,8 +176,14 @@ defmodule Polianka.Sandbox.BlocklistTest do
   end
 
   test "broker validate allows granted live state commands", %{l: l} do
-    assert {:ok, _} = Polianka.Broker.validate(%{argv: ["sqlite3", Path.join(l.data, "core.db")], cwd: l.repo, class: "jobs"}, [l.repo])
-    assert {:ok, _} = Polianka.Broker.validate(%{argv: ["curl", "localhost:8452"], cwd: l.repo, class: "jobs"}, [l.repo])
+    assert {:ok, _} =
+             Polianka.Broker.validate(%{argv: ["sqlite3", Path.join(l.data, "core.db")], cwd: l.repo, class: "jobs"}, [
+               l.repo
+             ])
+
+    assert {:ok, _} =
+             Polianka.Broker.validate(%{argv: ["curl", "localhost:8452"], cwd: l.repo, class: "jobs"}, [l.repo])
+
     assert {:ok, _} = Polianka.Broker.validate(%{argv: ["make"], cwd: l.repo, class: "jobs"}, [l.repo])
   end
 end

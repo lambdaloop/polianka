@@ -24,8 +24,18 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
 
   defp fwd(me, edge) do
     receive do
-      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, edge, g}); fwd(me, edge)
-      _ -> fwd(me, edge)
+      {:edge_push, f} ->
+        for g <-
+              (case f do
+                 %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd"))
+                 g -> [g]
+               end),
+            do: send(me, {:pushed, edge, g})
+
+        fwd(me, edge)
+
+      _ ->
+        fwd(me, edge)
     end
   end
 
@@ -41,7 +51,10 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
     r = spawn_call(h, 1, %{"task" => "train", "host" => "ws2"}, %{"edge" => "ws1"})
     assert r["ok"], inspect(r)
     sid = "s_" <> String.downcase(req(1))
-    assert_receive {:pushed, "ws2", %{"t" => "cmd", "id" => "spawn:" <> ^sid, "cmd" => %{"op" => "spawn", "session" => ^sid}}}
+
+    assert_receive {:pushed, "ws2",
+                    %{"t" => "cmd", "id" => "spawn:" <> ^sid, "cmd" => %{"op" => "spawn", "session" => ^sid}}}
+
     refute_received {:pushed, "ws1", _}
   end
 
@@ -57,8 +70,20 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
     link(core, "ws1")
     link(core, "ws2")
     me = self()
-    ctx = %{session_id: @root, topic: @topic, edge: "ws2", outbox: fn _ -> :ok end, new_id: fn -> req(5) end,
-            core: fn f, _t -> send(me, {:frame, f}); r = ToolHost.handle(Map.put(f, "topic", @topic), edge: nil); if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]} end}
+
+    ctx = %{
+      session_id: @root,
+      topic: @topic,
+      edge: "ws2",
+      outbox: fn _ -> :ok end,
+      new_id: fn -> req(5) end,
+      core: fn f, _t ->
+        send(me, {:frame, f})
+        r = ToolHost.handle(Map.put(f, "topic", @topic), edge: nil)
+        if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]}
+      end
+    }
+
     assert {:ok, _} = Polianka.Tools.call(ctx, "hub_spawn", %{"task" => "x", "name" => "n"})
     assert_receive {:frame, %{"edge" => "ws2"}}
     assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
@@ -102,9 +127,15 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
 
   defp until(f, n \\ 100) do
     cond do
-      f.() -> :ok
-      n == 0 -> flunk("condition not met")
-      true -> Process.sleep(20); until(f, n - 1)
+      f.() ->
+        :ok
+
+      n == 0 ->
+        flunk("condition not met")
+
+      true ->
+        Process.sleep(20)
+        until(f, n - 1)
     end
   end
 end

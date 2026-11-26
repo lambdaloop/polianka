@@ -16,7 +16,12 @@ defmodule Polianka.Pi.Import do
           is_binary(d) and d != "",
           do: if(String.starts_with?(d, "~"), do: Path.join(System.user_home!(), String.slice(d, 1..-1//1)), else: d)
 
-      default = Path.join([agent_dir(), "sessions", "--" <> (cwd |> String.replace(~r{^[/\\]}, "") |> String.replace(~r{[/\\:]}, "-")) <> "--"])
+    default =
+      Path.join([
+        agent_dir(),
+        "sessions",
+        "--" <> (cwd |> String.replace(~r{^[/\\]}, "") |> String.replace(~r{[/\\:]}, "-")) <> "--"
+      ])
 
     (if(env && env != "", do: [env], else: []) ++ configured ++ [default])
     |> Enum.map(&Path.expand/1)
@@ -72,7 +77,8 @@ defmodule Polianka.Pi.Import do
 
           if String.contains?(line, ~s("polianka.topic")) or String.contains?(line, ~s("polianka.root_session_id")) do
             case decode(line) do
-              %{"type" => "custom", "customType" => "polianka.topic", "data" => %{"topic_id" => tid} = d} when tid not in [nil, ""] ->
+              %{"type" => "custom", "customType" => "polianka.topic", "data" => %{"topic_id" => tid} = d}
+              when tid not in [nil, ""] ->
                 {h, d, r}
 
               %{"type" => "custom", "customType" => "polianka.root_session_id", "data" => %{"session_id" => sid}}
@@ -125,7 +131,13 @@ defmodule Polianka.Pi.Import do
         [m]
 
       %{"type" => "custom_message", "content" => c} = e ->
-        [%{"role" => "user", "content" => if(is_binary(c), do: [%{"type" => "text", "text" => c}], else: c), "timestamp" => e["timestamp"]}]
+        [
+          %{
+            "role" => "user",
+            "content" => if(is_binary(c), do: [%{"type" => "text", "text" => c}], else: c),
+            "timestamp" => e["timestamp"]
+          }
+        ]
 
       %{"type" => "compaction", "summary" => s} when is_binary(s) and s != "" ->
         [%{"role" => "user", "content" => [%{"type" => "text", "text" => "<summary>\n#{s}\n</summary>"}]}]
@@ -145,10 +157,29 @@ defmodule Polianka.Pi.Import do
     answered = for m <- out, %{"type" => "tool_result", "tool_use_id" => id} <- m["content"], into: MapSet.new(), do: id
 
     Enum.flat_map(out, fn m ->
-      missing = if m["role"] == "assistant", do: for(%{"type" => "tool_use", "id" => id} <- m["content"], not MapSet.member?(answered, id), do: id), else: []
+      missing =
+        if m["role"] == "assistant",
+          do: for(%{"type" => "tool_use", "id" => id} <- m["content"], not MapSet.member?(answered, id), do: id),
+          else: []
 
-      [m | for(id <- missing, do: %{"id" => msg_id(), "role" => "user",
-        "content" => [%{"type" => "tool_result", "tool_use_id" => id, "content" => "(no result: the pi manager stopped before this tool finished)", "is_error" => true}]})]
+      [
+        m
+        | for(
+            id <- missing,
+            do: %{
+              "id" => msg_id(),
+              "role" => "user",
+              "content" => [
+                %{
+                  "type" => "tool_result",
+                  "tool_use_id" => id,
+                  "content" => "(no result: the pi manager stopped before this tool finished)",
+                  "is_error" => true
+                }
+              ]
+            }
+          )
+      ]
     end)
   end
 
@@ -172,12 +203,21 @@ defmodule Polianka.Pi.Import do
   defp assistant_message(out, calls, m) do
     {blocks, calls} =
       Enum.reduce(List.wrap(m["content"]), {[], calls}, fn
-        %{"type" => "text", "text" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "text", "text" => t} | bs], c}
-        %{"type" => "thinking", "thinking" => t}, {bs, c} when is_binary(t) and t != "" -> {[%{"type" => "reasoning_trace", "text" => t} | bs], c}
+        %{"type" => "text", "text" => t}, {bs, c} when is_binary(t) and t != "" ->
+          {[%{"type" => "text", "text" => t} | bs], c}
+
+        %{"type" => "thinking", "thinking" => t}, {bs, c} when is_binary(t) and t != "" ->
+          {[%{"type" => "reasoning_trace", "text" => t} | bs], c}
+
         %{"type" => "toolCall"} = b, {bs, c} ->
           tid = tool_id(b["id"])
-          {[%{"type" => "tool_use", "id" => tid, "name" => to_string(b["name"]), "input" => b["arguments"] || %{}} | bs], MapSet.put(c, tid)}
-        _, acc -> acc
+
+          {[
+             %{"type" => "tool_use", "id" => tid, "name" => to_string(b["name"]), "input" => b["arguments"] || %{}} | bs
+           ], MapSet.put(c, tid)}
+
+        _, acc ->
+          acc
       end)
 
     {push(out, "assistant", Enum.reverse(blocks), m["timestamp"]), calls}
@@ -190,15 +230,27 @@ defmodule Polianka.Pi.Import do
     if MapSet.member?(calls, tid) do
       res = %{"type" => "tool_result", "tool_use_id" => tid, "content" => text}
       res = if m["isError"], do: Map.put(res, "is_error", true), else: res
-      imgs = for %{"type" => "image"} = b <- List.wrap(m["content"]), do: %{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}
+
+      imgs =
+        for %{"type" => "image"} = b <- List.wrap(m["content"]),
+            do: %{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}
+
       push(out, "user", [res | imgs], m["timestamp"])
     else
-      push(out, "user", [%{"type" => "text", "text" => "[tool result #{m["toolName"] || ""}]\n#{text}"}], m["timestamp"])
+      push(
+        out,
+        "user",
+        [%{"type" => "text", "text" => "[tool result #{m["toolName"] || ""}]\n#{text}"}],
+        m["timestamp"]
+      )
     end
   end
 
   defp user_block(%{"type" => "text", "text" => t}), do: [%{"type" => "text", "text" => t}]
-  defp user_block(%{"type" => "image"} = b), do: [%{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}]
+
+  defp user_block(%{"type" => "image"} = b),
+    do: [%{"type" => "image", "media_type" => b["mimeType"], "data" => b["data"]}]
+
   defp user_block(_), do: []
 
   defp push(out, _role, [], _ts), do: out
@@ -261,8 +313,19 @@ defmodule Polianka.Pi.Import do
     messages = file |> context_messages() |> to_jcode_messages()
     now = DateTime.utc_now() |> DateTime.to_iso8601()
 
-    session = %{"id" => sid, "parent_id" => nil, "title" => name, "custom_title" => name, "created_at" => now, "updated_at" => now,
-      "messages" => messages, "working_dir" => cwd, "saved" => true, "save_label" => name, "status" => "Active"}
+    session = %{
+      "id" => sid,
+      "parent_id" => nil,
+      "title" => name,
+      "custom_title" => name,
+      "created_at" => now,
+      "updated_at" => now,
+      "messages" => messages,
+      "working_dir" => cwd,
+      "saved" => true,
+      "save_label" => name,
+      "status" => "Active"
+    }
 
     write_atomic(Path.join([home, "sessions", "#{sid}.json"]), JSON.encode!(session))
     length(messages)

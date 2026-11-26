@@ -34,7 +34,13 @@ defmodule Polianka.Watches.HubWakeLogTest do
 
   test "a flushed batch goes out as one command and is marked delivered", %{topic: t} do
     me = self()
-    hub = start(t, fn o, text, d, m -> send(me, {:wake, o, text, d, m}); :delivered end)
+
+    hub =
+      start(t, fn o, text, d, m ->
+        send(me, {:wake, o, text, d, m})
+        :delivered
+      end)
+
     {:ok, _, _} = reg(hub)
     assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 2000
     assert text =~ "DONE"
@@ -45,6 +51,7 @@ defmodule Polianka.Watches.HubWakeLogTest do
   test "a transient failure is retried by the queue, not by the hub", %{topic: t} do
     me = self()
     {:ok, n} = Agent.start_link(fn -> 0 end)
+
     wake = fn o, _, _, _ ->
       send(me, {:try, o})
       if Agent.get_and_update(n, &{&1, &1 + 1}) < 2, do: {:error, :down}, else: :delivered

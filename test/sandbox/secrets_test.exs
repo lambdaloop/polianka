@@ -15,9 +15,22 @@ defmodule Polianka.Sandbox.SecretsTest do
     jhome = Path.join(data, "edge/home")
     run = Path.join(data, "edge/run/s1")
     other = Path.join(data, "edge/run/s2")
-    for d <- [uh, rt, repo, jhome, run, other, Path.join(uh, ".jcode/builds"), Path.join(uh, ".claude"),
-              Path.join(uh, ".codex"), Path.join(uh, ".local/share/opencode"), Path.join(uh, ".config/polianka")],
+
+    for d <- [
+          uh,
+          rt,
+          repo,
+          jhome,
+          run,
+          other,
+          Path.join(uh, ".jcode/builds"),
+          Path.join(uh, ".claude"),
+          Path.join(uh, ".codex"),
+          Path.join(uh, ".local/share/opencode"),
+          Path.join(uh, ".config/polianka")
+        ],
         do: File.mkdir_p!(d)
+
     for f <- ~w(cookie secret_key_base edge_token core.db), do: File.write!(Path.join(data, f), "s")
     File.write!(Path.join(uh, ".jcode/auth.json"), "{}")
     File.write!(Path.join(uh, ".claude/.credentials.json"), "{}")
@@ -28,10 +41,23 @@ defmodule Polianka.Sandbox.SecretsTest do
   end
 
   defp inp(b, extra) do
-    Map.merge(%{session: "s1", access: %{write: [], data_write: []}, repo: b.repo, cwd: b.repo,
-                private_tmp: Path.join(b.run, "tmp"), home: b.uh, user_home: b.uh, config_dir: Path.join(b.uh, ".config/polianka"),
-                host_rw: [b.jhome, b.run], data_dir: b.data, runtime_dir: b.rt,
-                argv: [Path.join(b.uh, ".jcode/builds/current/jcode"), "api-bridge"]}, extra)
+    Map.merge(
+      %{
+        session: "s1",
+        access: %{write: [], data_write: []},
+        repo: b.repo,
+        cwd: b.repo,
+        private_tmp: Path.join(b.run, "tmp"),
+        home: b.uh,
+        user_home: b.uh,
+        config_dir: Path.join(b.uh, ".config/polianka"),
+        host_rw: [b.jhome, b.run],
+        data_dir: b.data,
+        runtime_dir: b.rt,
+        argv: [Path.join(b.uh, ".jcode/builds/current/jcode"), "api-bridge"]
+      },
+      extra
+    )
   end
 
   # the last mount whose target covers `p` decides what the sandbox sees there
@@ -69,12 +95,16 @@ defmodule Polianka.Sandbox.SecretsTest do
       refute Enum.any?([Path.join(b.uh, ".jcode"), Path.join(b.uh, ".claude")], &(&1 in s.masked))
 
       # what the daemon itself needs comes back after the mask
-      assert %{op: "bind", src: jh} = view(s, Path.join(b.jhome, "auth.json")); assert jh == b.jhome
+      assert %{op: "bind", src: jh} = view(s, Path.join(b.jhome, "auth.json"))
+      assert jh == b.jhome
       assert %{op: "bind"} = view(s, Path.join(b.run, "x"))
       refute hidden?(s, Path.join(b.uh, ".jcode/builds/current/jcode"))
 
       a = s.argv
-      for v <- ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN), do: assert(Enum.chunk_every(a, 2, 1) |> Enum.member?(["--unsetenv", v]))
+
+      for v <- ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN),
+          do: assert(Enum.chunk_every(a, 2, 1) |> Enum.member?(["--unsetenv", v]))
+
       assert "--unshare-pid" in a, "hub /proc/<pid>/environ (RELEASE_COOKIE) invisible"
       refute Enum.member?(Enum.chunk_every(a, 2, 1), ["--tmpfs", b.data])
       assert Enum.member?(Enum.chunk_every(a, 3, 1), ["--bind", b.run, b.run])
@@ -105,6 +135,7 @@ defmodule Polianka.Sandbox.SecretsTest do
     assert %{} = Sandbox.Session.input(Keyword.put(o, :access, %{}))
     prev = Application.get_env(:polianka, :allow_sandbox_none)
     Polianka.Config.put_test(:allow_sandbox_none, true)
+
     try do
       assert %{} = Sandbox.Session.input(o)
     after
@@ -117,13 +148,26 @@ defmodule Polianka.Sandbox.SecretsTest do
   test "a session's own dev/sessions/<name> (topic folder and cwd) is writable even with write: false", %{b: b} do
     troot = Path.join(b.repo, "topic")
     File.mkdir_p!(troot)
-    o = [id: "c2", run: b.run, cwd: b.repo, home: b.jhome, user_home: b.uh, access: %{"write" => false}, role: "manager",
-         name: "w7", topic_root: troot]
+
+    o = [
+      id: "c2",
+      run: b.run,
+      cwd: b.repo,
+      home: b.jhome,
+      user_home: b.uh,
+      access: %{"write" => false},
+      role: "manager",
+      name: "w7",
+      topic_root: troot
+    ]
+
     %{access: %{"write" => w}} = Sandbox.Session.input(o)
-    assert Enum.sort(w) == Enum.sort([Path.join([troot, "dev", "sessions", "w7"]), Path.join([b.repo, "dev", "sessions", "w7"])])
+
+    assert Enum.sort(w) ==
+             Enum.sort([Path.join([troot, "dev", "sessions", "w7"]), Path.join([b.repo, "dev", "sessions", "w7"])])
+
     assert Enum.all?(w, &File.dir?/1)
     # a name that could escape is ignored
     %{access: %{"write" => []}} = Sandbox.Session.input(Keyword.put(o, :name, "../x"))
   end
-
 end

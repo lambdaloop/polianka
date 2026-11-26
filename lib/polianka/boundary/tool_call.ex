@@ -32,14 +32,29 @@ defmodule Polianka.Boundary.ToolCall do
   defmodule ReportUpdate do
     @moduledoc "`report_update` args."
     @enforce_keys [:extra]
-    defstruct title: :unset, subtitle: :unset, result: :unset, body: :unset, next: :unset, ops: :unset, pin: :unset,
-              answer: :unset, commit: :unset, note: :unset, extra: %{}
+    defstruct title: :unset,
+              subtitle: :unset,
+              result: :unset,
+              body: :unset,
+              next: :unset,
+              ops: :unset,
+              pin: :unset,
+              answer: :unset,
+              commit: :unset,
+              note: :unset,
+              extra: %{}
 
     @doc "The args the report code reads: the keys the model sent (a sent null stays), as a string-keyed map."
     @spec args(t()) :: map()
     def args(%__MODULE__{extra: extra} = s) do
-      s |> Map.from_struct() |> Map.delete(:extra) |> Enum.reject(fn {_, v} -> v == :unset end) |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end) |> Map.merge(extra)
+      s
+      |> Map.from_struct()
+      |> Map.delete(:extra)
+      |> Enum.reject(fn {_, v} -> v == :unset end)
+      |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+      |> Map.merge(extra)
     end
+
     @type t :: %__MODULE__{}
   end
 
@@ -60,7 +75,11 @@ defmodule Polianka.Boundary.ToolCall do
           %{^tool => {mod, keys}} ->
             {fields, extra} = Parse.split(mod, a, keys)
             # a key the model did not send stays :unset (a sent null is different: the report code tells them apart)
-            fields = if mod == HubStatus and not Map.has_key?(a, "waiting_on"), do: %{fields | waiting_on: :unset}, else: fields
+            fields =
+              if mod == HubStatus and not Map.has_key?(a, "waiting_on"),
+                do: %{fields | waiting_on: :unset},
+                else: fields
+
             fields = if mod == ReportUpdate, do: unset(fields, a), else: fields
             {:ok, struct!(mod, Map.put(fields, :extra, extra))}
 
@@ -73,12 +92,18 @@ defmodule Polianka.Boundary.ToolCall do
     end)
   end
 
-  defp unset(fields, a), do: Map.new(fields, fn {k, v} -> {k, if(Map.has_key?(a, Atom.to_string(k)), do: v, else: :unset)} end)
+  defp unset(fields, a),
+    do: Map.new(fields, fn {k, v} -> {k, if(Map.has_key?(a, Atom.to_string(k)), do: v, else: :unset)} end)
 
   @doc "The args as the string-keyed map the builders read."
   @spec to_map(struct() | map()) :: map()
   def to_map(%{extra: extra} = s) do
-    s |> Map.from_struct() |> Map.delete(:extra) |> Enum.reject(fn {_, v} -> is_nil(v) or v == :unset end) |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end) |> Map.merge(extra)
+    s
+    |> Map.from_struct()
+    |> Map.delete(:extra)
+    |> Enum.reject(fn {_, v} -> is_nil(v) or v == :unset end)
+    |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+    |> Map.merge(extra)
   end
 
   def to_map(%{} = m), do: m

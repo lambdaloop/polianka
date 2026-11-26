@@ -23,12 +23,16 @@ defmodule Polianka.Tools.Hub.SpawnPlanTest do
   end
 
   test "build child writes dev/specs" do
-    {:ok, %{access: a}} = SpawnPlan.resolve(%{"mode" => "build", "access" => %{"write" => ["src/**"]}}, "build", "agent")
+    {:ok, %{access: a}} =
+      SpawnPlan.resolve(%{"mode" => "build", "access" => %{"write" => ["src/**"]}}, "build", "agent")
+
     assert "dev/specs/**" in a["write"]
   end
 
   test "access validation lists all errors" do
-    assert {:error, msg} = SpawnPlan.access(%{"network" => "maybe", "data_write" => ["rel"], "cwd" => "/abs"}, "research", nil)
+    assert {:error, msg} =
+             SpawnPlan.access(%{"network" => "maybe", "data_write" => ["rel"], "cwd" => "/abs"}, "research", nil)
+
     assert msg =~ "network"
     assert msg =~ "data_write"
     assert msg =~ "cwd"

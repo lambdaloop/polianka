@@ -68,27 +68,38 @@ defmodule PoliankaWeb.AdminLive do
   defp load(socket), do: assign(socket, :admin, PagesC.admin())
 
   defp done(socket, res, ok_msg) do
-    msg = case res do
-      {:ok, v} -> ok_msg.(v)
-      :ok -> ok_msg.(nil)
-      {:error, e} -> "failed: #{inspect(e)}"
-      e -> "failed: #{inspect(e)}"
-    end
+    msg =
+      case res do
+        {:ok, v} -> ok_msg.(v)
+        :ok -> ok_msg.(nil)
+        {:error, e} -> "failed: #{inspect(e)}"
+        e -> "failed: #{inspect(e)}"
+      end
+
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 
   @impl true
   def handle_event("add_host", %{"alias" => a}, socket) when a != "",
     do: done(socket, Act.run(:add_host, [String.trim(a)]), fn _ -> "added #{a}" end)
+
   def handle_event("add_host", _, socket), do: {:noreply, assign(socket, :flash_msg, "alias required")}
+
   def handle_event("revoke_host", %{"alias" => a}, socket),
     do: done(socket, Act.run(:revoke_host, [a]), fn _ -> "revoked #{a}" end)
+
   def handle_event("pair", %{"code" => c, "ok" => ok}, socket),
-    do: done(socket, Act.run(:decide_pair, [c, ok == "1"]), fn _ -> if ok == "1", do: "approved #{c}", else: "rejected #{c}" end)
+    do:
+      done(socket, Act.run(:decide_pair, [c, ok == "1"]), fn _ ->
+        if ok == "1", do: "approved #{c}", else: "rejected #{c}"
+      end)
+
   def handle_event("backup", _, socket),
     do: done(socket, Act.run(:backup, []), fn v -> "backup done #{if is_binary(v), do: v, else: ""}" end)
+
   def handle_event("revoke_sessions", _, socket),
     do: done(socket, Act.run(:revoke_sessions, [socket.assigns.admin.users]), fn n -> "signed out #{n} sessions" end)
+
   def handle_event("reload_users", _, socket),
     do: done(socket, Act.run(:reload_users, []), fn n -> "#{n} users" end)
 
@@ -141,10 +152,13 @@ defmodule PoliankaWeb.PromptsLive do
   @impl true
   def mount(params, session, socket) do
     h = PoliankaWeb.HomeLive.Pages.param(params, session, "hash")
-    {list, err} = case PagesC.prompts() do
-      {:ok, l} -> {l, nil}
-      e -> {[], "could not load: #{inspect(e)}"}
-    end
+
+    {list, err} =
+      case PagesC.prompts() do
+        {:ok, l} -> {l, nil}
+        e -> {[], "could not load: #{inspect(e)}"}
+      end
+
     list = if h, do: Enum.filter(list, &String.starts_with?(&1.hash, h)), else: list
     {:ok, assign(socket, page_title: "Prompts", list: list, hash: h, load_error: err)}
   end
@@ -179,10 +193,19 @@ defmodule PoliankaWeb.DigestLive do
   @impl true
   def mount(params, session, socket) do
     tid = Pages.param(params, session, "tid")
-    since = case Pages.param(params, session, "since") do
-      nil -> nil
-      s -> (case Integer.parse(to_string(s)) do {n, _} -> n; _ -> nil end)
-    end
+
+    since =
+      case Pages.param(params, session, "since") do
+        nil ->
+          nil
+
+        s ->
+          case Integer.parse(to_string(s)) do
+            {n, _} -> n
+            _ -> nil
+          end
+      end
+
     if connected?(socket), do: Pages.subscribe("topic:" <> tid)
     {:ok, socket |> assign(tid: tid, user: session["user"], since: since, page_title: "Digest") |> load()}
   end

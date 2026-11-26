@@ -43,13 +43,29 @@ defmodule Polianka.Edge.Runtime.Hosts do
         id: :actions,
         start:
           {Polianka.Actions.Server, :start_link,
-           [[repo: opts[:repo] || root, rt_dir: Path.join(dir, "actions"), dev_dir: opts[:dev_dir] || opts[:repo] || root,
-             root_sid: opts[:root_sid], topic: topic, name: actions_name(topic), deps: Map.merge(HostDeps.actions(), opts[:actions_deps] || %{})]]}
+           [
+             [
+               repo: opts[:repo] || root,
+               rt_dir: Path.join(dir, "actions"),
+               dev_dir: opts[:dev_dir] || opts[:repo] || root,
+               root_sid: opts[:root_sid],
+               topic: topic,
+               name: actions_name(topic),
+               deps: Map.merge(HostDeps.actions(), opts[:actions_deps] || %{})
+             ]
+           ]}
       },
       %{
         id: :watches,
         type: :supervisor,
-        start: {Polianka.Watches, :start_link, [[name: watches_name(topic), cfg: Map.merge(HostDeps.watches(opts[:watch_cfg]), %{topic: topic, dir: Path.join(dir, "watches")})]]}
+        start:
+          {Polianka.Watches, :start_link,
+           [
+             [
+               name: watches_name(topic),
+               cfg: Map.merge(HostDeps.watches(opts[:watch_cfg]), %{topic: topic, dir: Path.join(dir, "watches")})
+             ]
+           ]}
       }
     ]
 

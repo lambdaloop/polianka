@@ -39,7 +39,8 @@ defmodule Polianka.Jobs.Core do
     old = st.rows[id]
 
     cond do
-      old && terminal?(old["status"]) && not terminal?(row["status"] || old["status"]) && not Keyword.get(opts, :revive, false) ->
+      old && terminal?(old["status"]) && not terminal?(row["status"] || old["status"]) &&
+          not Keyword.get(opts, :revive, false) ->
         st
 
       true ->
@@ -47,7 +48,9 @@ defmodule Polianka.Jobs.Core do
         merged = if old && old["started_at"], do: Map.put(merged, "started_at", old["started_at"]), else: merged
 
         merged =
-          if terminal?(merged["status"]) and merged["ended_at"] == nil, do: Map.put(merged, "ended_at", now), else: merged
+          if terminal?(merged["status"]) and merged["ended_at"] == nil,
+            do: Map.put(merged, "ended_at", now),
+            else: merged
 
         st = %{st | rows: Map.put(st.rows, id, merged), first_seen: Map.put_new(st.first_seen, id, now)}
         cap(st)
@@ -83,7 +86,17 @@ defmodule Polianka.Jobs.Core do
     id = f["task_id"]
 
     if is_binary(id) do
-      put(st, %{"id" => id, "kind" => "bg", "name" => f["label"], "summary" => f["summary"], "status" => if(f["done"], do: "done")}, now)
+      put(
+        st,
+        %{
+          "id" => id,
+          "kind" => "bg",
+          "name" => f["label"],
+          "summary" => f["summary"],
+          "status" => if(f["done"], do: "done")
+        },
+        now
+      )
     else
       st
     end
@@ -106,11 +119,32 @@ defmodule Polianka.Jobs.Core do
         # jcode-map.ts onSessions: a dead member never seen before is old history, not a job row
         if dead and st.rows[id] == nil,
           do: st,
-          else: put(st, %{"id" => id, "kind" => "swarm", "owner" => owner, "parent" => s["parent_session_id"], "name" => s["agent_label"] || s["title"], "model" => s["model"], "status" => status, "reason" => reason}, now, revive: revive)
+          else:
+            put(
+              st,
+              %{
+                "id" => id,
+                "kind" => "swarm",
+                "owner" => owner,
+                "parent" => s["parent_session_id"],
+                "name" => s["agent_label"] || s["title"],
+                "model" => s["model"],
+                "status" => status,
+                "reason" => reason
+              },
+              now, revive: revive)
       end)
 
     listed = MapSet.new(sessions, & &1["session_id"])
-    gone = for {id, r} <- st.rows, r["kind"] == "swarm", r["owner"] == owner, live?(r["status"]), not MapSet.member?(listed, id), do: id
+
+    gone =
+      for {id, r} <- st.rows,
+          r["kind"] == "swarm",
+          r["owner"] == owner,
+          live?(r["status"]),
+          not MapSet.member?(listed, id),
+          do: id
+
     retire(st, gone, "no longer listed by jcode", now)
   end
 
@@ -148,7 +182,7 @@ defmodule Polianka.Jobs.Core do
       not (is_binary(id) and Regex.match?(@id_re, id)) ->
         st
 
-      finished and st.rows[id] == nil and done_at && now - done_at > @stale_finished_ms ->
+      (finished and st.rows[id] == nil and done_at) && now - done_at > @stale_finished_ms ->
         %{st | seen_files: MapSet.put(st.seen_files, id)}
 
       true ->
@@ -174,17 +208,29 @@ defmodule Polianka.Jobs.Core do
 
   defp bg_status(f, pid_alive?) do
     case f["status"] do
-      "completed" -> {if(f["exit_code"] in [nil, 0], do: "done", else: "failed"), f["error"]}
-      "failed" -> {"failed", f["error"]}
-      "superseded" -> {"cancelled", "superseded"}
-      _ -> (lp = if(f["detached"] == true, do: f["pid"], else: f["owner_pid"] || f["pid"])  # jcode-map.ts:685
-             if(lp != nil and not pid_alive?.(lp), do: {"failed", "lost: its process is gone"}, else: {"running", nil}))
+      "completed" ->
+        {if(f["exit_code"] in [nil, 0], do: "done", else: "failed"), f["error"]}
+
+      "failed" ->
+        {"failed", f["error"]}
+
+      "superseded" ->
+        {"cancelled", "superseded"}
+
+      # jcode-map.ts:685
+      _ ->
+        lp = if(f["detached"] == true, do: f["pid"], else: f["owner_pid"] || f["pid"])
+        if(lp != nil and not pid_alive?.(lp), do: {"failed", "lost: its process is gone"}, else: {"running", nil})
     end
   end
 
   @doc "Ids to tail: running bg rows, plus rows that ended since their last tail (one last read)."
   def tail_ids(st) do
-    for {id, r} <- st.rows, r["kind"] == "bg", r["status"] == "running" or r["tailed_final"] != true, Regex.match?(@id_re, id), do: id
+    for {id, r} <- st.rows,
+        r["kind"] == "bg",
+        r["status"] == "running" or r["tailed_final"] != true,
+        Regex.match?(@id_re, id),
+        do: id
   end
 
   def set_tail(st, id, line) do

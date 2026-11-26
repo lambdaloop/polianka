@@ -9,14 +9,36 @@ defmodule Polianka.Projection do
   that raises leaves the state untouched (the hub rolls the event's transaction back).
   """
   alias Polianka.Projection.Commands
-  alias Polianka.Projection.{Db, Core, Core2, Ledger, MessageStatus, Proposals, Watches, StudioBuild, Reports, Signals,
-           Subagents}
+
+  alias Polianka.Projection.{
+    Db,
+    Core,
+    Core2,
+    Ledger,
+    MessageStatus,
+    Proposals,
+    Watches,
+    StudioBuild,
+    Reports,
+    Signals,
+    Subagents
+  }
+
   alias Polianka.Projection.{Schema, Store}
   alias Polianka.Protocol.{Upcast, Generated}
   alias Polianka.Topic.Tables
 
-  @rank %{"needs_you" => 8, "errored" => 7, "working" => 6, "waiting_watch" => 5, "claimed" => 4, "idle" => 3,
-          "paused" => 2, "stopped" => 1, "complete" => 0}
+  @rank %{
+    "needs_you" => 8,
+    "errored" => 7,
+    "working" => 6,
+    "waiting_watch" => 5,
+    "claimed" => 4,
+    "idle" => 3,
+    "paused" => 2,
+    "stopped" => 1,
+    "complete" => 0
+  }
 
   @reducers %{
     "topic.hello" => [{Core, :topic_hello}],
@@ -100,7 +122,9 @@ defmodule Polianka.Projection do
   """
   def session_deleted(st, ev) do
     p = ev["payload"] || %{}
-    nodes = (List.wrap(p["sessions"]) ++ List.wrap(p["node"] || ev["node"])) |> Enum.filter(&is_binary/1) |> MapSet.new()
+
+    nodes =
+      (List.wrap(p["sessions"]) ++ List.wrap(p["node"] || ev["node"])) |> Enum.filter(&is_binary/1) |> MapSet.new()
 
     if MapSet.size(nodes) == 0 do
       st
@@ -111,6 +135,7 @@ defmodule Polianka.Projection do
       st =
         Enum.reduce(Schema.tables() -- @keep_on_delete, st, fn t, st ->
           cols = Schema.cols(t)
+
           Db.delete_where(st, t, fn r ->
             ("node" in cols and in?.(r["node"])) or ("session" in cols and in?.(r["session"])) or
               (t == "watches" and in?.(r["owner"])) or (t == "watch_events" and MapSet.member?(watch_ids, r["watch"]))
@@ -162,8 +187,12 @@ defmodule Polianka.Projection do
   def apply(st, ev) do
     {st, rowid} =
       case ev["rowid"] do
-        nil -> n = Db.aux(st, :rowid, 0) + 1; {Db.put_aux(st, :rowid, n), n}
-        r -> {Db.put_aux(st, :rowid, max(r, Db.aux(st, :rowid, 0))), r}
+        nil ->
+          n = Db.aux(st, :rowid, 0) + 1
+          {Db.put_aux(st, :rowid, n), n}
+
+        r ->
+          {Db.put_aux(st, :rowid, max(r, Db.aux(st, :rowid, 0))), r}
       end
 
     # Everything that reads the payload (upcast, inbox, reducers) runs under the rescue:
@@ -197,21 +226,31 @@ defmodule Polianka.Projection do
 
     cond do
       # a reducer wins over the generated drop list (approval.delegated closes the open card)
-      dropped?(type) and not is_map_key(@reducers, type) -> st
+      dropped?(type) and not is_map_key(@reducers, type) ->
+        st
+
       true ->
         case Map.get(@reducers, type) do
-          nil -> st
+          nil ->
+            st
+
           fns ->
             st1 = Polianka.Projection.Inbox.note_event(st, ev, rowid)
-            st1 |> then(&Enum.reduce(fns, &1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)) |> keep_deleted(type)
+
+            st1
+            |> then(&Enum.reduce(fns, &1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end))
+            |> keep_deleted(type)
         end
     end
   end
 
   defp note_ingest(st, %{"topic" => t, "seq" => seq} = ev) when is_binary(t) and is_integer(seq) do
     st = Db.update_aux(st, {:seqs, t}, MapSet.new([seq]), &MapSet.put(&1, seq))
+
     if ev["origin"] == "ext" do
-      Db.update_aux(st, {:last_ext, t}, ev["received_at"], fn old -> if (ev["received_at"] || "") > (old || ""), do: ev["received_at"], else: old end)
+      Db.update_aux(st, {:last_ext, t}, ev["received_at"], fn old ->
+        if (ev["received_at"] || "") > (old || ""), do: ev["received_at"], else: old
+      end)
     else
       st
     end
@@ -271,14 +310,20 @@ defmodule Polianka.Projection do
         declared = for g <- row["gaps"] || [], is_list(g), g != [], hd(g) != nil, do: {Enum.at(g, 0), Enum.at(g, 1)}
         ch = advance(seqs, from, declared)
 
-        Db.replace(st, "topic_ingest", %{row | "contiguous_high" => ch, "max_seen" => Enum.max(seqs),
-                                           "last_event_at" => Db.aux(st, {:last_ext, t})})
+        Db.replace(st, "topic_ingest", %{
+          row
+          | "contiguous_high" => ch,
+            "max_seen" => Enum.max(seqs),
+            "last_event_at" => Db.aux(st, {:last_ext, t})
+        })
     end
   end
 
   defp advance(seqs, ch, declared) do
     cond do
-      MapSet.member?(seqs, ch + 1) -> advance(seqs, ch + 1, declared)
+      MapSet.member?(seqs, ch + 1) ->
+        advance(seqs, ch + 1, declared)
+
       true ->
         case Enum.find(declared, fn {a, b} -> is_number(a) and is_number(b) and a <= ch + 1 and ch + 1 <= b end) do
           nil -> ch
@@ -289,10 +334,22 @@ defmodule Polianka.Projection do
 
   defp display_status(st, s) do
     cond do
-      s["status"] == "waiting_ask" -> "needs_you"
-      Db.first_eq(st, "inbox_items", %{"node" => s["id"], "state" => "open"}, &((&1["priority"] || &1["floor_priority"]) == "now")) != nil -> "needs_you"
-      Map.has_key?(@rank, s["status"]) -> s["status"]
-      true -> "idle"
+      s["status"] == "waiting_ask" ->
+        "needs_you"
+
+      Db.first_eq(
+        st,
+        "inbox_items",
+        %{"node" => s["id"], "state" => "open"},
+        &((&1["priority"] || &1["floor_priority"]) == "now")
+      ) != nil ->
+        "needs_you"
+
+      Map.has_key?(@rank, s["status"]) ->
+        s["status"]
+
+      true ->
+        "idle"
     end
   end
 
@@ -304,7 +361,11 @@ defmodule Polianka.Projection do
 
     own_att =
       st
-      |> Db.where_eq("inbox_items", %{"topic" => topic, "state" => "open"}, &(&1["node"] == nil or not archived?.(&1["node"])))
+      |> Db.where_eq(
+        "inbox_items",
+        %{"topic" => topic, "state" => "open"},
+        &(&1["node"] == nil or not archived?.(&1["node"]))
+      )
       |> Enum.frequencies_by(& &1["node"])
 
     {tst, tcost, tatt, res} = rollup_roots(st, {children, own_att})
@@ -316,12 +377,13 @@ defmodule Polianka.Projection do
 
   defp rollup_roots(st, {children, own_att} = idx) do
     {tst, tcost, tatt, res, _} =
-      Enum.reduce(Map.get(children, nil, []), {"idle", 0.0, Map.get(own_att, nil, 0), %{}, true},
-        fn s, {tst, tcost, tatt, res, first} ->
-          {{sst, c, a}, res} = rollup_walk(st, idx, s, 0, res)
-          tst = if first or @rank[sst] > @rank[tst], do: sst, else: tst
-          {tst, tcost + c, tatt + a, res, false}
-        end)
+      Enum.reduce(Map.get(children, nil, []), {"idle", 0.0, Map.get(own_att, nil, 0), %{}, true}, fn s,
+                                                                                                     {tst, tcost, tatt,
+                                                                                                      res, first} ->
+        {{sst, c, a}, res} = rollup_walk(st, idx, s, 0, res)
+        tst = if first or @rank[sst] > @rank[tst], do: sst, else: tst
+        {tst, tcost + c, tatt + a, res, false}
+      end)
 
     {tst, tcost, tatt, res}
   end

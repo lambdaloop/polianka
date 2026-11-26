@@ -31,18 +31,25 @@ defmodule Polianka.Tools.Hub.Coverage do
       |> Enum.flat_map(&(Regex.scan(@path, &1, capture: :all_but_first) |> List.flatten()))
       |> Enum.map(&expand(&1, home))
       |> Enum.map(&String.trim_trailing(&1, "/"))
-      |> Enum.reject(&(&1 in ["", "/"] or Regex.match?(@skip, &1) or under?(&1, root) or Starts.glob_covered?(&1, writes)))
+      |> Enum.reject(
+        &(&1 in ["", "/"] or Regex.match?(@skip, &1) or under?(&1, root) or Starts.glob_covered?(&1, writes))
+      )
       |> Enum.uniq()
 
     Enum.map(paths, &"writes #{&1}") ++
-      if(wants?(task, @net) and acc["network"] != "on", do: ["network: on (planned: #{acc["network"] || "off"})"], else: []) ++
+      if(wants?(task, @net) and acc["network"] != "on",
+        do: ["network: on (planned: #{acc["network"] || "off"})"],
+        else: []
+      ) ++
       if(wants?(task, @commit) and acc["commit"] != true, do: ["commits"], else: [])
   end
 
   @doc "The warning line for a tool result or a Start card, or nil."
   def warning([]), do: nil
+
   def warning(lines),
-    do: "Not covered by the planned access: #{Enum.join(lines, "; ")}. If the task needs it, add it to access now (one ask at spawn) instead of asking later."
+    do:
+      "Not covered by the planned access: #{Enum.join(lines, "; ")}. If the task needs it, add it to access now (one ask at spawn) instead of asking later."
 
   # sentences, lines, semicolons and "then" separate clauses; a period inside a path or file name does not
   defp clauses(task), do: Regex.split(~r/(?:[.;!?](?=\s|$)|\n|\bthen\b)/i, task)

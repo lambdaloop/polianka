@@ -23,7 +23,12 @@ defmodule Polianka.EventStore.Reader do
   @doc "Events of `topic` with seq > after_seq, at most `limit`, decoded and upcast."
   def read(store, topic, after_seq, limit, timeout \\ @timeout) do
     with {:ok, rows} <-
-           q(store, "SELECT #{@cols} FROM events WHERE topic = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3", [topic, after_seq, min(limit, @max_limit)], timeout),
+           q(
+             store,
+             "SELECT #{@cols} FROM events WHERE topic = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+             [topic, after_seq, min(limit, @max_limit)],
+             timeout
+           ),
          do: {:ok, Enum.map(rows, &decode/1)}
   end
 
@@ -72,7 +77,12 @@ defmodule Polianka.EventStore.Reader do
 
   @doc "Highest ext-assigned seq (`\"ext_seq\"`) stored for `topic`, 0 when none (indexed)."
   def last_ext_seq(store, topic) do
-    case q(store, "SELECT coalesce(max(ext_seq), 0) FROM events WHERE topic = ?1 AND ext_seq IS NOT NULL", [topic], @timeout) do
+    case q(
+           store,
+           "SELECT coalesce(max(ext_seq), 0) FROM events WHERE topic = ?1 AND ext_seq IS NOT NULL",
+           [topic],
+           @timeout
+         ) do
       {:ok, [[n]]} -> n
       e -> e
     end

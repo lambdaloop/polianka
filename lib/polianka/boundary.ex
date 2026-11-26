@@ -11,7 +11,11 @@ defmodule Polianka.Boundary do
   @doc "Log a rejected input and count it under `site`; returns `:ok`."
   def rejected(site, input, reason) when is_atom(site) do
     Polianka.Counters.fallback(site, reason)
-    Logger.warning("#{site}: unreadable input #{inspect(input, limit: 6, printable_limit: 120)} (#{inspect(reason)}); using the fallback")
+
+    Logger.warning(
+      "#{site}: unreadable input #{inspect(input, limit: 6, printable_limit: 120)} (#{inspect(reason)}); using the fallback"
+    )
+
     :ok
   end
 end

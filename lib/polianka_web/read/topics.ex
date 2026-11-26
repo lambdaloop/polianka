@@ -17,7 +17,7 @@ defmodule PoliankaWeb.Read.Topics do
   # ------------------------------------------------------------------ topics
 
   @doc "All topics (home page), newest activity first. Topics whose server is still starting come back with `loading: true`."
-  @spec topics(PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.topic_summary])
+  @spec topics(PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.topic_summary()])
   def topics(opts \\ []) do
     t = Read.timeout(opts)
 
@@ -44,12 +44,17 @@ defmodule PoliankaWeb.Read.Topics do
   end
 
   @doc "One topic: `%{topic: row, sessions: [session row], manager: root nid | nil}`."
-  @spec topic(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(%{topic: PoliankaWeb.Read.row, sessions: [PoliankaWeb.Read.row], manager: PoliankaWeb.Read.nid | nil})
+  @spec topic(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) ::
+          PoliankaWeb.Read.result(%{
+            topic: PoliankaWeb.Read.row(),
+            sessions: [PoliankaWeb.Read.row()],
+            manager: PoliankaWeb.Read.nid() | nil
+          })
   def topic(tid, opts \\ []) do
     t = Read.timeout(opts)
 
     with {:ok, row} <- topic_row(tid, t),
-         {:ok, sessions} <- (if opts[:slim], do: Read.slim_rows(tid, "sessions", t), else: Read.rows(tid, "sessions", t)) do
+         {:ok, sessions} <- if(opts[:slim], do: Read.slim_rows(tid, "sessions", t), else: Read.rows(tid, "sessions", t)) do
       upd = last_updates(tid, t)
 
       sessions =
@@ -68,7 +73,8 @@ defmodule PoliankaWeb.Read.Topics do
   end
 
   @doc "Just the manager (root session) id of a topic: reads the topic row only, no sessions table copy."
-  @spec manager(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(%{manager: PoliankaWeb.Read.nid | nil})
+  @spec manager(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) ::
+          PoliankaWeb.Read.result(%{manager: PoliankaWeb.Read.nid() | nil})
   def manager(tid, opts \\ []) do
     with {:ok, row} <- topic_row(tid, Read.timeout(opts)), do: {:ok, %{manager: row["root_session"]}}
   end
@@ -77,7 +83,7 @@ defmodule PoliankaWeb.Read.Topics do
   Make sure the topic's server runs. Unknown topics (no events in the store) are `:not_found` and never
   get a server. A start slower than `t` continues in the background (`{:error, :timeout}`).
   """
-  @spec ensure_topic(PoliankaWeb.Read.tid, timeout) :: PoliankaWeb.Read.result(pid)
+  @spec ensure_topic(PoliankaWeb.Read.tid(), timeout) :: PoliankaWeb.Read.result(pid)
   def ensure_topic(tid, t \\ @timeout) when is_binary(tid) do
     case Topic.whereis(tid) do
       pid when is_pid(pid) ->
@@ -123,7 +129,7 @@ defmodule PoliankaWeb.Read.Topics do
   end
 
   @doc "Topic id of a node (cached; falls back to the store's events)."
-  @spec topic_of(PoliankaWeb.Read.nid, timeout) :: PoliankaWeb.Read.result(PoliankaWeb.Read.tid)
+  @spec topic_of(PoliankaWeb.Read.nid(), timeout) :: PoliankaWeb.Read.result(PoliankaWeb.Read.tid())
   def topic_of(nid, t \\ @timeout) when is_binary(nid) do
     case cached_topic(nid) do
       nil ->
@@ -163,7 +169,14 @@ defmodule PoliankaWeb.Read.Topics do
 
     # page-level caches (sidebar model, session page snapshots): see PoliankaWeb.Sidebar / SessionLive
     if :ets.whereis(:polianka_web_page_cache) == :undefined,
-      do: :ets.new(:polianka_web_page_cache, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
+      do:
+        :ets.new(:polianka_web_page_cache, [
+          :named_table,
+          :public,
+          :set,
+          read_concurrency: true,
+          write_concurrency: true
+        ])
 
     PoliankaWeb.Sidebar.restore()
     :ok

@@ -30,8 +30,17 @@ defmodule Polianka.Search.Indexer do
 
   defp put(id, kind, ev, node, author, title, body, status \\ nil) do
     {:put,
-     %{id: id, kind: kind, topic: ev["topic"], node: node || ev["node"], author: author, ts: ev["ts"] || ev["received_at"] || "",
-       title: String.slice(norm(title), 0, 300), body: norm(body), status: status}}
+     %{
+       id: id,
+       kind: kind,
+       topic: ev["topic"],
+       node: node || ev["node"],
+       author: author,
+       ts: ev["ts"] || ev["received_at"] || "",
+       title: String.slice(norm(title), 0, 300),
+       body: norm(body),
+       status: status
+     }}
   end
 
   defp s(nil), do: ""
@@ -72,7 +81,17 @@ defmodule Polianka.Search.Indexer do
   defp do_event("proposal.created", p, ev), do: proposal_created(p, ev)
 
   defp do_event("grant.changed", %{"op" => "created"} = p, ev),
-    do: [put("grant:#{s(p["policy"])}", "grant", ev, nil, "human", "#{s(p["policy"])} #{s(p["d12_class"])}", "#{s(p["scope"] || %{})} #{s(p["note"])}")]
+    do: [
+      put(
+        "grant:#{s(p["policy"])}",
+        "grant",
+        ev,
+        nil,
+        "human",
+        "#{s(p["policy"])} #{s(p["d12_class"])}",
+        "#{s(p["scope"] || %{})} #{s(p["note"])}"
+      )
+    ]
 
   defp do_event("session.spawned", p, ev), do: session_spawned(p, ev)
   defp do_event(t, p, ev) when t in ["report.updated", "report.snapshot"], do: report_doc(p, ev)
@@ -90,14 +109,36 @@ defmodule Polianka.Search.Indexer do
     params = Enum.map_join(m(prov["params"]), " ", fn {k, v} -> "#{k}=#{s(v)}" end)
     data = Enum.map_join(l(prov["data"]), " ", &s/1)
 
-    [put("result:#{s(res["id"])}", "result", ev, res["node"], "agent", res["claim"],
-         "#{s(post["text"])}\n#{s(prov["cmd"])}\n#{data}\n#{params}", res["status"])]
+    [
+      put(
+        "result:#{s(res["id"])}",
+        "result",
+        ev,
+        res["node"],
+        "agent",
+        res["claim"],
+        "#{s(post["text"])}\n#{s(prov["cmd"])}\n#{data}\n#{params}",
+        res["status"]
+      )
+    ]
   end
 
   defp ask_created(p, ev) do
     o = fn os -> Enum.map_join(l(os), " ", fn x -> "#{s(x["label"])} #{s(x["consequence"])}" end) end
     qs = Enum.map_join(l(p["questions"]), " ", fn q -> "#{s(q["question"])} #{o.(q["options"])}" end)
-    [put("ask:#{s(p["id"])}", "ask", ev, p["node"], "agent", p["takeaway"], "#{s(p["body"])}\n#{o.(p["options"])} #{qs}", "open")]
+
+    [
+      put(
+        "ask:#{s(p["id"])}",
+        "ask",
+        ev,
+        p["node"],
+        "agent",
+        p["takeaway"],
+        "#{s(p["body"])}\n#{o.(p["options"])} #{qs}",
+        "open"
+      )
+    ]
   end
 
   defp ask_answered(p) do
@@ -131,8 +172,17 @@ defmodule Polianka.Search.Indexer do
       author = if src["by"] == "human" or m(e["by"])["kind"] == "human", do: "human", else: "agent"
       tags = Enum.map_join(l(e["tags"]), " ", &s/1)
 
-      doc = put("ledger:#{e["id"]}", "ledger", ev, nil, author, String.slice(s(e["text"]), 0, 200),
-                "#{s(e["text"])}\n#{s(e["body"])}\n#{tags}\n#{s(src["quote"])}", e["status"] || "active")
+      doc =
+        put(
+          "ledger:#{e["id"]}",
+          "ledger",
+          ev,
+          nil,
+          author,
+          String.slice(s(e["text"]), 0, 200),
+          "#{s(e["text"])}\n#{s(e["body"])}\n#{tags}\n#{s(src["quote"])}",
+          e["status"] || "active"
+        )
 
       sup = if e["supersedes"], do: [{:status, "ledger:#{s(e["supersedes"])}", "superseded"}], else: []
       [doc | sup]
@@ -147,7 +197,18 @@ defmodule Polianka.Search.Indexer do
 
   defp session_spawned(p, ev) do
     se = m(p["session"])
-    [put("session:#{s(se["id"])}", "session", ev, se["id"], "system", "#{s(se["name"])} #{s(se["title"])}", p["task_card"] || se["title"])]
+
+    [
+      put(
+        "session:#{s(se["id"])}",
+        "session",
+        ev,
+        se["id"],
+        "system",
+        "#{s(se["name"])} #{s(se["title"])}",
+        p["task_card"] || se["title"]
+      )
+    ]
   end
 
   defp report_doc(p, ev) do
@@ -163,7 +224,17 @@ defmodule Polianka.Search.Indexer do
           Enum.map_join(["title", "text", "body", "caption", "md"], " ", &s(b[&1]))
         end)
 
-      [put("report:#{sid}", "report", ev, sid, "agent", doc["title"] || "Report", "#{s(doc["subtitle"])}\n#{s(doc["result"])}\n#{blocks}")]
+      [
+        put(
+          "report:#{sid}",
+          "report",
+          ev,
+          sid,
+          "agent",
+          doc["title"] || "Report",
+          "#{s(doc["subtitle"])}\n#{s(doc["result"])}\n#{blocks}"
+        )
+      ]
     end
   end
 
@@ -176,7 +247,12 @@ defmodule Polianka.Search.Indexer do
     if kind do
       tool = m(e["tool"])
       text = s(e["text"] || (is_binary(d["body"]) && d["body"]) || nil)
-      {title, body} = if kind == "tool", do: {tool["name"], "#{s(tool["args_summary"])}\n#{text}"}, else: {d["session_name"] || "", text}
+
+      {title, body} =
+        if kind == "tool",
+          do: {tool["name"], "#{s(tool["args_summary"])}\n#{text}"},
+          else: {d["session_name"] || "", text}
+
       author = %{"msg_user" => "human", "msg_agent" => "agent", "tool" => "tool"}[kind]
       ev = %{"topic" => d["topic"], "node" => d["node"], "ts" => d["ts"] || ""}
       [put("msg:#{d["node"]}:#{d["entry_id"]}", kind, ev, d["node"], author, title, body)]

@@ -30,6 +30,7 @@ defmodule Polianka.Tools.HumanInput do
   @doc "`{:own, sent}` (the noted send consumed) when the row is the host's, else `{:human, norm_text}`."
   def classify(sent, row) do
     n = norm(row)
+
     case Enum.find_index(sent, &String.contains?(n, &1)) do
       nil -> {:human, n}
       i -> {:own, List.delete_at(sent, i)}

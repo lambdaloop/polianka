@@ -27,6 +27,7 @@ defmodule Polianka.Edge.Router do
   @doc "Command family of `cmd` (`:unknown` for an op nobody handles)."
   @spec family(map | String.t()) :: atom
   def family(%{"op" => op}), do: family(op)
+
   def family(op) when is_binary(op) do
     case Polianka.Edge.Commands.family(op) do
       nil -> :unknown
@@ -115,14 +116,26 @@ defmodule Polianka.Edge.Router do
     topic = topic_for(inst, to)
 
     cond do
-      pid = whereis(inst, topic) -> {:ok, pid}
-      Process.whereis(Topics.name(inst)) == nil -> {:error, :no_supervisor}
-      tries == 0 -> {:error, :not_started}
+      pid = whereis(inst, topic) ->
+        {:ok, pid}
+
+      Process.whereis(Topics.name(inst)) == nil ->
+        {:error, :no_supervisor}
+
+      tries == 0 ->
+        {:error, :not_started}
+
       true ->
         case DynamicSupervisor.start_child(Topics.name(inst), {TopicSup, {inst, topic}}) do
-          {:ok, _} -> ensure(inst, {:topic, topic}, tries - 1)
-          {:error, {:already_started, sup}} -> settle(sup); ensure(inst, {:topic, topic}, tries - 1)
-          other -> {:error, other}
+          {:ok, _} ->
+            ensure(inst, {:topic, topic}, tries - 1)
+
+          {:error, {:already_started, sup}} ->
+            settle(sup)
+            ensure(inst, {:topic, topic}, tries - 1)
+
+          other ->
+            {:error, other}
         end
     end
   end

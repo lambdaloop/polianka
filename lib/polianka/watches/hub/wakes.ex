@@ -34,7 +34,13 @@ defmodule Polianka.Watches.Hub.Wakes do
   defp reown(st, w, res_owner, reason, pid) do
     h = %{"owner" => w["owner"], "at" => Core.iso(now(st)), "reason" => reason || "stopped"}
     note = "(re-owned: original owner #{st.cfg.owner_name.(w["owner"])} #{reason || "stopped"})"
-    w = w |> Map.update!("owner_history", &(&1 ++ [h])) |> Map.put("owner", res_owner) |> put_in(["spec", "owner"], res_owner)
+
+    w =
+      w
+      |> Map.update!("owner_history", &(&1 ++ [h]))
+      |> Map.put("owner", res_owner)
+      |> put_in(["spec", "owner"], res_owner)
+
     emit(st, "watch.registered", w["owner"], w, nil)
     if pid, do: send(pid, {:reowned, w})
     {w, note}
@@ -52,8 +58,19 @@ defmodule Polianka.Watches.Hub.Wakes do
   # outbox rows (created by the watch.event that carried the wake) move to delivered or held
   defp mark(st, owner, items, state) do
     case for(i <- items, outbox?(i), do: i.wid) |> Enum.uniq() do
-      [] -> st
-      wids -> (emit(st, "watch.event", owner, %{"watch" => hd(items).id, "kind" => "wake", "wakes" => wids, "state" => state}, "watch wakes #{state} (#{length(wids)})"); st)
+      [] ->
+        st
+
+      wids ->
+        emit(
+          st,
+          "watch.event",
+          owner,
+          %{"watch" => hd(items).id, "kind" => "wake", "wakes" => wids, "state" => state},
+          "watch wakes #{state} (#{length(wids)})"
+        )
+
+        st
     end
   end
 
@@ -83,7 +100,9 @@ defmodule Polianka.Watches.Hub.Wakes do
 
   defp clear_legacy(st, owner, items) do
     for i <- Enum.uniq_by(items, & &1.id), i[:legacy] do
-      if a = st.armed[i.id], do: send(a.pid, :reannounce), else: emit(st, "watch.registered", owner, Map.delete(i.w, "held_wakes"), nil)
+      if a = st.armed[i.id],
+        do: send(a.pid, :reannounce),
+        else: emit(st, "watch.registered", owner, Map.delete(i.w, "held_wakes"), nil)
     end
   end
 
@@ -96,7 +115,14 @@ defmodule Polianka.Watches.Hub.Wakes do
       {wk, wakes} ->
         WakeRows.drop(st.cfg, id)
         st = %{st | wakes: wakes}
-        if ok, do: mark(st, wk.owner, wk.items, "delivered"), else: (Logger.warning("watch wakes for #{wk.owner} expired undelivered"); mark(st, wk.owner, wk.items, "expired"))
+
+        if ok,
+          do: mark(st, wk.owner, wk.items, "delivered"),
+          else:
+            (
+              Logger.warning("watch wakes for #{wk.owner} expired undelivered")
+              mark(st, wk.owner, wk.items, "expired")
+            )
     end
   end
 

@@ -11,25 +11,48 @@ defmodule Polianka.Capture.Prefilter do
   @features [
     {"negation_imperative", 0.6, [~S"\b(don'?t|do not|never|stop|no need to|quit)\s+[a-z(]"]},
     {"always_never", 0.6, [~S"\b(always|never|ever)\b"]},
-    {"contradiction", 0.55, [~S"^(no|nope|wrong|incorrect)\b", ~S"\bi (said|told you|meant)\b", ~S"\bwe agreed\b", ~S"\bi thought we\b", ~S"\bnot\b.*\bbut\b", ~S"\binstead\b"]},
-    {"fact_marker", 0.45, [~S"\b(is|are) (unreliable|broken|wrong|deprecated)\b", ~S"\bthere are \d+\b", ~S"\bshould be\b", ~S"\buse\b.*\b(instead|not)\b"]},
-    {"grant_marker", 0.5, [~S"\b(freely|without asking|no need to (ask|validate|check))\b", ~S"\bjust (submit|run|do) it\b"]},
-    {"decision", 0.45, [~S"\b(we'?ll|we will|let'?s) (go with|use|stick with|keep|switch to)\b", ~S"\b(from now on|going forward|by default)\b"]},
-    {"write_root", 0.45, [~S"\b(you can|you may|feel free to) (write|put|save)\b", ~S"\bput (the )?(outputs?|results?) (in|into|under)\b"]}
+    {"contradiction", 0.55,
+     [
+       ~S"^(no|nope|wrong|incorrect)\b",
+       ~S"\bi (said|told you|meant)\b",
+       ~S"\bwe agreed\b",
+       ~S"\bi thought we\b",
+       ~S"\bnot\b.*\bbut\b",
+       ~S"\binstead\b"
+     ]},
+    {"fact_marker", 0.45,
+     [
+       ~S"\b(is|are) (unreliable|broken|wrong|deprecated)\b",
+       ~S"\bthere are \d+\b",
+       ~S"\bshould be\b",
+       ~S"\buse\b.*\b(instead|not)\b"
+     ]},
+    {"grant_marker", 0.5,
+     [~S"\b(freely|without asking|no need to (ask|validate|check))\b", ~S"\bjust (submit|run|do) it\b"]},
+    {"decision", 0.45,
+     [
+       ~S"\b(we'?ll|we will|let'?s) (go with|use|stick with|keep|switch to)\b",
+       ~S"\b(from now on|going forward|by default)\b"
+     ]},
+    {"write_root", 0.45,
+     [~S"\b(you can|you may|feel free to) (write|put|save)\b", ~S"\bput (the )?(outputs?|results?) (in|into|under)\b"]}
   ]
   @env ~S"\b(ssh|login\d+|bjobs|bsub|sbatch|squeue|pixi|conda|gpu|queue)\b|(^|\s)-q\s"
   @status ~S"^(status|check( on)?|how('?s| is) it going|any news|update\??|continue|go on|keep going|ok(ay)?|thanks|thank you)\b"
   @env_bonus 0.15
   @env_alone 0.3
   # all-caps words that are emphasis, not acronyms (EVER, NOT, NEVER, …); tech acronyms are ignored
-  @acronyms MapSet.new(~w(GPU CPU API CSV JSON URL PDF SSH LSF SLURM HPC RAM SSD NFS AWS GCS TSV PNG JPG MP4 README TODO FYI UTC EST PST LLM SDK CLI TUI MPJPE OOM NAN YAML TOML HTML HTTP HTTPS SQL VRAM CUDA ETA PR MIT))
+  @acronyms MapSet.new(
+              ~w(GPU CPU API CSV JSON URL PDF SSH LSF SLURM HPC RAM SSD NFS AWS GCS TSV PNG JPG MP4 README TODO FYI UTC EST PST LLM SDK CLI TUI MPJPE OOM NAN YAML TOML HTML HTTP HTTPS SQL VRAM CUDA ETA PR MIT)
+            )
 
   def features, do: Enum.map(@features, fn {n, w, _} -> {n, w} end)
 
   # JS regexes are not multiline and `.` excludes newlines: the same as PCRE defaults
   defp rx(src), do: Regex.compile!(src)
 
-  defp norm(s), do: s |> String.replace(["\u2018", "\u2019", "\u02BC"], "'") |> String.replace(["\u201C", "\u201D"], "\"")
+  defp norm(s),
+    do: s |> String.replace(["\u2018", "\u2019", "\u02BC"], "'") |> String.replace(["\u201C", "\u201D"], "\"")
 
   @doc "Stage 0 + stage 1 for one human message: `%{skip, p1, features, pass}`."
   def prefilter(text) do

@@ -33,12 +33,14 @@ defmodule Polianka.Jcode.DaemonTest do
   # fake jcode: `api-bridge --api-socket PATH` listens on PATH, logs each launch
   defp fake_bin(run) do
     bin = Path.join(run, "fake-jcode")
+
     File.write!(bin, """
     #!/bin/sh
     echo launch >> #{run}/launches
     sleep 0.3
     exec python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' "$4" api-bridge
     """)
+
     File.chmod!(bin, 0o755)
     on_exit(fn -> Daemon.kill_procs(run, "KILL") end)
     bin
@@ -49,7 +51,12 @@ defmodule Polianka.Jcode.DaemonTest do
     {:ok, st} = Daemon.start_time(me)
     File.write!(Daemon.paths(run).pid, "#{me} #{st}\n")
     n = :counters.new(1, [])
-    probe = fn _, _ -> :counters.add(n, 1, 1); :unknown end
+
+    probe = fn _, _ ->
+      :counters.add(n, 1, 1)
+      :unknown
+    end
+
     # the pid file names this test VM (not a bridge of the run): never a kill target
     assert Daemon.ensure(run: run, jcode_bin: "/bin/false", probe_fun: probe) == {:error, :daemon_unresponsive}
     assert :counters.get(n, 1) == 1
@@ -63,8 +70,12 @@ defmodule Polianka.Jcode.DaemonTest do
 
   test "concurrent ensure calls launch exactly once", %{run: run} do
     bin = fake_bin(run)
-    res = 1..4 |> Enum.map(fn _ -> Task.async(fn -> Daemon.ensure(run: run, home: run, jcode_bin: bin) end) end)
-               |> Enum.map(&Task.await(&1, 40_000))
+
+    res =
+      1..4
+      |> Enum.map(fn _ -> Task.async(fn -> Daemon.ensure(run: run, home: run, jcode_bin: bin) end) end)
+      |> Enum.map(&Task.await(&1, 40_000))
+
     assert Enum.sort(res) == [{:ok, :launched}, {:ok, :reused}, {:ok, :reused}, {:ok, :reused}]
     assert File.read!(Path.join(run, "launches")) == "launch\n"
     assert Daemon.bridge_running?(run)
@@ -96,8 +107,21 @@ defmodule Polianka.Jcode.DaemonTest do
   test "when only the bridge died the live server is kept", %{run: run} do
     bin = fake_bin(run)
     main = Daemon.paths(run).main
-    {_, 0} = System.cmd("sh", ["-c", "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"])
-    Enum.find_value(1..50, fn _ -> File.exists?(main) || (Process.sleep(50); nil) end)
+
+    {_, 0} =
+      System.cmd("sh", [
+        "-c",
+        "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"
+      ])
+
+    Enum.find_value(1..50, fn _ ->
+      File.exists?(main) ||
+        (
+          Process.sleep(50)
+          nil
+        )
+    end)
+
     [server] = Daemon.procs(run)
     assert Daemon.probe(run) == :down
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
@@ -114,19 +138,38 @@ defmodule Polianka.Jcode.DaemonTest do
     p = %{api: "/r/a.sock", main: "/r/m.sock"}
     env = Polianka.Jcode.Daemon.launch_env([home: "/h/home", edge: "e"], "/r", p)
     assert {"JCODE_STATE_DIR", "/h/home/state"} in env
-    sys = %{"JCODE_STATE_DIR" => "/other/state", "JCODE_DEBUG_CONTROL" => "1",
-            "JCODE_OPENAI_COMPAT_API_BASE" => "http://127.0.0.1:1/v1", "PATH" => "/bin"}
+
+    sys = %{
+      "JCODE_STATE_DIR" => "/other/state",
+      "JCODE_DEBUG_CONTROL" => "1",
+      "JCODE_OPENAI_COMPAT_API_BASE" => "http://127.0.0.1:1/v1",
+      "PATH" => "/bin"
+    }
+
     assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
   end
 
   test "the daemon drops the node's POLIANKA_ and RELEASE_ variables" do
     env = [{"POLIANKA_SANDBOX", "code_rw"}]
-    sys = %{"POLIANKA_DATA" => "/d", "POLIANKA_PORT" => "8442", "RELEASE_ROOT" => "/r", "POLIANKA_SANDBOX" => "x", "PATH" => "/bin"}
+
+    sys = %{
+      "POLIANKA_DATA" => "/d",
+      "POLIANKA_PORT" => "8442",
+      "RELEASE_ROOT" => "/r",
+      "POLIANKA_SANDBOX" => "x",
+      "PATH" => "/bin"
+    }
+
     assert Enum.sort(Polianka.Jcode.Daemon.node_vars(env, sys)) == ["POLIANKA_DATA", "POLIANKA_PORT", "RELEASE_ROOT"]
   end
 
   test "the daemon's PATH starts with the hub's entries" do
-    env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e", path: "/rel/bin:/usr/bin"], "/r", %{api: "/a", main: "/m"})
+    env =
+      Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e", path: "/rel/bin:/usr/bin"], "/r", %{
+        api: "/a",
+        main: "/m"
+      })
+
     assert {"PATH", "/rel/bin:/usr/bin"} in env
 
     default = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
@@ -136,8 +179,13 @@ defmodule Polianka.Jcode.DaemonTest do
 
   test "the daemon env matches the TS host settings" do
     env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
-    for kv <- [{"JCODE_DISABLE_TELEMETRY", "1"}, {"JCODE_INSTALL_DIR", ""},
-               {"JCODE_WEBSEARCH_PREFER_NATIVE", "0"}, {"JCODE_SWARM_MODEL", "inherit"}],
+
+    for kv <- [
+          {"JCODE_DISABLE_TELEMETRY", "1"},
+          {"JCODE_INSTALL_DIR", ""},
+          {"JCODE_WEBSEARCH_PREFER_NATIVE", "0"},
+          {"JCODE_SWARM_MODEL", "inherit"}
+        ],
         do: assert(kv in env)
   end
 
@@ -150,15 +198,28 @@ defmodule Polianka.Jcode.DaemonTest do
 
   defp poll(fun, ms \\ 10_000) do
     deadline = System.monotonic_time(:millisecond) + ms
+
     Stream.repeatedly(fn -> fun.() end)
-    |> Enum.find(fn v -> v || (System.monotonic_time(:millisecond) > deadline and flunk("poll timed out")) || (Process.sleep(20); false) end)
+    |> Enum.find(fn v ->
+      v || (System.monotonic_time(:millisecond) > deadline and flunk("poll timed out")) ||
+        (
+          Process.sleep(20)
+          false
+        )
+    end)
   end
 
   defp pidfile_pid(run), do: Daemon.paths(run).pid |> File.read!() |> String.split() |> hd()
 
   defp start_server(run) do
     main = Daemon.paths(run).main
-    {_, 0} = System.cmd("sh", ["-c", "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"])
+
+    {_, 0} =
+      System.cmd("sh", [
+        "-c",
+        "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"
+      ])
+
     poll(fn -> File.exists?(main) end)
     [server] = Daemon.procs(run)
     server
@@ -169,7 +230,9 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
     pid = pidfile_pid(run)
     # the fake socket accepts but never answers: one ping, deadline 300 ms, nothing moved -> replaced
-    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, ping: true, ping_ms: 300, term_ms: 300) == {:ok, :launched}
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, ping: true, ping_ms: 300, term_ms: 300) ==
+             {:ok, :launched}
+
     poll(fn -> not File.exists?("/proc/#{pid}") end)
     assert pidfile_pid(run) != pid
   end
@@ -178,6 +241,7 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Ping.run(run, 200) == :down
     {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, Daemon.paths(run).api}, active: false, packet: :line])
     me = self()
+
     spawn_link(fn ->
       {:ok, s} = :gen_tcp.accept(l)
       {:ok, h} = :gen_tcp.recv(s, 0, 2000)
@@ -189,6 +253,7 @@ defmodule Polianka.Jcode.DaemonTest do
       :gen_tcp.send(s, JSON.encode!(%{ev: "pong", reply_to: 2}) <> "\n")
       send(me, :served)
     end)
+
     assert Ping.run(run, 2000) == :up
     assert_receive :served
     :gen_tcp.close(l)
@@ -199,9 +264,15 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
     pid = pidfile_pid(run)
     log = Daemon.paths(run).log
-    probe = fn _, _ -> File.write!(log, "busy\n", [:append]); :unknown end
+
+    probe = fn _, _ ->
+      File.write!(log, "busy\n", [:append])
+      :unknown
+    end
+
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe) ==
              {:error, :daemon_unresponsive}
+
     assert File.exists?("/proc/#{pid}")
     assert File.read!(Path.join(run, "launches")) == "launch\n"
   end
@@ -213,8 +284,10 @@ defmodule Polianka.Jcode.DaemonTest do
     pid = pidfile_pid(run)
     {_, 0} = System.cmd("kill", ["-STOP", pid])
     probe = fn r, t -> if File.exists?("/proc/#{pid}"), do: :unknown, else: Daemon.probe(r, t) end
+
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, term_ms: 300) ==
              {:ok, :launched}
+
     poll(fn -> not File.exists?("/proc/#{pid}") end)
     assert pidfile_pid(run) != pid
     assert File.exists?("/proc/#{server}")
@@ -239,7 +312,7 @@ defmodule Polianka.Jcode.DaemonTest do
   end
 
   test "a fresh lease held by another live OS process blocks; a stale one is taken over", %{run: run} do
-    port = Port.open({:spawn_executable, System.find_executable("sleep")}, [args: ["600"]])
+    port = Port.open({:spawn_executable, System.find_executable("sleep")}, args: ["600"])
     {:os_pid, os} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-KILL", "#{os}"]) end)
     {:ok, st} = Daemon.start_time(os)

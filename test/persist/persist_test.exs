@@ -29,7 +29,15 @@ defmodule Polianka.PersistTest do
 
   test "an older row version goes through the kind's migrate", %{tmp_dir: d} do
     f = Path.join(d, "x.json")
-    :persistent_term.put({Persist, :extra_kinds}, [%Persist.Kind{name: :t_versioned, version: 2, migrate: fn 1, body -> body |> JSON.decode!() |> Map.put("v2", true) |> JSON.encode!() end}])
+
+    :persistent_term.put({Persist, :extra_kinds}, [
+      %Persist.Kind{
+        name: :t_versioned,
+        version: 2,
+        migrate: fn 1, body -> body |> JSON.decode!() |> Map.put("v2", true) |> JSON.encode!() end
+      }
+    ])
+
     on_exit(fn -> :persistent_term.erase({Persist, :extra_kinds}) end)
     :ok = Db.put(:t_versioned, f, 1, ~s({"a":1}))
     assert Persist.get(:t_versioned, f) == %{"a" => 1, "v2" => true}
@@ -81,8 +89,17 @@ defmodule Polianka.PersistTest do
   test "a :sync write survives kill -9 right after it is acknowledged", %{tmp_dir: d} do
     db = Path.join(d, "kill.db")
     paths = Enum.flat_map(Path.wildcard(Path.join(Mix.Project.build_path(), "lib/*/ebin")), &["-pa", &1])
-    code = "{:ok, _} = Polianka.Persist.Db.start_link(path: #{inspect(db)}, name: :k); :ok = Polianka.Persist.Db.put(:session_state, \"k\", 1, \"{}\", :k); IO.puts(\"ACKED #\{System.pid()}\"); Process.sleep(:infinity)"
-    port = Port.open({:spawn_executable, System.find_executable("elixir")}, [:binary, :exit_status, args: paths ++ ["-e", code]])
+
+    code =
+      "{:ok, _} = Polianka.Persist.Db.start_link(path: #{inspect(db)}, name: :k); :ok = Polianka.Persist.Db.put(:session_state, \"k\", 1, \"{}\", :k); IO.puts(\"ACKED #\{System.pid()}\"); Process.sleep(:infinity)"
+
+    port =
+      Port.open({:spawn_executable, System.find_executable("elixir")}, [
+        :binary,
+        :exit_status,
+        args: paths ++ ["-e", code]
+      ])
+
     pid = wait_acked(port, "")
     # credo:disable-for-next-line
     {_, 0} = System.cmd("kill", ["-9", pid], env: [])

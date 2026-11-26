@@ -32,22 +32,32 @@ defmodule Mix.Tasks.Lint.Robust do
       for {file, rule, was, is} <- bad, do: Mix.shell().error("#{file}: #{rule} #{is} > baseline #{was}")
 
       case bad do
-        [] -> Mix.shell().info("lint.robust ok (#{total(now)} baselined construct(s) in #{map_size(now)} file(s))")
-        _ -> Mix.raise("lint.robust: #{length(bad)} count(s) above lint/robust_baseline.exs; remove the construct or justify it with a supervisor, a timeout or a log line")
+        [] ->
+          Mix.shell().info("lint.robust ok (#{total(now)} baselined construct(s) in #{map_size(now)} file(s))")
+
+        _ ->
+          Mix.raise(
+            "lint.robust: #{length(bad)} count(s) above lint/robust_baseline.exs; remove the construct or justify it with a supervisor, a timeout or a log line"
+          )
       end
     end
   end
 
   @doc "`[{file, rule, baseline, now}]` for every count above its baseline."
   def compare(now, base) do
-    for {file, counts} <- Enum.sort(now), {rule, n} <- Enum.sort(counts), n > get_in(base, [file, rule]) |> Kernel.||(0) do
+    for {file, counts} <- Enum.sort(now),
+        {rule, n} <- Enum.sort(counts),
+        n > get_in(base, [file, rule]) |> Kernel.||(0) do
       {file, rule, get_in(base, [file, rule]) || 0, n}
     end
   end
 
   @doc "`%{file => %{rule => count}}` for the `.ex` files under `dir`, zero counts left out."
   def scan(dir) do
-    for file <- Path.wildcard(Path.join(dir, "**/*.ex")), counts = count(File.read!(file), file), counts != %{}, into: %{} do
+    for file <- Path.wildcard(Path.join(dir, "**/*.ex")),
+        counts = count(File.read!(file), file),
+        counts != %{},
+        into: %{} do
       {file, counts}
     end
   end
@@ -127,6 +137,7 @@ defmodule Mix.Tasks.Lint.Robust do
       end
 
     "# Fragile constructs per file (mix lint.robust). A land may lower a count, never raise it:\n" <>
-      "# ratchet down with `mix lint.robust --write-baseline` after removing some.\n%{\n" <> Enum.join(body, ",\n") <> "\n}\n"
+      "# ratchet down with `mix lint.robust --write-baseline` after removing some.\n%{\n" <>
+      Enum.join(body, ",\n") <> "\n}\n"
   end
 end

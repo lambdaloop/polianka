@@ -25,14 +25,19 @@ defmodule Polianka.Actions.Runner do
       def into(%{fun: f} = s) do
         {s,
          fn
-           acc, {:cont, chunk} -> f.(IO.iodata_to_binary(chunk)); acc
-           acc, :done -> acc
-           _, :halt -> :ok
+           acc, {:cont, chunk} ->
+             f.(IO.iodata_to_binary(chunk))
+             acc
+
+           acc, :done ->
+             acc
+
+           _, :halt ->
+             :ok
          end}
       end
     end
   end
-
 
   # The command runs in its own session (setsid), so it and everything it spawns share one
   # process group. MuonTrap only signals its direct child (this wrapper), so the wrapper turns
@@ -106,13 +111,22 @@ defmodule Polianka.Actions.Runner do
           stdout = if cap, do: read_err(errf <> ".out"), else: out
 
           case res do
-            :timeout -> %{code: nil, signal: "SIGTERM", stdout: capture(stdout, cap), stderr: err, timed_out: true, error: nil}
-            code -> %{code: code, signal: nil, stdout: capture(stdout, cap), stderr: err, timed_out: false, error: nil}
+            :timeout ->
+              %{code: nil, signal: "SIGTERM", stdout: capture(stdout, cap), stderr: err, timed_out: true, error: nil}
+
+            code ->
+              %{code: code, signal: nil, stdout: capture(stdout, cap), stderr: err, timed_out: false, error: nil}
           end
         rescue
           e -> %{code: nil, signal: nil, stdout: "", timed_out: false, error: Exception.message(e)}
         after
-          if errf != "", do: (File.rm(errf); File.rm(errf <> ".p"); File.rm(errf <> ".out"))
+          if errf != "",
+            do:
+              (
+                File.rm(errf)
+                File.rm(errf <> ".p")
+                File.rm(errf <> ".out")
+              )
         end
     end
   end
@@ -130,7 +144,9 @@ defmodule Polianka.Actions.Runner do
       p = Path.expand(cmd, cwd)
       if File.regular?(p), do: p
     else
-      path = Enum.find_value(env || [], fn {k, v} -> if to_string(k) == "PATH", do: to_string(v) end) || System.get_env("PATH", "")
+      path =
+        Enum.find_value(env || [], fn {k, v} -> if to_string(k) == "PATH", do: to_string(v) end) ||
+          System.get_env("PATH", "")
 
       path
       |> String.split(":", trim: true)
@@ -152,9 +168,13 @@ defmodule Polianka.Actions.Runner do
   @doc "XDG_RUNTIME_DIR / DBUS for `systemctl --user` when there is no login session."
   def runner_env(base \\ System.get_env(), uid \\ uid(), exists \\ &File.exists?/1) do
     env = Map.put(base, "PATH", merge_path(base["PATH"], login_path()))
-    env = if !env["XDG_RUNTIME_DIR"] and exists.("/run/user/#{uid}"), do: Map.put(env, "XDG_RUNTIME_DIR", "/run/user/#{uid}"), else: env
 
-    if !env["DBUS_SESSION_BUS_ADDRESS"] and env["XDG_RUNTIME_DIR"] && exists.("#{env["XDG_RUNTIME_DIR"]}/bus"),
+    env =
+      if !env["XDG_RUNTIME_DIR"] and exists.("/run/user/#{uid}"),
+        do: Map.put(env, "XDG_RUNTIME_DIR", "/run/user/#{uid}"),
+        else: env
+
+    if (!env["DBUS_SESSION_BUS_ADDRESS"] and env["XDG_RUNTIME_DIR"]) && exists.("#{env["XDG_RUNTIME_DIR"]}/bus"),
       do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=#{env["XDG_RUNTIME_DIR"]}/bus"),
       else: env
   end
@@ -219,7 +239,10 @@ defmodule Polianka.Actions.Runner do
     sh = System.get_env("SHELL") || "/bin/bash"
     sh = if File.exists?(sh), do: sh, else: "/bin/bash"
     out = login_path(sh)
-    if is_binary(out) and String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
+
+    if is_binary(out) and String.contains?(out, "/"),
+      do: String.trim(out) |> String.split("\n") |> List.last(),
+      else: nil
   rescue
     _ -> nil
   catch
@@ -278,8 +301,17 @@ defmodule Polianka.Actions.Runner do
   end
 
   defp version_key(p) do
-    p |> Path.dirname() |> Path.basename() |> String.trim_leading("v") |> String.split(".")
-    |> Enum.map(fn x -> case Integer.parse(x) do {n, _} -> n; _ -> 0 end end)
+    p
+    |> Path.dirname()
+    |> Path.basename()
+    |> String.trim_leading("v")
+    |> String.split(".")
+    |> Enum.map(fn x ->
+      case Integer.parse(x) do
+        {n, _} -> n
+        _ -> 0
+      end
+    end)
   end
 
   defp uid do
@@ -316,7 +348,8 @@ defmodule Polianka.Actions.Runner do
 
   # ------------------------------------------------------------------ run
 
-  defp q(argv), do: Enum.map_join(argv, " ", fn a -> if Regex.match?(~r/^[\w@%+=:,.\/-]+$/, a), do: a, else: JSON.encode!(a) end)
+  defp q(argv),
+    do: Enum.map_join(argv, " ", fn a -> if Regex.match?(~r/^[\w@%+=:,.\/-]+$/, a), do: a, else: JSON.encode!(a) end)
 
   @doc """
   Run one action. `deps`: `exec`, `sleep` (ms), `now` (ms), `log` (line), `cwd`, `env`.
@@ -346,7 +379,15 @@ defmodule Polianka.Actions.Runner do
   defp result(%{st: st, d: d, t0: t0}, outcome, failed_at) do
     s = Agent.get(st, & &1)
     Agent.stop(st)
-    %{ok: outcome == "ok", outcome: outcome, failed_at: failed_at, steps: Enum.reverse(s.steps), previous_ref: s.prev, ms: d.now.() - t0}
+
+    %{
+      ok: outcome == "ok",
+      outcome: outcome,
+      failed_at: failed_at,
+      steps: Enum.reverse(s.steps),
+      previous_ref: s.prev,
+      ms: d.now.() - t0
+    }
   end
 
   defp ok?(r), do: r.code == 0 and not r.timed_out and is_nil(r[:error])
@@ -364,7 +405,11 @@ defmodule Polianka.Actions.Runner do
     log_stderr(d, r)
     note = exec_note(r, timeout_ms)
     ms = d.now.() - s0
-    rec = %{step: step, argv: argv, code: r.code, ok: ok?(r), ms: ms} |> then(&if(note, do: Map.put(&1, :note, note), else: &1))
+
+    rec =
+      %{step: step, argv: argv, code: r.code, ok: ok?(r), ms: ms}
+      |> then(&if(note, do: Map.put(&1, :note, note), else: &1))
+
     Agent.update(st, &%{&1 | steps: [rec | &1.steps]})
     fail = "failed#{if r.code != nil, do: " (exit #{r.code})"}#{if note, do: ": #{note}"}"
     d.log.("[#{step}] #{if ok?(r), do: "ok", else: fail} · #{:erlang.float_to_binary(ms / 1000, decimals: 1)}s")
@@ -407,9 +452,15 @@ defmodule Polianka.Actions.Runner do
         r = exec(c, "#{label}#{if i > 0, do: " retry #{i}"}", argv, decl.health_timeout_s * 1000, true)
 
         cond do
-          ok?(r) -> {:halt, true}
-          i < decl.health_retries -> d.sleep.(decl.health_interval_s * 1000); {:cont, false}
-          true -> {:cont, false}
+          ok?(r) ->
+            {:halt, true}
+
+          i < decl.health_retries ->
+            d.sleep.(decl.health_interval_s * 1000)
+            {:cont, false}
+
+          true ->
+            {:cont, false}
         end
       end)
     end
@@ -430,7 +481,10 @@ defmodule Polianka.Actions.Runner do
           false
 
         needs_prev ->
-          d.log.("previous did not print a usable ref (#{JSON.encode!(String.slice(ref, 0, 60))}); not running: the rollback needs it")
+          d.log.(
+            "previous did not print a usable ref (#{JSON.encode!(String.slice(ref, 0, 60))}); not running: the rollback needs it"
+          )
+
           true
 
         true ->
@@ -462,14 +516,21 @@ defmodule Polianka.Actions.Runner do
     hf = if r.failed_at == "health", do: "health failed", else: "failed"
 
     case r.outcome do
-      "ok" -> "#{title} ✓ #{if has_health, do: "healthy", else: "done"} (#{s})"
-      "rolled_back" -> "#{title} ✗ #{hf} → rolled back (#{s})"
-      "rollback_failed" -> "#{title} ✗ #{hf}, ROLLBACK FAILED (#{s})"
+      "ok" ->
+        "#{title} ✓ #{if has_health, do: "healthy", else: "done"} (#{s})"
+
+      "rolled_back" ->
+        "#{title} ✗ #{hf} → rolled back (#{s})"
+
+      "rollback_failed" ->
+        "#{title} ✗ #{hf}, ROLLBACK FAILED (#{s})"
+
       _ ->
-        why = cond do
-          r.failed_at == "previous" -> "not run (no previous ref)"
-          true -> hf
-        end
+        why =
+          cond do
+            r.failed_at == "previous" -> "not run (no previous ref)"
+            true -> hf
+          end
 
         "#{title} ✗ #{why}, no rollback (#{s})"
     end

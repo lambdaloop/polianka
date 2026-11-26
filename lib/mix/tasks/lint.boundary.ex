@@ -109,7 +109,12 @@ defmodule Mix.Tasks.Lint.Boundary do
       end
 
     File.mkdir_p!(Path.dirname(@allow))
-    File.write!(@allow, "# Allowed core -> edge file dependencies (mix lint.boundary). Each step that removes a call deletes its entry.\n[\n#{Enum.join(entries, ",\n")}\n]\n")
+
+    File.write!(
+      @allow,
+      "# Allowed core -> edge file dependencies (mix lint.boundary). Each step that removes a call deletes its entry.\n[\n#{Enum.join(entries, ",\n")}\n]\n"
+    )
+
     Mix.shell().info("lint.boundary: wrote #{length(pairs)} entries to #{@allow}")
   end
 end

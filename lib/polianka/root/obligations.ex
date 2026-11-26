@@ -66,19 +66,38 @@ defmodule Polianka.Root.Obligations do
     st = v.store || %{}
     r = &row(v, now, &1, &2, &3, &4, &5, &6)
 
-    asks = Enum.flat_map(v[:asks] || [], &r.("ask", &1["session"] || &1["node"] || root, "lili", &1["id"], &1["created_at"], &1["takeaway"] || ""))
+    asks =
+      Enum.flat_map(
+        v[:asks] || [],
+        &r.("ask", &1["session"] || &1["node"] || root, "lili", &1["id"], &1["created_at"], &1["takeaway"] || "")
+      )
 
     acts =
-      Enum.flat_map(v[:actions_queued] || [], &r.("action", &1["session"], "lili", &1["id"], &1["queued_at"], "#{&1["summary"]} waits for #{&1["behind"]}"))
+      Enum.flat_map(
+        v[:actions_queued] || [],
+        &r.("action", &1["session"], "lili", &1["id"], &1["queued_at"], "#{&1["summary"]} waits for #{&1["behind"]}")
+      )
 
     kids = Enum.flat_map(v.children, &child_rows(v, r, &1))
 
     waits =
-      for {sid, ws} <- pairs(st["waits"]), w <- ws, row <- r.("waiting_on", sid, w["target"], w["target"], w["since"], "waits for #{name(v, w["target"])}"), do: row
+      for {sid, ws} <- pairs(st["waits"]),
+          w <- ws,
+          row <- r.("waiting_on", sid, w["target"], w["target"], w["since"], "waits for #{name(v, w["target"])}"),
+          do: row
 
     needs =
-      for {sid, n} <- pairs(st["needs"]), !n["acked_at"],
-          row <- r.("report", sid, root, sid, n["since"], "#{n["reason"]}#{if n["next"], do: " (next: manager)", else: ""}: #{n["takeaway"]}"),
+      for {sid, n} <- pairs(st["needs"]),
+          !n["acked_at"],
+          row <-
+            r.(
+              "report",
+              sid,
+              root,
+              sid,
+              n["since"],
+              "#{n["reason"]}#{if n["next"], do: " (next: manager)", else: ""}: #{n["takeaway"]}"
+            ),
           do: row
 
     msgs = Enum.flat_map(st["msgs"] || [], &r.("message", &1["from"], root, &1["from"], &1["at"], &1["text"]))
@@ -109,7 +128,15 @@ defmodule Polianka.Root.Obligations do
 
     paused =
       if s["status"] == "paused" and (s["interrupted"] || %{})["mid_turn"],
-        do: r.("paused", s["id"], "lili", s["id"], s["interrupted"]["since"], "paused mid-turn (#{s["status_reason"] || "paused"})"),
+        do:
+          r.(
+            "paused",
+            s["id"],
+            "lili",
+            s["id"],
+            s["interrupted"]["since"],
+            "paused mid-turn (#{s["status_reason"] || "paused"})"
+          ),
         else: []
 
     sends ++ paused
@@ -129,7 +156,10 @@ defmodule Polianka.Root.Obligations do
       []
     else
       ["Who waits on whom:"] ++
-        Enum.map(Enum.take(mine, 12), &"- #{&1["owner_name"]} waits on #{&1["owed_by_name"]} · #{age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}") ++
+        Enum.map(
+          Enum.take(mine, 12),
+          &"- #{&1["owner_name"]} waits on #{&1["owed_by_name"]} · #{age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}"
+        ) ++
         if(length(mine) > 12, do: ["…and #{length(mine) - 12} more"], else: [])
     end
   end
@@ -138,13 +168,22 @@ defmodule Polianka.Root.Obligations do
   def take_overdue(v, now) do
     all = list(v, now)
     nudged = (v.store || %{})["nudged"] || %{}
-    over = Enum.filter(all, &(&1["owed_by"] == v.root_sid and &1["age_s"] * 1000 > @overdue_ms and !Map.has_key?(nudged, &1["id"])))
+
+    over =
+      Enum.filter(
+        all,
+        &(&1["owed_by"] == v.root_sid and &1["age_s"] * 1000 > @overdue_ms and !Map.has_key?(nudged, &1["id"]))
+      )
 
     if over == [] do
       {[], v.store}
     else
       keep = MapSet.new(all, & &1["id"])
-      nudged = Enum.reduce(over, nudged, &Map.put(&2, &1["id"], Text.iso(now))) |> Map.filter(fn {k, _} -> MapSet.member?(keep, k) end)
+
+      nudged =
+        Enum.reduce(over, nudged, &Map.put(&2, &1["id"], Text.iso(now)))
+        |> Map.filter(fn {k, _} -> MapSet.member?(keep, k) end)
+
       {over, Map.put(v.store || %{}, "nudged", nudged)}
     end
   end
@@ -160,8 +199,14 @@ defmodule Polianka.Root.Obligations do
 
   @doc "`waiting_on` (spawn / hub_status): replaces `sid`'s list with resolved session ids (`since` kept for old targets)."
   def declare_waiting(st, sid, targets, now) do
-    prev = Map.new((waits(st)[sid] || []), &{&1["target"], &1["since"]})
-    next = targets |> Enum.reject(&(&1 == sid)) |> Enum.uniq() |> Enum.map(&%{"target" => &1, "since" => prev[&1] || Text.iso(now)})
+    prev = Map.new(waits(st)[sid] || [], &{&1["target"], &1["since"]})
+
+    next =
+      targets
+      |> Enum.reject(&(&1 == sid))
+      |> Enum.uniq()
+      |> Enum.map(&%{"target" => &1, "since" => prev[&1] || Text.iso(now)})
+
     w = if next == [], do: Map.delete(waits(st), sid), else: Map.put(waits(st), sid, next)
     Map.put(st, "waits", w)
   end
@@ -188,8 +233,14 @@ defmodule Polianka.Root.Obligations do
 
   @doc "A report that needs the manager (blocked, errored for good, aborted, next: manager)."
   def note_needs(st, item, now) do
-    n = %{"since" => Text.iso(now), "reason" => item["reason"], "next" => item["next"] == "manager",
-          "takeaway" => Text.truncate(to_string(item["takeaway"] || ""), 160), "acked_at" => nil}
+    n = %{
+      "since" => Text.iso(now),
+      "reason" => item["reason"],
+      "next" => item["next"] == "manager",
+      "takeaway" => Text.truncate(to_string(item["takeaway"] || ""), 160),
+      "acked_at" => nil
+    }
+
     Map.put(st, "needs", Map.put(needs(st), item["session"], n))
   end
 
@@ -197,13 +248,22 @@ defmodule Polianka.Root.Obligations do
 
   @doc "The manager started a turn: what it was told is now in front of it (messages stay until answered)."
   def ack_manager(st, now) do
-    Map.put(st, "needs", Map.new(needs(st), fn {k, n} -> {k, if(n["acked_at"], do: n, else: Map.put(n, "acked_at", Text.iso(now)))} end))
+    Map.put(
+      st,
+      "needs",
+      Map.new(needs(st), fn {k, n} -> {k, if(n["acked_at"], do: n, else: Map.put(n, "acked_at", Text.iso(now)))} end)
+    )
   end
 
   @doc "`from` messaged the manager: it owes an answer (one per sender, last 30)."
   def note_message(st, from, text, now) do
-    m = %{"from" => from, "at" => Text.iso(now), "text" => Text.truncate(String.replace(to_string(text), ~r/\s+/u, " "), 120)}
-    Map.put(st, "msgs", ((st["msgs"] || []) |> Enum.reject(&(&1["from"] == from))) ++ [m] |> Enum.take(-30))
+    m = %{
+      "from" => from,
+      "at" => Text.iso(now),
+      "text" => Text.truncate(String.replace(to_string(text), ~r/\s+/u, " "), 120)
+    }
+
+    Map.put(st, "msgs", (((st["msgs"] || []) |> Enum.reject(&(&1["from"] == from))) ++ [m]) |> Enum.take(-30))
   end
 
   @doc "The manager answered `to` (or acted on it)."
@@ -219,7 +279,12 @@ defmodule Polianka.Root.Obligations do
 
   @doc "`sid` ended: nothing is owed to or by it."
   def forget(st, sid) do
-    st = st |> Map.put("waits", Map.delete(waits(st), sid)) |> clear_needs(sid) |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == sid)))
+    st =
+      st
+      |> Map.put("waits", Map.delete(waits(st), sid))
+      |> clear_needs(sid)
+      |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == sid)))
+
     elem(satisfy(st, sid), 1)
   end
 

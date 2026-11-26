@@ -17,13 +17,25 @@ defmodule Polianka.Jobs.Transcript do
   def messages(jcode_home, sid) do
     if is_binary(sid) and Regex.match?(@sid_re, sid) and not String.contains?(sid, "..") do
       base = Path.join([jcode_home, "sessions", sid])
-      snap = with {:ok, s} <- File.read(base <> ".json"), {:ok, %{} = m} <- JSON.decode(s), do: List.wrap(m["messages"]), else: (_ -> [])
+
+      snap =
+        with {:ok, s} <- File.read(base <> ".json"),
+             {:ok, %{} = m} <- JSON.decode(s),
+             do: List.wrap(m["messages"]),
+             else: (_ -> [])
+
       journal =
         case File.read(base <> ".journal.jsonl") do
           {:ok, s} ->
-            for l <- String.split(s, "\n", trim: true), {:ok, %{} = m} <- [JSON.decode(l)], x <- List.wrap(m["append_messages"]), do: x
-          _ -> []
+            for l <- String.split(s, "\n", trim: true),
+                {:ok, %{} = m} <- [JSON.decode(l)],
+                x <- List.wrap(m["append_messages"]),
+                do: x
+
+          _ ->
+            []
         end
+
       merge(snap ++ journal)
     else
       []
@@ -33,9 +45,18 @@ defmodule Polianka.Jobs.Transcript do
   @doc "Newest mtime (posix s) of a session's files, or nil (cheap change check)."
   def mtime(jcode_home, sid) do
     base = Path.join([jcode_home, "sessions", to_string(sid)])
+
     [".json", ".journal.jsonl"]
-    |> Enum.flat_map(fn ext -> case File.stat(base <> ext, time: :posix) do {:ok, st} -> [{st.mtime, st.size}]; _ -> [] end end)
-    |> case do [] -> nil; l -> l end
+    |> Enum.flat_map(fn ext ->
+      case File.stat(base <> ext, time: :posix) do
+        {:ok, st} -> [{st.mtime, st.size}]
+        _ -> []
+      end
+    end)
+    |> case do
+      [] -> nil
+      l -> l
+    end
   end
 
   defp merge(ms) do
@@ -44,6 +65,7 @@ defmodule Polianka.Jobs.Transcript do
         %{"id" => id} = m, {o, by} -> {if(Map.has_key?(by, id), do: o, else: [id | o]), Map.put(by, id, m)}
         _, acc -> acc
       end)
+
     order |> Enum.reverse() |> Enum.map(&by[&1])
   end
 
@@ -51,10 +73,30 @@ defmodule Polianka.Jobs.Transcript do
   def entries(messages) do
     for m <- messages, is_map(m) do
       blocks = List.wrap(m["content"])
-      text = blocks |> Enum.filter(&(is_map(&1) and &1["type"] in ["text", "reasoning_trace"])) |> Enum.map_join("\n", &(&1["text"] || ""))
-      tools = for b <- blocks, is_map(b), b["type"] == "tool_use", do: %{"name" => b["name"], "input" => clip(json(b["input"]), 2000)}
-      results = for b <- blocks, is_map(b), b["type"] == "tool_result", do: %{"error" => b["is_error"] == true, "text" => clip(result_text(b["content"]), 2000)}
-      %{"id" => m["id"], "role" => m["display_role"] || m["role"], "ts" => m["timestamp"], "text" => clip(text, @entry_text_max)}
+
+      text =
+        blocks
+        |> Enum.filter(&(is_map(&1) and &1["type"] in ["text", "reasoning_trace"]))
+        |> Enum.map_join("\n", &(&1["text"] || ""))
+
+      tools =
+        for b <- blocks,
+            is_map(b),
+            b["type"] == "tool_use",
+            do: %{"name" => b["name"], "input" => clip(json(b["input"]), 2000)}
+
+      results =
+        for b <- blocks,
+            is_map(b),
+            b["type"] == "tool_result",
+            do: %{"error" => b["is_error"] == true, "text" => clip(result_text(b["content"]), 2000)}
+
+      %{
+        "id" => m["id"],
+        "role" => m["display_role"] || m["role"],
+        "ts" => m["timestamp"],
+        "text" => clip(text, @entry_text_max)
+      }
       |> then(&if tools != [], do: Map.put(&1, "tools", tools), else: &1)
       |> then(&if results != [], do: Map.put(&1, "results", results), else: &1)
     end
@@ -64,30 +106,60 @@ defmodule Polianka.Jobs.Transcript do
   def parent_messages(messages, opts \\ []) do
     parent = opts[:parent_name] || "parent"
     me = opts[:name] || "agent"
+
     Enum.flat_map(messages, fn m ->
       blocks = if is_map(m), do: List.wrap(m["content"]), else: []
+
       cond do
-        not is_map(m) -> []
+        not is_map(m) ->
+          []
+
         m["role"] == "user" and m["display_role"] in [nil, "user"] ->
-          t = blocks |> Enum.filter(&(is_map(&1) and &1["type"] == "text")) |> Enum.map_join("\n", &(&1["text"] || "")) |> String.trim()
-          if t == "" or String.starts_with?(t, "<system-reminder>"), do: [], else: [msg(m["id"], "from_parent", parent, me, t, m["timestamp"])]
+          t =
+            blocks
+            |> Enum.filter(&(is_map(&1) and &1["type"] == "text"))
+            |> Enum.map_join("\n", &(&1["text"] || ""))
+            |> String.trim()
+
+          if t == "" or String.starts_with?(t, "<system-reminder>"),
+            do: [],
+            else: [msg(m["id"], "from_parent", parent, me, t, m["timestamp"])]
+
         m["role"] == "assistant" ->
-          for {b, i} <- Enum.with_index(blocks), is_map(b), b["type"] == "tool_use", b["name"] == "swarm",
-              t = get_in(b, ["input", "message"]), is_binary(t) and t != "",
+          for {b, i} <- Enum.with_index(blocks),
+              is_map(b),
+              b["type"] == "tool_use",
+              b["name"] == "swarm",
+              t = get_in(b, ["input", "message"]),
+              is_binary(t) and t != "",
               do: msg("#{m["id"]}:#{i}", "to_parent", me, parent, t, m["timestamp"])
-        true -> []
+
+        true ->
+          []
       end
     end)
   end
 
   defp msg(id, dir, from, to, t, ts),
-    do: %{"entry_id" => to_string(id), "dir" => dir, "from_name" => from, "to_name" => to, "text" => clip(t, @text_max), "truncated" => String.length(t) > @text_max, "ts" => ts}
+    do: %{
+      "entry_id" => to_string(id),
+      "dir" => dir,
+      "from_name" => from,
+      "to_name" => to,
+      "text" => clip(t, @text_max),
+      "truncated" => String.length(t) > @text_max,
+      "ts" => ts
+    }
 
   defp result_text(c) when is_binary(c), do: c
-  defp result_text(c) when is_list(c), do: Enum.map_join(c, "\n", fn b -> if is_map(b), do: b["text"] || "", else: to_string(b) end)
+
+  defp result_text(c) when is_list(c),
+    do: Enum.map_join(c, "\n", fn b -> if is_map(b), do: b["text"] || "", else: to_string(b) end)
+
   defp result_text(c), do: json(c)
 
   defp json(nil), do: ""
+
   defp json(v) do
     JSON.encode!(v)
   rescue

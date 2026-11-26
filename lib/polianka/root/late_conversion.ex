@@ -63,11 +63,28 @@ defmodule Polianka.Root.LateConversion do
       [] ->
         [r] = rec_ids(a) |> Enum.take(1)
         lid = ids.(a, 0)
-        evs = assumption(a, sid, lid, a["takeaway"], a["options"], [r], rule) ++
-                [{"ask.answered", sid, %{"ask" => a["id"], "assumption" => lid,
-                   "answer" => %{"option" => r, "text" => "auto: no answer in 10 min", "actor" => "auto", "via" => "socket"}}}]
+
+        evs =
+          assumption(a, sid, lid, a["takeaway"], a["options"], [r], rule) ++
+            [
+              {"ask.answered", sid,
+               %{
+                 "ask" => a["id"],
+                 "assumption" => lid,
+                 "answer" => %{
+                   "option" => r,
+                   "text" => "auto: no answer in 10 min",
+                   "actor" => "auto",
+                   "via" => "socket"
+                 }
+               }}
+            ]
+
         lbl = label(a["options"], r)
-        {evs, head <> "\nProceed with your recommended option #{r}#{if lbl != r, do: " (#{lbl})", else: ""}; recorded as assumption #{lid}. Lili sees it in Needs you and can change it; if she does you get a message and redo what depended on it."}
+
+        {evs,
+         head <>
+           "\nProceed with your recommended option #{r}#{if lbl != r, do: " (#{lbl})", else: ""}; recorded as assumption #{lid}. Lili sees it in Needs you and can change it; if she does you get a message and redo what depended on it."}
 
       qs ->
         {evs, answers, lines} =
@@ -76,13 +93,36 @@ defmodule Polianka.Root.LateConversion do
           |> Enum.reduce({[], %{}, []}, fn {q, i}, {evs, ans, lines} ->
             r = rec_ids(q)
             lid = ids.(a, i)
-            qa = if q["multi"], do: %{"option" => nil, "options" => r, "text" => nil}, else: %{"option" => hd(r), "text" => nil}
-            line = ~s|- #{q["id"]} "#{q["question"]}": #{Enum.map_join(r, ", ", &label(q["options"], &1))} (assumption #{lid})|
-            {evs ++ assumption(a, sid, lid, q["question"], q["options"], r, rule), Map.put(ans, q["id"], qa), lines ++ [line]}
+
+            qa =
+              if q["multi"],
+                do: %{"option" => nil, "options" => r, "text" => nil},
+                else: %{"option" => hd(r), "text" => nil}
+
+            line =
+              ~s|- #{q["id"]} "#{q["question"]}": #{Enum.map_join(r, ", ", &label(q["options"], &1))} (assumption #{lid})|
+
+            {evs ++ assumption(a, sid, lid, q["question"], q["options"], r, rule), Map.put(ans, q["id"], qa),
+             lines ++ [line]}
           end)
 
-        ev = {"ask.answered", sid, %{"ask" => a["id"], "answer" => %{"option" => nil, "text" => "auto: no answer in 10 min", "answers" => answers, "actor" => "auto", "via" => "socket"}}}
-        {evs ++ [ev], head <> "\nProceed with your recommended option for each question (recorded as assumptions; Lili can change them in Needs you, and you get a message if she does):\n" <> Enum.join(lines, "\n")}
+        ev =
+          {"ask.answered", sid,
+           %{
+             "ask" => a["id"],
+             "answer" => %{
+               "option" => nil,
+               "text" => "auto: no answer in 10 min",
+               "answers" => answers,
+               "actor" => "auto",
+               "via" => "socket"
+             }
+           }}
+
+        {evs ++ [ev],
+         head <>
+           "\nProceed with your recommended option for each question (recorded as assumptions; Lili can change them in Needs you, and you get a message if she does):\n" <>
+           Enum.join(lines, "\n")}
     end
   end
 
@@ -92,18 +132,46 @@ defmodule Polianka.Root.LateConversion do
   defp assumption(a, sid, lid, question, opts, r, rule) do
     labels = Enum.map_join(r, ", ", &label(opts, &1))
     text = String.slice(String.replace("went ahead with #{labels} — #{question}", ~r/\s+/, " "), 0, 300)
-    why = %{"by" => "rule", "rule" => rule, "summary" => "no answer in 10 min; went ahead with the recommended #{Enum.join(r, ", ")}"}
 
-    entry = %{"id" => lid, "type" => "assumption", "text" => text, "status" => "active", "tags" => [],
-              "links" => [%{"kind" => "session", "ref" => sid}, %{"kind" => "ask", "ref" => a["id"]}],
-              "by" => %{"kind" => "system", "node" => sid, "via" => "tool"}, "why" => why,
-              "fields" => %{"question" => question, "options" => opts, "chosen" => Enum.join(r, ","), "reversible" => true,
-                            "meanwhile" => a["meanwhile"], "ask_like_ref" => a["id"],
-                            # the assumed popup (Controls.SessionCards) shows the question and lets Lili change it
-                            "body" => body_text(a["body"]), "allow_free_text" => a["allow_free_text"]}}
+    why = %{
+      "by" => "rule",
+      "rule" => rule,
+      "summary" => "no answer in 10 min; went ahead with the recommended #{Enum.join(r, ", ")}"
+    }
 
-    [{"ledger.appended", sid, %{"kind" => "entry", "entry" => entry}},
-     {"assumption.made", sid, %{"ledger_id" => lid, "session" => sid, "ask" => a["id"], "chosen" => r,
-       "ask_like" => %{"options" => opts, "chosen" => Enum.join(r, ",")}, "why" => why}}]
+    entry = %{
+      "id" => lid,
+      "type" => "assumption",
+      "text" => text,
+      "status" => "active",
+      "tags" => [],
+      "links" => [%{"kind" => "session", "ref" => sid}, %{"kind" => "ask", "ref" => a["id"]}],
+      "by" => %{"kind" => "system", "node" => sid, "via" => "tool"},
+      "why" => why,
+      "fields" => %{
+        "question" => question,
+        "options" => opts,
+        "chosen" => Enum.join(r, ","),
+        "reversible" => true,
+        "meanwhile" => a["meanwhile"],
+        "ask_like_ref" => a["id"],
+        # the assumed popup (Controls.SessionCards) shows the question and lets Lili change it
+        "body" => body_text(a["body"]),
+        "allow_free_text" => a["allow_free_text"]
+      }
+    }
+
+    [
+      {"ledger.appended", sid, %{"kind" => "entry", "entry" => entry}},
+      {"assumption.made", sid,
+       %{
+         "ledger_id" => lid,
+         "session" => sid,
+         "ask" => a["id"],
+         "chosen" => r,
+         "ask_like" => %{"options" => opts, "chosen" => Enum.join(r, ",")},
+         "why" => why
+       }}
+    ]
   end
 end

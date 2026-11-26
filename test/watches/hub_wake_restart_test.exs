@@ -42,7 +42,9 @@ defmodule Polianka.Watches.HubWakeRestartTest do
     {:ok, _, _} = Watches.register(hub, spec, %{owner: "s1", node: "s1"})
   end
 
-  defp held!(n), do: for(_ <- 1..n, do: assert_receive({:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 3000))
+  defp held!(n),
+    do:
+      for(_ <- 1..n, do: assert_receive({:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 3000))
 
   defp two_held(hub) do
     reg(hub, "j1")

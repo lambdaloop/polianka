@@ -13,15 +13,24 @@ defmodule Polianka.Rel.EnvShTest do
     script = Path.join(tmp, "env.sh")
     prev = System.get_env("PE_ROOT")
     System.put_env("PE_ROOT", root)
-    body = try do
-      EEx.eval_file(Path.expand("../../rel/env.sh.eex", __DIR__))
-    after
-      if prev, do: System.put_env("PE_ROOT", prev), else: System.delete_env("PE_ROOT")
-    end
+
+    body =
+      try do
+        EEx.eval_file(Path.expand("../../rel/env.sh.eex", __DIR__))
+      after
+        if prev, do: System.put_env("PE_ROOT", prev), else: System.delete_env("PE_ROOT")
+      end
+
     File.write!(script, body <> ~s(\necho "LD=$LD_LIBRARY_PATH"\n))
 
-    env = [{"PE_ROOT", nil}, {"RELEASE_ROOT", rel}, {"RELEASE_COOKIE", "x"}, {"LD_LIBRARY_PATH", nil},
-           {"POLIANKA_DATA", Path.join(tmp, "data")}]
+    env = [
+      {"PE_ROOT", nil},
+      {"RELEASE_ROOT", rel},
+      {"RELEASE_COOKIE", "x"},
+      {"LD_LIBRARY_PATH", nil},
+      {"POLIANKA_DATA", Path.join(tmp, "data")}
+    ]
+
     {out, 0} = System.cmd("sh", [script], env: env)
     assert out =~ "LD=" <> Path.join(root, ".pixi/envs/default/lib")
   end

@@ -56,7 +56,15 @@ defmodule Polianka.EventStore.Watch do
 
   def handle_info({:probed, {:ok, _}, ms}, st) do
     if st.wedged, do: Logger.warning("store recovered (probe #{ms} ms)")
-    publish(%{wedged: false, misses: 0, latency_ms: ms, last_ok_at: DateTime.utc_now() |> DateTime.to_iso8601(), writer: nil})
+
+    publish(%{
+      wedged: false,
+      misses: 0,
+      latency_ms: ms,
+      last_ok_at: DateTime.utc_now() |> DateTime.to_iso8601(),
+      writer: nil
+    })
+
     {:noreply, %{st | misses: 0, wedged: false}}
   end
 

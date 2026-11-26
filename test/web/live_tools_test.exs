@@ -1,21 +1,25 @@
 defmodule PoliankaWeb.LiveToolsTest do
   use ExUnit.Case, async: false
   alias Polianka.EdgeLink.Native
-    alias PoliankaWeb.{Fixtures, SessionLive.LiveTools}
+  alias PoliankaWeb.{Fixtures, SessionLive.LiveTools}
 
   setup_all do
     Fixtures.start_core()
     :ok
   end
 
-  defp tool_done(cid), do: %{"ev" => "tool_done", "call_id" => cid, "name" => "bash", "input" => %{"command" => "ls"}, "output" => "a\nb"}
+  defp tool_done(cid),
+    do: %{"ev" => "tool_done", "call_id" => cid, "name" => "bash", "input" => %{"command" => "ls"}, "output" => "a\nb"}
 
   test "live rows carry the durable entry ids, so the durable event replaces them" do
     live = Native.live_entries(tool_done("c1"))
     durable = Native.entries(%{"type" => "tool_done", "id" => "e1", "payload" => Map.delete(tool_done("c1"), "ev")})
     assert Enum.map(live, & &1["entry_id"]) == ["tc:c1", "tr:c1"]
     assert Enum.map(live, & &1["entry_id"]) == Enum.map(durable, & &1["entry_id"])
-    assert [%{"entry_id" => "tc:c2", "tool" => %{"name" => "bash"}}] = Native.live_entries(%{"ev" => "tool_start", "call_id" => "c2", "name" => "bash"})
+
+    assert [%{"entry_id" => "tc:c2", "tool" => %{"name" => "bash"}}] =
+             Native.live_entries(%{"ev" => "tool_start", "call_id" => "c2", "name" => "bash"})
+
     assert Native.live_entries(%{"ev" => "text_delta"}) == []
   end
 

@@ -3,9 +3,24 @@ defmodule Polianka.ProjectionTest do
   alias Polianka.Projection
 
   defp ev(type, payload, extra \\ %{}) do
-    Map.merge(%{"id" => "e_" <> Integer.to_string(System.unique_integer([:positive])), "topic" => "t_1", "seq" => nil,
-      "node" => "s_1", "gen" => 1, "ts" => "2026-11-10T00:00:00.000Z", "received_at" => "2026-11-10T00:00:00.000Z",
-      "type" => type, "class" => nil, "takeaway" => nil, "origin" => "ext", "v" => 1, "payload" => payload}, extra)
+    Map.merge(
+      %{
+        "id" => "e_" <> Integer.to_string(System.unique_integer([:positive])),
+        "topic" => "t_1",
+        "seq" => nil,
+        "node" => "s_1",
+        "gen" => 1,
+        "ts" => "2026-11-10T00:00:00.000Z",
+        "received_at" => "2026-11-10T00:00:00.000Z",
+        "type" => type,
+        "class" => nil,
+        "takeaway" => nil,
+        "origin" => "ext",
+        "v" => 1,
+        "payload" => payload
+      },
+      extra
+    )
   end
 
   test "new state has empty tables" do
@@ -15,7 +30,9 @@ defmodule Polianka.ProjectionTest do
   test "dropped types leave state unchanged" do
     st = Projection.new()
     assert Projection.dropped?("explore.idea")
-    assert Projection.apply(st, ev("treevee.event", %{})).tables == Projection.apply(st, ev("treevee.event", %{})).tables
+
+    assert Projection.apply(st, ev("treevee.event", %{})).tables ==
+             Projection.apply(st, ev("treevee.event", %{})).tables
   end
 
   test "a crashing reducer keeps the old state and records the error" do
@@ -46,6 +63,7 @@ defmodule Polianka.ProjectionTest do
       |> Projection.apply(ev("topic.hello", %{"topic" => %{"id" => "t_1", "name" => "t"}, "gen" => 1}))
       |> Projection.apply(ev("session.spawned", %{"session" => %{"id" => "s_1", "topic" => "t_1", "name" => "w"}}))
       |> Projection.apply(ev("session.status", %{"model" => "openai/gpt-5.5", "thinking" => "medium"}))
+
     [r] = Projection.rows(st, "sessions")
     assert r["model"] == "openai/gpt-5.5" and r["thinking"] == "medium"
     assert PoliankaWeb.Sidebar.model_tag(r) == "gpt-5.5 · medium" or PoliankaWeb.Sidebar.model_tag(r) =~ "gpt-5.5"

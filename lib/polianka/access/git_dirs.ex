@@ -24,6 +24,10 @@ defmodule Polianka.Access.GitDirs do
 
   @doc "Objects, branch refs and branch reflogs under the git common dir `common` for `prefix`."
   def branch_dirs(common, prefix) do
-    [Path.join(common, "objects"), Path.join([common, "refs/heads", prefix]), Path.join([common, "logs/refs/heads", prefix])]
+    [
+      Path.join(common, "objects"),
+      Path.join([common, "refs/heads", prefix]),
+      Path.join([common, "logs/refs/heads", prefix])
+    ]
   end
 end

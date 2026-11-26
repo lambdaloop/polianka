@@ -36,9 +36,21 @@ defmodule Polianka.EdgeLink.Client do
   alias Polianka.EdgeStore
   alias Polianka.EdgeLink.{WS, Ulid}
 
-  @defaults [coalesce_ms: 50, coalesce_bytes: 4096, lag_rows: 5_000, cap: 100_000, window: 2_000, batch: 200,
-             ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000,
-             ack_retention_ms: 3_600_000, prune_ms: 60_000]
+  @defaults [
+    coalesce_ms: 50,
+    coalesce_bytes: 4096,
+    lag_rows: 5_000,
+    cap: 100_000,
+    window: 2_000,
+    batch: 200,
+    ping_ms: 2_000,
+    dead_ms: 10_000,
+    backoff_ms: 500,
+    backoff_max_ms: 15_000,
+    connect_timeout: 5_000,
+    ack_retention_ms: 3_600_000,
+    prune_ms: 60_000
+  ]
   @vsn 2
   @page_bytes 4 * 1_048_576
 
@@ -57,8 +69,11 @@ defmodule Polianka.EdgeLink.Client do
   def publish(client \\ __MODULE__, sid, topic, ev) do
     ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
     Polianka.Latency.start(ev["id"])
+
     case publish_durable(client, sid, topic, ev) do
-      {:ok, id} -> {:ok, id}
+      {:ok, id} ->
+        {:ok, id}
+
       {:error, e} ->
         Logger.error("edge link publish #{sid}/#{ev["type"]} #{ev["id"]} not durable: #{inspect(e)}")
         {:ok, ev["id"]}
@@ -74,6 +89,7 @@ defmodule Polianka.EdgeLink.Client do
   def publish_durable(client \\ __MODULE__, sid, topic, ev) do
     id = ev["id"] || Ulid.generate()
     ev = Map.put(ev, "id", id)
+
     if ev["type"] == "text_delta" do
       GenServer.cast(client, {:pub, sid, topic, ev})
       {:ok, id}
@@ -93,11 +109,13 @@ defmodule Polianka.EdgeLink.Client do
   @impl Polianka.EdgeLink.Adapter
   def publish_nowait(client \\ __MODULE__, sid, topic, ev) do
     ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
+
     if ev["type"] == "text_delta" do
       GenServer.cast(client, {:pub, sid, topic, ev})
     else
       GenServer.cast(client, {:pubq, sid, topic, ev})
     end
+
     {:ok, ev["id"]}
   end
 
@@ -114,6 +132,7 @@ defmodule Polianka.EdgeLink.Client do
       e -> e
     end
   end
+
   @doc "Flush pending coalesced deltas to the outbox now (tests, shutdown)."
   @impl Polianka.EdgeLink.Adapter
   def flush(client \\ __MODULE__), do: call(client, :flush, 5_000)
@@ -157,10 +176,40 @@ defmodule Polianka.EdgeLink.Client do
     """
     # credo:disable-for-this-file Credo.Check.Warning.StructFieldAmount
     @enforce_keys [:o, :db, :down_since]
-    defstruct [:o, :db, :sock, :frag, :stall, :banner, :core_behind, :proto, :refused, :store_err, :down_since,
-               vsn: 2, buf: "", up: false, acked: 0, sent: 0, count: 0, pending: %{}, dropped: 0, attempt: 0, last_rx: 0,
-               checks: %{}, policy: %{}, connects: 0, pruned_at: 0, tool_waits: %{}, tool_sent: 0, unstored: [],
-               drain_q: false, waiters: [], cmd_q: {[], []}, cmd_run: %{}]
+    defstruct [
+      :o,
+      :db,
+      :sock,
+      :frag,
+      :stall,
+      :banner,
+      :core_behind,
+      :proto,
+      :refused,
+      :store_err,
+      :down_since,
+      vsn: 2,
+      buf: "",
+      up: false,
+      acked: 0,
+      sent: 0,
+      count: 0,
+      pending: %{},
+      dropped: 0,
+      attempt: 0,
+      last_rx: 0,
+      checks: %{},
+      policy: %{},
+      connects: 0,
+      pruned_at: 0,
+      tool_waits: %{},
+      tool_sent: 0,
+      unstored: [],
+      drain_q: false,
+      waiters: [],
+      cmd_q: {[], []},
+      cmd_run: %{}
+    ]
   end
 
   @impl true
@@ -169,10 +218,17 @@ defmodule Polianka.EdgeLink.Client do
     o = Keyword.merge(@defaults, Polianka.Config.module_opts(__MODULE__)) |> Keyword.merge(opts)
     db = EdgeStore.open(Keyword.fetch!(o, :db))
     acked = EdgeStore.kv_get(db, "acked") || 0
+
     st = %State{
-      o: Map.new(o), db: db, acked: acked, sent: acked, count: EdgeStore.count(db), down_since: now(),
+      o: Map.new(o),
+      db: db,
+      acked: acked,
+      sent: acked,
+      count: EdgeStore.count(db),
+      down_since: now(),
       policy: EdgeStore.kv_get(db, "policy") || %{}
     }
+
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
     {:ok, st}
@@ -186,21 +242,30 @@ defmodule Polianka.EdgeLink.Client do
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
     Polianka.Latency.mark(:client_pub, ev)
     text = to_string(get_in(ev, ["payload", "text"]) || "")
+
     st =
       case st.pending[sid] do
-        %{topic: ^topic} = p -> put_in(st.pending[sid], %{p | text: [p.text, text], bytes: p.bytes + byte_size(text)})
+        %{topic: ^topic} = p ->
+          put_in(st.pending[sid], %{p | text: [p.text, text], bytes: p.bytes + byte_size(text)})
+
         p ->
           st = if p, do: flush_delta(st, sid), else: st
           Process.send_after(self(), {:flush_delta, sid}, st.o.coalesce_ms)
           put_in(st.pending[sid], %{topic: topic, ev: ev, text: text, bytes: byte_size(text)})
       end
+
     st = if st.pending[sid].bytes >= st.o.coalesce_bytes, do: flush_delta(st, sid), else: st
     {:noreply, pump(st)}
   end
 
   def handle_cast({:live, sid, topic, ev}, st) do
     st = flush_delta(st, sid)
-    st = if st.up and st.count < st.o.lag_rows, do: tx(st, %{"t" => "stream", "sid" => sid, "topic" => topic, "ev" => ev}), else: %{st | dropped: st.dropped + 1}
+
+    st =
+      if st.up and st.count < st.o.lag_rows,
+        do: tx(st, %{"t" => "stream", "sid" => sid, "topic" => topic, "ev" => ev}),
+        else: %{st | dropped: st.dropped + 1}
+
     {:noreply, st}
   end
 
@@ -229,6 +294,7 @@ defmodule Polianka.EdgeLink.Client do
     st = st |> flush_delta(sid) |> enqueue(sid, topic, ev, false)
     {:noreply, %{st | waiters: [{from, ev["id"]} | st.waiters]}}
   end
+
   def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> drain_unstored() |> pump()}
 
   def handle_call({:check, _c, _a, _t}, _f, %{up: false} = st), do: {:reply, {:error, :offline}, st}
@@ -237,15 +303,25 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_call({:tool_req, _f, _t}, _from, %{up: false} = st), do: {:reply, {:error, :offline}, st}
 
-  def handle_call({:tool_req, %{"req_id" => id} = f, t}, from, st) when is_binary(id), do: call_tool_req(id, f, t, from, st)
+  def handle_call({:tool_req, %{"req_id" => id} = f, t}, from, st) when is_binary(id),
+    do: call_tool_req(id, f, t, from, st)
 
   def handle_call({:tool_req, _f, _t}, _from, st), do: {:reply, {:error, :bad_frame}, st}
 
   def handle_call({:queue_tool, f}, _from, st), do: call_queue_tool(f, st)
 
   defp call_status(st) do
-    {:reply, %{up: st.up, down_since: if(!st.up, do: st.down_since), outbox: st.count, acked: st.acked,
-               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects, proto: st.proto}, st}
+    {:reply,
+     %{
+       up: st.up,
+       down_since: if(!st.up, do: st.down_since),
+       outbox: st.count,
+       acked: st.acked,
+       dropped_deltas: st.dropped,
+       banner: banner(st),
+       connects: st.connects,
+       proto: st.proto
+     }, st}
   end
 
   defp call_check(class, args, t, from, st) do
@@ -264,7 +340,9 @@ defmodule Polianka.EdgeLink.Client do
 
   defp call_queue_tool(f, st) do
     case EdgeStore.tool_put(st.db, f) do
-      :ok -> {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
+      :ok ->
+        {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
+
       {:error, e} ->
         Logger.error("edge.db tool_put failed: #{inspect(e)}")
         {:reply, {:error, {:store, e}}, %{st | store_err: e}}
@@ -278,7 +356,9 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_info({:cmd_done, id, r}, st), do: info_cmd_done(id, r, st)
 
-  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when (is_tuple(run) and elem(run, 2) == ref) or (is_map(run) and is_map_key(run, ref)), do: info_cmd_down(ref, why, st)
+  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st)
+      when (is_tuple(run) and elem(run, 2) == ref) or (is_map(run) and is_map_key(run, ref)),
+      do: info_cmd_down(ref, why, st)
 
   def handle_info(:connect, %{sock: nil} = st), do: info_connect(st)
 
@@ -286,7 +366,9 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_info(:heartbeat, st), do: info_heartbeat(st)
 
-  def handle_info({proto, s, data}, %{sock: {_, s}} = st) when proto in [:tcp, :ssl], do: {:noreply, rx(%{st | last_rx: mono()}, data)}
+  def handle_info({proto, s, data}, %{sock: {_, s}} = st) when proto in [:tcp, :ssl],
+    do: {:noreply, rx(%{st | last_rx: mono()}, data)}
+
   def handle_info({c, s}, %{sock: {_, s}} = st) when c in [:tcp_closed, :ssl_closed], do: {:noreply, down(st)}
   def handle_info({e, s, _}, %{sock: {_, s}} = st) when e in [:tcp_error, :ssl_error], do: {:noreply, down(st)}
 
@@ -310,7 +392,9 @@ defmodule Polianka.EdgeLink.Client do
       {ref, _} ->
         Process.demonitor(ref, [:flush])
         {:noreply, %{st | cmd_run: Map.delete(st.cmd_run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
-      nil -> {:noreply, st}
+
+      nil ->
+        {:noreply, st}
     end
   end
 
@@ -325,10 +409,20 @@ defmodule Polianka.EdgeLink.Client do
     case WS.connect(st.o.url, st.o.connect_timeout) do
       {:ok, sock, rest} ->
         st = %{st | sock: sock, buf: "", frag: nil, last_rx: mono(), connects: st.connects + 1}
-        st = tx(st, %{"t" => "hello", "proto" => st.o[:proto] || Polianka.Protocol.proto_version(), "token" => st.o.token, "edge" => st.o.edge,
-                          # same-machine blob handoff: core reads blob files from this dir (Polianka.Locality)
-                          "host_id" => Polianka.Locality.host_id(), "blob_dir" => Path.expand(blob_dir(st))})
+
+        st =
+          tx(st, %{
+            "t" => "hello",
+            "proto" => st.o[:proto] || Polianka.Protocol.proto_version(),
+            "token" => st.o.token,
+            "edge" => st.o.edge,
+            # same-machine blob handoff: core reads blob files from this dir (Polianka.Locality)
+            "host_id" => Polianka.Locality.host_id(),
+            "blob_dir" => Path.expand(blob_dir(st))
+          })
+
         {:noreply, rx(st, rest)}
+
       {:error, e} ->
         Logger.info("edge link connect failed: #{inspect(e)}")
         {:noreply, reconnect_later(st)}
@@ -338,11 +432,15 @@ defmodule Polianka.EdgeLink.Client do
   defp info_heartbeat(st) do
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
     st = st |> maybe_prune() |> drain_unstored()
+
     cond do
-      st.sock == nil -> {:noreply, st}
+      st.sock == nil ->
+        {:noreply, st}
+
       mono() - st.last_rx > st.o.dead_ms ->
         Logger.warning("edge link: nothing from core for #{st.o.dead_ms} ms, reconnecting")
         {:noreply, down(st)}
+
       true ->
         # ack stalled across a whole heartbeat: resend from the ack
         st = if st.up and st.sent > st.acked and st.stall == st.acked, do: %{st | sent: st.acked}, else: st
@@ -353,18 +451,26 @@ defmodule Polianka.EdgeLink.Client do
 
   defp info_check_timeout(ref, st) do
     case Map.pop(st.checks, ref) do
-      {nil, _} -> {:noreply, st}
-      {from, checks} -> GenServer.reply(from, {:error, :timeout}); {:noreply, %{st | checks: checks}}
+      {nil, _} ->
+        {:noreply, st}
+
+      {from, checks} ->
+        GenServer.reply(from, {:error, :timeout})
+        {:noreply, %{st | checks: checks}}
     end
   end
 
   defp info_tool_timeout(id, ref, st) do
     case Map.get(st.tool_waits, id, []) |> List.keyfind(ref, 0) do
-      nil -> {:noreply, st}
+      nil ->
+        {:noreply, st}
+
       {_, from} = w ->
         GenServer.reply(from, {:error, :timeout})
         rest = List.delete(st.tool_waits[id], w)
-        {:noreply, %{st | tool_waits: if(rest == [], do: Map.delete(st.tool_waits, id), else: Map.put(st.tool_waits, id, rest))}}
+
+        {:noreply,
+         %{st | tool_waits: if(rest == [], do: Map.delete(st.tool_waits, id), else: Map.put(st.tool_waits, id, rest))}}
     end
   end
 
@@ -381,12 +487,15 @@ defmodule Polianka.EdgeLink.Client do
 
   defp flush_delta(st, sid) do
     case Map.pop(st.pending, sid) do
-      {nil, _} -> st
+      {nil, _} ->
+        st
+
       {p, pending} ->
         st = %{st | pending: pending}
         # live only (never in the outbox): offline or lagging, the delta is dropped and
         # the durable text_done carries the full text
         ev = put_in(p.ev, ["payload"], Map.put(p.ev["payload"] || %{}, "text", IO.iodata_to_binary(p.text)))
+
         if st.up and st.count < st.o.lag_rows,
           do: tx(st, %{"t" => "stream", "sid" => sid, "topic" => p.topic, "ev" => ev}),
           else: %{st | dropped: st.dropped + 1}
@@ -412,17 +521,23 @@ defmodule Polianka.EdgeLink.Client do
   def norm_topic(topic) when is_binary(topic) and topic != "", do: topic
   def norm_topic(_), do: @hub_topic
 
-  defp norm_row({sid, topic, ev, delta?}), do: {if(is_binary(sid), do: sid, else: to_string(sid)), norm_topic(topic), ev, delta?}
+  defp norm_row({sid, topic, ev, delta?}),
+    do: {if(is_binary(sid), do: sid, else: to_string(sid)), norm_topic(topic), ev, delta?}
 
   defp drain_unstored(%{unstored: []} = st), do: st
+
   defp drain_unstored(%{unstored: rows} = st) do
     # sanitised on every drain, so rows already held in memory by an older build drain too
     rows = Enum.map(rows, &norm_row/1)
+
     case EdgeStore.put_many(st.db, rows) do
       seqs when is_list(seqs) ->
         stored(st, seqs, [])
+
       {:error, e} ->
-        if st.store_err == nil, do: Logger.error("edge.db write failed (#{length(rows)} events held in memory, retrying): #{inspect(e)}")
+        if st.store_err == nil,
+          do: Logger.error("edge.db write failed (#{length(rows)} events held in memory, retrying): #{inspect(e)}")
+
         if constraint?(e), do: drain_each(%{st | store_err: e}, rows), else: %{st | unstored: rows, store_err: e}
     end
   end
@@ -433,7 +548,9 @@ defmodule Polianka.EdgeLink.Client do
     {ok, held} =
       Enum.reduce(rows, {[], []}, fn {sid, _t, ev, _d} = row, {ok, held} ->
         case EdgeStore.put_many(st.db, [row]) do
-          [seq] -> {[seq | ok], held}
+          [seq] ->
+            {[seq | ok], held}
+
           {:error, e} ->
             if constraint?(e) do
               Logger.error("edge.db dropped unstorable event #{sid}/#{ev["type"]} #{ev["id"]}: #{inspect(e)}")
@@ -443,6 +560,7 @@ defmodule Polianka.EdgeLink.Client do
             end
         end
       end)
+
     stored(st, Enum.reverse(ok), Enum.reverse(held))
   end
 
@@ -450,29 +568,49 @@ defmodule Polianka.EdgeLink.Client do
 
   defp stored(st, seqs, held) do
     st = %{st | count: st.count + length(seqs), unstored: held}
-    st = if held == [] and st.store_err != nil, do: (Logger.info("edge.db writable again"); %{st | store_err: nil}), else: st
-    if st.count > st.o.cap and st.banner == nil, do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
+
+    st =
+      if held == [] and st.store_err != nil,
+        do:
+          (
+            Logger.info("edge.db writable again")
+            %{st | store_err: nil}
+          ),
+        else: st
+
+    if st.count > st.o.cap and st.banner == nil,
+      do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
+
     %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
   end
 
   defp banner(%{refused: r}) when is_binary(r), do: "Core refused this edge: #{r} (upgrade the edge)"
+
   defp banner(%{store_err: e, unstored: u}) when e != nil,
     do: "Edge store write failing (#{length(u)} events held in memory, retrying): #{inspect(e)}"
+
   defp banner(%{core_behind: %{ack: a, acked: b, lost: l}}) when is_integer(a),
     do: "Core lost acked events (core ack #{a} < edge ack #{b}; #{l} not recoverable): core.db restored?"
+
   defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
-  defp banner(%{up: false, down_since: t}), do: "Core offline since #{DateTime.from_unix!(t, :millisecond) |> DateTime.to_iso8601()}"
+
+  defp banner(%{up: false, down_since: t}),
+    do: "Core offline since #{DateTime.from_unix!(t, :millisecond) |> DateTime.to_iso8601()}"
+
   defp banner(_), do: nil
 
   defp pump(%{up: true} = st) do
     room = st.o.window - (st.sent - st.acked)
+
     case room > 0 && EdgeStore.page(st.db, st.sent, min(room, st.o.batch)) do
       [_ | _] = rows ->
         # core caps frames at 16 MiB: a page over it closed the socket and was resent forever
         rows = cap_page(rows, @page_bytes)
         st = tx(st, %{"t" => "evs", "items" => rows})
         if st.up, do: pump(%{st | sent: List.last(rows)["seq"]}), else: st
-      _ -> st
+
+      _ ->
+        st
     end
   end
 
@@ -482,30 +620,43 @@ defmodule Polianka.EdgeLink.Client do
   # The leading rows that fit `max` encoded bytes (at least one); a single row over the cap is
   # sent as a stub (long strings cut, else only its identity) so a page never exceeds it.
   def cap_page(rows, max) do
-    {acc, _} = Enum.reduce_while(rows, {[], 0}, fn r, {acc, n} ->
-      r = if acc == [], do: fit_row(r, max), else: r
-      b = byte_size(JSON.encode!(r))
-      if acc != [] and n + b > max, do: {:halt, {acc, n}}, else: {:cont, {[r | acc], n + b}}
-    end)
+    {acc, _} =
+      Enum.reduce_while(rows, {[], 0}, fn r, {acc, n} ->
+        r = if acc == [], do: fit_row(r, max), else: r
+        b = byte_size(JSON.encode!(r))
+        if acc != [] and n + b > max, do: {:halt, {acc, n}}, else: {:cont, {[r | acc], n + b}}
+      end)
+
     Enum.reverse(acc)
   end
 
   defp fit_row(r, max) do
     n = byte_size(JSON.encode!(r))
+
     if n <= max do
       r
     else
       ev = r["ev"]
       Logger.error("edge outbox: event #{r["seq"]} is #{n} bytes, over the #{max} byte page cap; sending it truncated")
       cut = Map.put(r, "ev", truncate_strings(ev, div(max, 8)))
-      if byte_size(JSON.encode!(cut)) <= max, do: cut,
-        else: Map.put(r, "ev", Map.merge(Map.take(if(is_map(ev), do: ev, else: %{}), ["ev", "id", "session_id", "call_id", "name", "ts"]),
-                %{"truncated" => true, "bytes" => n}))
+
+      if byte_size(JSON.encode!(cut)) <= max,
+        do: cut,
+        else:
+          Map.put(
+            r,
+            "ev",
+            Map.merge(
+              Map.take(if(is_map(ev), do: ev, else: %{}), ["ev", "id", "session_id", "call_id", "name", "ts"]),
+              %{"truncated" => true, "bytes" => n}
+            )
+          )
     end
   end
 
   defp truncate_strings(s, lim) when is_binary(s) and byte_size(s) > lim,
     do: utf8_prefix(binary_part(s, 0, lim)) <> "… [truncated #{byte_size(s)} bytes]"
+
   defp truncate_strings(%{} = m, lim), do: Map.new(m, fn {k, v} -> {k, truncate_strings(v, lim)} end)
   defp truncate_strings(l, lim) when is_list(l), do: Enum.map(l, &truncate_strings(&1, lim))
   defp truncate_strings(v, _), do: v
@@ -527,21 +678,26 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp frame(_, %{sock: nil} = st), do: st
+
   defp frame({:ping, p}, st) do
     WS.send_frame(st.sock, :pong, p)
     st
   end
+
   defp frame({:close, <<4003::16, r::binary>>}, st) do
     Logger.error("edge link: core refused our wire version: #{r}")
     down(%{st | refused: r})
   end
+
   defp frame({:close, _}, st), do: down(st)
+
   defp frame({:text, d}, st) do
     case JSON.decode(d) do
       {:ok, f} -> msg(f, st)
       _ -> st
     end
   end
+
   defp frame(_, st), do: st
 
   defp msg(%{"t" => "welcome", "ack" => a} = f, st), do: welcome(f, a, st)
@@ -572,6 +728,7 @@ defmodule Polianka.EdgeLink.Client do
     Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
     st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
     proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
+
     pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
     |> resend_tools(true)
   end
@@ -593,8 +750,12 @@ defmodule Polianka.EdgeLink.Client do
 
   defp check_r(ref, ok, st) do
     case Map.pop(st.checks, ref) do
-      {nil, _} -> st
-      {from, c} -> GenServer.reply(from, {:ok, ok == true}); %{st | checks: c}
+      {nil, _} ->
+        st
+
+      {from, c} ->
+        GenServer.reply(from, {:ok, ok == true})
+        %{st | checks: c}
     end
   end
 
@@ -617,7 +778,9 @@ defmodule Polianka.EdgeLink.Client do
 
   defp norm_run(%{cmd_run: run} = st) do
     case Polianka.Boundary.EdgeRun.parse_cmd_run(run) do
-      {:ok, m} -> %{st | cmd_run: m}
+      {:ok, m} ->
+        %{st | cmd_run: m}
+
       {:error, why} ->
         Polianka.Boundary.rejected(:edge_cmd_run, run, why)
         %{st | cmd_run: %{}}
@@ -627,11 +790,15 @@ defmodule Polianka.EdgeLink.Client do
   defp run_cmd(st) do
     st = norm_run(st)
     running = for {_, {_, _, k}} <- st.cmd_run, do: k
+
     case next_cmd(:queue.to_list(st.cmd_q), running, [], MapSet.new(), false) do
-      nil -> st
+      nil ->
+        st
+
       {{id, cmd}, key, rest} ->
         parent = self()
         h = handler(st)
+
         {pid, ref} =
           spawn_monitor(fn ->
             r =
@@ -642,8 +809,10 @@ defmodule Polianka.EdgeLink.Client do
               catch
                 k, v -> %{"status" => "failed", "result" => "#{k}: #{inspect(v)}"}
               end
+
             send(parent, {:cmd_done, id, r})
           end)
+
         run_cmd(%{st | cmd_q: :queue.from_list(rest), cmd_run: Map.put(st.cmd_run, ref, {id, pid, key})})
     end
   end
@@ -655,9 +824,10 @@ defmodule Polianka.EdgeLink.Client do
 
   defp next_cmd([{_id, cmd} = item | rest], running, skipped, keys, global) do
     key = cmd_key(cmd)
+
     blocked =
       global or key in running or (key == :global and (running != [] or skipped != [])) or MapSet.member?(keys, key) or
-        (:global in running)
+        :global in running
 
     if blocked do
       next_cmd(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global)
@@ -669,17 +839,24 @@ defmodule Polianka.EdgeLink.Client do
   defp accept_cmd(st, id, f) do
     case EdgeStore.applied_get(st.db, id) do
       # applied before a crash or not at all: never re-apply, report unknown (review S6)
-      %{"status" => "started"} -> cmd_result(st, id, %{"status" => "unknown", "dup" => true})
-      %{} = r -> cmd_result(st, id, Map.put(r, "dup", true))
+      %{"status" => "started"} ->
+        cmd_result(st, id, %{"status" => "unknown", "dup" => true})
+
+      %{} = r ->
+        cmd_result(st, id, Map.put(r, "dup", true))
+
       nil ->
         if is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] do
           cmd_finish(st, id, %{"status" => "expired"})
         else
           # the 'started' record is durable before the handler runs: exactly once, not at least once
           case EdgeStore.applied_put(st.db, id, %{"status" => "started"}) do
-            :ok -> enqueue_cmd(st, id, f["cmd"])
+            :ok ->
+              enqueue_cmd(st, id, f["cmd"])
+
             # not durable: do not apply (exactly once needs the record first)
-            {:error, e} -> cmd_finish(st, id, %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"})
+            {:error, e} ->
+              cmd_finish(st, id, %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"})
           end
         end
     end
@@ -698,7 +875,13 @@ defmodule Polianka.EdgeLink.Client do
     enqueue(st, "cmd:" <> st.o.edge, Polianka.EdgeLink.CmdLog.topic(st.o.edge), ev, false) |> pump()
   end
 
-  defp handler(st), do: st.o[:command_handler] || fn c -> Logger.info("edge command (no handler): #{inspect(c)}"); nil end
+  defp handler(st),
+    do:
+      st.o[:command_handler] ||
+        fn c ->
+          Logger.info("edge command (no handler): #{inspect(c)}")
+          nil
+        end
 
   defp json_safe(v) do
     JSON.encode!(v)
@@ -721,15 +904,20 @@ defmodule Polianka.EdgeLink.Client do
       {:error, e} ->
         Logger.error("edge link: core ack went backwards (#{a} < #{st.acked}) and edge.db unack failed: #{inspect(e)}")
         %{st | core_behind: %{ack: a, acked: st.acked, lost: 0}}
-      {first, lost} -> core_behind_ok(st, a, first, lost)
+
+      {first, lost} ->
+        core_behind_ok(st, a, first, lost)
     end
   end
 
   defp core_behind(st, _), do: st
 
   defp core_behind_ok(st, a, first, lost) do
-    Logger.error("edge link: CORE ACK WENT BACKWARDS (core #{a} < edge #{st.acked}): core.db restored? " <>
-                   "re-sending retained rows from #{inspect(first)}, #{lost} acked events no longer retained")
+    Logger.error(
+      "edge link: CORE ACK WENT BACKWARDS (core #{a} < edge #{st.acked}): core.db restored? " <>
+        "re-sending retained rows from #{inspect(first)}, #{lost} acked events no longer retained"
+    )
+
     %{st | acked: a, sent: a, count: count(st), core_behind: %{ack: a, acked: st.acked, lost: lost}}
   end
 
@@ -742,6 +930,7 @@ defmodule Polianka.EdgeLink.Client do
 
   defp maybe_prune(st) do
     t = now()
+
     if t - st.pruned_at >= st.o.prune_ms do
       EdgeStore.prune(st.db, t - st.o.ack_retention_ms)
       %{st | pruned_at: t}
@@ -760,6 +949,7 @@ defmodule Polianka.EdgeLink.Client do
   defp do_ack(st, _), do: st
 
   defp tx(%{sock: nil} = st, _), do: st
+
   defp tx(st, f) do
     case WS.send_frame(st.sock, :text, JSON.encode!(f)) do
       :ok -> st

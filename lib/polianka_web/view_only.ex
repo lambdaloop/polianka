@@ -42,7 +42,15 @@ defmodule PoliankaWeb.ViewOnly do
   def mint(viewer, exp, now \\ System.os_time(:second)) when is_binary(viewer) do
     exp = min(exp, now + @max_ttl)
     endpoint = PoliankaWeb.Endpoint
-    opts = Plug.Session.init(store: :cookie, key: cookie_name(), signing_salt: "pe-sess", same_site: "Lax", max_age: @max_ttl)
+
+    opts =
+      Plug.Session.init(
+        store: :cookie,
+        key: cookie_name(),
+        signing_salt: "pe-sess",
+        same_site: "Lax",
+        max_age: @max_ttl
+      )
 
     conn =
       Plug.Test.conn(:get, "/")
@@ -128,8 +136,12 @@ defmodule PoliankaWeb.ViewOnly do
 
   defp event(ev, s, session) do
     cond do
-      expired?(session) -> {:halt, Phoenix.LiveView.redirect(s, to: "/login")}
-      ev in @read_events -> {:cont, s}
+      expired?(session) ->
+        {:halt, Phoenix.LiveView.redirect(s, to: "/login")}
+
+      ev in @read_events ->
+        {:cont, s}
+
       true ->
         Logger.info("view-only refused event=#{ev} view=#{inspect(s.view)} viewer=#{session["viewer"]}")
         {:halt, s |> Phoenix.LiveView.put_flash(:error, @msg) |> Phoenix.Component.assign(:flash_msg, @msg)}

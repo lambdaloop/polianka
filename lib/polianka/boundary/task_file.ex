@@ -23,10 +23,17 @@ defmodule Polianka.Boundary.TaskFile do
 
   def parse_tasks(raw) do
     Parse.check(:task_file, raw, fn
-      %{"specs" => s} when is_list(s) -> {:ok, s |> maps() |> Enum.map(&spec/1)}
-      %{"spec_path" => sp} = m when not is_struct(m) -> {:ok, [spec(%{"spec_path" => sp, "spec_sha" => m["spec_sha"], "tasks" => m["tasks"]})]}
-      %{} = m when not is_struct(m) -> {:ok, []}
-      _ -> {:error, :not_a_map}
+      %{"specs" => s} when is_list(s) ->
+        {:ok, s |> maps() |> Enum.map(&spec/1)}
+
+      %{"spec_path" => sp} = m when not is_struct(m) ->
+        {:ok, [spec(%{"spec_path" => sp, "spec_sha" => m["spec_sha"], "tasks" => m["tasks"]})]}
+
+      %{} = m when not is_struct(m) ->
+        {:ok, []}
+
+      _ ->
+        {:error, :not_a_map}
     end)
   end
 

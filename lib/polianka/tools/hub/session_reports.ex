@@ -16,8 +16,15 @@ defmodule Polianka.Tools.Hub.SessionReports do
 
     with true <- parent == root,
          pid when is_pid(pid) <- Polianka.Locality.root_server(ctx.topic, cross: true) do
-      r = %{"session" => ctx.session, "name" => me["name"] || ctx.session, "reason" => reason, "takeaway" => trunc(body, 600),
-            "next" => if(next == "manager", do: "manager", else: next), "fyi" => reason in ["done", "fyi"]}
+      r = %{
+        "session" => ctx.session,
+        "name" => me["name"] || ctx.session,
+        "reason" => reason,
+        "takeaway" => trunc(body, 600),
+        "next" => if(next == "manager", do: "manager", else: next),
+        "fyi" => reason in ["done", "fyi"]
+      }
+
       io({:root_report, ctx.session, reason, :erlang.phash2(body)}, false, fn ->
         try do
           Polianka.Root.Server.report(pid, r) == :ok
@@ -40,8 +47,17 @@ defmodule Polianka.Tools.Hub.SessionReports do
     me = Db.get(proj, "sessions", sid)
     trow = Db.get(proj, "topics", topic)
     host = trow["host"]
-    ctx = %{proj: proj, topic: topic, ts: now, session: sid, key: "rep" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, ""),
-            edge: if(is_binary(host) and host != "", do: host), cwd: nil}
+
+    ctx = %{
+      proj: proj,
+      topic: topic,
+      ts: now,
+      session: sid,
+      key: "rep" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, ""),
+      edge: if(is_binary(host) and host != "", do: host),
+      cwd: nil
+    }
+
     if me == nil, do: {:error, "unknown session #{sid}"}, else: {:ok, report_events(ctx, me, reason, takeaway, 0)}
   end
 
@@ -53,6 +69,7 @@ defmodule Polianka.Tools.Hub.SessionReports do
     if Db.get(proj, "sessions", sid) do
       doc = Db.get(proj, "reports", sid)["report"]
       outline = if is_map(doc), do: Report.outline(doc), else: "(no report yet: start one with report_update)"
+
       "[polianka ledger_refresh] Context was compacted. Your ledger card is in the polianka_ledger_card section; your task card in <polianka_task>.\n\n" <>
         "Your report (outline; update it with report_update):\n" <> outline
     end
@@ -61,9 +78,17 @@ defmodule Polianka.Tools.Hub.SessionReports do
   @doc "Deliver `ledger_refresh_text/2` to `sid` (best effort; `key` makes it once per compaction)."
   def ledger_refresh(proj, topic, sid, key) do
     case ledger_refresh_text(proj, sid) do
-      nil -> {:error, :unknown_session}
+      nil ->
+        {:error, :unknown_session}
+
       text ->
-        ctx = %{proj: proj, topic: topic, session_id: nil, key: "lr" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, "")}
+        ctx = %{
+          proj: proj,
+          topic: topic,
+          session_id: nil,
+          key: "lr" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, "")
+        }
+
         deliver(ctx, sid, "follow_up", text)
     end
   end
@@ -76,56 +101,128 @@ defmodule Polianka.Tools.Hub.SessionReports do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
+
     snap =
       if reason == "done",
-        do: Lookup.where_of_session(ctx, "report_snapshots", sid, &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
-    hand = if reason == "done" and rj_path, do: io({:hand_report, rj_path}, nil, fn -> read_hand_report(rj_path) |> fresh_hand(rj_path, snap) end)
+        do:
+          Lookup.where_of_session(ctx, "report_snapshots", sid, &(&1["session"] == sid))
+          |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
+
+    hand =
+      if reason == "done" and rj_path,
+        do: io({:hand_report, rj_path}, nil, fn -> read_hand_report(rj_path) |> fresh_hand(rj_path, snap) end)
+
     rj =
       cond do
         reason != "done" -> nil
         hand != nil -> hand
         true -> derive_report(ctx, sid, role, takeaway)
       end
-    if reason == "done" and hand == nil and rj_path, do: io({:write_report, rj_path}, nil, fn -> write_report(rj_path, rj) end)
-    asks = Lookup.where_of_session(ctx, "asks", sid, &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
-    tk = if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "", do: rj["takeaway"], else: takeaway
-    item = %{"session" => sid, "name" => name, "reason" => reason, "takeaway" => trunc(to_string(takeaway || ""), 8192),
-             "report_path" => if(rj != nil, do: "#{scratch}/report.json"),
-             "result_ids" => Enum.take((rj && rj["result_ids"]) || session_result_ids(ctx, sid), 6),
-             "ask_ids" => asks, "duration_s" => nil, "cost_usd" => me["cost_usd"] || 0, "at" => ctx.ts, "parent" => parent,
-             "report_takeaway" => trunc(String.trim(to_string(tk || "")), 800)}
+
+    if reason == "done" and hand == nil and rj_path,
+      do: io({:write_report, rj_path}, nil, fn -> write_report(rj_path, rj) end)
+
+    asks =
+      Lookup.where_of_session(
+        ctx,
+        "asks",
+        sid,
+        &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))
+      )
+      |> Enum.map(& &1["id"])
+
+    tk =
+      if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "",
+        do: rj["takeaway"],
+        else: takeaway
+
+    item = %{
+      "session" => sid,
+      "name" => name,
+      "reason" => reason,
+      "takeaway" => trunc(to_string(takeaway || ""), 8192),
+      "report_path" => if(rj != nil, do: "#{scratch}/report.json"),
+      "result_ids" => Enum.take((rj && rj["result_ids"]) || session_result_ids(ctx, sid), 6),
+      "ask_ids" => asks,
+      "duration_s" => nil,
+      "cost_usd" => me["cost_usd"] || 0,
+      "at" => ctx.ts,
+      "parent" => parent,
+      "report_takeaway" => trunc(String.trim(to_string(tk || "")), 800)
+    }
+
     one = String.replace(to_string(takeaway || ""), ~r/\s+/, " ")
     evs = [on(ev(ctx, n0, "session.reported", item, "#{name} #{reason}: #{one}"), sid)]
-    evs = if reason == "done" and rj != nil do
-      rev = Lookup.get(ctx, "reports", sid)["rev"] || 0
-      evs ++ [on(ev(ctx, n0 + 1, "report.snapshot", %{"session" => sid, "rev" => rev, "report_json" => augment_report(ctx, sid, rj)}), sid)]
-    else
-      evs
-    end
-    if reason == "done", do: notify_dependents(ctx, me, "[polianka] #{name} finished: #{trunc(String.replace(to_string(tk || ""), ~r/\s+/, " "), 200)} — you declared you wait on it.")
+
+    evs =
+      if reason == "done" and rj != nil do
+        rev = Lookup.get(ctx, "reports", sid)["rev"] || 0
+
+        evs ++
+          [
+            on(
+              ev(ctx, n0 + 1, "report.snapshot", %{
+                "session" => sid,
+                "rev" => rev,
+                "report_json" => augment_report(ctx, sid, rj)
+              }),
+              sid
+            )
+          ]
+      else
+        evs
+      end
+
+    if reason == "done",
+      do:
+        notify_dependents(
+          ctx,
+          me,
+          "[polianka] #{name} finished: #{trunc(String.replace(to_string(tk || ""), ~r/\s+/, " "), 200)} — you declared you wait on it."
+        )
+
     evs
   end
 
   @doc "Sessions of the topic that declared they wait on `me` (waiting_on by id or name)."
   def dependents(proj, topic, me) do
-    Db.where(proj, "sessions", &(&1["topic"] == topic and &1["id"] != me["id"] and &1["status"] not in ["complete", "stopped", "killed", "archived"]))
+    Db.where(
+      proj,
+      "sessions",
+      &(&1["topic"] == topic and &1["id"] != me["id"] and
+          &1["status"] not in ["complete", "stopped", "killed", "archived"])
+    )
     |> Enum.filter(fn s ->
       Enum.any?(List.wrap(s["waiting_on"]), fn
-        t when is_binary(t) -> t in [me["id"], me["name"]]
-        %{} = m -> Enum.any?([m["id"], m["session"], m["target"], m["name"]], &(&1 != nil and &1 in [me["id"], me["name"]]))
-        _ -> false
+        t when is_binary(t) ->
+          t in [me["id"], me["name"]]
+
+        %{} = m ->
+          Enum.any?([m["id"], m["session"], m["target"], m["name"]], &(&1 != nil and &1 in [me["id"], me["name"]]))
+
+        _ ->
+          false
       end)
     end)
   end
 
   # TS notifyDependents: a sibling message to each session that said it waits on this one
   defp notify_dependents(ctx, me, text) do
-    for d <- dependents(ctx.proj, ctx.topic, me), do: deliver(%{ctx | key: ctx.key <> "d" <> String.replace(d["id"], ~r/[^A-Za-z0-9]/, "")}, d["id"], "follow_up", text)
+    for d <- dependents(ctx.proj, ctx.topic, me),
+        do:
+          deliver(
+            %{ctx | key: ctx.key <> "d" <> String.replace(d["id"], ~r/[^A-Za-z0-9]/, "")},
+            d["id"],
+            "follow_up",
+            text
+          )
+
     :ok
   end
 
   defp report_file(ctx, scratch) do
     folder = Db.get(ctx.proj, "topics", ctx.topic)["folder"]
+
     with true <- is_binary(folder) and folder != "" and File.dir?(folder),
          true <- is_binary(scratch) and not String.starts_with?(scratch, "/"),
          {:ok, dir} <- Polianka.PathSafe.normalize(scratch, folder),
@@ -139,13 +236,18 @@ defmodule Polianka.Tools.Hub.SessionReports do
 
   # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
   defp read_hand_report(path) do
-    with {:ok, b} <- File.read(path), {:ok, %{} = rj} <- JSON.decode(b), false <- Map.has_key?(rj, "derived_from"), do: rj, else: (_ -> nil)
+    with {:ok, b} <- File.read(path),
+         {:ok, %{} = rj} <- JSON.decode(b),
+         false <- Map.has_key?(rj, "derived_from"),
+         do: rj,
+         else: (_ -> nil)
   end
 
   # a hand report.json already taken by an earlier done (snapshot at or after its mtime) is stale:
   # the living report wins again
   defp fresh_hand(nil, _, _), do: nil
   defp fresh_hand(hand, _, nil), do: hand
+
   defp fresh_hand(hand, path, snap) do
     with {:ok, %{mtime: mt}} <- File.stat(path, time: :posix),
          {:ok, at, _} <- DateTime.from_iso8601(to_string(snap["at"])),
@@ -163,9 +265,13 @@ defmodule Polianka.Tools.Hub.SessionReports do
   end
 
   defp session_result_ids(ctx, sid),
-    do: Lookup.where_of_session(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
+    do:
+      Lookup.where_of_session(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid))
+      |> Enum.sort_by(&(&1["created_at"] || ""))
+      |> Enum.map(& &1["id"])
 
-  defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", Outputs.of(ctx, sid)))
+  defp augment_report(ctx, sid, rj),
+    do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", Outputs.of(ctx, sid)))
 
   # A done-when item is a bare string, a legacy [text, done] pair or an item map {text, need, state, ...};
   # the done report must render all of them (to_string/1 on a map raised Protocol.UndefinedError).
@@ -190,25 +296,57 @@ defmodule Polianka.Tools.Hub.SessionReports do
     now = Enum.find(bl, &(&1["kind"] == "now"))
     result = (doc && doc["result"]) || (row && row["result"])
     fb = trunc(String.trim(String.replace(to_string(fallback || ""), ~r/\s+/, " ")), 800)
+
     rj = %{
-      "schema" => "polianka.report/#{role}/1", "derived_from" => if(row, do: "report v#{row["rev"] || doc["rev"] || 0}"),
+      "schema" => "polianka.report/#{role}/1",
+      "derived_from" => if(row, do: "report v#{row["rev"] || doc["rev"] || 0}"),
       "takeaway" => if(not blank?(result), do: result, else: if(fb != "", do: fb, else: "(no result line)")),
-      "found" => claims |> Enum.reject(&(&1["label"] == "speculative")) |> Enum.map(&%{"claim" => &1["text"], "label" => &1["label"], "confidence" => &1["confidence"], "evidence" => &1["evidence"] || [], "result" => &1["result"]}),
-      "ruled_out" => claims |> Enum.filter(&Regex.match?(~r/^(ruled out|not |no )/i, to_string(&1["text"]))) |> Enum.map(& &1["text"]),
-      "next" => (if(now && now["next"], do: [now["next"]], else: [])) ++ Enum.map(items.("notdone"), &item_text/1),
+      "found" =>
+        claims
+        |> Enum.reject(&(&1["label"] == "speculative"))
+        |> Enum.map(
+          &%{
+            "claim" => &1["text"],
+            "label" => &1["label"],
+            "confidence" => &1["confidence"],
+            "evidence" => &1["evidence"] || [],
+            "result" => &1["result"]
+          }
+        ),
+      "ruled_out" =>
+        claims
+        |> Enum.filter(&Regex.match?(~r/^(ruled out|not |no )/i, to_string(&1["text"])))
+        |> Enum.map(& &1["text"]),
+      "next" => if(now && now["next"], do: [now["next"]], else: []) ++ Enum.map(items.("notdone"), &item_text/1),
       "result_ids" => Enum.uniq(Enum.filter(Enum.map(claims, & &1["result"]), & &1) ++ session_result_ids(ctx, sid)),
       "done_when" => Enum.map(List.wrap(now && now["done_when"]), &done_when_json/1)
     }
+
     rj = if is_list(doc && doc["pin"]) and doc["pin"] != [], do: Map.put(rj, "pin", doc["pin"]), else: rj
     rj = Map.put(rj, "outputs", Outputs.of(ctx, sid))
+
     rj =
       if role in ~w(builder worker operator) do
-        commits = items.("commits") |> Enum.map(fn %{"sha" => s} -> s; s when is_binary(s) -> s; _ -> nil end) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+        commits =
+          items.("commits")
+          |> Enum.map(fn
+            %{"sha" => s} -> s
+            s when is_binary(s) -> s
+            _ -> nil
+          end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+
         Map.merge(rj, %{"commits" => commits, "not_done" => Enum.map(items.("notdone"), &item_text/1)})
       else
         rj
       end
-    rj = if role == "operator", do: Map.put(rj, "state", if(Enum.all?(rj["done_when"], & &1["done"]), do: "done", else: "partial")), else: rj
+
+    rj =
+      if role == "operator",
+        do: Map.put(rj, "state", if(Enum.all?(rj["done_when"], & &1["done"]), do: "done", else: "partial")),
+        else: rj
+
     if role == "reviewer", do: Map.put(rj, "summary", rj["takeaway"]), else: rj
   end
 
@@ -216,16 +354,61 @@ defmodule Polianka.Tools.Hub.SessionReports do
   @doc false
   def seed_report(ctx, n, sid, title, task, done_when, mode) do
     body = (task || "") |> String.replace(~r/^#.*\n/m, "") |> String.trim()
-    first = body |> String.split("\n") |> Enum.map(&String.trim(String.replace(&1, ~r/^[-*\d.\s]+/, ""))) |> Enum.find(&(&1 != "")) || title
+
+    first =
+      body
+      |> String.split("\n")
+      |> Enum.map(&String.trim(String.replace(&1, ~r/^[-*\d.\s]+/, "")))
+      |> Enum.find(&(&1 != "")) || title
+
     dw = done_when |> List.wrap() |> Enum.filter(&is_binary/1) |> Enum.map(&[trunc(&1, 500), false])
     light = mode in ["build", "ops"]
-    blocks = [%{"id" => "now", "kind" => "now", "rev" => 1, "doing" => trunc("Starting: #{first}", 500), "next" => nil, "done_when" => dw}] ++
-      if(light, do: [%{"id" => "commits", "kind" => "commits", "rev" => 1, "items" => []}, %{"id" => "notdone", "kind" => "notdone", "rev" => 1, "items" => []}], else: [])
-    doc = %{"session" => sid, "rev" => 1, "variant" => if(light, do: "light", else: "full"), "title" => title, "subtitle" => nil, "result" => nil,
-            "blocks" => blocks, "folded" => [], "updated_at" => ctx.ts}
+
+    blocks =
+      [
+        %{
+          "id" => "now",
+          "kind" => "now",
+          "rev" => 1,
+          "doing" => trunc("Starting: #{first}", 500),
+          "next" => nil,
+          "done_when" => dw
+        }
+      ] ++
+        if(light,
+          do: [
+            %{"id" => "commits", "kind" => "commits", "rev" => 1, "items" => []},
+            %{"id" => "notdone", "kind" => "notdone", "rev" => 1, "items" => []}
+          ],
+          else: []
+        )
+
+    doc = %{
+      "session" => sid,
+      "rev" => 1,
+      "variant" => if(light, do: "light", else: "full"),
+      "title" => title,
+      "subtitle" => nil,
+      "result" => nil,
+      "blocks" => blocks,
+      "folded" => [],
+      "updated_at" => ctx.ts
+    }
+
     diff = "report v1 · #{length(blocks)} section#{if length(blocks) == 1, do: "", else: "s"}"
-    p = %{"session" => sid, "rev" => 1, "minor" => false, "ops" => [%{"op" => "seed"}], "diff_line" => diff, "changed_blocks" => Enum.map(blocks, & &1["id"]),
-          "figure_ids" => [], "note" => "seeded from the task card", "report" => doc}
+
+    p = %{
+      "session" => sid,
+      "rev" => 1,
+      "minor" => false,
+      "ops" => [%{"op" => "seed"}],
+      "diff_line" => diff,
+      "changed_blocks" => Enum.map(blocks, & &1["id"]),
+      "figure_ids" => [],
+      "note" => "seeded from the task card",
+      "report" => doc
+    }
+
     on(ev(ctx, n, "report.updated", p, diff), sid)
   end
 end

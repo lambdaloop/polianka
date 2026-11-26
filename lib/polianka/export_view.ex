@@ -25,17 +25,27 @@ defmodule Polianka.ExportView do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Render one topic now; returns `{:ok, [written relpaths]}`."
-  def export(topic, server \\ __MODULE__), do: GenServer.call(server, {:export, topic}, Polianka.Config.get(:render_timeout_ms) + 5_000)
+  def export(topic, server \\ __MODULE__),
+    do: GenServer.call(server, {:export, topic}, Polianka.Config.get(:render_timeout_ms) + 5_000)
 
   @impl true
   def init(opts) do
     dir = Keyword.fetch!(opts, :dir)
-    if Keyword.get(opts, :subscribe, true) and Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
-      do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
+
+    if Keyword.get(opts, :subscribe, true) and
+         Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
+       do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
     {:ok,
-     %State{vsn: @vsn, dir: dir, debounce: Keyword.get(opts, :debounce_ms, @debounce_ms), rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
-       timers: %{}, running: %{}, again: MapSet.new()}}
+     %State{
+       vsn: @vsn,
+       dir: dir,
+       debounce: Keyword.get(opts, :debounce_ms, @debounce_ms),
+       rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
+       timers: %{},
+       running: %{},
+       again: MapSet.new()
+     }}
   end
 
   @impl true
@@ -195,6 +205,7 @@ defmodule Polianka.ExportView do
       |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
       |> Enum.map_join("", fn r ->
         key = if r["key"] in [true, 1], do: " **key**", else: ""
+
         "- #{r["created_at"] || ""} · #{names[r["node"]] || r["node"] || "?"} · #{r["status"] || "proposed"}#{key}: #{one_line(r["claim"])} [#{r["id"]}]\n"
       end)
 
@@ -232,7 +243,18 @@ defmodule Polianka.ExportView do
   defp one_line(s), do: s |> to_string() |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 300)
 
   @doc false
-  def slug(s), do: s |> to_string() |> String.replace(~r/[^A-Za-z0-9._-]+/, "-") |> String.trim("-") |> case(do: ("" -> "untitled"; x -> x))
+  def slug(s),
+    do:
+      s
+      |> to_string()
+      |> String.replace(~r/[^A-Za-z0-9._-]+/, "-")
+      |> String.trim("-")
+      |> case(
+        do: (
+          "" -> "untitled"
+          x -> x
+        )
+      )
 
   defp write_if_changed(path, body) do
     if File.read(path) == {:ok, body} do

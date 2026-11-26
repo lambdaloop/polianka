@@ -26,8 +26,13 @@ defmodule Polianka.Edge.Runtime.Parked do
     send = fn -> Router.call(inst, {:sid, sid}, {:parked_send, sid, text}, Runtime.call_ms()) end
 
     case Delivery.deliver(sid, send, deadline_ms: @deadline_ms, on_fail: &failed(sid, &1)) do
-      :ok -> :ok
-      :no_supervisor -> if ready?(st, sid), do: Sessions.flush_one(st, sid, Runtime.mod(st), text), else: Logger.warning("edge runtime: no command queue, held text for #{sid} dropped")
+      :ok ->
+        :ok
+
+      :no_supervisor ->
+        if ready?(st, sid),
+          do: Sessions.flush_one(st, sid, Runtime.mod(st), text),
+          else: Logger.warning("edge runtime: no command queue, held text for #{sid} dropped")
     end
 
     st
@@ -66,5 +71,6 @@ defmodule Polianka.Edge.Runtime.Parked do
     end
   end
 
-  defp failed(sid, cause), do: Logger.warning("edge runtime: parked text for #{sid} not delivered: #{inspect(cause, limit: 5)}")
+  defp failed(sid, cause),
+    do: Logger.warning("edge runtime: parked text for #{sid} not delivered: #{inspect(cause, limit: 5)}")
 end

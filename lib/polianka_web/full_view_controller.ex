@@ -23,7 +23,11 @@ defmodule PoliankaWeb.FullViewController do
 
     case Read.tool_call(nid, eid) do
       {:ok, e, res} ->
-        {e, note} = if p["full"] in ["1", "true"] and get_in(e, ["body", "tool", "args_cut"]), do: full(nid, eid, e), else: {e, nil}
+        {e, note} =
+          if p["full"] in ["1", "true"] and get_in(e, ["body", "tool", "args_cut"]),
+            do: full(nid, eid, e),
+            else: {e, nil}
+
         conn |> put_resp_content_type("text/html") |> send_resp(200, tool_html(e, res, note))
 
       _ ->
@@ -33,10 +37,21 @@ defmodule PoliankaWeb.FullViewController do
 
   # TS toolfull.fetch_full: pull the one entry uncut; the stored row (or the pulled entry itself) replaces the cut one
   defp full(nid, eid, e) do
-    case PoliankaWeb.HostPull.run(nid, "transcript_pull", %{"since" => nil, "entry" => eid, "full" => true, "max_bytes" => 4 <<< 20}) do
+    case PoliankaWeb.HostPull.run(nid, "transcript_pull", %{
+           "since" => nil,
+           "entry" => eid,
+           "full" => true,
+           "max_bytes" => 4 <<< 20
+         }) do
       {:ok, data} ->
         pulled = Enum.find(List.wrap(data["entries"]), &(is_map(&1) and to_string(&1["id"] || &1["entry_id"]) == eid))
-        stored = case Read.tool_call(nid, eid) do {:ok, e2, _} -> e2; _ -> e end
+
+        stored =
+          case Read.tool_call(nid, eid) do
+            {:ok, e2, _} -> e2
+            _ -> e
+          end
+
         cond do
           !get_in(stored, ["body", "tool", "args_cut"]) -> {stored, nil}
           is_map(pulled) and is_map(pulled["tool"]) and !pulled["tool"]["args_cut"] -> {Map.put(e, "body", pulled), nil}
@@ -62,7 +77,11 @@ defmodule PoliankaWeb.FullViewController do
         true -> to_string(tool["args_summary"] || get_in(e, ["body", "text"]) || "")
       end
 
-    cut = if tool["args_cut"], do: ~s(<div class="tcnote small muted">Only part of it is on the hub: #{esc(note || "the workstation cut long args")}. <a href="?full=1" data-tc-full>Load it whole</a></div>), else: ""
+    cut =
+      if tool["args_cut"],
+        do:
+          ~s(<div class="tcnote small muted">Only part of it is on the hub: #{esc(note || "the workstation cut long args")}. <a href="?full=1" data-tc-full>Load it whole</a></div>),
+        else: ""
 
     out =
       cond do
@@ -124,10 +143,18 @@ defmodule PoliankaWeb.FullViewController do
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} <- fetch(sha, store) do
       cut = byte_size(bytes) > @text_cap
-      head = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
+
+      head =
+        if cut,
+          do:
+            bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(),
+          else: bytes
 
       if String.valid?(head) and not String.contains?(binary_part(head, 0, min(byte_size(head), 8192)), <<0>>) do
-        html = text_html(head, to_string(p["name"]), p["mime"]) <> if(cut, do: ~s(<p class="small muted">… cut at 400 KB, download for the rest</p>), else: "")
+        html =
+          text_html(head, to_string(p["name"]), p["mime"]) <>
+            if(cut, do: ~s(<p class="small muted">… cut at 400 KB, download for the rest</p>), else: "")
+
         conn |> put_resp_content_type("text/html") |> send_resp(200, html)
       else
         send_resp(conn, 415, "binary file")
@@ -142,12 +169,23 @@ defmodule PoliankaWeb.FullViewController do
   @doc "How a text attachment reads in a card: :md | :csv | :tsv | :json | :html | :code."
   def text_kind(name, mime \\ nil) do
     m = String.downcase(to_string(mime))
+
     case String.downcase(Path.extname(to_string(name))) do
-      e when e in [".md", ".markdown"] -> :md
-      ".csv" -> :csv
-      ".tsv" -> :tsv
-      e when e in [".json", ".jsonl"] -> :json
-      e when e in [".html", ".htm"] -> :html
+      e when e in [".md", ".markdown"] ->
+        :md
+
+      ".csv" ->
+        :csv
+
+      ".tsv" ->
+        :tsv
+
+      e when e in [".json", ".jsonl"] ->
+        :json
+
+      e when e in [".html", ".htm"] ->
+        :html
+
       _ ->
         cond do
           m in ["text/markdown", "text/x-markdown"] -> :md
@@ -183,7 +221,12 @@ defmodule PoliankaWeb.FullViewController do
 
   defp pj(m, d) when is_map(m) do
     pad = String.duplicate("  ", d + 1)
-    body = m |> Enum.sort() |> Enum.map_join(",\n", fn {k, v} -> pad <> JSON.encode!(to_string(k)) <> ": " <> pj(v, d + 1) end)
+
+    body =
+      m
+      |> Enum.sort()
+      |> Enum.map_join(",\n", fn {k, v} -> pad <> JSON.encode!(to_string(k)) <> ": " <> pj(v, d + 1) end)
+
     "{\n" <> body <> "\n" <> String.duplicate("  ", d) <> "}"
   end
 
@@ -200,10 +243,13 @@ defmodule PoliankaWeb.FullViewController do
     {shown, more} = Enum.split(rows, @max_rows + 1)
 
     case shown do
-      [] -> ~s(<p class="small muted">empty table</p>)
+      [] ->
+        ~s(<p class="small muted">empty table</p>)
+
       [h | body] ->
         th = Enum.map_join(h, "", &"<th>#{esc(&1)}</th>")
         tr = Enum.map_join(body, "", fn r -> "<tr>" <> Enum.map_join(r, "", &"<td>#{esc(&1)}</td>") <> "</tr>" end)
+
         ~s(<div class="txt-tbl"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{tr}</tbody></table></div>) <>
           if(more != [], do: ~s(<p class="small muted">+#{length(more)} more rows</p>), else: "")
     end
@@ -211,8 +257,11 @@ defmodule PoliankaWeb.FullViewController do
 
   # one CSV/TSV line; quotes handled for the simple "a,""b"",c" case
   defp split_row(line, "\t"), do: String.split(line, "\t")
+
   defp split_row(line, sep) do
-    if String.contains?(line, "\""), do: csv_cells(String.graphemes(line), sep, "", [], false), else: String.split(line, sep)
+    if String.contains?(line, "\""),
+      do: csv_cells(String.graphemes(line), sep, "", [], false),
+      else: String.split(line, sep)
   end
 
   defp csv_cells([], _sep, cur, acc, _q), do: Enum.reverse([cur | acc])
@@ -224,17 +273,22 @@ defmodule PoliankaWeb.FullViewController do
   @doc false
   def md_page(sha, src) do
     toc = toc(src)
-    title = case toc do
-      [{1, t, _} | _] -> t
-      _ -> "markdown"
-    end
+
+    title =
+      case toc do
+        [{1, t, _} | _] -> t
+        _ -> "markdown"
+      end
 
     words = src |> String.split() |> length()
     body = Md.render(src) |> anchor(toc)
 
     toc_html =
       if length(toc) > 1,
-        do: ~s(<nav class="mdpage-toc noprint"><ol>) <> Enum.map_join(toc, "", fn {l, t, id} -> ~s(<li class="l#{l}"><a href="##{id}">#{esc(t)}</a></li>) end) <> "</ol></nav>",
+        do:
+          ~s(<nav class="mdpage-toc noprint"><ol>) <>
+            Enum.map_join(toc, "", fn {l, t, id} -> ~s(<li class="l#{l}"><a href="##{id}">#{esc(t)}</a></li>) end) <>
+            "</ol></nav>",
         else: ""
 
     """
@@ -251,8 +305,12 @@ defmodule PoliankaWeb.FullViewController do
       |> String.split("\n")
       |> Enum.reduce({[], false, %{}}, fn line, {acc, fence, seen} ->
         cond do
-          String.match?(line, ~r/^\s*(```|~~~)/) -> {acc, !fence, seen}
-          fence -> {acc, fence, seen}
+          String.match?(line, ~r/^\s*(```|~~~)/) ->
+            {acc, !fence, seen}
+
+          fence ->
+            {acc, fence, seen}
+
           m = Regex.run(~r/^(#{"#"}{1,3})\s+(.+?)\s*#*\s*$/, line) ->
             [_, h, t] = m
             base = t |> String.downcase() |> String.replace(~r/[^a-z0-9]+/u, "-") |> String.trim("-")
@@ -260,7 +318,9 @@ defmodule PoliankaWeb.FullViewController do
             n = Map.get(seen, base, 0)
             id = if n == 0, do: base, else: "#{base}-#{n}"
             {[{String.length(h), t, id} | acc], fence, Map.put(seen, base, n + 1)}
-          true -> {acc, fence, seen}
+
+          true ->
+            {acc, fence, seen}
         end
       end)
 

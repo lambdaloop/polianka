@@ -57,7 +57,8 @@ defmodule Polianka.BuildSlots do
   end
 
   @doc "Release a lease; `built` is the commit now in the slot (nil = unknown / failed build)."
-  def release(%{pool: pid, id: id}, built \\ nil), do: Pool.call(pid, {:release, id, built}, Polianka.Config.get(:singleton_call_ms))
+  def release(%{pool: pid, id: id}, built \\ nil),
+    do: Pool.call(pid, {:release, id, built}, Polianka.Config.get(:singleton_call_ms))
 
   def status(repo, toolchain) do
     with {:ok, pid} <- pool(repo, toolchain, []), do: Pool.call(pid, :status, Polianka.Config.get(:singleton_call_ms))

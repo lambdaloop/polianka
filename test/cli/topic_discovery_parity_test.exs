@@ -31,7 +31,11 @@ defmodule Polianka.CLI.TopicDiscoveryParityTest do
   setup do
     tmp = Path.join(System.tmp_dir!(), "topic-parity-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
-    on_exit(fn -> File.rm_rf(tmp); :persistent_term.erase({Api, :sessions}) end)
+
+    on_exit(fn ->
+      File.rm_rf(tmp)
+      :persistent_term.erase({Api, :sessions})
+    end)
 
     regs = [
       {"motobs", "t_moto", "2026-11-23T10:00", "elixir"},
@@ -42,21 +46,60 @@ defmodule Polianka.CLI.TopicDiscoveryParityTest do
     for {name, id, at, _} <- regs do
       dir = Path.join([tmp, "dev/topics", name])
       File.mkdir_p!(dir)
-      reg = %{"topic" => id, "root_session" => "s_" <> id, "updated_at" => at,
-              "sessions" => [%{"id" => "s_" <> id, "name" => name, "harness" => "jcode", "updated_at" => at}, %{"id" => "k_" <> id, "name" => "kid"}]}
+
+      reg = %{
+        "topic" => id,
+        "root_session" => "s_" <> id,
+        "updated_at" => at,
+        "sessions" => [
+          %{"id" => "s_" <> id, "name" => name, "harness" => "jcode", "updated_at" => at},
+          %{"id" => "k_" <> id, "name" => "kid"}
+        ]
+      }
+
       File.write!(Path.join(dir, "sessions.json"), JSON.encode!(reg))
     end
 
     # a registry without a root session and a nameless one: both skipped by the old discovery
     File.mkdir_p!(Path.join(tmp, "dev/topics/broken"))
-    File.write!(Path.join(tmp, "dev/topics/broken/sessions.json"), JSON.encode!(%{"topic" => "t_x", "root_session" => "none", "sessions" => []}))
+
+    File.write!(
+      Path.join(tmp, "dev/topics/broken/sessions.json"),
+      JSON.encode!(%{"topic" => "t_x", "root_session" => "none", "sessions" => []})
+    )
 
     Api.put(
       for {name, id, at, _} <- regs do
-        %{"id" => "s_" <> id, "role" => "manager", "status" => "idle", "cwd" => tmp, "slug" => name, "topic" => id, "updated_at" => at}
+        %{
+          "id" => "s_" <> id,
+          "role" => "manager",
+          "status" => "idle",
+          "cwd" => tmp,
+          "slug" => name,
+          "topic" => id,
+          "updated_at" => at
+        }
       end ++
-        [%{"id" => "s_far", "role" => "manager", "status" => "idle", "cwd" => "/elsewhere", "slug" => "far", "topic" => "t_far", "updated_at" => "2026-11-24T00:00"},
-         %{"id" => "s_done", "role" => "manager", "status" => "complete", "cwd" => tmp, "slug" => "done", "topic" => "t_done", "updated_at" => "2026-11-25T00:00"}]
+        [
+          %{
+            "id" => "s_far",
+            "role" => "manager",
+            "status" => "idle",
+            "cwd" => "/elsewhere",
+            "slug" => "far",
+            "topic" => "t_far",
+            "updated_at" => "2026-11-24T00:00"
+          },
+          %{
+            "id" => "s_done",
+            "role" => "manager",
+            "status" => "complete",
+            "cwd" => tmp,
+            "slug" => "done",
+            "topic" => "t_done",
+            "updated_at" => "2026-11-25T00:00"
+          }
+        ]
     )
 
     %{tmp: tmp, opts: [api: Api, state_dir: Path.join(tmp, "state"), host: "edge1", wait_ms: 0]}
@@ -75,14 +118,25 @@ defmodule Polianka.CLI.TopicDiscoveryParityTest do
   test "pjcode topics --json prints those rows with name, label, detail and cwd", %{tmp: tmp, opts: opts} do
     {:print, tsv} = Open.list_text(tmp, opts)
     fake = Path.join(tmp, "polianka")
-    File.write!(fake, "#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"topic list\" ]]; then printf '%s\\n' \"$FAKE_LIST\"; fi\n")
+
+    File.write!(
+      fake,
+      "#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"topic list\" ]]; then printf '%s\\n' \"$FAKE_LIST\"; fi\n"
+    )
+
     File.chmod!(fake, 0o755)
     bin = Path.expand("bin/pjcode")
 
-    {out, 0} = System.cmd("bash", [bin, "topics", "--json", "--cwd", tmp], env: [{"PJCODE_POLIANKA", fake}, {"FAKE_LIST", tsv}])
+    {out, 0} =
+      System.cmd("bash", [bin, "topics", "--json", "--cwd", tmp], env: [{"PJCODE_POLIANKA", fake}, {"FAKE_LIST", tsv}])
+
     rows = JSON.decode!(out)
 
     assert Enum.map(rows, & &1["name"]) == Enum.map(old_discovery(tmp), & &1.name)
-    assert Enum.all?(rows, &(&1["cwd"] == tmp and &1["label"] == &1["name"] and &1["detail"] =~ "elixir idle 2026-11-2"))
+
+    assert Enum.all?(
+             rows,
+             &(&1["cwd"] == tmp and &1["label"] == &1["name"] and &1["detail"] =~ "elixir idle 2026-11-2")
+           )
   end
 end

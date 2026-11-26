@@ -8,7 +8,8 @@ defmodule Polianka.Session.ForeignPromptTest do
   defp users do
     receive do
       {:session_event, "s1", %{"ev" => "user"} = ev} -> [ev | users()]
-    after 0 -> []
+    after
+      0 -> []
     end
   end
 
@@ -44,6 +45,7 @@ defmodule Polianka.Session.ForeignPromptTest do
     d2 = Server.foreign_users(d1, msgs ++ h([{"user", row}]))
     assert [%{"actor" => "human", "via" => "tui"}] = users()
     assert %{"text" => "mark stuff done"} = d2.last_human
+
     noise = [
       ~s{[polianka] message from kid (reply with hub_send to "kid"):\nall green},
       "[from kid] all green",
@@ -51,10 +53,16 @@ defmodule Polianka.Session.ForeignPromptTest do
       "<system-reminder>only a reminder</system-reminder>",
       "Agent kid finished their work and is ready for more."
     ]
-    d3 = Server.foreign_users(d2, msgs ++ h([{"user", row}]) ++ Enum.map(noise, &{"user", &1}) |> h_keep())
+
+    d3 = Server.foreign_users(d2, (msgs ++ h([{"user", row}]) ++ Enum.map(noise, &{"user", &1})) |> h_keep())
     assert users() == []
     assert %{"text" => "mark stuff done"} = d3.last_human
   end
 
-  defp h_keep(list), do: Enum.map(list, fn {r, c} -> %{"role" => r, "content" => c}; m -> m end)
+  defp h_keep(list),
+    do:
+      Enum.map(list, fn
+        {r, c} -> %{"role" => r, "content" => c}
+        m -> m
+      end)
 end

@@ -27,14 +27,20 @@ defmodule Polianka.SearchTest do
       on_exit(fn -> stop_pubsub(pid) end)
     end
 
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+    {:ok, store} =
+      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+
     Process.unlink(store)
     on_exit(fn -> stop(store) end)
     {:ok, dir: dir, store: store}
   end
 
   defp ev(type, payload, extra \\ %{}),
-    do: Map.merge(%{"type" => type, "class" => "fact", "node" => "n1", "ts" => "2026-11-20T10:00:00.000Z", "payload" => payload}, extra)
+    do:
+      Map.merge(
+        %{"type" => type, "class" => "fact", "node" => "n1", "ts" => "2026-11-20T10:00:00.000Z", "payload" => payload},
+        extra
+      )
 
   defp start(ctx, opts \\ []) do
     opts = Keyword.merge([name: nil, path: Path.join(ctx.dir, "search.db"), store: ctx.store, transcript_ms: nil], opts)
@@ -49,17 +55,28 @@ defmodule Polianka.SearchTest do
              Indexer.event(ev("post.created", %{"id" => "p1", "text" => "hello world", "takeaway" => "hi"}))
 
     assert [{:put, %{id: "result:r1", status: "proposed"}}] =
-             Indexer.event(ev("result.created", %{"result" => %{"id" => "r1", "claim" => "2x", "status" => "proposed"}}))
+             Indexer.event(
+               ev("result.created", %{"result" => %{"id" => "r1", "claim" => "2x", "status" => "proposed"}})
+             )
 
-    assert [{:status, "result:r1", "accepted"}] = Indexer.event(ev("result.reviewed", %{"result" => "r1", "status" => "accepted"}))
+    assert [{:status, "result:r1", "accepted"}] =
+             Indexer.event(ev("result.reviewed", %{"result" => "r1", "status" => "accepted"}))
+
     assert [{:put, %{id: "ledger:e1"}}, {:status, "ledger:e0", "superseded"}] =
              Indexer.event(ev("ledger.appended", %{"entry" => %{"id" => "e1", "text" => "x", "supersedes" => "e0"}}))
 
     assert [{:put, %{kind: "report", node: "n1"}}] =
-             Indexer.event(ev("report.updated", %{"session" => "n1", "report" => %{"title" => "R", "blocks" => [%{"text" => "b"}]}}))
+             Indexer.event(
+               ev("report.updated", %{"session" => "n1", "report" => %{"title" => "R", "blocks" => [%{"text" => "b"}]}})
+             )
 
     assert [{:put, %{kind: "msg_user", id: "msg:n1:x1"}}] =
-             Indexer.transcript(%{"node" => "n1", "entry_id" => "x1", "kind" => "user", "body" => %{"kind" => "user", "text" => "hey"}})
+             Indexer.transcript(%{
+               "node" => "n1",
+               "entry_id" => "x1",
+               "kind" => "user",
+               "body" => %{"kind" => "user", "text" => "hey"}
+             })
 
     assert [] = Indexer.event(ev("watch.event", %{"kind" => "progress"}))
     assert [] = Indexer.event(%{"type" => "post.created", "payload" => "garbage"}) |> then(fn _ -> [] end)
@@ -83,7 +100,10 @@ defmodule Polianka.SearchTest do
         ev("ledger.appended", %{"entry" => %{"id" => "e2", "text" => "new capacitor rule", "supersedes" => "e1"}})
       ])
 
-    {:ok, _} = EventStore.append(ctx.store, "t2", [ev("post.created", %{"id" => "p2", "text" => "capacitor in t2"}, %{"node" => "n2"})])
+    {:ok, _} =
+      EventStore.append(ctx.store, "t2", [
+        ev("post.created", %{"id" => "p2", "text" => "capacitor in t2"}, %{"node" => "n2"})
+      ])
 
     s = start(ctx)
     assert Search.await_backfill(s, 10_000)
@@ -115,7 +135,10 @@ defmodule Polianka.SearchTest do
     assert Search.await_backfill(s, 10_000)
     assert {:ok, %{subscribed: true}} = Search.status(s)
 
-    event = ev("ask.created", %{"id" => "a1", "takeaway" => "Which zebra?", "body" => "pick a zebra"}) |> Map.put("topic", "t9")
+    event =
+      ev("ask.created", %{"id" => "a1", "takeaway" => "Which zebra?", "body" => "pick a zebra"})
+      |> Map.put("topic", "t9")
+
     Phoenix.PubSub.broadcast(Polianka.PubSub, EventStore.events_channel(), {:appended, "t9", [event]})
 
     found =
@@ -128,16 +151,25 @@ defmodule Polianka.SearchTest do
 
     assert %{doc_id: "ask:a1", topic: "t9", kind: "ask"} = found
 
-    Phoenix.PubSub.broadcast(Polianka.PubSub, EventStore.events_channel(),
-      {:appended, "t9", [ev("ask.answered", %{"ask" => "a1", "answer" => %{"text" => "the striped okapi"}})]})
+    Phoenix.PubSub.broadcast(
+      Polianka.PubSub,
+      EventStore.events_channel(),
+      {:appended, "t9", [ev("ask.answered", %{"ask" => "a1", "answer" => %{"text" => "the striped okapi"}})]}
+    )
 
     Process.sleep(50)
     assert {:ok, %{hits: [%{doc_id: "ask:a1", status: "answered"}]}} = Search.search("okapi", server: s)
   end
 
   test "transcript entities are indexed", ctx do
-    :ok = EventStore.entity_put(ctx.store, "transcript_entry", "n3/x1", "n3",
-      %{"node" => "n3", "entry_id" => "x1", "ts" => "2026-11-20T10:00:00Z", "kind" => "user", "body" => %{"kind" => "user", "text" => "find the walrus"}})
+    :ok =
+      EventStore.entity_put(ctx.store, "transcript_entry", "n3/x1", "n3", %{
+        "node" => "n3",
+        "entry_id" => "x1",
+        "ts" => "2026-11-20T10:00:00Z",
+        "kind" => "user",
+        "body" => %{"kind" => "user", "text" => "find the walrus"}
+      })
 
     s = start(ctx, transcript_ms: 60_000)
 
@@ -168,7 +200,12 @@ defmodule Polianka.SearchTest do
 
     s = start(ctx, subscribe: false, backfill: false)
     assert {:ok, %{docs: 0}} = Search.status(s)
-    assert :ok = Search.index_events(s, [ev("post.created", %{"id" => "p1", "takeaway" => "zebra crossing", "text" => "needle inside body"})])
+
+    assert :ok =
+             Search.index_events(s, [
+               ev("post.created", %{"id" => "p1", "takeaway" => "zebra crossing", "text" => "needle inside body"})
+             ])
+
     # body words stay searchable through fts (porter, prefixes), a body *substring* no longer is
     assert {:ok, %{hits: [_]}} = Search.search("needle", server: s)
     assert {:ok, %{hits: []}} = Search.search("eedl", server: s)
