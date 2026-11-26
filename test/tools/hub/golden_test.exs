@@ -1,39 +1,24 @@
-defmodule Polianka.Core.ToolHandlerTest do
-  use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler
-  alias Polianka.EventStore
-  alias Polianka.EventStore.Reader
+defmodule Polianka.Tools.Hub.GoldenTest do
+  # Agent tool calls end to end through the topic's server (Polianka.Tools.Dispatch).
+  use ExUnit.Case, async: false
   alias Polianka.Projection.Db
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_golden"
   @root "s_root"
 
-  defp start(dir, extra \\ []) do
-    {:ok, store} =
-      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-
-    {:ok, h} = ToolHandler.start_link(Keyword.merge([name: nil, store: store, topic: @topic, projection: seeded()], extra))
-    {store, h}
+  defp start(dir, settings \\ %{}) do
+    ToolHost.boot(dir)
+    ToolHost.topic(@topic, @root, settings: settings, name: "golden")
+    {ToolHost.store(), @topic}
   end
 
-  # a projection that already knows the topic (topic.hello) and its root session
-  defp seeded(settings \\ %{}) do
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h", "settings" => settings}}}
-    Polianka.Projection.apply(Polianka.Projection.new(), hello)
-  end
+  defp req(n), do: ToolHost.req(n)
+  defp frame(n, tool, args, sid), do: ToolHost.frame(n, tool, args, sid, @topic)
+  defp call(h, n, tool, args, sid \\ @root), do: ToolHost.call(h, n, tool, args, sid)
 
-  # ULID-shaped req ids: fixed time prefix, per-call suffix
-  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
-
-  defp frame(n, tool, args, sid),
-    do: %{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => sid, "cwd" => "/w"}
-
-  defp call(h, n, tool, args, sid \\ @root), do: ToolHandler.handle(frame(n, tool, args, sid), server: h)
-
-  defp types(store, from), do: (Reader.read(store, @topic, from, 100) |> elem(1)) |> Enum.map(& &1["type"])
+  defp types(_store, from), do: ToolHost.types(@topic, from)
 
   test "golden: 20 representative calls", %{tmp_dir: dir} do
     {store, h} = start(dir)
@@ -52,7 +37,7 @@ defmodule Polianka.Core.ToolHandlerTest do
       {"ledger_append", %{"type" => "bogus", "text" => "x"}, @root, false, "ledger_append: type must be one of", []},
       {"ledger_supersede", %{"id" => "L_#{k.(8)}", "entry" => %{"text" => "use dataset c"}, "reason" => "b is broken"}, @root, true, "Ledger L_#{k.(10)} supersedes L_#{k.(8)}.", ~w(ledger.appended)},
       {"ledger_query", %{"types" => ["decision"]}, @root, true, "L_#{k.(10)} [decision] use dataset c", []},
-      {"hub_spawn", %{"task" => "run the sweep", "name" => "sweeper"}, @root, true, "Spawned sweeper (s_#{k.(12)}).", ~w(session.spawned report.updated)},
+      {"hub_spawn", %{"task" => "run the sweep", "name" => "sweeper"}, @root, true, "Spawned sweeper (s_#{k.(12)})", ~w(session.spawned report.updated)},
       {"hub_status", %{"status_detail" => "sweeping", "next_step" => "plot"}, @root, true, "Status set: sweeping.", ~w(session.status)},
       {"report_update", %{"title" => "Sweep", "body" => "running", "note" => "start"}, @root, true, "report v1 · +1 text", ~w(report.updated)},
       {"hub_watch", %{"name" => "job-done", "check" => %{"kind" => "file", "path" => "/w/done"}}, @root, true, "Watch w_#{k.(15)} (job-done) armed.", ~w(watch.registered session.status)},
@@ -66,7 +51,7 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert length(golden) == 20
 
     for {{tool, args, sid, ok, text, evtypes}, i} <- Enum.with_index(golden, 1) do
-      before = Reader.last_seq(store, @topic)
+      before = ToolHost.last_seq(@topic)
       res = call(h, i, tool, args, sid)
       assert res["t"] == "tool_res" and res["req_id"] == req(i), "#{i} #{tool}: #{inspect(res)}"
       assert res["ok"] == ok, "#{i} #{tool}: #{inspect(res)}"
@@ -75,7 +60,7 @@ defmodule Polianka.Core.ToolHandlerTest do
       assert types(store, before) == evtypes, "#{i} #{tool}"
     end
 
-    p = ToolHandler.projection(h)
+    p = ToolHost.projection(h)
     assert Db.get(p, "results", "r_#{k.(3)}")["superseded_by"] == "r_#{k.(4)}" or Db.exists?(p, "results", "r_#{k.(4)}")
     assert Db.get(p, "asks", "a_#{k.(6)}")["status"] == "cancelled"
     assert Db.get(p, "ledger_entries", "L_#{k.(8)}")["status"] == "superseded"
@@ -84,47 +69,41 @@ defmodule Polianka.Core.ToolHandlerTest do
   end
 
   test "retry of the same req_id appends nothing and returns the same reply", %{tmp_dir: dir} do
-    {store, h} = start(dir)
+    {_store, h} = start(dir)
     args = %{"takeaway" => "once", "text" => "only once"}
     r1 = call(h, 1, "hub_post", args)
     assert r1["ok"]
-    n = Reader.last_seq(store, @topic)
-    assert n == 2
+    n = ToolHost.last_seq(@topic)
+    assert n == 3
 
     # cached reply path
     assert call(h, 1, "hub_post", args) == r1
-    assert Reader.last_seq(store, @topic) == n
+    assert ToolHost.last_seq(@topic) == n
 
-    # fresh handler (no reply cache) over the same store and projection: rebuilt events dedupe on id
-    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: ToolHandler.projection(h))
-    assert call(h2, 1, "hub_post", args) == r1
-    assert Reader.last_seq(store, @topic) == n
+    # a restarted topic (no reply cache) replays the store: the rebuilt events dedupe on id
+    ToolHost.restart(h)
+    assert call(h, 1, "hub_post", args) == r1
+    assert ToolHost.last_seq(@topic) == n
 
     # stateful tools too: retrying a ledger_append, then a supersede
     r2 = call(h, 2, "ledger_append", %{"type" => "fact", "text" => "f"})
-    n2 = Reader.last_seq(store, @topic)
+    n2 = ToolHost.last_seq(@topic)
     assert call(h, 2, "ledger_append", %{"type" => "fact", "text" => "f"}) == r2
-    assert Reader.last_seq(store, @topic) == n2
+    assert ToolHost.last_seq(@topic) == n2
     assert n2 == n + 1
   end
-  test "a handler started without a projection rebuilds it from the store", %{tmp_dir: dir} do
-    {store, h} = start(dir)
-    at = "2024-11-20T00:00:00Z"
-    {:ok, _} =
-      EventStore.append(store, @topic, [
-        %{"id" => "hello", "type" => "topic.hello", "ts" => at, "node" => "h", "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h"}}}
-      ])
-
+  test "a restarted topic rebuilds its projection from the store", %{tmp_dir: dir} do
+    {_store, h} = start(dir)
     r = call(h, 1, "ledger_append", %{"type" => "decision", "text" => "use b"})
     assert r["ok"], inspect(r)
     id = "L_" <> String.downcase(req(1))
 
-    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic)
-    p = ToolHandler.projection(h2)
+    ToolHost.restart(h)
+    p = ToolHost.projection(h)
     assert Db.exists?(p, "topics", @topic)
     assert Db.get(p, "ledger_entries", id)["status"] != "superseded"
-    # the rebuilt handler can act on state it did not create itself
-    r2 = call(h2, 2, "ledger_supersede", %{"id" => id, "entry" => %{"text" => "use c"}, "reason" => "b broke"})
+    # the rebuilt topic can act on state it did not create itself
+    r2 = call(h, 2, "ledger_supersede", %{"id" => id, "entry" => %{"text" => "use c"}, "reason" => "b broke"})
     assert r2["ok"], inspect(r2)
   end
 
@@ -132,37 +111,24 @@ defmodule Polianka.Core.ToolHandlerTest do
     {_store, h} = start(dir)
     for n <- 1..25, do: assert(call(h, 100 + n, "hub_spawn", %{"task" => "t#{n}"})["ok"], "spawn #{n} refused")
 
-    {_store2, h2} = start(Path.join(dir, "b") |> tap(&File.mkdir_p!/1), projection: seeded(%{"max_live_sessions" => 2}))
-    assert call(h2, 201, "hub_spawn", %{"task" => "a"})["ok"]
-    res = call(h2, 202, "hub_spawn", %{"task" => "b"})
+    h2 = ToolHost.topic("tp_golden_b", "s_root_b", settings: %{"max_live_sessions" => 2})
+    assert ToolHost.call(h2, 201, "hub_spawn", %{"task" => "a"}, "s_root_b")["ok"]
+    res = ToolHost.call(h2, 202, "hub_spawn", %{"task" => "b"}, "s_root_b")
     refute res["ok"]
     assert (res["error"] || res["text"]) =~ "allows 2 live sessions"
   end
 
-  test "a handler follows commits announced by other writers", %{tmp_dir: dir} do
-    {store, h1} = start(dir)
-    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: seeded())
-
-    assert %{"ok" => true} = call(h2, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"], "recommended" => "a"})
-    ask = "a_" <> String.downcase(req(1))
-    assert %{"ok" => false} = call(h1, 2, "hub_ask_cancel", %{"id" => ask})
-
-    {:ok, evs} = Reader.read(store, @topic, 0, 100)
-    send(h1, {:appended, @topic, evs})
-    assert %{"ok" => true} = call(h1, 3, "hub_ask_cancel", %{"id" => ask})
-  end
-
   # C3/C5 (children.ts plan): model resolved against the caller's catalog; jcode forks refused
   test "hub_spawn resolves the model, refuses an unknown one and jcode forks", %{tmp_dir: dir} do
-    {store, h} = start(dir)
+    {_store, h} = start(dir)
     models = [%{"provider" => "anthropic", "id" => "claude-opus-4-5"}, %{"provider" => "anthropic", "id" => "claude-opus-4-5-20251101"},
               %{"provider" => "openai", "id" => "gpt-5.1"}]
-    m = fn n, args -> ToolHandler.handle(Map.put(frame(n, "hub_spawn", args, @root), "models", models), server: h) end
+    m = fn n, args -> ToolHost.handle(Map.put(frame(n, "hub_spawn", args, @root), "models", models)) end
     bad = m.(1, %{"task" => "t", "model" => "gemini"})
     refute bad["ok"]
     assert (bad["error"] || bad["text"]) =~ "hub_spawn: unknown model \"gemini\"; valid: anthropic: claude-opus-4-5"
     assert m.(2, %{"task" => "t", "model" => "opus:high"})["ok"]
-    spawned = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find(&(&1["type"] == "session.spawned"))
+    spawned = ToolHost.events(@topic) |> Enum.find(&(&1["type"] == "session.spawned"))
     assert %{"model" => "anthropic/claude-opus-4-5", "thinking" => "high"} = spawned["payload"]["session"]
     fork = call(h, 3, "hub_spawn", %{"task" => "t", "context" => "fork", "harness" => "jcode"})
     refute fork["ok"]
@@ -172,11 +138,11 @@ defmodule Polianka.Core.ToolHandlerTest do
   end
 
   test "hub_spawn refuses an unknown thinking level and creates no session", %{tmp_dir: dir} do
-    {store, h} = start(dir)
+    {_store, _h} = start(dir)
     models = [%{"provider" => "anthropic", "id" => "claude-opus-4-5"}]
-    spawned = fn -> Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.count(&(&1["type"] == "session.spawned")) end
+    spawned = fn -> ToolHost.events(@topic) |> Enum.count(&(&1["type"] == "session.spawned")) end
     before = spawned.()
-    m = ToolHandler.handle(Map.put(frame(1, "hub_spawn", %{"task" => "t", "model" => "opus", "thinking" => "turbo"}, @root), "models", models), server: h)
+    m = ToolHost.handle(Map.put(frame(1, "hub_spawn", %{"task" => "t", "model" => "opus", "thinking" => "turbo"}, @root), "models", models))
     refute m["ok"]
     assert (m["error"] || m["text"]) =~ "hub_spawn: unknown thinking level \"turbo\"; valid: off, minimal, low, medium, high, xhigh"
     assert spawned.() == before
@@ -225,24 +191,24 @@ defmodule Polianka.Core.ToolHandlerTest do
 
   # Lili 2026-11-23: a session (or its ancestor) withdraws an obsolete assumption with a reason
   test "hub_ask_cancel withdraws an obsolete assumption, refusing strangers and blank reasons", %{tmp_dir: dir} do
-    {store, h} = start(dir)
+    {_store, h} = start(dir)
     err = fn r -> refute(r["ok"]); r["error"] || r["text"] || "" end
     assert %{"ok" => true} = call(h, 1, "ledger_append", %{"type" => "assumption", "text" => "use dataset a"})
-    lid = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find_value(&(&1["type"] == "ledger.appended" && &1["payload"]["entry"]["id"]))
+    lid = ToolHost.events(@topic) |> Enum.find_value(&(&1["type"] == "ledger.appended" && &1["payload"]["entry"]["id"]))
     assert (err.(call(h, 2, "hub_ask_cancel", %{"id" => lid, "reason" => "moot"}, "s_stranger"))) =~ "not your assumption"
     assert (err.(call(h, 3, "hub_ask_cancel", %{"id" => lid, "reason" => " "}))) =~ "one-line reason"
     res = call(h, 4, "hub_ask_cancel", %{"id" => lid, "reason" => "settled in the spec"})
     assert res["ok"] and res["text"] =~ "withdrawn: settled in the spec"
-    st = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find_value(&(&1["payload"]["kind"] == "status" && &1["payload"]["status"]))
+    st = ToolHost.events(@topic) |> Enum.find_value(&(&1["payload"]["kind"] == "status" && &1["payload"]["status"]))
     assert %{"target" => ^lid, "op" => "revert", "note" => "withdrawn: settled in the spec", "by" => %{"kind" => "agent"}} = st
     assert (err.(call(h, 5, "hub_ask_cancel", %{"id" => lid, "reason" => "again"}))) =~ "already reverted"
   end
 
   # spec 1.3: a claim keeps one id; new results are versions with a kind and a reason
   test "hub_result claim_id adds a version to the claim's newest result", %{tmp_dir: dir} do
-    {store, h} = start(dir)
+    {_store, h} = start(dir)
     err = fn r -> refute(r["ok"]); r["error"] || r["text"] || "" end
-    results = fn -> Reader.read(store, @topic, 0, 200) |> elem(1) |> Enum.filter(&(&1["type"] == "result.created")) |> Enum.map(& &1["payload"]["result"]) end
+    results = fn -> ToolHost.events(@topic) |> Enum.filter(&(&1["type"] == "result.created")) |> Enum.map(& &1["payload"]["result"]) end
     assert %{"ok" => true} = call(h, 1, "hub_result", %{"claim" => "acc 0.9", "summary" => "s", "limitations" => ["n=3"]})
     [r1] = results.()
     cid = r1["id"]

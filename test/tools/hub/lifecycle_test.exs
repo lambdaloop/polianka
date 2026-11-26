@@ -1,56 +1,31 @@
-defmodule Polianka.Core.ToolHandler.LifecycleTest do
+defmodule Polianka.Tools.Hub.LifecycleTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler
-  alias Polianka.EdgeLink.Core
-  alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_life"
   @root "s_root"
 
   setup %{tmp_dir: dir} do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    # the fake edge never answers a resume: don't wait the 40 s host-answer window (as hub_send_test does)
-    Application.put_env(:polianka, :resume_ack_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "folder" => "/w", "settings" => %{}}}}
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    me = self()
-    pid = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h}
+    # the fake edge never answers a resume: ToolHost shortens the 40 s host-answer window
+    ToolHost.boot(dir)
+    ToolHost.topic(@topic, @root, name: "send", folder: "/w")
+    %{h: @topic}
   end
 
-  defp fwd(me) do
-    receive do
-      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
-      _ -> fwd(me)
-    end
-  end
+  defp call(h, n, tool, args, from, extra \\ %{}), do: ToolHost.call(h, n, tool, args, from, extra)
 
-  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
-
-  defp call(h, n, tool, args, from, extra \\ %{}) do
-    f = Map.merge(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, extra)
-    ToolHandler.handle(f, server: h)
-  end
+  defp req(n), do: ToolHost.req(n)
 
   defp text(r), do: r["text"] || get_in(r, ["result", "text"]) || inspect(r)
 
   defp inject(h, type, payload, node) do
-    at = "2024-11-21T00:00:00Z"
-    ev = %{"id" => "ev_#{System.unique_integer([:positive])}", "seq" => 1, "type" => type, "topic" => @topic, "node" => node, "ts" => at, "received_at" => at, "payload" => payload}
-    send(h, {:appended, @topic, [ev]})
-    _ = ToolHandler.projection(h)
+    ev = %{"id" => "ev_#{System.unique_integer([:positive])}", "type" => type, "node" => node, "ts" => "2024-11-21T00:00:00Z", "payload" => payload}
+    {:ok, _} = Polianka.Topic.append(h, [ev])
   end
 
-  defp status(h, sid), do: Polianka.Projection.Db.get(ToolHandler.projection(h), "sessions", sid)["status"]
+  defp status(h, sid), do: Polianka.Projection.Db.get(ToolHost.projection(h), "sessions", sid)["status"]
 
   defp child(h) do
     assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
@@ -78,7 +53,7 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     inject(h, "ask.created", %{"id" => "a_acc", "session" => @root, "node" => @root, "kind" => "question", "takeaway" => "start kid?",
       "status" => "open", "irreversible_class" => "access", "access" => %{"op" => "start", "session" => kid}, "options" => []}, @root)
     assert call(h, 2, "hub_kill", %{"id" => "kid"}, @root)["ok"]
-    assert Polianka.Projection.Db.get(ToolHandler.projection(h), "asks", "a_acc")["status"] == "cancelled"
+    assert Polianka.Projection.Db.get(ToolHost.projection(h), "asks", "a_acc")["status"] == "cancelled"
   end
 
   test "hub_kill refuses a non-descendant and unknown targets", %{h: h} do
@@ -148,7 +123,7 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     r = call(h, 4, "hub_session", %{"op" => "archive", "name" => "kid"}, @root, @human)
     assert r["ok"], inspect(r)
     assert text(r) =~ "kid archived."
-    assert Polianka.Projection.Db.get(ToolHandler.projection(h), "sessions", kid)["archived_at"]
+    assert Polianka.Projection.Db.get(ToolHost.projection(h), "sessions", kid)["archived_at"]
   end
 
   test "hub_handoff requires the note headings", %{h: h} do
@@ -206,7 +181,7 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
 
   test "B30: scoped delegation accepts deletes inside the session's access globs; dynamic only when sandboxed", %{h: h} do
     kid = child(h)
-    proj = ToolHandler.projection(h)
+    proj = ToolHost.projection(h)
     assert Polianka.Projection.Db.get(proj, "sessions", kid)
     inject(h, "session.access_changed", %{"node" => kid, "access" => %{"write" => ["./out/**"]}}, kid)
     assert text(call(h, 2, "hub_delegate", %{"sessions" => ["kid"], "classes" => ["data_delete"], "quote" => "manager handles kid", "hours" => 2}, @root, @human)) =~ "Delegation D"

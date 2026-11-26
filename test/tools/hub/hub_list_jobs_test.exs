@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.HubListJobsTest do
+defmodule Polianka.Tools.Hub.HubListJobsTest do
   use ExUnit.Case, async: true
   alias Polianka.Tools.Hub
   alias Polianka.Projection
@@ -23,8 +23,8 @@ defmodule Polianka.Core.ToolHandler.HubListJobsTest do
 
   test "hub_list shows each session's live jobs: running swarm workers, not finished or deleted rows" do
     ctx = %{proj: proj(), topic: @topic, session: "s_root"}
-    assert %{"s_root" => [%{"name" => "guppy · double agent reply", "status" => "running"}]} = Tools.live_jobs(ctx)
-    {:ok, r} = Tools.build("hub_list", %{"scope" => "all"}, ctx) |> unwrap()
+    assert %{"s_root" => [%{"name" => "guppy · double agent reply", "status" => "running"}]} = Hub.live_jobs(ctx)
+    {:ok, r} = Hub.build("hub_list", %{"scope" => "all"}, ctx) |> unwrap()
     assert r =~ "jobs: guppy · double agent reply (running)"
     refute r =~ "sleep 60"
     refute r =~ "owl"
@@ -36,7 +36,7 @@ defmodule Polianka.Core.ToolHandler.HubListJobsTest do
         |> Enum.reduce(proj(), &Projection.apply(&2, &1))
     status = Polianka.Projection.Db.get(p, "sessions", "s_kid")["status"]
     assert status in ["complete", "completed"]
-    refute Map.has_key?(Tools.live_jobs(%{proj: p, topic: @topic, session: "s_root"}), "s_kid")
+    refute Map.has_key?(Hub.live_jobs(%{proj: p, topic: @topic, session: "s_root"}), "s_kid")
   end
 
   defp unwrap({:ok, _evs, text, _d}), do: {:ok, text}

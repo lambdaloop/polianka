@@ -1,29 +1,20 @@
-defmodule Polianka.Core.ToolHandler.HubSendTest do
+defmodule Polianka.Tools.Hub.HubSendTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler
   alias Polianka.EdgeLink.Core
-  alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_send"
   @root "s_root"
 
   setup %{tmp_dir: dir} do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    Application.put_env(:polianka, :resume_ack_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
+    host = ToolHost.boot(dir, edge: nil)
+    ToolHost.topic(@topic, @root, name: "send")
     me = self()
     pid = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h, store: store, core: core, edge: pid}
+    {:ok, _} = Core.register("ws1", pid, host.core)
+    %{h: @topic, store: host.store, core: host.core, edge: pid}
   end
 
   defp fwd(me) do
@@ -57,10 +48,10 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     end
   end
 
-  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+  defp req(n), do: ToolHost.req(n)
 
   defp call(h, n, tool, args, from) do
-    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
+    ToolHost.call(h, n, tool, args, from)
   end
 
   defp child(h) do
@@ -154,7 +145,7 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
            %{"provider" => "openai", "id" => "gpt-5"}]
 
   defp call_m(h, n, args, from) do
-    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => "hub_send", "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1", "models" => @models}, server: h)
+    ToolHost.call(h, n, "hub_send", args, from, %{"models" => @models})
   end
 
   test "hub_send model + thinking alone switches a descendant, the short name resolved to the catalog entry", %{h: h} do

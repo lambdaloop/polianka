@@ -1,51 +1,29 @@
-defmodule Polianka.Core.ToolHandler.StartCardTest do
+defmodule Polianka.Tools.Hub.StartCardTest do
   @moduledoc "G21/G22/G23/G31/C41/C52: hub_spawn start cards, routine bounds, proposals, start failure."
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler
-  alias Polianka.Tools.Hub.{Starts, Tools}
-  alias Polianka.EdgeLink.Core
-  alias Polianka.EventStore
+  alias Polianka.Tools.Hub
+  alias Polianka.Tools.Hub.Starts
+  alias Polianka.Test.ToolHost
   alias Polianka.Projection
 
   @moduletag :tmp_dir
   @topic "tp_start"
   @root "s_root"
-  @at "2024-11-20T00:00:00Z"
 
   setup %{tmp_dir: dir} = tags do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
-    hello = mk("hello", 0, "topic.hello", %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => @root, "host" => "h", "folder" => "/w", "settings" => tags[:settings] || %{}}})
-    proj = Enum.reduce([hello | tags[:seed] || []], Projection.new(), &Projection.apply(&2, &1))
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: proj)
-    me = self()
-    pid = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h}
+    ToolHost.boot(dir)
+    ToolHost.topic(@topic, @root, name: "t", folder: "/w", settings: tags[:settings] || %{})
+    for ev <- tags[:seed] || [], do: {:ok, _} = Polianka.Topic.append(@topic, [Map.drop(ev, ["seq", "rowid", "received_at"])])
+    %{h: @topic}
   end
-
-  defp mk(id, n, type, p), do: %{"id" => id, "seq" => n, "rowid" => n, "type" => type, "topic" => @topic, "ts" => @at, "received_at" => @at, "payload" => p}
-
-  defp fwd(me) do
-    receive do
-      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
-      _ -> fwd(me)
-    end
-  end
-
-  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
 
   defp spawn_call(h, n, args, extra \\ %{}) do
-    frame = Map.merge(%{"t" => "tool_req", "req_id" => req(n), "tool" => "hub_spawn", "args" => args, "session_id" => @root, "cwd" => "/w", "edge" => "ws1"}, extra)
-    ToolHandler.handle(frame, server: h)
+    ToolHost.call(h, n, "hub_spawn", args, Map.get(extra, "session_id", @root), Map.delete(extra, "session_id"))
   end
 
-  # wait on the handler's projection (its own events come back through the store subscription)
+  # the topic folds its own events synchronously: the projection is current at once
   defp await(h, f, tries \\ 200) do
-    p = ToolHandler.projection(h)
+    p = ToolHost.projection(h)
     cond do
       f.(p) -> p
       tries == 0 -> flunk("state never reached")
@@ -107,7 +85,7 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert r["ok"] == false or r["error"], inspect(r)
     assert inspect(r) =~ "only Lili starts"
     card = await(h, &(ask(&1, row["ask"]) != nil)) |> ask(row["ask"])
-    assert {:ok, evs, out} = Tools.answer_start_card(p, @topic, card, "start", "2024-11-20T00:01:00Z")
+    assert {:ok, evs, out} = Hub.answer_start_card(p, @topic, card, "start", "2024-11-20T00:01:00Z")
     assert out["details"]["launch"] == true
     types = Enum.map(evs, & &1["type"])
     assert "session.spawned" in types
@@ -124,7 +102,7 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     p = await(h, &(prop(&1, "cr")["version"] == 2 and ask(&1, prop(&1, "cr")["ask"]) != nil))
     row = prop(p, "cr")
     assert row["body"]["task_md"] == "redesign the composer"
-    {:ok, evs, _} = Tools.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
+    {:ok, evs, _} = Hub.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
     sp = Enum.find(evs, &(&1["type"] == "session.spawned"))["payload"]
     assert sp["spawn"]["task"] == "redesign the composer"
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn", "spawn" => %{"task" => "redesign the composer"}}}}
@@ -162,17 +140,16 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert spawn_call(h, 9, %{"task" => "v1", "name" => "c", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "c") != nil and ask(&1, prop(&1, "c")["ask"]) != nil))
     card = ask(p, prop(p, "c")["ask"])
-    {:ok, evs, _} = Tools.answer_start_card(p, @topic, card, "cancel", "2024-11-20T00:01:00Z")
+    {:ok, evs, _} = Hub.answer_start_card(p, @topic, card, "cancel", "2024-11-20T00:01:00Z")
     assert Enum.find(evs, &(&1["type"] == "session.proposal_resolved"))["payload"]["outcome"] == "cancelled"
-    assert :ignore == Tools.answer_start_card(p, @topic, card, "edit", "2024-11-20T00:01:00Z")
+    assert :ignore == Hub.answer_start_card(p, @topic, card, "edit", "2024-11-20T00:01:00Z")
   end
 
   test "TS root.ts:1159: a Start card cancelled with hub_ask_cancel resolves its proposal", %{h: h} do
     assert spawn_call(h, 20, %{"task" => "v1", "name" => "k", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "k") != nil and ask(&1, prop(&1, "k")["ask"]) != nil))
     id = prop(p, "k")["ask"]
-    frame = %{"t" => "tool_req", "req_id" => req(21), "tool" => "hub_ask_cancel", "args" => %{"id" => id}, "session_id" => @root, "cwd" => "/w", "edge" => "ws1"}
-    assert %{"ok" => true} = ToolHandler.handle(frame, server: h)
+    assert %{"ok" => true} = ToolHost.call(h, 21, "hub_ask_cancel", %{"id" => id}, @root)
     p = await(h, &(prop(&1, "k")["state"] == "resolved"))
     assert prop(p, "k")["outcome"] == "cancelled"
   end
@@ -183,7 +160,7 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     row = prop(p, "f")
     # by the time Lili taps Start the proposal's host has no link: the launch cannot route
     p = Projection.Db.update(p, "proposals", row["id"], %{"body" => Map.put(row["body"], "host", "ghost")})
-    {:ok, evs, out} = Tools.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
+    {:ok, evs, out} = Hub.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
     assert out["text"] =~ "Retry / Stop"
     new = Enum.find(evs, &(&1["type"] == "ask.created"))["payload"]
     assert Enum.map(new["options"], & &1["id"]) == ~w(retry stop)
@@ -197,9 +174,9 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     p = await(h, &(prop(&1, "k") != nil and ask(&1, prop(&1, "k")["ask"]) != nil))
     id = prop(p, "k")["ask"]
     ans = %{"id" => "ans", "type" => "ask.answered", "topic" => @topic, "ts" => "2024-11-20T00:02:00Z", "payload" => %{"ask" => id, "answer" => %{"option" => "start"}}}
-    evs = Tools.start_card_followups(p, @topic, [ans])
+    evs = Hub.start_card_followups(p, @topic, [ans])
     assert Enum.any?(evs, &(&1["type"] == "session.spawned"))
-    assert [] == Tools.start_card_followups(p, @topic, [put_in(ans, ["payload", "ask"], "nope")])
+    assert [] == Hub.start_card_followups(p, @topic, [put_in(ans, ["payload", "ask"], "nope")])
   end
 
   describe "Starts bounds" do

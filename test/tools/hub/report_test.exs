@@ -1,11 +1,12 @@
 defmodule Polianka.Tools.Hub.ReportTest do
   # report_update validation, block cap, pins, diff line and outline (TS runtime/reports.ts:341-479)
   use ExUnit.Case, async: true
-  alias Polianka.Tools.Hub.{Report, Tools}
+  alias Polianka.Tools.Hub
+  alias Polianka.Tools.Hub.Report
 
   defp build(tool, args, ctx) do
     {:ok, parsed} = Polianka.Boundary.ToolCall.parse(tool, args)
-    Tools.build(tool, parsed, ctx)
+    Hub.build(tool, parsed, ctx)
   end
 
   @topic "tp_rep"
@@ -18,7 +19,7 @@ defmodule Polianka.Tools.Hub.ReportTest do
     Polianka.Projection.apply(Polianka.Projection.new(), hello)
   end
 
-  defp ctx, do: Tools.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
+  defp ctx, do: Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
 
   test "an empty call is refused" do
     assert {:error, "report_update needs ops" <> _} = build("report_update", %{}, ctx())

@@ -11,7 +11,6 @@ defmodule Polianka.Topic.Tools do
     * `append: (hst, topic, events, rows -> {:ok, hst} | {:error, msg})` commits events and rows
       and folds the events into the host's projection
     * `topic: (hst -> topic | nil)`    fallback topic for frames without one
-    * `per_topic: boolean`             `proj` holds one topic only (other topics are read via Lookup)
 
   Every function returns the new `{ts, hst}` with either a reply or `:noreply` (the call parked
   on slow io, see `attempt/5`). Replies are cached by `req_id` (512 per host), so a retried call
@@ -201,7 +200,7 @@ defmodule Polianka.Topic.Tools do
     req_id = frame["req_id"]
 
     with :ok <- check(frame),
-         ctx = Map.put(Hub.ctx(frame, topic, h.proj.(hst)), :per_topic, h.per_topic),
+         ctx = Hub.ctx(frame, topic, h.proj.(hst)),
          :ok <- if(is_binary(ctx.topic), do: :ok, else: {:error, "#{frame["tool"]}: unknown topic"}),
          {:ok, events, result} <- build_deferred(frame, ctx, h.store.(hst)),
          {:ok, hst} <- append(h, hst, ctx.topic, events, []) do

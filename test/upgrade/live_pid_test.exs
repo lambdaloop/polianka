@@ -4,7 +4,7 @@ defmodule Polianka.Upgrade.LivePidTest do
   @moduledoc """
   A hot upgrade as the running node sees it: suspend a live process, `:sys.change_code` it from the
   previous version, resume, and check that it still answers and kept its state. Run with
-  `mix test.upgrade`. Covered here: Actions.Server, Root.Server, Core.ToolHandler, Topic.Server, Session.Server (against
+  `mix test.upgrade`. Covered here: Actions.Server, Root.Server, Topic.Server, Session.Server (against
   FakeHarness), Edge.Runtime. The Watches hub is in old_states_test.exs.
   """
   use ExUnit.Case, async: false
@@ -38,19 +38,6 @@ defmodule Polianka.Upgrade.LivePidTest do
     pid = start_supervised!({Polianka.Root.Server, [dir: dir, topic: "up-root-#{System.unique_integer([:positive])}"]})
     {_b, a} = upgrade!(pid, Polianka.Root.Server)
     assert is_map(a)
-  end
-
-  test "Core.ToolHandler survives suspend, change_code, resume and still answers" do
-    Fixtures.start_core()
-    dir = Fixtures.tmp_dir!("up_th")
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    name = :"up_store_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    srv = :"up_th_#{System.unique_integer([:positive])}"
-    pid = start_supervised!({Polianka.Core.ToolHandler, name: srv, store: name, checkpoint: false})
-    {_b, _a} = upgrade!(pid, Polianka.Core.ToolHandler)
-    assert Polianka.Core.ToolHandler.projection(srv)
   end
 
   test "Topic.Server survives suspend, change_code, resume and still serves its projection" do
