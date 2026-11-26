@@ -2,10 +2,7 @@ defmodule Polianka.Session.Server.ToolSetup do
   @moduledoc "The tool set, tool catalog and prompt additions a session registers with jcode."
 
   alias Polianka.Harness.H
-<<<<<<< HEAD
   alias Polianka.Persist.Raw
-=======
->>>>>>> main
   alias Polianka.Session.Server
   alias Polianka.Session.Server.{Connect, Gate}
 
