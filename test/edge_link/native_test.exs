@@ -11,6 +11,12 @@ defmodule Polianka.EdgeLink.NativeTest do
     assert is_binary(ts)
   end
 
+  test "user event with a command id -> input.delivered injected; without one nothing" do
+    ev = link(%{"ev" => "user", "id" => "session_x:user:ab", "sid" => "s_1", "text" => "do it", "cmd_id" => "c1"})
+    assert [%{"node" => "s_1", "type" => "input.delivered", "payload" => %{"cmd_id" => "c1", "how" => "injected", "node" => "s_1"}}] = Native.protocol_events(ev)
+    assert Native.protocol_events(link(%{"ev" => "user", "id" => "x:user:1", "sid" => "s_1", "text" => "hi"})) == []
+  end
+
   test "text_done -> assistant_text, deterministic id" do
     ev = link(%{"ev" => "text_done", "id" => "session_x:text:b906e7a099d6c9fa", "message_id" => "text-1",
                 "session_id" => "session_x", "sid" => "s_1", "text" => "HISTORY: READY-1"})

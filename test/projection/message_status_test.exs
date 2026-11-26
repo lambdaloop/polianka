@@ -10,7 +10,9 @@ defmodule Polianka.Projection.MessageStatusTest do
   defp queued, do: ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "s1"}, "2026-11-25T00:00:02Z")
   defp restarting, do: ev("command.result", %{"cmd_id" => "c1", "state" => "restarting", "node" => "s1"}, "2026-11-25T00:00:03Z")
   defp delivered, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "steer"}, "2026-11-25T00:00:04Z")
-  defp user, do: ev("input.received", %{"node" => "s1", "kind" => "user", "cmd_id" => "c1"}, "2026-11-25T00:00:04Z")
+  defp user, do: ev("input.delivered", %{"node" => "s1", "cmd_id" => "c1", "how" => "injected"}, "2026-11-25T00:00:04Z")
+  defp received, do: ev("input.received", %{"node" => "s1", "cmd" => "c1", "kind" => "prompt", "text" => "hi"}, "2026-11-25T00:00:01Z")
+  defp how(h), do: ev("input.delivered", %{"node" => "s1", "cmd" => "c1", "how" => h}, "2026-11-25T00:00:02Z")
   defp read, do: ev("turn.started", %{"node" => "s1", "cmd_id" => "c1"}, "2026-11-25T00:00:05Z")
 
   test "in-order lifecycle: sending, queued, delivered, read" do
@@ -47,10 +49,19 @@ defmodule Polianka.Projection.MessageStatusTest do
     end
   end
 
-  test "injected user row before the queued mark keeps delivered; events of other kinds are ignored" do
+  test "injected user row before the queued mark keeps delivered; events without a command id are ignored" do
     assert row(fold([created(), user(), queued()]))["state"] == "delivered"
     st = fold([ev("input.received", %{"node" => "s1", "kind" => "system"}), ev("turn.started", %{"node" => "s1"})])
     assert Projection.rows(st, "message_status") == []
+  end
+
+  test "the edge's input.received (key cmd, kind prompt) opens the row but proves no delivery; input.delivered how decides" do
+    assert Bubble.status(row(fold([received()])), ~U[2026-11-25 00:01:00Z]) == :sending
+    for {h, want} <- [{"held", :queued}, {"queued", :queued}, {"starting", :starting}, {"restarting", :restarting}, {"prompt", :delivered}, {"follow_up", :delivered}, {"steer", :delivered}, {"no_reply", :delivered}, {"sent", :delivered}, {"failed", :failed}] do
+      for evs <- [[received(), how(h)], [how(h), received()]], do: assert(Bubble.status(row(fold(evs)), ~U[2026-11-25 00:01:00Z]) == want, h)
+    end
+
+    assert Bubble.status(row(fold([received(), user(), how("held")])), ~U[2026-11-25 00:01:00Z]) == :delivered
   end
 
   test "Bubble maps rows to one state and label; stale sending reads expired" do

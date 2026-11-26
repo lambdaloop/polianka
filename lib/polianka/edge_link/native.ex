@@ -413,6 +413,13 @@ defmodule Polianka.EdgeLink.Native do
                      "why" => %{"summary" => truncate(reason, 300), "by" => "rule", "rule" => check}}}]
   end
 
+  # J2: the session injected Lili's message into its turn (the `user` row carrying her cmd_id): the
+  # command is delivered whatever "queued"/"held" mark the edge wrote or has yet to write
+  def protocol_events(%{"type" => "user", "payload" => %{"sid" => sid, "cmd_id" => cid} = p} = ev) when is_binary(sid) and is_binary(cid) do
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "input.delivered", "id" => pid("input.delivered", "injected:" <> cid),
+       "payload" => %{"node" => sid, "cmd_id" => cid, "how" => "injected", "at" => ts(ev, p)}}]
+  end
+
   def protocol_events(_), do: []
 
   # C33 (TS children.onSettled): a turn that did not reach its parent itself (contact_parent) reports
