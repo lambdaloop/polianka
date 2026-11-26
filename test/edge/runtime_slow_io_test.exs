@@ -113,7 +113,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       refute_received {:start, _}
       assert_receive :root_up, 3_000
       assert Enum.any?(1..50, fn _ -> Process.sleep(20); is_pid(:sys.get_state(rt).roots["t1"]) end)
-      assert Map.has_key?(:sys.get_state(rt).sessions, "c1")
+      assert Map.has_key?(Runtime.sessions(rt), "c1")
     end
   end
 end

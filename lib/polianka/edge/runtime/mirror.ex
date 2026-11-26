@@ -5,6 +5,7 @@ defmodule Polianka.Edge.Runtime.Mirror do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.{Answers, Cmd, Launch, Rpc, Sessions}
+  alias Polianka.Edge.SessionTable
 
   # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name
   # finds it
@@ -33,11 +34,11 @@ defmodule Polianka.Edge.Runtime.Mirror do
   @doc false
   def mput(tab, key, v), do: :ets.insert(tab, {key, v})
 
-  @doc false
-  def mirror_all(st) do
-    Enum.each(st.sessions, fn {sid, s} -> mput(st.mirror, {:row, sid}, s) end)
-    mirror_base(st)
-  end
+  @doc "The session row `sid` (read from the session table, no process call)."
+  def row(st, sid), do: SessionTable.get(st.stab, sid)
+
+  @doc "Every session row as `%{sid => row}`."
+  def rows(st), do: SessionTable.all(st.stab)
 
   # opts, runtimes and autonomy: what a fast-lane caller needs besides the session row
   @doc false
@@ -82,12 +83,14 @@ defmodule Polianka.Edge.Runtime.Mirror do
 
   @doc false
   def fast_state(tab, sid, pid) do
-    with %{} = row <- mget(tab, {:row, sid}),
+    stab = SessionTable.table_for(pid)
+
+    with %{} = row <- SessionTable.get(stab, sid),
          true <- fast_row?(row),
          0 <- inflight_count(tab, sid),
          0 <- inflight_count(tab, :any),
          %{} = base <- mget(tab, :base),
-         st = %{o: base.o, mirror: tab, server: pid, sessions: %{sid => row}, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
+         st = %{o: base.o, mirror: tab, stab: stab, server: pid, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
          false <- Sessions.held?(st, sid) do
       {:ok, st}
     else

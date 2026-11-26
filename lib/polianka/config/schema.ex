@@ -104,6 +104,7 @@ defmodule Polianka.Config.Schema do
     key(:host_pull_cmd, :any, nil, :misc, [:global, :user], "host pull cmd"),
     key(:inbox_human_path, :path, nil, :paths, [:global, :user], "inbox human path"),
     key(:jcode_bin, :any, nil, :misc, [:global, :user], "jcode bin"),
+    key(:harness, :any, nil, :misc, [:global], "harness implementation module (default Polianka.Harness.Jcode)"),
     key(:jcode_bin_check_ms, :ms, 5_000, :timeouts, [:global, :user], "jcode bin check ms"),
     key(:launch_slots, :module, nil, :seams, [:test], "launch slots")
     ]

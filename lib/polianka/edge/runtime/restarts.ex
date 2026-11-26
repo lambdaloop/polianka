@@ -9,8 +9,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Harness.H
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Runtime.HostDeps
-  alias Polianka.Jcode.Daemon
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
@@ -32,7 +33,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   def access_restart(st, sid, deadline \\ nil) do
     now = System.monotonic_time(:millisecond)
     deadline = deadline || now + (st.o[:starting_wait_ms] || 300_000)
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
         Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
         st
@@ -78,8 +79,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
     Runtime.stop_fun(st.o).(sid)
     # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
     if own_daemon?(st, s, opts) do
-      Daemon.note_lost(opts[:run], "its access changed")
-      (st.o[:reap] || (&Daemon.reap/1)).(opts[:run])
+      H.note_lost(opts[:run], "its access changed")
+      (st.o[:reap] || (&H.reap/1)).(opts[:run])
     else
       if s["role"] in ["manager", "root"], do: Stale.replace_stale_daemon(st, s, opts)
     end
@@ -97,7 +98,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   end
 
   def io_cont(st, {:access_relaunch, sid}, opts) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"access_pending_restart" => true} -> access_relaunch_start(st, sid, opts)
       _ -> st
     end
@@ -105,7 +106,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   defp access_relaunch_start(st, sid, opts) do
     st = Runtime.update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
-    s = st.sessions[sid]
+    s = row(st, sid)
     start = Runtime.start_fun(st.o)
     texts = s["after_restart"] || []
     st = Runtime.update(st, sid, %{"after_restart" => []})
@@ -140,7 +141,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
       me = self()
       Runtime.run(st, fn ->
         cands =
-          for s <- Map.values(st.sessions), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+          for s <- Map.values(rows(st)), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
               s["access_pending_restart"] != true,
               do: {s["id"], shared_runs(st, s)}
 
@@ -163,7 +164,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   @doc false
   def apply_rehome_looks(st, looks) do
     Enum.reduce(looks, Map.put(st, :rehome_probing, nil), fn {id, shared, info}, st ->
-      s = st.sessions[id]
+      s = row(st, id)
       with true <- is_map(s) and s["status"] in @live and s["home"] == nil and s["access_pending_restart"] != true,
            %{run: run} when is_binary(run) <- info,
            true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
@@ -177,7 +178,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   end
 
   # Each root_watch tick compares every live child's running sandbox (<run>/sandbox.json) with the spec
-  # its current access builds (Daemon.stale_sandbox/1); a mismatch relaunches the daemon at the session's
+  # its current access builds (H.stale_sandbox/1); a mismatch relaunches the daemon at the session's
   # next tool call. Covers grants that never triggered a restart and sandbox changes that arrive by hot
   # load. One relaunch per session per 10 minutes at most.
   # The spec is built inside the check task, not here: session_opts makes directories, seeds homes and
@@ -187,14 +188,14 @@ defmodule Polianka.Edge.Runtime.Restarts do
   @doc false
   def respec_live(st) do
     me = self()
-    stale = st.o[:stale_fun] || (&Daemon.stale_sandbox/1)
+    stale = st.o[:stale_fun] || (&H.stale_sandbox/1)
     build = st.o[:respec_opts] || (&Launch.session_opts(st, &1))
     now = System.monotonic_time(:millisecond)
     seen = st.respec.seen
     every = st.o[:respec_every_ms] || 600_000
     cands =
       # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
-      for s <- Map.values(st.sessions), s["status"] == "live", s["role"] not in ["manager", "root"],
+      for s <- Map.values(rows(st)), s["status"] == "live", s["role"] not in ["manager", "root"],
           s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every,
           do: s
     ref = make_ref()
@@ -227,12 +228,12 @@ defmodule Polianka.Edge.Runtime.Restarts do
     every = st.o[:ghost_every_ms] || 60_000
     if st.o[:ghost_sweep] != false and (last == nil or now - last >= every) do
       st = %{st | ghost_swept: now}
-      runs = for(s <- Map.values(st.sessions), s["status"] in @live, do: s["run"] || Launch.default_run(st)) |> Enum.uniq()
+      runs = for(s <- Map.values(rows(st)), s["status"] in @live, do: s["run"] || Launch.default_run(st)) |> Enum.uniq()
       if runs != [] do
         Runtime.run(st, fn ->
           for r <- runs, is_binary(r) do
             try do
-              if Daemon.ghost?(r), do: Daemon.kill_ghosts(r)
+              if H.ghosts?(r), do: H.kill_ghosts(r)
             catch _, _ -> :ok
             end
           end
@@ -258,7 +259,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   @doc false
   def hold_for_restart(st, sid, text) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     cond do
       not is_binary(text) or text == "" -> st
       s["access_pending_restart"] == true -> Runtime.update(st, sid, %{"after_restart" => (s["after_restart"] || []) ++ [text]})
@@ -290,7 +291,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
     if kind == :access, do: Logger.info("edge runtime: access answer #{ask["id"]} for #{sid}: #{opt} (op #{inspect(get_in(ask, ["access", "op"]))})")
     cond do
-      st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
+      row(st, sid) == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
       # C31: an answer for a session whose host restart waits on its turn rides the restart
       kind == :hold -> hold_for_restart(st, sid, ans["text"])
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "project_roots" ->
@@ -339,7 +340,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # topic_settings command the settings page sends); Reject leaves them; the manager gets one line
   @doc false
   def roots_answered(st, sid, ask, ans, yes?) do
-    topic = (st.sessions[sid] || %{})["topic"]
+    topic = (row(st, sid) || %{})["topic"]
     paths = List.wrap(get_in(ask, ["access", "paths"]))
     human? = to_string(ans["actor"] || "human") in ["human", "lili"]
     cond do
@@ -370,7 +371,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # own answer counts (the manager cannot approve its own card).
   @doc false
   def topic_grant_answered(st, sid, ask, ans, yes?) do
-    topic = (st.sessions[sid] || %{})["topic"]
+    topic = (row(st, sid) || %{})["topic"]
     proposed = get_in(ask, ["access", "proposed"]) || %{}
     lines = List.wrap(get_in(ask, ["access", "lines"]))
     human? = to_string(ans["actor"] || "human") in ["human", "lili"]
@@ -403,9 +404,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
     m = Runtime.mod(st)
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
-        st = Runtime.update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
+        st = Runtime.update(st, sid, %{"after_restart" => (row(st, sid)["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
         {_, st} = Cmd.apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
-        st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
+        st = if row(st, sid)["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         st
       {:allow, _, _, _} ->
@@ -419,7 +420,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   @doc false
   def deliver_after_restart(st, sid) do
-    case st.sessions[sid] && st.sessions[sid]["after_restart"] do
+    case row(st, sid) && row(st, sid)["after_restart"] do
       [_ | _] = texts ->
         m = Runtime.mod(st)
         Enum.each(texts, &flush_one(st, sid, m, &1))

@@ -10,9 +10,10 @@ defmodule Polianka.Edge.Runtime.Models do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Harness.H
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Fs
-  alias Polianka.Jcode.Catalog
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
   import Polianka.Edge.Runtime.Util
@@ -39,7 +40,7 @@ defmodule Polianka.Edge.Runtime.Models do
     if File.exists?(marker) do
       st
     else
-      legacy = for({_, s} <- st.sessions, s["thinking"] in ["low", "none"], do: s)
+      legacy = for({_, s} <- rows(st), s["thinking"] in ["low", "none"], do: s)
       st =
         Enum.reduce(legacy, st, fn s, st ->
           level = Effort.planned(s["model"] || "")
@@ -64,7 +65,7 @@ defmodule Polianka.Edge.Runtime.Models do
     else
       File.mkdir_p!(st.root)
       Polianka.Persist.write_plain!(marker, "effort_migration_v2\n")
-      for({id, %{"thinking" => "off"}} <- st.sessions, into: MapSet.new(), do: id)
+      for({id, %{"thinking" => "off"}} <- rows(st), into: MapSet.new(), do: id)
     end
   end
 
@@ -78,7 +79,7 @@ defmodule Polianka.Edge.Runtime.Models do
 
       {level, reason} ->
         Logger.warning("edge runtime: #{s["id"]} thinking #{inspect(s["thinking"])} on #{s["model"]} replaced by #{level} (#{reason})")
-        st = if st.sessions[s["id"]], do: Runtime.update(st, s["id"], %{"thinking" => level}), else: st
+        st = if row(st, s["id"]), do: Runtime.update(st, s["id"], %{"thinking" => level}), else: st
         Runtime.publish(st, s, "session.status", %{"thinking" => level})
         {st, Map.put(s, "thinking", level)}
     end
@@ -209,7 +210,7 @@ defmodule Polianka.Edge.Runtime.Models do
         {:error, why} ->
           model_note(st, s, why)
           []
-        {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: Catalog.model_spec(p, i)}])
+        {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
       end
     # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
     reqs = model_reqs ++ [%{req: "set_reasoning_effort", effort: launch_effort(s)}]
@@ -289,11 +290,11 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def record_choice(st, c, r, live) do
     sid = sid(c)
-    case choice_for(st.sessions[sid] || %{}, r) do
+    case choice_for(row(st, sid) || %{}, r) do
       {:error, e} -> {err(e), st}
       {:ok, r} ->
         choice = reject_nil(%{"model" => r["type"] == "set_model" && model_choice(r) || nil, "thinking" => level_of(r)})
-        case st.sessions[sid] do
+        case row(st, sid) do
           %{"status" => stt} = s when stt not in @live and choice != %{} ->
             st = Runtime.update(st, sid, choice)
             Runtime.publish(st, s, "session.status", choice)

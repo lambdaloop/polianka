@@ -355,7 +355,7 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   @doc false
   def swarm?(st, sid) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     Polianka.Session.Server.live_swarm?(%{home: home_of(st, s), jsid: s["jsid"]})
   end
 
@@ -363,10 +363,10 @@ defmodule Polianka.Edge.Runtime.Launch do
   # dir and no swarm helper runs: a turn, ask, background task, child or helper is never cut
   @doc false
   def run_quiet?(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{} = s ->
         dir = run_of(st, s)
-        peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
+        peers = for {p, ps} <- rows(st), ps["status"] in @live, run_of(st, ps) == dir, do: p
         not Enum.any?(peers, &Sessions.busy?(st, &1)) and Polianka.Jcode.Builds.blocking_procs(dir) == [] and
           not Enum.any?(peers, &swarm?(st, &1))
 
@@ -390,13 +390,13 @@ defmodule Polianka.Edge.Runtime.Launch do
   def child_home_path(base, s), do: Path.join([base, "sessions", "polianka", s["id"], "jcode", "home"])
 
   @doc false
-  def with_runs(st), do: for(s <- Map.values(st.sessions), do: Map.put(s, "run", run_of(st, s)))
+  def with_runs(st), do: for(s <- Map.values(rows(st)), do: Map.put(s, "run", run_of(st, s)))
 
   # Sessions the retired TS hand-over brought in keep their own home/run (flag adopted == true) on the manager;
   # their children live under that home. Rows written before the retirement still carry it.
   @doc false
   def legacy_home_layout(st, topic) do
-    Enum.find_value(st.sessions, fn {_, m} ->
+    Enum.find_value(rows(st), fn {_, m} ->
       if m["topic"] == topic && m["role"] in ["manager", "root"] && m["adopted"] == true && is_binary(m["home"]) &&
            is_binary(m["run"]) && m["status"] not in ["released", "stopped"], do: m
     end)
@@ -545,7 +545,7 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   @doc false
   def with_prompt_refresh(st, sid, %{"message" => msg} = r) when is_binary(msg) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
          dyn when is_binary(dyn) <- dyn_sections(st, s),
          false <- mget(st.mirror, {:dyn_sent, sid}) == dyn_sig(dyn) do
@@ -590,7 +590,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   # failed. A sandboxed check is refused with that reason, never a bare "unknown".
   @doc false
   def host_scope(st, o) do
-    case st.sessions[o] do
+    case row(st, o) do
       %{"cwd" => cwd} = s when is_binary(cwd) ->
         with {:ok, run, sbx} <- scope_sandbox(st, o, s),
              do: {:ok, %{sandbox: sbx, roots: scope_roots(run, sbx, cwd, s)}}

@@ -2,9 +2,9 @@ defmodule Polianka.Session.Boot do
   @moduledoc """
   Node boot: reattach live sessions in staggered batches (at most 5 every
   100 ms, so a restart with hundreds of sessions never stampedes jcode or the
-  disk), after a sweep of this edge's orphan daemons (`Jcode.Daemon.sweep/3`).
+  disk), after a sweep of this edge's orphan daemons (`Jcode.H.sweep/3`).
   """
-  alias Polianka.Jcode.Daemon
+  alias Polianka.Harness.H
 
   @batch 5
   @every_ms 100
@@ -16,7 +16,7 @@ defmodule Polianka.Session.Boot do
   Returns `%{started: [...], killed: [...]}`.
   """
   def reattach(specs, opts \\ []) do
-    killed = if opts[:root], do: Daemon.sweep(opts[:root], Enum.map(specs, & &1[:run]), edge: opts[:edge]), else: []
+    killed = if opts[:root], do: H.sweep(opts[:root], Enum.map(specs, & &1[:run]), edge: opts[:edge]), else: []
     start = opts[:start] || (&Polianka.Session.Supervisor.start/1)
     started = stagger(specs, start, opts[:batch] || @batch, opts[:every_ms] || @every_ms)
     %{started: started, killed: killed}

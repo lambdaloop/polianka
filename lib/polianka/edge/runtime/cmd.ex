@@ -38,6 +38,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Edge.Runtime.Sessions
   alias Polianka.Edge.Runtime.Stale
+  alias Polianka.Harness.H
   # a runtime call (or a caller's wait for one) slower than this is logged with its name and caller
   @slow_ms 1_000
   @live ~w(starting live)
@@ -52,11 +53,11 @@ defmodule Polianka.Edge.Runtime.Cmd do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(node when)))
     node = a["node"] || sid(c)
     cond do
-      not is_map(st.sessions[node]) -> {err("handoff: unknown session #{inspect(node)}"), st}
+      not is_map(row(st, node)) -> {err("handoff: unknown session #{inspect(node)}"), st}
       a["when"] not in ~w(now after_task never) -> {err("handoff: when must be now, after_task or never"), st}
       true ->
         st = Answers.handoff_step(st, node, &Handoff.decide(&1, a["when"]))
-        {ok(%{"session" => node, "handoff" => Handoff.get(st.sessions[node])["state"]}), st}
+        {ok(%{"session" => node, "handoff" => Handoff.get(row(st, node))["state"]}), st}
     end
   end
 
@@ -66,19 +67,19 @@ defmodule Polianka.Edge.Runtime.Cmd do
     node = a["node"] || sid(c)
     note = a["note"]
     cond do
-      not is_map(st.sessions[node]) -> {err("handoff_note: unknown session #{inspect(node)}"), st}
+      not is_map(row(st, node)) -> {err("handoff_note: unknown session #{inspect(node)}"), st}
       not is_binary(note) or not Handoff.valid_note?(note) ->
         {err("handoff_note: note is missing #{Enum.join(Handoff.missing(note), ", ")}"), st}
       true ->
         st = Answers.handoff_step(st, node, &Handoff.note(&1, note))
-        {ok(%{"session" => node, "handoff" => Handoff.get(st.sessions[node])["state"]}), st}
+        {ok(%{"session" => node, "handoff" => Handoff.get(row(st, node))["state"]}), st}
     end
   end
 
   @doc false
   def do_release("release", c, st) do
     sid = sid(c)
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("release: unknown session #{inspect(sid)}"), st}
       s ->
         run = s["run"] || Launch.default_run(st)
@@ -97,7 +98,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
     sid = c["session"]
     cond do
       not is_binary(sid) or sid == "" -> {err("spawn: session required"), st}
-      match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
+      match?(%{"status" => s} when s in @live, row(st, sid)) -> {ok(%{"session" => sid, "dup" => true}), st}
       true ->
         # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
         pick = blank_nil(c["thinking"]) || blank_nil(Models.spawn_effort_arg(c))
@@ -131,7 +132,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
     cond do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
       Sessions.message_starts?(st, sid(c), r, c) -> Sessions.start_for_message(st, sid(c), r, c, cid)
-      Sessions.starting_hold?(st.sessions[sid(c)], r) -> Sessions.hold_starting(st, r, c, cid)
+      Sessions.starting_hold?(row(st, sid(c)), r) -> Sessions.hold_starting(st, r, c, cid)
       true -> Sessions.send_live(st, r, c, cid)
     end
   end
@@ -170,7 +171,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   def do_complete_session(op, c, st) when op in ["complete_session", "kill"] do
     sid = sid(c)
     a = c["args"] || %{}
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("#{op}: unknown session #{inspect(sid)}"), st}
       %{"completing" => %{}} = s when op == "complete_session" ->
         {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "dup" => true}), st}
@@ -222,7 +223,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @doc false
   def do_resume("resume", c, st) do
     sid = sid(c)
-    Sessions.do_resume(sid, st.sessions[sid], st)
+    Sessions.do_resume(sid, row(st, sid), st)
   end
 
   # ---- pause / autonomy / delegate / presence (TS children.ts pause, root.ts cmdSetAutonomy, cmdPauseAll, cmdDelegate)
@@ -232,12 +233,12 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @doc false
   def do_pause("pause", c, st) do
     sid = sid(c) || get_in(c, ["args", "node"])
-    case Lifecycle.pause_check(st.sessions[sid], sid, @live) do
+    case Lifecycle.pause_check(row(st, sid), sid, @live) do
       {:error, msg} -> {err(msg), st}
       :dup -> {ok(%{"session" => sid, "status" => "paused", "dup" => true}), st}
       :ok ->
         st = Sessions.pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
-        Runtime.publish(st, st.sessions[sid], "control.applied", Lifecycle.control_applied(c, "pause", sid, [sid]))
+        Runtime.publish(st, row(st, sid), "control.applied", Lifecycle.control_applied(c, "pause", sid, [sid]))
         {ok(%{"session" => sid, "status" => "paused"}), st}
     end
   end
@@ -249,18 +250,18 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # the current jcode build (start_resume/4). Watches stay armed: only complete and kill end them.
   @doc false
   def do_close_topic("close_topic", c, st) do
-    topic = Lifecycle.topic(c, st.sessions, sid(c))
+    topic = Lifecycle.topic(c, rows(st), sid(c))
     now? = Lifecycle.flag?(c, "now")
 
     if is_binary(topic) and now? do
       # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed.
-      ids = Lifecycle.live_ids(st.sessions, topic, @live)
+      ids = Lifecycle.live_ids(rows(st), topic, @live)
       {st, shared} = Stale.close_now(st, ids)
-      left = Enum.reduce(ids, 0, fn id, n -> n + length(Polianka.Jcode.Daemon.procs(Launch.run_of(st, st.sessions[id]))) end)
+      left = Enum.reduce(ids, 0, fn id, n -> n + length(H.procs(Launch.run_of(st, row(st, id)))) end)
       {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
     else
       if is_binary(topic) do
-        ids = Lifecycle.live_ids(st.sessions, topic, @live)
+        ids = Lifecycle.live_ids(rows(st), topic, @live)
         st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
         {ok(%{"topic" => topic, "queued" => ids}), st}
       else
@@ -272,7 +273,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # credo:disable-for-next-line
   @doc false
   def do_pause_all("pause_all", c, st) do
-    topic = Lifecycle.topic(c, st.sessions, sid(c))
+    topic = Lifecycle.topic(c, rows(st), sid(c))
     resume? = Lifecycle.flag?(c, "resume")
     pa = get_in(st.autonomy, ["pause_all", topic || ""])
     cond do
@@ -284,7 +285,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
         Sessions.save_autonomy(st)
         {st, resumed} =
           Enum.reduce(pa["set"] || [], {st, []}, fn sid, {st, acc} ->
-            case st.sessions[sid] do
+            case row(st, sid) do
               %{"status" => "paused", "paused_by_pause_all" => true} = s ->
                 {_, st} = Sessions.do_resume(sid, Map.delete(s, "paused_by_pause_all"), Runtime.update(st, sid, %{"paused_by_pause_all" => false}))
                 {st, [sid | acc]}
@@ -293,7 +294,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
           end)
         {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
       true ->
-        set = Lifecycle.pause_all_set(st.sessions, topic, @live)
+        set = Lifecycle.pause_all_set(rows(st), topic, @live)
         prev = get_in(st.autonomy, ["topics", topic])
         st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
         st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
@@ -314,18 +315,20 @@ defmodule Polianka.Edge.Runtime.Cmd do
         st = Sessions.set_topic_autonomy(st, topic, lv, c, nil)
         Sessions.publish_topic_autonomy(st, topic)
         {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), Sessions.flush_topic(st, topic)}
-      {:session, node, lv} when is_map_key(st.sessions, node) -> Sessions.set_session_autonomy(st, c, node, lv)
-      {:session, node, _} -> {err("set_autonomy: unknown session #{inspect(node)}"), st}
+      {:session, node, lv} -> set_session_autonomy(st, c, node, lv, row(st, node))
     end
   end
+
+  defp set_session_autonomy(st, _c, node, _lv, nil), do: {err("set_autonomy: unknown session #{inspect(node)}"), st}
+  defp set_session_autonomy(st, c, node, lv, _row), do: Sessions.set_session_autonomy(st, c, node, lv)
 
   # Lili's task for the topic manager (web "Ask manager"): a polianka delegate message that starts a turn
   @doc false
   def do_delegate("delegate", c, st) do
     a = c["args"] || %{}
     task = String.trim(to_string(a["task"] || c["task"] || ""))
-    topic = c["topic"] || get_in(st.sessions, [sid(c) || "", "topic"])
-    mgr = Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+    topic = c["topic"] || get_in(row(st, sid(c) || ""), ["topic"])
+    mgr = Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
     mode = blank_nil(a["mode"]) || "research"
     name = blank_nil(a["name"])
     cond do
@@ -370,7 +373,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
     # X7: root.ts onPresenceFlip emits presence.changed (hub presence reducer, topic head pill)
     state = if forced, do: a["state"], else: "present"
-    node = Enum.find(Map.values(st.sessions), &(&1["topic"] == tid and &1["role"] in ["manager", "root"])) || %{"id" => nil, "topic" => tid}
+    node = Enum.find(Map.values(rows(st)), &(&1["topic"] == tid and &1["role"] in ["manager", "root"])) || %{"id" => nil, "topic" => tid}
     cause = if forced, do: "forced", else: "auto"
     Runtime.publish(st, node, "presence.changed", %{"node" => nil, "state" => state, "cause" => cause, "via" => c["via"] || "web", "forced" => forced,
       "why" => %{"by" => "rule", "rule" => "presence:#{cause}", "summary" => "#{state} (#{cause})", "evidence" => []}})
@@ -384,7 +387,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
     acc = a["access"] || c["access"]
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("set_access: unknown session #{inspect(sid)}"), st}
       %{"role" => r} when r in ["manager", "root"] -> {err("set_access: the manager's access is fixed (read-only)"), st}
       _ when not is_map(acc) -> {err("set_access: access must be an Access object"), st}
@@ -405,7 +408,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
     sid = a["node"] || sid(c)
     entry = a["entry"]
     note = a["note"] || "added by polianka"
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("auto_add: unknown session #{inspect(sid)}"), st}
       %{"role" => r} when r in ["manager", "root"] -> {ok(%{"text" => nil}), st}
       s ->
@@ -467,7 +470,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
         {st, out} =
           Enum.reduce(rows, {st, []}, fn row, {acc_st, acc} ->
             sid = row["session"]
-            s = acc_st.sessions[sid]
+            s = row(acc_st, sid)
 
             cond do
               row["state"] != "stale" -> {acc_st, [row | acc]}
@@ -491,7 +494,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   @doc false
   def do_topic_settings("topic_settings", c, st) do
-    topic = c["topic"] || get_in(c, ["args", "topic"]) || (st.sessions[sid(c)] || %{})["topic"]
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || (row(st, sid(c)) || %{})["topic"]
     patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
     case AccessEnvelope.check(topic, patch, @topic_keys) do
       {:error, msg} -> {err("topic_settings: " <> msg), st}
@@ -513,7 +516,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   def do_set_mode("set_mode", c, st) do
     sid = sid(c)
     mode = get_in(c, ["args", "mode"]) || c["mode"]
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("set_mode: unknown session #{inspect(sid)}"), st}
       _ when not is_binary(mode) or mode == "" -> {err("set_mode: mode required"), st}
       s ->
@@ -531,7 +534,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   def do_ledger("ledger", c, st) do
     a = c["args"] || %{}
     e = a["entry"] || %{}
-    topic = c["topic"] || a["topic"] || (st.sessions[sid(c)] || %{})["topic"]
+    topic = c["topic"] || a["topic"] || (row(st, sid(c)) || %{})["topic"]
     by = reject_nil(%{"kind" => c["actor"] || "human", "via" => c["via"], "node" => c["node"]})
     ts = System.os_time(:millisecond)
     payload =
@@ -576,7 +579,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
     a = c["args"] || %{}
     text = a["text"] || c["text"]
     text = if is_binary(text) and String.trim(text) != "", do: text
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> {err("reopen_session: unknown session #{inspect(sid)}"), st}
       %{"status" => s0} = s when s0 in @live ->
         # still running yet ✔ in the core: record the reopen so the core clears complete
@@ -588,8 +591,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
         Runtime.publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
         st = Notes.session_delta(st, s, "↺ #{s["name"] || sid} reopened")
         # a stop still running off the runtime: the message goes out with the resume (stop_done/2)
-        stopping = st.sessions[sid]["stopping"] == true
-        {r, st} = Sessions.do_resume(sid, st.sessions[sid], st, if(stopping, do: List.wrap(text), else: []))
+        stopping = row(st, sid)["stopping"] == true
+        {r, st} = Sessions.do_resume(sid, row(st, sid), st, if(stopping, do: List.wrap(text), else: []))
         if text != nil and not stopping do
           m = Runtime.mod(st)
           deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
@@ -605,7 +608,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @doc false
   def do_request_review("request_review", c, st) do
     a = c["args"] || %{}
-    topic = c["topic"] || a["topic"] || get_in(st.sessions, [sid(c), "topic"])
+    topic = c["topic"] || a["topic"] || get_in(row(st, sid(c)), ["topic"])
     rows = Roots.results_of(st, topic)
     res = Review.find_result(rows, c)
     root = Roots.topic_root(st, topic)
@@ -613,7 +616,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
       not is_binary(topic) -> {err("request_review: topic required"), st}
       res == nil -> {err("unknown_result"), st}
       true ->
-        prod = st.sessions[res["node"]] || root || %{}
+        prod = row(st, res["node"]) || root || %{}
         ctx = Review.context(a, res, prod, st.o[:review_models] || [], Roots.series_of(rows, res))
         case Polianka.Review.Reviewer.request(res, ctx) do
           {:error, e} -> {err(e), st}
@@ -638,7 +641,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # B28 (TS actions.ts watch_ctl): Lili clears a tripped/hard-stopped watch guard or forces a check from the web
   @doc false
   def do_watch_ctl("watch_ctl", c, st) do
-    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c), "topic"])
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(row(st, sid(c)), ["topic"])
     case is_binary(topic) && Hosts.watches(topic) do
       hub when hub not in [nil, false] ->
         case Polianka.Watches.ctl(hub, c["args"] || %{}, %{"kind" => "human", "via" => c["via"] || "web"}) do
@@ -654,9 +657,9 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @doc false
   def do_edit_doc(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"] do
     sid = Docs.session_id(c, sid(c))
-    s = st.sessions[sid]
+    s = row(st, sid)
     topic = Docs.topic(c, s)
-    root_cwd = Docs.root_cwd(st.sessions, topic)
+    root_cwd = Docs.root_cwd(rows(st), topic)
     m = Runtime.mod(st)
     ctx = %{
       session: s, repo: Docs.repo(st.o, root_cwd, s),
@@ -682,7 +685,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   def do_studio_undo("studio_undo", c, st) do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"cwd" => cwd} = s when is_binary(cwd) ->
         cond do
           not Sessions.studio?(s) -> {err("refused: not a studio session"), st}

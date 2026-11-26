@@ -10,6 +10,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Router
@@ -41,7 +42,7 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   @doc false
   def manager_of(st, topic),
-    do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"]))
+    do: Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"]))
 
   # one look per tick at each Elixir-hosted topic's manager: no Session process (supervisor gave up,
   # node restart without adopt) or a session parked :errored counts as dead
@@ -52,7 +53,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def root_watch(st) do
     m = Runtime.mod(st)
-    targets = Tick.targets(st.sessions, @live)
+    targets = Tick.targets(rows(st), @live)
     t = System.monotonic_time(:millisecond)
     # a probe task that died without answering must not block the watch for good: after 30 s look again
     if targets == [] or not Tick.due?(st[:root_probing], t, 30_000) do
@@ -69,7 +70,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def apply_root_looks(st, looks) do
     now = System.monotonic_time(:millisecond)
-    for {id, look} <- looks, s = st.sessions[id], s["status"] in @live, is_binary(s["topic"]), reduce: Map.put(st, :root_probing, nil) do
+    for {id, look} <- looks, s = row(st, id), s["status"] in @live, is_binary(s["topic"]), reduce: Map.put(st, :root_probing, nil) do
       st ->
         case Tick.classify(look) do
           :errored -> st |> unslow(s) |> unhealthy(s) |> root_down(s, now) |> Stale.auto_relaunch(s, now, "errored")
@@ -215,7 +216,7 @@ defmodule Polianka.Edge.Runtime.Roots do
         {:ok, pid} when is_pid(pid) ->
           Process.link(pid)
           st = %{st | roots: Map.put(st.roots, topic, pid)}
-          if s = st.sessions[sid], do: ensure_hosts(st, s), else: st
+          if s = row(st, sid), do: ensure_hosts(st, s), else: st
 
         e ->
           Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}")
@@ -312,7 +313,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
 
   @doc false
-  def topic_root(st, topic), do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+  def topic_root(st, topic), do: Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
 
   @doc false
   def results_of(st, topic) do
@@ -334,7 +335,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   # G45/C28 (TS resultsrt.ts onChildSettled): a reviewer's turn ended; read its report and apply Review.Reviewer's plan
   @doc false
   def review_settled(st, sid, outcome) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"review" => %{}} = s ->
         # the report is read from the checkout (NFS), off the runtime
         job = fn -> read_report(host_repo(st, s) || "", s["name"] || sid) end
@@ -357,7 +358,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def review_report(st, sid, outcome, res) do
     rep = if is_map(res), do: res
-    with %{"review" => %{} = info} = s <- st.sessions[sid] do
+    with %{"review" => %{} = info} = s <- row(st, sid) do
       rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || Effort.planned(s["model"])}
 
       case Reviewer.settled(info, rec, outcome, rep, RootText.iso(System.os_time(:millisecond))) do
@@ -665,7 +666,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   end
 
   @doc false
-  def live?(st, sid), do: match?(%{"status" => s} when s in @live, st.sessions[sid])
+  def live?(st, sid), do: match?(%{"status" => s} when s in @live, row(st, sid))
 
   @doc false
   def reg_sid(sid) do

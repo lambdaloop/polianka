@@ -1,111 +1,123 @@
 defmodule Polianka.Edge.SessionTable do
   @moduledoc """
-  Single writer of session rows (step 10, flag `:session_table`): public ETS `:edge_sessions` (`{sid, row}`,
-  read_concurrency) and, when started with `:db`, runtime.db rows `s:<sid>` plus `session_index` in a debounced
-  batch. In the shadow phase the runtime keeps its own `st.sessions`, mirrors every put here with `shadow_put/1`
-  and `parity/1` lists the rows that differ. Readers use `get/1` and `all/0` and never call the process.
+  Single writer of session rows (step 10). One process per runtime owns a public ETS table (`{sid, row}`,
+  read_concurrency) and the persisted rows in runtime.db (kv `s:<sid>` plus `session_index`, written in a debounced
+  batch). Readers use `get/2`, `all/1` and `sessions/2` straight on the table and never call the process;
+  `put/2` returns once the ETS row is visible, so a caller-side fast lane never reads a row the writer has not seen.
   """
   use GenServer, restart: :temporary
   require Logger
   alias Polianka.EdgeStore
 
-  @table :edge_sessions
   @flush_ms 500
   @vsn 1
 
-  def table, do: @table
+  @doc "Table name for the runtime process `pid`."
+  # credo:disable-for-next-line
+  def table_for(pid) when is_pid(pid), do: :"edge sessions #{inspect(pid)}"
 
-  def get(sid) do
-    case safe_lookup(sid) do
-      [{_, r}] -> r
+  @doc "Table of a named or pid runtime, nil when it is not running."
+  def table_of(server) when is_pid(server), do: table_for(server)
+  def table_of(server) when is_atom(server) and not is_nil(server) do
+    case Process.whereis(server) do
+      pid when is_pid(pid) -> table_for(pid)
       _ -> nil
     end
   end
-  def all, do: if(:ets.whereis(@table) == :undefined, do: %{}, else: Map.new(:ets.tab2list(@table)))
-  def sessions(topic), do: for({_, %{"topic" => ^topic} = r} <- :ets.tab2list(@table), into: %{}, do: {r["id"], r})
+  def table_of(_), do: nil
 
-  defp safe_lookup(sid), do: if(:ets.whereis(@table) == :undefined, do: [], else: :ets.lookup(@table, sid))
-
-  @doc "Mirror one runtime put while the flag is on (the flag is read from the `_edge` flag topic)."
-  def shadow_put(row) do
-    if Polianka.Flags.on?("_edge", :session_table), do: put(row), else: :off
+  def get(nil, _sid), do: nil
+  def get(tab, sid) do
+    case :ets.lookup(tab, sid) do
+      [{_, r}] -> r
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
   end
+
+  def all(nil), do: %{}
+  def all(tab) do
+    Map.new(:ets.tab2list(tab))
+  rescue
+    ArgumentError -> %{}
+  end
+
+  def sessions(tab, topic), do: for({_, %{"topic" => ^topic} = r} <- :ets.tab2list(tab), into: %{}, do: {r["id"], r})
 
   @doc "Write a row; returns `:ok` after the ETS row is visible."
-  def put(row, name \\ __MODULE__) do
-    case ensure(name) do
-      {:ok, pid} -> GenServer.call(pid, {:put, row}, 5_000)
-      err -> err
+  def put(pid, row), do: GenServer.call(pid, {:put, row}, 5_000)
+
+  @doc "Replace row `sid` by `fun.(row)` (no-op when it does not exist). The caller is the only writer, so read-modify-write is safe."
+  def update(pid, tab, sid, fun) do
+    case get(tab, sid) do
+      nil -> :ok
+      row -> put(pid, fun.(row))
     end
-  catch
-    :exit, e -> {:error, {:exit, e}}
   end
 
-  @doc "Rows where `sessions` (the runtime map) and the table differ."
-  def parity(sessions) do
-    diffs = for {sid, s} <- sessions, get(sid) != s, do: %{"id" => sid, "why" => if(get(sid) == nil, do: "missing", else: "differs")}
-    extra = for {sid, _} <- all(), not Map.has_key?(sessions, sid), do: %{"id" => sid, "why" => "extra"}
-    %{checked: map_size(sessions), diffs: diffs ++ extra}
-  end
+  @doc "Persist pending rows now."
+  def flush(pid), do: GenServer.call(pid, :flush, 15_000)
 
-  @doc "Load rows persisted in `db` (index + rows), same layout as the runtime's."
+  @doc "Load rows persisted in `db`: `{rows, legacy?}` (legacy = the pre-index single blob)."
   def load(db) do
     case EdgeStore.kv_get(db, "session_index") do
-      ids when is_list(ids) -> for id <- ids, is_map(r = EdgeStore.kv_get(db, "s:" <> id)), into: %{}, do: {id, r}
-      _ -> %{}
+      ids when is_list(ids) ->
+        {for(id <- ids, is_map(r = EdgeStore.kv_get(db, "s:" <> id)), into: %{}, do: {id, r}), false}
+
+      _ -> {EdgeStore.kv_get(db, "sessions") || %{}, true}
     end
   end
 
-  defp ensure(name) do
-    case Process.whereis(name) do
-      pid when is_pid(pid) -> {:ok, pid}
-      nil ->
-        case DynamicSupervisor.start_child(Polianka.Edge.Topics, {__MODULE__, name: name}) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
-          other -> {:error, other}
-        end
-    end
-  end
-
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @impl true
   def init(opts) do
-    if :ets.whereis(@table) == :undefined, do: :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+    tab = Keyword.fetch!(opts, :table)
+    :ets.new(tab, [:named_table, :public, :set, read_concurrency: true])
     db = opts[:db]
-    rows = if db, do: load(db), else: %{}
-    Enum.each(rows, fn {sid, r} -> :ets.insert(@table, {sid, r}) end)
-    {:ok, %{db: db, dirty: MapSet.new(), index?: false, ref: nil}}
+    {rows, legacy?} =
+      cond do
+        is_map(opts[:rows]) -> {opts[:rows], true}
+        db -> load(db)
+        true -> {%{}, false}
+      end
+
+    Enum.each(rows, fn {sid, r} -> :ets.insert(tab, {sid, r}) end)
+    st = %{tab: tab, db: db, dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()), index?: legacy?, ref: nil}
+    {:ok, if(legacy?, do: arm(st), else: st)}
   end
 
   @impl true
   def handle_call({:put, %{"id" => sid} = row}, _from, st) do
-    new? = :ets.insert_new(@table, {sid, row})
-    unless new?, do: :ets.insert(@table, {sid, row})
+    new? = :ets.insert_new(st.tab, {sid, row})
+    unless new?, do: :ets.insert(st.tab, {sid, row})
     {:reply, :ok, arm(%{st | dirty: MapSet.put(st.dirty, sid), index?: st.index? or new?})}
   end
 
-  def handle_call(:flush, _from, st), do: {:reply, :ok, flush(st)}
+  def handle_call(:flush, _from, st), do: {:reply, :ok, flush_now(st)}
 
   @impl true
-  def handle_info(:flush, st), do: {:noreply, flush(%{st | ref: nil})}
+  def handle_info(:flush, st), do: {:noreply, flush_now(%{st | ref: nil})}
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def terminate(_, st), do: flush(st)
+  def terminate(_, st), do: flush_now(st)
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, st}
 
   defp arm(%{db: nil} = st), do: st
   defp arm(%{ref: nil} = st), do: %{st | ref: Process.send_after(self(), :flush, @flush_ms)}
   defp arm(st), do: st
 
-  defp flush(%{db: nil} = st), do: st
-  defp flush(%{dirty: d, index?: i} = st) do
+  defp flush_now(%{db: nil} = st), do: st
+  defp flush_now(%{dirty: d, index?: i} = st) do
     if MapSet.size(d) == 0 and not i do
       st
     else
-      rows = for sid <- d, [{_, r}] <- [:ets.lookup(@table, sid)], do: {"s:" <> sid, r}
-      pairs = if i, do: [{"session_index", Enum.map(:ets.tab2list(@table), &elem(&1, 0))} | rows], else: rows
+      rows = for sid <- d, [{_, r}] <- [:ets.lookup(st.tab, sid)], do: {"s:" <> sid, r}
+      pairs = if i, do: [{"session_index", Enum.map(:ets.tab2list(st.tab), &elem(&1, 0))} | rows], else: rows
 
       case EdgeStore.kv_put_many(st.db, pairs) do
         :ok -> %{st | dirty: MapSet.new(), index?: false}

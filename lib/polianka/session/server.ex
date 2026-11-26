@@ -7,7 +7,7 @@ defmodule Polianka.Session.Server do
             \\________________________________/-> errored
 
   * `connecting`: a task under `Polianka.Tasks` ensures the private jcode
-    daemon and runs `Jcode.Conn.handshake/1` under a deadline; the socket is
+    daemon and runs `H.handshake/1` under a deadline; the socket is
     handed to the sibling `Conn` process. The Server never blocks on the
     daemon, so `info/1` and `send_message/2` answer while it connects.
   * `idle` / `working`: one turn at a time. Messages sent while working are
@@ -38,8 +38,8 @@ defmodule Polianka.Session.Server do
   alias Polianka.Boundary.JcodeFrame
   alias Polianka.{Fs, Guard, Metrics}
   alias Polianka.Session.Budget
-  alias Polianka.Jcode.{Conn, Daemon}
-
+  alias Polianka.Harness.H, as: Conn
+  alias Polianka.Harness.H
   @vsn 6
   @connect_ms 120_000
   # H16: hub command ids already taken (a retried delivery is acked, not sent again); persisted
@@ -346,7 +346,7 @@ defmodule Polianka.Session.Server do
     d = %{d | task: nil}
     case result do
       {:ok, sock, info, how} ->
-        :ok = Conn.adopt(d.conn, sock, info, self())
+        :ok = H.adopt(d.conn, sock, info, self())
         connected(d, info, how)
       {:error, {:daemon, why}} ->
         n = d.daemon_fails + 1
@@ -495,7 +495,7 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, {:answer, text}, :waiting_ask, %{ask: cid} = d) do
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: text})
+    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: text})
     {:next_state, :working, %{d | ask: nil}, [{:reply, from, :ok}]}
   end
 
@@ -596,7 +596,7 @@ defmodule Polianka.Session.Server do
             Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: wire_text(m), urgent: true} |> with_images(m))
             user_event(acc, m)
           end)
-        Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
+        H.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
         d = d |> Map.put(:send_now_at, now()) |> queue_update()
         {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
     end
@@ -615,7 +615,7 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:request, body}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
     # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); jcode never sees it
     {by, body} = Map.pop(body, :stopped_by)
-    Conn.cast(d.conn, Map.put(body, :session_id, d.jsid))
+    H.cast(d.conn, Map.put(body, :session_id, d.jsid))
     d = if by, do: Map.put(d, :stop_by, by), else: d
     # J10/B27 (TS noteStop): what is queued when Lili stops the turn waits for her; what she sends
     # after the Stop goes out when the turn ends
@@ -631,7 +631,7 @@ defmodule Polianka.Session.Server do
   # synchronous request (call/3): pending replies live outside the struct (hot loads keep working)
   def handle_event({:call, {pid, _} = from}, {:jcall, body, ref}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
     body = if Map.has_key?(body, :session_id), do: Map.reject(body, fn {k, v} -> k == :session_id and v == nil end), else: Map.put(body, :session_id, d.jsid)
-    case Conn.request(d.conn, body) do
+    case H.request(d.conn, body) do
       {:ok, rid} -> {:keep_state, Map.put(d, :jcalls, Map.put(Map.get(d, :jcalls, %{}), rid, {pid, ref})), [{:reply, from, :ok}]}
       {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
     end
@@ -678,7 +678,7 @@ defmodule Polianka.Session.Server do
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
                        next_attempt_at: Map.get(d, :next_attempt_at), errored_attempts: Map.get(d, :errored_attempts, 0),
                        inflight: length(Map.get(d, :inflight, [])),
-                       background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run), busy: busy_why(st, d)})
+                       background: Enum.to_list(d.bg), daemon_bin: H.launched_binary_id(d.run), busy: busy_why(st, d)})
         |> Map.merge(usage_info(Map.get(d, :turn)))
         |> Map.put(:context, context_usage(Map.get(d, :turn)))
         |> Map.put(:steering, length(Map.get(d, :steers, [])))
@@ -803,7 +803,7 @@ defmodule Polianka.Session.Server do
   @impl true
   def terminate(reason, st, d) do
     # the connect task is async_nolink: without this a stopped server leaves it running, still
-    # holding the Daemon.ensure lock/lease the next server for this session waits on
+    # holding the H.ensure lock/lease the next server for this session waits on
     case d do
       %{task: %Task{pid: pid}} when is_pid(pid) -> (try do Task.Supervisor.terminate_child(Polianka.Tasks, pid) catch :exit, _ -> :ok end)
       _ -> :ok
@@ -851,10 +851,10 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ connect task
 
   defp connect_args(d) do
-    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
+    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: H.binary(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
       owner_token: owner_token(d.home), sandbox: d.sandbox,
-      # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
+      # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (H.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
   end
 
@@ -877,15 +877,15 @@ defmodule Polianka.Session.Server do
 
   @doc false
   def connect(a, conn, owner) do
-    case if(sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: Daemon.ensure(Map.to_list(a))) do
+    case if(sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: H.ensure(Map.to_list(a))) do
       {:ok, how} ->
         # the daemon is up: the handshake gets its own full window, not what the launch left over
         if is_pid(owner), do: send(owner, {:connect_step, :daemon})
         deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
-        opts = [socket: Daemon.paths(a.run).api, deadline: deadline, jsid: a.jsid, cwd: a.cwd,
+        opts = [socket: H.api_socket(a.run), deadline: deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
                 prev_tools: read_tools(a.home, a.id)]
-        with {:ok, sock, info} <- Conn.handshake(opts),
+        with {:ok, sock, info} <- H.handshake(opts),
              :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
           :ok = :gen_tcp.controlling_process(sock, pid)
@@ -903,19 +903,19 @@ defmodule Polianka.Session.Server do
   # the pair is not restarted and the budget is not charged; `connecting`
   # launches the new binary and reattaches by jsid with the same tools.
   defp maybe_swap(d, actions) do
-    bin = Daemon.configured_bin(d.jcode_bin)
+    bin = H.binary(d.jcode_bin)
     # cheap checks first: the /proc scan (child_procs) and the swarm file read only run for a daemon
     # that is already known to be stale, not on every 5 s tick of every idle session
     quiet = fn ->
       MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
-        not live_swarm?(d) and Daemon.child_procs(d.run) == []
+        not live_swarm?(d) and H.child_procs(d.run) == []
     end
     # a kernel, background job or server the session started still runs in this daemon: keep it
-    if d.jsid != nil and Daemon.stale_bin?(d.run, bin) and quiet.() do
+    if d.jsid != nil and H.stale_binary?(d.run, bin) and quiet.() do
       Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
-      Metrics.event(d.id, :binary_swap, %{bin: bin, from: Daemon.launched_bin_id(d.run), to: Daemon.bin_id(bin)})
-      :ok = Conn.detach(d.conn)
-      Daemon.reap(d.run)
+      Metrics.event(d.id, :binary_swap, %{bin: bin, from: H.launched_binary_id(d.run), to: H.binary_id(bin)})
+      :ok = H.detach(d.conn)
+      H.reap(d.run)
       write_state(d, :idle)
       {:next_state, :connecting, %{d | swaps: d.swaps + 1}, [{{:timeout, :bin_check}, :cancel}]}
     else
@@ -1003,7 +1003,7 @@ defmodule Polianka.Session.Server do
   # jcode's model list, asked on this session's own link: its cached catalog answers during a turn
   @doc false
   def catalog_rows(id) do
-    case Polianka.Jcode.Catalog.live(fn body -> call(id, body, 3_000) end) do
+    case H.live(fn body -> call(id, body, 3_000) end) do
       [_ | _] = rows -> {:ok, rows}
       _ -> {:error, "jcode did not list its models"}
     end
@@ -1042,8 +1042,8 @@ defmodule Polianka.Session.Server do
 
   defp custom_reply(d, cid, result) do
     case custom_output(result) do
-      {out, nil} -> Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out})
-      {out, err} -> Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out, error: err})
+      {out, nil} -> H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out})
+      {out, err} -> H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out, error: err})
     end
   end
 
@@ -1095,7 +1095,7 @@ defmodule Polianka.Session.Server do
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
     d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
-    d = if how in [:launched, :respec], do: lost_notice(d, Daemon.take_lost_note(d.run)), else: d
+    d = if how in [:launched, :respec], do: lost_notice(d, H.take_lost_note(d.run)), else: d
     # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
     d = case reconcile_event(d, saved, how) do
       nil -> d
@@ -1179,7 +1179,7 @@ defmodule Polianka.Session.Server do
     if Map.get(d, :saved_jsid) == d.jsid or d.jsid == nil or Map.has_key?(d, :save_req) do
       d
     else
-      case Conn.request(d.conn, %{req: "set_session_saved", session_id: d.jsid, saved: true, label: d.id}) do
+      case H.request(d.conn, %{req: "set_session_saved", session_id: d.jsid, saved: true, label: d.id}) do
         {:ok, rid} -> d |> Map.put(:save_req, rid) |> Map.delete(:save_pending)
         _ -> Map.put(d, :save_pending, true)
       end
@@ -1264,7 +1264,7 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, _st, %{on_hold: true} = d) when name not in @ask_tools do
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: @hold_tool})
+    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: @hold_tool})
     {:keep_state, d}
   end
 
@@ -1480,7 +1480,7 @@ defmodule Polianka.Session.Server do
   # a tool_call too big to read: jcode waits for its result, so answer it with an error
   defp frame(%{"ev" => "frame_dropped", "orig_ev" => "tool_call", "call_id" => cid} = ev, _st, d) when is_binary(cid) do
     Logger.warning("session #{d.id}: tool_call #{cid} over the frame cap (#{ev["bytes"]} bytes) answered with an error")
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "",
+    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "",
       error: "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"})
     {:keep_state, d}
   end
@@ -1597,7 +1597,7 @@ defmodule Polianka.Session.Server do
     case Map.get(d, :steers, []) do
       [] -> d
       st ->
-        Conn.cast(d.conn, %{req: "cancel_soft_interrupts", session_id: d.jsid, client_ids: Enum.map(st, &elem(&1, 0))})
+        H.cast(d.conn, %{req: "cancel_soft_interrupts", session_id: d.jsid, client_ids: Enum.map(st, &elem(&1, 0))})
         q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(m, q) end)
         queue_update(%{Map.put(d, :steers, []) | follow_ups: q})
     end
@@ -1793,7 +1793,7 @@ defmodule Polianka.Session.Server do
       _ ->
         # only a recent tail of the stored record: a full get_history can pass the 16 MB frame cap
         req = %{req: "peek_session", session_id: d.jsid, limit: recover_limit(length(Map.get(d, :inflight, [])))}
-        case (try do Conn.request(d.conn, req) catch :exit, e -> {:error, e} end) do
+        case (try do H.request(d.conn, req) catch :exit, e -> {:error, e} end) do
           {:ok, id} -> Map.put(d, :recover_req, id)
           # no history to check: deliver again (at least once beats losing her message)
           _ -> requeue_inputs(d, [], :no_history)
@@ -1887,7 +1887,7 @@ defmodule Polianka.Session.Server do
     checked = saved["adopt_checked"] == true or Map.get(d, :adopt_checked) == true
     d = Map.put(d, :adopt_checked, checked)
     if d.adopted and not checked and d.conn != nil and is_binary(d.jsid) do
-      case Conn.request(d.conn, %{req: "peek_session", session_id: d.jsid, limit: 20}) do
+      case H.request(d.conn, %{req: "peek_session", session_id: d.jsid, limit: 20}) do
         {:ok, id} -> Map.put(d, :adopt_req, id)
         _ -> d
       end
@@ -1914,7 +1914,7 @@ defmodule Polianka.Session.Server do
     if hist_too_big?(d) do
       d
     else
-      case Conn.request(c, %{req: "get_history", session_id: j}) do
+      case H.request(c, %{req: "get_history", session_id: j}) do
         {:ok, id} ->
           Process.send_after(self(), {:hist_timeout, id}, hist_timeout_ms())
           Map.put(d, :hist_req, id)
@@ -1937,7 +1937,7 @@ defmodule Polianka.Session.Server do
   defp hist_timeout_ms, do: Polianka.Config.get(:session_history_timeout_ms)
 
   defp safe_request(conn, req) do
-    Conn.request(conn, req)
+    H.request(conn, req)
   catch
     :exit, why -> {:error, why}
   end
@@ -2231,7 +2231,7 @@ defmodule Polianka.Session.Server do
   # working; a turn end carries its summary as "turn" (EdgeLink.Native emits turn.ended from it)
   alias Polianka.EdgeLink.Native.Turn
   @turn_ends ~w(turn_done turn_failed turn_stopped)
-  # R15: frames of a compaction we asked for (Conn.cast "compact" at turn_done) are not a turn: a
+  # R15: frames of a compaction we asked for (H.cast "compact" at turn_done) are not a turn: a
   # failed compaction (e.g. the backend's summary request over the model's limit) is logged and
   # noted, never reported as "turn failed"; the next prompt ends the window
   defp turn_track(d, %{"ev" => kind} = ev) when kind != "user" and is_map_key(d, :compacting) do
@@ -2392,7 +2392,7 @@ defmodule Polianka.Session.Server do
   end
 
   defp unknown_tool(d, cid, name) do
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
+    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
     {:keep_state, d}
   end
 
@@ -2442,7 +2442,7 @@ defmodule Polianka.Session.Server do
       :allow -> %{allow: true}
       {:block, why} -> %{allow: false, reason: why}
     end
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: JSON.encode!(out)})
+    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: JSON.encode!(out)})
     us = System.monotonic_time(:microsecond) - t0
     Metrics.gate(d.id, kind, us)
     {dec, why} = case decision do :allow -> {"allow", nil}; {:block, r} -> {"block", r} end
@@ -2646,7 +2646,7 @@ defmodule Polianka.Session.Server do
   defp permanent_cause(%{why: {:attach_failed, _}}), do: "attach_failed"
   defp permanent_cause(%{why: {:no_tool_gate, _}}), do: "no_tool_gate"
   defp permanent_cause(d) do
-    bin = Daemon.configured_bin(d.jcode_bin)
+    bin = H.binary(d.jcode_bin)
     cond do
       sandbox_refused?(d.role, d.sandbox) -> "sandbox_required"
       not is_binary(bin) or not executable?(bin) -> "missing_binary"
@@ -2683,7 +2683,7 @@ defmodule Polianka.Session.Server do
   # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
   @doc false
   def call_key(d, cid) do
-    epoch = Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
+    epoch = Map.get(d, :daemon_epoch) || H.epoch(Map.get(d, :run)) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
 
@@ -2761,7 +2761,7 @@ defmodule Polianka.Session.Server do
   # One line, folded into a queued resume note when there is one, else queued on its own.
   @doc false
   def lost_notice(d, note) do
-    case Daemon.lost_text(note) do
+    case H.lost_text(note) do
       nil -> d
       line ->
         Logger.info("session #{d.id}: #{line}")

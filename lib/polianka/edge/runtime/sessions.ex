@@ -10,6 +10,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Edge.Commands.Autonomy
@@ -48,9 +49,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def set_session_autonomy(st, c, node, lv) do
-    s = st.sessions[node]
+    s = row(st, node)
     st = Runtime.update(st, node, %{"autonomy" => lv})
-    eff = effective_autonomy(st, st.sessions[node])
+    eff = effective_autonomy(st, row(st, node))
     Mirror.safe_held(node, eff == "hold")
     for {t, p} <- Autonomy.session_events(c, node, s["autonomy"], lv, eff), do: Runtime.publish(st, s, t, p)
     {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
@@ -58,7 +59,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def publish_topic_autonomy(st, topic) do
-    for s <- Map.values(st.sessions), s["topic"] == topic do
+    for s <- Map.values(rows(st)), s["topic"] == topic do
       eff = effective_autonomy(st, s)
       Mirror.safe_held(s["id"], eff == "hold")
       Runtime.publish(st, s, "session.status", %{"autonomy_effective" => eff})
@@ -78,7 +79,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def set_access(st, sid, s, acc, widened?, c) do
     acc = keep_cwd(acc, s["access"])
     ch = AccessApply.change(Map.put(s, "id", sid), acc, live: s["status"] in @live, widened: widened?,
-           actor: c["actor"], via: c["via"], added_before: (st.sessions[sid] || %{})["access_added"] || [])
+           actor: c["actor"], via: c["via"], added_before: (row(st, sid) || %{})["access_added"] || [])
     st = Runtime.update(st, sid, ch.fields)
     Runtime.publish(st, s, "session.access_changed", ch.event)
     st = case ch.action do {:relaunch_when_idle, ^sid} -> restart_when_idle(st, sid); :next_start -> st end
@@ -128,9 +129,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def do_resume(sid, s0, st, extra \\ []) do
-    if st.sessions[sid]["stopping"] == true do
+    if row(st, sid)["stopping"] == true do
       # its stop still runs off the runtime (finalize_stop): resume once stop_done/2 says it is done
-      held = st.sessions[sid]["resume_pending"] || []
+      held = row(st, sid)["resume_pending"] || []
       {ok(%{"session" => sid, "pending" => true}), Runtime.update(st, sid, %{"resume_pending" => held ++ extra})}
     else
       start_resume(sid, s0, st, extra)
@@ -165,7 +166,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
         end)
         st = Runtime.update(st, sid, %{"status" => "live"})
         Runtime.publish(st, s, "session.resumed", %{"reason" => "resumed"})
-        Roots.attached(st, st.sessions[sid])
+        Roots.attached(st, row(st, sid))
         # a reopened or restarted manager brings its topic's children onto the current jcode build
         st = if s["role"] in ["manager", "root"], do: st |> Stale.resume_closed(s["topic"]) |> Stale.queue_topic_stale(s["topic"]), else: st
         {ok(%{"session" => sid}), st}
@@ -189,7 +190,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def hold_starting(st, r, c, cid) do
     note_human(st, sid(c), r, c)
     {rn, st1} = Notes.with_notes(st, sid(c), r)
-    s0 = st1.sessions[sid(c)]
+    s0 = row(st1, sid(c))
     rt = self()
     # the command waits in the session's queue (ordered with every later message) until the launch is over
     send_live = fn s -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end
@@ -222,7 +223,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     # only a hint for the sender: never wait long on a busy session server inside the runtime call
     case Answers.quick_info(m, sid) do
       %{busy: why} when is_binary(why) ->
-        name = get_in(st.sessions, [sid, "name"]) || sid
+        name = get_in(row(st, sid), ["name"]) || sid
         Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
       _ -> reply
     end
@@ -230,14 +231,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def message_starts?(st, sid, r, c) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
       ((s["status"] in ["failed", "paused"] and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
   end
 
   @doc false
   def start_for_message(st, sid, r, c, cid) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     detail = cond do
       s["status"] == "failed" -> "its host had stopped: starting it now"
       s["status_reason"] == "settled" -> "session finished before a restart: starting it now"
@@ -280,7 +281,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def studio_cwd(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
         if studio?(s) and s["studio_open"] == nil and st.o[:studio] != false, do: cwd
       _ -> nil
@@ -331,7 +332,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def descendants(st, sid) do
-    kids = for {_, s} <- st.sessions, s["parent"] == sid, do: s
+    kids = for {_, s} <- rows(st), s["parent"] == sid, do: s
     Enum.flat_map(Enum.sort_by(kids, & &1["id"]), &[&1 | descendants(st, &1["id"])])
   end
 
@@ -381,10 +382,10 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # the stop of a killed or completed session is done: a resume (or reopen) that waited for it runs now
   @doc false
   def stop_done(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"resume_pending" => extra} when is_list(extra) ->
         st = Runtime.update(st, sid, %{"stopping" => nil, "resume_pending" => nil})
-        {_, st} = do_resume(sid, st.sessions[sid], st, extra)
+        {_, st} = do_resume(sid, row(st, sid), st, extra)
         st
 
       _ ->
@@ -394,7 +395,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def finalize_pending(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       %{"completing" => %{} = comp, "status" => s0} = s when s0 in @live -> elem(finalize_stop(st, "complete_session", s, comp, nil), 1)
       _ -> st
     end
@@ -406,7 +407,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def human_control(st, sid, r, c) do
     human? = c["actor"] in [nil, "human", "lili"]
-    s = st.sessions[sid]
+    s = row(st, sid)
     send_now? = r["send_now"] == true
     case r["type"] do
       "abort" when human? and not send_now? ->
@@ -427,7 +428,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def note_human(st, sid, r, c) do
     m = Runtime.mod(st)
-    if is_map(st.sessions[sid]) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
+    if is_map(row(st, sid)) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
          c["actor"] in [nil, "human", "lili"] do
       # a cast when possible: a busy session server must not stall the runtime (and every send behind it)
       cond do
@@ -451,7 +452,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # input.received then input.delivered for one of Lili's messages (publish is non-blocking); nil otherwise
   @doc false
   def input_publish(st, sid, r, c, cid, how) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       received = Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]})
@@ -514,11 +515,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
   def delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 
   @doc false
-  def named_children(st, topic, mgr_id, text), do: Confirm.named_children(Map.values(st.sessions), topic, mgr_id, text, @live)
+  def named_children(st, topic, mgr_id, text), do: Confirm.named_children(Map.values(rows(st)), topic, mgr_id, text, @live)
 
   @doc false
   def pause_one(st, sid, reason, c, extra) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     Runtime.stop_fun(st.o).(sid)
     st = Runtime.update(st, sid, Map.merge(%{"status" => "paused", "status_reason" => reason}, extra))
     Runtime.publish(st, s, "session.paused", %{"reason" => reason, "actor" => c["actor"], "via" => c["via"]})
@@ -557,7 +558,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # agent deliveries wait while Lili stopped the session or it is on hold
   @doc false
   def held?(st, sid) do
-    case st.sessions[sid] do
+    case row(st, sid) do
       nil -> false
       s -> is_map(s["stopped_by"]) or effective_autonomy(st, s) == "hold"
     end
@@ -565,12 +566,12 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def hold_input(st, sid, text, wake?),
-    do: Runtime.update(st, sid, %{"held" => (st.sessions[sid]["held"] || []) ++ [%{"text" => text, "wake" => wake?}]})
+    do: Runtime.update(st, sid, %{"held" => (row(st, sid)["held"] || []) ++ [%{"text" => text, "wake" => wake?}]})
 
   # the hold ended (or Lili spoke): held deliveries go out in order, one queued message each
   @doc false
   def flush_held(st, sid) do
-    s = st.sessions[sid]
+    s = row(st, sid)
     case s && s["held"] do
       [_ | _] = held ->
         if held?(st, sid) or not Roots.live?(st, sid) do
@@ -588,20 +589,20 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def flush_one(st, sid, m, text) do
     cid = Confirm.send_text(m, sid, text, &Answers.deliver(st, sid, &1))
-    s = st.sessions[sid]
+    s = row(st, sid)
     if cid && s, do: Runtime.publish(st, s, "input.delivered", %{"node" => sid, "cmd_id" => cid, "how" => "sent"})
   end
 
   @doc false
   def flush_topic(st, topic),
-    do: Enum.reduce(for(s <- Map.values(st.sessions), s["topic"] == topic, do: s["id"]), st, &flush_held(&2, &1))
+    do: Enum.reduce(for(s <- Map.values(rows(st)), s["topic"] == topic, do: s["id"]), st, &flush_held(&2, &1))
 
   @doc false
   def restart_when_idle(st, sid) do
     me = self()
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
-    s = st.sessions[sid]
+    s = row(st, sid)
     Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})")
     cond do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
@@ -643,7 +644,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     me = self()
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
-    if st.sessions[sid]["access_pending_restart"] == true do
+    if row(st, sid)["access_pending_restart"] == true do
       Runtime.run(st, fn -> wait_no_background(m, sid, every); send(me, {:access_restart, sid}) end)
     end
     st
@@ -654,7 +655,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     me = self()
     m = Runtime.mod(st)
     every = st.o[:restart_poll_ms] || 500
-    if st.sessions[sid]["access_pending_restart"] == true do
+    if row(st, sid)["access_pending_restart"] == true do
       Runtime.run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
     end
     st
