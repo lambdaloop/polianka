@@ -8,8 +8,9 @@ defmodule Polianka.Root.Server do
   (topic, presence, autonomy, actions, tv, models line). Every change is saved to
   `<dir>/root.json` by a writer process (`Polianka.Persist.Latest`): the call path encodes and
   queues the bytes, and newer saves replace a pending one, so a slow disk never holds a call.
-  A crash loses at most the last write, not the calls: on start, batches that were sent but not yet accepted
-  are handed to the command queue again under the same id (it sends each once), the rest wait for a turn.
+  A crash loses at most the last write, not the calls: on start, batches the command queue had not finished
+  are handed to it again under the same id (it sends each once). A batch ends with its command (sent, or dead
+  after the retries); the manager's own turn is not tracked.
   A clean stop waits for the write.
   `persist/1` is the barrier for tests that read the file.
 
@@ -17,14 +18,12 @@ defmodule Polianka.Root.Server do
   expiry live there), other deliveries run in tasks under `Polianka.Tasks` with a timeout (`:deliver_ms`,
   default 5 s), and the root view is built in a task. Calls and sweeps are timed (SlowLog `:root_call`, 100 ms). Timers: the group window
   (`MgrQueue.next_due`), the proposal sweep + overdue obligations + stale-release tick every
-  `:sweep_ms` (default 60 s), and a retry 5 s after a failed or not-ready flush.
+  `:sweep_ms` (default 60 s), and a look 5 s later after a not-ready flush.
 
   Options: `:topic` (required), `:dir` (state dir, required), `:root_sid` (the manager's session id),
   `:name`, `:deliver` (`fn sid, text, how -> :ok | {:error, _}`; `how` is `"follow_up"` | `"steer"`),
   `:ready` (`fn -> bool`, pi bound / not on hold), `:subscribe` (`fn sid -> {:ok, pid} | _`: subscribe
-  this process to the manager session's events, `{:session_event, sid, ev}`), `:idle` (`fn -> bool`,
-  the manager session has no turn running and no queued follow-up), `:confirm_on_send` (default false;
-  true confirms a batch as soon as the session accepted it), `:group_wait_ms`,
+  this process to the manager session's events, `{:session_event, sid, ev}`), `:group_wait_ms`,
   `:deliver_ms`, `:sweep_ms`, `:now` (`fn -> ms`), `:handler` (`fn route -> any` for ask routes owned
   by other runtimes), `:release` (`%{mine, live: fn -> sha, auto: bool, relaunch: fn sha -> any}`).
 

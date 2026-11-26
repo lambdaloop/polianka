@@ -40,7 +40,7 @@ defmodule Polianka.Root.Server.Outbox do
         end
 
       st.q.pending != [] and not ready ->
-        {false, retry(%{st | q: q})}
+        {false, poll(%{st | q: q})}
 
       true ->
         {false, arm(%{st | q: q})}
@@ -68,7 +68,7 @@ defmodule Polianka.Root.Server.Outbox do
         batch_sent(st, id)
 
       {{:batch, id}, err} ->
-        # the command log gave up (dead or expired): the items are pending again and go out once more with a notice line.
+        # the command log gave up (dead or expired): the items are pending again, once, with a notice line.
         # The reason is cut short: it quotes the message it failed to send, which carried the previous notice, so
         # every retry nested the last one and the line grew without bound.
         batch_failed(st, id, err)
@@ -93,14 +93,9 @@ defmodule Polianka.Root.Server.Outbox do
   defp failed_notice(st, {:ok, _}, _), do: st
   defp failed_notice(st, r, what), do: notice_line(st, "#{what}: #{inspect(r, limit: 5)}")
 
-  defp batch_sent(st, id) do
-    cond do
-      # the turn failed while this send was still running: it is held like the accepted ones (see turn_failed)
-      failed_in_flight?(st, id) -> st |> unsend(id) |> arm()
-      Keyword.get(st.o, :confirm_on_send, false) -> elem(confirm_now(st, id), 1)
-      true -> accepted(st, id)
-    end
-  end
+  # the command log delivered the batch: it ends here. The manager's own turn is not tracked; a message it took
+  # is in its session queue or history, and the command log owns every retry before that.
+  defp batch_sent(st, id), do: elem(confirm_now(st, id), 1)
 
   # The items are pending again once; a second failure of the same items ends them dead, so a message the manager
   # cannot take is not sent forever.
@@ -109,7 +104,7 @@ defmodule Polianka.Root.Server.Outbox do
     st = save(%{st | q: q})
 
     case fate do
-      :retry -> st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> retry()
+      :retry -> st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> arm()
       :dead -> notice_line(st, "manager message not delivered (#{undelivered_reason(err)}); dropped")
     end
   end
@@ -128,21 +123,6 @@ defmodule Polianka.Root.Server.Outbox do
     if String.length(s) > 160, do: String.slice(s, 0, 159) <> "…", else: s
   end
 
-  # a batch still being sent when the manager's turn fails: marked, so its send result requeues it held
-  def mark_failed_in_flight(st), do: %{st | q: MgrCmd.mark_failed(st.q, st.tasks)}
-
-  def failed_in_flight?(st, id), do: MgrCmd.failed?(st.q, id)
-
-  # the session took batch `id` (queued or started a turn); it waits for the turn that consumes it
-  def accepted(st, id), do: save(%{st | q: MgrCmd.accepted(st.q, id, st.seq)})
-
-  def confirm_accepted(st, seq) do
-    {done, q} = MgrCmd.confirm_accepted(st.q, seq)
-    if done == [], do: st, else: save(%{st | q: q})
-  end
-
-  def unsend_accepted(st), do: st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
-
   def submit_batch(st, id, text) do
     case MgrCmd.submit(
            st.topic,
@@ -153,7 +133,7 @@ defmodule Polianka.Root.Server.Outbox do
            st.o[:deliver_ms] || 5_000
          ) do
       :ok -> %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}
-      _ -> st |> notice_line("manager batch #{id} could not be queued; kept") |> unsend(id) |> retry()
+      _ -> st |> notice_line("manager batch #{id} could not be queued; kept") |> unsend(id) |> poll()
     end
   end
 
@@ -195,7 +175,8 @@ defmodule Polianka.Root.Server.Outbox do
     end
   end
 
-  def retry(st) do
+  # the manager is not ready (or the queue is down): look again after retry_ms
+  def poll(st) do
     if st.flush_t, do: Process.cancel_timer(st.flush_t)
     %{st | flush_t: Process.send_after(self(), :flush, st.o[:retry_ms] || Polianka.Config.get(:root_retry_ms))}
   end

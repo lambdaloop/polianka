@@ -3,7 +3,7 @@ defmodule Polianka.Root.MgrCmd do
   Manager batches through the command log (step 08). A flushed batch is one command `mgr:<batch_id>` (op `send`,
   class follow_up, target the manager session) in the topic's `Commands.Queue`, which sends it, retries transient
   errors and reports `{:cmd_result, nil, frame}` back to the Root.Server. The server keeps the batch in `inflight`
-  only to know it is open: there is no private redelivery. After a restart the open batches are handed to the
+  only to know it is open: there is no private redelivery, and the batch ends with its command (ok, or dead). After a restart the open batches are handed to the
   queue again under the same id (the queue ignores an id it already holds), so the manager does not get one twice.
   """
   alias Polianka.Commands.Queue
@@ -46,7 +46,7 @@ defmodule Polianka.Root.MgrCmd do
        }) == :ok, do: :ok, else: :error
   end
 
-  @doc "The queue at load time from the saved state: batches sent but not yet accepted go back to the command queue under their id."
+  @doc "The queue at load time from the saved state: batches the queue has not finished go back to the command queue under their id."
   def load_queue(opts, saved, group_wait_ms) do
     q =
       MgrQueue.new(
@@ -60,13 +60,14 @@ defmodule Polianka.Root.MgrCmd do
 
   defp resume(q, opts, saved) do
     {sid, deliver} = {opts[:root_sid] || saved["root_sid"], opts[:deliver] || {Polianka.Root.Server, :no_deliver, []}}
-    {open, accepted} = Enum.split_with(q.inflight, &(!&1["accepted"]))
+    # a state saved before the command log owned the batch may hold "accepted" ones: the session has them, they end here
+    {open, _accepted} = Enum.split_with(q.inflight, &(!&1["accepted"]))
 
     held =
       Enum.filter(open, &(submit(opts[:topic], sid, &1["id"], text(&1), deliver, opts[:deliver_ms] || 5_000) == :ok))
 
     # a batch the queue could not take goes back to pending, so it is sent again once
-    q = MgrQueue.requeue(%{q | inflight: accepted}, open -- held)
+    q = MgrQueue.requeue(%{q | inflight: []}, open -- held)
     %{q | inflight: q.inflight ++ held}
   end
 
@@ -75,7 +76,7 @@ defmodule Polianka.Root.MgrCmd do
   finished, so this is safe at any time and recovers a batch whose queue died (its result would never come).
   """
   def resubmit_open(q, topic, sid, deliver, attempt_ms) do
-    for b <- q.inflight, !b["accepted"], do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms)
+    for b <- q.inflight, do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms)
     :ok
   end
 
@@ -107,35 +108,6 @@ defmodule Polianka.Root.MgrCmd do
 
   @doc "Placeholders in `tasks` for the batches the queue holds after a restart, so their results are found."
   def open_tasks(q, tasks) do
-    for b <- q.inflight, !b["accepted"], reduce: tasks, do: (acc -> Map.put(acc, make_ref(), {nil, {:batch, b["id"]}}))
-  end
-
-  defp sending?(tasks, id), do: Enum.any?(tasks, fn {_, {_, w}} -> w == {:batch, id} end)
-
-  @doc "Batches still being sent get `failed`: their send result requeues them held."
-  def mark_failed(q, tasks) do
-    inflight =
-      Enum.map(
-        q.inflight,
-        &if(!&1["accepted"] and sending?(tasks, &1["id"]), do: Map.put(&1, "failed", true), else: &1)
-      )
-
-    %{q | inflight: inflight}
-  end
-
-  def failed?(q, id), do: Enum.any?(q.inflight, &(&1["id"] == id and &1["failed"] == true))
-
-  def accepted(q, id, seq) do
-    %{
-      q
-      | inflight:
-          Enum.map(q.inflight, &if(&1["id"] == id, do: Map.merge(&1, %{"accepted" => true, "acc" => seq}), else: &1))
-    }
-  end
-
-  @doc "Accepted batches consumed by a turn before `seq` are done: `{done, q}`."
-  def confirm_accepted(q, seq) do
-    {done, keep} = Enum.split_with(q.inflight, &(&1["accepted"] && (&1["acc"] || 0) < seq))
-    {done, %{q | inflight: keep}}
+    for b <- q.inflight, reduce: tasks, do: (acc -> Map.put(acc, make_ref(), {nil, {:batch, b["id"]}}))
   end
 end

@@ -22,9 +22,6 @@ defmodule Polianka.Root.MgrQueue do
       inflight: opts[:inflight] || []
     }
 
-  @doc "After loading a previous process's state: unconfirmed batches go out again."
-  def start(q), do: if(q.inflight != [], do: requeue(%{q | inflight: []}, q.inflight), else: q)
-
   def add(q, it), do: %{q | pending: Enum.reject(q.pending, &(&1["key"] == it["key"])) ++ [it]}
 
   def drop(q, key) do

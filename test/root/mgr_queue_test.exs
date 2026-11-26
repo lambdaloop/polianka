@@ -22,15 +22,6 @@ defmodule Polianka.Root.MgrQueueTest do
     assert [%{"line" => "new"}] = q.pending
   end
 
-  test "restart: unconfirmed batches go out again once, in order" do
-    {true, q} = MgrQueue.new() |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
-    q = MgrQueue.new(inflight: q.inflight) |> MgrQueue.start()
-    assert q.inflight == []
-    assert [%{"key" => "a"}] = q.pending
-    assert {true, q} = MgrQueue.flush(q, now: @base + 1, id: "b2")
-    assert [%{"id" => "b2"}] = q.inflight
-  end
-
   test "unsend (turn_failed requeue) puts items back, newer same-key items win" do
     {true, q} = MgrQueue.new() |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
     q = MgrQueue.add(q, Map.put(it("a"), "line", "newer"))
