@@ -7,11 +7,10 @@ defmodule Polianka.Root.MgrQueue do
   """
   alias Polianka.Root.Text
 
-  defstruct group_wait_ms: 0, redeliver_ms: 5 * 60_000, pending: [], inflight: []
+  defstruct group_wait_ms: 0, pending: [], inflight: []
 
   @type t :: %__MODULE__{
           group_wait_ms: non_neg_integer(),
-          redeliver_ms: non_neg_integer(),
           pending: [map()],
           inflight: [map()]
         }
@@ -19,7 +18,6 @@ defmodule Polianka.Root.MgrQueue do
   def new(opts \\ []),
     do: %__MODULE__{
       group_wait_ms: opts[:group_wait_ms] || 0,
-      redeliver_ms: opts[:redeliver_ms] || 5 * 60_000,
       pending: opts[:pending] || [],
       inflight: opts[:inflight] || []
     }
@@ -81,24 +79,13 @@ defmodule Polianka.Root.MgrQueue do
     end
   end
 
-  @doc "Batches in flight whose `sent_at` is older than `redeliver_ms` (due for a resend at `now`)."
-  def next_sweep(%{inflight: []}, _now), do: nil
-  def next_sweep(q, _now), do: (q.inflight |> Enum.map(&(Text.parse_iso_ms(&1["sent_at"]) || 0)) |> Enum.min()) + q.redeliver_ms + 1
-
   def confirm(q, id) do
     f = Enum.reject(q.inflight, &(&1["id"] == id))
     {length(f) != length(q.inflight), %{q | inflight: f}}
   end
 
-  @doc "Resend unconfirmed batches older than redeliver_ms, then flush what is due. Returns {sent?, q}."
-  def sweep(q, opts) do
-    now = opts[:now]
-    {stale, keep} = Enum.split_with(q.inflight, &(now - (Text.parse_iso_ms(&1["sent_at"]) || 0) > q.redeliver_ms))
-    q = if stale != [], do: requeue(%{q | inflight: keep}, stale), else: q
-    if q.pending != [], do: flush(q, opts), else: {false, q}
-  end
-
-  defp requeue(q, batches) do
+  @doc "Put the items of `batches` back into pending in arrival order (newer same-key items win)."
+  def requeue(q, batches) do
     keys = MapSet.new(q.pending, & &1["key"])
     back = batches |> Enum.flat_map(& &1["items"]) |> Enum.reject(&MapSet.member?(keys, &1["key"]))
     %{q | pending: Enum.sort_by(back ++ q.pending, &(Text.parse_iso_ms(&1["at"]) || 0))}

@@ -30,15 +30,6 @@ defmodule Polianka.Root.MgrQueueTest do
     assert [%{"id" => "b2"}] = q.inflight
   end
 
-  test "sweep requeues in-flight batches older than redeliver_ms and sends them" do
-    {true, q} = MgrQueue.new(redeliver_ms: 1_000) |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
-    assert {false, ^q} = MgrQueue.sweep(q, now: @base + 500)
-    assert MgrQueue.next_sweep(q, @base) == @base + 1_001
-    {sent, q} = MgrQueue.sweep(q, now: @base + 2_000, id: "b2")
-    assert sent
-    assert [%{"id" => "b2"}] = q.inflight
-  end
-
   test "unsend (turn_failed requeue) puts items back, newer same-key items win" do
     {true, q} = MgrQueue.new() |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
     q = MgrQueue.add(q, Map.put(it("a"), "line", "newer"))
