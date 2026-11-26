@@ -26,7 +26,12 @@ defmodule Polianka.Flags do
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]}
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]},
+    # :direct_events on = Session.Server writes its events to core.db through Topic.Writer, no EdgeLink hop (21)
+    # :direct_events_shadow on (with it off) = the Remote path stays authoritative and the expected rows are
+    # compared with core.db into var/parity/events.jsonl (21)
+    direct_events: %{default: false, owner_step: "21", remove_by: ~D[2027-03-31]},
+    direct_events_shadow: %{default: false, owner_step: "21", remove_by: ~D[2027-03-31]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."
