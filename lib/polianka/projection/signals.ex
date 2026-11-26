@@ -21,47 +21,49 @@ defmodule Polianka.Projection.Signals do
     p = ev["payload"] || %{}
     fid = p["flag_id"]
     node = por(p["node"], ev["node"])
-    by = por(p["by"], "model")
 
     cond do
       not truthy?(fid) or not truthy?(node) -> st
       not drift_on(st, ev["topic"]) -> st
       Db.exists?(st, "drift_flags", fid) -> st
-      true ->
-        st =
-          if by == "rule" do
-            st
-            |> Db.where("drift_flags", &(&1["node"] == node and &1["by"] == "rule" and &1["state"] == "open"))
-            |> Enum.sort_by(& &1["event_rowid"])
-            |> Enum.reduce(st, fn o, st ->
-              st
-              |> Db.update("drift_flags", o["id"], %{"state" => "replaced", "cleared_at" => ev["ts"]})
-              |> Inbox.resolve_item("drift", o["id"], "auto_resolved", "source", "replaced by a newer flag", ev["received_at"])
-            end)
-          else
-            st
-          end
-        heur = por(p["heuristics"], [])
-        st = Db.replace(st, "drift_flags", %{
-          "id" => fid, "node" => node, "topic" => ev["topic"], "severity" => por(p["severity"], "low"), "by" => by,
-          "reason" => p["reason"], "detail" => p["detail"], "since" => p["since"], "heuristics" => heur,
-          "state" => "open", "opened_at" => ev["ts"], "event_rowid" => ev["rowid"]})
-
-        if by == "rule" and p["severity"] == "high" do
-          name = case Db.get(st, "sessions", node) do
-            %{"name" => n} when n != nil -> n
-            _ -> node
-          end
-          {_, what} = label(heur)
-          first = List.first(por(p["heuristics"], ["flag"]))
-          {st, _} = Inbox.create_item(st, ev, source_type: "drift", source_id: fid, subkind: "drift:#{first}",
-            takeaway: String.slice("#{name} is #{what}: #{por(p["detail"], p["reason"], "")}", 0, 220), tier: "soon",
-            protected: false, rule: "floor:A4.drift_high", reason: "#{name} may be #{what}", node: node)
-          st
-        else
-          st
-        end
+      true -> open_flag(st, ev, p, {fid, node})
     end
+  end
+
+  defp open_flag(st, ev, p, {fid, node}) do
+    by = por(p["by"], "model")
+    st = if by == "rule", do: replace_rule_flags(st, ev, node), else: st
+    heur = por(p["heuristics"], [])
+    st = Db.replace(st, "drift_flags", %{
+      "id" => fid, "node" => node, "topic" => ev["topic"], "severity" => por(p["severity"], "low"), "by" => by,
+      "reason" => p["reason"], "detail" => p["detail"], "since" => p["since"], "heuristics" => heur,
+      "state" => "open", "opened_at" => ev["ts"], "event_rowid" => ev["rowid"]})
+
+    if by == "rule" and p["severity"] == "high", do: high_flag_item(st, ev, p, {fid, node}, heur), else: st
+  end
+
+  defp replace_rule_flags(st, ev, node) do
+    st
+    |> Db.where("drift_flags", &(&1["node"] == node and &1["by"] == "rule" and &1["state"] == "open"))
+    |> Enum.sort_by(& &1["event_rowid"])
+    |> Enum.reduce(st, fn o, st ->
+      st
+      |> Db.update("drift_flags", o["id"], %{"state" => "replaced", "cleared_at" => ev["ts"]})
+      |> Inbox.resolve_item("drift", o["id"], "auto_resolved", "source", "replaced by a newer flag", ev["received_at"])
+    end)
+  end
+
+  defp high_flag_item(st, ev, p, {fid, node}, heur) do
+    name = case Db.get(st, "sessions", node) do
+      %{"name" => n} when n != nil -> n
+      _ -> node
+    end
+    {_, what} = label(heur)
+    first = List.first(por(p["heuristics"], ["flag"]))
+    {st, _} = Inbox.create_item(st, ev, source_type: "drift", source_id: fid, subkind: "drift:#{first}",
+      takeaway: String.slice("#{name} is #{what}: #{por(p["detail"], p["reason"], "")}", 0, 220), tier: "soon",
+      protected: false, rule: "floor:A4.drift_high", reason: "#{name} may be #{what}", node: node)
+    st
   end
 
   def drift_cleared(st, ev) do
