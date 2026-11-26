@@ -39,7 +39,7 @@ defmodule Polianka.EdgeLink.Client do
   @defaults [coalesce_ms: 50, coalesce_bytes: 4096, lag_rows: 5_000, cap: 100_000, window: 2_000, batch: 200,
              ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000,
              ack_retention_ms: 3_600_000, prune_ms: 60_000]
-  @vsn 1
+  @vsn 2
   @page_bytes 4 * 1_048_576
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -149,18 +149,24 @@ defmodule Polianka.EdgeLink.Client do
 
   # ---------------------------------------------------------------- server
 
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:o, :db, :down_since]
+    defstruct [:o, :db, :sock, :frag, :stall, :banner, :core_behind, :proto, :refused, :store_err, :down_since,
+               vsn: 2, buf: "", up: false, acked: 0, sent: 0, count: 0, pending: %{}, dropped: 0, attempt: 0, last_rx: 0,
+               checks: %{}, policy: %{}, connects: 0, pruned_at: 0, tool_waits: %{}, tool_sent: 0, unstored: [],
+               drain_q: false, waiters: [], cmd_q: {[], []}, cmd_run: %{}]
+  end
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
     o = Keyword.merge(@defaults, Polianka.Config.module_opts(__MODULE__)) |> Keyword.merge(opts)
     db = EdgeStore.open(Keyword.fetch!(o, :db))
     acked = EdgeStore.kv_get(db, "acked") || 0
-    st = %{
-      o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
-      stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
-      attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
-      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0,
-      unstored: [], store_err: nil, drain_q: false, waiters: [], cmd_q: :queue.new(), cmd_run: %{}
+    st = %State{
+      o: Map.new(o), db: db, acked: acked, sent: acked, count: EdgeStore.count(db), down_since: now(),
+      policy: EdgeStore.kv_get(db, "policy") || %{}
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -168,10 +174,8 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)
-              |> Map.put_new(:tool_waits, %{}) |> Map.put_new(:tool_sent, 0)
-              |> Map.put_new(:unstored, []) |> Map.put_new(:store_err, nil) |> Map.put_new(:drain_q, false) |> Map.put_new(:waiters, [])}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
