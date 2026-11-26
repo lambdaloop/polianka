@@ -1,0 +1,318 @@
+defmodule Polianka.Tools.Worktree.Trees do
+  @moduledoc """
+  Worktree paths, the per-topic tree registry (read from git), owner files, repo resolution and the land lock.
+  """
+
+  alias Polianka.Tools.Worktree.Util
+  alias Polianka.Worktrees.Git
+
+  # ------------------------------------------------------------------ paths and registry
+
+  @doc false
+  def root(ctx) do
+    ctx[:wt_root] || Polianka.Config.get(:worktree_root) ||
+      case main_checkout(ctx[:cwd] || File.cwd!()) do
+        nil -> ctx[:cwd] || File.cwd!()
+        top -> Path.dirname(top)
+      end
+  end
+
+  @doc false
+  def dev(ctx), do: Path.join(root(ctx), "dev")
+  # worktrees live in the repo they belong to: <repo>/dev/worktrees/<name>
+  @doc false
+  def wt_dir(repo), do: Path.join([repo, "dev", "worktrees"])
+  @doc false
+  def topic_dir(ctx), do: Path.join([dev(ctx), "topics", ctx.topic])
+  @doc false
+  def branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
+
+  @doc """
+  The topic's trees, derived from git (there is no registry file). Each known repo's tree list (its cache when a
+  Repo runs for it, else one `git worktree list`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
+  purpose, created) come from each tree's admin folder; `landed` says its branch is merged into main. String keys.
+  """
+  def load(ctx), do: Enum.flat_map(scan(ctx), &elem(&1, 1))
+
+  # per known repo: {repo, owned rows, all trees}. One tree list per repo, shared by load and list.
+  @doc false
+  def scan(ctx) do
+    prefix = "polianka/wt/#{ctx.topic}/"
+
+    for repo <- known_repos(ctx) do
+      owners = owner_files(repo)
+      merged = merged_branches(repo)
+      all = trees_of(repo)
+
+      rows =
+        for t <- all, String.starts_with?(t.branch || "", prefix) do
+          name = String.replace_prefix(t.branch, prefix, "")
+          info = Map.get(owners, real(t.path)) || %{}
+
+          %{"name" => name, "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => info["session"],
+            "purpose" => info["purpose"], "created_at" => info["created"], "base_commit" => nil,
+            "landed" => MapSet.member?(merged, t.branch), "prunable" => t.prunable}
+        end
+
+      {repo, rows, all}
+    end
+  end
+
+  # the admin folders of a repo's linked trees: tree path => owner map (file reads only, no git call per tree)
+  @doc false
+  def owner_files(repo) do
+    dir = Path.join([repo, ".git", "worktrees"])
+
+    case File.ls(dir) do
+      {:ok, names} -> names |> Enum.map(&admin_owner(Path.join(dir, &1))) |> Enum.reject(&is_nil/1) |> Map.new()
+      _ -> %{}
+    end
+  end
+
+  defp admin_owner(gd) do
+    case File.read(Path.join(gd, "gitdir")) do
+      {:ok, g} ->
+        info =
+          case File.read(Path.join(gd, "polianka-owner")) do
+            {:ok, body} -> Git.parse_owner(body)
+            _ -> %{}
+          end
+
+        {real(Path.dirname(String.trim(g))), info}
+
+      _ ->
+        nil
+    end
+  end
+
+  # the polianka/wt branches already merged into the repo's main branch: one for-each-ref per repo
+  @doc false
+  def merged_branches(repo) do
+    with m when is_binary(m) <- main_branch(repo),
+         {:ok, o} <-
+           Git.run(repo, ["for-each-ref", "--merged=refs/heads/#{m}", "--format=%(refname:short)", "refs/heads/polianka/wt/"],
+             timeout: 30_000) do
+      MapSet.new(String.split(o, "\n", trim: true))
+    else
+      _ -> MapSet.new()
+    end
+  end
+
+  # the trees of a repo: the cached list when its Repo runs, else one git worktree list
+  @doc false
+  def trees_of(repo) do
+    case Polianka.Worktrees.cached_trees(repo) do
+      nil -> git_trees(repo)
+      list -> list
+    end
+  end
+
+  defp git_trees(repo) do
+    case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
+      {:ok, o} -> Git.parse_worktrees(o)
+      _ -> []
+    end
+  end
+
+  @doc false
+  def get(ctx, name), do: Enum.find(load(ctx), &(&1["name"] == name))
+
+  @doc false
+  def must(ctx, name), do: with_base(get(ctx, name)) || not_found(ctx, name)
+
+  @doc false
+  def git_must(ctx, name), do: (name != "" && with_base(get(ctx, name))) || not_found(ctx, name, " hub_git never writes main.")
+
+  # the fork point of a tree: its base at create, or the merge-base with main for a tree found in git
+  defp with_base(nil), do: nil
+
+  defp with_base(w),
+    do: Map.put(w, "base_commit", w["base_commit"] || merge_base(w["repo"], w["path"], main_ref(w["repo"])))
+
+  defp main_ref(repo) do
+    case main_branch(repo) do
+      nil -> "HEAD"
+      m -> "refs/heads/" <> m
+    end
+  end
+
+  defp not_found(ctx, name, extra \\ "") do
+    named = for w <- load(ctx), do: if(w["landed"], do: "#{w["name"]} (landed)", else: w["name"])
+    have = if named == [], do: "none", else: Enum.join(named, ", ")
+    hint = if Enum.any?(named, &String.ends_with?(&1, "(landed)")), do: " (landed = its branch is merged into main)", else: ""
+    shown = if name == "", do: "(none)", else: name
+
+    Util.fail("not_found", "no worktree named #{shown} in this topic. Trees here: #{have}#{hint}.#{extra} " <>
+      "List them with hub_worktree{op:\"list\"}; make one with hub_worktree{op:\"create\"}.")
+  end
+
+  @doc false
+  def repo_of(ctx, w), do: w["repo"] || main_checkout(root(ctx)) || root(ctx)
+
+  @doc false
+  def payload(w, op, extra \\ %{}) do
+    Map.merge(%{"op" => op, "name" => w["name"], "path" => w["path"], "branch" => w["branch"], "base_commit" => w["base_commit"],
+      "node" => w["owner"], "purpose" => w["purpose"], "diff_lines" => w["diff_lines"] || 0, "diff_files" => w["diff_files"] || 0}, extra)
+  end
+
+  @doc false
+  def emit(ctx, sid, payload, takeaway) do
+    if f = ctx[:emit], do: Util.safe(fn -> f.("worktree.changed", sid, payload, takeaway) end)
+  end
+
+  # ------------------------------------------------------------------ repo resolution
+
+  # the main checkout of the repo containing `dir` (a worktree resolves to its main checkout,
+  # so the spare pool, keyed by the main checkout, is shared)
+  @doc false
+  def main_checkout(dir) do
+    case Git.run(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], timeout: 10_000) do
+      {:ok, out} ->
+        cd = String.trim(out)
+        if Path.basename(cd) == ".git", do: Path.dirname(cd), else: toplevel(dir)
+      _ -> nil
+    end
+  end
+
+  defp toplevel(dir) do
+    case Git.run(dir, ["rev-parse", "--show-toplevel"], timeout: 10_000) do
+      {:ok, out} -> String.trim(out)
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def real(p), do: p |> Path.expand() |> realpath()
+
+  @doc false
+  def realpath(p) do
+    case System.cmd("realpath", ["-m", p], stderr_to_stdout: true) do
+      {o, 0} -> String.trim(o)
+      _ -> p
+    end
+  rescue
+    _ -> p
+  end
+
+  @doc false
+  def resolve_repo(ctx, dir) do
+    root = real(root(ctx))
+    from = Path.expand(dir || root(ctx), root(ctx))
+    unless File.dir?(from), do: Util.fail("bad_repo", "#{from} is not a directory")
+    roots = [root | Enum.map(project_roots(ctx), &real/1)]
+    inside = fn p -> Enum.any?(roots, fn r -> p == r or String.starts_with?(p, r <> "/") end) end
+    unless inside.(real(from)), do: Util.fail("bad_repo", "#{from} is outside the root folder (#{root}) and the topic's approved project roots")
+    top = main_checkout(from) || Util.fail("not_a_git_repo", "#{from} is not inside a git repo; worktrees need one. Run from the repo's folder or pass repo:<dir inside the repo>")
+    unless inside.(real(top)), do: Util.fail("bad_repo", "the git repo of #{from} is #{top}, outside the root folder (#{root}) and the topic's approved project roots")
+    top
+  end
+
+  # option C: a sibling repo inside one of the topic's approved project roots is fine too
+  # (ctx :project_roots, else the edge projection written when Lili approves a root)
+  @doc false
+  def project_roots(ctx) do
+    case ctx[:project_roots] do
+      l when is_list(l) -> l
+      _ -> if is_binary(ctx[:topic]), do: Polianka.ProjectRoots.for_topic(ctx.topic), else: []
+    end
+  rescue
+    _ -> []
+  end
+
+  @doc false
+  def branch_exists?(repo, branch) do
+    match?({:ok, _}, Git.run(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" <> branch], timeout: 10_000))
+  end
+
+  @doc false
+  def merge_base(repo, path, base) do
+    case Git.run(repo, ["merge-base", base, tree_head(path) || base], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> base
+    end
+  end
+
+  defp tree_head(path) do
+    case Git.run(path, ["rev-parse", "HEAD"], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> nil
+    end
+  end
+
+  # the main branch: git config polianka.main, else origin/HEAD, else a local main, else master.
+  # Never the checked-out branch: the release checkout is detached (spec rule 1).
+  @doc false
+  def main_branch(repo) do
+    cfg = Polianka.Config.repo(repo, :main_branch) || (case Git.code(repo, ["config", "--get", "polianka.main"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end)
+    head = case Git.code(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+      {:ok, 0, o} -> o |> String.trim() |> String.replace_prefix("origin/", "")
+      _ -> ""
+    end
+    Enum.find([cfg, head, "main", "master"], &(&1 != "" and branch_exists?(repo, &1)))
+  end
+
+  defp host_name, do: (case :inet.gethostname() do {:ok, h} -> to_string(h); _ -> "" end)
+
+  @doc false
+  # worktree.ts landOwnerDead: the owner is a pid on this host that no longer exists. Unreadable or
+  # foreign-host owners are not dead.
+  def land_owner_dead?(lock) do
+    with {:ok, s} <- File.read(Path.join(lock, "owner")),
+         [pid | rest] <- String.split(String.trim(s)),
+         true <- pid =~ ~r/^\d+$/,
+         true <- Enum.at(rest, 1) in [nil, host_name()] do
+      match?({_, n} when n != 0, System.cmd("kill", ["-0", pid], stderr_to_stdout: true))
+    else
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  @doc false
+  def with_land_lock(ctx, fun) do
+    lock = Path.join(dev(ctx), ".land.lock")
+    File.mkdir_p!(dev(ctx))
+    take = fn ->
+      case File.mkdir(lock) do
+        :ok -> Polianka.Persist.write_plain(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"); true
+        _ -> false
+      end
+    end
+    # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
+    wait = fn wait, left ->
+      if take.() do
+        :ok
+      else
+        age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
+        if age > 600 or land_owner_dead?(lock) do
+          File.rm_rf(lock)
+          if take.(), do: :ok, else: :busy
+        else
+          if left <= 0, do: :busy, else: (Process.sleep(250); wait.(wait, left - 250))
+        end
+      end
+    end
+    if wait.(wait, 180_000) == :busy,
+      do: Util.fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
+    try do
+      fun.()
+    after
+      File.rm_rf(lock)
+    end
+  end
+
+  @doc false
+  def known_repos(ctx) do
+    running = Registry.select(Polianka.Worktrees.Registry, [{{:"$1", :_, :_}, [], [:"$1"]}])
+    r = root(ctx)
+
+    kids =
+      case File.ls(r) do
+        {:ok, xs} -> for d <- xs, not String.starts_with?(d, "."), d not in ["dev", "node_modules"], File.exists?(Path.join([r, d, ".git"])), do: Path.join(r, d)
+        _ -> []
+      end
+
+    (running ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+  end
+end
