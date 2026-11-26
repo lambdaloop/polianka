@@ -7,7 +7,6 @@ defmodule Polianka.Session.Emit do
   require Logger
   alias Polianka.Events.Sink
   alias Polianka.Events.Sink.{Local, Remote}
-  alias Polianka.Harness.Jcode.Acks
   alias Polianka.Session.{Delta, SinkHold}
 
   @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
@@ -30,13 +29,13 @@ defmodule Polianka.Session.Emit do
     if local?(d), do: local(d, ev, kind), else: remote(d, ev, kind)
   end
 
-  # direct path: the flag (per topic) and a v2 connection (event seq: replays of a frame carry the same ids).
-  # In-node there is no link to fall back to (a session without event seq has nothing to resume or replay).
-  defp local?(d), do: SinkHold.holding?(d) or (Sink.direct?(d.topic) and (Acks.v2?(d) or Sink.in_node?()))
+  # direct path wherever core runs. A v2 connection gives replayed frames the same ids (event seq); a
+  # session without event seq has nothing to resume or replay.
+  defp local?(d), do: SinkHold.holding?(d) or Sink.direct?(d.topic)
 
   defp remote(d, ev, kind) do
     if Remote.up?(d.link) do
-      {:ok, _} = Remote.publish(d.link, d.id, d.topic, shadow(d, ev, kind))
+      {:ok, _} = Remote.publish(d.link, d.id, d.topic, Sink.link_event(ev))
       %{d | published: d.published + 1}
     else
       Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
@@ -60,17 +59,6 @@ defmodule Polianka.Session.Emit do
           %{d | dropped: d.dropped + 1}
         {:error, e} -> SinkHold.enqueue(d, ev, e)
       end
-    end
-  end
-
-  # shadow mode: the edge link stays authoritative, `Events.Shadow` checks the rows the direct path would write
-  defp shadow(d, ev, kind) do
-    if kind != "text_delta" and Polianka.Flags.on?(d.topic, :direct_events_shadow) do
-      lev = d |> with_id(ev, kind) |> Sink.link_event()
-      Polianka.Events.Shadow.expect(d.topic, d.id, Polianka.Jcode.Daemon.edge_id(), lev)
-      lev
-    else
-      Sink.link_event(ev)
     end
   end
 
