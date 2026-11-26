@@ -70,7 +70,7 @@ defmodule Polianka.Upgrade.LivePidTest do
     pid = GenServer.whereis(Polianka.Session.Server.via(id))
     assert is_pid(pid)
     :ok = :sys.suspend(pid)
-    assert :ok = :sys.change_code(pid, Polianka.Session.Server, 5, [])
+    assert :ok = :sys.change_code(pid, Polianka.Session.Server, 6, [])
     :ok = :sys.resume(pid)
     assert Polianka.Session.Server.info(id).status == :idle
   end

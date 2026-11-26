@@ -44,7 +44,7 @@ defmodule Polianka.Session.Server.Frames do
 
   defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _} = ev, st, %{on_hold: true} = d), do: hold_gate(ev, st, d)
   defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => name} = ev, st, %{on_hold: true} = d) when name not in @ask_tools, do: hold_tool(ev, st, d)
-  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when is_map_key(d, :boundary) and :erlang.map_get(:boundary, d) != nil, do: boundary_gate(d)
+  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when :erlang.map_get(:boundary, d) != nil, do: boundary_gate(d)
   defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _, "input" => _} = ev, st, d), do: gate_call(ev, st, d)
   defp tool_call(%{"ev" => "tool_call", "name" => name, "call_id" => _} = ev, st, d) when name in @ask_tools, do: ask_call(ev, st, d)
   defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => _} = ev, st, d), do: custom_call(ev, st, d)
@@ -170,7 +170,7 @@ defmodule Polianka.Session.Server.Frames do
   defp session_status(%{"status" => "running"} = ev, :idle, d), do: {:next_state, :working, Fanout.fanout(d, ev)}
 
   # jcode says the session is idle: a foreign turn that never sent turn_done is over, queued messages go
-  defp session_status(%{"status" => "idle"} = ev, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true do
+  defp session_status(%{"status" => "idle"} = ev, :idle, d) when :erlang.map_get(:foreign_turn, d) == true do
     Delivery.kick_follow_up(d |> Map.put(:foreign_turn, false) |> History.request_history() |> Fanout.fanout(ev))
   end
 
@@ -228,7 +228,7 @@ defmodule Polianka.Session.Server.Frames do
 
   # configure_tools sent at turn_done: persist only an accepted config, else retry after the next turn
   defp tools_reply(ev, d) do
-    {tools, d} = d |> Map.delete(:tools_req_id) |> Map.pop(:tools_req_cfg)
+    {tools, d} = {d.tools_req_cfg, %{d | tools_req_id: nil, tools_req_cfg: nil}}
     if ev["ev"] == "ok" do
       ToolSetup.write_tools(d.home, d.id, tools)
       Metrics.event(d.id, :tools_reconfigured, %{})
@@ -255,13 +255,13 @@ defmodule Polianka.Session.Server.Frames do
 
   # J47: set_session_saved reply; jcode refuses while a turn runs, retried when it ends
   defp save_reply(ev, d) do
-    d = Map.delete(d, :save_req)
+    d = Map.put(d, :save_req, nil)
     cond do
-      ev["ev"] != "error" -> {:keep_state, d |> Map.put(:saved_jsid, d.jsid) |> Map.delete(:save_pending)}
+      ev["ev"] != "error" -> {:keep_state, d |> Map.put(:saved_jsid, d.jsid) |> Map.put(:save_pending, nil)}
       Regex.match?(~r/busy/i, to_string(ev["message"])) -> {:keep_state, Map.put(d, :save_pending, true)}
       true ->
         Logger.warning("session #{d.id}: set_session_saved failed: #{ev["message"]}")
-        {:keep_state, Map.delete(d, :save_pending)}
+        {:keep_state, Map.put(d, :save_pending, nil)}
     end
   end
 

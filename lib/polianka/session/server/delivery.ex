@@ -135,7 +135,7 @@ defmodule Polianka.Session.Server.Delivery do
         # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
         # transcript rows come with jcode's injection ack)
         st = send_steers(d, rest)
-        d = Map.delete(d, :held)
+        d = Map.put(d, :held, nil)
         d = if st == [], do: d, else: queue_update(Map.put(d, :steers, Map.get(d, :steers, []) ++ st))
         # a re-sent recovered input already has its transcript row
         d = if is_map(msg) and msg["recovered"],
@@ -151,14 +151,16 @@ defmodule Polianka.Session.Server.Delivery do
   # J10/B27: after a stopped turn the queue is held (listed, Send now or her next message sends it)
   # unless she sent something after the Stop
   def after_turn(d) do
-    d = Map.delete(d, :busy_wait)
+    d = Map.put(d, :busy_wait, nil)
     d = if Map.get(d, :save_pending), do: Resume.mark_saved(d), else: d
-    case Map.pop(d, :stop_mark) do
-      {nil, d} -> kick_follow_up(d)
-      {mark, d} ->
+    mark = d.stop_mark
+    d = %{d | stop_mark: nil}
+    case mark do
+      nil -> kick_follow_up(d)
+      mark ->
         n = :queue.len(d.follow_ups)
         if n > mark or n == 0 do
-          kick_follow_up(Map.delete(d, :held))
+          kick_follow_up(Map.put(d, :held, nil))
         else
           d = Map.put(d, :held, "stopped")
           Persist.write_state(d, :idle)
@@ -219,6 +221,6 @@ defmodule Polianka.Session.Server.Delivery do
 
   def reply_waiters(d, r) do
     for w <- Map.get(d, :resume_waiters, []), do: :gen_statem.reply(w, r)
-    Map.delete(d, :resume_waiters)
+    Map.put(d, :resume_waiters, [])
   end
 end

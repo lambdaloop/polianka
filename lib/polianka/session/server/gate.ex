@@ -47,7 +47,7 @@ defmodule Polianka.Session.Server.Gate do
 
   # gated tool calls waiting on the history read run now, in order
   def run_gated(d) do
-    {calls, d} = Map.pop(d, :gated, [])
+    {calls, d} = {d.gated, %{d | gated: []}}
     Enum.reduce(calls, d, fn {cid, name, input}, acc -> run_custom(acc, cid, name, input) end)
   end
 

@@ -84,7 +84,7 @@ defmodule Polianka.Session.Server.Infos do
   end
 
   defp busy_retry(st, d) when st in [:idle, :working] do
-    if Map.get(d, :busy_wait), do: Delivery.kick_follow_up(Map.delete(d, :busy_wait)), else: :keep_state_and_data
+    if Map.get(d, :busy_wait), do: Delivery.kick_follow_up(Map.put(d, :busy_wait, nil)), else: :keep_state_and_data
   end
 
   defp busy_retry(_st, _d), do: :keep_state_and_data

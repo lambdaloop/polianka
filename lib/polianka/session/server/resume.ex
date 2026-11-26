@@ -6,11 +6,11 @@ defmodule Polianka.Session.Server.Resume do
 
   # J47 (TS saveSessionWhenFree): mark the jcode session saved, labelled with our id, once per jsid
   def mark_saved(d) do
-    if Map.get(d, :saved_jsid) == d.jsid or d.jsid == nil or Map.has_key?(d, :save_req) do
+    if Map.get(d, :saved_jsid) == d.jsid or d.jsid == nil or d.save_req != nil do
       d
     else
       case H.request(d.conn, %{req: "set_session_saved", session_id: d.jsid, saved: true, label: d.id}) do
-        {:ok, rid} -> d |> Map.put(:save_req, rid) |> Map.delete(:save_pending)
+        {:ok, rid} -> d |> Map.put(:save_req, rid) |> Map.put(:save_pending, nil)
         _ -> Map.put(d, :save_pending, true)
       end
     end

@@ -13,14 +13,14 @@ defmodule Polianka.Session.Server.Sends do
   # a hub command id not claimed yet (the v2 harness branch dedups on its own)
   defguardp claimable(c, msg, d)
             when is_binary(c) and not is_map_key(msg, "claimed") and
-                   not (is_map_key(d, :harness_branch) and :erlang.map_get(:harness_branch, d) == :v2)
+                   not (:erlang.map_get(:harness_branch, d) == :v2)
 
   # ------------------------------------------------------------ send_message
 
   def send_message(from, %{"cmd_id" => c} = msg, st, d) when claimable(c, msg, d), do: claim_send(from, c, msg, st, d)
   def send_message(from, text, :errored, d), do: errored_send(from, text, d)
   def send_message(from, text, st, d) when st in [:connecting, :working, :waiting_ask], do: queue_send(from, text, st, d)
-  def send_message(from, text, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
+  def send_message(from, text, :idle, d) when :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
   def send_message(from, msg, :idle, d) when d.follow_ups != {[], []}, do: flush_send(from, msg, d)
   def send_message(from, msg, :idle, d), do: idle_send(from, msg, d)
 
@@ -91,7 +91,7 @@ defmodule Polianka.Session.Server.Sends do
 
   # J10: follow-ups held after a Stop go first, this message joins them (TS send: flush, then send)
   defp flush_send(from, msg, d) do
-    d = Map.delete(%{d | follow_ups: :queue.in(msg, d.follow_ups)}, :held)
+    d = %{d | follow_ups: :queue.in(msg, d.follow_ups), held: nil}
     {:next_state, ns, d} = Delivery.kick_follow_up(d)
     {:next_state, ns, d, [{:reply, from, :ok}]}
   end
