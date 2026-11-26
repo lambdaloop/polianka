@@ -325,7 +325,8 @@ defmodule Polianka.EdgeLinkTest do
     assert {:ok, "applied"} = Core.command("edge1", "k1", %{"op" => "abort"}, 60_000, ctx.core)
     # redelivery of the same key (lost ack): not applied again
     {pid, _} = :sys.get_state(ctx.core).conns["edge1"]
-    send(pid, {:edge_push, %{"t" => "cmds", "items" => [%{"id" => "k1", "cmd" => %{"op" => "abort"}, "expires_at" => System.os_time(:millisecond) + 60_000}]}})
+    item = %{"id" => "k1", "cmd" => %{"op" => "abort"}, "expires_at" => System.os_time(:millisecond) + 60_000}
+    send(pid, {:edge_push, %{"t" => "cmds", "items" => [item]}})
     refute_receive {:applied, _}, 300
 
     # queued while the edge is down, expires before it returns

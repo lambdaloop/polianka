@@ -5,6 +5,8 @@ defmodule Polianka.Commands.Migrate do
   Pure: `plan/1` takes `{kind, id, topic, data}` rows and returns the events and a count of skipped rows.
   """
 
+  alias Polianka.EdgeLink.CmdLog
+
   @finished ["ok", "failed", "error", "expired", "applied", "done"]
 
   @spec plan([{String.t(), String.t(), String.t() | nil, map()}]) :: %{events: [map()], skipped: non_neg_integer()}
@@ -25,6 +27,6 @@ defmodule Polianka.Commands.Migrate do
   # an edge command goes to the hidden command topic of its edge, in the record shape CmdLog folds
   defp event(_edge_cmd, id, _topic, d) do
     rec = Map.merge(%{"id" => id, "status" => "pending"}, d)
-    Map.put(Polianka.EdgeLink.CmdLog.created(rec), "topic", Polianka.EdgeLink.CmdLog.topic(rec["edge"]))
+    Map.put(CmdLog.created(rec), "topic", CmdLog.topic(rec["edge"]))
   end
 end

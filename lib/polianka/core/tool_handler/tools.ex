@@ -1148,7 +1148,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
 
-
   # a command to a host: one `command.created` on the host's command topic, then pushed
   defp command(host, idem, cmd), do: edge_command(host, idem, cmd, 86_400_000)
 

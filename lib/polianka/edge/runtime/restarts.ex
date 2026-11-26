@@ -19,7 +19,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Roots
-  alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Edge.Runtime.Stale
   import Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)

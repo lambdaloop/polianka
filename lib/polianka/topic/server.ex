@@ -793,6 +793,8 @@ defmodule Polianka.Topic.Server do
     finish_persist(st, done)
   end
 
+  defp cmd_result(done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
+
   defp finish_persist(st, done) do
     ev = build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")
 
@@ -800,7 +802,7 @@ defmodule Polianka.Topic.Server do
       {:ok, _, st} ->
         {ws, waiters} = Map.pop(st.waiters, done["id"], [])
         Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
-        if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
+        if Process.whereis(Polianka.PubSub), do: cmd_result(done)
         %{put_cmd(st, done) | waiters: waiters}
 
       {:error, e, st} ->
