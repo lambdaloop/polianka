@@ -14,7 +14,7 @@ Polianka.Egress.Conn vsn=2 fields=-
 Polianka.Egress.Listener vsn=3 fields=acceptor,cfg,conns,denied,deny_window,grants,ls,max,sock
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port
 Polianka.Egress.Supervisor vsn=2 fields=-
-Polianka.EventStore vsn=2 fields=-
+Polianka.EventStore vsn=3 fields=backup,backup_day,backup_hour,backup_hours,backup_retry,backups_dir,blobs_dir,boot,db,deadline,df,dir,disk,disk_ms,disk_task,fenced,fenced_by,flush,free_pct,heartbeat_ms,host,last_msg,mode,name,path,pending,phase,pool,pool_size,qn,queue,seg,segment_ms,segments_dir,seqs,stale_ms,starting,stmts,vsn
 Polianka.EventStore.BlobMirror vsn=2 fields=done,dst,every,src,task,vsn,waiters
 Polianka.EventStore.Watch vsn=2 fields=every,misses,store,timeout,wedged
 Polianka.ExportView vsn=2 fields=again,debounce,dir,rows,running,timers,vsn

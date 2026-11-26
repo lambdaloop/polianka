@@ -18,7 +18,7 @@ defmodule Polianka.EventStore.Open do
     path = Path.expand(Keyword.fetch!(opts, :path))
     dir = Path.dirname(path)
     File.mkdir_p!(dir)
-    st = Map.merge(config_state(opts, path, dir), runtime_state(opts))
+    st = struct!(EventStore.State, Map.merge(config_state(opts, path, dir), runtime_state(opts)))
 
     EventStore.put_term(st, :banner, nil)
     EventStore.put_term(st, :disk, :ok)

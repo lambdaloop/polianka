@@ -336,14 +336,31 @@ defmodule Polianka.EventStore do
 
   # ---------------------------------------------------------------- init / lease
 
-  @vsn 2
+  # vsn 3: struct (vsn 2 was a plain map with the same keys; fenced_by was only set once fenced)
+  @vsn 3
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:name, :path, :dir]
+    defstruct [
+      :name, :path, :dir, :segments_dir, :backups_dir, :blobs_dir, :stale_ms, :heartbeat_ms, :backup_hour, :backup_hours,
+      :deadline, :df, :boot, :host, :last_msg, :fenced_by, :db, :free_pct, :disk_task, :backup, :backup_day, :pool,
+      vsn: 3, segment_ms: 60_000, disk_ms: 60_000, starting: :wait, pool_size: 4, phase: :starting, pending: [],
+      fenced: false, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok,
+      seg: %{last: 0, task: nil, waiters: []}, backup_retry: 0
+    ]
+  end
 
   @doc false
   def vsn, do: @vsn
 
   # v2: the `ins` statement has the enc column, so a v1 process re-prepares it (Insert.upgrade/1)
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Map.put(:vsn, @vsn)}
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> migrate()}
+
+  # v3: plain map -> State struct
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
+  defp migrate(st), do: %{struct(State, st) | vsn: @vsn}
 
   @impl true
   def init(opts) do

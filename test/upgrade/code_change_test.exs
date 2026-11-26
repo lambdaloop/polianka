@@ -23,6 +23,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v2: a plain map with the keys of the v3 State struct (fenced_by only existed once fenced)
+    Polianka.EventStore => %{vsn: 2, name: :s, path: "/tmp/x.db", dir: "/tmp", phase: :ready, pending: [], fenced: false, db: nil, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok, seg: %{last: 0, task: nil, waiters: []}, backup: nil, backup_day: nil, pool: nil},
     # v1: plain maps with the keys of the v2 State structs
     Polianka.Broker => %{dir: "/tmp/b", deliver: nil, grants: nil, roots: [], timeout_ms: 1, exec: nil, create_grant: nil, emit: nil, home: "/", recs: %{}, tasks: %{}, approving: %{}},
     Polianka.ExportView => %{vsn: 1, dir: "/tmp/e", debounce: 1, rows: nil, timers: %{}, running: %{}, again: MapSet.new()},
