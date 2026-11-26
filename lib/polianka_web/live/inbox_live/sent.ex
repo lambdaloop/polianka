@@ -6,6 +6,7 @@ defmodule PoliankaWeb.InboxLive.Sent do
   """
   use Phoenix.Component
   alias Polianka.Bubble
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
 
   @status_events ~w(input.delivered turn.started input.received command.created command.result command.expired)
@@ -38,7 +39,7 @@ defmodule PoliankaWeb.InboxLive.Sent do
   end
 
   @doc "True when one of the events changes a message state."
-  def status_event?(evs), do: Enum.any?(List.wrap(evs), &(Pages.g(&1, :type) in @status_events))
+  def status_event?(evs), do: Enum.any?(List.wrap(evs), &(Data.g(&1, :type) in @status_events))
 
   @doc "Send follow-up `cid` again (same command id)."
   def resend(socket, cid) do
