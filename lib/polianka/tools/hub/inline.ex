@@ -36,40 +36,14 @@ defmodule Polianka.Tools.Hub.Inline do
     unless is_list(rows), do: raise(ArgumentError, "#{label}.rows: an array of rows (arrays or objects)")
     if length(rows) > @max_rows, do: raise(ArgumentError, "#{label}.rows: at most #{@max_rows} (write a CSV/parquet and attach it)")
 
-    cols =
-      case r["columns"] do
-        nil ->
-          names = rows |> Enum.filter(&is_map/1) |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
-          if names == [], do: raise(ArgumentError, "#{label}.columns: required unless rows are objects")
-          Enum.map(names, &%{"name" => &1})
-
-        [_ | _] = l ->
-          l |> Enum.with_index() |> Enum.map(fn {c, i} -> col(c, i) end)
-
-        _ ->
-          raise ArgumentError, "#{label}.columns: a non-empty array"
-      end
+    cols = norm_columns(r["columns"], rows, label)
 
     if length(cols) > @max_cols, do: raise(ArgumentError, "#{label}.columns: at most #{@max_cols}")
     names = Enum.map(cols, & &1["name"])
     if d = names -- Enum.uniq(names) |> List.first(), do: raise(ArgumentError, "#{label}.columns: duplicate name #{inspect(d)}")
     n = length(cols)
 
-    rows =
-      rows
-      |> Enum.with_index()
-      |> Enum.map(fn
-        {row, i} when is_list(row) ->
-          if length(row) > n, do: raise(ArgumentError, "#{label}.rows[#{i}]: #{length(row)} cells for #{n} columns")
-          cells = row |> Enum.with_index() |> Enum.map(fn {v, j} -> cell(v, "rows[#{i}][#{j}]") end)
-          cells ++ List.duplicate(nil, n - length(cells))
-
-        {row, i} when is_map(row) ->
-          Enum.map(names, &cell(row[&1], "rows[#{i}].#{&1}"))
-
-        {_, i} ->
-          raise ArgumentError, "#{label}.rows[#{i}]: an array or an object"
-      end)
+    rows = norm_rows(rows, names, n, label)
 
     title = if r["title"] == nil, do: nil, else: r["title"] |> to_string() |> String.trim() |> String.slice(0, 200) |> nilify()
     note = if r["note"] == nil, do: nil, else: r["note"] |> to_string() |> String.slice(0, 2000) |> nilify()
@@ -77,6 +51,32 @@ defmodule Polianka.Tools.Hub.Inline do
   end
 
   defp norm_table(_, label), do: raise(ArgumentError, "#{label}: {columns, rows, title?}")
+
+  defp norm_columns(nil, rows, label) do
+    names = rows |> Enum.filter(&is_map/1) |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
+    if names == [], do: raise(ArgumentError, "#{label}.columns: required unless rows are objects")
+    Enum.map(names, &%{"name" => &1})
+  end
+
+  defp norm_columns([_ | _] = l, _rows, _label), do: l |> Enum.with_index() |> Enum.map(fn {c, i} -> col(c, i) end)
+  defp norm_columns(_, _rows, label), do: raise(ArgumentError, "#{label}.columns: a non-empty array")
+
+  defp norm_rows(rows, names, n, label) do
+    rows
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {row, i} when is_list(row) ->
+        if length(row) > n, do: raise(ArgumentError, "#{label}.rows[#{i}]: #{length(row)} cells for #{n} columns")
+        cells = row |> Enum.with_index() |> Enum.map(fn {v, j} -> cell(v, "rows[#{i}][#{j}]") end)
+        cells ++ List.duplicate(nil, n - length(cells))
+
+      {row, i} when is_map(row) ->
+        Enum.map(names, &cell(row[&1], "rows[#{i}].#{&1}"))
+
+      {_, i} ->
+        raise ArgumentError, "#{label}.rows[#{i}]: an array or an object"
+    end)
+  end
 
   defp nilify(""), do: nil
   defp nilify(s), do: s

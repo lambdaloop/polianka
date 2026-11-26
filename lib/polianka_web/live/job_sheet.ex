@@ -15,8 +15,8 @@ defmodule PoliankaWeb.JobSheet do
   """
   use Phoenix.LiveComponent
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, send_update: 2, start_async: 3, push_patch: 2]
-  alias PoliankaWeb.Read.Jobs
   alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.Read.Jobs
 
   @tick 2_000
   @lines 40
@@ -196,42 +196,58 @@ defmodule PoliankaWeb.JobSheet do
           <.link patch={"/n/#{@nid}"} class="js-x" aria-label="Close" id="jsheet-close">×</.link>
         </header>
         <%= if @job do %>
-          <div class="js-title">
-            <span class={["jp-dot", "d-#{@job["dot"]}", @job["quiet"] && "d-quiet"]}></span>
-            <h2 id="jsheet-h">{@job["name"]}</h2>
-          </div>
-          <p class="js-meta">{meta(@job, @now)}</p>
-          <div :if={@job["pct"]} class="js-prog">
-            <progress max="100" value={@job["pct"]}></progress>
-            <span>{round(@job["pct"])}%<span :if={Jobs.fmt_eta(@job["eta"], @now)}> · {Jobs.fmt_eta(@job["eta"], @now)}</span></span>
-          </div>
-          <div class="js-outhead">
-            <span>Output</span>
-            <span :if={@job["live"] and @tail_err == nil and @tail_src != "last check"} class="js-live">● live, following</span>
-            <span :if={@tail_src == "last check"} class="js-src">last check</span>
-          </div>
-          <div class={["js-tail", @full && "full"]} id="jsheet-tail">
-            <pre :if={@tail not in [nil, []]}>{Enum.join(@tail, "\n")}</pre>
-            <pre :if={@tail in [nil, []] and @tail_err == nil} class="js-wait">{if @loaded, do: "(no output yet)", else: "loading…"}</pre>
-            <p :if={@tail_err} class="js-err">{@tail_err}<span :if={@job["last_line"]}><br/>Last line: <code>{@job["last_line"]}</code></span></p>
-          </div>
-          <dl class="js-kv">
-            <dt :if={@job["command"] not in [nil, ""]}>command</dt><dd :if={@job["command"] not in [nil, ""]}><code>{@job["command"]}</code></dd>
-            <dt :if={@job["started_at"]}>started</dt><dd :if={@job["started_at"]}>{Pages.ago(@job["started_at"])} ago</dd>
-            <dt :if={@job["wakes"] not in [nil, ""]}>wakes</dt><dd :if={@job["wakes"] not in [nil, ""]}>{@job["wakes"]}</dd>
-            <dt :if={@job["log_path"] not in [nil, ""]}>log</dt><dd :if={@job["log_path"] not in [nil, ""]}><code>{@job["log_path"]}</code></dd>
-          </dl>
-          <p :if={@msg} class="js-msg" id="jsheet-msg">{@msg}</p>
-          <div class="js-btns">
-            <button type="button" class="btn" phx-click="full" phx-target={@myself} id="jsheet-full">{if @full, do: "Recent output", else: "Full log"}</button>
-            <button :if={stoppable?(@job)} type="button" class="btn danger" phx-click="stop" phx-target={@myself} id="jsheet-stop"
-              data-confirm={"Stop #{@job["name"]}? This ends the #{kind_label(@job["kind"])}."}>Stop</button>
-          </div>
+          <.job_body job={@job} now={@now} tail_err={@tail_err} tail_src={@tail_src} full={@full} tail={@tail} loaded={@loaded} msg={@msg} myself={@myself} />
         <% else %>
           <h2 id="jsheet-h">{@jid}</h2>
           <p class="js-meta">{if @loaded, do: "This job is no longer listed.", else: "loading…"}</p>
         <% end %>
       </section>
+    </div>
+    """
+  end
+
+  attr :job, :any, default: nil
+  attr :now, :any, default: nil
+  attr :tail_err, :any, default: nil
+  attr :tail_src, :any, default: nil
+  attr :full, :any, default: nil
+  attr :tail, :any, default: nil
+  attr :loaded, :any, default: nil
+  attr :msg, :any, default: nil
+  attr :myself, :any, default: nil
+
+  defp job_body(assigns) do
+    ~H"""
+    <div class="js-title">
+      <span class={["jp-dot", "d-#{@job["dot"]}", @job["quiet"] && "d-quiet"]}></span>
+      <h2 id="jsheet-h">{@job["name"]}</h2>
+    </div>
+    <p class="js-meta">{meta(@job, @now)}</p>
+    <div :if={@job["pct"]} class="js-prog">
+      <progress max="100" value={@job["pct"]}></progress>
+      <span>{round(@job["pct"])}%<span :if={Jobs.fmt_eta(@job["eta"], @now)}> · {Jobs.fmt_eta(@job["eta"], @now)}</span></span>
+    </div>
+    <div class="js-outhead">
+      <span>Output</span>
+      <span :if={@job["live"] and @tail_err == nil and @tail_src != "last check"} class="js-live">● live, following</span>
+      <span :if={@tail_src == "last check"} class="js-src">last check</span>
+    </div>
+    <div class={["js-tail", @full && "full"]} id="jsheet-tail">
+      <pre :if={@tail not in [nil, []]}>{Enum.join(@tail, "\n")}</pre>
+      <pre :if={@tail in [nil, []] and @tail_err == nil} class="js-wait">{if @loaded, do: "(no output yet)", else: "loading…"}</pre>
+      <p :if={@tail_err} class="js-err">{@tail_err}<span :if={@job["last_line"]}><br/>Last line: <code>{@job["last_line"]}</code></span></p>
+    </div>
+    <dl class="js-kv">
+      <dt :if={@job["command"] not in [nil, ""]}>command</dt><dd :if={@job["command"] not in [nil, ""]}><code>{@job["command"]}</code></dd>
+      <dt :if={@job["started_at"]}>started</dt><dd :if={@job["started_at"]}>{Pages.ago(@job["started_at"])} ago</dd>
+      <dt :if={@job["wakes"] not in [nil, ""]}>wakes</dt><dd :if={@job["wakes"] not in [nil, ""]}>{@job["wakes"]}</dd>
+      <dt :if={@job["log_path"] not in [nil, ""]}>log</dt><dd :if={@job["log_path"] not in [nil, ""]}><code>{@job["log_path"]}</code></dd>
+    </dl>
+    <p :if={@msg} class="js-msg" id="jsheet-msg">{@msg}</p>
+    <div class="js-btns">
+      <button type="button" class="btn" phx-click="full" phx-target={@myself} id="jsheet-full">{if @full, do: "Recent output", else: "Full log"}</button>
+      <button :if={stoppable?(@job)} type="button" class="btn danger" phx-click="stop" phx-target={@myself} id="jsheet-stop"
+        data-confirm={"Stop #{@job["name"]}? This ends the #{kind_label(@job["kind"])}."}>Stop</button>
     </div>
     """
   end

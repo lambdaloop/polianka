@@ -130,16 +130,7 @@ defmodule PoliankaWeb.Components.SpecCard do
       <div :if={@v.path} class="small muted spec-path"><span class="mono">{@v.path}</span><span :if={@v.sha != ""}> · sha {@v.sha}</span></div>
       <p :if={@v.goal} class="spec-goal">{@v.goal}</p>
       <div :if={@v.delta} class="pc-sum" data-pc-sum><b>Changed since you approved it:</b> {delta_line(@v.delta)}</div>
-      <div :if={@v.phases != []} class="pa-h">Changes</div>
-      <ul :if={@v.phases != []} class="spec-l"><li :for={p <- @v.phases}>{p}</li></ul>
-      <div :if={@v.done_when != []} class="pa-h">{if @v.done_kind == "tests", do: "Acceptance tests", else: "Done when"}</div>
-      <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
-      <div :if={@v.out_of_scope != []} class="pa-h">Out of scope</div>
-      <ul :if={@v.out_of_scope != []} class="spec-l muted"><li :for={x <- @v.out_of_scope}>{x}</li></ul>
-      <details :if={@v.files != []} class="spec-files" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-        <summary>Files it may change ({length(@v.files)})<span :if={@v.budget}> · budget {@v.budget["lines"]} lines / {@v.budget["files"]} files</span></summary>
-        <ul class="mono small"><li :for={f <- @v.files}>{f}</li></ul>
-      </details>
+      <.sections v={@v} />
       <details :if={@v.delta} class="pdiff spec-delta" data-pdiff phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>Exact diff since approval</summary>
         <div class="pdf"><div :for={l <- @v.delta["removed"] || []} class="dm"><span class="pm">−</span>{l}</div><div :for={l <- @v.delta["added"] || []} class="dp"><span class="pm">+</span>{l}</div></div>
@@ -156,6 +147,23 @@ defmodule PoliankaWeb.Components.SpecCard do
       </div>
       <div :if={@v.status != "open"} class="small muted sc-closed">This card is {@v.status}.</div>
     </div>
+    """
+  end
+
+  attr :v, :map, required: true
+
+  defp sections(assigns) do
+    ~H"""
+    <div :if={@v.phases != []} class="pa-h">Changes</div>
+    <ul :if={@v.phases != []} class="spec-l"><li :for={p <- @v.phases}>{p}</li></ul>
+    <div :if={@v.done_when != []} class="pa-h">{if @v.done_kind == "tests", do: "Acceptance tests", else: "Done when"}</div>
+    <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
+    <div :if={@v.out_of_scope != []} class="pa-h">Out of scope</div>
+    <ul :if={@v.out_of_scope != []} class="spec-l muted"><li :for={x <- @v.out_of_scope}>{x}</li></ul>
+    <details :if={@v.files != []} class="spec-files" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+      <summary>Files it may change ({length(@v.files)})<span :if={@v.budget}> · budget {@v.budget["lines"]} lines / {@v.budget["files"]} files</span></summary>
+      <ul class="mono small"><li :for={f <- @v.files}>{f}</li></ul>
+    </details>
     """
   end
 end

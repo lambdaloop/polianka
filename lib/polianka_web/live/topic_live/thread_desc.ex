@@ -11,6 +11,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   alias Polianka.Subcall
   alias Polianka.Subcall.Models
   alias Polianka.Subcall.Untrusted
+  import PoliankaWeb.Components.Data, only: [g: 2]
 
   @debounce_s 600
   @table :polianka_thread_desc
@@ -224,9 +225,6 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   defp claim_text(c) do
     to_string(g(c, :takeaway) || (is_map(c) && is_map(g(c, :cl)) && g(g(c, :cl), :title)) || g(c, :text) || "")
   end
-
-  defp g(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, to_string(k))
-  defp g(_, _), do: nil
 
   defp enabled? do
     c = Polianka.Config.get(:subcall)

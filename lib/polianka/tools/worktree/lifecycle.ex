@@ -1,0 +1,315 @@
+defmodule Polianka.Tools.Worktree.Lifecycle do
+  @moduledoc """
+  Creating a worktree (branch, tree, dependency links, node-local build dirs) and removing one.
+  """
+
+  require Logger
+
+  alias Polianka.Tools.Worktree.Changes
+  alias Polianka.Tools.Worktree.Fail
+  alias Polianka.Tools.Worktree.Trees
+  alias Polianka.Tools.Worktree.Util
+  alias Polianka.Worktrees.Git
+
+  @dep_links ["node_modules", "ext/node_modules", "e2e/node_modules", "hub/.pixi", "deps", ".pixi"]
+  @long 600_000
+  @parallel ["-c", "checkout.workers=32", "-c", "checkout.thresholdForParallelism=64"]
+  @purposes ~w(experiment suggestion fix)
+
+  # ------------------------------------------------------------------ create
+
+  @doc false
+  def create(ctx, a) do
+    name = a.name
+    unless Util.slug?(name, 48), do: Util.fail("bad_name", "name: a slug (a-z, 0-9, . _ -), at most 48 chars")
+    purpose = a[:purpose] || "experiment"
+    unless purpose in @purposes, do: Util.fail("bad_purpose", "purpose: one of #{Enum.join(@purposes, ", ")}")
+    repo = Trees.resolve_repo(ctx, a[:cwd])
+    path = Path.join(Trees.wt_dir(repo), name)
+    branch = Trees.branch_of(ctx, name)
+    # idempotent: a tree left on disk by an earlier create that died before registering
+    # (same path, on this topic's branch for the name) is adopted, not refused
+    adopt = File.exists?(path) and tree_branch(path) == branch
+    create_guard(ctx, name, repo, path, branch, adopt)
+    b = a[:base] || default_base(repo)
+    base =
+      case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
+        {:ok, o} -> String.trim(o)
+        {:error, e} -> Util.fail("bad_base", "base #{b} is not a commit: #{Util.detail(e)}")
+      end
+    base = if adopt, do: Trees.merge_base(repo, path, base), else: base
+    based = Changes.based_on_tree(ctx, repo, b)
+    File.mkdir_p!(Trees.wt_dir(repo))
+    from_spare = if adopt, do: false, else: create_tree(ctx, repo, path, branch, base)
+    created = DateTime.utc_now() |> DateTime.to_iso8601()
+    w = %{"name" => name, "path" => path, "branch" => branch, "base_commit" => base, "owner" => a[:owner], "purpose" => purpose,
+      "created_at" => created, "repo" => repo, "last_commit" => nil, "suggestion" => nil, "diff_lines" => 0, "diff_files" => 0}
+    link_deps(repo, path)
+    _ = Git.write_owner(path, ctx[:session_id], ctx[:topic], %{"purpose" => purpose, "created" => created})
+    Polianka.Worktrees.refresh_trees(repo)
+    local = localize_build_dirs(ctx, repo, path, name)
+    seeding = seed_build(repo, path)
+    Trees.emit(ctx, w["owner"], Trees.payload(w, "created"), "worktree #{name} created (#{purpose})")
+    w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding) |> Map.put("local_build", local)
+      |> Map.put("based_on", based)
+  end
+
+  defp create_guard(ctx, name, repo, path, branch, adopt) do
+    if not adopt and Trees.get(ctx, name), do: Util.fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
+    if File.exists?(path) and not adopt, do: Util.fail("exists", "#{path} already exists on disk")
+    if not adopt and Trees.branch_exists?(repo, branch),
+      do: Util.fail("branch_exists", "branch #{branch} already exists: pick another name (hub_worktree{op:\"list\"} shows the trees)")
+  end
+
+  defp create_tree(ctx, repo, path, branch, base) do
+    try do
+      add_tree(ctx, repo, path, branch, base)
+    rescue
+      e in Fail -> reraise e, __STACKTRACE__
+      e -> Util.fail("git_failed", "creating the worktree failed: #{Exception.message(e)}")
+    catch
+      k, e -> Util.fail("git_failed", "creating the worktree failed: #{k} #{inspect(e, limit: 8)}")
+    end
+  end
+
+  # the default base is the main branch tip (rule 2), not the checkout's HEAD
+  defp default_base(repo) do
+    case Trees.main_branch(repo) do
+      nil -> "HEAD"
+      m -> "refs/heads/" <> m
+    end
+  end
+
+  defp tree_branch(path) do
+    case Git.run(path, ["rev-parse", "--abbrev-ref", "HEAD"], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> nil
+    end
+  end
+
+  # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
+  # the pool is not running, has no main branch, or fails
+  defp add_tree(ctx, repo, path, branch, base) do
+    pool =
+      try do
+        owner = ctx[:owner_pid] || Process.whereis(Polianka.Worktrees) || self()
+        case Polianka.Worktrees.spawn(repo, path, branch, base: base, owner: owner) do
+          {:ok, %{path: _} = i} -> {:ok, i}
+          {:pending, h} -> Polianka.Worktrees.await(repo, h, @long)
+          {:ok, h} -> Polianka.Worktrees.await(repo, h, @long)
+          e -> e
+        end
+      rescue
+        e -> {:error, e}
+      catch
+        _, e -> {:error, e}
+      end
+
+    case pool do
+      {:ok, %{path: _} = i} -> Map.get(i, :from_spare, false)
+      _ ->
+        if File.exists?(path) and not File.exists?(Path.join(path, ".git")), do: File.rm_rf(path)
+        with {:ok, _} <- Git.run(repo, ["worktree", "add", "-q", "--no-checkout", "-b", branch, path, base], timeout: @long),
+             {:ok, _} <- Git.run(path, @parallel ++ ["checkout", "-q", "-f"], timeout: @long) do
+          false
+        else
+          {:error, e} -> Util.fail("git_failed", "git worktree add failed: #{Util.detail(e)}")
+        end
+    end
+  end
+
+  @doc """
+  Where a mix project's prebuilt `_build` comes from: the checkout's `_build` when it has an
+  env dir, else the newest `var/build/*` lane build, else `_build_lead`. nil when none.
+  """
+  def build_source(repo) do
+    has_env = fn d -> File.dir?(d) and Enum.any?(~w(dev test), &File.dir?(Path.join([d, &1, "lib"]))) end
+    main = Path.join(repo, "_build")
+    lanes =
+      ls_dir(Path.join(repo, "var/build"))
+      |> Enum.map(&Path.join([repo, "var/build", &1]))
+      |> Enum.filter(has_env)
+      |> Enum.sort_by(&mtime/1, :desc)
+    Enum.find([main] ++ lanes ++ [Path.join(repo, "_build_lead")], has_env)
+  end
+
+  defp ls_dir(d), do: (case File.ls(d) do {:ok, l} -> l; _ -> [] end)
+  defp mtime(d), do: (case File.stat(d, time: :posix) do {:ok, s} -> s.mtime; _ -> 0 end)
+
+  @doc """
+  Seed a mix worktree's `_build` (when absent or empty) from `build_source/1` in a background task (a private copy,
+  `cp -a --reflink=auto`, 16 libs at a time: ~7 s on NFS for this hub). While it runs
+  `<wt>/_build/.polianka-seeding` exists; when done `.polianka-seeded` holds the source and ms.
+  `deps` stays a link (copying it costs 80+ s; mix compiles deps into `_build`, not `deps`).
+  Returns true when seeding started.
+  """
+  def seed_build(repo, path) do
+    src = File.exists?(Path.join(repo, "mix.exs")) and not nonempty_dir?(Path.join(path, "_build")) and build_source(repo)
+    if src do
+      dst = Path.join(path, "_build")
+      File.mkdir_p!(dst)
+      Polianka.Persist.write_plain!(Path.join(dst, ".polianka-seeding"), src)
+      Task.start(fn -> do_seed(src, dst) end)
+      true
+    else
+      false
+    end
+  end
+
+  @doc false
+  def do_seed(src, dst) do
+    t0 = System.monotonic_time(:millisecond)
+    jobs =
+      for env <- ls_dir(src), env in ~w(dev test), File.dir?(Path.join([src, env, "lib"])),
+          lib <- ls_dir(Path.join([src, env, "lib"])), do: {env, lib}
+    for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
+    jobs
+    |> Task.async_stream(fn {env, lib} ->
+      System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])], stderr_to_stdout: true)
+    end, max_concurrency: 16, timeout: :infinity)
+    |> Stream.run()
+    ms = System.monotonic_time(:millisecond) - t0
+    Polianka.Persist.write_plain(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    File.rm(Path.join(dst, ".polianka-seeding"))
+    Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
+    ms
+  rescue
+    e ->
+      File.rm(Path.join(dst, ".polianka-seeding"))
+      Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
+      0
+  end
+
+  @doc "A fresh worktree has no dependencies: link them (and the repo's `env_links` config) from the checkout and exclude the links."
+  def link_deps(repo, path) do
+    linked =
+      for rel <- @dep_links ++ List.wrap(Polianka.Config.repo(repo, :env_links)), is_binary(rel), Path.type(rel) == :relative, ".." not in Path.split(rel),
+          src = Path.join(repo, rel), dst = Path.join(path, rel), File.exists?(src), not File.exists?(dst), File.dir?(Path.dirname(dst)),
+          File.ln_s(src, dst) == :ok, do: rel
+
+    exclude_links(repo, linked)
+    linked
+  end
+
+  # the links stay out of `git status` and commits: one line each in the checkout's info/exclude
+  defp exclude_links(_repo, []), do: :ok
+
+  defp exclude_links(repo, linked) do
+    case Git.run(repo, ["rev-parse", "--git-path", "info/exclude"], timeout: 10_000) do
+      {:ok, o} ->
+        f = Path.expand(String.trim(o), repo)
+        cur = case File.read(f) do {:ok, c} -> c; _ -> "" end
+        have = cur |> String.split("\n") |> Enum.map(&String.trim/1) |> MapSet.new()
+        add = linked |> Enum.map(&("/" <> &1)) |> Enum.reject(&MapSet.member?(have, &1))
+        if add != [] do
+          File.mkdir_p(Path.dirname(f))
+          sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
+          Polianka.Persist.append(f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n")
+        end
+      _ -> :ok
+    end
+  end
+
+  # Per-tree build outputs on node-local disk: the tree's `_build` (mix) and `target` (cargo) are symlinks to
+  # <tree_build_root>/<repo>/<topic>/<tree>/<dir>, so the build's many small files stay off NFS. Removing the tree
+  # removes only the symlink. Returns the local dirs made ([] when the host has no node-local disk).
+  defp localize_build_dirs(ctx, repo, path, name) do
+    dirs = for {dir, marker} <- [{"_build", "mix.exs"}, {"target", "Cargo.toml"}], File.exists?(Path.join(repo, marker)), do: dir
+    root = if dirs != [], do: tree_build_root()
+    local =
+      if root do
+        for dir <- dirs, link = Path.join(path, dir), not lexists?(link),
+            target = Path.join([root, Path.basename(repo), ctx.topic, name, dir]),
+            File.mkdir_p(target) == :ok, File.ln_s(target, link) == :ok, do: {dir, target}
+      else
+        []
+      end
+    exclude_links(repo, Enum.map(local, &elem(&1, 0)))
+    Enum.map(local, &elem(&1, 1))
+  end
+
+  @doc """
+  Node-local root for per-tree build outputs, or nil when the host has none. Follows the PE_LOCAL switch in
+  scripts/build-env.sh: PE_BUILD_LOCAL=off gives nil; PE_BUILD_LOCAL=<dir> uses `trees/` beside that dir; unset uses
+  `/nvme1/<user>/polianka-build/trees` when /nvme1/<user> exists and is writable.
+  """
+  def tree_build_root do
+    case build_root_path() do
+      nil -> nil
+      root -> ensure_dir(root)
+    end
+  end
+
+  @doc "The build root path of tree_build_root/0, without creating it (nil when the host has none)."
+  def build_root_path do
+    case System.get_env("PE_BUILD_LOCAL") do
+      "off" -> nil
+      dir when is_binary(dir) and dir != "" -> Path.join(Path.dirname(Path.expand(dir)), "trees")
+      _ ->
+        case System.get_env("USER") || System.get_env("LOGNAME") do
+          user when is_binary(user) and user != "" ->
+            base = "/nvme1/" <> user
+            if File.dir?(base), do: Path.join(base, "polianka-build/trees"), else: nil
+          _ -> nil
+        end
+    end
+  end
+
+  defp ensure_dir(d), do: if(File.mkdir_p(d) == :ok, do: d, else: nil)
+  defp lexists?(p), do: match?({:ok, _}, File.lstat(p))
+  defp nonempty_dir?(d), do: match?({:ok, [_ | _]}, File.ls(d))
+
+  # ------------------------------------------------------------------ remove
+
+  @doc false
+  def remove(ctx, name, force, node, _reason) do
+    w = Trees.must(ctx, name)
+    exists = File.exists?(w["path"])
+    dirty = if exists, do: Changes.dirty_files(w["path"]), else: []
+    repo = Trees.repo_of(ctx, w)
+
+    if dirty != [] and not force do
+      %{removed: false, dirty: true, files: dirty}
+    else
+      if exists do
+        trash = Path.join(Path.dirname(w["path"]), ".trash")
+        dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
+        File.mkdir_p(trash)
+        case Polianka.Persist.rename(w["path"], dest) do
+          :ok ->
+            Git.run(repo, ["worktree", "prune"])
+            discard(dest)
+          _ ->
+            case Git.run(repo, ["worktree", "remove"] ++ (if dirty != [], do: ["--force"], else: []) ++ [w["path"]], timeout: @long) do
+              {:ok, _} -> :ok
+              _ -> File.rm_rf(w["path"]); Git.run(repo, ["worktree", "prune"])
+            end
+        end
+      else
+        Git.run(repo, ["worktree", "prune"])
+      end
+      Util.safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
+      deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
+      Polianka.Worktrees.refresh_trees(repo)
+      Trees.emit(ctx, node || w["owner"], Trees.payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
+        "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}")
+      %{removed: true, branch_deleted: deleted, dirty: dirty != []}
+    end
+  end
+
+  defp branch_safe_to_delete?(repo, w) do
+    case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
+      {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or Util.ancestor?(repo, h, "HEAD")
+      _ -> false
+    end
+  end
+
+  defp discard(dir) do
+    Polianka.Bg.start("worktree discard #{dir}", fn ->
+      case System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {out, st} -> Logger.warning("worktree discard #{dir}: rm exited #{st}: #{String.trim(out)}")
+      end
+    end)
+  end
+end
