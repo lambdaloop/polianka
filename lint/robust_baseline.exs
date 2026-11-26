@@ -14,7 +14,7 @@
   "lib/polianka/actions/defaults.ex" => %{rescue_silent: 1},
   "lib/polianka/actions/job.ex" => %{spawn: 1},
   "lib/polianka/actions/runner.ex" => %{rescue_silent: 2},
-  "lib/polianka/actions/server.ex" => %{spawn: 1},
+  "lib/polianka/actions/runs.ex" => %{spawn: 1},
   "lib/polianka/application.ex" => %{spawn: 1},
   "lib/polianka/bg.ex" => %{spawn: 1},
   "lib/polianka/broker/broker.ex" => %{rescue_silent: 1},

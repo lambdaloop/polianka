@@ -1,0 +1,147 @@
+defmodule Polianka.Actions.Cards do
+  @moduledoc false
+  # Action cards: opening one, and what Lili's answer does.
+  import Polianka.Actions.Ctx
+  alias Polianka.Actions.{Decl, Grants, Runs}
+
+  @answer_options ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic approve_grant reject)
+  @action_options [
+    %{"id" => "approve", "label" => "Approve", "consequence" => "runs now, outside the sandbox"},
+    %{"id" => "reject", "label" => "Reject", "consequence" => "does not run; the requester is told"}
+  ]
+  @grant_options [
+    %{"id" => "grant_topic", "label" => "Allow for this topic", "consequence" => "always allow this for the whole topic until you revoke it"}
+  ]
+  # all-actions grants (scope.actions ["*"]): Lili lets the manager run every action of the topic without a tap
+  @all_grant_options [
+    %{"id" => "grant_all_topic", "label" => "All actions · until revoked", "consequence" => "let the manager run every action of this topic without asking until you revoke it"}
+  ]
+
+  @doc "Options an action card accepts."
+  def answer_options, do: @answer_options
+
+  # Lili's answer to an open card: `{reply, st}`
+  def answer(st, id, ans) do
+    ans = Map.merge(%{"by" => nil, "via" => nil}, ans)
+
+    case st.cards[id] do
+      # TS asks.ts:393: Lili, or the manager under her delegation (bounds checked by hub_approve)
+      %{"status" => "open"} when not (:erlang.map_get("by", ans) == "human" or (:erlang.map_get("by", ans) == "manager" and :erlang.map_get("via", ans) == "delegation")) ->
+        {{:error, :not_human}, st}
+
+      %{"status" => "open"} when not is_map_key(ans, "option") or :erlang.map_get("option", ans) not in @answer_options ->
+        {{:error, :unknown_option}, st}
+
+      %{"status" => "open"} = a ->
+        st = %{st | cards: Map.put(st.cards, id, Map.put(a, "status", "answered"))} |> save()
+        {:ok, on_answer(st, a, ans)}
+
+      _ ->
+        {{:error, :not_open}, st}
+    end
+  end
+
+  def open_card(st, sid, w, decl, values, summary, why) do
+    scope = Grants.grant_scope_of(decl, values)
+    allows = Grants.describe_grant(scope)
+    arg_lines = Enum.map(values, fn {k, x} -> "- `#{k}` = `#{x}`" end)
+
+    req = %{"kind" => "run", "name" => decl.name, "args" => values, "summary" => summary, "session" => sid, "session_name" => w.name, "mode" => w.mode,
+            "why" => if(why == "", do: nil, else: why), "decl_hash" => Decl.decl_hash(decl), "approve" => decl.approve, "health" => decl.health != nil, "rollback" => decl.rollback != nil}
+
+    body =
+      (["**#{w.name}** (#{w.mode || "?"}) asks to run **#{decl.name}** outside the sandbox."] ++
+         if(arg_lines != [], do: ["" | arg_lines], else: []) ++
+         if(why != "", do: ["", "Why: #{trunc(why, 300)}"], else: []) ++
+         ["", "Runs: `#{Enum.join(decl.run, " ")}`#{if decl.health, do: " · health `#{Enum.join(decl.health, " ")}`"}#{if decl.rollback, do: " · rolls back on failure"} · timeout #{decl.timeout_s}s"])
+      |> Enum.join("\n")
+
+    options =
+      [hd(@action_options)] ++
+        Enum.map(@grant_options, &Map.update!(&1, "consequence", fn c -> "#{c}: #{allows}" end)) ++ @all_grant_options ++ tl(@action_options)
+    id = new_id("a")
+
+    ask = %{
+      "id" => id, "node" => sid, "session" => sid, "status" => "open", "created_at" => iso(st),
+      "kind" => "question", "takeaway" => trunc("Run #{summary}?", 120), "body" => trunc(body, 3800), "options" => options,
+      "blocking" => true, "meanwhile" => "nothing else: waiting for this", "allow_free_text" => false,
+      "irreversible_class" => "action", "auto_assume" => false, "action_req" => req,
+      "gate" => %{"allows" => allows, "grantable" => true, "grant_scope" => scope, "classes" => [Decl.grant_class()]}
+    }
+
+    emit(st, "ask.created", sid, ask, ask["takeaway"])
+    st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
+    ok(st, "Action #{summary} is waiting for Lili's approval (#{id}; only she can approve). End your turn now; you'll get one message with the outcome.", %{ask: id}, true)
+  end
+
+  defp on_answer(st, ask, ans) do
+    req = ask["action_req"]
+    opt = to_string(ans["option"] || "")
+    sid = req["session"] || ask["session"]
+    w = who(st, sid) || %{name: req["session_name"], mode: req["mode"], manager: false}
+
+    if opt == "reject" do
+      note(st, sid, "[polianka action] Lili rejected #{req["summary"]}#{if ans["text"], do: ": \"#{ans["text"]}\""}. It did not run. Don't re-request it or work around it; report what is blocked.")
+      manager_line(st, sid, "[polianka action] Lili rejected #{req["summary"]} for #{w.name}.")
+      st
+    else
+      approve(st, ask, req, opt, sid, w)
+    end
+  end
+
+  # the answer approved the run: check the declaration still matches what the card showed
+  defp approve(st, ask, req, opt, sid, w) do
+    reqs = [%{"sid" => sid, "name" => w.name, "ask" => ask["id"]}]
+    fail = fn why -> Runs.not_run(st, reqs, req["summary"], why, sid) end
+    decl = read(st).actions[req["name"]]
+
+    cond do
+      decl == nil -> fail.("the declaration is gone or invalid in .pi/hub.json")
+      Decl.decl_hash(decl) != req["decl_hash"] -> fail.("its declaration changed after the card was shown")
+      not Decl.mode_allowed?(decl, w.mode) -> fail.("it is not available to #{w.mode || "this session"} any more")
+      true -> approve_valid(st, {ask, req, opt, sid, w}, decl, reqs, fail)
+    end
+  end
+
+  defp approve_valid(st, {ask, req, opt, sid, w}, decl, reqs, fail) do
+    case Decl.validate_args(decl, req["args"]) do
+      {:error, es} -> fail.(Enum.join(es, "; "))
+      {:ok, values} -> approved(st, {ask, req, opt, sid, w}, decl, values, reqs)
+    end
+  end
+
+  defp approved(st, {ask, req, opt, sid, w}, decl, values, reqs) do
+    {wh, all?} = Grants.grant_opt(opt) || {nil, false}
+
+    grant_id =
+      cond do
+        opt == "approve_grant" -> Grants.create_grant(st, decl, values, w.mode, ask["id"], nil, nil)
+        wh -> Grants.create_grant(st, decl, values, w.mode, ask["id"], wh, sid, all?)
+        true -> nil
+      end
+
+    how = if opt == "approve_grant" or wh, do: "Lili (+grant)", else: "Lili"
+    live = live_run(st, decl.name)
+
+    cond do
+      live && live["args"] == values ->
+        st = put_run(st, add_requester(live, hd(reqs))) |> save()
+        note(st, sid, "[polianka action] Approved: #{live["summary"]} is already running (for #{live["session_name"]}); you'll get the same outcome message when it ends.", false)
+        st
+
+      live ->
+        {_, st} = Runs.enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], live, req["decl_hash"])
+        st
+
+      st.held ->
+        {_, st} = Runs.enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], Runs.hold(), req["decl_hash"])
+        st
+
+      true ->
+        {run, st} = Runs.start(st, sid, decl, values, how, ask["id"], nil)
+        extra = Grants.grant_note(opt, wh, all?, grant_id, decl, values)
+        note(st, sid, "[polianka action] Lili approved #{req["summary"]}#{extra}; it is running now (#{run["id"]}). You'll get one more message when it ends.", false)
+        st
+    end
+  end
+end
