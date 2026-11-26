@@ -70,10 +70,11 @@ defmodule Polianka.Broker do
 
   @doc "Validate and normalize a request. `roots` = the session's writable roots."
   def validate(req, roots) do
-    argv = g(req, :argv)
-    cwd = g(req, :cwd)
-    class = to_string(g(req, :class) || "")
-    paths = g(req, :paths) || []
+    req = string_keys(req)
+    argv = req["argv"]
+    cwd = req["cwd"]
+    class = to_string(req["class"] || "")
+    paths = req["paths"] || []
 
     case problem(argv, cwd, class, paths, roots) do
       nil ->
@@ -83,8 +84,8 @@ defmodule Polianka.Broker do
            "cwd" => real(cwd),
            "class" => class,
            "paths" => Enum.map(paths, &real_parent/1),
-           "reason" => to_string(g(req, :reason) || ""),
-           "topic" => g(req, :topic)
+           "reason" => to_string(req["reason"] || ""),
+           "topic" => req["topic"]
          }}
 
       msg ->
@@ -213,8 +214,8 @@ defmodule Polianka.Broker do
     # `git push` (to the granted remote), data_delete only `rm` of paths inside the granted root,
     # upload only a known transfer tool, jobs only a matching command line; anything else asks
     Enum.any?(grants, fn gr ->
-      to_string(g(gr, :class)) == r["class"] and
-        case {r["class"], g(gr, :pattern)} do
+      to_string(gr[:class]) == r["class"] and
+        case {r["class"], gr[:pattern]} do
           {"publish", p} when p in [nil, ""] -> git_push?(r["argv"])
           {_, p} when p in [nil, ""] -> false
           {"jobs", p} -> jobs_match?(to_string(p), r["argv"], line)
@@ -777,7 +778,9 @@ defmodule Polianka.Broker do
 
   # ------------------------------------------------------------------ util
 
-  defp g(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, to_string(k)))
+  # requests arrive atom-keyed (Glue) or string-keyed (frames, tests): read one shape
+  defp string_keys(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
+
   defp abs?(p), do: Path.type(p) == :absolute
 
   defp inside?(p, root),
