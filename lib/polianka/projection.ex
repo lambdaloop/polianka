@@ -245,7 +245,13 @@ defmodule Polianka.Projection do
   end
 
   defp note_ingest(st, %{"topic" => t, "seq" => seq} = ev) when is_binary(t) and is_integer(seq) do
+    before_seqs = if Map.has_key?(st.aux, {:max_seq, t}), do: nil, else: Db.aux(st, {:seqs, t})
     st = Db.update_aux(st, {:seqs, t}, MapSet.new([seq]), &MapSet.put(&1, seq))
+    # the highest seq is kept beside the set: `Enum.max/1` of a MapSet copies it, which made a restore quadratic.
+    # An aux restored from before this key existed seeds it from the set once.
+    st =
+      Db.update_aux(st, {:max_seq, t}, seq, fn old -> max(old, seq) end)
+      |> seed_max_seq(t, before_seqs)
 
     if ev["origin"] == "ext" do
       Db.update_aux(st, {:last_ext, t}, ev["received_at"], fn old ->
@@ -257,6 +263,9 @@ defmodule Polianka.Projection do
   end
 
   defp note_ingest(st, _), do: st
+
+  defp seed_max_seq(st, _t, nil), do: st
+  defp seed_max_seq(st, t, seqs), do: Db.update_aux(st, {:max_seq, t}, 0, &max(&1, Enum.max(seqs)))
 
   @doc "Rows of one derived table (rollups + topic_ingest applied), sorted by primary key."
   def rows(st, table) do
@@ -313,7 +322,7 @@ defmodule Polianka.Projection do
         Db.replace(st, "topic_ingest", %{
           row
           | "contiguous_high" => ch,
-            "max_seen" => Enum.max(seqs),
+            "max_seen" => Db.aux(st, {:max_seq, t}) || Enum.max(seqs),
             "last_event_at" => Db.aux(st, {:last_ext, t})
         })
     end
