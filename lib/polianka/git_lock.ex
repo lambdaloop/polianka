@@ -15,6 +15,15 @@ defmodule Polianka.GitLock do
   Config (`:polianka` app env): `git_stale_lock_s` (60), `git_kill_grace_ms` (5000).
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    defstruct [ops: %{}, mons: %{}, recovering: %{}]
+  end
+
   require Logger
 
   def stale_s, do: Polianka.Config.get(:git_stale_lock_s)
@@ -254,9 +263,15 @@ defmodule Polianka.GitLock do
   defp end_op({pid, owner, real}), do: GenServer.cast(pid, {:end, owner, real})
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
-    {:ok, %{ops: %{}, mons: %{}, recovering: %{}}}
+    {:ok, %State{}}
   end
 
   @impl true
