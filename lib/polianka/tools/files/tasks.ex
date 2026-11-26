@@ -27,45 +27,61 @@ defmodule Polianka.Tools.Files.Tasks do
     added = SpecText.widened_files(old, files)
     removed = Enum.reject(old, &(&1 in files))
     at = Store.now(ctx)
-    snap = Store.snapshot(ctx, g["spec_path"], a.text, a.sha)
-    keep = g["spec"]
     note = String.slice(a.note, 0, 300)
 
-    spec =
-      %{
-        "sha" => a.sha,
-        "base_commit" => prev["base_commit"],
-        "approved_at" => (keep && keep["approved_at"]) || at,
-        "ask" => prev["ask"],
-        "agreement" => (keep && keep["agreement"]) || g["last_agreement"],
-        "rebound" => (keep && keep["rebound"]) || [],
-        "snap" => snap
-      }
-      |> then(&if(keep && keep["auto"], do: Map.put(&1, "auto", true), else: &1))
-
-    g =
-      Map.merge(g, %{
-        "spec" => spec,
-        "state" => if(g["state"] == "integrating", do: "integrating", else: "approved"),
-        "gate_files" => files,
-        "submitted" => nil,
-        "last_approved" => nil,
-        "amendments" =>
-          (g["amendments"] || []) ++
-            [
-              %{
-                "at" => at,
-                "sha" => a.sha,
-                "note" => note,
-                "kind" => a.kind,
-                "added_files" => added,
-                "removed_files" => removed
-              }
-            ]
-      })
-
+    g = amended_gate(ctx, g, a, prev, %{at: at, files: files, note: note, added: added, removed: removed})
     Store.put(ctx, g)
+    emit_amended(ctx, g, a, note, %{files: files, added: added, removed: removed})
 
+    %{
+      ask: nil,
+      sha: a.sha,
+      gate_files: files,
+      title: g["title"],
+      amended: true,
+      amendment: %{"note" => a.note, "added_files" => added, "removed_files" => removed}
+    }
+  end
+
+  defp amended_gate(ctx, g, a, prev, %{at: at, files: files, note: note, added: added, removed: removed}) do
+    Map.merge(g, %{
+      "spec" => amended_spec(ctx, g, a, prev, at),
+      "state" => if(g["state"] == "integrating", do: "integrating", else: "approved"),
+      "gate_files" => files,
+      "submitted" => nil,
+      "last_approved" => nil,
+      "amendments" =>
+        (g["amendments"] || []) ++
+          [
+            %{
+              "at" => at,
+              "sha" => a.sha,
+              "note" => note,
+              "kind" => a.kind,
+              "added_files" => added,
+              "removed_files" => removed
+            }
+          ]
+    })
+  end
+
+  defp amended_spec(ctx, g, a, prev, at) do
+    keep = g["spec"]
+    snap = Store.snapshot(ctx, g["spec_path"], a.text, a.sha)
+
+    %{
+      "sha" => a.sha,
+      "base_commit" => prev["base_commit"],
+      "approved_at" => (keep && keep["approved_at"]) || at,
+      "ask" => prev["ask"],
+      "agreement" => (keep && keep["agreement"]) || g["last_agreement"],
+      "rebound" => (keep && keep["rebound"]) || [],
+      "snap" => snap
+    }
+    |> then(&if(keep && keep["auto"], do: Map.put(&1, "auto", true), else: &1))
+  end
+
+  defp emit_amended(ctx, g, a, note, %{files: files, added: added, removed: removed}) do
     Store.emit_gate(
       ctx,
       "spec_amended",
@@ -87,15 +103,6 @@ defmodule Polianka.Tools.Files.Tasks do
       },
       "build spec amended#{if a.kind == "requested", do: " (as Lili asked)", else: ""}: #{g["title"] || g["spec_path"]}"
     )
-
-    %{
-      ask: nil,
-      sha: a.sha,
-      gate_files: files,
-      title: g["title"],
-      amended: true,
-      amendment: %{"note" => a.note, "added_files" => added, "removed_files" => removed}
-    }
   end
 
   # ---------------------------------------------------------- tasks / summary
@@ -204,25 +211,7 @@ defmodule Polianka.Tools.Files.Tasks do
     if v.errors != [] do
       %{"ok" => false, "errors" => v.errors, "warnings" => v.warnings, "tasks" => cur["tasks"]}
     else
-      {tasks, created} =
-        Enum.reduce(draft, {cur["tasks"], []}, fn t, {ts, cr} ->
-          old = Enum.find(ts, &(&1["id"] == t["id"]))
-
-          nt = %{
-            "id" => t["id"],
-            "title" => to_string(t["title"]),
-            "owns" => t["owns"] || [],
-            "deps" => t["deps"] || [],
-            "accept" => t["accept"] || [],
-            "budget" => t["budget"],
-            "status" => (old && old["status"]) || "todo",
-            "session" => old && old["session"],
-            "commit" => old && old["commit"],
-            "review" => old && old["review"]
-          }
-
-          if old, do: {Enum.map(ts, &if(&1["id"] == t["id"], do: nt, else: &1)), cr}, else: {ts ++ [nt], cr ++ [nt]}
-        end)
+      {tasks, created} = Enum.reduce(draft, {cur["tasks"], []}, &merge_task/2)
 
       cur = %{cur | "tasks" => tasks} |> Map.put("spec_sha", g["spec"] && g["spec"]["sha"])
       save_tasks_all(ctx, Enum.reject(all, &(&1["spec_path"] == g["spec_path"])) ++ [cur])
@@ -241,6 +230,25 @@ defmodule Polianka.Tools.Files.Tasks do
     end
   end
 
+  defp merge_task(t, {ts, cr}) do
+    old = Enum.find(ts, &(&1["id"] == t["id"]))
+
+    nt = %{
+      "id" => t["id"],
+      "title" => to_string(t["title"]),
+      "owns" => t["owns"] || [],
+      "deps" => t["deps"] || [],
+      "accept" => t["accept"] || [],
+      "budget" => t["budget"],
+      "status" => (old && old["status"]) || "todo",
+      "session" => old && old["session"],
+      "commit" => old && old["commit"],
+      "review" => old && old["review"]
+    }
+
+    if old, do: {Enum.map(ts, &if(&1["id"] == t["id"], do: nt, else: &1)), cr}, else: {ts ++ [nt], cr ++ [nt]}
+  end
+
   # ---------------------------------------------------------- spec edited (R46, TS spec.ts onSpecEdited)
 
   @doc """
@@ -252,16 +260,9 @@ defmodule Polianka.Tools.Files.Tasks do
   def on_spec_edited(ctx, spec_path, by, node \\ nil) when by in ["human", "agent"] do
     g = Store.get(ctx, spec_path)
 
-    cur_sha = fn g ->
-      case File.read(Store.abs(ctx, g["spec_path"])) do
-        {:ok, t} -> SpecText.spec_sha(t)
-        _ -> nil
-      end
-    end
-
     g =
       if g && g["submitted"] && by == "human" do
-        case cur_sha.(g) do
+        case current_spec_sha(ctx, g) do
           nil -> g
           sha -> Store.put(ctx, %{g | "submitted" => Map.put(g["submitted"], "sha", sha)})
         end
@@ -277,37 +278,7 @@ defmodule Polianka.Tools.Files.Tasks do
         %{"op" => "none"}
 
       g["submitted"] && by == "agent" && !(g["spec"] && g["submitted"]["revise"]) ->
-        if cur_sha.(g) == g["submitted"]["sha"] do
-          %{"op" => "none"}
-        else
-          ask = g["submitted"]["ask"]
-          g = Store.put(ctx, Map.merge(g, %{"state" => "drafting", "submitted" => nil}))
-
-          Store.emit_gate(
-            ctx,
-            "state",
-            g,
-            node || g["owner"],
-            %{
-              "by" => node || "agent",
-              "stale" => true,
-              "ask" => ask,
-              "why" => %{
-                "summary" => "the spec changed after it was submitted; the pending approval was withdrawn — resubmit",
-                "by" => "rule",
-                "rule" => "spec_sha"
-              }
-            },
-            "build spec changed after submission: #{g["title"] || g["spec_path"]} (approval request withdrawn)"
-          )
-
-          %{
-            "op" => "spec_stale",
-            "ask" => ask,
-            "deliver" =>
-              "You changed #{g["spec_path"]} after submitting it, so Lili's pending approval was withdrawn (it would approve a text that no longer exists). Finish editing, then submit again (hub_spec submit)."
-          }
-        end
+        if current_spec_sha(ctx, g) == g["submitted"]["sha"], do: %{"op" => "none"}, else: spec_stale(ctx, g, node)
 
       !g["spec"] or g["state"] not in ["approved", "integrating"] ->
         %{"op" => "none"}
@@ -317,6 +288,43 @@ defmodule Polianka.Tools.Files.Tasks do
     end
   end
 
+  defp current_spec_sha(ctx, g) do
+    case File.read(Store.abs(ctx, g["spec_path"])) do
+      {:ok, t} -> SpecText.spec_sha(t)
+      _ -> nil
+    end
+  end
+
+  defp spec_stale(ctx, g, node) do
+    ask = g["submitted"]["ask"]
+    g = Store.put(ctx, Map.merge(g, %{"state" => "drafting", "submitted" => nil}))
+
+    Store.emit_gate(
+      ctx,
+      "state",
+      g,
+      node || g["owner"],
+      %{
+        "by" => node || "agent",
+        "stale" => true,
+        "ask" => ask,
+        "why" => %{
+          "summary" => "the spec changed after it was submitted; the pending approval was withdrawn — resubmit",
+          "by" => "rule",
+          "rule" => "spec_sha"
+        }
+      },
+      "build spec changed after submission: #{g["title"] || g["spec_path"]} (approval request withdrawn)"
+    )
+
+    %{
+      "op" => "spec_stale",
+      "ask" => ask,
+      "deliver" =>
+        "You changed #{g["spec_path"]} after submitting it, so Lili's pending approval was withdrawn (it would approve a text that no longer exists). Finish editing, then submit again (hub_spec submit)."
+    }
+  end
+
   defp spec_edited_approved(ctx, g, by, node) do
     case File.read(Store.abs(ctx, g["spec_path"])) do
       {:error, _} ->
@@ -324,7 +332,6 @@ defmodule Polianka.Tools.Files.Tasks do
 
       {:ok, text} ->
         sha = SpecText.spec_sha(text)
-        sessions = Enum.uniq(Enum.filter([g["owner"] | g["sessions"] || []], &is_binary/1))
         p = SpecText.parse_spec(text)
 
         cond do
@@ -332,108 +339,124 @@ defmodule Polianka.Tools.Files.Tasks do
             %{"op" => "none"}
 
           by == "human" ->
-            removed = Enum.reject(g["gate_files"], &(&1 in p.gate_files))
-            added = Enum.reject(p.gate_files, &(&1 in g["gate_files"]))
-
-            spec =
-              Map.merge(g["spec"], %{
-                "rebound" => (g["spec"]["rebound"] || []) ++ [%{"sha" => sha, "at" => Store.now(ctx), "by" => "human"}],
-                "sha" => sha,
-                "snap" => Store.snapshot(ctx, g["spec_path"], text, sha)
-              })
-
-            g = Store.put(ctx, Map.merge(g, %{"spec" => spec, "gate_files" => p.gate_files}))
-
-            Store.emit_gate(
-              ctx,
-              "spec_rebound",
-              g,
-              g["owner"],
-              %{"by" => "human", "spec_sha" => sha, "removed_files" => removed, "added_files" => added},
-              "Lili edited the approved spec #{g["title"] || g["spec_path"]}; approval kept"
-            )
-
-            changed = changed_since_base(ctx, g)
-            out = Enum.filter(removed, fn f -> Enum.any?(changed, &(SpecText.glob_match(&1, f) or &1 == f)) end)
-
-            %{
-              "op" => "spec_rebound",
-              "removed_files" => removed,
-              "added_files" => added,
-              "deliver" =>
-                "Lili edited your spec #{g["spec_path"]}; the approval re-binds to the new version (sha #{String.slice(sha, 0, 12)}). Re-read it." <>
-                  if(added != [], do: " Added files: #{Enum.join(added, ", ")}.", else: "") <>
-                  if(removed != [], do: " Removed files: #{Enum.join(removed, ", ")}.", else: "") <>
-                  if(out != [],
-                    do: " You already changed #{Enum.join(out, ", ")}, which left the list: revert those changes.",
-                    else: ""
-                  )
-            }
+            spec_rebound(ctx, g, p, text, sha)
 
           p.errors == [] and SpecText.widened_files(g["gate_files"], p.gate_files) == [] ->
-            am =
-              amend(ctx, g, %{
-                text: text,
-                p: p,
-                sha: sha,
-                note: "edited the approved spec; no new files, so the approval carries over",
-                kind: "auto",
-                owner: node || g["owner"] || ""
-              })
-
-            %{
-              "op" => "spec_amended",
-              "added_files" => am.amendment["added_files"],
-              "removed_files" => am.amendment["removed_files"],
-              "deliver" =>
-                "Your edit of #{g["spec_path"]} adds no files to the approved list, so Lili's approval carries over; it is recorded as an amendment. (If Lili asked for the change, say so next time with hub_spec submit {amend: \"<what she asked>\"}; a change that adds files needs hub_spec submit.)"
-            }
+            spec_amended(ctx, g, p, text, sha, node)
 
           true ->
-            s = g["spec"]
-
-            g =
-              Store.put(
-                ctx,
-                Map.merge(g, %{
-                  "last_approved" => %{
-                    "sha" => s["sha"],
-                    "snap" => s["snap"],
-                    "base_commit" => s["base_commit"],
-                    "ask" => s["ask"],
-                    "agreement" => s["agreement"]
-                  },
-                  "state" => "drafting",
-                  "spec" => nil,
-                  "submitted" => nil
-                })
-              )
-
-            Store.emit_gate(
-              ctx,
-              "spec_superseded",
-              g,
-              node || g["owner"],
-              %{
-                "by" => node || "agent",
-                "spec_sha" => sha,
-                "why" => %{
-                  "summary" => "an agent edited the approved spec; it needs re-approval",
-                  "by" => "rule",
-                  "rule" => "D36"
-                }
-              },
-              "approved spec #{g["title"] || g["spec_path"]} edited by an agent: needs re-approval"
-            )
-
-            %{
-              "op" => "spec_superseded",
-              "restart" => %{"sessions" => sessions},
-              "deliver" =>
-                "You added files to the approved spec #{g["spec_path"]}, so the approval is paused (D36). If Lili asked for this change, run hub_spec submit {amend: \"<what she asked and who relayed it>\"}: it is recorded and no new approval is needed. Otherwise hub_spec submit asks her ONCE, showing only what changed since she approved."
-            }
+            spec_superseded(ctx, g, sha, node)
         end
     end
+  end
+
+  defp spec_rebound(ctx, g, p, text, sha) do
+    removed = Enum.reject(g["gate_files"], &(&1 in p.gate_files))
+    added = Enum.reject(p.gate_files, &(&1 in g["gate_files"]))
+
+    spec =
+      Map.merge(g["spec"], %{
+        "rebound" => (g["spec"]["rebound"] || []) ++ [%{"sha" => sha, "at" => Store.now(ctx), "by" => "human"}],
+        "sha" => sha,
+        "snap" => Store.snapshot(ctx, g["spec_path"], text, sha)
+      })
+
+    g = Store.put(ctx, Map.merge(g, %{"spec" => spec, "gate_files" => p.gate_files}))
+
+    Store.emit_gate(
+      ctx,
+      "spec_rebound",
+      g,
+      g["owner"],
+      %{"by" => "human", "spec_sha" => sha, "removed_files" => removed, "added_files" => added},
+      "Lili edited the approved spec #{g["title"] || g["spec_path"]}; approval kept"
+    )
+
+    changed = changed_since_base(ctx, g)
+    out = Enum.filter(removed, fn f -> Enum.any?(changed, &(SpecText.glob_match(&1, f) or &1 == f)) end)
+
+    %{
+      "op" => "spec_rebound",
+      "removed_files" => removed,
+      "added_files" => added,
+      "deliver" =>
+        "Lili edited your spec #{g["spec_path"]}; the approval re-binds to the new version (sha #{String.slice(sha, 0, 12)}). Re-read it." <>
+          if(added != [], do: " Added files: #{Enum.join(added, ", ")}.", else: "") <>
+          if(removed != [], do: " Removed files: #{Enum.join(removed, ", ")}.", else: "") <>
+          if(out != [],
+            do: " You already changed #{Enum.join(out, ", ")}, which left the list: revert those changes.",
+            else: ""
+          )
+    }
+  end
+
+  defp spec_amended(ctx, g, p, text, sha, node) do
+    am =
+      amend(ctx, g, %{
+        text: text,
+        p: p,
+        sha: sha,
+        note: "edited the approved spec; no new files, so the approval carries over",
+        kind: "auto",
+        owner: node || g["owner"] || ""
+      })
+
+    %{
+      "op" => "spec_amended",
+      "added_files" => am.amendment["added_files"],
+      "removed_files" => am.amendment["removed_files"],
+      "deliver" =>
+        "Your edit of #{g["spec_path"]} adds no files to the approved list, so Lili's approval carries over; it is recorded as an amendment. (If Lili asked for the change, say so next time with hub_spec submit {amend: \"<what she asked>\"}; a change that adds files needs hub_spec submit.)"
+    }
+  end
+
+  defp put_superseded(ctx, g) do
+    s = g["spec"]
+
+    Store.put(
+      ctx,
+      Map.merge(g, %{
+        "last_approved" => %{
+          "sha" => s["sha"],
+          "snap" => s["snap"],
+          "base_commit" => s["base_commit"],
+          "ask" => s["ask"],
+          "agreement" => s["agreement"]
+        },
+        "state" => "drafting",
+        "spec" => nil,
+        "submitted" => nil
+      })
+    )
+  end
+
+  defp spec_superseded(ctx, g, sha, node) do
+    sessions = Enum.uniq(Enum.filter([g["owner"] | g["sessions"] || []], &is_binary/1))
+    g = put_superseded(ctx, g)
+
+    Store.emit_gate(
+      ctx,
+      "spec_superseded",
+      g,
+      node || g["owner"],
+      %{
+        "by" => node || "agent",
+        "spec_sha" => sha,
+        "why" => %{
+          "summary" => "an agent edited the approved spec; it needs re-approval",
+          "by" => "rule",
+          "rule" => "D36"
+        }
+      },
+      "approved spec #{g["title"] || g["spec_path"]} edited by an agent: needs re-approval"
+    )
+
+    %{
+      "op" => "spec_superseded",
+      "restart" => %{"sessions" => sessions},
+      "deliver" =>
+        "You added files to the approved spec #{g["spec_path"]}, so the approval is paused (D36). If Lili asked for this change, run hub_spec submit {amend: \"<what she asked and who relayed it>\"}: it is recorded and no new approval is needed. Otherwise hub_spec submit asks her ONCE, showing only what changed since she approved."
+    }
   end
 
   @doc """
@@ -489,31 +512,42 @@ defmodule Polianka.Tools.Files.Tasks do
 
     g = Store.put(ctx, %{g | "state" => "integrating"})
     Store.emit_gate(ctx, "state", g, a.node, %{"by" => a.node}, "build integrating: #{g["title"] || g["spec_path"]}")
+    r = summary_check(ctx, g)
+
+    g =
+      Map.merge(g, %{
+        "summary" => %{
+          "text" => String.trim(a.text),
+          "at" => Store.now(ctx),
+          "ok" => r.ok,
+          "why" => r.why,
+          "commit" => r.commit
+        },
+        "state" => "done"
+      })
+
+    Store.put(ctx, g)
+    sum_file = write_summary_file(ctx, g, a.text, r.ok, r.why)
+    emit_summary_checked(ctx, g, a.node, r, sum_file)
+
+    %{
+      "ok" => r.ok,
+      "why" => r.why,
+      "outside" => r.outside,
+      "untouched" => r.untouched,
+      "commit" => r.commit,
+      "restart" => %{"sessions" => Enum.uniq(Enum.reject([g["owner"] | g["sessions"] || []], &is_nil/1))}
+    }
+  end
+
+  # what the root checks of a finished build against its approved spec
+  defp summary_check(ctx, g) do
     changed = changed_since_base(ctx, g)
     gf = g["gate_files"]
 
-    outside =
-      Enum.filter(changed, fn c ->
-        not Enum.any?(gf, &(SpecText.glob_match(c, &1) or &1 == c)) and not Regex.match?(@lock_files, c)
-      end)
-
-    untouched =
-      Enum.filter(gf, fn f ->
-        not SpecText.wild?(f) and not Enum.any?(changed, &(&1 == f or SpecText.glob_match(&1, f)))
-      end)
-
+    outside = outside_spec(changed, gf)
+    untouched = untouched_files(changed, gf)
     open = Enum.filter(tasks_of(ctx, g["spec_path"]), &(&1["status"] != "done"))
-    ok = outside == [] and open == []
-
-    why =
-      [
-        outside != [] && "changed outside the spec: #{Enum.join(outside, ", ")}",
-        open != [] && "tasks not done: #{Enum.map_join(open, ", ", & &1["id"])}",
-        untouched != [] && "listed but unchanged: #{Enum.join(untouched, ", ")}"
-      ]
-      |> Enum.filter(& &1)
-      |> Enum.join("; ")
-      |> then(&if(&1 == "", do: "every changed file is in the spec and all tasks are done", else: &1))
 
     commit =
       case Store.head(ctx, g) do
@@ -521,54 +555,69 @@ defmodule Polianka.Tools.Files.Tasks do
         h -> h
       end
 
-    g =
-      Map.merge(g, %{
-        "summary" => %{
-          "text" => String.trim(a.text),
-          "at" => Store.now(ctx),
-          "ok" => ok,
-          "why" => why,
-          "commit" => commit
-        },
-        "state" => "done"
-      })
+    %{
+      ok: outside == [] and open == [],
+      why: summary_why(outside, open, untouched),
+      commit: commit,
+      outside: outside,
+      untouched: untouched
+    }
+  end
 
-    Store.put(ctx, g)
+  defp outside_spec(changed, gf) do
+    Enum.filter(changed, fn c ->
+      not Enum.any?(gf, &(SpecText.glob_match(c, &1) or &1 == c)) and not Regex.match?(@lock_files, c)
+    end)
+  end
+
+  defp untouched_files(changed, gf) do
+    Enum.filter(gf, fn f ->
+      not SpecText.wild?(f) and not Enum.any?(changed, &(&1 == f or SpecText.glob_match(&1, f)))
+    end)
+  end
+
+  defp summary_why(outside, open, untouched) do
+    [
+      outside != [] && "changed outside the spec: #{Enum.join(outside, ", ")}",
+      open != [] && "tasks not done: #{Enum.map_join(open, ", ", & &1["id"])}",
+      untouched != [] && "listed but unchanged: #{Enum.join(untouched, ", ")}"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join("; ")
+    |> then(&if(&1 == "", do: "every changed file is in the spec and all tasks are done", else: &1))
+  end
+
+  defp write_summary_file(ctx, g, text, ok, why) do
     sum_file = Store.abs(ctx, String.replace(g["spec_path"], ~r/\.md$/, ".summary.md"))
 
     Polianka.Persist.write_plain!(
       sum_file,
-      "# What changed: #{g["title"] || g["spec_path"]}\n\n#{String.trim(a.text)}\n\n---\nRoot check: #{if ok, do: "ok", else: "MISMATCH"} — #{why}\n"
+      "# What changed: #{g["title"] || g["spec_path"]}\n\n#{String.trim(text)}\n\n---\nRoot check: #{if ok, do: "ok", else: "MISMATCH"} — #{why}\n"
     )
 
+    sum_file
+  end
+
+  defp emit_summary_checked(ctx, g, node, r, sum_file) do
     Store.emit_gate(
       ctx,
       "summary_checked",
       g,
-      a.node,
+      node,
       %{
         "by" => "root",
-        "ok" => ok,
-        "mismatch" => !ok,
-        "why" => %{"summary" => why, "by" => "rule", "rule" => "summary_vs_spec"},
-        "commit" => commit,
-        "outside" => outside,
-        "untouched" => untouched,
+        "ok" => r.ok,
+        "mismatch" => !r.ok,
+        "why" => %{"summary" => r.why, "by" => "rule", "rule" => "summary_vs_spec"},
+        "commit" => r.commit,
+        "outside" => r.outside,
+        "untouched" => r.untouched,
         "summary_path" => Store.rel(ctx, sum_file)
       },
-      if(ok,
+      if(r.ok,
         do: "build done: #{g["title"] || g["spec_path"]}",
         else: "build summary mismatch: #{g["title"] || g["spec_path"]}"
       )
     )
-
-    %{
-      "ok" => ok,
-      "why" => why,
-      "outside" => outside,
-      "untouched" => untouched,
-      "commit" => commit,
-      "restart" => %{"sessions" => Enum.uniq(Enum.reject([g["owner"] | g["sessions"] || []], &is_nil/1))}
-    }
   end
 end

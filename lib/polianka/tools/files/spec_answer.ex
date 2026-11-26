@@ -202,15 +202,20 @@ defmodule Polianka.Tools.Files.SpecAnswer do
   end
 
   defp approved(ctx, g, rel, ask, %{body: body, p: p, notes: notes, late: late, sessions: sessions}) do
-    sub = g["submitted"]
     sha = SpecText.spec_sha(body)
     at = Store.now(ctx)
     prev_agreement = (g["spec"] && g["spec"]["agreement"]) || g["last_agreement"]
+    prior_base = prior_base(ctx, g)
 
-    prior_base =
-      if g["spec"] && sub && sub["revise"],
-        do: g["spec"]["base_commit"],
-        else: (g["last_approved"] && g["last_approved"]["base_commit"]) || Store.head(ctx, g)
+    spec = %{
+      "sha" => sha,
+      "base_commit" => prior_base,
+      "approved_at" => at,
+      "ask" => ask["id"],
+      "agreement" => prev_agreement,
+      "rebound" => [],
+      "snap" => Store.snapshot(ctx, rel, body, sha)
+    }
 
     g =
       Map.merge(g, %{
@@ -218,35 +223,26 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         "last_approved" => nil,
         "gate_files" => p.gate_files,
         "submitted" => nil,
-        "spec" => %{
-          "sha" => sha,
-          "base_commit" => prior_base,
-          "approved_at" => at,
-          "ask" => ask["id"],
-          "agreement" => prev_agreement,
-          "rebound" => [],
-          "snap" => Store.snapshot(ctx, rel, body, sha)
-        },
-        "amendments" =>
-          (g["amendments"] || []) ++
-            if(late,
-              do: [
-                %{
-                  "at" => at,
-                  "sha" => sha,
-                  "note" => "edited after submission, no new files",
-                  "kind" => "auto",
-                  "added_files" => [],
-                  "removed_files" => []
-                }
-              ],
-              else: []
-            )
+        "spec" => spec,
+        "amendments" => (g["amendments"] || []) ++ late_amendments(late, at, sha)
       })
 
     g = Map.put(g, "branch", g["branch"] || Store.branch_name(ctx, g))
     Store.put(ctx, g)
 
+    emit_approved(ctx, g, rel, ask["id"], sha, prior_base)
+    approved_result(g, rel, ask, %{sha: sha, notes: notes, late: late, sessions: sessions, agreement: prev_agreement})
+  end
+
+  defp prior_base(ctx, g) do
+    sub = g["submitted"]
+
+    if g["spec"] && sub && sub["revise"],
+      do: g["spec"]["base_commit"],
+      else: (g["last_approved"] && g["last_approved"]["base_commit"]) || Store.head(ctx, g)
+  end
+
+  defp emit_approved(ctx, g, rel, ask_id, sha, prior_base) do
     Store.emit_gate(
       ctx,
       "spec_approved",
@@ -256,12 +252,30 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         "by" => "human",
         "spec_sha" => sha,
         "gate_files" => g["gate_files"],
-        "ask" => ask["id"],
+        "ask" => ask_id,
         "base_commit" => prior_base
       },
       "build spec approved: #{g["title"] || rel}"
     )
+  end
 
+  defp late_amendments(nil, _at, _sha), do: []
+  defp late_amendments(false, _at, _sha), do: []
+
+  defp late_amendments(_late, at, sha) do
+    [
+      %{
+        "at" => at,
+        "sha" => sha,
+        "note" => "edited after submission, no new files",
+        "kind" => "auto",
+        "added_files" => [],
+        "removed_files" => []
+      }
+    ]
+  end
+
+  defp approved_result(g, rel, ask, %{sha: sha, notes: notes, late: late, sessions: sessions, agreement: prev_agreement}) do
     %{
       "outcome" => "approved",
       "deliver" =>
