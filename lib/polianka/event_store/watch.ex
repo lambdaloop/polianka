@@ -12,7 +12,14 @@ defmodule Polianka.EventStore.Watch do
   require Logger
 
   @key {__MODULE__, :state}
-  @vsn 1
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    # vsn 2: struct (vsn 1 was a plain map with the same keys)
+    @enforce_keys [:store, :every, :timeout]
+    defstruct [:store, :every, :timeout, misses: 0, wedged: false]
+  end
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -21,12 +28,10 @@ defmodule Polianka.EventStore.Watch do
 
   @impl true
   def init(opts) do
-    st = %{
+    st = %State{
       store: Keyword.get(opts, :store, Polianka.EventStore),
       every: Keyword.get(opts, :every_ms, 5_000),
-      timeout: Keyword.get(opts, :timeout_ms, 3_000),
-      misses: 0,
-      wedged: false
+      timeout: Keyword.get(opts, :timeout_ms, 3_000)
     }
 
     send(self(), :probe)
@@ -71,7 +76,10 @@ defmodule Polianka.EventStore.Watch do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   defp publish(m), do: :persistent_term.put(@key, m)
 

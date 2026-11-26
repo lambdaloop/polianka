@@ -23,6 +23,9 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v1: plain maps with the keys of the v2 State struct
+    Polianka.EventStore.BlobMirror => %{vsn: 1, src: "s", dst: "d", every: 1000, done: MapSet.new(), task: nil, waiters: []},
+    Polianka.EventStore.Watch => %{store: Polianka.EventStore, every: 5000, timeout: 3000, misses: 0, wedged: false},
     # v2: a plain map (v3 is the State struct); v1 lacked released and done
     Polianka.Commands.Queue => %{topic: "t", items: [], running: %{}, timer: nil, cell: false, released: %{}, done: %{}},
     # v1: a plain map with vsn, slots, leases and waiting (v2 is the State struct)
