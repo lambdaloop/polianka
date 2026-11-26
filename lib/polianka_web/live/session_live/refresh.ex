@@ -15,7 +15,7 @@ defmodule PoliankaWeb.SessionLive.Refresh do
   # published when the command is applied: accepted, steered or queued), never waiting for the
   # turn to start or the model's first token. The topic folded these events into message_status before
   # announcing them, so the page re-reads the rows of its pending bubbles.
-  @status_events ~w(input.delivered input.received command.created command.result command.expired)
+  @status_events ~w(input.delivered turn.started input.received command.created command.result command.expired)
 
   # after a snapshot mount: only what is newer than the snapshot
   def resync(socket) do

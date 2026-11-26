@@ -78,6 +78,22 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert Bubble.resend?(:failed) and Bubble.resend?(:expired) and not Bubble.resend?(:queued)
   end
 
+  test "turn.started reads the message whether or not it opened a turn; a v2 ack with a turn id is read" do
+    steer = ev("turn.started", %{"node" => "s1", "cmd_id" => "c1", "input_id" => "c1", "new_turn" => false}, "2026-11-25T00:00:06Z")
+    assert row(fold([created(), delivered(), steer]))["state"] == "read"
+    # a steer is no new turn: the turn marker of the session stays where the last real turn started
+    node = &Map.put(&1, "node", "s1")
+    start = ev("turn.started", %{"node" => "s1", "cmd_id" => "c0", "new_turn" => true}, "2026-11-25T00:00:03Z") |> node.()
+    quiet = ev("turn.ended", %{"node" => "s1", "quiet" => true, "duration_s" => 1}, "2026-11-25T00:00:10Z") |> node.()
+    st = fold([start, node.(steer), quiet])
+    assert [%{"started_at" => started}] = Projection.rows(st, "quiet_turns")
+    assert started =~ "00:00:03"
+
+    taken = ev("command.result", %{"cmd_id" => "c1", "state" => "delivered", "turn_id" => "turn-9", "node" => "s1"}, "2026-11-25T00:00:07Z")
+    assert row(fold([created(), taken]))["state"] == "read"
+    assert row(fold([created(), ev("command.result", %{"cmd_id" => "c1", "state" => "delivered", "node" => "s1"})]))["state"] == "delivered"
+  end
+
   test "reload equivalence: events read back from the store (JSON) fold to the same rows" do
     evs = [created(), queued(), restarting(), delivered(), read()]
     reloaded = evs |> Jason.encode!() |> Jason.decode!()

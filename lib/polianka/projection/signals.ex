@@ -80,8 +80,11 @@ defmodule Polianka.Projection.Signals do
     end
   end
 
+  # a steer injected into a running turn (new_turn false) does not move the turn's start
   def note_turn_started(st, ev) do
-    if truthy?(ev["node"]), do: Db.put_aux(st, {:last_turn_started, ev["node"]}, ev["ts"]), else: st
+    if truthy?(ev["node"]) and get_in(ev, ["payload", "new_turn"]) != false,
+      do: Db.put_aux(st, {:last_turn_started, ev["node"]}, ev["ts"]),
+      else: st
   end
 
   def after_turn_ended(st, ev) do

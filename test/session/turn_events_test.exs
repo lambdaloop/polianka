@@ -44,6 +44,23 @@ defmodule Polianka.Session.TurnEventsTest do
     end
   end
 
+  test "a user row with a command id says whether it opens the turn; Native turns it into turn.started (message read)", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on", cmd_id: "cmd-first", actor: "human")
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "hold on", "cmd_id" => "cmd-first", "new_turn" => true} = first}, 2_000
+    :ok = Server.steer(id, "second", cmd_id: "cmd-steer", actor: "human")
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+    push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "point" => "after_tool"})
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "second", "cmd_id" => "cmd-steer", "new_turn" => false} = steer}, 2_000
+    :ok = FakeHarness.release(h)
+    wait(fn -> status(id) == :idle end)
+
+    for {row, cmd, new?} <- [{first, "cmd-first", true}, {steer, "cmd-steer", false}] do
+      evs = row |> Map.put("sid", "s_1") |> Server.link_event() |> Polianka.EdgeLink.Native.protocol_events()
+      assert %{"payload" => %{"cmd_id" => ^cmd, "new_turn" => ^new?}} = Enum.find(evs, &(&1["type"] == "turn.started"))
+    end
+  end
+
   test "J2: a steer's transcript row waits for jcode's injection ack", %{id: id, h: h} do
     :ok = Server.send_message(id, "hold on")
     :ok = Server.steer(id, "go left")
