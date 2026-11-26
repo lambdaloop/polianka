@@ -11,7 +11,17 @@ defmodule Polianka.Topic.Tables.Heir do
 
   @tag :topic_tables
 
-  def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  # A standalone heir (see ensure/0) gives way to the supervised one. The owner watches its heir and names the new one.
+  def start_link(_) do
+    with pid when is_pid(pid) <- pid(), do: stop_standalone(pid)
+    GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  end
+
+  defp stop_standalone(pid) do
+    GenServer.stop(pid, :normal, 5_000)
+  catch
+    :exit, _ -> :ok
+  end
 
   @doc "The heir process, nil when there is none."
   def pid, do: Process.whereis(__MODULE__)
