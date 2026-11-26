@@ -68,35 +68,40 @@ defmodule Polianka.Drill do
         {:ok, db} = Sqlite3.open(db_file)
 
         try do
-          problems = Enum.map(skipped, &"skipped bad copy #{&1}")
-          {:ok, qc} = Sql.one(db, "PRAGMA quick_check")
-          {:ok, n} = Sql.one(db, "SELECT count(*) FROM events")
-          {:ok, max} = Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM events")
-          {replayed, problems} = replay(db, o[:segments_dir], max, problems)
-          {:ok, top} = Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM events")
-          {parity, problems} = parity(db, o[:live], top, problems)
-          {missing, checked} = blobs(db, o[:mirror_dir])
-          problems = if qc == "ok", do: problems, else: ["quick_check: #{qc}" | problems]
-
-          problems =
-            if missing == [], do: problems, else: ["#{length(missing)} blobs missing from the mirror" | problems]
-
-          %{
-            ok: problems == [],
-            copy: copy,
-            events: n,
-            max_rowid: max,
-            replayed: replayed,
-            restored_rowid: top,
-            parity: parity,
-            blobs_checked: checked,
-            blobs_missing: Enum.take(missing, 20),
-            problems: problems
-          }
+          verify(db, o, copy, skipped)
         after
           Sqlite3.close(db)
         end
     end
+  end
+
+  # the restored copy: integrity, segment replay, live parity and the blob mirror
+  defp verify(db, o, copy, skipped) do
+    problems = Enum.map(skipped, &"skipped bad copy #{&1}")
+    {:ok, qc} = Sql.one(db, "PRAGMA quick_check")
+    {:ok, n} = Sql.one(db, "SELECT count(*) FROM events")
+    {:ok, max} = Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM events")
+    {replayed, problems} = replay(db, o[:segments_dir], max, problems)
+    {:ok, top} = Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM events")
+    {parity, problems} = parity(db, o[:live], top, problems)
+    {missing, checked} = blobs(db, o[:mirror_dir])
+    problems = if qc == "ok", do: problems, else: ["quick_check: #{qc}" | problems]
+
+    problems =
+      if missing == [], do: problems, else: ["#{length(missing)} blobs missing from the mirror" | problems]
+
+    %{
+      ok: problems == [],
+      copy: copy,
+      events: n,
+      max_rowid: max,
+      replayed: replayed,
+      restored_rowid: top,
+      parity: parity,
+      blobs_checked: checked,
+      blobs_missing: Enum.take(missing, 20),
+      problems: problems
+    }
   end
 
   defp pick(dir, dest, bad) do
