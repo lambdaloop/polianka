@@ -31,8 +31,9 @@ defmodule Polianka.Health do
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
       commands_stuck: Stuck.report(),
+      queues: Polianka.Health.Sampler.report(),
       warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Jcode.Builds.warnings() ++ Polianka.Growth.warnings(Polianka.Growth.report()) ++ Polianka.Drill.warnings(Polianka.BackupStatus.report()) ++
-        Stuck.warnings()
+        Stuck.warnings() ++ Polianka.Health.Sampler.warnings()
     }
   end
 
