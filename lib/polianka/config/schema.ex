@@ -180,7 +180,6 @@ defmodule Polianka.Config.Schema do
   defp declared_4 do
     [
     key(:session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
-    key(:single_commit_cmds, :bool, true, :features, [:global, :user], "single commit cmds"),
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
     key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
     key(:subcall, :list, [], :policy, [:global, :user], "subcall"),

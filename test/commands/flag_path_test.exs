@@ -39,20 +39,8 @@ defmodule Polianka.Commands.FlagPathTest do
     r
   end
 
-  test "flag off: a transient error is a single failed attempt" do
-    %{topic: t, manager: m} = create("flagoff #{System.unique_integer([:positive])}")
-    :ok = Polianka.Flags.set(:command_log, t, false, :cmd_flag_store)
-    {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
-    assert_receive {:native, task, _, _, _}
-    send(task, {:reply, {:error, :busy}})
-    {:ok, done} = Topic.await_command(t, c["id"], 2000)
-    assert done["status"] != "ok"
-    refute_receive {:native, _, _, _, _}, 400
-  end
-
-  test "flag on: a transient error is retried until the edge answers, once delivered" do
+  test "a transient error is retried until the edge answers, once delivered" do
     %{topic: t, manager: m} = create("flagon #{System.unique_integer([:positive])}")
-    :ok = Polianka.Flags.set(:command_log, t, true, :cmd_flag_store)
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
     assert_receive {:native, task, _, _, %{"cmd_id" => id}}
     assert id == c["id"]
@@ -62,6 +50,5 @@ defmodule Polianka.Commands.FlagPathTest do
     {:ok, done} = Topic.await_command(t, c["id"], 3000)
     assert done["status"] == "ok"
     refute_receive {:native, _, _, _, _}, 300
-    Polianka.Flags.set(:command_log, t, false, :cmd_flag_store)
   end
 end

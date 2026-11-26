@@ -75,7 +75,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
     rem = if is_map(r) and is_binary(r["reminder"]) and r["reminder"] != "", do: r["reminder"]
     ctx = %{m: Runtime.mod(st), id: s["id"], cid: cid, actor: actor, imgs: imgs, rem: rem}
     results = for req <- Runtime.rpc_requests(r), do: rpc_one(req, ctx, st, s, r)
-    # the first failure decides (Outbox retries :noproc/:errored/:timeout until the session is back)
+    # the first failure decides (Delivery retries :noproc/:errored/:timeout until the session is back)
     Enum.find(results, :ok, &match?({:error, _}, &1))
   end
 

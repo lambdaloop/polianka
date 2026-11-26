@@ -166,7 +166,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   # (relaunch, hot reload); fire-and-forget run/2 lost these on :noproc
   @doc false
   def deliver(st, sid, f, opts \\ []) do
-    if st.o[:deliver] == :inline, do: Runtime.run(st, f), else: Polianka.Edge.Outbox.deliver(sid, f, opts)
+    if st.o[:deliver] == :inline or Polianka.Edge.Delivery.deliver(sid, f, opts) == :no_supervisor, do: Runtime.run(st, f)
     :ok
   end
 end

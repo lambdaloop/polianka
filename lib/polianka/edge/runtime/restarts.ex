@@ -19,7 +19,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Roots
-  alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Edge.Runtime.Stale
   import Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
@@ -428,16 +427,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
       _ -> st
     end
   end
-
-  @doc false
-  def flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
-    st = Runtime.update(st, s["id"], %{"pending_rpc" => nil})
-    s = st.sessions[s["id"]]
-    Enum.each(q, fn p -> Answers.deliver(st, s["id"], fn -> Rpc.rpc(st, s, p["r"], p["cid"], p["actor"]) end, on_fail: Runtime.delivery_failed(st, s, %{}, p["cid"])) end)
-    st
-  end
-
-  def flush_pending_rpc(st, _), do: st
 
   # ------------------------------------------------------------ spawn
 end

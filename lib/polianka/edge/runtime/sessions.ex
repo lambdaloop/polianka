@@ -190,9 +190,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
     note_human(st, sid(c), r, c)
     {rn, st1} = Notes.with_notes(st, sid(c), r)
     s0 = st1.sessions[sid(c)]
-    q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
-    st2 = Runtime.update(st1, sid(c), %{"pending_rpc" => q})
-    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid, "starting"), sid(c), r, c)}
+    rt = self()
+    # the command waits in the session's queue (ordered with every later message) until the launch is over
+    send_live = fn s -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end
+    Answers.deliver(st1, sid(c), fn -> Polianka.Edge.LaunchWait.run(fn -> Runtime.sessions(rt)[s0["id"]] end, send_live) end, on_fail: Runtime.delivery_failed(st1, s0, c, cid))
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she

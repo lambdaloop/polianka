@@ -24,7 +24,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
   @old_state %{
     Polianka.Root.Server => %{vsn: 1, o: [], obl: %{}},
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
-    Polianka.EdgeLink.Core => %{vsn: 0, store: Polianka.EventStore, blob_opts: nil},
+    Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
     Polianka.Actions.Server => %{deps: %{}},
     Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
