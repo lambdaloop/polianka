@@ -11,12 +11,6 @@ defmodule Polianka.Persist.DbTest do
     {:ok, dir: dir}
   end
 
-  defp flag(kind, on), do: :persistent_term.put({Polianka.Flags, Persist.flag(kind)}, %{default: false, topics: if(on, do: MapSet.new(["_persist"]), else: MapSet.new())})
-
-  setup do
-    on_exit(fn -> for k <- ~w(broker_grants project_roots broker_request root_state actions_state)a, do: :persistent_term.erase({Polianka.Flags, Persist.flag(k)}) end)
-  end
-
   test "put/get/list/delete in the db", %{} do
     k = "a#{System.unique_integer([:positive])}"
     assert :ok = Db.put(:broker_grants, k, 1, "{}")
@@ -37,45 +31,22 @@ defmodule Polianka.Persist.DbTest do
     assert {:ok, {1, "v5"}} = Db.get(:project_roots, "k", :own_db)
   end
 
-  test "dual write: file bytes unchanged, db holds the same bytes, reads come from the db", %{dir: dir} do
+  test "put writes the db row, not a file; get reads it back", %{dir: dir} do
     f = Path.join(dir, "broker_grants.json")
-    flag(:broker_grants, true)
     :ok = Persist.put(:broker_grants, f, %{"a" => 1})
-    assert File.read!(f) == JSON.encode!(%{"a" => 1})
+    refute File.exists?(f)
     assert {:ok, {1, body}} = Db.get(:broker_grants, f)
-    assert body == File.read!(f)
-    File.rm!(f)
+    assert body == JSON.encode!(%{"a" => 1})
     assert Persist.get(:broker_grants, f) == %{"a" => 1}
   end
 
-  test "Latest with a kind also writes the db when the flag is on, and Persist.get reads it", %{dir: dir} do
+  test "Latest with a kind writes through Persist and Persist.get reads it", %{dir: dir} do
     f = Path.join(dir, "root.json")
-    flag(:root_state, true)
     w = Latest.new(f, :t, :root_state)
     Latest.put(w, JSON.encode!(%{"a" => 2}))
     :ok = Latest.flush(w)
-    assert File.read!(f) == JSON.encode!(%{"a" => 2})
-    Process.sleep(300)
-    Db.flush()
-    assert {:ok, {1, _}} = Db.get(:root_state, f)
-    File.rm!(f)
-    assert Persist.get(:root_state, f) == %{"a" => 2}
-  end
-
-  test "flag off: db is not touched", %{dir: dir} do
-    f = Path.join(dir, "g.json")
-    :ok = Persist.put(:broker_grants, f, %{"a" => 1})
-    assert :none = Db.get(:broker_grants, f)
-  end
-
-  test "migrate moves the file, is idempotent and keeps the old file", %{dir: dir} do
-    f = Path.join(dir, "g.json")
-    File.write!(f, JSON.encode!(%{"a" => 1}))
-    assert :ok = Persist.migrate(:broker_grants, f, ~D[2026-11-26])
     refute File.exists?(f)
-    assert File.exists?(f <> ".migrated-2026-11-26")
-    assert {:ok, {1, _}} = Db.get(:broker_grants, f)
-    assert :skip = Persist.migrate(:broker_grants, f)
+    assert Persist.get(:root_state, f) == %{"a" => 2}
   end
 
   test "not running returns an error, not a crash" do

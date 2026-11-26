@@ -4,7 +4,8 @@ defmodule Polianka.Persist.Latest do
 
   `new/2` starts a writer process for the calling owner. `put/2` sends the bytes to it and
   returns at once. The writer writes the newest of the bytes queued when it looks (a burst of
-  saves becomes one write of the latest) with `Polianka.EventStore.Fsync.write_atomic/2`.
+  saves becomes one write of the latest): with a `kind` through `Polianka.Persist.put_bytes/3`
+  (the kind's store), without one with `Polianka.EventStore.Fsync.write_atomic/2`.
 
   The writer is not linked to the owner and monitors it. If the owner is killed, the writer still
   writes every save the owner sent before the exit, then stops: a crash of the owner loses no
@@ -114,10 +115,12 @@ defmodule Polianka.Persist.Latest do
     end
   end
 
+  defp store(file, nil, bytes), do: Fsync.write_atomic(file, bytes)
+  defp store(file, kind, bytes), do: Polianka.Persist.put_bytes(kind, file, bytes)
+
   defp write(file, label, kind, bytes) do
-    case Fsync.write_atomic(file, bytes) do
+    case store(file, kind, bytes) do
       :ok ->
-        if kind && Polianka.Persist.db?(kind), do: Polianka.Persist.put_db_async(kind, file, bytes)
         :ok
 
       e -> Logger.error("state save failed #{inspect(label)}: #{inspect(e)}")

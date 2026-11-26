@@ -191,7 +191,7 @@ defmodule Polianka.EventStore.Backup do
   def extract(file, dest) do
     with {:ok, bin} <- File.read(file),
          {:ok, raw} <- safe_unzstd(bin),
-         do: File.write(dest, raw)
+         do: Polianka.Persist.write_plain(dest, raw)
   end
 
   defp safe_unzstd(bin) do
@@ -340,7 +340,7 @@ defmodule Polianka.EventStore.Backup do
   def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1) do
     all = copies(dir)
     {good, bad} = Enum.split_with(all, &valid.(Path.join(dir, &1.file)))
-    Enum.each(bad, &File.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
+    Enum.each(bad, &Polianka.Persist.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
     keep = keep(good, now)
     drop = for c <- good, c.file not in keep, do: c.file
     Enum.each(drop, &File.rm(Path.join(dir, &1)))

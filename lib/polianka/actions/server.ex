@@ -973,7 +973,7 @@ defmodule Polianka.Actions.Server do
   end
 
   defp append_log(nil, _), do: :ok
-  defp append_log(f, s), do: (File.mkdir_p(Path.dirname(f)); File.write(f, s <> "\n", [:append]))
+  defp append_log(f, s), do: (File.mkdir_p(Path.dirname(f)); Polianka.Persist.append(f, s <> "\n"))
 
   defp rel(st, f), do: Path.relative_to(f || "", st.repo)
   defp now(st), do: st.deps.now_ms.()

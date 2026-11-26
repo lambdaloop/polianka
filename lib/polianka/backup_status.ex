@@ -50,7 +50,7 @@ defmodule Polianka.BackupStatus do
     put(store, :drill, rec)
 
     with %{backups_dir: dir} <- get(store, :conf) do
-      File.write(Path.join(dir, "last-drill.json"), JSON.encode!(rec))
+      Polianka.Persist.write_plain(Path.join(dir, "last-drill.json"), JSON.encode!(rec))
     end
 
     :ok

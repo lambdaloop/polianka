@@ -1789,7 +1789,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp write_report(path, rj) do
     File.mkdir_p(Path.dirname(path))
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
-    with :ok <- File.write(tmp, JSON.encode!(rj)), do: File.rename(tmp, path)
+    with :ok <- Polianka.Persist.write_plain(tmp, JSON.encode!(rj)), do: Polianka.Persist.rename(tmp, path)
   end
 
   defp session_result_ids(ctx, sid),

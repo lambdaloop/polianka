@@ -1906,7 +1906,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert File.read!(Path.join(o[:home], "config.toml")) == "x = 1\n"
     assert o[:run] != Path.join(base, "mrun") and byte_size(Path.join(o[:run], "jcode-api.sock")) < 108
     {home2, _} = Runtime.child_home(%{"home" => mh}, %{"id" => "old1"})
-    assert File.exists?(Path.join(home2, "polianka-session.old1.json"))
+    assert %{"jsid" => "session_old"} = Polianka.Persist.get(:session_state, Path.join(home2, "polianka-session.old1.json"))
     assert File.exists?(Path.join([home2, "sessions", "session_old.json"]))
     # an allowed access request applies now: stop, new daemon, start, then the session is told
     prop = %{"write" => [Path.join(base, "out")]}

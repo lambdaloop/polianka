@@ -101,7 +101,7 @@ defmodule Polianka.BuildSlots.Pool do
         slot = st.slots[l.slot]
         # an unknown result leaves the slot's commit unknown (still warm, just ranked last)
         commit = built
-        if commit, do: File.write(slot.dir <> ".commit", commit), else: File.rm(slot.dir <> ".commit")
+        if commit, do: Polianka.Persist.write_plain(slot.dir <> ".commit", commit), else: File.rm(slot.dir <> ".commit")
         %{st | leases: leases, slots: Map.put(st.slots, l.slot, %{slot | lease: nil, commit: commit})}
     end
   end

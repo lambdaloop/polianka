@@ -172,6 +172,6 @@ defmodule Polianka.Health.Alive do
   defp write(p) do
     File.mkdir_p(Path.dirname(p))
     tmp = p <> ".tmp"
-    with :ok <- File.write(tmp, Integer.to_string(System.os_time(:second))), do: File.rename(tmp, p)
+    with :ok <- Polianka.Persist.write_plain(tmp, Integer.to_string(System.os_time(:second))), do: Polianka.Persist.rename(tmp, p)
   end
 end

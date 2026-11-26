@@ -239,7 +239,7 @@ defmodule Polianka.Session.Server do
         tmp = f <> ".tmp"
         Fs.write!(tmp, t)
         File.chmod(tmp, 0o600)
-        File.rename!(tmp, f)
+        Polianka.Persist.rename!(tmp, f)
         t
     end
   end
@@ -2482,7 +2482,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp read_json(f), do: with({:ok, b} <- Fs.read(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil))
+  defp read_json(f), do: (case Polianka.Persist.get(:session_state, f) do m when m == %{} -> nil; m -> m end)
 
   # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
   # edge.db is the outbox now).
@@ -2502,13 +2502,11 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # Only on state transitions (connect, send, follow-up, turn end), never
-  # per streamed event. Unique temp + fsync + rename: two writers never share
-  # a temp file and a crash never leaves a torn file. R9: the directory is
-  # fsynced too (bounded at 2s) so the rename survives a power loss; in flight
-  # inputs depend on it.
+  # Only on state transitions (connect, send, follow-up, turn end), never per streamed event.
+  # Persist :session_state is :sync: committed in edge_state.db before this returns (in flight
+  # inputs and the command dedupe set depend on it).
   defp write_state(d, state \\ nil) do
-    data = JSON.encode!(%{
+    data = %{
       id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
       bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
       cost: cost_state(Map.get(d, :turn)),
@@ -2516,25 +2514,11 @@ defmodule Polianka.Session.Server do
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
       seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked),
       relaunch: Map.get(d, :relaunch)
-    })
-    f = state_file(d)
-    tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
-    with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- Fs.rename(tmp, f) do
-      sync_dir(Path.dirname(f))
-      :ok
-    else
-      e -> File.rm(tmp); Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
+    }
+    case Polianka.Persist.put(:session_state, state_file(d), data) do
+      :ok -> :ok
+      e -> Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
     end
-  end
-
-  defp sync_dir(dir) do
-    t = Task.async(fn -> Polianka.EventStore.Fsync.sync_dir(dir) end)
-    case Task.yield(t, 2_000) || Task.shutdown(t, :brutal_kill) do
-      nil -> Logger.warning("state dir fsync timed out: #{dir}")
-      _ -> :ok
-    end
-  catch
-    _, _ -> :ok
   end
 
   # running cost and served model, persisted so a restart does not reset them to $0 / unknown

@@ -71,6 +71,6 @@ defmodule Polianka.Commands.Parity do
     path = Path.join(Polianka.Config.get(:parity_dir), "commands.jsonl")
     File.mkdir_p!(Path.dirname(path))
     lines = for d <- diffs, do: Jason.encode!(Map.put(d, "topic", topic)) <> "\n"
-    File.write!(path, lines, [:append])
+    Polianka.Persist.append!(path, lines)
   end
 end
