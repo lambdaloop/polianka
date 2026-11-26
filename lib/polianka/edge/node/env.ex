@@ -10,10 +10,10 @@ defmodule Polianka.Edge.Node.Env do
   """
   use GenServer
 
-  @vsn 1
+  @vsn 2
   require Logger
   alias Polianka.Edge.Commands.Autonomy
-  alias Polianka.Edge.Runtime.{Mirror, Sessions, State}
+  alias Polianka.Edge.Runtime.{Mirror, Sessions}
   alias Polianka.Edge.SessionTable
   alias Polianka.EdgeStore
 
@@ -35,22 +35,28 @@ defmodule Polianka.Edge.Node.Env do
   def autonomy(inst, topic), do: Autonomy.merge(%{}, %{topic => Autonomy.slice(autonomy(inst), topic)})
 
   @doc """
-  A `Runtime.State` for a process of node `inst` (called from that process): the shared handles, the full autonomy
+  A `TopicEdge.State` for a process of node `inst` (called from that process): the shared handles, the full autonomy
   map unless `extra` says otherwise, `server` = the caller. Topic edges pass `topic:` and their own autonomy slice.
   """
-  @spec base_st(atom, map) :: map
+  @spec base_st(atom, map) :: Polianka.Edge.TopicEdge.State.t()
   def base_st(inst, extra \\ %{}) do
     env = get(inst)
     stab = SessionTable.table_for(inst)
 
     %{o: env.o, db: env.db, root: env.root, stab: stab, stab_pid: stab, autonomy: autonomy(inst), mirror: Mirror.mirror_table(inst), server: self(), inst: inst, topic: ""}
     |> Map.merge(extra)
-    |> State.new()
+    |> Polianka.Edge.TopicEdge.State.new()
   end
 
   @doc "Replace `topic`'s autonomy slice (level and pause_all record) and persist it."
   @spec put_autonomy(atom, String.t(), map) :: :ok
   def put_autonomy(inst, topic, slice), do: GenServer.call(name(inst), {:put_autonomy, topic, slice}, 15_000)
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:inst, :db, :tab]
+    defstruct [:inst, :db, :tab, vsn: 2]
+  end
 
   @impl true
   def init({inst, opts}) do
@@ -63,7 +69,7 @@ defmodule Polianka.Edge.Node.Env do
     tab = :ets.new(Mirror.mirror_table(inst), [:named_table, :public, :set, read_concurrency: true])
     Mirror.mput(tab, :env, %{o: opts, db: db, root: root})
     Mirror.mput(tab, :base, %{o: opts, autonomy: Sessions.load_autonomy(db)})
-    {:ok, %{inst: inst, db: db, tab: tab}}
+    {:ok, %State{inst: inst, db: db, tab: tab}}
   end
 
   @impl true
@@ -83,7 +89,8 @@ defmodule Polianka.Edge.Node.Env do
   def terminate(_, st), do: EdgeStore.close(st.db)
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   # the legacy blob (rollback safe) plus one key per topic, so a topic's change rewrites only its own row on read
   defp persist(db, full, topic, slice, topics) do

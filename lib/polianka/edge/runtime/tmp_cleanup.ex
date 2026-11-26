@@ -65,7 +65,7 @@ defmodule Polianka.Edge.Runtime.TmpCleanup do
   end
 
   defp realpath(p) do
-    case System.cmd("realpath", ["-e", "--", p], stderr_to_stdout: true) do
+    case System.cmd("realpath", ["-e", "--", p], stderr_to_stdout: true, env: []) do
       {out, 0} -> {:ok, String.trim(out)}
       _ -> if File.exists?(p), do: {:skip, :realpath_failed}, else: {:error, :enoent}
     end

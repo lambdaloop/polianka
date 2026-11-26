@@ -16,7 +16,13 @@ defmodule Polianka.Session.Budget do
   instead of crashing upward. `reset/1` (from `Server.resume`) clears it.
   """
   use GenServer
-  @vsn 2
+  @vsn 3
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:id, :now]
+    defstruct vsn: 3, id: nil, fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: nil
+  end
 
   @max 5
   @window_ms 60_000
@@ -49,7 +55,7 @@ defmodule Polianka.Session.Budget do
   end
 
   @impl true
-  def init(opts), do: {:ok, %{vsn: 2, id: opts[:id], fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: opts[:now] || (&__MODULE__.now/0)}}
+  def init(opts), do: {:ok, %State{id: opts[:id], now: opts[:now] || (&__MODULE__.now/0)}}
 
   @impl true
   # a role seen twice means the pair was restarted: a new generation
@@ -76,8 +82,9 @@ defmodule Polianka.Session.Budget do
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
-  # v1 had no vsn field; state is otherwise unchanged
-  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, 2)}
+  # v1 had no vsn field; v2 was the same state as a plain map, v3 is the `State` struct
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: 3}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, 3))}
 
   # A member that already died may not have delivered its DOWN yet (no
   # ordering between its exit and the new Server's call): wait for it.

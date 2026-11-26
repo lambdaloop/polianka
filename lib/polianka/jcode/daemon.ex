@@ -12,6 +12,7 @@ defmodule Polianka.Jcode.Daemon do
   require Logger
   alias Polianka.Fs
   alias Polianka.Jcode.LaunchGate
+  alias Polianka.Jcode.Daemon.{Bridge, Lost, Procs, ToolHomes}
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id do
@@ -35,6 +36,7 @@ defmodule Polianka.Jcode.Daemon do
   the configured path or replaces the file changes it. `nil` when unreadable.
   """
   def bin_id(nil), do: nil
+
   def bin_id(bin) do
     case File.stat(bin, time: :posix) do
       {:ok, st} -> "#{st.major_device}:#{st.minor_device}:#{st.inode}:#{st.size}:#{st.mtime}"
@@ -127,7 +129,7 @@ defmodule Polianka.Jcode.Daemon do
 
   defp acquire_lease(run, ttl, deadline) do
     me = System.pid()
-    {:ok, my_st} = start_time(me)
+    {:ok, my_st} = Bridge.start_time(me)
     mine = "#{me} #{my_st}"
     held =
       case File.read(lease_path(run)) do
@@ -139,7 +141,7 @@ defmodule Polianka.Jcode.Daemon do
                 {t, ""} -> System.os_time(:millisecond) - t < ttl
                 _ -> false
               end
-              holder != mine and fresh and start_time(pid) == {:ok, st}
+              holder != mine and fresh and Bridge.start_time(pid) == {:ok, st}
             _ -> false
           end
         _ -> false
@@ -163,7 +165,7 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  defp now, do: System.monotonic_time(:millisecond)
+  def now, do: System.monotonic_time(:millisecond)
 
   defp ensure_locked(opts), do: probe_once(opts, activity(opts[:run]))
 
@@ -180,8 +182,8 @@ defmodule Polianka.Jcode.Daemon do
             # the sandbox is fixed at launch: a live daemon whose spec differs from the session's
             # current access would keep the old binds (a granted path stays read-only)
             Logger.info("daemon ensure #{run}: sandbox spec differs (#{why}); relaunching")
-            note_lost(run, "its sandbox changed (#{why})")
-            (opts[:reap_fun] || &reap/1).(run)
+            Lost.note_lost(run, "its sandbox changed (#{why})")
+            (opts[:reap_fun] || &Procs.reap/1).(run)
             with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
         end
       :down -> launch(opts)
@@ -193,9 +195,9 @@ defmodule Polianka.Jcode.Daemon do
   defp unanswered(opts, act0) do
     run = opts[:run]
     cond do
-      not bridge_running?(run) -> launch(opts)
+      not Bridge.bridge_running?(run) -> launch(opts)
       activity(run) != act0 -> {:error, :daemon_unresponsive}
-      stop_pid_bridge(run, opts) == [] -> {:error, :daemon_unresponsive}
+      Bridge.stop_pid_bridge(run, opts) == [] -> {:error, :daemon_unresponsive}
       true -> launch(opts)
     end
   end
@@ -203,6 +205,7 @@ defmodule Polianka.Jcode.Daemon do
   defp pinged(:up, opts) do
     if opts[:ping] == true, do: Polianka.Jcode.Ping.run(opts[:run], opts[:ping_ms] || 10_000), else: :up
   end
+
   defp pinged(other, _opts), do: other
 
   # size and mtime of the log and the API socket: a daemon that writes or
@@ -217,245 +220,23 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  @doc """
-  The pid-file bridge as `[{pid, start}]` when it is provably this run's bridge
-  (start time matches the record, cmdline has `api-bridge` and its env has this
-  run dir); `[]` otherwise.
-  """
-  def pid_bridge(run) do
-    with {:ok, txt} <- File.read(paths(run).pid),
-         [pid | rest] <- String.split(String.trim(txt)),
-         {:ok, st} <- start_time(pid),
-         true <- rest in [[st], []],
-         true <- bridge_proc?(pid, run) do
-      [{pid, st}]
-    else
-      _ -> []
-    end
-  end
-
-  # SIGTERM the verified pid-file bridge, wait up to term_ms, then SIGKILL
-  defp stop_pid_bridge(run, opts) do
-    want = "JCODE_RUNTIME_DIR=" <> run
-    term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
-  end
-
-  @doc false
-  def term_kill(stamped, env_ok, term_ms) do
-    live = kill_verified(stamped, "TERM", env_ok)
-    deadline = now() + term_ms
-    wait_gone(stamped, deadline)
-    kill_verified(stamped, "KILL", env_ok)
-    live
-  end
-
-  defp wait_gone(stamped, deadline) do
-    alive = for {p, st} <- stamped, start_time(p) == {:ok, st}, do: p
-    if alive != [] and now() < deadline, do: (Process.sleep(50); wait_gone(stamped, deadline))
-  end
-
-  @doc "True when the recorded bridge pid still runs and is the same process (start time matches)."
-  def bridge_running?(run) do
-    with {:ok, txt} <- File.read(paths(run).pid),
-         [pid | rest] <- String.split(String.trim(txt)),
-         {:ok, st} <- start_time(pid) do
-      # a bare pid (start time not yet recorded) only counts when that
-      # process is a bridge of this run dir, not some reused pid
-      rest == [st] or (rest == [] and bridge_proc?(pid, run))
-    else
-      _ -> false
-    end
-  end
-
-  defp bridge_proc?(pid, run) do
-    with {:ok, cmd} <- File.read("/proc/#{pid}/cmdline"),
-         {:ok, env} <- File.read("/proc/#{pid}/environ") do
-      "api-bridge" in String.split(cmd, <<0>>) and ("JCODE_RUNTIME_DIR=" <> run) in String.split(env, <<0>>)
-    else
-      _ -> false
-    end
-  end
-
-  def start_time(pid) do
-    with {:ok, stat} <- File.read("/proc/#{pid}/stat"),
-         [_, after_comm] <- :binary.split(stat, ")", [:trim]) |> rsplit(stat),
-         st when is_binary(st) <- after_comm |> String.split() |> Enum.at(19) do
-      {:ok, st}
-    else
-      _ -> :error
-    end
-  end
-
-  # the command name may itself contain ")": split at the last one
-  defp rsplit(_, stat) do
-    case :binary.matches(stat, ")") do
-      [] -> :error
-      ms -> {pos, 1} = List.last(ms); [binary_part(stat, 0, pos), binary_part(stat, pos + 1, byte_size(stat) - pos - 1)]
-    end
-  end
-
-  @doc """
-  Pids listening on the unix socket path `sock` (from `<proc>/net/unix`, then
-  `<proc>/*/fd` links `socket:[inode]`). `opts[:proc]` overrides the /proc root.
-  """
-  def listeners(sock, opts \\ []) do
-    proc = opts[:proc] || "/proc"
-    case listen_inodes(sock, proc) do
-      [] -> []
-      inodes -> socket_pids(MapSet.new(inodes), proc)
-    end
-  end
-
-  @doc false
-  def listen_inodes(sock, proc \\ "/proc") do
-    case File.read(Path.join(proc, "net/unix")) do
-      {:ok, txt} ->
-        for line <- tl(String.split(txt, "\n")), [_num, _ref, _proto, flags, _type, "01", inode, path] <-
-              [String.split(line, " ", trim: true, parts: 8) |> Enum.map(&String.trim/1)],
-            path == sock, listening_flags?(flags), do: inode
-      _ -> []
-    end
-  end
-
-  defp listening_flags?(flags) do
-    case Integer.parse(flags, 16) do
-      {f, ""} -> Bitwise.band(f, 0x10000) != 0
-      _ -> false
-    end
-  end
-
-  defp socket_pids(inodes, proc, pids \\ nil) do
-    links = MapSet.new(inodes, &"socket:[#{&1}]")
-    for pid <- pids || (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
-        {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
-        Enum.any?(fds, fn fd -> case File.read_link(Path.join([proc, pid, "fd", fd])) do
-          {:ok, l} -> MapSet.member?(links, l)
-          _ -> false
-        end end), do: pid
-  end
-
-  @doc "True when a pid outside our daemon's processes listens on the main socket (cheap: no /proc-wide scan in the normal case)."
-  def ghost?(run, opts \\ []), do: unowned_listeners(run, opts) != []
-
-  # Listener pids on `run`'s main socket that are not ours. The normal case (the
-  # listener is the daemon we launched, or a descendant of it) costs a few reads of
-  # the pid-file process subtree; only an inode nobody in that subtree holds sends
-  # us to the /proc-wide fd scan plus environ scan (hundreds of ms to tens of
-  # seconds on a busy host, which used to sit on every spawn's connect path).
-  defp unowned_listeners(run, opts) do
-    proc = opts[:proc] || "/proc"
-    case listen_inodes(paths(run).main, proc) do
-      [] -> []
-      inodes ->
-        tree = own_tree(run, proc)
-        if tree != [] and covered?(inodes, tree, proc) do
-          []
-        else
-          socket_pids(MapSet.new(inodes), proc) -- procs(run)
-        end
-    end
-  end
-
-  # pids of the pid-file process and everything below it (no scan: /proc/<pid>/task/*/children)
-  defp own_tree(run, proc) do
-    with {:ok, txt} <- File.read(paths(run).pid),
-         [pid | _] <- String.split(txt),
-         true <- File.exists?(Path.join(proc, pid)) do
-      [pid | descendants(pid, proc, 0)]
-    else
-      _ -> []
-    end
-  end
-
-  defp descendants(_pid, _proc, depth) when depth > 6, do: []
-  defp descendants(pid, proc, depth) do
-    tasks = case Fs.ls(Path.join([proc, pid, "task"])) do {:ok, l} -> l; _ -> [] end
-    kids = for t <- tasks, {:ok, txt} <- [Fs.read(Path.join([proc, pid, "task", t, "children"]))], k <- String.split(txt), do: k
-    kids = Enum.uniq(kids)
-    kids ++ Enum.flat_map(kids, &descendants(&1, proc, depth + 1))
-  end
-
-  # every listening inode is held by a process of our tree
-  defp covered?(inodes, tree, proc) do
-    held = for pid <- tree, {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
-               fd <- fds, {:ok, "socket:[" <> rest} <- [Fs.read_link(Path.join([proc, pid, "fd", fd]))],
-               do: String.trim_trailing(rest, "]")
-    Enum.all?(inodes, &(&1 in held))
-  end
-
-  @doc """
-  Kills processes listening on `run`'s main socket that are not ours (no
-  JCODE_RUNTIME_DIR=run), e.g. a server a TUI spawned while our daemon was down.
-  SIGTERM, then SIGKILL after `opts[:term_ms]` (2 s). If a ghost held the path and
-  the main socket now refuses while our processes live, ours lost the path: they
-  are killed so the normal reconnect relaunches. Returns the killed pids.
-  """
-  def kill_ghosts(run, opts \\ []) do
-    main = paths(run).main
-    case unowned_listeners(run, opts) do
-      [] -> []
-      ghosts ->
-        ours = procs(run)
-        want = "JCODE_RUNTIME_DIR=" <> run
-        killed = term_kill(stamp(ghosts -- ours), &(want not in &1), opts[:term_ms] || 2000)
-        lost = ours != [] and main_state(main) == :down
-        Logger.warning("daemon #{run}: killed ghost listeners #{inspect(killed)} on #{main}" <> if(lost, do: "; our server lost the path, killing it", else: ""))
-        if lost, do: kill_procs(run, "KILL")
-        killed
-    end
-  end
-
   def launch(opts) do
     t0 = now()
     run = opts[:run]
     p = paths(run)
     File.mkdir_p!(run)
     fresh = fresh_run?(p)
-    kill_ghosts(run, opts)
+    Bridge.kill_ghosts(run, opts)
     t1 = now()
-    # Only the bridge may be gone while its server still serves the main
-    # socket: then stop just the old bridge processes and let the new bridge
-    # attach to the live server. Otherwise a leftover server would hold the
-    # main socket's lock while we delete its file: stop every process.
-    # The main socket decides: a server that accepts (or is merely slow, i.e.
-    # not provably gone) is kept and only the verified pid-file bridge goes.
-    # Only a refused or missing main socket means no server serves this run:
-    # then its leftover processes get SIGTERM, then SIGKILL. A run dir that has
-    # never held a daemon (no pid, socket or bin file) has nothing to stop, so the
-    # /proc-wide environ scan is skipped: it cost seconds per spawn on a busy host.
-    want = "JCODE_RUNTIME_DIR=" <> run
-    cond do
-      fresh -> :ok
-      main_state(p.main) != :down ->
-        term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
-        for f <- [p.api, p.pid, p.bin], do: File.rm(f)
-      true ->
-        term_kill(procs(run) |> stamp(), &(want in &1), opts[:term_ms] || 3000)
-        for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
-    end
+    stop_old(run, p, fresh, opts)
     t2 = now()
     bin = opts[:jcode_bin] || Polianka.Actions.Runner.resolve("jcode", "/", [{"PATH", Polianka.Actions.Runner.child_path()}])
     id = bin_id(bin)
-    seed_tool_homes(run, System.get_env(), :async)
+    ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
-    env = launch_env(opts, run, p)
-    envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
-    unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
-    cmd = launch_cmd(Keyword.put(opts, :cgroup, cgroup_for(run)), bin, p, envs, unset)
+    cmd = spawn_cmd(opts, run, p, bin)
     # the boot (spawn until the socket answers) holds one slot of the launch gate
-    booted =
-      LaunchGate.run(fn ->
-        tg = now()
-
-        case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
-          {_, 0} ->
-            t4 = now()
-            {:ok, tg, t4, launched(run, p, id)}
-
-          {out, code} ->
-            {:failed, out, code}
-        end
-      end)
+    booted = boot(run, p, id, cmd)
 
     case booted do
       {:ok, tg, t4, res} ->
@@ -467,6 +248,52 @@ defmodule Polianka.Jcode.Daemon do
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
+  end
+
+  # Only the bridge may be gone while its server still serves the main
+  # socket: then stop just the old bridge processes and let the new bridge
+  # attach to the live server. Otherwise a leftover server would hold the
+  # main socket's lock while we delete its file: stop every process.
+  # The main socket decides: a server that accepts (or is merely slow, i.e.
+  # not provably gone) is kept and only the verified pid-file bridge goes.
+  # Only a refused or missing main socket means no server serves this run:
+  # then its leftover processes get SIGTERM, then SIGKILL. A run dir that has
+  # never held a daemon (no pid, socket or bin file) has nothing to stop, so the
+  # /proc-wide environ scan is skipped: it cost seconds per spawn on a busy host.
+  defp stop_old(run, p, fresh, opts) do
+    want = "JCODE_RUNTIME_DIR=" <> run
+
+    cond do
+      fresh -> :ok
+      Procs.main_state(p.main) != :down ->
+        Bridge.term_kill(Bridge.pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
+        for f <- [p.api, p.pid, p.bin], do: File.rm(f)
+      true ->
+        Bridge.term_kill(Procs.procs(run) |> Procs.stamp(), &(want in &1), opts[:term_ms] || 3000)
+        for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
+    end
+  end
+
+  defp spawn_cmd(opts, run, p, bin) do
+    env = launch_env(opts, run, p)
+    envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{Procs.shq(v)}" end)
+    unset = Enum.map_join(Enum.uniq(ToolHomes.inherited_jcode_vars(env) ++ ToolHomes.node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
+    launch_cmd(Keyword.put(opts, :cgroup, Procs.cgroup_for(run)), bin, p, envs, unset)
+  end
+
+  defp boot(run, p, id, cmd) do
+    LaunchGate.run(fn ->
+      tg = now()
+
+      case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
+        {_, 0} ->
+          t4 = now()
+          {:ok, tg, t4, launched(run, p, id)}
+
+        {out, code} ->
+          {:failed, out, code}
+      end
+    end)
   end
 
   # nothing of an earlier daemon is left in this run dir
@@ -495,12 +322,12 @@ defmodule Polianka.Jcode.Daemon do
 
   defp launched(run, p, id) do
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
-    res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
+    res = Procs.wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
     with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
-         {:ok, st} <- start_time(pid) do
+         {:ok, st} <- Bridge.start_time(pid) do
       Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
     end
-    with {:ok, _} <- res, do: kill_ghosts(run)
+    with {:ok, _} <- res, do: Bridge.kill_ghosts(run)
     res
   end
 
@@ -520,10 +347,10 @@ defmodule Polianka.Jcode.Daemon do
       case opts[:sandbox] do
         sb when is_map(sb) or (is_list(sb) and sb != []) ->
           spec = sandbox_spec(sb, jcode, run, opts[:sandbox_fs])
-          Enum.map_join(spec.argv, " ", &shq/1)
-        _ -> Enum.map_join(jcode, " ", &shq/1)
+          Enum.map_join(spec.argv, " ", &Procs.shq/1)
+        _ -> Enum.map_join(jcode, " ", &Procs.shq/1)
       end
-    "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{shq("echo $$ > #{shq(p.pid)}; " <> cgroup_move(opts[:cgroup]) <> "exec " <> inner)} >> #{shq(p.log)} 2>&1 < /dev/null"
+    "cd #{Procs.shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{Procs.shq("echo $$ > #{Procs.shq(p.pid)}; " <> Procs.cgroup_move(opts[:cgroup]) <> "exec " <> inner)} >> #{Procs.shq(p.log)} 2>&1 < /dev/null"
   end
 
   @doc """
@@ -548,7 +375,7 @@ defmodule Polianka.Jcode.Daemon do
             is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] -> nil
             Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) -> "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
             Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) -> "read-only overlays"
-            (miss = missing_masks(rec["masked"], want.masked)) != [] -> "masks #{inspect(miss)}"
+            (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] -> "masks #{inspect(miss)}"
             (rec["landlock"] == true) != want.landlock -> "landlock"
             true -> nil
           end
@@ -609,429 +436,48 @@ defmodule Polianka.Jcode.Daemon do
       {"JCODE_SWARM_MODEL", "inherit"},
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
-    ] ++ tool_home_env(run) ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", git_ceiling(opts[:cwd])}], else: [])
+    ] ++ ToolHomes.tool_home_env(run) ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd])}], else: [])
   end
 
-  @doc """
-  Per-session tool *state* homes, in the session's private tmp (`<run>/tmp`, the sandbox's
-  /tmp, also bound at its own path): MIX_HOME, HEX_HOME, REBAR_CACHE_DIR, npm_config_cache.
-  Never inside a worktree (nothing to commit by accident) and never the shared ones (a
-  sandboxed session cannot write them). Package caches that are shared on purpose (cargo,
-  pip, pixi) are not here. `seed_tool_homes/2` fills them before launch.
-  """
-  def tool_home_env(run) do
-    t = Path.join(run, "tmp")
-    [{"MIX_HOME", Path.join(t, "mix")}, {"HEX_HOME", Path.join(t, "hex")},
-     {"REBAR_CACHE_DIR", Path.join(t, "rebar3")}, {"npm_config_cache", Path.join(t, ".cache/npm")}]
-  end
-
-  @doc """
-  Seed the session's tool homes once (missing only): MIX_HOME is a copy of the node's
-  (`$MIX_HOME` or ~/.mix: the hex archive and rebar, ~2 MB, `cp -a --reflink=auto`);
-  HEX_HOME gets the registry cache copied and every cached package tarball symlinked from
-  the node's (`$HEX_HOME` or ~/.hex), so deps resolve without downloads while new ones land
-  in the session's own dir. Returns the ms it took.
-  """
-  def seed_tool_homes(run, sys \\ System.get_env(), mode \\ :sync)
-
-  # mode :async: the whole seeding (a ~2 MB copy and one symlink per cached hex tarball, all on
-  # NFS: 0.5-2 s, more when several sessions start at once) runs in a task while the daemon
-  # starts. Nothing needs the tool homes before a tool first runs, and the first turn is
-  # seconds away, so a spawn never waits on it. The dirs themselves are made here, at once.
-  def seed_tool_homes(run, sys, :async) do
-    t0 = System.monotonic_time(:millisecond)
-    for d <- Map.values(Map.new(tool_home_env(run))), do: Fs.mkdir_p(Path.dirname(d))
-
-    try do
-      {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn -> seed_tool_homes(run, sys, :sync) end)
-    catch
-      :exit, _ -> seed_tool_homes(run, sys, :sync)
-    end
-
-    System.monotonic_time(:millisecond) - t0
-  end
-
-  def seed_tool_homes(run, sys, _sync) do
-    t0 = System.monotonic_time(:millisecond)
-    env = Map.new(tool_home_env(run))
-    home = System.user_home() || "/"
-    mix_src = sys["MIX_HOME"] || Path.join(home, ".mix")
-    hex_src = sys["HEX_HOME"] || Path.join(home, ".hex")
-    mix = env["MIX_HOME"]
-    hex = env["HEX_HOME"]
-    for d <- Map.values(env), do: Fs.mkdir_p(Path.dirname(d))
-    # copied beside and renamed in, so a tool never sees a half-copied MIX_HOME
-    if Fs.dir?(mix_src) and not Fs.exists?(mix) and Path.expand(mix_src) != mix do
-      tmp = mix <> ".seeding"
-      File.rm_rf(tmp)
-      with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true),
-           do: Fs.rename(tmp, mix)
-    end
-    Fs.mkdir_p(mix)
-    Fs.mkdir_p(hex)
-    if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex,
-      do: seed_hex(hex_src, hex)
-    System.monotonic_time(:millisecond) - t0
-  rescue
-    e ->
-      Logger.warning("seed_tool_homes #{run}: #{Exception.message(e)}")
-      0
-  end
-
-  defp seed_hex(hex_src, hex) do
-    t0 = System.monotonic_time(:millisecond)
-    for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
-    for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
-      dst = Path.join([hex, "packages", repo])
-      File.mkdir_p(dst)
-      for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
-    end
-    Polianka.Persist.write_plain(Path.join(hex, ".seeded"), hex_src)
-    ms = System.monotonic_time(:millisecond) - t0
-    if ms > 500, do: Logger.info("seed_tool_homes #{hex}: hex links took #{ms} ms")
-    :ok
-  rescue
-    e -> Logger.warning("seed_tool_homes #{hex}: #{Exception.message(e)}")
-  end
-
-  defp ls(d), do: (case File.ls(d) do {:ok, l} -> Enum.sort(l); _ -> [] end)
-
-  @doc "GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it."
-  def git_ceiling(root) do
-    root = Path.expand(root)
-    real = resolve(root)
-    [Path.dirname(root), Path.dirname(real)] |> Enum.uniq() |> Enum.join(":")
-  end
-
-  defp resolve(path) do
-    case System.cmd("realpath", ["-m", path], stderr_to_stdout: true) do
-      {out, 0} -> String.trim(out)
-      _ -> path
-    end
-  rescue
-    _ -> path
-  end
-
-  @doc """
-  JCODE_* variables of this node's environment that the daemon must not inherit.
-  Provider configuration (JCODE_OPENAI_COMPAT_*: endpoint, default model) is
-  not session state and passes through.
-  """
-  def inherited_jcode_vars(env, sys \\ System.get_env()) do
-    set = MapSet.new(env, &elem(&1, 0))
-    for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not String.starts_with?(k, "JCODE_OPENAI_COMPAT_"),
-        not MapSet.member?(set, k),
-        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
-  end
-
-  @doc """
-  The node's own POLIANKA_* and RELEASE_* variables (data dir, ports, release
-  paths) that a session daemon must not inherit, unless launch_env sets them.
-  """
-  def node_vars(env, sys \\ System.get_env()) do
-    set = MapSet.new(env, &elem(&1, 0))
-    for {k, _} <- sys, String.starts_with?(k, ["POLIANKA_", "RELEASE_"]), not MapSet.member?(set, k),
-        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
-  end
-
-  defp wait(run, deadline, pidfile) do
-    cond do
-      alive?(run) -> {:ok, :launched}
-      System.monotonic_time(:millisecond) > deadline -> {:error, :daemon_start_timeout}
-      exited?(pidfile) -> {:error, :daemon_exited}
-      true -> Process.sleep(100); wait(run, deadline, pidfile)
-    end
-  end
-
-  defp exited?(pidfile) do
-    case File.read(pidfile) do
-      {:ok, txt} -> not File.exists?("/proc/#{txt |> String.split() |> List.first()}")
-      _ -> false
-    end
-  end
-
-  def kill(run, sig \\ "KILL"), do: kill_procs(run, sig)
-
-  # The bridge and the server it starts both carry JCODE_RUNTIME_DIR=run in
-  # their environment; the server is not in the bridge's process group.
-  def procs(run) do
-    want = "JCODE_RUNTIME_DIR=" <> run
-    for pid <- File.ls!("/proc"), String.match?(pid, ~r/^\d+$/),
-        {:ok, env} <- [File.read("/proc/#{pid}/environ")],
-        want in String.split(env, <<0>>), do: pid
-  end
-
-  defp main_state(sock) do
-    case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false], 1000) do
-      {:ok, s} -> :gen_tcp.close(s); :up
-      {:error, e} when e in [:enoent, :econnrefused] -> :down
-      _ -> :unknown
-    end
-  end
-
-  @doc "Bridge processes of this run (cmdline has `api-bridge`)."
-  def bridge_procs(run) do
-    for pid <- procs(run), {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
-        "api-bridge" in String.split(cmd, <<0>>), do: pid
-  end
-
-  def kill_procs(run, sig) do
-    want = "JCODE_RUNTIME_DIR=" <> run
-    procs(run) |> stamp() |> kill_verified(sig, &(want in &1))
-  end
-
-  # {pid, start time} pairs captured at scan time
-  defp stamp(pids), do: for(p <- pids, {:ok, st} <- [start_time(p)], do: {p, st})
-
-  # Re-check identity right before the signal: a pid that exited and was
-  # reused between scan and kill has another start time (or env) and is spared.
-  @doc false
-  def kill_verified(stamped, sig, env_ok) do
-    live = for {p, st} <- stamped, start_time(p) == {:ok, st}, env_ok.(environ(p)), do: p
-    if live != [], do: System.cmd("kill", ["-#{sig}" | live], stderr_to_stdout: true)
-    live
-  end
-
-  defp environ(pid) do
-    case File.read("/proc/#{pid}/environ") do
-      {:ok, env} -> String.split(env, <<0>>)
-      _ -> []
-    end
-  end
-
-  @doc """
-  Daemons this edge launched under `root` (a run dir prefix): `[{pid, run, start}]`.
-  Only processes carrying both `POLIANKA_EDGE=<edge>` and a
-  `JCODE_RUNTIME_DIR` inside `root` qualify, so the shared daemon (no marker,
-  run dir elsewhere) and other edges' daemons are never listed.
-  """
-  def edge_procs(root, edge \\ edge_id()) do
-    root = Path.expand(root)
-    for pid <- File.ls!("/proc"), String.match?(pid, ~r/^\d+$/),
-        env = environ(pid), ("POLIANKA_EDGE=" <> edge) in env,
-        run = Enum.find_value(env, fn "JCODE_RUNTIME_DIR=" <> r -> r; _ -> nil end),
-        run != nil and inside?(Path.expand(run), root),
-        {:ok, st} <- [start_time(pid)], do: {pid, run, st}
-  end
-
-  defp inside?(path, root), do: path == root or String.starts_with?(path, root <> "/")
-
-  @doc """
-  Boot sweep: kill this edge's daemons under `root` whose run dir is not in
-  `keep` (sessions still live). Identity is re-checked before each kill.
-  Returns the killed pids.
-  """
-  def sweep(root, keep, opts \\ []) do
-    edge = opts[:edge] || edge_id()
-    keep = MapSet.new(keep, &Path.expand/1)
-    victims = for {p, run, st} <- edge_procs(root, edge), not MapSet.member?(keep, Path.expand(run)), do: {p, st}
-    killed = kill_verified(victims, opts[:sig] || "KILL", &(("POLIANKA_EDGE=" <> edge) in &1))
-    if killed != [], do: Logger.info("daemon sweep: killed #{length(killed)} orphan jcode processes under #{root}")
-    killed
-  end
-
-  @doc "Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file."
-  def reap(run) do
-    killed = kill_procs(run, "KILL")
-    kill_cgroup(run)
-    p = paths(run)
-    for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
-    killed
-  end
-
-  @doc """
-  Kills whatever is left in the run's own cgroup leaf (a process that cleared its environment, so the
-  JCODE_RUNTIME_DIR match missed it) and removes the leaf. No-op without a leaf. Returns the killed pids.
-  """
-  def kill_cgroup(run), do: Polianka.Safe.run(:daemon_kill_cgroup, fn -> do_kill_cgroup(run) end, [])
-
-  defp do_kill_cgroup(run) do
-    with {:ok, txt} <- File.read("/proc/self/cgroup"), dir when is_binary(dir) <- cgroup_target(run, txt), true <- File.dir?(dir) do
-      pids = case File.read(Path.join(dir, "cgroup.procs")) do
-        {:ok, b} -> String.split(b)
-        _ -> []
-      end
-
-      # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
-      if Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true, env: [])
-      File.rmdir(dir)
-      pids
-    else
-      _ -> []
-    end
-  end
-
-  @doc """
-  Masks the wanted sandbox has that the running one lacks. A release path is compared without
-  its version (`releases/<ver>/` → `releases/*/`, every deploy changes it) and per-user runtime
-  sockets (`/run/user/<uid>/…`, they come and go) are ignored; an extra mask in the running
-  sandbox is safe, so only missing ones make it stale.
-  """
-  def missing_masks(rec, want) do
-    have = MapSet.new(norm_masks(rec || []))
-    norm_masks(want || []) |> Enum.reject(&MapSet.member?(have, &1)) |> Enum.uniq()
-  end
-
-  defp norm_masks(l) do
-    for m <- l, is_binary(m), not String.starts_with?(m, "/run/user/"),
-        do: String.replace(m, ~r{/releases/[^/]+/}, "/releases/*/")
-  end
-
-  @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
-  @doc "Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background jobs, servers."
-  def child_procs(run) do
-    bridge = case File.read(paths(run).pid) do
-      {:ok, b} -> b |> String.split() |> List.first()
-      _ -> nil
-    end
-    for pid <- procs(run), pid != bridge, {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
-        args = String.split(cmd, <<0>>, trim: true), args != [],
-        not Enum.any?(args, &(Path.basename(&1) in @infra)), do: {pid, Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)}
-  rescue
-    _ -> []
-  end
-
-  @doc "Before an unavoidable relaunch: remember what the session will lose, for a one-line notice after it reconnects."
-  def note_lost(run, why) do
-    case child_procs(run) do
-      [] -> :ok
-      kids ->
-        details = for {pid, _} <- kids, d = proc_detail(pid), do: d
-        body = JSON.encode!(%{"why" => why, "procs" => Enum.map(kids, &elem(&1, 1)), "details" => details, "at" => System.system_time(:millisecond)})
-        Polianka.Persist.write_plain(Path.join(run, "relaunch-note.json"), body)
-    end
-  rescue
-    _ -> :ok
-  end
-
-  # One process the reap will end: its command, when it started, the tail of its output (when stdout is a file).
-  defp proc_detail(pid), do: Polianka.Safe.run(:daemon_proc_detail, fn -> do_proc_detail(pid) end, nil)
-
-  defp do_proc_detail(pid) do
-    cmd = case File.read("/proc/#{pid}/cmdline") do
-      {:ok, c} -> c |> String.split(<<0>>, trim: true) |> Enum.join(" ") |> String.slice(0, 300)
-      _ -> nil
-    end
-
-    if cmd do
-      %{"cmd" => cmd, "started" => started_at(pid), "tail" => out_tail(pid)}
-    end
-  end
-
-  defp started_at(pid) do
-    with {:ok, ticks} <- start_time(pid),
-         {t, _} <- Integer.parse(ticks),
-         {:ok, stat} <- File.read("/proc/stat"),
-         [_, b] <- Regex.run(~r/^btime (\d+)/m, stat) do
-      (String.to_integer(b) + div(t, 100)) |> DateTime.from_unix!() |> DateTime.to_iso8601()
-    else
-      _ -> nil
-    end
-  end
-
-  defp out_tail(pid), do: Polianka.Safe.run(:daemon_out_tail, fn -> do_out_tail(pid) end, nil)
-
-  defp do_out_tail(pid) do
-    with {:ok, f} <- File.read_link("/proc/#{pid}/fd/1"), true <- String.starts_with?(f, "/"), {:ok, %{type: :regular, size: size}} <- File.stat(f),
-         {:ok, io} <- File.open(f, [:read, :binary]) do
-      try do
-        {:ok, _} = :file.position(io, max(size - 400, 0))
-        case IO.binread(io, 400) do
-          b when is_binary(b) -> b |> String.replace(~r/[^\x09\x0a\x20-\x7e]/u, "") |> String.trim() |> String.slice(-300, 300)
-          _ -> nil
-        end
-      after
-        File.close(io)
-      end
-    else
-      _ -> nil
-    end
-  end
-
-  @doc "The relaunch note left by `note_lost/2`, removed once read; nil when none."
-  def take_lost_note(run) do
-    f = Path.join(run, "relaunch-note.json")
-    with {:ok, b} <- Fs.read(f), _ <- File.rm(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil)
-  end
-
-  @doc "The one-line notice for a session whose kernels and background processes died in a relaunch."
-  def lost_text(%{"why" => cause, "details" => [_ | _] = ds}) do
-    lines =
-      for d <- Enum.take(ds, 6) do
-        "- `#{d["cmd"]}`" <> if(d["started"], do: " (started #{d["started"]})", else: "") <>
-          if(d["tail"] not in [nil, ""], do: "; last output: #{inspect(d["tail"])}", else: "")
-      end
-
-    "[polianka] Your sandbox was relaunched because #{cause}. These processes were ended and are not restarted; " <>
-      "restart what you still need:\n" <> Enum.join(lines, "\n") <> if(length(ds) > 6, do: "\n- and #{length(ds) - 6} more", else: "")
-  end
-
-  def lost_text(%{"why" => why, "procs" => procs}) do
-    "[polianka] Your sandbox was relaunched because #{why}; your ipython kernel and background processes " <>
-      "from before are gone (#{Enum.join(Enum.take(procs, 4), "; ")}#{if length(procs) > 4, do: "; …"}). Restart what you still need."
-  end
-
-  def lost_text(_), do: nil
-
-  @doc """
-  The leaf cgroup a daemon of `run` moves into, or nil. Derived from the node's
-  own cgroup path (`proc_cgroup`, the text of `/proc/self/cgroup`): the leaf is
-  `<root>/<user@<uid>.service>/polianka-jcode/jcode-<hash of run>`, a sibling of
-  the node's unit under the user manager. The uid comes from that path, never a
-  constant. nil when there is no user manager (cgroup v1, a system unit) or the
-  user manager directory is not there.
-  """
-  def cgroup_target(run, proc_cgroup, root \\ "/sys/fs/cgroup") do
-    with {:ok, rel} <- user_manager_cgroup(proc_cgroup),
-         true <- File.dir?(Path.join(root, rel)) do
-      leaf = "jcode-" <> (:crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 16))
-      Path.join([root, rel, "polianka-jcode", leaf])
-    else
-      _ -> nil
-    end
-  end
-
-  @doc false
-  def user_manager_cgroup(proc_cgroup) do
-    with "0::" <> path <- Enum.find(String.split(proc_cgroup, "\n"), &String.starts_with?(&1, "0::")),
-         segs = String.split(path, "/", trim: true),
-         i when is_integer(i) <- Enum.find_index(segs, &Regex.match?(~r/^user@\d+\.service$/, &1)) do
-      {:ok, Enum.join(Enum.take(segs, i + 1), "/")}
-    else
-      _ -> :error
-    end
-  end
-
-  # The leaf for this run, read from the node's own cgroup. Logs once per
-  # launch when there is none (a node outside a user manager keeps the old
-  # behaviour: the daemon stays in the node's cgroup).
-  defp cgroup_for(run) do
-    case File.read("/proc/self/cgroup") do
-      {:ok, txt} ->
-        case cgroup_target(run, txt) do
-          nil ->
-            Logger.warning("daemon #{run}: no user-manager cgroup for this node; the daemon stays in the node's cgroup")
-            nil
-
-          target ->
-            target
-        end
-
-      _ ->
-        nil
-    end
-  end
-
-  # Moves the launching shell (its pid is the daemon's) into the leaf before the
-  # exec, so jcode, bwrap and everything they start stay in it. A refused move
-  # leaves the shell where it is and writes a line to the daemon log.
-  defp cgroup_move(nil), do: ""
-
-  defp cgroup_move(target) do
-    msg = "polianka: daemon stays in the node's cgroup, cannot move into #{target}"
-    "if mkdir -p #{shq(target)} 2>/dev/null && echo $$ > #{shq(Path.join(target, "cgroup.procs"))}; " <>
-      "then :; else rmdir #{shq(target)} 2>/dev/null; echo #{shq(msg)} >&2; fi; "
-  end
-
-  defp shq(s), do: "'" <> String.replace(to_string(s), "'", "'\\''") <> "'"
+  defdelegate pid_bridge(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate term_kill(a, b, c), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate bridge_running?(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate start_time(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate listeners(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate listeners(a, b), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate listen_inodes(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate listen_inodes(a, b), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate ghost?(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate ghost?(a, b), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate kill_ghosts(a), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate kill_ghosts(a, b), to: Polianka.Jcode.Daemon.Bridge
+  defdelegate tool_home_env(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate seed_tool_homes(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate seed_tool_homes(a, b), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate seed_tool_homes(a, b, c), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate git_ceiling(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate inherited_jcode_vars(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate inherited_jcode_vars(a, b), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate node_vars(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate node_vars(a, b), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate kill(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate kill(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate procs(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate bridge_procs(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate kill_procs(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate kill_verified(a, b, c), to: Polianka.Jcode.Daemon.Procs
+  defdelegate edge_procs(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate edge_procs(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate sweep(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate sweep(a, b, c), to: Polianka.Jcode.Daemon.Procs
+  defdelegate reap(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate kill_cgroup(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate missing_masks(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate child_procs(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate note_lost(a, b), to: Polianka.Jcode.Daemon.Lost
+  defdelegate take_lost_note(a), to: Polianka.Jcode.Daemon.Lost
+  defdelegate lost_text(a), to: Polianka.Jcode.Daemon.Lost
+  defdelegate cgroup_target(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate cgroup_target(a, b, c), to: Polianka.Jcode.Daemon.Procs
+  defdelegate user_manager_cgroup(a), to: Polianka.Jcode.Daemon.Procs
 end

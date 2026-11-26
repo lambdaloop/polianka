@@ -110,7 +110,7 @@ defmodule Polianka.Sandbox.SelfTest do
     spec = Map.put(inp, :argv, probe) |> then(&if fs, do: Polianka.Sandbox.build(&1, fs), else: Polianka.Sandbox.build(&1))
     [exe | args] = spec.argv
 
-    task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
+    task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true, env: []) end)
 
     case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, {out, 0}} -> {:ok, parse(out)}

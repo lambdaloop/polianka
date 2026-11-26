@@ -6,7 +6,6 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
   """
   use ExUnit.Case, async: true
 
-  alias Polianka.Edge.Runtime
   alias Polianka.Topic.Server, as: TS
 
   test "Topic.Server vsn 1 -> 2 drops the ext connection fields and keeps the rest" do
@@ -31,10 +30,11 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
   test "Edge.Runtime vsn 3 state drops runtimes/locks and maps onto the node (rows, autonomy, per-topic keys)" do
     old = %{runtimes: %{"t1" => "ts"}, locks: %{"t1" => 1}, sessions: %{"s1" => %{"id" => "s1"}}, db: nil, other: 7}
     assert %{rows: %{"s1" => %{"id" => "s1"}}, autonomy: %{}, topics: %{}} = Polianka.Edge.Node.migrate_old_state(old)
-    new = Runtime.State.migrate(old)
+    new = Polianka.Edge.TopicEdge.State.migrate(old)
     refute Map.has_key?(new, :runtimes)
     refute Map.has_key?(new, :locks)
-    assert %{other: 7, hosts: %{}, host_fails: %{}, autonomy: %{}} = new
-    assert Runtime.State.migrate(new) == new
+    assert %Polianka.Edge.TopicEdge.State{hosts: %{}, host_fails: %{}, autonomy: %{}} = new
+    refute Map.has_key?(new, :other)
+    assert Polianka.Edge.TopicEdge.State.migrate(new) == new
   end
 end

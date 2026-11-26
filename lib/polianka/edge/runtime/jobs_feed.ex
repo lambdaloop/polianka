@@ -7,6 +7,14 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
   use GenServer, restart: :transient
   alias Polianka.Edge.Runtime.HostDeps
 
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:sid, :jobs]
+    defstruct [:sid, :jobs, vsn: 2]
+  end
+
   def start_link(o), do: GenServer.start_link(__MODULE__, o, name: name(o[:sid]))
   def name(sid), do: {:via, Registry, {Polianka.Registry, {:jobs_feed, sid}}}
 
@@ -36,7 +44,7 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
           Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]) ++ resolve_opt(o, m, sid))
       )
 
-    {:ok, %{sid: sid, jobs: jobs}}
+    {:ok, %State{sid: sid, jobs: jobs}}
   end
 
   @impl true
@@ -89,4 +97,8 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
   catch
     :exit, _ -> {:error, :no_tracker}
   end
+
+  @impl true
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 end

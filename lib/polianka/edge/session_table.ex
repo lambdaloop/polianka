@@ -11,7 +11,13 @@ defmodule Polianka.Edge.SessionTable do
   alias Polianka.EdgeStore
 
   @flush_ms 500
-  @vsn 1
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:tab]
+    defstruct [:tab, :db, :ref, vsn: 2, dirty: MapSet.new(), index?: false]
+  end
 
   @doc "Table (and process) name of the edge node `inst`."
   # credo:disable-for-next-line
@@ -92,7 +98,7 @@ defmodule Polianka.Edge.SessionTable do
       end
 
     Enum.each(rows, fn {sid, r} -> :ets.insert(tab, {sid, r}) end)
-    st = %{tab: tab, db: db, dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()), index?: legacy?, ref: nil}
+    st = %State{tab: tab, db: db, dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()), index?: legacy?}
     {:ok, if(legacy?, do: arm(st), else: st)}
   end
 
@@ -113,7 +119,8 @@ defmodule Polianka.Edge.SessionTable do
   def terminate(_, st), do: flush_now(st)
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   defp arm(%{db: nil} = st), do: st
   defp arm(%{ref: nil} = st), do: %{st | ref: Process.send_after(self(), :flush, @flush_ms)}
