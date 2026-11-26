@@ -319,7 +319,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
   def save_first_bounds(st, s, bounds) when is_list(bounds) and bounds != [] do
     topic = s["topic"]
     cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
-    cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
     at = DateTime.utc_now() |> DateTime.to_iso8601()
     list = Enum.reduce(bounds, [], fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
 
@@ -345,7 +344,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
       not is_binary(topic) -> Logger.warning("edge runtime: project roots answer without a topic (#{sid})"); st
       yes? and human? ->
         cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
-        cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         list = Enum.reduce(paths, cur, fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
         {res, st} = Commands.run("topic_settings", %{"topic" => topic, "actor" => "human", "via" => ans["via"] || "web",
