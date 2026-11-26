@@ -2342,14 +2342,14 @@ defmodule Polianka.Session.Server do
   end
 
   # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
-  defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
+  defp publish(d, ev), do: d |> Polianka.Session.LiveTool.cast(ev) |> publish_durable(ev)
+  defp publish_durable(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
 
-  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row with its intent;
-  # a frame without "input" (old daemon) is not published
-  defp publish(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
+  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row (no "input": not published)
+  defp publish_durable(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
     do: do_publish(d, Map.put_new(ev, "id", "#{d.jsid}:tool_exec:#{c}"), "tool_exec")
 
-  defp publish(d, _), do: d
+  defp publish_durable(d, _), do: d
 
   defp do_publish(d, ev, kind) do
     pid = d.link && GenServer.whereis(d.link)

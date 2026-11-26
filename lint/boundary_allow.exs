@@ -22,6 +22,7 @@
   %{from: "lib/polianka/topic/server.ex", to: "lib/polianka/root/audit.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/topic/server.ex", to: "lib/polianka/root/dev_repo.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/topic_access.ex", to: "lib/polianka/broker/grants.ex", reason: "existing call when the boundary check was added"},
+  %{from: "lib/polianka_web/live/session_live/live_tools.ex", to: "lib/polianka/edge_link/native.ex", reason: "live tool rows use the same entry ids as the durable transcript rows (I11)"},
   %{from: "lib/polianka_web/actions.ex", to: "lib/polianka/broker/broker.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka_web/actions.ex", to: "lib/polianka/broker/glue.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka_web/actions.ex", to: "lib/polianka/edge/runtime/host_deps.ex", reason: "existing call when the boundary check was added"},
