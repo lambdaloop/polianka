@@ -8,7 +8,7 @@ defmodule Polianka.Tools.Hub.Outputs do
     # not tied to a result; asks; actions (intents); commits (the report's commits block)
     by_ts = &Enum.sort_by(&1, fn r -> to_string(r["created_at"] || r["began_at"] || "") end)
     rs = Lookup.where_of_session(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> by_ts.()
-    doc = g(Lookup.get(ctx, "reports", sid), "report") || %{}
+    doc = Lookup.get(ctx, "reports", sid)["report"] || %{}
 
     %{"results" => output_results(rs), "posts" => output_posts(ctx, sid, rs, by_ts), "asks" => output_asks(ctx, sid, by_ts),
       "actions" => output_actions(ctx, sid, by_ts), "commits" => output_commits(doc)}
@@ -58,10 +58,6 @@ defmodule Polianka.Tools.Hub.Outputs do
     end)
     |> Enum.reject(&is_nil/1) |> Enum.uniq_by(&String.slice(&1["sha"], 0, 7))
   end
-
-  defp g(nil, _), do: nil
-  defp g(m, k) when is_map(m), do: m[k]
-  defp g(_, _), do: nil
 
   defp trunc(s, n) when is_binary(s), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
   defp trunc(s, n), do: trunc(to_string(s || ""), n)

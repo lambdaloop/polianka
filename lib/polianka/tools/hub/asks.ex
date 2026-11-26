@@ -1,0 +1,199 @@
+defmodule Polianka.Tools.Hub.Asks do
+  @moduledoc """
+  `hub_ask` and `hub_ask_cancel`: question validation, open-ask limits and assumption withdrawal.
+  """
+
+  alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub.Lookup
+  import Polianka.Tools.Hub.Common
+
+  @agent_irreversible ~w(data_delete publish upload)
+
+  @reserved_irreversible %{"build_spec" => "hub_spec", "fix_diff" => "hub_fix", "treevee_launch" => "hub_treevee",
+    "access" => "hub_access_request", "action" => "hub_action", "gate" => "the guard", "start" => "hub_spawn"}
+
+  # hub_ask (asks.ts create): ask.created
+  @doc false
+  def hub_ask(a, ctx) do
+    if blank?(a["takeaway"]) do
+      {:error, "hub_ask: takeaway is required"}
+    else
+      case ask_errors(a, ctx) do
+        # R13: no presence modes; every ask opens a card (Root.LateConversion goes ahead after 10 min)
+        [] -> build_ask(a, ctx)
+        errs -> {:error, "hub_ask: " <> Enum.join(errs, "; ")}
+      end
+    end
+  end
+
+  @doc false
+  def hub_ask_cancel(a, ctx) do
+    case Lookup.get(ctx, "ledger_entries", to_string(a["id"])) do
+      %{"type" => "assumption"} = l -> withdraw_assumption(l, a, ctx)
+      _ -> cancel_ask(a, ctx)
+    end
+  end
+
+  defp build_ask(a, ctx) do
+    id = oid(ctx, "a")
+
+    ask =
+      a
+      |> Map.take(~w(kind takeaway body options questions allow_partial recommended evidence irreversible_class
+                     blocking meanwhile allow_free_text supersedes unblocks reversible files risk))
+      |> Map.merge(%{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts})
+      |> Map.put_new("kind", "question")
+      # the hub_ask tool call this card came from (bugs.md #6): never a pending jcode ask
+      |> then(fn x -> if is_binary(ctx[:call_id]), do: Map.put(x, "call_id", ctx[:call_id]), else: x end)
+      |> Map.put_new("blocking", true)
+
+    events = [ev(ctx, 0, "ask.created", ask, a["takeaway"])]
+
+    events =
+      if a["supersedes"] && open_ask?(ctx, a["supersedes"]),
+        do: [ev(ctx, 1, "ask.cancelled", %{"ask" => a["supersedes"], "reason" => "superseded by #{id}"}) | events],
+        else: events
+
+    blocking = ask["blocking"] != false
+
+    ok(events, "Ask #{id} is open#{if blocking, do: " (blocking): end your turn; the answer arrives as a message", else: "; carry on meanwhile"}.",
+       %{"ask" => id, "blocking" => blocking})
+  end
+
+  def max_open_asks, do: 6
+
+  def max_questions, do: 8
+
+  def ask_errors(a, ctx) do
+    irr = a["irreversible_class"]
+    open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
+    qs = a["questions"]
+    [
+      open >= max_open_asks() && "too_many_open_asks: resolve or cancel some (hub_ask_cancel)",
+      is_binary(irr) and Map.has_key?(@reserved_irreversible, irr) && "irreversible_class: #{irr} asks are created by #{@reserved_irreversible[irr]}",
+      is_binary(irr) and not Map.has_key?(@reserved_irreversible, irr) and irr not in @agent_irreversible && "irreversible_class: unknown class #{irr}",
+      a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload",
+      qs != nil and not is_list(qs) && "questions: an array of {id, question, options[], recommended?}",
+      is_list(qs) and (length(qs) < 1 or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
+      qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Kernel.++(ask_shape_errors(a))
+  end
+
+  # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
+  defp ask_shape_errors(a) do
+    kind = if a["kind"] == "review", do: "review", else: "question"
+    tk = if is_binary(a["takeaway"]), do: String.trim(a["takeaway"]), else: ""
+    irr = a["irreversible_class"]
+    qs = a["questions"]
+    allow = Map.get(a, "allow_free_text", true) not in [false, nil]
+    opts = ask_options(a["options"])
+    opts = if kind == "review" and opts == [], do: [%{"id" => "approve"}, %{"id" => "edit"}, %{"id" => "reject"}], else: opts
+    max_opts = if is_binary(irr), do: 8, else: 5
+    blocking = Map.get(a, "blocking", is_binary(irr))
+    mw = if is_binary(a["meanwhile"]), do: String.trim(a["meanwhile"]), else: ""
+    rec = a["recommended"]
+    top =
+      if qs != nil do
+        [kind == "review" && "questions: not for review asks",
+         is_list(a["options"]) and a["options"] != [] && "options: put the options inside questions[], not beside them"]
+      else
+        [opts == [] and not allow && "options: give 2-5 options, each with its consequence (or allow_free_text)",
+         length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
+         not uniq?(opts) && "options: option ids must be unique",
+         kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec))) &&
+           "recommended: pick one option id; you'll proceed with it if Lili is away",
+         # R13: every ask carries a recommendation (it goes ahead with it after 10 min unless irreversible)
+         kind == "question" and opts != [] and rec in [nil, ""] &&
+           "recommended: required; pick the option you'd take (after 10 min without an answer you go ahead with it, unless irreversible)"]
+      end
+    [(tk == "" or String.length(tk) > 120 or String.contains?(tk, "\n")) &&
+       "takeaway: state the decision in one line of at most 120 chars, e.g. \"Drop pair-r24m labels from training?\"",
+     is_binary(a["body"]) and String.length(a["body"]) > 4000 && "body: at most 4000 chars",
+     is_list(a["evidence"]) and length(a["evidence"]) > 6 && "evidence: at most 6 attachments",
+     blocking not in [false, nil] and mw == "" && "meanwhile: say what you'll do while waiting (or \"nothing else: blocked on this\")",
+     String.length(mw) > 300 && "meanwhile: at most 300 chars"]
+    |> Kernel.++(top)
+    |> Kernel.++(if is_list(qs), do: question_errors(qs), else: [])
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp question_errors(qs) do
+    errs =
+      qs
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {q, i} ->
+        q = if is_map(q), do: q, else: %{}
+        at = "questions[#{i}]"
+        text = if is_binary(q["question"]), do: String.trim(q["question"]), else: ""
+        opts = ask_options(q["options"])
+        allow = Map.get(q, "allow_free_text", true) not in [false, nil]
+        recs = case q["recommended"] do nil -> []; l when is_list(l) -> Enum.map(l, &to_string/1); r -> [to_string(r)] end
+        why = if q["why"] != nil, do: String.trim(to_string(q["why"])), else: ""
+        [(text == "" or String.length(text) > 300) && "#{at}.question: the question in at most 300 chars",
+         opts == [] and not allow && "#{at}.options: give 2-5 options (or allow_free_text)",
+         length(opts) > 5 && "#{at}.options: give 2-5 options, each with its consequence",
+         not uniq?(opts) && "#{at}.options: option ids must be unique",
+         Enum.any?(recs, fn r -> not Enum.any?(opts, &(&1["id"] == r)) end) && "#{at}.recommended: pick option id(s) of this question",
+         opts != [] and recs == [] && "#{at}.recommended: required; pick the option you'd take",
+         length(recs) > 1 and !q["multi"] && "#{at}.recommended: several only for multi questions",
+         String.length(why) > 300 && "#{at}.why: at most 300 chars"]
+      end)
+    ids = qs |> Enum.with_index(1) |> Enum.map(fn {q, i} -> String.trim(to_string((is_map(q) && q["id"]) || i)) end)
+    errs ++ [length(Enum.uniq(ids)) != length(ids) && "questions: question ids must be unique"]
+  end
+
+  defp ask_options(raw) when is_list(raw) do
+    raw
+    |> Enum.with_index(1)
+    |> Enum.map(fn
+      {o, i} when is_binary(o) -> %{"id" => if(String.length(o) <= 24 and not String.match?(o, ~r/\s/), do: o, else: to_string(i))}
+      {o, i} when is_map(o) -> %{"id" => to_string(o["id"] || i)}
+      {_, i} -> %{"id" => to_string(i)}
+    end)
+  end
+  defp ask_options(_), do: []
+
+  defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
+
+  # F47: the ask's own session, one of its ancestors in the same topic, or Lili
+  defp cancel_ask(a, ctx) do
+    cond do
+      not open_ask?(ctx, a["id"]) -> {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
+      not may_cancel_ask?(ctx, Lookup.get(ctx, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
+      true -> ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true})
+    end
+  end
+
+  # an obsolete assumption (resolved in text, overtaken by a new design): its session or an ancestor
+  # withdraws it; the ledger entry is reverted by the agent (not a human confirm), so it leaves the
+  # chat, Needs you and the feed, and the note keeps "withdrawn: <reason>" as the trace
+  defp withdraw_assumption(l, a, ctx) do
+    reason = a["reason"] |> to_string() |> String.trim()
+    owner = l["by_node"]
+
+    cond do
+      l["topic"] not in [nil, ctx.topic] -> {:error, "hub_ask_cancel: #{l["id"]} is not in this topic"}
+      l["status"] != "active" -> {:error, "hub_ask_cancel: assumption #{l["id"]} is already #{l["status"]}"}
+      reason == "" -> {:error, "hub_ask_cancel: give a one-line reason why assumption #{l["id"]} is obsolete"}
+      not (ctx[:actor] == "human" or owner == ctx.session or (owner == nil and root?(ctx)) or descendant?(ctx, owner)) ->
+        {:error, "hub_ask_cancel: not your assumption #{l["id"]} (only its session, an ancestor, or Lili)"}
+      true ->
+        s = %{"target" => l["id"], "op" => "revert", "by" => by(ctx), "note" => "withdrawn: #{trunc(reason, 200)}", "ts" => ctx.ts}
+        ok([ev(ctx, 0, "ledger.appended", %{"kind" => "status", "status" => s}, "assumption withdrawn: #{trunc(reason, 120)}")],
+           "Assumption #{l["id"]} withdrawn: #{trunc(reason, 120)}", %{"ok" => true, "withdrawn" => l["id"]})
+    end
+  end
+
+  defp may_cancel_ask?(ctx, ask) do
+    owner = ask["session"] || ask["node"]
+    cond do
+      ctx[:actor] == "human" -> true
+      ask["topic"] not in [nil, ctx.topic] -> false
+      owner == nil -> root?(ctx)
+      owner == ctx.session -> true
+      true -> descendant?(ctx, owner)
+    end
+  end
+end
