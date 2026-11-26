@@ -26,6 +26,15 @@ mix polianka.lint
 echo "== safety nets (advertised tools, routes, replay parity, delivery contracts, upgrade)"
 mix safety --warnings-as-errors
 
+# Harness v2 (step 19): delivery contracts C1-C9 plus the adapter tests against a real jcode build.
+# Skipped unless JCODE_BIN names the binary (the flag :harness_v2 on, POLIANKA_JCODE_BIN pinned).
+if [ -n "${JCODE_BIN:-}" ]; then
+  echo "== harness v2 contracts C1-C9 against $JCODE_BIN"
+  POLIANKA_JCODE_BIN="$JCODE_BIN" mix test test/contract/delivery_test.exs test/jcode/harness_hello_test.exs test/jcode/harness_acks_test.exs --warnings-as-errors
+else
+  echo "== harness v2 contracts against JCODE_BIN: skipped (JCODE_BIN unset)"
+fi
+
 echo "== fault injection (kill topic server, call timeout, failing disk write)"
 mix test test/fault --warnings-as-errors
 

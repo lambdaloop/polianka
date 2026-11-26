@@ -87,18 +87,23 @@ defmodule Polianka.Jcode.Conn do
       if reattach or keep or opts[:client] != nil do
         finish(w, ok, ok["capabilities"] || [], reattach, opts)
       else
-        :gen_tcp.close(sock)
-        with {:ok, s2} <- connect(opts[:socket], deadline),
-             w = %{w | sock: s2, buf: "", extra: []},
-             {:ok, %{"ev" => "hello_ok"} = ok2, w} <- sync(w, hello(@legacy_client, false)) do
-          finish(w, ok2, ok2["capabilities"] || [], false, opts)
-        else
-          {:ok, ev, _} -> {:error, {:hello, ev}}
-          err -> err
-        end
+        legacy_hello(w, opts, deadline)
       end
     else
       {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:hello, ev["code"], ev["message"]}}
+      {:ok, ev, _} -> {:error, {:hello, ev}}
+      err -> err
+    end
+  end
+
+  # a daemon without the owner token: reconnect and hello again under the mobile client name
+  defp legacy_hello(w, opts, deadline) do
+    :gen_tcp.close(w.sock)
+    with {:ok, s2} <- connect(opts[:socket], deadline),
+         w = %{w | sock: s2, buf: "", extra: []},
+         {:ok, %{"ev" => "hello_ok"} = ok2, w} <- sync(w, hello(@legacy_client, false)) do
+      finish(w, ok2, ok2["capabilities"] || [], false, opts)
+    else
       {:ok, ev, _} -> {:error, {:hello, ev}}
       err -> err
     end
@@ -122,10 +127,11 @@ defmodule Polianka.Jcode.Conn do
   end
 
   defp do_finish(w, ok, caps, reattach, opts) do
-    attach = if opts[:jsid], do: %{req: "attach_session", session_id: opts[:jsid]}, else: create(opts)
+    attach = if opts[:jsid], do: Hello.attach(opts[:jsid], opts[:resume_after], Hello.granted(ok)), else: create(opts)
     case sync(w, attach) do
       {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
         tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
+        tools = Hello.with_timeouts(tools, Hello.granted(ok), caps)
         case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
           {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
           # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
