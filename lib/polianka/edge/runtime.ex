@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime do
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Edge.Commands.{Autonomy, Message, Model}
+  alias Polianka.Edge.Commands.{Asks, Autonomy, Message, Model}
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
@@ -826,25 +826,11 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd("answer_ask", c, st) do
-    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option text answers)))
-    cls = get_in(a, ["ask_record", "irreversible_class"]) || a["irreversible_class"]
-    cond do
-      # D51/D71 (R27): only Lili answers access cards and approves actions
-      # TS asks.ts:410 (#1/#3): standing grants come only from Lili's own tap: a grant_* option, or
-      # any answer to an agent's grant proposal card
-      grant_answer?(a) and not human_actor?(c) -> {err("refused: grant_needs_lili: only Lili creates standing grants"), st}
-      # TS asks.ts:393 (#4): the manager answers for Lili only under a delegation (hub_approve checked
-      # its bounds on core before sending; the command carries actor manager, via delegation)
-      # option C: core's Tools.auto_access answers an access card inside the topic's approved project
-      # roots as "auto (project root)" via project_root (only core sends it); it applies like Lili's Allow
-      cls == "access" and project_root_auto?(a) and not grant_answer?(a) -> answer_ask(c, a, st)
-      cls in ["access", "action"] and not human_actor?(c) and not delegated?(a) -> {err("refused: #{cls}_needs_lili"), st}
-      # an action card answered with an option the Actions.Server does not know never reports success
-      cls == "action" and (a["option"] || a["answer"]) != nil and to_string(a["option"] || a["answer"]) not in Polianka.Actions.Server.answer_options() ->
-        {err("invalid_args: option must be one of #{Enum.join(Polianka.Actions.Server.answer_options(), ", ")}"), st}
-      # a broker card's outcome reaches the session as the broker's one result message
-      broker_card?(st, a["ask"]) -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
-      true -> answer_ask(c, a, st)
+    a = Asks.args(c)
+    case Asks.decide(c, a, broker_card?(st, a["ask"])) do
+      {:error, msg} -> {err(msg), st}
+      :broker -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
+      :answer -> answer_ask(c, a, st)
     end
   end
 
@@ -1838,7 +1824,6 @@ defmodule Polianka.Edge.Runtime do
   @doc "An answer that would create a standing grant (TS asks.ts:410)."
   defdelegate grant_answer?(a), to: Confirm
 
-  defp project_root_auto?(a), do: a["actor"] == Polianka.ProjectRoots.auto_by() and a["via"] == "project_root"
   defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 
   @doc false
