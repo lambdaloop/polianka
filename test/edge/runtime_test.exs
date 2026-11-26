@@ -2426,64 +2426,65 @@ defmodule Polianka.Edge.RuntimeTest do
     assert o[:home] == Path.join([mh, "sessions", "polianka", "k1", "jcode", "home"])
   end
 
-  describe "delivery contracts through the runtime on both :topic_edge values" do
-    # a private event store carries the flag change; the flag is switched back off when the test ends
-    defp flag_edge!(c, on) do
-      n = System.unique_integer([:positive])
-      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-      name = :"flags_#{n}"
-      {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(System.tmp_dir!(), "#{name}.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
-      assert :ok = Polianka.Flags.set(:topic_edge, "t1", on, name)
-      on_exit(fn -> :persistent_term.put({Polianka.Flags, :topic_edge}, %{default: false, topics: MapSet.new()}) end)
-      c
+  describe "delivery contracts through the runtime (every topic runs in its TopicEdge)" do
+    test "C1/C7 prompt once, command reply within 5 s", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      {us, r} = :timer.tc(fn -> Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "s1", "topic" => "t1", "args" => %{"node" => "s1", "level" => "ask"}}) end)
+      assert %{"effective" => "ask"} = r
+      assert us < 5_000_000
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
+      assert_receive {:fake, {:send_message, "s1", "hi"}}
+      refute_receive {:fake, {:send_message, "s1", "hi"}}, 100
+      # the topic's edge was started by the first routed command
+      assert Polianka.Edge.TopicEdge.whereis("t1") != nil
     end
 
-    for flag <- [false, true] do
-      test "C1/C7 prompt once, command reply within 5 s, topic_edge=#{flag}", c do
-        flag_edge!(c, unquote(flag))
-        {_, rt} = start(c)
-        Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
-        assert_receive {:start, _}
-        {us, r} = :timer.tc(fn -> Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "s1", "topic" => "t1", "args" => %{"node" => "s1", "level" => "ask"}}) end)
-        assert %{"effective" => "ask"} = r
-        assert us < 5_000_000
-        assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
-        assert_receive {:fake, {:send_message, "s1", "hi"}}
-        refute_receive {:fake, {:send_message, "s1", "hi"}}, 100
-        # boot: with the flag on the topic's edge was started by the first routed command, off it never is
-        if unquote(flag), do: assert(Polianka.Edge.TopicEdge.whereis("t1") != nil)
-      end
+    test "C6 a message to a gone session reaches nothing and the runtime stays up", c do
+      {pid, rt} = start(c, session: GoneSession)
+      Runtime.handle(rt, spawn_cmd("g1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      Runtime.handle(rt, %{"op" => "send", "session" => "g1", "actor" => "human", "type" => "prompt", "message" => "x"})
+      assert Process.alive?(pid)
+      assert is_map(Runtime.sessions(rt))
+    end
 
-      test "C6 a message to a gone session reaches nothing and the runtime stays up, topic_edge=#{flag}", c do
-        flag_edge!(c, unquote(flag))
-        {pid, rt} = start(c, session: GoneSession)
-        Runtime.handle(rt, spawn_cmd("g1", %{"spawn" => nil}))
-        assert_receive {:start, _}
-        Runtime.handle(rt, %{"op" => "send", "session" => "g1", "actor" => "human", "type" => "prompt", "message" => "x"})
-        assert Process.alive?(pid)
-        assert is_map(Runtime.sessions(rt))
-      end
+    test "boot: the runtime comes up and answers", c do
+      {pid, rt} = start(c)
+      assert Process.alive?(pid)
+      assert is_map(Runtime.sessions(rt))
+      Runtime.handle(rt, spawn_cmd("b1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      assert Map.has_key?(Runtime.sessions(rt), "b1")
+    end
 
-      test "boot: the runtime comes up and answers with topic_edge=#{flag}", c do
-        flag_edge!(c, unquote(flag))
-        {pid, rt} = start(c)
-        assert Process.alive?(pid)
-        assert is_map(Runtime.sessions(rt))
-        Runtime.handle(rt, spawn_cmd("b1", %{"spawn" => nil}))
-        assert_receive {:start, _}
-        assert Map.has_key?(Runtime.sessions(rt), "b1")
-      end
+    # replay: the input sequence of a read-only copy of core.db (137 sessions, 1314 input.received events, text scrubbed
+    # to "x" by a one-off extract into test/edge/fixtures/core_inputs.jsonl) goes through the runtime as send commands
+    @tag :replay
+    test "replay: core.db copy inputs are all accepted", c do
+      path = System.get_env("POLIANKA_REPLAY_INPUTS", Path.join(__DIR__, "fixtures/core_inputs.jsonl"))
+      {_, rt} = start(c)
+      inputs = path |> File.stream!() |> Enum.map(&JSON.decode!/1)
+      for i <- inputs |> Enum.map(& &1["i"]) |> Enum.uniq(), do: Runtime.handle(rt, spawn_cmd("r#{i}", %{"spawn" => nil}))
 
-      test "load: 300 routed commands answer with p99 under 200 ms, topic_edge=#{flag}", c do
-        flag_edge!(c, unquote(flag))
-        {_, rt} = start(c)
-        Runtime.handle(rt, spawn_cmd("l1", %{"spawn" => nil}))
-        assert_receive {:start, _}
-        cmd = %{"op" => "set_autonomy", "session" => "l1", "topic" => "t1", "args" => %{"node" => "l1", "level" => "ask"}}
-        us = for _ <- 1..300, do: elem(:timer.tc(fn -> Runtime.handle(rt, cmd) end), 0)
-        p99 = us |> Enum.sort() |> Enum.at(296)
-        assert p99 < 200_000, "p99 #{p99} us"
-      end
+      results =
+        for %{"i" => i, "actor" => a} <- inputs,
+            do: Runtime.handle(rt, %{"op" => "send", "session" => "r#{i}", "topic" => "t1", "actor" => a || "human", "type" => "prompt", "message" => "x"})
+
+      accepted = Enum.count(results, &match?(%{"accepted" => true}, &1))
+      IO.puts("replay: #{length(results)} inputs, #{accepted} accepted")
+      assert accepted == length(results)
+    end
+
+    test "load: 300 routed commands answer with p99 under 200 ms", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("l1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      cmd = %{"op" => "set_autonomy", "session" => "l1", "topic" => "t1", "args" => %{"node" => "l1", "level" => "ask"}}
+      us = for _ <- 1..300, do: elem(:timer.tc(fn -> Runtime.handle(rt, cmd) end), 0)
+      p99 = us |> Enum.sort() |> Enum.at(296)
+      assert p99 < 200_000, "p99 #{p99} us"
     end
 
     test "the tick process sends its message to the target and stops with it" do

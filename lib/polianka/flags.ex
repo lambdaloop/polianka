@@ -27,8 +27,6 @@ defmodule Polianka.Flags do
     # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
     # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
     message_status: %{default: false, owner_step: "07", remove_by: ~D[2027-01-31]},
-    # :topic_edge on = a topic's commands run in its own Edge.TopicEdge serializer (step 10)
-    topic_edge: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     # :read_tables on = Topic.Server mirrors its projection rows into Topic.Tables (shadow, step 11)
     read_tables: %{default: true, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)

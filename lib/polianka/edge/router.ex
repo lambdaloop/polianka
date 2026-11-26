@@ -2,7 +2,7 @@ defmodule Polianka.Edge.Router do
   @moduledoc """
   Routes an edge command to its topic's `Polianka.Edge.TopicEdge` by command family (step 10). Stateless: no process.
   `family/1` names the `Edge.Commands.*` family of an op, `topic_of/1` the topic whose serializer owns it.
-  `enabled?/1` is the `:topic_edge` flag: off = the single runtime handles everything as before.
+  `enabled?/1`: a command with a topic runs in that topic's serializer (the `:topic_edge` flag is gone, step 10).
   """
 
   @family_atoms %{
@@ -34,7 +34,7 @@ defmodule Polianka.Edge.Router do
   def topic_of(_), do: nil
 
   @doc """
-  Run `fun` (today's runtime call) in the command's topic serializer when `:topic_edge` is on for it, else inline.
+  Run `fun` (today's runtime call) in the command's topic serializer when it names a topic, else inline.
   A serializer exit (timeout) is re-raised so the caller's `handle/2` catch answers as before.
   """
   @spec dispatch(map, (-> term)) :: term
@@ -51,12 +51,7 @@ defmodule Polianka.Edge.Router do
     end
   end
 
-  @doc "Is the per-topic edge on for the command's topic?"
+  @doc "Does the command name a topic (so its serializer runs it)?"
   @spec enabled?(map) :: boolean
-  def enabled?(cmd) do
-    case topic_of(cmd) do
-      nil -> false
-      t -> Polianka.Flags.on?(t, :topic_edge)
-    end
-  end
+  def enabled?(cmd), do: topic_of(cmd) != nil
 end

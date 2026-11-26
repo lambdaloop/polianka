@@ -227,7 +227,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def root_start_unlinked(opts) do
     topic = opts[:topic]
-    # under :topic_edge the root is a (temporary) child of the topic's TopicSup, so it dies with that tree
+    # the root is a (temporary) child of the topic's TopicSup, so it dies with that tree
     with true <- is_binary(topic) and Router.enabled?(%{"topic" => topic}),
          {:ok, _} = ok <- TopicEdge.start_child(topic, Polianka.Root.Server.child_spec(opts)) do
       ok
@@ -470,7 +470,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     end
   end
 
-  # under :topic_edge the hosts are a child of the topic's TopicSup (monitored, not linked); else linked as before
+  # the hosts are a child of the topic's TopicSup (monitored, not linked); a command without a topic keeps them linked
   @doc false
   def start_hosts(topic, opts) do
     if Router.enabled?(%{"topic" => topic}) do
