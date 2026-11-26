@@ -97,12 +97,12 @@ defmodule Polianka.Session.HarnessV2Test do
   test "a wake is acked after delivery and a repeated wake_requested never delivers twice", %{id: id, h: h} = c do
     boot(c)
     ev = %{"ev" => "wake_requested", "session_id" => "fake-1", "wake_id" => "w1", "notification" => "wake up", "reason" => "test"}
-    send(server_pid(id), {:jcode, nil, ev})
+    send(server_pid(id), {:jcode, nil, frame(ev)})
     wait(fn -> reqs(h, "wake_ack") |> Enum.any?(&(&1["wake_id"] == "w1")) end)
     assert FakeHarness.injected(h) == ["wake:w1"]
     # the core dies and jcode repeats the wake it never saw acked
     kill_and_wait(id)
-    send(server_pid(id), {:jcode, nil, ev})
+    send(server_pid(id), {:jcode, nil, frame(ev)})
     wait(fn -> ids(h, "send_message") |> Enum.count(&(&1 == "wake:w1")) >= 2 end)
     Process.sleep(200)
     assert FakeHarness.injected(h) == ["wake:w1"]
@@ -128,6 +128,11 @@ defmodule Polianka.Session.HarnessV2Test do
     assert FakeHarness.injected(h) == ["m1"]
   end
 
+  defp frame(m) do
+    {:ok, f} = Polianka.Boundary.JcodeFrame.parse(m)
+    f
+  end
+
   defp drain(id, acc) do
     receive do
       {:session_event, ^id, ev} -> drain(id, [ev | acc])
@@ -147,7 +152,7 @@ defmodule Polianka.Session.HarnessV2Test do
     ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(320); :ok end}
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
     wait(fn -> status(id) == :idle end)
-    send(server_pid(id), {:jcode, nil, %{"ev" => "tool_call", "call_id" => "p1", "name" => "hub_post", "input" => %{"takeaway" => "x"}}})
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "p1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})})
     r = wait(fn -> Enum.find(reqs(h, "tool_result"), &(&1["call_id"] == "p1")) end)
     refute r["error"]
     beats = reqs(h, "tool_progress") |> Enum.filter(&(&1["call_id"] == "p1"))
