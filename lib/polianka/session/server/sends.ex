@@ -122,6 +122,7 @@ defmodule Polianka.Session.Server.Sends do
   end
 
   defp idle_send(from, msg, d) do
+    msg = Msg.ensure_cmd_id(d, msg)
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = Msg.inflight_add(d, [msg])
     Persist.write_state(d1, :working)
@@ -188,6 +189,7 @@ defmodule Polianka.Session.Server.Sends do
 
   # persisted as in flight before sending: recovery dedups against the jcode history
   defp steer_all(from, st, d, msgs, n) do
+    msgs = Enum.map(msgs, &Msg.ensure_cmd_id(d, &1))
     d = Msg.inflight_add(%{d | follow_ups: :queue.new()}, msgs)
     Persist.write_state(d, st)
 
