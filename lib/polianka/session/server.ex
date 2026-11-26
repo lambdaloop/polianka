@@ -217,7 +217,10 @@ defmodule Polianka.Session.Server do
   end
 
   @doc "Heap cap (words) for a session role: `:manager`/`:root`, `:worker`, anything else the default."
-  def max_heap_words(role), do: Map.get(@max_heap_words, role && String.to_atom(to_string(role)), @max_heap_words.default)
+  def max_heap_words(role) do
+    key = role && Enum.find(Map.keys(@max_heap_words), &(Atom.to_string(&1) == to_string(role)))
+    Map.get(@max_heap_words, key, @max_heap_words.default)
+  end
 
   # ------------------------------------------------------------ init
 
