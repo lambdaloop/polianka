@@ -23,6 +23,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v1: a plain map with vsn, slots, leases and waiting (v2 is the State struct)
+    Polianka.BuildSlots.Pool => %{vsn: 1, slots: %{1 => %{slot: 1, dir: "d", commit: nil, lease: nil}}, leases: %{}, waiting: []},
     Polianka.Root.Server => %{vsn: 1, o: [], obl: %{}},
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
     Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
