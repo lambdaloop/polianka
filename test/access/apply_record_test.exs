@@ -58,6 +58,20 @@ defmodule Polianka.Access.ApplyRecordTest do
     File.rm(path)
   end
 
+  test "Grants.restore rebuilds a lost cache, keeps edge-only grants, never reopens a local revoke" do
+    path = Path.join(System.tmp_dir!(), "bg_#{System.unique_integer([:positive])}.json")
+    on_exit(fn -> File.rm(path) end)
+    rows = [%{"id" => "g1", "state" => "open"}, %{"id" => "g2", "state" => "open"}]
+
+    assert %{"g1" => %{"state" => "open"}, "g2" => %{"state" => "open"}} = Grants.restore(rows, path)
+
+    # the edge revoked g2 and created g3, neither is in core yet: core's snapshot must not undo them
+    Grants.record(path, %{"op" => "revoked", "grant" => "g2"})
+    Grants.record(path, %{"op" => "created", "grant" => "g3", "class" => "jobs", "scope" => %{}})
+    g = Grants.restore(rows, path)
+    assert g["g1"]["state"] == "open" and g["g2"]["state"] == "revoked" and g["g3"]["state"] == "open"
+  end
+
   test "sandbox write list is the record's rw plus own dirs" do
     topic = "t_rec_#{System.unique_integer([:positive])}"
     run = Path.join(System.tmp_dir!(), "run_#{topic}")

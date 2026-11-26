@@ -30,16 +30,41 @@ defmodule Polianka.Broker.Grants do
   """
   def rebuild(rows, path \\ path()) when is_list(rows) do
     :global.trans({__MODULE__, path}, fn ->
-      g =
-        Enum.reduce(rows, %{}, fn r, acc ->
-          gid = r["id"] || r["grant"]
-          fields = Map.drop(r, ["id", "state"])
-          p = Map.merge(fields, %{"op" => "created", "grant" => gid})
-          acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
-        end)
-
+      g = project(rows)
       :ok = Polianka.Persist.put(:broker_grants, path, g)
       g
+    end)
+  end
+
+  @doc """
+  Boot/restore from core's grant rows (the welcome snapshot). An empty or lost cache is rebuilt whole
+  (`rebuild/2`). A live cache keeps what only the edge knows (a grant not yet published) and never
+  reopens a grant the edge already revoked or expired (the revoke may still be in the outbox).
+  """
+  def restore(rows, path \\ path()) when is_list(rows) do
+    local = load(path)
+
+    if local == %{} do
+      rebuild(rows, path)
+    else
+      :global.trans({__MODULE__, path}, fn ->
+        g =
+          Map.merge(project(rows), load(path), fn _gid, core, mine ->
+            if mine["state"] == "open", do: core, else: mine
+          end)
+
+        :ok = Polianka.Persist.put(:broker_grants, path, g)
+        g
+      end)
+    end
+  end
+
+  defp project(rows) do
+    Enum.reduce(rows, %{}, fn r, acc ->
+      gid = r["id"] || r["grant"]
+      fields = Map.drop(r, ["id", "state"])
+      p = Map.merge(fields, %{"op" => "created", "grant" => gid})
+      acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
     end)
   end
 
