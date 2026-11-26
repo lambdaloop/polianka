@@ -17,6 +17,10 @@ defmodule Polianka.Test.FakeHarness do
   def stop(h), do: GenServer.stop(h)
   @doc "v2 harness only: stop following message_accepted with message_injected (a daemon dying between the two)."
   def no_inject(h, on?), do: GenServer.call(h, {:no_inject, on?})
+  @doc "client_msg_ids the harness delivered (injected into a turn), in order."
+  def injected(h), do: GenServer.call(h, :injected)
+  @doc "Switch the hello answer between v2 (caps granted) and an old daemon (no caps)."
+  def v2(h, on?), do: GenServer.call(h, {:v2, on?})
   @doc "Emit a raw jcode event to the session owner."
   def push(h, ev), do: GenServer.call(h, {:push, ev})
   @doc "Start a turn jcode runs on its own without telling the client (until `release/1`)."
@@ -52,6 +56,8 @@ defmodule Polianka.Test.FakeHarness do
     do: {:reply, :ok, Map.put(st, :tools, Map.new(Map.get(st, :tools, %{}), fn {k, _} -> {k, cfg} end))}
   def handle_call({:fail_tools, n}, _f, st), do: {:reply, :ok, Map.put(st, :fail_tools, n)}
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
+  def handle_call(:injected, _f, st), do: {:reply, Map.get(st, :injected, []), st}
+  def handle_call({:v2, on?}, _f, st), do: {:reply, :ok, %{st | v2: on?}}
   def handle_call({:no_inject, on?}, _f, st), do: {:reply, :ok, %{st | no_inject: on?}}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
@@ -100,6 +106,8 @@ defmodule Polianka.Test.FakeHarness do
     st
   end
 
+  defp handle(%{"req" => "ping"} = f, s, st), do: (reply(s, f, %{ev: "pong"}); st)
+
   defp handle(%{"req" => "create_session"} = f, s, st) do
     sid = "fake-#{st.n + 1}"
     reply(s, f, %{ev: "attached", session: %{session_id: sid, status: "idle"}})
@@ -146,17 +154,30 @@ defmodule Polianka.Test.FakeHarness do
     st
   end
 
-  # v2 (msg_ids): a repeated client_msg_id is acknowledged as a duplicate and never injected twice
+  # v2 (msg_ids): a repeated client_msg_id is acknowledged as a duplicate and injected at most once
   defp handle(%{"req" => "send_message", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st) when is_binary(c) do
-    if MapSet.member?(ids, c) do
-      reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued", duplicate: true})
+    dup = MapSet.member?(ids, c)
+    st = %{st | ids: MapSet.put(ids, c)}
+    reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued", duplicate: dup})
+    injected = Map.get(st, :injected, [])
+    if st.no_inject or c in injected do
       st
     else
-      st = %{st | ids: MapSet.put(ids, c)}
-      reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued"})
-      if st.no_inject, do: st, else: (
-        :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}), "\n"])
-        accept_message(f["session_id"], f["content"], Map.delete(f, "client_msg_id"), s, st))
+      :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}), "\n"])
+      accept_message(f["session_id"], f["content"], Map.delete(f, "client_msg_id"), s, Map.put(st, :injected, injected ++ [c]))
+    end
+  end
+
+  defp handle(%{"req" => "soft_interrupt", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st) when is_binary(c) do
+    dup = MapSet.member?(ids, c)
+    st = %{st | ids: MapSet.put(ids, c)}
+    reply(s, f, %{ev: "message_accepted", session_id: f["session_id"], client_msg_id: c, disposition: "queued", duplicate: dup})
+    injected = Map.get(st, :injected, [])
+    if st.no_inject or c in injected do
+      st
+    else
+      :gen_tcp.send(s, [JSON.encode!(%{v: 1, ev: "message_injected", session_id: f["session_id"], client_msg_id: c, turn_id: 1}), "\n"])
+      Map.put(st, :injected, injected ++ [c])
     end
   end
 
