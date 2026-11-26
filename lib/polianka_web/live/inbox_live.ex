@@ -7,11 +7,13 @@ defmodule PoliankaWeb.InboxLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.InboxLive.Human
 
   @kind %{"ask" => "Question", "turn_error" => "Error", "result" => "Result to review", "ledger" => "Note",
           "proposal" => "Suggestion", "watch" => "Job", "dialog" => "Question", "guard" => "Check", "report" => "Blocked"}
+  @folded_tables ~w(inbox_items asks sessions topics)
   @rank %{"now" => 3, "soon" => 2, "fyi" => 1}
 
   @impl true
@@ -19,6 +21,8 @@ defmodule PoliankaWeb.InboxLive do
     only = Pages.param(params, session, "topic")
     {:ok, socket |> assign(only: blank(only), load_error: nil, flash_msg: nil, page_title: "Questions") |> load()}
   end
+
+  defp all_live?(socket), do: (t = socket.assigns[:tids]) != nil and t != [] and Enum.all?(t, &Folded.live?/1)
 
   defp blank(v) when v in [nil, ""], do: nil
   defp blank(v), do: v
@@ -53,7 +57,7 @@ defmodule PoliankaWeb.InboxLive do
             |> Map.put("node_name", snames[it["node"]]) |> Map.put("type", card_type(it, ask))
           end)
 
-        assign(socket, sections(items, Map.values(asks), snames))
+        socket |> assign(tids: Enum.map(ts, &g(&1, :id))) |> assign(sections(items, Map.values(asks), snames))
 
       {:error, why} ->
         assign(socket, sections([], [], %{}) |> Map.put(:load_error, Pages.format_err(why)))
@@ -276,7 +280,13 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   @impl true
-  def handle_info({:events, _}, socket), do: {:noreply, load(socket)}
+  def handle_info({:events, _}, socket), do: {:noreply, if(all_live?(socket), do: socket, else: load(socket))}
+
+  # table-driven reload (flag :ets_reads): only when the changed tables feed an inbox row
+  def handle_info({:folded, _seq, tables, _keys}, socket) do
+    if all_live?(socket) and Folded.touches?(tables, @folded_tables), do: {:noreply, load(socket)}, else: {:noreply, socket}
+  end
+
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true

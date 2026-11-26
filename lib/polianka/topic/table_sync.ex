@@ -84,6 +84,7 @@ defmodule Polianka.Topic.TableSync do
 
   defp snapshot(topic, proj, seq) do
     Tables.rebuild(topic, Changes.snapshot(proj), seq)
+    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, :all, :many})
   rescue
     e -> Counters.crash(:table_sync, {topic, Exception.message(e)})
   end
