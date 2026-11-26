@@ -11,7 +11,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Harness.H
-  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, scope: 1]
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Jcode.Builds
   require Logger
@@ -284,7 +284,7 @@ defmodule Polianka.Edge.Runtime.Stale do
 
       Runtime.run(st, fn ->
         probes =
-          for {sid, s} <- scope(st), s["status"] in @live do
+          for {sid, s} <- rows(st), s["status"] in @live do
             dir = Launch.run_of(st, s)
             launched = H.launched_binary_id(dir)
             stale = Builds.classify(launched, cur) == :stale
