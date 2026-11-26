@@ -27,7 +27,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
     Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
     Polianka.Actions.Server => %{deps: %{}},
-    Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
+    Polianka.Session.Server => %Polianka.Session.Server.Data{id: "s1", vsn: 5},
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},

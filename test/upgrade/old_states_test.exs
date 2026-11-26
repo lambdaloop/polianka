@@ -54,7 +54,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
 
   test "Session.Server: v3, v4, v5 and v1 states all come out as a v6 Data" do
     alias Polianka.Session.Server.Data
-    for old <- [%Data{vsn: 3}, %Data{vsn: 4}, %Data{vsn: 5}, %{id: "s1", status: :idle}] do
+    for old <- [%Data{id: "s1", vsn: 3}, %Data{id: "s1", vsn: 4}, %Data{id: "s1", vsn: 5}, %{id: "s1", status: :idle}] do
       assert {:ok, :idle, %Data{vsn: 6}} = Polianka.Session.Server.code_change(1, :idle, old, [])
     end
   end
