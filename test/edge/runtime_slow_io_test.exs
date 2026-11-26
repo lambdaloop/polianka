@@ -56,16 +56,10 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       refute Process.alive?(e.pid)
       refute Slow.running?(s, :k)
     end
-
-    test "async: false runs inline" do
-      assert {:inline, 3} = Slow.run_io(st(), :k, fn -> 3 end, 1_000, async: false)
-    end
   end
 
   describe "root start off the runtime process" do
     test "a 2 s root start does not stall presence_ping or sessions/0, hosts callers wait for it", %{tmp_dir: dir} do
-      :persistent_term.put({Polianka.Flags, :runtime_async_io}, %{default: true, topics: MapSet.new()})
-      on_exit(fn -> :persistent_term.erase({Polianka.Flags, :runtime_async_io}) end)
       me = self()
       root_start = fn _opts -> Process.sleep(2_000); Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
@@ -94,10 +88,116 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
     end
   end
 
+  describe "slow daemon work off the runtime process" do
+    defp start_rt(dir, extra) do
+      me = self()
+      # credo:disable-for-next-line
+      name = :"rt_defer_#{System.unique_integer([:positive])}"
+
+      {:ok, rt} =
+        Runtime.start_link(
+          [root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, hosts: false,
+           root_start: fn _ -> Agent.start(fn -> :root end) end,
+           start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end, stop: fn id -> send(me, {:stop, id}); :ok end] ++ extra
+        )
+
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
+      assert_receive {:start, _}, 2_000
+      rt
+    end
+
+    defp fast?(f) do
+      t0 = System.monotonic_time(:millisecond)
+      f.()
+      System.monotonic_time(:millisecond) - t0 < 100
+    end
+
+    test "a relaunch whose daemon reap takes 2 s answers later and keeps presence_ping and sessions/0 fast", %{tmp_dir: dir} do
+      me = self()
+      rt = start_rt(dir, stale_bin?: fn _, _ -> true end, reap: fn run -> send(me, {:reaping, run}); Process.sleep(2_000) end)
+
+      asker = Task.async(fn -> Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"}) end)
+      assert_receive {:reaping, _}, 2_000
+      assert Task.yield(asker, 50) == nil
+      assert fast?(fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end)
+      assert fast?(fn -> Runtime.sessions(rt) end)
+
+      reply = Task.await(asker, 10_000)
+      assert reply["accepted"] == true
+      assert reply["applies"] == "now"
+      assert_receive {:start, "m1"}, 2_000
+    end
+
+    test "write_files is answered from its job and the files are on disk", %{tmp_dir: dir} do
+      rt = start_rt(dir, [])
+      root = Path.join(dir, "out")
+
+      r = Runtime.handle(rt, %{"op" => "write_files", "root" => root, "files" => [%{"path" => "a/b.md", "text" => "hi"}, %{"path" => "c.md", "text" => "yo"}]})
+      assert r["accepted"] == true
+      assert r["written"] == ["a/b.md", "c.md"]
+      assert File.read!(Path.join(root, "a/b.md")) == "hi"
+
+      bad = Runtime.handle(rt, %{"op" => "write_files", "root" => root, "files" => [%{"path" => "../x", "text" => "no"}]})
+      assert bad["accepted"] == false
+      blocked = Runtime.handle(rt, %{"op" => "write_files", "root" => Path.join(root, "c.md"), "files" => [%{"path" => "d.md", "text" => "no"}]})
+      assert blocked["accepted"] == false
+      assert blocked["error"] =~ "write_files"
+    end
+
+    test "topic_settings answers at once and the caches are written once, in order", %{tmp_dir: dir} do
+      rt = start_rt(dir, [])
+      for n <- 1..5, do: Runtime.handle(rt, %{"op" => "topic_settings", "topic" => "t1", "args" => %{"patch" => %{"llm_ranking" => rem(n, 2) == 1}}})
+      st = Runtime.topic_state(rt, "t1")
+      assert st.topic_settings["t1"]["llm_ranking"] == true
+      Enum.each(1..100, fn _ -> if Slow.running?(Runtime.topic_state(rt, "t1"), {:cont, {:settings_flush, "t1"}}), do: Process.sleep(20) end)
+      assert Polianka.EdgeStore.kv_get(Runtime.topic_state(rt, "t1").db, "topic_settings")["t1"]["llm_ranking"] == true
+    end
+
+  end
+
+  describe "Defer" do
+    alias Polianka.Edge.Runtime.Defer
+
+    def answer(st, res, tag), do: {%{"accepted" => true, "res" => res, "tag" => tag}, st}
+
+    test "the continuation runs on the result and its reply goes to the caller attached to the job" do
+      {{:defer, key}, s} = Defer.start(st(), fn -> {:done, 42} end, {__MODULE__, :answer, [:t]})
+      s = Defer.attach(s, key, {self(), make_ref()})
+      assert_receive {:io_done, ^key, {:done, 42}}, 1_000
+      {e, s} = Slow.take(s, key)
+      assert {pid, _} = e.from
+      assert pid == self()
+      Defer.finished(s, key, e, {:done, 42})
+      assert_receive {_ref, %{"accepted" => true, "res" => {:done, 42}, "tag" => :t}}
+    end
+
+    test "a raising job reaches the continuation as an error, a late result is dropped" do
+      {{:defer, key}, s} = Defer.start(st(), fn -> raise "boom" end, {__MODULE__, :answer, [:t]})
+      assert_receive {:io_done, ^key, {:error, {:error, %RuntimeError{}}} = res}, 1_000
+      {e, s} = Slow.take(s, key)
+      me = self()
+      Defer.finished(s, key, %{e | from: {me, make_ref()}}, res)
+      assert_receive {_ref, %{"accepted" => true, "res" => {:error, _}, "tag" => :t}}
+      assert Defer.finished(s, key, nil, :late) == s
+      assert Defer.failure(res)["accepted"] == false
+      assert Defer.failure({:error, :timeout})["error"] == "timed out"
+    end
+
+    test "without the _defer mark a command runs its job inline" do
+      assert {%{"res" => {:done, 7}, "tag" => :i}, %{}} = Defer.run(%{}, %{}, fn -> {:done, 7} end, {__MODULE__, :answer, [:i]}, 1_000)
+      assert {%{"res" => {:error, _}}, _} = Defer.run(%{}, %{}, fn -> raise "x" end, {__MODULE__, :answer, [:i]}, 1_000)
+    end
+
+    test "settle answers a plain reply at once and defers a {:defer, key}" do
+      assert {:reply, %{"a" => 1}, %{x: 1}} = Defer.settle(%{"a" => 1}, %{x: 1}, :from)
+      {{:defer, key}, s} = Defer.start(st(), fn -> {:done, 1} end, {__MODULE__, :answer, [:t]})
+      assert {:noreply, s} = Defer.settle({:defer, key}, s, {self(), :ref})
+      assert s.io[key].from == {self(), :ref}
+    end
+  end
+
   describe "ordering behind a starting root" do
     test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
-      :persistent_term.put({Polianka.Flags, :runtime_async_io}, %{default: true, topics: MapSet.new()})
-      on_exit(fn -> :persistent_term.erase({Polianka.Flags, :runtime_async_io}) end)
       me = self()
       root_start = fn _opts -> Process.sleep(600); send(me, :root_up); Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
