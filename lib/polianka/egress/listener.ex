@@ -75,38 +75,39 @@ defmodule Polianka.Egress.Listener do
     _ = File.rm(sock)
 
     case :gen_tcp.listen(0, [:binary, ifaddr: {:local, String.to_charlist(sock)}, active: false, backlog: 128]) do
-      {:ok, ls} ->
-        File.chmod(sock, 0o600)
-
-        cfg = %{
-          policy: opts.policy,
-          session: Map.get(opts, :session),
-          on_event: Map.get(opts, :on_event, &__MODULE__.ignore_event/1),
-          idle_timeout: Map.get(opts, :idle_timeout, 300_000),
-          connect_timeout: Map.get(opts, :connect_timeout, 10_000),
-          listener: self()
-        }
-
-        grants =
-          for raw <- opts.policy.grants, g = normalize_grant(Map.put_new(raw, :scope, :topic)), into: %{},
-            do: {g.id, g}
-
-        me = self()
-        acceptor = spawn_link(fn -> accept_loop(ls, me) end)
-        {:ok,
-         %State{
-           ls: ls,
-           sock: sock,
-           acceptor: acceptor,
-           max: Map.get(opts, :max_conns, 64),
-           cfg: cfg,
-           grants: grants,
-           deny_window: Map.get(opts, :deny_window, @deny_window)
-         }}
-
-      {:error, e} ->
-        {:stop, {:listen, e}}
+      {:ok, ls} -> {:ok, listening(opts, ls, sock)}
+      {:error, e} -> {:stop, {:listen, e}}
     end
+  end
+
+  defp listening(opts, ls, sock) do
+    File.chmod(sock, 0o600)
+
+    cfg = %{
+      policy: opts.policy,
+      session: Map.get(opts, :session),
+      on_event: Map.get(opts, :on_event, &__MODULE__.ignore_event/1),
+      idle_timeout: Map.get(opts, :idle_timeout, 300_000),
+      connect_timeout: Map.get(opts, :connect_timeout, 10_000),
+      listener: self()
+    }
+
+    grants =
+      for raw <- opts.policy.grants, g = normalize_grant(Map.put_new(raw, :scope, :topic)), into: %{},
+        do: {g.id, g}
+
+    me = self()
+    acceptor = spawn_link(fn -> accept_loop(ls, me) end)
+
+    %State{
+      ls: ls,
+      sock: sock,
+      acceptor: acceptor,
+      max: Map.get(opts, :max_conns, 64),
+      cfg: cfg,
+      grants: grants,
+      deny_window: Map.get(opts, :deny_window, @deny_window)
+    }
   end
 
   defp accept_loop(ls, owner) do
