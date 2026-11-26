@@ -7,11 +7,11 @@ defmodule PoliankaWeb.UnreadTest do
   @base "2026-01-01T00:00:00Z"
 
   setup do
-    Application.put_env(:polianka, :test_unread_baseline, Unread.us(@base))
+    Polianka.Config.put_test(:test_unread_baseline, Unread.us(@base))
     Unread.viewed("warm")
     :ets.delete(:polianka_unread, :baseline)
     nid = "n_unread_#{System.unique_integer([:positive])}"
-    on_exit(fn -> Application.delete_env(:polianka, :test_unread_baseline) end)
+    on_exit(fn -> Polianka.Config.delete_test(:test_unread_baseline) end)
     {:ok, nid: nid}
   end
 

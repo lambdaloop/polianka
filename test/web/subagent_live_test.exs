@@ -28,9 +28,9 @@ defmodule PoliankaWeb.SubagentLiveTest do
   end
 
   setup do
-    Application.put_env(:polianka, :test_subagent_src, Src)
-    Application.put_env(:polianka, :host_pull_cmd, fn _, _, _, _ -> {:error, "the workstation is offline"} end)
-    on_exit(fn -> Application.delete_env(:polianka, :test_subagent_src); Application.delete_env(:polianka, :host_pull_cmd) end)
+    Polianka.Config.put_test(:test_subagent_src, Src)
+    Polianka.Config.put_test(:host_pull_cmd, fn _, _, _, _ -> {:error, "the workstation is offline"} end)
+    on_exit(fn -> Polianka.Config.delete_test(:test_subagent_src); Polianka.Config.delete_test(:host_pull_cmd) end)
   end
 
   test "shows the sub-agent row and its messages in order" do
@@ -49,7 +49,7 @@ defmodule PoliankaWeb.SubagentLiveTest do
 
   test "R49: the page issues subagent_pull and shows the pulled transcript, Pull more pages on" do
     me = self()
-    Application.put_env(:polianka, :host_pull_cmd, fn nid, op, args, _ ->
+    Polianka.Config.put_test(:host_pull_cmd, fn nid, op, args, _ ->
       send(me, {:cmd, nid, op, args})
       case args["since"] do
         nil -> {:ok, %{"entries" => [%{"id" => "a1", "role" => "assistant", "ts" => "3", "text" => "reading lexer.ex"}], "more" => true}}
@@ -77,7 +77,7 @@ defmodule PoliankaWeb.SubagentLiveTest do
 
   test "R49: no row, no pull" do
     me = self()
-    Application.put_env(:polianka, :host_pull_cmd, fn _, op, _, _ -> send(me, {:cmd, op}); {:error, "x"} end)
+    Polianka.Config.put_test(:host_pull_cmd, fn _, op, _, _ -> send(me, {:cmd, op}); {:error, "x"} end)
     {:ok, _v, _} = live_isolated(build_conn(), PoliankaWeb.SubagentLive, session: %{"params" => %{"nid" => "zz", "sid" => "x"}})
     refute_receive {:cmd, _}, 100
   end

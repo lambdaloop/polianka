@@ -62,8 +62,8 @@ defmodule PoliankaWeb.HubfixTest do
 
   describe "B87 session page" do
     setup do
-      Application.put_env(:polianka, :test_web_read, StubRead)
-      on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
+      Polianka.Config.put_test(:test_web_read, StubRead)
+      on_exit(fn -> Polianka.Config.delete_test(:test_web_read) end)
       {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
     end
 
@@ -80,9 +80,9 @@ defmodule PoliankaWeb.HubfixTest do
 
   describe "B32 transcript order" do
     setup do
-      Application.put_env(:polianka, :test_web_read, StubRead)
+      Polianka.Config.put_test(:test_web_read, StubRead)
       :persistent_term.put({StubRead, :p32}, [1, 2, 4])
-      on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
+      on_exit(fn -> Polianka.Config.delete_test(:test_web_read) end)
       {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
     end
 

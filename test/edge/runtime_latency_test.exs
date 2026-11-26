@@ -58,8 +58,8 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   end
 
   test "a message is acked at once while the runtime process is stuck in a slow call", %{tmp_dir: dir} do
-    Application.put_env(:polianka, :runtime_call_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :runtime_call_ms) end)
+    Polianka.Config.put_test(:runtime_call_ms, 300)
+    on_exit(fn -> Polianka.Config.delete_test(:runtime_call_ms) end)
     rt = start_rt(dir, unique(), [])
     Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000

@@ -104,11 +104,11 @@ defmodule Polianka.Sandbox.SecretsTest do
     assert %{session: "c1"} = Sandbox.Session.input(o ++ [role: "manager"])
     assert %{} = Sandbox.Session.input(Keyword.put(o, :access, %{}))
     prev = Application.get_env(:polianka, :allow_sandbox_none)
-    Application.put_env(:polianka, :allow_sandbox_none, true)
+    Polianka.Config.put_test(:allow_sandbox_none, true)
     try do
       assert %{} = Sandbox.Session.input(o)
     after
-      if prev == nil, do: Application.delete_env(:polianka, :allow_sandbox_none), else: Application.put_env(:polianka, :allow_sandbox_none, prev)
+      if prev == nil, do: Polianka.Config.delete_test(:allow_sandbox_none), else: Polianka.Config.put_test(:allow_sandbox_none, prev)
     end
   end
 

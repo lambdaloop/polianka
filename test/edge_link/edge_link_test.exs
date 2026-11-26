@@ -59,7 +59,7 @@ defmodule Polianka.EdgeLinkTest do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe-l2b-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
     File.mkdir_p!(dir)
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1", "tok2" => "edge2"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1", "tok2" => "edge2"})
     Polianka.Topic.HostAuth.reload()
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
     core = :"core_#{System.unique_integer([:positive])}"
@@ -67,7 +67,7 @@ defmodule Polianka.EdgeLinkTest do
     {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     on_exit(fn -> File.rm_rf(dir) end)
-    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
     Map.merge(ctx, %{store: store, core: core, port: port, dir: dir})
   end
 

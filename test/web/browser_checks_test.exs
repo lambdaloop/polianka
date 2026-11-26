@@ -17,7 +17,7 @@ defmodule PoliankaWeb.BrowserChecksTest do
 
     Fixtures.start_core()
     ids = Fixtures.seed_topic(transcript: 12, child_status: "working")
-    Application.put_env(:polianka, :autologin, "lili")
+    Polianka.Config.put_test(:autologin, "lili")
 
     Application.put_env(:polianka, PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
@@ -28,7 +28,7 @@ defmodule PoliankaWeb.BrowserChecksTest do
     )
 
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
-    on_exit(fn -> Application.delete_env(:polianka, :autologin) end)
+    on_exit(fn -> Polianka.Config.delete_test(:autologin) end)
     {:ok, ids: ids, url: "http://127.0.0.1:#{port}"}
   end
 

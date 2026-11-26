@@ -93,8 +93,8 @@ defmodule Polianka.AccessTest do
   end
 
   test "announce: MFA from config, payload is sandbox.changed with effective_access" do
-    Application.put_env(:polianka, :test_access_announce, {__MODULE__, :sink, [self()]})
-    on_exit(fn -> Application.delete_env(:polianka, :test_access_announce) end)
+    Polianka.Config.put_test(:test_access_announce, {__MODULE__, :sink, [self()]})
+    on_exit(fn -> Polianka.Config.delete_test(:test_access_announce) end)
     rec = Access.from_spec(spec())
     Access.announce("s1", rec)
     assert_receive {:ann, "sandbox.changed", "s1", %{"effective_access" => ^rec, "node" => "s1"}}

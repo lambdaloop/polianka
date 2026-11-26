@@ -78,8 +78,8 @@ defmodule Polianka.SlowLogTest do
   test "a slow Pages.read / Data.read span is logged with the read name", %{dir: dir, name: name} do
     start_supervised!({SlowLog, dir: dir, name: name, thresholds: %{page_read: 20}})
     prev = Application.get_env(:polianka, :test_web_read)
-    Application.put_env(:polianka, :test_web_read, SlowRead)
-    on_exit(fn -> if prev, do: Application.put_env(:polianka, :test_web_read, prev), else: Application.delete_env(:polianka, :test_web_read) end)
+    Polianka.Config.put_test(:test_web_read, SlowRead)
+    on_exit(fn -> if prev, do: Polianka.Config.put_test(:test_web_read, prev), else: Polianka.Config.delete_test(:test_web_read) end)
     assert {:ok, 1} = PoliankaWeb.HomeLive.Pages.read(:slow, [1])
     assert {:ok, 40} = PoliankaWeb.HomeLive.Pages.read(:slow, [40])
     assert {:ok, 40} = PoliankaWeb.Components.Data.read(:slow, [40])

@@ -37,9 +37,9 @@ defmodule Polianka.Latency.ProbeTest do
 
     cfg = Application.get_env(:polianka, Polianka.Topic) |> Keyword.put(:store_name, store)
     Application.put_env(:polianka, Polianka.Topic, cfg)
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     HostAuth.reload()
-    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); HostAuth.reload() end)
+    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); HostAuth.reload() end)
 
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"lat_core_#{System.unique_integer([:positive])}"

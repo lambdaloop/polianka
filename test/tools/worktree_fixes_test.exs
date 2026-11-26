@@ -10,10 +10,10 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     repo = Path.join(base, "repo")
     init!(repo)
     prev = Application.get_env(:polianka, :data_dir)
-    Application.put_env(:polianka, :data_dir, Path.join(base, "data"))
+    Polianka.Config.put_test(:data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
     on_exit(fn ->
-      if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
+      if prev, do: Polianka.Config.put_test(:data_dir, prev), else: Polianka.Config.delete_test(:data_dir)
       File.rm_rf(base)
     end)
     ctx = Ctx.build("s1", "t_fix", repo, "build", wt_root: base, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)

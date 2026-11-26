@@ -8,7 +8,7 @@ defmodule Polianka.EdgeLink.BlobLocalTest do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe-blobloc-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
     File.mkdir_p!(dir)
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
     core = :"core_#{System.unique_integer([:positive])}"
@@ -19,8 +19,8 @@ defmodule Polianka.EdgeLink.BlobLocalTest do
     File.mkdir_p!(blob_dir)
     on_exit(fn -> File.rm_rf(dir) end)
     on_exit(fn ->
-      Application.delete_env(:polianka, :ext_hosts)
-      Application.delete_env(:polianka, :locality)
+      Polianka.Config.delete_test(:ext_hosts)
+      Polianka.Config.delete_test(:locality)
       Polianka.Topic.HostAuth.reload()
     end)
     Map.merge(ctx, %{store: store, core: core, port: port, dir: dir, blob_dir: blob_dir})
@@ -118,7 +118,7 @@ defmodule Polianka.EdgeLink.BlobLocalTest do
   end
 
   test "forced remote mode: a same-machine edge still gets blob_get", ctx do
-    Application.put_env(:polianka, :locality, :remote)
+    Polianka.Config.put_test(:locality, :remote)
     s = edge(ctx, local_info(ctx))
     bytes = :crypto.strong_rand_bytes(20_000)
     %{"sha256" => h} = EdgeStore.blob_put(ctx.blob_dir, bytes)
@@ -154,7 +154,7 @@ defmodule Polianka.EdgeLink.BlobLocalTest do
     wait(fn -> Client.status(name).up end)
 
     run = fn mode ->
-      Application.put_env(:polianka, :locality, mode)
+      Polianka.Config.put_test(:locality, mode)
       for _ <- 1..7 do
         {:ok, %{"sha256" => h}} = Client.put_blob(name, :crypto.strong_rand_bytes(10_000_000))
         {us, {:ok, ^h}} = :timer.tc(fn -> Core.fetch_blob("edge1", h, core: ctx.core, timeout: 30_000) end)

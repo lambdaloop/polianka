@@ -96,7 +96,7 @@ defmodule Polianka.Upgrade.LivePidTest do
   test "Edge.Runtime survives suspend, change_code, resume and still lists sessions" do
     if Process.whereis(Polianka.Tasks) == nil, do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     root = Fixtures.tmp_dir!("up_rt")
-    Application.put_env(:polianka, :user_jcode_home, "/nonexistent/pe-test-jcode-home")
+    Polianka.Config.put_test(:user_jcode_home, "/nonexistent/pe-test-jcode-home")
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"up_rt_#{System.unique_integer([:positive])}"
     opts = [name: name, root: root, edge: "e1", start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,

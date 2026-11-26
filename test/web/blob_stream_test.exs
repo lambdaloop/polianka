@@ -8,8 +8,8 @@ defmodule PoliankaWeb.BlobStreamTest do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blobstream")
     name = :blob_stream_store
     start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off})
-    Application.put_env(:polianka, :test_blob_store, name)
-    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store); File.rm_rf(dir) end)
+    Polianka.Config.put_test(:test_blob_store, name)
+    on_exit(fn -> Polianka.Config.delete_test(:test_blob_store); File.rm_rf(dir) end)
     %{store: name, dir: dir}
   end
 

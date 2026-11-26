@@ -57,8 +57,8 @@ defmodule PoliankaWeb.PagesCTest do
 
     on_exit(fn ->
       for {k, _} <- envs, do: Application.delete_env(:polianka, k)
-      Application.delete_env(:polianka, :test_pages_c_events)
-      if old, do: Application.put_env(:polianka, :data_dir, old)
+      Polianka.Config.delete_test(:test_pages_c_events)
+      if old, do: Polianka.Config.put_test(:data_dir, old)
       File.rm_rf(dir)
     end)
 
@@ -134,7 +134,7 @@ defmodule PoliankaWeb.PagesCTest do
 
   test "56: digest page renders and mark-read advances the marker", %{conn: conn} do
     me = self()
-    Application.put_env(:polianka, :test_pages_c_events, fn tid, since, _ ->
+    Polianka.Config.put_test(:test_pages_c_events, fn tid, since, _ ->
       send(me, {:since, since})
       {:ok, if(since, do: [], else: [ev(5, "result.created", "big win")] |> Enum.map(&Map.put(&1, "topic", tid)))}
     end)

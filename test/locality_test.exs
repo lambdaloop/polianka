@@ -17,7 +17,7 @@ defmodule Polianka.LocalityTest do
   end
 
   setup do
-    on_exit(fn -> Application.delete_env(:polianka, :locality) end)
+    on_exit(fn -> Polianka.Config.delete_test(:locality) end)
     :ok
   end
 
@@ -28,7 +28,7 @@ defmodule Polianka.LocalityTest do
 
   # core link endpoint + a link client for edge1, both in this node
   defp link(ctx) do
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: Process.whereis(ctx.store))
@@ -40,7 +40,7 @@ defmodule Polianka.LocalityTest do
     Process.unlink(pid)
     on_exit(fn ->
       if Process.alive?(pid), do: GenServer.stop(pid)
-      Application.delete_env(:polianka, :ext_hosts)
+      Polianka.Config.delete_test(:ext_hosts)
       Polianka.Topic.HostAuth.reload()
     end)
     wait(fn -> Client.status(name).up end)
@@ -65,7 +65,7 @@ defmodule Polianka.LocalityTest do
   end
 
   test "forced remote: cross-role checks say no, same-role checks are unchanged" do
-    Application.put_env(:polianka, :locality, :remote)
+    Polianka.Config.put_test(:locality, :remote)
     refute Locality.local?(Polianka.PubSub, cross: true)
     refute Locality.core_pubsub?()
     refute Locality.core_local?()
@@ -83,7 +83,7 @@ defmodule Polianka.LocalityTest do
     assert Locality.blob_dir(%{"host_id" => h, "blob_dir" => "rel/dir"}) == nil
     assert Locality.blob_dir(%{}) == nil
     assert Locality.blob_dir(nil) == nil
-    Application.put_env(:polianka, :locality, :remote)
+    Polianka.Config.put_test(:locality, :remote)
     assert Locality.blob_dir(%{"host_id" => h, "blob_dir" => "/tmp/x"}) == nil
   end
 
@@ -97,7 +97,7 @@ defmodule Polianka.LocalityTest do
     %{topic: t, manager: m} = topic()
     {:ok, direct} = Locality.topic_rows(t, "sessions")
     cl = link(ctx)
-    Application.put_env(:polianka, :locality, :remote)
+    Polianka.Config.put_test(:locality, :remote)
     assert {:ok, rows} = Locality.topic_rows(t, "sessions", client: cl)
     assert Enum.any?(rows, &(&1["id"] == m))
     assert Enum.map(rows, & &1["id"]) |> Enum.sort() == Enum.map(direct, & &1["id"]) |> Enum.sort()
@@ -106,7 +106,7 @@ defmodule Polianka.LocalityTest do
   end
 
   test "forced remote without a link: a clear error, no crash" do
-    Application.put_env(:polianka, :locality, :remote)
+    Polianka.Config.put_test(:locality, :remote)
     assert {:error, :no_link} = Locality.topic_rows("t_x", "sessions", client: :no_link_client)
   end
 end

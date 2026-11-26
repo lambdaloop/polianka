@@ -20,9 +20,9 @@ defmodule Polianka.Edge.HumanSendTest do
   test "a human prompt over the link is acked at once and its input events reach core", %{tmp_dir: dir} do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     :persistent_term.put({FakeSession, :test}, self())
-    Application.put_env(:polianka, :ext_hosts, %{"tokh" => "edgeh"})
+    Polianka.Config.put_test(:ext_hosts, %{"tokh" => "edgeh"})
     Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
 
     {:ok, store} = Polianka.EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
     core = :"core_h_#{System.unique_integer([:positive])}"

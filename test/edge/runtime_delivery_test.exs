@@ -51,8 +51,8 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
 
   test "H9/H5: a message the outbox gives up on turns its bubble to failed instead of staying delivered", %{tmp_dir: dir} do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
-    Application.put_env(:polianka, :outbox_deadline_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :outbox_deadline_ms) end)
+    Polianka.Config.put_test(:outbox_deadline_ms, 300)
+    on_exit(fn -> Polianka.Config.delete_test(:outbox_deadline_ms) end)
     :persistent_term.put({DeadSession, :test}, self())
     rt = :"rt_x_#{System.unique_integer([:positive])}"
     me = self()

@@ -59,11 +59,11 @@ defmodule PoliankaWeb.AuditUITest do
   end
 
   setup do
-    Application.put_env(:polianka, :test_web_read, FakeRead)
-    Application.put_env(:polianka, :test_web_actions, FakeActions)
+    Polianka.Config.put_test(:test_web_read, FakeRead)
+    Polianka.Config.put_test(:test_web_actions, FakeActions)
     Application.put_env(:polianka, :pages_test_pid, self())
     path = Path.join(System.tmp_dir!(), "inbox_human_#{System.unique_integer([:positive])}.json")
-    Application.put_env(:polianka, :inbox_human_path, path)
+    Polianka.Config.put_test(:inbox_human_path, path)
 
     on_exit(fn ->
       File.rm(path)

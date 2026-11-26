@@ -17,8 +17,8 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
     core = :"edge_core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :test_edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
+    Polianka.Config.put_test(:test_edge_core, core)
+    on_exit(fn -> Polianka.Config.delete_test(:test_edge_core) end)
     me = self()
     pid = spawn(fn -> fwd(me) end)
     {:ok, _} = Core.register("ws1", pid, core)
