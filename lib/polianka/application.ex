@@ -4,7 +4,8 @@ defmodule Polianka.Application do
 
       Polianka.Supervisor (rest_for_one)
       ├ Registry                      every Session/Topic registers here; a crash restarts what follows
-      ├ Task.Supervisor Polianka.Tasks   git checks and other bounded side work (async_nolink + timeout)
+      ├ Polianka.Aux (one_for_one)       Persist.Latest.Index and Task.Supervisor Polianka.Tasks (git checks, bounded side work):
+      │                                  a crash of either restarts only itself, never the topics and sessions
       ├ Polianka.Jcode.LaunchGate        caps concurrent jcode daemon boots (config :launch_slots, default 16)
       └ Polianka.Roles (one_for_one)  so a core crash never restarts the edge, and back
         ├ Core.Supervisor  (role core)  PubSub, Topics, Web.Supervisor(Endpoint)
@@ -34,9 +35,12 @@ defmodule Polianka.Application do
 
     children = [
       {Registry, keys: :unique, name: Polianka.Registry},
-      Polianka.Persist.Latest.Index,
-    ] ++ Polianka.Persist.Db.children() ++ [
-      {Task.Supervisor, name: Polianka.Tasks},
+      # one_for_one branch: a crash of the index or the task supervisor restarts only itself
+      %{
+        id: Polianka.Aux,
+        type: :supervisor,
+        start: {Supervisor, :start_link, [Polianka.Persist.Db.children() ++ [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}], [strategy: :one_for_one, name: Polianka.Aux, max_restarts: 10, max_seconds: 60]]}
+      },
       {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
       {DynamicSupervisor, name: Polianka.Edge.Topics, strategy: :one_for_one},
       Polianka.Jcode.LaunchGate,
