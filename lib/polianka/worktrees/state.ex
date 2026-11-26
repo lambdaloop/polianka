@@ -1,9 +1,12 @@
 defmodule Polianka.Worktrees.State do
   @moduledoc """
   The derived state of a tree in `hub_worktree list`: in_use (owner session alive), landed (branch merged into main),
-  old_layout (no owner line), else stray (owner gone, work not landed). A tree without an owner line is never stray,
-  so sweep never offers it. The first layout (`var/worktrees`, `pe/<session>`) is not read: `Worktrees.Migrate` moves it.
+  old_layout (no owner line, or a first-layout tree on `pe/<session>` under `var/worktrees`), else stray (owner gone,
+  work not landed). Old-layout trees are never stray, so sweep never offers them. They are listed read-only here;
+  `Worktrees.Migrate` (`mix worktrees.migrate`) is what moves or removes them.
   """
+
+  alias Polianka.Worktrees.Migrate
 
   @doc "State of one listed tree row (string keys: owner, landed)."
   def state_of(w) do
@@ -13,6 +16,27 @@ defmodule Polianka.Worktrees.State do
       w["owner"] == nil -> "old_layout"
       true -> "stray"
     end
+  end
+
+  @doc "The read-only list rows of a repo's first-layout trees (never stray, never swept)."
+  def old_layout(repo, trees), do: for(t <- trees, Migrate.legacy?(t), do: row(repo, t))
+
+  defp row(repo, t) do
+    %{
+      "name" => Path.basename(t.path),
+      "path" => t.path,
+      "branch" => t.branch,
+      "repo" => repo,
+      "owner" => nil,
+      "purpose" => nil,
+      "created_at" => nil,
+      "base_commit" => nil,
+      "landed" => false,
+      "prunable" => t.prunable,
+      "present" => File.exists?(t.path),
+      "dirty" => false,
+      "state" => "old_layout"
+    }
   end
 
   # a session is running while its process is registered on this edge
