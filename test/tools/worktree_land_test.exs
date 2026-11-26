@@ -133,6 +133,18 @@ defmodule Polianka.Tools.WorktreeLandTest do
       assert File.exists?(marker)
     end
 
+    test "the :repos config land_check wins over git config", %{ctx: ctx, repo: repo, root: root} do
+      git!(repo, ~w(checkout -q --detach))
+      marker = Path.join(root, "cfg_ran")
+      git!(repo, ["config", "polianka.landcheck", "exit 9"])
+      Application.put_env(:polianka, :repos, %{repo => %{"land_check" => "echo cfg > #{marker}"}})
+      on_exit(fn -> Application.delete_env(:polianka, :repos) end)
+      tree_commit(ctx, repo, "lc3", "y.txt", "y\n")
+
+      assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "lc3"})
+      assert File.read!(marker) == "cfg\n"
+    end
+
     test "a tree with scripts/land_check.sh lands through it", %{ctx: ctx, repo: repo, root: root} do
       git!(repo, ~w(checkout -q --detach))
       marker = Path.join(root, "script-ran")

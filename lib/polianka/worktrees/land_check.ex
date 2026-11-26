@@ -15,7 +15,7 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   defp repo_check(repo, tree) do
-    cfg = case Git.code(repo, ["config", "--get", "polianka.landcheck"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end
+    cfg = Polianka.Config.repo(repo, :land_check) || git_config(repo)
 
     cond do
       cfg != "" -> {cfg, @repo_timeout}
@@ -23,4 +23,6 @@ defmodule Polianka.Worktrees.LandCheck do
       true -> {nil, @caller_timeout}
     end
   end
+
+  defp git_config(repo), do: (case Git.code(repo, ["config", "--get", "polianka.landcheck"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end)
 end

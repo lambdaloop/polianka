@@ -35,6 +35,13 @@ defmodule Polianka.Config do
   @spec source(atom, :global | keyword) :: atom
   def source(key, scope \\ :global), do: lookup(key, scope) |> elem(1)
 
+  @doc "One field (`:main_branch`, `:land_check`, `:env_links`) of the `:repos` entry for `repo` (string keys in files), or nil."
+  @spec repo(Path.t(), atom) :: term
+  def repo(repo, field) when is_atom(field) do
+    entry = Map.get(get(:repos), to_string(repo)) || %{}
+    Map.get(entry, to_string(field)) || Map.get(entry, field)
+  end
+
   @doc "Options map stored under a module name in the app env (`config :polianka, Some.Module, opts`)."
   @spec module_opts(module) :: keyword
   def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod, [])

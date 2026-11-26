@@ -11,7 +11,6 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   alias Polianka.Subcall
   alias Polianka.Subcall.Untrusted
 
-  @model "claude-haiku-5-5"
   @debounce_s 600
   @table :polianka_thread_desc
 
@@ -258,12 +257,6 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   end
 
   defp model(deps) do
-    models = Keyword.get_lazy(deps, :models, &Polianka.Subcall.Models.available/0)
-
-    case Enum.find(models, &(&1.id == @model)) || Enum.find(models, &(&1.provider == "anthropic")) do
-      nil -> Subcall.pick_triage_model(models, nil)
-      %{id: @model} = m -> m
-      m -> %{m | id: @model} |> Map.put(:cost, %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125})
-    end
+    deps |> Keyword.get_lazy(:models, &Polianka.Subcall.Models.available/0) |> Polianka.Subcall.Models.thread_model()
   end
 end

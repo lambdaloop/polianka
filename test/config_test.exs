@@ -135,6 +135,15 @@ defmodule Polianka.ConfigTest do
       assert Config.get(:ack_clear_ms) == 20_000
       GenServer.stop(pid)
     end
+  end
 
+  describe "repos group" do
+    test "Config.repo reads one field of the repo's entry, nil when absent" do
+      Config.put_test(:repos, %{"/r/a" => %{"main_branch" => "trunk", "land_check" => "make ci"}})
+      assert Config.repo("/r/a", :main_branch) == "trunk"
+      assert Config.repo("/r/a", :land_check) == "make ci"
+      assert Config.repo("/r/a", :env_links) == nil
+      assert Config.repo("/r/other", :main_branch) == nil
+    end
   end
 end
