@@ -2409,4 +2409,44 @@ defmodule Polianka.Edge.RuntimeTest do
     o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k1", do: x after 2000 -> :none end end)
     assert o[:home] == Path.join([mh, "sessions", "polianka", "k1", "jcode", "home"])
   end
+
+  describe "delivery contracts through the runtime on both :topic_edge values" do
+    # a private event store carries the flag change; the flag is switched back off when the test ends
+    defp flag_edge!(c, on) do
+      n = System.unique_integer([:positive])
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+      name = :"flags_#{n}"
+      {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(System.tmp_dir!(), "#{name}.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+      assert :ok = Polianka.Flags.set(:topic_edge, "t1", on, name)
+      on_exit(fn -> :persistent_term.put({Polianka.Flags, :topic_edge}, %{default: false, topics: MapSet.new()}) end)
+      c
+    end
+
+    for flag <- [false, true] do
+      test "C1/C7 prompt once, command reply within 5 s, topic_edge=#{flag}", c do
+        flag_edge!(c, unquote(flag))
+        {_, rt} = start(c)
+        Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+        assert_receive {:start, _}
+        {us, r} = :timer.tc(fn -> Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "s1", "topic" => "t1", "args" => %{"node" => "s1", "level" => "ask"}}) end)
+        assert %{"effective" => "ask"} = r
+        assert us < 5_000_000
+        assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
+        assert_receive {:fake, {:send_message, "s1", "hi"}}
+        refute_receive {:fake, {:send_message, "s1", "hi"}}, 100
+        # boot: with the flag on the topic's edge was started by the first routed command, off it never is
+        if unquote(flag), do: assert(Polianka.Edge.TopicEdge.whereis("t1") != nil)
+      end
+
+      test "C6 a message to a gone session reaches nothing and the runtime stays up, topic_edge=#{flag}", c do
+        flag_edge!(c, unquote(flag))
+        {pid, rt} = start(c, session: GoneSession)
+        Runtime.handle(rt, spawn_cmd("g1", %{"spawn" => nil}))
+        assert_receive {:start, _}
+        Runtime.handle(rt, %{"op" => "send", "session" => "g1", "actor" => "human", "type" => "prompt", "message" => "x"})
+        assert Process.alive?(pid)
+        assert is_map(Runtime.sessions(rt))
+      end
+    end
+  end
 end

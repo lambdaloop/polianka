@@ -8,7 +8,7 @@ defmodule Polianka.Edge.TopicSup do
 
   @vsn 1
 
-  def start_link(topic), do: Supervisor.start_link(__MODULE__, topic)
+  def start_link(topic), do: Supervisor.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:topic_sup, topic}}})
 
   @impl true
   def init(topic), do: Supervisor.init([{Polianka.Edge.TopicEdge, topic}], strategy: :rest_for_one, max_restarts: 5, max_seconds: 60)

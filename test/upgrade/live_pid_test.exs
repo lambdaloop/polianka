@@ -10,6 +10,7 @@ defmodule Polianka.Upgrade.LivePidTest do
   use ExUnit.Case, async: false
   @moduletag :upgrade
 
+  alias Polianka.Edge.TopicEdge
   alias PoliankaWeb.Fixtures
 
   defp upgrade!(pid, mod) do
@@ -104,5 +105,15 @@ defmodule Polianka.Upgrade.LivePidTest do
     {b, a} = upgrade!(pid, Polianka.Edge.Runtime)
     assert a.sessions == b.sessions
     assert is_map(Polianka.Edge.Runtime.sessions(name))
+  end
+
+  test "Edge.TopicEdge survives suspend, change_code, resume and keeps serving its topic" do
+    t = "up-te-#{System.unique_integer([:positive])}"
+    assert {:ok, 1} = TopicEdge.run(t, fn -> 1 end)
+    pid = TopicEdge.whereis(t)
+    {b, a} = upgrade!(pid, TopicEdge)
+    assert a == b
+    assert TopicEdge.whereis(t) == pid
+    assert {:ok, 2} = TopicEdge.run(t, fn -> 2 end)
   end
 end

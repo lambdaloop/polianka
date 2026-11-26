@@ -27,4 +27,16 @@ defmodule Polianka.Edge.CommandsPureTest do
     assert [{"session.status", _}, {"autonomy.changed", %{"to" => "ask"}}] = Autonomy.session_events(%{}, "s", nil, "ask", "ask")
     assert [_, _, {"control.applied", %{"op" => "hold", "affected" => ["s"]}}] = Autonomy.session_events(%{"id" => "c"}, "s", nil, "hold", "hold")
   end
+
+  test "autonomy per-topic slices round-trip over the legacy blob" do
+    auto = %{"topics" => %{"a" => "hold"}, "pause_all" => %{"b" => %{"set" => ["s"], "prev" => nil}}}
+    assert Autonomy.topics(auto) == ["a", "b"]
+    assert Autonomy.slice(auto, "a") == %{"level" => "hold"}
+    assert Autonomy.slice(auto, "zz") == %{}
+    slices = Map.new(Autonomy.topics(auto), &{&1, Autonomy.slice(auto, &1)})
+    assert Autonomy.merge(%{}, slices) == auto
+    # a slice wins over a stale blob
+    assert %{"topics" => %{"a" => "ask"}} = Autonomy.merge(%{"topics" => %{"a" => "hold"}}, %{"a" => %{"level" => "ask"}})
+    assert Autonomy.key("a") == "autonomy:a"
+  end
 end

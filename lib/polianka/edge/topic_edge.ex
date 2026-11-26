@@ -14,17 +14,32 @@ defmodule Polianka.Edge.TopicEdge do
   def sup, do: Polianka.Edge.Topics
 
   @doc "Run `fun` in the topic's order; `{:ok, result}` or `{:error, reason}`."
-  def run(topic, fun, timeout \\ @call_ms) when is_function(fun, 0) do
-    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, {:run, fun}, timeout)
-  catch
-    :exit, e -> {:error, {:exit, e}}
-  end
+  def run(topic, fun, timeout \\ @call_ms) when is_function(fun, 0), do: call(topic, {:run, fun}, timeout)
 
   @doc "Start `fun` as the io job `key`; `:busy` while the same key still runs. Returns at once."
-  def io(topic, key, fun, deadline_ms \\ 30_000) when is_function(fun, 0) do
-    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, {:io, key, fun, deadline_ms}, @call_ms)
+  def io(topic, key, fun, deadline_ms \\ 30_000) when is_function(fun, 0), do: call(topic, {:io, key, fun, deadline_ms}, @call_ms)
+
+  # the edge was just killed and its supervisor has not restarted it yet: look it up again (the call never ran)
+  defp call(topic, msg, timeout, tries \\ 5) do
+    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, msg, timeout)
   catch
-    :exit, e -> {:error, {:exit, e}}
+    :exit, {:noproc, _} when tries > 0 ->
+      Process.sleep(20)
+      call(topic, msg, timeout, tries - 1)
+
+    :exit, e ->
+      {:error, {:exit, e}}
+  end
+
+  @doc "Start a temporary child (e.g. the topic's Hosts) under the topic's TopicSup, outside the runtime's links."
+  def start_child(topic, spec) do
+    with {:ok, _} <- ensure(topic),
+         [{sup, _}] <- Registry.lookup(Polianka.Registry, {:topic_sup, topic}) do
+      Supervisor.start_child(sup, Map.put(Supervisor.child_spec(spec, []), :restart, :temporary))
+    else
+      {:error, _} = e -> e
+      _ -> {:error, :no_topic_sup}
+    end
   end
 
   def whereis(topic) do
