@@ -1,5 +1,6 @@
 defmodule PoliankaWeb.Actions.BrokerRemote do
   @moduledoc "Sends a broker answer to the edge that owns the session, as an EdgeLink command (idem `broker:<ask>`)."
+  alias Polianka.Commands
   alias Polianka.EdgeLink.{Core, Hub}
 
   def answer(ask, aid, args, approver, opts) do
@@ -9,7 +10,7 @@ defmodule PoliankaWeb.Actions.BrokerRemote do
 
     if is_binary(edge) do
       c = %{"op" => "broker_answer", "ask" => aid, "option" => args["option"], "approver" => approver, "session" => sid}
-      safe(fn -> Core.command(edge, "broker:" <> aid, c, opts[:ttl_ms] || 24 * 3600 * 1000, core) end)
+      safe(fn -> Commands.Edge.enqueue(edge, "broker:" <> aid, c, opts[:ttl_ms] || 24 * 3600 * 1000, core) end)
     else
       {:error, :no_edge}
     end

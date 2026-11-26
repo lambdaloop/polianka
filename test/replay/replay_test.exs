@@ -76,6 +76,22 @@ defmodule Polianka.ReplayTest do
     end
   end
 
+  test "every ledger.appended entry parses into a LedgerEntry (or is skipped for a missing id)" do
+    {n, bad} =
+      rows("events.scrubbed.jsonl")
+      |> Stream.filter(&(&1["type"] == "ledger.appended"))
+      |> Stream.map(&get_in(&1, ["payload", "entry"]))
+      |> Enum.reduce({0, []}, fn raw, {n, bad} ->
+        case Polianka.Boundary.LedgerEntry.parse(raw) do
+          {:error, r} -> {n + 1, [r | bad]}
+          _ -> {n + 1, bad}
+        end
+      end)
+
+    assert n > 0
+    assert Enum.frequencies(bad) == %{}, "unparseable ledger entries: #{inspect(Enum.frequencies(bad))}"
+  end
+
   test "every stored report doc parses into a Report struct" do
     {n, bad} =
       rows("events.scrubbed.jsonl")
