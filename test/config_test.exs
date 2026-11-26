@@ -132,6 +132,34 @@ defmodule Polianka.ConfigTest do
       assert Enum.any?(errs, &(&1 =~ "not settable"))
     end
 
+    test "every declared type has a validation clause" do
+      for {t, good, bad} <- [
+            {:ms, 1, "1"},
+            {:seconds, 1, 1.5},
+            {:int, 1, nil},
+            {:bool, true, 1},
+            {:string, "a", :a},
+            {:path, "/a", 1},
+            {:list, [1], %{}},
+            {:map, %{}, []},
+            {:any, %{"x" => [1]}, :never},
+            {:module, Polianka.Config, "Polianka.Config"},
+            {:fun, &Polianka.Config.get/1, :get}
+          ] do
+        assert Config.type_ok?(t, good), "#{t} accepts #{inspect(good)}"
+        if t != :any, do: refute(Config.type_ok?(t, bad), "#{t} rejects #{inspect(bad)}")
+      end
+
+      for k <- Schema.keys(),
+          not is_nil(k.default),
+          k.type == :fun or not is_function(k.default),
+          do: assert(Config.type_ok?(k.type, k.default), "default of #{k.name}")
+    end
+
+    test "an :any key is accepted from a user file layer whatever its value" do
+      assert {:ok, %{host_id: "h1", locality: "remote"}} = Config.validate(%{"host_id" => "h1", "locality" => "remote"})
+    end
+
     test "loader reloads when the file changes", %{tmp_dir: d} do
       f = Path.join(d, "u.toml")
       File.write!(f, "ack_clear_ms = 10\n")

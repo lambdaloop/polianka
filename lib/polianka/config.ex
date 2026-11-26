@@ -256,12 +256,16 @@ defmodule Polianka.Config do
     ArgumentError -> nil
   end
 
-  defp type_ok?(t, v) when t in [:ms, :seconds, :int], do: is_integer(v)
-  defp type_ok?(:bool, v), do: is_boolean(v)
-  defp type_ok?(t, v) when t in [:string, :path], do: is_binary(v)
-  defp type_ok?(:list, v), do: is_list(v)
-  defp type_ok?(:map, v), do: is_map(v)
-  defp type_ok?(_, _), do: false
+  @doc false
+  def type_ok?(t, v) when t in [:ms, :seconds, :int], do: is_integer(v)
+  def type_ok?(:bool, v), do: is_boolean(v)
+  def type_ok?(t, v) when t in [:string, :path], do: is_binary(v)
+  def type_ok?(:list, v), do: is_list(v)
+  def type_ok?(:map, v), do: is_map(v)
+  def type_ok?(:any, _), do: true
+  def type_ok?(:module, v), do: is_atom(v)
+  def type_ok?(:fun, v), do: is_function(v)
+  def type_ok?(_, _), do: false
 
   # ---- topic overrides ----
 
