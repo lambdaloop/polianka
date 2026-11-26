@@ -22,7 +22,8 @@ defmodule Polianka.Tools.WorktreeGitResultTest do
     git!(repo, ~w(commit -q -m init))
     start_supervised!(Worktrees)
     on_exit(fn -> File.rm_rf(root) end)
-    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root)
+    # the 10 s default reply budget flips a slow land to "still running" under load: sync tests need none
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000)
     {:ok, root: root, repo: repo, mgr: mgr}
   end
 
