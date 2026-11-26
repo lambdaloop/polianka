@@ -186,15 +186,15 @@ defmodule Polianka.Topic.Writer do
         %{"edge" => ^edge} -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
         %{"edge" => _} -> {:error, :not_owner}
         nil -> claim(st, sid, edge)
-        _ -> {:error, :store}
+        other -> Logger.warning("writer #{st.topic}: owner lookup of #{sid}: #{inspect(other)}"); {:error, :store}
       end
     end
   end
 
   defp claim(st, sid, edge) do
     case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => System.os_time(:millisecond)}) do
-      {:ok, _} -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
-      _ -> {:error, :store}
+      ok when ok == :ok or elem(ok, 0) == :ok -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
+      other -> Logger.warning("writer #{st.topic}: owner claim of #{sid}: #{inspect(other)}"); {:error, :store}
     end
   end
 end

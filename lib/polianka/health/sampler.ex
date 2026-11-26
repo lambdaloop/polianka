@@ -38,7 +38,25 @@ defmodule Polianka.Health.Sampler do
   @doc "Pids of the shared processes plus the `n` largest topic cells (by memory)."
   def targets(n, extra \\ []) do
     shared = for name <- @shared, pid = Process.whereis(name), do: {name, pid}
-    shared ++ extra ++ largest_cells(n)
+    shared ++ extra ++ largest_cells(n) ++ busiest(n)
+  end
+
+  # the direct event path (step 21): the busiest session mailboxes and topic writers
+  defp busiest(n) do
+    sessions =
+      case Process.whereis(Polianka.Sessions) do
+        nil -> []
+        sup -> for {_, pid, _, _} <- DynamicSupervisor.which_children(sup), is_pid(pid), do: {{:session, pid}, pid}
+      end
+
+    writers = for [topic, pid] <- Registry.select(Polianka.Registry, [{{{:writer, :"$1"}, :"$2", :_}, [], [[:"$1", :"$2"]]}]), do: {{:writer, topic}, pid}
+
+    (sessions ++ writers)
+    |> Enum.map(fn {k, pid} -> {k, pid, Process.info(pid, :message_queue_len)} end)
+    |> Enum.filter(fn {_, _, i} -> i != nil end)
+    |> Enum.sort_by(fn {_, _, {_, q}} -> q end, :desc)
+    |> Enum.take(n)
+    |> Enum.map(fn {k, pid, _} -> {k, pid} end)
   end
 
   defp largest_cells(n) do
