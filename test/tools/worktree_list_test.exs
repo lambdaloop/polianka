@@ -199,4 +199,26 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert length(repo_wide) <= 5 * 8,
            "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
   end
+
+  test "p95 of list on a 30-tree fixture stays bounded (generous wall-clock cap, the git-call count test is the real gate)",
+       %{ctx: ctx, repo: repo} do
+    for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    30 = length(Worktree.list(ctx))
+
+    ms =
+      for _ <- 1..40 do
+        {us, rows} = :timer.tc(fn -> Worktree.list(ctx) end)
+        30 = length(rows)
+        us / 1000
+      end
+
+    p95 = ms |> Enum.sort() |> Enum.at(ceil(0.95 * length(ms)) - 1)
+
+    IO.puts(
+      "hub_worktree list, 30 trees, 40 runs: p95 #{Float.round(p95, 1)} ms, max #{Float.round(Enum.max(ms), 1)} ms"
+    )
+
+    assert p95 < 3_000
+  end
 end
