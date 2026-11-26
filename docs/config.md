@@ -17,40 +17,40 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `ack_clear_ms` | ms | `5000` | global, user | ack clear ms |
-| `auth_refresh_ms` | ms | `2000` | global, user | auth refresh ms |
+| `ack_clear_ms` | ms | `5000` | global, user | how long a web action's acknowledgement stays on screen before it clears |
+| `auth_refresh_ms` | ms | `2000` | global, user | how long a session switch waits for the auth token refresh |
 | `backup_seg_stale_ms` | ms | `600000` | global, user | how old the last segment export may be before the backup status shows it stale |
-| `broker_git_ms` | ms | `3000` | global, user | broker git ms |
-| `catalog_refresh_ms` | ms | `4000` | global, user | catalog refresh ms |
+| `broker_git_ms` | ms | `3000` | global, user | timeout of the git calls the broker makes while applying approved changes |
+| `catalog_refresh_ms` | ms | `4000` | global, user | how long a model catalog request waits for a refresh before answering with the cached list |
 | `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
-| `counters_window_s` | seconds | `600` | global, user | counters window s |
+| `counters_window_s` | seconds | `600` | global, user | length in seconds of the sliding window the counters alarm looks at |
 | `dirty_stale_ms` | ms | `30000` | global, user | worktree dirty cache max age |
-| `doc_fetch_timeout_ms` | ms | `15000` | global, user | doc fetch timeout ms |
+| `doc_fetch_timeout_ms` | ms | `15000` | global, user | how long the web UI waits for a session to answer a doc fetch |
 | `egress_head_ms` | ms | `15000` | global, user | egress connection head timeout |
-| `fsync_dir_ms` | ms | `20000` | global, user | fsync dir ms |
+| `fsync_dir_ms` | ms | `20000` | global, user | timeout of one directory fsync of the event store |
 | `git_default_ms` | ms | `30000` | global, user | default timeout of one git command |
-| `git_kill_grace_ms` | ms | `5000` | global, user | git kill grace ms |
-| `git_stale_lock_s` | seconds | `60` | global, user | git stale lock s |
-| `jcode_bin_check_ms` | ms | `5000` | global, user | jcode bin check ms |
+| `git_kill_grace_ms` | ms | `5000` | global, user | grace period before a git command holding the lock is killed |
+| `git_stale_lock_s` | seconds | `60` | global, user | age in seconds after which a git index lock counts as stale and is removed |
+| `jcode_bin_check_ms` | ms | `5000` | global, user | how often an idle session checks whether the jcode binary was replaced |
 | `land_check_caller_ms` | ms | `120000` | global, user | timeout of a land check given by the caller |
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
-| `live_stall_ms` | ms | `nil` | global, user | live stall ms |
-| `live_text_grace_ms` | ms | `nil` | global, user | live text grace ms |
-| `outbox_deadline_ms` | ms | `600000` | global, user, topic | outbox deadline ms |
+| `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |
+| `live_text_grace_ms` | ms | `nil` | global, user | grace period before streamed text is replaced by the final message |
+| `outbox_deadline_ms` | ms | `600000` | global, user, topic | how long an outbox delivery to the edge may take before it is reported failed |
 | `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
-| `pend_confirm_ms` | ms | `8000` | global, user | pend confirm ms |
-| `ping_every_s` | seconds | `60` | global, user | ping every s |
+| `pend_confirm_ms` | ms | `8000` | global, user | how long a pending message waits for confirmation before the session page flags it |
+| `ping_every_s` | seconds | `60` | global, user | seconds between presence pings of an open page |
 | `render_timeout_ms` | ms | `20000` | global, user | export render timeout |
 | `repo_admin_ms` | ms | `60000` | global, user | worktree repo admin command timeout |
 | `repo_checkout_ms` | ms | `600000` | global, user | worktree checkout timeout |
-| `report_refresh_ms` | ms | `500` | global, user | report refresh ms |
-| `report_seen_ms` | ms | `3000` | global, user | report seen ms |
-| `restore_model_poll_ms` | ms | `200` | global, user | restore model poll ms |
-| `restore_model_wait_ms` | ms | `180000` | global, user | restore model wait ms |
-| `resume_ack_ms` | ms | `40000` | global, user | resume ack ms |
+| `report_refresh_ms` | ms | `500` | global, user | how often an open report page refreshes |
+| `report_seen_ms` | ms | `3000` | global, user | how long a report page stays open before it counts as seen |
+| `restore_model_poll_ms` | ms | `200` | global, user | poll interval while waiting for the model to come back after a restore |
+| `restore_model_wait_ms` | ms | `180000` | global, user | how long a restore waits for the session model to be restored |
+| `resume_ack_ms` | ms | `40000` | global, user | how long a resume waits for the edge to acknowledge |
 | `root_retry_ms` | ms | `5000` | global, user | root server resubscribe and flush retry delay |
 | `root_stale_ms` | ms | `600000` | global, user | how long a down root release watch may stay stale before the topic is marked stale |
-| `runtime_call_ms` | ms | `nil` | global, user | runtime call ms |
+| `runtime_call_ms` | ms | `nil` | global, user | call timeout of the edge runtime |
 | `sidebar_retry_ms` | ms | `2000` | global, user | sidebar reload retry delay |
 | `singleton_call_ms` | ms | `10000` | global, user | GenServer call timeout of the worktree, persist and build-slot singletons |
 | `store_call_ms` | ms | `5000` | global, user | default call timeout of the event store |
@@ -58,27 +58,27 @@ Read values with `Polianka.Config.get/2`.
 | `store_stale_ms` | ms | `30000` | global, user | event store: age after which a held open is stale |
 | `subcall_default_ms` | ms | `20000` | global, user | subcall timeout when the request names none |
 | `subcall_max_ms` | ms | `30000` | global, user | upper bound for a subcall timeout |
-| `switch_connect_wait_ms` | ms | `15000` | global, user | switch connect wait ms |
-| `switch_reply_ms` | ms | `600` | global, user | switch reply ms |
+| `switch_connect_wait_ms` | ms | `15000` | global, user | how long a session switch waits for the new daemon to accept connections |
+| `switch_reply_ms` | ms | `600` | global, user | how long a session switch waits for the daemon's reply |
 | `tables_call_ms` | ms | `5000` | global, user | call timeout of the topic tables server |
-| `test_session_backoff_base_ms` | ms | `250` | test | session backoff base ms |
-| `test_session_connect_retry_ms` | ms | `2000` | test | session connect retry ms |
-| `test_session_continue_ms` | ms | `8000` | test | session continue ms |
-| `test_session_errored_retry_max_ms` | ms | `1800000` | test | session errored retry max ms |
-| `test_session_errored_retry_ms` | ms | `30000` | test | session errored retry ms |
-| `test_session_ev_ms` | ms | `300` | test | session ev ms |
-| `test_session_foreign_live_ms` | ms | `5000` | test | session foreign live ms |
-| `test_session_foreign_stale_ms` | ms | `120000` | test | session foreign stale ms |
-| `test_session_history_timeout_ms` | ms | `30000` | test | session history timeout ms |
-| `test_session_launch_retry_ms` | ms | `1500` | test | session launch retry ms |
-| `test_session_stall_ms` | ms | `120000` | test | session stall ms |
-| `tool_deadline_ms` | ms | `100000` | global, user, topic | tool deadline ms |
+| `test_session_backoff_base_ms` | ms | `250` | test | test seam: base of the session restart backoff (250 ms) |
+| `test_session_connect_retry_ms` | ms | `2000` | test | test seam: retry delay while a session cannot connect to its daemon |
+| `test_session_continue_ms` | ms | `8000` | test | test seam: how long a stalled turn waits before one continue message is queued |
+| `test_session_errored_retry_max_ms` | ms | `1800000` | test | test seam: cap of the errored-session relaunch backoff |
+| `test_session_errored_retry_ms` | ms | `30000` | test | test seam: start of the errored-session relaunch backoff |
+| `test_session_ev_ms` | ms | `300` | test | test seam: session event flush interval |
+| `test_session_foreign_live_ms` | ms | `5000` | test | test seam: how recent a foreign daemon frame must be to count as live |
+| `test_session_foreign_stale_ms` | ms | `120000` | test | test seam: age after which a foreign daemon's session counts as stale |
+| `test_session_history_timeout_ms` | ms | `30000` | test | test seam: timeout of a session history fetch |
+| `test_session_launch_retry_ms` | ms | `1500` | test | test seam: retry delay after a failed daemon launch |
+| `test_session_stall_ms` | ms | `120000` | test | test seam: time without a frame before a turn is flagged stalled |
+| `tool_deadline_ms` | ms | `100000` | global, user, topic | deadline of one tool call of a session |
 | `tool_progress_ms` | ms | `60000` | global, user, topic | tool_progress heartbeat of a parked tool, ms |
 | `topic_call_ms` | ms | `10000` | global, user | default call timeout of a topic server |
 | `triage_stale_ms` | ms | `43200000` | global, user | intent age after which triage marks it stale |
 | `watch_hub_ms` | ms | `15000` | global, user | watch hub call timeout |
-| `watch_restore_retry_ms` | ms | `2000` | global, user | watch restore retry ms |
-| `web_view_after_s` | seconds | `60` | global, user | web view after s |
+| `watch_restore_retry_ms` | ms | `2000` | global, user | base delay between retries when restoring a watch |
+| `web_view_after_s` | seconds | `60` | global, user | seconds an open page must stay to count as viewing a topic |
 
 ## intervals
 
@@ -95,44 +95,44 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `actions_call_timeout` | int | `2500` | global, user | actions call timeout |
-| `counters_threshold` | int | `20` | global, user | counters threshold |
+| `actions_call_timeout` | int | `2500` | global, user | call timeout of the actions server (tests raise it under full-suite load) |
+| `counters_threshold` | int | `20` | global, user | how many events in the counters window raise the alarm |
 | `janitor_keep_releases` | int | `10` | global, user | release dirs kept under var/releases |
 | `janitor_log_days` | int | `7` | global, user | var/log and var/parity entries older than this many days are deleted |
 | `janitor_tmp_days` | int | `7` | global, user | var/tmp entries older than this many days are deleted |
-| `max_upload_bytes` | int | `209715200` | global, user | max upload bytes |
-| `worktree_spares` | int | `4` | global, user | worktree spares |
-| `worktree_spares_cap` | int | `8` | global, user | worktree spares cap |
+| `max_upload_bytes` | int | `209715200` | global, user | largest accepted upload in bytes |
+| `worktree_spares` | int | `4` | global, user | how many spare worktrees a repo keeps ready |
+| `worktree_spares_cap` | int | `8` | global, user | most spare worktrees a repo may hold including taken and recycled ones |
 
 ## policy
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `backup_hours` | list | `[3]` | global, user | backup hours |
-| `blocklist` | list | `[]` | global, user | blocklist |
-| `broker` | list | `[]` | global, user | broker |
-| `cli_open` | list | `[]` | global, user | cli open |
-| `roles` | list | `[]` | global, user | roles |
-| `subcall` | list | `[]` | global, user | subcall |
+| `backup_hours` | list | `[3]` | global, user | hours of the day at which the event store makes its scheduled backup |
+| `blocklist` | list | `[]` | global, user | sandbox blocklist: paths denied entirely and paths forced read-only, merged with the built-in list |
+| `broker` | list | `[]` | global, user | broker options (server name and emit function) for tool approvals |
+| `cli_open` | list | `[]` | global, user | options of the `polianka topic` commands (api module, state dir, host, wait time) |
+| `roles` | list | `[]` | global, user | roles this node runs (hub, edge); nil runs all |
+| `subcall` | list | `[]` | global, user | subcall options (triage model and the private jcode home settings) |
 
 ## paths
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `backup_dir` | path | `(computed)` | global, user | backups root |
-| `blob_mirror_dir` | path | `nil` | global, user | blob mirror dir |
-| `cache_dir` | path | `nil` | global, user | cache dir |
+| `backup_dir` | path | `(computed)` | global, user | directory the event store writes its backups to (default <data_dir>/backups) |
+| `blob_mirror_dir` | path | `nil` | global, user | directory mirroring blobs for backup (off when nil) |
+| `cache_dir` | path | `nil` | global, user | directory of the shared build caches handed to sandboxed builds |
 | `data_dir` | path | `(computed)` | global, user | root of the node's data (core.db, backups, settings) |
-| `export_dir` | path | `nil` | global, user | export dir |
-| `inbox_human_path` | path | `nil` | global, user | inbox human path |
-| `live_data_dir` | path | `"/nvme1/karashchukl/polianka-data"` | global, user | live data dir |
+| `export_dir` | path | `nil` | global, user | directory the static export view writes to (off when nil) |
+| `inbox_human_path` | path | `nil` | global, user | file the human inbox reads its messages from |
+| `live_data_dir` | path | `"/nvme1/karashchukl/polianka-data"` | global, user | data directory of the live hub, used to resolve project roots |
 | `parity_dir` | path | `"var/parity"` | global, test | command log parity directory |
-| `prompts_dir` | path | `nil` | global, user | prompts dir |
+| `prompts_dir` | path | `nil` | global, user | directory of the role prompt files (built-in text when missing) |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
-| `sandbox_config_dir` | path | `nil` | global, user | sandbox config dir |
-| `segments_dir` | path | `(computed)` | global, user | backup segments |
-| `upload_dir` | path | `nil` | global, user | upload dir |
-| `worktree_root` | path | `nil` | global, user | worktree root |
+| `sandbox_config_dir` | path | `nil` | global, user | config directory masked inside the sandbox (holds tokens) |
+| `segments_dir` | path | `(computed)` | global, user | directory of the sealed event segments kept for backup (default <backup_dir>/segments) |
+| `upload_dir` | path | `nil` | global, user | partial-upload directory (beside the blobs dir when nil) |
+| `worktree_root` | path | `nil` | global, user | directory new worktrees are created under |
 
 ## repos
 
@@ -144,79 +144,79 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `allow_sandbox_none` | bool | `false` | global, user | allow sandbox none |
-| `blob_gc_apply` | bool | `false` | global, user | blob gc apply |
-| `capture` | bool | `true` | global, user | capture |
-| `dev_autocommit` | bool | `true` | global, user | dev autocommit |
-| `egress` | bool | `false` | global, user | egress |
+| `allow_sandbox_none` | bool | `false` | global, user | roles or sessions besides the manager and roots that may run with sandbox none |
+| `blob_gc_apply` | bool | `false` | global, user | allow blob garbage collection to delete files (otherwise it only reports) |
+| `capture` | bool | `true` | global, user | run the capture server that records subcall traffic |
+| `dev_autocommit` | bool | `true` | global, user | commit a native topic's dev worktree changes automatically |
+| `egress` | bool | `false` | global, user | let sandboxed sessions reach the network |
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
-| `require_child_sandbox` | bool | `false` | global, user | require child sandbox |
-| `require_tool_gate` | bool | `false` | global, user | require tool gate |
-| `sandbox` | bool | `false` | global, user | sandbox |
-| `sandbox_selftest` | bool | `true` | global, user | sandbox selftest |
-| `search` | bool | `true` | global, user | search |
-| `spike_metrics` | bool | `false` | global, user | spike metrics |
-| `warm_topics` | bool | `true` | global, user | warm topics |
+| `require_child_sandbox` | bool | `false` | global, user | refuse to start a non-manager session without a sandbox |
+| `require_tool_gate` | bool | `false` | global, user | refuse to start an unsandboxed session on a daemon without the session tool gate |
+| `sandbox` | bool | `false` | global, user | default sandbox policy of a session daemon (access and worktree as repo) |
+| `sandbox_selftest` | bool | `true` | global, user | run the sandbox self test before a sandboxed daemon is used |
+| `search` | bool | `true` | global, user | run the search index server |
+| `spike_metrics` | bool | `false` | global, user | record the spike (latency) metrics |
+| `warm_topics` | bool | `true` | global, user | warm recently written topics at boot |
 
 ## seams
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `test_access_announce` | any | `{Polianka.Edge.Runtime.HostDeps, :emit, []}` | test | mfa that announces access changes |
-| `test_audit_module` | module | `Polianka.Root.Audit` | test | audit module |
-| `test_audit_mover` | module | `nil` | test | audit mover |
-| `test_blob_store` | module | `Polianka.EventStore` | test | blob store |
-| `test_cli_hub` | module | `nil` | test | cli hub |
-| `test_cli_sessions` | module | `Polianka.Sessions` | test | cli sessions |
-| `test_edge_core` | module | `nil` | test | edge core |
-| `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | home topic create |
-| `test_launch_slots` | module | `nil` | test | launch slots |
-| `test_native_command_sender` | module | `nil` | test | native command sender |
-| `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | pages a actions |
-| `test_pages_a_command` | module | `nil` | test | pages a command |
-| `test_pages_c_actions` | module | `nil` | test | pages c actions |
-| `test_pagesb_src` | module | `PoliankaWeb.Read` | test | pagesb src |
-| `test_pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | pre approval grant |
-| `test_presence` | module | `PoliankaWeb.Presence` | test | presence |
-| `test_report_seen` | module | `nil` | test | report seen |
-| `test_sandbox_build_caches` | module | `nil` | test | sandbox build caches |
+| `test_audit_module` | module | `Polianka.Root.Audit` | test | test seam: module recording audit moves of a topic (default Polianka.Root.Audit) |
+| `test_audit_mover` | module | `nil` | test | test seam: function replacing the audit patch mover of a root |
+| `test_blob_store` | module | `Polianka.EventStore` | test | test seam: blob store server used by blob reads and writes (default the event store) |
+| `test_cli_hub` | module | `nil` | test | test seam: module answering the hub side of the CLI |
+| `test_cli_sessions` | module | `Polianka.Sessions` | test | test seam: module answering the session side of the CLI |
+| `test_edge_core` | module | `nil` | test | test seam: edge link core module (default Polianka.EdgeLink.Core) |
+| `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | test seam: function that creates a topic from the home page |
+| `test_launch_slots` | module | `nil` | test | test seam: number of concurrent jcode daemon boots allowed (default 16) |
+| `test_native_command_sender` | module | `nil` | test | test seam: function sending native commands from a topic |
+| `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | test seam: actions module of the A pages |
+| `test_pages_a_command` | module | `nil` | test | test seam: function sending commands from the A pages |
+| `test_pages_c_actions` | module | `nil` | test | test seam: actions module of the C pages |
+| `test_pagesb_src` | module | `PoliankaWeb.Read` | test | test seam: data source module of the B pages (default PoliankaWeb.Read) |
+| `test_pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | test seam: function creating a grant for a pre-approved action |
+| `test_presence` | module | `PoliankaWeb.Presence` | test | test seam: presence module (default PoliankaWeb.Presence) |
+| `test_report_seen` | module | `nil` | test | test seam: backend recording seen reports (in memory in tests) |
+| `test_sandbox_build_caches` | module | `nil` | test | test seam: build cache names bound into the sandbox |
 | `test_selftest_notify` | any | `{Polianka.Edge.Runtime.HostDeps, :manager_line, []}` | test | mfa that reports sandbox self-test results |
-| `test_subagent_src` | module | `nil` | test | subagent src |
-| `test_upload_free` | fun | `&Polianka.EventStore.Disk.free/1` | test | upload free |
-| `test_web_actions` | module | `PoliankaWeb.Actions` | test | web actions |
-| `test_web_read` | module | `PoliankaWeb.Read` | test | web read |
+| `test_subagent_src` | module | `nil` | test | test seam: data source module of the subagent page |
+| `test_upload_free` | fun | `&Polianka.EventStore.Disk.free/1` | test | test seam: function reporting free disk space for uploads |
+| `test_web_actions` | module | `PoliankaWeb.Actions` | test | test seam: actions module of the web pages |
+| `test_web_read` | module | `PoliankaWeb.Read` | test | test seam: read module of the web pages |
 
 ## misc
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `autologin` | any | `nil` | global, user | autologin |
-| `bwrap` | any | `nil` | global, user | bwrap |
-| `convert_exe` | any | `nil` | global, user | convert exe |
+| `autologin` | any | `nil` | global, user | user name signed in automatically, skipping the login page (off when nil) |
+| `bwrap` | any | `nil` | global, user | path of the bwrap binary the sandbox runs through (default bwrap on PATH) |
+| `convert_exe` | any | `nil` | global, user | ImageMagick convert binary used for upload previews (default convert on PATH) |
 | `edge_link` | any | `nil` | deploy | edge link settings (token, url) from config/runtime.exs |
 | `edge_runtime` | any | `nil` | deploy | edge runtime settings from config/runtime.exs |
-| `ext_hosts` | map | `%{}` | global, user | ext hosts |
-| `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg |
+| `ext_hosts` | map | `%{}` | global, user | token to alias map of the external hosts allowed to connect |
+| `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH) |
 | `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
-| `host_id` | any | `nil` | global, user | host id |
-| `host_pull_cmd` | any | `nil` | global, user | host pull cmd |
-| `jcode_bin` | any | `nil` | global, user | jcode bin |
-| `locality` | any | `:auto` | global, user | locality |
-| `polianka_exec` | any | `nil` | global, user | polianka exec |
-| `sandbox_deny_tcp` | any | `nil` | global, user | sandbox deny tcp |
-| `test_broker_publish` | any | `nil` | test | broker publish |
-| `test_broker_wake` | any | `nil` | test | broker wake |
-| `test_disk_writer` | any | `nil` | test | disk writer |
-| `test_edge_id` | any | `nil` | test | edge id |
-| `test_fsync_sync_bin` | any | `nil` | test | fsync sync bin |
-| `test_home_topic_edge` | any | `nil` | test | home topic edge |
-| `test_pages_c_events` | any | `nil` | test | pages c events |
-| `test_pages_c_store_info` | any | `nil` | test | pages c store info |
-| `test_pages_c_users` | any | `nil` | test | pages c users |
-| `test_pagesb_cmd` | any | `nil` | test | pagesb cmd |
-| `test_recovery_latest_event` | any | `nil` | test | recovery latest event |
-| `test_session_max_age` | any | `nil` | test | session max age |
-| `test_unread_baseline` | any | `nil` | test | unread baseline |
-| `user_jcode_home` | any | `nil` | global, user | user jcode home |
-| `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | view base url |
-| `watch_guards` | any | `nil` | global, user | watch guards |
+| `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
+| `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
+| `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
+| `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
+| `polianka_exec` | any | `nil` | global, user | Landlock wrapper binary for sandboxed sessions (default priv/bin/polianka-exec) |
+| `sandbox_deny_tcp` | any | `nil` | global, user | TCP ports denied inside the sandbox; [] disables the default hub ports |
+| `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
+| `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |
+| `test_disk_writer` | any | `nil` | test | test seam: fault injection for the event store's disk writer |
+| `test_edge_id` | any | `nil` | test | test seam: edge id the jcode daemon reports |
+| `test_fsync_sync_bin` | any | `nil` | test | test seam: binary run instead of the directory fsync |
+| `test_home_topic_edge` | any | `nil` | test | test seam: edge a native topic from the home page starts on |
+| `test_pages_c_events` | any | `nil` | test | test seam: function reading events for the C pages |
+| `test_pages_c_store_info` | any | `nil` | test | test seam: store info shown by the C pages |
+| `test_pages_c_users` | any | `nil` | test | test seam: user list shown by the C pages |
+| `test_pagesb_cmd` | any | `nil` | test | test seam: function replacing the topic command round trip of the B pages |
+| `test_recovery_latest_event` | any | `nil` | test | test seam: function returning a topic's latest event for recovery |
+| `test_session_max_age` | any | `nil` | test | test seam: maximum age of a session before it is retired |
+| `test_unread_baseline` | any | `nil` | test | test seam: fixed unread baseline timestamp |
+| `user_jcode_home` | any | `nil` | global, user | the user's own jcode home, read for models and auth (default ~/.jcode) |
+| `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | base URL used in view-only links |
+| `watch_guards` | any | `nil` | global, user | guard settings of the watch commands by guard name |
