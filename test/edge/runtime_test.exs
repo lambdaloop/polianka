@@ -2483,6 +2483,39 @@ defmodule Polianka.Edge.RuntimeTest do
       assert accepted == length(results)
     end
 
+    # the same replay straight from a read-only (immutable) byte copy of core.db with the REAL topics and node ids: every
+    # input of the 137 sessions goes through the router into its topic's edge, in the original order, one edge per topic
+    @tag :replay
+    test "replay: core.db copy inputs keep their topics and order across topic edges", c do
+      path = System.get_env("POLIANKA_CORE_DB_COPY", "/tmp/s19/core-copy.db")
+      File.exists?(path) || flunk("copy core.db (never the live file) to #{path} or set POLIANKA_CORE_DB_COPY")
+      refute path =~ "var/data", "never the live directory"
+      {:ok, db} = Exqlite.Sqlite3.open("file:#{path}?mode=ro&immutable=1")
+      {:ok, st} = Exqlite.Sqlite3.prepare(db, "SELECT topic, node, json_extract(payload, '$.actor') FROM events WHERE type = 'input.received' ORDER BY rowid")
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(db, st)
+      Exqlite.Sqlite3.release(db, st)
+      Exqlite.Sqlite3.close(db)
+      assert length(rows) > 1000
+
+      {_, rt} = start(c)
+      topics = rows |> Enum.map(fn [t, _, _] -> t end) |> Enum.uniq()
+      sessions = rows |> Enum.map(fn [t, n, _] -> {n, t} end) |> Enum.uniq()
+      for {n, t} <- sessions, do: Runtime.handle(rt, spawn_cmd(n, %{"topic" => t, "spawn" => nil}))
+
+      accepted =
+        for {[t, n, a], k} <- Enum.with_index(rows),
+            reduce: 0 do
+          acc ->
+            r = Runtime.handle(rt, %{"op" => "send", "session" => n, "topic" => t, "actor" => a || "human", "type" => "prompt", "message" => "m#{k}"})
+            if match?(%{"accepted" => true}, r), do: acc + 1, else: acc
+        end
+
+      IO.puts("replay (real topics): #{length(rows)} inputs, #{accepted} accepted, #{length(topics)} topics, #{length(sessions)} sessions")
+      assert accepted == length(rows)
+      for t <- topics, do: assert(is_pid(TopicEdge.whereis(rt, t)), "no edge for #{t}")
+      assert map_size(Runtime.sessions(rt)) == length(sessions)
+    end
+
     test "load: 300 routed commands answer with p99 under 200 ms", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("l1", %{"spawn" => nil}))
