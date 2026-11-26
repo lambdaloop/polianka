@@ -147,10 +147,10 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   # table-driven reload (flag :ets_reads): the overview only when a table it derives from changed
-  def handle_info({:folded, _seq, tables, _keys}, socket) do
+  def handle_info({:folded, _seq, tables, keys}, socket) do
     if Folded.live?(socket.assigns.tid) do
-      socket = if Folded.touches?(tables, @ov_tables), do: load_ov(socket), else: socket
-      {:noreply, if(Folded.touches?(tables, ~w(topics sessions)), do: refresh_topic(socket), else: socket)}
+      socket = if Folded.touches_keys?(tables, keys, @ov_tables), do: load_ov(socket), else: socket
+      {:noreply, if(Folded.touches_keys?(tables, keys, ~w(topics sessions)), do: refresh_topic(socket), else: socket)}
     else
       {:noreply, socket}
     end
