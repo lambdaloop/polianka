@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Polianka.Lint do
   @shortdoc "Project lint: to_string/interpolation on ledger values, bare `rescue _`"
   @moduledoc """
-  Three checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
+  Four checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
 
     * `ledger_to_string`: `to_string/1`, `inspect`-less interpolation (`"\#{x}"`) or `String.Chars` on an
       expression that names a ledger value (`why`, `done_when`, `takeaway`, `notdone`). Ledger values arrive
@@ -9,6 +9,9 @@ defmodule Mix.Tasks.Polianka.Lint do
     * `bare_rescue`: a rescue clause that matches only the underscore (swallows every crash; use `Polianka.Safe.run/3`).
 
     * `config_env`: `Application.get_env(:polianka, ...)` (or fetch/put/delete) anywhere but `lib/polianka/config.ex`.
+
+    * `state_write`: `File.write`/`File.write!`/`File.rename` outside `lib/polianka/persist*` (ratchet: today's sites are
+      baselined, a new one fails, step 15 moves them onto `Polianka.Persist` and shrinks the baseline).
 
   Findings are compared with `scripts/lint_baseline.txt` (`rule path count`, one per line): the task fails only on
   findings that are not in the baseline. `mix polianka.lint --update` rewrites the baseline.
@@ -103,6 +106,14 @@ defmodule Mix.Tasks.Polianka.Lint do
     if String.ends_with?(path, "lib/polianka/config.ex"),
       do: [],
       else: [{:config_env, path, meta[:line] || 0, "Application.#{f}(:polianka, ...) outside Polianka.Config: declare the key in Polianka.Config.Schema and use Config.get/2"}]
+  end
+
+  # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
+  @write_fns ~w(write write! rename)a
+  defp check({{:., _, [{:__aliases__, _, [:File]}, f]}, meta, _}, path) when f in @write_fns do
+    if String.contains?(path, "lib/polianka/persist"),
+      do: [],
+      else: [{:state_write, path, meta[:line] || 0, "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}]
   end
 
   # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps

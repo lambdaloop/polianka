@@ -9,7 +9,9 @@ defmodule Polianka.Persist do
   `put/3` encodes and writes atomically. `update/3` is read, fun, write (the caller serialises).
   `delete/2` removes the file. `list/1` lists the keys of a kind that live in one directory.
   """
+  require Logger
   alias Polianka.EventStore.Fsync
+  alias Polianka.Persist.Db
 
   defmodule Kind do
     @moduledoc false
@@ -23,7 +25,8 @@ defmodule Polianka.Persist do
   def kinds do
     [
       %Kind{name: :broker_grants, default: %{}},
-      %Kind{name: :project_roots, default: %{}},
+      # coalesce: rewritten on every edit, the last 200 ms may be lost on a crash (re-derived by a scan)
+      %Kind{name: :project_roots, default: %{}, durability: :coalesce},
       %Kind{name: :broker_request, default: nil, glob: "*.json"}
     ]
     |> Enum.map(fn k -> %{k | decode: k.decode || @json_map, encode: k.encode || (&encode_json/1)} end)
@@ -42,10 +45,47 @@ defmodule Polianka.Persist do
 
   defp encode_json(v), do: JSON.encode!(v)
 
+  @doc """
+  Is the `edge_state.db` store switched on for `kind`? Flag `persist_<kind>_db` (dual-write day):
+  on = writes go to the file and the db, reads come from the db (file when the db has no row) and
+  a difference between the two is logged.
+  """
+  def db?(kind), do: Polianka.Flags.on?("_persist", flag(kind))
+
+  @doc "The flag atom for `kind`."
+  def flag(:broker_grants), do: :persist_broker_grants_db
+  def flag(:project_roots), do: :persist_project_roots_db
+  def flag(:broker_request), do: :persist_broker_request_db
+  def flag(kind), do: raise(ArgumentError, "unknown persist kind #{inspect(kind)}")
+
   @spec get(atom(), Path.t()) :: term()
   def get(kind, key) do
     k = kind!(kind)
+    if db?(kind), do: get_db(k, key), else: get_file(k, key)
+  end
 
+  defp get_db(k, key) do
+    file = get_file(k, key)
+
+    case Db.get(k.name, key) do
+      {:ok, {_v, body}} ->
+        v = decode_db(k, body)
+        if v != file, do: Logger.warning("persist parity #{k.name} #{key}: db and file differ")
+        v
+
+      _ ->
+        file
+    end
+  end
+
+  defp decode_db(k, body) do
+    case k.decode.(body) do
+      {:ok, v} -> v
+      _ -> k.default
+    end
+  end
+
+  defp get_file(k, key) do
     with {:ok, b} <- File.read(key), {:ok, v} <- k.decode.(b) do
       v
     else
@@ -57,7 +97,37 @@ defmodule Polianka.Persist do
   def put(kind, key, value) do
     k = kind!(kind)
     File.mkdir_p!(Path.dirname(key))
-    :ok = Fsync.write_atomic(key, IO.iodata_to_binary(k.encode.(value)))
+    bin = IO.iodata_to_binary(k.encode.(value))
+    :ok = Fsync.write_atomic(key, bin)
+    if db?(kind), do: put_db(k, key, bin)
+    :ok
+  end
+
+  defp put_db(%Kind{durability: :sync} = k, key, bin) do
+    case Db.put(k.name, key, k.version, bin) do
+      :ok -> :ok
+      e -> Logger.error("persist db write #{k.name} failed: #{inspect(e)}")
+    end
+  end
+
+  defp put_db(k, key, bin), do: Db.put_async(k.name, key, k.version, bin)
+
+  @doc """
+  Move one file kind's row into the db and rename the file to `<name>.migrated-<date>` (kept).
+  Idempotent: a missing file does nothing, an existing row is not overwritten. Not called at boot
+  until the kind's db flag has soaked.
+  """
+  @spec migrate(atom(), Path.t(), Date.t()) :: :ok | :skip
+  def migrate(kind, key, today \\ Date.utc_today()) do
+    k = kind!(kind)
+
+    with {:ok, bin} <- File.read(key), {:ok, _} <- k.decode.(bin) do
+      if Db.get(k.name, key) == :none, do: :ok = Db.put(k.name, key, k.version, bin)
+      File.rename(key, "#{key}.migrated-#{today}")
+      :ok
+    else
+      _ -> :skip
+    end
   end
 
   @spec update(atom(), Path.t(), (term() -> term())) :: term()
@@ -71,6 +141,7 @@ defmodule Polianka.Persist do
   def delete(kind, key) do
     _ = kind!(kind)
     _ = File.rm(key)
+    if db?(kind), do: Db.delete(kind, key)
     :ok
   end
 

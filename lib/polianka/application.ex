@@ -35,6 +35,7 @@ defmodule Polianka.Application do
     children = [
       {Registry, keys: :unique, name: Polianka.Registry},
       Polianka.Persist.Latest.Index,
+    ] ++ Polianka.Persist.Db.children() ++ [
       {Task.Supervisor, name: Polianka.Tasks},
       {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
       {DynamicSupervisor, name: Polianka.Edge.Topics, strategy: :one_for_one},
