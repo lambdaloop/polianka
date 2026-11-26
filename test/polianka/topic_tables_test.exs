@@ -2,7 +2,7 @@ defmodule Polianka.Topic.TablesTest do
   use ExUnit.Case, async: false
   alias Polianka.{Parity, Projection}
   alias Polianka.Projection.Changes
-  alias Polianka.Topic.{TableSync, Tables}
+  alias Polianka.Topic.{Tables, TableSync}
 
   setup do
     if Process.whereis(Tables) == nil, do: start_supervised!(Tables)

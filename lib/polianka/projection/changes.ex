@@ -28,16 +28,9 @@ defmodule Polianka.Projection.Changes do
   defp finalize_touched(st, before) do
     changed = st.aux |> Map.get(:__changes, []) |> Enum.uniq()
 
-    topics =
-      for {t, k} <- changed, t in ~w(sessions inbox_items topics), reduce: MapSet.new() do
-        acc ->
-          [Db.get(before, t, k), Db.get(st, t, k)]
-          |> Enum.flat_map(fn r -> owners(st, t, k, r) end)
-          |> Enum.reduce(acc, &MapSet.put(&2, &1))
-      end
-
     st =
-      topics
+      changed
+      |> touched_topics(before, st)
       |> Enum.filter(&(&1 != nil and Db.exists?(st, "topics", &1)))
       |> Enum.reduce(st, &Projection.rollup_topic(&2, &1))
 
@@ -46,6 +39,15 @@ defmodule Polianka.Projection.Changes do
     |> Enum.reduce(st, fn {{:seqs, t}, _}, st ->
       Projection.ingest_topic(st, t, (Db.get(st, "topic_ingest", t) || %{})["contiguous_high"] || 0)
     end)
+  end
+
+  defp touched_topics(changed, before, st) do
+    for {t, k} <- changed, t in ~w(sessions inbox_items topics), reduce: MapSet.new() do
+      acc ->
+        [Db.get(before, t, k), Db.get(st, t, k)]
+        |> Enum.flat_map(fn r -> owners(st, t, k, r) end)
+        |> Enum.reduce(acc, &MapSet.put(&2, &1))
+    end
   end
 
   # the topics whose rollup reads this row (an inbox item also counts for its node's topic: `display_status`)

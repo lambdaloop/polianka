@@ -41,7 +41,10 @@ defmodule Polianka.Topic.TableSync do
   defp lookup(_, _), do: :miss
 
   @doc "Topic.Server (re)started: readers fall back to the process until the next snapshot."
-  def restarted(topic), do: Tables.unready(topic)
+  def restarted(%{topic: topic} = st) do
+    Tables.unready(topic)
+    st
+  end
 
   @doc "After restore: write the first snapshot when the shadow is on."
   def settled(st) do

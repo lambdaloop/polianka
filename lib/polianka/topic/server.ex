@@ -8,8 +8,7 @@ defmodule Polianka.Topic.Server do
 
   alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
   alias Polianka.Topic
-  alias Polianka.Topic.Ingest
-  alias Polianka.Topic.Transcript
+  alias Polianka.Topic.{Ingest, TableSync, Transcript}
 
   @vsn 3
   @checkpoint_every 200
@@ -64,8 +63,7 @@ defmodule Polianka.Topic.Server do
         follow(st)
 
         try do
-          Polianka.Topic.TableSync.restarted(topic)
-          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> restore() |> Polianka.Topic.TableSync.settled() |> tap(fn _ -> send(self(), :resume_open) end)}
+          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> TableSync.restarted() |> restore() |> TableSync.settled() |> tap(fn _ -> send(self(), :resume_open) end)}
         catch
           {:store_unavailable, _} = e ->
             Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -196,7 +194,7 @@ defmodule Polianka.Topic.Server do
   defp fold(ev, st) do
     cache_clear()
     Polianka.Core.Indexes.note(st.topic, [ev])
-    st = %{st | proj: Polianka.Topic.TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq)}
+    st = %{st | proj: TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq)}
 
     case ev do
       %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
@@ -745,7 +743,7 @@ defmodule Polianka.Topic.Server do
   defp rows_full(st, t) do
     cache_init(st.topic)
     t0 = System.monotonic_time(:microsecond)
-    rows = cached({t, :full}, fn -> Polianka.Topic.TableSync.sample(st, t); st.proj_mod.rows(st.proj, t) end)
+    rows = cached({t, :full}, fn -> TableSync.sample(st, t); st.proj_mod.rows(st.proj, t) end)
     # > 50 ms is logged by Polianka.SlowLog
     :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
     rows
