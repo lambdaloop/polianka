@@ -17,7 +17,7 @@ defmodule Polianka.Watches.Hub do
   """
   use GenServer
   alias Polianka.Commands.Queue
-  alias Polianka.Watches.Hub.{Armed, Guards, Wakes}
+  alias Polianka.Watches.Hub.{Armed, Guards, Snapshot, Wakes}
   alias Polianka.Watches.Restore
 
   @vsn 4
@@ -120,10 +120,17 @@ defmodule Polianka.Watches.Hub do
   defp persist(%{store: nil} = st), do: st
 
   defp persist(st) do
-    buf = Map.new(st.wake_buf, fn {o, b} -> {o, b.items} end)
-    snap = %{armed: st.armed, guards: st.guards, wake_buf: buf}
-    if snap != st.persisted, do: Agent.update(st.store, fn _ -> snap end)
+    snap = Snapshot.of(st)
+    if snap != st.persisted, do: write(st.store, st.persisted, snap)
     %{st | persisted: snap}
+  end
+
+  # the first write after a start replaces what the Store held; later ones send only the entries that changed
+  defp write(store, nil, snap), do: Agent.update(store, fn _ -> snap end)
+
+  defp write(store, old, snap) do
+    delta = Snapshot.delta(old, snap)
+    Agent.update(store, &Snapshot.patch(&1, delta))
   end
 
   # ------------------------------------------------------------------ calls
