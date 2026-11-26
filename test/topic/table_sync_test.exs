@@ -62,4 +62,19 @@ defmodule Polianka.Topic.TableSyncTest do
     assert {:ok, ^before} = Tables.rows(topic, "sessions")
     assert TableSync.parity(topic, st, "sessions") == :ok
   end
+
+  test "a fold with the shadow on announces the changed tables on the topic channel", %{store: store} do
+    topic = "t_ts_pub_#{System.unique_integer([:positive])}"
+    :ok = Flags.set(:read_tables, topic, true, store)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> topic)
+    evs = for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: Map.put(e, "seq", 0)
+
+    Enum.reduce(Enum.with_index(evs, 1), %{topic: topic, proj_mod: Projection, proj: Projection.new(), seq: 0}, fn {ev, i}, st ->
+      ev = %{ev | "seq" => i}
+      %{st | proj: TableSync.fold(st, ev), seq: i}
+    end)
+
+    assert_receive {:folded, seq, tables, keys}, 2_000
+    assert is_integer(seq) and is_list(tables) and (keys == :many or is_list(keys))
+  end
 end
