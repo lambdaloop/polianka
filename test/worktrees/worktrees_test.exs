@@ -46,7 +46,8 @@ defmodule Polianka.WorktreesTest do
     wait_spares(repo, 1)
     tip = git!(repo, ~w(rev-parse HEAD))
 
-    res = Worktrees.spawn(repo, Path.join(root, "w1"), "s/one")
+    # a take slower than sync_ms answers {:pending, h} under load: finish awaits it, from_spare stays in the result
+    res = finish(Worktrees.spawn(repo, Path.join(root, "w1"), "s/one"), repo)
     assert {:ok, %{from_spare: true, commit: ^tip, branch: "s/one", path: p1}} = res
     # from_spare: true is the behaviour under test; no wall-clock bound (it flaked under machine load)
     assert File.read!(Path.join(p1, "a.txt")) == "a\n"
@@ -134,7 +135,7 @@ defmodule Polianka.WorktreesTest do
   test "taking a spare starts its refill at once (before the move finishes)", %{root: root, repo: repo} do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
     wait_spares(repo, 1)
-    assert {:ok, %{from_spare: true}} = Worktrees.spawn(repo, Path.join(root, "r1"), "s/r1")
+    assert {:ok, %{from_spare: true}} = finish(Worktrees.spawn(repo, Path.join(root, "r1"), "s/r1"), repo)
     st = wait_spares(repo, 1)
     assert Enum.count(st.spares) >= 1
   end
@@ -148,7 +149,7 @@ defmodule Polianka.WorktreesTest do
     new = git!(repo, ~w(rev-parse HEAD))
 
     assert {:ok, %{from_spare: true, commit: ^new, path: p}} =
-             Worktrees.spawn(repo, Path.join(root, "m1"), "s/m1", base: "main")
+             finish(Worktrees.spawn(repo, Path.join(root, "m1"), "s/m1", base: "main"), repo)
     assert File.read!(Path.join(p, "b.txt")) == "b\n"
     assert git!(p, ~w(status --porcelain)) == ""
     assert git!(p, ~w(rev-parse HEAD)) == new
