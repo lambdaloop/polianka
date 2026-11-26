@@ -10,6 +10,7 @@ defmodule Polianka.ReadTimingTest do
 
   @tag :tmp_dir
   test "a window is written as one line per key and reset", %{tmp_dir: dir} do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"rt_#{System.unique_integer([:positive])}"
     {:ok, pid} = ReadTiming.start_link(dir: dir, name: name, flush_ms: 600_000)
     :telemetry.execute([:polianka, :topic, :rows], %{us: 2_000}, %{table: "sessions"})

@@ -11,6 +11,7 @@ defmodule Polianka.Topic.EtsReadsTest do
 
   setup do
     dir = Fixtures.tmp_dir!("pe_ets_reads")
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"ets_reads_store_#{System.unique_integer([:positive])}"
 
     {:ok, _} =

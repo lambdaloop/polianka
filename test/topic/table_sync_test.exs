@@ -1,7 +1,7 @@
 defmodule Polianka.Topic.TableSyncTest do
   use ExUnit.Case, async: false
   alias Polianka.{EventStore, Flags, Parity, Projection, Topic}
-  alias Polianka.Topic.{TableSync, Tables}
+  alias Polianka.Topic.{Tables, TableSync}
   alias PoliankaWeb.Fixtures
 
   setup_all do
@@ -12,6 +12,7 @@ defmodule Polianka.Topic.TableSyncTest do
   setup do
     dir = Fixtures.tmp_dir!("pe_tsync")
     if Process.whereis(Tables) == nil, do: start_supervised!({Tables, nil})
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"tsync_store_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
