@@ -90,7 +90,8 @@ defmodule Polianka.EventStore.BackupCopiesTest do
     assert {:ok, raw} = Backup.verify_copy(file)
     assert File.stat!(file).size < raw
     assert Backup.verify(file, 500) == :ok
-    assert Enum.sort(File.ls!(Path.dirname(file))) == [Path.basename(file)]
+    # edge_state.db (Persist) rides along beside the core copy
+    assert Enum.sort(File.ls!(Path.dirname(file))) -- ["edge_state.db"] == [Path.basename(file)]
 
     # a copy truncated mid-file is detected by verify_copy
     bad = Path.join(Path.dirname(file), "core-202601010300.db.zst")
