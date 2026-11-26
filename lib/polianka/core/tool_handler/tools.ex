@@ -14,8 +14,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   """
   alias Polianka.Access.Judge
   alias Polianka.Access.Policy
+  alias Polianka.Boundary.ToolCall
   alias Polianka.Projection.Db
-  alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report}
+  alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report, WatchIntent}
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -93,9 +94,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp iso(ms), do: ms |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
 
   # id helpers: deterministic per (req_id, purpose)
-  defp oid(ctx, prefix), do: "#{prefix}_#{ctx.key}"
+  def oid(ctx, prefix), do: "#{prefix}_#{ctx.key}"
 
-  defp ev(ctx, n, type, payload, takeaway \\ nil) do
+  def ev(ctx, n, type, payload, takeaway \\ nil) do
     %{
       "id" => "tq_#{ctx.key}_#{n}",
       "type" => type,
@@ -109,9 +110,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     }
   end
 
-  defp ok(events, text, details), do: {:ok, events, %{"text" => text, "details" => details}}
-  defp trunc(s, n) when is_binary(s), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
-  defp trunc(s, n), do: trunc(to_string(s || ""), n)
+  def ok(events, text, details), do: {:ok, events, %{"text" => text, "details" => details}}
+  def trunc(s, n) when is_binary(s), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
+  def trunc(s, n), do: trunc(to_string(s || ""), n)
 
   # the `why` of a ledger-bound request: any shape an agent sends reads as text, never raises
   defp ledger_why(v) do
@@ -122,9 +123,128 @@ defmodule Polianka.Core.ToolHandler.Tools do
         ""
     end
   end
-  defp blank?(s), do: not is_binary(s) or String.trim(s) == ""
+  def blank?(s), do: not is_binary(s) or String.trim(s) == ""
   defp no_arg?(v), do: v == nil or (is_binary(v) and String.trim(v) == "")
   defp by(ctx), do: %{"kind" => "agent", "node" => ctx.session, "via" => "tool"}
+
+  defp commit_listed?(blk, short),
+    do: Enum.any?(List.wrap(blk && blk["items"]), &String.contains?(if(is_binary(&1), do: &1, else: "#{&1["sha"]} #{&1["msg"]}"), short))
+
+  defp note_commit(ctx, cur, doc, blk, short, msg) do
+    rev = cur["rev"] || doc["rev"] || 0
+    blk = blk || %{"id" => "commits", "kind" => "commits", "rev" => rev, "items" => []}
+    blk = Map.put(blk, "items", List.wrap(blk["items"]) ++ [%{"sha" => short, "msg" => msg}])
+    doc = doc |> put_block(blk, blk["rev"] || rev) |> Map.put("updated_at", ctx.ts)
+    p = %{"session" => ctx.session, "rev" => rev, "minor" => true, "ops" => [%{"op" => "set", "id" => blk["id"], "kind" => "commits"}],
+          "diff_line" => "commits changed", "changed_blocks" => [blk["id"]], "figure_ids" => [], "report" => doc}
+    ok([ev(ctx, 0, "report.updated", p, "commits changed")], "Commit #{short} noted.", %{"noted" => true})
+  end
+
+  defp send_by_status(ctx, to, a, text) do
+    cond do
+      to["status"] in ["stopped", "killed", "paused", "errored"] and a.lili_asked == true and root?(ctx) and text != "" ->
+        resume_and_send(ctx, to, text, a)
+      to["status"] in ["stopped", "killed"] ->
+        {:error, "hub_send: target_stopped: #{to["name"] || to["id"]} was stopped. If Lili asked to resume it, the manager sends with lili_asked: true."}
+      to["status"] == "complete" -> send_to_complete(ctx, to, a, text)
+      true -> send_or_switch(ctx, to, a, text)
+    end
+  end
+
+  # Lili 11-24: a message to a ✔ session reopens it (session.reopened) and runs the message;
+  # wake-only notices go through deliver/notify, never here, so they leave it complete
+  defp send_to_complete(ctx, to, a, text) do
+    if text != "" and not switch_requested?(a) do
+      me = Lookup.get(ctx, "sessions", ctx.session)
+      from = (me && (me["name"] || me["id"])) || ctx.session
+      session_op("reopen", to, %{"text" => "[polianka] message from #{from} (reply with hub_send to \"#{from}\"):\n#{text}"}, ctx, {"agent", "socket"})
+    else
+      {:error, "hub_send: target_complete: #{to["name"]} is marked complete; send it text to reopen it."}
+    end
+  end
+
+  defp send_or_switch(ctx, to, a, text) do
+    cond do
+      switch_requested?(a) and not descendant?(ctx, to["id"]) ->
+        {:error, "hub_send: model/thinking can only be switched on your own descendants"}
+      text == "" and not switch_requested?(a) -> {:error, "hub_send: text required"}
+      match?({:error, _}, switch_rpc(a, to, ctx)) -> {:error, "hub_send: " <> elem(switch_rpc(a, to, ctx), 1)}
+      text == "" -> hub_send_switch(ctx, to, a)
+      true -> send_message(ctx, to, a, text)
+    end
+  end
+
+  defp send_message(ctx, to, %ToolCall.HubSend{} = a, text) do
+    me = Lookup.get(ctx, "sessions", ctx.session)
+    from = (me && (me["name"] || me["id"])) || ctx.session
+    anc = ancestor?(ctx, ctx.session, to["id"])
+    # "[polianka]" marks it as a notice, not Lili's prompt: jcode's TUI shows one dim ◈ row and the hub folds it
+    msg = "[polianka] message from #{from}#{if anc, do: "", else: " (reply with hub_send to \"#{from}\")"}:\n#{text}"
+    # agent messages interleave with the target's steps (Lili 11-23): a steer goes in at its next
+    # tool boundary, starts a turn when idle, and falls back to a follow-up if the turn ends first
+    as = if a.as == "follow_up", do: "follow_up", else: "steer"
+    # a model / thinking switch goes first: the message then runs on the new model
+    sw = if switch_requested?(a), do: hub_send_switch_deliver(ctx, to, a), else: nil
+
+    case deliver(ctx, to["id"], as, msg) do
+      {:ok, how} ->
+        ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
+           (if sw, do: sw <> " ", else: "") <> delivered_note(to, how, as),
+           %{"to" => to["id"], "delivered" => to_string(how)} |> then(&if(w = busy_note(to), do: Map.put(&1, "queued", w), else: &1)))
+
+      {:error, e} ->
+        {:error, "hub_send: #{e}"}
+    end
+  end
+
+  defp delivered_note(to, how, as) do
+    name = to["name"] || to["id"]
+
+    case busy_note(to) do
+      nil -> "Delivered to #{name}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn."
+      why when as == "steer" -> "Delivered to #{name} (#{why}): it sees your message at its next step. Don't wait or poll; continue or end your turn."
+      why -> "queued: #{name} is busy (#{why}); it gets your message when that ends. Don't wait or poll; continue or end your turn."
+    end
+  end
+
+  defp report_revised(ctx, r, note) do
+    note = if is_binary(note) and note != "", do: String.slice(note, 0, 600)
+    p = %{"session" => ctx.session, "rev" => r.rev, "minor" => false, "ops" => r.ops, "diff_line" => r.diff_line,
+          "changed_blocks" => r.changed_blocks, "figure_ids" => figure_ids(r.doc, r.rev), "note" => note, "report" => r.doc}
+    d = %{"rev" => r.rev, "diff_line" => r.diff_line, "changed_blocks" => r.changed_blocks}
+    d = if r.notes != [], do: Map.put(d, "dropped", r.notes), else: d
+    text = Enum.join(["report v#{r.rev} · #{r.diff_line}" | r.notes] ++ [Report.outline(r.doc)], "\n")
+    ok([ev(ctx, 0, "report.updated", p, String.slice("report v#{r.rev} · #{r.diff_line}", 0, 200))], text, d)
+  end
+
+  defp parent_routed(ctx, me, routed, %{parent: parent, pname: pname, reason: reason, body: body, turn_kind: turn_kind}) do
+    p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => turn_kind}
+
+    case routed do
+      {:ok, _} when reason == "message" ->
+        ok([ev(ctx, 0, "input.received", p, body)],
+           "Sent to #{pname}; it will act on it and reply with hub_send if needed. Don't wait or poll; continue other work or end your turn.",
+           %{"to" => parent, "reason" => reason, "routed_to" => pname})
+
+      {:ok, _} ->
+        # a report (children.ts report): session.reported, on done report.json + report.snapshot, waiting siblings told
+        evs = [ev(ctx, 0, "input.received", p, body) | report_events(ctx, me, reason, body, 1)]
+        ok(evs, "Delivered to #{pname}. Do not wait or poll; continue other work or end your turn.", %{"to" => parent, "reason" => reason, "routed_to" => pname})
+
+      {:error, e} ->
+        {:error, "contact_parent: #{e}"}
+    end
+  end
+
+  # the stored report doc of a `reports` row, read through the Report boundary parser (a doc it refuses
+  # is counted and read as it is stored, so a malformed old doc never blocks a status or an update)
+  defp stored_doc(%{"report" => %{} = doc}) do
+    case Polianka.Boundary.Report.parse(doc) do
+      {:ok, r} -> Polianka.Boundary.Report.to_map(r)
+      _ -> doc
+    end
+  end
+  defp stored_doc(_), do: nil
 
   # --------------------------------------------------------------------- build
 
@@ -175,19 +295,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   # hub_status: session.status with the agent's own board fields
-  def build("hub_status", a, ctx) do
+  def build("hub_status", %ToolCall.HubStatus{} = a, ctx) do
     p =
       %{"status" => "working"}
-      |> put_if("status_detail", a["status_detail"] && trunc(a["status_detail"], 200))
-      |> put_if("next_step", a["next_step"] && trunc(a["next_step"], 200))
-      |> then(fn p -> if is_boolean(a["done"]), do: Map.put(p, "declared_done", a["done"]), else: p end)
-      |> then(fn p -> if Map.has_key?(a, "waiting_on"), do: Map.put(p, "waiting_on", List.wrap(a["waiting_on"])), else: p end)
+      |> put_if("status_detail", a.status_detail && trunc(a.status_detail, 200))
+      |> put_if("next_step", a.next_step && trunc(a.next_step, 200))
+      |> then(fn p -> if is_boolean(a.done), do: Map.put(p, "declared_done", a.done), else: p end)
+      |> then(fn p -> if a.waiting_on != :unset, do: Map.put(p, "waiting_on", List.wrap(a.waiting_on)), else: p end)
 
     events = [ev(ctx, 0, "session.status", p)]
     cur = Db.get(ctx.proj, "reports", ctx.session)
 
     events =
-      case Report.set_now(cur && cur["report"], p["status_detail"], p["next_step"]) do
+      case Report.set_now(stored_doc(cur), p["status_detail"], p["next_step"]) do
         nil -> events
         doc ->
           doc = Map.put(doc, "updated_at", ctx.ts)
@@ -196,11 +316,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
       end
 
     events =
-      if blank?(a["surprise"]),
+      if blank?(a.surprise),
         do: events,
-        else: events ++ [ev(ctx, 1, "post.created", post(ctx, %{"takeaway" => a["surprise"], "level" => "surprise"}, oid(ctx, "p")), a["surprise"])]
+        else: events ++ [ev(ctx, 1, "post.created", post(ctx, %{"takeaway" => a.surprise, "level" => "surprise"}, oid(ctx, "p")), a.surprise)]
 
-    ok(events, if(a["quiet"], do: "ok", else: "Status set: #{p["status_detail"] || p["next_step"] || "working"}."), %{"status" => p})
+    ok(events, if(a.quiet, do: "ok", else: "Status set: #{p["status_detail"] || p["next_step"] || "working"}."), %{"status" => p})
   end
 
   # hub_ask (asks.ts create): ask.created
@@ -450,63 +570,25 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_send / contact_parent: input.received addressed to another session, and the message
   # routed to the target's edge as an idempotent rpc command (key = the tool call), as TS root.ts
-  def build("hub_send", a, ctx) do
-    to = find_session(ctx, a["to"])
-    text = String.trim(to_string(a["text"] || ""))
+  def build("hub_send", %ToolCall.HubSend{} = a, ctx) do
+    to = find_session(ctx, a.to)
+    text = String.trim(to_string(a.text || ""))
     cond do
-      to == nil -> {:error, "hub_send: unknown session #{a["to"]}"}
+      to == nil -> {:error, "hub_send: unknown session #{a.to}"}
       to["id"] == ctx.session -> {:error, "hub_send: that is you"}
-      to["status"] in ["stopped", "killed", "paused", "errored"] and a["lili_asked"] == true and root?(ctx) and text != "" ->
-        resume_and_send(ctx, to, text, a)
-      to["status"] in ["stopped", "killed"] ->
-        {:error, "hub_send: target_stopped: #{to["name"] || to["id"]} was stopped. If Lili asked to resume it, the manager sends with lili_asked: true."}
-      # Lili 11-24: a message to a ✔ session reopens it (session.reopened) and runs the message;
-      # wake-only notices go through deliver/notify, never here, so they leave it complete
-      to["status"] == "complete" and text != "" and not switch_requested?(a) ->
-        me = Lookup.get(ctx, "sessions", ctx.session)
-        from = (me && (me["name"] || me["id"])) || ctx.session
-        session_op("reopen", to, %{"text" => "[polianka] message from #{from} (reply with hub_send to \"#{from}\"):\n#{text}"}, ctx, {"agent", "socket"})
-      to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete; send it text to reopen it."}
-      switch_requested?(a) and not descendant?(ctx, to["id"]) ->
-        {:error, "hub_send: model/thinking can only be switched on your own descendants"}
-      text == "" and not switch_requested?(a) -> {:error, "hub_send: text required"}
-      match?({:error, _}, switch_rpc(a, to, ctx)) -> {:error, "hub_send: " <> elem(switch_rpc(a, to, ctx), 1)}
-      text == "" -> hub_send_switch(ctx, to, a)
-      true ->
-        me = Lookup.get(ctx, "sessions", ctx.session)
-        from = (me && (me["name"] || me["id"])) || ctx.session
-        anc = ancestor?(ctx, ctx.session, to["id"])
-        # "[polianka]" marks it as a notice, not Lili's prompt: jcode's TUI shows one dim ◈ row and the hub folds it
-        msg = "[polianka] message from #{from}#{if anc, do: "", else: " (reply with hub_send to \"#{from}\")"}:\n#{text}"
-        # agent messages interleave with the target's steps (Lili 11-23): a steer goes in at its next
-        # tool boundary, starts a turn when idle, and falls back to a follow-up if the turn ends first
-        as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
-        # a model / thinking switch goes first: the message then runs on the new model
-        sw = if switch_requested?(a), do: hub_send_switch_deliver(ctx, to, a), else: nil
-        case deliver(ctx, to["id"], as, msg) do
-          {:ok, how} ->
-            ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
-               (if sw, do: sw <> " ", else: "") <>
-               case busy_note(to) do
-                 nil -> "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn."
-                 why when as == "steer" -> "Delivered to #{to["name"] || to["id"]} (#{why}): it sees your message at its next step. Don't wait or poll; continue or end your turn."
-                 why -> "queued: #{to["name"] || to["id"]} is busy (#{why}); it gets your message when that ends. Don't wait or poll; continue or end your turn."
-               end,
-               %{"to" => to["id"], "delivered" => to_string(how)} |> then(&if(w = busy_note(to), do: Map.put(&1, "queued", w), else: &1)))
-          {:error, e} -> {:error, "hub_send: #{e}"}
-        end
+      true -> send_by_status(ctx, to, a, text)
     end
   end
 
-  def build("contact_parent", a, ctx) do
+  def build("contact_parent", %ToolCall.ContactParent{} = a, ctx) do
     me = Lookup.get(ctx, "sessions", ctx.session)
-    reason = if a["reason"] in ~w(blocked fyi done message), do: a["reason"], else: "fyi"
+    reason = if a.reason in ~w(blocked fyi done message), do: a.reason, else: "fyi"
     case g(me, "parent") do
       nil -> {:error, "contact_parent: this session has no parent"}
       parent ->
         name = g(me, "name") || ctx.session
         pname = node_name(ctx, parent)
-        body = to_string(a["message"] || "")
+        body = to_string(a.message || "")
         msg =
           if reason == "message",
             do: "[polianka] message from #{name} (reply with hub_send to \"#{name}\"):\n#{body}",
@@ -517,23 +599,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
         routed =
           cond do
             reason == "message" -> deliver(ctx, parent, "steer", msg)
-            root_report(ctx, parent, me, reason, body, a["next"]) -> {:ok, :queued}
+            root_report(ctx, parent, me, reason, body, a.next) -> {:ok, :queued}
             reason == "fyi" -> {:ok, :recorded}
             true -> deliver(ctx, parent, "follow_up", msg)
           end
-        case routed do
-          {:ok, _} when reason == "message" ->
-            p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
-            ok([ev(ctx, 0, "input.received", p, body)],
-               "Sent to #{pname}; it will act on it and reply with hub_send if needed. Don't wait or poll; continue other work or end your turn.",
-               %{"to" => parent, "reason" => reason, "routed_to" => pname})
-          {:ok, _} ->
-            # a report (children.ts report): session.reported, on done report.json + report.snapshot, waiting siblings told
-            p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
-            evs = [ev(ctx, 0, "input.received", p, body) | report_events(ctx, me, reason, body, 1)]
-            ok(evs, "Delivered to #{pname}. Do not wait or poll; continue other work or end your turn.", %{"to" => parent, "reason" => reason, "routed_to" => pname})
-          {:error, e} -> {:error, "contact_parent: #{e}"}
-        end
+        info = %{parent: parent, pname: pname, reason: reason, body: body, turn_kind: a.turn_kind}
+        parent_routed(ctx, me, routed, info)
     end
   end
 
@@ -796,108 +867,38 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ok([], rows |> Enum.map(&"#{&1["id"]} [#{&1["type"]}] #{&1["text"]}") |> Enum.join("\n") |> default("(no entries)"), %{"entries" => rows})
   end
 
-  # watches (watches.ts register/unregister)
-  def build("hub_watch", a, ctx) do
-    if blank?(a["name"]) or a["check"] == nil do
-      {:error, "hub_watch: name and check are required"}
-    else
-      id = oid(ctx, "w")
-      w = %{"id" => id, "owner" => ctx.session, "name" => a["name"], "title" => a["title"], "spec" => Map.put(a, "cwd", a["cwd"] || ctx.cwd),
-            "state" => "armed", "guard" => a["guard"] || "jobs", "created_at" => ctx.ts}
-      ok([ev(ctx, 0, "watch.registered", w, "watch #{a["name"]}"), ev(ctx, 1, "session.status", %{"status_detail" => "watch #{id} #{a["name"]}"})],
-         "Watch #{id} (#{a["name"]}) armed. You will be woken when it fires.", %{"id" => id})
-    end
-  end
-
-  def build("hub_unwatch", a, ctx) do
-    w = Lookup.get(ctx, "watches", a["id"])
-
-    cond do
-      w == nil or w["state"] == "removed" -> {:error, "hub_unwatch: unknown watch #{a["id"]}"}
-      w["owner"] != ctx.session and not descendant?(ctx, w["owner"]) -> {:error, "hub_unwatch: not your watch"}
-      true -> ok([ev(ctx, 0, "watch.removed", %{"watch" => w["id"], "reason" => a["reason"] || "removed by its owner"})], "Watch #{w["name"]} removed.", %{"ok" => true})
-    end
-  end
-
-  def build("hub_watches", a, ctx) do
-    if a["reset_guard"] not in [nil, "", false] do
-      {:error, "hub_watches: reset_guard is handled by the edge Watches"}
-    else
-      ws = Db.where(ctx.proj, "watches", &(&1["topic"] == ctx.topic and (a["all"] == true or &1["state"] not in ["removed", "done", "failed"])))
-           |> Enum.sort_by(& &1["id"])
-      ok([], ws |> Enum.map(&"#{&1["id"]} #{&1["name"]} [#{&1["state"]}]") |> Enum.join("\n") |> default("No watches."), %{"count" => length(ws)})
-    end
-  end
-
-  # intents (root.ts intent_begin/intent_end)
-  def build("intent_begin", a, ctx) do
-    action = if a["action"] in ~w(compute_submit download upload publish data_delete custom), do: a["action"], else: "custom"
-    det = a["details"] || %{}
-    det = Map.put_new(det, "summary", trunc(det["cmd"] || action, 120))
-    id = oid(ctx, "i")
-    ok([ev(ctx, 0, "intent.recorded", %{"id" => id, "node" => ctx.session, "action" => action, "auto" => false, "details" => det, "ts" => ctx.ts})],
-       "Intent #{id} recorded. Call intent_end({id:\"#{id}\", outcome}) when it completes.", %{"id" => id})
-  end
-
-  def build("intent_end", a, ctx) do
-    rec = Lookup.get(ctx, "intents", a["id"])
-
-    cond do
-      rec == nil -> {:error, "intent_end: unknown intent #{a["id"]}"}
-      rec["node"] != ctx.session and not root?(ctx) -> {:error, "intent_end: only the session that began it (or the manager) may end it"}
-      a["outcome"] not in ~w(ok failed launched) -> {:error, "intent_end: outcome: ok | failed | launched"}
-      true ->
-        p = %{"intent" => rec["id"], "outcome" => a["outcome"], "evidence" => a["evidence"], "extracted" => a["extracted"] || %{}}
-        ok([ev(ctx, 0, "intent.completed", p)], "Intent #{rec["id"]} #{a["outcome"]}.", %{"ok" => true})
-    end
-  end
+  def build(tool, a, ctx) when tool in ~w(hub_watch hub_unwatch hub_watches intent_begin intent_end), do: WatchIntent.build(tool, a, ctx)
 
   # C35 (reports.ts noteCommit): a git commit the session made joins its report's commits block,
   # a minor update (no new revision); already listed, or no report / block room: nothing
-  def build("report_update", %{"commit" => %{"sha" => sha} = c}, ctx) when is_binary(sha) do
+  def build("report_update", %ToolCall.ReportUpdate{commit: %{"sha" => sha} = c}, ctx) when is_binary(sha) do
     cur = Db.get(ctx.proj, "reports", ctx.session)
     short = String.slice(sha, 0, 7)
-    msg = trunc(to_string(c["msg"] || ""), 200)
-    doc = cur && cur["report"]
+    doc = stored_doc(cur)
     blocks = (doc && doc["blocks"]) || []
     blk = Enum.find(blocks, &(&1["kind"] == "commits"))
-    said = Enum.any?(List.wrap(blk && blk["items"]), fn
-      i when is_binary(i) -> String.contains?(i, short)
-      i -> String.contains?("#{i["sha"]} #{i["msg"]}", short)
-    end)
+
     cond do
       not Regex.match?(~r/^[0-9a-f]{7,40}$/, sha) -> {:error, "report_update: bad commit sha"}
-      doc == nil or said or (blk == nil and length(blocks) >= 24) -> ok([], "Commit #{short} already noted.", %{"noted" => false})
-      true ->
-        rev = cur["rev"] || doc["rev"] || 0
-        blk = blk || %{"id" => "commits", "kind" => "commits", "rev" => rev, "items" => []}
-        blk = Map.put(blk, "items", List.wrap(blk["items"]) ++ [%{"sha" => short, "msg" => msg}])
-        doc = doc |> put_block(blk, blk["rev"] || rev) |> Map.put("updated_at", ctx.ts)
-        p = %{"session" => ctx.session, "rev" => rev, "minor" => true, "ops" => [%{"op" => "set", "id" => blk["id"], "kind" => "commits"}],
-              "diff_line" => "commits changed", "changed_blocks" => [blk["id"]], "figure_ids" => [], "report" => doc}
-        ok([ev(ctx, 0, "report.updated", p, "commits changed")], "Commit #{short} noted.", %{"noted" => true})
+      doc == nil or commit_listed?(blk, short) or (blk == nil and length(blocks) >= 24) -> ok([], "Commit #{short} already noted.", %{"noted" => false})
+      true -> note_commit(ctx, cur, doc, blk, short, trunc(to_string(c["msg"] || ""), 200))
     end
   end
 
   # report_update (reports.ts update): validated ops → a new report revision with its diff line and outline
-  def build("report_update", a, ctx) do
+  def build("report_update", %ToolCall.ReportUpdate{} = args, ctx) do
+    a = ToolCall.ReportUpdate.args(args)
     cur = Db.get(ctx.proj, "reports", ctx.session)
     mine = fn t -> Db.where(ctx.proj, t, &(&1["node"] == ctx.session)) |> MapSet.new(& &1["id"]) end
     own = %{posts: mine.("posts"), results: mine.("results")}
 
-    case Report.update(cur && cur["report"], ctx.session, a, own, ctx.ts, upload: &upload_attachment(ctx, &1)) do
+    case Report.update(stored_doc(cur), ctx.session, a, own, ctx.ts, upload: &upload_attachment(ctx, &1)) do
       {:error, msg} -> {:error, msg}
       {:ok, %{changed?: false} = r} ->
         ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{"rev" => r.rev, "diff_line" => "no change", "changed_blocks" => [], "dropped" => r.notes})
 
       {:ok, r} ->
-        note = if is_binary(a["note"]) and a["note"] != "", do: String.slice(a["note"], 0, 600)
-        p = %{"session" => ctx.session, "rev" => r.rev, "minor" => false, "ops" => r.ops, "diff_line" => r.diff_line,
-              "changed_blocks" => r.changed_blocks, "figure_ids" => figure_ids(r.doc, r.rev), "note" => note, "report" => r.doc}
-        d = %{"rev" => r.rev, "diff_line" => r.diff_line, "changed_blocks" => r.changed_blocks}
-        d = if r.notes != [], do: Map.put(d, "dropped", r.notes), else: d
-        text = Enum.join(["report v#{r.rev} · #{r.diff_line}" | r.notes] ++ [Report.outline(r.doc)], "\n")
-        ok([ev(ctx, 0, "report.updated", p, String.slice("report v#{r.rev} · #{r.diff_line}", 0, 200))], text, d)
+        report_revised(ctx, r, a["note"])
     end
   end
 
@@ -1147,7 +1148,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
 
-
   # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
   # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.
   defp command(host, idem, cmd) do
@@ -1352,9 +1352,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp find_session(_, _), do: nil
 
-  defp root?(ctx), do: g(Db.get(ctx.proj, "topics", ctx.topic), "root_session") == ctx.session
+  def root?(ctx), do: g(Db.get(ctx.proj, "topics", ctx.topic), "root_session") == ctx.session
 
-  defp descendant?(ctx, sid), do: root?(ctx) or descendant?(ctx, sid, 0)
+  def descendant?(ctx, sid), do: root?(ctx) or descendant?(ctx, sid, 0)
   defp descendant?(_ctx, nil, _), do: false
   defp descendant?(_ctx, _, 20), do: false
 
@@ -1367,8 +1367,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp filter_in(rows, k, vals), do: Enum.filter(rows, &(&1[k] in List.wrap(vals)))
   defp put_if(m, _k, nil), do: m
   defp put_if(m, k, v), do: Map.put(m, k, v)
-  defp default("", d), do: d
-  defp default(s, _), do: s
+  def default("", d), do: d
+  def default(s, _), do: s
   defp g(nil, _), do: nil
   defp g(m, k) when is_map(m), do: m[k]
   defp g(_, _), do: nil
@@ -1942,14 +1942,14 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_send model / thinking (descendants only): the same rpc the web picker sends, delivered before the text.
   # The host applies it when jcode accepts it: at once when idle, at the end of a running turn when busy.
-  defp switch_requested?(a), do: not blank?(a["model"]) or not blank?(a["thinking"])
+  defp switch_requested?(%ToolCall.HubSend{} = a), do: not blank?(a.model) or not blank?(a.thinking)
 
   @levels ~w(off minimal low medium high xhigh)
 
   # :none | {:ok, rpc} | {:error, why}
-  defp switch_rpc(a, to, ctx) do
-    m = a["model"]
-    th = if blank?(a["thinking"]), do: nil, else: String.downcase(String.trim(to_string(a["thinking"])))
+  defp switch_rpc(%ToolCall.HubSend{} = a, to, ctx) do
+    m = a.model
+    th = if blank?(a.thinking), do: nil, else: String.downcase(String.trim(to_string(a.thinking)))
     models = ctx[:models]
     cond do
       th != nil and th not in @levels -> {:error, Polianka.Tools.Models.unknown_thinking(th)}
@@ -1975,7 +1975,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp hub_send_switch_deliver(ctx, to, a) do
+  defp hub_send_switch_deliver(ctx, to, %ToolCall.HubSend{} = a) do
     with {:ok, rpc} <- switch_rpc(a, to, ctx),
          host when host != nil <- msg_host(ctx, to["id"]) do
       cmd = %{"op" => "rpc", "session" => to["id"], "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id], "rpc" => rpc}
@@ -1989,7 +1989,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp hub_send_switch(ctx, to, a) do
+  defp hub_send_switch(ctx, to, %ToolCall.HubSend{} = a) do
     note = hub_send_switch_deliver(ctx, to, a) || "No host for #{to["name"] || to["id"]}: the switch is recorded only."
     ok([], "#{note} (#{to["name"] || to["id"]}). Don't wait or poll; continue or end your turn.", %{"to" => to["id"], "switch" => true})
   end
@@ -2807,11 +2807,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp detail_suffix(d) when is_binary(d) and d != "", do: ": " <> d
   defp detail_suffix(_), do: ""
 
-  defp resume_and_send(ctx, to, text, a) do
+  defp resume_and_send(ctx, to, text, %ToolCall.HubSend{} = a) do
     me = Lookup.get(ctx, "sessions", ctx.session)
     from = (me && (me["name"] || me["id"])) || ctx.session
     msg = "[polianka] message from #{from}:\n#{text}"
-    as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
+    as = if a.as == "follow_up", do: "follow_up", else: "steer"
 
     routed =
       with {:ok, _} <- resume_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
@@ -2830,7 +2830,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
       {:error, e} -> {:error, "hub_send: #{e}"}
     end
   end
-
 
   defp spawn_new(ctx, a, plan, name, human_start) do
             # G21/G22/G23 (accessrt.ts startsWithoutCard): widening starts wait for Lili's Start card

@@ -1,0 +1,20 @@
+NOTE: nested bwrap is unusable here (bwrap exit 1: bwrap: Failed to make / slave: Operation not permitted); excluding @tag :bwrap tests
+NOTE: node is not on PATH; excluding @tag :node tests
+Running ExUnit with seed: 326784, max_cases: 256
+Excluding tags: [:e2e, :slow, :bench, :pending_fix, :replay, :known_gap, {:node, true}, {:bwrap, true}]
+Including tags: [:upgrade, :latency]
+
+.............................................................01:39:11.500 [error] GenServer {Polianka.Registry, {:cmd_queue, "g4-12918-d99079"}} terminating
+** (stop) :simulated_crash
+Last message: []
+01:39:11.566 [error] GenServer {Polianka.Registry, {:topic, "g4-12918-d99079"}} terminating
+** (stop) :simulated_crash
+Last message: []
+..........01:39:13.373 [warning] dup_beacon %{}
+.....01:39:18.505 [error] GenServer {Polianka.Registry, {:session_conn, "ct-11269"}} terminating
+** (stop) :conn_closed
+Last message: {:tcp_closed, #Port<0.45>}
+............
+Finished in 19.0 seconds (1.4s async, 17.5s sync)
+
+Result: 88 passed, 1 excluded

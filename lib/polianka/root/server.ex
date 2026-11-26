@@ -937,44 +937,44 @@ defmodule Polianka.Root.Server do
     end
   end
 
+  @doc "pure: fold committed events into the obligations store"
+  def obl_from_events(obl, root, evs, now), do: Enum.reduce(evs, obl, &obl_event(&1, &2, root, now))
 
-  @doc false
-  # pure: fold committed events into the obligations store
-  def obl_from_events(obl, root, evs, now) do
-    Enum.reduce(evs, obl, fn ev, obl ->
-      p = ev["payload"] || %{}
-      case {ev["type"], is_binary(p["from"]), is_list(p["waiting_on"])} do
-        {"input.received", true, _} ->
-          cond do
-            p["node"] == root and p["from"] != root and p["reason"] in [nil, "message", "blocked"] ->
-              Obligations.note_message(obl, p["from"], to_string(p["text"] || ""), now)
-            p["from"] == root and is_binary(p["node"]) and p["node"] != root ->
-              obl |> Obligations.answered(p["node"]) |> Obligations.unwait(p["node"], root) |> Obligations.unwait(p["node"], "manager")
-            true -> obl
-          end
-        {"session.status", _, true} ->
-          sid = p["node"] || ev["node"]
-          ids = Enum.flat_map(p["waiting_on"], fn
-            t when is_binary(t) -> [t]
-            %{"id" => t} when is_binary(t) -> [t]
-            %{"session" => t} when is_binary(t) -> [t]
-            _ -> []
-          end)
-          if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
-        {t, _, _} when t in ["session.stopped", "session.completed", "session.archived"] ->
-          sid = p["node"] || ev["node"]
-          if is_binary(sid), do: Obligations.forget(obl, sid), else: obl
-        _ -> obl
-      end
-    end)
+  defp obl_event(%Polianka.Boundary.Event{payload: %Polianka.Boundary.Events.InputReceived{from: from} = p, type: "input.received"}, obl, root, now) when is_binary(from) do
+    cond do
+      p.node == root and from != root and p.reason in [nil, "message", "blocked"] ->
+        Obligations.note_message(obl, from, to_string(p.text || ""), now)
+      from == root and is_binary(p.node) and p.node != root ->
+        obl |> Obligations.answered(p.node) |> Obligations.unwait(p.node, root) |> Obligations.unwait(p.node, "manager")
+      true ->
+        obl
+    end
   end
+
+  defp obl_event(%Polianka.Boundary.Event{payload: %Polianka.Boundary.Events.SessionStatus{waiting_on: w} = p, extra: x}, obl, _root, now) when is_list(w) do
+    ids = Enum.flat_map(w, fn
+      t when is_binary(t) -> [t]
+      %{"id" => t} when is_binary(t) -> [t]
+      %{"session" => t} when is_binary(t) -> [t]
+      _ -> []
+    end)
+    sid = p.node || x["node"]
+    if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
+  end
+
+  defp obl_event(%Polianka.Boundary.Event{type: t, payload: p, extra: x}, obl, _root, _now) when t in ["session.stopped", "session.completed", "session.archived"] do
+    sid = (is_map(p) && p["node"]) || x["node"]
+    if is_binary(sid), do: Obligations.forget(obl, sid), else: obl
+  end
+
+  defp obl_event(_, obl, _root, _now), do: obl
 
   @doc false
   # R8: committed ledger.appended events become ledger lines (fed to the manager prompt card)
   def ledger_from_events(lines, evs) do
     new =
       Enum.flat_map(evs, fn ev ->
-        case {ev["type"], ev["payload"]} do
+        case {ev.type, ev.payload} do
           {"ledger.appended", %{"kind" => "entry", "entry" => %{"id" => _} = e}} -> [Map.put(e, "kind", "entry")]
           {"ledger.appended", %{"kind" => "status", "status" => %{"target" => _} = s}} -> [Map.put(s, "kind", "status")]
           _ -> []
@@ -986,7 +986,7 @@ defmodule Polianka.Root.Server do
   # R22 (root.ts notifyOverride): Lili superseded an assumption -> tell the session that made it
   defp notify_overrides(st, old, evs) do
     Enum.reduce(evs, st, fn
-      %{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
+      %Polianka.Boundary.Event{type: "ledger.appended", payload: %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
         case Enum.find(old, &(&1["id"] == lid and &1["type"] == "assumption")) do
           nil -> st
           # a steer: the change reaches the session at its next step, not after its turn (Lili 11-23)
