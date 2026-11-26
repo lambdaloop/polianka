@@ -349,28 +349,30 @@ defmodule Polianka.Session.Server do
     :ok
   end
 
+  @data_size map_size(Data.__struct__())
+
   @impl true
-  def code_change(_old, state, %Data{vsn: 6} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
+  def code_change(_old, state, %Data{vsn: 6} = d, _extra) when map_size(d) == @data_size, do: {:ok, state, d}
 
   # v4 lacked adopted (false: not taken over from a TS host)
   # v5 lacked tool_in, v4 also adopted
   def code_change(_old, state, %{vsn: v} = m, _extra) when v in [4, 5] do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 6}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 6}}
   end
 
   # v3 lacked bg/swaps/bin_check_ms (an old struct value keeps its old keys after a hot
   # load); its subs map {ref => pid} is already monitored, so keep it as is.
   def code_change(_old, state, %{vsn: 3} = m, _extra) do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 6}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 6}}
   end
 
   # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
   # Unknown keys are dropped, missing ones take the defaults.
   def code_change(_old, state, %{} = m, _extra) do
     m = if(is_struct(m), do: Map.from_struct(m), else: m)
-    d = struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn, :subs]))
+    d = struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn, :subs]))
     subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
     {:ok, state, %{d | vsn: 6, subs: subs, topic: d.topic || d.id}}
   end

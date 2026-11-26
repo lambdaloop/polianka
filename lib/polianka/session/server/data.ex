@@ -1,5 +1,6 @@
 defmodule Polianka.Session.Server.Data do
   @moduledoc false
+  @enforce_keys [:id]
   defstruct vsn: 6, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
             client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
             follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
