@@ -17,7 +17,8 @@ defmodule Polianka.Topic.WriterTest do
     File.mkdir_p!(dir)
     start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
     prev = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+    cfg = [store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs]
+    Application.put_env(:polianka, Polianka.Topic, cfg)
     on_exit(fn -> if prev, do: Application.put_env(:polianka, Polianka.Topic, prev) end)
     :ok
   end
@@ -66,7 +67,7 @@ defmodule Polianka.Topic.WriterTest do
     IO.puts("slow writer blocked 2 s: other writers commit p99 #{Float.round(p99, 2)} ms over #{length(lat)} rounds of 29")
     assert p99 < 300
 
-    # the blocked caller got its answer within the 2 s deadline (an error, or ok when the write got through just in time)
+    # the blocked caller got its answer within the 2 s deadline (an error, or ok if it got through in time)
     assert {tag, _} = Task.await(slow_call, 5_000)
     assert tag in [:ok, :error]
     assert Writer.whereis(slow) == slow_pid

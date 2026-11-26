@@ -48,7 +48,8 @@ defmodule Polianka.Events.ParityTest do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"par_core_#{System.unique_integer([:positive])}"
     {:ok, _} = start_supervised({Core, name: core, store: store}, id: core)
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 30_000]}, port: 0, ip: :loopback, startup_log: false)
+    plug = {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 30_000]}
+    {:ok, web} = Bandit.start_link(plug: plug, port: 0, ip: :loopback, startup_log: false)
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
 
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
