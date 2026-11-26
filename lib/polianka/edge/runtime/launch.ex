@@ -25,6 +25,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Sessions
+  alias Polianka.Edge.TopicEdge
   # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
   @view_ms 750
@@ -82,7 +83,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     with {:error, e} <- r do
       Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
       # H3: the messages that were to follow the launch stay parked in its queue and go out with its next start
-      send(me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
+      TopicEdge.notify(st.inst, s["topic"] || "", me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
     end
   end
 
@@ -95,7 +96,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     # that arrived while it was starting (queued, flushed on :spawned) lands after it
     if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
       do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-    send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+    TopicEdge.notify(st.inst, s["topic"] || "", me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
     Parked.release(sid)
     :ok
   rescue

@@ -57,6 +57,24 @@ defmodule Polianka.Edge.TopicEdge do
   def whereis(topic), do: whereis(@default, topic)
   def whereis(server, topic), do: Router.whereis(Router.inst(server), topic)
 
+  @doc """
+  Send `msg` to the topic's CURRENT edge: a task that outlives an edge crash (a launch) reports to the restarted
+  edge, not to the pid it was started from. Waits for the restart for a few seconds, then falls back to `fallback`.
+  """
+  def notify(inst, topic, fallback, msg, tries \\ 60) do
+    case inst && Router.whereis(inst, topic) do
+      pid when is_pid(pid) ->
+        send(pid, msg)
+
+      _ when tries > 0 and inst != nil ->
+        Process.sleep(50)
+        notify(inst, topic, fallback, msg, tries - 1)
+
+      _ ->
+        send(fallback, msg)
+    end
+  end
+
   @doc "Wait until this edge applied what it was sent before."
   def sync(pid, timeout \\ @call_ms), do: GenServer.call(pid, :sync, timeout)
 
