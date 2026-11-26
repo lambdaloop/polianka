@@ -2,7 +2,7 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
   @moduledoc "G21/G22/G23/G31/C41/C52: hub_spawn start cards, routine bounds, proposals, start failure."
   use ExUnit.Case, async: false
   alias Polianka.Core.ToolHandler
-  alias Polianka.Core.ToolHandler.{Starts, Tools}
+  alias Polianka.Tools.Hub.{Starts, Tools}
   alias Polianka.EdgeLink.Core
   alias Polianka.EventStore
   alias Polianka.Projection

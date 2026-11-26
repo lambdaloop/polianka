@@ -1,7 +1,7 @@
-defmodule Polianka.Core.ToolHandler.InlineTest do
+defmodule Polianka.Tools.Hub.InlineTest do
   # hub_post/hub_result inline tables + markdown (TS tables.ts, markdown.ts, root.ts:2373-2412)
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.{Inline, Tools}
+  alias Polianka.Tools.Hub.{Inline, Tools}
 
   @topic "tp_inl"
   defp proj do

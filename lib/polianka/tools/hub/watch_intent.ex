@@ -1,8 +1,8 @@
-defmodule Polianka.Core.ToolHandler.WatchIntent do
+defmodule Polianka.Tools.Hub.WatchIntent do
   @moduledoc "Builders for the watch tools (watches.ts register/unregister) and the intent tools (root.ts intent_begin/intent_end)."
-  import Polianka.Core.ToolHandler.Tools,
+  import Polianka.Tools.Hub,
     only: [ev: 4, ev: 5, ok: 3, oid: 2, trunc: 2, blank?: 1, root?: 1, descendant?: 2, default: 2]
-  alias Polianka.Core.ToolHandler.Lookup
+  alias Polianka.Tools.Hub.Lookup
   alias Polianka.Projection.Db
 
   def build("hub_watch", a, ctx), do: hub_watch(a, ctx)

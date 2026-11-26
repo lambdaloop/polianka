@@ -1,6 +1,6 @@
-defmodule Polianka.Core.ToolHandler.SpawnPlanTest do
+defmodule Polianka.Tools.Hub.SpawnPlanTest do
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.SpawnPlan
+  alias Polianka.Tools.Hub.SpawnPlan
 
   test "root caller defaults to research with its template access" do
     assert {:ok, %{mode: "research", role: role, access: acc}} = SpawnPlan.resolve(%{}, nil, "agent")

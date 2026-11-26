@@ -1,6 +1,6 @@
-defmodule Polianka.Core.ToolHandler.Outputs do
+defmodule Polianka.Tools.Hub.Outputs do
   @moduledoc "Report outputs block: results, posts, asks, actions and commits of one session."
-  alias Polianka.Core.ToolHandler.{Lookup, Report}
+  alias Polianka.Tools.Hub.{Lookup, Report}
   alias Polianka.Projection.Db
 
   def of(ctx, sid) do

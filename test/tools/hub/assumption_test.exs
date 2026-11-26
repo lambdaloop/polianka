@@ -1,6 +1,6 @@
 defmodule Polianka.Core.ToolHandler.AssumptionTest do
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.Tools.Hub
   alias Polianka.Projection.Db
 
   @topic "tp_asm"

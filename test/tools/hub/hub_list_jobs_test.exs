@@ -1,6 +1,6 @@
 defmodule Polianka.Core.ToolHandler.HubListJobsTest do
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.Tools.Hub
   alias Polianka.Projection
 
   @topic "tp_jobs"

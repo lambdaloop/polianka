@@ -2,7 +2,7 @@ defmodule Polianka.FewerAsksTest do
   # only irreversible asks reach Lili: rooted starts, commit/.git and worktrees, delegated answers
   # leave her open cards, registry hosts by default
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.Starts
+  alias Polianka.Tools.Hub.Starts
   alias Polianka.ProjectRoots
   alias Polianka.Projection
   alias Polianka.Projection.Db

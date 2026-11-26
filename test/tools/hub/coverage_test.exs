@@ -1,6 +1,6 @@
-defmodule Polianka.Core.ToolHandler.CoverageTest do
+defmodule Polianka.Tools.Hub.CoverageTest do
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.Coverage
+  alias Polianka.Tools.Hub.Coverage
 
   @root "/p/topic"
 

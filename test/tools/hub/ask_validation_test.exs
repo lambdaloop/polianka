@@ -1,7 +1,7 @@
 defmodule Polianka.Core.ToolHandler.AskValidationTest do
   # hub_ask validation parity with TS asks.ts validateAsk/normalizeQuestions
   use ExUnit.Case, async: true
-  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.Tools.Hub
 
   @topic "tp_ask"
   defp proj do

@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.SpawnPlan do
+defmodule Polianka.Tools.Hub.SpawnPlan do
   @moduledoc """
   hub_spawn plan (TS children.ts `plan`, access/index.ts `normalizeAccess`): the child's
   mode, role and access, validated before anything is written. Pure.
