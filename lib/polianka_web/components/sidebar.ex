@@ -9,6 +9,7 @@ defmodule PoliankaWeb.Sidebar do
   """
   use Phoenix.Component
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
+  alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Sidebar.Model
 
@@ -125,8 +126,8 @@ defmodule PoliankaWeb.Sidebar do
       {:ok, topics} ->
         res =
           topics
-          |> Enum.reject(&PoliankaWeb.Components.Data.g(&1, :archived))
-          |> Task.async_stream(fn t -> {t, Model.sessions(PoliankaWeb.Components.Data.g(t, :id))} end,
+          |> Enum.reject(&Data.g(&1, :archived))
+          |> Task.async_stream(fn t -> {t, Model.sessions(Data.g(t, :id))} end,
             timeout: 2_500,
             on_timeout: :kill_task,
             max_concurrency: 16

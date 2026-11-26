@@ -22,10 +22,10 @@ defmodule Polianka.Upgrade.MessageKindsTest do
     :ok
   end
 
-  alias PoliankaWeb.{PageCache, PageWarmer}
-  alias PoliankaWeb.SessionLive.LiveText
   alias Polianka.Persist.Latest.Index
   alias Polianka.Topic.Tables
+  alias PoliankaWeb.{PageCache, PageWarmer}
+  alias PoliankaWeb.SessionLive.LiveText
 
   # module => {previous-version state, [{callback, message}]}
   @mods [Index, Tables, PageCache, PageWarmer, LiveText]
@@ -35,7 +35,15 @@ defmodule Polianka.Upgrade.MessageKindsTest do
       Index =>
         {%{"/tmp/f" => {self(), self()}},
          [{:handle_call, {:put, "/tmp/g", self(), self()}}, {:handle_call, {:get, "/tmp/f"}}]},
-      Tables => {nil, [{:handle_call, {:create, "t_msgkinds"}}, {:handle_call, {:drop, "t_msgkinds"}}]},
+      Tables =>
+        {nil,
+         [
+           {:handle_call, {:create, "t_msgkinds"}},
+           {:handle_call, {:drop, "t_msgkinds"}},
+           {:handle_info, :heir},
+           {:handle_info, :heir_ensure},
+           {:handle_info, {:DOWN, make_ref(), :process, self(), :normal}}
+         ]},
       PageCache =>
         {%{vsn: nil, dirty: %{}},
          [

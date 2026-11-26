@@ -10,8 +10,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Lifecycle
-  alias Polianka.Edge.Handoff
   alias Polianka.Edge.Effects
+  alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.Restarts
   import Polianka.Edge.Runtime.Mirror

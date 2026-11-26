@@ -10,8 +10,8 @@ defmodule Polianka.Edge.Commands.Review do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Lifecycle
-  alias Polianka.Edge.Effects
   alias Polianka.Edge.Commands.Review
+  alias Polianka.Edge.Effects
   alias Polianka.Root.Text, as: RootText
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util

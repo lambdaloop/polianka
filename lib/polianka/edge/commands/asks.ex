@@ -9,8 +9,8 @@ defmodule Polianka.Edge.Commands.Asks do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
-  alias Polianka.Edge.Effects
   alias Polianka.Edge.Commands.Asks
+  alias Polianka.Edge.Effects
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.Answers
 
