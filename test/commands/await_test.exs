@@ -1,6 +1,8 @@
 defmodule Polianka.Commands.AwaitTest do
   use ExUnit.Case, async: false
 
+  alias Polianka.Tools.Hub
+
   setup do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     :ok
@@ -59,10 +61,10 @@ defmodule Polianka.Commands.AwaitTest do
         })
 
       later = System.monotonic_time(:millisecond) + 100
-      assert :ok = Polianka.Tools.Hub.await_ack(core, "a", later)
-      assert {:error, "no seat"} = Polianka.Tools.Hub.await_ack(core, "b", later)
-      assert {:error, "resume failed: " <> _} = Polianka.Tools.Hub.await_ack(core, "c", later)
-      assert :pending = Polianka.Tools.Hub.await_ack(core, "none", System.monotonic_time(:millisecond) + 30)
+      assert :ok = Hub.await_ack(core, "a", later)
+      assert {:error, "no seat"} = Hub.await_ack(core, "b", later)
+      assert {:error, "resume failed: " <> _} = Hub.await_ack(core, "c", later)
+      assert :pending = Hub.await_ack(core, "none", System.monotonic_time(:millisecond) + 30)
     end
   end
 end
