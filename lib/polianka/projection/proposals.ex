@@ -101,55 +101,58 @@ defmodule Polianka.Projection.Proposals do
       vers = versions(row)
       ver = to_int(por(p["version"], 0))
       ver = if ver == 0, do: Enum.reduce(vers, 0, &max(por(&1["version"], 0), &2)) + 1, else: ver
-      prev = Enum.find(vers, &(&1["version"] == p["prev_version"])) || List.last(vers)
-      pbody = g(prev || %{}, "body")
-      changed = por(p["changed"], changed_fields(pbody, body))
-
-      stats =
-        por(p["diff_stats"], if(prev, do: %{"task" => diff_stats(g(Map.get(prev, "body", %{}), "task_md"), body["task_md"])}, else: %{}))
-
-      vers =
-        if Enum.any?(vers, &(&1["version"] == ver)) do
-          vers
-        else
-          sort_vers(
-            vers ++
-              [
-                %{
-                  "version" => ver,
-                  "sha" => p["sha"],
-                  "body" => body,
-                  "ts" => ev["ts"],
-                  "at" => ev["received_at"],
-                  "changed" => changed,
-                  "diff_stats" => stats,
-                  "after_msg" => p["after_msg"]
-                }
-              ]
-          )
-        end
-
+      vers = add_version(vers, ev, p, body, ver)
       latest = List.last(vers)
 
       if row == nil do
         Db.replace(st, "proposals", new_row(ev, pid, node, p, latest["body"], latest["version"], latest["sha"], vers))
       else
-        Db.update(st, "proposals", pid, fn r ->
-          ask = if latest["version"] == ver, do: p["ask"], else: nil
-
-          Map.merge(r, %{
-            "body" => latest["body"],
-            "version" => latest["version"],
-            "current_sha" => latest["sha"],
-            "versions" => vers,
-            "ask" => if(ask != nil, do: ask, else: r["ask"]),
-            "takeaway" => por(ev["takeaway"], row["takeaway"]),
-            "name" => if(p["name"] != nil, do: p["name"], else: r["name"]),
-            "revising" => 0
-          })
-        end)
+        Db.update(st, "proposals", pid, &revise_row(&1, row, ev, p, {latest, vers, ver}))
       end
     end
+  end
+
+  defp add_version(vers, ev, p, body, ver) do
+    if Enum.any?(vers, &(&1["version"] == ver)) do
+      vers
+    else
+      prev = Enum.find(vers, &(&1["version"] == p["prev_version"])) || List.last(vers)
+      changed = por(p["changed"], changed_fields(g(prev || %{}, "body"), body))
+
+      stats =
+        por(p["diff_stats"], if(prev, do: %{"task" => diff_stats(g(Map.get(prev, "body", %{}), "task_md"), body["task_md"])}, else: %{}))
+
+      sort_vers(
+        vers ++
+          [
+            %{
+              "version" => ver,
+              "sha" => p["sha"],
+              "body" => body,
+              "ts" => ev["ts"],
+              "at" => ev["received_at"],
+              "changed" => changed,
+              "diff_stats" => stats,
+              "after_msg" => p["after_msg"]
+            }
+          ]
+      )
+    end
+  end
+
+  defp revise_row(r, row, ev, p, {latest, vers, ver}) do
+    ask = if latest["version"] == ver, do: p["ask"], else: nil
+
+    Map.merge(r, %{
+      "body" => latest["body"],
+      "version" => latest["version"],
+      "current_sha" => latest["sha"],
+      "versions" => vers,
+      "ask" => if(ask != nil, do: ask, else: r["ask"]),
+      "takeaway" => por(ev["takeaway"], row["takeaway"]),
+      "name" => if(p["name"] != nil, do: p["name"], else: r["name"]),
+      "revising" => 0
+    })
   end
 
   def session_proposal_resolved(st, ev) do
@@ -162,41 +165,45 @@ defmodule Polianka.Projection.Proposals do
       node = por(p["parent"], ev["node"])
       outcome = if p["outcome"] in ["started", "cancelled"], do: p["outcome"], else: "cancelled"
 
-      if Db.exists?(st, "proposals", pid) do
-        Db.update(st, "proposals", pid, fn r ->
-          Map.merge(r, %{
-            "state" => "resolved",
-            "outcome" => outcome,
-            "target" => if(p["session"] != nil, do: p["session"], else: r["target"]),
-            "note" => por(p["by"], p["via"]),
-            "resolved_at" => ev["ts"],
-            "revising" => 0
-          })
-        end)
-      else
-        Db.replace(st, "proposals", %{
-          "id" => pid,
-          "topic" => ev["topic"],
-          "node" => node,
-          "kind" => "session",
-          "body" => %{},
-          "state" => "resolved",
-          "outcome" => outcome,
-          "target" => p["session"],
-          "note" => p["via"],
-          "takeaway" => ev["takeaway"],
-          "created_at" => ev["ts"],
-          "resolved_at" => ev["ts"],
-          "event_rowid" => ev["rowid"],
-          "name" => p["name"],
-          "version" => p["version"],
-          "current_sha" => p["sha"],
-          "versions" => [],
-          "ask" => p["ask"],
-          "revising" => 0
-        })
-      end
+      if Db.exists?(st, "proposals", pid),
+        do: Db.update(st, "proposals", pid, &resolve_row(&1, ev, p, outcome)),
+        else: Db.replace(st, "proposals", resolved_row(ev, p, pid, node, outcome))
     end
+  end
+
+  defp resolve_row(r, ev, p, outcome) do
+    Map.merge(r, %{
+      "state" => "resolved",
+      "outcome" => outcome,
+      "target" => if(p["session"] != nil, do: p["session"], else: r["target"]),
+      "note" => por(p["by"], p["via"]),
+      "resolved_at" => ev["ts"],
+      "revising" => 0
+    })
+  end
+
+  defp resolved_row(ev, p, pid, node, outcome) do
+    %{
+      "id" => pid,
+      "topic" => ev["topic"],
+      "node" => node,
+      "kind" => "session",
+      "body" => %{},
+      "state" => "resolved",
+      "outcome" => outcome,
+      "target" => p["session"],
+      "note" => p["via"],
+      "takeaway" => ev["takeaway"],
+      "created_at" => ev["ts"],
+      "resolved_at" => ev["ts"],
+      "event_rowid" => ev["rowid"],
+      "name" => p["name"],
+      "version" => p["version"],
+      "current_sha" => p["sha"],
+      "versions" => [],
+      "ask" => p["ask"],
+      "revising" => 0
+    }
   end
 
   @revise_ms 10 * 60_000
