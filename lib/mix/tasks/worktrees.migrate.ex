@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Worktrees.Migrate do
     Application.ensure_all_started(:telemetry)
 
     for {s, r} <- Polianka.Worktrees.Migrate.run(repo, topic, o[:apply] == true) do
-      Mix.shell().info("#{s.action} #{s.path} (#{s.branch}) -> #{s.to_branch}: #{inspect(r)} (#{s.why})")
+      Mix.shell().info("#{s.action} #{s.path} (#{s.branch}) -> #{s.to_branch}: #{inspect(r)} (#{s.reason})")
     end
 
     :ok

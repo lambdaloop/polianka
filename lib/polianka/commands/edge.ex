@@ -25,7 +25,9 @@ defmodule Polianka.Commands.Edge do
   end
 
   defp call(core, :command_status, [_] = args) do
-    if module?(core, :command_status, 1), do: apply(core, :command_status, args), else: apply(Core, :command_status, args ++ [core])
+    if module?(core, :command_status, 1),
+      do: apply(core, :command_status, args),
+      else: apply(Core, :command_status, args ++ [core])
   end
 
   defp module?(core, f, arity), do: is_atom(core) and Code.ensure_loaded?(core) and function_exported?(core, f, arity)

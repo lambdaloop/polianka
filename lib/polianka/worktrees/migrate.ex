@@ -12,7 +12,14 @@ defmodule Polianka.Worktrees.Migrate do
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Worktrees.Git
 
-  @type step :: %{path: String.t(), branch: String.t(), action: :remove | :move | :skip, to_path: String.t() | nil, to_branch: String.t() | nil, why: String.t()}
+  @type step :: %{
+          path: String.t(),
+          branch: String.t(),
+          action: :remove | :move | :skip,
+          to_path: String.t() | nil,
+          to_branch: String.t() | nil,
+          reason: String.t()
+        }
 
   @doc "A tree of the first layout: a `pe/` branch or a folder under `var/worktrees`."
   @spec legacy?(map) :: boolean
@@ -42,10 +49,10 @@ defmodule Polianka.Worktrees.Migrate do
     base = %{path: t.path, branch: t.branch, to_path: to_path, to_branch: to_branch}
 
     cond do
-      merged?(repo, main, t.branch) and clean?(t) -> Map.merge(base, %{action: :remove, why: "landed and clean"})
-      MapSet.member?(taken, to_path) or File.exists?(to_path) -> Map.merge(base, %{action: :skip, why: "#{to_path} exists"})
-      branch?(repo, to_branch) -> Map.merge(base, %{action: :skip, why: "branch #{to_branch} exists"})
-      true -> Map.merge(base, %{action: :move, why: "unlanded or dirty work is kept"})
+      merged?(repo, main, t.branch) and clean?(t) -> Map.merge(base, %{action: :remove, reason: "landed and clean"})
+      MapSet.member?(taken, to_path) or File.exists?(to_path) -> Map.merge(base, %{action: :skip, reason: "#{to_path} exists"})
+      branch?(repo, to_branch) -> Map.merge(base, %{action: :skip, reason: "branch #{to_branch} exists"})
+      true -> Map.merge(base, %{action: :move, reason: "unlanded or dirty work is kept"})
     end
   end
 
@@ -65,9 +72,8 @@ defmodule Polianka.Worktrees.Migrate do
     File.mkdir_p!(Path.dirname(s.to_path))
 
     with {:ok, _} <- Git.run(repo, ["worktree", "move", s.path, s.to_path]),
-         {:ok, _} <- Git.run(repo, ["branch", "-m", s.branch, s.to_branch]),
-         :ok <- owner(s) do
-      :ok
+         {:ok, _} <- Git.run(repo, ["branch", "-m", s.branch, s.to_branch]) do
+      owner(s)
     end
   end
 

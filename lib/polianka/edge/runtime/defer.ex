@@ -69,9 +69,9 @@ defmodule Polianka.Edge.Runtime.Defer do
   end
 
   @doc "A command reply for a job that failed: `{:error, why}`."
-  def failure({:error, {:down, why}}), do: err("task went down: #{inspect(why, limit: 5)}")
+  def failure({:error, {:down, cause}}), do: err("task went down: #{inspect(cause, limit: 5)}")
   def failure({:error, :timeout}), do: err("timed out")
-  def failure({:error, why}), do: err(inspect(why, limit: 5))
+  def failure({:error, cause}), do: err(inspect(cause, limit: 5))
 
   defp safe(job) do
     job.()

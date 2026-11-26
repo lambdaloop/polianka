@@ -7,22 +7,22 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
     base = Path.join(System.tmp_dir!(), "wtm_#{System.unique_integer([:positive])}") |> Path.expand()
     repo = Path.join(base, "repo")
     File.mkdir_p!(repo)
-    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: repo)
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: repo, env: [])
     File.write!(Path.join(repo, "a.txt"), "a\n")
-    {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
-    {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo)
+    {_, 0} = System.cmd("git", ~w(add -A), cd: repo, env: [])
+    {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo, env: [])
     on_exit(fn -> File.rm_rf(base) end)
     {:ok, repo: repo}
   end
 
   defp old_tree(repo, sid, work?) do
     path = Path.join([repo, "var", "worktrees", sid])
-    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "pe/" <> sid, path], cd: repo)
+    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "pe/" <> sid, path], cd: repo, env: [])
 
     if work? do
       File.write!(Path.join(path, sid <> ".txt"), sid)
-      {_, 0} = System.cmd("git", ~w(add -A), cd: path)
-      {_, 0} = System.cmd("git", ~w(commit -q -m work), cd: path)
+      {_, 0} = System.cmd("git", ~w(add -A), cd: path, env: [])
+      {_, 0} = System.cmd("git", ~w(commit -q -m work), cd: path, env: [])
     end
 
     path
@@ -62,8 +62,8 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
   test "a target that exists is skipped with its reason and the tree stays", %{repo: repo} do
     keep = old_tree(repo, "keep", true)
     File.mkdir_p!(Path.join([repo, "dev", "worktrees", "keep"]))
-    assert [{%{action: :skip, why: why}, :ok}] = Migrate.run(repo, "t1", true)
-    assert why =~ "exists"
+    assert [{%{action: :skip, reason: reason}, :ok}] = Migrate.run(repo, "t1", true)
+    assert reason =~ "exists"
     assert File.dir?(keep)
   end
 end
