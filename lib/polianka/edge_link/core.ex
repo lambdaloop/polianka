@@ -176,7 +176,7 @@ defmodule Polianka.EdgeLink.Core do
   (never in this writer's loop) and the `tool_res` (same req_id) is pushed to `reply_to` as
   `{:edge_push, res}`. Tools are idempotent on req_id, so resends are harmless. When the
   topic cannot answer (down, timeout) the reply carries `"retry" => true` and the edge keeps
-  a durable frame queued. Options: `:timeout`.
+  a durable frame queued. Options: `:timeout` (ms; unset lets `Tools.Dispatch` pick its default, longer for hub_send/hub_session).
   """
   def tool_req(edge, frame, reply_to, opts \\ [])
 
@@ -190,7 +190,7 @@ defmodule Polianka.EdgeLink.Core do
     run = fn ->
       res =
         try do
-          Polianka.Tools.Dispatch.handle(frame, edge: edge, timeout: opts[:timeout] || 15_000)
+          Polianka.Tools.Dispatch.handle(frame, edge: edge, timeout: opts[:timeout])
         catch
           :exit, r ->
             Polianka.Tools.to_res_frame(frame["req_id"], {:error, "core tools unavailable: #{inspect(r, limit: 5)}"})
