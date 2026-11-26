@@ -266,7 +266,24 @@ defmodule Polianka.Session.Server do
       error_logger: true
     })
 
-    d = %Data{
+    d = opts |> init_data() |> Persist.recover()
+    Budget.started(d.id, self(), :server)
+
+    case Budget.check(d.id) do
+      # recent failures (e.g. a daemon that drops the socket right after
+      # adopt): back off before reconnecting, so the budget is spent over
+      # seconds, not in a tight loop
+      :ok ->
+        {:ok, :connecting, %{d | backoff_ms: Retry.backoff(length(Budget.failures(d.id)))}}
+
+      :exhausted ->
+        Logger.error("session #{d.id}: #{Budget.max()} failures in #{Budget.window_s()} s, errored")
+        {:ok, :errored, %{d | why: :restart_budget}}
+    end
+  end
+
+  defp init_data(opts) do
+    %Data{
       id: opts[:id],
       home: opts[:home],
       run: opts[:run],
@@ -285,21 +302,6 @@ defmodule Polianka.Session.Server do
       sandbox: Connect.sandbox_input(opts),
       bin_check_ms: opts[:bin_check_ms] || Polianka.Config.get(:jcode_bin_check_ms)
     }
-
-    d = Persist.recover(d)
-    Budget.started(d.id, self(), :server)
-
-    case Budget.check(d.id) do
-      # recent failures (e.g. a daemon that drops the socket right after
-      # adopt): back off before reconnecting, so the budget is spent over
-      # seconds, not in a tight loop
-      :ok ->
-        {:ok, :connecting, %{d | backoff_ms: Retry.backoff(length(Budget.failures(d.id)))}}
-
-      :exhausted ->
-        Logger.error("session #{d.id}: #{Budget.max()} failures in #{Budget.window_s()} s, errored")
-        {:ok, :errored, %{d | why: :restart_budget}}
-    end
   end
 
   # ------------------------------------------------------------ helpers kept callable from here

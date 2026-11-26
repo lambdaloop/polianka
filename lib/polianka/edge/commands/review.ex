@@ -102,35 +102,36 @@ defmodule Polianka.Edge.Commands.Review do
         ctx = Review.context(a, res, prod, st.o[:review_models] || [], Roots.series_of(rows, res))
 
         case Polianka.Review.Reviewer.request(res, ctx) do
-          {:error, e} ->
-            {err(e), st}
-
-          {:ok, plan} ->
-            rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
-            sp = plan.spawn
-            {rep, st} = Lifecycle.run("spawn", Review.spawn_cmd(rsid, topic, sp, root, plan.model), st)
-
-            if rep["accepted"] do
-              req_id = Review.request_id(c, rsid)
-
-              st =
-                Runtime.update(st, rsid, %{
-                  "review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}
-                })
-
-              reqs = Review.requests(res, plan.request, req_id, rsid, RootText.iso(now()))
-
-              Runtime.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated", %{
-                "result" => res["id"],
-                "patch" => %{"review_requests" => reqs},
-                "takeaway" => "review requested for #{res["id"]} (#{plan.model})"
-              })
-
-              {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
-            else
-              {rep, st}
-            end
+          {:error, e} -> {err(e), st}
+          {:ok, plan} -> spawn_reviewer(st, c, topic, root, res, plan)
         end
+    end
+  end
+
+  defp spawn_reviewer(st, c, topic, root, res, plan) do
+    rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
+    sp = plan.spawn
+    {rep, st} = Lifecycle.run("spawn", Review.spawn_cmd(rsid, topic, sp, root, plan.model), st)
+
+    if rep["accepted"] do
+      req_id = Review.request_id(c, rsid)
+
+      st =
+        Runtime.update(st, rsid, %{
+          "review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}
+        })
+
+      reqs = Review.requests(res, plan.request, req_id, rsid, RootText.iso(now()))
+
+      Runtime.publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated", %{
+        "result" => res["id"],
+        "patch" => %{"review_requests" => reqs},
+        "takeaway" => "review requested for #{res["id"]} (#{plan.model})"
+      })
+
+      {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
+    else
+      {rep, st}
     end
   end
 
