@@ -23,6 +23,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v2: a plain map with the keys of the v3 State struct (scope and good_scope are set by the first probe)
+    Polianka.Watches.Watch => %{w: %{}, hub: :h, cfg: %{}, first: false, last: nil, probe: nil, waiters: [], tref: nil},
     # v3: a plain map with the keys of the v4 State struct
     Polianka.Watches.Hub => %{cfg: nil, name: :h, store: nil, dsup: nil, armed: %{}, guards: %{}, wakes: %{}, persisted: nil, wake_buf: %{}, inflight: 0, slots: %{}, hub_down: false, hub_up_at: 0, hub_was_live: false, last_tick: 0, lag_until: 0, lag_why: "", restarts: %{}},
     # v1: plain map with the keys of the v2 State struct
