@@ -1,5 +1,19 @@
 defmodule Polianka.Edge.Commands.Message do
   @moduledoc "Pure part of the `rpc`/`send` family (step 10): which rpc a command carries and who stopped an abort."
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Edge.Commands.Message
+  import Polianka.Edge.Runtime.Mirror
+  import Polianka.Edge.Runtime.Util
+  alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.Sessions
 
   @doc "`{rpc, cmd_id}` of a message command; a human abort carries who stopped the turn (`now_ms` injected)."
   @spec normalize(map, integer) :: {map, term}
@@ -12,6 +26,24 @@ defmodule Polianka.Edge.Commands.Message do
       {Map.put(r, "stopped_by", by |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new()), cid}
     else
       {r, cid}
+    end
+  end
+
+  @doc "Every op this family owns."
+  @spec ops() :: [String.t()]
+  def ops, do: ["rpc", "send"]
+
+  @doc "Run `op` against the runtime state: `{reply, state}`."
+  @spec run(String.t(), map, map) :: {map, map}
+  def run(op, c, st) when op in ["rpc", "send"], do: do_rpc(op, c, st)
+
+  defp do_rpc(op, c, st) when op in ["rpc", "send"] do
+    {r, cid} = Message.normalize(c, System.os_time(:millisecond))
+    cond do
+      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
+      Sessions.message_starts?(st, sid(c), r, c) -> Sessions.start_for_message(st, sid(c), r, c, cid)
+      Sessions.starting_hold?(row(st, sid(c)), r) -> Sessions.hold_starting(st, r, c, cid)
+      true -> Sessions.send_live(st, r, c, cid)
     end
   end
 end

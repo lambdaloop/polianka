@@ -5,22 +5,27 @@ defmodule Polianka.Edge.Router do
   `enabled?/1` is the `:topic_edge` flag: off = the single runtime handles everything as before.
   """
 
-  @families %{
-    message: ~w(rpc send),
-    model: ~w(set_model set_thinking_level),
-    asks: ~w(answer_ask broker_answer),
-    lifecycle: ~w(spawn complete_session kill resume pause close_topic reopen_session handoff handoff_note release delegate adopt relaunch_root relaunch_stale),
-    autonomy: ~w(pause_all set_autonomy set_mode),
-    access: ~w(set_access auto_add grant write_files topic_settings),
-    review: ~w(request_review review_result),
-    docs: ~w(edit_doc doc_get revert_commit watch_ctl intent_resolve transcript_pull subagent_pull studio_undo ledger presence presence_ping)
+  @family_atoms %{
+    "Message" => :message,
+    "Model" => :model,
+    "Asks" => :asks,
+    "Access" => :access,
+    "Review" => :review,
+    "Autonomy" => :autonomy,
+    "Docs" => :docs,
+    "Lifecycle" => :lifecycle
   }
-  @by_op for {fam, ops} <- @families, op <- ops, into: %{}, do: {op, fam}
 
   @doc "Command family of `cmd` (`:unknown` for an op nobody handles)."
   @spec family(map | String.t()) :: atom
   def family(%{"op" => op}), do: family(op)
-  def family(op) when is_binary(op), do: Map.get(@by_op, op, :unknown)
+  def family(op) when is_binary(op) do
+    case Polianka.Edge.Commands.family(op) do
+      nil -> :unknown
+      mod -> Map.fetch!(@family_atoms, mod |> Module.split() |> List.last())
+    end
+  end
+
   def family(_), do: :unknown
 
   @doc "Topic of a command (`nil` when it names none)."

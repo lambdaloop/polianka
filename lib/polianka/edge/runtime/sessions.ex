@@ -13,6 +13,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Access.Apply, as: AccessApply
+  alias Polianka.Edge.Commands
   alias Polianka.Edge.Commands.Autonomy
   alias Polianka.Edge.Runtime.Confirm
   alias Polianka.Edge.Runtime.Prompts
@@ -20,7 +21,6 @@ defmodule Polianka.Edge.Runtime.Sessions do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
-  alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Mirror
@@ -341,7 +341,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     Enum.reduce(descendants(st, sid), {[], st}, fn k, {done, st} ->
       if k["status"] in @live and not is_map(k["completing"]) do
         a = %{"when" => when_, "children" => "keep", "parent_completed" => sid}
-        {r, st} = Cmd.apply_cmd("complete_session", Map.merge(c, %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
+        {r, st} = Commands.run("complete_session", Map.merge(c, %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
         {if(r["pending"], do: done, else: done ++ [k["id"]]), st}
       else
         {done, st}

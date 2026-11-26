@@ -13,6 +13,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
+  alias Polianka.Edge.Commands
   alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.Slow
@@ -25,7 +26,6 @@ defmodule Polianka.Edge.Runtime.Roots do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
-  alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.JobsFeed
   alias Polianka.Edge.Runtime.Stale
@@ -401,7 +401,7 @@ defmodule Polianka.Edge.Runtime.Roots do
       {:root, text} ->
         if (root = topic_root(st, topic)) && live?(st, root["id"]), do: Runtime.run(st, fn -> m.send_message(root["id"], text) end)
         st
-      {:kill, why} -> st |> Runtime.update(s["id"], %{"review" => nil}) |> then(&elem(Cmd.apply_cmd("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
+      {:kill, why} -> st |> Runtime.update(s["id"], %{"review" => nil}) |> then(&elem(Commands.run("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
       _ -> st
     end
   end
