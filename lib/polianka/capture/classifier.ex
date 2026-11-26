@@ -113,43 +113,45 @@ defmodule Polianka.Capture.Classifier do
     if !kind do
       {:drop, ["item #{i}: bad kind #{JSON.encode!(it["kind"])}"]}
     else
-      {conf, es} =
-        case num(it["confidence"]) do
-          nil -> {0, ["item #{i}: bad confidence"]}
-          n -> {n |> max(0) |> min(1), []}
-        end
-
-      {t1, c1} = redact_secrets(it["text"] |> str() |> String.trim() |> String.slice(0, 300))
-      {t2, c2} = redact_secrets(it["verbatim"] |> str() |> String.trim() |> String.slice(0, 600))
-
-      dup = case it["duplicate_of"] do d when is_binary(d) and d not in ["", "null"] -> d; _ -> nil end
-
-      {dup, es} =
-        if dup && !String.starts_with?(dup, "builtin:") && !MapSet.member?(ids, dup),
-          do: {nil, es ++ ["item #{i}: duplicate_of #{dup} is not a current entry"]},
-          else: {dup, es}
-
-      {policy, es} = policy(it["policy"], i, es)
-
-      if kind == "policy" and policy == nil do
-        {:drop, es ++ ["item #{i}: policy item without a valid policy"]}
-      else
-        x = %{kind: kind, text: t1, verbatim: t2, policy: policy, scope: if(it["scope"] == "session", do: "session", else: "topic"),
-              duplicate_of: dup, confidence: conf}
-        x = if c1 or c2, do: Map.put(x, :redacted, true), else: x
-
-        x =
-          if kind == "write_root_suggestion" do
-            found = Regex.scan(~r/(?:~|\/)[^\s"'`,;]+/, str(it["text"])) |> List.flatten()
-            ps = [policy && policy.path_glob | found] |> Enum.filter(&(&1 not in [nil, ""]))
-            Map.put(x, :paths, ps |> Enum.map(&Regex.replace(~r/\/\*\*?$/, &1, "")) |> Enum.uniq())
-          else
-            x
-          end
-
-        if kind != "none" and t1 == "", do: {:drop, es ++ ["item #{i}: empty text"]}, else: {:ok, x, es}
-      end
+      build_item(it, i, ids, kind)
     end
+  end
+
+  defp build_item(it, i, ids, kind) do
+    {conf, es} =
+      case num(it["confidence"]) do
+        nil -> {0, ["item #{i}: bad confidence"]}
+        n -> {n |> max(0) |> min(1), []}
+      end
+
+    {t1, c1} = redact_secrets(it["text"] |> str() |> String.trim() |> String.slice(0, 300))
+    {t2, c2} = redact_secrets(it["verbatim"] |> str() |> String.trim() |> String.slice(0, 600))
+
+    dup = case it["duplicate_of"] do d when is_binary(d) and d not in ["", "null"] -> d; _ -> nil end
+
+    {dup, es} =
+      if dup && !String.starts_with?(dup, "builtin:") && !MapSet.member?(ids, dup),
+        do: {nil, es ++ ["item #{i}: duplicate_of #{dup} is not a current entry"]},
+        else: {dup, es}
+
+    {policy, es} = policy(it["policy"], i, es)
+
+    if kind == "policy" and policy == nil do
+      {:drop, es ++ ["item #{i}: policy item without a valid policy"]}
+    else
+      x = %{kind: kind, text: t1, verbatim: t2, policy: policy, scope: if(it["scope"] == "session", do: "session", else: "topic"),
+            duplicate_of: dup, confidence: conf}
+      x = if c1 or c2, do: Map.put(x, :redacted, true), else: x
+      x = if kind == "write_root_suggestion", do: Map.put(x, :paths, suggested_paths(it, policy)), else: x
+
+      if kind != "none" and t1 == "", do: {:drop, es ++ ["item #{i}: empty text"]}, else: {:ok, x, es}
+    end
+  end
+
+  defp suggested_paths(it, policy) do
+    found = Regex.scan(~r/(?:~|\/)[^\s"'`,;]+/, str(it["text"])) |> List.flatten()
+    ps = [policy && policy.path_glob | found] |> Enum.filter(&(&1 not in [nil, ""]))
+    ps |> Enum.map(&Regex.replace(~r/\/\*\*?$/, &1, "")) |> Enum.uniq()
   end
 
   defp policy(p, i, es) when is_map(p) do
