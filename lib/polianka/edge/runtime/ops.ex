@@ -5,9 +5,9 @@ defmodule Polianka.Edge.Runtime.Ops do
   tmp cleanup, the children view of a topic and the delivery-failed callback.
   """
   require Logger
-  alias Polianka.Harness.H
   alias Polianka.Edge.Runtime.{Cmd, Launch, Roots, TmpCleanup}
   alias Polianka.Edge.SessionTable
+  alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
 
@@ -45,9 +45,9 @@ defmodule Polianka.Edge.Runtime.Ops do
   # input.delivered with how "failed" turns its bubble into "not sent" with Resend
   @doc false
   def delivery_failed(st, s, c, cid) do
-    fn why ->
-      Logger.warning("edge runtime: message #{inspect(cid)} to #{s["id"]} not delivered: #{inspect(why, limit: 5)}")
-      publish(st, s, "input.delivered", reject_nil(%{"node" => s["id"], "cmd" => cid, "via" => c["via"], "how" => "failed", "reason" => inspect(why, limit: 5)}))
+    fn cause ->
+      Logger.warning("edge runtime: message #{inspect(cid)} to #{s["id"]} not delivered: #{inspect(cause, limit: 5)}")
+      publish(st, s, "input.delivered", reject_nil(%{"node" => s["id"], "cmd" => cid, "via" => c["via"], "how" => "failed", "reason" => inspect(cause, limit: 5)}))
     end
   end
 
@@ -78,12 +78,12 @@ defmodule Polianka.Edge.Runtime.Ops do
   # A finished session's private sandbox tmp (<run>/tmp) goes once no live session uses its
   # run dir: reap the daemon first (its process must have exited), then delete, in a task.
   @doc false
-  def clean_tmp_after(st, s, why) do
+  def clean_tmp_after(st, s, cause) do
     run = Launch.run_of(st, s)
     if st.o[:tmp_cleanup] != false and
          TmpCleanup.run_idle?(Launch.with_runs(st), run, Launch.default_run(st)) do
       reap = st.o[:reap] || (&H.reap/1)
-      background(fn -> reap.(run); TmpCleanup.clean_all([run], why) end)
+      background(fn -> reap.(run); TmpCleanup.clean_all([run], cause) end)
     end
   end
 

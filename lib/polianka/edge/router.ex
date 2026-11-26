@@ -8,8 +8,8 @@ defmodule Polianka.Edge.Router do
   sessions and commands without a topic). Two topic edges never call each other: a message for another topic goes
   through `call/4` / `cast/3`, which only ever wait on one edge.
   """
-  alias Polianka.Edge.{SessionTable, TopicEdge, TopicSup}
   alias Polianka.Edge.Node.Topics
+  alias Polianka.Edge.{SessionTable, TopicEdge, TopicSup}
 
   @call_ms 5_000
 

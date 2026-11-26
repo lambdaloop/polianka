@@ -110,7 +110,7 @@ defmodule Polianka.Edge.TopicEdge.Infos do
 
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
-  defp do_info_3_2({:respec_stale, sid, why}, st) do
+  defp do_info_3_2({:respec_stale, sid, cause}, st) do
     case row(st, sid) do
       %{"status" => "live"} = s ->
         done = st.respec.done
@@ -118,12 +118,12 @@ defmodule Polianka.Edge.TopicEdge.Infos do
           s["access_pending_restart"] == true -> {:noreply, st}
           # the same mismatch right after a relaunch for it: the compare is wrong, not the sandbox;
           # never loop relaunching a working session
-          Map.get(done, sid) == why ->
-            Logger.warning("edge runtime: #{sid} sandbox still differs after a relaunch (#{why}); not relaunching again")
+          Map.get(done, sid) == cause ->
+            Logger.warning("edge runtime: #{sid} sandbox still differs after a relaunch (#{cause}); not relaunching again")
             {:noreply, put_in(st.respec.seen[sid], System.monotonic_time(:millisecond) + 86_400_000)}
           true ->
-            Logger.info("edge runtime: #{sid} sandbox is stale (#{why}); relaunching its daemon at the next tool call")
-            st = put_in(st.respec.done[sid], why)
+            Logger.info("edge runtime: #{sid} sandbox is stale (#{cause}); relaunching its daemon at the next tool call")
+            st = put_in(st.respec.done[sid], cause)
             st = put_in(st.respec.seen[sid], System.monotonic_time(:millisecond))
             # nobody asked for this relaunch: it waits until the session is idle (no turn, no background
             # task), never cutting a running turn or tool (access-v2-fix shape 2)

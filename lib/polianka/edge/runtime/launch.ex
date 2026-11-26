@@ -23,6 +23,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Sessions
   # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
@@ -34,9 +35,8 @@ defmodule Polianka.Edge.Runtime.Launch do
   # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
   @doc false
   def launch(st, s, first?, extra \\ []) do
-    {held, s} = Sessions.take_held(s)
-    extra = held ++ extra
-    st = if held != [], do: Runtime.update(st, s["id"], %{"pending_extra" => nil}), else: st
+    # what is to follow the launch waits in the session's queue (behind its task card), released once it is live
+    st = Enum.reduce(extra, st, &Parked.park(&2, s["id"], &1))
     {st, s} = Models.settle_effort(st, s)
     me = self()
     root = st.roots[s["topic"]]
@@ -44,7 +44,7 @@ defmodule Polianka.Edge.Runtime.Launch do
 
     # session_opts/2 and topic_repo/3 touch the filesystem (home seeding, .git stats, sandbox
     # bounds on NFS): they run in the task, not in this process that every command goes through
-    Task.Supervisor.start_child(Polianka.Tasks, fn -> launch_job(st, s, first?, extra, root, kids, me) end)
+    Task.Supervisor.start_child(Polianka.Tasks, fn -> launch_job(st, s, first?, root, kids, me) end)
 
     st
   end
@@ -66,7 +66,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
   end
 
-  defp launch_job(st, s, first?, extra, root, kids, me) do
+  defp launch_job(st, s, first?, root, kids, me) do
     o = st.o
     sid = s["id"]
     attempt = fn -> launch_attempt(st, s, root, kids) end
@@ -75,19 +75,18 @@ defmodule Polianka.Edge.Runtime.Launch do
     # daemon start); a failed launch is retried on its own checkout before it is declared failed
     r =
       case launch_retry(sid, attempt, o[:launch_attempts] || 4, o[:launch_backoff_ms] || 5_000) do
-        {:ok, cwd} -> launch_first_prompts(st, s, first?, extra, me, cwd)
+        {:ok, cwd} -> launch_first_prompts(st, s, first?, me, cwd)
         e -> e
       end
 
     with {:error, e} <- r do
       Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
-      # H3: the messages that were to follow the launch are kept on the session, and go out with its next start
-      held = if extra != [], do: %{"pending_extra" => extra}, else: %{}
-      send(me, {:spawned, sid, Map.merge(%{"status" => "failed", "error" => inspect(e, limit: 10)}, held)})
+      # H3: the messages that were to follow the launch stay parked in its queue and go out with its next start
+      send(me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
     end
   end
 
-  defp launch_first_prompts(st, s, first?, extra, me, cwd) do
+  defp launch_first_prompts(st, s, first?, me, cwd) do
     sid = s["id"]
     m = Runtime.mod(st)
     # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
@@ -96,8 +95,8 @@ defmodule Polianka.Edge.Runtime.Launch do
     # that arrived while it was starting (queued, flushed on :spawned) lands after it
     if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
       do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-    Enum.each(extra, &m.send_message(sid, &1))
     send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+    Parked.release(sid)
     :ok
   rescue
     e -> {:error, Exception.message(e)}

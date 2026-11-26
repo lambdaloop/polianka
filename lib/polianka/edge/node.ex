@@ -15,8 +15,8 @@ defmodule Polianka.Edge.Node do
   hot-loaded into it): `migrate_old_state/1` shows how its state maps onto the new processes.
   """
   use Supervisor
-  alias Polianka.Edge.{Runtime, SessionTable}
   alias Polianka.Edge.Node.{Boot, Env, Tick, Topics}
+  alias Polianka.Edge.{Runtime, SessionTable}
 
   def child_spec(opts) do
     %{id: Keyword.get(opts, :name, Runtime), start: {__MODULE__, :start_link, [opts]}, type: :supervisor}

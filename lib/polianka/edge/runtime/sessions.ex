@@ -27,6 +27,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Mirror
   alias Polianka.Edge.Runtime.Notes
+  alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Edge.Runtime.Stale
@@ -142,17 +143,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def start_resume(sid, s0, st, extra) do
-    # H3: messages held by an earlier failed launch go first, once
-    {held, s0} = take_held(s0)
-    extra = held ++ extra
-    st = if held != [], do: Runtime.update(st, sid, %{"pending_extra" => nil}), else: st
-
+    # H3: messages parked by an earlier failed launch are still in the session's queue and go first (released below)
     case s0 do
       nil -> {err("resume: unknown session #{inspect(sid)}"), st}
       %{"cwd" => _} = s ->
         m = Runtime.mod(st)
         start = Runtime.start_fun(st.o)
         kick = kickoff?(s)
+        st = Enum.reduce(extra, st, &Parked.park(&2, sid, &1))
         Runtime.run(st, fn ->
           # session setup (child home, policy, sandbox) is file work: it runs in the task, not the runtime
           opts = Launch.session_opts(st, s)
@@ -163,7 +161,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
             end
           # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
           if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-          Enum.each(extra, &m.send_message(sid, &1))
+          Parked.release(sid)
           r
         end)
         st = Runtime.update(st, sid, %{"status" => "live"})
@@ -176,11 +174,6 @@ defmodule Polianka.Edge.Runtime.Sessions do
         {ok(%{"session" => sid}), Launch.launch(Runtime.update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
     end
   end
-
-  # H3: messages kept by a launch that failed
-  @doc false
-  def take_held(%{"pending_extra" => [_ | _] = held} = s), do: {held, Map.delete(s, "pending_extra")}
-  def take_held(s), do: {[], s}
 
   # still starting (worktree, process, task card): hold the message until it is live, so the
   # task card stays the first prompt and nothing is sent to a process that is not there yet
@@ -562,25 +555,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
   end
 
   @doc false
-  def hold_input(st, sid, text, wake?),
-    do: Runtime.update(st, sid, %{"held" => (row(st, sid)["held"] || []) ++ [%{"text" => text, "wake" => wake?}]})
+  def hold_input(st, sid, text, _wake?), do: Parked.park(st, sid, text)
 
-  # the hold ended (or Lili spoke): held deliveries go out in order, one queued message each
+  # the hold ended (or Lili spoke): parked deliveries go out in order, one queued message each
   @doc false
-  def flush_held(st, sid) do
-    s = row(st, sid)
-    case s && s["held"] do
-      [_ | _] = held ->
-        if held?(st, sid) or not Roots.live?(st, sid) do
-          st
-        else
-          m = Runtime.mod(st)
-          Enum.each(held, fn h -> flush_one(st, sid, m, h["text"]) end)
-          Runtime.update(st, sid, %{"held" => []})
-        end
-      _ -> st
-    end
-  end
+  def flush_held(st, sid), do: Parked.release_ready(st, sid)
 
   # held / after-restart messages carry a command id and are confirmed (command log, G5)
   @doc false

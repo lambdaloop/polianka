@@ -7,8 +7,10 @@ defmodule Polianka.Edge.TopicEdgeTest do
   # the topics of one test run in their own node (supervisor, session table, env), as in production
   setup %{tmp_dir: dir} do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"te_node_#{System.unique_integer([:positive])}"
-    start_supervised!({Runtime, name: name, root: dir, edge: "e1", boot: false, hosts: false, watch_rows: false, root_watch_ms: 0}, id: name)
+    opts = [name: name, root: dir, edge: "e1", boot: false, hosts: false, watch_rows: false, root_watch_ms: 0]
+    start_supervised!({Runtime, opts}, id: name)
     {:ok, rt: name}
   end
 

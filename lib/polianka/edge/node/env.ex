@@ -12,12 +12,13 @@ defmodule Polianka.Edge.Node.Env do
 
   @vsn 1
   require Logger
-  alias Polianka.Edge.SessionTable
-  alias Polianka.Edge.Runtime.{Mirror, Sessions, State}
   alias Polianka.Edge.Commands.Autonomy
+  alias Polianka.Edge.Runtime.{Mirror, Sessions, State}
+  alias Polianka.Edge.SessionTable
   alias Polianka.EdgeStore
 
-  def name(inst), do: :"#{inst} env"
+  # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+  def name(inst), do: Module.concat(inst, Env)
 
   def start_link({inst, opts}), do: GenServer.start_link(__MODULE__, {inst, opts}, name: name(inst))
 
