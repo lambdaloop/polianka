@@ -1,5 +1,6 @@
 defmodule Polianka.Edge.RuntimeTest do
   use ExUnit.Case, async: false
+  alias Polianka.Commands.Queue
   alias Polianka.Edge.Router
   alias Polianka.Edge.SessionTable
 
@@ -574,12 +575,12 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, %{"op" => "rpc", "session" => "h3", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "hello again"}})
     wait_status(rt, "h3", "failed", 300)
     refute_received {:fake, {:send_message, "h3", "hello again"}}
-    assert [%{held: true}] = Polianka.Commands.Queue.snapshot("session:h3")
+    assert [%{held: true}] = Queue.snapshot("session:h3")
     # the next start (Resume) brings the message with it, once
     assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "resume", "node" => "h3"})
     assert_receive {:fake, {:send_message, "h3", "hello again"}}, 1000
     wait_status(rt, "h3", "live", 300)
-    assert [] = Polianka.Commands.Queue.snapshot("session:h3")
+    assert [] = Queue.snapshot("session:h3")
     refute_receive {:fake, {:send_message, "h3", "hello again"}}, 200
   end
 

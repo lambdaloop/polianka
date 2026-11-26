@@ -100,7 +100,8 @@ defmodule PoliankaWeb.ActionsTest do
                                                              %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"], "recommended" => ["m"]}]})])
 
     check(c, Actions.answer_ask(one, "try idea 3", topic: c.topic), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "try idea 3"}}})
-    check(c, Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem_key: "i4"), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
+    r = Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem_key: "i4")
+    check(c, r, "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
 
     # several questions: a bare answer is still refused, with the shape in the message; `answers` goes through
     assert {:error, {:bad_arg, "answers: {a, b: " <> _}} = Actions.answer_ask(two, "Ex", topic: c.topic)
