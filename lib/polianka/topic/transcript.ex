@@ -11,47 +11,54 @@ defmodule Polianka.Topic.Transcript do
   # TS sends summaries in branch order, without ord. Use overlaps as anchors so
   # reconnect tails and pulled history can fill gaps instead of appending duplicates.
   def put(store, store_name, topic, node, entries, since) when is_binary(node) and is_list(entries) do
-    batch =
-      entries
-      |> Enum.filter(fn
-        %{"entry_id" => id} when is_binary(id) -> id != ""
-        _ -> false
-      end)
-      |> Enum.uniq_by(& &1["entry_id"])
-
-    if batch == [] do
-      :ok
-    else
-      # A new child may stream before its first durable event. Accept unknown nodes,
-      # but never overwrite an already-recorded node from a different topic.
-      with {:ok, owner} when owner in [[], [[topic]]] <- owner(store_name, node),
-           {:ok, old} <- cached_rows(store_name, node) do
-          anchor = if since == :start, do: :start, else: get_in(old, [since, "ord"])
-          {updated, _} = merge(batch, old, node, anchor)
-
-          writes =
-            for {id, row} <- updated, old[id] != row do
-              {@kind, "#{node}/#{id}", node, row}
-            end
-
-          result = if writes == [], do: :ok, else: store.entity_put_many(store_name, writes)
-
-          case result do
-            :ok -> remember(node, updated)
-            {:ok, _} -> remember(node, updated)
-            _ -> forget(node)
-          end
-
-          result
-
-      else
-        {:ok, [[_foreign]]} -> :ok
-        error -> error
-      end
+    case batch(entries) do
+      [] -> :ok
+      batch -> put_batch(store, store_name, topic, node, batch, since)
     end
   end
 
   def put(_, _, _, _, _, _), do: :ok
+
+  defp batch(entries) do
+    entries
+    |> Enum.filter(fn
+      %{"entry_id" => id} when is_binary(id) -> id != ""
+      _ -> false
+    end)
+    |> Enum.uniq_by(& &1["entry_id"])
+  end
+
+  # A new child may stream before its first durable event. Accept unknown nodes,
+  # but never overwrite an already-recorded node from a different topic.
+  defp put_batch(store, store_name, topic, node, batch, since) do
+    with {:ok, owner} when owner in [[], [[topic]]] <- owner(store_name, node),
+         {:ok, old} <- cached_rows(store_name, node) do
+      write(store, store_name, node, batch, old, since)
+    else
+      {:ok, [[_foreign]]} -> :ok
+      error -> error
+    end
+  end
+
+  defp write(store, store_name, node, batch, old, since) do
+    anchor = if since == :start, do: :start, else: get_in(old, [since, "ord"])
+    {updated, _} = merge(batch, old, node, anchor)
+
+    writes =
+      for {id, row} <- updated, old[id] != row do
+        {@kind, "#{node}/#{id}", node, row}
+      end
+
+    result = if writes == [], do: :ok, else: store.entity_put_many(store_name, writes)
+
+    case result do
+      :ok -> remember(node, updated)
+      {:ok, _} -> remember(node, updated)
+      _ -> forget(node)
+    end
+
+    result
+  end
 
   # Reconnect snapshots repeat every few seconds per node. Reading all of a node's
   # entries through the single store writer each time stalls the store under a
