@@ -211,7 +211,7 @@ defmodule PoliankaWeb.InboxLive do
       case ev do
         "dismiss" -> {fn iid -> {:dismiss_inbox, [iid, [topic: tid]]} end, "Dismissed."}
         "snooze" -> {fn iid -> {:snooze_inbox, [iid, [topic: tid, hours: hours(p["hours"])]]} end, "Snoozed."}
-        "continue" -> {fn iid -> {:continue_inbox, [iid, [topic: tid, idem: Pages.idem()]]} end, "Sent: resume."}
+        "continue" -> {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
       end
 
     msgs = for iid <- String.split(iids, ",", trim: true), do: run(fun.(iid), ok)
@@ -219,7 +219,7 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   def handle_event("answer", %{"aid" => aid, "option" => o} = p, socket) do
-    msg = run({:answer_ask, [aid, %{"option" => o}, [topic: p["tid"], idem: "needs-answer:#{aid}:#{o}"]]}, "Answered.")
+    msg = run({:answer_ask, [aid, %{"option" => o}, [topic: p["tid"], idem_key: "needs-answer:#{aid}:#{o}"]]}, "Answered.")
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
 
@@ -256,7 +256,7 @@ defmodule PoliankaWeb.InboxLive do
     msgs =
       for it <- rows, a = it["ask"], is_map(a), a["id"] in aids, o = allow_option(a), o != nil do
         sha = if o == "start", do: start_sha(a)
-        run({:answer_ask, [a["id"], %{"option" => o, "sha" => sha}, [topic: it["topic"], idem: "needs-allow:#{a["id"]}:#{o}"]]}, "Allowed.")
+        run({:answer_ask, [a["id"], %{"option" => o, "sha" => sha}, [topic: it["topic"], idem_key: "needs-allow:#{a["id"]}:#{o}"]]}, "Allowed.")
       end
 
     case msgs do

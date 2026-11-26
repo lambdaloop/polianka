@@ -35,9 +35,9 @@ defmodule PoliankaWeb.PagesTest do
 
   defmodule FakeActions do
     defp tell(m), do: send(Application.get_env(:polianka, :pages_test_pid), m)
-    def reject_result(rid, reason, [topic: "t1", idem: _]), do: (tell({:reject, rid, reason}); {:ok, "c1"})
-    def confirm_ledger(eid, [topic: "t1", idem: _]), do: (tell({:confirm, eid}); {:ok, "c2"})
-    def check_watch(wid, [topic: "t1", idem: _]), do: (tell({:check, wid}); {:error, :offline})
+    def reject_result(rid, reason, [topic: "t1", idem_key: _]), do: (tell({:reject, rid, reason}); {:ok, "c1"})
+    def confirm_ledger(eid, [topic: "t1", idem_key: _]), do: (tell({:confirm, eid}); {:ok, "c2"})
+    def check_watch(wid, [topic: "t1", idem_key: _]), do: (tell({:check, wid}); {:error, :offline})
   end
 
   setup_all do

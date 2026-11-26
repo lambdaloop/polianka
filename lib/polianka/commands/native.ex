@@ -9,14 +9,14 @@ defmodule Polianka.Commands.Native do
       # a resume answers with its first start (the edge waits up to 30 s for it)
       {:ok, _} ->
         wait = if frame["op"] == "resume", do: max(timeout, 45_000), else: timeout
-        idem = "topic:" <> id
+        idem_key = "topic:" <> id
         pubsub? = Process.whereis(Polianka.PubSub) != nil
-        if pubsub?, do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> idem)
+        if pubsub?, do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> idem_key)
 
         try do
-          poll(core, idem, System.monotonic_time(:millisecond) + wait)
+          poll(core, idem_key, System.monotonic_time(:millisecond) + wait)
         after
-          if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> idem)
+          if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> idem_key)
         end
 
       other -> {:error, other}
@@ -24,8 +24,8 @@ defmodule Polianka.Commands.Native do
   end
 
   # woken by the `command_result` broadcast of the core; the 200 ms re-read covers a core that does not broadcast
-  defp poll(core, idem, deadline) do
-    case core.command_status(idem) do
+  defp poll(core, idem_key, deadline) do
+    case core.command_status(idem_key) do
       %{"status" => "applied", "result" => r} ->
         {:ok, r}
 
@@ -41,12 +41,12 @@ defmodule Polianka.Commands.Native do
           {:error, "timeout"}
         else
           receive do
-            {:command_result, ^idem, _} -> :ok
+            {:command_result, ^idem_key, _} -> :ok
           after
             200 -> :ok
           end
 
-          poll(core, idem, deadline)
+          poll(core, idem_key, deadline)
         end
     end
   end
