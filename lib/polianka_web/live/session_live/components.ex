@@ -38,15 +38,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     ~H"""
     <%= cond do %>
       <% @kind == "pend" -> %>
-        <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {case g(@e, :state) do
-              :failed -> "not sent"
-              :unconfirmed -> "not confirmed"
-              s when s in [:delivered, :read, :expired] -> Atom.to_string(s)
-              :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · waiting for the agent's tool call to finish")
-              :restarting -> "queued · session restarting"
-              :starting -> "queued · starting up"
-              _ -> "sending…"
-            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed, :expired]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+        <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>

@@ -66,8 +66,9 @@ neither checked nor listed as an exception.
 | `Polianka.Compaction` | none | map (o, task) | OK (new child: `Supervisor.start_child` on hot deploy) |
 | `Polianka.Store` | none | map | OK |
 | `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
-| `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |
-| `Polianka.Commands.Queue` | queued items hold the `:send` closure of one attempt | map, `@vsn 1` | **exception**: entries live seconds; the queue is `:temporary` and `Topic.Server.resume_open` resubmits open commands if it dies. Child `QueueSup` needs a node restart or `Supervisor.start_child` |
+| `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map, Hub `@vsn 3` (step 09c: wakes go through `Commands.Queue`; `code_change(2, ..)` batches the old `pending`/`retrying`/task wakes again via `Watches.Restore.moved/1`, drops `pending`, `retrying`, `tsup`, keeps queued wakes in `wakes`) | OK (tested: `test/upgrade/old_states_test.exs` Hub v2, `test/watches/hub_wake_restart_test.exs`). The old Supervisor's `Tasks` child stays until a node restart, unused |
+| `Polianka.Commands.Queue` | queued items hold the `:send` closure of one attempt | map, `@vsn 2` (step 09c: `held` items, `released`, `done` answer memory; `code_change(1, ..)` adds the keys; tested in `test/upgrade/old_states_test.exs` Queue v1) | **exception**: entries live seconds; the queue is `:temporary` and `Topic.Server.resume_open` resubmits open commands if it dies. Child `QueueSup` needs a node restart or `Supervisor.start_child` |
+| `Polianka.Watches.WakeRows` / Persist kind `:watch_wake` | none (rows are data: `cmd`, `owner`, `items`) | one `wake.<id>.json` row per open wake command under `<data_dir>/watches/<topic>` | OK. New kind is read by `Persist.kinds/0` on load; a row of an old hub does not exist (old wakes live in the Hub state, moved by `code_change`) |
 | `Polianka.Edge.TopicSup` | none | supervisor, `rest_for_one`, `@vsn 1` | OK. `:temporary` under `Edge.Topics`; a restart of its child leaves sessions running |
 | `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io, server}`, `@vsn 1` | OK. `:permanent` under its `TopicSup`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
 | `Polianka.Edge.SessionTable` | none | map `%{db, dirty, index?, ref}`, `@vsn 1` | OK. `:temporary`, started on demand under `Edge.Topics`; owns public ETS `:edge_sessions` |
@@ -77,6 +78,7 @@ neither checked nor listed as an exception.
 | `Polianka.Health.Sampler` | none (state: opts keyword list and `%{name => since_ms}` map) | map | OK. Child added by `Supervisor.start_child` on hot deploy; read-only |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
+| `Polianka.Harness.Jcode.Acks` / `Polianka.Jcode.Ping` | none (pure functions over the Session.Server map; keys `:harness_branch`, `:harness_granted`, `:jcode_seq`, `:daemon_epoch` are added dynamically, `Process.send_after` timers carry plain tuples) | none of their own | OK. No `@vsn` bump: no struct field added; new keys are re-read on the next connect |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
 | `PoliankaWeb.SessionLive.LiveText` | none | map | OK |
 | `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | map (`vsn`, `dirty`) | OK (not run: ETS table and PubSub) |

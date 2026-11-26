@@ -45,6 +45,9 @@ defmodule Polianka.Projection.MessageStatus do
     p = ev["payload"]
 
     case p["state"] do
+      # v2: jcode accepted it (disposition steer / follow_up / turn): still waiting for the injection ack
+      "accepted" -> touch(st, ev, cid(p), {"queued", p["reason"], 10}, p)
+
       s when s in ["queued", "held", "starting", "restarting"] ->
         touch(st, ev, cid(p), {"queued", p["reason"] || if(s == "queued", do: nil, else: s), Map.get(@queued_reasons, s, 10)}, p)
 
@@ -58,17 +61,24 @@ defmodule Polianka.Projection.MessageStatus do
 
   def command_expired(st, ev), do: touch(st, ev, cid(ev["payload"]), {"expired", ev["payload"]["reason"] || "expired", 50}, ev["payload"])
 
+  # `how` says what the host did with the input: "failed", a wait ("held", "starting", "restarting",
+  # "queued" behind a running turn) or taken (prompt, follow_up, steer, no_reply, sent)
   def input_delivered(st, ev) do
     p = ev["payload"]
 
-    if p["how"] == "failed",
-      do: touch(st, ev, cid(p), {"failed", p["reason"], 40}, p),
-      else: touch(st, ev, cid(p), {"delivered", nil, 20}, p)
+    case p["how"] do
+      "failed" -> touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
+      how when how in ["held", "starting", "restarting"] -> touch(st, ev, cid(p), {"queued", how, Map.fetch!(@queued_reasons, how)}, p)
+      "queued" -> touch(st, ev, cid(p), {"queued", nil, 10}, p)
+      _ -> touch(st, ev, cid(p), {"delivered", nil, 20}, p)
+    end
   end
 
+  # input.received is the record of the message, published before its input.delivered: it opens the row
+  # but proves nothing about delivery (the edge's "held"/"queued" follow it)
   def input_received(st, ev) do
     p = ev["payload"]
-    if p["kind"] in [nil, "user"], do: touch(st, ev, cid(p), {"delivered", nil, 20}, p), else: st
+    touch(st, ev, cid(p), {"sending", nil, 0}, p)
   end
 
   def turn_started(st, ev) do

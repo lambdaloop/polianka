@@ -1,20 +1,11 @@
 defmodule PoliankaWeb.LiveToolsTest do
   use ExUnit.Case, async: false
   alias Polianka.EdgeLink.Native
-  alias Polianka.{EventStore, Flags}
-  alias PoliankaWeb.{Fixtures, SessionLive.LiveTools}
+    alias PoliankaWeb.{Fixtures, SessionLive.LiveTools}
 
   setup_all do
     Fixtures.start_core()
     :ok
-  end
-
-  setup do
-    dir = Fixtures.tmp_dir!("pe_livetools")
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    name = :"livetools_store_#{System.unique_integer([:positive])}"
-    {:ok, _} = start_supervised({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
-    {:ok, store: name}
   end
 
   defp tool_done(cid), do: %{"ev" => "tool_done", "call_id" => cid, "name" => "bash", "input" => %{"command" => "ls"}, "output" => "a\nb"}
@@ -39,10 +30,9 @@ defmodule PoliankaWeb.LiveToolsTest do
     refute_receive {:stream, "sx", _}, 50
   end
 
-  test "flag gates the page rows; settle forgets stored calls; unconfirmed marks the row", %{store: store} do
+  test "live rows need a topic; settle forgets stored calls; unconfirmed marks the row" do
     tid = "t_lt_#{System.unique_integer([:positive])}"
-    assert LiveTools.entries("sx", tid, tool_done("c1")) == []
-    :ok = Flags.set(:live_tools, tid, true, store)
+    assert LiveTools.entries("sx", nil, tool_done("c1")) == []
     rows = LiveTools.entries("sx", tid, tool_done("c1"))
     assert [%{"entry_id" => "tc:c1", "ord" => nil}, %{"entry_id" => "tr:c1"}] = rows
     live = LiveTools.track(%{}, rows)

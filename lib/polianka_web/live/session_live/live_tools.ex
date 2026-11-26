@@ -1,20 +1,19 @@
 defmodule PoliankaWeb.SessionLive.LiveTools do
   @moduledoc """
-  Live-first tool rows on the session page (spec 11, I11). A live tool event (`{:stream, nid, ev}`, flag `:live_tools`)
+  Live-first tool rows on the session page (spec 11, I11). A live tool event (`{:stream, nid, ev}`)
   becomes the same transcript row the durable event will produce (`tc:<call_id>`, `tr:<call_id>`): the page stream
   updates that dom id in place, so reconciliation never duplicates. A row whose durable event has not arrived after
   `unconfirmed_ms/0` is re-rendered marked unconfirmed (never dropped).
   """
   alias Polianka.EdgeLink.Native
-  alias Polianka.Flags
 
   @unconfirmed_ms 30_000
 
   def unconfirmed_ms, do: @unconfirmed_ms
 
-  @doc "Page entries for a live tool event, or [] when the flag is off."
+  @doc "Page entries for a live tool event, or [] without a topic."
   def entries(nid, tid, ev) do
-    if is_binary(tid) and Flags.on?(tid, :live_tools) do
+    if is_binary(tid) do
       for e <- Native.live_entries(ev) do
         %{"node" => nid, "entry_id" => e["entry_id"], "ord" => nil, "ts" => e["ts"]}
         |> Map.merge(%{"kind" => e["kind"], "role" => e["role"], "body" => e})

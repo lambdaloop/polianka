@@ -15,8 +15,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   alias Polianka.Access.Judge
   alias Polianka.Access.Policy
   alias Polianka.Boundary.ToolCall
-  alias Polianka.Projection.Db
   alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report, WatchIntent}
+  alias Polianka.Projection.Db
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -1445,7 +1445,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     if what == nil do
       ok([], covered, %{"noop" => true, "covered" => lines})
     else
-      key = {ctx.proj, ctx.session, :erlang.phash2(add)}
+      key = {Polianka.Projection.version(ctx.proj, ctx.topic), ctx.session, :erlang.phash2(add)}
       again = noop_seen?(key)
       root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
 

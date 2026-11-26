@@ -16,6 +16,7 @@ defmodule Polianka.ReplayParityTest do
 
   alias Polianka.Core.ToolHandler
   alias Polianka.{EventStore, Parity, Projection, Topic}
+  alias Polianka.Topic.Server
   alias PoliankaWeb.Fixtures
 
   @moduletag timeout: 300_000
@@ -143,9 +144,28 @@ defmodule Polianka.ReplayParityTest do
       {:ok, _} = Topic.projection_state(Parity.topic_a())
       # terminate writes the checkpoint covering the first half
       stop_topic(Parity.topic_a())
-      ck = EventStore.checkpoint_get(store, Parity.topic_a())
+      ck = EventStore.checkpoint_get(store, Server.ckpt_key(Parity.topic_a()))
       assert match?({seq, _} when is_integer(seq), ck), "stopping the topic wrote no checkpoint"
       append(store, rest)
+      assert_golden("topic_a", topic_dump(Parity.topic_a()))
+    end
+
+    test "Topic.Server upgrades a v1 (map projection) checkpoint and equals a full replay", %{store: store} do
+      pairs = Parity.events(:small) |> Parity.only(Parity.topic_a())
+      {first, rest} = Enum.split(pairs, div(length(pairs), 2))
+      append(store, first)
+      half = stored(store, Parity.topic_a())
+      seq = List.last(half)["seq"]
+      # what a vsn 3 server wrote under the bare topic key
+      old = %{proj: Parity.fold(half), ingest: Polianka.Topic.Ingest.new(), commands: %{}, deleted: false}
+      :ok = EventStore.checkpoint_put(store, Parity.topic_a(), seq, old)
+      append(store, rest)
+      assert_golden("topic_a", topic_dump(Parity.topic_a()))
+      stop_topic(Parity.topic_a())
+      # the next start reads the v2 checkpoint the upgraded server wrote, the v1 row stays for a downgrade
+      assert {^seq, %{proj: _}} = EventStore.checkpoint_get(store, Parity.topic_a())
+      assert {s2, %{v: 2}} = EventStore.checkpoint_get(store, Server.ckpt_key(Parity.topic_a()))
+      assert s2 > seq
       assert_golden("topic_a", topic_dump(Parity.topic_a()))
     end
 
