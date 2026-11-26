@@ -4,7 +4,6 @@
 1	high	Misc.BinToTerm: Unsafe `binary_to_term`	lib/polianka/event_store/reader.ex	Elixir.EventStore
 1	high	XSS.SendResp: XSS in `send_resp`	lib/polianka_web/table_controller.ex	sha
 1	low	CI.System: Command Injection via `System` function	lib/polianka/actions/runner.ex	sh
-1	low	CI.System: Command Injection via `System` function	lib/polianka/adopt/adopt.ex	exe
 1	low	CI.System: Command Injection via `System` function	lib/polianka/sandbox/self_test.ex	exe
 1	low	CI.System: Command Injection via `System` function	lib/polianka_web/uploads/uploads.ex	exe
 1	low	Config.CSWH: Cross-Site Websocket Hijacking	lib/polianka_web/endpoint.ex	-
@@ -41,9 +40,6 @@
 1	low	DOS.StringToAtom: Unsafe `String.to_atom`	lib/polianka_web/live/session_live/notes.ex	k
 1	low	DOS.StringToAtom: Unsafe `String.to_atom`	lib/polianka_web/read/timeline.ex	qid
 1	low	Traversal.FileModule: Directory Traversal in `File.chmod!`	lib/polianka/pi/import.ex	tmp
-1	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka/adopt/adopt.ex	tmp
-1	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka/adopt/lock.ex	path
-1	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka/adopt/lock.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka/egress/listener.ex	sock
 2	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka/session/server.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.chmod`	lib/polianka_web/hub_settings.ex	good_path
@@ -79,8 +75,6 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.ln_s`	lib/polianka/tools/worktree.ex	src
 1	low	Traversal.FileModule: Directory Traversal in `File.ln_s`	lib/polianka/tools/worktree.ex	target
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/actions/runner.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/adopt/lock.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/adopt/ts_topic.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/blobs.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/blobs/derive.ex	Elixir.Path
 2	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/blobs/gc.ex	Elixir.Path
@@ -91,7 +85,6 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/build_slots/pool.ex	dir
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/build_slots/pool.ex	root
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/build_slots/test_cache.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/core/link_listener.ex	dir
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/edge/runtime.ex	root
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/edge/runtime/hosts.ex	dir
 2	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/edge_store/edge_store.ex	Elixir.Path
@@ -107,16 +100,12 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/lifecycle/lifecycle.ex	out_dir
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/pi/import.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/project_roots.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/rollback.ex	Elixir.Path
 2	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/root/dev_repo.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/root/dev_repo.ex	dev
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/root/edge_cmds.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/root/server.ex	dir
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/search/search.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/slow_log.ex	dir
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/spike.ex	home
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/spike.ex	r
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/store.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/subcall/jcode.ex	Elixir.Path
 4	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/tools/files.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/tools/files.ex	dest_dir
@@ -127,7 +116,6 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/worktrees/repo.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka/worktrees/repo.ex	st
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka_web/components/sidebar.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka_web/ext_http/controller.ex	d
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka_web/ext_http/host_store.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka_web/hub_settings.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p!`	lib/polianka_web/live/inbox_live/human.ex	Elixir.Path
@@ -156,7 +144,6 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir`	lib/polianka/tools/worktree.ex	lock
 1	low	Traversal.FileModule: Directory Traversal in `File.open!`	lib/polianka/blobs.ex	src
 1	low	Traversal.FileModule: Directory Traversal in `File.open!`	lib/polianka/blobs.ex	tmp
-1	low	Traversal.FileModule: Directory Traversal in `File.open`	lib/polianka/adopt/lock.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.open`	lib/polianka/blobs/derive.ex	out
 1	low	Traversal.FileModule: Directory Traversal in `File.open`	lib/polianka_web/actions.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.open`	lib/polianka_web/blob_controller.ex	path
@@ -176,13 +163,6 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/actions/server.ex	result_path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/actions/server.ex	run
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/actions/server.ex	st
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/adopt.ex	f
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/adopt.ex	p
-2	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/ts_topic.ex	Elixir.Path
-2	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/ts_topic.ex	p
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/ts_topic.ex	path
-2	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/ts_topic.ex	pid
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/adopt/ts_topic.ex	pid and tid
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/blobs.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/blobs/derive.ex	out
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/blobs/gc.ex	Elixir.Path
@@ -258,9 +238,6 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.rm_rf`	lib/polianka/tools/worktree.ex	w
 1	low	Traversal.FileModule: Directory Traversal in `File.rm_rf`	lib/polianka/worktrees/repo.ex	trash
 3	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/actions/runner.ex	errf
-2	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/adopt/adopt.ex	adopt_file
-1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/adopt/adopt.ex	pidf
-1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/adopt/lock.ex	path
 2	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/blobs.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/blobs.ex	w
 1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka/blobs/derive.ex	out
@@ -300,12 +277,9 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka_web/uploads/uploads.ex	p
 1	low	Traversal.FileModule: Directory Traversal in `File.rm`	lib/polianka_web/uploads/uploads.ex	tmp
 2	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/actions/runner.ex	file
-1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/adopt/adopt.ex	f
-1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/adopt/ts_topic.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/blobs/derive.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/blobs/gc.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/blobs/gc.ex	tmp
-2	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/core/link_listener.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/edge/runtime.ex	new
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/edge/runtime.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/edge_store/edge_store.ex	tmp
@@ -318,8 +292,6 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/root/dev_repo.ex	ex
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/root/dev_repo.ex	f
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/root/edge_cmds.ex	r
-1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/spike.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/spike.ex	path
 3	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/tools/files.ex	abs
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/tools/files.ex	f
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/tools/files.ex	sum_file
@@ -331,7 +303,6 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/worktrees/repo.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka/worktrees/repo.ex	spare
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/components/sidebar.ex	tmp
-3	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/ext_http/controller.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/hub_settings.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/live/inbox_live/human.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/live/topic_live/thread_desc.ex	tmp
@@ -341,9 +312,6 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/uploads/uploads.ex	p
 1	low	Traversal.FileModule: Directory Traversal in `File.write!`	lib/polianka_web/uploads/uploads.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/actions/server.ex	f
-2	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/adopt/adopt.ex	tmp
-1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/adopt/lock.ex	tmp
-1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/adopt/ts_topic.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/blobs/derive.ex	out
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/blobs/derive.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/build_slots/pool.ex	slot

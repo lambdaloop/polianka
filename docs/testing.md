@@ -6,10 +6,10 @@
 | --- | --- |
 | Full suite, default (8 BEAMs with files balanced by measured time, about 75 to 100 s wall) | `MIX_ENV=test mix test` |
 | One BEAM, serial in one process | `POLIANKA_TEST_BEAMS=1 MIX_ENV=test mix test` |
-| One file (a file or directory argument runs one BEAM) | `MIX_ENV=test mix test test/adopt/adopt_test.exs` |
+| One file (a file or directory argument runs one BEAM) | `MIX_ENV=test mix test test/pi/switch_test.exs` |
 | Full run (also `:slow` and `:bench`) | `MIX_ENV=test mix test --include slow --include bench` |
 | Fixed seed (to reproduce a failure) | `MIX_ENV=test mix test --seed 115140` |
-| Stress one or more files | `MIX_ENV=test mix test --repeat-until-failure 10 test/adopt/adopt_test.exs` |
+| Stress one or more files | `MIX_ENV=test mix test --repeat-until-failure 10 test/pi/switch_test.exs` |
 | Timing, serial (distorts parallel timing, use for slow-test hunts) | `MIX_ENV=test mix test --slowest 30` |
 | End-to-end (own pid namespace) | `e2e/run_isolated.sh` |
 

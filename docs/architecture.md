@@ -28,9 +28,9 @@ Polianka.Supervisor (rest_for_one 3/60)
 │ │ ├ EventStore.Watch      5 s probe; /health "wedged"
 │ │ ├ Core.Bus (rest_for_one 10/60): PubSub, ToolHandler, ExportView, Search, Capture
 │ │ ├ EdgeLink.Core         single writer for edge events/commands, dedupe by (edge, seq)
-│ │ ├ Topics DynSup → Topic.Server per topic (projection, commands, ext /ws/ext conn or native routing)
+│ │ ├ Topics DynSup → Topic.Server per topic (projection, commands, native routing)
 │ │ ├ Topic.Warmer          starts topic servers at boot (progress in /health)
-│ │ └ PoliankaWeb.Supervisor → Endpoint (LiveView, /ws/ext, /ws/edge, /api, /blob)
+│ │ └ PoliankaWeb.Supervisor → Endpoint (LiveView, /ws/edge, /api, /blob)
 │ └ Edge.Supervisor (one_for_one 5/60)
 │   ├ Egress.Supervisor     per-session CONNECT proxies (network-off sessions)
 │   ├ Edge.Runtime          sessions registry, roots, per-topic hosts, respec, sweeps

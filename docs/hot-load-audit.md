@@ -52,7 +52,6 @@ neither checked nor listed as an exception.
 | `Polianka.Persist.Latest.Index` | none | map of file to `{writer, owner}` pids | OK (tested: `test/persist/latest_test.exs`) |
 | `Polianka.Persist.Db` | `@vsn 1` | map `%{db, pending, timer, tables}` | OK (new module, no old state; `test/persist/db_test.exs`) |
 | `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
-| `Polianka.Rollback` | none | struct, code_change rebuilds | OK |
 | `Polianka.Root.DevRepo` | none | map | OK (tested) |
 | `Polianka.Root.Server` | `:o` from `Edge.Runtime.ensure_root` is all MFA; `cb/2` accepts funs too | struct `State` vsn 2; v2 clause kept old keys | **fixed**: v2 clause rebuilds struct (tested) |
 | `Polianka.Search` | none | map | OK (not run: search.db) |

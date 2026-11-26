@@ -348,51 +348,12 @@ defmodule PoliankaWeb.TopicLive do
     end
   end
 
-  @stale_after_s 600
-
-  @doc """
-  50 (TS stale.classify/view): the topic head's stale-release chip. A connected root that reports an
-  `ext_release` other than the newest `ext_live` for more than 10 minutes, or an older root that reports
-  no release id (`root_mode` nil), shows "older release". Returns nil or %{kind, tip}.
-  """
-  def stale(row, live, live_at, now \\ DateTime.utc_now())
-  def stale(row, live, live_at, now) when is_binary(live) and live != "" do
-    rel = g(row || %{}, :ext_release)
-    mode = g(row || %{}, :root_mode)
-    since = [g(row, :ext_stale_since) || g(row, :last_hello_at), live_at] |> Enum.map(&ts/1) |> Enum.reject(&is_nil/1) |> Enum.max(DateTime, fn -> nil end)
-
-    cond do
-      g(row, :online) not in [1, true] -> nil
-      mode != nil and (rel == nil or rel == live) -> nil
-      since != nil and DateTime.diff(now, since) <= @stale_after_s -> nil
-      mode == nil -> %{kind: "older", tip: "runs an older ext (no release id), live is #{short(live)}"}
-      true -> %{kind: "stale", tip: "runs #{short(rel)}, live is #{short(live)}"}
-    end
-  end
-
-  def stale(_, _, _, _), do: nil
-
-  defp short(s), do: String.slice(to_string(s), 0, 7)
-
   defp ts(s) when is_binary(s), do: (case DateTime.from_iso8601(s) do {:ok, d, _} -> d; _ -> nil end)
   defp ts(_), do: nil
 
-  @doc "The newest ext_live (and when it changed) the topic server noted in the store meta."
-  def live_ext do
-    store = Polianka.Topic.store()
-    name = Polianka.Topic.store_name()
-    v = fn k -> case store.meta_get(name, k) do {:ok, x} when is_binary(x) -> x; _ -> nil end end
-    {v.("ext_live"), v.("ext_live_at")}
-  rescue
-    _ -> {nil, nil}
-  catch
-    :exit, _ -> {nil, nil}
-  end
-
   defp stale_of(d) do
     t = g(d, :topic)
-    {live, at} = live_ext()
-    stale(t, live, at) || no_root(t, g(d, :sessions) || [])
+    no_root(t, g(d, :sessions) || [])
   end
 
   @doc "B31: an offline topic whose root left long ago with live sessions shows stale with Relaunch (Sidebar.rel_stale/2)."
