@@ -8,10 +8,17 @@ defmodule Polianka.ReadTiming do
   """
   use GenServer
 
-  @vsn 1
+  @vsn 2
   @events [[:polianka, :page_read, :stop], [:polianka, :topic, :rows]]
   @max_samples 2_000
   @flush_ms 600_000
+
+  # vsn 2: struct (vsn 1 was a plain map with the same fields)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:file, :flush_ms, :hid]
+    defstruct [:file, :flush_ms, :hid, samples: %{}]
+  end
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
@@ -38,8 +45,14 @@ defmodule Polianka.ReadTiming do
     :telemetry.attach_many(hid, @events, &__MODULE__.handle_event/4, name)
     flush_ms = opts[:flush_ms] || @flush_ms
     Process.send_after(self(), :tick, flush_ms)
-    {:ok, %{file: Path.join(dir, "read_timing.jsonl"), samples: %{}, flush_ms: flush_ms, hid: hid}}
+    {:ok, %State{file: Path.join(dir, "read_timing.jsonl"), flush_ms: flush_ms, hid: hid}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   @impl true
   def terminate(_, st), do: :telemetry.detach(st.hid)
