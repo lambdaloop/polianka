@@ -250,18 +250,7 @@ defmodule PoliankaWeb.Read.Timeline do
         card(:ask, g(a, :id), g(a, :created_at), a, from.(src))
       end
 
-    grant_cards =
-      Enum.flat_map(grants, fn gr ->
-        gs = to_string(g(gr, :node) || "")
-        if root? or gs == nid do
-          id = g(gr, :policy_id) || g(gr, :grant_id)
-          made = card(:grant, "#{id}-c", g(gr, :created_at), Map.put(gr, :op, "created"), from.(gs))
-          rev = g(gr, :revoked_at) not in [nil, ""] && card(:grant, "#{id}-r", g(gr, :revoked_at), Map.put(gr, :op, "revoked"), from.(gs))
-          if rev, do: [made, rev], else: [made]
-        else
-          []
-        end
-      end)
+    grant_cards = Enum.flat_map(grants, &grant_cards(&1, nid, root?, from))
 
     done_cards =
       for s <- sessions, sid = to_string(g(s, :id)), sid != nid, g(s, :completed_at) not in [nil, ""],
@@ -292,6 +281,19 @@ defmodule PoliankaWeb.Read.Timeline do
     |> Enum.reject(&(&1.ts in [nil, ""]))
     |> Enum.sort_by(&tkey(&1.ts))
     |> collapse_updates()
+  end
+
+  defp grant_cards(gr, nid, root?, from) do
+    gs = to_string(g(gr, :node) || "")
+
+    if root? or gs == nid do
+      id = g(gr, :policy_id) || g(gr, :grant_id)
+      made = card(:grant, "#{id}-c", g(gr, :created_at), Map.put(gr, :op, "created"), from.(gs))
+      rev = g(gr, :revoked_at) not in [nil, ""] && card(:grant, "#{id}-r", g(gr, :revoked_at), Map.put(gr, :op, "revoked"), from.(gs))
+      if rev, do: [made, rev], else: [made]
+    else
+      []
+    end
   end
 
   @doc """

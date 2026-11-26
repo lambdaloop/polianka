@@ -13,6 +13,7 @@ defmodule PoliankaWeb.Read.Jobs do
   `pop/1` read them through `PoliankaWeb.HomeLive.Pages` (bounded, never raises).
   """
   alias PoliankaWeb.HomeLive.Pages
+  import PoliankaWeb.Components.Data, only: [g: 2]
 
   @live ~w(running idle)
   @ended ~w(complete stopped)
@@ -21,7 +22,6 @@ defmodule PoliankaWeb.Read.Jobs do
   @fold_at 12
   @day 86_400
 
-  defp g(m, k), do: Pages.g(m, k)
   defp s(nil), do: ""
   defp s(v), do: to_string(v)
   defp truthy?(v), do: v not in [nil, false, 0, "", "0"]
@@ -54,34 +54,8 @@ defmodule PoliankaWeb.Read.Jobs do
     kind = s(g(w, :last_kind))
     alert = kind in @alert_kinds and state == "armed"
 
-    badge =
-      if alert,
-        do: String.upcase(kind),
-        else:
-          Map.get(
-            %{
-              "armed" => "RUNNING",
-              "done" => "DONE",
-              "failed" => "FAILED",
-              "expired" => "EXPIRED",
-              "removed" => "REMOVED"
-            },
-            state,
-            state
-          )
-
-    word =
-      Map.get(
-        %{
-          "RUNNING" => "running",
-          "DONE" => "done",
-          "FAILED" => "failed",
-          "EXPIRED" => "expired",
-          "REMOVED" => "removed"
-        },
-        badge,
-        badge |> String.downcase() |> String.replace("_", " ")
-      )
+    badge = watch_badge(state, kind, alert)
+    word = watch_word(badge)
 
     ended = unix(g(w, :ended_at)) || unix(g(w, :updated_at)) || 0
     live = state == "armed"
@@ -95,6 +69,14 @@ defmodule PoliankaWeb.Read.Jobs do
       "recent" => live or alert or now - ended < keep_ended_s
     })
   end
+
+  @badges %{"armed" => "RUNNING", "done" => "DONE", "failed" => "FAILED", "expired" => "EXPIRED", "removed" => "REMOVED"}
+  @words %{"RUNNING" => "running", "DONE" => "done", "FAILED" => "failed", "EXPIRED" => "expired", "REMOVED" => "removed"}
+
+  defp watch_badge(_state, kind, true), do: String.upcase(kind)
+  defp watch_badge(state, _kind, false), do: Map.get(@badges, state, state)
+
+  defp watch_word(badge), do: Map.get(@words, badge, badge |> String.downcase() |> String.replace("_", " "))
 
   @doc "Decorated watches sorted like the TS hub: alerting, then armed, then the rest; by eta, then name."
   def watches(ws, keep_ended_s \\ @day, now \\ now_s()) do
@@ -419,7 +401,10 @@ defmodule PoliankaWeb.Read.Jobs do
   """
   def job(row, now \\ now_s())
 
-  def job(%{"badge" => _} = w, now) do
+  def job(%{"badge" => _} = w, now), do: watch_job(w, now)
+  def job(r, now), do: sub_job(r, now)
+
+  defp watch_job(w, now) do
     spec = g(w, :spec) || %{}
     live = w["live"] == true
     kind = s(g(w, :last_kind))
@@ -458,16 +443,9 @@ defmodule PoliankaWeb.Read.Jobs do
     }
   end
 
-  def job(r, now) do
+  defp sub_job(r, now) do
     id = s(g(r, :id))
-
-    kind =
-      cond do
-        r["kind"] == "task" -> "bg"
-        String.starts_with?(id, "swarm:") -> "worker"
-        true -> "agent"
-      end
-
+    kind = sub_kind(r, id)
     live = r["live"] == true
     last_out = g(r, :last_activity_at) || g(r, :started_at)
 
@@ -477,11 +455,7 @@ defmodule PoliankaWeb.Read.Jobs do
         t -> now - t
       end
 
-    line =
-      Enum.find(
-        [g(r, :last_line), g(r, :activity), r["task_line"]],
-        &(s(&1) |> String.trim() != "")
-      )
+    line = Enum.find([g(r, :last_line), g(r, :activity), r["task_line"]], &(s(&1) |> String.trim() != ""))
 
     %{
       "jid" => id,
@@ -506,6 +480,9 @@ defmodule PoliankaWeb.Read.Jobs do
       "row" => r
     }
   end
+
+  defp sub_kind(%{"kind" => "task"}, _id), do: "bg"
+  defp sub_kind(_r, id), do: if(String.starts_with?(id, "swarm:"), do: "worker", else: "agent")
 
   defp num(p) when is_number(p), do: p
   defp num(_), do: nil
@@ -642,32 +619,7 @@ defmodule PoliankaWeb.Read.Jobs do
   def fmt_when("", _now), do: nil
 
   def fmt_when(v, now) do
-    t =
-      cond do
-        is_integer(v) and v > 100_000_000_000 ->
-          div(v, 1000)
-
-        is_integer(v) ->
-          v
-
-        is_float(v) and v > 100_000_000_000 ->
-          round(v / 1000)
-
-        is_float(v) ->
-          round(v)
-
-        is_binary(v) ->
-          unix(v) ||
-            case Integer.parse(v) do
-              {i, ""} -> if i > 100_000_000_000, do: div(i, 1000), else: i
-              _ -> nil
-            end
-
-        true ->
-          nil
-      end
-
-    case t do
+    case epoch_s(v) do
       nil ->
         to_string(v)
 
@@ -681,6 +633,21 @@ defmodule PoliankaWeb.Read.Jobs do
         end
     end
   end
+
+  defp epoch_s(v) when is_integer(v) and v > 100_000_000_000, do: div(v, 1000)
+  defp epoch_s(v) when is_integer(v), do: v
+  defp epoch_s(v) when is_float(v) and v > 100_000_000_000, do: round(v / 1000)
+  defp epoch_s(v) when is_float(v), do: round(v)
+
+  defp epoch_s(v) when is_binary(v) do
+    unix(v) ||
+      case Integer.parse(v) do
+        {i, ""} -> if i > 100_000_000_000, do: div(i, 1000), else: i
+        _ -> nil
+      end
+  end
+
+  defp epoch_s(_), do: nil
 
   @doc "Elapsed seconds as the TS hub shows them."
   def fmt_elapsed(nil), do: ""
