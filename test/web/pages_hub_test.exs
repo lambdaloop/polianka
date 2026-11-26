@@ -131,6 +131,33 @@ defmodule PoliankaWeb.PagesHubTest do
     refute Account.limited?("8.8.8.8")
   end
 
+  @tag :tmp_dir
+  test "settings: configuration rows show the winning layer and saving writes the user file", %{conn: conn, tmp_dir: d} do
+    f = Path.join(d, "user.toml")
+    Application.put_env(:polianka, :config_user_file, f)
+    on_exit(fn -> Application.delete_env(:polianka, :config_user_file); Polianka.Config.reload(project: nil, user: nil) end)
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
+    assert html =~ ~s(id="cfg-ack_clear_ms")
+    refute html =~ ~s(id="cfg-session_stall_ms")
+    assert v |> element("#cfg-ack_clear_ms") |> render() =~ ~s(data-source="default")
+    v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => "4321"})
+    assert File.read!(f) =~ "ack_clear_ms = 4321"
+    assert v |> element("#cfg-ack_clear_ms") |> render() =~ ~s(data-source="user")
+    assert render(v) =~ "4321"
+    assert v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => "x"}) =~ "whole number"
+    v |> element("#cfg-ack_clear_ms form") |> render_submit(%{"key" => "ack_clear_ms", "value" => ""})
+    refute File.read!(f) =~ "ack_clear_ms"
+  end
+
+  test "topic settings: only topic-scoped keys are listed, with their layer", %{conn: conn} do
+    Polianka.Config.put_topic("t1", %{tool_deadline_ms: 77})
+    on_exit(fn -> Polianka.Config.put_topic("t1", %{}) end)
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ ~s(id="cfg-tool_deadline_ms")
+    refute html =~ ~s(id="cfg-ack_clear_ms")
+    assert v |> element("#cfg-tool_deadline_ms") |> render() =~ ~s(data-source="topic")
+  end
+
   test "topic settings: switches, presence, per-topic models, archive", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
     assert html =~ "Alpha" and html =~ "away"

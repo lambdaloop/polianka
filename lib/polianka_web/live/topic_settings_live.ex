@@ -3,7 +3,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.SessionModels
+  alias PoliankaWeb.{ConfigRows, SessionModels}
 
   @switches [{"auto_approve_starts", "Auto-approve session starts"}, {"auto_relaunch", "Relaunch crashed sessions automatically"},
              {"llm_ranking", "Rank the ledger with the LLM"}]
@@ -43,7 +43,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   defp load(s) do
     s = Pages.assign_read(s, :row, :topic_settings_row, [s.assigns.tid], nil)
     s = Pages.assign_read(s, :grants, :table, [s.assigns.tid, "grants"], [])
-    assign(s, models: SessionModels.get(s.assigns.tid), global: SessionModels.get(nil))
+    assign(s, models: SessionModels.get(s.assigns.tid), global: SessionModels.get(nil), config: ConfigRows.rows(s.assigns.tid))
   end
 
   defp settings(nil), do: %{}
@@ -61,6 +61,17 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("toggle", %{"key" => k}, s) do
     on = settings(s.assigns.row)[k] == true
     {:noreply, say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem: Pages.idem()]]), "Saved.")}
+  end
+
+  # a `config.set` event on this topic (blank clears the override): the value then reads from the layer below
+  def handle_event("config", %{"key" => k, "value" => v}, s) do
+    r =
+      with {:ok, val} <- if(String.trim(v) == "", do: {:ok, nil}, else: ConfigRows.parse(k, v)),
+           do: Polianka.Config.set(String.to_existing_atom(k), val, topic: s.assigns.tid, actor: "web")
+
+    {:noreply, say(s, r, "#{k} saved for this topic.")}
+  rescue
+    ArgumentError -> {:noreply, assign(s, :flash_msg, "#{k}: unknown key")}
   end
 
   def handle_event("models", params, s) do
@@ -226,6 +237,17 @@ defmodule PoliankaWeb.TopicSettingsLive do
           </div>
           <button class="btn">Save</button>
         </form>
+      </section>
+
+      <section class="card" id="config"><h2>Settings for this topic</h2>
+        <p class="small muted">Overrides apply to this topic only. The chip names the layer that decides the value now.</p>
+        <div :for={r <- @config} class="small" id={"cfg-#{r.key}"}>
+          <strong>{r.key}</strong> <span class="chip" data-source={r.source}>{r.source}</span>
+          <form :if={r.editable} phx-submit="config"><input type="hidden" name="key" value={r.key}/>
+            <input name="value" value={r.value} aria-label={r.key}/> <button class="btn">Save</button></form>
+          <code :if={!r.editable}>{r.value}</code>
+          <span class="muted">{r.doc}</span>
+        </div>
       </section>
 
       <section class="card" id="archive">

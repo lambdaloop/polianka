@@ -137,6 +137,53 @@ defmodule Polianka.ConfigTest do
     end
   end
 
+  describe "topic layer" do
+    test "scope refusal: a user-only key cannot be overridden for a topic" do
+      assert {:error, msg} = Config.validate_topic("ack_clear_ms", 7)
+      assert msg =~ "not settable"
+      assert {:ok, :tool_deadline_ms} = Config.validate_topic("tool_deadline_ms", 7)
+      assert {:error, _} = Config.validate_topic("tool_deadline_ms", -1)
+      assert {:error, _} = Config.validate_topic("no_such_key", 1)
+    end
+
+    test "topic override beats project and user, only for that topic" do
+      Config.put_topic("tl_a", %{tool_deadline_ms: 42})
+      on_exit(fn -> Config.put_topic("tl_a", %{}) end)
+      assert Config.get(:tool_deadline_ms, topic: "tl_a") == 42
+      assert Config.source(:tool_deadline_ms, topic: "tl_a") == :topic
+      assert Config.get(:tool_deadline_ms, topic: "tl_b") == Config.get(:tool_deadline_ms)
+      refute Config.source(:tool_deadline_ms) == :topic
+      # a key without the topic scope ignores overrides
+      assert Config.get(:ack_clear_ms, topic: "tl_a") == Config.get(:ack_clear_ms)
+      Config.put_topic("tl_a", %{})
+      assert Config.topic_overrides("tl_a") == %{}
+    end
+
+    test "test override still wins over the topic layer" do
+      Config.put_topic("tl_c", %{tool_deadline_ms: 42})
+      on_exit(fn -> Config.put_topic("tl_c", %{}) end)
+      Config.put_test(:tool_deadline_ms, 9)
+      assert Config.get(:tool_deadline_ms, topic: "tl_c") == 9
+    end
+  end
+
+  describe "user file writer" do
+    test "write_user edits one key, keeps comments, removes on nil", %{tmp_dir: d} do
+      f = Path.join(d, "u.toml")
+      File.write!(f, "# mine\nping_every_s = 5\n")
+      Application.put_env(:polianka, :config_user_file, f)
+      on_exit(fn -> Application.delete_env(:polianka, :config_user_file); Config.reload(project: nil, user: nil) end)
+      assert :ok = Config.write_user(:ack_clear_ms, 123)
+      assert File.read!(f) =~ "# mine"
+      assert File.read!(f) =~ "ack_clear_ms = 123"
+      assert Config.get(:ack_clear_ms) == 123
+      assert Config.source(:ack_clear_ms) == :user
+      assert :ok = Config.write_user(:ack_clear_ms, nil)
+      refute File.read!(f) =~ "ack_clear_ms"
+      assert {:error, _} = Config.write_user(:ack_clear_ms, -5)
+    end
+  end
+
   describe "model prices" do
     test "one table prices both the cost meter and the sub-call catalog" do
       assert Polianka.EdgeLink.Native.Cost.price("anthropic", "claude-haiku-5-5") == {0.1, 0.5, 0.01}

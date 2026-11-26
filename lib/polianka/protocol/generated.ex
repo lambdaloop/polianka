@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "ddcc51b6012a655a"
+  def schema_hash, do: "4aaf32258b1e1163"
 
   def events do
     %{
@@ -49,6 +49,7 @@ defmodule Polianka.Protocol.Generated do
         payload: "CommandResultPayload",
         takeaway_required: false
       },
+      "config.set" => %{class: "control", payload: "ConfigSetPayload", takeaway_required: false},
       "control.applied" => %{
         class: "control",
         payload: "ControlAppliedPayload",
@@ -403,6 +404,7 @@ defmodule Polianka.Protocol.Generated do
       "CommandExpiredPayload",
       "CommandResultPayload",
       "CompleteSessionArgs",
+      "ConfigSetPayload",
       "ControlAppliedPayload",
       "ControlUpdateFrame",
       "DecideFrame",

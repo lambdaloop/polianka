@@ -883,6 +883,24 @@
       "required": ["node"],
       "type": "object"
     },
+    "ConfigSetPayload": {
+      "additionalProperties": true,
+      "description": "hub-origin: a per-topic override of one tunable (`Polianka.Config`, layer 'topic'). `key` is a schema key that allows topic scope, `value` its new value (null clears the override). The reducer keeps the validated overrides in the projection (`Projection.config/1`).",
+      "properties": {
+        "actor": {
+          "type": ["string","null"]
+        },
+        "key": {
+          "type": "string"
+        },
+        "topic": {
+          "type": ["string","null"]
+        },
+        "value": {}
+      },
+      "required": ["key"],
+      "type": "object"
+    },
     "ControlAppliedPayload": {
       "additionalProperties": true,
       "properties": {
@@ -4924,6 +4942,11 @@
     "command.result": {
       "class": "control",
       "payload": "CommandResultPayload",
+      "takeaway_required": false
+    },
+    "config.set": {
+      "class": "control",
+      "payload": "ConfigSetPayload",
       "takeaway_required": false
     },
     "control.applied": {

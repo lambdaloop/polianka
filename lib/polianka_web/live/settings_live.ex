@@ -3,7 +3,7 @@ defmodule PoliankaWeb.SettingsLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.{Account, HubSettings, SessionModels}
+  alias PoliankaWeb.{Account, ConfigRows, HubSettings, SessionModels}
 
   @impl true
   def mount(_params, session, socket) do
@@ -16,7 +16,7 @@ defmodule PoliankaWeb.SettingsLive do
     |> Pages.assign_read(:workstations, :workstations, [], [])
     |> Pages.assign_read(:pending, :pairings_pending, [], [])
     |> Pages.assign_read(:about, :about, [], nil)
-    |> assign(flags: Polianka.Flags.all(), logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
+    |> assign(flags: Polianka.Flags.all(), config: ConfigRows.grouped(ConfigRows.rows()), config_errors: Polianka.Config.errors(), logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
               data_saver: ds_mode(HubSettings.get("data_saver:" <> to_string(s.assigns.user), "auto")))
   end
 
@@ -55,6 +55,17 @@ defmodule PoliankaWeb.SettingsLive do
   end
 
   def handle_event("data_saver", _, s), do: {:noreply, s}
+
+  # the user layer file is the writer: a blank value removes the key (back to the layer below)
+  def handle_event("config", %{"key" => k, "value" => v}, s) do
+    r =
+      with {:ok, val} <- if(String.trim(v) == "", do: {:ok, nil}, else: ConfigRows.parse(k, v)),
+           do: Polianka.Config.write_user(String.to_existing_atom(k), val)
+
+    {:noreply, say(s, case r do :ok -> "#{k} saved to the user config."; {:error, m} -> m end)}
+  rescue
+    ArgumentError -> {:noreply, say(s, "#{k}: unknown key")}
+  end
 
   defp ds_mode(true), do: "on"
   defp ds_mode(m) when m in ~w(auto on off), do: m
@@ -124,12 +135,37 @@ defmodule PoliankaWeb.SettingsLive do
       </section>
 
       <.paths_in_use flags={@flags}/>
+      <.config_rows groups={@config} errors={@config_errors}/>
       <section :if={@about} class="card" id="about"><h2>About</h2>
         <div class="small">Version {@about.version} · core.db {kb(@about.db_bytes)} ·
           last backup {if @about.last_backup, do: @about.last_backup.at, else: "never"}</div>
       </section>
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :groups, :list, required: true
+  attr :errors, :map, required: true
+
+  defp config_rows(assigns) do
+    ~H"""
+    <section class="card" id="config"><h2>Configuration</h2>
+      <p class="small muted">Every tunable with its effective value and the layer that decides it
+        (test, topic, project file, user file, app env, default). Saving writes the user file <code>~/.config/polianka/config.toml</code>;
+        a blank value removes the key.</p>
+      <p :for={{layer, msgs} <- @errors} class="small" id={"config-invalid-#{layer}"}>The {layer} file is ignored: {Enum.join(msgs, "; ")}</p>
+      <details :for={{group, rows} <- @groups} id={"config-#{group}"}>
+        <summary>{group} ({length(rows)})</summary>
+        <div :for={r <- rows} class="small" id={"cfg-#{r.key}"}>
+          <strong>{r.key}</strong> <span class="chip" data-source={r.source}>{r.source}</span>
+          <form :if={r.editable} phx-submit="config"><input type="hidden" name="key" value={r.key}/>
+            <input name="value" value={r.value} aria-label={r.key}/> <button class="btn">Save</button></form>
+          <code :if={!r.editable}>{r.value}</code>
+          <span class="muted">{r.doc}</span>
+        </div>
+      </details>
+    </section>
     """
   end
 

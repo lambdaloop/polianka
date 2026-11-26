@@ -21,11 +21,15 @@ defmodule Polianka.Topic.TableSync do
       seq = max(st.seq, ev["seq"] || st.seq)
       commit(st.topic, proj, changes, seq)
       if rem(seq, @full_every) == 0, do: full_parity(st.topic, proj)
+      if ev["type"] == "config.set", do: publish_config(st.topic, proj)
       Projection.clear_overlay(proj)
     else
       st.proj_mod.apply(st.proj, ev)
     end
   end
+
+  @doc "Make the topic's config overrides (`config.set`) visible to `Polianka.Config.get(key, topic: t)`."
+  def publish_config(topic, proj), do: Polianka.Config.put_topic(topic, Projection.config(proj))
 
   @doc "Commit whatever the overlay of `proj` holds (rows written outside a fold: the restore's message-status backfill)."
   def flush(proj, topic) do

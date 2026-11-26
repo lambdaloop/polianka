@@ -62,6 +62,7 @@ defmodule Polianka.Projection do
     "topic.archived" => [{Core2, :topic_archived}],
     "topic.unarchived" => [{Core2, :topic_archived}],
     "topic.renamed" => [{Core2, :topic_renamed}],
+    "config.set" => [{Polianka.Projection.ConfigSet, :config_set}],
     "ledger.appended" => [{Ledger, :ledger_appended}],
     "grant.changed" => [{Ledger, :grant_changed}],
     "proposal.created" => [{Ledger, :proposal_created}],
@@ -131,6 +132,9 @@ defmodule Polianka.Projection do
   end
 
   defp keep_deleted(st, _), do: st
+
+  @doc "The per-topic config overrides a projection holds (`config.set`), `%{key_atom => value}`."
+  defdelegate config(st), to: Polianka.Projection.ConfigSet
 
   def new, do: %{tables: %{}, aux: %{}, errors: []}
 
