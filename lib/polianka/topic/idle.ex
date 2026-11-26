@@ -56,8 +56,8 @@ defmodule Polianka.Topic.Idle do
   defp subscribers?(topic) do
     Process.whereis(Polianka.PubSub) != nil and
       (Registry.lookup(Polianka.PubSub, "topic:" <> topic) != [] or Registry.lookup(Polianka.PubSub, topic) != [])
-  rescue
-    _ -> false
+  catch
+    _, _ -> false
   end
 
   defp session?(topic) do
