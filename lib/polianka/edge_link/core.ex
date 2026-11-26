@@ -378,22 +378,7 @@ defmodule Polianka.EdgeLink.Core do
   def handle_cast(_, st), do: {:noreply, st}
 
   @impl true
-  def handle_info({:cmd_results, rs}, st) do
-    cmds =
-      Enum.reduce(rs, st.cmds, fn p, acc ->
-        id = p["cmd_id"]
-
-        case acc do
-          %{^id => %{"status" => "pending"} = c} ->
-            done = CmdLog.done(c, p)
-            if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> c["id"], {:command_result, c["id"], done})
-            Map.put(acc, c["id"], done)
-          _ -> acc
-        end
-      end)
-
-    {:noreply, %{st | cmds: cmds}}
-  end
+  def handle_info({:cmd_results, rs}, st), do: {:noreply, %{st | cmds: settle(rs, st.cmds)}}
 
   def handle_info({:DOWN, ref, :process, _, _}, st) do
     case Enum.find(st.conns, fn {_, {_, r}} -> r == ref end) do
@@ -406,22 +391,44 @@ defmodule Polianka.EdgeLink.Core do
   def handle_info({:blob_done, sha, ref, r}, st), do: {:noreply, blob_finish(st, sha, ref, r)}
 
   # the local read missed (no file, unreadable, other content): ask the edge over the link
-  def handle_info({:blob_fallback, sha, ref}, st) do
+  def handle_info({:blob_fallback, sha, ref}, st), do: {:noreply, blob_fallback(st, sha, ref)}
+  def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
+
+  def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp settle(rs, cmds) do
+    Enum.reduce(rs, cmds, fn p, acc ->
+      id = p["cmd_id"]
+
+      case acc do
+        %{^id => %{"status" => "pending"} = c} ->
+          done = CmdLog.done(c, p)
+          if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
+          Map.put(acc, id, done)
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp blob_fallback(st, sha, ref) do
     case st.blobs[sha] do
       %{ref: ^ref, edge: edge} ->
         case st.conns[edge] do
           {pid, _} ->
             send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
-            {:noreply, st}
-          nil -> {:noreply, blob_finish(st, sha, ref, {:error, {:offline, edge}})}
+            st
+
+          nil ->
+            blob_finish(st, sha, ref, {:error, {:offline, edge}})
         end
-      _ -> {:noreply, st}
+
+      _ ->
+        st
     end
   end
-  def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
-
-  def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
-  def handle_info(_, st), do: {:noreply, st}
 
   # ---------------------------------------------------------------- internals
 
