@@ -25,7 +25,6 @@ defmodule Polianka.Flags do
     runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
-    # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
     # :command_log on = commands are delivered by Commands.Dispatch with retry (off = today's single attempt)
     command_log: %{default: true, owner_step: "06", remove_by: ~D[2027-02-28]},
     # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
@@ -37,8 +36,7 @@ defmodule Polianka.Flags do
     # :read_tables on = Topic.Server mirrors its projection rows into Topic.Tables (shadow, step 11)
     read_tables: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)
-    ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
-    access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
+    ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

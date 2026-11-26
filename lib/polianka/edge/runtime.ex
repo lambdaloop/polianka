@@ -3189,13 +3189,7 @@ defmodule Polianka.Edge.Runtime do
   defp with_policy(opts, st, s, cwd, prompt? \\ true) do
     o = st.o
 
-    writes =
-      cond do
-        is_map(s["access"]) -> if s["access"]["write"] == false, do: [], else: [cwd]
-        s["role"] in ["manager", "root"] -> []
-        true -> [cwd]
-      end
-    writes = Polianka.Guard.Policy.launch_writes(s, cwd, writes)
+    writes = Polianka.Guard.Policy.launch_writes(s, cwd)
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts
