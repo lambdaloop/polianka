@@ -859,7 +859,7 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
-      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2), resume_after: Map.get(d, :jcode_seq), ping: Acks.v2?(d),
+      owner_token: owner_token(d.home), sandbox: d.sandbox, resume_after: Map.get(d, :jcode_seq), ping: Acks.v2?(d),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
   end
@@ -890,7 +890,7 @@ defmodule Polianka.Session.Server do
         deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
         opts = [socket: Daemon.paths(a.run).api, deadline: deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
-                prev_tools: read_tools(a.home, a.id), harness_v2: a[:harness_v2] == true]
+                prev_tools: read_tools(a.home, a.id)]
         with {:ok, sock, info} <- Conn.handshake(opts),
              :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
@@ -1466,18 +1466,6 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp frame(%{"ev" => "history", "reply_to" => r} = ev, st, d) when r != nil and r == :erlang.map_get(:recover_req, d) do
-    d = requeue_inputs(d, ev["messages"] || [], :history)
-    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
-  end
-  # get_history failed: deliver again
-  # (also a recovery history too big to read: the Conn dropped it). Never the running turn's error:
-  # this clause sits before the working-error one, a resume turn may already be running.
-  defp frame(%{"ev" => e, "reply_to" => r}, st, d) when e in ["error", "frame_dropped"] and r != nil and r == :erlang.map_get(:recover_req, d) do
-    d = requeue_inputs(Map.put(d, :recover_req, nil), [], :no_history)
-    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
-  end
-
   # the reply was too big to read (Conn dropped it): treat a dropped recovery
   # history as an error and forget a dropped foreign-prompt history request
   # an adopted session's first history: resume a last turn that failed under the TS host
@@ -1802,42 +1790,22 @@ defmodule Polianka.Session.Server do
   defp stall_timer(:working), do: [{{:timeout, :stall}, stall_ms(), nil}]
   defp stall_timer(_), do: [{{:timeout, :stall}, :infinity, nil}]
 
-  # ---- R8 / J5 B4: inputs in flight at a restart, deduped against the jcode history
+  # ---- R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its
+  # client_msg_id; one without it gets them again (at least once beats losing her message).
 
-  defp recover_inputs(d) do
-    case Map.get(d, :inflight, []) do
-      [] -> d
-      _ when :erlang.map_get(:harness_branch, d) == :v2 -> requeue_inputs(d, [], :no_history)
-      _ ->
-        # only a recent tail of the stored record: a full get_history can pass the 16 MB frame cap
-        req = %{req: "peek_session", session_id: d.jsid, limit: recover_limit(length(Map.get(d, :inflight, [])))}
-        case (try do Conn.request(d.conn, req) catch :exit, e -> {:error, e} end) do
-          {:ok, id} -> Map.put(d, :recover_req, id)
-          # no history to check: deliver again (at least once beats losing her message)
-          _ -> requeue_inputs(d, [], :no_history)
-        end
-    end
-  end
+  defp recover_inputs(d), do: requeue_inputs(d)
 
-  @doc false
-  defdelegate recover_limit(n), to: Polianka.Harness.Jcode.Legacy
-  @doc false
-  defdelegate missing_inputs(inflight, msgs), to: Polianka.Harness.Jcode.Legacy
-
-  defp requeue_inputs(d, msgs, how) do
+  defp requeue_inputs(d) do
     inflight = Map.get(d, :inflight, [])
-    missing = if how == :no_history, do: inflight, else: missing_inputs(inflight, msgs)
-    marked = Enum.map(missing, fn m when is_map(m) -> Map.put(m, "recovered", true); t -> %{"text" => t, "recovered" => true} end)
+    marked = Enum.map(inflight, fn m when is_map(m) -> Map.put(m, "recovered", true); t -> %{"text" => t, "recovered" => true} end)
     # a resume note queued at connect stays first
     {lead, rest} = Enum.split_while(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
-    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, []) |> Map.put(:recover_req, nil)
+    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, [])
     if inflight != [] do
-      Metrics.event(d.id, :inputs_recovered, %{resent: length(missing), delivered: length(inflight) - length(missing)})
-      # D1/F6: say what was sent again and why (log + stream event), so a double message can be traced
-      sample = Enum.map(missing, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
-      Logger.warning("session #{d.id}: #{length(missing)} of #{length(inflight)} unconfirmed inputs sent again (#{how}): #{inspect(sample)}")
-      fanout(d, %{"ev" => "inputs_recovered", "resent" => length(missing), "delivered" => length(inflight) - length(missing), "how" => to_string(how),
-                  "reason" => if(how == :no_history, do: "history unreadable", else: "not in jcode history"), "texts" => sample})
+      Metrics.event(d.id, :inputs_recovered, %{resent: length(inflight), delivered: 0})
+      sample = Enum.map(inflight, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+      Logger.warning("session #{d.id}: #{length(inflight)} unacknowledged inputs sent again: #{inspect(sample)}")
+      fanout(d, %{"ev" => "inputs_recovered", "resent" => length(inflight), "delivered" => 0, "how" => "unacked", "reason" => "not acknowledged", "texts" => sample})
     else
       d
     end
@@ -2698,7 +2666,7 @@ defmodule Polianka.Session.Server do
   # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
   @doc false
   def call_key(d, cid) do
-    epoch = Acks.epoch(d) || Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
+    epoch = Acks.epoch(d) || Map.get(d, :daemon_epoch) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
 

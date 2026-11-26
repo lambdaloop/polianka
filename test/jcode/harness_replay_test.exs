@@ -8,7 +8,7 @@ defmodule Polianka.Jcode.HarnessReplayTest do
   `var/parity/harness.jsonl`; the test fails on any.
   """
   use ExUnit.Case, async: true
-  alias Polianka.Harness.Jcode.{Acks, Legacy}
+  alias Polianka.Harness.Jcode.Acks
   alias Polianka.Projection
   alias Polianka.Projection.{Db, MessageStatus}
 
@@ -55,33 +55,19 @@ defmodule Polianka.Jcode.HarnessReplayTest do
           got != want or (MapSet.member?(delivered, c) and state_of(legacy, c) != "delivered"),
           do: %{"cmd_id" => c, "legacy" => state_of(legacy, c), "v2" => got, "want" => want}
 
-    # recovery: per session, the unacked commands against a history holding the delivered ones
     by_node = Enum.group_by(received, fn {_, e} -> e["payload"]["node"] end)
-
-    recovery =
-      for {node, cmds} <- by_node do
-        text = fn {c, e} -> %{"text" => e["payload"]["text_excerpt"] || "", "cmd_id" => c} end
-        {done, open} = Enum.split_with(cmds, fn {c, _} -> MapSet.member?(delivered, c) end)
-        history = for x <- done, do: %{"role" => "user", "content" => text.(x)["text"]}
-        inflight = Enum.map(open, text)
-        legacy_missing = Legacy.missing_inputs(inflight, history)
-        %{"node" => node, "open" => length(open), "legacy_would_skip" => length(inflight) - length(legacy_missing),
-          "legacy_resend_not_in_v2" => Enum.reject(legacy_missing, &(&1 in inflight)) |> length()}
-      end
-
-    bad_recovery = Enum.filter(recovery, &(&1["legacy_resend_not_in_v2"] > 0))
+    # recovery: the unacked commands of a session are all sent again with their own ids, a daemon dedupes them
+    open = for {_, cmds} <- by_node, {c, _} <- cmds, not MapSet.member?(delivered, c), do: c
 
     # a crash between accepted and injected: the resend is a duplicate and never a second delivered row
     dup = %{"ev" => "message_accepted", "client_msg_id" => "x", "duplicate" => true}
     assert Acks.result(d, dup) == nil
 
     summary = %{"step" => 19, "replay" => "core.db copy", "commands" => length(received), "delivered_in_history" => MapSet.size(delivered),
-                "sessions" => map_size(by_node), "mismatches" => length(mismatches), "recovery_mismatches" => length(bad_recovery),
-                "legacy_would_skip" => recovery |> Enum.map(& &1["legacy_would_skip"]) |> Enum.sum(), "sample" => Enum.take(mismatches, 5)}
+                "sessions" => map_size(by_node), "mismatches" => length(mismatches), "resent_by_id" => length(open), "sample" => Enum.take(mismatches, 5)}
 
     File.mkdir_p!("var/parity")
     File.write!("var/parity/harness.jsonl", JSON.encode!(summary) <> "\n", [:append])
     assert mismatches == [], inspect(Enum.take(mismatches, 5))
-    assert bad_recovery == []
   end
 end
