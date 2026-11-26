@@ -2,7 +2,7 @@
 Polianka.Actions.Server vsn=2 fields=-
 Polianka.Broker vsn=1 fields=-
 Polianka.BuildSlots.Pool vsn=1 fields=-
-Polianka.Commands.Queue vsn=1 fields=-
+Polianka.Commands.Queue vsn=2 fields=-
 Polianka.Edge.Runtime vsn=6 fields=-
 Polianka.Edge.SessionTable vsn=1 fields=-
 Polianka.Edge.TopicEdge vsn=1 fields=-
@@ -27,5 +27,5 @@ Polianka.Session.Server vsn=6 fields=accept_q,adopted,ask,backoff_ms,bg,bin_chec
 Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=1 fields=-
 Polianka.Topic.Server vsn=3 fields=-
-Polianka.Watches.Hub vsn=2 fields=-
+Polianka.Watches.Hub vsn=3 fields=-
 Polianka.Watches.Watch vsn=2 fields=-
