@@ -15,6 +15,7 @@ defmodule Polianka.Root.Server.Infos do
     do: {:noreply, Outbox.deliver_async(st, {:late, sid}, sid, text, "follow_up")}
 
   def handle(:flush, st), do: on_flush(st)
+  def handle({:stale_ctx, ctx}, st), do: {:noreply, Sweeps.stale_decide(st, ctx)}
   def handle(:sweep, st), do: {:noreply, Timed.call(:sweep, fn -> Sweeps.sweep(st) end)}
   def handle({ref, res}, st) when is_reference(ref) and is_map_key(st.tasks, ref), do: on_task_done(ref, res, st)
   def handle({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref), do: on_task_down(ref, reason, st)
