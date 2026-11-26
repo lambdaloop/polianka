@@ -4,6 +4,8 @@ defmodule Polianka.Edge.RuntimeTest do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.Edge.Tick
+  alias Polianka.Edge.TopicEdge
 
   defmodule FakeSession do
     @moduledoc false
@@ -2438,7 +2440,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:fake, {:send_message, "s1", "hi"}}
       refute_receive {:fake, {:send_message, "s1", "hi"}}, 100
       # the topic's edge was started by the first routed command
-      assert Polianka.Edge.TopicEdge.whereis("t1") != nil
+      assert TopicEdge.whereis("t1") != nil
     end
 
     test "C6 a message to a gone session reaches nothing and the runtime stays up", c do
@@ -2487,11 +2489,53 @@ defmodule Polianka.Edge.RuntimeTest do
       assert p99 < 200_000, "p99 #{p99} us"
     end
 
+    test "isolation: topic A's edge blocked for 10 s does not delay topic B's commands", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("ia", %{"topic" => "ta"}))
+      Runtime.handle(rt, spawn_cmd("ib", %{"topic" => "tb"}))
+      assert_receive {:start, _}
+      assert_receive {:start, _}
+      blocker = Task.async(fn -> TopicEdge.run("ta", fn -> Process.sleep(10_000) end, 15_000) end)
+      Process.sleep(50)
+      send_b = %{"op" => "rpc", "session" => "ib", "topic" => "tb", "rpc" => %{"type" => "prompt", "message" => "hi b"}}
+      {us, r} = :timer.tc(fn -> Runtime.handle(rt, send_b) end)
+      assert %{"accepted" => true} = r
+      assert us < 200_000, "B waited #{us} us"
+      assert_receive {:fake, {:send_message, "ib", "hi b"}}, 200
+      Task.shutdown(blocker, :brutal_kill)
+    end
+
+    @tag :bench
+    test "load: 30 sessions in 6 topics, 5 commands each, concurrent, p99 under 200 ms", c do
+      {_, rt} = start(c)
+      sids = for t <- 1..6, n <- 1..5, do: {"ld#{t}-#{n}", "lt#{t}"}
+      for {sid, topic} <- sids, do: Runtime.handle(rt, spawn_cmd(sid, %{"topic" => topic}))
+
+      us =
+        sids
+        |> Task.async_stream(
+          fn {sid, topic} ->
+            for k <- 1..5 do
+              cmd = %{"op" => "set_autonomy", "session" => sid, "topic" => topic, "args" => %{"node" => sid, "level" => if(rem(k, 2) == 0, do: "ask", else: "auto")}}
+              elem(:timer.tc(fn -> Runtime.handle(rt, cmd) end), 0)
+            end
+          end,
+          max_concurrency: 30,
+          timeout: 30_000
+        )
+        |> Enum.flat_map(fn {:ok, l} -> l end)
+
+      assert length(us) == 150
+      p99 = us |> Enum.sort() |> Enum.at(148)
+      IO.puts("bench runtime load: p99 #{div(p99, 1000)} ms over #{length(us)} commands")
+      assert p99 < 200_000, "p99 #{p99} us"
+    end
+
     test "the tick process sends its message to the target and stops with it" do
-      {:ok, t} = Polianka.Edge.Tick.Server.start(self(), :hello, 10)
+      {:ok, t} = Tick.Server.start(self(), :hello, 10)
       assert_receive :hello, 500
       assert_receive :hello, 500
-      assert :ignore = Polianka.Edge.Tick.Server.start(self(), :never, 0)
+      assert :ignore = Tick.Server.start(self(), :never, 0)
       Process.unlink(t)
       assert Process.alive?(t)
     end
