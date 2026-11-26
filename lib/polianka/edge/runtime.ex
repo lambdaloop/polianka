@@ -48,6 +48,7 @@ defmodule Polianka.Edge.Runtime do
   @vsn 6
 
   alias Polianka.Edge.Runtime.TmpCleanup
+  alias Polianka.Edge.Runtime.Restarts
 
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Router
@@ -439,7 +440,7 @@ defmodule Polianka.Edge.Runtime do
     # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: Roots.attached(st, s)
-    st = if s && attrs["status"] == "live", do: Sessions.flush_pending_rpc(st, s), else: st
+    st = if s && attrs["status"] == "live", do: Restarts.flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
     # H8: messages held while it was starting must not stay "starting up" forever: they show not sent (Resend)
     st =
@@ -478,20 +479,20 @@ defmodule Polianka.Edge.Runtime do
   defp do_info_2_2({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && Roots.ensure_root(st, &1)))}
 
-  defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Sessions.access_restart(st, sid)}
+  defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Restarts.access_restart(st, sid)}
   defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, Sessions.boundary_hit(st, sid)}
   defp do_info_2_2({:access_restart_idle, sid}, st), do: {:noreply, Sessions.idle_fallback(st, sid)}
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
-  defp do_info_2_2({:access_restart, sid, deadline}, st), do: {:noreply, Sessions.access_restart(st, sid, deadline)}
+  defp do_info_2_2({:access_restart, sid, deadline}, st), do: {:noreply, Restarts.access_restart(st, sid, deadline)}
   defp do_info_2_2({:finalize_complete, sid}, st), do: {:noreply, Sessions.finalize_pending(st, sid)}
   defp do_info_2_2({:stop_done, sid}, st), do: {:noreply, Sessions.stop_done(st, sid)}
-  defp do_info_2_2({:root_handler, kind, ask, ans}, st), do: {:noreply, Sessions.apply_root_handler(st, kind, ask, ans)}
+  defp do_info_2_2({:root_handler, kind, ask, ans}, st), do: {:noreply, Restarts.apply_root_handler(st, kind, ask, ans)}
 
   defp do_info_2_2(:root_watch, st) do
     Roots.arm_root_watch(st.o)
     st = Cmd.timed("tick root_watch", "timer", fn -> Roots.root_watch(st) end)
-    st = Cmd.timed("tick rehome_shared", "timer", fn -> Sessions.rehome_shared(st) end)
-    st = Cmd.timed("tick respec_live", "timer", fn -> Sessions.respec_live(st) end)
+    st = Cmd.timed("tick rehome_shared", "timer", fn -> Restarts.rehome_shared(st) end)
+    st = Cmd.timed("tick respec_live", "timer", fn -> Restarts.respec_live(st) end)
     st = Cmd.timed("tick builds_watch", "timer", fn -> Stale.builds_watch(st) end)
     st = rearm_stale(st)
     {:noreply, mirror_base(st)}
@@ -513,7 +514,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_info_3(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   defp do_info_3({:root_looks, looks}, st), do: {:noreply, Roots.apply_root_looks(st, looks)}
-  defp do_info_3({:rehome_looks, looks}, st), do: {:noreply, Sessions.apply_rehome_looks(st, looks)}
+  defp do_info_3({:rehome_looks, looks}, st), do: {:noreply, Restarts.apply_rehome_looks(st, looks)}
 
   # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
   defp do_info_3({:builds_looks, snap}, st) do
@@ -1009,7 +1010,7 @@ defmodule Polianka.Edge.Runtime do
   defdelegate root_after_turn(a0, a1, a2), to: Polianka.Edge.Runtime.Roots
   defdelegate root_extra(a0, a1, a2, a3, a4), to: Polianka.Edge.Runtime.Roots
   defdelegate routing_children(a0, a1), to: Polianka.Edge.Runtime.Answers
-  defdelegate shared_run?(a0, a1), to: Polianka.Edge.Runtime.Sessions
+  defdelegate shared_run?(a0, a1), to: Polianka.Edge.Runtime.Restarts
   defdelegate studio_checkpoint(a0), to: Polianka.Edge.Runtime.Sessions
   defdelegate studio_checkpoint(a0, a1), to: Polianka.Edge.Runtime.Sessions
   defdelegate studio_opened(a0, a1), to: Polianka.Edge.Runtime.Sessions

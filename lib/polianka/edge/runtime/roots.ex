@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Review.Reviewer
+  alias Polianka.Edge.Runtime.Restarts
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Router
@@ -26,7 +27,6 @@ defmodule Polianka.Edge.Runtime.Roots do
   alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.JobsFeed
-  alias Polianka.Edge.Runtime.Sessions
   alias Polianka.Edge.Runtime.Stale
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   @call_ms 5_000
@@ -200,7 +200,7 @@ defmodule Polianka.Edge.Runtime.Roots do
                       send: {Polianka.Edge.Runtime.Roots, :root_nudge, [m]}},
              # G45/C28: reviewer sessions settle through the runtime
              after_turn: {Polianka.Edge.Runtime.Roots, :root_after_turn, [me]}]
-      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: Sessions.root_handler(me),
+      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: Restarts.root_handler(me),
               emit: {Polianka.Edge.Runtime.Roots, :root_emit, []},
               extra: {Polianka.Edge.Runtime.Roots, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
       start.(opts)
@@ -282,18 +282,18 @@ defmodule Polianka.Edge.Runtime.Roots do
     end
   end
 
-  # a continuation job (io_then/6): its result goes to Sessions.io_cont/3; a late one (past the deadline) is dropped
+  # a continuation job (io_then/6): its result goes to Restarts.io_cont/3; a late one (past the deadline) is dropped
   def io_finished(st, {:cont, _} = key, nil, _res) do
     Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
     st
   end
 
-  def io_finished(st, {:cont, _}, e, res), do: Sessions.io_cont(st, e.ctx, res)
+  def io_finished(st, {:cont, _}, e, res), do: Restarts.io_cont(st, e.ctx, res)
 
   def io_finished(st, _key, _e, _res), do: st
 
   @doc """
-  Runs `fun` off the runtime (flag `:runtime_async_io`, inline when off) and then `Sessions.io_cont(st, ctx, result)`
+  Runs `fun` off the runtime (flag `:runtime_async_io`, inline when off) and then `Restarts.io_cont(st, ctx, result)`
   on the runtime. One job per `key`: a second one while it runs is dropped (its continuation is already coming).
   """
   def io_then(st, topic, key, fun, ms, ctx) do
@@ -302,7 +302,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     case Slow.run_io(st, {:cont, key}, fun, ms, async: async, ctx: ctx) do
       {:started, st} -> st
       {:busy, st} -> st
-      {:inline, res} -> Sessions.io_cont(st, ctx, res)
+      {:inline, res} -> Restarts.io_cont(st, ctx, res)
     end
   end
 
