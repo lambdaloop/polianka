@@ -68,6 +68,26 @@ defmodule Polianka.Topic.WarmerTest do
     assert %{done: 2, total: 2} = Warmer.state()
   end
 
+  test "recent_topics lists only topics written inside the warm window" do
+    dir = Path.join(System.tmp_dir!(), "pe_warm_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    store = :warm_window_store
+    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    old_cfg = Application.get_env(:polianka, Polianka.Topic)
+    Application.put_env(:polianka, Polianka.Topic, Keyword.merge(old_cfg || [], store_name: store))
+    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, old_cfg) end)
+
+    ev = fn t, at ->
+      %{"id" => "w#{t}", "node" => "n1", "type" => "post.created", "class" => "behavior", "origin" => "hub", "ts" => at,
+        "received_at" => at, "payload" => %{"id" => "p", "node" => "n1", "takeaway" => "x", "text" => "x"}}
+    end
+
+    fresh = DateTime.utc_now() |> DateTime.to_iso8601()
+    {:ok, _} = Polianka.EventStore.append(store, "t_fresh", [ev.("t_fresh", fresh)])
+    {:ok, _} = Polianka.EventStore.append(store, "t_stale", [ev.("t_stale", "2026-01-01T00:00:00Z")])
+    assert Warmer.recent_topics() == ["t_fresh"]
+  end
+
   test "demand counter is zero when no start is in flight" do
     assert Polianka.Topic.demand() == 0
   end

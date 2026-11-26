@@ -120,6 +120,7 @@ defmodule Polianka.Config.Schema do
     key(:parity_ms, :ms, 10_000, :intervals, [:global, :test], "command log parity tick"),
     key(:topic_idle_tick_ms, :ms, 5_000, :intervals, [:global, :test], "topic cell idle check tick"),
     key(:hibernate_after_ms, :ms, 60_000, :intervals, [:global, :test], "idle time before a topic or session server hibernates"),
+    key(:warm_recent_ms, :ms, 86_400_000, :intervals, [:global, :test], "boot warmer only warms topics written within this window"),
     key(:topic_idle_stop_ms, :ms, 1_800_000, :intervals, [:global, :test], "idle time before a holderless topic stops (flag topic_idle_stop)"),
     key(:parity_dir, :path, "var/parity", :paths, [:global, :test], "command log parity directory"),
     key(:native_command_sender, :module, nil, :seams, [:test], "native command sender"),
