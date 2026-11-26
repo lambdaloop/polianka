@@ -36,16 +36,8 @@ defmodule Polianka.Root.Server.EventFold do
         now
       )
       when is_list(w) do
-    ids =
-      Enum.flat_map(w, fn
-        t when is_binary(t) -> [t]
-        %{"id" => t} when is_binary(t) -> [t]
-        %{"session" => t} when is_binary(t) -> [t]
-        _ -> []
-      end)
-
     sid = p.node || x["node"]
-    if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
+    if is_binary(sid), do: Obligations.declare_waiting(obl, sid, waiting_ids(w), now), else: obl
   end
 
   def obl_event(%Polianka.Boundary.Event{type: t, payload: p, extra: x}, obl, _root, _now)
@@ -55,6 +47,15 @@ defmodule Polianka.Root.Server.EventFold do
   end
 
   def obl_event(_, obl, _root, _now), do: obl
+
+  defp waiting_ids(w) do
+    Enum.flat_map(w, fn
+      t when is_binary(t) -> [t]
+      %{"id" => t} when is_binary(t) -> [t]
+      %{"session" => t} when is_binary(t) -> [t]
+      _ -> []
+    end)
+  end
 
   @doc false
   # R8: committed ledger.appended events become ledger lines (fed to the manager prompt card)

@@ -41,16 +41,7 @@ defmodule Polianka.EventStore.Watch do
   @impl true
   def handle_info(:probe, st) do
     Process.send_after(self(), :probe, st.every)
-    parent = self()
-
-    # The probe runs in its own process so a hung store never blocks this one.
-    spawn(fn ->
-      t0 = System.monotonic_time(:millisecond)
-      # probes the writer itself (reads go to the read pool)
-      r = Polianka.EventStore.call(st.store, {:q, "SELECT 1", []}, st.timeout)
-      send(parent, {:probed, r, System.monotonic_time(:millisecond) - t0})
-    end)
-
+    spawn_probe(st)
     {:noreply, st}
   end
 
@@ -68,7 +59,29 @@ defmodule Polianka.EventStore.Watch do
     {:noreply, %{st | misses: 0, wedged: false}}
   end
 
-  def handle_info({:probed, err, ms}, st) do
+  def handle_info({:probed, err, ms}, st), do: {:noreply, record_miss(st, err, ms)}
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  # The probe runs in its own process so a hung store never blocks this one.
+  defp spawn_probe(st) do
+    parent = self()
+
+    spawn(fn ->
+      t0 = System.monotonic_time(:millisecond)
+      # probes the writer itself (reads go to the read pool)
+      r = Polianka.EventStore.call(st.store, {:q, "SELECT 1", []}, st.timeout)
+      send(parent, {:probed, r, System.monotonic_time(:millisecond) - t0})
+    end)
+  end
+
+  defp record_miss(st, err, ms) do
     misses = st.misses + 1
     wedged = misses >= 2
     writer = writer_info(st.store)
@@ -78,16 +91,8 @@ defmodule Polianka.EventStore.Watch do
 
     prev = state()
     publish(%{wedged: wedged, misses: misses, latency_ms: ms, last_ok_at: prev.last_ok_at, writer: writer})
-    {:noreply, %{st | misses: misses, wedged: wedged}}
+    %{st | misses: misses, wedged: wedged}
   end
-
-  def handle_info(_, st), do: {:noreply, st}
-
-  @impl true
-  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
-
-  defp migrate(%State{} = st), do: st
-  defp migrate(st) when is_map(st), do: struct(State, st)
 
   defp publish(m), do: :persistent_term.put(@key, m)
 
