@@ -71,7 +71,8 @@ defmodule Polianka.Jcode.Effort do
 
   @doc """
   The wire effort for a model whose caller named none: its family's planned level (config `effort_defaults`),
-  never low. Bedrock, the sidecar and hosted search call this instead of defaulting to low.
+  never low. The jcode sub-call runner (`Polianka.Subcall.Jcode`) sets it as the run's reasoning effort, in place of
+  jcode's own default.
   """
   def default(model), do: model |> planned() |> wire()
 
