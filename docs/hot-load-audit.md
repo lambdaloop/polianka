@@ -30,7 +30,8 @@ neither checked nor listed as an exception.
 | `Polianka.BuildSlots.TestCache` | none | `State` struct (`table`), `@vsn 1`, code_change from the plain `%{}` | OK (named dets, not run; code_change tested) |
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
-| `Polianka.Topic.Tables` | none | `State` struct (`meta`), `@vsn 1`, code_change from the `nil` state (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS, code_change tested). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
+| `Polianka.Topic.Tables` | none | `State` struct (`meta`, `heir` monitor ref), `@vsn 3`, `code_change` (vsn 1 was `nil`, vsn 2 `%{heir: ref}`; owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS, tested). The tables have an heir, `Polianka.Topic.Tables.Heir` (child before it; state `nil`, no funs, holds tables only): an owner crash hands them to the heir and the restarted owner takes them back, topic servers keep their rows (`Tables.watch/0` monitors the heir, `Tables.intact?/1` decides restore). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts the heir and then it once with `Supervisor.start_child`; `code_change` names the heir on the existing tables |
+| `Polianka.Topic.Tables.Heir` | none | `nil` | OK (no state; `init/1` is trivial) |
 | `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
 | `Polianka.Edge.Runtime` | no process any more (step 10): a facade over `Edge.Node`; `handler/0` is `&handle/1` external. Note `handler(server)` for a non-default server returns a closure (tests only) | none | OK |

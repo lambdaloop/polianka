@@ -49,6 +49,8 @@ defmodule Polianka.Core.Supervisor do
       {Polianka.Core.Bus, [export_view(), search(), capture()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.Core.Indexes,
+      # the heir holds the topic tables while their owner restarts, so it comes first
+      Polianka.Topic.Tables.Heir,
       Polianka.Topic.Tables,
       if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core)
     ]
