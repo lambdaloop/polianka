@@ -99,30 +99,28 @@ defmodule Polianka.Root.PromptsRt do
         true -> PromptKinds.default_child_role!(mode)
       end
 
+    PromptCompose.compose!(lib, compose_input(st, sid, s, {root?, mode, role}, opts))
+  end
+
+  defp compose_input(st, sid, s, {root?, mode, role}, opts) do
     repo = st["repo"]
     read_task = opts[:read_task] || fn p -> Map.get(st["tasks"] || %{}, Path.relative_to(p, repo)) end
     task = if s && s["scratch_dir"], do: read_task.(Path.join([repo, s["scratch_dir"], "task.md"]))
     t = st["topic"]
     settings = t["settings"] || %{}
 
-    parent_name =
-      if s && s["parent"] && s["parent"] != st["root_sid"],
-        do: node_name(st, s["parent"]),
-        else: t["name"]
+    parent_name = parent_name(st, s, t)
 
     access =
       if s,
         do: Access.effective_prompt_line(s["effective"], Access.access_line(s["access"] || Access.template_for(mode, role))),
         else: nil
 
-    paths =
-      %{repo: repo}
-      |> then(&if(s && s["scratch_dir"], do: Map.put(&1, :session_dir, Path.join(repo, s["scratch_dir"])), else: &1))
-      |> then(&if(s && s["cwd"] not in [nil, ""], do: Map.put(&1, :cwd, s["cwd"]), else: &1))
+    paths = session_paths(repo, s)
 
     pf = settings["plan_fyi"]
 
-    PromptCompose.compose!(lib, %{
+    %{
       mode: mode, role: role, is_root: root?, depth: if(root?, do: 0, else: to_num((s && s["depth"]) || 1)),
       max_depth: to_num(settings["max_depth"] || 3),
       topic: %{name: t["name"], title: t["title"], dir: st["dir_key"]},
@@ -141,7 +139,19 @@ defmodule Polianka.Root.PromptsRt do
       ext_version: st["ext_version"] || "0.1.0",
       run: run_of(st, sid, s),
       now: st["now"]
-    })
+    }
+  end
+
+  defp parent_name(st, s, t) do
+    if s && s["parent"] && s["parent"] != st["root_sid"],
+      do: node_name(st, s["parent"]),
+      else: t["name"]
+  end
+
+  defp session_paths(repo, s) do
+    %{repo: repo}
+    |> then(&if(s && s["scratch_dir"], do: Map.put(&1, :session_dir, Path.join(repo, s["scratch_dir"])), else: &1))
+    |> then(&if(s && s["cwd"] not in [nil, ""], do: Map.put(&1, :cwd, s["cwd"]), else: &1))
   end
 
   defp run_of(st, sid, s) do
