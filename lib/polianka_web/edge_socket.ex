@@ -80,28 +80,27 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
 
   defp frame("hello", f, %{edge: nil} = st) do
     edge = f["edge"]
+
     cond do
       f["proto"] not in PoliankaWeb.EdgeSocket.versions() ->
         Logger.warning("edge #{inspect(edge)}: proto #{inspect(f["proto"])} refused")
         close(4003, "proto_unsupported: edge #{String.slice(inspect(f["proto"]), 0, 40)}, core accepts #{Enum.join(PoliankaWeb.EdgeSocket.versions(), ",")}", st)
+
       not is_binary(edge) or HostAuth.check(f["token"], edge) == :error ->
         Logger.warning("edge auth failure for #{inspect(edge)}")
         close(4002, "auth", st)
+
       true ->
-        case Core.register(edge, self(), st.core, Map.take(f, ["host_id", "blob_dir"])) do
-          {:ok, %{ack: a, policy: p, cmds: cmds}} ->
-            Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
-            {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p, "proto" => f["proto"]}) | Enum.map(cmds, &txt/1)],
-             Map.merge(st, %{edge: edge, proto: f["proto"]})}
-          _ -> close(1011, "core_unavailable", st)
-        end
+        register(edge, f, st)
     end
   end
 
   defp frame(_, _, %{edge: nil} = st), do: close(4000, "hello_required", st)
-  defp frame("ping", _, st), do: {:push, txt(%{"t" => "pong"}), st}
+  defp frame(t, f, st), do: live(t, f, st)
 
-  defp frame("evs", %{"items" => items}, st) when is_list(items) do
+  defp live("ping", _, st), do: {:push, txt(%{"t" => "pong"}), st}
+
+  defp live("evs", %{"items" => items}, st) when is_list(items) do
     # The writer commits the batch in its own time and pushes the ack here; this loop stays free
     # for tool_req / tool_res / ping frames instead of queueing them behind a slow commit.
     Core.events_async(st.edge, items, self(), st.core)
@@ -109,29 +108,42 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   end
 
   # live coalesced text delta of an Elixir-hosted session (never stored)
-  defp frame("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st) when is_binary(sid) and is_binary(topic) and is_map(ev) do
+  defp live("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st) when is_binary(sid) and is_binary(topic) and is_map(ev) do
     Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)
     {:ok, st}
   end
 
-  defp frame("check", f, st) do
+  defp live("check", f, st) do
     case Core.check(st.edge, f, st.core) do
       %{} = r -> {:push, txt(r), st}
       _ -> {:ok, st}
     end
   end
 
-  defp frame("tool_req", %{"req_id" => id} = f, st) when is_binary(id) do
+  defp live("tool_req", %{"req_id" => id} = f, st) when is_binary(id) do
     Core.tool_req(st.edge, f, self(), Map.get(st.opts, :tool_opts, []))
     {:ok, st}
   end
 
-  defp frame("blob", f, st) do
+  defp live("blob", f, st) do
     Core.blob_reply(st.edge, f, st.core)
     {:ok, st}
   end
 
-  defp frame(_, _, st), do: close(4000, "bad_frame", st)
+  defp live(_, _, st), do: close(4000, "bad_frame", st)
+
+  defp register(edge, f, st) do
+    case Core.register(edge, self(), st.core, Map.take(f, ["host_id", "blob_dir"])) do
+      {:ok, %{ack: a, policy: p, cmds: cmds}} ->
+        Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
+
+        {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p, "proto" => f["proto"]}) | Enum.map(cmds, &txt/1)],
+         Map.merge(st, %{edge: edge, proto: f["proto"]})}
+
+      _ ->
+        close(1011, "core_unavailable", st)
+    end
+  end
 
   @impl WebSock
   def handle_info({:edge_push, f}, st), do: {:push, txt(f), st}

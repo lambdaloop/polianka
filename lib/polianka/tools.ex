@@ -54,6 +54,7 @@ defmodule Polianka.Tools do
   @default_budget 10_000
 
   # built on core (Polianka.Tools.Hub), answered synchronously
+  @sync_or_queue ~w(hub_send contact_parent hub_access_request hub_propose_roots hub_request_topic_access)
   @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie hub_access)
   # core refuses these (edge-only) and this edge has no route for them unless a clause above
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
@@ -107,7 +108,11 @@ defmodule Polianka.Tools do
   # the stored events and every old reader stay as they are. A claim with no evidence becomes a
   # note, and the reply says so.
   @doc false
-  def canonical("hub_note", args) do
+  def canonical("hub_note", args), do: note_args(args)
+  def canonical("hub_claim", args), do: claim_args(args)
+  def canonical(name, args), do: {:ok, name, args, nil}
+
+  defp note_args(args) do
     t = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
 
     cond do
@@ -117,7 +122,7 @@ defmodule Polianka.Tools do
     end
   end
 
-  def canonical("hub_claim", args) do
+  defp claim_args(args) do
     text = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
     media = List.wrap(args["media"]) ++ List.wrap(args["attachments"])
     tables = List.wrap(args["tables"]) ++ List.wrap(args["table"])
@@ -139,19 +144,19 @@ defmodule Polianka.Tools do
         {:ok, "hub_post", a, "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim."}
 
       true ->
-        ru = args["ruled_out"] == true
-        a =
-          %{"claim" => text, "attachments" => media, "title" => text}
-          |> Map.merge(Map.take(args, ~w(summary method limitations tables markdown metrics label confidence)))
-          |> then(&if(is_binary(revises) and revises != "", do: Map.merge(&1, %{"claim_id" => revises, "version_kind" => args["change"] || "revised", "reason" => reason}), else: &1))
-          |> then(&if(ru, do: Map.merge(&1, %{"state" => "ruled_out", "reason" => if(reason == "", do: String.slice(text, 0, 160), else: reason)}), else: &1))
-          |> then(&if(is_list(args["refs"]) and args["refs"] != [], do: Map.put(&1, "evidence", Enum.map(args["refs"], fn r -> %{"type" => "result", "ref" => to_string(r)} end)), else: &1))
-
-        {:ok, "hub_result", a, nil}
+        {:ok, "hub_result", claim_result_args(args, text, media, revises, reason), nil}
     end
   end
 
-  def canonical(name, args), do: {:ok, name, args, nil}
+  defp claim_result_args(args, text, media, revises, reason) do
+    ru = args["ruled_out"] == true
+
+    %{"claim" => text, "attachments" => media, "title" => text}
+    |> Map.merge(Map.take(args, ~w(summary method limitations tables markdown metrics label confidence)))
+    |> then(&if(is_binary(revises) and revises != "", do: Map.merge(&1, %{"claim_id" => revises, "version_kind" => args["change"] || "revised", "reason" => reason}), else: &1))
+    |> then(&if(ru, do: Map.merge(&1, %{"state" => "ruled_out", "reason" => if(reason == "", do: String.slice(text, 0, 160), else: reason)}), else: &1))
+    |> then(&if(is_list(args["refs"]) and args["refs"] != [], do: Map.put(&1, "evidence", Enum.map(args["refs"], fn r -> %{"type" => "result", "ref" => to_string(r)} end)), else: &1))
+  end
 
   defp add_hint({:ok, %{"text" => t} = r}, hint) when is_binary(hint), do: {:ok, %{r | "text" => t <> " " <> hint}}
   defp add_hint(r, _), do: r
@@ -188,24 +193,34 @@ defmodule Polianka.Tools do
   # --- routing ---------------------------------------------------------------------------
 
   defp route(ctx, "hub_worktree", args, _req), do: via(ctx, :worktree, args, "hub_worktree")
+  defp route(ctx, "hub_git", args, _req), do: via(ctx, :worktree, Map.put(args, "git", true), "hub_git")
+  defp route(ctx, "hub_spawn", args, req), do: route_spawn(ctx, args, req)
+  defp route(%{watches: hub} = ctx, "hub_watch", args, req) when hub != nil, do: route_watch_hub(hub, ctx, args, req)
+  defp route(ctx, "hub_watch", args, req), do: route_watch(ctx, args, req)
+  defp route(%{watches: hub}, "hub_watches", args, _req) when hub != nil, do: route_watches(hub, args)
+  defp route(%{actions: srv} = ctx, "hub_action", args, req) when srv != nil, do: route_action(srv, ctx, args, req)
+  defp route(%{actions: srv} = ctx, "hub_action_cancel", args, _req) when srv != nil, do: route_action_cancel(srv, ctx, args)
+  defp route(ctx, "hub_run_approved", args, _req), do: route_run_approved(ctx, args)
+  defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
+  defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix", "hub_studio"], do: route_files(ctx, name, args)
+  defp route(ctx, name, _args, req) when name in @sync_or_queue, do: route_sync_or_queue(ctx, req)
+  defp route(ctx, name, _args, req) when name in @lifecycle, do: route_lifecycle(ctx, name, req)
+  defp route(ctx, name, _args, req), do: route_default(ctx, name, req)
 
-  defp route(ctx, "hub_git", args, _req),
-    do: via(ctx, :worktree, Map.put(args, "git", true), "hub_git")
-
-  defp route(ctx, "hub_spawn", args, req) do
+  defp route_spawn(ctx, args, req) do
     if ctx[:spawn], do: via(ctx, :spawn, args, "hub_spawn"), else: core(ctx, req)
   end
 
   # the topic's Watches hub on this edge (Polianka.Edge.Runtime.Hosts): register + first check
-  defp route(%{watches: hub} = ctx, "hub_watch", args, req) when hub != nil do
+  defp route_watch_hub(hub, ctx, args, req) do
     host(fn -> Polianka.Watches.register(hub, args, %{owner: ctx.session_id, node: ctx.session_id, tool_call: ctx[:call_id] || req["req_id"]}) end, "hub_watch")
   end
 
-  defp route(ctx, "hub_watch", args, req) do
+  defp route_watch(ctx, args, req) do
     if ctx[:watch], do: via(ctx, :watch, args, "hub_watch"), else: write(ctx, req)
   end
 
-  defp route(%{watches: hub}, "hub_watches", args, _req) when hub != nil do
+  defp route_watches(hub, args) do
     case args["reset_guard"] do
       g when is_binary(g) and g != "" ->
         host(fn -> Polianka.Watches.reset_guard(hub, g, %{"kind" => "manager", "reason" => args["note"]}) end, "hub_watches")
@@ -217,26 +232,24 @@ defmodule Polianka.Tools do
 
   # the topic's Actions.Server (Polianka.Edge.Runtime.Hosts); the tool call id is the
   # idempotency key, so a retried call never queues or runs twice
-  defp route(%{actions: srv} = ctx, "hub_action", args, req) when srv != nil do
+  defp route_action(srv, ctx, args, req) do
     host(fn -> Polianka.Actions.Server.request(srv, ctx.session_id, args, ctx[:call_id] || req["req_id"]) end, "hub_action")
   end
 
-  defp route(%{actions: srv} = ctx, "hub_action_cancel", args, _req) when srv != nil do
+  defp route_action_cancel(srv, ctx, args) do
     host(fn -> Polianka.Actions.Server.cancel(srv, ctx.session_id, args) end, "hub_action")
   end
 
   # edge only: the approval broker (docs/approvals.md §2) asks Lili or runs under a grant
-  defp route(ctx, "hub_run_approved", args, _req) do
+  defp route_run_approved(ctx, args) do
     case Polianka.Broker.Glue.run_approved(ctx, args) do
       {:ok, %{"text" => t} = d} -> {:ok, %{"text" => t, "details" => Map.delete(d, "text")}}
       e -> e
     end
   end
 
-  defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
-
   # edge only: spec/fix/studio files live in the topic folder (TS root.ts:4907-4994)
-  defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix", "hub_studio"] do
+  defp route_files(ctx, name, args) do
     try do
       Polianka.Tools.Files.call(ctx, name, args)
     rescue
@@ -245,7 +258,7 @@ defmodule Polianka.Tools do
   end
 
   # synchronous on core so the agent sees "Delivered" or the refusal; queued only without core
-  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent", "hub_access_request", "hub_propose_roots", "hub_request_topic_access"] do
+  defp route_sync_or_queue(ctx, req) do
     case sync(ctx, req) do
       :unavailable -> write(ctx, req)
       r -> r
@@ -253,14 +266,14 @@ defmodule Polianka.Tools do
   end
 
   # lifecycle tools are built on core (events + routing to the session's edge)
-  defp route(ctx, name, _args, req) when name in @lifecycle do
+  defp route_lifecycle(ctx, name, req) do
     case sync(ctx, req) do
       :unavailable -> {:error, "#{name}: core unavailable; nothing was done, try again later"}
       r -> r
     end
   end
 
-  defp route(ctx, name, _args, req) do
+  defp route_default(ctx, name, req) do
     if name in Defs.reads(), do: read(ctx, req), else: write(ctx, req)
   end
 
@@ -363,19 +376,7 @@ defmodule Polianka.Tools do
   defp budgeted(ctx, req_id, fun) do
     me = self()
     ali = :erlang.alias()
-
-    {pid, mref} =
-      spawn_monitor(fn ->
-        cref = Process.monitor(me)
-        r = safe(fun)
-        send(ali, {ali, r})
-
-        receive do
-          {^ali, :ack} -> :ok
-          {^ali, :late, handle} -> if ctx[:wake], do: safe(fn -> ctx.wake.(handle, r) end)
-          {:DOWN, ^cref, _, _, _} -> :ok
-        end
-      end)
+    {pid, mref} = spawn_monitor(fn -> budget_worker(ctx, me, ali, fun) end)
 
     receive do
       {^ali, r} ->
@@ -391,22 +392,37 @@ defmodule Polianka.Tools do
       budget(ctx) ->
         :erlang.unalias(ali)
         Process.demonitor(mref, [:flush])
+        budget_expired(req_id, pid, ali)
+    end
+  end
 
-        receive do
-          {^ali, r} ->
-            send(pid, {ali, :ack})
-            r
-        after
-          0 ->
-            handle = "h_" <> req_id
-            send(pid, {ali, :late, handle})
+  defp budget_worker(ctx, me, ali, fun) do
+    cref = Process.monitor(me)
+    r = safe(fun)
+    send(ali, {ali, r})
 
-            {:ok,
-             %{
-               "text" => "still running; you will be woken with the result (handle #{handle})",
-               "details" => %{"pending" => handle}
-             }}
-        end
+    receive do
+      {^ali, :ack} -> :ok
+      {^ali, :late, handle} -> if ctx[:wake], do: safe(fn -> ctx.wake.(handle, r) end)
+      {:DOWN, ^cref, _, _, _} -> :ok
+    end
+  end
+
+  defp budget_expired(req_id, pid, ali) do
+    receive do
+      {^ali, r} ->
+        send(pid, {ali, :ack})
+        r
+    after
+      0 ->
+        handle = "h_" <> req_id
+        send(pid, {ali, :late, handle})
+
+        {:ok,
+         %{
+           "text" => "still running; you will be woken with the result (handle #{handle})",
+           "details" => %{"pending" => handle}
+         }}
     end
   end
 

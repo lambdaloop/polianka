@@ -29,17 +29,7 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
     wts = Enum.group_by(Enum.filter(raw[:worktrees] || [], &is_map/1), & &1["node"])
     dws = done_whens(raw[:reports] || [], raw[:blocks] || [])
-    ncl = claims |> Enum.filter(&(&1.cl.state == "current")) |> Enum.frequencies_by(& &1.node)
-
-    stats =
-      Map.new(sessions, fn s ->
-        id = s["id"]
-        dw = Map.get(dws, id, [])
-        live = Enum.reject(dw, &(&1["state"] == "dropped"))
-        {id, %{claims: Map.get(ncl, id, 0), commits: length(Git.commits(Map.get(wts, id, []))),
-               dw: if(live == [], do: nil, else: "#{Enum.count(live, &(&1["state"] == "done"))}/#{length(live)}"),
-               last: s["last_update_at"] || s["updated_at"]}}
-      end)
+    stats = stats(sessions, claims, wts, dws)
 
     stale =
       for l <- PoliankaWeb.ReportLive.Links.uses(raw[:results] || [], raw[:posts] || []), PoliankaWeb.ReportLive.Links.stale?(l),
@@ -50,16 +40,35 @@ defmodule PoliankaWeb.TopicLive.Overview do
       |> Enum.filter(&(&1.cl.state == "current"))
       |> Enum.reduce(%{}, fn c, acc -> Map.put_new(acc, c.node, %{id: c.id, text: c.takeaway}) end)
 
-    last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
-    threads =
-      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, PoliankaWeb.TopicLive.Threads.themes(raw[:themes] || []) ++ (raw[:auto_themes] || []))
-      |> Enum.map(fn th ->
-        ids = MapSet.new(th.sessions, & &1["id"])
-        th |> Map.put(:chips, chips(th.sessions, dws)) |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))
-      end)
+    threads = threads(sessions, raw, stats, claims, answer, dws)
 
     %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale, threads: threads,
       waits: waits(raw[:inbox] || [], names)}
+  end
+
+  defp stats(sessions, claims, wts, dws) do
+    ncl = claims |> Enum.filter(&(&1.cl.state == "current")) |> Enum.frequencies_by(& &1.node)
+
+    Map.new(sessions, fn s ->
+      id = s["id"]
+      dw = Map.get(dws, id, [])
+      live = Enum.reject(dw, &(&1["state"] == "dropped"))
+
+      {id, %{claims: Map.get(ncl, id, 0), commits: length(Git.commits(Map.get(wts, id, []))),
+             dw: if(live == [], do: nil, else: "#{Enum.count(live, &(&1["state"] == "done"))}/#{length(live)}"),
+             last: s["last_update_at"] || s["updated_at"]}}
+    end)
+  end
+
+  defp threads(sessions, raw, stats, claims, answer, dws) do
+    last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
+    themes = PoliankaWeb.TopicLive.Threads.themes(raw[:themes] || []) ++ (raw[:auto_themes] || [])
+
+    PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, themes)
+    |> Enum.map(fn th ->
+      ids = MapSet.new(th.sessions, & &1["id"])
+      th |> Map.put(:chips, chips(th.sessions, dws)) |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))
+    end)
   end
 
   @doc """
