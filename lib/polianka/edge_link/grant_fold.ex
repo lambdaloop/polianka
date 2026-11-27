@@ -11,6 +11,7 @@ defmodule Polianka.EdgeLink.GrantFold do
   sends an edge only the grants of its own topics plus topic-less ones. A grant whose topic has no
   known edge is sent to everyone: a grant is never dropped for lack of a host.
   """
+  require Logger
   alias Polianka.Broker.Grants
   alias Polianka.EventStore
 
@@ -71,4 +72,54 @@ defmodule Polianka.EdgeLink.GrantFold do
   end
 
   defp fold(c, _), do: c
+
+  @doc """
+  Answer a pending register call from a task: fold, then reply with `welcome` plus this edge's `:grants`
+  (nil on a read failure, never an empty list), and hand the cache back to the calling core process.
+  The reply is sent even if the fold crashes, so the edge is never left waiting.
+  """
+  @spec reply_async(GenServer.from(), map(), String.t(), term(), t() | nil) :: :ok
+  def reply_async(from, welcome, edge, store, cache) do
+    core = self()
+
+    started =
+      Polianka.Bg.start(:edge_link_grants, fn ->
+        {grants, cache} = snapshot(store, cache, edge)
+        GenServer.reply(from, {:ok, Map.put(welcome, :grants, grants)})
+        if cache, do: send(core, {:grants_folded, cache})
+      end)
+
+    # no task, no reply: answer the register ourselves, without grants (the edge keeps its own)
+    with {:error, _} <- started, do: GenServer.reply(from, {:ok, Map.put(welcome, :grants, nil)})
+    :ok
+  end
+
+  @doc "Warm the cache in a task at boot so the first register folds nothing (`{:grants_folded, cache}` to the caller)."
+  @spec warm(term()) :: {:ok, pid()} | {:error, term()}
+  def warm(store) do
+    core = self()
+
+    Polianka.Bg.start(:edge_link_grants_warm, fn ->
+      with {:ok, c} <- advance(store, nil), do: send(core, {:grants_folded, c})
+    end)
+  end
+
+  @doc "The cache with the higher rowid."
+  def newer(%__MODULE__{rowid: a} = old, %__MODULE__{rowid: b}) when a >= b, do: old
+  def newer(_old, new), do: new
+
+  defp snapshot(store, cache, edge) do
+    case advance(store, cache) do
+      {:ok, c} ->
+        {rows(c, edge), c}
+
+      {:error, e} ->
+        Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
+        {nil, nil}
+    end
+  catch
+    kind, e ->
+      Logger.warning("edge link: grant snapshot failed (#{inspect({kind, e})})")
+      {nil, nil}
+  end
 end

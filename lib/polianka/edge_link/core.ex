@@ -490,7 +490,8 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
-  def handle_info({:grants_folded, %GrantFold{} = c}, st), do: {:noreply, %{st | grant_cache: newer(st.grant_cache, c)}}
+  def handle_info({:grants_folded, %GrantFold{} = c}, st),
+    do: {:noreply, %{st | grant_cache: GrantFold.newer(st.grant_cache, c)}}
 
   def handle_info({:blob_done, sha, ref, r}, st), do: {:noreply, blob_finish(st, sha, ref, r)}
 
@@ -738,49 +739,10 @@ defmodule Polianka.EdgeLink.Core do
   # (`Polianka.Broker.Grants.restore/2`), limited to the topics that edge serves (`GrantFold.rows/2`). The
   # fold is incremental (`GrantFold.advance/2` reads only events past the cached rowid) and runs in a task
   # that replies to the register; a read failure sends no list, never an empty one.
-  defp grants_async(from, welcome, edge, st) do
-    core = self()
-    store = st.store
-    cache = st.grant_cache
+  defp grants_async(from, welcome, edge, st),
+    do: GrantFold.reply_async(from, welcome, edge, st.store, st.grant_cache)
 
-    started =
-      Polianka.Bg.start(:edge_link_grants, fn ->
-        {grants, cache} =
-          try do
-            case GrantFold.advance(store, cache) do
-              {:ok, c} ->
-                {GrantFold.rows(c, edge), c}
-
-              {:error, e} ->
-                Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
-                {nil, nil}
-            end
-          catch
-            kind, e ->
-              Logger.warning("edge link: grant snapshot failed (#{inspect({kind, e})})")
-              {nil, nil}
-          end
-
-        GenServer.reply(from, {:ok, Map.put(welcome, :grants, grants)})
-        if cache, do: send(core, {:grants_folded, cache})
-      end)
-
-    # no task, no reply: answer the register ourselves, without grants (the edge keeps its own)
-    with {:error, _} <- started, do: GenServer.reply(from, {:ok, Map.put(welcome, :grants, nil)})
-  end
-
-  # warm the cache at boot so the first register folds nothing
-  defp warm_grants(st) do
-    core = self()
-    store = st.store
-
-    Polianka.Bg.start(:edge_link_grants_warm, fn ->
-      with {:ok, c} <- GrantFold.advance(store, nil), do: send(core, {:grants_folded, c})
-    end)
-  end
-
-  defp newer(%GrantFold{rowid: a} = old, %GrantFold{rowid: b}) when a >= b, do: old
-  defp newer(_old, new), do: new
+  defp warm_grants(st), do: GrantFold.warm(st.store)
 
   defp owner_of(st, sid), do: owner_in(st.store, sid)
 

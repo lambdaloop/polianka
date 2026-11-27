@@ -42,7 +42,7 @@ defmodule Polianka.EdgeLinkGrantWelcomeTest do
   defp ids(rows), do: rows |> Enum.map(& &1["id"]) |> Enum.sort()
 
   defp start_core(ctx) do
-    name = :"core_gw_#{System.unique_integer([:positive])}"
+    name = {:via, Registry, {Polianka.Registry, {:core_gw, make_ref()}}}
     {:ok, _} = Core.start_link(name: name, store: ctx.store)
     name
   end
@@ -67,13 +67,7 @@ defmodule Polianka.EdgeLinkGrantWelcomeTest do
             real = st.real
             delay = st.delay
 
-            spawn(fn ->
-              Process.sleep(delay)
-              r = GenServer.call(real, msg, 15_000)
-              n = with {:ok, rows} <- r, do: length(rows)
-              send(me, {:rows, if(is_integer(n), do: n, else: 0)})
-              GenServer.reply(from, r)
-            end)
+            spawn(fn -> slow_q(me, real, delay, msg, from) end)
 
             {:noreply, st}
           else
@@ -86,6 +80,16 @@ defmodule Polianka.EdgeLinkGrantWelcomeTest do
     end
 
     def handle_info({:rows, n}, st), do: {:noreply, %{st | rows: st.rows + n}}
+
+    defp slow_q(me, real, delay, msg, from) do
+      Process.sleep(delay)
+      r = GenServer.call(real, msg, 15_000)
+      send(me, {:rows, row_count(r)})
+      GenServer.reply(from, r)
+    end
+
+    defp row_count({:ok, rows}) when is_list(rows), do: length(rows)
+    defp row_count(_), do: 0
   end
 
   # ---------------------------------------------------------------- item 1
