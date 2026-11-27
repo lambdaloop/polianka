@@ -186,11 +186,12 @@ defmodule PoliankaWeb.UnreadTest do
     refute css =~ ~r/\.tb\.ub/
   end
 
-  test "the Active box is folded by default: markup starts closed, stored 1 means open" do
+  test "the Watching box is open by default: stored 1 means folded, no Active box any more" do
     html = render_component(&Sidebar.side/1, side: [], cur_topic: nil)
-    assert html =~ ~s(class="sb-av closed" id="side-active")
-    assert html =~ ~s(id="side-active-btn" aria-expanded="false")
+    assert html =~ ~s(class="sb-watch" id="side-watch")
+    assert html =~ ~s(id="side-watch-btn" aria-expanded="true")
+    refute html =~ "side-active"
     js = PoliankaWeb.Layouts.shell_js()
-    assert js =~ "KF='plk.sideActiveOpen'" and js =~ "ab.classList.toggle('closed',!ao)"
+    assert js =~ "KW='plk.sideWatch'" and js =~ "wb.classList.toggle('closed',wc)"
   end
 end

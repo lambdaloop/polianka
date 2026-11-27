@@ -1,0 +1,110 @@
+defmodule PoliankaWeb.SidebarPrefsTest do
+  # the prefs live in one ETS table + the event store's meta: serial
+  use ExUnit.Case, async: false
+  alias PoliankaWeb.{Pics, SidebarPrefs}
+
+  setup_all do
+    PoliankaWeb.Fixtures.start_core()
+    :ok
+  end
+
+  setup do
+    SidebarPrefs.reset_cache()
+    # start from a clean slate whatever an earlier test left behind
+    for id <- SidebarPrefs.get().starred, do: SidebarPrefs.toggle_star(id)
+    for id <- SidebarPrefs.get().watched, do: SidebarPrefs.unwatch(id)
+    for tid <- Map.keys(SidebarPrefs.get().note), do: SidebarPrefs.set_note(tid, "")
+    :ok
+  end
+
+  test "star toggles on and off, and watching keeps the order sessions were added" do
+    assert %{starred: ["a"]} = SidebarPrefs.toggle_star("a")
+    assert %{starred: ["a", "b"]} = SidebarPrefs.toggle_star("b")
+    assert %{starred: ["b"]} = SidebarPrefs.toggle_star("a")
+    SidebarPrefs.toggle_star("b")
+
+    SidebarPrefs.toggle_watch("w2")
+    SidebarPrefs.toggle_watch("w1")
+    assert %{watched: ["w2", "w1"]} = SidebarPrefs.get()
+    assert %{watched: ["w1"]} = SidebarPrefs.unwatch("w2")
+    # removing twice is harmless
+    assert %{watched: ["w1"]} = SidebarPrefs.unwatch("w2")
+    SidebarPrefs.unwatch("w1")
+  end
+
+  test "a sentence is trimmed, squeezed, cut at 140 chars and removed when blank" do
+    assert %{note: %{"t1" => "where to?"}} = SidebarPrefs.set_note("t1", "  where \n  to?  ")
+    long = String.duplicate("x", 300)
+    assert %{note: %{"t1" => n}} = SidebarPrefs.set_note("t1", long)
+    assert String.length(n) == 140
+    assert %{note: n2} = SidebarPrefs.set_note("t1", "   ")
+    refute Map.has_key?(n2, "t1")
+  end
+
+  test "only a shipped picture can be chosen" do
+    assert {:error, :unknown_picture} = SidebarPrefs.set_pic("t1", "characters/Nobody At All")
+    assert {:error, :unknown_picture} = SidebarPrefs.set_pic("t1", "../../etc/passwd")
+    [{set, _label, [name | _]} | _] = Pics.sets()
+    id = set <> "/" <> name
+    assert Pics.valid?(id)
+    assert %{pic: %{"t1" => ^id}} = SidebarPrefs.set_pic("t1", id)
+    assert %{pic_id: ^id, pic: "/static/pics/" <> _} = SidebarPrefs.topic_view(SidebarPrefs.get(), "t1")
+  end
+
+  test "a topic with no chosen picture gets the same stable one every time" do
+    a = SidebarPrefs.topic_view(SidebarPrefs.empty(), "topic-x")
+    b = SidebarPrefs.topic_view(SidebarPrefs.empty(), "topic-x")
+    assert a == b
+    assert Pics.valid?(a.pic_id)
+    assert a.note == nil
+  end
+
+  test "every picture file the picker offers exists and is served from /static/pics" do
+    for {set, _l, names} <- Pics.sets(), name <- names do
+      path = Path.join([Application.app_dir(:polianka, "priv"), "static", "pics", set, name <> ".png"])
+      assert File.exists?(path), path
+    end
+
+    assert File.exists?(Path.join([Application.app_dir(:polianka, "priv"), "static", "pics", "LICENSE.txt"]))
+  end
+
+  test "starred, watched, picture and sentence survive a restart (second device reads the store)" do
+    [{set, _l, [name | _]} | _] = Pics.sets()
+    id = set <> "/" <> name
+    SidebarPrefs.toggle_star("s1")
+    SidebarPrefs.toggle_watch("w1")
+    SidebarPrefs.set_pic("tp", id)
+    SidebarPrefs.set_note("tp", "ship the sidebar")
+    want = SidebarPrefs.get()
+
+    # the write is asynchronous: wait until a cold read returns the same thing
+    ok =
+      Enum.any?(1..50, fn _ ->
+        SidebarPrefs.reset_cache()
+        got = SidebarPrefs.get()
+        got == want || (Process.sleep(20) && false)
+      end)
+
+    assert ok
+
+    assert %{starred: ["s1"], watched: ["w1"], pic: %{"tp" => ^id}, note: %{"tp" => "ship the sidebar"}} =
+             SidebarPrefs.get()
+
+    SidebarPrefs.set_note("tp", "")
+    SidebarPrefs.toggle_star("s1")
+    SidebarPrefs.unwatch("w1")
+  end
+
+  test "stored JSON survives a round trip and junk is dropped" do
+    {:ok, p} = SidebarPrefs.decode(~s({"starred":["a",1,"a"],"watched":["w"],"pic":{"t":"x/y","u":3},"note":"nope"}))
+    assert p == %{starred: ["a"], watched: ["w"], pic: %{"t" => "x/y"}, note: %{}}
+    assert :error = SidebarPrefs.decode("not json")
+  end
+
+  test "changes reach every open page through PubSub" do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, SidebarPrefs.topic())
+    SidebarPrefs.toggle_star("pubsub-1")
+    assert_receive {:side_prefs, %{starred: ["pubsub-1"]}}
+    SidebarPrefs.toggle_star("pubsub-1")
+  end
+end

@@ -58,6 +58,7 @@ defmodule PoliankaWeb.Layouts do
       </div>
     </div>
     <div id="plk-toasts" class="fb-toasts" aria-live="polite"></div>
+    <PoliankaWeb.Sidebar.picker :if={@side && Process.get(:plk_side_menu)} />
     <.live_component :if={@side && Process.get(:plk_side_menu)} module={PoliankaWeb.Controls.SideMenu} id="side-smenu" />
     """
   end
@@ -66,20 +67,27 @@ defmodule PoliankaWeb.Layouts do
   # registered before app.js boots the LiveSocket, plus document-level delegation.
   @shell_js ~S"""
   (function(){
-  var KC='plk.collapsed',KF='plk.sideActiveOpen',KH='plk.home',KD='plk.sideDone';
+  var KC='plk.collapsed',KW='plk.sideWatch',KP='plk.sideFilter',KH='plk.home',KD='plk.sideDone';
   function J(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(_){return d}}
   function S(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}
   function nodeOf(e){return e&&e.closest&&e.closest('.sb-node')}
   function cur(root){var p=location.pathname,best=null,bl=0;root.querySelectorAll('.sb-row > .lbl').forEach(function(a){[a.getAttribute('href')].concat((a.dataset.alt||'').split(' ')).forEach(function(h){if(h&&(p===h||p.indexOf(h+'/')===0)&&h.length>bl){best=a;bl=h.length}})});return best}
   function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
-    var c=J(KC,[]),d=J(KD,[]),ao=J(KF,0)===1,ab=document.getElementById('side-active');
-    if(ab){ab.classList.toggle('closed',!ao);var bt=ab.querySelector('.av-h');if(bt)bt.setAttribute('aria-expanded',ao?'true':'false')}
+    var c=J(KC,[]),d=J(KD,[]),wc=J(KW,0)===1,wb=document.getElementById('side-watch'),fl=J(KP,'');
+    if(wb){wb.classList.toggle('closed',wc);var bt=wb.querySelector('.sw-h');if(bt)bt.setAttribute('aria-expanded',wc?'false':'true')}
+    ['need','star','old','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
+    t.querySelectorAll('.pill[data-filter]').forEach(function(p){var on=p.dataset.filter===fl;p.classList.toggle('on',on);p.setAttribute('aria-pressed',on?'true':'false')});
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
-      n.querySelectorAll('.sb-done').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
+      n.querySelectorAll('.sb-done:not(.is-star)').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
       var b=n.querySelector('[data-done-toggle]');if(b)b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')});
     t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}}
+  function fillPick(g){if(!g||g.dataset.full)return;var pk=document.getElementById('side-pick'),names=(J2(pk.dataset.sets)||{})[g.dataset.set]||[];g.dataset.full='1';
+    names.forEach(function(n){var b=document.createElement('button'),i=document.createElement('img');b.type='button';b.className='pk-i';b.dataset.pic=g.dataset.set+'/'+n;b.title=n;i.width=32;i.height=32;i.loading='lazy';i.alt=n;i.src='/static/pics/'+encodeURIComponent(g.dataset.set)+'/'+encodeURIComponent(n)+'.png';b.appendChild(i);g.appendChild(b)})}
+  function J2(x){try{return JSON.parse(x)}catch(e){return null}}
+  function openPick(img){var pk=document.getElementById('side-pick');if(!pk)return;fillPick(pk.querySelector('.pk-grid:not([hidden])'));var r=img.getBoundingClientRect(),w=Math.min(400,window.innerWidth-16);pk.dataset.tid=img.dataset.tpic;pk.style.width=w+'px';pk.hidden=false;
+    pk.style.left=Math.max(8,Math.min(r.left,window.innerWidth-w-8))+'px';var h=pk.offsetHeight,top=r.bottom+6;if(top+h>window.innerHeight-8)top=Math.max(8,r.top-h-6);pk.style.top=top+'px'}
   function applyHome(){var t=document.getElementById('home-tree');if(!t)return;var st=J(KH,{o:{},d:0});
     t.classList.toggle('show-done',!!st.d);var db=document.querySelector('[data-done-all]');
     if(db){db.setAttribute('aria-pressed',st.d?'true':'false');db.textContent=db.textContent.replace(/^(show|hide)/,st.d?'hide':'show')}
@@ -93,7 +101,13 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
     if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
     if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
-    if(x.closest('#side-active-btn')){S(KF,J(KF,0)===1?0:1);applySide();return}
+    if(x.closest('#side-watch-btn')){S(KW,J(KW,0)===1?0:1);applySide();return}
+    if(el=x.closest('.pill[data-filter]')){var fv=el.dataset.filter;S(KP,J(KP,'')===fv?'':fv);applySide();return}
+    if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}
+    if(el=x.closest('#side-pick .pk-tab')){var pk=document.getElementById('side-pick');pk.querySelectorAll('.pk-tab').forEach(function(b){b.classList.toggle('on',b===el)});pk.querySelectorAll('.pk-grid').forEach(function(g){g.hidden=g.dataset.set!==el.dataset.set;if(!g.hidden)fillPick(g)});return}
+    if(el=x.closest('#side-pick .pk-i')){var pk2=document.getElementById('side-pick'),tid=pk2.dataset.tid;pk2.hidden=true;if(tid&&window.__sideHook)window.__sideHook.pushEvent('side_pic',{tid:tid,pic:el.dataset.pic});return}
+    if(el=x.closest('[data-tnote]')){var nt=window.prompt('One sentence: where is this topic going? (empty removes it)',el.dataset.text||'');if(nt!==null&&window.__sideHook)window.__sideHook.pushEvent('side_note',{tid:el.dataset.tnote,text:nt});return}
+    var pkb=document.getElementById('side-pick');if(pkb&&!pkb.hidden&&!x.closest('#side-pick'))pkb.hidden=true;
     if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);if(window.__sideHook)window.__sideHook.pushEvent('side_done',{keys:d});applySide();return}
     if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
     if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}
@@ -105,7 +119,7 @@ defmodule PoliankaWeb.Layouts do
   document.addEventListener('pointerdown',function(e){document.querySelectorAll('details.modelsel[open]').forEach(function(m){if(!m.contains(e.target))m.open=false})},true);
   document.addEventListener('contextmenu',function(e){var r=e.target.closest&&e.target.closest('#side .sb-row.sess');if(!r||e.shiftKey)return;var b=r.querySelector('.sb-more');if(!b)return;e.preventDefault();b.click()});
   (function(){var t=null,fired=false;document.addEventListener('touchstart',function(e){var r=e.target.closest&&e.target.closest('#side .sb-row.sess');if(!r)return;fired=false;t=setTimeout(function(){var b=r.querySelector('.sb-more');if(b){fired=true;b.click()}},550)},{passive:true});['touchend','touchmove','touchcancel'].forEach(function(n){document.addEventListener(n,function(e){clearTimeout(t);if(n==='touchend'&&fired){e.preventDefault();fired=false}},{passive:false})})})();
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open],details.modelsel[open]').forEach(function(m){m.open=false})}});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){var pe=document.getElementById('side-pick');if(pe)pe.hidden=true;document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open],details.modelsel[open]').forEach(function(m){m.open=false})}});
   window.addEventListener('phx:page-loading-stop',function(){document.body.classList.remove('drawer-open');applySide()});
   // error toasts (push_event "toast" {kind, text}): an error stays until dismissed (x), never auto-hides; others last 6 s
   window.addEventListener('phx:toast',function(e){var d=e.detail||{},box=document.getElementById('plk-toasts');if(!box||!d.text)return;
@@ -139,6 +153,7 @@ defmodule PoliankaWeb.Layouts do
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("decisions.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("pop.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("pages_b.css")} />
+    <link rel="stylesheet" href={PoliankaWeb.Assets.url("sidebar.css")} />
     """
   end
 

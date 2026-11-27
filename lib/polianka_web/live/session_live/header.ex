@@ -24,7 +24,7 @@ defmodule PoliankaWeb.SessionLive.Header do
     assigns = shead_assigns(assigns)
 
     ~H"""
-    <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title}
+    <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title} pic_tid={@tid}
       tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
       <:crumb><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></:crumb>
       <:main>
