@@ -6,6 +6,13 @@ defmodule Polianka.Session.Server.Data do
   nested layout would add a copy per update without hiding anything.
   """
   # credo:disable-for-this-file Credo.Check.Warning.StructFieldAmount
+  # H16: hub command ids already taken (a retried delivery is acked, not sent again). One cap for what the
+  # session keeps in memory (`Sends`) and what the state file persists (`Persist`): a restart forgets no id.
+  @seen_cmds_max 2_000
+
+  @doc "How many hub command ids a session keeps, in memory and in its state file."
+  def seen_cmds_max, do: @seen_cmds_max
+
   @enforce_keys [:id]
   defstruct vsn: 7,
             id: nil,
