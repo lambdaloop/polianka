@@ -5,18 +5,24 @@ defmodule Polianka.Edge.SessionTable do
   batch). Readers use `get/2`, `all/1` and `sessions/2` straight on the table and never call the process;
   `put/2` returns once the ETS row is visible, so a caller-side fast lane never reads a row the writer has not seen.
   Under a node (`inst:` option) the process and the table carry the same name, `table_for(inst)`.
+
+  The disk is never touched inside the process: a flush hands each topic's dirty rows to that topic's own writer
+  (one in flight per topic, so a topic's writes stay in order and carry its latest rows), and the index to a lane
+  of its own. A slow or failing write of one topic holds neither a `put/2` nor another topic's write; a failed
+  lane puts its rows back and is retried. Option `:writer` (`fn db, pairs -> :ok | {:error, e} end`) replaces the
+  database write, for tests.
   """
   use GenServer, restart: :temporary
   require Logger
   alias Polianka.EdgeStore
 
   @flush_ms 500
-  @vsn 2
+  @vsn 3
 
   defmodule State do
     @moduledoc false
     @enforce_keys [:tab]
-    defstruct [:tab, :db, :ref, vsn: 2, dirty: MapSet.new(), index?: false]
+    defstruct [:tab, :db, :ref, :writer, vsn: 3, dirty: MapSet.new(), index?: false, lanes: %{}, waiters: []]
   end
 
   @doc "Table (and process) name of the edge node `inst`."
@@ -107,6 +113,7 @@ defmodule Polianka.Edge.SessionTable do
     st = %State{
       tab: tab,
       db: db,
+      writer: opts[:writer],
       dirty: if(legacy?, do: MapSet.new(Map.keys(rows)), else: MapSet.new()),
       index?: legacy?
     }
@@ -121,41 +128,180 @@ defmodule Polianka.Edge.SessionTable do
     {:reply, :ok, arm(%{st | dirty: MapSet.put(st.dirty, sid), index?: st.index? or new?})}
   end
 
-  def handle_call(:flush, _from, st), do: {:reply, :ok, flush_now(st)}
+  def handle_call(:flush, _from, %{db: nil} = st), do: {:reply, :ok, st}
+
+  # persist now: the reply waits for the lanes, never the process
+  def handle_call(:flush, from, st) do
+    st = dispatch(st)
+
+    if idle?(st),
+      do: {:reply, :ok, st},
+      else: {:noreply, %{st | waiters: [from | st.waiters]}}
+  end
 
   @impl true
-  def handle_info(:flush, st), do: {:noreply, flush_now(%{st | ref: nil})}
+  def handle_info(:flush, st), do: {:noreply, dispatch(%{st | ref: nil})}
+
+  def handle_info({:lane, key, pid, res}, st) do
+    case st.lanes do
+      %{^key => {^pid, mon, sids}} ->
+        Process.demonitor(mon, [:flush])
+        {:noreply, st |> Map.update!(:lanes, &Map.delete(&1, key)) |> landed(key, sids, res)}
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
+  def handle_info({:DOWN, mon, :process, _, why}, st) do
+    case Enum.find(st.lanes, fn {_, {_, m, _}} -> m == mon end) do
+      {key, {_, _, sids}} ->
+        {:noreply, st |> Map.update!(:lanes, &Map.delete(&1, key)) |> landed(key, sids, {:error, why})}
+
+      nil ->
+        {:noreply, st}
+    end
+  end
+
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def terminate(_, st), do: flush_now(st)
+  def terminate(_, %{db: nil}), do: :ok
+
+  def terminate(_, st) do
+    st = drain(st)
+    pairs = pairs(st, st.dirty) ++ index_pair(st)
+    if pairs != [], do: write(st, pairs)
+    :ok
+  end
 
   @impl true
-  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
-  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, migrate(Map.from_struct(st))}
+  def code_change(_old, %{} = st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(st), do: State |> struct(Map.put(st, :vsn, @vsn)) |> Map.update!(:lanes, &(&1 || %{}))
 
   defp arm(%{db: nil} = st), do: st
   defp arm(%{ref: nil} = st), do: %{st | ref: Process.send_after(self(), :flush, @flush_ms)}
   defp arm(st), do: st
 
-  defp flush_now(%{db: nil} = st), do: st
+  defp pending?(st), do: MapSet.size(st.dirty) > 0 or st.index?
+  defp idle?(st), do: st.lanes == %{} and not pending?(st)
 
-  defp flush_now(%{dirty: d, index?: i} = st) do
-    if MapSet.size(d) == 0 and not i do
-      st
+  # Start a write for every topic that has dirty rows and no write in flight, and for the index. Rows of a topic
+  # that is mid-write stay dirty: its next write carries whatever the table holds by then.
+  defp dispatch(%{db: nil} = st), do: st
+
+  defp dispatch(st) do
+    by_topic =
+      Enum.group_by(
+        for(sid <- st.dirty, [{_, r}] <- [:ets.lookup(st.tab, sid)], do: {r["topic"] || "", sid, r}),
+        &elem(&1, 0)
+      )
+
+    gone = for sid <- st.dirty, :ets.lookup(st.tab, sid) == [], do: sid
+    st = %{st | dirty: Enum.reduce(gone, st.dirty, &MapSet.delete(&2, &1))}
+
+    st =
+      Enum.reduce(by_topic, st, fn {topic, rows}, st ->
+        if Map.has_key?(st.lanes, {:topic, topic}) do
+          st
+        else
+          sids = MapSet.new(rows, &elem(&1, 1))
+
+          lane(
+            %{st | dirty: MapSet.difference(st.dirty, sids)},
+            {:topic, topic},
+            for({_, sid, r} <- rows, do: {"s:" <> sid, r}),
+            sids
+          )
+        end
+      end)
+
+    if st.index? and not Map.has_key?(st.lanes, :index),
+      do: lane(%{st | index?: false}, :index, index_pair(st), MapSet.new()),
+      else: st
+  end
+
+  defp lane(st, key, pairs, sids) do
+    parent = self()
+    {writer, db} = {st.writer || (&write_locked/2), st.db}
+
+    {pid, mon} =
+      spawn_monitor(fn ->
+        res =
+          try do
+            writer.(db, pairs)
+          catch
+            kind, e -> {:error, {kind, e}}
+          end
+
+        send(parent, {:lane, key, self(), res})
+      end)
+
+    %{st | lanes: Map.put(st.lanes, key, {pid, mon, sids})}
+  end
+
+  defp landed(st, key, sids, :ok) do
+    unless key == :index, do: Polianka.Edge.SessionParity.sample(st.db, st.tab, sids)
+    st = if st.waiters != [], do: dispatch(st), else: st
+    st |> rearm() |> release(false)
+  end
+
+  defp landed(st, key, sids, res) do
+    Logger.error("session table: #{inspect(key)} not saved, retrying: #{inspect(res)}")
+    st = if key == :index, do: %{st | index?: true}, else: %{st | dirty: MapSet.union(st.dirty, sids)}
+    st |> rearm() |> release(true)
+  end
+
+  defp rearm(st), do: if(pending?(st), do: arm(st), else: st)
+
+  # flush callers are answered once no lane is in flight and nothing is left (or a lane failed: it retries on its own)
+  defp release(%{lanes: l} = st, failed?) when l == %{} do
+    if st.waiters != [] and (failed? or not pending?(st)) do
+      Enum.each(st.waiters, &GenServer.reply(&1, :ok))
+      %{st | waiters: []}
     else
-      rows = for sid <- d, [{_, r}] <- [:ets.lookup(st.tab, sid)], do: {"s:" <> sid, r}
-      pairs = if i, do: [{"session_index", Enum.map(:ets.tab2list(st.tab), &elem(&1, 0))} | rows], else: rows
-
-      case EdgeStore.kv_put_many(st.db, pairs) do
-        :ok ->
-          Polianka.Edge.SessionParity.sample(st.db, st.tab, d)
-          %{st | dirty: MapSet.new(), index?: false}
-
-        {:error, e} ->
-          Logger.error("session table: rows not saved, retrying: #{inspect(e)}")
-          arm(st)
-      end
+      st
     end
   end
+
+  defp release(st, _), do: st
+
+  defp pairs(st, sids), do: for(sid <- sids, [{_, r}] <- [:ets.lookup(st.tab, sid)], do: {"s:" <> sid, r})
+
+  defp index_pair(%{index?: true} = st), do: [{"session_index", Enum.map(:ets.tab2list(st.tab), &elem(&1, 0))}]
+  defp index_pair(_), do: []
+
+  # the lanes of a stopping table: wait for them, put the rows of a failed one back
+  defp drain(st) do
+    Enum.reduce(st.lanes, %{st | lanes: %{}}, fn {key, {pid, mon, sids}}, st ->
+      receive do
+        {:lane, ^key, ^pid, :ok} ->
+          Process.demonitor(mon, [:flush])
+          st
+
+        {:lane, ^key, ^pid, _} ->
+          Process.demonitor(mon, [:flush])
+          requeue(st, key, sids)
+
+        {:DOWN, ^mon, :process, _, _} ->
+          requeue(st, key, sids)
+      after
+        5_000 ->
+          Process.exit(pid, :kill)
+          Process.demonitor(mon, [:flush])
+          requeue(st, key, sids)
+      end
+    end)
+  end
+
+  defp requeue(st, :index, _), do: %{st | index?: true}
+  defp requeue(st, _, sids), do: %{st | dirty: MapSet.union(st.dirty, sids)}
+
+  defp write(st, pairs), do: (st.writer || (&write_locked/2)).(st.db, pairs)
+
+  # lanes share one sqlite connection: the transactions must not interleave
+  defp write_locked(db, pairs),
+    do: :global.trans({{__MODULE__, db}, self()}, fn -> EdgeStore.kv_put_many(db, pairs) end, [node()])
 end
