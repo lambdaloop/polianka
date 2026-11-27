@@ -28,6 +28,17 @@ defmodule PoliankaWeb.SidebarPrefs do
     end
   end
 
+  @doc """
+  The starred session ids, or `:error` when the stored copy cannot be read. A caller that refuses
+  on a star treats `:error` as unknown, never as unstarred.
+  """
+  def starred_ids do
+    case ensure() do
+      {:ok, p} -> {:ok, p.starred}
+      :error -> :error
+    end
+  end
+
   @doc "Star or unstar a session; returns the new prefs."
   def toggle_star(id), do: update(&Map.update!(&1, :starred, fn l -> toggle(l, to_string(id)) end))
 
