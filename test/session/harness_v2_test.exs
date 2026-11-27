@@ -51,6 +51,7 @@ defmodule Polianka.Session.HarnessV2Test do
   end
 
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
+  defp sdata(id), do: :sys.get_state(Server.via(id)) |> elem(1)
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp ids(h, r), do: reqs(h, r) |> Enum.map(& &1["client_msg_id"])
 
@@ -65,18 +66,37 @@ defmodule Polianka.Session.HarnessV2Test do
     wait(fn -> server_pid(id) not in [nil, pid] and status(id) == :idle end)
   end
 
-  test "restart between accepted and injected: the unacked input is resent by id and delivered once",
+  test "restart between accepted and injected: the daemon holds the input, it is not sent again and its injection settles it",
        %{id: id, h: h} = c do
     boot(c)
     FakeHarness.no_inject(h, true)
     :ok = Server.send_message(id, "only once", cmd_id: "r1")
     wait(fn -> ids(h, "send_message") == ["r1"] end)
-    FakeHarness.no_inject(h, false)
+    wait(fn -> Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "r1" and is_integer(&1["accepted"]))) end)
     kill_and_wait(id)
-    wait(fn -> FakeHarness.injected(h) == ["r1"] end)
-    assert ids(h, "send_message") == ["r1", "r1"]
-    Process.sleep(200)
-    assert FakeHarness.injected(h) == ["r1"]
+    # the same daemon still has it: a reattach must not hand it over a second time (the replay seen at node restarts)
+    Process.sleep(400)
+    assert ids(h, "send_message") == ["r1"]
+    assert Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "r1"))
+    :ok = FakeHarness.push(h, %{"ev" => "message_injected", "client_msg_id" => "r1", "session_id" => "fake-1"})
+    wait(fn -> sdata(id).inflight == [] end)
+    assert ids(h, "send_message") == ["r1"]
+  end
+
+  test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "queued behind", cmd_id: "q1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
+    done = %{"ev" => "turn_done", "session_id" => "fake-1"}
+    send(server_pid(id), {:jcode, nil, frame(done)})
+    wait(fn -> status(id) == :idle end)
+    # taken during that turn: waits for the next
+    assert Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "q1"))
+    send(server_pid(id), {:jcode, nil, frame(%{done | "ev" => "turn_failed"})})
+    Process.sleep(100)
+    send(server_pid(id), {:jcode, nil, frame(done)})
+    wait(fn -> sdata(id).inflight == [] end)
   end
 
   test "an input without a command id leaves the unacked list at turn end and is not resent after a restart",

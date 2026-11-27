@@ -2,6 +2,7 @@ defmodule Polianka.Session.Server.Msg do
   @moduledoc "Message shaping helpers for a session: images, reminders, display text and inflight bookkeeping."
 
   require Logger
+  alias Polianka.Harness.Jcode.Acks
   alias Polianka.Metrics
   alias Polianka.Session.Server.{Fanout}
 
@@ -102,15 +103,22 @@ defmodule Polianka.Session.Server.Msg do
   # bare binary) becomes a map with a fresh id before it is persisted as in flight; an input with an id keeps it.
   def ensure_cmd_id(d, msg) do
     cond do
-      not Polianka.Harness.Jcode.Acks.v2?(d) -> msg
+      not Acks.v2?(d) -> msg
       is_binary(msg) -> ensure_cmd_id(d, %{"text" => msg})
       is_map(msg) and replayable?(msg) and not has_cmd_id?(msg) -> Map.put(msg, "cmd_id", new_cmd_id())
       true -> msg
     end
   end
 
+  defp cmd_id_of(%{"cmd_id" => c}), do: c
+  defp cmd_id_of(_), do: nil
+
   defp has_cmd_id?(%{"cmd_id" => c}) when is_binary(c) and c != "", do: true
   defp has_cmd_id?(_), do: false
+
+  @doc false
+  def accepted?(%{"accepted" => _}), do: true
+  def accepted?(_), do: false
 
   defp new_cmd_id, do: "hub-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
@@ -133,16 +141,23 @@ defmodule Polianka.Session.Server.Msg do
 
   # R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its
   # client_msg_id; one without it gets them again (at least once beats losing her message).
-  def recover_inputs(d), do: requeue_inputs(d)
+  def recover_inputs(d, how \\ :launched), do: requeue_inputs(d, how)
 
   # v2 settles an input only by its id, so one without an id cannot be told apart from an input jcode already got
   # (the turn end drops such entries too): a recovery on the v2 branch does not send those again
   defp split_settleable(d, inflight) do
-    if Polianka.Harness.Jcode.Acks.v2?(d), do: Enum.split_with(inflight, &has_cmd_id?/1), else: {inflight, []}
+    if Acks.v2?(d), do: Enum.split_with(inflight, &has_cmd_id?/1), else: {inflight, []}
   end
 
-  def requeue_inputs(d) do
-    {inflight, unsettled} = split_settleable(d, Map.get(d, :inflight, []))
+  defp split_owned(d, all, how) do
+    if how != :launched and Acks.v2?(d), do: Enum.split_with(all, &accepted?/1), else: {[], all}
+  end
+
+  defp log_skipped(d, owned, unsettled) do
+    if owned != [] do
+      ids = Enum.map(owned, & &1["cmd_id"])
+      Logger.info("session #{d.id}: #{length(owned)} inputs the daemon already holds not sent again: #{inspect(ids)}")
+    end
 
     if unsettled != [] do
       sample = Enum.map(unsettled, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
@@ -151,6 +166,14 @@ defmodule Polianka.Session.Server.Msg do
         "session #{d.id}: #{length(unsettled)} inputs without a command id not sent again: #{inspect(sample)}"
       )
     end
+  end
+
+  # an input the daemon accepted (`"accepted"` set by Acks.settle) is the daemon's: a reattach to the same daemon
+  # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again
+  def requeue_inputs(d, how \\ :launched) do
+    {owned, rest_inflight} = split_owned(d, Map.get(d, :inflight, []), how)
+    {inflight, unsettled} = split_settleable(d, rest_inflight)
+    log_skipped(d, owned, unsettled)
 
     marked =
       Enum.map(inflight, fn
@@ -160,24 +183,30 @@ defmodule Polianka.Session.Server.Msg do
 
     # a resume note queued at connect stays first
     {lead, rest} = Enum.split_while(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
-    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, [])
+    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, owned)
 
-    if inflight != [] do
-      Metrics.event(d.id, :inputs_recovered, %{resent: length(inflight), delivered: 0})
-      sample = Enum.map(inflight, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
-      Logger.warning("session #{d.id}: #{length(inflight)} unacknowledged inputs sent again: #{inspect(sample)}")
+    announce_recovered(d, inflight, how)
+  end
 
-      Fanout.fanout(d, %{
-        "ev" => "inputs_recovered",
-        "resent" => length(inflight),
-        "delivered" => 0,
-        "how" => "unacked",
-        "reason" => "not acknowledged",
-        "texts" => sample
-      })
-    else
-      d
-    end
+  defp announce_recovered(d, [], _how), do: d
+
+  defp announce_recovered(d, inflight, how) do
+    Metrics.event(d.id, :inputs_recovered, %{resent: length(inflight), delivered: 0})
+    sample = Enum.map(inflight, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+
+    Logger.warning(
+      "session #{d.id}: #{length(inflight)} unacknowledged inputs sent again (#{how}): #{inspect(sample)} " <>
+        "ids=#{inspect(Enum.map(inflight, &cmd_id_of/1))}"
+    )
+
+    Fanout.fanout(d, %{
+      "ev" => "inputs_recovered",
+      "resent" => length(inflight),
+      "delivered" => 0,
+      "how" => "unacked",
+      "reason" => "not acknowledged",
+      "texts" => sample
+    })
   end
 
   # Durable record of the prompt (message_accepted carries no content); id is deterministic
