@@ -227,7 +227,7 @@ defmodule Polianka.ProjectRoots do
   `{:error, reason}` when the row could not be written.
   """
   def record(topic, list, file \\ path()) when is_binary(topic) do
-    :global.trans({__MODULE__, file}, fn ->
+    :global.trans({{__MODULE__, file}, self()}, fn ->
       m = Map.put(load(file), topic, List.wrap(list))
 
       case Polianka.Persist.put(:project_roots, file, m) do

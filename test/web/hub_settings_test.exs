@@ -71,8 +71,10 @@ defmodule PoliankaWeb.HubSettingsTest do
   test "a recovery whose store write fails is logged and retried on the next change, not a MatchError", %{dir: dir} do
     File.write!(HubSettings.path() <> ".last-good", ~s({"a":1,"b":2}))
     File.write!(HubSettings.path(), "{not json")
+    # a store that refuses the write whether or not the table was created before: a view of the table's name
     {:ok, broken} = Exqlite.Sqlite3.open(":memory:")
-    good = :sys.get_state(Polianka.Persist.Db).db
+    :ok = Exqlite.Sqlite3.execute(broken, "CREATE VIEW k_hub_settings AS SELECT 1 AS key")
+    %{db: good, tables: tables} = :sys.get_state(Polianka.Persist.Db)
     :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: broken})
 
     try do
@@ -82,7 +84,8 @@ defmodule PoliankaWeb.HubSettingsTest do
       assert HubSettings.all() == %{"a" => 1, "b" => 2}
       assert Path.wildcard(Path.join(dir, "web_settings.json.corrupt-*")) == []
     after
-      :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: good})
+      # the table cache goes back too: the broken store marked the kind created
+      :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: good, tables: tables})
     end
 
     capture_log(fn -> HubSettings.put("c", 3) end)
