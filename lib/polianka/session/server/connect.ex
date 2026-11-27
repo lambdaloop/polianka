@@ -171,6 +171,10 @@ defmodule Polianka.Session.Server.Connect do
     )
   end
 
+  @doc false
+  def settle_steers(d, :launched), do: Map.put(d, :steers, [])
+  def settle_steers(d, _how), do: d
+
   def connected(d, info, how) do
     d = Delivery.reply_waiters(d, :ok)
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
@@ -188,6 +192,10 @@ defmodule Polianka.Session.Server.Connect do
     state = if busy, do: :working, else: :idle
     d = Fanout.put_status(d, if(busy, do: {"working", "turn running"}, else: {"idle", if(was_errored, do: "resumed")}))
     d = recover(d, info, how, saved, busy)
+    # a steer is only pending inside the daemon it was handed to: a relaunched daemon has none, and what was in flight
+    # went back to the follow-ups above, so listing it as a steer too would show it twice and demote it into a
+    # second copy at the turn end (a reattach to the same daemon keeps the list: that daemon still holds them)
+    d = settle_steers(d, how)
     d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.put(:save_req, nil) |> Resume.mark_saved()
     d = History.adopt_check(d, saved)
     Persist.write_state(d, state)

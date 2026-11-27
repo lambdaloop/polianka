@@ -5,7 +5,7 @@ defmodule Polianka.Lint.Git do
   def base(ref) do
     case System.cmd("git", ["merge-base", ref, "HEAD"], stderr_to_stdout: true) do
       {out, 0} -> String.trim(out)
-      {out, _} -> Mix.raise("lint: no merge base between #{ref} and HEAD (shallow clone?): #{String.trim(out)}")
+      {out, _} -> raise("lint: no merge base between #{ref} and HEAD (shallow clone?): #{String.trim(out)}")
     end
   end
 
