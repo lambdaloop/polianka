@@ -85,6 +85,7 @@ defmodule Polianka.MixProject do
           {"lint.boundary", []},
           {"lint.comments", ["--since", base]},
           {"lint.robust", []},
+          {"lint.conflicts", []},
           {"config.docs", ["--check"]},
           {"polianka.lint", []}
         ],
