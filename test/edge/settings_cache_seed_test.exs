@@ -27,4 +27,39 @@ defmodule Polianka.Edge.SettingsCacheSeedTest do
     assert SettingsCache.seed("tb", db) == %{"tb" => %{"auto_relaunch" => true}}
     assert SettingsCache.seed("tc", db) == %{}
   end
+
+  describe "the legacy single `topic_settings` row (whole map of every topic)" do
+    setup do
+      db = Polianka.EdgeStore.open(Path.join(System.tmp_dir!(), "seed_legacy_#{System.unique_integer([:positive])}.db"))
+      on_exit(fn -> Polianka.EdgeStore.close(db) end)
+
+      legacy = %{"ta" => %{"llm_ranking" => true}, "tb" => %{"auto_relaunch" => true}}
+      :ok = Polianka.EdgeStore.kv_put(db, "topic_settings", legacy)
+      %{db: db}
+    end
+
+    test "a topic with no per-topic row starts with its entry of the legacy row, and only that", %{db: db} do
+      assert SettingsCache.seed("ta", db) == %{"ta" => %{"llm_ranking" => true}}
+      assert SettingsCache.seed("tb", db) == %{"tb" => %{"auto_relaunch" => true}}
+      assert SettingsCache.seed("tc", db) == %{}
+    end
+
+    test "the per-topic row wins over the legacy row", %{db: db} do
+      :ok = AccessEnvelope.cache(db, "ta", %{"ta" => %{"llm_ranking" => false}}, %{})
+      assert SettingsCache.seed("ta", db) == %{"ta" => %{"llm_ranking" => false}}
+    end
+
+    test "seeding migrates the entry to its per-topic row", %{db: db} do
+      SettingsCache.seed("ta", db)
+      assert Polianka.EdgeStore.kv_get(db, AccessEnvelope.settings_key("ta")) == %{"llm_ranking" => true}
+      assert Polianka.EdgeStore.kv_get(db, AccessEnvelope.settings_key("tc")) == nil
+    end
+
+    test "a malformed legacy row is ignored" do
+      db = Polianka.EdgeStore.open(Path.join(System.tmp_dir!(), "seed_bad_#{System.unique_integer([:positive])}.db"))
+      on_exit(fn -> Polianka.EdgeStore.close(db) end)
+      :ok = Polianka.EdgeStore.kv_put(db, "topic_settings", ["nope"])
+      assert SettingsCache.seed("ta", db) == %{}
+    end
+  end
 end

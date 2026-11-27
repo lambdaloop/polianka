@@ -64,8 +64,30 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
   defp kv_settings(topic, db) do
     case Polianka.EdgeStore.kv_get(db, AccessEnvelope.settings_key(topic)) do
       %{} = m -> m
+      _ -> legacy_settings(topic, db)
+    end
+  end
+
+  # Before the per-topic rows, one kv row `topic_settings` held every topic's settings (`%{topic => settings}`).
+  # A topic with no row of its own takes its entry from it, and gets its row written so the legacy row is only
+  # read once per topic. A failed write keeps the settings: they are used now and migrated at the next start.
+  defp legacy_settings(topic, db) do
+    with %{} = all <- Polianka.EdgeStore.kv_get(db, "topic_settings"),
+         %{} = mine <- Map.get(all, topic) do
+      migrate(topic, db, mine)
+      mine
+    else
       _ -> %{}
     end
+  end
+
+  defp migrate(topic, db, mine) do
+    case Polianka.EdgeStore.kv_put(db, AccessEnvelope.settings_key(topic), mine) do
+      :ok -> :ok
+      other -> Logger.warning("edge runtime: legacy settings of #{topic} not migrated: #{inspect(other, limit: 5)}")
+    end
+  rescue
+    e -> Logger.warning("edge runtime: legacy settings of #{topic} not migrated: #{Exception.message(e)}")
   end
 
   @doc "A flush job reported: write again when the settings changed since it read them."
