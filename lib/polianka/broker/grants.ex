@@ -12,6 +12,7 @@ defmodule Polianka.Broker.Grants do
   session. Each projected grant also carries `id` and `fields` (the attrs), the shape
   `Polianka.Actions.Server` matches its own action grants against.
   """
+  require Logger
 
   @doc "Default projection file."
   def path do
@@ -54,7 +55,20 @@ defmodule Polianka.Broker.Grants do
   # `:global.trans/2` takes `{resource, requester}`: with the path as the requester every process asking for the
   # same file counts as the same requester and is granted the lock at once. The requester is the process,
   # so writers of one file really exclude each other (re-entrant within the process).
-  defp locked(path, fun), do: :global.trans({{__MODULE__, path}, self()}, fun, [node()], :infinity)
+  # A bounded number of retries (never forever): if the lock cannot be had the work runs unlocked and says so,
+  # since losing a grant is worse than a rare unserialized write.
+  @lock_retries 200
+
+  defp locked(path, fun) do
+    case :global.trans({{__MODULE__, path}, self()}, fun, [node()], @lock_retries) do
+      :aborted ->
+        Logger.warning("broker grants: lock on #{path} not acquired, running unlocked")
+        fun.()
+
+      result ->
+        result
+    end
+  end
 
   # a grant the edge already closed stays closed, an open one takes core's row
   defp keep_closed(_gid, core, %{"state" => "open"}), do: core

@@ -93,7 +93,9 @@ defmodule Polianka.Edge.SessionParity do
   defp norm(term) do
     term |> JSON.encode!() |> JSON.decode!()
   rescue
-    _ -> term
+    e ->
+      Logger.debug("session parity: row not JSON-encodable, compared as is: #{Exception.message(e)}")
+      term
   end
 
   defp elapsed(t0), do: System.monotonic_time(:millisecond) - t0
