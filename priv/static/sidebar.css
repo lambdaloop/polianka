@@ -81,7 +81,9 @@
 .ri.on{display:inline-flex}
 .ri.star.on svg{fill:currentColor}
 .ri.star.on{color:var(--sd-orange)}
-.ri.eye.on svg{fill:currentColor;fill-opacity:.25}
+/* a watched session: its eye is full strength in violet (the old watch colour), so watching reads at a glance on every row */
+#side .ri.eye.on{opacity:1;color:var(--violet-fg,#df7fff)}
+#side .ri.eye.on svg{fill:currentColor;fill-opacity:.3}
 .sb-row.sess:hover .ri,.sb-row.sess:focus-within .ri{display:inline-flex}
 #side .sb-row.sess .sb-more{display:none}
 #side .sb-row.sess:hover .sb-more,#side .sb-row.sess:focus-within .sb-more{display:inline-flex}
