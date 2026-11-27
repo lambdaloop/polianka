@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   use ExUnit.Case, async: false
   alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost
+  alias PoliankaWeb.SidebarPrefs
 
   @moduletag :tmp_dir
   @topic "tp_life"
@@ -12,6 +13,9 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     # the fake edge never answers a resume: ToolHost shortens the 40 s host-answer window
     ToolHost.boot(dir)
     ToolHost.topic(@topic, @root, name: "send", folder: "/w")
+    # stars are the real sidebar prefs in this topic's event store; the cache is per VM, so start clean
+    SidebarPrefs.reset_cache()
+    on_exit(&SidebarPrefs.reset_cache/0)
     %{h: @topic}
   end
 
@@ -84,6 +88,102 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     refute call(h, 2, "hub_kill", %{"id" => @root}, kid)["ok"]
     refute call(h, 3, "hub_kill", %{"id" => "ghost"}, @root)["ok"]
     refute_receive {:pushed, %{"cmd" => %{"op" => "kill"}}}, 100
+  end
+
+  # a star goes through the real sidebar prefs (event store meta), the same call the sidebar's star makes
+  defp star!(id) do
+    assert %{starred: starred} = SidebarPrefs.toggle_star(id)
+    assert id in starred
+  end
+
+  @lili_words %{"last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}}
+
+  # kid (child of root) with a starred child grand; hub_spawn is manager-only, so the grandchild is
+  # recorded the way a spawn records it (a session.spawned event with its parent link)
+  defp starred_grandchild!(h) do
+    parent = child(h)
+    grand = "s_grand"
+
+    {:ok, _} =
+      Polianka.Topic.append(h, [
+        %{
+          "id" => "ev_grand",
+          "type" => "session.spawned",
+          "ts" => "2024-11-21T00:00:00Z",
+          "node" => grand,
+          "payload" => %{
+            "session" => %{
+              "id" => grand,
+              "name" => "grand",
+              "parent" => parent,
+              "topic" => h,
+              "depth" => 2,
+              "status" => "idle",
+              "created_at" => "2024-11-21T00:00:00Z"
+            }
+          }
+        }
+      ])
+
+    star!(grand)
+    {parent, grand}
+  end
+
+  test "a starred session is Lili's: the manager cannot complete or archive it, even with her words", %{h: h} do
+    kid = child(h)
+    star!(kid)
+    r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root, @lili_words)
+    refute r["ok"]
+    assert text(r) =~ "kid is starred"
+    assert text(r) =~ "only Lili can complete it"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "complete_session"}}}, 100
+    refute status(h, kid) == "complete"
+
+    r = call(h, 3, "hub_session", %{"op" => "archive", "name" => "kid"}, @root, @lili_words)
+    refute r["ok"]
+    assert text(r) =~ "only Lili can archive it"
+  end
+
+  test "Lili's own complete of a starred session still goes through", %{h: h} do
+    kid = child(h)
+    star!(kid)
+    r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid", "outcome" => "shipped"}, @root, @human)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "✔ kid marked complete: shipped"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "complete_session", "session" => ^kid}}}
+    assert status(h, kid) == "complete"
+  end
+
+  test "hub_kill refuses a starred session", %{h: h} do
+    kid = child(h)
+    star!(kid)
+    r = call(h, 2, "hub_kill", %{"id" => "kid"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "kid is starred"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "kill"}}}, 100
+    refute status(h, kid) in ["stopped", "killed"]
+  end
+
+  test "a stop cascade skips a starred child and names it as kept running", %{h: h} do
+    {parent, grand} = starred_grandchild!(h)
+    r = call(h, 3, "hub_kill", %{"id" => "kid"}, @root)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Stopped kid. Kept running (starred): grand."
+    assert_receive {:pushed, %{"cmd" => %{"op" => "kill", "session" => ^parent}}}
+    refute_receive {:pushed, %{"cmd" => %{"op" => "kill", "session" => ^grand}}}, 100
+    assert status(h, parent) in ["stopped", "killed"]
+    refute status(h, grand) in ["stopped", "killed"]
+  end
+
+  test "a complete cascade skips a starred child and names it as kept running", %{h: h} do
+    {parent, grand} = starred_grandchild!(h)
+    r = call(h, 3, "hub_session", %{"op" => "complete", "name" => "kid"}, @root, @human)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Kept running (starred): grand."
+    assert_receive {:pushed, %{"cmd" => %{"op" => "complete_session", "session" => ^parent}}}
+    refute_receive {:pushed, %{"cmd" => %{"op" => "complete_session", "session" => ^grand}}}, 100
+    assert status(h, parent) == "complete"
+    refute status(h, grand) == "complete"
   end
 
   test "hub_session complete needs Lili's words; then completes and reopens", %{h: h} do

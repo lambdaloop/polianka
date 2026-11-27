@@ -5,6 +5,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
   alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.{Lookup, ReportTool}
+  alias PoliankaWeb.SidebarPrefs
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -40,6 +41,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
       claimed = Enum.find([rec | descendants(ctx, rec["id"])], &truthy_claim?/1) ->
         {:error, "hub_kill: #{claimed["name"]} is claimed by Lili (release it first)"}
 
+      starred = starred_refusal(rec, "stop") ->
+        {:error, "hub_kill: refused: " <> starred}
+
       true ->
         kill_targets(a, ctx, rec)
     end
@@ -47,7 +51,11 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
   defp kill_targets(a, ctx, rec) do
     reason = "killed by #{node_name(ctx, ctx.session)}#{if blank?(a["reason"]), do: "", else: ": #{a["reason"]}"}"
-    targets = [rec | Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] in ["stopped", "killed", "complete"]))]
+
+    {running, kept} =
+      split_starred(Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] in ["stopped", "killed", "complete"])))
+
+    targets = [rec | running]
 
     with :ok <-
            edge_all(
@@ -59,8 +67,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
       n = length(targets)
       evs = stopped_events(ctx, targets, reason) ++ cancelled_cards(ctx, targets, n)
 
-      ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.", %{
-        "stopped" => Enum.map(targets, & &1["id"])
+      ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.#{kept_note(kept)}", %{
+        "stopped" => Enum.map(targets, & &1["id"]),
+        "kept" => Enum.map(kept, & &1["id"])
       })
     end
   end
@@ -101,6 +110,8 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     op = to_string(a["op"] || "")
     rec = find_session(ctx, a["name"] || a["id"])
     human = ctx[:actor] == "human"
+    # Lili's star: the manager never completes or archives a starred session, whatever her words say
+    starred = if not human and op in ~w(complete archive) and rec != nil, do: starred_refusal(rec, op)
 
     cond do
       op not in ~w(complete reopen archive unarchive) ->
@@ -111,6 +122,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
       rec == nil ->
         {:error, "hub_session: unknown_target #{a["name"] || ""}"}
+
+      starred ->
+        {:error, "hub_session: #{op} refused: " <> starred}
 
       not human and not human_asked?(ctx, @session_words[op]) ->
         Logger.info(
@@ -255,14 +269,39 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
   defp truthy_claim?(s), do: s["claimed_by"] not in [nil, ""]
 
+  # Lili's stars (SidebarPrefs): the manager never stops, completes or archives a starred session, and a
+  # cascade leaves starred sessions running. An unreadable star list refuses too: nothing is assumed unstarred.
+  defp starred_refusal(rec, verb) do
+    case SidebarPrefs.starred_ids() do
+      {:ok, starred} ->
+        if rec["id"] in starred, do: "#{rec["name"]} is starred: only Lili can #{verb} it (she does it from the UI)"
+
+      :error ->
+        "the star list is unreadable, so #{rec["name"]} cannot be checked"
+    end
+  end
+
+  # {unstarred, starred}: an unreadable star list keeps every session running (fails closed)
+  defp split_starred(sessions) do
+    case SidebarPrefs.starred_ids() do
+      {:ok, starred} -> Enum.split_with(sessions, &(&1["id"] not in starred))
+      :error -> {[], sessions}
+    end
+  end
+
+  defp kept_note([]), do: ""
+  defp kept_note(kept), do: " Kept running (starred): #{Enum.map_join(kept, ", ", & &1["name"])}."
+
   @doc false
   def session_op("complete", rec, a, ctx, av), do: session_complete(rec, a, ctx, av)
   def session_op("reopen", rec, a, ctx, av), do: session_reopen(rec, a, ctx, av)
   def session_op(op, rec, _a, ctx, av), do: session_archive(op, rec, ctx, av)
 
   defp session_complete(rec, a, ctx, {actor, via}) do
-    kids =
-      if a["children"] == "keep", do: [], else: Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete"))
+    {kids, kept} =
+      if a["children"] == "keep",
+        do: {[], []},
+        else: split_starred(Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete")))
 
     all = [rec | kids]
     live = Enum.reject(all, &(&1["status"] in ["stopped", "killed"]))
@@ -284,8 +323,8 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
       ok(
         evs,
-        "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.",
-        %{"completed" => Enum.map(all, & &1["id"])}
+        "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.#{kept_note(kept)}",
+        %{"completed" => Enum.map(all, & &1["id"]), "kept" => Enum.map(kept, & &1["id"])}
       )
     end
   end
