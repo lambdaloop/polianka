@@ -46,10 +46,12 @@ defmodule PoliankaWeb.PagesA.AuditLive do
   end
 
   defp why(nil), do: nil
-  defp why(s) when is_binary(s), do: s
+  defp why(s) when is_binary(s), do: Polianka.ContextRef.strip(s)
 
-  defp why(%{} = m),
-    do: m["text"] || m["summary"] || m["reason"] || Enum.map_join(m, "; ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+  defp why(%{} = m0) do
+    m = Polianka.ContextRef.strip_deep(m0)
+    m["text"] || m["summary"] || m["reason"] || Enum.map_join(m, "; ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+  end
 
   defp why(l) when is_list(l), do: Enum.map_join(l, "; ", &(why(&1) || ""))
   defp why(v), do: to_string(v)

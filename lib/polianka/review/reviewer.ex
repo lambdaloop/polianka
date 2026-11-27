@@ -117,8 +117,9 @@ defmodule Polianka.Review.Reviewer do
   def settled(nil, _rec, _outcome, _rep, _now), do: :ignore
   def settled(_info, _rec, outcome, _rep, _now) when outcome != "done", do: :ignore
 
-  def settled(info, rec, "done", rep, now) do
+  def settled(info, rec, "done", rep0, now) do
     res = info["result"]
+    rep = Polianka.ContextRef.strip_deep(rep0)
     if valid?(rep, res), do: accepted_report(rec, rep, res, now), else: rejected_report(info, rec, res)
   end
 

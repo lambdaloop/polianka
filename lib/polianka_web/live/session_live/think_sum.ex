@@ -88,7 +88,9 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   def ensure(_, _, _), do: :ok
 
   @doc "Ask the model; the line, or nil when no model or every call failed. Deps go to `Subcall.run/2`."
-  def summarize(text, deps \\ []) do
+  def summarize(text0, deps \\ []) do
+    text = text0 |> to_string() |> Polianka.ContextRef.strip()
+
     case model(deps) do
       nil ->
         nil
@@ -132,6 +134,7 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
     do:
       t
       |> to_string()
+      |> Polianka.ContextRef.strip()
       |> String.split("\n", trim: true)
       |> List.first("")
       |> String.trim()
@@ -140,7 +143,12 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
 
   @doc "Fallback line: the block's first sentence, cut at a word to ≤ 80 chars."
   def first_sentence(text) do
-    t = text |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
+    t =
+      text
+      |> to_string()
+      |> Polianka.ContextRef.strip()
+      |> String.replace(~r/\s+/, " ")
+      |> String.trim()
 
     s =
       case Regex.run(~r/^(.+?[.!?])(\s|$)/, t) do
@@ -174,7 +182,7 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   def dom_key(text), do: text |> key() |> binary_part(0, 8) |> Base.encode16(case: :lower)
 
   @doc "What a row shows now: the cached summary, else the first sentence."
-  def shown(text), do: line(text) || first_sentence(text)
+  def shown(text), do: (line(text) || first_sentence(text)) |> Polianka.ContextRef.strip()
 
   defp enabled?, do: Keyword.get(Polianka.Config.get(:subcall), :thinking_lines, true)
 
