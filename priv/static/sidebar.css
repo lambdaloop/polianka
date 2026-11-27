@@ -118,4 +118,16 @@
   .ri{width:30px;height:30px}
   .sw-h{height:32px}
   .tpic.tp-m{width:24px;height:24px}
+  .sj-list li{min-height:40px}
 }
+
+/* running jobs: the header button (dimmed when none, so nothing shifts), its count and the panel it opens */
+#side .side-jobs.idle{opacity:.45}
+#side .side-jobs .sj-n{margin-left:1px;font-size:11px;font-weight:600;color:var(--sd-quiet)}
+.sj-pop{position:fixed;inset:auto;top:calc(var(--top-h,0px) + 54px);left:8px;right:auto;bottom:auto;margin:0;box-sizing:border-box;width:min(264px,calc(100vw - 16px));max-height:min(50vh,320px);overflow-y:auto;padding:6px;border:1px solid var(--sd-line);border-radius:8px;background:var(--surface-2,#392a2f);color:var(--fg);box-shadow:0 8px 28px #0008;font-size:12.5px}
+.sj-h{margin:2px 4px 6px;font-size:11.5px;color:var(--sd-quiet);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sj-list{list-style:none;margin:0;padding:0}
+.sj-list li{display:flex;align-items:center;gap:6px;min-height:30px;padding:0 4px;border-radius:5px}
+.sj-list li:hover{background:#ffffff14}
+.sj-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);text-decoration:none}
+.sj-none{margin:4px;color:var(--sd-quiet)}
