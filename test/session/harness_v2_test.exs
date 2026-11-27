@@ -8,6 +8,7 @@ defmodule Polianka.Session.HarnessV2Test do
   use ExUnit.Case, async: false
   alias Polianka.Jcode.Daemon
   alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Session.Server.Connect
   alias Polianka.Test.FakeHarness
 
   setup do
@@ -140,8 +141,8 @@ defmodule Polianka.Session.HarnessV2Test do
     d = sdata(id)
     assert [{"st1", _}] = d.steers
     # `how == :launched` is a fresh daemon: what was in flight is requeued (Connect.recover), so it is not a steer too
-    assert Polianka.Session.Server.Connect.settle_steers(d, :launched).steers == []
-    assert Polianka.Session.Server.Connect.settle_steers(d, :reused).steers == d.steers
+    assert Connect.settle_steers(d, :launched).steers == []
+    assert Connect.settle_steers(d, :reused).steers == d.steers
   end
 
   test "a bare clear of the queue also takes the steers it cancelled out of the unacked list", %{id: id, h: h} = c do

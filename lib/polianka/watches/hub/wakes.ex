@@ -85,7 +85,8 @@ defmodule Polianka.Watches.Hub.Wakes do
   end
 
   # the wake command is a row of the topic's command log too (`command.*` events), so the commands view and the
-  # bubble parity see it like any other command. The queue, not the topic, owns its delivery: the row starts queued and says held while the owner is away.
+  # bubble parity see it like any other command. The queue, not the topic, owns its delivery: the row starts queued
+  # and says held while the owner is away.
   defp command_row(st, type, owner, payload), do: emit(st, type, owner, payload, nil)
 
   # the queue treats a known command id as the same command: only its reply address moves
