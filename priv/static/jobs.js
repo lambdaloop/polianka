@@ -57,6 +57,12 @@
     e.preventDefault(); e.stopPropagation();
     open(b.dataset.jobsPop);
   }, true);
+  // a session link in the sidebar's running-jobs panel closes the panel as it navigates
+  document.addEventListener('click', function(e){
+    var a = e.target.closest && e.target.closest('#side-jobs-pop a'); if (!a) return;
+    var p = document.getElementById('side-jobs-pop');
+    if (p && p.matches(':popover-open')) p.hidePopover();
+  });
   // A job row opens the job sheet (?job=). On that session's own page it is a LiveView patch (no reload).
   document.addEventListener('click', function(e){
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button) return;
