@@ -144,6 +144,16 @@ defmodule Polianka.Topic.Server do
     do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, _from, st), do: Write.append(st, events)
+
+  # shim for one release: a caller still running the code from before `projection_state` was served from the tables
+  # sends `:projection` here. Answer as the new path does (a handle on the ready tables).
+  def handle_call(:projection, _from, st) do
+    case Topic.projection_handle(st.topic) do
+      :miss -> {:reply, {:error, :no_topic}, st}
+      hit -> {:reply, hit, st}
+    end
+  end
+
   def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
   def handle_call(:info, _from, st), do: {:reply, {:ok, info(st)}, st}
   def handle_call({:get_command, id}, _from, st), do: CommandLog.get(st, id)
@@ -251,14 +261,10 @@ defmodule Polianka.Topic.Server do
       )
 
   def handle_info({:persist_finished, done}, st), do: {:noreply, CommandLog.finish_persist(st, done)}
+  def handle_info({:persist_finished, done, attempt}, st), do: {:noreply, CommandLog.finish_persist(st, done, attempt)}
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
 
-  def handle_info(:parity_tick, st),
-    do:
-      (
-        Parity.tick(st)
-        {:noreply, CommandLog.resume_open(st)}
-      )
+  def handle_info(:parity_tick, st), do: {:noreply, st |> tap(&Parity.tick/1) |> CommandLog.resume_open()}
 
   def handle_info(:resume_open, st), do: {:noreply, CommandLog.resume_open(st)}
   def handle_info(_, st), do: {:noreply, st}

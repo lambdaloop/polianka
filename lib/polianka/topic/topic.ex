@@ -221,8 +221,12 @@ defmodule Polianka.Topic do
   defp lookup(topic, {:rows, t, :slim}), do: Tables.slim_rows(topic, t)
   defp lookup(topic, {:row, t, k}), do: Tables.row(topic, t, k)
 
-  # a Store-backed projection is only the table handle: rows, row and dump read the table and never aux
-  defp lookup(topic, :projection) do
+  defp lookup(topic, :projection), do: projection_handle(topic)
+
+  # a Store-backed projection is only the table handle: rows, row and dump read the table and never aux. Only a
+  # table that is `ready?` has one (`Tables.handle/1`): while a restore is loading it, this is a :miss.
+  @doc false
+  def projection_handle(topic) do
     case Tables.handle(topic) do
       nil -> :miss
       tid -> {:ok, Polianka.Projection.new_store(tid)}

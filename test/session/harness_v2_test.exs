@@ -8,6 +8,8 @@ defmodule Polianka.Session.HarnessV2Test do
   use ExUnit.Case, async: false
   alias Polianka.Jcode.Daemon
   alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Session.Server.Connect
+  alias Polianka.Session.Server.Msg
   alias Polianka.Test.FakeHarness
 
   setup do
@@ -99,6 +101,63 @@ defmodule Polianka.Session.HarnessV2Test do
     refute Enum.any?(sends(h), &(&1["content"] =~ "go left"))
   end
 
+  test "a steer jcode cancelled before injecting it goes back to the follow-ups and is sent once",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+
+    cancelled = %{
+      "ev" => "soft_interrupts_cancelled",
+      "cancelled" => ["st1"],
+      "not_queued" => [],
+      "session_id" => "fake-1"
+    }
+
+    send(server_pid(id), {:jcode, nil, frame(cancelled)})
+    wait(fn -> sdata(id).steers == [] end)
+    assert [%{"text" => "go left"}] = :queue.to_list(sdata(id).follow_ups)
+    # a second reply for the same id (one per client that asked) finds nothing: the input stays queued once
+    send(server_pid(id), {:jcode, nil, frame(cancelled)})
+    assert [_] = :queue.to_list(sdata(id).follow_ups)
+
+    FakeHarness.no_inject(h, false)
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> Enum.any?(sends(h), &(&1["content"] =~ "go left")) end)
+    Process.sleep(200)
+    assert Enum.count(sends(h), &(&1["content"] =~ "go left")) == 1
+  end
+
+  test "a relaunched daemon holds no steers: the list is cleared, a reattach to the same daemon keeps it",
+       %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+    d = sdata(id)
+    assert [{"st1", _}] = d.steers
+    # `how == :launched` is a fresh daemon: what was in flight is requeued (Connect.recover), so it is not a steer too
+    assert Connect.settle_steers(d, :launched).steers == []
+    assert Connect.settle_steers(d, :reused).steers == d.steers
+  end
+
+  test "a bare clear of the queue also takes the steers it cancelled out of the unacked list", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "st1")) end)
+    :ok = Server.request(id, %{req: "cancel_soft_interrupts"})
+    wait(fn -> sdata(id).steers == [] end)
+    refute Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "st1"))
+  end
+
   test "a session_closed discard sends the input again under a fresh id (jcode drops a repeated id as a duplicate)",
        %{id: id, h: h} = c do
     boot(c)
@@ -128,9 +187,23 @@ defmodule Polianka.Session.HarnessV2Test do
     wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
     d = sdata(id)
     # what Connect.recover does after a daemon relaunch (`how == :launched`)
-    d2 = Polianka.Session.Server.Msg.requeue_inputs(d, :launched)
+    d2 = Msg.requeue_inputs(d, :launched)
     assert [%{"cmd_id" => "rl1", "resend" => 1, "recovered" => true}] = :queue.to_list(d2.follow_ups)
     assert d2.inflight == []
+  end
+
+  test "after a daemon relaunch an input the old daemon may have seen but we never saw accepted gets a fresh id",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "maybe seen", cmd_id: "ul1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "ul1")) or FakeHarness.injected(h) != [] end)
+    d = %{sdata(id) | inflight: [%{"cmd_id" => "ul1", "text" => "maybe seen"}]}
+    relaunched = Msg.requeue_inputs(d, :launched)
+    assert [%{"cmd_id" => "ul1", "resend" => 1}] = :queue.to_list(relaunched.follow_ups)
+    # a reattach to the same daemon keeps the id: the daemon dedupes it
+    reattached = Msg.requeue_inputs(d, :reattached)
+    assert [%{"cmd_id" => "ul1"} = m] = :queue.to_list(reattached.follow_ups)
+    refute Map.has_key?(m, "resend")
   end
 
   test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do

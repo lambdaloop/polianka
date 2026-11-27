@@ -36,6 +36,28 @@ defmodule Polianka.Commands.QueueTest do
     end
   end
 
+  test "a submit that arrives while the queue is idle-stopping goes to a fresh queue", %{topic: t} do
+    Queue.submit(t, item("first", "s1"))
+    assert_receive {:try, "first", p0}
+    send(p0, {:ans, {:ok, %{}}})
+    assert result("first")["ok"]
+    old = Queue.whereis(t)
+    # the idle message is already in the mailbox when the submit arrives: the queue stops right before it
+    :sys.suspend(old)
+    send(old, :idle)
+    ref = Process.monitor(old)
+    late = item("late", "s1")
+    task = Task.async(fn -> Queue.submit(t, late) end)
+    assert Polianka.TestWait.until(fn -> Process.info(old, :message_queue_len) |> elem(1) >= 2 end, 2_000)
+    :sys.resume(old)
+    assert_receive {:DOWN, ^ref, _, _, _}, 2_000
+    assert Task.await(task) == :ok
+    assert_receive {:try, "late", p1}, 2_000
+    send(p1, {:ans, {:ok, %{}}})
+    assert result("late")["ok"]
+    assert Queue.whereis(t) != old
+  end
+
   test "a poison command is dead after 5 attempts and later commands still go out", %{topic: t} do
     Queue.submit(t, item("bad", "s1"))
     Queue.submit(t, item("good", "s1"))
@@ -99,6 +121,18 @@ defmodule Polianka.Commands.QueueTest do
     f = result("old")
     refute f["ok"]
     assert f["error"] =~ "expired"
+  end
+
+  test "a retried command is aged from its retry, not from its first creation", %{topic: t} do
+    old = DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()
+    now = DateTime.to_iso8601(DateTime.utc_now())
+    Queue.submit(t, item("again", "s1", %{"created_at" => old, "retried_at" => now}))
+    assert_receive {:try, "again", pid}, 1_000
+    send(pid, {:ans, {:error, :busy}})
+    # a transient error one attempt in: it goes out again instead of ending expired
+    assert_receive {:try, "again", pid}, 1_000
+    send(pid, {:ans, {:ok, %{"accepted" => true}}})
+    assert result("again")["ok"]
   end
 
   property "no command stays open: every submitted command ends with exactly one result", %{

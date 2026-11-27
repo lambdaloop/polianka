@@ -110,7 +110,13 @@ defmodule Polianka.Edge.TopicEdge do
     for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
     booted? = st.o[:boot] == false or Mirror.mget(st.mirror, {:booted, topic}) == true
     st = %{st | booted: booted?}
-    if booted? and st.o[:boot] != false, do: {:ok, st, {:continue, :recover}}, else: {:ok, st}
+
+    cond do
+      booted? and st.o[:boot] != false -> {:ok, st, {:continue, :recover}}
+      # a crash during boot: Node.Boot's wait ended with the exit and nothing asks again, so boot on our own
+      not booted? and Boot.interrupted?(st) -> {:ok, st, {:continue, :resume_boot}}
+      true -> {:ok, st}
+    end
   end
 
   defp builds(inst) do
@@ -126,6 +132,7 @@ defmodule Polianka.Edge.TopicEdge do
 
   @impl true
   def handle_continue(:recover, st), do: {:noreply, Boot.recover(st)}
+  def handle_continue(:resume_boot, st), do: {:noreply, Boot.resume(st)}
 
   # every callback runs inside a telemetry span (SlowLog records any over 1 s, tagged by message)
   @impl true

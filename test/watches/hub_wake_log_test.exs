@@ -60,8 +60,10 @@ defmodule Polianka.Watches.HubWakeLogTest do
     hub = start(t, fn _, _, _, _ -> :pending_resume end)
     {:ok, _, _} = reg(hub)
 
-    assert_receive {:emit, "command.created", "s1", %{"cmd_id" => id}, _}, 2000
-    assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "held"}, _}, 2000
+    assert_receive {:emit, "command.created", "s1", %{"cmd_id" => id, "cmd" => %{"status" => "queued"}}, _}, 2000
+    assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "held"} = held, _}, 2000
+    # folded into the commands map, the row reads held (not a bare empty result)
+    assert held["result"] == %{"status" => "held"}
 
     GenServer.cast(hub, {:cmd_result, nil, %{"id" => id, "ok" => false, "final" => "dead", "error" => "gave up"}})
     assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "dead"}, _}, 2000
