@@ -374,6 +374,33 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     }
   end
 
+  @rev_label %{
+    "revised" => "Revises",
+    "superseded" => "Supersedes",
+    "narrowed" => "Narrows",
+    "retracted" => "Retracts",
+    "contested" => "Contests"
+  }
+
+  # The version this one revises: its direct predecessor (older is newest first), with this version's kind and reason.
+  defp revision_of(r) do
+    case r["older"] do
+      [prev | _] ->
+        d = if is_map(r["detail"]), do: Polianka.ContextRef.strip_deep(r["detail"]), else: %{}
+        kind = d["version_kind"] || "revised"
+
+        %{
+          kind: kind,
+          label: Map.get(@rev_label, kind, "Revises"),
+          claim: Util.one(prev["claim"]),
+          reason: Util.one(d["reason"])
+        }
+
+      _ ->
+        nil
+    end
+  end
+
   defp result_item(r) do
     {f, t, o, d} = parts(r["attachments"])
     key = r["key"] in [true, 1] and r["status"] != "rejected"
@@ -395,7 +422,8 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
       confidence: @conf[r["confidence"]],
       supersedes: length(r["older"]),
       older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
-      cl: claim_of(r)
+      cl: claim_of(r),
+      revision: revision_of(r)
     }
   end
 

@@ -364,6 +364,7 @@ defmodule Polianka.Tools.Hub.Ledger do
     rs =
       Db.where(ctx.proj, "results", &(&1["topic"] == ctx.topic))
       |> filter_in("status", a["status"] && List.wrap(a["status"]))
+      |> Enum.filter(&(a["status"] != nil or &1["status"] != "superseded"))
       |> Enum.filter(&(a["key"] == nil or &1["key"] == 1 == a["key"]))
       |> Enum.filter(&(a["series"] == nil or &1["series"] == a["series"]))
       |> Enum.sort_by(& &1["created_at"])

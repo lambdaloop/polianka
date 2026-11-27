@@ -138,16 +138,17 @@ defmodule Polianka.Tools do
     md = is_binary(args["markdown"]) and String.trim(args["markdown"]) != ""
     metrics = is_map(args["metrics"]) and map_size(args["metrics"]) > 0
     revises = args["revises"]
+    revising = is_binary(revises) and revises != ""
     reason = args["reason"] |> to_string() |> String.trim()
 
     cond do
       text == "" ->
         {:error, "hub_claim: text is required"}
 
-      is_binary(revises) and revises != "" and reason == "" ->
+      revising and reason == "" ->
         {:error, "hub_claim: reason is required with revises (one line: why this version)"}
 
-      media == [] and tables == [] and not md and not metrics ->
+      media == [] and tables == [] and not md and not metrics and not revising ->
         a = %{"takeaway" => String.slice(text, 0, 200), "level" => "fyi"}
         a = if is_binary(args["summary"]) and args["summary"] != "", do: Map.put(a, "text", args["summary"]), else: a
 
