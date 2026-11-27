@@ -19,6 +19,15 @@ defmodule Polianka.Root.DevRepoTest do
     assert sha =~ ~r/^[0-9a-f]{40}$/
   end
 
+  test "numstat rows survive git warning lines mixed into the output" do
+    out =
+      "warning: in the working copy of 'a.md', LF will be replaced by CRLF the next time Git touches it\n" <>
+        "1\t0\ta.md\n-\t-\timg.bin\n" <> "warning: something else\tabout\ta tab\n" <> "3\t2\tdir/with space.md\n"
+
+    assert DevRepo.numstat_rows(out) == [["1", "0", "a.md"], ["-", "-", "img.bin"], ["3", "2", "dir/with space.md"]]
+    assert DevRepo.numstat_rows("warning: only noise\n") == []
+  end
+
   test "touch debounces into one commit and calls back", %{repo: repo} do
     me = self()
     DevRepo.init_repo(repo)
