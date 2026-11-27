@@ -6,6 +6,7 @@ defmodule Polianka.Topic.CommandLog do
   """
   require Logger
 
+  alias Polianka.Backoff
   alias Polianka.Commands.{Native, Parity, Queue, Shadow}
   alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
 
@@ -270,7 +271,12 @@ defmodule Polianka.Topic.CommandLog do
   defp cmd_result(done),
     do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
 
-  def finish_persist(st, done) do
+  # A failed append is retried with a growing delay (1 s, 2 s, 4 s ... 30 s): a full disk is not hammered once a second
+  # forever, and the log says so once per step. `attempt` rides on the retry message, no state field.
+  @persist_retry_base_ms 1_000
+  @persist_retry_cap_ms 30_000
+
+  def finish_persist(st, done, attempt \\ 1) do
     ev = Write.build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")
 
     case Write.do_append(st, [ev]) do
@@ -281,8 +287,15 @@ defmodule Polianka.Topic.CommandLog do
         %{put_cmd(st, done) | waiters: waiters}
 
       {:error, e, st} ->
-        Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
-        Process.send_after(self(), {:persist_finished, done}, 1_000)
+        {ms, escalated?} = Backoff.step(attempt, @persist_retry_base_ms, @persist_retry_cap_ms)
+
+        if escalated?,
+          do:
+            Logger.error(
+              "topic #{st.topic}: command result persistence failed (attempt #{attempt}, retry in #{ms} ms): #{inspect(e)}"
+            )
+
+        Process.send_after(self(), {:persist_finished, done, attempt + 1}, ms)
         put_cmd(st, %{done | "status" => "persisting"})
     end
   end
