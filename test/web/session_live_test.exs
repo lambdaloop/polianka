@@ -113,12 +113,18 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   defmodule StubActions do
-    def send(nid, text, opts),
-      do:
-        (
-          send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts})
-          if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"}
-        )
+    def send(nid, text, opts) do
+      send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts})
+
+      # a slow acknowledgement: jcode writes the user row first, then answers after the delay
+      if slow = :persistent_term.get({__MODULE__, :slow_ack_ms}, nil) do
+        ts = DateTime.utc_now() |> DateTime.to_iso8601()
+        :persistent_term.put({StubRead, :extra}, [%{entry_id: "slow1", kind: "user", text: text, ts: ts}])
+        Process.sleep(slow)
+      end
+
+      if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"}
+    end
 
     def abort(nid),
       do:
@@ -511,6 +517,55 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "#e-8") and has_element?(lv, "#e-pend-k-hh.entry.user")
     refute has_element?(lv, "#e-9")
     refute has_element?(lv, ".pend")
+  end
+
+  test "a row written while the send is acknowledged still clears its bubble", %{conn: conn} do
+    Polianka.Config.put_test(:pend_row_slack_ms, 50)
+    :persistent_term.put({StubActions, :slow_ack_ms}, 300)
+
+    on_exit(fn ->
+      :persistent_term.erase({StubActions, :slow_ack_ms})
+      :persistent_term.erase({StubRead, :extra})
+      Polianka.Config.delete_test(:pend_row_slack_ms)
+    end)
+
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "slow ack"}) |> render_submit(%{"as" => "send", "idem" => "k-slow"})
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+    refute has_element?(lv, ".pend"), "the bubble stayed beside the row written during the ack"
+    assert has_element?(lv, ".entry.user", "slow ack")
+  end
+
+  test "a message whose row follows a tool row in the same stretch shows as one bubble", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "busy one"}) |> render_submit(%{"as" => "send", "idem" => "k-bz"})
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+
+    tool = %{
+      entry_id: "tb1",
+      ord: 1,
+      kind: "tool_call",
+      text: "",
+      ts: now,
+      tool: %{name: "bash", call_id: "b1", args_summary: "ls"},
+      body: %{tool: %{call_id: "b1"}}
+    }
+
+    :persistent_term.put({StubRead, :extra}, [tool, %{entry_id: "ub1", kind: "user", text: "busy one", ts: now}])
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+    refute has_element?(lv, ".pend"), "the bubble stayed beside the stored row"
+    assert has_element?(lv, ".entry.user", "busy one")
+  end
+
+  test "a message whose stored text has CRLF line ends clears its bubble", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "line a\nline b"}) |> render_submit(%{"as" => "send", "idem" => "k-cr"})
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "c1", kind: "user", text: "line a\r\nline b", ts: now}])
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+    refute has_element?(lv, ".pend"), "the bubble stayed beside the stored row"
   end
 
   test "a steer whose row lands before a reply and a note row shows as one bubble", %{conn: conn} do

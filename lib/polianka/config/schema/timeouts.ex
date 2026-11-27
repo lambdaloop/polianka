@@ -39,6 +39,8 @@ defmodule Polianka.Config.Schema.Timeouts do
      "how long an outbox delivery to the edge may take before it is reported failed"},
     {:pend_confirm_ms, :ms, 8000, :timeouts, [:global, :user],
      "how long a pending message waits for confirmation before the session page flags it"},
+    {:pend_row_slack_ms, :ms, 10_000, :timeouts, [:global, :user],
+     "how long before a send's acknowledgement a stored row may still be taken for that send (jcode writes the row while it acknowledges)"},
     {:ping_every_s, :seconds, 60, :timeouts, [:global, :user], "seconds between presence pings of an open page"},
     {:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "how often an open report page refreshes"},
     {:report_seen_ms, :ms, 3000, :timeouts, [:global, :user],
