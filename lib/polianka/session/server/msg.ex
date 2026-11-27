@@ -175,11 +175,13 @@ defmodule Polianka.Session.Server.Msg do
     {inflight, unsettled} = split_settleable(d, rest_inflight)
     log_skipped(d, owned, unsettled)
 
-    # an input the old daemon had accepted is in its seen-ids file: under the same id the new daemon answers
-    # "duplicate" and drops it, so it goes out under a fresh wire id
+    # the old daemon records an id as seen when it acks the message, before the accepted frame reaches us, so a
+    # daemon that died in between holds ids we never marked: under the same id the new daemon answers "duplicate"
+    # and drops the input. After a relaunch every input with a command id goes out under a fresh wire id (an id
+    # the daemon never saw costs nothing); a reattach to the same daemon keeps the id, which it dedupes.
     marked =
       Enum.map(inflight, fn
-        m when is_map(m) -> m |> fresh_if_accepted(d) |> Map.put("recovered", true)
+        m when is_map(m) -> m |> fresh_wire_id(d, how) |> Map.put("recovered", true)
         t -> %{"text" => t, "recovered" => true}
       end)
 
@@ -190,7 +192,8 @@ defmodule Polianka.Session.Server.Msg do
     announce_recovered(d, inflight, how)
   end
 
-  defp fresh_if_accepted(m, d), do: if(accepted?(m), do: Acks.resend(d, m), else: m)
+  defp fresh_wire_id(m, d, :launched), do: Acks.resend(d, m)
+  defp fresh_wire_id(m, d, _how), do: if(accepted?(m), do: Acks.resend(d, m), else: m)
 
   defp announce_recovered(d, [], _how), do: d
 
