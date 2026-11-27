@@ -5,6 +5,7 @@ defmodule Polianka.Session.Emit do
   `Session.Server`. `link_event/1` is the EventStore shape (`Sink.link_event/1`).
   """
   require Logger
+  alias Polianka.EdgeLink.Ulid
   alias Polianka.Events.Sink
   alias Polianka.Events.Sink.{Local, Remote}
   alias Polianka.Session.{Delta, SinkHold}
@@ -35,7 +36,7 @@ defmodule Polianka.Session.Emit do
 
   defp remote(d, ev, kind) do
     if Remote.up?(d.link) do
-      ev = ev |> Sink.link_event() |> Map.put_new_lazy("id", &Polianka.EdgeLink.Ulid.generate/0)
+      ev = ev |> Sink.link_event() |> Map.put_new_lazy("id", &Ulid.generate/0)
       remote_publish(d, ev, kind)
     else
       Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
@@ -98,5 +99,5 @@ defmodule Polianka.Session.Emit do
   defp with_id(d, %{"seq" => s} = ev, kind) when is_integer(s),
     do: Map.put(ev, "id", "#{d.jsid}:s#{s}:#{kind}:#{:erlang.phash2(ev)}")
 
-  defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Polianka.EdgeLink.Ulid.generate())
+  defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Ulid.generate())
 end

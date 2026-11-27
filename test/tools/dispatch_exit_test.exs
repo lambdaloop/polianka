@@ -38,7 +38,7 @@ defmodule Polianka.Tools.DispatchExitTest do
         assert res["text"] =~ "retry"
       end)
 
-    assert log =~ "topic server down"
+    assert log =~ "topic server went away"
     assert {:error, text} = Polianka.Tools.Ctx.res_data(Dispatch.handle(frame))
     assert text =~ "retry"
   end
