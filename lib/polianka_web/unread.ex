@@ -73,6 +73,13 @@ defmodule PoliankaWeb.Unread do
     max(cached(nid) || load(nid), baseline())
   end
 
+  @doc "Microseconds the node was last opened, 0 when never (not clamped to the baseline)."
+  def opened(nid) do
+    nid = to_string(nid)
+    tab()
+    cached(nid) || load(nid)
+  end
+
   @doc "Unix microseconds of an ISO time; 0 when missing or unparsable."
   def us(at) when is_binary(at) and at != "" do
     case DateTime.from_iso8601(at) do

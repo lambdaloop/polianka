@@ -1,0 +1,160 @@
+defmodule PoliankaWeb.SidebarPrefs do
+  @moduledoc """
+  What Lili keeps in the sidebar, the same on every device: starred sessions, watched sessions (in
+  the order they were added), a picture per topic and one sentence per topic.
+
+  One JSON document in the event store's meta table (`sidebar:prefs`), mirrored in `:persistent_term` so a sidebar rebuild costs no store call. A change broadcasts `{:side_prefs, prefs}` on
+  the `"side_prefs"` PubSub topic so every open page (desk and phone) redraws at once. When the
+  stored copy cannot be read, changes are refused rather than overwriting it with an empty one.
+  """
+
+  require Logger
+  alias PoliankaWeb.Pics
+
+  @key "sidebar:prefs"
+  @cache {__MODULE__, :prefs}
+  @topic "side_prefs"
+  @note_max 140
+  @empty %{starred: [], watched: [], pic: %{}, note: %{}}
+
+  def topic, do: @topic
+  def empty, do: @empty
+
+  @doc "The current prefs (an empty set when nothing was saved or the store is unreachable)."
+  def get do
+    case ensure() do
+      {:ok, p} -> p
+      :error -> @empty
+    end
+  end
+
+  @doc "Star or unstar a session; returns the new prefs."
+  def toggle_star(id), do: update(&Map.update!(&1, :starred, fn l -> toggle(l, to_string(id)) end))
+
+  @doc "Watch (appended last) or stop watching a session."
+  def toggle_watch(id), do: update(&Map.update!(&1, :watched, fn l -> toggle(l, to_string(id)) end))
+
+  def unwatch(id), do: update(&Map.update!(&1, :watched, fn l -> List.delete(l, to_string(id)) end))
+
+  @doc "Set a topic's picture (`\"set/Name\"`); an unknown picture is refused."
+  def set_pic(tid, pic) do
+    if Pics.valid?(pic),
+      do: update(&Map.update!(&1, :pic, fn m -> Map.put(m, to_string(tid), pic) end)),
+      else: {:error, :unknown_picture}
+  end
+
+  @doc "Set a topic's one sentence; blank removes it."
+  def set_note(tid, text) do
+    text = text |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, @note_max)
+
+    update(fn p ->
+      Map.update!(p, :note, fn m ->
+        if text == "", do: Map.delete(m, to_string(tid)), else: Map.put(m, to_string(tid), text)
+      end)
+    end)
+  end
+
+  @doc "Prefs for one topic's rows: `%{pic: url, pic_id: id, note: text | nil}`."
+  def topic_view(prefs, tid) do
+    id = Map.get(prefs.pic, to_string(tid)) || Pics.default(tid)
+    %{pic_id: id, pic: Pics.url(id), note: Map.get(prefs.note, to_string(tid))}
+  end
+
+  # ------------------------------------------------------------------ internals
+
+  defp toggle(list, id), do: if(id in list, do: List.delete(list, id), else: list ++ [id])
+
+  defp update(fun) do
+    :global.trans({{__MODULE__, :update}, self()}, fn ->
+      case ensure() do
+        {:ok, p} ->
+          new = fun.(p)
+          if new != p, do: save(new)
+          new
+
+        :error ->
+          {:error, :unavailable}
+      end
+    end)
+  end
+
+  defp save(p) do
+    :persistent_term.put(@cache, p)
+    persist()
+
+    if Process.whereis(Polianka.PubSub),
+      do: Phoenix.PubSub.broadcast(Polianka.PubSub, @topic, {:side_prefs, p})
+
+    :ok
+  end
+
+  defp ensure do
+    case :persistent_term.get(@cache, nil) do
+      nil ->
+        case read() do
+          {:ok, p} ->
+            :persistent_term.put(@cache, p)
+            {:ok, p}
+
+          :error ->
+            :error
+        end
+
+      p ->
+        {:ok, p}
+    end
+  end
+
+  defp read do
+    case Polianka.Topic.store().meta_get(Polianka.Topic.store_name(), @key) do
+      {:ok, v} when is_binary(v) and v != "" -> decode(v)
+      {:ok, _} -> {:ok, @empty}
+      _ -> :error
+    end
+  catch
+    kind, reason ->
+      Logger.warning("side_prefs: stored copy unreadable (#{inspect({kind, reason})})")
+      :error
+  end
+
+  @doc false
+  def decode(json) do
+    case JSON.decode(json) do
+      {:ok, %{} = m} ->
+        {:ok,
+         %{
+           starred: strs(m["starred"]),
+           watched: strs(m["watched"]),
+           pic: smap(m["pic"]),
+           note: smap(m["note"])
+         }}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp strs(l) when is_list(l), do: l |> Enum.filter(&is_binary/1) |> Enum.uniq()
+  defp strs(_), do: []
+  defp smap(%{} = m), do: Map.filter(m, fn {k, v} -> is_binary(k) and is_binary(v) end)
+  defp smap(_), do: %{}
+
+  # the latest cached value is what gets written, so two quick clicks cannot land out of order
+  defp persist do
+    Polianka.Bg.start("side_prefs persist", fn ->
+      Polianka.Topic.store().meta_put(
+        Polianka.Topic.store_name(),
+        @key,
+        JSON.encode!(:persistent_term.get(@cache))
+      )
+    end)
+
+    :ok
+  end
+
+  @doc false
+  def reset_cache do
+    :persistent_term.erase(@cache)
+    :ok
+  end
+end

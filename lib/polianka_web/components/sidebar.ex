@@ -27,6 +27,7 @@ defmodule PoliankaWeb.Sidebar do
       |> mount_side()
       |> attach_hook(:side_prefetch, :handle_event, &prefetch/3)
       |> attach_hook(:side_done, :handle_event, &side_done/3)
+      |> attach_hook(:side_prefs, :handle_event, &side_prefs_event/3)
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
@@ -46,6 +47,7 @@ defmodule PoliankaWeb.Sidebar do
   def subscribe do
     Pages.subscribe("topics")
     Pages.subscribe("table_folds")
+    Pages.subscribe(PoliankaWeb.SidebarPrefs.topic())
   end
 
   @doc "True when a fold announcement (`tables`: a list of table names or `:all`) changed a table the model reads."
@@ -53,6 +55,9 @@ defmodule PoliankaWeb.Sidebar do
 
   @doc false
   def side_refresh({:topics_changed}, s), do: {:halt, schedule_reload(s)}
+
+  # stars, watches, pictures or sentences changed (here or on another device): redraw from the shared prefs
+  def side_refresh({:side_prefs, _}, s), do: {:halt, put_side(s, s.assigns[:side])}
 
   def side_refresh({:table_folded, _tid, _seq, tables, _keys}, s) do
     if reload_on?(tables), do: {:halt, schedule_reload(s)}, else: {:halt, s}
@@ -95,10 +100,53 @@ defmodule PoliankaWeb.Sidebar do
 
   def side_done(_, _, s), do: {:cont, s}
 
-  # the model with each topic flagged for whether its completed sessions get rendered (see side_done/3)
+  # Stars, watches, topic pictures and sentences (PoliankaWeb.SidebarPrefs, the same on every device)
+  # change one row of the page, not the model: they are clicked here, saved, and redrawn from the shared copy.
+  @doc false
+  def side_prefs_event(ev, %{"id" => id}, s) when ev in ~w(side_star side_watch side_unwatch) and is_binary(id) do
+    alias PoliankaWeb.SidebarPrefs, as: P
+
+    r =
+      if byte_size(id) in 1..80 do
+        case ev do
+          "side_star" -> P.toggle_star(id)
+          "side_watch" -> P.toggle_watch(id)
+          "side_unwatch" -> P.unwatch(id)
+        end
+      else
+        {:error, :bad_id}
+      end
+
+    {:halt, s |> prefs_result(r) |> put_side(s.assigns[:side])}
+  end
+
+  def side_prefs_event("side_pic", %{"tid" => tid, "pic" => pic}, s) when is_binary(tid) and is_binary(pic) do
+    {:halt, s |> prefs_result(PoliankaWeb.SidebarPrefs.set_pic(tid, pic)) |> put_side(s.assigns[:side])}
+  end
+
+  def side_prefs_event("side_note", %{"tid" => tid, "text" => text}, s) when is_binary(tid) and is_binary(text) do
+    {:halt, s |> prefs_result(PoliankaWeb.SidebarPrefs.set_note(tid, text)) |> put_side(s.assigns[:side])}
+  end
+
+  def side_prefs_event(_, _, s), do: {:cont, s}
+
+  defp prefs_result(s, {:error, _}),
+    do:
+      Phoenix.LiveView.push_event(s, "toast", %{kind: "err", text: "Could not save that change. Try again in a moment."})
+
+  defp prefs_result(s, _), do: s
+
+  # the model with each topic flagged for whether its completed sessions get rendered (see side_done/3),
+  # and carrying the shared prefs (stars, watches, pictures, sentences)
   defp put_side(s, side) when is_list(side) do
     open = s.assigns[:side_done_open] || MapSet.new()
-    assign(s, :side, Enum.map(side, &Map.put(&1, :done_open, MapSet.member?(open, &1[:key]))))
+    prefs = PoliankaWeb.SidebarPrefs.get()
+
+    assign(
+      s,
+      :side,
+      Enum.map(side, fn t -> t |> Map.put(:done_open, MapSet.member?(open, t[:key])) |> Map.put(:prefs, prefs) end)
+    )
   end
 
   defp put_side(s, side), do: assign(s, :side, side)
@@ -381,7 +429,9 @@ defmodule PoliankaWeb.Sidebar do
     "clip" =>
       ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>),
     "job" => ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>),
-    "pause" => ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>)
+    "pause" => ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>),
+    "eye" => ~s(<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>),
+    "star" => ~s(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>)
   }
 
   defp icon_body(n), do: Phoenix.HTML.raw(Map.get(@icon_paths, n, ""))
@@ -404,16 +454,18 @@ defmodule PoliankaWeb.Sidebar do
   @doc "The <aside id=side> contents."
   def side(assigns) do
     side = assigns.side || []
-    all = Enum.flat_map(side, & &1.kids) |> Model.flatten()
-    act = Model.active_rows(side)
+    prefs = (side != [] && hd(side)[:prefs]) || PoliankaWeb.SidebarPrefs.empty()
+    now_us = System.os_time(:microsecond)
+    view = Model.side_view(side, prefs, now_us)
 
     assigns =
       assigns
       |> assign(:tree, side)
-      |> assign(:n_need, Enum.sum(Enum.map(side, & &1.need)))
-      |> assign(:n_fail, Enum.count(all, &(&1.status == "errored")))
-      |> assign(:act, act)
-      |> assign(:cnt, Model.active_counts(act))
+      |> assign(:view, view)
+      |> assign(:prefs, prefs)
+      |> assign(:star, MapSet.new(prefs.starred))
+      |> assign(:watch, MapSet.new(prefs.watched))
+      |> assign(:now_us, now_us)
 
     ~H"""
     <div class="side-head">
@@ -428,59 +480,147 @@ defmodule PoliankaWeb.Sidebar do
       <input id="topq" name="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
     </form>
     <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
-      <.active_box act={@act} cnt={@cnt} />
-      <.topic_node :for={t <- @tree} t={t} />
+      <div class="sb-pin">
+        <.watch_box watching={@view.watching} prefs={@prefs} />
+        <.filters view={@view} />
+      </div>
+      <p class="sb-fempty" data-f="need">Nothing waiting. Enjoy the quiet.</p>
+      <p class="sb-fempty" data-f="old">All visited today.</p>
+      <p class="sb-fempty" data-f="star">Star a session to find it here.</p>
+      <p class="sb-fempty" data-f="recent">Nothing opened yet.</p>
+      <.topic_node :for={t <- @tree} t={t} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+    </div>
+    <div class="sb-legend" aria-label="What the dots mean">
+      <span><i class="sdot k-move"></i>needs you</span> · <span><i class="sdot k-rest"></i>resting</span> · <span><i class="sdot k-stuck"></i>stuck</span> · none = all well
     </div>
     <.side_foot cur_topic={@cur_topic} />
     """
   end
 
-  attr :act, :list, required: true
-  attr :cnt, :any, required: true
+  attr :watching, :list, required: true
+  attr :prefs, :map, required: true
 
-  defp active_box(assigns) do
+  defp watch_box(assigns) do
+    assigns = assign(assigns, :n, length(assigns.watching))
+
     ~H"""
-    <div class="sb-av closed" id="side-active">
-      <button type="button" class="av-h" id="side-active-btn" aria-expanded="false" aria-controls="side-active-list" title="Everything working, waiting on you or not looked at yet">
-        <.icon name="chev" class="av-chev" /><span class="av-t">Active</span>
-        <span class="av-sum">
-          <span :if={elem(@cnt, 0) > 0} class="k-ask" title="waiting on you"><i class="kd"></i><b class="cn">{elem(@cnt, 0)}</b></span>
-          <span :if={elem(@cnt, 1) > 0} class="k-new" title="not looked at yet"><i class="kd"></i><b>{elem(@cnt, 1)}</b></span>
-          <span :if={elem(@cnt, 2) > 0} class="k-run" title="working"><i class="kd"></i><b>{elem(@cnt, 2)}</b></span>
-        </span>
+    <div class="sb-watch" id="side-watch">
+      <button type="button" class="sw-h" id="side-watch-btn" aria-expanded="true" aria-controls="side-watch-list" title="Sessions you keep in sight. They stay here after they finish.">
+        <.icon name="chev" class="sw-chev" /><span class="sw-t">Watching · {@n}</span>
+        <span :if={@n > 7} class="sw-note">fine to let some go</span>
       </button>
-      <div class="av-list" id="side-active-list" role="list">
-        <a :for={r <- @act} class={["av-row", "c-#{r.cls}"]} role="listitem" href={r.s.href} data-key={"a:" <> r.s.key} {nav(r.s.href)}>
-          <span class="st"><.dot st={r.s.status} /></span>
-          <span class="av-name" title={Model.sub_line(r)}>{r.s.name}</span>
-          <span class="av-topic">{r.topic}</span>
-          <.mark n={r.s} />
-        </a>
+      <div class="sw-list" id="side-watch-list" role="group" aria-label="Watching">
+        <div :if={@n == 0} class="sw-empty">Click the eye on a session and it stays in sight here</div>
+        <div :for={w <- @watching} class="sb-row wrow" data-key={"w:" <> w.s.key}>
+          <.tpic tid={w.topic.id} prefs={@prefs} size="s" />
+          <a class="lbl" href={w.s.href} role="treeitem" tabindex="-1" {nav(w.s.href)}><span class="name">{w.s.name}</span></a>
+          <span class="wtime">{Pages.ago(w.s.at)}</span>
+          <button type="button" class="ri wx" phx-click="side_unwatch" phx-value-id={w.s.id} title="Stop watching" aria-label={"Stop watching #{w.s.name}"}><.icon name="x" /></button>
+          <.sdot s={w.s} />
+        </div>
       </div>
     </div>
     """
   end
 
+  attr :view, :map, required: true
+
+  defp filters(assigns) do
+    ~H"""
+    <div class="sb-pills" role="group" aria-label="Filter sessions">
+      <button type="button" class="pill" data-filter="star" aria-pressed="false" title="Starred sessions"><.icon name="star" class="pi" /> <b>{@view.star}</b></button>
+      <button type="button" class="pill" data-filter="need" aria-pressed="false" title="Waiting on you, or stuck">Needs you <b>{@view.need}</b></button>
+      <button type="button" class="pill" data-filter="old" aria-pressed="false" title="Open sessions you have not opened for a day">Unvisited 1d+ <b>{@view.old}</b></button>
+      <button type="button" class="pill" data-filter="recent" aria-pressed="false" title="The last five sessions you opened">Recent <b>{@view.recent_n}</b></button>
+    </div>
+    """
+  end
+
+  attr :tid, :any, required: true
+  attr :prefs, :map, required: true
+  attr :size, :string, default: "m"
+
+  @doc "A topic's picture; a button, pressing it opens the picker (data-tpic marks every copy of it)."
+  def tpic(assigns) do
+    assigns = assign(assigns, :tv, PoliankaWeb.SidebarPrefs.topic_view(assigns.prefs, assigns.tid))
+
+    ~H"""
+    <button type="button" class={["tpic", "tp-#{@size}"]} data-tpic={@tid} tabindex="-1" title="Change this topic's picture" aria-label="Change this topic's picture"><img :if={@tv.pic} src={@tv.pic} alt="" width="38" height="38" /></button>
+    """
+  end
+
+  attr :s, :map, required: true
+
+  # the status dot at the right edge: only when the session is not working (see Model.dot_kind/1)
+  defp sdot(assigns) do
+    assigns = assign(assigns, :k, Model.dot_kind(assigns.s))
+
+    ~H"""
+    <span :if={@k} class={"sdot k-#{@k}"} role="img" aria-label={dot_label(@k)} title={dot_label(@k)}></span>
+    """
+  end
+
+  defp dot_label(:move), do: "needs you"
+  defp dot_label(:stuck), do: "stuck"
+  defp dot_label(:rest), do: "resting"
+
   attr :t, :map, required: true
+  attr :star, :any, required: true
+  attr :watch, :any, required: true
+  attr :view, :map, required: true
+  attr :now_us, :integer, required: true
 
   defp topic_node(assigns) do
+    t = assigns.t
+    prefs = t[:prefs] || PoliankaWeb.SidebarPrefs.empty()
+    done_on? = t[:done_open] == true
+    {open, done} = Enum.split_with(t.kids, &(not &1.done))
+    # a starred or unseen finished session is never folded away
+    shown_done =
+      if done_on?,
+        do: done,
+        else: Enum.filter(done, &(MapSet.member?(assigns.star, to_string(&1.id)) or Map.get(&1, :unread) != nil))
+
+    grouped = if done_on? and t.n_done > 6, do: Enum.chunk_by(done, &Model.day_label/1), else: nil
+    attn = t.need + Map.get(t, :fail, 0) + if(t.status == "errored", do: 1, else: 0)
+
+    assigns =
+      assigns
+      |> assign(:prefs, prefs)
+      |> assign(:open, open)
+      |> assign(:shown_done, shown_done)
+      |> assign(:grouped, grouped)
+      |> assign(:attn, attn)
+      |> assign(:n_open, t.n - t.n_done)
+      |> assign(:note, PoliankaWeb.SidebarPrefs.topic_view(prefs, t.id).note)
+      |> assign(:topic_f, if(t.status in ["needs_you", "errored"], do: "need", else: ""))
+
     ~H"""
-    <div class={["sb-node sb-topic", @t.kids != [] && "has-kids", Map.get(@t, :unread) == :report && "unread"]} data-key={@t.key} data-need={@t.need > 0 && "1"} role="none">
+    <div class={["sb-node sb-topic", @t.kids != [] && "has-kids", Map.get(@t, :unread) == :report && "unread"]} data-key={@t.key} data-need={@t.need > 0 && "1"} data-f={@topic_f} role="none">
       <div class="sb-row topic">
         <button :if={@t.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
         <span :if={@t.kids == []} class="tw-sp" aria-hidden="true"></span>
+        <.tpic tid={@t.id} prefs={@prefs} />
         <a class="lbl" href={@t.alt || @t.href} data-alt={@t.alt && @t.href} role="treeitem" tabindex="-1" {nav(@t.alt || @t.href)}>
-          <span class="st ti"><.icon name="topic" class="icon t-ic" /><.dot st={@t.status} /></span>
           <span class="name">{@t.name}</span>
           <span :if={Map.get(@t, :rel_stale)} class="stale-dot" title={elem(@t.rel_stale, 1)} aria-label="Stale: root offline"></span>
         </a>
-        <span :if={@t.n > 0} class="sum"><span class="cnt">{@t.n}</span></span>
+        <span :if={@attn > 0} class="tbadge" title="Sessions that need you or are stuck">{@attn}</span>
+        <span :if={@n_open > 0} class="tcount" title="Open sessions">{@n_open}</span>
         <button :if={@t.manager} type="button" class="sb-more" tabindex="-1" title={"More for the #{@t.name} manager…"} aria-label={"More for the #{@t.name} manager"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(@t.manager), root: true}, target: "#side-smenu")}>⋯</button>
       </div>
+      <button type="button" class={["sb-tnote", @note && "set"]} data-tnote={@t.id} data-text={@note} title="One sentence about where this topic is going">{@note || "+ where to?"}</button>
       <div :if={@t.kids != []} class="sb-kids" role="group">
-        <div class="sb-sess-h"><span aria-hidden="true">sessions · {length(@t.kids)}</span></div>
-        <.sess :for={s <- visible(@t)} s={s} />
+        <.sess :for={s <- @open} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+        <%= if @grouped do %>
+          <%= for g <- @grouped do %>
+            <div class="sb-day sb-done" role="none">{Model.day_label(hd(g))} · {length(g)}</div>
+            <.sess :for={s <- g} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+          <% end %>
+        <% else %>
+          <.sess :for={s <- @shown_done} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+        <% end %>
         <div :if={@t.n_done > 0} class="sb-donetog">
           <button type="button" class="sb-donebtn" data-done-toggle={@t.id}>show completed ({@t.n_done})</button>
         </div>
@@ -526,9 +666,6 @@ defmodule PoliankaWeb.Sidebar do
     ]
   end
 
-  defp visible(%{done_open: true, kids: kids}), do: kids
-  defp visible(%{kids: kids}), do: Enum.reject(kids, &(&1.done and Map.get(&1, :unread) == nil))
-
   attr :n, :map, required: true
 
   @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), green dot (the session declared its whole task done, only your complete is left), blue dot (turn ended, not opened yet)."
@@ -557,24 +694,66 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   attr :s, :map, required: true
+  attr :star, :any, required: true
+  attr :watch, :any, required: true
+  attr :view, :map, required: true
+  attr :now_us, :integer, required: true
 
   defp sess(assigns) do
+    s = assigns.s
+    id = to_string(s.id)
+    starred = MapSet.member?(assigns.star, id)
+    old = Model.unvisited?(s, assigns.now_us)
+
+    f =
+      [
+        Model.need_you?(s) && "need",
+        starred && "star",
+        old && "old",
+        MapSet.member?(assigns.view.recent, id) && "recent"
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.join(" ")
+
+    assigns =
+      assigns
+      |> assign(:id, id)
+      |> assign(:starred, starred)
+      |> assign(:watched, MapSet.member?(assigns.watch, id))
+      |> assign(:old, old)
+      |> assign(:f, f)
+
     ~H"""
-    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @s.done && Map.get(@s, :unread) == nil && "sb-done-hide", Map.get(@s, :unread) == :report && @s.status != "needs_you" && "unread", @s.status == "needs_you" && "askrow"]}
-      data-key={@s.key} data-need={@s.status == "needs_you" && "1"} role="none">
+    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @starred && "is-star", @old && "stale", @s.status == "needs_you" && "askrow"]}
+      data-key={@s.key} data-need={@s.status == "needs_you" && "1"} data-f={@f} role="none">
       <div class="sb-row sess">
         <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
         <span :if={@s.kids == []} class="tw-sp" aria-hidden="true"></span>
-        <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}>
-          <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
-          <span class="name">{@s.name}</span>
-        </a>
-        <.mark n={@s} />
-        <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />
+        <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}><span class="name">{@s.name}</span></a>
+        <button type="button" class={["ri eye", @watched && "on"]} phx-click="side_watch" phx-value-id={@id} aria-pressed={to_string(@watched)} title={if @watched, do: "Watching: click to stop", else: "Keep in sight"} aria-label={"Watch #{@s.name}"}><.icon name="eye" /></button>
+        <button type="button" class={["ri star", @starred && "on"]} phx-click="side_star" phx-value-id={@id} aria-pressed={to_string(@starred)} title={if @starred, do: "Starred: click to remove", else: "Star"} aria-label={"Star #{@s.name}"}><.icon name="star" /></button>
         <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"} aria-label={"More for #{@s.name}"}
-          phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(@s.id)}, target: "#side-smenu")}>⋯</button>
+          phx-click={Phoenix.LiveView.JS.push("open", value: %{id: @id}, target: "#side-smenu")}>⋯</button>
+        <.sdot s={@s} />
       </div>
-      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} /></div>
+      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} star={@star} watch={@watch} view={@view} now_us={@now_us} /></div>
+    </div>
+    """
+  end
+
+  @doc "The picture picker (one per page, opened from any picture): tabs per set; the faces are built by the page script from data-sets when a tab is first shown."
+  def picker(assigns) do
+    sets = PoliankaWeb.Pics.sets()
+
+    assigns =
+      assign(assigns, sets: sets, json: JSON.encode!(Map.new(sets, fn {set, _label, names} -> {set, names} end)))
+
+    ~H"""
+    <div id="side-pick" class="pk" hidden phx-update="ignore" role="dialog" aria-label="Choose a picture" data-sets={@json}>
+      <div class="pk-tabs" role="tablist">
+        <button :for={{{set, label, _}, i} <- Enum.with_index(@sets)} type="button" role="tab" class={["pk-tab", i == 0 && "on"]} data-set={set}>{label}</button>
+      </div>
+      <div :for={{{set, _label, _names}, i} <- Enum.with_index(@sets)} class="pk-grid" data-set={set} hidden={i != 0}></div>
     </div>
     """
   end

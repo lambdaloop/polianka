@@ -14,6 +14,7 @@ defmodule PoliankaWeb.Components.PageHead do
   attr :status, :string, default: nil
   attr :status_label, :string, default: nil
   attr :title, :any, required: true
+  attr :pic_tid, :any, default: nil
   attr :tabs, :list, default: []
   attr :tabs_id, :string, default: nil
   attr :tabs_label, :string, default: "Session views"
@@ -31,6 +32,7 @@ defmodule PoliankaWeb.Components.PageHead do
       <div class="rp-crumb">{render_slot(@crumb)}</div>
       <div class="shead" id={@row_id}>
         <div class="sh-main">
+          <PoliankaWeb.Sidebar.tpic :if={@pic_tid} tid={@pic_tid} prefs={PoliankaWeb.SidebarPrefs.get()} size="h" />
           <h1 class="who rp-title"><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span>{@title}</h1>
           {render_slot(@main)}
         </div>

@@ -1050,16 +1050,16 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert bubbles(v, "Omega") == 1
     end
 
-    d.("Kappa")
+    d.("Kapp4")
     Process.sleep(150)
-    for v <- [lv, lv2], do: assert(bubbles(v, "Kappa") == 1)
+    for v <- [lv, lv2], do: assert(bubbles(v, "Kapp4") == 1)
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_done"}})
     Process.sleep(150)
     for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
 
     :persistent_term.put({StubRead, :extra}, [
       %{entry_id: "4b", ord: 4, kind: "user", text: "q"},
-      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "Zeta Omega Kappa"}
+      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "Zeta Omega Kapp4"}
     ])
 
     for v <- [lv, lv2], do: send(v.pid, {:events, [%{node: "n1"}]})

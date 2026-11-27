@@ -169,6 +169,78 @@ defmodule PoliankaWeb.Sidebar.Model do
     end
   end
 
+  # ------------------------------------------------------------------ dots, filters, watching
+
+  @day_us 86_400_000_000
+  @recent_n 5
+
+  @doc """
+  The status dot at a row's right edge: `:move` (needs you, filled orange), `:stuck` (red ring),
+  `:rest` (hollow ring) or nil (working, finished, paused or not known: no dot, never a wrong one).
+  """
+  def dot_kind(%{done: true}), do: nil
+  def dot_kind(%{status: "needs_you"}), do: :move
+  def dot_kind(%{status: "errored"}), do: :stuck
+  def dot_kind(%{live: true}), do: nil
+  def dot_kind(%{status: st}) when st in ["idle", "stopped"], do: :rest
+  def dot_kind(_), do: nil
+
+  @doc "Needs you: a session that waits on you or is stuck."
+  def need_you?(n), do: dot_kind(n) in [:move, :stuck]
+
+  @doc "Open session not opened for a day or more (a session younger than a day is not unvisited)."
+  def unvisited?(%{done: true}, _now), do: false
+
+  def unvisited?(n, now_us) do
+    seen = max(Map.get(n, :opened) || 0, PoliankaWeb.Unread.us(Map.get(n, :created)))
+    seen > 0 and now_us - seen >= @day_us
+  end
+
+  @doc "Ids of the last #{@recent_n} opened open sessions, most recent first."
+  def recent_ids(side) do
+    side
+    |> Enum.flat_map(&flatten(&1.kids))
+    |> Enum.reject(&(&1.done or (Map.get(&1, :opened) || 0) <= 0))
+    |> Enum.sort_by(&(-&1.opened))
+    |> Enum.take(@recent_n)
+    |> Enum.map(&to_string(&1.id))
+  end
+
+  @doc """
+  What the filter pills and the Watching box need, from the model and the prefs:
+  `%{recent: MapSet, star: n, need: n, old: n, recent_n: n, watching: [%{s, topic}]}`.
+  """
+  def side_view(side, prefs, now_us \\ System.os_time(:microsecond)) do
+    rows = for t <- side, s <- flatten(t.kids), do: {t, s}
+    recent = recent_ids(side)
+    star = MapSet.new(prefs.starred)
+    by_id = Map.new(rows, fn {t, s} -> {to_string(s.id), {t, s}} end)
+
+    open = Enum.reject(rows, fn {_, s} -> s.done end)
+
+    %{
+      recent: MapSet.new(recent),
+      star: Enum.count(rows, fn {_, s} -> MapSet.member?(star, to_string(s.id)) end),
+      # a manager that waits on you counts too: its row is the topic row
+      need:
+        Enum.count(open, fn {_, s} -> need_you?(s) end) +
+          Enum.count(side, &(&1.status in ["needs_you", "errored"])),
+      old: Enum.count(open, fn {_, s} -> unvisited?(s, now_us) end),
+      recent_n: length(recent),
+      watching: for(id <- prefs.watched, {t, s} <- [by_id[id]], t != nil, do: %{s: s, topic: t})
+    }
+  end
+
+  @doc "Whole days apart: the day label of a completed session (`\"Nov 26\"`), from its last activity."
+  def day_label(%{at: at, created: created}) do
+    case DateTime.from_iso8601(to_string(at || created || "")) do
+      {:ok, d, _} -> Calendar.strftime(d, "%b %-d")
+      _ -> "Earlier"
+    end
+  end
+
+  def day_label(n), do: day_label(Map.merge(%{at: nil, created: nil}, n))
+
   @doc """
   The sessions the Active box lists, across every topic: `%{s, topic, cls}` with `cls` one of
   ask > report/ended (unseen) > working, in that order (stable inside a class).
@@ -344,6 +416,8 @@ defmodule PoliankaWeb.Sidebar.Model do
       rep_new: (Data.g(s, :_unread) || %{})[:n] || 0,
       rep_rev: Data.g(s, :_rev),
       turn_at: Data.g(s, :last_turn_at),
+      created: Data.g(s, :created_at),
+      opened: PoliankaWeb.Unread.opened(id),
       live: live?(s),
       hot: (st != "complete" and (st in @running or jobs(s) > 0 or st == "needs_you")) or Enum.any?(kids, & &1.hot),
       now: now,

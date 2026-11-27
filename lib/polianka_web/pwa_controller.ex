@@ -7,7 +7,7 @@ defmodule PoliankaWeb.PwaController do
   use Phoenix.Controller, formats: [:html]
   import Plug.Conn
 
-  @shell_css ~w(core.css lv.css shell.css cards.css jobs.css start_card.css ptable.css status.css decisions.css pop.css)
+  @shell_css ~w(core.css lv.css shell.css cards.css jobs.css start_card.css ptable.css status.css decisions.css pop.css sidebar.css)
   @shell_js ~w(nav.js stepfold.js app.js jobs.js start_card.js attach.js presence.js mermaid.js lightbox.js pop.js modal.js
     assets_reload.js keys.js pwa.js vega.js)
 

@@ -1,0 +1,47 @@
+defmodule PoliankaWeb.Pics do
+  @moduledoc """
+  The topic pictures: the CC0 Ninja Adventure faces under `priv/static/pics/<set>/<Name>.png`
+  (see `priv/static/pics/LICENSE.txt`). A picture id is `"<set>/<Name>"`; the set list is read
+  from the directory at compile time.
+  """
+
+  @dir Path.expand("../../priv/static/pics", __DIR__)
+
+  @labels %{
+    "characters" => "Characters",
+    "pixel-animals" => "Animals",
+    "pixel-creatures" => "Creatures",
+    "pixel-food" => "Food",
+    "pixel-things" => "Things"
+  }
+
+  @sets (for {set, label} <- @labels, File.dir?(Path.join(@dir, set)) do
+           names =
+             Path.join(@dir, set)
+             |> File.ls!()
+             |> Enum.filter(&String.ends_with?(&1, ".png"))
+             |> Enum.map(&Path.rootname/1)
+             |> Enum.sort()
+
+           {set, label, names}
+         end)
+        |> Enum.sort_by(fn {set, _, _} -> Map.keys(@labels) |> Enum.find_index(&(&1 == set)) end)
+
+  @ids MapSet.new(for {set, _, names} <- @sets, n <- names, do: set <> "/" <> n)
+  @defaults for {"characters", _, names} <- @sets, do: names |> Enum.map(&("characters/" <> &1))
+
+  @doc "`[{set, label, [name]}]`, characters first."
+  def sets, do: @sets
+
+  def valid?(id), do: is_binary(id) and MapSet.member?(@ids, id)
+
+  def url(id), do: "/static/pics/" <> URI.encode(id) <> ".png"
+
+  @doc "The picture a topic shows until one is chosen: stable per topic id."
+  def default(tid) do
+    case List.flatten(@defaults) do
+      [] -> nil
+      l -> Enum.at(l, :erlang.phash2(to_string(tid), length(l)))
+    end
+  end
+end
