@@ -8,8 +8,11 @@ defmodule Polianka.Boundary.ToolArgs do
   @spec parse_tool_args(term()) :: {:ok, %{required(String.t()) => term()}} | {:error, String.t()}
   def parse_tool_args(nil), do: {:ok, %{}}
 
-  def parse_tool_args(%{} = a) when not is_struct(a),
-    do: {:ok, Map.new(a, fn {k, v} -> {if(is_atom(k), do: Atom.to_string(k), else: k), v} end)}
+  # labels are stripped at ingress, so no stored tool arg, claim, note or intent carries one
+  def parse_tool_args(%{} = a) when not is_struct(a) do
+    m = Map.new(a, fn {k, v} -> {if(is_atom(k), do: Atom.to_string(k), else: k), v} end)
+    {:ok, Polianka.ContextRef.strip_deep(m)}
+  end
 
   def parse_tool_args(s) when is_binary(s) do
     case JSON.decode(s) do

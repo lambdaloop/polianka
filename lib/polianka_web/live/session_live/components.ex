@@ -273,7 +273,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       name in ["hub_send", "contact_parent"] and multi.(a["message"] || a["text"]) -> {:md, a["message"] || a["text"]}
       name == "write" and is_binary(a["content"]) -> {:code, a["content"]}
       name == "compress" -> compress_argv(a)
-      map_size(Map.drop(a, ["intent"])) > 0 -> {:json, pretty_args(a)}
+      map_size(Map.drop(a, ["intent"])) > 0 -> {:json, pretty_args(Polianka.ContextRef.strip_deep(a))}
       true -> nil
     end
   end
@@ -288,10 +288,16 @@ defmodule PoliankaWeb.SessionLive.Components do
     own =
       case Enum.find([a["summary"], a["content"]], &is_binary/1) do
         nil -> []
-        s -> [{nil, s}]
+        s -> [{nil, Polianka.ContextRef.strip(s)}]
       end
 
-    sums = own ++ for(r <- ranges, is_binary(r["summary"]), do: {"#{r["start"]} → #{r["end"]}", r["summary"]})
+    sums =
+      own ++
+        for(
+          r <- ranges,
+          is_binary(r["summary"]),
+          do: {"#{r["start"]} → #{r["end"]}", Polianka.ContextRef.strip(r["summary"])}
+        )
 
     if kv == [] and sums == [], do: {:json, pretty_args(a)}, else: {:compress, kv, sums}
   end

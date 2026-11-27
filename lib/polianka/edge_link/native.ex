@@ -172,7 +172,9 @@ defmodule Polianka.EdgeLink.Native do
     t = %{"name" => p["name"], "call_id" => c}
 
     case p["input"] do
-      %{} = input ->
+      %{} = input0 ->
+        input = Polianka.ContextRef.strip_deep(input0)
+
         t =
           maybe(
             t,

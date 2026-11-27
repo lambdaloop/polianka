@@ -223,7 +223,7 @@ defmodule PoliankaWeb.Read.Reports do
     src = Enum.find_value(["command", "code", "cmd"], &(is_binary(args[&1]) && args[&1])) || ""
     line = src |> String.split("\n") |> Enum.find(&(&1 =~ ~r/\b(mix test|pytest|cargo test|pixi run \S*test)/))
     l = (line && Regex.run(~r/(mix test|pytest|cargo test|pixi run \S*test)[^'"|;&\n]*/, line)) || nil
-    s = (l && String.trim(hd(l))) || args["intent"] || to_string(name || "tool")
+    s = (l && String.trim(hd(l))) || Polianka.ContextRef.strip(args["intent"]) || to_string(name || "tool")
     if String.length(s) > 70, do: String.slice(s, 0, 69) <> "…", else: s
   end
 

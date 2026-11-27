@@ -283,15 +283,9 @@ defmodule PoliankaWeb.Read.Nodes do
   defp cut(v), do: v
 
   @doc false
-  # jcode's model-facing `[context-ref: m…]` labels never reach the page (older entries were stored with them)
-  def clean_entry(%{} = e) do
-    e = if is_binary(e["text"]), do: Map.update!(e, "text", &Polianka.ContextRef.strip/1), else: e
-
-    case e["body"] do
-      %{"text" => t} = b when is_binary(t) -> Map.put(e, "body", Map.put(b, "text", Polianka.ContextRef.strip(t)))
-      _ -> e
-    end
-  end
+  # jcode's model-facing `[context-ref: m…]` labels never reach the page (older entries were stored with them).
+  # Every string in the entry is cleaned, not just `text`: claim summaries, tables, tool args and intents too.
+  def clean_entry(%{} = e), do: Polianka.ContextRef.strip_deep(e)
 
   def clean_entry(e), do: e
 end

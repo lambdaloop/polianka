@@ -17,7 +17,10 @@ defmodule PoliankaWeb.ReportLive.Model.Util do
         nil
 
       {:ok, s} ->
-        s
+        case Polianka.ContextRef.strip(s) do
+          "" -> nil
+          t -> t
+        end
 
       {:error, why} ->
         Polianka.Boundary.rejected(:ledger_text, v, why)

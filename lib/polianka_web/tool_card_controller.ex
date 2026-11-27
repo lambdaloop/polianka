@@ -104,7 +104,11 @@ defmodule PoliankaWeb.ToolCardController do
 
     rows =
       Enum.reject(
-        [{"action", a["name"] || a["action"]}, {"run", run}, {"args", fmt(Map.drop(a, ["name", "action", "intent"]))}],
+        [
+          {"action", a["name"] || a["action"]},
+          {"run", run},
+          {"args", fmt(Polianka.ContextRef.strip_deep(Map.drop(a, ["name", "action", "intent"])))}
+        ],
         fn {_, v} -> v in [nil, "", "{}"] end
       )
 

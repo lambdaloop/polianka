@@ -11,8 +11,9 @@ defmodule PoliankaWeb.SessionLive.ToolSummary do
   @doc "One-line summary of a tool call's args (the summary row's `.targs`)."
   def tool_key(name, args, summary) do
     name = name || "tool"
+    args = Polianka.ContextRef.strip_deep(args)
     key = if is_map(args), do: args_key(name, args)
-    short(key || summary || "")
+    short(Polianka.ContextRef.strip(key || summary || ""))
   end
 
   defp args_key(name, a) do

@@ -71,12 +71,12 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   list oldest first. Legacy supersede chains read as kind revised, reason "migrated".
   """
   def claim_of(r) do
-    d = if is_map(r["detail"]), do: r["detail"], else: %{}
+    d = if is_map(r["detail"]), do: Polianka.ContextRef.strip_deep(r["detail"]), else: %{}
     chain = Enum.reverse([r | r["older"] || []])
 
     versions =
       for {x, v} <- Enum.with_index(chain, 1) do
-        xd = if is_map(x["detail"]), do: x["detail"], else: %{}
+        xd = if is_map(x["detail"]), do: Polianka.ContextRef.strip_deep(x["detail"]), else: %{}
         kind = if v > 1, do: xd["version_kind"] || "revised"
         reason = if v > 1, do: xd["reason"] || "migrated"
         %{v: v, at: x["created_at"], kind: kind, reason: reason, claim: Util.one(x["claim"])}
@@ -140,7 +140,7 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
 
         r =
           if p do
-            d = if is_map(r["detail"]), do: r["detail"], else: %{}
+            d = if is_map(r["detail"]), do: Polianka.ContextRef.strip_deep(r["detail"]), else: %{}
 
             r
             |> Map.put("supersedes", p["id"])

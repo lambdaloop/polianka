@@ -11,14 +11,18 @@ defmodule Polianka.ContextRef do
   unfinished when the stream ends can only be a cut-off tag: `flush/1` drops it.
   """
 
-  @tag "\\[context-ref: m\\d+(?: · [^\\]\\n\\[]{1,48})?\\]"
+  # the number may carry letters too (a label like m06065b is still a label): digits first, then up to 20 alnum
+  @tag "\\[context-ref: m\\d[0-9A-Za-z]{0,20}(?: · [^\\]\\n\\[]{1,48})?\\]"
   @trailing Regex.compile!("\\s*(?:#{@tag}\\s*)+$", "u")
   @tag_re Regex.compile!("[ \\t]*#{@tag}", "u")
   @open "[context-ref: m"
   @hold_ws 8
-  @hold_digits 12
+  @hold_digits 24
   @hold_sized 52
-  @sized_prefix Regex.compile!("^\\d{1,#{@hold_digits}}(?: (?:·(?: [^\\]\\n\\[]{0,#{@hold_sized - 3}})?)?)?$", "u")
+  @sized_prefix Regex.compile!(
+                  "^\\d[0-9A-Za-z]{0,#{@hold_digits - 1}}(?: (?:·(?: [^\\]\\n\\[]{0,#{@hold_sized - 3}})?)?)?$",
+                  "u"
+                )
 
   @doc "Remove every context-ref label from a finished text."
   def strip(text) when is_binary(text) do
@@ -30,6 +34,13 @@ defmodule Polianka.ContextRef do
   end
 
   def strip(other), do: other
+
+  @doc "Strip every string inside a map or list (keys kept, structs left alone). Used on ingress and on read, so no field carries a label."
+  def strip_deep(s) when is_binary(s), do: strip(s)
+  def strip_deep(%_{} = s), do: s
+  def strip_deep(%{} = m), do: Map.new(m, fn {k, v} -> {k, strip_deep(v)} end)
+  def strip_deep(l) when is_list(l), do: Enum.map(l, &strip_deep/1)
+  def strip_deep(other), do: other
 
   @doc "Feed one delta with the held tail; returns `{safe_text, held}`."
   def push(held, chunk) when is_binary(held) and is_binary(chunk) do
