@@ -149,31 +149,72 @@ defmodule Polianka.Root.Server.Sweeps do
     %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
   end
 
-  # the `live` and `gate` callbacks reach into the edge: they run in a task, which sends the context back
+  # a probe that has not answered after this long is given up on (its task died with no reply)
+  @probe_ms 60_000
+
+  # the `live` and `gate` callbacks reach into the edge: they run in a task, which sends the context back.
+  # One probe at a time: a sweep that finds one still out leaves it alone, so a slow edge cannot pile up tasks
+  # whose answers would arrive out of order. A probe that crashed answers `:failed`; one that vanished
+  # without answering is dropped after `@probe_ms`.
   def stale_tick(st) do
     case st.o[:release] do
       %{live: live} = rel ->
-        me = self()
-        {n, auto} = {now(st), Map.get(rel, :auto, true)}
+        n = now(st)
 
-        run_task(fn ->
-          gate = (rel[:gate] && safe(rel[:gate])) || %{idle: true, why: nil}
-          send(me, {:stale_ctx, %{now: n, live: safe(live), auto: auto, gate: gate}})
-        end)
-
-        st
+        case st.stale_probe do
+          {_ref, at} when n - at < @probe_ms -> st
+          _ -> start_probe(st, rel, live, n)
+        end
 
       _ ->
         st
     end
   end
 
-  # the answer of `stale_tick`: advance the watch, relaunch when it says so
-  def stale_decide(st, ctx) do
+  defp start_probe(st, rel, live, n) do
+    me = self()
+    ref = make_ref()
+    auto = Map.get(rel, :auto, true)
+
+    run_task(fn ->
+      ctx =
+        try do
+          gate = (rel[:gate] && rel[:gate].()) || %{idle: true, why: nil}
+          %{now: n, live: safe(live), auto: auto, gate: gate}
+        catch
+          k, e ->
+            Logger.warning("root stale probe #{k}: #{inspect(e, limit: 5)}")
+            :failed
+        end
+
+      send(me, {:stale_ctx, ref, ctx})
+    end)
+
+    %{st | stale_probe: {ref, n}}
+  end
+
+  # the answer of `stale_tick`: advance the watch, relaunch when it says so. An answer is applied once and only
+  # if it is newer than the last one applied (a stale answer must not move the watch back in time).
+  def stale_decide(st, ref, ctx) do
+    case st.stale_probe do
+      {^ref, _} -> stale_apply(%{st | stale_probe: nil}, ctx)
+      # a probe we already gave up on
+      _ -> st
+    end
+  end
+
+  # an answer from before probes were tracked (sent by code that ran before a hot load)
+  def stale_decide(st, ctx), do: stale_apply(st, ctx)
+
+  defp stale_apply(st, :failed), do: st
+
+  defp stale_apply(%{stale_at: last} = st, %{now: n}) when n <= last, do: st
+
+  defp stale_apply(st, ctx) do
     {d, w} = Stale.tick(st.watch, ctx)
     rel = st.o[:release] || %{}
     if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
-    save(%{st | watch: w})
+    save(%{st | watch: w, stale_at: ctx.now})
   end
 
   # R13: presence no longer changes anything; every sweep converts asks open for 10 min
