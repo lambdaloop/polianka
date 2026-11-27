@@ -241,8 +241,10 @@ defmodule Polianka.Test.FakeHarness do
     end
   end
 
-  defp handle(%{"req" => "soft_interrupt", "client_msg_id" => c} = f, s, %{v2: true, ids: ids} = st)
-       when is_binary(c) do
+  # jcode's translator prefers `client_id` over `client_msg_id` for a steer (translate/requests.rs): the acks carry it
+  defp handle(%{"req" => "soft_interrupt", "client_msg_id" => m} = f, s, %{v2: true, ids: ids} = st)
+       when is_binary(m) do
+    c = f["client_id"] || m
     dup = MapSet.member?(ids, c)
     st = %{st | ids: MapSet.put(ids, c)}
 

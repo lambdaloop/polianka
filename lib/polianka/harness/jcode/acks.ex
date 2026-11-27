@@ -32,6 +32,18 @@ defmodule Polianka.Harness.Jcode.Acks do
   defp wire_id(c, %{"resend" => n}) when is_integer(n) and n > 0, do: "#{c}~#{n}"
   defp wire_id(c, _msg), do: c
 
+  @doc """
+  The `client_id` of a steer. jcode registers, accepts and injects a steer under its `client_id` when it has one, so on
+  v2 the command's wire id is used: the acks then carry the command id and settle it. Else a fresh `steer-N`.
+  """
+  def steer_id(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "" do
+    if v2?(d), do: wire_id(c, msg), else: fresh_steer_id()
+  end
+
+  def steer_id(_d, _msg), do: fresh_steer_id()
+
+  defp fresh_steer_id, do: "steer-#{System.unique_integer([:positive])}"
+
   @doc "Mark a message about to be sent again after its steer went uninjected: it gets a fresh wire id on v2."
   def resend(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "",
     do: if(v2?(d), do: Map.update(msg, "resend", 1, &(&1 + 1)), else: msg)
