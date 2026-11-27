@@ -101,6 +101,18 @@ defmodule Polianka.Commands.QueueTest do
     assert f["error"] =~ "expired"
   end
 
+  test "a retried command is aged from its retry, not from its first creation", %{topic: t} do
+    old = DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()
+    now = DateTime.to_iso8601(DateTime.utc_now())
+    Queue.submit(t, item("again", "s1", %{"created_at" => old, "retried_at" => now}))
+    assert_receive {:try, "again", pid}, 1_000
+    send(pid, {:ans, {:error, :busy}})
+    # a transient error one attempt in: it goes out again instead of ending expired
+    assert_receive {:try, "again", pid}, 1_000
+    send(pid, {:ans, {:ok, %{"accepted" => true}}})
+    assert result("again")["ok"]
+  end
+
   property "no command stays open: every submitted command ends with exactly one result", %{
     topic: t
   } do
