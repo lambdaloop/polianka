@@ -5,10 +5,10 @@ defmodule Polianka.Session.Server.Sends do
   import Polianka.Session.Server.Base
   alias Polianka.Harness.H
   alias Polianka.Metrics
-  alias Polianka.Session.Server.{Delivery, History, Msg, Persist, Retry, Turns}
+  alias Polianka.Session.Server.{Data, Delivery, History, Msg, Persist, Retry, Turns}
 
-  # H16: hub command ids already taken (a retried delivery is acked, not sent again); persisted
-  @seen_cmds_max 2_000
+  # H16: hub command ids already taken (a retried delivery is acked, not sent again); persisted (same cap, `Data`)
+  @seen_cmds_max Data.seen_cmds_max()
 
   # an errored session reconnects on a message at most this often (see errored_send/3)
   @wake_every_ms 60_000
