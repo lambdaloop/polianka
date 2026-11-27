@@ -237,7 +237,10 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Root.Server => %{vsn: 1, o: [], obl: %{}},
     # v1: no grants, denied, deny_window (v3 is the State struct, v2 a plain map)
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
-    Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
+    # v3: the State struct without :grant_cache (the welcome's grant fold cache, added in v4); the v1 bare map
+    # takes the second code_change clause, the same struct/2 fill
+    Polianka.EdgeLink.Core =>
+      %Polianka.EdgeLink.Core.State{vsn: 3, store: Polianka.EventStore, blob_opts: nil} |> Map.delete(:grant_cache),
     # v2: a plain map with the keys of the v3 State struct (the bare map is the v1 shape)
     Polianka.Actions.Server => %{
       deps: %{},
