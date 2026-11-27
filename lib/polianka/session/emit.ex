@@ -5,6 +5,7 @@ defmodule Polianka.Session.Emit do
   `Session.Server`. `link_event/1` is the EventStore shape (`Sink.link_event/1`).
   """
   require Logger
+  alias Polianka.EdgeLink.Ulid
   alias Polianka.Events.Sink
   alias Polianka.Events.Sink.{Local, Remote}
   alias Polianka.Session.{Delta, SinkHold}
@@ -31,15 +32,40 @@ defmodule Polianka.Session.Emit do
 
   # direct path wherever core runs. A v2 connection gives replayed frames the same ids (event seq); a
   # session without event seq has nothing to resume or replay.
-  defp local?(d), do: SinkHold.holding?(d) or Sink.direct?(d.topic)
+  defp local?(d), do: Sink.direct?(d.topic) or (SinkHold.holding?(d) and not Remote.up?(d.link))
 
   defp remote(d, ev, kind) do
     if Remote.up?(d.link) do
-      {:ok, _} = Remote.publish(d.link, d.id, d.topic, Sink.link_event(ev))
-      %{d | published: d.published + 1}
+      ev = ev |> Sink.link_event() |> Map.put_new_lazy("id", &Ulid.generate/0)
+      remote_publish(d, ev, kind)
     else
       Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
       %{d | dropped: d.dropped + 1}
+    end
+  end
+
+  # behind a held event every stored event queues (order). The id is fixed before the first try, so a retry dedupes.
+  # `{:store, _}`: edge.db refused it, the link client holds it in memory and retries (not held twice).
+  defp remote_publish(d, ev, kind) do
+    if SinkHold.holding?(d) and kind != "text_delta" do
+      SinkHold.enqueue(d, ev, :backlog)
+    else
+      case Remote.publish_durable(d.link, d.id, d.topic, ev) do
+        {:ok, _} ->
+          %{d | published: d.published + 1}
+
+        {:error, {:store, e}} ->
+          Logger.warning("session #{d.id}: edge.db refused #{kind} (#{inspect(e)}), the link client retries it")
+          %{d | published: d.published + 1}
+
+        {:error, e} when kind == "text_delta" ->
+          Logger.warning("session #{d.id}: edge link refused #{kind} (#{inspect(e)})")
+          %{d | dropped: d.dropped + 1}
+
+        {:error, e} ->
+          Logger.warning("session #{d.id}: edge link refused #{kind} (#{inspect(e)}), held for retry")
+          SinkHold.enqueue(d, ev, e)
+      end
     end
   end
 
@@ -73,5 +99,5 @@ defmodule Polianka.Session.Emit do
   defp with_id(d, %{"seq" => s} = ev, kind) when is_integer(s),
     do: Map.put(ev, "id", "#{d.jsid}:s#{s}:#{kind}:#{:erlang.phash2(ev)}")
 
-  defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Polianka.EdgeLink.Ulid.generate())
+  defp with_id(_d, ev, _kind), do: Map.put(ev, "id", Ulid.generate())
 end

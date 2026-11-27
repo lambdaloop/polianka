@@ -4,7 +4,7 @@ defmodule Polianka.Session.Server.Persist do
   require Logger
   alias Polianka.EdgeLink.Native.Turn
   alias Polianka.Harness.Jcode.Acks
-  alias Polianka.Session.Server.{Msg}
+  alias Polianka.Session.Server.{Data, Msg}
 
   # One file per session: workers of an adopted topic share the manager's home
   # (and daemon), so a per-home file would hand them the manager's jcode session.
@@ -97,7 +97,7 @@ defmodule Polianka.Session.Server.Persist do
       errored_attempts: Map.get(d, :errored_attempts, 0),
       interrupted: Map.get(d, :interrupted),
       clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000),
+      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -Data.seen_cmds_max()),
       adopt_checked: Map.get(d, :adopt_checked),
       harness: Acks.persist(d),
       relaunch: Map.get(d, :relaunch)

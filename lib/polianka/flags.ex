@@ -6,7 +6,9 @@ defmodule Polianka.Flags do
   A topic in `topics` gets `not default`. `set/3` also appends a `flag.changed` event to the
   `_flags` topic so a restart (`load/0`) knows the state again.
 
-  Every flag a step introduces is listed in `@flags` with its owner step and the date it must be gone by.
+  Every flag a step introduces is listed in `@flags` with its owner step and the date it must be gone by (the
+  convention is one week after the step is live; the remaining flags are rollback switches for steps 20 and 22,
+  default on since 2026-11-27, to be deleted with their old paths on the date).
   """
   alias Polianka.EventStore
 
@@ -17,13 +19,13 @@ defmodule Polianka.Flags do
   # :compaction on = applies the storage compaction; off = dry run (logs what it would delete).
   # Rollback without a deploy: Flags.set(:compaction, "core", false) (the flag topic is "core")
   @flags [
-    compaction: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
+    compaction: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
     # :status_dedupe on = EventStore skips a session.status equal to the node's previous status (step 22)
     # :payload_zstd on = EventStore stores payloads over 256 B as zstd blobs, column enc = 'z' (step 22)
-    payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
-    status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
+    payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
+    status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]}
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2026-12-04]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."
