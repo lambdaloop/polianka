@@ -261,6 +261,7 @@ defmodule Polianka.Topic.Server do
       )
 
   def handle_info({:persist_finished, done}, st), do: {:noreply, CommandLog.finish_persist(st, done)}
+  def handle_info({:persist_finished, done, attempt}, st), do: {:noreply, CommandLog.finish_persist(st, done, attempt)}
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
 
   def handle_info(:parity_tick, st),
