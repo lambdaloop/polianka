@@ -32,9 +32,8 @@ defmodule Polianka.Commands.Queue do
         GenServer.call(pid, {:submit, item}, 5_000)
       catch
         # a queue stopped under us: look the queue up again (starts a new one)
-        # (the registry drops a dead queue a moment after it exits: pause so the lookup does not find it again)
         :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] and tries > 1 ->
-          Process.sleep(20)
+          await_gone(topic, pid)
           submit(topic, item, tries - 1)
 
         :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
@@ -66,6 +65,18 @@ defmodule Polianka.Commands.Queue do
       [{pid, _}] -> pid
       _ -> nil
     end
+  end
+
+  # the registry drops a dead queue a moment after it exits: wait (at most 200 ms) until the lookup no longer finds it
+  defp await_gone(topic, pid, left \\ 10) do
+    if left > 0 and whereis(topic) == pid do
+      receive do
+      after
+        20 -> await_gone(topic, pid, left - 1)
+      end
+    end
+
+    :ok
   end
 
   defp ensure(topic) do
