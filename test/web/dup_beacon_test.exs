@@ -12,6 +12,8 @@ defmodule PoliankaWeb.DupBeaconTest do
     assert js =~ "/api/dup_beacon"
     assert js =~ "MutationObserver"
     assert js =~ "window.__dupBeacon"
+    # a sent bubble (pend) beside a stored row with the same text is grouped too
+    assert js =~ "classList.contains('pend')"
   end
 
   test "a beacon is logged with its row ids and patch kinds, and answers 204" do
