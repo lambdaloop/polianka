@@ -218,6 +218,15 @@ defmodule PoliankaWeb.Sidebar.Model do
 
     open = Enum.reject(rows, fn {_, s} -> s.done end)
 
+    # open sessions with running jobs (their ⧗ badge, same rule as the row marker): the all-jobs panel in the sidebar header
+    running =
+      Enum.flat_map(open, fn {t, s} ->
+        case PoliankaWeb.Components.Jobs.of(s) do
+          nil -> []
+          b -> [%{s: s, topic: t, jb: b}]
+        end
+      end)
+
     %{
       recent: MapSet.new(recent),
       star: Enum.count(rows, fn {_, s} -> MapSet.member?(star, to_string(s.id)) end),
@@ -227,7 +236,9 @@ defmodule PoliankaWeb.Sidebar.Model do
           Enum.count(side, &(&1.status in ["needs_you", "errored"])),
       old: Enum.count(open, fn {_, s} -> unvisited?(s, now_us) end),
       recent_n: length(recent),
-      watching: for(id <- prefs.watched, {t, s} <- [by_id[id]], t != nil, do: %{s: s, topic: t})
+      watching: for(id <- prefs.watched, {t, s} <- [by_id[id]], t != nil, do: %{s: s, topic: t}),
+      running: running,
+      running_n: length(running)
     }
   end
 

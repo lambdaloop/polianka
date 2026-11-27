@@ -298,4 +298,57 @@ defmodule PoliankaWeb.SidebarNewTest do
     assert File.read!("lib/polianka_web/pwa_controller.ex") =~ "sidebar.css"
     assert File.read!("lib/polianka_web/components/layouts.ex") =~ "sidebar.css"
   end
+
+  describe "running jobs" do
+    @badge %{n: 2, text: "⧗", tip: "2 watches running", head: "2 watches running"}
+
+    test "only rows with running jobs get the quiet ⧗ marker, and it carries no count" do
+      html = render([topic([n(%{id: "a", jb: @badge, jobs: 2}), n(%{id: "b"})])])
+      assert html =~ ~s(data-jobs-pop="a")
+      refute html =~ ~s(data-jobs-pop="b")
+      [btn] = Regex.run(~r/<button[^>]*data-jobs-pop="a"[^>]*>.*?<\/button>/s, html)
+      assert btn =~ ">⧗</button>"
+      refute btn =~ ~r/>\s*\d/
+    end
+
+    test "the header button counts running sessions and opens the panel, which links each one" do
+      html = render([topic([n(%{id: "a", name: "alpha", jb: @badge, jobs: 2}), n(%{id: "b", name: "beta"})])])
+      assert html =~ ~s(id="side-jobs-btn")
+      assert html =~ ~s(popovertarget="side-jobs-pop")
+      assert html =~ ~s(class="sj-n">1<)
+      assert html =~ ~s(aria-label="Running jobs in 1 session")
+      assert html =~ ~s(id="side-jobs-pop" class="sj-pop" popover="auto")
+      assert html =~ ">alpha</a>"
+      refute html =~ "Nothing running."
+    end
+
+    test "with no jobs the header button is dimmed in place and the panel says nothing is running" do
+      html = render([topic([n(%{id: "a"})])])
+      assert html =~ ~s(class="btn ghost icon-btn side-jobs idle")
+      assert html =~ ~s(aria-label="No jobs running")
+      assert html =~ "Nothing running."
+      refute html =~ ~s(class="sj-n")
+    end
+
+    test "the running list counts open sessions with jobs and leaves out done ones" do
+      t = now()
+
+      kids = [
+        n(%{id: "a", jb: @badge, jobs: 2, opened: t}),
+        n(%{id: "d", done: true, status: "complete", jb: @badge, jobs: 2}),
+        n(%{id: "c", opened: t})
+      ]
+
+      v = Model.side_view([topic(kids)], SidebarPrefs.empty(), t)
+      assert v.running_n == 1
+      assert [%{s: %{id: "a"}, jb: %{n: 2}}] = v.running
+    end
+
+    test "the styles and the panel-closing script ship with the shell" do
+      css = File.read!("priv/static/sidebar.css")
+      assert css =~ ".sj-pop"
+      assert css =~ ".side-jobs.idle"
+      assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
+    end
+  end
 end

@@ -10,6 +10,7 @@ defmodule PoliankaWeb.Sidebar do
   use Phoenix.Component
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
   alias PoliankaWeb.Components.Data
+  alias PoliankaWeb.Components.Jobs
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Sidebar.Model
 
@@ -159,6 +160,11 @@ defmodule PoliankaWeb.Sidebar do
 
   defp params_topic(%{"tid" => tid}), do: tid
   defp params_topic(_), do: nil
+
+  # accessible name of the header jobs button (no state words, just the count)
+  defp jobs_title(0), do: "No jobs running"
+  defp jobs_title(1), do: "Running jobs in 1 session"
+  defp jobs_title(n), do: "Running jobs in #{n} sessions"
 
   # ------------------------------------------------------------------ model
 
@@ -471,9 +477,20 @@ defmodule PoliankaWeb.Sidebar do
     <div class="side-head">
       <a class="brand" href="/" aria-label="polianka home" {nav("/")}><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
       <span class="conn" role="status"></span>
+      <button type="button" class={["btn ghost icon-btn side-jobs", @view.running_n == 0 && "idle"]} id="side-jobs-btn" popovertarget="side-jobs-pop" title={jobs_title(@view.running_n)} aria-label={jobs_title(@view.running_n)}><span aria-hidden="true">⧗</span><span :if={@view.running_n > 0} class="sj-n">{@view.running_n}</span></button>
       <button type="button" class="btn ghost icon-btn" id="tree-collapse" title="Collapse all" aria-label="Collapse all"><.icon name="fold" /></button>
       <button type="button" class="btn ghost icon-btn" id="tree-expand" title="Expand all" aria-label="Expand all"><.icon name="unfold" /></button>
       <button type="button" class="btn ghost icon-btn side-close" data-drawer-close aria-label="Close menu"><.icon name="x" /></button>
+    </div>
+    <div id="side-jobs-pop" class="sj-pop" popover="auto" role="dialog" aria-label="Running jobs">
+      <p class="sj-h">Running jobs<span :if={@view.running_n > 0}> · {@view.running_n} {if @view.running_n == 1, do: "session", else: "sessions"}</span></p>
+      <ul :if={@view.running != []} class="sj-list">
+        <li :for={r <- @view.running}>
+          <a class="sj-name" href={r.s.href} {nav(r.s.href)}>{r.s.name}</a>
+          <Jobs.marker badge={r.jb} nid={to_string(r.s.id)} name={to_string(r.s.name)} />
+        </li>
+      </ul>
+      <p :if={@view.running == []} class="sj-none">Nothing running.</p>
     </div>
     <form class="side-search" action="/search" method="get" role="search">
       <.icon name="search" />
@@ -732,6 +749,7 @@ defmodule PoliankaWeb.Sidebar do
         <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}><span class="name">{@s.name}</span></a>
         <button type="button" class={["ri eye", @watched && "on"]} phx-click="side_watch" phx-value-id={@id} aria-pressed={to_string(@watched)} title={if @watched, do: "Watching: click to stop", else: "Keep in sight"} aria-label={"Watch #{@s.name}"}><.icon name="eye" /></button>
         <button type="button" class={["ri star", @starred && "on"]} phx-click="side_star" phx-value-id={@id} aria-pressed={to_string(@starred)} title={if @starred, do: "Starred: click to remove", else: "Star"} aria-label={"Star #{@s.name}"}><.icon name="star" /></button>
+        <Jobs.marker badge={Jobs.of(@s)} nid={@id} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"} aria-label={"More for #{@s.name}"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: @id}, target: "#side-smenu")}>⋯</button>
         <.sdot s={@s} />
