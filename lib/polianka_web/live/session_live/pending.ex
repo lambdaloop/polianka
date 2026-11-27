@@ -175,6 +175,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
   # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
   # failed/unconfirmed ones get Resend (same idem key, so a send that did land is not duplicated)
   def do_send(socket, text, idem, mode, p) do
+    # the send's clock starts before the act: jcode writes the user row while it acknowledges, so a slow ack
+    # stamps the row earlier than an ack-time clock would, and the bubble would never match it
+    at = System.system_time(:millisecond)
+
     sent =
       if PoliankaWeb.Uploads.any?(p),
         do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem_key: idem),
@@ -191,7 +195,7 @@ defmodule PoliankaWeb.SessionLive.Pending do
            text: text,
            mode: mode,
            state: :sending,
-           at: System.system_time(:millisecond)
+           at: at
          })}
 
       {:error, r} ->
