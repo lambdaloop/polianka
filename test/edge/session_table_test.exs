@@ -126,4 +126,103 @@ defmodule Polianka.Edge.SessionTableTest do
       assert :ok = SessionParity.sample(:not_a_db, tab, ["a"], fn -> 1 end)
     end
   end
+
+  describe "write lanes" do
+    setup %{db: db} do
+      me = self()
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+      tab = :"st_lane_#{System.unique_integer([:positive])}"
+
+      # a writer that sticks on the rows of topic "slow" until released, and reports every write
+      writer = fn _db, pairs ->
+        keys = for {k, _} <- pairs, do: k
+        slow? = Enum.any?(pairs, fn {_, r} -> is_map(r) and r["topic"] == "slow" end)
+        send(me, {:write_start, self(), keys})
+
+        if slow? do
+          receive do
+            :release -> :ok
+          end
+        end
+
+        send(me, {:write_done, keys})
+        :ok
+      end
+
+      {:ok, pid} = SessionTable.start_link(table: tab, db: db, writer: writer)
+      {:ok, tab: tab, pid: pid}
+    end
+
+    test "a write stuck for one topic delays neither a put nor another topic's write", %{pid: pid} do
+      :ok = SessionTable.put(pid, %{"id" => "a", "topic" => "slow"})
+      :ok = SessionTable.put(pid, %{"id" => "b", "topic" => "fast"})
+      send(pid, :flush)
+      assert_receive {:write_start, slow_writer, ["s:a"]}, 1_000
+
+      # the other topic is written while the slow one is stuck
+      assert_receive {:write_done, ["s:b"]}, 1_000
+      {us, :ok} = :timer.tc(fn -> SessionTable.put(pid, %{"id" => "c", "topic" => "fast"}) end)
+      assert us < 200_000
+      refute_received {:write_done, ["s:a"]}
+
+      send(slow_writer, :release)
+      assert_receive {:write_done, ["s:a"]}, 1_000
+    end
+
+    test "writes of one topic stay in order and the next one carries the latest row", %{pid: pid, tab: tab} do
+      :ok = SessionTable.put(pid, %{"id" => "a", "topic" => "slow", "v" => 1})
+      send(pid, :flush)
+      assert_receive {:write_start, w1, ["s:a"]}, 1_000
+      :ok = SessionTable.put(pid, %{"id" => "a", "topic" => "slow", "v" => 2})
+      send(pid, :flush)
+      # one write in flight per topic: the second waits for the first
+      refute_receive {:write_start, _, ["s:a"]}, 200
+
+      flusher = Task.async(fn -> SessionTable.flush(pid) end)
+      send(w1, :release)
+      assert_receive {:write_start, w2, ["s:a"]}, 1_000
+      assert SessionTable.get(tab, "a")["v"] == 2
+      send(w2, :release)
+      assert :ok = Task.await(flusher, 5_000)
+    end
+
+    test "a failed lane keeps its rows for the retry, other topics are not held", %{db: db, tab: tab} do
+      me = self()
+      calls = :counters.new(1, [])
+
+      writer = fn db, pairs ->
+        keys = for {k, _} <- pairs, do: k
+
+        if keys == ["s:a"] do
+          n = :counters.get(calls, 1)
+          :counters.add(calls, 1, 1)
+          send(me, {:try, n, keys})
+          if n == 0, do: {:error, :disk}, else: EdgeStore.kv_put_many(db, pairs)
+        else
+          EdgeStore.kv_put_many(db, pairs)
+        end
+      end
+
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+      tab2 = :"#{tab}_f"
+      {:ok, pid} = SessionTable.start_link(table: tab2, db: db, writer: writer)
+      :ok = SessionTable.put(pid, %{"id" => "a", "topic" => "t"})
+      assert :ok = SessionTable.flush(pid)
+      assert_receive {:try, 0, ["s:a"]}
+      assert SessionTable.get(tab2, "a")["topic"] == "t"
+      # the retry timer writes it again
+      assert_receive {:try, 1, ["s:a"]}, 2_000
+      assert :ok = SessionTable.flush(pid)
+      assert {%{"a" => %{"topic" => "t"}}, false} = SessionTable.load(db)
+    end
+
+    test "stopping the table writes what is pending", %{db: db} do
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+      tab = :"st_term_#{System.unique_integer([:positive])}"
+      {:ok, pid} = SessionTable.start_link(table: tab, db: db)
+      :ok = SessionTable.put(pid, %{"id" => "a", "topic" => "t"})
+      :ok = GenServer.stop(pid)
+      assert {%{"a" => %{"topic" => "t"}}, false} = SessionTable.load(db)
+    end
+  end
 end

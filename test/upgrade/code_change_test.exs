@@ -195,7 +195,10 @@ defmodule Polianka.Upgrade.CodeChangeTest do
       leases: %{},
       waiting: []
     },
-    Polianka.Edge.SessionTable => %{tab: :old_tab, db: nil, dirty: MapSet.new(), index?: false, ref: nil},
+    # v2: the State struct without :writer, :lanes and :waiters (per-topic write lanes, added in v3); the bare
+    # map of v1 takes the second code_change clause
+    Polianka.Edge.SessionTable =>
+      %Polianka.Edge.SessionTable.State{tab: :old_tab, vsn: 2} |> Map.drop([:writer, :lanes, :waiters]),
     Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
     Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
     # no @vsn before: plain maps with the keys of the vsn 1 State structs

@@ -12,7 +12,7 @@ Polianka.Drill vsn=1 fields=o,task
 Polianka.Edge.Node.Env vsn=2 fields=db,inst,tab,vsn
 Polianka.Edge.Node.Tick vsn=3 fields=inst,st,vsn
 Polianka.Edge.Runtime.JobsFeed vsn=2 fields=jobs,sid,vsn
-Polianka.Edge.SessionTable vsn=2 fields=db,dirty,index?,ref,tab,vsn
+Polianka.Edge.SessionTable vsn=3 fields=db,dirty,index?,lanes,ref,tab,vsn,waiters,writer
 Polianka.Edge.Tick.Server vsn=2 fields=ms,msg,target,vsn
 Polianka.Edge.TopicEdge vsn=3 fields=autonomy,boot_roots,boot_waiters,booted,builds,builds_at,builds_probing,db,ghost_swept,host_fails,hosts,inst,io,mgr_relaunch,mirror,o,rehome_probing,respec,root,root_down,root_fails,root_probing,root_slow,roots,server,stab,stab_pid,stale_waiters,topic,topic_settings,topic_stale,view_busy,vsn
 Polianka.EdgeLink.Client vsn=2 fields=acked,attempt,banner,buf,checks,cmd_q,cmd_run,connects,core_behind,count,db,down_since,drain_q,dropped,frag,last_rx,o,pending,policy,proto,pruned_at,refused,sent,sock,stall,store_err,tool_sent,tool_waits,unstored,up,vsn,waiters

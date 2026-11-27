@@ -65,7 +65,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Edge.TopicEdge =>
       "per-topic state (Runtime.State scoped to the topic): pids, maps, io task refs and held inputs as data; funs only live in Polianka.Tasks children (audited, needs the node tree)",
     Polianka.Edge.SessionTable =>
-      "owns the :edge_sessions ETS table and an optional db handle; state is flags and ids only",
+      "owns the :edge_sessions ETS table and an optional db handle; state is flags, ids, write-lane pids and refs and waiting callers; :writer is a test-only fun, nil in production",
     Polianka.Topic.Writer =>
       "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
     Polianka.EdgeLink.Local =>
