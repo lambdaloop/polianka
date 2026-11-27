@@ -150,7 +150,7 @@ defmodule Polianka.Root.MgrCmdTest do
     assert_receive {:sent, "mgr", "hello", "follow_up"}, 2_000
     assert_receive {:"$gen_cast", {:cmd_result, nil, %{"id" => "mgr:mq_done1"}}}, 2_000
 
-    # the sweep hands the batch over again (its row was still open): the answer comes back, the manager gets no second copy
+    # the sweep hands the batch over again (its row was still open): the answer comes back, no second copy goes out
     assert MgrCmd.submit(t, "mgr", "mq_done1", "hello", deliver) == :ok
     assert_receive {:"$gen_cast", {:cmd_result, nil, %{"id" => "mgr:mq_done1"}}}, 2_000
     refute_receive {:sent, _, _, _}, 300
