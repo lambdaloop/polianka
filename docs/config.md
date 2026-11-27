@@ -41,6 +41,7 @@ Read values with `Polianka.Config.get/2`.
 | `outbox_deadline_ms` | ms | `600000` | global, user, topic | how long an outbox delivery to the edge may take before it is reported failed |
 | `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
 | `pend_confirm_ms` | ms | `8000` | global, user | how long a pending message waits for confirmation before the session page flags it |
+| `pend_row_slack_ms` | ms | `10000` | global, user | how long before a send's acknowledgement a stored row may still be taken for that send (jcode writes the row while it acknowledges) |
 | `ping_every_s` | seconds | `60` | global, user | seconds between presence pings of an open page |
 | `render_timeout_ms` | ms | `20000` | global, user | export render timeout |
 | `repo_admin_ms` | ms | `60000` | global, user | worktree repo admin command timeout |
