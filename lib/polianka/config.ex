@@ -70,10 +70,13 @@ defmodule Polianka.Config do
     :ok
   end
 
-  # inside an ExUnit test (or setup) the override is erased when the test ends; elsewhere it stays until delete_test/1
+  # inside an ExUnit test (or setup) the override is erased when the test ends; elsewhere it stays until delete_test/1.
+  # The hook is `test/test_helper.exs`'s (it registers `on_exit`); with none set (production) there is nothing to do.
   defp erase_on_exit(pk) do
-    callbacks = ExUnit.Callbacks
-    callbacks.on_exit(fn -> :persistent_term.erase(pk) end)
+    case :persistent_term.get({__MODULE__, :test_on_exit}, nil) do
+      hook when is_function(hook, 1) -> hook.(pk)
+      _ -> :ok
+    end
   catch
     :error, %ArgumentError{} -> :ok
   end

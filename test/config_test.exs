@@ -71,6 +71,24 @@ defmodule Polianka.ConfigTest do
       refute other == 7
     end
 
+    test "put_test registers its erase with the test_helper hook, and works with no hook" do
+      hk = {Config, :test_on_exit}
+      hook = :persistent_term.get(hk)
+      on_exit(fn -> :persistent_term.put(hk, hook) end)
+      me = self()
+
+      :persistent_term.put(hk, fn pk -> send(me, {:erase, pk}) end)
+      Config.put_test(:ack_clear_ms, 9)
+      assert_received {:erase, {Config, :test, ^me, :ack_clear_ms}}
+
+      :persistent_term.erase(hk)
+      assert Config.put_test(:model_prices, %{}) == :ok
+    end
+
+    test "lib has no ExUnit reference on the config path" do
+      refute File.read!("lib/polianka/config.ex") =~ "ExUnit.Callbacks"
+    end
+
     test "app env sits above the default" do
       Application.put_env(:polianka, :report_seen_ms, 1234)
       on_exit(fn -> Application.delete_env(:polianka, :report_seen_ms) end)
