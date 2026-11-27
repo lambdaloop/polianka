@@ -76,7 +76,8 @@ defmodule Polianka.Topic.Cell.Idle do
     if st.idle_ms >= t.stop and Polianka.Flags.on?(st.topic, :topic_idle_stop), do: try_stop(st), else: st
   end
 
-  # the server stops itself (checkpoint in terminate) only when nothing holds it; then the cell is ended
+  # the server stops itself (checkpoint in terminate) only when nothing holds it; the cell ends with it
+  # (auto_shutdown). The explicit end stays for cells started before that (their supervisor kept the old flags)
   defp try_stop(st) do
     with [] <- Idle.external_holders(st.topic),
          :stopped <- call_stop(st.topic) do
