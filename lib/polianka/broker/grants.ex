@@ -30,7 +30,7 @@ defmodule Polianka.Broker.Grants do
   `{:error, reason}` when it could not be written.
   """
   def rebuild(rows, path \\ path()) when is_list(rows) do
-    :global.trans({__MODULE__, path}, fn ->
+    locked(path, fn ->
       store(path, project(rows))
     end)
   end
@@ -41,16 +41,20 @@ defmodule Polianka.Broker.Grants do
   reopens a grant the edge already revoked or expired (the revoke may still be in the outbox).
   """
   def restore(rows, path \\ path()) when is_list(rows) do
-    local = load(path)
-
-    if local == %{} do
-      rebuild(rows, path)
-    else
-      :global.trans({__MODULE__, path}, fn ->
-        store(path, Map.merge(project(rows), load(path), &keep_closed/3))
-      end)
-    end
+    # the empty-or-live decision is made under the lock, on the cache as it is when the lock is held:
+    # a `record/2` landing between a read outside the lock and the write would be overwritten by a rebuild
+    locked(path, fn ->
+      case load(path) do
+        local when local == %{} -> store(path, project(rows))
+        local -> store(path, Map.merge(project(rows), local, &keep_closed/3))
+      end
+    end)
   end
+
+  # `:global.trans/2` takes `{resource, requester}`: with the path as the requester every process asking for the
+  # same file counts as the same requester and is granted the lock at once. The requester is the process,
+  # so writers of one file really exclude each other (re-entrant within the process).
+  defp locked(path, fun), do: :global.trans({{__MODULE__, path}, self()}, fun, [node()], :infinity)
 
   # a grant the edge already closed stays closed, an open one takes core's row
   defp keep_closed(_gid, core, %{"state" => "open"}), do: core
@@ -111,7 +115,7 @@ defmodule Polianka.Broker.Grants do
 
   @doc "Apply a `grant.changed` payload to the projection file; returns the new projection."
   def record(path \\ path(), payload) do
-    :global.trans({__MODULE__, path}, fn ->
+    locked(path, fn ->
       store(path, reduce(load(path), payload))
     end)
   end
