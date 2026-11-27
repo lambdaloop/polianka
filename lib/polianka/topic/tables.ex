@@ -55,6 +55,7 @@ defmodule Polianka.Topic.Tables do
     if :ets.whereis(@meta) == :undefined,
       do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true] ++ heir_opt(heir))
 
+    settle_all()
     {:ok, %State{heir: monitor_heir(heir)}}
   end
 
@@ -212,9 +213,7 @@ defmodule Polianka.Topic.Tables do
   def reset(topic) do
     tid = ensure(topic)
     :ets.insert(@meta, [{{:ready, topic}, false}, {{:seq, topic}, 0}])
-    bump(topic)
-    :ets.delete_all_objects(tid)
-    bump(topic)
+    bracket(topic, fn -> :ets.delete_all_objects(tid) end)
     tid
   end
 
@@ -248,17 +247,42 @@ defmodule Polianka.Topic.Tables do
 
       tid ->
         {puts, dels} = Enum.split_with(changes, fn {_, _, op} -> match?({:put, _}, op) end)
-        bump(topic)
-        :ets.insert(tid, Enum.flat_map(puts, fn {t, k, {:put, r}} -> entries({t, k, r}) end))
-        Enum.each(dels, fn {t, k, :delete} -> Enum.each(keys(t, k), &:ets.delete(tid, &1)) end)
-        bump(topic)
+        # everything that can raise on the data is computed before the generation goes odd
+        rows = Enum.flat_map(puts, fn {t, k, {:put, r}} -> entries({t, k, r}) end)
+        gone = Enum.flat_map(dels, fn {t, k, :delete} -> keys(t, k) end)
+
+        bracket(topic, fn ->
+          :ets.insert(tid, rows)
+          Enum.each(gone, &:ets.delete(tid, &1))
+        end)
+
         :ets.insert(@meta, {{:seq, topic}, seq})
         :ok
     end
   end
 
-  # generation counter: odd while the (single) writer of the topic is changing rows, even when the rows are at rest
+  # generation counter: odd while the (single) writer of the topic is changing rows, even when the rows are at rest.
+  # `bracket/2` runs `f` with the counter odd and always leaves it even, also when `f` raises (a table that went away
+  # mid-write): an odd counter left behind would make every multi-row read a `:miss` for good. A counter that is odd
+  # on entry (a writer that was killed mid-write) is taken over, not bumped again, so it also ends even.
+  defp bracket(topic, f) do
+    if rem(gen(topic), 2) == 0, do: bump(topic)
+    f.()
+  after
+    settle(topic)
+  end
+
+  defp settle(topic), do: if(rem(gen(topic), 2) == 1, do: bump(topic))
+
   defp bump(topic), do: :ets.update_counter(@meta, {:gen, topic}, 1, {{:gen, topic}, 0})
+
+  # a new owner that took the meta table from the heir: a writer killed mid-write left some counters odd
+  defp settle_all do
+    for {{:gen, topic}, g} <- :ets.tab2list(@meta), rem(g, 2) == 1, do: settle(topic)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
 
   defp entries({t, k, row}) do
     # `_rowid` is only the key of ledger_status_log while a reducer builds the row

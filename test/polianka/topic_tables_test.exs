@@ -97,4 +97,76 @@ defmodule Polianka.Topic.TablesTest do
     Tables.unready(topic)
     assert :miss = Tables.row(topic, "sessions", "x")
   end
+
+  describe "generation counter" do
+    defp gen(topic), do: :ets.lookup_element(:polianka_topic_tables, {:gen, topic}, 2, 0)
+
+    test "a write that raises mid-way leaves the generation even and reads working", %{topic: topic} do
+      tid = Tables.rebuild(topic, [{"inbox_items", 1, %{"id" => 1}}], 1)
+      :ets.delete(tid)
+      # the table went away between the lookup and the insert: the write raises with the counter odd
+      assert_raise ArgumentError, fn -> Tables.write(topic, [{"inbox_items", 2, {:put, %{"id" => 2}}}], 2) end
+      assert rem(gen(topic), 2) == 0
+
+      # the topic comes back (a restore on a fresh table): reads answer again instead of :miss forever
+      fresh = :ets.new(:fresh, [:ordered_set, :public])
+      :ets.insert(:polianka_topic_tables, {{:tab, topic}, fresh})
+      assert :ok = Tables.write(topic, [{"inbox_items", 3, {:put, %{"id" => 3}}}], 3)
+      assert {:ok, [%{"id" => 3}]} = Tables.rows(topic, "inbox_items")
+    end
+
+    test "a bad change raises before the counter moves", %{topic: topic} do
+      Tables.rebuild(topic, [{"inbox_items", 1, %{"id" => 1}}], 1)
+      before = gen(topic)
+      assert_raise FunctionClauseError, fn -> Tables.write(topic, [{"inbox_items", 1, :bogus}], 2) end
+      assert gen(topic) == before
+      assert {:ok, [%{"id" => 1}]} = Tables.rows(topic, "inbox_items")
+    end
+
+    test "a counter left odd by a killed writer is healed by the next write and by reset", %{topic: topic} do
+      Tables.rebuild(topic, [{"inbox_items", 1, %{"id" => 1}}], 1)
+      :ets.insert(:polianka_topic_tables, {{:gen, topic}, 7})
+      assert :miss = Tables.rows(topic, "inbox_items")
+      Tables.write(topic, [{"inbox_items", 2, {:put, %{"id" => 2}}}], 2)
+      assert rem(gen(topic), 2) == 0
+      assert {:ok, [_, _]} = Tables.rows(topic, "inbox_items")
+
+      :ets.insert(:polianka_topic_tables, {{:gen, topic}, 9})
+      Tables.rebuild(topic, [], 3)
+      assert rem(gen(topic), 2) == 0
+      assert {:ok, []} = Tables.rows(topic, "inbox_items")
+    end
+
+    test "a new owner settles odd counters it takes over from the heir", %{topic: topic} do
+      # the meta table must have an heir, or a crash of the owner deletes it with the counter
+      # own the owner and heir under this test's supervisor so that the kill below is followed by a restart
+      stop_supervised(Tables)
+      for m <- [Tables, Polianka.Topic.Tables.Heir], p = Process.whereis(m), do: GenServer.stop(p, :normal)
+      start_supervised!(Polianka.Topic.Tables.Heir, id: :heir_own)
+      start_supervised!({Tables, nil}, id: :tables_own)
+      heir = Polianka.Topic.Tables.Heir.pid()
+      pid = Process.whereis(Tables)
+      send(pid, :heir_ensure)
+      :sys.get_state(pid)
+      assert :ets.info(:polianka_topic_tables, :heir) == heir
+      Tables.rebuild(topic, [], 1)
+      :ets.insert(:polianka_topic_tables, {{:gen, topic}, 5})
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+
+      wait = fn f, n ->
+        if n > 0 and Process.whereis(Tables) in [nil, pid],
+          do:
+            (
+              Process.sleep(20)
+              f.(f, n - 1)
+            )
+      end
+
+      wait.(wait, 100)
+      refute Process.whereis(Tables) in [nil, pid]
+      assert rem(gen(topic), 2) == 0
+    end
+  end
 end
