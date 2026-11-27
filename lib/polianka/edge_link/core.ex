@@ -33,6 +33,7 @@ defmodule Polianka.EdgeLink.Core do
   use GenServer
   require Logger
   alias Polianka.EdgeLink.CmdLog
+  alias Polianka.EdgeLink.GrantFold
   alias Polianka.EventStore
 
   @timeout 15_000
@@ -226,7 +227,7 @@ defmodule Polianka.EdgeLink.Core do
 
   # ---------------------------------------------------------------- server
 
-  @vsn 3
+  @vsn 4
 
   defmodule State do
     @moduledoc false
@@ -236,14 +237,15 @@ defmodule Polianka.EdgeLink.Core do
       :blob_opts,
       :policy,
       :retry_ms,
-      vsn: 3,
+      vsn: 4,
       seqs: %{},
       conns: %{},
       status: %{},
       blobs: %{},
       edge_info: %{},
       cmds: %{},
-      cmd_loaded: []
+      cmd_loaded: [],
+      grant_cache: nil
     ]
   end
 
@@ -258,10 +260,17 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   @impl true
-  def handle_continue(:load, st), do: {:noreply, load_policy(st)}
+  def handle_continue(:load, st) do
+    st = load_policy(st)
+    warm_grants(st)
+    {:noreply, st}
+  end
 
   @impl true
-  def code_change(_old, %State{} = st, _extra), do: {:ok, open_mirror(%{st | vsn: @vsn})}
+  def code_change(_old, %State{} = st, _extra) do
+    # struct/2 over the old struct fills fields added since (grant_cache) with their defaults
+    {:ok, State |> struct(st |> Map.from_struct() |> Map.put(:vsn, @vsn)) |> open_mirror()}
+  end
 
   def code_change(_old, %{} = st, _extra) do
     old =
@@ -275,7 +284,7 @@ defmodule Polianka.EdgeLink.Core do
 
   @impl true
   def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
-  def handle_call({:register, edge, pid, info}, _f, st), do: call_register(edge, pid, info, st)
+  def handle_call({:register, edge, pid, info}, f, st), do: call_register(edge, pid, info, f, st)
   def handle_call({:events, edge, items}, _f, st), do: call_events(edge, items, st)
   def handle_call({:command, edge, idem_key, cmd, ttl}, _f, st), do: call_command(edge, idem_key, cmd, ttl, st)
   def handle_call({:command_status, idem_key}, _f, st), do: {:reply, st.cmds[idem_key], st}
@@ -288,7 +297,7 @@ defmodule Polianka.EdgeLink.Core do
   def handle_call({:blob_sources, sha}, _f, st), do: call_blob_sources(sha, st)
   def handle_call({:fetch_blob, edge, sha, t}, from, st), do: call_fetch_blob(edge, sha, t, from, st)
 
-  defp call_register(edge, pid, info, st) do
+  defp call_register(edge, pid, info, from, st) do
     st = if st.policy == nil, do: load_policy(st), else: st
     # Never welcome with a guessed ack or policy: on a store error the socket closes 1011 and
     # the edge retries with backoff (review B2).
@@ -315,7 +324,11 @@ defmodule Polianka.EdgeLink.Core do
             status: Map.put(st.status, edge, %{up: true, since: now()})
         })
 
-      {:reply, {:ok, %{ack: last, policy: st.policy, grants: grant_rows(st.store), cmds: pending_cmds(st, edge)}}, st}
+      # the grant snapshot is folded off the core process (a cold fold pages the whole log), which
+      # answers the register itself; core keeps serving other edges meanwhile
+      welcome = %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}
+      grants_async(from, welcome, edge, st)
+      {:noreply, st}
     else
       {:error, e} ->
         Logger.warning("edge #{edge}: register refused, store #{inspect(e)}")
@@ -476,6 +489,8 @@ defmodule Polianka.EdgeLink.Core do
         {:noreply, st}
     end
   end
+
+  def handle_info({:grants_folded, %GrantFold{} = c}, st), do: {:noreply, %{st | grant_cache: newer(st.grant_cache, c)}}
 
   def handle_info({:blob_done, sha, ref, r}, st), do: {:noreply, blob_finish(st, sha, ref, r)}
 
@@ -720,25 +735,52 @@ defmodule Polianka.EdgeLink.Core do
 
   # The standing grants as core knows them (the fold of its `grant.changed` events, the same rows the core
   # `grants` table projects), sent in the welcome so a restored or fresh edge rebuilds `broker_grants.json`
-  # (`Polianka.Broker.Grants.restore/2`). A read failure sends no list, never an empty one.
-  defp grant_rows(store) do
-    cols = Enum.join(EventStore.Sql.event_cols(), ", ")
-    sql = "SELECT #{cols} FROM events WHERE type = 'grant.changed' ORDER BY rowid"
+  # (`Polianka.Broker.Grants.restore/2`), limited to the topics that edge serves (`GrantFold.rows/2`). The
+  # fold is incremental (`GrantFold.advance/2` reads only events past the cached rowid) and runs in a task
+  # that replies to the register; a read failure sends no list, never an empty one.
+  defp grants_async(from, welcome, edge, st) do
+    core = self()
+    store = st.store
+    cache = st.grant_cache
 
-    case EventStore.Reader.q(store, sql, [], 10_000) do
-      {:ok, rows} ->
-        rows
-        |> Enum.map(&EventStore.Reader.decode/1)
-        |> Enum.reduce(%{}, &Polianka.Broker.Grants.reduce(&2, &1))
-        |> Enum.map(fn {gid, g} ->
-          g |> Map.get("fields", %{}) |> Map.merge(%{"id" => gid, "state" => g["state"], "topic" => g["topic"]})
-        end)
+    started =
+      Polianka.Bg.start(:edge_link_grants, fn ->
+        {grants, cache} =
+          try do
+            case GrantFold.advance(store, cache) do
+              {:ok, c} ->
+                {GrantFold.rows(c, edge), c}
 
-      e ->
-        Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
-        nil
-    end
+              {:error, e} ->
+                Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
+                {nil, nil}
+            end
+          catch
+            kind, e ->
+              Logger.warning("edge link: grant snapshot failed (#{inspect({kind, e})})")
+              {nil, nil}
+          end
+
+        GenServer.reply(from, {:ok, Map.put(welcome, :grants, grants)})
+        if cache, do: send(core, {:grants_folded, cache})
+      end)
+
+    # no task, no reply: answer the register ourselves, without grants (the edge keeps its own)
+    with {:error, _} <- started, do: GenServer.reply(from, {:ok, Map.put(welcome, :grants, nil)})
   end
+
+  # warm the cache at boot so the first register folds nothing
+  defp warm_grants(st) do
+    core = self()
+    store = st.store
+
+    Polianka.Bg.start(:edge_link_grants_warm, fn ->
+      with {:ok, c} <- GrantFold.advance(store, nil), do: send(core, {:grants_folded, c})
+    end)
+  end
+
+  defp newer(%GrantFold{rowid: a} = old, %GrantFold{rowid: b}) when a >= b, do: old
+  defp newer(_old, new), do: new
 
   defp owner_of(st, sid), do: owner_in(st.store, sid)
 
