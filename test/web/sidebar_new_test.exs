@@ -89,7 +89,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute Model.need_you?(n(%{status: "working", live: true}))
     end
 
-    test "rows render the dot class and never a state word" do
+    test "rows render a left status dot, a right mark only when one is due, and never a state word" do
       html =
         render([
           topic([
@@ -100,11 +100,15 @@ defmodule PoliankaWeb.SidebarNewTest do
           ])
         ])
 
-      assert html =~ "sdot k-move"
-      assert html =~ "sdot k-stuck"
-      assert html =~ "sdot k-rest"
-      # one dot per quiet/asking row: working has none (3 rows + 3 legend dots)
-      assert length(Regex.scan(~r/class="sdot k-/, html)) == 6
+      # left dot: one per row, coloured by status
+      assert html =~ ~s(class="ldot lk-ask")
+      assert html =~ ~s(class="ldot lk-errored")
+      assert html =~ ~s(class="ldot lk-idle")
+      assert html =~ ~s(class="ldot lk-working")
+      assert length(Regex.scan(~r/class="ldot lk-/, html)) == 4
+      # right mark: only the ask row has one
+      assert html =~ ~s(class="rk ask")
+      assert length(Regex.scan(~r/class="rk /, html)) == 1
       refute html =~ ~r/>\s*(working|errored|idle)\s*</
     end
   end
@@ -146,9 +150,9 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert [%{s: %{id: "b"}}] = v.watching
     end
 
-    test "the pill row has the four filters with counts, no All pill, on one line" do
+    test "the pill row has the five filters with counts, no All pill, on one line" do
       html = render([topic([n(%{id: "a", status: "needs_you"})])])
-      for f <- ~w(star need old recent), do: assert(html =~ ~s(data-filter="#{f}"))
+      for f <- ~w(star need jobs old recent), do: assert(html =~ ~s(data-filter="#{f}"))
       refute html =~ ~s(data-filter="all")
       assert html =~ "Needs you"
       assert html =~ "Unvisited 1d+"
@@ -223,21 +227,27 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert html =~ ~r/class="tbadge"[^>]*>\s*2\s*</
       assert html =~ ~r/class="tcount"[^>]*>\s*3\s*</
       assert html =~ "data-tpic=\"t1\""
-      assert html =~ "where to?"
+      # no topic note: no note line; the topic's ⋯ menu is still there, with no hover text
+      refute html =~ "sb-tnote"
+      refute html =~ "data-tnote"
+      assert html =~ ~s(aria-label="Topic menu for Topic one")
+      refute html =~ "where to?"
       refute html =~ ~r/sessions\s*·/i
     end
 
-    test "the topic sentence shows when set" do
+    test "the topic sentence shows as plain text under the name when set" do
       html = render([topic([])], %{SidebarPrefs.empty() | note: %{"t1" => "ship by Friday"}})
-      assert html =~ "ship by Friday"
+      assert html =~ ~s(<div class="sb-tnote">ship by Friday</div>)
+      refute html =~ "data-tnote"
     end
 
-    test "legend names the three dots and says no dot means all well" do
-      html = render([topic([])])
-      assert html =~ "needs you"
-      assert html =~ "resting"
-      assert html =~ "stuck"
-      assert html =~ "none = all well"
+    test "no legend and no hover text on the sidebar's own controls" do
+      html = render([topic([n(%{id: "a", name: "alpha", status: "needs_you"})])])
+      refute html =~ "none = all well"
+      refute html =~ "sb-legend"
+      refute html =~ "One sentence about where this topic is going"
+      refute html =~ "Stop watching"
+      refute html =~ "Running jobs"
     end
 
     test "every row has a watch and a star button, filled when on" do
@@ -299,38 +309,51 @@ defmodule PoliankaWeb.SidebarNewTest do
     assert File.read!("lib/polianka_web/components/layouts.ex") =~ "sidebar.css"
   end
 
-  describe "running jobs" do
-    @badge %{n: 2, text: "⧗", tip: "2 watches running", head: "2 watches running"}
+  describe "left dot and Jobs filter" do
+    @badge %{n: 2, text: "2", tip: "2 watches running", head: "2 watches running"}
 
-    test "only rows with running jobs get the quiet ⧗ marker, and it carries no count" do
-      html = render([topic([n(%{id: "a", jb: @badge, jobs: 2}), n(%{id: "b"})])])
-      assert html =~ ~s(data-jobs-pop="a")
-      refute html =~ ~s(data-jobs-pop="b")
-      [btn] = Regex.run(~r/<button[^>]*data-jobs-pop="a"[^>]*>.*?<\/button>/s, html)
-      assert btn =~ ">⧗</button>"
-      refute btn =~ ~r/>\s*\d/
+    test "the left dot is hollow while a session has running jobs, and filled otherwise" do
+      html =
+        render([
+          topic([
+            n(%{id: "a", name: "alpha", status: "working", live: true, jb: @badge, jobs: 2}),
+            n(%{id: "b", name: "beta", status: "idle"})
+          ])
+        ])
+
+      assert html =~ ~s(class="ldot lk-working hollow")
+      assert html =~ ~s(class="ldot lk-idle")
+      refute html =~ ~s(class="ldot lk-idle hollow")
     end
 
-    test "the header button counts running sessions and opens the panel, which links each one" do
-      html = render([topic([n(%{id: "a", name: "alpha", jb: @badge, jobs: 2}), n(%{id: "b", name: "beta"})])])
-      assert html =~ ~s(id="side-jobs-btn")
-      assert html =~ ~s(popovertarget="side-jobs-pop")
-      assert html =~ ~s(class="sj-n">1<)
-      assert html =~ ~s(aria-label="Running jobs in 1 session")
-      assert html =~ ~s(id="side-jobs-pop" class="sj-pop" popover="auto")
-      assert html =~ ">alpha</a>"
-      refute html =~ "Nothing running."
+    test "watched rows carry the left dot too: filled for working, hollow while jobs run" do
+      kids = [
+        n(%{id: "a", name: "alpha", status: "working", live: true, jb: @badge, jobs: 2}),
+        n(%{id: "b", name: "beta", status: "idle"})
+      ]
+
+      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: ["a", "b"]})
+
+      [first, second] =
+        html
+        |> String.split(~s(class="sb-row wrow"))
+        |> tl()
+        |> Enum.map(&(&1 |> String.split("</div>") |> hd()))
+
+      assert first =~ ~s(class="ldot lk-working hollow")
+      assert second =~ ~s(class="ldot lk-idle")
+      refute second =~ "hollow"
     end
 
-    test "with no jobs the header button is dimmed in place and the panel says nothing is running" do
-      html = render([topic([n(%{id: "a"})])])
-      assert html =~ ~s(class="btn ghost icon-btn side-jobs idle")
-      assert html =~ ~s(aria-label="No jobs running")
-      assert html =~ "Nothing running."
-      refute html =~ ~s(class="sj-n")
+    test "the ⧗ row marker and the header running-jobs panel are gone" do
+      html = render([topic([n(%{id: "a", name: "alpha", jb: @badge, jobs: 2})])])
+      refute html =~ "⧗"
+      refute html =~ "side-jobs"
+      refute html =~ "sj-"
+      refute html =~ ~s(data-jobs-pop="a")
     end
 
-    test "the running list counts open sessions with jobs and leaves out done ones" do
+    test "the Jobs filter counts open sessions with running jobs and leaves out done ones" do
       t = now()
 
       kids = [
@@ -340,15 +363,18 @@ defmodule PoliankaWeb.SidebarNewTest do
       ]
 
       v = Model.side_view([topic(kids)], SidebarPrefs.empty(), t)
-      assert v.running_n == 1
-      assert [%{s: %{id: "a"}, jb: %{n: 2}}] = v.running
+      assert v.jobs == 1
+      assert render([topic(kids)]) =~ "Jobs <b>1</b>"
     end
 
-    test "the styles and the panel-closing script ship with the shell" do
+    test "the Jobs filter has its own empty line, and the styles ship with the shell" do
+      html = render([topic([n(%{id: "a"})])])
+      assert html =~ "Nothing running."
       css = File.read!("priv/static/sidebar.css")
-      assert css =~ ".sj-pop"
-      assert css =~ ".side-jobs.idle"
-      assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
+      assert css =~ ".ldot.hollow"
+      assert css =~ "f-jobs"
+      refute css =~ ".sj-pop"
+      refute File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
     end
   end
 end

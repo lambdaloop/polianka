@@ -185,6 +185,20 @@ defmodule PoliankaWeb.Sidebar.Model do
   def dot_kind(%{status: st}) when st in ["idle", "stopped"], do: :rest
   def dot_kind(_), do: nil
 
+  @doc """
+  The colour of a row's left dot: `:done` (green), `:ask` (amber, waiting on you), `:errored` (red),
+  `:working` (blue) or `:idle` (grey). The dot is drawn hollow while `has_jobs?/1`.
+  """
+  def left_kind(%{done: true}), do: :done
+  def left_kind(%{status: "needs_you"}), do: :ask
+  def left_kind(%{status: "errored"}), do: :errored
+  def left_kind(%{live: true}), do: :working
+  def left_kind(_), do: :idle
+
+  @doc "An open session with running jobs: it is in the Jobs filter and its left dot is hollow."
+  def has_jobs?(%{done: true}), do: false
+  def has_jobs?(s), do: PoliankaWeb.Components.Jobs.of(s) != nil
+
   @doc "Needs you: a session that waits on you or is stuck."
   def need_you?(n), do: dot_kind(n) in [:move, :stuck]
 
@@ -208,7 +222,7 @@ defmodule PoliankaWeb.Sidebar.Model do
 
   @doc """
   What the filter pills and the Watching box need, from the model and the prefs:
-  `%{recent: MapSet, star: n, need: n, old: n, recent_n: n, watching: [%{s, topic}]}`.
+  `%{recent: MapSet, star: n, need: n, old: n, jobs: n, recent_n: n, watching: [%{s, topic}]}`.
   """
   def side_view(side, prefs, now_us \\ System.os_time(:microsecond)) do
     rows = for t <- side, s <- flatten(t.kids), do: {t, s}
@@ -218,15 +232,6 @@ defmodule PoliankaWeb.Sidebar.Model do
 
     open = Enum.reject(rows, fn {_, s} -> s.done end)
 
-    # open sessions with running jobs (their ⧗ badge, same rule as the row marker): the all-jobs panel in the sidebar header
-    running =
-      Enum.flat_map(open, fn {t, s} ->
-        case PoliankaWeb.Components.Jobs.of(s) do
-          nil -> []
-          b -> [%{s: s, topic: t, jb: b}]
-        end
-      end)
-
     %{
       recent: MapSet.new(recent),
       star: Enum.count(rows, fn {_, s} -> MapSet.member?(star, to_string(s.id)) end),
@@ -235,10 +240,9 @@ defmodule PoliankaWeb.Sidebar.Model do
         Enum.count(open, fn {_, s} -> need_you?(s) end) +
           Enum.count(side, &(&1.status in ["needs_you", "errored"])),
       old: Enum.count(open, fn {_, s} -> unvisited?(s, now_us) end),
+      jobs: Enum.count(open, fn {_, s} -> has_jobs?(s) end),
       recent_n: length(recent),
-      watching: for(id <- prefs.watched, {t, s} <- [by_id[id]], t != nil, do: %{s: s, topic: t}),
-      running: running,
-      running_n: length(running)
+      watching: for(id <- prefs.watched, {t, s} <- [by_id[id]], t != nil, do: %{s: s, topic: t})
     }
   end
 

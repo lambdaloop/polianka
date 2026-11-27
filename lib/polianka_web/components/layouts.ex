@@ -75,7 +75,7 @@ defmodule PoliankaWeb.Layouts do
   function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
     var c=J(KC,[]),d=J(KD,[]),wc=J(KW,0)===1,wb=document.getElementById('side-watch'),fl=J(KP,'');
     if(wb){wb.classList.toggle('closed',wc);var bt=wb.querySelector('.sw-h');if(bt)bt.setAttribute('aria-expanded',wc?'false':'true')}
-    ['need','star','old','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
+    ['need','star','jobs','old','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
     t.querySelectorAll('.pill[data-filter]').forEach(function(p){var on=p.dataset.filter===fl;p.classList.toggle('on',on);p.setAttribute('aria-pressed',on?'true':'false')});
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
@@ -106,7 +106,6 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}
     if(el=x.closest('#side-pick .pk-tab')){var pk=document.getElementById('side-pick');pk.querySelectorAll('.pk-tab').forEach(function(b){b.classList.toggle('on',b===el)});pk.querySelectorAll('.pk-grid').forEach(function(g){g.hidden=g.dataset.set!==el.dataset.set;if(!g.hidden)fillPick(g)});return}
     if(el=x.closest('#side-pick .pk-i')){var pk2=document.getElementById('side-pick'),tid=pk2.dataset.tid;pk2.hidden=true;if(tid&&window.__sideHook)window.__sideHook.pushEvent('side_pic',{tid:tid,pic:el.dataset.pic});return}
-    if(el=x.closest('[data-tnote]')){var nt=window.prompt('One sentence: where is this topic going? (empty removes it)',el.dataset.text||'');if(nt!==null&&window.__sideHook)window.__sideHook.pushEvent('side_note',{tid:el.dataset.tnote,text:nt});return}
     var pkb=document.getElementById('side-pick');if(pkb&&!pkb.hidden&&!x.closest('#side-pick'))pkb.hidden=true;
     if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);if(window.__sideHook)window.__sideHook.pushEvent('side_done',{keys:d});applySide();return}
     if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
