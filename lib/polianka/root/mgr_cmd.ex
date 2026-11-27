@@ -42,7 +42,8 @@ defmodule Polianka.Root.MgrCmd do
          frame: frame,
          send: send,
          reply_to: self(),
-         attempt_ms: attempt_ms
+         attempt_ms: attempt_ms,
+         keep: true
        }) == :ok, do: :ok, else: :error
   end
 
