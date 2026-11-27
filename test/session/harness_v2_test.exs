@@ -52,6 +52,7 @@ defmodule Polianka.Session.HarnessV2Test do
 
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
   defp sdata(id), do: :sys.get_state(Server.via(id)) |> elem(1)
+  defp sends(h), do: reqs(h, "send_message")
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp ids(h, r), do: reqs(h, r) |> Enum.map(& &1["client_msg_id"])
 
@@ -81,6 +82,21 @@ defmodule Polianka.Session.HarnessV2Test do
     :ok = FakeHarness.push(h, %{"ev" => "message_injected", "client_msg_id" => "r1", "session_id" => "fake-1"})
     wait(fn -> sdata(id).inflight == [] end)
     assert ids(h, "send_message") == ["r1"]
+  end
+
+  test "a steer is acked under its command id: it settles and a reattach does not send it again", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> length(reqs(h, "soft_interrupt")) == 1 end)
+    assert [%{"client_id" => "st1", "client_msg_id" => "st1"}] = reqs(h, "soft_interrupt")
+    wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "st1")) end)
+    :ok = FakeHarness.drop_clients(h)
+    Process.sleep(500)
+    wait(fn -> status(id) in [:working, :idle] end)
+    assert length(reqs(h, "soft_interrupt")) == 1
+    refute Enum.any?(sends(h), &(&1["content"] =~ "go left"))
   end
 
   test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do

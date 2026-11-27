@@ -15,7 +15,7 @@ defmodule Polianka.Session.Server.Delivery do
     msg = Msg.ensure_cmd_id(d, msg)
     d = Msg.inflight_add(d, [msg])
     Persist.write_state(d, st)
-    cid = "steer-#{System.unique_integer([:positive])}"
+    cid = Acks.steer_id(d, msg)
     H.steer(d, msg, %{client_id: cid})
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
@@ -145,7 +145,7 @@ defmodule Polianka.Session.Server.Delivery do
     do:
       for(
         m <- rest,
-        cid = "steer-#{System.unique_integer([:positive])}",
+        cid = Acks.steer_id(d, m),
         do:
           (
             H.steer(d, m, %{client_id: cid})
