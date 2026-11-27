@@ -156,7 +156,8 @@ defmodule Polianka.Harness.Jcode.Acks do
   end
 
   defp cast_cursor(d) do
-    # Polianka.Edge.Runtime is a Supervisor: the cursor goes to the session's topic edge (dropped when the session has no row: no edge is started for it)
+    # Polianka.Edge.Runtime is a Supervisor: the cursor goes to the session's topic edge.
+    # It is dropped when the session has no row: no edge is started for it.
     if Process.whereis(Polianka.Edge.Runtime) do
       msg = {:harness_cursor, d.id, d.jcode_seq, Map.get(d, :daemon_epoch)}
       Polianka.Edge.Router.cast(Polianka.Edge.Runtime, {:sid, d.id}, msg)

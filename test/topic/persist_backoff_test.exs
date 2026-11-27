@@ -40,7 +40,7 @@ defmodule Polianka.PersistBackoffTest do
 
       unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
-      store = :"persist_backoff_store_#{System.unique_integer([:positive])}"
+      store = :persist_backoff_store
 
       start_supervised!(
         {EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
