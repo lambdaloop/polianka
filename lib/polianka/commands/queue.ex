@@ -250,7 +250,13 @@ defmodule Polianka.Commands.Queue do
 
   defp fresh(item),
     do:
-      Map.merge(item, %{attempts: 0, next_at: now(), born: now(), last_error: nil, age_ms: age(item.cmd["created_at"])})
+      Map.merge(item, %{
+        attempts: 0,
+        next_at: now(),
+        born: now(),
+        last_error: nil,
+        age_ms: age(item.cmd["retried_at"] || item.cmd["created_at"])
+      })
 
   defp age(iso) when is_binary(iso) do
     case DateTime.from_iso8601(iso) do

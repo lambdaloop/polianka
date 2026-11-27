@@ -148,6 +148,74 @@ defmodule Polianka.Commands.ShadowTest do
     assert {:error, :not_found} = Topic.retry_command(t, "c_nope")
   end
 
+  test "a command that expired long ago is retried as a fresh one: a transient error goes out again, not expired" do
+    %{topic: t, manager: m} = create("retryage #{System.unique_integer([:positive])}")
+    {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
+    id = c["id"]
+    # a control command has 60 s: pretend it was made an hour ago
+    long_ago = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()
+
+    :sys.replace_state(Topic.whereis(t), fn st ->
+      %{st | commands: Map.update!(st.commands, id, &Map.put(&1, "created_at", long_ago))}
+    end)
+
+    assert_receive {:native, task, _, _, %{"cmd_id" => ^id}}
+    send(task, {:reply, {:error, "bad_request"}})
+    assert {:ok, %{"status" => "dead"}} = Topic.await_command(t, id, 2000)
+
+    assert {:ok, %{"attempt" => 2, "retried_at" => retried_at}} = Topic.retry_command(t, id)
+    assert is_binary(retried_at)
+    assert_receive {:native, task, _, key2, %{"cmd_id" => ^id}}
+    assert key2 == id <> "~2"
+    send(task, {:reply, {:error, :busy}})
+    # still a live command: the queue backs off and sends it again
+    assert_receive {:native, task, _, ^key2, %{"cmd_id" => ^id}}, 2_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    assert {:ok, %{"status" => "ok", "attempt" => 2}} = Topic.await_command(t, id, 2000)
+  end
+
+  test "a retried command keeps its retried_at when the topic restores its log" do
+    old = %{"id" => "c1", "status" => "dead", "created_at" => "2020-01-01T00:00:00Z"}
+    ev = fn c -> %{"type" => "command.created", "payload" => %{"cmd" => c}} end
+    again = %{"id" => "c1", "status" => "sent", "attempt" => 2, "retried_at" => "2026-01-01T00:00:00Z"}
+    assert %{"c1" => %{"retried_at" => "2026-01-01T00:00:00Z"}} = Shadow.fold(%{"c1" => old}, ev.(again))
+  end
+
+  test "a queued command past its expires_at ends expired, also while no edge is connected" do
+    %{topic: t} = create("expq #{System.unique_integer([:positive])}")
+    pid = Topic.whereis(t)
+    :sys.replace_state(pid, fn st -> %{st | native: nil} end)
+    args = %{"rpc" => %{"type" => "prompt", "message" => "hi"}}
+
+    assert {:ok, %{"id" => id, "status" => "queued", "expires_at" => exp}} =
+             Topic.command(t, %{"op" => "rpc", "node" => "m", "args" => args})
+
+    assert is_binary(exp)
+    # one that has not passed yet stays queued across a tick
+    send(pid, :parity_tick)
+    assert {:ok, %{"status" => "queued"}} = Topic.get_command(t, id)
+
+    past = DateTime.utc_now() |> DateTime.add(-5) |> DateTime.to_iso8601()
+
+    :sys.replace_state(pid, fn st ->
+      %{st | commands: Map.update!(st.commands, id, &Map.put(&1, "expires_at", past))}
+    end)
+
+    send(pid, :parity_tick)
+    assert {:ok, %{"status" => "expired", "error" => err}} = Topic.await_command(t, id, 2000)
+    assert err =~ "expired"
+    Process.sleep(100)
+    {:ok, rows} = Topic.rows(t, "commands")
+    assert %{"state" => "expired"} = Enum.find(rows, &(&1["id"] == id))
+    {:ok, ms} = Topic.rows(t, "message_status")
+    assert %{"state" => "expired"} = Enum.find(ms, &(&1["cmd_id"] == id))
+
+    # an edge that comes later does not send an expired command
+    :sys.replace_state(pid, fn st -> %{st | native: "edge-a"} end)
+    send(pid, :resume_open)
+    refute_receive {:native, _, _, _, _}, 200
+  end
+
   test "a retry folds the same way on restore: the latest attempt wins" do
     old = %{"id" => "c1", "status" => "dead", "error" => "x"}
     ev = fn c -> %{"type" => "command.created", "payload" => %{"cmd" => c}} end

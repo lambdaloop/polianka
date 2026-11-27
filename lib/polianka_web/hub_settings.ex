@@ -73,8 +73,18 @@ defmodule PoliankaWeb.HubSettings do
 
     case last_good() do
       m when map_size(m) > 0 ->
-        :ok = Persist.put(@kind, p, m)
-        Raw.rename(:quarantine, p, aside)
+        # A failed write is not a crash here: the last good map is what this change builds on, the unusable file stays
+        # where it is (nothing was moved into the row yet) and the next change recovers it again
+        case Persist.put(@kind, p, m) do
+          :ok ->
+            Raw.rename(:quarantine, p, aside)
+
+          {:error, e} ->
+            Logger.error(
+              "HubSettings: last good settings not written to the store (#{inspect(e)}); will retry on the next change"
+            )
+        end
+
         m
 
       _ ->

@@ -47,6 +47,7 @@ defmodule Polianka.Session.Server.Frames do
   # one clause per event kind, falling back to `reply_frame/3` (replies to our own requests)
   def frame(%{"ev" => "tool_call"} = ev, st, d), do: tool_call(ev, st, d)
   def frame(%{"ev" => "soft_interrupt_injected"} = ev, st, d), do: soft_interrupt(ev, st, d)
+  def frame(%{"ev" => "soft_interrupts_cancelled"} = ev, st, d), do: soft_interrupts_cancelled(ev, st, d)
   def frame(%{"ev" => "message_accepted"} = ev, st, d), do: message_accepted(ev, st, d)
   def frame(%{"ev" => "turn_done"} = ev, st, d), do: turn_done(ev, st, d)
 
@@ -168,6 +169,22 @@ defmodule Polianka.Session.Server.Frames do
 
     if hit != [], do: Persist.write_state(d, st)
     {:keep_state, if(hit == [], do: d, else: Delivery.queue_update(d))}
+  end
+
+  # jcode dropped queued steers before injecting them (a cancel we asked for, or one from another client): the ones we
+  # still list as steering go back to the front of the follow-ups, as at a turn end. Ids already demoted are not ours.
+  defp soft_interrupts_cancelled(ev, st, d) do
+    ids = List.wrap(ev["cancelled"])
+    {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
+
+    if hit == [] do
+      {:keep_state, d}
+    else
+      q = Enum.reduce(Enum.reverse(hit), d.follow_ups, fn {_, m}, q -> :queue.in_r(Acks.resend(d, m), q) end)
+      d = Delivery.queue_update(%{Map.put(d, :steers, rest) | follow_ups: q})
+      Persist.write_state(d, st)
+      if st == :idle, do: Delivery.kick_follow_up(d), else: {:keep_state, d}
+    end
   end
 
   defp message_accepted(ev, st, d) do
