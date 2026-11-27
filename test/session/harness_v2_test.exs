@@ -99,6 +99,40 @@ defmodule Polianka.Session.HarnessV2Test do
     refute Enum.any?(sends(h), &(&1["content"] =~ "go left"))
   end
 
+  test "a session_closed discard sends the input again under a fresh id (jcode drops a repeated id as a duplicate)",
+       %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "lost otherwise", cmd_id: "sc1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
+
+    :ok =
+      FakeHarness.push(h, %{
+        "ev" => "message_discarded",
+        "client_msg_id" => "sc1",
+        "reason" => "session_closed",
+        "session_id" => "fake-1"
+      })
+
+    wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "sc1")) end)
+    FakeHarness.no_inject(h, false)
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> "sc1~1" in ids(h, "send_message") end)
+    wait(fn -> FakeHarness.injected(h) == ["sc1~1"] end)
+  end
+
+  test "an accepted input is sent under a fresh id when its daemon was relaunched", %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "old daemon held it", cmd_id: "rl1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
+    d = sdata(id)
+    # what Connect.recover does after a daemon relaunch (`how == :launched`)
+    d2 = Polianka.Session.Server.Msg.requeue_inputs(d, :launched)
+    assert [%{"cmd_id" => "rl1", "resend" => 1, "recovered" => true}] = :queue.to_list(d2.follow_ups)
+    assert d2.inflight == []
+  end
+
   test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do
     boot(c)
     FakeHarness.no_inject(h, true)

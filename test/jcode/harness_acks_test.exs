@@ -26,6 +26,28 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert [%{"cmd_id" => "c2"}] = Acks.settle(d, %{"ev" => "message_injected", "client_msg_id" => "c1~1"}).inflight
   end
 
+  test "a session_closed discard requeues the input under a fresh wire id: the daemon keeps accepted ids" do
+    d = Map.merge(@v2, %{inflight: [%{"cmd_id" => "c1", "text" => "t"}], follow_ups: :queue.new()})
+    acc = Acks.settle(d, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "follow_up"})
+    assert [%{"accepted" => _}] = acc.inflight
+
+    closed = Acks.settle(acc, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "session_closed"})
+    assert closed.inflight == []
+    assert [%{"cmd_id" => "c1", "resend" => 1} = m] = :queue.to_list(closed.follow_ups)
+    refute Map.has_key?(m, "accepted")
+    assert %{client_msg_id: "c1~1"} = Acks.tag(%{req: "send_message"}, m, @v2)
+
+    # a second closed session: c1~2
+    again =
+      Acks.settle(%{closed | inflight: [m], follow_ups: :queue.new()}, %{
+        "ev" => "message_discarded",
+        "client_msg_id" => "c1~1",
+        "reason" => "session_closed"
+      })
+
+    assert [%{"resend" => 2}] = :queue.to_list(again.follow_ups)
+  end
+
   test "frames map to command.result states" do
     acc = Acks.result(@v2, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "steer"})
 

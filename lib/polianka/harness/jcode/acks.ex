@@ -45,8 +45,9 @@ defmodule Polianka.Harness.Jcode.Acks do
   defp fresh_steer_id, do: "steer-#{System.unique_integer([:positive])}"
 
   @doc "Mark a message about to be sent again after its steer went uninjected: it gets a fresh wire id on v2."
+  # (the daemon's `accepted` mark goes: the resend is a new message to it)
   def resend(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "",
-    do: if(v2?(d), do: Map.update(msg, "resend", 1, &(&1 + 1)), else: msg)
+    do: if(v2?(d), do: msg |> Map.delete("accepted") |> Map.update("resend", 1, &(&1 + 1)), else: msg)
 
   def resend(_d, msg), do: msg
 
@@ -86,7 +87,8 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc """
   On v2 the unacked list (`inflight`) is settled by id: `message_injected` or `message_discarded` drops the command;
-  a `session_closed` discard puts it back first in the queue (resent with the same id). No history matching.
+  a `session_closed` discard puts it back first in the queue under a fresh wire id (`<cmd>~<n>`): the daemon keeps the
+  ids it accepted, so the same id would be answered as a duplicate and the input lost. No history matching.
   """
   def settle(d, %{"ev" => e, "client_msg_id" => w} = f)
       when e in ["message_injected", "message_discarded"] and is_binary(w) do
@@ -95,7 +97,7 @@ defmodule Polianka.Harness.Jcode.Acks do
     case v2?(d) && Enum.split_with(Map.get(d, :inflight, []), &(not match?(%{"cmd_id" => ^c}, &1))) do
       {keep, [m | _]} ->
         d = Map.put(d, :inflight, keep)
-        if f["reason"] == "session_closed", do: %{d | follow_ups: :queue.in_r(m, d.follow_ups)}, else: d
+        if f["reason"] == "session_closed", do: %{d | follow_ups: :queue.in_r(resend(d, m), d.follow_ups)}, else: d
 
       _ ->
         d
