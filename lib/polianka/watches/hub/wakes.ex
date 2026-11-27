@@ -80,12 +80,12 @@ defmodule Polianka.Watches.Hub.Wakes do
     {cmd, _} = Wake.build(st.cfg, owner, items, {text, details, steer}, st.name)
     WakeRows.save(st.cfg, cmd, owner, items)
     clear_legacy(st, owner, items)
-    command_row(st, "command.created", owner, Shadow.created(cmd))
+    command_row(st, "command.created", owner, Shadow.created(Map.put(cmd, "status", "queued")))
     submit(st, cmd, owner, items)
   end
 
   # the wake command is a row of the topic's command log too (`command.*` events), so the commands view and the
-  # bubble parity see it like any other command. The queue, not the topic, owns its delivery: the row has no status.
+  # bubble parity see it like any other command. The queue, not the topic, owns its delivery: the row starts queued and says held while the owner is away.
   defp command_row(st, type, owner, payload), do: emit(st, type, owner, payload, nil)
 
   # the queue treats a known command id as the same command: only its reply address moves
@@ -144,7 +144,7 @@ defmodule Polianka.Watches.Hub.Wakes do
           "state" => "held",
           "reason" => "owner away",
           "node" => wk.owner,
-          "result" => %{}
+          "result" => %{"status" => "held"}
         })
 
         mark(st, wk.owner, wk.items, "held")

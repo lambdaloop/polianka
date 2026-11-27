@@ -137,6 +137,20 @@ defmodule Polianka.Session.Server.Msg do
     end
   end
 
+  # A steer that left the steer list without going out (cleared by a bare cancel) is no longer in flight either:
+  # recovery would send a message nobody wants any more (compared by command id when it has one, else by value)
+  def inflight_drop(d, msgs) do
+    gone = fn m -> Enum.any?(msgs, &same_input?(&1, m)) end
+    Map.put(d, :inflight, Enum.reject(Map.get(d, :inflight, []), gone))
+  end
+
+  defp same_input?(a, b) do
+    case {cmd_id_of(a), cmd_id_of(b)} do
+      {c, c} when is_binary(c) -> true
+      _ -> a == b
+    end
+  end
+
   def bump_seq(d), do: Map.put(d, :turn_seq, Map.get(d, :turn_seq, 0) + 1)
 
   # R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its

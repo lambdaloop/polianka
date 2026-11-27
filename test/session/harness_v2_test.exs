@@ -99,6 +99,63 @@ defmodule Polianka.Session.HarnessV2Test do
     refute Enum.any?(sends(h), &(&1["content"] =~ "go left"))
   end
 
+  test "a steer jcode cancelled before injecting it goes back to the follow-ups and is sent once",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+
+    cancelled = %{
+      "ev" => "soft_interrupts_cancelled",
+      "cancelled" => ["st1"],
+      "not_queued" => [],
+      "session_id" => "fake-1"
+    }
+
+    send(server_pid(id), {:jcode, nil, frame(cancelled)})
+    wait(fn -> sdata(id).steers == [] end)
+    assert [%{"text" => "go left"}] = :queue.to_list(sdata(id).follow_ups)
+    # a second reply for the same id (one per client that asked) finds nothing: the input stays queued once
+    send(server_pid(id), {:jcode, nil, frame(cancelled)})
+    assert [_] = :queue.to_list(sdata(id).follow_ups)
+
+    FakeHarness.no_inject(h, false)
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> Enum.any?(sends(h), &(&1["content"] =~ "go left")) end)
+    Process.sleep(200)
+    assert Enum.count(sends(h), &(&1["content"] =~ "go left")) == 1
+  end
+
+  test "a relaunched daemon holds no steers: the list is cleared, a reattach to the same daemon keeps it",
+       %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+    d = sdata(id)
+    assert [{"st1", _}] = d.steers
+    # `how == :launched` is a fresh daemon: what was in flight is requeued (Connect.recover), so it is not a steer too
+    assert Polianka.Session.Server.Connect.settle_steers(d, :launched).steers == []
+    assert Polianka.Session.Server.Connect.settle_steers(d, :reused).steers == d.steers
+  end
+
+  test "a bare clear of the queue also takes the steers it cancelled out of the unacked list", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "st1")) end)
+    :ok = Server.request(id, %{req: "cancel_soft_interrupts"})
+    wait(fn -> sdata(id).steers == [] end)
+    refute Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "st1"))
+  end
+
   test "a session_closed discard sends the input again under a fresh id (jcode drops a repeated id as a duplicate)",
        %{id: id, h: h} = c do
     boot(c)
