@@ -257,6 +257,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert length(Regex.scan(~r/side_watch/, html)) >= 2
       assert html =~ ~r/class="ri star on"|ri star on/
       assert html =~ ~r/ri eye on/
+      assert html =~ ~r/aria-pressed="true"[^>]*aria-label="Watch /
     end
 
     test "a starred finished session stays in place, the others fold" do
@@ -382,6 +383,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       css = File.read!("priv/static/sidebar.css")
       assert css =~ ".ldot.hollow"
       assert css =~ ".ldot.blank"
+      assert css =~ "#side .ri.eye.on"
       assert css =~ "f-jobs"
       assert css =~ ".sj-pop"
       assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
