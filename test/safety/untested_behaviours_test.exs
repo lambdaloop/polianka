@@ -103,6 +103,23 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     assert {:ok, %{size: 10}} = Disk.safe_df(df, "/tmp", 2)
   end
 
+  test "row 26b: a df check whose caller gets a stray :epipe exit signal does not take the task down" do
+    {:ok, a} = Agent.start_link(fn -> 0 end)
+
+    df = fn _ ->
+      # what a linked port does: an exit signal try/catch cannot see
+      if Agent.get_and_update(a, &{&1, &1 + 1}) == 0 do
+        Process.exit(self(), :epipe)
+        Process.sleep(1_000)
+      else
+        {:ok, %{size: 10, avail: 5}}
+      end
+    end
+
+    task = Task.async(fn -> Disk.safe_df(df, "/tmp", 2) end)
+    assert {:ok, %{size: 10}} = Task.await(task, 5_000)
+  end
+
   test "row 27: when the muontrap df fails or raises, the coreutils fallback answers" do
     for primary <- [fn _ -> {:error, :epipe} end, fn _ -> raise "boom" end, fn _ -> exit(:epipe) end] do
       assert {:ok, %{size: size, avail: avail}} = Disk.free("/tmp", primary)

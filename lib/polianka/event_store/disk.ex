@@ -30,16 +30,12 @@ defmodule Polianka.EventStore.Disk do
     end
   end
 
-  # The task exits with :epipe now and then (seen as the first check of a fresh node,
-  # under the unit and in tests) while df itself works: catch it and retry once.
+  # MuonTrap's port is linked to the caller, and now and then (first check of a fresh node, under the unit) the
+  # caller dies from a stray :epipe exit signal that try/catch cannot see while df itself works. The call runs in
+  # a monitored child, so only the child dies, and the check is tried once more.
   @doc false
   def safe_df(df, dir, tries) do
-    res =
-      try do
-        df.(dir)
-      catch
-        kind, why -> {:error, {kind, why}}
-      end
+    res = isolated(fn -> df.(dir) end)
 
     case res do
       {:ok, _} ->
@@ -52,6 +48,28 @@ defmodule Polianka.EventStore.Disk do
       _ ->
         res
     end
+  end
+
+  defp isolated(fun) do
+    {pid, ref} =
+      spawn_monitor(fn ->
+        exit({:df_result, try_call(fun)})
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:df_result, r}} -> r
+      {:DOWN, ^ref, :process, ^pid, why} -> {:error, why}
+    after
+      30_000 ->
+        Process.exit(pid, :kill)
+        {:error, :timeout}
+    end
+  end
+
+  defp try_call(fun) do
+    fun.()
+  catch
+    kind, why -> {:error, {kind, why}}
   end
 
   @doc false

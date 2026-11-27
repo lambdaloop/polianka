@@ -23,7 +23,7 @@ defmodule Polianka.Health do
       proto: Polianka.Protocol.Generated.proto_version(),
       schema_hash: Polianka.Protocol.Generated.schema_hash(),
       uptime_s: div(up_ms, 1000),
-      sessions: DynamicSupervisor.count_children(Polianka.Sessions).active,
+      sessions: count(Polianka.Sessions),
       topics: count(Polianka.Topics),
       otp: to_string(:erlang.system_info(:otp_release)),
       downtime: Polianka.Health.Alive.downtime(),
@@ -58,6 +58,9 @@ defmodule Polianka.Health do
 
   defp count(sup) do
     if Process.whereis(sup), do: DynamicSupervisor.count_children(sup).active, else: 0
+  catch
+    # a supervisor going down between whereis and the call (node stop): health still answers
+    :exit, _ -> 0
   end
 end
 
