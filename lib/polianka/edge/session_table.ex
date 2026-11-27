@@ -193,34 +193,30 @@ defmodule Polianka.Edge.SessionTable do
   defp dispatch(%{db: nil} = st), do: st
 
   defp dispatch(st) do
-    by_topic =
-      Enum.group_by(
-        for(sid <- st.dirty, [{_, r}] <- [:ets.lookup(st.tab, sid)], do: {r["topic"] || "", sid, r}),
-        &elem(&1, 0)
-      )
-
-    gone = for sid <- st.dirty, :ets.lookup(st.tab, sid) == [], do: sid
-    st = %{st | dirty: Enum.reduce(gone, st.dirty, &MapSet.delete(&2, &1))}
-
-    st =
-      Enum.reduce(by_topic, st, fn {topic, rows}, st ->
-        if Map.has_key?(st.lanes, {:topic, topic}) do
-          st
-        else
-          sids = MapSet.new(rows, &elem(&1, 1))
-
-          lane(
-            %{st | dirty: MapSet.difference(st.dirty, sids)},
-            {:topic, topic},
-            for({_, sid, r} <- rows, do: {"s:" <> sid, r}),
-            sids
-          )
-        end
-      end)
+    {rows, gone} = dirty_rows(st)
+    st = %{st | dirty: MapSet.difference(st.dirty, MapSet.new(gone))}
+    st = rows |> Enum.group_by(&elem(&1, 0)) |> Enum.reduce(st, &topic_lane/2)
 
     if st.index? and not Map.has_key?(st.lanes, :index),
       do: lane(%{st | index?: false}, :index, index_pair(st), MapSet.new()),
       else: st
+  end
+
+  # {topic, sid, row} of the dirty sids still in the table, and the dirty sids that are gone
+  defp dirty_rows(st) do
+    looked = for sid <- st.dirty, do: {sid, :ets.lookup(st.tab, sid)}
+    rows = for {sid, [{_, r}]} <- looked, do: {r["topic"] || "", sid, r}
+    {rows, for({sid, []} <- looked, do: sid)}
+  end
+
+  defp topic_lane({topic, rows}, st) do
+    if Map.has_key?(st.lanes, {:topic, topic}) do
+      st
+    else
+      sids = MapSet.new(rows, &elem(&1, 1))
+      pairs = for {_, sid, r} <- rows, do: {"s:" <> sid, r}
+      lane(%{st | dirty: MapSet.difference(st.dirty, sids)}, {:topic, topic}, pairs, sids)
+    end
   end
 
   defp lane(st, key, pairs, sids) do

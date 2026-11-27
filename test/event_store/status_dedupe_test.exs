@@ -2,6 +2,7 @@ defmodule Polianka.EventStore.StatusDedupeTest do
   use ExUnit.Case, async: false
   alias Polianka.{EventStore, Flags, Parity, Projection}
   alias Polianka.EventStore.Reader
+  alias Polianka.Topic.Append
 
   @moduletag :tmp_dir
   @ta "t_dd_a"
@@ -108,8 +109,8 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
     topic = %{seq: 1, topic: @ta}
     evs = [status("b", "n1", "running"), status("c", "n2", "idle")]
-    assert [%{"id" => "c", "seq" => 2}] = Polianka.Topic.Append.fresh(topic, evs, [:deduped, 2])
-    assert [] = Polianka.Topic.Append.fresh(topic, evs, [:deduped, :deduped])
+    assert [%{"id" => "c", "seq" => 2}] = Append.fresh(topic, evs, [:deduped, 2])
+    assert [] = Append.fresh(topic, evs, [:deduped, :deduped])
   end
 
   test "a failed batch keeps the seq and status caches: later seqs stay contiguous with the store", %{tmp_dir: dir} do
