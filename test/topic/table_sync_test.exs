@@ -47,6 +47,25 @@ defmodule Polianka.Topic.TableSyncTest do
     for t <- Projection.tables(), do: assert({:ok, Projection.rows(st, t)} == Tables.rows(topic, t), "table #{t}")
   end
 
+  test "projection_state hands out no handle while the table is not ready, and the old :projection call answers alike",
+       %{store: store} do
+    topic = "t_ts_proj_#{System.unique_integer([:positive])}"
+    feed(store, topic)
+    {:ok, _} = Topic.ensure_started(topic)
+    assert wait(fn -> Tables.ready?(topic) end)
+    pid = Topic.whereis(topic)
+
+    {:ok, st} = Topic.projection_state(topic)
+    # a caller that still runs the pre-tables code sends :projection to the server
+    assert {:ok, ^st} = GenServer.call(pid, :projection)
+
+    # a restore in flight (reset marks the table not ready): no handle on a half-loaded table
+    Tables.unready(topic)
+    assert :miss = Topic.projection_handle(topic)
+    assert {:error, :no_topic} = GenServer.call(pid, :projection)
+    refute match?({:ok, _}, Topic.projection_state(topic))
+  end
+
   test "a killed Topic.Server leaves the tables readable and the restart rebuilds them", %{store: store} do
     topic = "t_ts_kill_#{System.unique_integer([:positive])}"
     feed(store, topic)
