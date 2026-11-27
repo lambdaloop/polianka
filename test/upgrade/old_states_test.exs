@@ -93,15 +93,19 @@ defmodule Polianka.Upgrade.OldStatesTest do
     refute Map.has_key?(d, :junk)
   end
 
-  test "Root.Server: the captured release state upgrades unchanged, a v1 map gains vsn 2 and :held" do
-    cur = state("root_server_v2.term")
-    assert {:ok, %Polianka.Root.Server.State{vsn: 2} = st} = Polianka.Root.Server.code_change(2, cur, [])
-    assert st == cur
+  test "Root.Server: the captured v2 release state gains vsn 3 and the stale probe fields, a v1 map gains :held" do
+    # the term is loaded into today's struct, so drop the fields a v2 process did not have
+    cur = state("root_server_v2.term") |> Map.drop([:stale_probe, :stale_at])
+
+    assert {:ok, %Polianka.Root.Server.State{vsn: 3, stale_probe: nil, stale_at: 0} = st} =
+             Polianka.Root.Server.code_change(2, cur, [])
+
+    assert st == struct(Polianka.Root.Server.State, Map.from_struct(cur) |> Map.put(:vsn, 3))
 
     {:ok, st1} =
       Polianka.Root.Server.code_change(1, cur |> Map.from_struct() |> Map.drop([:held, :vsn]) |> Map.put(:vsn, 1), [])
 
-    assert %Polianka.Root.Server.State{vsn: 2, held: []} = st1
+    assert %Polianka.Root.Server.State{vsn: 3, held: []} = st1
   end
 
   test "Actions.Server: the captured release state keeps every key, a bare state gains the defaults" do

@@ -516,7 +516,7 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "code_change upgrades a v1 plain-map state (and v0 without held) to the v2 struct", %{dir: dir} do
+  test "code_change upgrades a v1 plain-map state (and v0 without held) to the v3 struct", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     _ = Server.state(s)
     :sys.suspend(s)
@@ -524,13 +524,13 @@ defmodule Polianka.Root.ServerTest do
     :ok = :sys.change_code(s, Server, 1, [])
     :sys.resume(s)
     st = :sys.get_state(s)
-    assert %Server.State{vsn: 2, held: [], seq: 0} = st
+    assert %Server.State{vsn: 3, held: [], seq: 0, stale_probe: nil, stale_at: 0} = st
     assert Server.state(s).held == []
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, _, _, _}, 2_000
     # already current: unchanged
-    assert {:ok, ^st} = Server.code_change(2, st, [])
-    assert Server.__info__(:attributes)[:vsn] == [2]
+    assert {:ok, ^st} = Server.code_change(3, st, [])
+    assert Server.__info__(:attributes)[:vsn] == [3]
     GenServer.stop(s)
   end
 

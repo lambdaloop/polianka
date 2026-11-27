@@ -30,7 +30,7 @@ defmodule Polianka.Root.Server do
   """
   use GenServer
   require Logger
-  @vsn 2
+  @vsn 3
 
   import Polianka.Root.Server.Base
 
@@ -193,10 +193,13 @@ defmodule Polianka.Root.Server do
   def terminate(_r, _st), do: :ok
 
   @impl true
-  def code_change(_old, %State{vsn: 2} = st, _extra), do: {:ok, struct(State, Map.from_struct(st))}
+  def code_change(_old, %State{vsn: v} = st, _extra) when v < 3,
+    do: {:ok, struct(State, st |> Map.from_struct() |> Map.put(:vsn, 3))}
+
+  def code_change(_old, %State{} = st, _extra), do: {:ok, st}
   # v1: a plain map (v0 had no :held)
   def code_change(_old, %{} = st, _extra) when not is_struct(st, State) do
-    m = st |> Map.drop([:__struct__]) |> Map.put_new(:held, []) |> Map.put(:vsn, 2)
+    m = st |> Map.drop([:__struct__]) |> Map.put_new(:held, []) |> Map.put(:vsn, 3)
     {:ok, struct(State, m)}
   end
 
