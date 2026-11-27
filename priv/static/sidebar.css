@@ -1,4 +1,4 @@
-/* The hub sidebar: Watching box, filter pills, status dot, star/eye icons, topic pictures and sentences, legend, picture picker.
+/* The hub sidebar: Watching box, filter pills, status dots, star/eye icons, topic pictures and sentences, picture picker.
    Rows show the name only. Colours come from the theme variables, so dark and light both work. */
 #side{--sd-orange:var(--amber,#ea9955);--sd-red:var(--red,#ff656f);--sd-quiet:var(--muted,#8f96a4);--sd-line:var(--line,#695960)}
 #side .sb-tree{position:relative}
@@ -40,6 +40,9 @@
 #side-tree.f-old .sb-topic:not(:has(.sb-sess[data-f~=old])),
 #side-tree.f-star .sb-topic:not(:has(.sb-sess[data-f~=star])),
 #side-tree.f-recent .sb-topic:not(:has(.sb-sess[data-f~=recent])){display:none}
+#side-tree.f-jobs:not(:has(.sb-sess[data-f~=jobs])) .sb-fempty[data-f=jobs]{display:block}
+#side-tree.f-jobs .sb-sess:not([data-f~=jobs]):not(:has([data-f~=jobs])){display:none}
+#side-tree.f-jobs .sb-topic:not(:has(.sb-sess[data-f~=jobs])){display:none}
 #side-tree.filtered .sb-node.collapsed>.sb-kids{display:block}
 #side-tree.filtered .sb-tnote,#side-tree.filtered .sb-donetog,#side-tree.filtered .sb-day{display:none}
 
@@ -56,20 +59,20 @@
 .tpic.tp-l{width:40px;height:40px;border-radius:12px}
 .tpic.tp-h{width:28px;height:28px;border-radius:8px}
 .tpic:hover{outline:1px solid var(--sd-quiet)}
-.sb-tnote{display:block;max-width:100%;margin:0 0 2px 24px;padding:0 8px 0 0;border:0;background:none;color:var(--sd-quiet);font:inherit;font-size:12px;font-style:italic;line-height:1.35;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
-.sb-tnote:not(.set){opacity:0;height:0;margin:0;overflow:hidden}
-.sb-topic:hover>.sb-tnote:not(.set),.sb-tnote:not(.set):focus-visible{opacity:.8;height:auto;margin:0 0 2px 24px}
+.sb-tnote{display:block;max-width:100%;margin:0 0 2px 24px;padding:0 8px 0 0;color:var(--sd-quiet);font-size:12px;font-style:italic;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.where-f{display:flex;flex-direction:column;gap:6px;padding:6px 10px}
+.where-f input{width:100%;box-sizing:border-box}
 
 /* session rows: name only, quiet */
-#side .sb-row.sess{min-height:28px;padding:0 4px 0 0;color:var(--sd-quiet);font-size:13.5px}
+#side .sb-row.sess{min-height:28px;padding:0 4px 0 0;color:var(--fg);font-size:13.5px}
 #side .sb-row.sess .name{font-weight:400}
 #side .sb-row.sess:hover{background:var(--hover)}
 #side .sb-row.sess.sel{color:#fff;box-shadow:inset 3px 0 0 #4a9eff}
-.sb-sess.stale>.sb-row .name{opacity:.42}
+.sb-sess.stale>.sb-row .name{opacity:.7}
 .sb-sess.stale>.sb-row:hover .name{opacity:1}
 .sb-sess.askrow>.sb-row .name{color:var(--fg)}
 .sb-day{margin:2px 0 0 10px;padding:3px 0 1px 10px;font-size:12px;color:var(--sd-quiet)}
-.sb-sess.sb-done>.sb-row .name{color:var(--sd-quiet)}
+.sb-sess.sb-done>.sb-row .name{opacity:.62}
 
 /* icons: hidden until hover or focus, inline when on */
 .ri{flex:none;display:none;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:4px;background:none;color:var(--fg);opacity:.75;cursor:pointer}
@@ -90,15 +93,14 @@
   .sb-row.wrow .wtime{display:inline}
 }
 
-/* the status dot at the right edge: only when the session is not working */
-.sdot{flex:none;box-sizing:border-box;width:10px;height:10px;border-radius:50%;margin:0 4px 0 2px;align-self:center;display:inline-block}
-.sdot.k-move{background:var(--sd-orange)}
-.sdot.k-rest{border:1.5px solid var(--sd-quiet)}
-.sdot.k-stuck{border:2.5px solid var(--sd-red)}
-.sb-legend{flex:none;padding:5px 12px;border-top:1px solid var(--sd-line);font-size:11px;line-height:1.5;color:var(--sd-quiet);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sb-legend .sdot{margin:0 4px 0 0;vertical-align:-1px;width:8px;height:8px}
-.sb-legend .sdot.k-rest{border-width:1.5px}
-.sb-legend .sdot.k-stuck{border-width:2px}
+/* the left dot: the status colour, filled; hollow while the session has running jobs. Always drawn, so rows never shift */
+.ldot{--dc:var(--sd-quiet);flex:none;box-sizing:border-box;width:9px;height:9px;border-radius:50%;margin:0 2px 0 2px;align-self:center;background:var(--dc)}
+.ldot.lk-done{--dc:var(--green-fg,#7bd88f)}
+.ldot.lk-ask{--dc:var(--sd-orange)}
+.ldot.lk-errored{--dc:var(--sd-red)}
+.ldot.lk-working{--dc:var(--blue-fg,#6aa7ff)}
+.ldot.lk-working:not(.hollow){box-shadow:0 0 0 3px color-mix(in srgb,var(--dc) 35%,transparent)}
+.ldot.hollow{background:none;border:2px solid var(--dc)}
 
 /* picture picker */
 .pk{position:fixed;z-index:60;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--sd-line);border-radius:8px;background:var(--surface-2,#392a2f);box-shadow:0 8px 28px #0008}
@@ -118,16 +120,4 @@
   .ri{width:30px;height:30px}
   .sw-h{height:32px}
   .tpic.tp-m{width:24px;height:24px}
-  .sj-list li{min-height:40px}
 }
-
-/* running jobs: the header button (dimmed when none, so nothing shifts), its count and the panel it opens */
-#side .side-jobs.idle{opacity:.45}
-#side .side-jobs .sj-n{margin-left:1px;font-size:11px;font-weight:600;color:var(--sd-quiet)}
-.sj-pop{position:fixed;inset:auto;top:calc(var(--top-h,0px) + 54px);left:8px;right:auto;bottom:auto;margin:0;box-sizing:border-box;width:min(264px,calc(100vw - 16px));max-height:min(50vh,320px);overflow-y:auto;padding:6px;border:1px solid var(--sd-line);border-radius:8px;background:var(--surface-2,#392a2f);color:var(--fg);box-shadow:0 8px 28px #0008;font-size:12.5px}
-.sj-h{margin:2px 4px 6px;font-size:11.5px;color:var(--sd-quiet);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sj-list{list-style:none;margin:0;padding:0}
-.sj-list li{display:flex;align-items:center;gap:6px;min-height:30px;padding:0 4px;border-radius:5px}
-.sj-list li:hover{background:#ffffff14}
-.sj-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);text-decoration:none}
-.sj-none{margin:4px;color:var(--sd-quiet)}
