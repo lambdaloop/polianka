@@ -68,6 +68,28 @@ defmodule PoliankaWeb.HubSettingsTest do
     assert File.read!(aside) == "{not json"
   end
 
+  test "a recovery whose store write fails is logged and retried on the next change, not a MatchError", %{dir: dir} do
+    File.write!(HubSettings.path() <> ".last-good", ~s({"a":1,"b":2}))
+    File.write!(HubSettings.path(), "{not json")
+    {:ok, broken} = Exqlite.Sqlite3.open(":memory:")
+    good = :sys.get_state(Polianka.Persist.Db).db
+    :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: broken})
+
+    try do
+      log = capture_log(fn -> assert_raise RuntimeError, ~r/not written/, fn -> HubSettings.put("c", 3) end end)
+      assert log =~ "will retry on the next change"
+      # still the last good settings, and the unusable file was not moved away before the row exists
+      assert HubSettings.all() == %{"a" => 1, "b" => 2}
+      assert Path.wildcard(Path.join(dir, "web_settings.json.corrupt-*")) == []
+    after
+      :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: good})
+    end
+
+    capture_log(fn -> HubSettings.put("c", 3) end)
+    assert HubSettings.all() == %{"a" => 1, "b" => 2, "c" => 3}
+    assert [_] = Path.wildcard(Path.join(dir, "web_settings.json.corrupt-*"))
+  end
+
   test "a corrupt old file with no last good copy is never overwritten", %{dir: dir} do
     File.write!(HubSettings.path(), "[1,2]")
 
