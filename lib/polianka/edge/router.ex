@@ -163,9 +163,21 @@ defmodule Polianka.Edge.Router do
       call_edge(server, to, msg, timeout, tries - 1)
   end
 
-  @doc "Cast to the topic edge of `to`; `:ok` (dropped when the node is not running)."
+  @doc """
+  Cast to the topic edge of `to`; `:ok`. Dropped when the node is not running, and when `to` is a session id with no
+  row: no topic is known for it, so no edge is started (it would be the edge of the topic "").
+  """
   @spec cast(atom | pid, term, term) :: :ok
-  def cast(server, to, msg) do
+  def cast(server, {:sid, sid} = to, msg) do
+    case inst(server) do
+      nil -> :ok
+      inst -> if row_topic(inst, sid), do: cast_edge(server, to, msg), else: :ok
+    end
+  end
+
+  def cast(server, to, msg), do: cast_edge(server, to, msg)
+
+  defp cast_edge(server, to, msg) do
     case edge(server, to) do
       {:ok, pid} -> GenServer.cast(pid, msg)
       _ -> :ok
