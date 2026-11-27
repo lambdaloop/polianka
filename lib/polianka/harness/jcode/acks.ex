@@ -90,6 +90,25 @@ defmodule Polianka.Harness.Jcode.Acks do
     end
   end
 
+  # the daemon took the message (a duplicate answer means it had it already): it owns it from here, so a reconnect
+  # of the same daemon must not send it again (`Msg.requeue_inputs/2`), and the turn that follows its turn
+  # (`Turns.track_turn_end/3`, one turn later) drops it. A `session_closed` discard still finds and requeues it.
+  def settle(d, %{"ev" => "message_accepted", "client_msg_id" => w}) when is_binary(w) do
+    c = cmd_id(w)
+    seq = Map.get(d, :turns, 0)
+
+    if v2?(d) do
+      mark = fn
+        %{"cmd_id" => ^c} = m -> Map.put_new(m, "accepted", seq)
+        m -> m
+      end
+
+      Map.update(d, :inflight, [], fn l -> Enum.map(l, mark) end)
+    else
+      d
+    end
+  end
+
   def settle(d, _f), do: d
 
   @doc "True when the daemon granted `call_ids_v2` (call ids unique across daemon restarts)."

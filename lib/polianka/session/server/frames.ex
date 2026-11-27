@@ -170,7 +170,7 @@ defmodule Polianka.Session.Server.Frames do
     {:keep_state, if(hit == [], do: d, else: Delivery.queue_update(d))}
   end
 
-  defp message_accepted(ev, _st, d) do
+  defp message_accepted(ev, st, d) do
     d =
       case :queue.out(d.accept_q) do
         {{:value, from}, q} ->
@@ -181,7 +181,10 @@ defmodule Polianka.Session.Server.Frames do
           d
       end
 
+    before = Map.get(d, :inflight, [])
     d = d |> Delivery.ack_result(ev) |> Delivery.accepted_ack()
+    # the daemon's hold on the input is written down at once: a restart right after must not send it again
+    if Map.get(d, :inflight, []) != before, do: Persist.write_state(d, st)
     {:keep_state, Fanout.fanout(d, Map.put_new(ev, "id", "#{d.jsid}:accepted:#{d.turns}:#{ev["message_id"] || ""}"))}
   end
 

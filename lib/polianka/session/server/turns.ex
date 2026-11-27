@@ -182,6 +182,7 @@ defmodule Polianka.Session.Server.Turns do
     do:
       d
       |> Map.update(:inflight, [], &Enum.filter(&1, fn m -> is_map(m) and is_binary(m["cmd_id"]) end))
+      |> drop_taken_inputs()
       |> Map.put(:last_outcome, k)
 
   def track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs,
@@ -191,6 +192,13 @@ defmodule Polianka.Session.Server.Turns do
     do: Map.put(d, :compaction_seq, Map.get(d, :turn_seq, 0))
 
   def track_turn_end(d, _ev, _st), do: d
+
+  # an input the daemon accepted during an earlier turn has been through a whole turn since: it is in the jcode
+  # history (or was discarded with a frame), so it leaves the list. One accepted during this turn waits for the next.
+  defp drop_taken_inputs(d) do
+    done = Map.get(d, :turns, 0)
+    Map.update(d, :inflight, [], &Enum.reject(&1, fn m -> is_integer(m["accepted"]) and m["accepted"] < done end))
+  end
 
   def continue_timer(d, %{"ev" => "turn_failed"}) do
     seq = Map.get(d, :turn_seq, 0)
