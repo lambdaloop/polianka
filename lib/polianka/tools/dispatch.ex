@@ -39,12 +39,19 @@ defmodule Polianka.Tools.Dispatch do
       end
     catch
       # a tool that outlives its deadline is an error the caller can retry (same req_id), not a crash
-      :exit, {:timeout, _} ->
-        Polianka.Counters.fallback(:tool_timeout, is_map(frame) && frame["tool"])
-        Logger.warning("tools: #{inspect(is_map(frame) && frame["tool"])} timed out after #{timeout} ms")
-        req = if is_map(frame), do: frame["req_id"]
-        req |> Polianka.Tools.to_res_frame({:error, "tool timed out after #{timeout} ms"}) |> Map.put("retry", true)
+      :exit, {:timeout, _} -> retry_res(frame, :tool_timeout, "tool timed out after #{timeout} ms")
+      # the topic server died or stopped mid call (idle stop, crash, restart): the same error to retry, not an exit
+      # in the caller (the edge link core, a `:core` round trip or the core-only outbox task)
+      :exit, reason -> retry_res(frame, :tool_topic_down, "topic server went away, retry", reason)
     end
+  end
+
+  defp retry_res(frame, counter, text, reason \\ nil) do
+    tool = is_map(frame) && frame["tool"]
+    Polianka.Counters.fallback(counter, tool)
+    Logger.warning("tools: #{inspect(tool)} #{text}#{if reason, do: ": " <> inspect(reason, limit: 5)}")
+    req = if is_map(frame), do: frame["req_id"]
+    req |> Polianka.Tools.to_res_frame({:error, text}) |> Map.put("retry", true)
   end
 
   # an explicit resume waits for the host's first start (Hub.resume_ack_ms) after the topic replies
@@ -57,7 +64,7 @@ defmodule Polianka.Tools.Dispatch do
 
   def topic_of(_, opts), do: opts[:topic]
 
-  @doc "Send the frame to the topic's server. Exits like `GenServer.call/3` (`handle/2` catches a timeout)."
+  @doc "Send the frame to the topic's server. Exits like `GenServer.call/3` (`handle/2` catches the exit)."
   def call(topic, frame, timeout) do
     case Polianka.Topic.ensure_started(topic) do
       {:ok, pid} -> GenServer.call(pid, {:tool, frame, System.monotonic_time(:millisecond)}, timeout)

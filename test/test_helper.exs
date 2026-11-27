@@ -50,6 +50,11 @@ ExUnit.start(exclude: exclude, assert_receive_timeout: 10_000)
 
 Application.put_env(:polianka, :actions_call_timeout, 15_000)
 
+# `Polianka.Config.put_test/2` overrides are erased when the test ends: lib/ has no ExUnit reference, the hook is here
+:persistent_term.put({Polianka.Config, :test_on_exit}, fn pk ->
+  ExUnit.Callbacks.on_exit(fn -> :persistent_term.erase(pk) end)
+end)
+
 # Never run against live data: the data dir must be a fresh temp dir and the endpoint off.
 dd = Application.get_env(:polianka, :data_dir, "")
 
