@@ -44,6 +44,18 @@ defmodule Polianka.Tools.Dispatch do
         Logger.warning("tools: #{inspect(is_map(frame) && frame["tool"])} timed out after #{timeout} ms")
         req = if is_map(frame), do: frame["req_id"]
         req |> Polianka.Tools.to_res_frame({:error, "tool timed out after #{timeout} ms"}) |> Map.put("retry", true)
+
+      # the topic server died or stopped mid call (idle stop, crash, restart): the same error to retry, not an exit
+      # in the caller (the edge link core, a `:core` round trip or the core-only outbox task)
+      :exit, reason ->
+        Polianka.Counters.fallback(:tool_topic_down, is_map(frame) && frame["tool"])
+
+        Logger.warning(
+          "tools: #{inspect(is_map(frame) && frame["tool"])} topic server down: #{inspect(reason, limit: 5)}"
+        )
+
+        req = if is_map(frame), do: frame["req_id"]
+        req |> Polianka.Tools.to_res_frame({:error, "topic server went away, retry"}) |> Map.put("retry", true)
     end
   end
 
@@ -57,7 +69,7 @@ defmodule Polianka.Tools.Dispatch do
 
   def topic_of(_, opts), do: opts[:topic]
 
-  @doc "Send the frame to the topic's server. Exits like `GenServer.call/3` (`handle/2` catches a timeout)."
+  @doc "Send the frame to the topic's server. Exits like `GenServer.call/3` (`handle/2` catches the exit)."
   def call(topic, frame, timeout) do
     case Polianka.Topic.ensure_started(topic) do
       {:ok, pid} -> GenServer.call(pid, {:tool, frame, System.monotonic_time(:millisecond)}, timeout)
