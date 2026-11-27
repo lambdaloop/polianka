@@ -173,14 +173,15 @@ defmodule PoliankaWeb.SessionLive.Model do
   # (and hub notices) into one user row. Without this the bubble stayed beside the real row (doubled)
   # and turned "unconfirmed" after 30 s (looked like a failed send).
   def pend_landed?(p, text, ms) do
-    # rows carry Lili's "[Lili · <date> <time>Z]" header (Session.Server.lili_mark): compare without it
-    text = String.trim(String.replace(to_string(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
-    pt = String.trim(to_string(p[:text] || ""))
+    # rows carry Lili's "[Lili · <date> <time>Z]" header (Session.Server.lili_mark): compare without it, and with
+    # line ends normalised (a row can carry CRLF where the bubble has LF)
+    text = String.trim(String.replace(normal_lines(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
+    pt = String.trim(normal_lines(p[:text] || ""))
     # a row written before this send is an earlier message with the same text ("hello" twice), never this one
     # a bubble restored from the browser has no :at (it was not sent from this page) but keeps the send time
     # as :sent_at: it bounds "written before this send" the same way
     at = if is_integer(p[:at]), do: p[:at], else: p[:sent_at]
-    recent = not (is_integer(at) and is_integer(ms)) or ms >= at - 10_000
+    recent = not (is_integer(at) and is_integer(ms)) or ms >= at - Polianka.Config.get(:pend_row_slack_ms)
 
     cond do
       pt == "" or not recent -> false
@@ -192,6 +193,8 @@ defmodule PoliankaWeb.SessionLive.Model do
       true -> false
     end
   end
+
+  defp normal_lines(t), do: String.replace(to_string(t), "\r\n", "\n")
 
   def entry_ms(e) do
     case g(e, :ts) || g(e, :at) do
