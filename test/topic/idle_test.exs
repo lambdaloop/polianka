@@ -112,4 +112,23 @@ defmodule Polianka.Topic.IdleTest do
     assert {:ok, %{}} = Topic.info(t)
     assert Process.alive?(pid)
   end
+
+  test "a server that ends normally takes the writer and the queue of its cell with it", %{t: t} do
+    # the watcher is out of the way (long idle time, suspended): only the supervisor can end the cell
+    Application.put_env(:polianka, :topic_idle_stop_ms, 600_000)
+    seed(t)
+    server = Topic.whereis(t)
+    writer = Topic.Writer.whereis(t)
+    queue = Polianka.Commands.Queue.whereis(t)
+    assert is_pid(writer) and is_pid(queue)
+    [cell | _] = Process.info(server, :dictionary) |> elem(1) |> Keyword.fetch!(:"$ancestors")
+    {_, idle, _, _} = cell |> Supervisor.which_children() |> List.keyfind(Polianka.Topic.Cell.Idle, 0)
+    :sys.suspend(idle)
+
+    refs = for pid <- [server, writer, queue, cell], do: Process.monitor(pid)
+    GenServer.stop(server, :normal)
+    for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 2_000)
+    assert Topic.Writer.whereis(t) == nil
+    assert Topic.whereis(t) == nil
+  end
 end

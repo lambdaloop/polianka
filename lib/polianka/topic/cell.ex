@@ -8,6 +8,11 @@ defmodule Polianka.Topic.Cell do
       ├ Topic.Server      projection, tables, tool calls (Topic.Tools is a pure module over the server's state)
       └ Topic.Cell.Idle   idle stop (flag :topic_idle_stop)
 
+  The server is the cell's one significant child (`auto_shutdown: :any_significant`): when it ends normally
+  (idle stop, or stopped by a caller) the supervisor ends the writer, queue and watcher in the same step, in
+  reverse start order, so nothing outlives the server. `Topic.Cell.Idle` still ends the cell itself for cells
+  started before this was added (hot upgrade does not re-run `init`).
+
   The queue is first so a server crash does not restart it (in-flight sends survive and are retargeted). A crash loop stays inside the cell: `Topic.note_start/1` refuses a start
   once the budget is used and `max_restarts` here is the backstop.
   """
@@ -27,7 +32,12 @@ defmodule Polianka.Topic.Cell do
 
   @impl true
   def init(opts) do
-    Supervisor.init(children(opts), strategy: :rest_for_one, max_restarts: 5, max_seconds: 60)
+    Supervisor.init(children(opts),
+      strategy: :rest_for_one,
+      auto_shutdown: :any_significant,
+      max_restarts: 5,
+      max_seconds: 60
+    )
   end
 
   @doc false

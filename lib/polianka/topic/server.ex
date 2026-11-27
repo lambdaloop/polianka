@@ -43,7 +43,9 @@ defmodule Polianka.Topic.Server do
   end
 
   def child_spec(opts) do
-    %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
+    # significant: a server that ends normally (idle stop, or stopped by a caller) ends the whole cell with it
+    # (`auto_shutdown` of Topic.Cell), so no writer or queue is left behind without a server
+    %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient, significant: true}
   end
 
   def start_link(opts) do
