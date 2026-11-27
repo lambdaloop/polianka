@@ -106,7 +106,7 @@ defmodule PoliankaWeb.Uploads do
     cond do
       not hex?(sha) -> {:error, :not_found}
       byte_size(data) > @max_chunk -> {:error, :too_large}
-      true -> :global.trans({__MODULE__, sha}, fn -> do_chunk(sha, off, data) end)
+      true -> :global.trans({{__MODULE__, sha}, self()}, fn -> do_chunk(sha, off, data) end)
     end
   end
 
