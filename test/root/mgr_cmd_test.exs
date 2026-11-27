@@ -140,10 +140,12 @@ defmodule Polianka.Root.MgrCmdTest do
 
   test "a batch that already ended is answered from the queue's memory on a resubmit, not sent again", %{t: t} do
     me = self()
+
     deliver = fn sid, text, how ->
       send(me, {:sent, sid, text, how})
       :ok
     end
+
     assert MgrCmd.submit(t, "mgr", "mq_done1", "hello", deliver) == :ok
     assert_receive {:sent, "mgr", "hello", "follow_up"}, 2_000
     assert_receive {:"$gen_cast", {:cmd_result, nil, %{"id" => "mgr:mq_done1"}}}, 2_000

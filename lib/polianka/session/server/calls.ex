@@ -4,7 +4,7 @@ defmodule Polianka.Session.Server.Calls do
   alias Polianka.Guard
   alias Polianka.Harness.H
   alias Polianka.Session.Server
-  alias Polianka.Session.Server.{Connect, Delivery, Persist, Retry, Sends, ToolSetup, ToolTrack, Turns}
+  alias Polianka.Session.Server.{Connect, Delivery, Msg, Persist, Retry, Sends, ToolSetup, ToolTrack, Turns}
 
   # ------------------------------------------------------------ calls
 
@@ -101,7 +101,7 @@ defmodule Polianka.Session.Server.Calls do
     # a bare cancel_soft_interrupts (clear queue) drops the steers it cancels
     d =
       if H.kind(body) == :cancel_all_queued and Map.get(d, :steers, []) != [],
-        do: Delivery.queue_update(Map.put(d, :steers, [])),
+        do: d |> Msg.inflight_drop(Enum.map(d.steers, &elem(&1, 1))) |> Map.put(:steers, []) |> Delivery.queue_update(),
         else: d
 
     {:keep_state, d, [{:reply, from, :ok}]}
