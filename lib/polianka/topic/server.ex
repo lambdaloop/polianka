@@ -264,12 +264,7 @@ defmodule Polianka.Topic.Server do
   def handle_info({:persist_finished, done, attempt}, st), do: {:noreply, CommandLog.finish_persist(st, done, attempt)}
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
 
-  def handle_info(:parity_tick, st),
-    do:
-      (
-        Parity.tick(st)
-        {:noreply, CommandLog.resume_open(st)}
-      )
+  def handle_info(:parity_tick, st), do: {:noreply, st |> tap(&Parity.tick/1) |> CommandLog.resume_open()}
 
   def handle_info(:resume_open, st), do: {:noreply, CommandLog.resume_open(st)}
   def handle_info(_, st), do: {:noreply, st}
