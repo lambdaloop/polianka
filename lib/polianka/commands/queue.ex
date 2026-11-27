@@ -18,10 +18,31 @@ defmodule Polianka.Commands.Queue do
 
   def sup, do: Polianka.Commands.QueueSup
 
-  @doc "Queue an item; `:no_supervisor` when the queue supervisor is not running (the caller then retries inline)."
-  def submit(topic, item) do
+  @doc """
+  Queue an item; `:no_supervisor` when the queue supervisor is not running (the caller then retries inline).
+  A call, not a cast: a queue that idles out (or hands over to its cell) between the lookup and the message ends the
+  call with an exit, and the item goes to a fresh queue instead of being lost. Submitting twice is harmless (the
+  queue knows an item by its id).
+  """
+  def submit(topic, item), do: submit(topic, item, 5)
+
+  defp submit(topic, item, tries) do
     with pid when is_pid(pid) <- ensure(topic) do
-      GenServer.cast(pid, {:submit, item})
+      try do
+        GenServer.call(pid, {:submit, item}, 5_000)
+      catch
+        # a queue stopped under us: look the queue up again (starts a new one)
+        :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] and tries > 1 ->
+          await_gone(topic, pid)
+          submit(topic, item, tries - 1)
+
+        :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
+          :no_supervisor
+
+        # busy, not gone: the item may still arrive, and a repeat is harmless
+        :exit, _ ->
+          GenServer.cast(pid, {:submit, item})
+      end
     end
   end
 
@@ -44,6 +65,18 @@ defmodule Polianka.Commands.Queue do
       [{pid, _}] -> pid
       _ -> nil
     end
+  end
+
+  # the registry drops a dead queue a moment after it exits: wait (at most 200 ms) until the lookup no longer finds it
+  defp await_gone(topic, pid, left \\ 10) do
+    if left > 0 and whereis(topic) == pid do
+      receive do
+      after
+        20 -> await_gone(topic, pid, left - 1)
+      end
+    end
+
+    :ok
   end
 
   defp ensure(topic) do
@@ -148,18 +181,15 @@ defmodule Polianka.Commands.Queue do
   defp migrate(%State{} = st), do: st
   defp migrate(st) when is_map(st), do: struct(State, st)
 
+  # the cast form stays for one release: a caller on the old code still casts
   @impl true
-  def handle_cast({:submit, item}, st) do
-    cond do
-      known?(st, item.id) -> {:noreply, retarget(st, item)}
-      done = st.done[item.id] -> {:noreply, answer(st, item, elem(done, 1))}
-      true -> {:noreply, pump(%{st | items: st.items ++ [fresh(item)]})}
-    end
-  end
+  def handle_cast({:submit, item}, st), do: {:noreply, submit_item(st, item)}
 
   def handle_cast({:release, node}, st), do: {:noreply, pump(Held.release(st, node, now()))}
 
   @impl true
+  def handle_call({:submit, item}, _from, st), do: {:reply, :ok, submit_item(st, item)}
+
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
 
   # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are killed, see init/1).
@@ -212,6 +242,14 @@ defmodule Polianka.Commands.Queue do
 
   def handle_info(_, st), do: {:noreply, st}
 
+  defp submit_item(st, item) do
+    cond do
+      known?(st, item.id) -> retarget(st, item)
+      done = st.done[item.id] -> answer(st, item, elem(done, 1))
+      true -> pump(%{st | items: st.items ++ [fresh(item)]})
+    end
+  end
+
   defp known?(st, id),
     do: Enum.any?(st.items, &(id in Held.ids(&1))) or Enum.any?(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
 
@@ -223,7 +261,13 @@ defmodule Polianka.Commands.Queue do
 
   defp fresh(item),
     do:
-      Map.merge(item, %{attempts: 0, next_at: now(), born: now(), last_error: nil, age_ms: age(item.cmd["created_at"])})
+      Map.merge(item, %{
+        attempts: 0,
+        next_at: now(),
+        born: now(),
+        last_error: nil,
+        age_ms: age(item.cmd["retried_at"] || item.cmd["created_at"])
+      })
 
   defp age(iso) when is_binary(iso) do
     case DateTime.from_iso8601(iso) do

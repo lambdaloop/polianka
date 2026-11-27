@@ -81,6 +81,14 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert Acks.wake_frame(@old, inj) == nil
   end
 
+  test "a wake resent from a cancelled steer (client_msg_id wake:<id>~1) still acks the wake <id>" do
+    inj = %{"ev" => "message_injected", "client_msg_id" => "wake:w1~1"}
+    assert Acks.wake_frame(@v2, inj) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
+
+    dup = %{"ev" => "message_accepted", "client_msg_id" => "wake:w1~2", "duplicate" => true}
+    assert Acks.wake_frame(@v2, dup) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
+  end
+
   test "injected is terminal: accepted in any order never moves the bubble back from delivered" do
     cr = fn s, r, ts ->
       %{

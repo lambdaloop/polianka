@@ -11,10 +11,13 @@ defmodule Polianka.Persist.Db do
   use GenServer
   require Logger
   alias Exqlite.Sqlite3
+  alias Polianka.Backoff
   alias Polianka.EventStore.Sql
 
   @vsn 2
   @flush_ms 200
+  # a flush that keeps failing backs off from @flush_ms to @flush_cap_ms (see Polianka.Backoff)
+  @flush_cap_ms 10_000
 
   # vsn 2: struct (vsn 1 was a plain map with the same fields)
   defmodule State do
@@ -161,15 +164,23 @@ defmodule Polianka.Persist.Db do
 
     case write(st, rows) do
       {:ok, st} ->
+        Process.delete(:flush_failures)
         %{st | pending: %{}}
 
       {r, st} ->
-        # a failed write keeps what is queued and tries again: dropping it would lose the rows for good
-        Logger.error(
-          "persist db flush failed (#{map_size(st.pending)} rows kept, retry in #{@flush_ms} ms): #{inspect(r)}"
-        )
+        # a failed write keeps what is queued and tries again, slower each time: dropping it would lose the rows for
+        # good. The failure count is a process-dictionary counter, not a state field (it restarts with the process).
+        n = Process.get(:flush_failures, 0) + 1
+        Process.put(:flush_failures, n)
+        {ms, escalated?} = Backoff.step(n, @flush_ms, @flush_cap_ms)
 
-        %{st | timer: st.timer || Process.send_after(self(), :flush, @flush_ms)}
+        if escalated?,
+          do:
+            Logger.error(
+              "persist db flush failed (#{map_size(st.pending)} rows kept, failure #{n}, retry in #{ms} ms): #{inspect(r)}"
+            )
+
+        %{st | timer: st.timer || Process.send_after(self(), :flush, ms)}
     end
   end
 

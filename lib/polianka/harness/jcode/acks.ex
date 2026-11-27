@@ -156,7 +156,8 @@ defmodule Polianka.Harness.Jcode.Acks do
   end
 
   defp cast_cursor(d) do
-    # Polianka.Edge.Runtime is a Supervisor: the cursor goes to the session's topic edge (dropped when none runs)
+    # Polianka.Edge.Runtime is a Supervisor: the cursor goes to the session's topic edge.
+    # It is dropped when the session has no row: no edge is started for it.
     if Process.whereis(Polianka.Edge.Runtime) do
       msg = {:harness_cursor, d.id, d.jcode_seq, Map.get(d, :daemon_epoch)}
       Polianka.Edge.Router.cast(Polianka.Edge.Runtime, {:sid, d.id}, msg)
@@ -224,7 +225,10 @@ defmodule Polianka.Harness.Jcode.Acks do
   def wake_queued?(_d, _f), do: false
 
   @doc "The `wake_ack` frame once the wake command is delivered (injected, or a duplicate jcode already delivered)."
-  def wake_frame(d, %{"client_msg_id" => "wake:" <> w} = f) when w != "" do
+  def wake_frame(d, %{"client_msg_id" => "wake:" <> w0} = f) when w0 != "" do
+    # a wake resent after its steer was cancelled goes out as `wake:<id>~<n>`: the ack is for the wake `<id>`
+    w = cmd_id(w0)
+
     if v2?(d) and (f["ev"] == "message_injected" or f["duplicate"] == true),
       do: %{req: "wake_ack", session_id: d.jsid, wake_id: w}
   end

@@ -6,6 +6,7 @@ defmodule Polianka.Topic.CommandLog do
   """
   require Logger
 
+  alias Polianka.Backoff
   alias Polianka.Commands.{Native, Parity, Queue, Shadow}
   alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
 
@@ -40,13 +41,17 @@ defmodule Polianka.Topic.CommandLog do
       "created_at" => Write.now_iso(),
       "queueable" => q,
       "durable" => durable,
-      "expires_at" => if(!durable, do: DateTime.utc_now() |> DateTime.add(24 * 3600) |> DateTime.to_iso8601()),
+      "expires_at" => expiry(durable),
       "status" => "queued",
       "gen" => nil
     }
 
     if st.native, do: mark_sent(cmd, nil), else: cmd
   end
+
+  # a non-durable command may wait for an edge for 24 h (`expire_queued/1` enforces it)
+  defp expiry(true), do: nil
+  defp expiry(_), do: DateTime.utc_now() |> DateTime.add(24 * 3600) |> DateTime.to_iso8601()
 
   defp create(st, cmd) do
     with {:ok, st, cmd} <- NativeAnswer.native_answer(st, cmd),
@@ -77,7 +82,8 @@ defmodule Polianka.Topic.CommandLog do
   @doc """
   `{:retry_command, id}` call: send a failed, dead or expired command again under the same id. It is recorded as a
   new `command.created` with attempt + 1, so the log, the bubble and the commands row start over; any other state
-  answers with the command as it is, which makes a double click harmless.
+  answers with the command as it is, which makes a double click harmless. `retried_at` restarts the queue's deadline
+  clock (the original `created_at` stays), so a command that expired for age gets a full attempt window again.
   """
   def retry(st, id) do
     case Map.fetch(st.commands, id) do
@@ -97,6 +103,8 @@ defmodule Polianka.Topic.CommandLog do
       c
       |> Map.drop(["error", "detail", "data", "done_at", "delivered"])
       |> Map.put("attempt", Shadow.attempt(c) + 1)
+      |> Map.put("retried_at", Write.now_iso())
+      |> Map.put("expires_at", expiry(c["durable"] == true))
       |> mark_sent(nil)
 
     case record_created(st, again) do
@@ -222,9 +230,34 @@ defmodule Polianka.Topic.CommandLog do
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
   # command made while the topic had no edge waits as "queued": it goes out once an edge is there.
-  def resume_open(%{native: nil} = st), do: st
-
   def resume_open(st) do
+    st = expire_queued(st)
+    if st.native, do: send_open(st), else: st
+  end
+
+  # a command that waited past its `expires_at` for an edge ends "expired" (a command.result, which the projection
+  # reads as the bubble's expired state); a sent one is the queue's, which expires it by its own deadline
+  defp expire_queued(st) do
+    now = DateTime.utc_now()
+
+    Enum.reduce(st.commands, st, fn
+      {_, %{"status" => "queued", "expires_at" => exp} = c}, st when is_binary(exp) ->
+        case DateTime.from_iso8601(exp) do
+          {:ok, t, _} ->
+            if DateTime.compare(t, now) == :lt,
+              do: finish(st, c, "expired", "expired before an edge took it", nil, nil),
+              else: st
+
+          _ ->
+            st
+        end
+
+      _, st ->
+        st
+    end)
+  end
+
+  defp send_open(st) do
     Enum.reduce(st.commands, st, fn
       {_, %{"status" => "queued"} = c}, st ->
         sent = mark_sent(c, c["gen"])
@@ -270,7 +303,12 @@ defmodule Polianka.Topic.CommandLog do
   defp cmd_result(done),
     do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
 
-  def finish_persist(st, done) do
+  # A failed append is retried with a growing delay (1 s, 2 s, 4 s ... 30 s): a full disk is not hammered once a second
+  # forever, and the log says so once per step. `attempt` rides on the retry message, no state field.
+  @persist_retry_base_ms 1_000
+  @persist_retry_cap_ms 30_000
+
+  def finish_persist(st, done, attempt \\ 1) do
     ev = Write.build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")
 
     case Write.do_append(st, [ev]) do
@@ -281,8 +319,15 @@ defmodule Polianka.Topic.CommandLog do
         %{put_cmd(st, done) | waiters: waiters}
 
       {:error, e, st} ->
-        Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
-        Process.send_after(self(), {:persist_finished, done}, 1_000)
+        {ms, escalated?} = Backoff.step(attempt, @persist_retry_base_ms, @persist_retry_cap_ms)
+
+        if escalated?,
+          do:
+            Logger.error(
+              "topic #{st.topic}: command result persistence failed (attempt #{attempt}, retry in #{ms} ms): #{inspect(e)}"
+            )
+
+        Process.send_after(self(), {:persist_finished, done, attempt + 1}, ms)
         put_cmd(st, %{done | "status" => "persisting"})
     end
   end
