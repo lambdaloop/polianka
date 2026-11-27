@@ -175,9 +175,11 @@ defmodule Polianka.Session.Server.Msg do
     {inflight, unsettled} = split_settleable(d, rest_inflight)
     log_skipped(d, owned, unsettled)
 
+    # an input the old daemon had accepted is in its seen-ids file: under the same id the new daemon answers
+    # "duplicate" and drops it, so it goes out under a fresh wire id
     marked =
       Enum.map(inflight, fn
-        m when is_map(m) -> Map.put(m, "recovered", true)
+        m when is_map(m) -> m |> fresh_if_accepted(d) |> Map.put("recovered", true)
         t -> %{"text" => t, "recovered" => true}
       end)
 
@@ -187,6 +189,8 @@ defmodule Polianka.Session.Server.Msg do
 
     announce_recovered(d, inflight, how)
   end
+
+  defp fresh_if_accepted(m, d), do: if(accepted?(m), do: Acks.resend(d, m), else: m)
 
   defp announce_recovered(d, [], _how), do: d
 
