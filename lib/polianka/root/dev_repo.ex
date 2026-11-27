@@ -128,16 +128,30 @@ defmodule Polianka.Root.DevRepo do
         :clean
 
       {num, 0} ->
-        commit_staged(dev, num, reason, nodes, excluded)
+        # stderr is merged into the output: keep the numstat rows, not git's warning lines among them
+        case numstat_rows(num) do
+          [] -> if add_rc != 0, do: {:error, {:add, String.trim(add_out)}}, else: :clean
+          rows -> commit_staged(dev, rows, reason, nodes, excluded)
+        end
 
       {out, _} ->
         {:error, String.slice(String.trim(out), 0, 300)}
     end
   end
 
-  defp commit_staged(dev, num, reason, nodes, excluded) do
-    rows = num |> String.split("\n", trim: true) |> Enum.map(&String.split(&1, "\t"))
+  @doc false
+  # `git diff --numstat` rows are `added<TAB>deleted<TAB>path` (`-` for binary); anything else is a git warning
+  def numstat_rows(out) do
+    out
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.split(&1, "\t", parts: 3))
+    |> Enum.filter(fn
+      [a, d, _path] -> a =~ ~r/^(\d+|-)$/ and d =~ ~r/^(\d+|-)$/
+      _ -> false
+    end)
+  end
 
+  defp commit_staged(dev, rows, reason, nodes, excluded) do
     bytes =
       Enum.reduce(rows, 0, fn [_, _, p | _], acc ->
         acc +
