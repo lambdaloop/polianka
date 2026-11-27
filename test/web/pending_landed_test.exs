@@ -28,4 +28,17 @@ defmodule PoliankaWeb.PendingLandedTest do
     refute SessionLive.pend_landed?(p, joined, now - 7_200_000)
     refute SessionLive.pend_landed?(%{p | text: "ok"}, "ok, and more", now - 3_500_000)
   end
+
+  # jcode writes the user row while it acknowledges a send: a slow ack stamps the row before the send's clock,
+  # by more than the default window, and the bubble never matched it (it stayed beside the real row)
+  test "a row stamped before the send clears within the configured slack, not beyond it" do
+    now = System.system_time(:millisecond)
+    p = %{idem: "web-3", text: "slow ack", at: now}
+    row_15s_early = now - 15_000
+    refute SessionLive.pend_landed?(p, "slow ack", row_15s_early)
+
+    Polianka.Config.put_test(:pend_row_slack_ms, 30_000)
+    assert SessionLive.pend_landed?(p, "slow ack", row_15s_early)
+    refute SessionLive.pend_landed?(p, "slow ack", now - 45_000)
+  end
 end
