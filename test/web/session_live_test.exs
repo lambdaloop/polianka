@@ -536,6 +536,30 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, ".entry.user", "slow ack")
   end
 
+  test "a stored row with the bubble's command id takes the bubble, though its clock and text differ", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "by command"}) |> render_submit(%{"as" => "send", "idem" => "k-cmd"})
+    assert has_element?(lv, "#e-pend-k-cmd.pend")
+
+    # jcode's row for the send: a resend's wire id (c1~2), stamped by a clock a minute behind the hub's
+    ts = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.to_iso8601()
+
+    row = %{
+      entry_id: "u:evt-9",
+      kind: "user",
+      role: "user",
+      ts: ts,
+      body: %{"text" => "by command", "src" => "native", "actor" => "lili", "cmd_id" => "c1~2"}
+    }
+
+    :persistent_term.put({StubRead, :extra}, [row])
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+
+    refute has_element?(lv, ".pend"), "the bubble stayed beside the stored row with the same command id"
+    assert has_element?(lv, ".entry.user", "by command")
+  end
+
   test "a message whose row follows a tool row in the same stretch shows as one bubble", %{conn: conn} do
     on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
     {:ok, lv, _} = live(conn, "/n/n1")

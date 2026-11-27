@@ -194,6 +194,25 @@ defmodule PoliankaWeb.SessionLive.Model do
     end
   end
 
+  # the command id a stored row carries (body.cmd_id, set from the send's command). A resend goes out under
+  # "<cmd>~<n>": the same message, so the suffix is dropped on both sides. Identity by command id needs neither the
+  # row's clock nor its text (a row far from the send's time, or joined with others, still belongs to its bubble).
+  def row_cmd(e) do
+    c = g(e, :cmd_id) || g(g(e, :body) || %{}, :cmd_id)
+    if is_binary(c) and c != "", do: base_cmd(c)
+  end
+
+  def base_cmd(c), do: String.replace(c, ~r/~\d+\z/, "")
+
+  # is this stored user row the bubble's own message? (by command id, by the composer's idem key, or by text)
+  def row_is_bubble?(p, e) do
+    rc = row_cmd(e)
+    text = to_string(g(e, :text) || g(g(e, :body) || %{}, :text))
+
+    (is_binary(p[:cid]) and rc != nil and base_cmd(p[:cid]) == rc) or g(e, :idem) == p.idem or
+      pend_landed?(p, text, entry_ms(e))
+  end
+
   defp normal_lines(t), do: String.replace(to_string(t), "\r\n", "\n")
 
   def entry_ms(e) do

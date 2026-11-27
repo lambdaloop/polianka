@@ -15,13 +15,23 @@ defmodule PoliankaWeb.DupBeacon do
     if (window.__dupBeacon) return; window.__dupBeacon = 1;
     var sent = {}, ring = [], timer = null;
     function norm(e){ return (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+    // the message text alone: no who line (name, time, read or sending state)
+    function body(e){ var c = e.cloneNode(true); c.querySelectorAll('.who').forEach(function(n){ n.remove(); }); return norm(c); }
     function label(n){ return ((n.id || n.className || n.nodeName) + '').slice(0, 60); }
     function scan(){
       timer = null;
-      var groups = {};
+      var groups = {}, rows = [], pends = [];
       document.querySelectorAll('.entry.user').forEach(function(e){
+        if (e.classList.contains('pend')) { pends.push(e); return; }
+        rows.push(e);
         var k = norm(e) + '|' + (e.dataset.ts || '');
         (groups[k] = groups[k] || []).push(e);
+      });
+      // a sent bubble still shown beside a stored row with its text: the pend has no ts, so the row key above misses it
+      pends.forEach(function(p){
+        var t = body(p);
+        var same = rows.filter(function(r){ return t !== '' && body(r) === t; });
+        if (same.length) groups['pend|' + t] = [p].concat(same);
       });
       Object.keys(groups).forEach(function(k){
         var els = groups[k];

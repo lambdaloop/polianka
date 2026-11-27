@@ -88,17 +88,13 @@ defmodule PoliankaWeb.SessionLive.Pending do
   end
 
   def clear_pending(socket, entries) do
-    users =
-      for e <- entries,
-          to_string(g(e, :kind)) == "user",
-          do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text))), Model.entry_ms(e)}
+    # a stored row is the bubble's message when it carries the bubble's command id (Model.row_is_bubble?)
+    users = for e <- entries, to_string(g(e, :kind)) == "user", do: e
 
     pend = socket.assigns[:pending] || []
 
     {gone, pending} =
-      Enum.split_with(pend, fn p ->
-        Enum.any?(users, fn {idem, text, ms} -> idem == p.idem or Model.pend_landed?(p, text, ms) end)
-      end)
+      Enum.split_with(pend, fn p -> Enum.any?(users, &Model.row_is_bubble?(p, &1)) end)
 
     adopted = Map.values(socket.assigns[:pend_alias] || %{})
 
@@ -150,13 +146,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
   end
 
   defp adopt_row(e, nat, {pend, vis0}, {al, used, extra, tail}) do
-    text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
-    ms = Model.entry_ms(e)
-
     hits =
       Enum.filter(pend, fn p ->
         is_integer(p[:at]) and not tail and vis0 <= (p[:vis_n] || 0) and not MapSet.member?(used, p.idem) and
-          (g(e, :idem) == p.idem or Model.pend_landed?(p, text, ms))
+          Model.row_is_bubble?(p, e)
       end)
 
     case hits do
