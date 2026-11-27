@@ -9,6 +9,7 @@ defmodule Polianka.Edge.SessionParity do
   a copy, so the comparison is table against disk: `report/2` on demand, and `sample/3` after one flush in
   20 (it reads back the rows that flush just wrote).
   """
+  require Logger
   alias Polianka.Counters
   alias Polianka.Edge.SessionTable
 
@@ -34,30 +35,65 @@ defmodule Polianka.Edge.SessionParity do
     compare(SessionTable.all(tab), disk, t0)
   end
 
-  @doc "Compare two `%{sid => row}` maps: rows that differ, rows only on disk (`missing` from the table), rows only in the table."
+  @doc """
+  Compare two `%{sid => row}` maps: rows that differ, rows only on disk (`missing` from the table), rows only in the
+  table. Rows are compared as JSON, the form runtime.db keeps: a row holding an atom or an atom key is the same row
+  once it has been through the disk.
+  """
   def compare(table, disk, t0 \\ System.monotonic_time(:millisecond)) do
     %{
       rows: map_size(table),
-      diffs: for({sid, r} <- table, Map.has_key?(disk, sid), disk[sid] != r, do: sid) |> Enum.sort(),
+      diffs: for({sid, r} <- table, Map.has_key?(disk, sid), norm(disk[sid]) != norm(r), do: sid) |> Enum.sort(),
       missing: (Map.keys(disk) -- Map.keys(table)) |> Enum.sort(),
       extra: (Map.keys(table) -- Map.keys(disk)) |> Enum.sort(),
       ms: elapsed(t0)
     }
   end
 
-  @doc "After a flush of `sids`: one time in 20, read them back from `db` and count a mismatch. Always `:ok`."
-  def sample(db, tab, sids, roll \\ fn -> :rand.uniform(@every) end) do
-    if roll.() == 1, do: check(db, tab, sids)
+  @doc """
+  After a flush of `sids`: one time in 20, snapshot their rows now and read them back from `db` in a background
+  task (the table process is mid-flush: it must not wait on the disk twice), counting a mismatch. Always `:ok`.
+  `run` (`fn db, snapshot -> ... end`) is the read-back, replaceable in tests.
+  """
+  def sample(db, tab, sids, roll \\ fn -> :rand.uniform(@every) end, run \\ &check_rows/2) do
+    if roll.() == 1 do
+      snap = snapshot(tab, sids)
+      Polianka.Bg.start(:session_parity, fn -> run.(db, snap) end)
+    end
+
     :ok
   end
 
   @doc "Read `sids` back from `db` and count every row that differs from the table's. Returns the differing sids."
-  def check(db, tab, sids) do
+  def check(db, tab, sids), do: check_rows(db, snapshot(tab, sids))
+
+  @doc """
+  Read the rows of `snapshot` (`%{sid => row}`, as the table held them) back from `db`; count and return the sids
+  whose row differs. A read that fails is logged and counts nothing: the check never takes its caller down.
+  """
+  def check_rows(db, snapshot) do
     bad =
-      for sid <- sids, SessionTable.get(tab, sid) != Polianka.EdgeStore.kv_get(db, "s:" <> sid), do: sid
+      for {sid, row} <- snapshot, norm(row) != norm(Polianka.EdgeStore.kv_get(db, "s:" <> sid)), do: sid
 
     if bad != [], do: Counters.fallback(:session_table_parity_mismatch, bad)
     bad
+  rescue
+    e ->
+      Logger.warning("session parity: read-back failed: #{Exception.message(e)}")
+      []
+  catch
+    k, e ->
+      Logger.warning("session parity: read-back failed: #{k} #{inspect(e, limit: 5)}")
+      []
+  end
+
+  defp snapshot(tab, sids), do: Map.new(sids, &{&1, SessionTable.get(tab, &1)})
+
+  # the form the disk keeps; a term JSON cannot hold stays as it is (and so differs from what comes back)
+  defp norm(term) do
+    term |> JSON.encode!() |> JSON.decode!()
+  rescue
+    _ -> term
   end
 
   defp elapsed(t0), do: System.monotonic_time(:millisecond) - t0

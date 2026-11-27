@@ -85,5 +85,45 @@ defmodule Polianka.Edge.SessionTableTest do
       assert SessionParity.check(db, tab, ["a"]) == ["a"]
       assert SessionParity.sample(db, tab, ["a"], fn -> 2 end) == :ok
     end
+
+    # step 31 item 5
+    test "a row that does not survive JSON as is (atoms) is not a false mismatch", %{db: db, tab: tab, pid: pid} do
+      :ok = SessionTable.put(pid, %{:kind => "x", "id" => "a", "status" => :live, "n" => [:a, 1]})
+      :ok = SessionTable.flush(pid)
+      assert SessionParity.check(db, tab, ["a"]) == []
+      assert %{diffs: []} = SessionParity.report(:session_table, pid, tab, db)
+    end
+
+    test "sample runs the read-back off the caller and compares what the flush wrote, not a later table row", %{
+      db: db,
+      tab: tab,
+      pid: pid
+    } do
+      me = self()
+      :ok = SessionTable.put(pid, %{"id" => "a", "v" => 1})
+      :ok = SessionTable.flush(pid)
+
+      run = fn db2, snap ->
+        send(me, {:running, self(), snap})
+
+        receive do
+          :go -> send(me, {:checked, SessionParity.check_rows(db2, snap)})
+        end
+      end
+
+      # a slow read-back must not hold the caller (the table process, inside its flush)
+      {us, :ok} = :timer.tc(fn -> SessionParity.sample(db, tab, ["a"], fn -> 1 end, run) end)
+      assert us < 200_000
+      assert_receive {:running, task, %{"a" => %{"v" => 1}}}
+      # the table moves on before the read-back runs: not a mismatch of the flushed row
+      :ok = SessionTable.put(pid, %{"id" => "a", "v" => 2})
+      send(task, :go)
+      assert_receive {:checked, []}
+    end
+
+    test "a read-back that raises is neither fatal nor a mismatch", %{tab: tab} do
+      assert SessionParity.check(:not_a_db, tab, ["a"]) == []
+      assert :ok = SessionParity.sample(:not_a_db, tab, ["a"], fn -> 1 end)
+    end
   end
 end
