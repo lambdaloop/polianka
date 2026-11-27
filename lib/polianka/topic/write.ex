@@ -60,12 +60,13 @@ defmodule Polianka.Topic.Write do
 
   def do_append(st, events, rows) do
     case Restore.safe(Append.commit(st, events, rows)) do
-      {:ok, [first | _] = seqs} when is_integer(first) and first > st.seq + 1 ->
-        # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
-        {:ok, seqs, catch_up(st)}
-
       {:ok, seqs} when is_list(seqs) ->
-        {:ok, seqs, fold_appended(st, events, seqs)}
+        # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
+        # (a deduped status has no seq: the first stored one decides)
+        case Enum.find(seqs, &is_integer/1) do
+          first when is_integer(first) and first > st.seq + 1 -> {:ok, seqs, catch_up(st)}
+          _ -> {:ok, seqs, fold_appended(st, events, seqs)}
+        end
 
       other ->
         {:error, other, st}
