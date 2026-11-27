@@ -160,6 +160,11 @@ defmodule PoliankaWeb.Sidebar do
   defp params_topic(%{"tid" => tid}), do: tid
   defp params_topic(_), do: nil
 
+  # accessible name of the header jobs button (no state words, just the count)
+  defp jobs_title(0), do: "No jobs running"
+  defp jobs_title(1), do: "Running jobs in 1 session"
+  defp jobs_title(n), do: "Running jobs in #{n} sessions"
+
   # ------------------------------------------------------------------ model
 
   @doc "Topics (not archived) with their sessions: `[%{topic summary, sessions: [row]}]`. Never raises."
@@ -471,9 +476,20 @@ defmodule PoliankaWeb.Sidebar do
     <div class="side-head">
       <a class="brand" href="/" aria-label="polianka home" {nav("/")}><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
       <span class="conn" role="status"></span>
+      <button type="button" class={["btn ghost icon-btn side-jobs", @view.jobs == 0 && "idle"]} id="side-jobs-btn" popovertarget="side-jobs-pop" aria-label={jobs_title(@view.jobs)}><span aria-hidden="true">⧗</span><span :if={@view.jobs > 0} class="sj-n">{@view.jobs}</span></button>
       <button type="button" class="btn ghost icon-btn" id="tree-collapse" aria-label="Collapse all"><.icon name="fold" /></button>
       <button type="button" class="btn ghost icon-btn" id="tree-expand" aria-label="Expand all"><.icon name="unfold" /></button>
       <button type="button" class="btn ghost icon-btn side-close" data-drawer-close aria-label="Close menu"><.icon name="x" /></button>
+    </div>
+    <div id="side-jobs-pop" class="sj-pop" popover="auto" role="dialog" aria-label="Running jobs">
+      <p class="sj-h">Running jobs<span :if={@view.jobs > 0}> · {@view.jobs} {if @view.jobs == 1, do: "session", else: "sessions"}</span></p>
+      <ul :if={@view.running != []} class="sj-list">
+        <li :for={r <- @view.running}>
+          <a class="sj-name" href={r.s.href} {nav(r.s.href)}>{r.s.name}</a>
+          <span class="sj-c">{r.jb.n}</span>
+        </li>
+      </ul>
+      <p :if={@view.running == []} class="sj-none">Nothing running.</p>
     </div>
     <form class="side-search" action="/search" method="get" role="search">
       <.icon name="search" />
@@ -551,14 +567,24 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :s, :map, required: true
 
-  # the left dot: the status colour, hollow while the session has running jobs (Model.left_kind/1, has_jobs?/1)
+  # the left dot: the status colour, hollow while the session has running jobs (Model.left_kind/1, has_jobs?/1).
+  # An idle session with no jobs draws no dot; its blank slot keeps the row width.
   defp ldot(assigns) do
     k = Model.left_kind(assigns.s)
     jobs? = Model.has_jobs?(assigns.s)
-    assigns = assigns |> assign(:k, k) |> assign(:jobs?, jobs?)
+    blank? = k == :idle and not jobs?
+
+    label =
+      cond do
+        blank? -> nil
+        jobs? -> "Jobs running"
+        true -> ldot_label(k)
+      end
+
+    assigns = assigns |> assign(:k, k) |> assign(:jobs?, jobs?) |> assign(:blank?, blank?) |> assign(:label, label)
 
     ~H"""
-    <span class={["ldot", "lk-#{@k}", @jobs? && "hollow"]} role="img" aria-label={if @jobs?, do: "Jobs running", else: ldot_label(@k)}></span>
+    <span class={["ldot", "lk-#{@k}", @jobs? && "hollow", @blank? && "blank"]} role={@label && "img"} aria-label={@label} aria-hidden={@blank? && "true"}></span>
     """
   end
 

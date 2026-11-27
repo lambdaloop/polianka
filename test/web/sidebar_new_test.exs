@@ -103,7 +103,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       # left dot: one per row, coloured by status
       assert html =~ ~s(class="ldot lk-ask")
       assert html =~ ~s(class="ldot lk-errored")
-      assert html =~ ~s(class="ldot lk-idle")
+      assert html =~ ~s(class="ldot lk-idle blank")
       assert html =~ ~s(class="ldot lk-working")
       assert length(Regex.scan(~r/class="ldot lk-/, html)) == 4
       # right mark: only the ask row has one
@@ -247,7 +247,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute html =~ "sb-legend"
       refute html =~ "One sentence about where this topic is going"
       refute html =~ "Stop watching"
-      refute html =~ "Running jobs"
+      refute html =~ ~s(data-jobs-pop)
     end
 
     test "every row has a watch and a star button, filled when on" do
@@ -322,8 +322,14 @@ defmodule PoliankaWeb.SidebarNewTest do
         ])
 
       assert html =~ ~s(class="ldot lk-working hollow")
-      assert html =~ ~s(class="ldot lk-idle")
+      assert html =~ ~s(class="ldot lk-idle blank")
       refute html =~ ~s(class="ldot lk-idle hollow")
+    end
+
+    test "an idle session with running jobs keeps a hollow grey dot" do
+      html = render([topic([n(%{id: "c", name: "gamma", status: "idle", jb: @badge, jobs: 2})])])
+      assert html =~ ~s(class="ldot lk-idle hollow")
+      refute html =~ ~s(class="ldot lk-idle blank")
     end
 
     test "watched rows carry the left dot too: filled for working, hollow while jobs run" do
@@ -341,16 +347,18 @@ defmodule PoliankaWeb.SidebarNewTest do
         |> Enum.map(&(&1 |> String.split("</div>") |> hd()))
 
       assert first =~ ~s(class="ldot lk-working hollow")
-      assert second =~ ~s(class="ldot lk-idle")
+      assert second =~ ~s(class="ldot lk-idle blank")
       refute second =~ "hollow"
     end
 
-    test "the ⧗ row marker and the header running-jobs panel are gone" do
+    test "rows carry no ⧗ marker or hover text; the header button opens the running-jobs panel" do
       html = render([topic([n(%{id: "a", name: "alpha", jb: @badge, jobs: 2})])])
-      refute html =~ "⧗"
-      refute html =~ "side-jobs"
-      refute html =~ "sj-"
       refute html =~ ~s(data-jobs-pop="a")
+      refute html =~ ~s(title="2 watches running")
+      assert html =~ ~s(id="side-jobs-btn")
+      assert html =~ ~s(popovertarget="side-jobs-pop")
+      assert html =~ "Running jobs in 1 session"
+      assert html =~ ~s(class="sj-name")
     end
 
     test "the Jobs filter counts open sessions with running jobs and leaves out done ones" do
@@ -364,17 +372,19 @@ defmodule PoliankaWeb.SidebarNewTest do
 
       v = Model.side_view([topic(kids)], SidebarPrefs.empty(), t)
       assert v.jobs == 1
+      assert [%{jb: %{n: 2}}] = v.running
       assert render([topic(kids)]) =~ "Jobs <b>1</b>"
     end
 
     test "the Jobs filter has its own empty line, and the styles ship with the shell" do
       html = render([topic([n(%{id: "a"})])])
-      assert html =~ "Nothing running."
+      assert html =~ ~s(class="sb-fempty" data-f="jobs">Nothing running.</p>)
       css = File.read!("priv/static/sidebar.css")
       assert css =~ ".ldot.hollow"
+      assert css =~ ".ldot.blank"
       assert css =~ "f-jobs"
-      refute css =~ ".sj-pop"
-      refute File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
+      assert css =~ ".sj-pop"
+      assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"
     end
   end
 end
