@@ -8,13 +8,14 @@ defmodule Polianka.Topic.Append do
   def commit(st, events, rows),
     do: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
 
-  @doc "The events that are new to the topic (an idempotent re-append returns already-assigned seqs), with their seqs."
-  @spec fresh(map(), [map()], [integer()]) :: [map()]
+  @doc "The events that are new to the topic (an idempotent re-append returns already-assigned seqs, a deduped status has none), with their seqs."
+  @spec fresh(map(), [map()], [integer() | :deduped]) :: [map()]
   def fresh(st, events, seqs),
     do:
       tap(events, &Polianka.Latency.mark(:commit, &1))
-      |> Enum.zip_with(seqs, &stored(st, &1, &2))
-      |> Enum.filter(&(&1["seq"] > st.seq))
+      |> Enum.zip(seqs)
+      |> Enum.filter(fn {_, seq} -> is_integer(seq) and seq > st.seq end)
+      |> Enum.map(fn {e, seq} -> stored(st, e, seq) end)
 
   @doc "The event with the seq the store gave it, its topic and its received_at."
   @spec stored(map(), map(), integer()) :: map()

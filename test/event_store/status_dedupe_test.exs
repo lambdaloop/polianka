@@ -91,9 +91,57 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
     other = %{"id" => "o1", "node" => "n1", "type" => "post.created", "payload" => %{"id" => "p", "node" => "n1"}}
     assert {:ok, [1]} = EventStore.append(s, @ta, [st.("a", "running")])
-    assert {:ok, [1]} = EventStore.append(s, @ta, [st.("b", "running")])
+    assert {:ok, [:deduped]} = EventStore.append(s, @ta, [st.("b", "running")])
     assert Reader.last_seq(s, @ta) == 1
     assert {:ok, [2]} = EventStore.append(s, @ta, [other])
     assert {:ok, [3]} = EventStore.append(s, @ta, [st.("c", "running")])
+  end
+
+  defp status(id, node, p),
+    do: %{"id" => id, "node" => node, "type" => "session.status", "payload" => %{"node" => node, "status" => p}}
+
+  test "a dropped repeat has no seq and the topic fold never sees it", %{tmp_dir: dir} do
+    s = start(dir, "marker.db")
+    :ok = Flags.set(:status_dedupe, @ta, true, s)
+    assert {:ok, [1]} = EventStore.append(s, @ta, [status("a", "n1", "running")])
+    assert {:ok, [:deduped, 2]} = EventStore.append(s, @ta, [status("b", "n1", "running"), status("c", "n2", "idle")])
+
+    topic = %{seq: 1, topic: @ta}
+    evs = [status("b", "n1", "running"), status("c", "n2", "idle")]
+    assert [%{"id" => "c", "seq" => 2}] = Polianka.Topic.Append.fresh(topic, evs, [:deduped, 2])
+    assert [] = Polianka.Topic.Append.fresh(topic, evs, [:deduped, :deduped])
+  end
+
+  test "a failed batch keeps the seq and status caches: later seqs stay contiguous with the store", %{tmp_dir: dir} do
+    s = start(dir, "failed.db")
+    :ok = Flags.set(:status_dedupe, @ta, true, s)
+    assert {:ok, [1]} = EventStore.append(s, @ta, [status("a", "n1", "running")])
+
+    Application.put_env(:polianka, :test_disk_writer, fn -> {:error, :injected_disk_failure} end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_disk_writer) end)
+    assert {:error, _} = EventStore.append(s, @ta, [status("x", "n1", "idle")])
+    Application.delete_env(:polianka, :test_disk_writer)
+
+    # the rolled back "idle" must not have touched the cache: "running" is still a repeat
+    assert {:ok, [:deduped]} = EventStore.append(s, @ta, [status("b", "n1", "running")])
+    assert {:ok, [2]} = EventStore.append(s, @ta, [status("c", "n1", "idle")])
+    assert Reader.last_seq(s, @ta) == 2
+  end
+
+  test "replaying the stored log gives the state the live fold had, deduped or not", %{tmp_dir: dir} do
+    s = start(dir, "replay.db")
+    :ok = Flags.set(:status_dedupe, @ta, true, s)
+    evs = [status("a", "n1", "running"), status("b", "n1", "running"), status("c", "n1", "idle")]
+
+    live =
+      Enum.flat_map(evs, fn e ->
+        {:ok, [seq]} = EventStore.append(s, @ta, [e])
+        if is_integer(seq), do: [Map.merge(e, %{"seq" => seq, "topic" => @ta})], else: []
+      end)
+
+    {:ok, stored} = Reader.read(s, @ta, 0, 100)
+    assert Enum.map(live, & &1["id"]) == Enum.map(stored, & &1["id"])
+    assert Enum.map(live, & &1["seq"]) == [1, 2]
+    assert norm(fold([{@ta, live}])) == norm(fold([{@ta, stored}]))
   end
 end

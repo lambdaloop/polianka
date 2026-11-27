@@ -88,7 +88,11 @@ defmodule Polianka.EventStore do
   @impl Polianka.EventStore.Behaviour
   def await_ready(store \\ __MODULE__, timeout \\ 130_000), do: call(store, :await_ready, timeout)
 
-  @doc "Append events (string-keyed maps without seq) to `topic`. Returns their seqs in order."
+  @doc """
+  Append events (string-keyed maps without seq) to `topic`. Returns their seqs in order; an event the
+  status dedupe dropped (a repeat of the node's last status) was not stored and has `:deduped` in
+  place of a seq, and is not announced.
+  """
   def append(topic, events) when is_binary(topic),
     do: append(__MODULE__, topic, events, Polianka.Config.get(:store_call_ms))
 
@@ -138,7 +142,10 @@ defmodule Polianka.EventStore do
   defp announce(store, topic, events, evs, seqs) do
     if store == __MODULE__ and Process.whereis(Polianka.PubSub) do
       full =
-        Enum.zip_with([events, evs, seqs], fn [orig, enc, seq] ->
+        [events, evs, seqs]
+        |> Enum.zip()
+        |> Enum.reject(fn {_, _, seq} -> seq == :deduped end)
+        |> Enum.map(fn {orig, enc, seq} ->
           orig
           |> Map.put("id", enc["id"])
           |> Map.put("topic", topic)
@@ -150,7 +157,7 @@ defmodule Polianka.EventStore do
           )
         end)
 
-      Phoenix.PubSub.broadcast(Polianka.PubSub, @events_channel, {:appended, topic, full})
+      if full != [], do: Phoenix.PubSub.broadcast(Polianka.PubSub, @events_channel, {:appended, topic, full})
     end
 
     :ok

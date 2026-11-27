@@ -61,7 +61,7 @@ defmodule Polianka.EventStore.Commit do
     Logger.error("event store commit failed: #{inspect(why)}")
     Polianka.Counters.fallback(:store_commit_failed, why)
     # mode + banner first, so a caller that sees {:error, :full} also sees the banner
-    st = if kind, do: go_full(st, kind, why), else: %{st | seqs: %{}}
+    st = if kind, do: go_full(st, kind, why), else: st
     Enum.each(batch, fn {_, from} -> GenServer.reply(from, {:error, if(kind, do: :full, else: why)}) end)
     st
   end
@@ -136,7 +136,7 @@ defmodule Polianka.EventStore.Commit do
       end
 
     EventStore.put_term(st, :banner, msg)
-    st = %{st | mode: :full, seqs: %{}}
+    st = %{st | mode: :full}
     if st.disk.task, do: st, else: Disk.start(st, nil)
   end
 
@@ -230,7 +230,6 @@ defmodule Polianka.EventStore.Commit do
 
   defp insert_event(st, ev, raw?, renumber, seqs, ids) do
     id = ev["id"] || EventStore.new_id()
-    topic = ev["topic"]
 
     case Map.fetch(ids, id) do
       {:ok, seq} ->
@@ -243,9 +242,10 @@ defmodule Polianka.EventStore.Commit do
 
           {:ok, nil} ->
             case Insert.status_dedupe(ev, raw?, seqs) do
+              # a dropped repeat is not stored, so it has no seq: the marker keeps callers from
+              # treating the previous event's seq as this one (announce / fold would replay it twice)
               {:dup, seqs} ->
-                {last, seqs} = last_seq(st, seqs, topic)
-                {:ok, last, seqs, ids}
+                {:ok, :deduped, seqs, ids}
 
               {:keep, seqs} ->
                 insert_new(st, ev, id, {raw?, renumber}, seqs, ids)
