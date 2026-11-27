@@ -13,13 +13,32 @@ defmodule Polianka.Edge.TopicEdge.Boot do
 
   @live ~w(starting live)
   @boot_roots 4
+  @boot_tries 3
 
   @doc false
   def await(%{booted: true} = st, _from), do: {:reply, :ok, st}
   def await(%{boot_waiters: [_ | _]} = st, from), do: {:noreply, %{st | boot_waiters: [from | st.boot_waiters]}}
   def await(st, from), do: {:noreply, start(%{st | boot_waiters: [from]})}
 
+  @doc """
+  The edge restarted while its boot was under way (a crash before `settle/1`): boot again, with nobody waiting. The
+  `:resumed` marker keeps a later `await/2` from starting a second boot and is not replied to.
+  """
+  def resume(st), do: start(%{st | boot_waiters: [:resumed]})
+
+  @doc """
+  Did an earlier incarnation of this topic's edge start its boot without settling it? At most `@boot_tries` starts in
+  all, so a boot that crashes the same way every time does not restart forever.
+  """
+  def interrupted?(st) do
+    tries = mget(st.mirror, {:booting, st.topic})
+    is_integer(tries) and tries < @boot_tries and mget(st.mirror, {:booted, st.topic}) != true
+  end
+
   defp start(st) do
+    # per incarnation: a crash before `settle/1` finds this flag and `resume/1`s
+    mput(st.mirror, {:booting, st.topic}, (mget(st.mirror, {:booting, st.topic}) || 0) + 1)
+
     st = Enum.reduce(for({id, %{"completing" => %{}}} <- trows(st), do: id), st, &Sessions.finalize_pending(&2, &1))
     # roots first: reattached managers and children get the composed root prompt
     # at most @boot_roots topic roots start at once; the rest wait in st.boot_roots until a slot frees
@@ -56,7 +75,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   end
 
   defp settle(st) do
-    Enum.each(st.boot_waiters, &GenServer.reply(&1, :ok))
+    for {_, _} = w <- st.boot_waiters, do: GenServer.reply(w, :ok)
     mput(st.mirror, {:booted, st.topic}, true)
     %{st | booted: true, boot_waiters: []}
   end
