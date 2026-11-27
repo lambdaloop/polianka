@@ -8,6 +8,7 @@ defmodule Polianka.Session.HarnessV2Test do
   use ExUnit.Case, async: false
   alias Polianka.Jcode.Daemon
   alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Session.Server.Msg
   alias Polianka.Test.FakeHarness
 
   setup do
@@ -128,9 +129,23 @@ defmodule Polianka.Session.HarnessV2Test do
     wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
     d = sdata(id)
     # what Connect.recover does after a daemon relaunch (`how == :launched`)
-    d2 = Polianka.Session.Server.Msg.requeue_inputs(d, :launched)
+    d2 = Msg.requeue_inputs(d, :launched)
     assert [%{"cmd_id" => "rl1", "resend" => 1, "recovered" => true}] = :queue.to_list(d2.follow_ups)
     assert d2.inflight == []
+  end
+
+  test "after a daemon relaunch an input the old daemon may have seen but we never saw accepted gets a fresh id",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "maybe seen", cmd_id: "ul1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &(&1["cmd_id"] == "ul1")) or FakeHarness.injected(h) != [] end)
+    d = %{sdata(id) | inflight: [%{"cmd_id" => "ul1", "text" => "maybe seen"}]}
+    relaunched = Msg.requeue_inputs(d, :launched)
+    assert [%{"cmd_id" => "ul1", "resend" => 1}] = :queue.to_list(relaunched.follow_ups)
+    # a reattach to the same daemon keeps the id: the daemon dedupes it
+    reattached = Msg.requeue_inputs(d, :reattached)
+    assert [%{"cmd_id" => "ul1"} = m] = :queue.to_list(reattached.follow_ups)
+    refute Map.has_key?(m, "resend")
   end
 
   test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do
