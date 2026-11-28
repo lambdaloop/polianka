@@ -21,6 +21,15 @@ defmodule Polianka.Tools.Worktree.Util do
   end
 
   @doc false
+  def run_argv([cmd | args], dir, timeout) do
+    case MuonTrap.cmd(cmd, args, cd: dir, stderr_to_stdout: true, timeout: timeout) do
+      {_, 0} -> :ok
+      {out, :timeout} -> {:error, " (timed out)", out}
+      {out, code} -> {:error, " (exit #{code})", out}
+    end
+  end
+
+  @doc false
   def tail(out), do: out |> String.trim() |> String.split("\n") |> Enum.take(-25) |> Enum.join("\n")
 
   # ------------------------------------------------------------------ helpers

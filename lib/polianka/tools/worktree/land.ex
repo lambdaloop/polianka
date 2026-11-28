@@ -90,7 +90,7 @@ defmodule Polianka.Tools.Worktree.Land do
       _ -> rebase_conflict(w, repo, main)
     end
 
-    land_check(check, ck_timeout, w, main)
+    land_check(ctx, check, ck_timeout, w, main)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
 
     case move_main(ctx, repo, main, new, seen) do
@@ -140,10 +140,10 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
-  defp land_check(nil, _ck_timeout, _w, _main), do: nil
+  defp land_check(_ctx, nil, _ck_timeout, _w, _main), do: nil
 
-  defp land_check(check, ck_timeout, w, main) do
-    case Util.run_check(check, w["path"], ck_timeout) do
+  defp land_check(ctx, check, ck_timeout, w, main) do
+    case LandCheck.run(ctx, check, w["path"], ck_timeout) do
       :ok ->
         :ok
 
