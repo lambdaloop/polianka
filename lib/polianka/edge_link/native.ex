@@ -26,6 +26,8 @@ defmodule Polianka.EdgeLink.Native do
   `project/4` writes the entries and broadcasts live frames; `relay_delta/3` relays a coalesced
   live text delta on `"node:" <> sid` as `{:stream, sid, %{"ev" => "text_delta", "text" => t}}`.
   """
+  require Logger
+
   alias Polianka.Topic.Transcript
   alias Polianka.EdgeLink.Native.{ToolArgs, Turn}
   import Polianka.EdgeLink.Native.ToolArgs, only: [cap: 2]
@@ -231,31 +233,47 @@ defmodule Polianka.EdgeLink.Native do
     |> Enum.group_by(fn ev -> is_map(ev["payload"]) && ev["payload"]["sid"] end)
     |> Enum.each(fn
       {sid, list} when is_binary(sid) ->
-        case Enum.flat_map(list, &entries/1) do
-          [] ->
-            :ok
+        # each step is isolated: a failed transcript write must not drop the batch's protocol events
+        # (turn.ended / session.reported, which have no other source) nor another session's entries
+        isolated(topic, sid, :protocol, fn -> put_protocol(store, store_name, topic, list) end)
+        isolated(topic, sid, :transcript, fn -> put_transcript(store, store_name, topic, sid, list) end)
 
-          es ->
-            # a tool_call entry from tool_start and tool_done of one batch: keep the last
-            es = es |> Enum.reverse() |> Enum.uniq_by(& &1["entry_id"]) |> Enum.reverse()
-            :ok = Transcript.put(store, store_name, topic, sid, es, nil)
-            broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
-        end
-
-        for %{"type" => "compaction"} = ev <- list,
-            do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
-
-        case Enum.flat_map(list, &protocol_events/1) do
-          [] ->
-            :ok
-
-          pes ->
-            {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
-        end
+        isolated(topic, sid, :compaction, fn ->
+          for %{"type" => "compaction"} = ev <- list,
+              do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
+        end)
 
       _ ->
         :ok
     end)
+  end
+
+  defp put_transcript(store, store_name, topic, sid, list) do
+    case Enum.flat_map(list, &entries/1) do
+      [] ->
+        :ok
+
+      es ->
+        # a tool_call entry from tool_start and tool_done of one batch: keep the last
+        es = es |> Enum.reverse() |> Enum.uniq_by(& &1["entry_id"]) |> Enum.reverse()
+        :ok = Transcript.put(store, store_name, topic, sid, es, nil)
+        broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
+    end
+  end
+
+  defp put_protocol(store, store_name, topic, list) do
+    case Enum.flat_map(list, &protocol_events/1) do
+      [] -> :ok
+      pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
+    end
+  end
+
+  defp isolated(topic, sid, step, fun) do
+    fun.()
+  rescue
+    e -> Logger.warning("projection #{step} of #{sid} in #{topic} failed: #{Exception.message(e)}")
+  catch
+    :exit, e -> Logger.warning("projection #{step} of #{sid} in #{topic} failed: #{inspect(e)}")
   end
 
   @doc """
