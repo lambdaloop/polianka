@@ -59,6 +59,16 @@ defmodule Polianka.AccessHolesTest do
     refute Grants.scope_problem(%{"hosts" => ["*.janelia.org"]})
   end
 
+  test "grant scopes refuse wildcard-only actions and a whole home or lab directory" do
+    assert Grants.scope_problem(%{"actions" => ["*"]})
+    assert Grants.scope_problem(%{"actions" => ["deploy", "**"]})
+    assert Grants.scope_problem(%{"paths" => ["/home/lili"]})
+    assert Grants.scope_problem(%{"paths" => ["/groups/karashchuk/"]})
+    assert Grants.scope_problem(%{"paths" => ["/Users/lili/**"]})
+    refute Grants.scope_problem(%{"actions" => ["deploy"]})
+    refute Grants.scope_problem(%{"paths" => ["/groups/karashchuk/home/x"]})
+  end
+
   # item 7: replays keep the original actor
   test "replay_actor keeps the stored actor" do
     assert PoliankaWeb.Actions.replay_actor("agent") == "agent"
