@@ -307,6 +307,8 @@ defmodule PoliankaWeb.SessionLive.Model do
   # transcript's scroller at the bottom before the first frame, so the page opens on the newest
   # message without a visible scroll. Inert after LiveView patches (scripts are not re-run).
   def pin_script(nid) do
+    nid = Phoenix.HTML.javascript_escape(to_string(nid))
+
     Phoenix.HTML.raw(
       ~s|<script>(function(){try{history.scrollRestoration="manual";var e=document.getElementById("transcript-#{nid}");| <>
         ~s|for(var n=e&&e.parentElement;n&&n!==document.body;n=n.parentElement){var o=getComputedStyle(n).overflowY;| <>
