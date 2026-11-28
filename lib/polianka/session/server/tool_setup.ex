@@ -73,12 +73,28 @@ defmodule Polianka.Session.Server.ToolSetup do
     end
   end
 
+  # the session fields a tool context is built from, copied out so the context is built off the session process
+  @ctx_keys [:id, :topic, :cwd, :role, :tool_ctx, :turn_actor, :last_human, :last_settled_at]
+
+  @doc false
+  def ctx_snapshot(d), do: Map.take(d, @ctx_keys)
+
+  # a snapshot's tool context: its test override, else the default one
+  @doc false
+  def tool_ctx(snap), do: Map.get(snap, :tool_ctx) || default_ctx(snap)
+
+  # the topic folder lookup walks the file system: it runs where the tool context is built, never on the session
+  defp topic_folder(cwd) do
+    if ms = Polianka.Config.get(:test_topic_folder_delay_ms), do: Process.sleep(ms)
+    Connect.topic_folder(cwd)
+  end
+
   def default_ctx(d) do
     id = d.id
 
     Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role,
       budget_ms: @tool_budget_ms,
-      wt_root: Connect.topic_folder(d.cwd),
+      wt_root: topic_folder(d.cwd),
       emit: &Polianka.Edge.Runtime.HostDeps.emit/4,
       on_landed: &Polianka.Edge.Runtime.HostDeps.landed/1,
       actor: Map.get(d, :turn_actor),

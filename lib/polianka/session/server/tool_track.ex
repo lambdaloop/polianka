@@ -56,22 +56,31 @@ defmodule Polianka.Session.Server.ToolTrack do
         :ok
 
       paths ->
-        repo = Connect.topic_folder(d.cwd)
+        snap = ToolSetup.ctx_snapshot(d)
+        cwd = d.cwd
+        send = fn sid, text -> Server.send_message(sid, text) end
 
-        ctx =
-          ToolSetup.default_ctx(d) |> Map.merge(%{repo: repo, send: fn sid, text -> Server.send_message(sid, text) end})
+        Task.start(fn ->
+          repo = Connect.topic_folder(cwd)
 
-        if repo, do: Task.start(fn -> for p <- paths, do: Polianka.Tools.Files.on_agent_file_write(ctx, p, d.cwd) end)
+          if repo do
+            ctx = snap |> ToolSetup.tool_ctx() |> Map.merge(%{repo: repo, send: send})
+            for p <- paths, do: Polianka.Tools.Files.on_agent_file_write(ctx, p, cwd)
+          end
+        end)
+
         :ok
     end
   end
 
   # HEAD of the session's checkout -> its report's commits block (reports.ts noteCommit)
   def note_commit(d) do
-    ctx = (d.tool_ctx || ToolSetup.default_ctx(d)) |> Map.put(:call_id, "commit:#{System.unique_integer([:positive])}")
+    snap = ToolSetup.ctx_snapshot(d)
     cwd = d.cwd
 
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      ctx = snap |> ToolSetup.tool_ctx() |> Map.put(:call_id, "commit:#{System.unique_integer([:positive])}")
+
       with true <- is_binary(cwd),
            {out, 0} <- System.cmd("git", ["-C", cwd, "log", "-1", "--format=%H%x09%s"], stderr_to_stdout: true, env: []),
            [sha | rest] <- String.split(String.trim(out), "\t"),

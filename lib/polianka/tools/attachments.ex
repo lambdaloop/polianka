@@ -31,6 +31,8 @@ defmodule Polianka.Tools.Attachments do
 
   @spec prepare(map, map) :: {:ok, map} | {:error, String.t()}
   def prepare(ctx, %{"attachments" => list} = args) when is_list(list) and list != [] do
+    test_stall()
+
     Enum.reduce_while(list, {:ok, []}, fn a, {:ok, acc} ->
       case one(ctx, a) do
         {:ok, x} -> {:cont, {:ok, [x | acc]}}
@@ -44,6 +46,11 @@ defmodule Polianka.Tools.Attachments do
   end
 
   def prepare(_ctx, args), do: {:ok, args}
+
+  # test seam: ms an attachment read stalls for (a slow disk); unset in production
+  defp test_stall do
+    if ms = Polianka.Config.get(:test_tool_prep_delay_ms), do: Process.sleep(ms)
+  end
 
   defp one(ctx, p) when is_binary(p), do: one(ctx, %{"path" => p})
 
