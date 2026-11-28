@@ -110,7 +110,7 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
     if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
     if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
-    if(el=x.closest('#side-strip .sj')){e.preventDefault();jumpTopic(el.dataset.jt);return}
+    if(el=x.closest('#side-strip .sj')){jumpTopic(el.dataset.jt);if(el.classList.contains('on')||!el.dataset.phxLink)e.preventDefault();return}
     if(el=x.closest('.pill[data-filter]')){var fv=el.dataset.filter;S(KP,J(KP,'')===fv?'':fv);applySide();return}
     if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}
     if(el=x.closest('#side-pick .pk-tab')){var pk=document.getElementById('side-pick');pk.querySelectorAll('.pk-tab').forEach(function(b){b.classList.toggle('on',b===el)});pk.querySelectorAll('.pk-grid').forEach(function(g){g.hidden=g.dataset.set!==el.dataset.set;if(!g.hidden)fillPick(g)});return}
