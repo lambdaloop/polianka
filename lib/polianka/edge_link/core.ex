@@ -355,9 +355,14 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   defp call_put_policy(p, st) do
-    :ok = EventStore.meta_put(st.store, "edge_policy", JSON.encode!(p))
-    for {_, {pid, _}} <- st.conns, do: send(pid, {:edge_push, %{"t" => "policy", "policy" => p}})
-    {:reply, :ok, %{st | policy: p}}
+    case EventStore.meta_put(st.store, "edge_policy", JSON.encode!(p)) do
+      :ok ->
+        for {_, {pid, _}} <- st.conns, do: send(pid, {:edge_push, %{"t" => "policy", "policy" => p}})
+        {:reply, :ok, %{st | policy: p}}
+
+      e ->
+        {:reply, {:error, {:store, e}}, st}
+    end
   end
 
   defp call_blob_source(sha, st) do
