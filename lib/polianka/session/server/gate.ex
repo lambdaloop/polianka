@@ -9,15 +9,26 @@ defmodule Polianka.Session.Server.Gate do
 
   @git_timeout_ms 2_000
 
-  # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
+  # Polianka hub tools run off the session process. The tool context is built inside the tool task, not here:
+  # building it reads the file system (topic folder lookup), and a slow disk must stall one call, never the
+  # session's messages or its reply backstop (armed below, before the task's answer can be due).
+  # Tools.call keeps its own reply budget (< 10 s).
   def run_custom(d, cid, name, input) do
-    ctx =
-      (d.tool_ctx || ToolSetup.default_ctx(d))
-      |> Map.put_new(:call_id, ToolSetup.call_key(d, cid))
-      |> Map.put_new(:catalog, fn -> ToolSetup.catalog_rows(d.id) end)
-      |> Polianka.Tools.Ctx.with_hosts()
+    key = ToolSetup.call_key(d, cid)
+    snap = ToolSetup.ctx_snapshot(d)
 
-    t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
+    t =
+      Task.Supervisor.async_nolink(Polianka.Tasks, fn ->
+        ctx =
+          snap
+          |> ToolSetup.tool_ctx()
+          |> Map.put_new(:call_id, key)
+          |> Map.put_new(:catalog, fn -> ToolSetup.catalog_rows(snap.id) end)
+          |> Polianka.Tools.Ctx.with_hosts()
+
+        Polianka.Tools.call(ctx, name, input || %{})
+      end)
+
     # backstop under jcode's 120 s callback timeout: the agent always gets an answer from us
     Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, Acks.deadline_ms(d, name, tool_deadline_ms()))
     Acks.arm_progress(d, t.ref)

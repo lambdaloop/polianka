@@ -72,11 +72,18 @@ defmodule Polianka.Tools do
     with {:ok, def} <- fetch(name),
          :ok <- check_ctx(ctx),
          :ok <- Schema.validate(def["parameters"], args) |> label(name),
-         {:ok, name, args, hint} <- canonical(name, args),
-         {:ok, args} <- attachments(ctx, name, args),
-         {:ok, ctx} <- with_catalog(ctx, name, args) do
-      req = frame(ctx, name, args)
-      budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) |> add_hint(hint) end)
+         {:ok, name, args, hint} <- canonical(name, args) do
+      # the reply budget starts here: attachment reads and the model catalog run under it too, so a
+      # stalled file read answers "still running" at the budget instead of holding the caller's call
+      id = if f = ctx[:new_id], do: f.(), else: Id.ulid()
+
+      budgeted(ctx, id, fn ->
+        with {:ok, args} <- attachments(ctx, name, args),
+             {:ok, ctx} <- with_catalog(ctx, name, args) do
+          req = frame(ctx, name, args, id)
+          route(ctx, name, args, req) |> add_hint(hint)
+        end
+      end)
     end
   end
 
@@ -493,9 +500,7 @@ defmodule Polianka.Tools do
     end
   end
 
-  defp frame(ctx, name, args) do
-    id = if f = ctx[:new_id], do: f.(), else: Id.ulid()
-
+  defp frame(ctx, name, args, id) do
     %{
       "t" => "tool_req",
       "req_id" => id,
