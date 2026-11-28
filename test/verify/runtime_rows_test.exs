@@ -64,6 +64,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
   defp start(c, extra \\ []) do
     opts = Keyword.merge(c.opts, extra)
     pid = start_supervised!({Runtime, opts}, id: opts[:name])
+    Polianka.TestLease.hold(opts[:name], ["t1"])
     {pid, opts[:name]}
   end
 

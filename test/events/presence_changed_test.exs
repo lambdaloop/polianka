@@ -24,6 +24,7 @@ defmodule Polianka.Events.PresenceChangedTest do
     ]
 
     start_supervised!({Runtime, opts}, id: name)
+    Polianka.TestLease.hold(name, ["t1"])
     {:ok, rt: name}
   end
 

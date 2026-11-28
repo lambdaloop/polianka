@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "095a247a38c9158d"
+  def schema_hash, do: "3d6d5b407b9af100"
 
   def events do
     %{
@@ -379,6 +379,7 @@ defmodule Polianka.Protocol.Generated do
       "studio_pick" => %{q: false, d: false, h: true},
       "studio_undo" => %{q: false, d: false, h: true},
       "subagent_pull" => %{q: false, d: false, h: false},
+      "topic_attach" => %{q: false, d: false, h: false},
       "topic_settings" => %{q: true, d: false, h: true},
       "transcript_pull" => %{q: false, d: false, h: false},
       "ui_response" => %{q: false, d: false, h: false},

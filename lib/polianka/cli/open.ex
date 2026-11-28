@@ -129,6 +129,59 @@ defmodule Polianka.CLI.Open do
     :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
   end
 
+  @doc """
+  CLI verb `topic attach [slug] [pid]`: the topic's jcode renews its root lease (the TUI heartbeat, every 5 s from
+  bin/polianka-leave). A topic's sessions start only while the lease is held. Returns `{:print, text}` or `{:error, msg}`.
+  """
+  def attach(slug, cwd, pid \\ nil, opts \\ []) do
+    api = opts[:api] || __MODULE__
+
+    cond do
+      not is_binary(cwd) or cwd == "" ->
+        {:error, "polianka: no working directory"}
+
+      slug != nil and not Regex.match?(@slug, slug) ->
+        {:error, "polianka: bad topic slug #{inspect(slug)}"}
+
+      true ->
+        case find(api, slug, cwd, opts) do
+          {:ok, %{"topic" => topic} = mgr} when is_binary(topic) ->
+            case attach_op(api, mgr, pid) do
+              :ok -> {:print, "attached topic #{slug || topic}"}
+              {:error, _} = e -> e
+            end
+
+          {:error, _} = e ->
+            e
+
+          _ ->
+            {:error, "polianka: no topic in #{cwd} to attach"}
+        end
+    end
+  rescue
+    e -> {:error, "polianka: " <> Exception.message(e)}
+  catch
+    :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
+  end
+
+  # the root lease of the topic: held while its jcode is attached; a manager, child or boot starts only under it
+  defp attach_op(api, mgr, pid) do
+    topic = mgr["topic"]
+
+    c = %{
+      "op" => "topic_attach",
+      "topic" => topic,
+      "args" => %{"topic" => topic, "pid" => pid},
+      "actor" => "lili",
+      "via" => "cli"
+    }
+
+    case api.handle(c) do
+      %{"accepted" => false} = r -> {:error, "could not attach topic: #{r["error"]}"}
+      _ -> :ok
+    end
+  end
+
   defp close_topic(api, slug, topic, mgr) do
     # now: the TUI has quit, so nothing waits: turns are interrupted and every process of the topic is killed
     c = %{
@@ -301,7 +354,8 @@ defmodule Polianka.CLI.Open do
   defp live(api, mgr, slug, created, opts) do
     sid = mgr["id"]
 
-    with :ok <- ensure_live(api, mgr),
+    with :ok <- attach_op(api, mgr, nil),
+         :ok <- ensure_live(api, mgr),
          {:ok, i} <- await_jsid(api, sid, deadline(opts)) do
       home = i[:home] || mgr["home"]
       run = i[:run] || mgr["run"]
@@ -368,7 +422,7 @@ defmodule Polianka.CLI.Open do
   defp create_open(api, slug, cwd, opts) do
     host = opts[:host] || Polianka.CLI.default_edge()
 
-    case api.create(slug, host: host, cwd: cwd, slug: slug) do
+    case api.create(slug, host: host, cwd: cwd, slug: slug, explicit: true) do
       {:ok, %{topic: t, manager: m}} ->
         mgr = Enum.find(api.sessions(), &(&1["id"] == m)) || %{"id" => m, "topic" => t, "status" => "starting"}
         live(api, Map.put(mgr, "slug", slug), slug, true, opts)

@@ -174,6 +174,13 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc false
   def start_resume(sid, s0, st, extra) do
+    # a topic whose jcode is not attached starts nothing: the session waits for its jcode to attach
+    if s0 && not Polianka.Edge.Runtime.Lease.attached?(st),
+      do: {err(Polianka.Edge.Runtime.Lease.not_running()), st},
+      else: start_resume_attached(sid, s0, st, extra)
+  end
+
+  defp start_resume_attached(sid, s0, st, extra) do
     # H3: messages parked by an earlier failed launch are still in the session's queue and go first (released below)
     case s0 do
       nil ->

@@ -173,9 +173,11 @@ defmodule Polianka.Edge.RuntimeTest do
   # (what the retired TS hand-over wrote): they are in runtime.db before the runtime boots.
   defp start(c, extra \\ []) do
     {legacy, extra} = Keyword.pop(extra, :legacy, [])
+    {topics, extra} = Keyword.pop(extra, :topics, ["t1", "t2", "t", "ta", "tb"])
     opts = Keyword.merge(c.opts, extra)
     if legacy != [], do: seed_legacy(opts[:root], legacy)
     pid = start_supervised!({Runtime, opts}, id: opts[:name])
+    Polianka.TestLease.hold(opts[:name], topics)
     {pid, opts[:name]}
   end
 
@@ -2499,6 +2501,7 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:stop, "w2"}
       refute_received {:reap, ^run2}
       # reopening the manager brings the child back on a fresh daemon, one after another
+      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 15_000
       assert_receive {:start, _}, 15_000
@@ -2553,6 +2556,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
 
       :persistent_term.put({FakeSession, :status, "w1"}, :idle)
+      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 15_000
       assert_receive {:start, _}, 15_000
@@ -2632,6 +2636,7 @@ defmodule Polianka.Edge.RuntimeTest do
       for _ <- 1..2, do: assert_receive({:start, _})
       Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1"})
       assert_receive {:stop, "m1"}, 15_000
+      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       # the close is cancelled: w1 is never paused (its old build still queues it for a topic restart, turn first)
       refute_receive {:stop, "w1"}, 300
@@ -4114,7 +4119,14 @@ defmodule Polianka.Edge.RuntimeTest do
           }
         end
 
-      {_, rt} = start(c, legacy: rows, root_start: start_root, hosts: false, boot_opts: [every_ms: 1, batch: 12])
+      {_, rt} =
+        start(c,
+          legacy: rows,
+          topics: Enum.map(1..6, &"bt#{&1}"),
+          root_start: start_root,
+          hosts: false,
+          boot_opts: [every_ms: 1, batch: 12]
+        )
       for _ <- 1..12, do: assert_receive({:start, _}, 10_000)
       for n <- 1..6, do: assert(is_pid(TopicEdge.whereis(rt, "bt#{n}")))
       assert map_size(Runtime.sessions(rt)) == 12
@@ -4152,6 +4164,7 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} =
         start(c,
           legacy: rows,
+          topics: ["ot1", "ot2", "ot3"],
           root_start: start_root,
           start: start_child,
           hosts: false,

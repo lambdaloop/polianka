@@ -18,6 +18,8 @@ defmodule Polianka.Config.Schema.Timeouts do
     {:fsync_dir_ms, :ms, 20000, :timeouts, [:global, :user], "timeout of one directory fsync of the event store"},
     {:git_kill_grace_ms, :ms, 5000, :timeouts, [:global, :user],
      "grace period before a git command holding the lock is killed"},
+    {:root_lease_ms, :ms, 20000, :timeouts, [:global, :user],
+     "how long a topic's jcode lease lasts without a heartbeat from its TUI; past it no new start happens until the TUI renews"},
     {:git_stale_lock_s, :seconds, 60, :timeouts, [:global, :user],
      "age in seconds after which a git index lock counts as stale and is removed"},
     {:jcode_bin_check_ms, :ms, 5000, :timeouts, [:global, :user],

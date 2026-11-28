@@ -49,6 +49,7 @@ defmodule Polianka.Root.RuntimeRootTest do
     ]
 
     start_supervised!({Runtime, opts}, id: name)
+    Polianka.TestLease.hold(name, ["t1", "tp"])
     {:ok, rt: name, opts: opts, root: root}
   end
 
@@ -84,6 +85,7 @@ defmodule Polianka.Root.RuntimeRootTest do
       ] ++ extra
 
     start_supervised!({Runtime, opts}, id: name)
+    Polianka.TestLease.hold(name, ["t1", "tp"])
     name
   end
 

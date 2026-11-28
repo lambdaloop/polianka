@@ -89,6 +89,7 @@ defmodule Polianka.Edge.HostWiringTest do
 
     rt = opts[:name]
     start_supervised!({Runtime, opts}, id: rt)
+    Polianka.TestLease.hold(rt, [topic])
     Runtime.handle(rt, %{"op" => "spawn", "session" => "m-#{topic}", "topic" => topic, "role" => "manager"})
     w = "w-#{topic}"
 

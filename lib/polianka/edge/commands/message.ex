@@ -44,6 +44,9 @@ defmodule Polianka.Edge.Commands.Message do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] ->
         Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
 
+      Sessions.message_starts?(st, sid(c), r, c) and not Polianka.Edge.Runtime.Lease.attached?(st) ->
+        refuse(st, c)
+
       Sessions.message_starts?(st, sid(c), r, c) ->
         Sessions.start_for_message(st, sid(c), r, c, cid)
 
@@ -53,5 +56,26 @@ defmodule Polianka.Edge.Commands.Message do
       true ->
         Sessions.send_live(st, r, c, cid)
     end
+  end
+
+  # a message that would start a stopped session, while the topic's jcode is not attached: it waits (the
+  # session is never started by it) and goes out on attach (replay_refused/1); the sender sees why
+  defp refuse(st, c) do
+    reply =
+      ok(%{
+        "session" => sid(c),
+        "queued" => true,
+        "reason" => "topic_not_running",
+        "detail" => Polianka.Edge.Runtime.Lease.not_running()
+      })
+
+    {reply, Map.put(st, :refused, [c | Map.get(st, :refused, [])])}
+  end
+
+  @doc "Deliver the messages refused while the topic's jcode was not attached, in arrival order (on attach)."
+  @spec replay_refused(map) :: map
+  def replay_refused(st) do
+    cmds = Enum.reverse(Map.get(st, :refused, []))
+    Enum.reduce(cmds, Map.put(st, :refused, []), fn c, acc -> elem(__MODULE__.apply(c, acc), 1) end)
   end
 end

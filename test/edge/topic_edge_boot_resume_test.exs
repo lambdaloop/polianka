@@ -44,6 +44,8 @@ defmodule Polianka.Edge.TopicEdgeBootResumeTest do
     Mirror.mput(tab, {:booting, topic}, 1)
     kill(pid)
     assert restarted(rt, topic, pid)
+    # the lease lived in the killed edge: its TUI renews it, which lets the boot resume
+    Polianka.TestLease.hold(rt, [topic])
     assert Polianka.TestWait.until(fn -> Mirror.mget(tab, {:booted, topic}) == true end, 5_000)
     # the new incarnation counted its start, and a late `await_boot` is answered
     assert Mirror.mget(tab, {:booting, topic}) == 2
