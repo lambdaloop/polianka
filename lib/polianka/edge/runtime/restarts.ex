@@ -632,6 +632,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
     case Polianka.Tools.Hub.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
+        next = fresh_next(st, sid, ask, ans, next)
         st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
 
         {_, st} =
@@ -654,6 +655,20 @@ defmodule Polianka.Edge.Runtime.Restarts do
         Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         st
     end
+  end
+
+  # a plain "allow" adds what was asked to the access the session has NOW: the snapshot taken when the
+  # card was made may be stale and would write back access that was narrowed or widened since (an edit
+  # is Lili's own full access object and is kept as she wrote it)
+  @doc false
+  def fresh_next(st, sid, ask, ans, proposed) do
+    add = get_in(ask, ["access", "add"])
+    opt = ans["option"] || ans["choice"]
+    cur = (Polianka.Edge.Runtime.Mirror.row(st, sid) || %{})["access"]
+
+    if opt == "allow" and is_map(add) and is_map(cur),
+      do: Polianka.Tools.Hub.merge_access(cur, add),
+      else: proposed
   end
 
   # ------------------------------------------------------------ spawn
