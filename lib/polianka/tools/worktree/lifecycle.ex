@@ -49,7 +49,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     link_deps(repo, path)
     _ = Git.write_owner(path, ctx[:session_id], ctx[:topic], %{"purpose" => purpose, "created" => created})
     Polianka.Worktrees.refresh_trees(repo)
-    local = localize_build_dirs(ctx, repo, path, name)
+    local = localize_build_dirs(ctx.topic, repo, path, name)
     seeding = seed_build(repo, path)
     Trees.emit(ctx, w["owner"], Trees.payload(w, "created"), "worktree #{name} created (#{purpose})")
 
@@ -330,10 +330,21 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     end
   end
 
+  @doc """
+  What `create/2` does to a new tree's files, for a tree made another way (a build session's tree at launch): link
+  `deps`, `node_modules` and `.pixi`, put `_build`/`target` on node-local disk and seed `_build`.
+  Returns `%{local: [dir], seeding: boolean}`.
+  """
+  def prepare_tree(repo, path, name, topic) do
+    link_deps(repo, path)
+    local = localize_build_dirs(topic, repo, path, name)
+    %{local: local, seeding: seed_build(repo, path)}
+  end
+
   # Per-tree build outputs on node-local disk: the tree's `_build` (mix) and `target` (cargo) are symlinks to
   # <tree_build_root>/<repo>/<topic>/<tree>/<dir>, so the build's many small files stay off NFS. Removing the tree
   # removes only the symlink. Returns the local dirs made ([] when the host has no node-local disk).
-  defp localize_build_dirs(ctx, repo, path, name) do
+  defp localize_build_dirs(topic, repo, path, name) do
     dirs =
       for {dir, marker} <- [{"_build", "mix.exs"}, {"target", "Cargo.toml"}],
           File.exists?(Path.join(repo, marker)),
@@ -346,7 +357,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
         for dir <- dirs,
             link = Path.join(path, dir),
             not lexists?(link),
-            target = Path.join([root, Path.basename(repo), ctx.topic, name, dir]),
+            target = Path.join([root, Path.basename(repo), topic, name, dir]),
             File.mkdir_p(target) == :ok,
             Raw.symlink(:workfile, target, link) == :ok,
             do: {dir, target}
