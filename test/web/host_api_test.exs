@@ -80,6 +80,13 @@ defmodule PoliankaWeb.HostApiTest do
     assert {:ok, %{"archived" => false}} = Ops.unarchive_topic(ids.topic, "human", "web")
   end
 
+  test "an unreadable session table is an error, not an empty list of live sessions" do
+    assert {:error, 503, %{"error" => "sessions_unreadable"}} = Ops.live_from({:error, :timeout})
+
+    assert {:ok, [%{"name" => "b"}]} =
+             Ops.live_from({:ok, [%{"name" => "a", "status" => "done"}, %{"name" => "b", "status" => "working"}]})
+  end
+
   test "eval upload validates and writes files", %{token: t, dir: dir} do
     assert {400, %{"detail" => "run_id/topic"}} = call(:put, "/api/evals/r1", %{"topic" => "Bad Topic"}, t)
 
