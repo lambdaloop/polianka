@@ -12,9 +12,8 @@ defmodule PoliankaWeb.ExtHttp.Ops do
   # ---------------------------------------------------------------- topics
 
   def archive_topic(tid, stop, actor, via) do
-    with {:ok, t} <- topic(tid) do
-      live = live_sessions(tid)
-
+    with {:ok, t} <- topic(tid),
+         {:ok, live} <- live_sessions(tid) do
       if stop == nil and live != [] do
         {:error, 409,
          %{
@@ -81,15 +80,20 @@ defmodule PoliankaWeb.ExtHttp.Ops do
     end
   end
 
-  defp live_sessions(tid) do
-    case Read.table(tid, "sessions", timeout: @t) do
-      {:ok, rows} ->
-        rows
-        |> Enum.filter(&(&1["is_root"] not in [1, true] and &1["status"] in @live))
-        |> Enum.sort_by(&(&1["created_at"] || ""))
+  defp live_sessions(tid), do: live_from(Read.table(tid, "sessions", timeout: @t))
 
+  @doc false
+  def live_from(res) do
+    case res do
+      {:ok, rows} ->
+        {:ok,
+         rows
+         |> Enum.filter(&(&1["is_root"] not in [1, true] and &1["status"] in @live))
+         |> Enum.sort_by(&(&1["created_at"] || ""))}
+
+      # an unreadable session table must not look like "nothing is running"
       _ ->
-        []
+        {:error, 503, %{"error" => "sessions_unreadable", "detail" => "could not read the topic's sessions, try again"}}
     end
   end
 
