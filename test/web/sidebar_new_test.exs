@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.SidebarNewTest do
-  # the new sidebar: Watching box, filter pills, status dots, stars, topic pictures and sentence
+  # the new sidebar: topic picture strip, filter pills, status dots, stars, topic pictures and sentence
   use ExUnit.Case, async: false
   import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.{Sidebar, SidebarPrefs}
@@ -143,11 +143,10 @@ defmodule PoliankaWeb.SidebarNewTest do
         n(%{id: "d", done: true, status: "complete"})
       ]
 
-      prefs = %{SidebarPrefs.empty() | starred: ["c", "d"], watched: ["b", "gone"]}
+      prefs = %{SidebarPrefs.empty() | starred: ["c", "d"]}
       v = Model.side_view([topic(kids)], prefs, t)
       assert %{star: 2, need: 2, old: 1, recent_n: 3} = v
-      # a watched session that no longer exists is skipped
-      assert [%{s: %{id: "b"}}] = v.watching
+      refute Map.has_key?(v, :watching)
     end
 
     test "the pill row has the five filters with counts, no All pill, on one line" do
@@ -184,33 +183,40 @@ defmodule PoliankaWeb.SidebarNewTest do
     end
   end
 
-  describe "watching box" do
-    test "lists watched sessions in the order added with picture, name, time and a remove button" do
-      kids = [n(%{id: "a", name: "alpha"}), n(%{id: "b", name: "beta", status: "needs_you"})]
-      prefs = %{SidebarPrefs.empty() | watched: ["b", "a"]}
-      html = render([topic(kids)], prefs)
-      [box] = Regex.run(~r/<div class="sb-watch".*?<div class="sb-pills"/s, html)
-      assert box =~ "Watching · 2"
-      assert :binary.match(box, "beta") < :binary.match(box, "alpha")
-      assert box =~ "side_unwatch"
-      assert box =~ "/static/pics/"
-      refute html =~ "fine to let some go"
-      refute box =~ ~r/\d+\s*%/
+  describe "topic picture strip" do
+    test "one button per topic under the search box, in list order, with a pip when a session needs you" do
+      t2 =
+        topic([n(%{id: "b", status: "needs_you"})], %{
+          key: "t:t2",
+          id: "t2",
+          name: "Topic two",
+          need: 1,
+          status: "needs_you"
+        })
+
+      html = render([topic([n(%{id: "a"})]), t2])
+      [strip] = Regex.run(~r/<div class="sb-strip".*?<div class="sb-pills"/s, html)
+      assert :binary.match(strip, ~s(data-jt="t:t1")) < :binary.match(strip, ~s(data-jt="t:t2"))
+      assert length(Regex.scan(~r/class="pip"/, strip)) == 1
+      assert strip =~ "Topic two · 2 need you"
+      assert html =~ ~s(id="side-strip")
+      assert :binary.match(html, "side-search") < :binary.match(html, "side-strip")
     end
 
-    test "empty box says how to add, and more than seven gets the soft note" do
-      assert render([topic([])]) =~ "stays in sight here"
-      kids = for i <- 1..8, do: n(%{id: "w#{i}", name: "s#{i}"})
-      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: Enum.map(kids, & &1.id)})
-      assert html =~ "Watching · 8"
-      assert html =~ "fine to let some go"
+    test "the topic you are in is outlined and Alt+Up / Alt+Down step through topics" do
+      html = render_component(&Sidebar.side/1, side: [topic([])], cur_topic: "t1")
+      assert html =~ ~r/class="sj on"/
+      js = PoliankaWeb.Layouts.shell_js()
+      assert js =~ "stepTopic" and js =~ "ArrowDown" and js =~ "jumpTopic"
     end
 
-    test "a finished session stays in the box" do
-      kids = [n(%{id: "f", name: "finished one", done: true, status: "complete"})]
-      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: ["f"]})
-      assert html =~ "Watching · 1"
-      assert html =~ "finished one"
+    test "the Watching box and the violet eye are gone" do
+      html = render([topic([n(%{id: "a", name: "alpha"})])])
+      refute html =~ "side-watch"
+      refute html =~ "side_watch"
+      refute html =~ "ri eye"
+      refute html =~ "Watching"
+      refute File.read!("priv/static/sidebar.css") =~ "sb-watch"
     end
   end
 
@@ -246,18 +252,14 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute html =~ "none = all well"
       refute html =~ "sb-legend"
       refute html =~ "One sentence about where this topic is going"
-      refute html =~ "Stop watching"
       refute html =~ ~s(data-jobs-pop)
     end
 
-    test "every row has a watch and a star button, filled when on" do
+    test "every row has a star button, filled when on" do
       kids = [n(%{id: "a", name: "alpha"}), n(%{id: "b", name: "beta"})]
-      html = render([topic(kids)], %{SidebarPrefs.empty() | starred: ["a"], watched: ["b"]})
+      html = render([topic(kids)], %{SidebarPrefs.empty() | starred: ["a"]})
       assert length(Regex.scan(~r/phx-click="side_star"|side_star/, html)) >= 2
-      assert length(Regex.scan(~r/side_watch/, html)) >= 2
       assert html =~ ~r/class="ri star on"|ri star on/
-      assert html =~ ~r/ri eye on/
-      assert html =~ ~r/aria-pressed="true"[^>]*aria-label="Watch /
     end
 
     test "a starred finished session stays in place, the others fold" do
@@ -333,35 +335,26 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute html =~ ~s(class="ldot lk-idle blank")
     end
 
-    test "watched rows carry the left dot too: filled for working, hollow while jobs run" do
+    test "rows carry the left dot: filled for working, hollow while jobs run" do
       kids = [
         n(%{id: "a", name: "alpha", status: "working", live: true, jb: @badge, jobs: 2}),
         n(%{id: "b", name: "beta", status: "idle"})
       ]
 
-      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: ["a", "b"]})
-
-      [first, second] =
-        html
-        |> String.split(~s(class="sb-row wrow"))
-        |> tl()
-        |> Enum.map(&(&1 |> String.split("</div>") |> hd()))
-
-      assert first =~ ~s(class="ldot lk-working hollow")
-      assert second =~ ~s(class="ldot lk-idle blank")
-      refute second =~ "hollow"
+      html = render([topic(kids)])
+      assert html =~ ~s(class="ldot lk-working hollow")
+      assert html =~ ~s(class="ldot lk-idle blank")
     end
 
-    test "a row with running jobs shows the ⧗ marker in the session list and in Waiting; idle rows and done rows show none" do
+    test "a row with running jobs shows the ⧗ marker in the session list; idle rows and done rows show none" do
       kids = [
         n(%{id: "a", name: "alpha", status: "working", live: true, jb: @badge, jobs: 2}),
         n(%{id: "b", name: "beta", status: "idle"}),
         n(%{id: "d", name: "delta", done: true, status: "complete", jb: @badge, jobs: 2})
       ]
 
-      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: ["a", "b", "d"]})
-      # alpha: once in its session row, once in its Waiting row
-      assert length(String.split(html, ~s(data-jobs-pop="a"))) - 1 == 2
+      html = render([topic(kids)])
+      assert length(String.split(html, ~s(data-jobs-pop="a"))) - 1 == 1
       refute html =~ ~s(data-jobs-pop="b")
       refute html =~ ~s(data-jobs-pop="d")
     end
@@ -395,7 +388,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       css = File.read!("priv/static/sidebar.css")
       assert css =~ ".ldot.hollow"
       assert css =~ ".ldot.blank"
-      assert css =~ "#side .ri.eye.on"
+      assert css =~ ".sb-strip"
       assert css =~ "f-jobs"
       assert css =~ ".sj-pop"
       assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"

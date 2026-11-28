@@ -1,7 +1,6 @@
 defmodule PoliankaWeb.SidebarPrefs do
   @moduledoc """
-  What Lili keeps in the sidebar, the same on every device: starred sessions, watched sessions (in
-  the order they were added), a picture per topic and one sentence per topic.
+  What Lili keeps in the sidebar, the same on every device: starred sessions, a picture per topic and one sentence per topic.
 
   One JSON document in the event store's meta table (`sidebar:prefs`), mirrored in `:persistent_term` so a sidebar rebuild costs no store call. A change broadcasts `{:side_prefs, prefs}` on
   the `"side_prefs"` PubSub topic so every open page (desk and phone) redraws at once. When the
@@ -15,7 +14,7 @@ defmodule PoliankaWeb.SidebarPrefs do
   @cache {__MODULE__, :prefs}
   @topic "side_prefs"
   @note_max 140
-  @empty %{starred: [], watched: [], pic: %{}, note: %{}}
+  @empty %{starred: [], pic: %{}, note: %{}}
 
   def topic, do: @topic
   def empty, do: @empty
@@ -41,11 +40,6 @@ defmodule PoliankaWeb.SidebarPrefs do
 
   @doc "Star or unstar a session; returns the new prefs."
   def toggle_star(id), do: update(&Map.update!(&1, :starred, fn l -> toggle(l, to_string(id)) end))
-
-  @doc "Watch (appended last) or stop watching a session."
-  def toggle_watch(id), do: update(&Map.update!(&1, :watched, fn l -> toggle(l, to_string(id)) end))
-
-  def unwatch(id), do: update(&Map.update!(&1, :watched, fn l -> List.delete(l, to_string(id)) end))
 
   @doc "Set a topic's picture (`\"set/Name\"`); an unknown picture is refused."
   def set_pic(tid, pic) do
@@ -135,7 +129,6 @@ defmodule PoliankaWeb.SidebarPrefs do
         {:ok,
          %{
            starred: strs(m["starred"]),
-           watched: strs(m["watched"]),
            pic: smap(m["pic"]),
            note: smap(m["note"])
          }}

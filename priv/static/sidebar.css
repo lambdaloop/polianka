@@ -1,24 +1,18 @@
-/* The hub sidebar: Watching box, filter pills, status dots, star/eye icons, topic pictures and sentences, picture picker.
+/* The hub sidebar: topic picture strip, filter pills, status dots, star icons, topic pictures and sentences, picture picker.
    Rows show the name only. Colours come from the theme variables, so dark and light both work. */
 #side{--sd-orange:var(--amber,#ea9955);--sd-red:var(--red,#ff656f);--sd-quiet:var(--muted,#8f96a4);--sd-line:var(--line,#695960)}
 #side .sb-tree{position:relative}
 
-/* pinned part: Watching box and filters stay put while the list scrolls */
+/* pinned part: the picture strip and filters stay put while the list scrolls */
 .sb-pin{position:sticky;top:0;z-index:3;margin:0 -8px 4px;padding:2px 8px 2px;background:var(--side-bg,#2a1019)}
-.sb-watch{border:1px solid var(--sd-line);border-radius:var(--r-sm,6px);background:var(--surface,#ffffff08);margin:2px 4px 4px;padding:3px 6px}
-.sw-h{display:flex;align-items:center;gap:5px;width:100%;min-width:0;height:24px;padding:0;background:none;border:0;color:var(--fg);cursor:pointer;font:inherit;font-size:12.5px;font-weight:600;text-align:left;white-space:nowrap}
-.sw-chev{width:13px;height:13px;flex:none;color:var(--sd-quiet);transform:rotate(90deg)}
-.sb-watch.closed .sw-chev{transform:none}
-.sw-t{flex:none}
-.sw-note{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;font-weight:400;color:var(--sd-orange)}
-.sw-list{max-height:min(30vh,240px);overflow-y:auto;padding-bottom:2px}
-.sb-watch.closed .sw-list{display:none}
-.sw-empty{padding:3px 0 5px 18px;font-size:11.5px;line-height:1.35;color:var(--sd-quiet)}
-.sb-row.wrow{padding:0 4px 0 0;gap:6px;min-height:26px;font-size:13px;cursor:pointer}
-.sb-row.wrow .wtime{flex:none;font-size:11px;color:var(--sd-quiet)}
-.sb-row.wrow:hover .wtime{display:none}
-.sb-row.wrow .wx{display:none}
-.sb-row.wrow:hover .wx,.sb-row.wrow:focus-within .wx{display:inline-flex}
+
+/* the picture strip: one button per topic, wraps to a second line, orange pip = a session needs you */
+.sb-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px 2px}
+.sb-strip .sj{position:relative;width:26px;height:26px;padding:0;border:1px solid transparent;border-radius:6px;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.sb-strip .sj img{width:20px;height:20px;image-rendering:pixelated;image-rendering:crisp-edges;object-fit:contain}
+.sb-strip .sj:hover{background:var(--surface-2,#3c2a30)}
+.sb-strip .sj.on{border-color:var(--link,#4a9eff);background:var(--surface-2,#3c2a30)}
+.sb-strip .sj .pip{position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--sd-orange);border:1.5px solid var(--side-bg,#2a1019)}
 
 /* filters: one row, never wraps */
 .sb-pills{display:flex;flex-wrap:nowrap;gap:2px;padding:3px 4px 2px;overflow:hidden}
@@ -81,9 +75,6 @@
 .ri.on{display:inline-flex}
 .ri.star.on svg{fill:currentColor}
 .ri.star.on{color:var(--sd-orange)}
-/* a watched session: its eye is full strength in violet (the old watch colour), so watching reads at a glance on every row */
-#side .ri.eye.on{opacity:1;color:var(--violet-fg,#df7fff)}
-#side .ri.eye.on svg{fill:currentColor;fill-opacity:.3}
 .sb-row.sess:hover .ri,.sb-row.sess:focus-within .ri{display:inline-flex}
 #side .sb-row.sess .sb-more{display:none}
 #side .sb-row.sess:hover .sb-more,#side .sb-row.sess:focus-within .sb-more{display:inline-flex}
@@ -91,8 +82,6 @@
   .sb-row.sess .ri{display:inline-flex;opacity:.4}
   .sb-row.sess .ri.on{opacity:.9}
   #side .sb-row.sess .sb-more{display:inline-flex;opacity:.5}
-  .sb-row.wrow .wx{display:inline-flex;opacity:.5}
-  .sb-row.wrow .wtime{display:inline}
 }
 
 /* the left dot: the status colour, filled; hollow while the session has running jobs. Always drawn, so rows never shift */
@@ -119,9 +108,7 @@
 
 @media (max-width:860px){
   #side .sb-row.sess,#side .sb-row.topic{min-height:40px}
-  .sb-row.wrow{min-height:36px}
   .ri{width:30px;height:30px}
-  .sw-h{height:32px}
   .tpic.tp-m{width:24px;height:24px}
   .sj-list li{min-height:40px}
 }

@@ -36,8 +36,8 @@ defmodule PoliankaWeb.InboxLive do
 
   defp all_live?(socket), do: (t = socket.assigns[:tids]) != nil and t != [] and Enum.all?(t, &Folded.live?/1)
 
-  defp assigned(socket, ts, items, asks, snames) do
-    socket |> assign(tids: Enum.map(ts, &g(&1, :id))) |> assign(sections(items, Map.values(asks), snames))
+  defp assigned(ts, items, asks, snames) do
+    sections(items, Map.values(asks), snames) |> Map.put(:tids, Enum.map(ts, &g(&1, :id)))
   end
 
   defp blank(v) when v in [nil, ""], do: nil
@@ -58,6 +58,24 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   defp build(socket, ts, names) do
+    socket |> assign(model_of(ts, names))
+  end
+
+  @doc "The open decisions and approvals across all topics (the Needs you page): `sections/3` plus `:tids`."
+  def model(only \\ nil) do
+    case Pages.read(:topics, []) do
+      {:ok, ts} ->
+        ts = Enum.reject(ts, &(g(&1, :archived) in [true, 1]))
+        ts = if only, do: Enum.filter(ts, &(g(&1, :id) == only)), else: ts
+        names = Map.new(ts, &{g(&1, :id), g(&1, :title) || g(&1, :slug) || g(&1, :id)})
+        {:ok, model_of(ts, names)}
+
+      {:error, why} ->
+        {:error, Pages.format_err(why)}
+    end
+  end
+
+  defp model_of(ts, names) do
     human = Human.all()
 
     per =
@@ -72,7 +90,7 @@ defmodule PoliankaWeb.InboxLive do
 
     items = per |> Enum.flat_map(&elem(&1, 0)) |> visible(human) |> decorate(asks, names, snames)
 
-    assigned(socket, ts, items, asks, snames)
+    assigned(ts, items, asks, snames)
   end
 
   defp decorate(items, asks, names, snames) do
@@ -252,10 +270,7 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   def handle_event("answer", %{"aid" => aid, "option" => o} = p, socket) do
-    msg =
-      run({:answer_ask, [aid, %{"option" => o}, [topic: p["tid"], idem_key: "needs-answer:#{aid}:#{o}"]]}, "Answered.")
-
-    {:noreply, socket |> assign(:flash_msg, msg) |> load()}
+    {:noreply, socket |> assign(:flash_msg, answer(aid, o, p["tid"])) |> load()}
   end
 
   def handle_event("allow", %{"aid" => aid}, socket) do
@@ -308,8 +323,16 @@ defmodule PoliankaWeb.InboxLive do
   defp remember({:ok, cid}, socket, nid, tid), do: Sent.add(socket, cid, nid, tid)
   defp remember(_res, socket, _nid, _tid), do: socket
 
-  # answers approval cards with their allow option; a start card confirms the proposal sha it shows
-  defp allow(rows, aids) do
+  @doc "Answer an ask with one of its options; returns the message line (\"Answered.\" or \"Failed: ...\")."
+  def answer(aid, option, tid) do
+    run(
+      {:answer_ask, [aid, %{"option" => option}, [topic: tid, idem_key: "needs-answer:#{aid}:#{option}"]]},
+      "Answered."
+    )
+  end
+
+  @doc "Answer approval cards with their allow option; a start card confirms the proposal sha it shows."
+  def allow(rows, aids) do
     msgs =
       for it <- rows, a = it["ask"], is_map(a), a["id"] in aids, o = allow_option(a), o != nil do
         sha = if o == "start", do: start_sha(a)
