@@ -212,6 +212,20 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
     assert_received {:appended, "t1", [%{"type" => "turn.ended", "node" => "s_9"}]}
   end
 
+  test "project/4 keeps the protocol events and other sessions when one transcript write fails" do
+    Process.register(self(), :native_turn_test_store)
+
+    # FakeStore has no transcript functions: every Transcript.put raises
+    Native.project(FakeStore, :native_turn_test_store, "t1", [
+      link(%{"ev" => "text_done", "id" => "j:tx:1", "sid" => "s_1", "text" => "hi"}),
+      link(%{"ev" => "turn_done", "id" => "j:td:1", "sid" => "s_1"}),
+      link(%{"ev" => "turn_done", "id" => "j:td:2", "sid" => "s_2"})
+    ])
+
+    assert_received {:appended, "t1", [%{"type" => "turn.ended", "node" => "s_1"}]}
+    assert_received {:appended, "t1", [%{"type" => "turn.ended", "node" => "s_2"}]}
+  end
+
   test "usage since the last text_done goes on the assistant_text entry (cache hit chip)" do
     t =
       Turn.new(model: "claude-opus-4-8")
