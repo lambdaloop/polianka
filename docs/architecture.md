@@ -193,9 +193,15 @@ Hot-path reads come from `Worktrees.Snapshot` (ETS, `lib/polianka/worktrees/snap
 `git worktree list` rows, the owner files and the merged polianka/wt branches as `{branch, tip}` pairs. `Trees.snapshot/1`
 serves it and rebuilds in the background once it is older than `worktree_snapshot_ms` (20 s); a missing snapshot is read
 at once. `hub_worktree` refresh paths rebuild synchronously. `Worktrees.Prune` (`lib/polianka/worktrees/prune.ex`) runs
-every `worktree_prune_every_hours` (24 h; first run 10 min after boot). It removes a `polianka/wt/` tree under
-`dev/worktrees` only when the tree is clean, its HEAD is the tip that is merged into main, no live session owns it, and it
-is idle `worktree_prune_idle_days` (3) days. `worktree_prune_apply` is false by default (dry run). Each run writes
+every `worktree_prune_every_hours` (24 h; first run 10 min after boot). It takes a `polianka/wt/` tree under `dev/worktrees`
+only when the tree is clean, its HEAD is the tip merged into main, no process runs in it (`/proc` cwd scan), no git
+operation or build seeding is running, and its owner session is complete or idle with its last activity `worktree_prune_idle_days`
+(2) days old. A tree with no owner file is judged by its last commit alone; an owner row that cannot be found keeps the tree.
+`worktree_prune_apply` is false by default (dry run only). Apply deletes the tree in place: it removes every entry
+except `.git`, then the `.git` file, the tree directory and last the admin entry (`.git/worktrees/<name>`). It never runs
+`git worktree remove` or `--force`, and it keeps the branch. A tree with an ignored file outside the build cache
+(`_build`, `deps`, `node_modules`, `.pixi`, `.elixir_ls`, `cover`, `tmp`) is kept. A partial failure keeps the link, so
+the next run retries it. `hub_worktree create` with the same name reattaches the kept branch at its tip. Each run writes
 `var/log/worktree-prune/<stamp>.tsv`. Manager op: `hub_worktree prune` (dry run).
 
 ## 10. Web

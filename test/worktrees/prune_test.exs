@@ -1,8 +1,8 @@
 defmodule Polianka.Worktrees.PruneTest do
   @moduledoc """
-  The periodic prune of stale polianka worktrees (spec rule 1). decide/1 keeps a tree that fails any check. A dry run
-  lists the merged, clean, idle trees and removes nothing. Apply removes those trees and their merged branches, and
-  keeps dirty, unmerged, live-owned, young and branch-only work.
+  The idle prune of polianka worktrees. decide/1 keeps a tree that fails any check. A dry run lists the merged,
+  clean, idle trees and moves nothing. Apply moves those trees and their git admin entries into the trash and keeps
+  their branches; dirty, unmerged, busy, active-session and young work stays where it is.
   """
   use ExUnit.Case, async: false
 
@@ -44,13 +44,21 @@ defmodule Polianka.Worktrees.PruneTest do
       cases = [
         {%{prunable: true}, "prunable"},
         {%{dir?: false}, "directory missing"},
+        {%{admin: nil}, "no git admin entry"},
         {%{clean: nil}, "git status failed"},
         {%{clean: false}, "uncommitted"},
-        {%{owner_live: true}, "live session"},
+        {%{ignored: nil}, "cannot list ignored files"},
+        {%{ignored: ["notes.txt", "_build"]}, "ignored files outside the build cache"},
+        {%{busy: nil}, "cannot list processes"},
+        {%{busy: [123]}, "runs in the tree"},
+        {%{git_busy: true}, "git operation"},
+        {%{session: :missing}, "owner session not found"},
+        {%{session: %{status: "working", idle_days: 9.0}}, "owner session is working"},
+        {%{session: %{status: "complete", idle_days: nil}}, "no activity time"},
         {%{head: nil}, "HEAD unreadable"},
         {%{landed: false}, "not merged"},
-        {%{idle_days: nil}, "no commit or owner time"},
-        {%{idle_days: 1.0}, "under 3"}
+        {%{idle_days: nil}, "no commit or session time"},
+        {%{idle_days: 1.0}, "under 2"}
       ]
 
       for {change, why} <- cases do
@@ -58,9 +66,21 @@ defmodule Polianka.Worktrees.PruneTest do
         assert reason =~ why
       end
     end
+
+    test "an idle owner session counts as done" do
+      assert {:prune, _} = Prune.decide(Map.merge(facts(), %{session: %{status: "idle", idle_days: 5.0}}))
+    end
+
+    test "a tree with no owner session is judged by its commit alone" do
+      assert {:prune, _} = Prune.decide(Map.merge(facts(), %{session: nil}))
+    end
+
+    test "build cache entries among the ignored files do not keep a tree" do
+      assert {:prune, _} = Prune.decide(Map.merge(facts(), %{ignored: ["_build", "deps", "node_modules", "tmp"]}))
+    end
   end
 
-  test "a dry run lists the stale trees and removes nothing", c do
+  test "a dry run lists the idle trees and moves nothing", c do
     t = setup_trees(c)
     res = run(c, apply: false, now: now_plus(4))
     rows = Map.new(res.rows, &{&1.name, &1})
@@ -68,7 +88,7 @@ defmodule Polianka.Worktrees.PruneTest do
     assert rows["done"].verdict == :prune and rows["done"].action == "dry run"
     assert rows["done2"].verdict == :prune
     assert rows["dirty"].verdict == :keep and rows["dirty"].reason =~ "uncommitted"
-    assert rows["live"].verdict == :keep and rows["live"].reason =~ "live session"
+    assert rows["live"].verdict == :keep and rows["live"].reason =~ "owner session is working"
     assert rows["wip"].verdict == :keep and rows["wip"].reason =~ "not merged", inspect(rows["wip"])
     refute Map.has_key?(rows, "orphan")
     assert res.removed == 0
@@ -81,55 +101,130 @@ defmodule Polianka.Worktrees.PruneTest do
     assert plan =~ "keep\tkept\t"
   end
 
-  test "a merged tree younger than the idle threshold is kept", c do
+  test "a tree younger than the idle threshold is kept", c do
     setup_trees(c)
     res = run(c, apply: false, now: System.system_time(:second))
 
     assert Enum.all?(res.rows, &(&1.verdict == :keep))
-    assert Enum.find(res.rows, &(&1.name == "done")).reason =~ "under 3"
+    assert Enum.find(res.rows, &(&1.name == "done")).reason =~ "under 2"
   end
 
-  test "apply removes the merged, clean, idle trees and their branches, and keeps the rest", c do
+  test "a tree whose owner session cannot be found is kept", c do
+    setup_trees(c)
+    res = run(c, apply: false, now: now_plus(4), session: fn _, _ -> nil end)
+
+    assert Enum.find(res.rows, &(&1.name == "done")).reason =~ "owner session not found"
+  end
+
+  test "a tree a running process works in is kept", c do
+    t = setup_trees(c)
+    # the port belongs to this test process: it closes when the test ends, and `read` exits on the closed stdin
+    port = Port.open({:spawn_executable, System.find_executable("sh")}, [:binary, args: ["-c", "read x"], cd: t.done2])
+    {:os_pid, os_pid} = Port.info(port, :os_pid)
+    Polianka.TestWait.until(fn -> File.read_link("/proc/#{os_pid}/cwd") == {:ok, Trees.real(t.done2)} end)
+
+    res = run(c, apply: false, now: now_plus(4))
+
+    assert Enum.find(res.rows, &(&1.name == "done2")).reason =~ "runs in the tree"
+  end
+
+  test "apply deletes the idle trees in place and keeps their branches", c do
     t = setup_trees(c)
     res = run(c, apply: true, now: now_plus(4))
 
-    refute File.dir?(t.done)
-    refute branch_exists?(c, "polianka/wt/t1/done")
-    refute File.dir?(t.done2)
-    refute branch_exists?(c, "polianka/wt/t1/done2")
     assert res.removed == 2
+    refute File.exists?(t.done)
+    refute File.exists?(t.done2)
+    refute File.dir?(Path.join([c.repo, ".git", "worktrees", "done"]))
+    refute git!(c.repo, ["worktree", "list", "--porcelain"]) =~ "dev/worktrees/done\n"
+    assert branch_exists?(c, "polianka/wt/t1/done")
+    assert branch_exists?(c, "polianka/wt/t1/done2")
+    refute File.exists?(Path.join(c.root, "worktree-prune-trash"))
 
     assert File.dir?(t.dirty) and branch_exists?(c, "polianka/wt/t1/dirty")
     assert File.dir?(t.live) and branch_exists?(c, "polianka/wt/t1/live")
     assert File.dir?(t.wip) and branch_exists?(c, "polianka/wt/t1/wip")
     # a branch with no tree is never a candidate
     assert branch_exists?(c, "polianka/wt/t1/orphan")
-    assert File.read!(res.plan) =~ "removed"
-    assert [_ | _] = Path.wildcard(Path.join([c.root, "worktree-prune-trash", "**", "done"]))
+    assert File.read!(res.plan) =~ "removed, branch kept"
   end
 
-  test "a tree whose move to the trash fails stays in place with its branch", c do
+  test "an ignored file outside the build cache keeps its tree", c do
     t = setup_trees(c)
-    # a file where the trash directory must be makes the move fail before the tree is touched
-    File.write!(Path.join(c.root, "worktree-prune-trash"), "not a directory\n")
+    exclude!(c, ["notes.txt"])
+    File.write!(Path.join(t.done, "notes.txt"), "keep\n")
     res = run(c, apply: true, now: now_plus(4))
 
-    assert res.removed == 0
-    assert File.dir?(t.done) and branch_exists?(c, "polianka/wt/t1/done")
-    assert File.dir?(t.done2) and branch_exists?(c, "polianka/wt/t1/done2")
-    assert Enum.find(res.rows, &(&1.name == "done")).action =~ "trash failed"
+    done = Enum.find(res.rows, &(&1.name == "done"))
+    assert done.verdict == :keep
+    assert done.reason =~ "ignored files outside the build cache: notes.txt"
+    assert File.read!(Path.join(t.done, "notes.txt")) == "keep\n"
+    assert res.removed == 1
+  end
+
+  test "build cache files go with the tree and a symlink's target survives", c do
+    t = setup_trees(c)
+    exclude!(c, ["_build/", "deps"])
+    File.mkdir_p!(Path.join(t.done, "_build"))
+    File.write!(Path.join([t.done, "_build", "x.beam"]), "beam\n")
+    outside = Path.join(c.root, "outside")
+    File.mkdir_p!(outside)
+    File.write!(Path.join(outside, "keep.txt"), "keep\n")
+    File.ln_s!(outside, Path.join(t.done, "deps"))
+    res = run(c, apply: true, now: now_plus(4))
+
+    assert Enum.find(res.rows, &(&1.name == "done")).action == "removed, branch kept"
+    refute File.exists?(t.done)
+    assert File.read!(Path.join(outside, "keep.txt")) == "keep\n"
+  end
+
+  test "a tree that cannot be fully deleted keeps its git link and admin entry", c do
+    t = setup_trees(c)
+    exclude!(c, ["_build/"])
+    locked = Path.join([t.done, "_build", "locked"])
+    File.mkdir_p!(locked)
+    File.write!(Path.join(locked, "x.beam"), "beam\n")
+    File.chmod!(locked, 0o555)
+    on_exit(fn -> File.chmod(locked, 0o755) end)
+    res = run(c, apply: true, now: now_plus(4))
+
+    assert Enum.find(res.rows, &(&1.name == "done")).action =~ "remove failed"
+    assert File.exists?(Path.join(t.done, ".git"))
+    assert File.dir?(Path.join([c.repo, ".git", "worktrees", "done"]))
+    assert git!(c.repo, ["worktree", "list", "--porcelain"]) =~ "dev/worktrees/done"
+    assert branch_exists?(c, "polianka/wt/t1/done")
+    assert res.removed == 1, inspect(Enum.map(res.rows, &{&1.name, &1.verdict, &1.action, &1.reason}))
+  end
+
+  test "a pruned tree comes back on its kept branch, with its committed files", c do
+    t = setup_trees(c)
+    tip = c.repo |> git!(["rev-parse", "polianka/wt/t1/done"]) |> String.trim()
+    res = run(c, apply: true, now: now_plus(4))
+    assert res.removed == 2
+    refute File.dir?(t.done)
+
+    assert {:ok, _} = wt(ctx_for("gone1", "build", c), %{"op" => "create", "name" => "done", "purpose" => "fix"})
+    assert git!(t.done, ["rev-parse", "--abbrev-ref", "HEAD"]) |> String.trim() == "polianka/wt/t1/done"
+    assert File.read!(Path.join(t.done, "x.txt")) == "done\n"
+    assert git!(t.done, ["rev-parse", "HEAD"]) |> String.trim() == tip
+    assert git!(t.done, ["status", "--porcelain"]) == ""
   end
 
   defp facts do
     %{
       prunable: false,
       dir?: true,
+      admin: "/x/.git/worktrees/done",
       clean: true,
-      owner_live: false,
+      busy: [],
+      git_busy: false,
+      ignored: [],
+      owner: "s1",
+      session: %{status: "complete", idle_days: 5.0},
       head: "abc",
       landed: true,
       idle_days: 5.0,
-      min_idle_days: 3
+      min_idle_days: 2
     }
   end
 
@@ -139,20 +234,35 @@ defmodule Polianka.Worktrees.PruneTest do
     dirty = tree!(c, "gone3", "dirty", "z.txt")
     merge!(c, "dirty")
     File.write!(Path.join(dirty, "scratch.txt"), "s\n")
-    live_sid = "live-#{System.unique_integer([:positive])}"
-    live_session!(live_sid)
-    live = tree!(c, live_sid, "live", "l.txt")
+    live = tree!(c, "live-#{System.unique_integer([:positive])}", "live", "l.txt")
     merge!(c, "live")
     done2 = tree!(c, "gone4", "done2", "d2.txt")
     merge!(c, "done2")
     wip = tree!(c, "gone2", "wip", "y.txt")
     git!(c.repo, ["branch", "polianka/wt/t1/orphan", "main"])
+    # every commit above starts a background git ls-files in its tree (Dirty); a prune scan that
+    # runs while one is alive sees a busy tree and keeps it, so wait for the scans to finish first
+    Polianka.TestWait.until(fn -> :sys.get_state(Polianka.Worktrees.Dirty).running == %{} end, 90_000)
     %{done: done, dirty: dirty, live: live, done2: done2, wip: wip}
   end
 
-  defp run(c, opts), do: Prune.run([repos: [c.repo], root: c.root, idle_days: 3] ++ opts)
+  defp run(c, opts) do
+    defaults = [repos: [c.repo], root: c.root, idle_days: 2, session: &fake_session/2]
+    Prune.run(Keyword.merge(defaults, opts))
+  end
 
-  # the clock four days on: every tree's last commit and owner are then past the 3-day threshold
+  # the owner rows the trees were made under: gone* sessions are complete, live-* is still working
+  defp fake_session(_topic, sid) do
+    last = System.system_time(:second) |> DateTime.from_unix!() |> DateTime.to_iso8601()
+
+    cond do
+      String.starts_with?(sid, "live-") -> %{"status" => "working", "last_activity_at" => last}
+      String.starts_with?(sid, "gone") -> %{"status" => "complete", "last_activity_at" => last}
+      true -> nil
+    end
+  end
+
+  # the clock four days on: every tree's last commit and session are then past the 2-day threshold
   defp now_plus(days), do: System.system_time(:second) + days * @day
 
   defp tree!(c, sid, name, file) do
@@ -166,27 +276,16 @@ defmodule Polianka.Worktrees.PruneTest do
 
   defp merge!(c, name), do: git!(c.repo, ["merge", "--ff-only", "polianka/wt/t1/#{name}"])
 
+  # the repo's shared exclude list, so these names count as ignored in every tree
+  defp exclude!(c, names) do
+    File.mkdir_p!(Path.join([c.repo, ".git", "info"]))
+    File.write!(Path.join([c.repo, ".git", "info", "exclude"]), Enum.map_join(names, "", &"#{&1}\n"))
+  end
+
   defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
 
   # creates and commits run git on NFS under 8-BEAM load; keep the 10 s default from replying "still running"
   defp ctx_for(sid, role, c), do: Ctx.build(sid, "t1", c.repo, role, wt_root: c.root, emit: c.emit, budget_ms: 120_000)
-
-  # a session is running while its process is registered in Polianka.Registry;
-  # the process is killed when the test ends so the registration is released
-  defp live_session!(sid) do
-    parent = self()
-
-    pid =
-      spawn(fn ->
-        {:ok, _} = Registry.register(Polianka.Registry, {:session, sid}, nil)
-        send(parent, :registered)
-        Process.sleep(:infinity)
-      end)
-
-    assert_receive :registered
-    on_exit(fn -> Process.exit(pid, :kill) end)
-    sid
-  end
 
   defp branch_exists?(c, branch) do
     Git.test(c.repo, ["rev-parse", "--verify", "-q", "refs/heads/#{branch}"], lock: false) == {:ok, true}

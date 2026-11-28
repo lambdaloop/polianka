@@ -102,6 +102,13 @@ landed, because the merged set was built when the branch sat at main and the che
 both had moved. The merged set now holds `{branch, tip}` pairs and a tree is landed only at a stored tip. Regression:
 `test/worktrees/prune_test.exs` (dry run keeps the committed tree).
 
+Worktree prune, found by its first apply (2026-11-28): `git worktree remove` deletes the git admin entry before the tree,
+so a tree that fails midway loses its `.git` link and part of its files (8 of 8 trees were damaged; restored from the
+branch tips). The prune now deletes in place (entries first, then the tree, then the admin entry) and never runs
+`git worktree remove`, `--force` or a branch delete. A failure keeps the link so the next run retries. Regression:
+`test/worktrees/prune_test.exs` (in-place apply keeps branches, an ignored file keeps its tree, a symlink target survives,
+a read-only subdir keeps the link, recreate reattaches the kept branch).
+
 ## 5. Display-only bugs
 
 The store was right and the page was wrong: lost LiveView patches, `<details>` closing on patch,

@@ -34,16 +34,14 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     repo = Trees.resolve_repo(ctx, a[:cwd])
     path = Path.join(Trees.wt_dir(repo), name)
     branch = Trees.branch_of(ctx, name)
-    # idempotent: a tree left on disk by an earlier create that died before registering
-    # (same path, on this topic's branch for the name) is adopted, not refused
-    adopt = File.exists?(path) and tree_branch(path) == branch
-    create_guard(ctx, name, repo, path, branch, adopt)
+    {adopt, reattach} = existing_state(repo, path, branch)
+    create_guard(ctx, name, repo, path, branch, {adopt, reattach})
     b = a[:base] || default_base(repo)
     base = resolve_base(repo, b)
     base = if adopt, do: Trees.merge_base(repo, path, base), else: base
     based = Changes.based_on_tree(ctx, repo, b)
     File.mkdir_p!(Trees.wt_dir(repo))
-    from_spare = if adopt, do: false, else: create_tree(ctx, repo, path, branch, base)
+    from_spare = if adopt, do: false, else: create_tree(ctx, repo, path, branch, base, reattach)
     created = DateTime.utc_now() |> DateTime.to_iso8601()
 
     w = new_tree(a, name, path, branch, base, purpose, created, repo)
@@ -86,13 +84,22 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     end
   end
 
-  defp create_guard(ctx, name, repo, path, branch, adopt) do
+  # idempotent: a tree left on disk by an earlier create that died before registering (same path, on this
+  # topic's branch for the name) is adopted, not refused. A branch of this name with no tree on disk is kept
+  # work (the prune deleted its tree in place): it is checked out at its tip instead of making a new branch.
+  defp existing_state(repo, path, branch) do
+    adopt = File.exists?(path) and tree_branch(path) == branch
+    reattach = not adopt and not File.exists?(path) and Trees.branch_exists?(repo, branch)
+    {adopt, reattach}
+  end
+
+  defp create_guard(ctx, name, repo, path, branch, {adopt, reattach}) do
     if not adopt and Trees.get(ctx, name),
       do: Util.fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
 
     if File.exists?(path) and not adopt, do: Util.fail("exists", "#{path} already exists on disk")
 
-    if not adopt and Trees.branch_exists?(repo, branch),
+    if not adopt and not reattach and Trees.branch_exists?(repo, branch),
       do:
         Util.fail(
           "branch_exists",
@@ -100,9 +107,9 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
         )
   end
 
-  defp create_tree(ctx, repo, path, branch, base) do
+  defp create_tree(ctx, repo, path, branch, base, reattach) do
     try do
-      add_tree(ctx, repo, path, branch, base)
+      if reattach, do: reattach_tree(repo, path, branch), else: add_tree(ctx, repo, path, branch, base)
     rescue
       e in Fail -> reraise e, __STACKTRACE__
       e -> Util.fail("git_failed", "creating the worktree failed: #{Exception.message(e)}")
@@ -161,6 +168,16 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     e -> {:error, e}
   catch
     _, e -> {:error, e}
+  end
+
+  # checks an existing branch out at its tip in a new tree (no -b: the branch already exists)
+  defp reattach_tree(repo, path, branch) do
+    with {:ok, _} <- Git.run(repo, ["worktree", "add", "-q", "--no-checkout", path, branch], timeout: @git_ms),
+         {:ok, _} <- Git.run(path, @parallel ++ ["checkout", "-q", "-f"], timeout: @git_ms) do
+      false
+    else
+      {:error, e} -> Util.fail("git_failed", "reattaching branch #{branch} failed: #{Util.detail(e)}")
+    end
   end
 
   defp git_add(repo, path, branch, base) do

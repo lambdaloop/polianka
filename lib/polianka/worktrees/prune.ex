@@ -1,18 +1,23 @@
 defmodule Polianka.Worktrees.Prune do
   @moduledoc """
-  The periodic prune of stale polianka worktrees, and the dry run the manager lists (hub_worktree prune).
+  The periodic prune of idle polianka worktrees, and the dry run the manager lists (hub_worktree prune).
 
   A candidate is a `polianka/wt/` tree under its repo's `dev/worktrees`. It is pruned only when every check passes:
-  it is not prunable, its directory exists, its working tree is clean (no modified or untracked files), no live
-  session owns it, its branch is merged into main and points at its HEAD, and its last commit or its owner's
-  creation is at least `worktree_prune_idle_days` old. Anything that cannot be read is kept. Each run writes a plan
-  file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason.
+  its directory exists and its working tree is clean (no modified or untracked files); no process runs in it and
+  no git operation, lock or build seeding is in progress; its owner session, if it has one, is `complete` or `idle`
+  and was last active `worktree_prune_idle_days` ago (default 2); its branch is merged into main and points at
+  its HEAD; and its last commit is that old too. A tree with no owner session is judged by its commit only.
+  Anything that cannot be read is kept.
 
-  Apply (config `worktree_prune_apply`, default off) reads each tree again just before it removes it: the tree is
-  renamed into `var/worktree-prune-trash/<stamp>/`, `git worktree prune` drops its admin entry, and `git branch -d`
-  deletes its branch (git refuses an unmerged branch). The trash copy is kept, so the tree (including ignored files)
-  can be moved back. A failed rename leaves the tree in place. The periodic run follows the config: a dry run unless apply is on. Trees outside dev/worktrees, the legacy var/worktrees layout and
-  strays are never candidates.
+  Apply (config `worktree_prune_apply`, default off) reads each tree again just before it deletes it, then deletes
+  it in place: every file except its `.git` link first, then the link, the directory and the git admin entry
+  (`<repo>/.git/worktrees/<name>`). It never uses `git worktree remove` or `--force`, and it never deletes a branch.
+  A tree that cannot be fully deleted keeps its link, so git still lists it and the next run retries it. Only a
+  clean tree with no ignored file outside the build cache is deleted, so its branch holds all its work. Recreate:
+  `hub_worktree create` with the same name reattaches the kept branch at its tip.
+
+  Each run writes a plan file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason.
+  Trees outside dev/worktrees, the legacy var/worktrees layout and strays are never candidates.
   """
   use GenServer
   require Logger
@@ -24,6 +29,9 @@ defmodule Polianka.Worktrees.Prune do
   @vsn 1
   @first_ms 600_000
   @header "verdict\taction\trepo\tname\tbranch\tpath\thead\towner\tidle_days\treason"
+  @session_done ~w(complete idle)
+  # ignored top-level entries rebuilt on demand; any other ignored file keeps its tree
+  @build_cache ~w(_build deps node_modules .pixi .elixir_ls cover tmp)
 
   # ------------------------------------------------------------------ server
 
@@ -72,19 +80,54 @@ defmodule Polianka.Worktrees.Prune do
   unreadable keeps the tree.
   """
   def decide(f) do
-    cond do
-      f.prunable -> {:keep, "git lists it prunable"}
-      not f.dir? -> {:keep, "directory missing"}
-      f.clean == nil -> {:keep, "git status failed"}
-      f.clean == false -> {:keep, "uncommitted or untracked files"}
-      f.owner_live -> {:keep, "owned by a live session"}
-      f.head == nil -> {:keep, "HEAD unreadable"}
-      not f.landed -> {:keep, "not merged into main"}
-      f.idle_days == nil -> {:keep, "no commit or owner time"}
-      f.idle_days < f.min_idle_days -> {:keep, "idle #{days(f.idle_days)} days, under #{f.min_idle_days}"}
-      true -> {:prune, "merged, clean, idle #{days(f.idle_days)} days"}
+    case tree_reason(f) || session_reason(f) || commit_reason(f) do
+      nil -> {:prune, "merged, clean, idle #{days(f.idle_days)} days"}
+      reason -> {:keep, reason}
     end
   end
+
+  # the tree itself: git state, ignored files and running processes
+  defp tree_reason(f) do
+    cond do
+      f.prunable -> "git lists it prunable"
+      not f.dir? -> "directory missing"
+      f.admin == nil -> "no git admin entry"
+      f.clean == nil -> "git status failed"
+      f.clean == false -> "uncommitted or untracked files"
+      f.ignored == nil -> "cannot list ignored files"
+      unsafe_ignored(f) != [] -> "ignored files outside the build cache: #{Enum.join(unsafe_ignored(f), ", ")}"
+      f.busy == nil -> "cannot list processes"
+      f.busy != [] -> "process #{hd(f.busy)} runs in the tree"
+      f.git_busy -> "git operation, lock or build seeding in progress"
+      true -> nil
+    end
+  end
+
+  # the owner session: a running or waiting session keeps the tree, an idle or complete one does not
+  defp session_reason(f) do
+    cond do
+      f.session == :missing -> "owner session not found"
+      session_active?(f.session) -> "owner session is #{f.session.status || "unknown"}"
+      is_map(f.session) and f.session.idle_days == nil -> "owner session has no activity time"
+      true -> nil
+    end
+  end
+
+  # the commit: HEAD must be merged into main and idle for the threshold
+  defp commit_reason(f) do
+    cond do
+      f.head == nil -> "HEAD unreadable"
+      not f.landed -> "not merged into main"
+      f.idle_days == nil -> "no commit or session time"
+      f.idle_days < f.min_idle_days -> "idle #{days(f.idle_days)} days, under #{f.min_idle_days}"
+      true -> nil
+    end
+  end
+
+  defp session_active?(%{status: s}), do: s not in @session_done
+  defp session_active?(_), do: false
+
+  defp unsafe_ignored(%{ignored: ignored}) when is_list(ignored), do: ignored -- @build_cache
 
   defp days(d), do: Float.round(d * 1.0, 1)
 
@@ -92,42 +135,49 @@ defmodule Polianka.Worktrees.Prune do
 
   @doc """
   One pass over the repos. Returns `%{rows, plan, removed}`: `rows` has one map per candidate (verdict, action,
-  reason, facts), `plan` is the TSV file written and `removed` the trees removed (0 in a dry run).
+  reason, facts), `plan` is the TSV file written and `removed` the trees deleted (0 in a dry run).
 
-  Options: `repos` (required), `apply` (default false), `idle_days` (default config, 3), `root` (the var dir,
-  default ./var), `now` (unix seconds, for tests).
+  Options: `repos` (required), `apply` (default false), `idle_days` (default config, 2), `root` (the var dir,
+  default ./var), `now` (unix seconds, for tests), `session` (`fn topic, sid -> row | nil end`, for tests; the
+  default reads the topic's session rows).
   """
   def run(opts) do
     repos = opts |> Keyword.fetch!(:repos) |> Enum.uniq()
-    apply? = opts[:apply] == true
-    min_idle = opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 3
     now = opts[:now] || System.system_time(:second)
+    root = opts[:root] || Path.expand("var")
 
-    trash = Path.join([opts[:root] || Path.expand("var"), "worktree-prune-trash", Integer.to_string(now)])
-    rows = Enum.flat_map(repos, &run_repo(&1, apply?, now, min_idle, trash))
+    cx = %{
+      apply: opts[:apply] == true,
+      now: now,
+      min_idle: opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 2,
+      procs: process_cwds(),
+      session: opts[:session] || (&session_row/2)
+    }
+
+    rows = Enum.flat_map(repos, &run_repo(&1, cx))
 
     changed_repos = for r <- rows, changed?(r.action), uniq: true, do: r.repo
     Enum.each(changed_repos, &Polianka.Worktrees.refresh_trees/1)
-    plan = write_plan(rows, opts[:root])
+    plan = write_plan(rows, root)
     %{rows: rows, plan: plan, removed: Enum.count(rows, &String.starts_with?(&1.action, "removed"))}
   end
 
   # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped
-  defp run_repo(repo, apply?, now, min_idle, trash) do
-    if apply? and Trees.rebuild(repo) == :error do
+  defp run_repo(repo, cx) do
+    if cx.apply and Trees.rebuild(repo) == :error do
       []
     else
       for {snap, t} <- candidates(repo) do
-        row = assess(repo, snap, t, now, min_idle)
+        row = assess(repo, snap, t, cx)
 
-        if apply? and row.verdict == :prune,
-          do: %{row | action: remove(repo, t, row, now, min_idle, trash)},
+        if cx.apply and row.verdict == :prune,
+          do: %{row | action: remove(repo, t, row, cx)},
           else: row
       end
     end
   end
 
-  defp changed?(action), do: String.starts_with?(action, "removed") or String.starts_with?(action, "moved")
+  defp changed?(action), do: String.starts_with?(action, "removed") or String.starts_with?(action, "remove failed")
 
   # the polianka/wt trees under the repo's dev/worktrees, with the snapshot they were read from
   defp candidates(repo) do
@@ -140,8 +190,8 @@ defmodule Polianka.Worktrees.Prune do
         do: {snap, t}
   end
 
-  defp assess(repo, snap, t, now, min_idle) do
-    f = facts(snap, t, now, min_idle)
+  defp assess(repo, snap, t, cx) do
+    f = facts(repo, snap, t, cx)
     {verdict, reason} = decide(f)
 
     %{
@@ -159,73 +209,171 @@ defmodule Polianka.Worktrees.Prune do
     }
   end
 
-  defp facts(snap, t, now, min_idle) do
+  defp facts(repo, snap, t, cx) do
+    real = Trees.real(t.path)
     dir? = File.dir?(t.path)
-    owner = Map.get(snap.owners, Trees.real(t.path)) || %{}
+    owner = Map.get(snap.owners, real) || %{}
     head = if dir?, do: head_of(t.path)
-    commit_at = if head, do: commit_time(t.path)
-    owner_at = parse_time(owner["created"])
-
-    idle_days =
-      case Enum.reject([commit_at, owner_at], &is_nil/1) do
-        [] -> nil
-        times -> (now - Enum.max(times)) / 86_400
-      end
+    admin = if dir?, do: admin_dir(repo, t.path)
+    ignored = if dir?, do: ignored_names(t.path)
+    session = session_facts(cx, owner)
+    commit_idle = if head, do: idle_of(commit_time(t.path), cx.now)
+    idle_days = min_days([commit_idle | session_idle(session)])
 
     %{
       prunable: t.prunable == true,
       dir?: dir?,
+      admin: admin,
       clean: if(dir?, do: clean?(t.path)),
+      ignored: ignored,
+      busy: if(dir?, do: busy_in(cx.procs, real)),
+      git_busy: dir? and git_busy?(t.path, admin),
       owner: owner["session"],
-      owner_live: live?(owner["session"]),
+      session: session,
       head: head,
       landed: head != nil and MapSet.member?(snap.merged, {t.branch, head}),
       idle_days: idle_days,
-      min_idle_days: min_idle
+      min_idle_days: cx.min_idle
     }
   end
 
-  # re-read the tree and remove it when it still qualifies and its HEAD is the one that was judged.
-  # `git worktree remove` is not used: observed in the apply run, git deleted the admin entry first and
-  # stopped partway through the files, leaving 8 trees damaged. Instead the tree is renamed into the trash
-  # (one rename), its dangling admin entry is pruned, and the branch is deleted only if merged. The trash
-  # copy is kept, never deleted here.
-  defp remove(repo, t, row, now, min_idle, trash) do
-    again = assess(repo, Trees.snapshot(repo), t, now, min_idle)
+  # the owner's session row: its status and how long ago it was last active; :missing when the row is unknown
+  defp session_facts(cx, owner) do
+    case owner["session"] do
+      sid when sid in [nil, ""] ->
+        nil
+
+      sid ->
+        case cx.session.(owner["topic"], sid) do
+          %{} = row ->
+            %{status: row["status"], idle_days: idle_of(parse_time(row["last_activity_at"]), cx.now)}
+
+          _ ->
+            :missing
+        end
+    end
+  end
+
+  defp session_idle(%{idle_days: d}), do: [d]
+  defp session_idle(_), do: []
+
+  # the smallest idle time is the newest activity: a tree counts as idle only when that activity is old
+  defp min_days(times) do
+    case Enum.reject(times, &is_nil/1) do
+      [] -> nil
+      known -> Enum.min(known)
+    end
+  end
+
+  defp idle_of(nil, _now), do: nil
+  defp idle_of(unix, now), do: (now - unix) / 86_400
+
+  # the git admin dir a tree points to (`gitdir:` in its .git file), only when it is this repo's worktrees entry
+  defp admin_dir(repo, path) do
+    with {:ok, body} <- File.read(Path.join(path, ".git")),
+         "gitdir: " <> rest <- String.trim(body) do
+      admin = Trees.real(String.trim(rest))
+      if String.starts_with?(admin, Trees.real(repo) <> "/.git/worktrees/"), do: admin
+    else
+      _ -> nil
+    end
+  end
+
+  # a process whose working directory is in the tree (Linux /proc); nil when /proc cannot be listed
+  defp process_cwds do
+    case File.ls("/proc") do
+      {:ok, entries} ->
+        for e <- entries, e =~ ~r/^\d+$/, {:ok, cwd} <- [File.read_link("/proc/#{e}/cwd")], do: {e, cwd}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp busy_in(nil, _real), do: nil
+
+  defp busy_in(procs, real) do
+    for {pid, cwd} <- procs, cwd == real or String.starts_with?(cwd, real <> "/"), do: pid
+  end
+
+  defp git_busy?(path, admin) do
+    File.exists?(Path.join([path, "_build", ".polianka-seeding"])) or
+      (admin != nil and Enum.any?(["index.lock", "locked"], &File.exists?(Path.join(admin, &1))))
+  end
+
+  # re-read the tree and delete it when it still qualifies and its HEAD is the one that was judged
+  defp remove(repo, t, row, cx) do
+    again = assess(repo, Trees.snapshot(repo), t, cx)
 
     if again.verdict != :prune or again.head != row.head do
       "skipped, changed since the check: #{again.reason}"
     else
-      dest = Path.join([trash, Path.basename(repo), Path.basename(t.path)])
-
-      case move_to_trash(t.path, dest) do
-        :ok -> finish_removal(repo, t, dest)
-        {:error, reason} -> "trash failed: #{inspect(reason)}, tree left in place"
-      end
+      delete_in_place(t.path, again.facts.admin)
     end
   end
 
-  defp move_to_trash(path, dest) do
-    with :ok <- File.mkdir_p(Path.dirname(dest)), do: Raw.rename(:quarantine, path, dest)
+  # `git worktree remove` deletes the admin entry before the files, so a failure partway leaves a tree with no git
+  # link. This deletes in place and keeps the tree linked to git until the end: every entry but the .git link first
+  # (a symlink is removed as a link, its target is never touched), then the link, the directory and last the admin
+  # entry. A failure stops at once; the link and admin entry left behind keep git listing the tree for the next run.
+  defp delete_in_place(path, admin) do
+    with :ok <- clear(path),
+         :ok <- File.rm(Path.join(path, ".git")),
+         :ok <- File.rmdir(path),
+         {:ok, _} <- File.rm_rf(admin) do
+      "removed, branch kept"
+    else
+      {:error, reason, file} -> "remove failed: #{inspect(reason)} at #{file}, tree partly deleted, branch kept"
+      {:error, reason} -> "remove failed: #{inspect(reason)}, tree partly deleted, branch kept"
+    end
   end
 
-  defp finish_removal(repo, t, dest) do
-    case Git.run(repo, ["worktree", "prune"], timeout: 120_000) do
+  # every entry of the tree except its .git link, deleted as far as it goes; stops at the first failure
+  defp clear(path) do
+    with {:ok, names} <- File.ls(path) do
+      Enum.reduce_while(names -- [".git"], :ok, fn name, :ok ->
+        case clear_entry(Path.join(path, name)) do
+          :ok -> {:cont, :ok}
+          {:error, _, _} = err -> {:halt, err}
+        end
+      end)
+    end
+  end
+
+  defp clear_entry(entry) do
+    case File.lstat(entry) do
+      {:ok, %{type: :directory}} ->
+        case File.rm_rf(entry) do
+          {:ok, _} -> :ok
+          {:error, reason, file} -> {:error, reason, file}
+        end
+
       {:ok, _} ->
-        branch_note =
-          case Git.run(repo, ["branch", "-d", t.branch]) do
-            {:ok, _} -> nil
-            _ -> ", branch kept"
-          end
+        case File.rm(entry) do
+          :ok -> :ok
+          {:error, reason} -> {:error, reason, entry}
+        end
 
-        "removed, copy kept in #{dest}#{branch_note}"
-
-      {:error, e} ->
-        "moved to trash, worktree prune failed: #{inspect(e)}"
+      {:error, reason} ->
+        {:error, reason, entry}
     end
   end
 
   # ------------------------------------------------------------------ git reads
+
+  # top-level names of the ignored files and directories in the tree; nil when git cannot list them
+  defp ignored_names(path) do
+    case Git.run(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], timeout: 60_000) do
+      {:ok, out} ->
+        out
+        |> String.split("\n", trim: true)
+        |> Enum.map(&(&1 |> String.trim_trailing("/") |> String.split("/") |> hd()))
+        |> Enum.uniq()
+
+      _ ->
+        nil
+    end
+  end
 
   defp head_of(path) do
     case Git.rev(path, "HEAD", timeout: 30_000) do
@@ -269,8 +417,19 @@ defmodule Polianka.Worktrees.Prune do
     end
   end
 
-  defp live?(nil), do: false
-  defp live?(sid), do: Registry.lookup(Polianka.Registry, {:session, sid}) != []
+  # the session row of an owner in its topic's session table (nil when the topic or the row is not loaded)
+  defp session_row(topic, sid) when is_binary(topic) do
+    case Polianka.Topic.slim_rows(topic, "sessions", 5_000) do
+      {:ok, rows} -> Enum.find(rows, &(&1["id"] == sid))
+      _ -> nil
+    end
+  catch
+    kind, reason ->
+      Logger.warning("worktree prune: session row of #{sid} unreadable: #{kind} #{inspect(reason, limit: 4)}")
+      nil
+  end
+
+  defp session_row(_topic, _sid), do: nil
 
   # ------------------------------------------------------------------ plan file
 
