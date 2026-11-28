@@ -411,6 +411,8 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     assert r["ok"], inspect(r)
     mk.("ask_b", ["/w/src/x.txt"])
     refute call(h, 4, "hub_approve", %{"ask" => "ask_b", "option" => "approve"}, @root)["ok"]
+    mk.("ask_d", ["/w/out/../src/x.txt"])
+    refute call(h, 7, "hub_approve", %{"ask" => "ask_d", "option" => "approve"}, @root)["ok"]
     mk.("ask_c", ["(unknown)"])
     refute call(h, 5, "hub_approve", %{"ask" => "ask_c", "option" => "approve"}, @root)["ok"]
     inject(h, "sandbox.changed", %{"node" => kid, "state" => "on"}, kid)
