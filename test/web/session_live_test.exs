@@ -1224,7 +1224,15 @@ defmodule PoliankaWeb.SessionLiveTest do
 
       # the stored row has a clock a minute behind and no command id, so it does not take the bubble on its own
       ts = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.to_iso8601()
-      row = %{entry_id: "u:late-1", kind: "user", role: "user", ts: ts, body: %{"text" => "late read", "src" => "native", "actor" => "lili"}}
+
+      row = %{
+        entry_id: "u:late-1",
+        kind: "user",
+        role: "user",
+        ts: ts,
+        body: %{"text" => "late read", "src" => "native", "actor" => "lili"}
+      }
+
       :persistent_term.put({StubRead, :extra}, [row])
       push_events(lv, [%{node: "n1", kind: "entry"}])
       assert has_element?(lv, "#e-pend-k-late.pend"), "precondition: the row alone should not take the bubble"
