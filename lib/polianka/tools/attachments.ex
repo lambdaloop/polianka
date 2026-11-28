@@ -49,7 +49,12 @@ defmodule Polianka.Tools.Attachments do
 
   # test seam: ms an attachment read stalls for (a slow disk); unset in production
   defp test_stall do
-    if ms = Polianka.Config.get(:test_tool_prep_delay_ms), do: Process.sleep(ms)
+    if ms = Polianka.Config.get(:test_tool_prep_delay_ms) do
+      receive do
+      after
+        ms -> :ok
+      end
+    end
   end
 
   defp one(ctx, p) when is_binary(p), do: one(ctx, %{"path" => p})
