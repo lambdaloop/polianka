@@ -1,5 +1,7 @@
 # Approvals without the guard
 
+> What waits for Lili's tap now that the tool-call guard is gone, and what stays quiet. Budget: 1100 tokens.
+
 The tool-call guard is gone (Lili, 05:37). The kernel enforces access, and the
 irreversible actions still wait for Lili's tap.
 

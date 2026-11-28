@@ -1,5 +1,7 @@
 # Access v2: bounds once per topic, one record, no expiry
 
+> Access v2: the seven rules, bounds, the one access record, grants. Budget: 1400 tokens.
+
 Design: access-redesign (revised), built by access-v2. The rule: granted access is the only rule,
 no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
 

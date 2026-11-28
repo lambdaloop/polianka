@@ -1,10 +1,12 @@
 # Testing
 
+> Running the suite, partitioning, flakes, async rules, and the gates to run before landing. Budget: 2200 tokens.
+
 ## Run
 
 | What | Command |
 | --- | --- |
-| Full suite, default (8 BEAMs with files balanced by measured time, about 75 to 100 s wall) | `MIX_ENV=test mix test` |
+| Full suite, default (8 BEAMs with files balanced by measured time, 1840 tests in about 265 s wall at 78c4a34; it moves with machine load) | `MIX_ENV=test mix test` |
 | One BEAM, serial in one process | `POLIANKA_TEST_BEAMS=1 MIX_ENV=test mix test` |
 | One file (a file or directory argument runs one BEAM) | `MIX_ENV=test mix test test/pi/switch_test.exs` |
 | Full run (also `:slow` and `:bench`) | `MIX_ENV=test mix test --include slow --include bench` |
@@ -59,3 +61,17 @@ Each automatic exclusion prints a `NOTE:` line at the start of the run.
 - `Daemon.child_procs/1` reads `/proc/<pid>/environ`, which is empty between fork and exec of a test `sleep` child; `test/jcode/sandbox_keep_test.exs` waits until the expected process shows up.
 - A checkout on a network mount (NFS) made every fsync under `tmp/` cost ~13 ms (16x local disk) and stall for seconds under load: the event store reported "wedged", broker `GenServer.call`s timed out at 5 s and surfaced as "broker not running on this edge". `test/test_helper.exs` now makes `tmp` a symlink to a per-checkout directory under the system temp dir, so `@tag :tmp_dir` tests write to local disk. Code that compares paths must expect the resolved one (the broker resolves symlinks; see `work/1` in `test/broker/broker_test.exs`).
 - `capture_log` sees every process's log, including a leftover runtime from an earlier test; assert on this test's own topic or id, not on a bare phrase (`test/edge/watch_restore_retry_test.exs`).
+
+## Gates (what to run before landing)
+
+| Gate | Command | Catches |
+| --- | --- | --- |
+| Lint | `mix lint` | format, credo diff, file size, boundaries, comments, conflict markers, config docs (`docs/lint.md`) |
+| Safety | `MIX_ENV=test mix safety` | state shapes, advertised tools, route smoke, replay parity, delivery contracts, release runtime deps, upgrade and latency tests |
+| Land check | `scripts/land_check.sh` | `mix lint` plus the partitioned suite |
+| Full CI | `scripts/ci.sh` | compile with warnings as errors, xref, sobelow, lint, safety, harness contracts (with `JCODE_BIN`), fault injection (`test/fault`), suite |
+| Hot load | `scripts/hot_upgrade_check.sh PREV_REF` | state shapes that a hot load from `PREV_REF` would break |
+
+Pick by change: docs only, none; one module, its test file plus `mix lint`; process state, delivery or
+supervision, `mix safety` too; anything that ships, `scripts/land_check.sh`. `docs/adding-features.md`
+lists which test kind covers which change.

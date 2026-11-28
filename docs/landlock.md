@@ -1,5 +1,7 @@
 # polianka-exec: kernel-enforced file and network access (Landlock)
 
+> Landlock sandbox: `polianka-exec`, rights per path, how writes are enforced. Budget: 2400 tokens.
+
 `priv/bin/polianka-exec` replaces the tool-call guard. It builds a Landlock
 ruleset, sets `PR_SET_NO_NEW_PRIVS`, calls `landlock_restrict_self`, and then
 `execvp`s the command. The command and all of its children inherit the domain

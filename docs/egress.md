@@ -1,5 +1,7 @@
 # Session network egress
 
+> Session network egress: netns without network, the egress proxy and its allowlist. Budget: 1300 tokens.
+
 Sessions without network access run the whole jcode session (daemon + tools) in
 `bwrap --unshare-net`: an empty netns with only loopback. The only way out is
 `Polianka.Egress`, an HTTP proxy on a Unix socket in the session run dir

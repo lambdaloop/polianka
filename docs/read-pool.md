@@ -1,5 +1,7 @@
 # Event store read pool and snapshots
 
+> Event store read pool and snapshots: why and how core.db reads avoid the writer. Budget: 1300 tokens.
+
 ## Problem
 
 core.db was opened with `locking_mode=EXCLUSIVE` + WAL. On NFS that was the only

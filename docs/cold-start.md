@@ -1,5 +1,7 @@
 # Cold start (p10cs)
 
+> Cold start timings by phase on a seed database, and what was made lazy. Budget: 700 tokens.
+
 Measured with `test/boot/cold_start.exs` on a copy of `var/l1a_import/core.db` (seed):
 12 topics, 119,570 events. Times are ms from app start. `CS_LOAD=n` runs n concurrent
 full-scan readers that compete with boot, which stands in for the contended live store.

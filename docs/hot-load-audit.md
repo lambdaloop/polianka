@@ -1,5 +1,7 @@
 # Hot-load audit (R6)
 
+> Per-module hot-load verdicts (closures, state shapes) behind the hot-reload gate. Budget: 3300 tokens.
+
 A hot load must never break a running process. Two failure modes were audited for every
 long-lived process (GenServer / gen_statem) in `lib/`:
 
