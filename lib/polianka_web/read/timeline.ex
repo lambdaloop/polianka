@@ -150,6 +150,14 @@ defmodule PoliankaWeb.Read.Timeline do
     end
   end
 
+  # the answer under `qid`, whether the map is keyed by strings or atoms (never creates an atom)
+  defp answer_for(answers, qid) do
+    case Map.fetch(answers, qid) do
+      {:ok, v} when v not in [nil, false] -> v
+      _ -> Enum.find_value(answers, %{}, fn {k, v} -> if to_string(k) == qid and v, do: v end)
+    end
+  end
+
   defp set_lines(a, answers) do
     qs =
       case decode_answer(g(a, :questions)) do
@@ -161,7 +169,7 @@ defmodule PoliankaWeb.Read.Timeline do
 
     Enum.map(qs, fn q ->
       qid = to_string(g(q, :id))
-      s = Map.get(answers, qid) || Map.get(answers, String.to_atom(qid)) || %{}
+      s = answer_for(answers, qid)
 
       os =
         case g(q, :options) do

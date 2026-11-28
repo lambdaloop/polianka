@@ -149,7 +149,7 @@ defmodule Polianka.Session.Server.Fanout do
         SessionStatus.compute(rec, %{"active" => true, "detail" => "thinking"})
 
       kind == "tool_call" and ev["name"] in @ask_tools ->
-        q = get_in(ev, ["input", "question"]) || get_in(ev, ["input", "title"]) || "a question"
+        q = Enum.find([get_in(ev, ["input", "question"]), get_in(ev, ["input", "title"])], "a question", &is_binary/1)
         SessionStatus.compute(rec, %{"blocking_asks" => [%{"takeaway" => trunc_line(q, 100)}]})
 
       kind == "tool_start" and is_binary(ev["name"]) ->

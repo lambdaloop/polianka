@@ -17,6 +17,15 @@ defmodule Polianka.Session.StatusEmitTest do
                "input" => %{"question" => "which one?"}
              })
 
+    # a question that is not text does not crash the session
+    assert {"waiting_ask", "waiting for Lili: a question"} =
+             Server.status_for(d(), %{
+               "ev" => "tool_call",
+               "name" => "polianka_ask",
+               "call_id" => "c",
+               "input" => %{"question" => %{"x" => 1}}
+             })
+
     assert Server.status_for(d(), %{"ev" => "turn_done", "turn" => %{"last_text" => "built it\nmore"}}) ==
              {"idle", "done: built it"}
 
