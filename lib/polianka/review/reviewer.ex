@@ -106,7 +106,7 @@ defmodule Polianka.Review.Reviewer do
   def valid?(rep, result),
     do:
       is_map(rep) and rep["result"] == result and rep["verdict"] in @verdicts and is_list(rep["items"]) and
-        is_binary(rep["summary"])
+        Enum.all?(rep["items"], &is_map/1) and is_binary(rep["summary"])
 
   @doc """
   The reviewer session settled. `info` = %{"result", "req", "attempts"}; `rec` = reviewer session
@@ -169,7 +169,7 @@ defmodule Polianka.Review.Reviewer do
   defp report_markdown(rec, rep, res) do
     Enum.join(
       [
-        "**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{rep["reproduced"] || "?"})",
+        "**Review of #{res}: #{rep["verdict"]}** (#{rec["model"]} #{rec["thinking"]}; reproduced: #{text(rep["reproduced"]) || "?"})",
         "",
         rep["summary"],
         ""
@@ -177,15 +177,20 @@ defmodule Polianka.Review.Reviewer do
         Enum.map(rep["items"], fn it ->
           ev =
             case it["evidence"] do
-              [_ | _] = e -> " (#{Enum.join(e, ", ")})"
+              [_ | _] = e -> " (#{Enum.map_join(e, ", ", &text/1)})"
               _ -> ""
             end
 
-          "- [#{it["severity"]}] #{it["claim_part"]}: #{it["finding"]}#{ev}"
+          "- [#{text(it["severity"])}] #{text(it["claim_part"])}: #{text(it["finding"])}#{ev}"
         end),
       "\n"
     )
   end
+
+  # report.json is written by an agent: any field may hold any JSON shape
+  defp text(v) when is_binary(v) or is_nil(v), do: v
+  defp text(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
+  defp text(v), do: inspect(v)
 
   @doc "Apply a review to a result map (reviews appended; `review` kept when Lili already reviewed)."
   def apply_review(r, review) do
