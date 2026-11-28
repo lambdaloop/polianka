@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{AccessRequests, Lookup, SpecDelegation}
+  alias Polianka.Tools.Hub.{AccessRequests, Lookup, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -730,7 +730,7 @@ defmodule Polianka.Tools.Hub.Delegation do
       dests == [] ->
         refuse("no destination host or remote on the card")
 
-      (bad = Enum.reject(dests, &String.contains?(task, &1))) != [] ->
+      (bad = Enum.reject(dests, &NamedHost.named?(task, &1))) != [] ->
         refuse("#{Enum.join(bad, ", ")} is not a host this session already used or its task names")
 
       true ->
@@ -784,7 +784,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
     bad =
       Enum.filter(targets, fn t ->
-        if scoped and scoped_ok?(t, s, root),
+        if scoped and not Polianka.PathSafe.dotdot?(t) and scoped_ok?(t, s, root),
           do: false,
           else:
             not String.starts_with?(t, "/") or Polianka.PathSafe.dotdot?(t) or t == "/" or
