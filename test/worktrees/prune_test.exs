@@ -105,6 +105,19 @@ defmodule Polianka.Worktrees.PruneTest do
     # a branch with no tree is never a candidate
     assert branch_exists?(c, "polianka/wt/t1/orphan")
     assert File.read!(res.plan) =~ "removed"
+    assert Path.wildcard(Path.join([c.root, "worktree-prune-trash", "**", "done"])) == []
+  end
+
+  test "a tree whose move to the trash fails stays in place with its branch", c do
+    t = setup_trees(c)
+    # a file where the trash directory must be makes the move fail before the tree is touched
+    File.write!(Path.join(c.root, "worktree-prune-trash"), "not a directory\n")
+    res = run(c, apply: true, now: now_plus(4))
+
+    assert res.removed == 0
+    assert File.dir?(t.done) and branch_exists?(c, "polianka/wt/t1/done")
+    assert File.dir?(t.done2) and branch_exists?(c, "polianka/wt/t1/done2")
+    assert Enum.find(res.rows, &(&1.name == "done")).action =~ "trash failed"
   end
 
   defp facts do

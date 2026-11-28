@@ -8,8 +8,10 @@ defmodule Polianka.Worktrees.Prune do
   creation is at least `worktree_prune_idle_days` old. Anything that cannot be read is kept. Each run writes a plan
   file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason.
 
-  Apply (config `worktree_prune_apply`, default off) reads each tree again just before it removes it, then runs
-  `git worktree remove` without --force and `git branch -d` (git refuses an unmerged branch). The periodic run
+  Apply (config `worktree_prune_apply`, default off) reads each tree again just before it removes it: the tree is
+  renamed into `var/worktree-prune-trash/<stamp>/`, `git worktree prune` drops its admin entry, `git branch -d`
+  deletes its branch (git refuses an unmerged branch), and the trash copy is deleted. A failed rename leaves the
+  tree in place. The periodic run
   follows the config: a dry run unless apply is on. Trees outside dev/worktrees, the legacy var/worktrees layout and
   strays are never candidates.
   """
@@ -102,25 +104,31 @@ defmodule Polianka.Worktrees.Prune do
     min_idle = opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 3
     now = opts[:now] || System.system_time(:second)
 
-    rows = Enum.flat_map(repos, &run_repo(&1, apply?, now, min_idle))
+    trash = Path.join([opts[:root] || Path.expand("var"), "worktree-prune-trash", Integer.to_string(now)])
+    rows = Enum.flat_map(repos, &run_repo(&1, apply?, now, min_idle, trash))
 
-    removed_repos = for r <- rows, r.action == "removed", uniq: true, do: r.repo
-    Enum.each(removed_repos, &Polianka.Worktrees.refresh_trees/1)
+    changed_repos = for r <- rows, changed?(r.action), uniq: true, do: r.repo
+    Enum.each(changed_repos, &Polianka.Worktrees.refresh_trees/1)
     plan = write_plan(rows, opts[:root])
-    %{rows: rows, plan: plan, removed: Enum.count(rows, &(&1.action == "removed"))}
+    %{rows: rows, plan: plan, removed: Enum.count(rows, &String.starts_with?(&1.action, "removed"))}
   end
 
   # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped
-  defp run_repo(repo, apply?, now, min_idle) do
+  defp run_repo(repo, apply?, now, min_idle, trash) do
     if apply? and Trees.rebuild(repo) == :error do
       []
     else
       for {snap, t} <- candidates(repo) do
         row = assess(repo, snap, t, now, min_idle)
-        if apply? and row.verdict == :prune, do: %{row | action: remove(repo, t, row, now, min_idle)}, else: row
+
+        if apply? and row.verdict == :prune,
+          do: %{row | action: remove(repo, t, row, now, min_idle, trash)},
+          else: row
       end
     end
   end
+
+  defp changed?(action), do: String.starts_with?(action, "removed") or String.starts_with?(action, "moved")
 
   # the polianka/wt trees under the repo's dev/worktrees, with the snapshot they were read from
   defp candidates(repo) do
@@ -178,23 +186,46 @@ defmodule Polianka.Worktrees.Prune do
     }
   end
 
-  # re-read the tree and remove it when it still qualifies and its HEAD is the one that was judged
-  defp remove(repo, t, row, now, min_idle) do
+  # re-read the tree and remove it when it still qualifies and its HEAD is the one that was judged.
+  # `git worktree remove` is not used: observed in the apply run, git deleted the admin entry first and
+  # stopped partway through the files, leaving 8 trees damaged. Instead the tree is renamed into the trash
+  # (one rename), its dangling admin entry is pruned, the branch is deleted only if merged, and the
+  # trash copy is deleted last.
+  defp remove(repo, t, row, now, min_idle, trash) do
     again = assess(repo, Trees.snapshot(repo), t, now, min_idle)
 
     if again.verdict != :prune or again.head != row.head do
       "skipped, changed since the check: #{again.reason}"
     else
-      case Git.run(repo, ["worktree", "remove", t.path], timeout: 120_000) do
-        {:ok, _} ->
+      dest = Path.join([trash, Path.basename(repo), Path.basename(t.path)])
+
+      case move_to_trash(t.path, dest) do
+        :ok -> finish_removal(repo, t, dest)
+        {:error, reason} -> "trash failed: #{inspect(reason)}, tree left in place"
+      end
+    end
+  end
+
+  defp move_to_trash(path, dest) do
+    with :ok <- File.mkdir_p(Path.dirname(dest)), do: File.rename(path, dest)
+  end
+
+  defp finish_removal(repo, t, dest) do
+    case Git.run(repo, ["worktree", "prune"], timeout: 120_000) do
+      {:ok, _} ->
+        branch_note =
           case Git.run(repo, ["branch", "-d", t.branch]) do
-            {:ok, _} -> "removed"
-            _ -> "removed, branch kept"
+            {:ok, _} -> nil
+            _ -> "branch kept"
           end
 
-        {:error, e} ->
-          "remove failed: #{inspect(e)}"
-      end
+        case File.rm_rf(dest) do
+          {:ok, _} -> if branch_note, do: "removed, #{branch_note}", else: "removed"
+          {:error, reason, file} -> "moved to trash, trash kept: #{inspect(reason)} at #{file}"
+        end
+
+      {:error, e} ->
+        "moved to trash, worktree prune failed: #{inspect(e)}"
     end
   end
 
