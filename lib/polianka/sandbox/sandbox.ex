@@ -442,7 +442,51 @@ defmodule Polianka.Sandbox do
                  else: "git internals (no commit access)"
                )}
 
+    repos = Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))])
+    overlays = overlays ++ admin_overlays(repos, inp[:worktree_topic])
+
     {overlays ++ for(o <- inp[:extra_ro] || [], do: {realpath_loose(o, fs), "sandbox.extra_ro"}), skipped}
+  end
+
+  # The pointers of every linked tree that exists at launch stay read-only, though the session writes the rest of
+  # `.git/worktrees` to commit: a rewritten `commondir`, `gitdir` or tree `.git` file would send the hub's own git
+  # runs to a repo the session controls (its config can run commands), and `polianka-owner` names the tree's owner.
+  # Trees made after the launch are covered by `Trees.verify_admin!/1` instead.
+  @admin_files ~w(commondir gitdir config.worktree polianka-owner)
+  defp admin_overlays(_repos, nil), do: []
+
+  defp admin_overlays(repos, topic) do
+    for g <- repos,
+        dir = Path.join([g, ".git", "worktrees"]),
+        {:ok, names} <- [File.ls(dir)],
+        name <- names,
+        admin = Path.join(dir, name),
+        topic_tree?(admin, topic),
+        item <- admin_items(admin),
+        do: {item, "worktree admin pointers (hub-owned)"}
+  end
+
+  # one topic's trees only: a repo can have hundreds, and each overlay is a bind in the launch command
+  defp topic_tree?(admin, topic) do
+    case File.read(Path.join(admin, "polianka-owner")) do
+      {:ok, body} -> String.contains?("\n" <> body, "\ntopic #{topic}\n")
+      _ -> false
+    end
+  end
+
+  defp admin_items(admin) do
+    files = for f <- @admin_files, do: Path.join(admin, f)
+
+    tree_git =
+      with {:ok, g} <- File.read(Path.join(admin, "gitdir")),
+           dotgit = String.trim(g),
+           {:ok, %{type: :regular}} <- File.lstat(dotgit) do
+        [dotgit]
+      else
+        _ -> []
+      end
+
+    files ++ tree_git
   end
 
   defp resolve_overlays(overlays, skipped, rw, eff, fs) do

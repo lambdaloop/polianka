@@ -73,6 +73,7 @@ defmodule Polianka.Sandbox.Session do
         o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
       host_rw: Enum.uniq(Enum.reject([o[:home], o.run], &is_nil/1)),
       git_repos: o[:git_repos] || [],
+      worktree_topic: o[:worktree_topic],
       landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
     }
   end
