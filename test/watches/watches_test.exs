@@ -402,6 +402,21 @@ defmodule Polianka.WatchesTest do
     assert Watches.list_text(hub) =~ "r4merge-eval"
   end
 
+  test "carryover does not count the time the hub was down against max_runtime" do
+    spec = Core.normalize(%{@spec_ | every: 60}, min_every: 15) |> Map.put("v", 3)
+    max = spec["max_runtime"]
+    now = System.system_time(:millisecond)
+    created = now - (max + 100) * 1000
+
+    ckpt = fn down_s -> JSON.encode!(%{"at" => now - down_s * 1000}) end
+    row = fn extra -> Map.merge(legacy_row("w_dn", "down", spec, %{"created_at" => Core.iso(created)}), extra) end
+
+    # down for max+50 s: only 50 s of runtime were used
+    assert {:ok, _w, false} = Core.carryover(row.(%{"checkpoint" => ckpt.(max + 50)}), now)
+    # no checkpoint (no recorded downtime): ran past its max_runtime
+    assert {:close, _w, "it ran past its max_runtime" <> _} = Core.carryover(row.(%{}), now)
+  end
+
   test "restore closes unconvertible or expired rows visibly instead of leaving them armed" do
     hub = start(%{run: script([r("x")])})
     good = Core.normalize(@spec_, min_every: 1)

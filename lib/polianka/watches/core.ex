@@ -535,7 +535,7 @@ defmodule Polianka.Watches.Core do
       match?({:error, _}, norm) ->
         {:close, w, "its spec does not convert to a v3 watch (#{elem(norm, 1)})"}
 
-      now - started > elem(norm, 1)["max_runtime"] * 1000 ->
+      now - started - (w["paused_s"] || 0) * 1000 > elem(norm, 1)["max_runtime"] * 1000 ->
         {:close, w, "it ran past its max_runtime (#{fmt_dur(elem(norm, 1)["max_runtime"])}) before the hub restarted"}
 
       v3? ->
@@ -581,6 +581,7 @@ defmodule Polianka.Watches.Core do
     |> Map.put("alerts", Map.merge(w["alerts"], c["alerts"] || %{}))
     |> Map.put("idle_next_at", shift.(c["idle_next_at"]) || w["idle_next_at"])
     |> Map.put("paused_s", (c["paused_s"] || 0) + div(down, 1000))
+    |> Map.merge(Map.take(c, ["paused_by", "paused_at"]))
   end
 
   @doc "Held wakes of a pre-queue projection row (Watches.Restore): the `held` list (JSON text from SQLite or a term), else a list `held_wakes` of an older row."
