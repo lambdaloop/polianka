@@ -58,7 +58,7 @@ defmodule Polianka.Tools.Hub.HubListJobsTest do
   test "hub_list shows each session's live jobs: running swarm workers, not finished or deleted rows" do
     ctx = %{proj: proj(), topic: @topic, session: "s_root"}
     assert %{"s_root" => [%{"name" => "guppy · double agent reply", "status" => "running"}]} = Hub.live_jobs(ctx)
-    {:ok, r} = Hub.build("hub_list", %{"scope" => "all"}, ctx) |> unwrap()
+    {:ok, r} = Hub.build("hub_list", %{"scope" => "all", "include_status_line" => true}, ctx) |> unwrap()
     assert r =~ "jobs: guppy · double agent reply (running)"
     refute r =~ "sleep 60"
     refute r =~ "owl"

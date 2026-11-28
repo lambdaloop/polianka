@@ -203,27 +203,136 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     |> String.trim()
   end
 
+  @live_since ~w(working starting waiting_ask waiting_watch claimed)
+
+  # hub_list: by default the open sessions (every status but complete) as short rows (id, name, status, thread).
+  # `include_status_line` adds each row's status line and live jobs, the costly part. Filters status, since,
+  # thread, name and needs combine with AND, after `scope`.
   @doc false
   def hub_list(a, ctx) do
-    ss = Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic))
-    ss = if a["scope"] in ["children", nil], do: Enum.filter(ss, &(&1["parent"] == ctx.session)), else: ss
-    jobs = ReportTool.live_jobs(ctx)
+    case list_filters(a) do
+      {:ok, f} ->
+        ss = Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic))
+        ss = if a["scope"] in ["children", nil], do: Enum.filter(ss, &(&1["parent"] == ctx.session)), else: ss
+        who = [ctx.session, Lookup.get(ctx, "sessions", ctx.session)["name"]] |> Enum.reject(&is_nil/1)
+        ss = ss |> Enum.filter(&list_match?(&1, f, who)) |> Enum.sort_by(& &1["id"])
 
-    ss =
-      ss
-      |> Enum.sort_by(& &1["id"])
-      |> Enum.map(
-        &(Map.take(&1, ~w(id name status status_detail parent))
-          |> Map.put("jobs", Map.get(jobs, &1["id"], [])))
-      )
+        if f.line? do
+          jobs = ReportTool.live_jobs(ctx)
 
-    line = fn x ->
-      js = Enum.map_join(x["jobs"], ", ", &"#{&1["name"]} (#{&1["status"]})")
-      "#{x["name"]} (#{x["id"]}) #{ReportTool.status_text(x)}" <> if(js == "", do: "", else: " · jobs: " <> js)
+          rows =
+            Enum.map(
+              ss,
+              &(short_row(&1)
+                |> Map.put("status_detail", &1["status_detail"])
+                |> Map.put("jobs", Map.get(jobs, &1["id"], [])))
+            )
+
+          ok([], rows |> Enum.map(&full_line/1) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => rows})
+        else
+          rows = Enum.map(ss, &short_row/1)
+          ok([], rows |> Enum.map(&short_line/1) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => rows})
+        end
+
+      {:error, e} ->
+        {:error, "hub_list: " <> e}
     end
-
-    ok([], ss |> Enum.map(line) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
   end
+
+  defp list_filters(a) do
+    with {:ok, since} <- list_since(blank(a["since"])),
+         {:ok, needs} <- list_needs(blank(a["needs"])) do
+      {:ok,
+       %{
+         status: blank(a["status"]) || "open",
+         since: since,
+         thread: blank(a["thread"]),
+         name: String.downcase(to_string(a["name"] || "")),
+         needs: needs,
+         line?: a["include_status_line"] == true
+       }}
+    end
+  end
+
+  defp blank(v) when v in [nil, ""], do: nil
+  defp blank(v), do: v
+
+  defp list_since(nil), do: {:ok, nil}
+  defp list_since("active"), do: {:ok, :active}
+
+  defp list_since(s) when is_binary(s) do
+    case Regex.run(~r/^(\d+)([mhd])$/, s) do
+      [_, n, unit] ->
+        {:ok, DateTime.add(DateTime.utc_now(), -String.to_integer(n) * unit_seconds(unit))}
+
+      nil ->
+        case DateTime.from_iso8601(s) do
+          {:ok, dt, _} -> {:ok, dt}
+          _ -> {:error, "since must be active, a duration like 2h, or an ISO 8601 time"}
+        end
+    end
+  end
+
+  defp list_since(_), do: {:error, "since must be active, a duration like 2h, or an ISO 8601 time"}
+
+  defp unit_seconds("m"), do: 60
+  defp unit_seconds("h"), do: 3600
+  defp unit_seconds("d"), do: 86_400
+
+  defp list_needs(nil), do: {:ok, nil}
+  defp list_needs(n) when n in ["lili", "manager", "session"], do: {:ok, n}
+  defp list_needs(_), do: {:error, "needs must be lili, manager or session"}
+
+  defp list_match?(s, f, who) do
+    status_ok?(s["status"], f.status) and since_ok?(s, f.since) and
+      (f.thread == nil or s["thread"] == f.thread) and
+      (f.name == "" or String.contains?(String.downcase(to_string(s["name"])), f.name)) and
+      needs_ok?(s, f.needs, who)
+  end
+
+  defp status_ok?(st, "open"), do: st != "complete"
+  defp status_ok?(st, want), do: st == want
+
+  defp since_ok?(_s, nil), do: true
+  defp since_ok?(s, :active), do: s["status"] in @live_since
+
+  defp since_ok?(s, %DateTime{} = t) do
+    case DateTime.from_iso8601(to_string(s["updated_at"])) do
+      {:ok, u, _} -> DateTime.compare(u, t) != :lt
+      _ -> false
+    end
+  end
+
+  defp needs_ok?(_s, nil, _who), do: true
+  defp needs_ok?(s, "lili", _who), do: s["status"] == "waiting_ask"
+  defp needs_ok?(s, "manager", who), do: Enum.any?(waits_on(s), &(&1 in who))
+  defp needs_ok?(s, "session", who), do: Enum.any?(waits_on(s), &(&1 not in who))
+
+  # waiting_on entries name the session by id or name (a string, or a map with the id under one of these keys)
+  defp waits_on(s) do
+    s["waiting_on"]
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      t when is_binary(t) -> [t]
+      %{} = m -> Enum.filter([m["id"], m["session"], m["target"], m["name"]], &is_binary/1)
+      _ -> []
+    end)
+  end
+
+  defp short_row(s), do: %{"id" => s["id"], "name" => s["name"], "status" => s["status"], "thread" => s["thread"]}
+
+  defp short_line(x), do: "#{x["name"]} (#{x["id"]}) #{x["status"]}" <> thread_suffix(x["thread"])
+
+  defp full_line(x) do
+    js = Enum.map_join(x["jobs"], ", ", &"#{&1["name"]} (#{&1["status"]})")
+
+    "#{x["name"]} (#{x["id"]}) #{ReportTool.status_text(x)}" <>
+      thread_suffix(x["thread"]) <>
+      if(js == "", do: "", else: " · jobs: " <> js)
+  end
+
+  defp thread_suffix(t) when t in [nil, ""], do: ""
+  defp thread_suffix(t), do: " · " <> to_string(t)
 
   # hub_view_cookie: a ≤1 h read-only `_polianka_elixir` cookie for this session's own look at the
   # live hub (playwright scripts read PE_COOKIE); PoliankaWeb.ViewOnly refuses every write with it.

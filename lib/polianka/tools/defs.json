@@ -1280,12 +1280,37 @@
   {
    "name": "hub_list",
    "label": "List sessions",
-   "description": "List your sessions (the manager: the whole topic) with mode, model, status, next step and cost.",
+   "description": "List your sessions (the manager: the whole topic). By default the open sessions (not complete) as short rows: id, name, status, thread. Filters: status, since, thread, name, needs. include_status_line adds each status line and live jobs (costly).",
    "parameters": {
     "type": "object",
     "properties": {
      "scope": {
       "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "open (the default: every status but complete), working, idle, stopped, complete, or another session status"
+     },
+     "since": {
+      "type": "string",
+      "description": "active (working, starting, waiting or claimed now), a duration like 30m, 2h or 1d, or an ISO 8601 time: keeps sessions updated at or after it"
+     },
+     "thread": {
+      "type": "string",
+      "description": "the thread label the session was spawned with"
+     },
+     "name": {
+      "type": "string",
+      "description": "part of the session name, case-insensitive"
+     },
+     "needs": {
+      "type": "string",
+      "enum": ["lili", "manager", "session"],
+      "description": "what the session waits on: Lili (an open ask), the manager, or another session"
+     },
+     "include_status_line": {
+      "type": "boolean",
+      "description": "also return each session's status line and live jobs (costly; off by default)"
      }
     },
     "required": []

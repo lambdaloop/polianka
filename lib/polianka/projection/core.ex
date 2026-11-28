@@ -309,7 +309,11 @@ defmodule Polianka.Projection.Core do
       st
     else
       extra =
-        [{"task_card_ref", p["task_card_ref"]}, {"task_excerpt", por(p["task_excerpt"], s["task_excerpt"])}]
+        [
+          {"task_card_ref", p["task_card_ref"]},
+          {"task_excerpt", por(p["task_excerpt"], s["task_excerpt"])},
+          {"thread", get_in(p, ["spawn", "thread"])}
+        ]
         |> Enum.filter(fn {_, v} -> truthy?(v) end)
         |> Map.new()
 
