@@ -205,11 +205,84 @@ defmodule Polianka.Tools.Worktree.Trees do
 
   # `only` (a repo, when given) is the repo the tree must be in: the same name in another repo is not found
   @doc false
-  def must(ctx, name, only \\ nil), do: with_base(get(ctx, name, only)) || not_found(ctx, name)
+  def must(ctx, name, only \\ nil),
+    do: with_base(verify_admin!(ctx, get(ctx, name, only))) || not_found(ctx, name)
 
   @doc false
   def git_must(ctx, name),
-    do: (name != "" && with_base(get(ctx, name))) || not_found(ctx, name, " hub_git never writes main.")
+    do:
+      (name != "" && with_base(verify_admin!(ctx, get(ctx, name)))) ||
+        not_found(ctx, name, " hub_git never writes main.")
+
+  @doc """
+  Refuses a tree whose git pointers a session rewrote. A session may write its tree's `.git` file and its admin
+  folder (`<repo>/.git/worktrees/<name>`), and the hub runs git in the tree as itself: a `commondir`, `gitdir` or
+  `.git` redirected to a repo the session owns would make that git run the session's config (`core.fsmonitor`,
+  filters). The pointers must be the ones `git worktree add` wrote.
+  """
+  def verify_admin!(_ctx, nil), do: nil
+
+  def verify_admin!(ctx, w) do
+    case admin_problem(repo_of(ctx, w), w["path"]) do
+      nil ->
+        w
+
+      why ->
+        Util.fail(
+          "tampered",
+          "worktree #{w["name"]}: #{why}; the hub will not run git in it. Ask the manager to remove it, then create a new one."
+        )
+    end
+  end
+
+  defp admin_problem(repo, path) when is_binary(repo) and is_binary(path) do
+    dotgit = Path.join(path, ".git")
+
+    case File.lstat(dotgit) do
+      {:ok, %{type: :regular}} -> admin_pointers(repo, path, dotgit)
+      {:ok, _} -> ".git is not the plain file git worktree add wrote"
+      _ -> nil
+    end
+  end
+
+  defp admin_problem(_, _), do: nil
+
+  defp admin_pointers(repo, path, dotgit) do
+    with {:ok, body} <- File.read(dotgit),
+         "gitdir:" <> rest <- String.trim(body) do
+      admin = rest |> String.trim() |> Path.expand(path)
+      worktrees = Path.join(repo, ".git/worktrees")
+
+      cond do
+        not same_path?(Path.dirname(admin), worktrees) ->
+          ".git points outside the repo's worktrees folder"
+
+        not (read_trim(Path.join(admin, "commondir")) in ["../..", Path.join(repo, ".git")] or
+                 same_path?(Path.expand(read_trim(Path.join(admin, "commondir")), admin), Path.join(repo, ".git"))) ->
+          "its admin commondir does not point at the repo's .git"
+
+        not same_path?(Path.expand(read_trim(Path.join(admin, "gitdir")), admin), dotgit) ->
+          "its admin gitdir does not point at the tree"
+
+        File.exists?(Path.join(admin, "config.worktree")) ->
+          "its admin folder holds a config.worktree"
+
+        true ->
+          nil
+      end
+    else
+      _ -> ".git does not hold a gitdir pointer"
+    end
+  end
+
+  defp read_trim(f),
+    do:
+      (case File.read(f) do
+         {:ok, s} -> String.trim(s)
+         _ -> ""
+       end)
+
+  defp same_path?(a, b), do: Path.expand(a) == Path.expand(b) or real(a) == real(b)
 
   # the fork point of a tree: its base at create, or the merge-base with main for a tree found in git
   defp with_base(nil), do: nil
