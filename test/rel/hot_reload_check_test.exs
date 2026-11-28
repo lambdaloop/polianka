@@ -40,6 +40,7 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     pe_resolve_commit() { echo deadbeef; }
     pe_detach_at() { return 0; }
     pe_src_fp() { echo nofp; }
+    pe_reattach_main() { return 0; }
     """)
 
     deploy = Path.join(root, "scripts/deploy.sh")

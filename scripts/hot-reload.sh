@@ -97,12 +97,13 @@ fi
 pe_lock || exit 1
 PE_SHA=$(pe_resolve_commit "$ref") || { log "refused: ${ref:-the main branch tip} is not on main, nothing built or loaded"; exit 5; }
 pe_detach_at "$PE_SHA" || { log "refused: could not check out $PE_SHA, nothing built or loaded"; exit 5; }
+trap 'pe_reattach_main "$PE_SHA"' EXIT
 MARK="$(dirname "$PE_LOCK")/.hot-reload-last-ok"
 if [ $check = 0 ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
   log "covered by a run that started after this request: nothing to do"; exit 0
 fi
 START_NS=$(date +%s%N)
-trap 'rc=$?; if [ $rc = 0 ] && [ $check = 0 ]; then echo "$START_NS" > "$MARK"; fi' EXIT
+trap 'rc=$?; if [ $rc = 0 ] && [ $check = 0 ]; then echo "$START_NS" > "$MARK"; fi; pe_reattach_main "$PE_SHA"' EXIT
 
 # The unit's data dir (a drop-in such as the cutover's overrides the unit file): the node's cookie lives there.
 unit_env() {

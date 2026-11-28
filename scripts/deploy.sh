@@ -17,6 +17,7 @@ case "${1:-}" in -*) echo "usage: deploy.sh [commit]" >&2; exit 2 ;; esac
 pe_refuse_if_dirty || exit 5
 PE_SHA=$(pe_resolve_commit "${1:-}") || exit 5
 pe_detach_at "$PE_SHA" || exit 5
+trap 'pe_reattach_main "$PE_SHA"' EXIT
 [ -n "$PE_LOCAL" ] && export MIX_BUILD_ROOT="$PE_LOCAL/_build"
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 : "${POLIANKA_ROLE:=core,edge}" "${POLIANKA_PORT:=8452}" "${POLIANKA_DATA:=$ROOT/var/data}"
