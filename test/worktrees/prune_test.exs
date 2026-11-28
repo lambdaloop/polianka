@@ -210,6 +210,34 @@ defmodule Polianka.Worktrees.PruneTest do
     assert git!(t.done, ["status", "--porcelain"]) == ""
   end
 
+  describe "decide_cheap/1" do
+    test "keeps a tree that the snapshot and the session already decide, without the git facts" do
+      cheap =
+        Map.merge(facts(), %{clean: nil, ignored: nil, session: %{status: "complete", idle_days: 0.5}, idle_days: 0.5})
+
+      assert {:keep, "idle 0.5 days, under 2"} = Prune.decide_cheap(cheap)
+    end
+
+    test "passes a tree with no snapshot or session reason on to the git check" do
+      assert Prune.decide_cheap(Map.merge(facts(), %{clean: nil, ignored: nil})) == nil
+    end
+
+    test "keeps a tree the snapshot alone decides: unmerged, busy, active or without a session" do
+      cases = [
+        {%{landed: false}, "not merged"},
+        {%{session: %{status: "working", idle_days: 9.0}}, "owner session is working"},
+        {%{session: :missing}, "owner session not found"},
+        {%{busy: [123]}, "runs in the tree"},
+        {%{admin: nil}, "no git admin entry"}
+      ]
+
+      for {change, reason} <- cases do
+        assert {:keep, got} = Prune.decide_cheap(Map.merge(facts(), change)), inspect(change)
+        assert got =~ reason
+      end
+    end
+  end
+
   defp facts do
     %{
       prunable: false,
