@@ -62,14 +62,16 @@ defmodule Polianka.Tools.Worktree.Land do
       Trees.main_branch(repo) ||
         Util.fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
 
-    if git_on_branch?(repo, main),
-      do:
-        Util.fail(
-          "release_on_branch",
-          "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files."
-        )
+    if git_on_branch?(repo, main), do: refuse_on_branch(repo, main)
 
     main
+  end
+
+  defp refuse_on_branch(repo, main) do
+    Util.fail(
+      "release_on_branch",
+      "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files. Nothing landed."
+    )
   end
 
   defp land_clean!(w, _repo, _main, name) do
@@ -95,26 +97,41 @@ defmodule Polianka.Tools.Worktree.Land do
 
     land_check(check, ck_timeout, w, main)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
-    # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile
-    moved =
-      Trees.with_land_lock(ctx, fn ->
-        Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) == seen and
-          match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
-      end)
 
-    cond do
-      moved ->
-        {new, seen}
-
-      attempt < 2 ->
-        land_loop(ctx, w, repo, main, ck, attempt + 1)
+    case move_main(ctx, repo, main, new, seen) do
+      :on_branch ->
+        refuse_on_branch(repo, main)
 
       true ->
+        {new, seen}
+
+      false when attempt < 2 ->
+        land_loop(ctx, w, repo, main, ck, attempt + 1)
+
+      false ->
         Util.fail(
           "ff_failed",
           "moving #{main} to #{w["branch"]} failed: #{main} kept moving while landing (3 tries). Nothing changed. Land again."
         )
     end
+  end
+
+  # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile.
+  # The on-branch guard runs again under the lock: a checkout of main made during the rebase or check
+  # would have its HEAD moved by update-ref while its index and files stay at the old main.
+  defp move_main(ctx, repo, main, new, seen) do
+    Trees.with_land_lock(ctx, fn ->
+      cond do
+        git_on_branch?(repo, main) ->
+          :on_branch
+
+        Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
+          false
+
+        true ->
+          match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
+      end
+    end)
   end
 
   defp land_check(nil, _ck_timeout, _w, _main), do: nil
