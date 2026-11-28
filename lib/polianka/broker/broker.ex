@@ -284,7 +284,7 @@ defmodule Polianka.Broker do
   remote command may be one quoted string) is `{host, basename(cmd)}`; anything else is local.
   """
   def jobs_target([c | rest]) do
-    if Path.basename(c) == "ssh", do: ssh_target(rest), else: {"local", Path.basename(c)}
+    if RemoteCommand.ssh?(c), do: ssh_target(rest), else: {"local", prog_name(c)}
   end
 
   def jobs_target(_), do: {"local", ""}
@@ -293,12 +293,15 @@ defmodule Polianka.Broker do
   defp ssh_target([f, _ | rest]) when f in @ssh_arg_flags, do: ssh_target(rest)
   defp ssh_target(["-" <> _ | rest]), do: ssh_target(rest)
 
+  # ssh reads more options after the host while the next word starts with "-": no program is named then
+  defp ssh_target([host, "-" <> _ | _]), do: {host |> String.split("@") |> List.last(), ""}
+
   defp ssh_target([host | cmd]) do
     host = host |> String.split("@") |> List.last()
 
     prog =
       case cmd do
-        [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> Path.basename()
+        [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> prog_name()
         [] -> ""
       end
 
@@ -306,6 +309,10 @@ defmodule Polianka.Broker do
   end
 
   defp ssh_target([]), do: {"", ""}
+
+  # the program a grant names: a bare name, or a system-dir path reduced to its name. Any other path
+  # stays whole, so a script the agent wrote (`/some/agent/dir/bsub`) never matches the grant "bsub"
+  defp prog_name(c), do: RemoteCommand.prog_name(c)
 
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
   # Old topic24 patterns were a glob over the command line: still honoured
@@ -320,7 +327,7 @@ defmodule Polianka.Broker do
           RemoteCommand.safe?(argv)
 
       _ ->
-        glob_match?(p, line)
+        glob_match?(p, line) and RemoteCommand.safe?(argv)
     end
   end
 

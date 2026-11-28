@@ -6,20 +6,40 @@ defmodule Polianka.Broker.RemoteCommand do
   """
 
   # ssh options that take a value
-  @ssh_arg_flags ~w(-o -i -p -l -J -F -E -L -R -D -b -c -m -S -w -B)
+  @ssh_arg_flags ~w(-o -i -p -l -J -F -E -L -R -D -b -c -m -S -w -B -W -O -I -Q -e)
   def arg_flags, do: @ssh_arg_flags
 
   @spec safe?([String.t()] | term) :: boolean
   def safe?([c | rest]) do
-    if Path.basename(c) == "ssh" do
+    if ssh?(c) do
       {opts, _host, cmd} = split(rest, [])
-      not Enum.any?(opts, &Regex.match?(~r/command|^-F|include/i, &1)) and not shell_active?(Enum.join(cmd, " "))
+
+      not Enum.any?(opts, &Regex.match?(~r/command|^-F|include/i, &1)) and not option_after_host?(cmd) and
+        not shell_active?(Enum.join(cmd, " "))
     else
       true
     end
   end
 
   def safe?(_), do: true
+
+  # OpenSSH keeps reading options after the host while the next word starts with "-"
+  # (`ssh host -oProxyCommand=cmd bsub`), so such a word is never a program name
+  defp option_after_host?(["-" <> _ | _]), do: true
+  defp option_after_host?(_), do: false
+
+  # system dirs whose programs a grant may name by their bare name; a program anywhere else is a path
+  # the agent may have written, and matches only a grant that spells that path out
+  @system_dirs ~w(/usr/bin /bin /usr/local/bin /usr/sbin /sbin /usr/local/sbin)
+
+  @doc "Is `c` the ssh program: the bare name, or ssh in a system dir (never an agent-written `/x/ssh`)?"
+  def ssh?(c), do: prog_name(c) == "ssh"
+
+  @doc "A program word as a grant sees it: the bare name or a system-dir path's name; any other path stays whole."
+  def prog_name(c) do
+    c = to_string(c)
+    if Path.dirname(c) in @system_dirs or not String.contains?(c, "/"), do: Path.basename(c), else: c
+  end
 
   defp split([f, v | rest], acc) when f in @ssh_arg_flags, do: split(rest, [v, f | acc])
   defp split(["-" <> _ = o | rest], acc), do: split(rest, [o | acc])
