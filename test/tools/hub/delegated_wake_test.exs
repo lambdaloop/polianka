@@ -51,7 +51,7 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     end
   end
 
-  defp proj(delegation) do
+  defp proj(delegation, settings \\ %{}) do
     ev = fn n, type, node, p ->
       %{
         "id" => "e#{n}",
@@ -73,7 +73,7 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
           "name" => "dw",
           "root_session" => @root,
           "host" => "ws1",
-          "settings" => %{"delegation" => delegation}
+          "settings" => Map.merge(%{"delegation" => delegation}, settings)
         }
       }),
       ev.(2, "session.spawned", @root, %{
@@ -118,18 +118,18 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
-  test "cards that stay Lili's, or no delegation, wake nobody" do
+  test "a spec card wakes the manager with no delegation, unless the topic turns specs_to_manager off" do
+    assert {:ok, line} = Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
+    assert line =~ ~s(hub_approve{ask: "a_3", option: "approve"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root}}}
+
+    off = proj(nil, %{"specs_to_manager" => false})
+    assert nil == Hub.wake_for_delegated_card(off, @topic, ask("a_4", "build_spec"), @now)
+    refute_receive {:pushed, _}, 100
+  end
+
+  test "cards that stay Lili's wake nobody" do
     assert nil == Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
-    assert nil == Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
-
-    assert nil ==
-             Hub.wake_for_delegated_card(
-               proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")),
-               @topic,
-               ask("a_4", "build_spec"),
-               @now
-             )
-
     refute_receive {:pushed, _}, 100
   end
 

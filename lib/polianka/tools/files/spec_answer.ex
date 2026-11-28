@@ -19,10 +19,14 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     opt = to_string(ans["option"] || "")
     text = ans["text"]
     sessions = Enum.uniq(Enum.reject([g["owner"] | g["sessions"] || []], &is_nil/1))
+    ctx = Map.put(ctx, :by, answerer(ans, ask))
 
     cond do
-      ans["actor"] != "human" ->
-        %{"outcome" => "ignored", "deliver" => "A build spec is approved only by Lili; the ask stays open."}
+      is_nil(ctx.by) ->
+        %{
+          "outcome" => "ignored",
+          "deliver" => "A build spec is approved only by Lili or the topic manager; the ask stays open."
+        }
 
       get_in(ask, ["gate", "fast"]) ->
         answer_fast(ctx, g, rel, {opt, text}, sessions)
@@ -59,7 +63,7 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         "spec_rejected",
         g,
         g["owner"],
-        %{"by" => "human", "why" => %{"summary" => text || "Lili wants a full spec", "by" => "human"}},
+        %{"by" => ctx.by, "why" => %{"summary" => text || "#{subject(ctx.by)} wants a full spec", "by" => ctx.by}},
         "small fix rejected: #{g["title"] || rel}"
       )
 
@@ -67,12 +71,25 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         "outcome" => "rejected",
         "restart" => %{"sessions" => sessions},
         "deliver" =>
-          "Lili says this is not a small fix#{Store.q(text)}. Stop editing, write the full spec in #{rel} (Changes, Files and interfaces, Acceptance tests, Out of scope) and submit it with hub_spec submit (without label fix)."
+          "#{subject(ctx.by)} says this is not a small fix#{Store.q(text)}. Stop editing, write the full spec in #{rel} (Changes, Files and interfaces, Acceptance tests, Out of scope) and submit it with hub_spec submit (without label fix)."
       }
     else
       %{"outcome" => "ignored", "deliver" => ""}
     end
   end
+
+  # Lili answers a build spec card; the topic manager does too when the spec-to-manager setting is on
+  # (the native answer sets actor and via, and specs_to_manager). A reopened card is Lili's alone.
+  defp answerer(%{"actor" => "human"}, _ask), do: "human"
+
+  defp answerer(%{"actor" => "manager", "via" => "delegation", "specs_to_manager" => true}, ask) do
+    if ask["reopened"] == true, do: nil, else: "manager"
+  end
+
+  defp answerer(_ans, _ask), do: nil
+
+  defp subject("manager"), do: "The topic manager"
+  defp subject(_), do: "Lili"
 
   defp answer_reject(ctx, g, rel, text) do
     sub = g["submitted"]
@@ -90,13 +107,14 @@ defmodule Polianka.Tools.Files.SpecAnswer do
       "spec_rejected",
       g,
       g["owner"],
-      %{"by" => "human", "why" => %{"summary" => text || "rejected by Lili", "by" => "human"}},
+      %{"by" => ctx.by, "why" => %{"summary" => text || "#{subject(ctx.by)} rejected the spec", "by" => ctx.by}},
       "build spec rejected: #{g["title"] || rel}"
     )
 
     %{
       "outcome" => "rejected",
-      "deliver" => "Lili rejected the spec #{rel}#{Store.q(text)}. Revise it and submit again (hub_spec submit)."
+      "deliver" =>
+        "#{subject(ctx.by)} rejected the spec #{rel}#{Store.q(text)}. Revise it and submit again (hub_spec submit)."
     }
   end
 
@@ -233,7 +251,15 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     Store.put(ctx, g)
 
     emit_approved(ctx, g, rel, ask["id"], sha, prior_base)
-    approved_result(g, rel, ask, %{sha: sha, notes: notes, late: late, sessions: sessions, agreement: prev_agreement})
+
+    approved_result(g, rel, ask, %{
+      sha: sha,
+      notes: notes,
+      late: late,
+      sessions: sessions,
+      agreement: prev_agreement,
+      by: ctx.by
+    })
   end
 
   defp prior_base(ctx, g) do
@@ -251,7 +277,7 @@ defmodule Polianka.Tools.Files.SpecAnswer do
       g,
       g["owner"],
       %{
-        "by" => "human",
+        "by" => ctx.by,
         "spec_sha" => sha,
         "gate_files" => g["gate_files"],
         "ask" => ask_id,
@@ -277,11 +303,18 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     ]
   end
 
-  defp approved_result(g, rel, ask, %{sha: sha, notes: notes, late: late, sessions: sessions, agreement: prev_agreement}) do
+  defp approved_result(g, rel, ask, %{
+         sha: sha,
+         notes: notes,
+         late: late,
+         sessions: sessions,
+         agreement: prev_agreement,
+         by: by
+       }) do
     %{
       "outcome" => "approved",
       "deliver" =>
-        "Lili approved your spec #{rel} (sha #{String.slice(sha, 0, 12)})#{notes}#{if late, do: "; #{late}", else: ""}. You may now change only these files: #{Enum.join(g["gate_files"], ", ")}. Anything else is a deviation (hub_spec revise).",
+        "#{subject(by)} approved your spec #{rel} (sha #{String.slice(sha, 0, 12)})#{notes}#{if late, do: "; #{late}", else: ""}. You may now change only these files: #{Enum.join(g["gate_files"], ", ")}. Anything else is a deviation (hub_spec revise).",
       "agreement" => %{
         "type" => "agreement",
         "text" => "Build spec #{g["title"] || rel} approved",
@@ -293,8 +326,8 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         "by" => %{"kind" => "system", "via" => "spec_approval"},
         "source" => %{"by" => "auto"},
         "why" => %{
-          "summary" => "Lili approved the spec (#{ask["id"]})",
-          "by" => "human",
+          "summary" => "#{subject(by)} approved the spec (#{ask["id"]})",
+          "by" => by,
           "evidence" => [%{"ref" => ask["id"]}]
         }
       },

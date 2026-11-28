@@ -10,8 +10,12 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @switches [
     {"auto_approve_starts", "Auto-approve session starts"},
     {"auto_relaunch", "Relaunch crashed sessions automatically"},
-    {"llm_ranking", "Rank the ledger with the LLM"}
+    {"llm_ranking", "Rank the ledger with the LLM"},
+    {"specs_to_manager", "Manager approves build specs (Lili can undo)"}
   ]
+
+  # switches that are on until the topic turns them off (absent in settings means on)
+  @default_on ~w(specs_to_manager)
 
   @default_classes ~w(access upload publish data_delete)
   @max_hours 24 * 7
@@ -64,6 +68,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
       config: ConfigRows.rows(s.assigns.tid)
     )
   end
+
+  defp switch_on?(set, k) when k in @default_on, do: set[k] != false
+  defp switch_on?(set, k), do: set[k] == true
 
   defp settings(nil), do: %{}
 
@@ -133,7 +140,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
 
   defp toggle(s, k) do
-    on = settings(s.assigns.row)[k] == true
+    on = switch_on?(settings(s.assigns.row), k)
     say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")
   end
 
@@ -297,7 +304,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     ~H"""
     <section class="card" id="switches">
       <div :for={{k, label} <- @switches} class="small">
-        <button class="btn" phx-click="toggle" phx-value-key={k} id={"sw-#{k}"}>{if @set[k] == true, do: "On", else: "Off"}</button> {label}
+        <button class="btn" phx-click="toggle" phx-value-key={k} id={"sw-#{k}"}>{if switch_on?(@set, k), do: "On", else: "Off"}</button> {label}
       </div>
     </section>
     """
@@ -337,7 +344,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
         <button class="btn sm" name="hours" value="24" id="dg-24">24 h</button>
         <button class="btn sm" name="hours" value="72" id="dg-72">3 days</button>
       </form>
-      <p class="small muted">The manager answers access within the template and the task's paths, uploads to hosts the session used and deletes in its own folder. Never spec approval, deploy or always-allow unless ticked.</p>
+      <p class="small muted">The manager answers access within the template and the task's paths, uploads to hosts the session used and deletes in its own folder. Never deploy or always-allow unless ticked. Build spec approval follows the switch above.</p>
     </section>
     """
   end

@@ -47,6 +47,7 @@ defmodule Polianka.Topic.NativeAnswer do
   defp answer(st, %{"op" => "intent_resolve", "args" => a} = cmd) when is_map(a), do: intent_resolve(st, cmd, a)
   defp answer(st, %{"op" => "request_review", "args" => a} = cmd) when is_map(a), do: request_review(st, cmd, a)
   defp answer(st, %{"op" => "recovery_apply", "args" => a} = cmd) when is_map(a), do: recovery_apply(st, cmd, a)
+  defp answer(st, %{"op" => "spec_reopen", "args" => a} = cmd) when is_map(a), do: spec_reopen(st, cmd, a)
   defp answer(st, cmd), do: {:ok, st, cmd}
 
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
@@ -54,32 +55,54 @@ defmodule Polianka.Topic.NativeAnswer do
   defp answer_ask(st, cmd, args) do
     aid = args["ask"]
     ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
-    option = args["option"] || args["answer"]
 
-    ids =
-      for o <- List.wrap(ask && ask["options"]),
-          do: if(is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+    # a build spec stays Lili's when the topic turned specs_to_manager off: refuse before recording
+    if is_map(ask) and manager_spec?(ask, cmd) and not specs_on?(st) do
+      {:refused, {:spec_needs_lili, "build specs stay Lili's in this topic"}, st}
+    else
+      answer_ask_open(st, cmd, args, ask)
+    end
+  end
+
+  defp answer_ask_open(st, cmd, args, ask) do
+    aid = args["ask"]
+    option = args["option"] || args["answer"]
 
     cond do
       ask == nil ->
         {:ok, st, cmd}
 
       # approval.delegated closed the card for Lili; the delegated answer itself is still delivered
-      ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
-          to_string(option) == to_string(ask["answer"]["option"]) ->
+      delegated_pending?(ask, option) ->
         native_record(st, ask, aid, option, args, cmd)
 
+      true ->
+        answer_checked(st, cmd, args, ask, option)
+    end
+  end
+
+  defp delegated_pending?(ask, option) do
+    ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
+      to_string(option) == to_string(ask["answer"]["option"])
+  end
+
+  defp answer_checked(st, cmd, args, ask, option) do
+    ids =
+      for o <- List.wrap(ask["options"]),
+          do: if(is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+
+    cond do
       ask["status"] != "open" ->
         {:refused, {:already_answered, ask["status"]}, st}
 
       option != nil and ids != [] and to_string(option) not in ids ->
         {:refused, {:invalid_option, ids}, st}
 
-      match?({:error, _}, checked(ask, args)) ->
-        {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
-
       true ->
-        native_record(st, ask, aid, option, Map.merge(args, elem(checked(ask, args), 1)), cmd)
+        case checked(ask, args) do
+          {:error, why} -> {:refused, {:invalid_answer, why}, st}
+          {:ok, extra} -> native_record(st, ask, args["ask"], option, Map.merge(args, extra), cmd)
+        end
     end
   end
 
@@ -269,6 +292,55 @@ defmodule Polianka.Topic.NativeAnswer do
     end
   end
 
+  # Undo of a spec approval: the spec goes back to Lili (SpecReopen); the builder is told to hold.
+  defp spec_reopen(st, cmd, a) do
+    folder = Effects.topic_folder(st)
+    owner = a["node"] || cmd["node"]
+    rel = a["spec_path"]
+
+    cond do
+      not is_binary(folder) ->
+        {:refused, {:refused, "the topic has no folder"}, st}
+
+      not is_binary(rel) ->
+        {:refused, {:refused, "spec_reopen needs spec_path"}, st}
+
+      true ->
+        reopen_spec(st, cmd, owner, folder, rel, a["ask"])
+    end
+  end
+
+  defp reopen_spec(st, cmd, owner, folder, rel, ask) do
+    {r, evs} = run_files(st, folder, owner, fn ctx -> Polianka.Tools.Files.SpecReopen.reopen(ctx, rel, ask) end)
+    st = record_events(st, evs)
+
+    case r do
+      {:ok, new_id} ->
+        Polianka.Bg.start(
+          "topic #{st.topic} hold_builder",
+          {Polianka.Tools.Hub.SpecDelegation, :hold_builder, [st.proj, st.topic, owner, new_id, rel, Write.now_iso()]}
+        )
+
+        {:done, st, cmd, %{"ask" => new_id}}
+
+      {:error, d} ->
+        {:refused, {:refused, d}, st}
+    end
+  end
+
+  defp record_events(st, []), do: st
+
+  defp record_events(st, evs) do
+    case Write.do_append(st, evs) do
+      {:ok, _, st} ->
+        st
+
+      {:error, e, st} ->
+        Logger.warning("topic #{st.topic}: spec_reopen events not recorded: #{inspect(e)}")
+        st
+    end
+  end
+
   defp run_files(st, folder, session, fun) do
     key = {__MODULE__, :gate_events}
     Process.put(key, [])
@@ -395,9 +467,19 @@ defmodule Polianka.Topic.NativeAnswer do
     end
   end
 
+  defp manager_spec?(ask, cmd),
+    do: ask["irreversible_class"] == "build_spec" and cmd["actor"] == "manager" and cmd["via"] == "delegation"
+
+  # the topic's specs_to_manager setting: on unless the topic's settings turn it off
+  defp specs_on?(st) do
+    row = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic))
+    Polianka.Tools.Hub.SpecDelegation.specs_to_manager?(row && row["settings"])
+  end
+
   defp run_gate(st, folder, mod, ask, ans) do
     key = {__MODULE__, :gate_events}
     Process.put(key, [])
+    ans = Map.put(ans, "specs_to_manager", specs_on?(st))
 
     ctx = %{
       session_id: ask["session"] || ask["node"],
