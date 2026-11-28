@@ -93,4 +93,48 @@ defmodule Polianka.Edge.ReplayModelTest do
     assert_receive {:fake, {:request, "r1", %{req: "set_reasoning_effort", effort: "high"}}}
     assert Mirror.row(st, "r1")["model"] == "anthropic/claude-sonnet-5-5"
   end
+
+  test "no stored effort: jcode's reported effort is adopted once and stored", c do
+    :persistent_term.put({FakeSession, :reply}, {:ok, %{"model" => "claude-sonnet-5-5", "reasoning_effort" => "high"}})
+    {st, s} = row(c.rt, %{"model" => "anthropic/claude-sonnet-5-5"})
+
+    Models.replay_effort(st, s, false)
+
+    assert_receive {:fake, {:call, "r1", %{req: "get_runtime_info"}}}
+    assert_receive {:fake, {:request, "r1", %{req: "set_reasoning_effort", effort: "high"}}}
+    assert Mirror.row(st, "r1")["thinking"] == "high"
+    assert_receive {:pub, "r1", "t1", %{"type" => "session.status", "payload" => %{"thinking" => "high"}}}
+  end
+
+  test "no stored effort and jcode reports none: stored as off", c do
+    :persistent_term.put({FakeSession, :reply}, {:ok, %{"model" => "claude-sonnet-5-5", "reasoning_effort" => "none"}})
+    {st, s} = row(c.rt, %{"model" => "anthropic/claude-sonnet-5-5", "thinking" => ""})
+
+    Models.replay_effort(st, s, false)
+
+    assert Mirror.row(st, "r1")["thinking"] == "off"
+    assert_receive {:fake, {:request, "r1", %{req: "set_reasoning_effort", effort: "none"}}}
+  end
+
+  test "no stored effort and jcode reports nothing: the planned level applies", c do
+    :persistent_term.put({FakeSession, :reply}, {:ok, %{"model" => nil}})
+    {st, s} = row(c.rt, %{"model" => "anthropic/claude-sonnet-5-5"})
+
+    Models.replay_effort(st, s, false)
+
+    # nothing to adopt: the config default for the family is stored and sent, as before
+    assert Mirror.row(st, "r1")["thinking"] == "high"
+    assert_receive {:fake, {:request, "r1", %{req: "set_reasoning_effort", effort: "high"}}}
+  end
+
+  test "a stored effort is never replaced by a report", c do
+    :persistent_term.put({FakeSession, :reply}, {:ok, %{"model" => "claude-sonnet-5-5", "reasoning_effort" => "low"}})
+    {st, s} = row(c.rt, %{"model" => "anthropic/claude-sonnet-5-5", "thinking" => "max"})
+
+    Models.replay_effort(st, s, false)
+
+    refute_receive {:fake, {:call, _, _}}, 50
+    assert Mirror.row(st, "r1")["thinking"] == "max"
+    assert_receive {:fake, {:request, "r1", %{req: "set_reasoning_effort", effort: "max"}}}
+  end
 end

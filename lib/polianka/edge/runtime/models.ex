@@ -24,6 +24,7 @@ defmodule Polianka.Edge.Runtime.Models do
   @live ~w(starting live)
   # how long a replay waits for jcode to name its model (get_runtime_info) when the stored model is unknown
   @learn_wait_ms 15_000
+  @reported_levels ~w(off low medium high xhigh max)
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -248,6 +249,7 @@ defmodule Polianka.Edge.Runtime.Models do
   def replay_effort(st, s, off_once?) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     model = session_model(st, s, deadline)
+    s = adopt_effort(st, s, deadline)
 
     case replay_level(s["thinking"], model, off_once?) do
       :skip ->
@@ -305,11 +307,7 @@ defmodule Polianka.Edge.Runtime.Models do
   end
 
   defp learn_model(st, m, s, deadline) do
-    deadline = min(deadline, System.monotonic_time(:millisecond) + @learn_wait_ms)
-
-    with true <- function_exported?(m, :call, 3),
-         {:ok, %{"model" => model} = info} when is_binary(model) <-
-           Rpc.call_when_connected(m, s["id"], %{req: "get_runtime_info"}, deadline, true),
+    with %{"model" => model} = info when is_binary(model) <- runtime_info(m, s, deadline),
          model when model != nil <- known_model(model) do
       spec = if is_binary(info["provider"]), do: H.model_spec(H.provider_key(info["provider"]), model), else: model
       Logger.warning("edge runtime: #{s["id"]} model was #{inspect(s["model"])}, jcode runs #{spec}: stored")
@@ -320,6 +318,42 @@ defmodule Polianka.Edge.Runtime.Models do
       _ -> nil
     end
   end
+
+  # A row with no effort at all (nil or blank) takes the level jcode reports, once: jcode keeps the effort of its session,
+  # so the row learns it and always knows it from then on. A stored level is never overwritten by a report. Returns the
+  # row as it is now.
+  defp adopt_effort(st, s, deadline) do
+    if s["thinking"] in [nil, ""], do: adopt_reported(st, s, deadline), else: s
+  end
+
+  defp adopt_reported(st, s, deadline) do
+    with %{"reasoning_effort" => reported} when is_binary(reported) <-
+           runtime_info(Runtime.mod(st), s, deadline),
+         level when level in @reported_levels <- from_wire(reported) do
+      Logger.warning("edge runtime: #{s["id"]} had no effort, jcode runs #{level}: stored")
+      Runtime.update(st, s["id"], %{"thinking" => level})
+      Runtime.publish(st, s, "session.status", %{"thinking" => level})
+      Map.put(s, "thinking", level)
+    else
+      _ -> s
+    end
+  end
+
+  # jcode's answer to get_runtime_info (bounded wait), nil when it has none
+  defp runtime_info(m, s, deadline) do
+    deadline = min(deadline, System.monotonic_time(:millisecond) + @learn_wait_ms)
+
+    with true <- function_exported?(m, :call, 3),
+         {:ok, %{} = info} <- Rpc.call_when_connected(m, s["id"], %{req: "get_runtime_info"}, deadline, true) do
+      info
+    else
+      _ -> nil
+    end
+  end
+
+  # jcode reasoning effort -> polianka level (the reverse of Effort.wire: none is off)
+  defp from_wire("none"), do: "off"
+  defp from_wire(effort), do: effort
 
   # a model name jcode or the boot row reports (nil while unknown)
   @doc false
