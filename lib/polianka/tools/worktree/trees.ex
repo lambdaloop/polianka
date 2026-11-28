@@ -84,7 +84,7 @@ defmodule Polianka.Tools.Worktree.Trees do
     case File.read(Path.join(gd, "gitdir")) do
       {:ok, g} ->
         info =
-          case File.read(Path.join(gd, "polianka-owner")) do
+          case Git.owner_text(gd) do
             {:ok, body} -> Git.parse_owner(body)
             _ -> %{}
           end
