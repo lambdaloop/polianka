@@ -2,9 +2,9 @@ defmodule PoliankaWeb.Pics do
   @moduledoc """
   The topic pictures under `priv/static/pics/<set>/<Name>.png`: CC0 pixel art from
   Ninja Adventure (characters, creatures, monsters), Superpowers (prehistoric, space),
-  tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, fish,
-  insects), moikmell's animated birds (birds), ArlanTR's emoji (emoji) and Luca Pixel's game
-  icons (ui), all CC0, see `priv/static/pics/LICENSE.txt`.
+  tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, birds, fish,
+  insects), ArlanTR's emoji (emoji) and Luca Pixel's game icons (ui), all CC0, see
+  `priv/static/pics/LICENSE.txt`. Sources and the full picture list: `docs/topic-pictures.md`.
   The reef fish and the ants (fish, insects) are ARoachIFoundOnMyPillow's pixel fish and ant
   sprites, and the spiders (insects) are aman7's spider set; both CC0 on OpenGameArt.
   The alchemy symbols (alchemy) are Idylwild's Alchemical Codex, CC0 on OpenGameArt.
