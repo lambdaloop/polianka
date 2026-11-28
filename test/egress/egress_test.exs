@@ -220,6 +220,22 @@ defmodule Polianka.EgressTest do
     assert resp =~ "403"
   end
 
+  test "allow_all refuses a granted name that resolves to a private address", ctx do
+    port = server(:echo)
+    {pid, sock} = start_proxy(ctx, %{mode: :allow_all})
+    {:ok, _} = grant(pid, %{host: "localhost", port: port, scope: :topic})
+    refute connect_ok?(sock, "localhost", port)
+    assert_receive {:event, %{type: :egress_denied, reason: :private_address}}
+  end
+
+  test "a grant for host:port keeps that port unless :port is given" do
+    assert %{port: 8080, entry: {:exact, "db.example.org", [8080]}} =
+             Listener.normalize_grant(%{host: "db.example.org:8080"})
+
+    assert %{port: 443} = Listener.normalize_grant(%{host: "db.example.org"})
+    assert %{port: 9000} = Listener.normalize_grant(%{host: "db.example.org:8080", port: 9000})
+  end
+
   test "oversized header line is rejected", ctx do
     {_pid, sock} = start_proxy(ctx, %{})
     {_c, resp} = proxy_req(sock, "CONNECT " <> String.duplicate("a", 20_000) <> ":443 HTTP/1.1\r\n\r\n")

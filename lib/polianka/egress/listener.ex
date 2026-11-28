@@ -37,8 +37,9 @@ defmodule Polianka.Egress.Listener do
     g = Map.new(g)
     scope = Map.get(g, :scope, :once)
     if scope not in [:once, :topic], do: raise(ArgumentError, "bad scope #{inspect(scope)}")
-    port = Map.get(g, :port, 443)
-    {kind, name, _} = Policy.parse_entry(Map.fetch!(g, :host))
+    {kind, name, ports} = Policy.parse_entry(Map.fetch!(g, :host))
+    # "host:8080" names its port; without one (and no :port) a grant is for 443
+    port = Map.get(g, :port) || explicit_port(Map.fetch!(g, :host), ports)
     ttl = Map.get(g, :ttl_ms, if(scope == :once, do: @once_ttl, else: @topic_ttl))
     left = Map.get(g, :max_conns, if(scope == :once, do: 1, else: :infinity))
 
@@ -52,6 +53,12 @@ defmodule Polianka.Egress.Listener do
       left: left
     }
   end
+
+  defp explicit_port(host, [port]) do
+    if Regex.match?(~r/:\d+\s*$/, host), do: port, else: 443
+  end
+
+  defp explicit_port(_host, _ports), do: 443
 
   defp now, do: System.monotonic_time(:millisecond)
 
