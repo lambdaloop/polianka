@@ -306,6 +306,40 @@ defmodule Polianka.Broker do
 
   defp ssh_target([]), do: {"", ""}
 
+  # A "host: prog" grant names one program, but `ssh host "bsub x; anything"` hands the remote shell the
+  # whole string, and ssh options such as ProxyCommand or -F run local commands. Such a request is never
+  # covered by a standing grant: it asks.
+  defp remote_command_safe?([c | rest]) do
+    if Path.basename(c) == "ssh" do
+      {opts, _host, cmd} = ssh_split(rest, [])
+      not Enum.any?(opts, &Regex.match?(~r/command|^-F|include/i, &1)) and not shell_active?(Enum.join(cmd, " "))
+    else
+      true
+    end
+  end
+
+  defp remote_command_safe?(_), do: true
+
+  defp ssh_split([f, v | rest], acc) when f in @ssh_arg_flags, do: ssh_split(rest, [v, f | acc])
+  defp ssh_split(["-" <> _ = o | rest], acc), do: ssh_split(rest, [o | acc])
+  defp ssh_split([host | cmd], acc), do: {acc, host, cmd}
+  defp ssh_split([], acc), do: {acc, "", []}
+
+  # does the string chain, pipe, redirect, substitute or background a command outside quotes?
+  defp shell_active?(str), do: shell_scan(String.graphemes(str), :none)
+
+  defp shell_scan([], _), do: false
+  defp shell_scan(["'" | r], :none), do: shell_scan(r, :sq)
+  defp shell_scan(["'" | r], :sq), do: shell_scan(r, :none)
+  defp shell_scan([_ | r], :sq), do: shell_scan(r, :sq)
+  defp shell_scan(["\\", _ | r], st), do: shell_scan(r, st)
+  defp shell_scan(["\"" | r], :none), do: shell_scan(r, :dq)
+  defp shell_scan(["\"" | r], :dq), do: shell_scan(r, :none)
+  defp shell_scan(["`" | _], _), do: true
+  defp shell_scan(["$", "(" | _], _), do: true
+  defp shell_scan([c | _], :none) when c in [";", "&", "|", "<", ">", "(", ")", "\n", "\r"], do: true
+  defp shell_scan([_ | r], st), do: shell_scan(r, st)
+
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
   # Old topic24 patterns were a glob over the command line: still honoured
   defp jobs_match?("*", _argv, _line), do: true
@@ -314,7 +348,9 @@ defmodule Polianka.Broker do
     case Regex.run(~r/\A([^\s:]+):\s+(.+)\z/, String.trim(p)) do
       [_, host, progs] ->
         {h, prog} = jobs_target(argv)
-        (host == "*" or host == h) and prog != "" and (progs == "*" or prog in String.split(progs, ~r/\s+/, trim: true))
+
+        (host == "*" or host == h) and prog != "" and (progs == "*" or prog in String.split(progs, ~r/\s+/, trim: true)) and
+          remote_command_safe?(argv)
 
       _ ->
         glob_match?(p, line)
