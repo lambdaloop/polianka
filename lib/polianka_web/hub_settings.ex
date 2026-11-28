@@ -106,6 +106,7 @@ defmodule PoliankaWeb.HubSettings do
       m =
         case load(p) do
           {:ok, m} -> m
+          {:error, {:read, e}} -> raise "HubSettings: #{p} not readable (#{inspect(e)}); nothing written"
           {:error, why} -> recover!(p, why)
         end
 
