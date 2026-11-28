@@ -262,8 +262,20 @@ defmodule Polianka.Edge.Runtime.Launch do
 
     with {:ok, p} <- made do
       Git.write_owner(p, s["id"], s["topic"])
+      # the same links, node-local _build and seed that hub_worktree create gives a tree
+      prepare_tree(repo, p, name, s["topic"], o)
       {:ok, p}
     end
+  end
+
+  # a failure here must not fail the launch: the session runs without the links, as before
+  defp prepare_tree(repo, p, name, topic, o) do
+    case o[:prepare_tree] do
+      f when is_function(f, 4) -> f.(repo, p, name, topic)
+      nil -> Polianka.Tools.Worktree.Lifecycle.prepare_tree(repo, p, name, topic)
+    end
+  rescue
+    _ -> :error
   end
 
   # a tree is named after its session when that is a slug and no other session owns the name; else the id
