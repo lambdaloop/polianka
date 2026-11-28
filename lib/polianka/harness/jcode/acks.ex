@@ -115,7 +115,8 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   def settle(d, _f), do: d
 
-  defp accepted(d, c, true), do: Map.update(d, :inflight, [], fn l -> Enum.reject(l, &match?(%{"cmd_id" => ^c}, &1)) end)
+  defp accepted(d, c, true),
+    do: Map.update(d, :inflight, [], fn l -> Enum.reject(l, &match?(%{"cmd_id" => ^c}, &1)) end)
 
   defp accepted(d, c, false) do
     seq = Map.get(d, :turns, 0)
