@@ -198,6 +198,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
         started_ms: now,
         tools: MapSet.new(),
         error: nil,
+        last_text: nil,
         cost_at_start: t.cost.total,
         tokens_at_start: t.cost.tokens
     }
@@ -290,6 +291,6 @@ defmodule Polianka.EdgeLink.Native.Turn do
       end)
       |> then(fn s -> if error, do: Map.put(s, "error", error), else: s end)
 
-    {s, %{t | active: false, started_ms: nil, tools: MapSet.new(), error: nil}}
+    {s, %{t | active: false, started_ms: nil, tools: MapSet.new(), error: nil, last_text: nil}}
   end
 end
