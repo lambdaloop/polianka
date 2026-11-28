@@ -3281,10 +3281,8 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .f-line.f-rep .f-rt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.f-line.f-rep time{margin-left:auto;flex:none}
 .rp-fb{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}.rp-fb .rp-k{margin:0;flex:none}.rp-fb .fb-row{flex:none}
 
-/* topic manager chat keeps its wide column; header follows it */
-@media (min-width:861px){.main.topicmain .shead-wrap.phd,.main.topicmain .tx,.main.topicmain .composer{--phw:min(1100px,calc(100% + 2 * var(--mpx) - 24px))}}
 /* desktop topic chat: .tx is already sized and centered to the header column (--phw), so the 720px reading-column padding on .qchat must not shrink it further */
-@media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}}
+@media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}.main.topicmain .qgrid>.qchat>.composer{--phw:min(760px,100%);padding-inline:0}}
 
 /* ---- unread marks: right-hand mark (ask chip, report chip, blue dot), bold name, topic badge, Active box ---- */
 .sb-node.unread>.sb-row .lbl .name{color:#fff}
