@@ -71,6 +71,7 @@
       vs.forEach(function (v) { total += v[1]; });
       var firstT = vs[0][0], lastEnd = Math.max.apply(null, vs.map(function (v) { return v[0] + v[1]; }));
       var D0 = Math.floor((firstT - 600) / 3600) * 3600, D1 = Math.ceil((lastEnd + 600) / 3600) * 3600;
+      if (st.day === today) D1 = Math.min(D1, now);
       var t0 = st.zoom ? st.zoom[0] : D0, t1 = st.zoom ? st.zoom[1] : D1, pps = PW / (t1 - t0);
       var X = function (t) { return L + (t - t0) * pps; };
       var s = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Paths on ' + esc(dname(st.day)) + '">';
@@ -111,7 +112,9 @@
     function windows(W, L, PW, vs) {
       var m = midnight(st.day), s = "", bw = (W - 36) / 8;
       for (var k = 0; k < 8; k++) {
-        var q = m + k * 10800, has = vs.some(function (v) { return v[0] < q + 10800 && v[0] + v[1] > q; });
+        var q = m + k * 10800;
+        if (q >= now) continue;
+        var has = vs.some(function (v) { return v[0] < q + 10800 && v[0] + v[1] > q; });
         var on = st.zoom && st.zoom[0] === q, x = 18 + k * bw;
         s += '<g class="wb' + (on ? " on" : "") + (has ? "" : " off") + '"' + (has ? ' data-b="' + q + "," + (q + 10800) + '"' : "") + ">" +
           '<rect x="' + x.toFixed(1) + '" y="52" width="' + bw.toFixed(1) + '" height="30" fill="transparent"/>' +
