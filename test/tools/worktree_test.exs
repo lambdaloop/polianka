@@ -104,8 +104,10 @@ defmodule Polianka.Tools.WorktreeTest do
     # land moves the branch only (spec rule 1): the release checkout must be detached, and its files stay as they are
     git!(repo, ~w(checkout -q --detach))
 
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000)
+
     assert {:ok, %{"text" => l}} =
-             wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
+             wt(mgr, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
 
     assert l =~ "Landed fix1 on main"
     assert git!(repo, ~w(log -1 --format=%s main)) == "add b"
