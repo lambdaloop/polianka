@@ -28,7 +28,7 @@ defmodule Polianka.SettingsPresetTableTest do
 
     test "preset #{preset} composes one prompt block per setting value, all present" do
       for id <- Settings.block_ids(Settings.preset(unquote(preset))) do
-        assert File.exists?(Path.join([Application.app_dir(:polianka, "priv"), "prompts", id <> ".md"])), id
+        assert File.exists?(Path.join([__DIR__, "..", "priv", "prompts", id <> ".md"])), id
       end
     end
   end
