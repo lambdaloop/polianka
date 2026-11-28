@@ -412,6 +412,13 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic")
     end
 
+    test "stop_all reports the aborts that went out and fails only when none did" do
+      alias PoliankaWeb.Actions.Topics
+      assert {:ok, ["c1", "c3"]} = Topics.stop_result([{:ok, "c1"}, {:error, :offline_node}, {:ok, "c3"}])
+      assert {:error, :offline_node} = Topics.stop_result([{:error, :offline_node}, {:error, :other}])
+      assert {:ok, []} = Topics.stop_result([])
+    end
+
     test "undo_rename walks back each rename and refuses a plan that moved on", c do
       assert {:ok, %{"from" => orig}} = Actions.rename_topic(c.topic, "Undo A")
       assert {:ok, %{"plan" => %{"to" => ^orig}, "hash" => h1}} = Actions.undo_rename_preview(c.topic)
