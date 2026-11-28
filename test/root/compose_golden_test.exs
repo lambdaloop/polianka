@@ -45,6 +45,25 @@ defmodule Polianka.Root.ComposeGoldenTest do
     end
   end
 
+  test "a root view without its model still reads as a sentence" do
+    inp = File.read!(Path.join(@fx, "input_compose.json")) |> JSON.decode!()
+    exp = File.read!(Path.join(@fx, "expected_compose.json")) |> JSON.decode!()
+    cases = Map.new(inp["compose_cases"], &{&1["name"], &1["state"]})
+    e = Enum.find(exp, &(is_map(&1["sections"]) and &1["sections"]["polianka_base"] =~ "You are the manager"))
+    st = cases[e["case"]] |> Map.put("utc_offset_min", 0) |> Map.drop(["root_model", "root_thinking"])
+
+    lib =
+      PromptCompose.load_library(
+        shipped_dir: Path.join(@fx, "prompts"),
+        repo: if(st["folder"], do: Path.join(@fx, "folder_repo"))
+      )
+
+    base = PromptsRt.compose_for(st, lib, e["sid"]).sections |> Map.new() |> Map.get("polianka_base")
+    assert base =~ "You are the manager of topic **"
+    refute base =~ "on  ·"
+    refute base =~ ", on ."
+  end
+
   test "presence times are local: an explicit offset shifts HH:MM, nil uses the host zone" do
     ms = 1_795_176_000_000
     assert PromptsRt.local_hhmm(ms, 0) == "12:00"
