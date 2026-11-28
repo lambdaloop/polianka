@@ -1,6 +1,6 @@
 // Show every timestamp in the browser's local time. The server renders UTC (<time datetime="ISO">HH:MM</time>,
 // "2026-11-24 01:48Z" in text, ISO strings in titles); this rewrites them in place and again after every
-// LiveView patch (MutationObserver). Relative times ("3 min ago") stay as they are and get a local title.
+// LiveView patch (MutationObserver). Relative times ("3 min ago") stay as they are.
 (function () {
   var p2 = function (n) { return (n < 10 ? "0" : "") + n; };
   var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -39,7 +39,6 @@
     else if (/\b\d{1,2}:\d{2}Z?\b/.test(t)) n = t.replace(/\b\d{1,2}:\d{2}Z?\b/, hm(d));
     else n = t;
     if (n !== t) el.textContent = n;
-    el.title = full(d);
     el.__lt = el.getAttribute("datetime") + "|" + el.textContent;
   }
   function walk(root) {

@@ -84,6 +84,15 @@ defmodule PoliankaWeb.Layouts do
     t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}
     var st=document.getElementById('side-strip'),ct=t.querySelector('.sb-topic.sel-path');if(st)st.querySelectorAll('.sj').forEach(function(j){j.classList.toggle('on',!!ct&&j.dataset.jt===ct.dataset.key)})}
+  // the strip's topic name: a tip that shows at once on hover or keyboard focus (a native title waits about a second)
+  var stTip=null,STRIP='#side-strip .sj[data-tip]';
+  function stipShow(j){if(!stTip){stTip=document.createElement('div');stTip.className='sj-tip';stTip.setAttribute('role','tooltip');document.body.appendChild(stTip)}
+    stTip.textContent=j.dataset.tip;stTip.hidden=false;var r=j.getBoundingClientRect(),w=stTip.offsetWidth;stTip.style.left=Math.max(4,Math.min(r.left+r.width/2-w/2,window.innerWidth-w-4))+'px';stTip.style.top=(r.bottom+4)+'px'}
+  function stipHide(){if(stTip)stTip.hidden=true}
+  function stipAt(e){var j=e.target&&e.target.closest?e.target.closest(STRIP):null;if(j)stipShow(j);else stipHide()}
+  document.addEventListener('mouseover',stipAt);document.addEventListener('focusin',stipAt);
+  document.addEventListener('mouseout',function(e){if(!e.relatedTarget)stipHide()});
+  document.addEventListener('scroll',stipHide,true);
   // the picture strip: scroll the list to a topic and open it (a filter that hides it goes back to All)
   var hitK=null,hitT=0; // the topic a strip tap just jumped to: re-marked by every list patch for a moment
   function topicNode(k){var r=null;document.querySelectorAll('#side-tree .sb-topic').forEach(function(n){if(n.dataset.key===k)r=n});return r}

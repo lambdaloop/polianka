@@ -199,6 +199,8 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert :binary.match(strip, ~s(data-jt="t:t1")) < :binary.match(strip, ~s(data-jt="t:t2"))
       assert length(Regex.scan(~r/class="pip"/, strip)) == 1
       assert strip =~ "Topic two · 2 need you"
+      assert strip =~ ~s(data-tip="Topic two · 2 need you")
+      refute strip =~ ~s( title=)
       assert html =~ ~s(id="side-strip")
       assert :binary.match(html, "side-search") < :binary.match(html, "side-strip")
     end
@@ -390,6 +392,8 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert css =~ ".ldot.hollow"
       assert css =~ ".ldot.blank"
       assert css =~ ".sb-strip"
+      assert css =~ ".sj-tip"
+      assert File.read!("lib/polianka_web/components/layouts.ex") =~ "addEventListener('focusin',stipAt)"
       assert css =~ "f-jobs"
       assert css =~ ".sj-pop"
       assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"

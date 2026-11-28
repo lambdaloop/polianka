@@ -519,7 +519,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
     <span class="cm-msg">{c["msg"] || "(no message)"}</span>
     <span class="cm-r">
-    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
+    <span class="cm-l"><code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
     <span :if={c["files"] || (c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.join(Enum.map(c["checks"] || [], &"#{&1["cmd"]}: #{&1["outcome"]}") ++ (c["paths"] || []), "\n")}>{Enum.join(Enum.reject([c["files"] && "+#{c["ins"]} −#{c["del"]}", c["files"] && plural_files(c["files"]), (c["checks"] || []) != [] && "checks #{check_sum(c["checks"])}"], &(&1 in [nil, false])), " · ")}</span>
     <span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
     </span>
