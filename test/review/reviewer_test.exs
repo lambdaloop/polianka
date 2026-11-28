@@ -30,6 +30,21 @@ defmodule Polianka.Review.ReviewerTest do
     assert {:finish, "failed"} in acts and {:kill, "review failed"} in acts
   end
 
+  test "a report whose items are not objects is rejected instead of crashing, odd field shapes are printed" do
+    info = %{"result" => @r["id"], "req" => "c1", "attempts" => 0}
+    base = %{"result" => @r["id"], "verdict" => "pass", "summary" => "ok", "items" => ["not an object", 3]}
+    assert {_, [{:nudge, _}]} = Reviewer.settled(info, @rec, "done", base, "t")
+
+    odd = %{
+      base
+      | "items" => [%{"severity" => 1, "claim_part" => %{"a" => 1}, "finding" => nil, "evidence" => [1, %{"p" => "x"}]}]
+    }
+
+    assert {nil, acts} = Reviewer.settled(info, @rec, "done", Map.put(odd, "reproduced", ["yes"]), "t")
+    assert {:post, _, md} = List.keyfind(acts, :post, 0)
+    assert md =~ "- [1]"
+  end
+
   test "valid report reviews the result and tells the root" do
     info = %{"result" => @r["id"], "req" => "c1", "attempts" => 0}
 
