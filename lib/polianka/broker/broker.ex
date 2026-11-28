@@ -62,6 +62,7 @@ defmodule Polianka.Broker do
   require Logger
   alias Polianka.Actions.Runner
   alias Polianka.Broker.Confine
+  alias Polianka.Broker.GrantArgs
   alias Polianka.Broker.RemoteCommand
 
   @classes ~w(publish data_delete jobs upload)
@@ -253,7 +254,7 @@ defmodule Polianka.Broker do
       to_string(gr[:class]) == r["class"] and
         case {r["class"], gr[:pattern]} do
           {"publish", p} when p in [nil, ""] ->
-            git_push?(r["argv"])
+            git_push?(r["argv"]) and GrantArgs.push_safe?(r["argv"])
 
           {_, p} when p in [nil, ""] ->
             false
@@ -262,7 +263,8 @@ defmodule Polianka.Broker do
             jobs_match?(to_string(p), r["argv"], line)
 
           {"publish", p} ->
-            git_push?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+            git_push?(r["argv"]) and GrantArgs.push_safe?(r["argv"]) and is_binary(key) and
+              glob_match?(to_string(p), key)
 
           {"data_delete", p} ->
             root = to_string(p)
@@ -271,7 +273,8 @@ defmodule Polianka.Broker do
               outside_targets(r["argv"], r["cwd"], [root]) == []
 
           {"upload", p} ->
-            upload_tool?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+            upload_tool?(r["argv"]) and GrantArgs.upload_safe?(r["argv"]) and is_binary(key) and
+              glob_match?(to_string(p), key)
 
           {_, p} ->
             glob_match?(to_string(p), line)
@@ -331,23 +334,12 @@ defmodule Polianka.Broker do
     end
   end
 
-  @upload_tools ~w(scp rsync sftp curl rclone aws gsutil gcloud hf huggingface-cli)
-  defp upload_tool?([c | _]), do: Path.basename(c) in @upload_tools
-  defp upload_tool?(_), do: false
+  defdelegate upload_tool?(argv), to: GrantArgs
 
   defp rm?([c | _]), do: Path.basename(c) == "rm"
   defp rm?(_), do: false
 
-  # `git [-C dir | -c k=v | --flag]... push ...`
-  defp git_push?([c | rest]) do
-    Path.basename(c) == "git" and git_sub(rest) == "push"
-  end
-
-  defp git_push?(_), do: false
-  defp git_sub([f, _ | rest]) when f in ["-C", "-c", "--git-dir", "--work-tree"], do: git_sub(rest)
-  defp git_sub(["-" <> _ | rest]), do: git_sub(rest)
-  defp git_sub([s | _]), do: s
-  defp git_sub([]), do: nil
+  defdelegate git_push?(argv), to: GrantArgs
 
   @doc "The pattern a topic24 grant stores for this request (and is matched against)."
   def grant_key(%{"class" => "publish"} = r), do: Polianka.Broker.Remote.remote_url(r["argv"], r["cwd"])
