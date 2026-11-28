@@ -47,11 +47,11 @@ defmodule Polianka.Tools.WorktreeTreeTest do
     assert git!(path, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/main))
   end
 
-  test "create refuses a branch that already exists, naming it", %{ctx: ctx, repo: repo} do
+  test "create reattaches a branch that has no tree on disk, at its own tip", %{ctx: ctx, repo: repo} do
     git!(repo, ~w(branch polianka/wt/t1/taken))
-    assert {:error, e} = wt(ctx, %{"op" => "create", "name" => "taken"})
-    assert e =~ "already exists"
-    assert e =~ "polianka/wt/t1/taken"
-    refute File.exists?(Path.join([repo, "dev", "worktrees", "taken"]))
+    assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => "taken"})
+    path = Path.join([repo, "dev", "worktrees", "taken"])
+    assert git!(path, ~w(rev-parse --abbrev-ref HEAD)) == "polianka/wt/t1/taken"
+    assert git!(path, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/polianka/wt/t1/taken))
   end
 end

@@ -105,10 +105,10 @@ Read values with `Polianka.Config.get/2`.
 | `janitor_log_days` | int | `7` | global, user | var/log and var/parity entries older than this many days are deleted |
 | `janitor_tmp_days` | int | `7` | global, user | var/tmp entries older than this many days are deleted |
 | `max_upload_bytes` | int | `209715200` | global, user | largest accepted upload in bytes |
-| `worktree_prune_apply` | bool | `false` | global, user | the periodic prune removes the trees its plan lists (off: dry run only, nothing is deleted) |
+| `worktree_prune_apply` | bool | `false` | global, user | the periodic prune deletes the trees its plan lists, in place (off: dry run only, nothing is deleted; branches are kept) |
 | `worktree_prune_enabled` | bool | `true` | global, user | run the periodic prune of merged, clean, idle polianka worktrees (writes a plan file each run) |
 | `worktree_prune_every_hours` | int | `24` | global, user | hours between periodic prune runs |
-| `worktree_prune_idle_days` | int | `3` | global, user | a merged, clean worktree is pruned only after its last commit and owner are this many days old |
+| `worktree_prune_idle_days` | int | `2` | global, user | a merged, clean worktree is pruned only after its last commit and its owner session's last activity are this many days old |
 | `worktree_snapshot_ms` | int | `20000` | global, user | how long a repo's worktree snapshot is served before a background re-read (hub worktree ops read it from memory) |
 | `worktree_spares` | int | `4` | global, user | how many spare worktrees a repo keeps ready |
 | `worktree_spares_cap` | int | `8` | global, user | most spare worktrees a repo may hold including taken and recycled ones |

@@ -31,9 +31,9 @@ defmodule Polianka.Config.Schema.Limits do
     {:worktree_prune_enabled, :bool, true, :limits, [:global, :user],
      "run the periodic prune of merged, clean, idle polianka worktrees (writes a plan file each run)"},
     {:worktree_prune_apply, :bool, false, :limits, [:global, :user],
-     "the periodic prune removes the trees its plan lists (off: dry run only, nothing is deleted)"},
-    {:worktree_prune_idle_days, :int, 3, :limits, [:global, :user],
-     "a merged, clean worktree is pruned only after its last commit and owner are this many days old"},
+     "the periodic prune deletes the trees its plan lists, in place (off: dry run only, nothing is deleted; branches are kept)"},
+    {:worktree_prune_idle_days, :int, 2, :limits, [:global, :user],
+     "a merged, clean worktree is pruned only after its last commit and its owner session's last activity are this many days old"},
     {:worktree_prune_every_hours, :int, 24, :limits, [:global, :user], "hours between periodic prune runs"}
   ]
 
