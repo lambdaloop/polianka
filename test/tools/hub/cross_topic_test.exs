@@ -58,13 +58,30 @@ defmodule Polianka.Tools.Hub.CrossTopicTest do
     assert r2["details"]["duplicate"] == true
   end
 
-  test "hub_kill by a topic's root stops a session of another topic" do
+  test "hub_kill and hub_session by a topic's root refuse a session of another topic" do
     assert call(7, @tb, "hub_spawn", %{"task" => "x", "name" => "kid"}, @rb)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     kid = "s_" <> String.downcase(req(7))
     r = call(8, @ta, "hub_kill", %{"id" => kid}, @ra)
+    refute r["ok"], inspect(r)
+    assert inspect(r) =~ "unknown_target"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "kill"}}}, 100
+    r2 = call(9, @ta, "hub_session", %{"op" => "archive", "id" => kid}, @ra)
+    refute r2["ok"], inspect(r2)
+    assert inspect(r2) =~ "unknown_target"
+    # its own root still stops it
+    r3 = call(10, @tb, "hub_kill", %{"id" => kid}, @rb)
+    assert r3["ok"], inspect(r3)
+  end
+
+  test "hub_approve refuses an ask of another topic" do
+    r = call(11, @tb, "hub_ask", %{"takeaway" => "ship it?", "options" => ["yes", "no"], "recommended" => "yes"}, @rb)
     assert r["ok"], inspect(r)
-    assert_receive {:pushed, %{"cmd" => %{"op" => "kill", "session" => ^kid}}}
+    ask = r["details"]["ask"] || r["details"]["id"]
+    assert is_binary(ask), inspect(r)
+    r2 = call(12, @ta, "hub_approve", %{"ask" => ask, "option" => "no"}, @ra)
+    refute r2["ok"], inspect(r2)
+    assert inspect(r2) =~ "unknown ask"
   end
 
   test "contact_parent reaches a parent that lives in another topic" do
