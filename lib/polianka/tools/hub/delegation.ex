@@ -152,7 +152,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
     with :ok <- if(root?(ctx), do: :ok, else: {:error, "hub_approve: hub_approve is the manager's tool"}),
          {:ok, id} <- approve_target(a, ctx),
-         ask when is_map(ask) <- Lookup.get(ctx, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
+         ask when is_map(ask) <- Db.get(ctx.proj, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
          {:ok, chk, d} <- approve_check(ask, option, ctx) do
       approve_answer(ctx, approve_info(ctx, ask, id, option, chk, d))
     else

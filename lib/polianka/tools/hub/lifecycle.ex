@@ -23,7 +23,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   # core records session.stopped and tells each session's edge to stop it quietly
   @doc false
   def hub_kill(a, ctx) do
-    rec = find_session(ctx, a["id"])
+    rec = local_session(ctx, find_session(ctx, a["id"]))
 
     cond do
       rec == nil ->
@@ -48,6 +48,10 @@ defmodule Polianka.Tools.Hub.Lifecycle do
         kill_targets(a, ctx, rec)
     end
   end
+
+  # a manager acts on its own topic's sessions only: a session of another topic is unknown to it
+  defp local_session(ctx, %{"topic" => t} = rec) when is_binary(t), do: if(t == ctx.topic, do: rec)
+  defp local_session(_ctx, rec), do: rec
 
   defp kill_targets(a, ctx, rec) do
     reason = "killed by #{node_name(ctx, ctx.session)}#{if blank?(a["reason"]), do: "", else: ": #{a["reason"]}"}"
@@ -108,7 +112,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   @doc false
   def hub_session(a, ctx) do
     op = to_string(a["op"] || "")
-    rec = find_session(ctx, a["name"] || a["id"])
+    rec = local_session(ctx, find_session(ctx, a["name"] || a["id"]))
     human = ctx[:actor] == "human"
     # Lili's star: the manager never completes or archives a starred session, whatever her words say
     starred = if not human and op in ~w(complete archive) and rec != nil, do: starred_refusal(rec, op)
