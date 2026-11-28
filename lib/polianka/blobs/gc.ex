@@ -124,10 +124,28 @@ defmodule Polianka.Blobs.Gc do
     end
   end
 
-  defp shas(v, acc) when is_binary(v),
-    do: @hex |> Regex.scan(String.downcase(v)) |> Enum.reduce(acc, fn [s], a -> MapSet.put(a, s) end)
+  # A zstd payload column (enc `z`, any payload over 256 B) holds its sha only inside the compressed
+  # frame, so it is decoded first; one that does not decode would hide references, so GC refuses.
+  @doc false
+  def shas(<<0x28, 0xB5, 0x2F, 0xFD, _::binary>> = z, acc) do
+    text =
+      try do
+        Reader.payload(z)
+      rescue
+        e ->
+          raise "cannot decode a zstd value (#{Exception.message(e)}): refusing to GC without a complete reference set"
+      catch
+        _, e -> raise "cannot decode a zstd value (#{inspect(e)}): refusing to GC without a complete reference set"
+      end
 
-  defp shas(_, acc), do: acc
+    shas_in(text, acc)
+  end
+
+  def shas(v, acc) when is_binary(v), do: shas_in(v, acc)
+  def shas(_, acc), do: acc
+
+  defp shas_in(v, acc),
+    do: @hex |> Regex.scan(String.downcase(v)) |> Enum.reduce(acc, fn [s], a -> MapSet.put(a, s) end)
 
   defp derived(store) do
     case Reader.q(store, "SELECT sha256 FROM blobs WHERE origin = 'derived'", [], 30_000) do

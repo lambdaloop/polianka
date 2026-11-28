@@ -32,7 +32,7 @@ defmodule Polianka.Tools.Worktree.Changes do
 
     case Git.code(w["path"], ["diff", "--cached", "--quiet"]) do
       {:ok, 0, _} ->
-        st = stats(w, nil)
+        st = stats(w, w["base_commit"])
         %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped, overlaps: []}
 
       _ ->
@@ -153,10 +153,27 @@ defmodule Polianka.Tools.Worktree.Changes do
     end
   end
 
+  # A caller-supplied base is a revision, never an option: `--output=<file>` or `--ext-diff` would
+  # write files or run commands. Resolve it to a commit sha and hand git only that.
+  @doc false
+  def resolve_base(w, nil), do: w["base_commit"]
+
+  def resolve_base(w, base) when is_binary(base) do
+    if base == "" or String.starts_with?(base, "-") or String.contains?(base, ["\n", "\0"]) do
+      Util.fail("bad_base", "base must be a commit, branch or tag name, not #{inspect(base)}")
+    end
+
+    case Git.run(w["path"], ["rev-parse", "--verify", "--quiet", "--end-of-options", base <> "^{commit}"]) do
+      {:ok, o} -> String.trim(o)
+      {:error, _} -> Util.fail("bad_base", "base #{inspect(base)} does not name a commit in this repository")
+    end
+  end
+
+  def resolve_base(_w, base), do: Util.fail("bad_base", "base must be a string, got #{inspect(base)}")
+
   defp stats(w, base) do
     with_full_index(w, fn env ->
-      {:ok, o} =
-        Git.run(w["path"], ["diff", "--cached", "--shortstat", base || w["base_commit"]], env: env, timeout: 120_000)
+      {:ok, o} = Git.run(w["path"], ["diff", "--cached", "--shortstat", base], env: env, timeout: 120_000)
 
       s = Util.parse_shortstat(o)
       %{lines: s.ins + s.del, files: s.files}
@@ -166,10 +183,11 @@ defmodule Polianka.Tools.Worktree.Changes do
   @doc false
   def diff(ctx, name, base) do
     w = Trees.must(ctx, name)
+    base = resolve_base(w, base)
 
     text =
       with_full_index(w, fn env ->
-        case Git.run(w["path"], ["diff", "--cached", "--binary", base || w["base_commit"]], env: env, timeout: 120_000) do
+        case Git.run(w["path"], ["diff", "--cached", "--binary", base], env: env, timeout: 120_000) do
           {:ok, o} -> o
           {:error, e} -> Util.fail("git_failed", Util.detail(e))
         end
