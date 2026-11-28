@@ -127,4 +127,64 @@ defmodule Polianka.HotLoad.CommitRefTest do
     refute File.exists?(Path.join(dir, "lib/m.ex"))
     assert git!(dir, ["rev-parse", "main"]) == main
   end
+
+  defp sh(dir, script, env) do
+    System.cmd("bash", ["-c", ~s(. scripts/build-env.sh && #{script})],
+      cd: dir,
+      env: [{"ROOT", dir}, {"PE_BUILD_LOCAL", "off"} | env],
+      stderr_to_stdout: true
+    )
+  end
+
+  defp branch(dir), do: git!(dir, ["rev-parse", "--abbrev-ref", "HEAD"])
+
+  test "a build at a sha on main returns the checkout to main when the tree is clean" do
+    dir = repo()
+    c1 = git!(dir, ["rev-parse", "main~1"])
+    main = git!(dir, ["rev-parse", "main"])
+
+    assert {_, 0} = sh(dir, ~s(pe_detach_at "$REF" && pe_reattach_main "$REF"), [{"REF", c1}])
+    assert branch(dir) == "main"
+    assert git!(dir, ["rev-parse", "HEAD"]) == main
+    assert File.exists?(Path.join(dir, "lib/m.ex"))
+  end
+
+  test "a build at the main tip leaves the checkout on main" do
+    dir = repo()
+    main = git!(dir, ["rev-parse", "main"])
+
+    assert {_, 0} = sh(dir, ~s(pe_detach_at "$REF" && pe_reattach_main "$REF"), [{"REF", main}])
+    assert branch(dir) == "main"
+  end
+
+  test "a build at a sha that main does not contain stays detached and says why" do
+    dir = repo()
+    s1 = git!(dir, ["rev-parse", "side"])
+
+    assert {out, 0} = sh(dir, ~s(pe_detach_at "$REF" && pe_reattach_main "$REF"), [{"REF", s1}])
+    assert out =~ "no longer contains it"
+    assert branch(dir) == "HEAD"
+    assert git!(dir, ["rev-parse", "HEAD"]) == s1
+  end
+
+  test "a dirty tree stays detached at the built sha and keeps its edits" do
+    dir = repo()
+    c1 = git!(dir, ["rev-parse", "main~1"])
+    assert {_, 0} = sh(dir, ~s(pe_detach_at "$REF"), [{"REF", c1}])
+    File.write!(Path.join(dir, "lib/a.ex"), "edited\n")
+
+    assert {out, 0} = sh(dir, ~s(pe_reattach_main "$REF"), [{"REF", c1}])
+    assert out =~ "not clean"
+    assert branch(dir) == "HEAD"
+    assert git!(dir, ["rev-parse", "HEAD"]) == c1
+    assert File.read!(Path.join(dir, "lib/a.ex")) == "edited\n"
+  end
+
+  test "deploy, restart and hot-reload re-attach the checkout on exit, after they detach it" do
+    for s <- ~w(deploy.sh restart.sh hot-reload.sh) do
+      src = File.read!(Path.expand("../../scripts/#{s}", __DIR__))
+      [_, after_detach] = String.split(src, "pe_detach_at", parts: 2)
+      assert after_detach =~ ~r/trap '[^']*pe_reattach_main/, s
+    end
+  end
 end

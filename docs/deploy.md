@@ -18,7 +18,9 @@ is **on main**.
 
 All three refuse (exit 5, nothing built) when the checkout has changed tracked files or untracked source
 files, because the release is named by HEAD and must be exactly HEAD. The commit must be on main; the
-checkout is left detached at it.
+checkout is detached at it while it builds. When the build ends (any exit), the checkout goes back to main if main still
+contains that sha and the tree is clean; otherwise it stays detached at the built sha and the log says why
+(`pe_reattach_main` in `scripts/build-env.sh`).
 
 ## Hot reload or restart: who decides
 

@@ -75,3 +75,23 @@ pe_detach_at() {
   if [ "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" = "$1" ]; then return 0; fi
   git -C "$ROOT" checkout -q --detach "$1" || { echo "refusing: could not check out $1 in $ROOT" >&2; return 1; }
 }
+# Puts the checkout back on main after a build, when main still contains the built sha and the tree is clean. The build
+# itself already used the sha. Otherwise the checkout stays detached at the built sha and the reason goes to stderr.
+# Always returns 0, so the caller's exit status never changes.
+pe_reattach_main() {
+  local built=${1:-} main head
+  [ -n "$built" ] || return 0
+  main=$(pe_main_branch) || return 0
+  head=$(git -C "$ROOT" symbolic-ref -q HEAD 2>/dev/null) || head=""
+  if [ "$head" = "refs/heads/$main" ]; then return 0; fi
+  if ! git -C "$ROOT" merge-base --is-ancestor "$built" "refs/heads/$main" 2>/dev/null; then
+    echo "left detached at $built: $main no longer contains it" >&2
+    return 0
+  fi
+  if [ -n "$(pe_dirty_report)" ]; then
+    echo "left detached at $built: the checkout is not clean" >&2
+    return 0
+  fi
+  git -C "$ROOT" switch -q "$main" 2>/dev/null || echo "left detached at $built: could not switch to $main" >&2
+  return 0
+}

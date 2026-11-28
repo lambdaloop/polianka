@@ -41,6 +41,7 @@ pe_lock || exit 1
 pe_refuse_if_dirty || exit 5
 sha=$(pe_resolve_commit "${1:-}") || exit 5
 pe_detach_at "$sha" || exit 5
+trap 'pe_reattach_main "$sha"' EXIT
 if [ "$(cat "$(readlink -f "$ROOT/var/releases/current" 2>/dev/null)/.commit" 2>/dev/null || true)" != "$sha" ]; then
   echo "building $sha: var/releases/current is another commit" >&2
   "$ROOT/scripts/deploy.sh" "$sha" >&2 || exit 4
