@@ -65,11 +65,7 @@ defmodule Polianka.Worktrees.LandCheck do
     kind, reason -> {:error, "#{kind}: #{inspect(reason)}"}
   end
 
-  defp sandboxed_hub? do
-    Polianka.Sandbox.Session.enabled?()
-  rescue
-    _ -> false
-  end
+  defp sandboxed_hub?, do: Polianka.Sandbox.Session.enabled?()
 
   defp refuse(why),
     do:
