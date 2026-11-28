@@ -275,7 +275,9 @@ defmodule Polianka.Edge.Runtime.Launch do
       nil -> Polianka.Tools.Worktree.Lifecycle.prepare_tree(repo, p, name, topic)
     end
   rescue
-    _ -> :error
+    e ->
+      Logger.warning("prepare_tree failed for #{name}: #{Exception.message(e)}")
+      :error
   end
 
   # a tree is named after its session when that is a slug and no other session owns the name; else the id
