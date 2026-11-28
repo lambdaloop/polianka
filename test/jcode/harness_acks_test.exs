@@ -48,6 +48,24 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert [%{"resend" => 2}] = :queue.to_list(again.follow_ups)
   end
 
+  test "a duplicate accepted answer drops the input: the daemon held it before, no injection will follow" do
+    d = Map.merge(@v2, %{inflight: [%{"cmd_id" => "c1", "text" => "t"}, %{"cmd_id" => "c2"}], follow_ups: :queue.new()})
+
+    dup =
+      Acks.settle(d, %{
+        "ev" => "message_accepted",
+        "client_msg_id" => "c1",
+        "disposition" => "turn",
+        "duplicate" => true
+      })
+
+    assert [%{"cmd_id" => "c2"}] = dup.inflight
+    # a first accept marks it, with the time
+    first = Acks.settle(d, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "turn"})
+    assert [%{"cmd_id" => "c1", "accepted" => _, "accepted_at" => at}, _] = first.inflight
+    assert is_integer(at)
+  end
+
   test "frames map to command.result states" do
     acc = Acks.result(@v2, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "steer"})
 

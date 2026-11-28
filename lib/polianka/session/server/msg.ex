@@ -167,7 +167,27 @@ defmodule Polianka.Session.Server.Msg do
     if how != :launched and Acks.v2?(d), do: Enum.split_with(all, &accepted?/1), else: {[], all}
   end
 
-  defp log_skipped(d, owned, unsettled) do
+  # An input the daemon accepted long ago and never injected is not coming: a daemon that held it for this long ran
+  # it or lost it with its session, and sending it again would deliver a day-old message as news. After a relaunch
+  # only inputs accepted within `@accepted_ttl_ms` go out again (under a fresh id); entries marked before the
+  # timestamp existed have none and count as old. Returns `{fresh, old}`.
+  @accepted_ttl_ms 600_000
+  defp split_old(d, inflight, how) do
+    now = System.system_time(:millisecond)
+
+    old? = fn m ->
+      accepted?(m) and (not is_integer(m["accepted_at"]) or now - m["accepted_at"] > @accepted_ttl_ms)
+    end
+
+    if how == :launched and Acks.v2?(d), do: Enum.split_with(inflight, &(not old?.(&1))), else: {inflight, []}
+  end
+
+  defp log_skipped(d, owned, unsettled, old) do
+    if old != [] do
+      ids = Enum.map(old, & &1["cmd_id"])
+      Logger.info("session #{d.id}: #{length(old)} inputs the daemon accepted long ago not sent again: #{inspect(ids)}")
+    end
+
     if owned != [] do
       ids = Enum.map(owned, & &1["cmd_id"])
       Logger.info("session #{d.id}: #{length(owned)} inputs the daemon already holds not sent again: #{inspect(ids)}")
@@ -186,8 +206,9 @@ defmodule Polianka.Session.Server.Msg do
   # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again
   def requeue_inputs(d, how \\ :launched) do
     {owned, rest_inflight} = split_owned(d, Map.get(d, :inflight, []), how)
-    {inflight, unsettled} = split_settleable(d, rest_inflight)
-    log_skipped(d, owned, unsettled)
+    {fresh, old} = split_old(d, rest_inflight, how)
+    {inflight, unsettled} = split_settleable(d, fresh)
+    log_skipped(d, owned, unsettled, old)
 
     # the old daemon records an id as seen when it acks the message, before the accepted frame reaches us, so a
     # daemon that died in between holds ids we never marked: under the same id the new daemon answers "duplicate"

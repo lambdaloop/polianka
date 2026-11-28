@@ -47,7 +47,7 @@ defmodule Polianka.Harness.Jcode.Acks do
   @doc "Mark a message about to be sent again after its steer went uninjected: it gets a fresh wire id on v2."
   # (the daemon's `accepted` mark goes: the resend is a new message to it)
   def resend(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "",
-    do: if(v2?(d), do: msg |> Map.delete("accepted") |> Map.update("resend", 1, &(&1 + 1)), else: msg)
+    do: if(v2?(d), do: msg |> Map.drop(["accepted", "accepted_at"]) |> Map.update("resend", 1, &(&1 + 1)), else: msg)
 
   def resend(_d, msg), do: msg
 
@@ -107,23 +107,27 @@ defmodule Polianka.Harness.Jcode.Acks do
   # the daemon took the message (a duplicate answer means it had it already): it owns it from here, so a reconnect
   # of the same daemon must not send it again (`Msg.requeue_inputs/2`), and the turn that follows its turn
   # (`Turns.track_turn_end/3`, one turn later) drops it. A `session_closed` discard still finds and requeues it.
-  def settle(d, %{"ev" => "message_accepted", "client_msg_id" => w}) when is_binary(w) do
-    c = cmd_id(w)
-    seq = Map.get(d, :turns, 0)
-
-    if v2?(d) do
-      mark = fn
-        %{"cmd_id" => ^c} = m -> Map.put_new(m, "accepted", seq)
-        m -> m
-      end
-
-      Map.update(d, :inflight, [], fn l -> Enum.map(l, mark) end)
-    else
-      d
-    end
-  end
+  # A `duplicate: true` answer says the daemon held the id before this send: the input went through the daemon in an
+  # earlier life of this connection, no injection frame will follow for it, so it leaves the list outright (left in,
+  # an idle session kept it for days and a daemon relaunch delivered it again).
+  def settle(d, %{"ev" => "message_accepted", "client_msg_id" => w} = f) when is_binary(w),
+    do: if(v2?(d), do: accepted(d, cmd_id(w), f["duplicate"] == true), else: d)
 
   def settle(d, _f), do: d
+
+  defp accepted(d, c, true), do: Map.update(d, :inflight, [], fn l -> Enum.reject(l, &match?(%{"cmd_id" => ^c}, &1)) end)
+
+  defp accepted(d, c, false) do
+    seq = Map.get(d, :turns, 0)
+    at = System.system_time(:millisecond)
+
+    mark = fn
+      %{"cmd_id" => ^c} = m -> m |> Map.put_new("accepted", seq) |> Map.put_new("accepted_at", at)
+      m -> m
+    end
+
+    Map.update(d, :inflight, [], fn l -> Enum.map(l, mark) end)
+  end
 
   @doc "True when the daemon granted `call_ids_v2` (call ids unique across daemon restarts)."
   def call_ids_v2?(d), do: "call_ids_v2" in Map.get(d, :harness_granted, [])
