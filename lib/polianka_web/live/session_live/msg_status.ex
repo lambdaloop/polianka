@@ -33,8 +33,8 @@ defmodule PoliankaWeb.SessionLive.MsgStatus do
     end
   end
 
-  # a pending bubble restored from the browser knows only its idem key: its command id comes from the hub row
-  defp resolve(socket) do
+  @doc "Resolve the command ids of the pending bubbles restored from the browser (they know only their idem key)."
+  def resolve(socket) do
     pend = socket.assigns[:pending] || []
 
     case for(p <- pend, is_nil(p[:cid]), do: p.idem) do
