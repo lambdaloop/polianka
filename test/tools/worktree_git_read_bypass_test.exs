@@ -77,7 +77,8 @@ defmodule Polianka.Tools.Worktree.GitReadBypassTest do
     refute File.exists?(pwn)
   end
 
-  defp git!(dir, args), do: {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+  defp git!(dir, args),
+    do: {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [{"GIT_TERMINAL_PROMPT", "0"}])
 
   defp catch_throw_or_error(fun) do
     fun.()

@@ -34,7 +34,7 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
   end
 
   defp git!(dir, args) do
-    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [{"GIT_TERMINAL_PROMPT", "0"}])
     String.trim(out)
   end
 
