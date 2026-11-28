@@ -198,4 +198,24 @@ defmodule PoliankaWeb.BlobControllerTest do
     assert get("/blob/#{bin}/d/text").status == 404
     assert get("/blob/#{log}/d/text", %{}).status == 302
   end
+
+  test "a table blob over the size cap is refused from its index row", %{store: s} do
+    {:ok, small} = Blobs.put("a,b\n1,2\n", store: s, mime: "text/csv")
+    assert {:ok, %{columns: [_, _]}} = PoliankaWeb.TableController.load(small)
+    {:ok, big} = Blobs.put("a\n" <> String.duplicate("1\n", 17_000_000), store: s, mime: "text/csv")
+    assert :error = PoliankaWeb.TableController.load(big)
+    # the cap is decided by the index row alone: even with the blob file gone it answers without a read
+    {:ok, dir} = Blobs.blobs_dir(store: s)
+    File.rm!(Blobs.path(dir, big))
+    assert :error = PoliankaWeb.TableController.load(big)
+  end
+
+  test "text derivative of a large blob shows the first 2 MB and says it was cut", %{store: s} do
+    big = String.duplicate("héllo wörld\n", 300_000)
+    assert byte_size(big) > 2_000_000
+    {:ok, sha} = Blobs.put(big, store: s, mime: "text/plain")
+    c = get("/blob/#{sha}/d/text?name=big.log")
+    assert c.status == 200 and c.resp_body =~ "cut at 2 MB"
+    assert byte_size(c.resp_body) < 2_300_000 and String.valid?(c.resp_body)
+  end
 end
