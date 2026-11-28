@@ -133,5 +133,6 @@ defmodule Polianka.Asks.AnswerCheck do
 
   defp blank(v) when v in [nil, ""], do: nil
   defp blank(v) when is_binary(v), do: if(String.trim(v) == "", do: nil, else: v)
-  defp blank(v), do: v
+  # an answer text that is not text (a number, a map) is no text at all
+  defp blank(_), do: nil
 end
