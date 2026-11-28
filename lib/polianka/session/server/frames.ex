@@ -34,14 +34,14 @@ defmodule Polianka.Session.Server.Frames do
     do:
       (
         d2 = ToolTrack.boundary_check(d2, ev)
-        {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st)}
+        {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st) ++ Delivery.steer_timer(d2, ev)}
       )
 
   def frame_out({:next_state, s2, d2}, ev, _st),
     do:
       (
         d2 = ToolTrack.boundary_check(d2, ev)
-        {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2)}
+        {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2) ++ Delivery.steer_timer(d2, ev)}
       )
 
   # one clause per event kind, falling back to `reply_frame/3` (replies to our own requests)
@@ -168,7 +168,7 @@ defmodule Polianka.Session.Server.Frames do
       end)
 
     if hit != [], do: Persist.write_state(d, st)
-    {:keep_state, if(hit == [], do: d, else: Delivery.queue_update(d))}
+    Delivery.release_hold_if_settled(if(hit == [], do: d, else: Delivery.queue_update(d)), st)
   end
 
   # jcode dropped queued steers before injecting them (a cancel we asked for, or one from another client): the ones we
@@ -178,12 +178,17 @@ defmodule Polianka.Session.Server.Frames do
     {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
 
     if hit == [] do
-      {:keep_state, d}
+      Delivery.release_hold_if_settled(d, st)
     else
       q = Enum.reduce(Enum.reverse(hit), d.follow_ups, fn {_, m}, q -> :queue.in_r(Acks.resend(d, m), q) end)
       d = Delivery.queue_update(%{Map.put(d, :steers, rest) | follow_ups: q})
       Persist.write_state(d, st)
-      if st == :idle, do: Delivery.kick_follow_up(d), else: {:keep_state, d}
+
+      cond do
+        Delivery.steer_hold?(d) -> Delivery.release_hold_if_settled(d, st)
+        st == :idle -> Delivery.kick_follow_up(d)
+        true -> {:keep_state, d}
+      end
     end
   end
 

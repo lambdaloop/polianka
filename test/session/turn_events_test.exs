@@ -111,6 +111,8 @@ defmodule Polianka.Session.TurnEventsTest do
     :ok = FakeHarness.release(h)
     Polianka.TestWait.until(fn -> reqs(h, "cancel_soft_interrupts") != [] end)
     assert [%{"client_ids" => [^cid]}] = reqs(h, "cancel_soft_interrupts")
+    # jcode answers the cancel at once; the steer goes back to the queue only then
+    push(h, %{"ev" => "soft_interrupts_cancelled", "cancelled" => [cid], "not_queued" => []})
     Polianka.TestWait.until(fn -> length(reqs(h, "send_message")) == 2 end)
     assert for(%{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go right"}}, 2_000

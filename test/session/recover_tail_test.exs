@@ -43,6 +43,21 @@ defmodule Polianka.Session.RecoverTailTest do
 
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
 
+  # jcode answers a cancel of the queued steer at once, as the daemon does
+  defp answer_cancel(h) do
+    wait(fn -> reqs(h, "cancel_soft_interrupts") != [] end)
+
+    for %{"client_ids" => cids} <- reqs(h, "cancel_soft_interrupts") do
+      :ok =
+        FakeHarness.push(h, %{
+          "ev" => "soft_interrupts_cancelled",
+          "cancelled" => cids,
+          "not_queued" => [],
+          "session_id" => "fake-1"
+        })
+    end
+  end
+
   test "unacknowledged inputs are sent again after a relaunch, without reading the jcode history", %{
     id: id,
     h: h,
@@ -54,6 +69,7 @@ defmodule Polianka.Session.RecoverTailTest do
     File.write!(Path.join(home, "polianka-session.#{id}.json"), JSON.encode!(state))
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
     wait(fn -> reqs(h, "send_message") != [] end)
+    answer_cancel(h)
     wait(fn -> Server.info(id).status == :idle and length(reqs(h, "send_message")) == 2 end)
     assert reqs(h, "peek_session") == [] and reqs(h, "get_history") == []
 

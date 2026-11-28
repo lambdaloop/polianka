@@ -154,6 +154,15 @@ defmodule Polianka.Session.Server.Delivery do
       )
 
   def kick_follow_up(d) do
+    if steer_hold?(d) do
+      # E2: follow-ups wait while jcode has not settled the steers (release_hold_if_settled/2 sends them)
+      {:next_state, :idle, queue_update(d)}
+    else
+      start_follow_up(d)
+    end
+  end
+
+  defp start_follow_up(d) do
     case :queue.out(dedup_follow_ups(d.follow_ups)) do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
@@ -199,6 +208,17 @@ defmodule Polianka.Session.Server.Delivery do
   def after_turn(d) do
     d = Map.put(d, :busy_wait, nil)
     d = if Map.get(d, :save_pending), do: Resume.mark_saved(d), else: d
+
+    # E2: while jcode has not settled the steers the queue waits; the stop mark stays for release_hold_if_settled/2
+    if steer_hold?(d) do
+      Persist.write_state(d, :idle)
+      {:next_state, :idle, queue_update(d)}
+    else
+      resume_queue(d)
+    end
+  end
+
+  defp resume_queue(d) do
     mark = d.stop_mark
     d = %{d | stop_mark: nil}
 
@@ -219,8 +239,21 @@ defmodule Polianka.Session.Server.Delivery do
     end
   end
 
-  # J2: steers jcode did not inject before the turn ended are cancelled there and become the next
-  # follow-ups (TS JcodeSender.onTurnEnd)
+  # E2: the hold ends once jcode has answered every steer (injected or cancelled)
+  def release_hold_if_settled(d, st) do
+    if steer_hold?(d) and Map.get(d, :steers, []) == [] do
+      resume_held(Map.put(d, :steer_hold, false), st)
+    else
+      {:keep_state, d}
+    end
+  end
+
+  def resume_held(d, :idle), do: resume_queue(d)
+  def resume_held(d, _st), do: {:keep_state, d}
+
+  # J2/E2: steers jcode did not inject before the turn ended are cancelled there. They stay listed until jcode
+  # answers (injected or cancelled) and the queue waits meanwhile, so a steer injected just before the cancel is not
+  # sent a second time as a follow-up.
   def demote_steers(d, %{"ev" => k}) when k in ~w(turn_done turn_failed turn_stopped) do
     case Map.get(d, :steers, []) do
       [] ->
@@ -228,12 +261,23 @@ defmodule Polianka.Session.Server.Delivery do
 
       st ->
         H.cancel_queued(d, Enum.map(st, &elem(&1, 0)))
-        q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(Acks.resend(d, m), q) end)
-        queue_update(%{Map.put(d, :steers, []) | follow_ups: q})
+        Map.put(d, :steer_hold, true)
     end
   end
 
   def demote_steers(d, _), do: d
+
+  # jcode answers a cancel at once: the timer below runs only when that answer never came (link lost, jcode stuck)
+  @steer_settle_ms 5_000
+  def steer_settle_ms, do: @steer_settle_ms
+
+  def steer_hold?(d), do: Map.get(d, :steer_hold) == true
+
+  def steer_timer(d, %{"ev" => k}) when k in ~w(turn_done turn_failed turn_stopped) do
+    if steer_hold?(d), do: [{{:timeout, :steer_settle}, @steer_settle_ms, :check}], else: []
+  end
+
+  def steer_timer(_d, _ev), do: []
 
   @doc false
   # The same input queued twice (a resent batch, a recovered input and its original, a steer demoted back) goes out
