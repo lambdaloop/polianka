@@ -40,15 +40,19 @@ defmodule PoliankaWeb.SessionLive.Refresh do
       end)
 
     socket = if Enum.any?(List.wrap(evs), &Model.job_event?/1), do: schedule_jobs(socket), else: socket
-    socket = mark_delivered(socket, mine)
     # a turn that ends while this page is open was seen: keep the sidebar mark off
     if Enum.any?(mine, &(to_string(g(&1, :type) || "") == "turn.ended")), do: PoliankaWeb.Unread.mark(nid)
 
-    cond do
-      mine != [] -> own_refresh(socket, Model.refresh_flags(mine))
-      Transcript.card_events?(socket, evs) -> Transcript.load_asks(socket)
-      true -> socket
-    end
+    socket =
+      cond do
+        mine != [] -> own_refresh(socket, Model.refresh_flags(mine))
+        Transcript.card_events?(socket, evs) -> Transcript.load_asks(socket)
+        true -> socket
+      end
+
+    # after the transcript read: a bubble whose stored row that read just showed is already gone, and a bubble
+    # re-inserted here would otherwise be deleted in the same patch, where the insert wins and it stays beside its row
+    mark_delivered(socket, mine)
   end
 
   defp own_refresh(socket, fl) do
