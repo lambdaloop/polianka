@@ -1,6 +1,7 @@
 DELETE /api/hosts/:alias
 DELETE /api/nodes/:nid
 GET /
+GET /activity
 GET /admin
 GET /api/blob/:sha
 GET /api/hosts
@@ -27,6 +28,9 @@ GET /dashboard/js-:md5
 GET /diff/:sha
 GET /evals
 GET /evals/:topic/:run
+GET /findings
+GET /findings/:tid
+GET /findings/:tid/:nid
 GET /frag/jobs/:nid
 GET /frag/md/:sha
 GET /frag/spec/:aid
@@ -37,6 +41,7 @@ GET /frag/toolcard/:nid/*eid
 GET /health
 GET /inbox
 GET /login
+GET /loose
 GET /manifest.webmanifest
 GET /md/:sha
 GET /metrics
@@ -46,6 +51,7 @@ GET /n/:nid/doc/:doc
 GET /n/:nid/report
 GET /n/:nid/report.json
 GET /n/:nid/sub/:sid
+GET /needs
 GET /offline
 GET /pair
 GET /pair/:code

@@ -1,0 +1,40 @@
+defmodule PoliankaWeb.Attention.Activity do
+  @moduledoc """
+  The Activity page data: every stored visit plus an index of the sessions they point at, as the JSON the
+  page script (`priv/static/attention.js`) draws the Paths chart and the Rhythm notes from. The script
+  works in the browser's own time zone, so the payload carries unix seconds only.
+
+  `v` is `[[start, seconds, session_index]]` oldest first, `s` is `[[topic, name, is_manager]]`.
+  Visits to a session the sidebar no longer lists are shown under the topic "other".
+  """
+  alias PoliankaWeb.Sidebar.Model
+  alias PoliankaWeb.Visits
+
+  @doc "`%{v: visits, s: sessions, now: unix}` for the visits (default: the whole stored record)."
+  def payload(side, visits \\ nil, now \\ nil) do
+    visits = visits || Visits.all()
+    names = names(side)
+    ids = visits |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq()
+    index = ids |> Enum.with_index() |> Map.new()
+
+    %{
+      v: for([s, secs, nid] <- visits, do: [s, secs, index[nid]]),
+      s: for(nid <- ids, do: Map.get(names, nid, ["other", String.slice(nid, 0, 8), false])),
+      now: now || System.os_time(:second)
+    }
+  end
+
+  @doc "JSON safe to put inside a script tag."
+  def json(payload), do: payload |> JSON.encode!() |> String.replace("</", "<\\/")
+
+  defp names(side) do
+    Enum.reduce(side, %{}, fn t, acc ->
+      acc = if t[:manager], do: Map.put(acc, t.manager, [t.name, "#{t.name} manager", true]), else: acc
+
+      t.kids
+      |> Model.flatten()
+      |> Enum.filter(&(&1.kind == "session"))
+      |> Enum.reduce(acc, fn n, a -> Map.put(a, n.id, [t.name, n.name, false]) end)
+    end)
+  end
+end

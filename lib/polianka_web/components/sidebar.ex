@@ -56,7 +56,7 @@ defmodule PoliankaWeb.Sidebar do
   @doc false
   def side_refresh({:topics_changed}, s), do: {:halt, schedule_reload(s)}
 
-  # stars, watches, pictures or sentences changed (here or on another device): redraw from the shared prefs
+  # stars, pictures or sentences changed (here or on another device): redraw from the shared prefs
   def side_refresh({:side_prefs, _}, s), do: {:halt, put_side(s, s.assigns[:side])}
 
   def side_refresh({:table_folded, _tid, _seq, tables, _keys}, s) do
@@ -100,19 +100,15 @@ defmodule PoliankaWeb.Sidebar do
 
   def side_done(_, _, s), do: {:cont, s}
 
-  # Stars, watches, topic pictures and sentences (PoliankaWeb.SidebarPrefs, the same on every device)
+  # Stars, topic pictures and sentences (PoliankaWeb.SidebarPrefs, the same on every device)
   # change one row of the page, not the model: they are clicked here, saved, and redrawn from the shared copy.
   @doc false
-  def side_prefs_event(ev, %{"id" => id}, s) when ev in ~w(side_star side_watch side_unwatch) and is_binary(id) do
+  def side_prefs_event("side_star", %{"id" => id}, s) when is_binary(id) do
     alias PoliankaWeb.SidebarPrefs, as: P
 
     r =
       if byte_size(id) in 1..80 do
-        case ev do
-          "side_star" -> P.toggle_star(id)
-          "side_watch" -> P.toggle_watch(id)
-          "side_unwatch" -> P.unwatch(id)
-        end
+        P.toggle_star(id)
       else
         {:error, :bad_id}
       end
@@ -137,7 +133,7 @@ defmodule PoliankaWeb.Sidebar do
   defp prefs_result(s, _), do: s
 
   # the model with each topic flagged for whether its completed sessions get rendered (see side_done/3),
-  # and carrying the shared prefs (stars, watches, pictures, sentences)
+  # and carrying the shared prefs (stars, pictures, sentences)
   defp put_side(s, side) when is_list(side) do
     open = s.assigns[:side_done_open] || MapSet.new()
     prefs = PoliankaWeb.SidebarPrefs.get()
@@ -435,7 +431,6 @@ defmodule PoliankaWeb.Sidebar do
       ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>),
     "job" => ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>),
     "pause" => ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>),
-    "eye" => ~s(<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>),
     "star" => ~s(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>)
   }
 
@@ -469,7 +464,6 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:view, view)
       |> assign(:prefs, prefs)
       |> assign(:star, MapSet.new(prefs.starred))
-      |> assign(:watch, MapSet.new(prefs.watched))
       |> assign(:now_us, now_us)
 
     ~H"""
@@ -497,7 +491,7 @@ defmodule PoliankaWeb.Sidebar do
     </form>
     <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
       <div class="sb-pin">
-        <.watch_box watching={@view.watching} prefs={@prefs} />
+        <.topic_strip tree={@tree} prefs={@prefs} cur_topic={@cur_topic} />
         <.filters view={@view} />
       </div>
       <p class="sb-fempty" data-f="need">Nothing waiting. Enjoy the quiet.</p>
@@ -505,38 +499,37 @@ defmodule PoliankaWeb.Sidebar do
       <p class="sb-fempty" data-f="old">All visited today.</p>
       <p class="sb-fempty" data-f="star">Star a session to find it here.</p>
       <p class="sb-fempty" data-f="recent">Nothing opened yet.</p>
-      <.topic_node :for={t <- @tree} t={t} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+      <.topic_node :for={t <- @tree} t={t} star={@star} view={@view} now_us={@now_us} />
     </div>
     <.side_foot cur_topic={@cur_topic} />
     """
   end
 
-  attr :watching, :list, required: true
+  attr :tree, :list, required: true
   attr :prefs, :map, required: true
+  attr :cur_topic, :string, default: nil
 
-  defp watch_box(assigns) do
-    assigns = assign(assigns, :n, length(assigns.watching))
-
+  # One small picture per topic, in the list's order (it wraps to a second line when it must).
+  # Tap: the list scrolls to that topic and opens it. Orange pip: a session of that topic needs you.
+  # The outline of the topic you are in is drawn by the page script from the selected row.
+  defp topic_strip(assigns) do
     ~H"""
-    <div class="sb-watch" id="side-watch">
-      <button type="button" class="sw-h" id="side-watch-btn" aria-expanded="true" aria-controls="side-watch-list">
-        <.icon name="chev" class="sw-chev" /><span class="sw-t">Watching · {@n}</span>
-        <span :if={@n > 7} class="sw-note">fine to let some go</span>
+    <div class="sb-strip" id="side-strip" role="group" aria-label="Jump to a topic">
+      <button :for={t <- @tree} type="button" class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} title={strip_title(t)} aria-label={strip_title(t)}>
+        <img :if={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} src={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} alt="" width="20" height="20" />
+        <span :if={strip_need(t) > 0} class="pip" aria-hidden="true"></span>
       </button>
-      <div class="sw-list" id="side-watch-list" role="group" aria-label="Watching">
-        <div :if={@n == 0} class="sw-empty">Click the eye on a session and it stays in sight here</div>
-        <div :for={w <- @watching} class="sb-row wrow" data-key={"w:" <> w.s.key}>
-          <.tpic tid={w.topic.id} prefs={@prefs} size="s" />
-          <.ldot s={w.s} />
-          <a class="lbl" href={w.s.href} role="treeitem" tabindex="-1" {nav(w.s.href)}><span class="name">{w.s.name}</span></a>
-          <span class="wtime">{Pages.ago(w.s.at)}</span>
-          <button type="button" class="ri wx" phx-click="side_unwatch" phx-value-id={w.s.id} aria-label={"Stop watching #{w.s.name}"}><.icon name="x" /></button>
-          <Jobs.marker badge={job_badge(w.s)} nid={to_string(w.s.id)} name={to_string(w.s.name)} tabindex="-1" />
-          <.mark n={w.s} />
-        </div>
-      </div>
     </div>
     """
+  end
+
+  defp strip_need(t), do: t.need + if(t.status in ["needs_you", "errored"], do: 1, else: 0)
+
+  defp strip_title(t) do
+    case strip_need(t) do
+      0 -> t.name
+      n -> "#{t.name} · #{n} need you"
+    end
   end
 
   attr :view, :map, required: true
@@ -600,7 +593,6 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :t, :map, required: true
   attr :star, :any, required: true
-  attr :watch, :any, required: true
   attr :view, :map, required: true
   attr :now_us, :integer, required: true
 
@@ -646,14 +638,14 @@ defmodule PoliankaWeb.Sidebar do
       </div>
       <div :if={@note} class="sb-tnote">{@note}</div>
       <div :if={@t.kids != []} class="sb-kids" role="group">
-        <.sess :for={s <- @open} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+        <.sess :for={s <- @open} s={s} star={@star} view={@view} now_us={@now_us} />
         <%= if @grouped do %>
           <%= for g <- @grouped do %>
             <div class="sb-day sb-done" role="none">{Model.day_label(hd(g))} · {length(g)}</div>
-            <.sess :for={s <- g} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+            <.sess :for={s <- g} s={s} star={@star} view={@view} now_us={@now_us} />
           <% end %>
         <% else %>
-          <.sess :for={s <- @shown_done} s={s} star={@star} watch={@watch} view={@view} now_us={@now_us} />
+          <.sess :for={s <- @shown_done} s={s} star={@star} view={@view} now_us={@now_us} />
         <% end %>
         <div :if={@t.n_done > 0} class="sb-donetog">
           <button type="button" class="sb-donebtn" data-done-toggle={@t.id}>show completed ({@t.n_done})</button>
@@ -720,7 +712,6 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :s, :map, required: true
   attr :star, :any, required: true
-  attr :watch, :any, required: true
   attr :view, :map, required: true
   attr :now_us, :integer, required: true
 
@@ -745,7 +736,6 @@ defmodule PoliankaWeb.Sidebar do
       assigns
       |> assign(:id, id)
       |> assign(:starred, starred)
-      |> assign(:watched, MapSet.member?(assigns.watch, id))
       |> assign(:old, old)
       |> assign(:f, f)
 
@@ -757,14 +747,13 @@ defmodule PoliankaWeb.Sidebar do
         <span :if={@s.kids == []} class="tw-sp" aria-hidden="true"></span>
         <.ldot s={@s} />
         <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}><span class="name">{@s.name}</span></a>
-        <button type="button" class={["ri eye", @watched && "on"]} phx-click="side_watch" phx-value-id={@id} aria-pressed={to_string(@watched)} aria-label={"Watch #{@s.name}"}><.icon name="eye" /></button>
         <button type="button" class={["ri star", @starred && "on"]} phx-click="side_star" phx-value-id={@id} aria-pressed={to_string(@starred)} aria-label={"Star #{@s.name}"}><.icon name="star" /></button>
         <Jobs.marker badge={job_badge(@s)} nid={to_string(@id)} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" aria-label={"More for #{@s.name}"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: @id}, target: "#side-smenu")}>⋯</button>
         <.mark n={@s} />
       </div>
-      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} star={@star} watch={@watch} view={@view} now_us={@now_us} /></div>
+      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} star={@star} view={@view} now_us={@now_us} /></div>
     </div>
     """
   end
