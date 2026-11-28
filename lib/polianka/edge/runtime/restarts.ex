@@ -22,6 +22,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Stale
+  alias Polianka.Tools.Hub, as: HubTools
   import Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
   @stale_reasons ["stale_build", "topic_restart", "manager_close"]
@@ -630,7 +631,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   def access_request_answered(st, sid, ask, ans, c) do
     m = Runtime.mod(st)
 
-    case Polianka.Tools.Hub.access_answer(ask, ans) do
+    case HubTools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         next = fresh_next(st, sid, ask, ans, next)
         st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
@@ -664,10 +665,10 @@ defmodule Polianka.Edge.Runtime.Restarts do
   def fresh_next(st, sid, ask, ans, proposed) do
     add = get_in(ask, ["access", "add"])
     opt = ans["option"] || ans["choice"]
-    cur = (Polianka.Edge.Runtime.Mirror.row(st, sid) || %{})["access"]
+    cur = (row(st, sid) || %{})["access"]
 
     if opt == "allow" and is_map(add) and is_map(cur),
-      do: Polianka.Tools.Hub.merge_access(cur, add),
+      do: HubTools.merge_access(cur, add),
       else: proposed
   end
 

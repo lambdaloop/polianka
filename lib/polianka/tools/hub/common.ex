@@ -228,6 +228,15 @@ defmodule Polianka.Tools.Hub.Common do
   end
 
   # the human's latest words (frame "last_human" %{"text", "at"}) asked for this op, and came after
+  # Lili's own latest message; the agent's quote only counts in a turn Lili started herself
+  @doc false
+  def lili_words(ctx, agent_quote) do
+    case ctx[:last_human] do
+      %{"text" => t} when is_binary(t) -> t
+      _ -> if ctx[:actor] == "human", do: agent_quote, else: ""
+    end
+  end
+
   # the last settled turn (frame "last_settled_at"), as TS lastHumanInput / lastSettledAt
   @doc false
   def human_asked?(ctx, re) do
