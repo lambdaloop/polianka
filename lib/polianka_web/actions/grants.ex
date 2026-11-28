@@ -30,6 +30,7 @@ defmodule PoliankaWeb.Actions.Grants do
       scope["any"] not in [nil, false] -> @too_broad
       Enum.any?(List.wrap(scope["paths"]), &broad_path?/1) -> @too_broad
       Enum.any?(List.wrap(scope["hosts"]) ++ List.wrap(scope["remotes"]), &wild_dest?/1) -> @too_broad
+      Enum.any?(List.wrap(scope["actions"]), &wild_action?/1) -> @too_broad
       broad_regex?(scope["cmd_regex"]) -> @too_broad
       true -> nil
     end
@@ -44,6 +45,12 @@ defmodule PoliankaWeb.Actions.Grants do
 
     d in ["", "*", "any", "all"] or String.contains?(rest, ["*", "?", "["]) or
       (rest != d and length(String.split(rest, ".", trim: true)) < 2)
+  end
+
+  # an action pattern made only of wildcards (`*`, `**`, `?`) or "any"/"all" would allow every command
+  defp wild_action?(a) do
+    a = a |> to_string() |> String.trim() |> String.downcase()
+    a in ["", "any", "all"] or Regex.match?(~r/\A[*?\s]+\z/, a)
   end
 
   defp broad_regex?(nil), do: false
@@ -69,8 +76,13 @@ defmodule PoliankaWeb.Actions.Grants do
         else: p
 
     pre = p |> to_string() |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
-    pre in ["", "~", "$HOME"] or pre in @broad or length(String.split(pre, "/", trim: true)) < 2
+    segs = String.split(pre, "/", trim: true)
+    pre in ["", "~", "$HOME"] or pre in @broad or length(segs) < 2 or home_dir?(segs)
   end
+
+  # `/home/<user>`, `/groups/<lab>`, `~/` and the like: a person's or a lab's whole tree
+  defp home_dir?([root, _]), do: ("/" <> root) in @broad
+  defp home_dir?(_), do: false
 
   @doc "A comma / newline separated list (or a list) as trimmed non-empty strings."
   def split(v) when is_list(v), do: v |> Enum.map(&String.trim(to_string(&1))) |> Enum.reject(&(&1 == ""))
