@@ -10,7 +10,8 @@ defmodule Polianka.Tools.Ctx do
     tests) both call `Polianka.Tools.Dispatch` directly.
   * `:worktree` (hub_worktree / hub_git) runs `Polianka.Tools.Worktree` on this edge, with
     the `Polianka.Worktrees` spare pool for fast create. Options passed through to it:
-    `:wt_root`, `:root_sid`, `:lineage`, `:descendant?`, `:emit`, `:owner_pid`, `:on_landed`.
+    `:wt_root`, `:root_sid`, `:lineage`, `:descendant?`, `:emit`, `:owner_pid`, `:on_landed`,
+    `:create_wait_ms` (how long a create waits for its repo lane, default 60 s).
   * `:spawn`, `:watch`, `:cache` are not wired yet: those tools fall back to
     core or return an error (see `Polianka.Tools`).
 
@@ -22,7 +23,7 @@ defmodule Polianka.Tools.Ctx do
 
   # who started the turn and Lili's latest words: core's human-input gates (hub_session, hub_delegate) read them
   @gate_keys [:actor, :last_human, :last_settled_at]
-  @wt_keys [:wt_root, :root_sid, :lineage, :descendant?, :emit, :owner_pid, :on_landed]
+  @wt_keys [:wt_root, :root_sid, :lineage, :descendant?, :emit, :owner_pid, :on_landed, :create_wait_ms]
 
   def build(session_id, topic, cwd, role, opts \\ []) do
     client = Keyword.get(opts, :client, Client)

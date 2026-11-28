@@ -37,6 +37,30 @@ defmodule Polianka.Tools.WorktreeTest do
 
   defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
 
+  # a create whose repo lane answers after the create budget fails fast with create_timeout (no git
+  # fallback racing the lane's own build of the same path); the lane has no spare, so the spawn is pending
+  test "create fails with create_timeout when the repo lane answers after the create budget", %{
+    root: root,
+    repo: repo,
+    ctx: ctx
+  } do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 0, cap: 2, poll_ms: 0, sync_ms: 1, pool_dir: Path.join(root, "pool"))
+
+    slow =
+      Ctx.build("s1", "t1", repo, "build",
+        wt_root: root,
+        budget_ms: 120_000,
+        create_wait_ms: 1,
+        emit: fn _, _, _, _ -> :ok end
+      )
+
+    t0 = System.monotonic_time(:millisecond)
+    assert {:error, msg} = wt(slow, %{"op" => "create", "name" => "late"})
+    assert msg =~ "create_timeout"
+    assert msg =~ "run the same create again"
+    assert System.monotonic_time(:millisecond) - t0 < 10_000
+  end
+
   defp wait_spares(repo, tries \\ 1_200) do
     st = Worktrees.status(repo)
 

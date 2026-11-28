@@ -14,7 +14,10 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   alias Polianka.Worktrees.Git
 
   @dep_links ["node_modules", "ext/node_modules", "e2e/node_modules", "hub/.pixi", "deps", ".pixi"]
-  @long 600_000
+  # the create waits this long for the repo's git lane (the SDK call budget is 120 s); past it the
+  # create fails with create_timeout. Git fallbacks use @git_ms, not the 600 s wait they had before.
+  @create_ms 60_000
+  @git_ms 60_000
   @parallel ["-c", "checkout.workers=32", "-c", "checkout.thresholdForParallelism=64"]
   @purposes ~w(experiment suggestion fix)
 
@@ -124,36 +127,49 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
   # the pool is not running, has no main branch, or fails
   defp add_tree(ctx, repo, path, branch, base) do
-    pool =
-      try do
-        owner = ctx[:owner_pid] || Process.whereis(Polianka.Worktrees) || self()
+    wait = Map.get(ctx, :create_wait_ms, @create_ms)
 
-        case Polianka.Worktrees.spawn(repo, path, branch, base: base, owner: owner) do
-          {:ok, %{path: _} = i} -> {:ok, i}
-          {:pending, h} -> Polianka.Worktrees.await(repo, h, @long)
-          {:ok, h} -> Polianka.Worktrees.await(repo, h, @long)
-          e -> e
-        end
-      rescue
-        e -> {:error, e}
-      catch
-        _, e -> {:error, e}
-      end
-
-    case pool do
+    case pool_add(ctx, repo, path, branch, base, wait) do
       {:ok, %{path: _} = i} ->
         Map.get(i, :from_spare, false)
 
-      _ ->
-        if File.exists?(path) and not File.exists?(Path.join(path, ".git")), do: File.rm_rf(path)
+      # the lane still holds this spawn: a git fallback here would build the same path under it
+      {:error, :timeout} ->
+        Util.fail(
+          "create_timeout",
+          "the repo's git lane did not answer within #{div(wait, 1000)} s (other git work is queued); " <>
+            "run the same create again, a tree that finished meanwhile is adopted"
+        )
 
-        with {:ok, _} <-
-               Git.run(repo, ["worktree", "add", "-q", "--no-checkout", "-b", branch, path, base], timeout: @long),
-             {:ok, _} <- Git.run(path, @parallel ++ ["checkout", "-q", "-f"], timeout: @long) do
-          false
-        else
-          {:error, e} -> Util.fail("git_failed", "git worktree add failed: #{Util.detail(e)}")
-        end
+      _ ->
+        git_add(repo, path, branch, base)
+    end
+  end
+
+  defp pool_add(ctx, repo, path, branch, base, wait) do
+    owner = ctx[:owner_pid] || Process.whereis(Polianka.Worktrees) || self()
+
+    case Polianka.Worktrees.spawn(repo, path, branch, base: base, owner: owner, timeout: wait) do
+      {:ok, %{path: _} = i} -> {:ok, i}
+      {:pending, h} -> Polianka.Worktrees.await(repo, h, wait)
+      {:ok, h} -> Polianka.Worktrees.await(repo, h, wait)
+      e -> e
+    end
+  rescue
+    e -> {:error, e}
+  catch
+    _, e -> {:error, e}
+  end
+
+  defp git_add(repo, path, branch, base) do
+    if File.exists?(path) and not File.exists?(Path.join(path, ".git")), do: File.rm_rf(path)
+
+    with {:ok, _} <-
+           Git.run(repo, ["worktree", "add", "-q", "--no-checkout", "-b", branch, path, base], timeout: @git_ms),
+         {:ok, _} <- Git.run(path, @parallel ++ ["checkout", "-q", "-f"], timeout: @git_ms) do
+      false
+    else
+      {:error, e} -> Util.fail("git_failed", "git worktree add failed: #{Util.detail(e)}")
     end
   end
 
