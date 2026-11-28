@@ -207,7 +207,7 @@ defmodule Polianka.Worktrees.Prune do
   end
 
   defp move_to_trash(path, dest) do
-    with :ok <- File.mkdir_p(Path.dirname(dest)), do: File.rename(path, dest)
+    with :ok <- File.mkdir_p(Path.dirname(dest)), do: Raw.rename(:quarantine, path, dest)
   end
 
   defp finish_removal(repo, t, dest) do
