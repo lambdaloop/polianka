@@ -105,7 +105,7 @@ defmodule Polianka.Worktrees.PruneTest do
     # a branch with no tree is never a candidate
     assert branch_exists?(c, "polianka/wt/t1/orphan")
     assert File.read!(res.plan) =~ "removed"
-    assert Path.wildcard(Path.join([c.root, "worktree-prune-trash", "**", "done"])) == []
+    assert [_ | _] = Path.wildcard(Path.join([c.root, "worktree-prune-trash", "**", "done"]))
   end
 
   test "a tree whose move to the trash fails stays in place with its branch", c do

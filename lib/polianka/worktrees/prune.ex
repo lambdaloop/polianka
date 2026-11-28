@@ -9,10 +9,9 @@ defmodule Polianka.Worktrees.Prune do
   file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason.
 
   Apply (config `worktree_prune_apply`, default off) reads each tree again just before it removes it: the tree is
-  renamed into `var/worktree-prune-trash/<stamp>/`, `git worktree prune` drops its admin entry, `git branch -d`
-  deletes its branch (git refuses an unmerged branch), and the trash copy is deleted. A failed rename leaves the
-  tree in place. The periodic run
-  follows the config: a dry run unless apply is on. Trees outside dev/worktrees, the legacy var/worktrees layout and
+  renamed into `var/worktree-prune-trash/<stamp>/`, `git worktree prune` drops its admin entry, and `git branch -d`
+  deletes its branch (git refuses an unmerged branch). The trash copy is kept, so the tree (including ignored files)
+  can be moved back. A failed rename leaves the tree in place. The periodic run follows the config: a dry run unless apply is on. Trees outside dev/worktrees, the legacy var/worktrees layout and
   strays are never candidates.
   """
   use GenServer
@@ -189,8 +188,8 @@ defmodule Polianka.Worktrees.Prune do
   # re-read the tree and remove it when it still qualifies and its HEAD is the one that was judged.
   # `git worktree remove` is not used: observed in the apply run, git deleted the admin entry first and
   # stopped partway through the files, leaving 8 trees damaged. Instead the tree is renamed into the trash
-  # (one rename), its dangling admin entry is pruned, the branch is deleted only if merged, and the
-  # trash copy is deleted last.
+  # (one rename), its dangling admin entry is pruned, and the branch is deleted only if merged. The trash
+  # copy is kept, never deleted here.
   defp remove(repo, t, row, now, min_idle, trash) do
     again = assess(repo, Trees.snapshot(repo), t, now, min_idle)
 
@@ -216,13 +215,10 @@ defmodule Polianka.Worktrees.Prune do
         branch_note =
           case Git.run(repo, ["branch", "-d", t.branch]) do
             {:ok, _} -> nil
-            _ -> "branch kept"
+            _ -> ", branch kept"
           end
 
-        case File.rm_rf(dest) do
-          {:ok, _} -> if branch_note, do: "removed, #{branch_note}", else: "removed"
-          {:error, reason, file} -> "moved to trash, trash kept: #{inspect(reason)} at #{file}"
-        end
+        "removed, copy kept in #{dest}#{branch_note}"
 
       {:error, e} ->
         "moved to trash, worktree prune failed: #{inspect(e)}"
