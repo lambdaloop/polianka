@@ -117,6 +117,7 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/ledger", LedgerLive
       live "/t/:tid/watches", WatchesLive
       live "/t/:tid/recovery", RecoveryLive
+      live "/t/:tid/sessions", StudioLive
       live "/t/:tid/studio", StudioLive
       live "/t/:tid/media", MediaLive
       live "/n/:nid", SessionLive, :show

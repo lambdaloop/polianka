@@ -179,27 +179,34 @@ defmodule Polianka.Root.Ledger do
   def effective(fold, n, statuses \\ ["active"]) do
     fold
     |> entries()
-    |> Enum.filter(fn e ->
-      sc = e["scope"] || %{}
-      nodes = sc["nodes"] || []
-      modes = sc["modes"] || []
-
-      cond do
-        e["status"] not in statuses ->
-          false
-
-        nodes != [] and not Enum.any?(nodes, &(&1 == n.id or &1 in n.ancestors)) ->
-          false
-
-        modes != [] and n[:mode] not in [nil, ""] and
-            not Enum.any?(modes, &(PromptKinds.mode_or(&1) == PromptKinds.mode_or(n.mode))) ->
-          false
-
-        true ->
-          true
-      end
-    end)
+    |> Enum.filter(&(&1["status"] in statuses and in_scope?(&1["scope"] || %{}, n)))
   end
+
+  # an entry's scope narrows by node (and its ancestors), by the node's kind (legacy modes), Pace and Access;
+  # an empty axis, or a node that does not state that setting, does not narrow
+  defp in_scope?(sc, n) do
+    ns = n[:settings] || %{}
+
+    node_in?(sc["nodes"] || [], n) and mode_in?(sc["modes"] || [], n) and
+      setting_in?(List.wrap(sc["pace"]), ns["pace"], &(&1 == &2)) and
+      setting_in?(List.wrap(sc["access"]), ns["access"], fn want, have -> want in have end)
+  end
+
+  defp node_in?([], _n), do: true
+  defp node_in?(nodes, n), do: Enum.any?(nodes, &(&1 == n.id or &1 in n.ancestors))
+
+  defp mode_in?([], _n), do: true
+
+  defp mode_in?(modes, n) do
+    case n[:mode] do
+      m when m in [nil, ""] -> true
+      m -> Enum.any?(modes, &(PromptKinds.mode_or(&1) == PromptKinds.mode_or(m)))
+    end
+  end
+
+  defp setting_in?([], _have, _match), do: true
+  defp setting_in?(_want, have, _match) when have in [nil, "", []], do: true
+  defp setting_in?(want, have, match), do: Enum.any?(want, &match.(&1, have))
 
   def line(e) do
     cond do

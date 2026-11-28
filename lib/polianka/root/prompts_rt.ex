@@ -37,7 +37,9 @@ defmodule Polianka.Root.PromptsRt do
         end)
         |> Enum.to_list()
 
-      %{id: sid, ancestors: anc, is_root: false, mode: (child(st, sid) || %{})["mode"]}
+      row = child(st, sid) || %{}
+      settings = Settings.of_row(row)
+      %{id: sid, ancestors: anc, is_root: false, mode: Settings.family(settings), settings: settings}
     end
   end
 
@@ -103,7 +105,7 @@ defmodule Polianka.Root.PromptsRt do
     over = opts[:over] || %{}
     root? = sid == st["root_sid"]
     s = if root?, do: nil, else: child(st, sid)
-    mode = if root?, do: nil, else: PromptKinds.normalize_mode!(over[:mode] || (s && s["mode"]) || "research")
+    mode = if root?, do: nil, else: Settings.family(settings_for(s, over))
 
     role =
       cond do
@@ -119,7 +121,7 @@ defmodule Polianka.Root.PromptsRt do
   @doc "Rendered prompt blocks `ids` for session `sid` (see `PromptCompose.blocks_text!/3`)."
   def blocks_for(st, lib, sid, ids) do
     s = child(st, sid)
-    mode = PromptKinds.normalize_mode!((s && s["mode"]) || "research")
+    mode = Settings.family(settings_for(s, %{}))
 
     role =
       (s && s["role"] && PromptKinds.role_after_switch(s["role"], mode, false)) || PromptKinds.default_child_role!(mode)
@@ -127,9 +129,17 @@ defmodule Polianka.Root.PromptsRt do
     PromptCompose.blocks_text!(lib, compose_input(st, sid, s, {false, mode, role}, []), ids)
   end
 
-  # the session's three settings; none when the mode is overridden for a preview
+  # the session's three settings: a preview's preset when `over[:mode]` names one, else the row's
+  defp settings_for(s, over) do
+    cond do
+      over[:mode] -> Settings.preset(PromptKinds.normalize_mode!(over[:mode]))
+      s -> Settings.of_row(s)
+      true -> Settings.preset("research")
+    end
+  end
+
   defp settings_of(nil, _opts), do: nil
-  defp settings_of(s, opts), do: if(!(opts[:over] || %{})[:mode], do: Settings.of_row(s))
+  defp settings_of(s, opts), do: settings_for(s, opts[:over] || %{})
 
   defp compose_input(st, sid, s, {root?, mode, role}, opts) do
     repo = st["repo"]

@@ -549,7 +549,6 @@ defmodule PoliankaWeb.TopicLive do
       <a href={"/t/#{@tid}/results"}>Results</a>
       <a href={"/t/#{@tid}/ledger"}>Notes</a>
       <a href={"/t/#{@tid}/watches"}>Jobs</a>
-      <a href={"/t/#{@tid}/studio"}>Studio</a>
       <a href={"/t/#{@tid}/media"}>Media</a>
       <a href={"/t/#{@tid}/cost"}>Cost</a>
       <a href={"/t/#{@tid}/settings"}>Settings</a>

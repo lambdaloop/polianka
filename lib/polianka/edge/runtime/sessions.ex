@@ -357,7 +357,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   end
 
   @doc false
-  def studio?(s), do: (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio"
+  def studio?(s), do: Polianka.Settings.launch_family(s) == "studio"
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
   def turn_started(server \\ Runtime, sid) do

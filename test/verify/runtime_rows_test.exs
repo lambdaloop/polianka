@@ -101,21 +101,25 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert_receive {:pub, _, "t1", %{"type" => "control.applied"}}
   end
 
-  test "R20: set_mode publishes mode.changed", c do
+  test "R20: set_mode (legacy preset name) publishes the settings changes", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("o1"))
     assert_receive {:fake, {:send_message, "o1", _}}
-    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
-    assert_receive {:pub, "o1", "t1", %{"type" => "mode.changed"}}
+
+    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "confirm_widen" => true, "args" => %{"mode" => "build"}})
+
+    assert_receive {:pub, "o1", "t1", %{"type" => "session.settings_changed"}}
   end
 
   test "R20: set_mode tells the agent", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("o1"))
     assert_receive {:fake, {:send_message, "o1", _}}
-    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
+
+    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "confirm_widen" => true, "args" => %{"mode" => "build"}})
+
     assert_receive {:fake, {:send_message, "o1", text}}
-    assert text =~ "polianka.mode"
+    assert text =~ "polianka.settings"
   end
 
   test "B28: watch_ctl is a known op (no watches -> explicit error)", c do

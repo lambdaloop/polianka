@@ -41,7 +41,11 @@ defmodule Polianka.Edge.Commands.Review do
     %{
       producer_model: prod["model"],
       producer_name: prod["name"] || res["node"],
-      producer_mode: prod["mode"] || prod["role"],
+      producer_mode:
+        if(prod["mode"] || prod["settings"],
+          do: Polianka.Settings.summary(Polianka.Settings.of_row(prod)),
+          else: prod["role"]
+        ),
       thinking: prod["thinking"],
       model: a["model"],
       cands: cands,

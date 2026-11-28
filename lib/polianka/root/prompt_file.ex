@@ -17,7 +17,7 @@ defmodule Polianka.Root.PromptFile do
         }
 
   @allowed_vars MapSet.new(~w(
-    topic_name topic_title session_name parent_name depth max_depth mode role
+    topic_name topic_title session_name parent_name depth max_depth mode settings role
     repo dev session_dir cwd topic_dir commit_policy access run_name run_dir
     model thinking models identity_line plan_fyi_jobs plan_fyi_lines plan_fyi_hours plan_fyi_spawns
     entries context message

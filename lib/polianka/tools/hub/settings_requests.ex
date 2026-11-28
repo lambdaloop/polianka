@@ -73,6 +73,7 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
         "session" => ctx.session,
         "session_name" => name,
         "mode" => me["mode"],
+        "settings" => Polianka.Settings.of_row(me),
         "role" => me["role"],
         "changes" => Map.new(changes),
         "lines" => lines,

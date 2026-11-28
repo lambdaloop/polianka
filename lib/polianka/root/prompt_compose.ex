@@ -158,9 +158,10 @@ defmodule Polianka.Root.PromptCompose do
 
   # ------------------------------------------------------------------ composition
   @doc """
-  Ids of the polianka_role layers present in `files`, for the mode's main role: one block per
+  Ids of the polianka_role layers present in `files`, for the family's main role: one block per
   setting value (`settings/access/*`, `settings/pace/*`, `settings/plan/*`, from `settings`, the
-  mode's preset when nil), a legacy `modes/<mode>` file when one exists (folder overrides), then the role file.
+  family's preset when nil), then the role file. `mode` is the prompt family (see `Settings.family/1`),
+  which only picks the role text.
   """
   def role_layer_ids(files, mode, role, settings \\ nil) do
     ids = setting_layer_ids(files, mode, role, settings)
@@ -179,8 +180,7 @@ defmodule Polianka.Root.PromptCompose do
 
   defp setting_layer_ids(files, mode, role, settings) do
     if mode && role == PromptKinds.default_child_role!(mode) do
-      blocks = for id <- Settings.block_ids(settings || Settings.preset(mode) || %{}), Map.has_key?(files, id), do: id
-      blocks ++ if(Map.has_key?(files, "modes/#{mode}"), do: ["modes/#{mode}"], else: [])
+      for id <- Settings.block_ids(settings || Settings.preset(mode) || %{}), Map.has_key?(files, id), do: id
     else
       []
     end
@@ -194,7 +194,7 @@ defmodule Polianka.Root.PromptCompose do
   Ids missing from the library are skipped.
   """
   def blocks_text!(lib, inp, ids) do
-    mode = PromptKinds.normalize_mode!(inp[:mode] || "")
+    mode = family_of(inp)
     vars = template_vars(inp, false, mode, inp[:role])
 
     ids
@@ -205,7 +205,7 @@ defmodule Polianka.Root.PromptCompose do
   @doc "Compose sections and the PromptRecord. Raises PromptError."
   def compose!(lib, inp) do
     root? = !!inp[:is_root]
-    mode = if root?, do: nil, else: PromptKinds.normalize_mode!(inp[:mode] || "")
+    mode = if root?, do: nil, else: family_of(inp)
     role = checked_role!(inp, root?, mode)
     vars = template_vars(inp, root?, mode, role)
     {base_text, asks, role_text, layers, sl_role} = render_layers(lib, inp, vars, root?, mode, role)
@@ -235,6 +235,18 @@ defmodule Polianka.Root.PromptCompose do
     %{sections: sections, record: record, warnings: warnings}
   end
 
+  # the prompt family: from the session's settings, else from a legacy mode name
+  defp family_of(inp) do
+    case inp[:settings] do
+      %{} = s when map_size(s) > 0 -> Settings.family(s)
+      _ -> PromptKinds.normalize_mode!(inp[:mode] || "")
+    end
+  end
+
+  defp settings_label(inp, mode) do
+    Settings.summary(inp[:settings] || Settings.preset(mode) || %{})
+  end
+
   defp checked_role!(inp, root?, mode) do
     role =
       cond do
@@ -254,7 +266,7 @@ defmodule Polianka.Root.PromptCompose do
         raise(
           PromptError.new(
             "role_not_allowed",
-            "role #{role} is not allowed for a #{if root?, do: "root", else: "child"} in mode #{mode || "null"}"
+            "role #{role} is not allowed for a #{if root?, do: "root", else: "child"} with these settings (#{mode || "none"})"
           )
         )
 
@@ -271,6 +283,7 @@ defmodule Polianka.Root.PromptCompose do
     tdir = present(topic[:dir]) || topic.name
     pf = inp[:plan_fyi] || %{}
     run = inp[:run]
+    label = if mode, do: settings_label(inp, mode), else: "none (topic manager)"
 
     %{
       "project" => topic.name,
@@ -280,7 +293,8 @@ defmodule Polianka.Root.PromptCompose do
       "parent_name" => parent_name,
       "depth" => inp.depth,
       "max_depth" => inp.max_depth,
-      "mode" => mode || "none (topic manager)",
+      "mode" => label,
+      "settings" => label,
       "role" => role,
       "repo" => paths.repo,
       "dev" => dev,
@@ -305,7 +319,7 @@ defmodule Polianka.Root.PromptCompose do
     do: "You are the manager of #{where}, on #{inp.model} · #{inp.thinking}."
 
   defp identity_line(inp, false, {mode, role}, {parent_name, where}) do
-    "You are **#{inp.session.name}**, a #{mode} #{role} session (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
+    "You are **#{inp.session.name}**, a #{role} session with #{settings_label(inp, mode)} (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
   end
 
   defp plan_fyi_vars(pf) do

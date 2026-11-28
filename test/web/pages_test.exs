@@ -206,6 +206,27 @@ defmodule PoliankaWeb.PagesDirectTest do
     refute h =~ "Old"
   end
 
+  test "sessions page lists a topic's sessions by Pace; a legacy studio row is pace together" do
+    h = html(PoliankaWeb.StudioLive, mount(PoliankaWeb.StudioLive, %{"tid" => "t1"}))
+    assert h =~ "Sessions · pace together" and h =~ ~s(href="/n/n2")
+    assert h =~ ~s(href="/t/t1/sessions?pace=solo")
+    refute h =~ "Studio"
+
+    solo = html(PoliankaWeb.StudioLive, mount(PoliankaWeb.StudioLive, %{"tid" => "t1", "pace" => "solo"}))
+    refute solo =~ ~s(href="/n/n2")
+    # a row with no stored type or settings reads as read · solo · no plan
+    assert solo =~ ~s(href="/n/n1")
+    # an unknown pace falls back to together
+    assert html(PoliankaWeb.StudioLive, mount(PoliankaWeb.StudioLive, %{"tid" => "t1", "pace" => "x"})) =~
+             "pace together"
+  end
+
+  test "topic page nav has no Studio link" do
+    h = html(PoliankaWeb.TopicLive, mount(PoliankaWeb.TopicLive, %{"tid" => "t1"}))
+    refute h =~ "/t/t1/studio"
+    refute h =~ ">Studio<"
+  end
+
   test "topic: tree, links, spec link" do
     s = mount(PoliankaWeb.TopicLive, %{"tid" => "t1"})
     assert [{%{id: "n1"}, 1, [{%{id: "n2"}, 2, []}]}] = PoliankaWeb.TopicLive.tree(s.assigns.topic.sessions)

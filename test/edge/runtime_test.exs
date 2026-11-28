@@ -1795,10 +1795,19 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => false} =
                Runtime.handle(rt, %{"op" => "topic_settings", "topic" => "t1", "args" => %{"patch" => %{}}})
 
-      assert %{"mode" => "build"} =
+      # the legacy set_mode applies the preset's three settings; the widening to code needs confirmation
+      assert %{"accepted" => false, "widens" => _} =
                Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
 
-      assert_receive {:pub, "o1", "t1", %{"type" => "mode.changed", "payload" => %{"to" => "build"}}}
+      assert %{"mode" => "build"} =
+               Runtime.handle(rt, %{
+                 "op" => "set_mode",
+                 "session" => "o1",
+                 "confirm_widen" => true,
+                 "args" => %{"mode" => "build"}
+               })
+
+      assert_receive {:pub, "o1", "t1", %{"type" => "session.settings_changed", "payload" => %{"setting" => "plan"}}}
 
       assert %{"accepted" => true} =
                Runtime.handle(rt, %{
@@ -2006,7 +2015,10 @@ defmodule Polianka.Edge.RuntimeTest do
                })
 
       assert_receive {:fake, {:send_message, "m1", text}}
-      assert text =~ "[polianka delegate]" and text =~ "> fix the bug" and text =~ ~s(mode:"build", name:"fixer")
+
+      assert text =~ "[polianka delegate]" and text =~ "> fix the bug" and text =~ ~s(pace:"solo") and
+               text =~ ~s(name:"fixer")
+
       assert %{"error" => _} = Runtime.handle(rt, %{"op" => "delegate", "topic" => "t1", "args" => %{"task" => ""}})
     end
 

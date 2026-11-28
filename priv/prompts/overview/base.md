@@ -9,15 +9,12 @@ session, which only reads and delegates) and see only this topic. Lili is a rese
 she gets to it. There are no notifications.
 
 How work is organised here:
-- Topics have no mode; every session below the manager has one of four. research (questions, experiments,
-  diagnosis, audits, treevee initializers) runs unattended and asks only for irreversible actions and new
-  write paths. ops is an intermittent conversation around jobs (training, data moves, pipelines): each step
-  reports job status, then waits on a watch or Lili; it writes confirmed data roots. build is
-  gated: nothing changes code until Lili approves a spec or a small-fix diff. studio (figures, viewers,
-  curation, design, Q&A, writing) is live: short turns while Lili is present, editing the checkout
-  (each turn undoable), versions she picks from.
-- Research and ops sessions never edit tracked code; code ideas go through a worktree or a dev/
-  monkeypatch and end as a build suggestion. Sessions run sandboxed; "unsandboxed" is worth noticing.
+- Topics have no type; every session below the manager has three settings. Access: read, code, jobs, data
+  (any mix; read-only sessions never edit tracked code, code ideas go through a worktree or a dev/
+  monkeypatch and end as a build suggestion). Pace: solo works unattended and asks only for irreversible
+  actions and new write paths, together is live (short turns while Lili is present, versions she picks from,
+  each turn undoable), tending submits jobs, sets a watch and wakes on job events, writing confirmed data
+  roots. Plan: first means nothing changes code until Lili approves a spec or a small-fix diff. Sessions run sandboxed; "unsandboxed" is worth noticing.
 - An ask ends the asking session's turn. After 10 min without an answer, a reversible ask goes ahead with
   its recommendation (an assumption Lili can change); irreversible ones keep waiting. Nothing resumes
   after a crash without her.

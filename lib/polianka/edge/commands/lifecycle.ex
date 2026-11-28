@@ -442,15 +442,19 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     task = String.trim(to_string(a["task"] || c["task"] || ""))
     topic = c["topic"] || get_in(row(st, sid(c) || ""), ["topic"])
     mgr = Enum.find(Map.values(rows(st)), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
-    mode = blank_nil(a["mode"]) || "research"
+    # a preset (`preset`, or the older `mode`) is a shortcut for access, pace and plan, which may also be given singly
+    preset = blank_nil(a["preset"]) || blank_nil(a["mode"]) || "research"
     name = blank_nil(a["name"])
+    given = for k <- ~w(access pace plan), blank_nil(a[k]) != nil, into: %{}, do: {k, a[k]}
+    settings = Polianka.Settings.normalize(given, Polianka.Settings.preset(preset) || %{})
+    mode = Polianka.Settings.mode_of(settings)
 
     cond do
       task == "" ->
         {err("delegate: task required"), st}
 
-      mode not in ~w(research ops build studio) ->
-        {err("delegate: unknown mode #{inspect(mode)}"), st}
+      Polianka.Settings.preset(preset) == nil ->
+        {err("delegate: unknown preset #{inspect(preset)}"), st}
 
       name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) ->
         {err("delegate: name must be a slug [a-z0-9-]{1,40}"), st}
@@ -465,15 +469,16 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {err("delegate: manager #{mgr["id"]} is #{mgr["status"]}"), st}
 
       true ->
-        send_delegate(st, c, a, mgr, task, mode, name)
+        send_delegate(st, c, a, mgr, task, {mode, settings}, name)
     end
   end
 
-  defp send_delegate(st, c, a, mgr, task, mode, name) do
+  defp send_delegate(st, c, a, mgr, task, {mode, settings}, name) do
     text =
       Prompts.delegate_text(%{
         task: task,
         mode: mode,
+        settings: settings,
         name: name,
         model: blank_nil(a["model"]),
         thinking: blank_nil(a["thinking"]),
