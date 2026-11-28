@@ -55,6 +55,7 @@
   "lib/polianka/topic/move.ex" => [:workfile],
   "lib/polianka/topic/tables_parity.ex" => [:log],
   "lib/polianka/worktrees/git.ex" => [:marker],
+  "lib/polianka/worktrees/prune.ex" => [:export],
   "lib/polianka/worktrees/repo.ex" => [:marker, :workfile],
   "lib/polianka_web/host_api_controller.ex" => [:export],
   "lib/polianka_web/hub_settings.ex" => [:quarantine],

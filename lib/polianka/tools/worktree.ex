@@ -131,21 +131,22 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp hub_worktree(ctx, args) do
-    sid = ctx.session_id
-
-    case to_string(args["op"] || "list") do
-      "create" -> wt_create(ctx, args, sid)
-      "commit" -> wt_commit(ctx, args, sid)
-      "diff" -> wt_diff(ctx, args, sid)
-      "list" -> wt_list(ctx, args, sid)
-      "land" -> wt_land(ctx, args, sid)
-      "adopt" -> wt_adopt(ctx, args, sid)
-      "merge" -> wt_merge(ctx, args, sid)
-      "sweep" -> wt_sweep(ctx, args, sid)
-      "remove" -> wt_remove(ctx, args, sid)
-      _ -> Util.fail("invalid_args", "op: create|commit|diff|list|land|merge|remove")
-    end
+    hub_op(to_string(args["op"] || "list"), ctx, args, ctx.session_id)
   end
+
+  defp hub_op("create", ctx, args, sid), do: wt_create(ctx, args, sid)
+  defp hub_op("commit", ctx, args, sid), do: wt_commit(ctx, args, sid)
+  defp hub_op("diff", ctx, args, sid), do: wt_diff(ctx, args, sid)
+  defp hub_op("list", ctx, args, sid), do: wt_list(ctx, args, sid)
+  defp hub_op("land", ctx, args, sid), do: wt_land(ctx, args, sid)
+  defp hub_op("adopt", ctx, args, sid), do: wt_adopt(ctx, args, sid)
+  defp hub_op("merge", ctx, args, sid), do: wt_merge(ctx, args, sid)
+  defp hub_op("sweep", ctx, args, sid), do: wt_sweep(ctx, args, sid)
+  defp hub_op("prune", ctx, args, sid), do: wt_prune(ctx, args, sid)
+  defp hub_op("remove", ctx, args, sid), do: wt_remove(ctx, args, sid)
+
+  defp hub_op(_op, _ctx, _args, _sid),
+    do: Util.fail("invalid_args", "op: create|commit|diff|list|land|merge|remove")
 
   defp wt_create(ctx, args, sid) do
     cwd = ctx[:cwd] || File.cwd!()
@@ -252,6 +253,39 @@ defmodule Polianka.Tools.Worktree do
   defp wt_sweep(ctx, _args, _sid) do
     r = Sweep.sweep(ctx)
     {r.text, %{"plan" => r.plan, "argv" => r.argv, "cwd" => r.cwd, "paths" => r.paths, "offered" => r.offered}}
+  end
+
+  # a dry run of the periodic prune: lists the stale trees it would remove; deletes only follow the config
+  defp wt_prune(ctx, _args, _sid) do
+    if ctx[:role] != "manager",
+      do:
+        Util.fail(
+          "manager_only",
+          "hub_worktree prune is the manager's: it lists the stale trees a prune run would remove"
+        )
+
+    r = Polianka.Worktrees.Prune.run(repos: Polianka.Tools.Worktree.Trees.known_repos(ctx), apply: false)
+    stale = for x <- r.rows, x.verdict == :prune, do: prune_row(x)
+    kept = Enum.count(r.rows, &(&1.verdict == :keep))
+
+    lines = Enum.map_join(stale, "\n", fn x -> "  #{x["repo"]}  #{x["name"]}  idle #{x["idle_days"]} d" end)
+
+    text =
+      "Dry run: #{length(stale)} stale worktrees would be pruned, #{kept} kept. Plan: #{r.plan}" <>
+        if(stale == [], do: "", else: "\n" <> lines)
+
+    {text, %{"plan" => r.plan, "prune" => stale, "kept" => kept}}
+  end
+
+  defp prune_row(x) do
+    %{
+      "repo" => Path.basename(x.repo),
+      "name" => x.name,
+      "branch" => x.branch,
+      "path" => x.path,
+      "idle_days" => if(x.idle_days, do: Float.round(x.idle_days * 1.0, 1)),
+      "reason" => x.reason
+    }
   end
 
   defp wt_remove(ctx, args, sid) do

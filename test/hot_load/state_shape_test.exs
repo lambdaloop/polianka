@@ -23,6 +23,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "owns the meta ETS and one table per topic; state is %{heir: monitor ref | nil} (vsn 2, nil before)",
     Polianka.ReadTiming => "attaches telemetry, writes <data_dir>/parity; state is a path, sample lists and ints",
     Polianka.Janitor => "daily sweep of var/; state is its option list",
+    Polianka.Worktrees.Snapshot =>
+      "owns the named ETS table :polianka_worktree_snapshot; state is a State struct of running reads and current read refs, no funs",
+    Polianka.Worktrees.Prune => "periodic prune of polianka worktrees; state is %{root: path | nil}",
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
     Polianka.Compaction =>
@@ -37,8 +40,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
-    Polianka.Worktrees.TreeCache =>
-      "named ETS table; state is read refs and waiting callers, no funs; started on first use after a hot load",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
     Polianka.Jcode.LaunchGate =>
       "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",

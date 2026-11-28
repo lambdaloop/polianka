@@ -189,6 +189,15 @@ goes through `Worktrees.Git` (MuonTrap, timeouts, per-repo `GitLock`). A land ru
 caller's `check`, else git config `polianka.landcheck`, else the tree's `scripts/land_check.sh`.
 `mix worktrees.migrate` moves first-layout trees.
 
+Hot-path reads come from `Worktrees.Snapshot` (ETS, `lib/polianka/worktrees/snapshot.ex`): per repo the
+`git worktree list` rows, the owner files and the merged polianka/wt branches as `{branch, tip}` pairs. `Trees.snapshot/1`
+serves it and rebuilds in the background once it is older than `worktree_snapshot_ms` (20 s); a missing snapshot is read
+at once. `hub_worktree` refresh paths rebuild synchronously. `Worktrees.Prune` (`lib/polianka/worktrees/prune.ex`) runs
+every `worktree_prune_every_hours` (24 h; first run 10 min after boot). It removes a `polianka/wt/` tree under
+`dev/worktrees` only when the tree is clean, its HEAD is the tip that is merged into main, no live session owns it, and it
+is idle `worktree_prune_idle_days` (3) days. `worktree_prune_apply` is false by default (dry run). Each run writes
+`var/log/worktree-prune/<stamp>.tsv`. Manager op: `hub_worktree prune` (dry run).
+
 ## 10. Web
 
 Phoenix LiveView, routes in `lib/polianka_web/router.ex`. Pages read ETS (`Topic.Tables`) and the

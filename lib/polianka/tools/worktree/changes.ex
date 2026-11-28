@@ -272,10 +272,17 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   # the unlanded trees of a repo: polianka/wt/* branches that main does not contain
   defp unlanded_trees(repo) do
-    case Git.run(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/polianka/wt/"], timeout: 30_000) do
+    case Git.run(repo, ["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/polianka/wt/"],
+           timeout: 30_000
+         ) do
       {:ok, o} ->
-        merged = Trees.merged_branches(repo)
-        o |> String.split("\n", trim: true) |> Enum.reject(&MapSet.member?(merged, &1))
+        merged = Trees.snapshot(repo).merged
+
+        o
+        |> String.split("\n", trim: true)
+        |> Enum.map(&String.split(&1, " ", parts: 2))
+        |> Enum.reject(fn [name, sha] -> MapSet.member?(merged, {name, sha}) end)
+        |> Enum.map(fn [name, _sha] -> name end)
 
       _ ->
         []

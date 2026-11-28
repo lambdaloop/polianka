@@ -97,6 +97,11 @@ Edge runtime, tool handler, broker, root and store did disk, git, NFS or report 
 **Lesson:** one rule, not one fix per singleton: no IO in `handle_call` of a shared process, and a
 timeout means busy.
 
+Worktree prune, found by its own dry run (2026-11-28): a branch-name merged check said a tree with a new commit was
+landed, because the merged set was built when the branch sat at main and the check then compared HEAD with the tip, and
+both had moved. The merged set now holds `{branch, tip}` pairs and a tree is landed only at a stored tip. Regression:
+`test/worktrees/prune_test.exs` (dry run keeps the committed tree).
+
 ## 5. Display-only bugs
 
 The store was right and the page was wrong: lost LiveView patches, `<details>` closing on patch,
