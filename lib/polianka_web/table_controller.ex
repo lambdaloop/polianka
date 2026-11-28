@@ -125,10 +125,11 @@ defmodule PoliankaWeb.TableController do
   @doc false
   def load(sha) do
     store = Polianka.Config.get(:test_blob_store)
-    {mime, name} = meta(store, sha)
+    {mime, name, size} = meta(store, sha)
 
     with true <- not parquet?(mime, name) || :parquet,
          kind when kind != nil <- kind(mime, name),
+         true <- size == nil or size <= @max_bytes,
          {:ok, bytes} when byte_size(bytes) <= @max_bytes <- Blobs.get(sha, store: store),
          {:ok, cols, rows} <- parse(kind, bytes) do
       {:ok, %{columns: cols, rows: rows, name: name}}
@@ -141,15 +142,13 @@ defmodule PoliankaWeb.TableController do
   end
 
   defp meta(store, sha) do
-    mime =
-      case EventStore.Reader.q(store, "SELECT mime FROM blobs WHERE sha256 = ?1", [sha], 5_000) do
-        {:ok, [[m]]} when is_binary(m) -> m
-        _ -> nil
-      end
-
-    {mime, nil}
+    # the index row holds the original size: a blob over the cap is refused without reading it
+    case EventStore.Reader.q(store, "SELECT mime, bytes FROM blobs WHERE sha256 = ?1", [sha], 5_000) do
+      {:ok, [[m, n]]} -> {if(is_binary(m), do: m), nil, if(is_integer(n), do: n)}
+      _ -> {nil, nil, nil}
+    end
   rescue
-    _ -> {nil, nil}
+    _ -> {nil, nil, nil}
   end
 
   @doc false
