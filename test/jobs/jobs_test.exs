@@ -366,4 +366,11 @@ defmodule Polianka.JobsTest do
     Jobs.resync(pid)
     assert {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, "s_LEG"]} = :sys.get_state(pid).resolve
   end
+
+  test "bg task pids are not judged when the session pid namespace is not visible on the host" do
+    # unknown namespace (loaded_sessions nil): a recorded pid that is not on the host must not read as lost
+    assert Sources.bg_pid_alive(nil).(4_000_000)
+    refute Sources.bg_pid_alive(MapSet.new()).(4_000_000)
+    assert Sources.bg_pid_alive(MapSet.new()).(String.to_integer(System.pid()))
+  end
 end

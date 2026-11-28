@@ -152,7 +152,7 @@ defmodule Polianka.Jobs do
 
     jobs =
       case Sources.bg_status_files(st.tmp, me) do
-        {:ok, files} -> Core.on_bg_files(jobs, st.node, files, &Sources.pid_alive?/1, t, loaded != nil)
+        {:ok, files} -> Core.on_bg_files(jobs, st.node, files, Sources.bg_pid_alive(loaded), t, loaded != nil)
         :error -> jobs
       end
 
