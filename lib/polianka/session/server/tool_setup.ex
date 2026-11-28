@@ -83,8 +83,9 @@ defmodule Polianka.Session.Server.ToolSetup do
   @doc false
   def tool_ctx(snap), do: Map.get(snap, :tool_ctx) || default_ctx(snap)
 
-  # the topic folder lookup walks the file system: it runs where the tool context is built, never on the session
-  defp topic_folder(cwd) do
+  # the topic folder lookup walks the file system: it runs in a task (tool context, settle signals), never on the session
+  @doc false
+  def topic_folder(cwd) do
     if ms = Polianka.Config.get(:test_topic_folder_delay_ms), do: Process.sleep(ms)
     Connect.topic_folder(cwd)
   end
