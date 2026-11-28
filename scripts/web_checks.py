@@ -206,7 +206,7 @@ def case_answered_fold(b):
 
 
 def case_topic_strip(b):
-    # a tap on a topic picture jumps in the list (no page change) and marks the topic; at 1280 and 390 px
+    # a tap on a topic picture opens the topic like its row does (live redirect, no page load) and marks it; at 1280 and 390 px
     for w, phone in ((1280, False), (390, True)):
         page = open_page(b, viewport={"width": w, "height": 700}, has_touch=phone)
         if phone:
@@ -215,11 +215,15 @@ def case_topic_strip(b):
         js = page.locator("#side-strip .sj")
         check(f"strip has pictures at {w}", js.count() > 0, str(js.count()))
         key = js.first.get_attribute("data-jt")
+        want = js.first.get_attribute("href")
+        check(f"strip picture uses the row's live navigation at {w}", js.first.get_attribute("data-phx-link") in ("redirect", "patch"))
+        page.evaluate("window.__marker = 1")
         js.first.tap() if phone else js.first.click()
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(800)
         hit = page.evaluate("(k) => [...document.querySelectorAll('#side-tree .sb-topic.jump-hit')].map(n => n.dataset.key)", key)
         check(f"strip tap marks its topic at {w}", hit == [key], str(hit))
-        check(f"strip tap stays on the page at {w}", page.evaluate("location.pathname") == f"/n/{nid}", page.evaluate("location.pathname"))
+        check(f"strip tap opens the topic page at {w}", page.evaluate("location.pathname") == want, page.evaluate("location.pathname"))
+        check(f"strip tap is not a full page load at {w}", page.evaluate("window.__marker") == 1)
         check(f"no sideways scroll at {w}", page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
 
 
