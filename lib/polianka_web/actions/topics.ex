@@ -5,7 +5,7 @@ defmodule PoliankaWeb.Actions.Topics do
   alias PoliankaWeb.Actions.{Cmd, Review}
   alias PoliankaWeb.Read
 
-  @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch)
+  @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch specs_to_manager)
   @modes ~w(research ops build studio)
   @stop ~w(the a an and or to of for in on at with from by is are be please can you could should it this that my our all into then check)
 

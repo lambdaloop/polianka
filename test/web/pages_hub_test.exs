@@ -275,6 +275,13 @@ defmodule PoliankaWeb.PagesHubTest do
     assert_received {:archive, "t1"}
   end
 
+  test "topic settings: build specs go to the manager by default, and the switch turns that off", %{conn: conn} do
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ ~s(id="sw-specs_to_manager")
+    v |> element("#sw-specs_to_manager") |> render_click()
+    assert_received {:settings, "t1", %{"specs_to_manager" => false}}
+  end
+
   test "option C: approve and remove project roots; the jcode topic shows its seed suggestion", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
     assert html =~ "Project roots"

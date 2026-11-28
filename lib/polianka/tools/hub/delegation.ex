@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{AccessRequests, Lookup}
+  alias Polianka.Tools.Hub.{AccessRequests, Lookup, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -195,7 +195,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     }
 
     with {:ok, _} <- job_answer(ctx, r.chk, r.id, r.option, r.asker),
-         {:ok, how} <- edge_cmd(ctx, r.asker, "ans:" <> ctx.key, cmd) do
+         {:ok, how} <- answer_via(ctx, r, cmd) do
       ok(
         approve_events(ctx, r, how),
         "#{String.capitalize(r.what)} #{r.summary} #{under(r.d)} (#{r.chk.bounds}). Lili sees one muted line and can undo it.",
@@ -205,6 +205,9 @@ defmodule Polianka.Tools.Hub.Delegation do
       {:error, e} -> {:error, "hub_approve: #{e}"}
     end
   end
+
+  defp answer_via(ctx, %{chk: %{class: "build_spec"}} = r, _cmd), do: SpecDelegation.answer(ctx, r)
+  defp answer_via(ctx, r, cmd), do: edge_cmd(ctx, r.asker, "ans:" <> ctx.key, cmd)
 
   defp approve_events(ctx, r, how) do
     p = %{
@@ -270,7 +273,7 @@ defmodule Polianka.Tools.Hub.Delegation do
         }
 
       true ->
-        nil
+        SpecDelegation.undo(chk, ask)
     end
   end
 
@@ -364,6 +367,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
+  defp under(%{"id" => "spec review"}), do: "as the topic manager's call"
   defp under(%{"id" => "topic grant"}), do: "inside Lili's topic access"
   defp under(d) when is_map(d), do: "under delegation #{wake_text(d["id"]) || "?"}"
   defp under(_), do: "under a delegation"
@@ -380,6 +384,14 @@ defmodule Polianka.Tools.Hub.Delegation do
   # a session's routed card goes to the manager with its in-grant option (allow, or once for a job);
   # when the grant no longer covers it, the routine wake applies (Lili's delegation, project roots)
   defp wake_option(ask, ctx) do
+    case SpecDelegation.check(ask, "approve", ctx) do
+      {:ok, _, d} -> {d, "approve"}
+      {:error, nil} -> wake_option_manager(ask, ctx)
+      {:error, _} -> nil
+    end
+  end
+
+  defp wake_option_manager(ask, ctx) do
     if manager_routed?(ask) do
       opt = if to_string(ask["irreversible_class"]) == "jobs", do: "once", else: "allow"
 
@@ -546,6 +558,13 @@ defmodule Polianka.Tools.Hub.Delegation do
     do: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
 
   defp approve_check(ask, opt, ctx) do
+    case SpecDelegation.check(ask, opt, ctx) do
+      {:error, nil} -> approve_check_topic(ask, opt, ctx)
+      done -> done
+    end
+  end
+
+  defp approve_check_topic(ask, opt, ctx) do
     case check_topic(ask, opt, ctx) do
       {:ok, chk} -> {:ok, chk, %{"id" => "topic grant"}}
       {:error, nil} -> approve_check_routine(ask, opt, ctx)
