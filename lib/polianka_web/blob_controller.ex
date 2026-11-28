@@ -95,10 +95,9 @@ defmodule PoliankaWeb.BlobController do
   @text_css "body{margin:0;font:15px/1.55 system-ui,sans-serif;color:#1d1d1f;background:#fff}header{position:sticky;top:0;padding:.6rem 1rem;background:#f6f6f4;border-bottom:1px solid #e3e3df;display:flex;gap:1rem;align-items:baseline}header a{color:#5b4fc4;font-size:13px}main{max-width:52rem;margin:0 auto;padding:1rem}pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,monospace;margin:0}main.md pre{background:#f6f6f4;padding:.6rem;border-radius:6px;overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #e3e3df;padding:.2rem .5rem}img{max-width:100%}code{font:13px ui-monospace,monospace}.cut{color:#888}@media(prefers-color-scheme:dark){body{background:#151515;color:#e6e6e6}header,main.md pre{background:#222;border-color:#333}td,th{border-color:#333}}"
   def derivative(conn, %{"sha" => sha, "kind" => "text"} = p) do
     with true <- Regex.match?(@hex, sha),
-         {:ok, bytes} <- get_or_fetch(sha),
-         true <-
-           String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
-      send_text_page(conn, text_page(sha, bytes, p["name"]))
+         {:ok, bytes, cut} <- text_head(sha),
+         true <- not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
+      send_text_page(conn, text_page(sha, bytes, cut, p["name"]))
     else
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
     end
@@ -143,14 +142,24 @@ defmodule PoliankaWeb.BlobController do
     end
   end
 
-  defp text_page(sha, bytes, name) do
-    name = name |> to_string() |> String.slice(0, 200)
-    cut = byte_size(bytes) > @text_cap
+  # At most @text_cap bytes of a text blob, read from the decompressed copy on disk (never the
+  # whole blob in memory): {:ok, valid-utf8 bytes, cut?}. A blob that is not text is an error.
+  defp text_head(sha) do
+    with :ok <- ensure_local(sha),
+         {:ok, path, size} <- Blobs.plain(sha, store: store()),
+         {:ok, bytes} <- File.open(path, [:read, :binary, :raw], &:file.read(&1, @text_cap)) |> flatten_read() do
+      cut = size > @text_cap
+      text = if cut, do: bytes |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
+      if cut or String.valid?(text), do: {:ok, text, cut}, else: :error
+    end
+  end
 
-    text =
-      if cut,
-        do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(),
-        else: bytes
+  defp flatten_read({:ok, {:ok, b}}), do: {:ok, b}
+  defp flatten_read({:ok, :eof}), do: {:ok, ""}
+  defp flatten_read(_), do: :error
+
+  defp text_page(sha, text, cut, name) do
+    name = name |> to_string() |> String.slice(0, 200)
 
     md =
       (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or
