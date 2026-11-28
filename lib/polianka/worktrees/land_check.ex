@@ -8,6 +8,7 @@ defmodule Polianka.Worktrees.LandCheck do
   name a check, and a session's land runs the main checkout's copy of the script, never the tree's.
   """
   alias Polianka.Tools.Worktree
+  alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
 
   @doc """
@@ -24,8 +25,61 @@ defmodule Polianka.Worktrees.LandCheck do
     :ok
   end
 
+  @doc """
+  Runs the land check. The manager's runs on the hub host as before. A session's check runs the tree's own code
+  (mix.exs, the tests), so it runs inside that session's sandbox with `dir` writable: the binds and masks of its
+  daemon, no more. The check is refused when the hub sandboxes sessions and the session's sandbox cannot be built.
+  """
+  def run(ctx, cmd, dir, timeout) do
+    if Worktree.manager?(ctx), do: Util.run_check(cmd, dir, timeout), else: run_in_sandbox(ctx, cmd, dir, timeout)
+  end
+
+  defp run_in_sandbox(ctx, cmd, dir, timeout) do
+    scope_of = Application.get_env(:polianka, :land_check_scope_of, &Polianka.Edge.Runtime.HostDeps.scope_of/1)
+
+    case safe_scope(scope_of, ctx.session_id) do
+      {:ok, %{sandbox: inp}} when is_map(inp) ->
+        inp = inp |> Map.new() |> Map.update(:extra_rw, [dir], &[dir | List.wrap(&1)])
+
+        case Polianka.Watches.Runner.sandbox_argv(inp, cmd, dir) do
+          {:ok, argv} -> Util.run_argv(argv, dir, timeout)
+          {:error, why} -> refuse("your sandbox could not be built (#{why})")
+        end
+
+      {:ok, %{sandbox: nil}} ->
+        Util.run_check(cmd, dir, timeout)
+
+      other ->
+        if sandboxed_hub?(),
+          do: refuse("your sandbox is unknown (#{inspect(other)})"),
+          else: Util.run_check(cmd, dir, timeout)
+    end
+  end
+
+  defp safe_scope(f, sid) do
+    case f.(sid) do
+      %{} = sc -> {:ok, sc}
+      other -> other
+    end
+  catch
+    kind, reason -> {:error, "#{kind}: #{inspect(reason)}"}
+  end
+
+  defp sandboxed_hub? do
+    Polianka.Sandbox.Session.enabled?()
+  rescue
+    _ -> false
+  end
+
+  defp refuse(why),
+    do:
+      Util.fail(
+        "check_sandbox",
+        "the land check was not run: #{why}. It runs your tree's code, so it needs your sandbox."
+      )
+
   @doc "`{command | nil, timeout_ms}` for a land of `tree` into `repo` (`trusted?`: the caller is the manager)."
-  def resolve(check, repo, tree, trusted? \\ true) do
+  def resolve(check, repo, tree, trusted?) do
     if check in [nil, ""],
       do: repo_check(repo, tree, trusted?),
       else: {to_string(check), Polianka.Config.get(:land_check_caller_ms)}
