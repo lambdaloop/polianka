@@ -153,10 +153,20 @@ defmodule Polianka.Broker.Grants do
         "id" => g["id"] || g["grant"],
         "status" => nil,
         "source_by" => g["by"] || f["by"] || "human",
-        "fields" => f |> Map.put("role", "grant") |> Map.put("d12_class", f["d12_class"] || f["class"] || g["class"])
+        "fields" =>
+          f
+          |> Map.put("role", "grant")
+          |> Map.put("d12_class", f["d12_class"] || f["class"] || g["class"])
+          |> session_nodes(g)
       }
     end
   end
+
+  # "this session" grants cover the session that took the card and no other: bind them to its id
+  defp session_nodes(%{"when" => "session"} = f, g),
+    do: Map.update(f, "scope", %{"nodes" => List.wrap(g["session"])}, &Map.put(&1, "nodes", List.wrap(g["session"])))
+
+  defp session_nodes(f, _g), do: f
 
   @doc "`grant.changed` created payload for a broker topic24 approval."
   def created_payload(attrs) do
