@@ -141,4 +141,30 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
     spec2 = Sandbox.build(Map.put(SbSession.input(opts.("t9")), :argv, []))
     refute ro.(spec2, "/.git/worktrees/w1/commondir")
   end
+
+  describe "owner record" do
+    test "the hub's own copy decides the owner, not the admin folder a session can write", %{
+      repo: repo,
+      admin: admin,
+      tree: tree
+    } do
+      assert %{"session" => "s1"} = Trees.owner_files(repo)[Trees.real(tree)]
+      assert File.regular?(Path.join([repo, ".git", "polianka-owners", "w1"]))
+
+      File.write!(Path.join(admin, "polianka-owner"), "session s-evil\ntopic t-evil\n")
+
+      assert %{"session" => "s1", "topic" => "t1"} = Trees.owner_files(repo)[Trees.real(tree)]
+      assert Polianka.Worktrees.Git.owner(tree) == "s1"
+    end
+
+    test "a tree made before records existed keeps the admin folder's owner line", %{
+      repo: repo,
+      admin: admin,
+      tree: tree
+    } do
+      File.rm!(Path.join([repo, ".git", "polianka-owners", "w1"]))
+      File.write!(Path.join(admin, "polianka-owner"), "session s-old\ntopic t1\n")
+      assert Polianka.Worktrees.Git.owner(tree) == "s-old"
+    end
+  end
 end

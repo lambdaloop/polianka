@@ -78,7 +78,30 @@ defmodule Polianka.Worktrees.Git do
             end
           end)
 
-      Raw.write(:marker, Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
+      body = Enum.join(lines, "\n") <> "\n"
+      gd = String.trim(gd)
+      # the copy in the common git dir is the one the hub trusts: a session may write its tree's admin folder
+      # (and others' in the same repo) but not `<repo>/.git` itself, so it cannot claim a tree it did not make
+      _ = File.mkdir_p(Path.dirname(record_path(gd)))
+      _ = Raw.write(:marker, record_path(gd), body)
+      Raw.write(:marker, Path.join(gd, "polianka-owner"), body)
+    end
+  end
+
+  @doc """
+  Where the hub keeps its own copy of a tree's owner line: `<repo>/.git/polianka-owners/<admin folder name>`.
+  The admin folder is `<repo>/.git/worktrees/<name>`, which sessions can write; this folder they cannot.
+  """
+  def record_path(admin), do: Path.join([Path.dirname(Path.dirname(admin)), "polianka-owners", Path.basename(admin)])
+
+  @doc "The owner text of an admin folder: the hub's own copy when there is one, else the folder's (a tree made before copies existed)."
+  def owner_text(admin) do
+    case File.read(record_path(admin)) do
+      {:ok, body} ->
+        {:ok, body}
+
+      _ ->
+        File.read(Path.join(admin, "polianka-owner"))
     end
   end
 
@@ -93,7 +116,7 @@ defmodule Polianka.Worktrees.Git do
   @doc "The owner line parsed into `%{\"session\", \"topic\", \"purpose\", \"created\"}` (keys present when written), or nil."
   def owner_info(tree) do
     with {:ok, gd} <- run(tree, ["rev-parse", "--absolute-git-dir"], timeout: 10_000),
-         {:ok, body} <- File.read(Path.join(String.trim(gd), "polianka-owner")) do
+         {:ok, body} <- owner_text(String.trim(gd)) do
       case parse_owner(body) do
         m when map_size(m) == 0 -> nil
         m -> m
