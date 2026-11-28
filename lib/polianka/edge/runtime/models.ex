@@ -22,6 +22,8 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   @live ~w(starting live)
+  # how long a replay waits for a reattached jcode to report its model (only when a replacement needs it)
+  @model_wait_ms 20_000
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -239,35 +241,85 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def effort_note(st, s, why), do: setting_note(st, s, "effort", why)
 
-  # a reattached session (its jcode daemon kept running) gets its planned effort again: origin replay, logged
+  # a reattached session (its jcode daemon kept running) gets its stored effort again: origin replay, logged.
+  # The stored level is sent as it is. A replacement is written back; one that needs the model waits for the model
+  # jcode reports and is skipped without one (jcode keeps its level), so the level never flips between a guess
+  # and the stored value on each reattach.
   @doc false
   def replay_effort(st, s, off_once?) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
-    # the model jcode reports now: the boot row can still say "unknown" (its model arrives at the reattach)
-    model = live_model(Runtime.mod(st), s["id"]) || s["model"]
-    {level, reason} = replay_level(s["thinking"], model, off_once?)
-    # a replaced stored level is written back, so the row shows the level that is sent
-    if reason do
-      Logger.warning(
-        "edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{inspect(model)} replaced by #{level} (#{reason})"
-      )
 
-      Runtime.publish(st, s, "session.status", %{"thinking" => level})
+    # the boot row can still say "unknown" (the model arrives at the reattach): wait for it only if a replacement needs it
+    wait = if replay_level(s["thinking"], nil, off_once?) == :skip, do: @model_wait_ms, else: 0
+    model = await_model(Runtime.mod(st), s["id"], s["model"], wait)
+
+    case replay_level(s["thinking"], model, off_once?) do
+      :skip ->
+        Logger.warning(
+          "edge runtime: #{s["id"]} effort not replayed: stored #{inspect(s["thinking"])} needs a model jcode has not reported, its level is kept"
+        )
+
+        log_effort(st, Map.put(s, "model", model), nil, "replay", "skipped: model not reported")
+        :ok
+
+      {level, reason} ->
+        # a replaced stored level is written back (the row shows the level that is sent) and published
+        if reason do
+          Logger.warning(
+            "edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{model} replaced by #{level} (#{reason})"
+          )
+
+          Runtime.update(st, s["id"], %{"thinking" => level})
+          Runtime.publish(st, s, "session.status", %{"thinking" => level})
+        end
+
+        body = H.set_effort(Effort.wire(level))
+        res = Rpc.request_when_connected(Runtime.mod(st), s["id"], body, deadline)
+        log_effort(st, Map.put(s, "model", model), H.setting(body), "replay", effort_outcome(res))
+
+        if match?({:error, _}, res),
+          do: effort_note(st, s, "#{H.setting(body)} not applied: #{inspect(res, limit: 5)}"),
+          else: :ok
     end
-
-    body = H.set_effort(Effort.wire(level))
-    res = Rpc.request_when_connected(Runtime.mod(st), s["id"], body, deadline)
-    log_effort(st, Map.put(s, "model", model), H.setting(body), "replay", effort_outcome(res))
-
-    if match?({:error, _}, res),
-      do: effort_note(st, s, "#{H.setting(body)} not applied: #{inspect(res, limit: 5)}"),
-      else: :ok
   end
 
-  # a stored off is replaced once at the first boot after the fix (off_once_ids); Effort.resolve keeps it otherwise
+  # what a reattached session is sent. A replacement needs the model: with no known model it is :skip, so no level is
+  # guessed (before the fix, a stored off was sent as xhigh on an unknown model and as none on sonnet, on each reattach)
   @doc false
-  def replay_level("off", model, true), do: {Effort.planned(model), :off_once}
-  def replay_level(stored, model, _off_once?), do: Effort.resolve(stored, model)
+  def replay_level(stored, model, off_once?) do
+    model = known_model(model)
+
+    case replace_level(stored, model, off_once?) do
+      {_level, nil} = sent -> sent
+      _replaced when model == nil -> :skip
+      replaced -> replaced
+    end
+  end
+
+  defp replace_level("off", model, true) when model != nil, do: {Effort.planned(model), :off_once}
+  defp replace_level(stored, model, _off_once?), do: Effort.resolve(stored, model)
+
+  # a model name jcode or the boot row reports (nil while unknown)
+  @doc false
+  def known_model(model) when model in [nil, "", "unknown"], do: nil
+  def known_model(model), do: model
+
+  # the model jcode reports now, else the stored one; waits up to wait_ms for jcode to report one
+  defp await_model(m, id, stored, wait_ms),
+    do: poll_model(m, id, stored, System.monotonic_time(:millisecond) + wait_ms)
+
+  defp poll_model(m, id, stored, until) do
+    case live_model(m, id) || known_model(stored) do
+      nil ->
+        if System.monotonic_time(:millisecond) < until do
+          Process.sleep(250)
+          poll_model(m, id, stored, until)
+        end
+
+      model ->
+        model
+    end
+  end
 
   # the model a live jcode session reports (nil until it has reported one)
   @doc false
