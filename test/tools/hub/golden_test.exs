@@ -132,6 +132,30 @@ defmodule Polianka.Tools.Hub.GoldenTest do
     assert (res["error"] || res["text"]) =~ "allows 2 live sessions"
   end
 
+  test "an errored session does not count against max_live_sessions", %{tmp_dir: dir} do
+    {_store, _h} = start(dir)
+    h2 = ToolHost.topic("tp_golden_c", "s_root_c", settings: %{"max_live_sessions" => 2})
+    assert ToolHost.call(h2, 301, "hub_spawn", %{"task" => "a"}, "s_root_c")["ok"]
+    refute ToolHost.call(h2, 302, "hub_spawn", %{"task" => "b"}, "s_root_c")["ok"]
+
+    [sid] =
+      for s <- Polianka.Projection.rows(ToolHost.projection("tp_golden_c"), "sessions"),
+          s["id"] != "s_root_c",
+          do: s["id"]
+
+    ev = %{
+      "id" => "st_c",
+      "type" => "session.status",
+      "node" => sid,
+      "gen" => 1,
+      "ts" => "2024-11-20T00:00:01Z",
+      "payload" => %{"status" => "errored"}
+    }
+
+    {:ok, _} = Polianka.Topic.append("tp_golden_c", [ev])
+    assert ToolHost.call(h2, 303, "hub_spawn", %{"task" => "c"}, "s_root_c")["ok"]
+  end
+
   # C3/C5 (children.ts plan): model resolved against the caller's catalog; jcode forks refused
   test "hub_spawn resolves the model, refuses an unknown one and jcode forks", %{tmp_dir: dir} do
     {_store, h} = start(dir)
