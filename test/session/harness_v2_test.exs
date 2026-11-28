@@ -206,6 +206,33 @@ defmodule Polianka.Session.HarnessV2Test do
     refute Map.has_key?(m, "resend")
   end
 
+  test "after a daemon relaunch an input accepted long ago is not delivered again, a recent one is",
+       %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "just now", cmd_id: "age1")
+    wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted_at"])) end)
+    d = sdata(id)
+    now = System.system_time(:millisecond)
+
+    old = %{"cmd_id" => "age-old", "text" => "day old news", "accepted" => 0, "accepted_at" => now - 26 * 3_600_000}
+    legacy = %{"cmd_id" => "age-legacy", "text" => "marked before timestamps", "accepted" => 0}
+    d = %{d | inflight: [old, legacy | Enum.filter(d.inflight, &(&1["cmd_id"] == "age1"))]}
+
+    relaunched = Msg.requeue_inputs(d, :launched)
+    assert [%{"cmd_id" => "age1", "resend" => 1}] = :queue.to_list(relaunched.follow_ups)
+    assert relaunched.inflight == []
+  end
+
+  test "an idle session with an accepted input from long ago sends nothing after a relaunch", %{id: id} = c do
+    boot(c)
+    d = sdata(id)
+    legacy = %{"cmd_id" => "idle-old", "text" => "You started a cluster job", "accepted" => 0}
+    relaunched = Msg.requeue_inputs(%{d | inflight: [legacy]}, :launched)
+    assert :queue.to_list(relaunched.follow_ups) == []
+    assert relaunched.inflight == []
+  end
+
   test "an accepted input leaves the unacked list at the end of the turn after its own", %{id: id, h: h} = c do
     boot(c)
     FakeHarness.no_inject(h, true)
