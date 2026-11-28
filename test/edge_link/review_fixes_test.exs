@@ -32,6 +32,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
 
     defp handle_inner({:meta_get, _}, %{mode: :starting} = st), do: {:reply, {:error, :starting}, st}
     defp handle_inner({:meta_get, _}, %{mode: :timeout} = st), do: {:reply, {:error, :timeout}, st}
+    defp handle_inner({:raw, _, _, _}, %{mode: :put_fail} = st), do: {:reply, {:error, :timeout}, st}
     defp handle_inner(_, _), do: :pass
 
     defp forward(wrapped, msg, st) do
@@ -176,6 +177,21 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
       assert {:ok, 4, []} = Core.events("edge1", [item(3, "ta"), item(4, "ta")], core)
       assert ns(ctx.store, "ta") == [3, 4]
     end
+  end
+
+  test "B090: a store error while saving the policy is an error reply, the core keeps running", ctx do
+    {:ok, flaky} = Flaky.start_link(ctx.store)
+    core = :"core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: flaky)
+    Flaky.mode(flaky, :put_fail)
+
+    capture_log(fn ->
+      assert {:error, {:store, _}} = Core.put_policy(%{"grants" => %{"push" => true}}, core)
+    end)
+
+    assert Process.alive?(Process.whereis(core))
+    Flaky.mode(flaky, :ok)
+    assert :ok = Core.put_policy(%{"grants" => %{"push" => true}}, core)
   end
 
   test "B2: socket closes 1011 while the store is starting, edge reconnects and drains later", ctx do
