@@ -124,7 +124,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
 
   # the page's latest user rows (by command id and text), kept for drop_shown
   defp remember_shown(socket, users) do
-    rows = for e <- users, do: %{cmd: Model.row_cmd(e), text: String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))}
+    rows =
+      for e <- users,
+          do: %{cmd: Model.row_cmd(e), text: String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))}
+
     assign(socket, shown_users: Enum.take(rows ++ (socket.assigns[:shown_users] || []), 50))
   end
 
