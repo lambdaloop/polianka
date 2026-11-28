@@ -30,12 +30,10 @@ defmodule PoliankaWeb.Attention.Typed do
         v
 
       _ ->
-        v = fetch(nid)
+        v = Polianka.Safe.run(:typed_fetch, fn -> fetch(nid) end, nil)
         :ets.insert(@tab, {nid, now, v})
         v
     end
-  rescue
-    _ -> nil
   end
 
   defp fetch(nid) do
@@ -90,30 +88,5 @@ defmodule PoliankaWeb.Attention.Typed do
 
   defp unix(_), do: nil
 
-  defp tab do
-    case :ets.whereis(@tab) do
-      :undefined ->
-        me = self()
-        ref = make_ref()
-
-        spawn(fn ->
-          try do
-            :ets.new(@tab, [:named_table, :public, :set, read_concurrency: true])
-            send(me, {ref, :ok})
-            Process.sleep(:infinity)
-          rescue
-            ArgumentError -> send(me, {ref, :ok})
-          end
-        end)
-
-        receive do
-          {^ref, :ok} -> :ok
-        after
-          1_000 -> :ok
-        end
-
-      _ ->
-        :ok
-    end
-  end
+  defp tab, do: PoliankaWeb.Attention.Tables.ensure(@tab)
 end

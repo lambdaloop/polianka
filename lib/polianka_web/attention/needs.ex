@@ -48,7 +48,7 @@ defmodule PoliankaWeb.Attention.Needs do
   defp refresh(old) do
     :ets.insert(tab(), {:count, old, now()})
 
-    Task.start(fn ->
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
       with {:ok, m} <- load(), do: put_count(m)
     end)
 
@@ -57,29 +57,5 @@ defmodule PoliankaWeb.Attention.Needs do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  # owned by a process that never exits, so it survives the request that created it and hot reloads
-  defp tab do
-    if :ets.whereis(@tab) == :undefined do
-      me = self()
-      ref = make_ref()
-
-      spawn(fn ->
-        try do
-          :ets.new(@tab, [:named_table, :public, :set, read_concurrency: true])
-          send(me, {ref, :ok})
-          Process.sleep(:infinity)
-        rescue
-          ArgumentError -> send(me, {ref, :ok})
-        end
-      end)
-
-      receive do
-        {^ref, :ok} -> :ok
-      after
-        1_000 -> :ok
-      end
-    end
-
-    @tab
-  end
+  defp tab, do: PoliankaWeb.Attention.Tables.ensure(@tab)
 end

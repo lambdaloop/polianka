@@ -92,7 +92,7 @@
     function row(r, i, yy, L, X, pps) {
       var c = topics[r.t], s = "";
       if (i > 0) s += '<line x1="12" x2="' + (L + 4000) + '" y1="' + (yy - 2) + '" y2="' + (yy - 2) + '" stroke="#fff" stroke-opacity=".07"/>';
-      s += '<text class="pl" x="' + (L - 14) + '" y="' + (yy + 34) + '" text-anchor="end" fill="' + c + '">' + esc(clip(r.t, L < 100 ? 11 : 20)) + "</text>";
+      s += '<text class="pl" x="' + (L - 14) + '" y="' + (yy + 34) + '" text-anchor="end" fill="' + c + '">' + esc(clip(r.t, Math.floor((L - 18) / 8.4))) + "</text>";
       s += '<text class="pa" x="' + (L - 14) + '" y="' + (yy + 50) + '" text-anchor="end">' + fd(r.sec) + "</text>";
       s += '<g clip-path="url(#at-clip)">';
       r.vs.forEach(function (v) {

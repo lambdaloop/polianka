@@ -125,7 +125,7 @@ defmodule PoliankaWeb.PresenceController do
 
     view = p["view"] || Plug.Conn.get_session(conn, "user") || "web"
     PoliankaWeb.Presence.visible(nid, v, view)
-    Task.start(fn -> PoliankaWeb.Visits.record(nid, v) end)
+    Task.Supervisor.start_child(Polianka.Tasks, fn -> PoliankaWeb.Visits.record(nid, v) end)
     Plug.Conn.send_resp(conn, 204, "")
   end
 end
