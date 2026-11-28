@@ -22,8 +22,6 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   @live ~w(starting live)
-  # how long a replay waits for a reattached jcode to report its model (only when a replacement needs it)
-  @model_wait_ms 20_000
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -242,16 +240,12 @@ defmodule Polianka.Edge.Runtime.Models do
   def effort_note(st, s, why), do: setting_note(st, s, "effort", why)
 
   # a reattached session (its jcode daemon kept running) gets its stored effort again: origin replay, logged.
-  # The stored level is sent as it is. A replacement is written back; one that needs the model waits for the model
-  # jcode reports and is skipped without one (jcode keeps its level), so the level never flips between a guess
-  # and the stored value on each reattach.
+  # The stored level is sent as it is, and a replacement is written back. A replacement needs a model: when jcode has
+  # not reported one yet, the replay is skipped and jcode keeps the level it has, so no level is guessed.
   @doc false
   def replay_effort(st, s, off_once?) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
-
-    # the boot row can still say "unknown" (the model arrives at the reattach): wait for it only if a replacement needs it
-    wait = if replay_level(s["thinking"], nil, off_once?) == :skip, do: @model_wait_ms, else: 0
-    model = await_model(Runtime.mod(st), s["id"], s["model"], wait)
+    model = live_model(Runtime.mod(st), s["id"]) || known_model(s["model"])
 
     case replay_level(s["thinking"], model, off_once?) do
       :skip ->
@@ -303,23 +297,6 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def known_model(model) when model in [nil, "", "unknown"], do: nil
   def known_model(model), do: model
-
-  # the model jcode reports now, else the stored one; waits up to wait_ms for jcode to report one
-  defp await_model(m, id, stored, wait_ms),
-    do: poll_model(m, id, stored, System.monotonic_time(:millisecond) + wait_ms)
-
-  defp poll_model(m, id, stored, until) do
-    case live_model(m, id) || known_model(stored) do
-      nil ->
-        if System.monotonic_time(:millisecond) < until do
-          Process.sleep(250)
-          poll_model(m, id, stored, until)
-        end
-
-      model ->
-        model
-    end
-  end
 
   # the model a live jcode session reports (nil until it has reported one)
   @doc false
