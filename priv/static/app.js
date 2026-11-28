@@ -26,7 +26,7 @@
       // composition. Touch phones keep the on-screen return key as a newline (Send button or Ctrl+Enter send).
       // On the form, so it also covers the attach/mode controls.
       var touch = window.matchMedia && matchMedia("(hover: none) and (pointer: coarse)").matches;
-      this.el.addEventListener("keydown", function (ev) {
+      this.onkeydown = function (ev) {
         if (ev.key === "Enter" && ev.target === self.ta && !(ev.isComposing || ev.keyCode === 229)) {
           var mod = ev.ctrlKey || ev.metaKey, later = ev.altKey && !ev.shiftKey && self.el.querySelector("[data-later]");
           // while the agent works Alt/⌥+Enter queues the message for after the turn (the After turn button)
@@ -38,12 +38,13 @@
         } else if (ev.key === "Escape") {
           var st = self.el.querySelector("[data-stop]"); if (st) st.click();
         }
-      });
+      };
+      this.el.addEventListener("keydown", this.onkeydown);
       // 87: what was submitted stays in localStorage ("pend:<nid>") until the transcript shows it; after a
       // reload or reconnect it comes back as an unconfirmed bubble with Resend
       this.pkey = "pend:" + key.slice(6);
       this.inflight = {};
-      this.el.addEventListener("submit", function () {
+      this.onsubmit = function () {
         var t = self.ta.value;
         if (t.trim()) self.pend(function (a) { a.push({ idem: self.idem.value, text: t, mode: (self.el.querySelector("[name=as]:checked") || {}).value || "send", at: Date.now() }); return a; });
         // optimistic echo: LiveView serializes the form during this very event, so clear the box and show
@@ -52,7 +53,8 @@
         var idem = self.idem.value, att = self.el.querySelector(".attached");
         if (!t.trim() || (att && att.childElementCount) || !window.liveSocket || !liveSocket.isConnected()) return;
         setTimeout(function () { self.optimistic(idem, t); }, 0);
-      }, true);
+      };
+      this.el.addEventListener("submit", this.onsubmit, true);
       this.handleEvent("sent", function (p) {
         if (key !== "draft:" + p.nid) return;
         // optimistic path: the box was cleared and the idem rotated at submit; the server bubble (same id)
@@ -87,7 +89,12 @@
       this.restore();
     },
     reconnected: function () { this.restore(); },
-    destroyed: function () { if (this.onstorage) window.removeEventListener("storage", this.onstorage); },
+    destroyed: function () {
+      if (this.onstorage) window.removeEventListener("storage", this.onstorage);
+      // the listeners sit on the form, which outlives a remount: take ours off so a remount never doubles a send
+      if (this.onsubmit) this.el.removeEventListener("submit", this.onsubmit, true);
+      if (this.onkeydown) this.el.removeEventListener("keydown", this.onkeydown);
+    },
     // show the sent text at once: clear the composer, rotate the idem key (a second message typed while
     // this one is in flight must not reuse it), and add a ghost bubble that the server's own pending
     // bubble (same id) patches over
@@ -107,12 +114,21 @@
         ghost.appendChild(b); box.appendChild(ghost);
         var s = scroller(box); s.scrollTop = s.scrollHeight;
       }
-      this.inflight[idem] = { text: text, ghost: ghost, timer: setTimeout(function () { self.revert(idem); }, 6000) };
+      this.inflight[idem] = { text: text, ghost: ghost, timer: setTimeout(function () { self.unconfirmed(idem); }, 6000) };
     },
     settle: function (idem) {
       var f = this.inflight[idem]; if (!f) return false;
       clearTimeout(f.timer); delete this.inflight[idem];
       return true;
+    },
+    // no answer within 6 s: the send may still have reached the server (a slow or lost reply), so the text is not
+    // put back (a resend would be a second message). The bubble says so; a late "sent" settles it, a late
+    // "send_failed" still reverts, and a reload or reconnect restores it from the saved pending list
+    unconfirmed: function (idem) {
+      var f = this.inflight[idem]; if (!f) return;
+      f.timer = null;
+      var st = f.ghost && f.ghost.querySelector(".pend-state");
+      if (st) st.textContent = " · not confirmed";
     },
     revert: function (idem) {
       var f = this.inflight[idem]; if (!f) return;
