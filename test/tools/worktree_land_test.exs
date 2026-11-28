@@ -1,8 +1,9 @@
 defmodule Polianka.Tools.WorktreeLandTest do
   @moduledoc """
-  land moves the main branch with update-ref under the land lock and never touches the release checkout
-  (rethink part B, spec rule 1). Covers the refusal while the release checkout is on main, two lands racing,
-  adopt copying uncommitted work out of the release checkout, and the main branch read from git config.
+  land moves the main branch under the land lock: with update-ref when the release checkout is detached (its files
+  are not touched), with a fast-forward merge in it when it is on main (rethink part B, spec rule 1). Covers the
+  checkout on main, a switch to main during the check, overlapping local edits, two lands racing, adopt copying
+  uncommitted work out of the release checkout, and the main branch read from git config.
   """
   use ExUnit.Case, async: false
 
@@ -45,28 +46,45 @@ defmodule Polianka.Tools.WorktreeLandTest do
     path
   end
 
-  test "land refuses while the release checkout is on main, and moves nothing", %{ctx: ctx, repo: repo} do
+  test "land fast-forwards a release checkout that is on main: HEAD, index and files move together",
+       %{ctx: ctx, repo: repo} do
     tree_commit(ctx, repo, "rb1", "x.txt", "x\n")
-    before = git!(repo, ~w(rev-parse refs/heads/main))
 
-    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb1", "tests" => "t", "check" => "true"})
-    assert e =~ "is on branch main"
-    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "rb1", "tests" => "t", "check" => "true"})
     assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
+    assert git!(repo, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/main))
+    assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
+    assert File.read!(Path.join(repo, "x.txt")) == "x\n"
+    assert git!(repo, ~w(status --porcelain --untracked-files=no)) == ""
   end
 
-  test "land refuses when the release checkout switches to main during the check, and moves nothing",
+  test "land fast-forwards the release checkout when it switches to main during the check",
        %{ctx: ctx, repo: repo} do
     git!(repo, ~w(checkout -q --detach))
     tree_commit(ctx, repo, "rb2", "x.txt", "x\n")
-    before = git!(repo, ~w(rev-parse refs/heads/main))
-    # the check runs after the first on-branch guard passed; it puts the release checkout on main
+    # the check runs after land saw a detached checkout; it puts the release checkout on main, where a bare
+    # update-ref would leave the index and files at the old main
     check = "git -C #{repo} checkout -q main"
 
-    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb2", "tests" => "t", "check" => check})
-    assert e =~ "is on branch main"
-    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "rb2", "tests" => "t", "check" => check})
+    assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
+    assert git!(repo, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/main))
+    assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
+    assert File.read!(Path.join(repo, "x.txt")) == "x\n"
     assert git!(repo, ~w(status --porcelain --untracked-files=no)) == ""
+  end
+
+  test "land refuses when uncommitted edits on main overlap the landed files, and moves nothing",
+       %{ctx: ctx, repo: repo} do
+    tree_commit(ctx, repo, "rb3", "a.txt", "landed\n")
+    before = git!(repo, ~w(rev-parse refs/heads/main))
+    File.write!(Path.join(repo, "a.txt"), "local\n")
+
+    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb3", "tests" => "t", "check" => "true"})
+    assert e =~ "fast-forwarding it to"
+    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    assert git!(repo, ~w(rev-parse HEAD)) == before
+    assert File.read!(Path.join(repo, "a.txt")) == "local\n"
   end
 
   test "two lands racing both land: each rebases on the main the other left", %{ctx: ctx, repo: repo} do

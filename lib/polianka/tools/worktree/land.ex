@@ -39,7 +39,7 @@ defmodule Polianka.Tools.Worktree.Land do
     main = land_main(repo)
     land_clean!(w, repo, main, name)
 
-    # the rebase and the check run outside the land lock (land_loop takes it only to move the ref)
+    # the rebase and the check run outside the land lock (land_loop takes it only to move main)
     {sha, before} = land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
     s = Util.shortstat(repo, [before, sha])
     commits = Util.count(repo, "#{before}..#{sha}")
@@ -58,19 +58,14 @@ defmodule Polianka.Tools.Worktree.Land do
   end
 
   defp land_main(repo) do
-    main =
-      Trees.main_branch(repo) ||
-        Util.fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
-
-    if git_on_branch?(repo, main), do: refuse_on_branch(repo, main)
-
-    main
+    Trees.main_branch(repo) ||
+      Util.fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
   end
 
-  defp refuse_on_branch(repo, main) do
+  defp checkout_ff_failed(repo, main, new, out) do
     Util.fail(
-      "release_on_branch",
-      "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files. Nothing landed."
+      "ff_failed",
+      "the release checkout #{repo} is on #{main}, and fast-forwarding it to #{Util.short(new)} failed: #{Util.first_lines(out, 6)}. Its uncommitted edits probably overlap the landed files. Nothing landed: commit or move those edits, then land again."
     )
   end
 
@@ -99,8 +94,8 @@ defmodule Polianka.Tools.Worktree.Land do
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
 
     case move_main(ctx, repo, main, new, seen) do
-      :on_branch ->
-        refuse_on_branch(repo, main)
+      {:checkout_failed, out} ->
+        checkout_ff_failed(repo, main, new, out)
 
       true ->
         {new, seen}
@@ -116,22 +111,33 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
-  # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile.
-  # The on-branch guard runs again under the lock: a checkout of main made during the rebase or check
-  # would have its HEAD moved by update-ref while its index and files stay at the old main.
+  # Under the lock main must still be where the rebase started, else false (land again). A detached release checkout
+  # needs only the ref moved (no file or index changes). A release checkout on main (deploys put it back there) is
+  # fast-forwarded in place, so its HEAD, index and files move together: update-ref would leave its index and files
+  # at the old main. Which of the two is decided here, under the lock, so a switch to main during the rebase or the
+  # check is seen.
   defp move_main(ctx, repo, main, new, seen) do
     Trees.with_land_lock(ctx, fn ->
       cond do
-        git_on_branch?(repo, main) ->
-          :on_branch
-
         Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
           false
+
+        git_on_branch?(repo, main) ->
+          ff_checkout(repo, new)
 
         true ->
           match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
       end
     end)
+  end
+
+  # git merge --ff-only checks the whole tree before it writes: when uncommitted edits overlap the landed files it
+  # refuses, and main, the index and the files stay as they were
+  defp ff_checkout(repo, new) do
+    case Git.code(repo, ["merge", "--ff-only", "-q", new], timeout: @long) do
+      {:ok, 0, _} -> true
+      {_, _, out} -> {:checkout_failed, out}
+    end
   end
 
   defp land_check(nil, _ck_timeout, _w, _main), do: nil
