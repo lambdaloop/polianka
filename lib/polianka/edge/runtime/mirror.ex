@@ -152,7 +152,7 @@ defmodule Polianka.Edge.Runtime.Mirror do
         {reply, why} = Sessions.busy_reply_why(reply, st, sid)
         how = if reply["queued"], do: "queued"
 
-        if Sessions.input_publish(st, sid, r, c, cid, how, why),
+        if Sessions.input_publish(st, sid, r, c, cid, how: how, reason: why),
           do: GenServer.cast(st.server, {:fast_book, sid, r, cid})
 
         {:ok, reply}

@@ -89,17 +89,20 @@ defmodule Polianka.Edge.Runtime.SessionsInput do
   # R2/R3: Lili's prompt is recorded (input.received closes her open reports) and its hand-off
   # to the daemon confirmed (input.delivered)
   @doc false
-  def input_events(st, sid, r, c, cid, how \\ nil, reason \\ nil) do
-    case input_publish(st, sid, r, c, cid, how, reason) do
+  def input_events(st, sid, r, c, cid, opts \\ []) do
+    case input_publish(st, sid, r, c, cid, opts) do
       nil -> st
       s -> input_book(st, s, r, cid)
     end
   end
 
-  # input.received then input.delivered for one of Lili's messages (publish is non-blocking); nil otherwise
+  # input.received then input.delivered for one of Lili's messages (publish is non-blocking); nil otherwise.
+  # opts: how (the delivery state) and reason (the busy reason jcode gave, for a queued input)
   @doc false
-  def input_publish(st, sid, r, c, cid, how, reason \\ nil) do
+  def input_publish(st, sid, r, c, cid, opts \\ []) do
     s = row(st, sid)
+    how = Keyword.get(opts, :how)
+    reason = Keyword.get(opts, :reason)
 
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) &&
          c["actor"] in [nil, "human", "lili"] do

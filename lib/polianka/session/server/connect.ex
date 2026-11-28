@@ -25,7 +25,7 @@ defmodule Polianka.Session.Server.Connect do
       owner_token: Server.owner_token(d.home),
       sandbox: d.sandbox,
       resume_after: Map.get(d, :jcode_seq),
-      # E1: a relaunch reads which in-flight inputs the old daemon injected (`delivered_cmds/1`), off the session process
+      # E1: in-flight inputs the old daemon already injected, read off the session process (delivered_cmds/1)
       topic: d.topic || d.id,
       inflight_cmds: for(%{"cmd_id" => c} when is_binary(c) <- Map.get(d, :inflight, []), do: c),
       ping: Acks.v2?(d),

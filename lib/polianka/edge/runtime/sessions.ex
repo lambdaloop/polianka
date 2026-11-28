@@ -253,7 +253,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     )
 
     {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}),
-     human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
+     human_control(input_events(st1, sid(c), r, c, cid, how: "starting"), sid(c), r, c)}
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
@@ -273,7 +273,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
         # a message to a busy session is shown queued, whether it steers at the next tool step or waits for
         # the turn to end: it is never silently "delivered" while it only sits in jcode's queue
         how = if reply["queued"], do: "queued"
-        {reply, human_control(input_events(st1, sid(c), r, c, cid, how, why), sid(c), r, c)}
+        {reply, human_control(input_events(st1, sid(c), r, c, cid, how: how, reason: why), sid(c), r, c)}
 
       {_, _} = res when st1 != st ->
         put_elem(res, 1, st)
@@ -522,10 +522,10 @@ defmodule Polianka.Edge.Runtime.Sessions do
   defdelegate note_human(st, sid, r, c), to: SessionsInput
 
   @doc false
-  defdelegate input_events(st, sid, r, c, cid, how \\ nil, reason \\ nil), to: SessionsInput
+  defdelegate input_events(st, sid, r, c, cid, opts \\ []), to: SessionsInput
 
   @doc false
-  defdelegate input_publish(st, sid, r, c, cid, how, reason \\ nil), to: SessionsInput
+  defdelegate input_publish(st, sid, r, c, cid, opts \\ []), to: SessionsInput
 
   @doc false
   defdelegate input_book(st, s, r, cid), to: SessionsInput
