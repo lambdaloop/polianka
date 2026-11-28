@@ -6,7 +6,7 @@ defmodule PoliankaWeb.SessionLive.Refresh do
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.Folded
-  alias PoliankaWeb.SessionLive.{Load, Model, Pending, Streaming, Transcript}
+  alias PoliankaWeb.SessionLive.{Composer, Load, Model, Pending, Streaming, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @jobs_debounce_ms 1_000
@@ -96,7 +96,7 @@ defmodule PoliankaWeb.SessionLive.Refresh do
 
   def refresh_node(socket) do
     case Data.read(:node, [socket.assigns.nid]) do
-      {:ok, n} -> assign(socket, node: n)
+      {:ok, n} -> socket |> assign(node: n) |> Composer.stop_settle(n)
       _ -> socket
     end
   end

@@ -46,6 +46,7 @@ defmodule PoliankaWeb.SessionLive.Load do
       seen_now: nil,
       menu_open: false,
       send_error: nil,
+      stop_nid: nil,
       page_title: "polianka",
       tname: nil
     ]

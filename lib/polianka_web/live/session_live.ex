@@ -115,6 +115,7 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds(socket)}
+  def handle_info({:stop_timeout, nid}, socket), do: {:noreply, Composer.stop_timeout(nid, socket)}
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: Refresh.resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
@@ -152,7 +153,7 @@ defmodule PoliankaWeb.SessionLive do
           <Panels.cmdq nid={@nid} cmds={Model.open_cmds(@cmds)} />
           <Panels.asks :if={!@root and @asks != []} nid={@nid} asks={@asks} />
           <.live_component module={PoliankaWeb.Controls.SessionCards} id="sx" nid={@nid} tid={@tid} root={@root} rev={length(@asks)} />
-          <Panels.composer s={@s} nid={@nid} root={@root} mp={@mp} read={@read} actions={@actions} pending={@pending} send_error={@send_error} />
+          <Panels.composer s={@s} nid={@nid} root={@root} mp={@mp} read={@read} actions={@actions} pending={@pending} send_error={@send_error} stopping={@stop_nid == @nid} />
           {Model.pin_script(@nid)}
         </div>
       </div>
@@ -169,6 +170,10 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_async(:post_cards, _, socket), do: {:noreply, socket}
+
+  def handle_async({:stop, nid}, result, socket) do
+    if nid == socket.assigns.nid, do: {:noreply, Composer.stop_done(result, socket)}, else: {:noreply, socket}
+  end
 
   # public entry points used outside this module (tests, warmer, report/topic pages); the logic lives in the sections
   defdelegate window_cards(cards, page), to: Model

@@ -6,10 +6,11 @@ defmodule PoliankaWeb.SessionLive.Composer do
   use Phoenix.Component
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.SessionLive.{Model, MsgStatus, Pending}
+  alias PoliankaWeb.SessionLive.{Components, Model, MsgStatus, Pending}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @page 100
+  @stop_ui_ms 10_000
   @in_flight [:sending, :delivered, :queued, :restarting, :starting]
 
   def event("send", p, socket), do: send_message(p, socket)
@@ -137,10 +138,36 @@ defmodule PoliankaWeb.SessionLive.Composer do
     end
   end
 
+  # Stop shows "Stopping…" at once: the edge call runs off the render path (the click used to wait
+  # up to 2 s for the reply before the page could change). The Stopping state ends after @stop_ui_ms
+  # even if the turn has not, so the button goes back to Stop and can be pressed again.
   defp abort(socket) do
-    case Data.act(:abort, [socket.assigns.nid]) do
-      {:ok, _} -> socket
-      {:error, r} -> Pending.err(socket, "Stop failed (#{Model.fmt(r)}).")
-    end
+    nid = socket.assigns.nid
+    Process.send_after(self(), {:stop_timeout, nid}, @stop_ui_ms)
+
+    socket
+    |> assign(:stop_nid, nid)
+    |> start_async({:stop, nid}, fn -> Data.act(:abort, [nid]) end)
+  end
+
+  @doc "Result of the Stop call: a failure reverts the button and says why."
+  def stop_done({:ok, {:ok, _}}, socket), do: socket
+  def stop_done({:ok, {:error, r}}, socket), do: stop_failed(socket, r)
+  def stop_done(_, socket), do: stop_failed(socket, :crashed)
+
+  defp stop_failed(socket, r) do
+    socket |> assign(:stop_nid, nil) |> Pending.err("Stop failed (#{Model.fmt(r)}).")
+  end
+
+  @doc "Ends the Stopping state once the node is no longer working, so a turn started right after a Stop is not shown as stopping."
+  def stop_settle(socket, node) do
+    if socket.assigns[:stop_nid] && not Components.working?(node),
+      do: assign(socket, :stop_nid, nil),
+      else: socket
+  end
+
+  @doc "Ends the Stopping state for `nid` if it is still the one shown."
+  def stop_timeout(nid, socket) do
+    if socket.assigns[:stop_nid] == nid, do: assign(socket, :stop_nid, nil), else: socket
   end
 end
