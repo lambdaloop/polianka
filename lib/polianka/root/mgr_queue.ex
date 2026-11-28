@@ -92,7 +92,8 @@ defmodule Polianka.Root.MgrQueue do
 
   @doc """
   The command log gave up on batch `id` (dead or expired). Its items go back to pending once, marked "failed";
-  a batch holding an item that already failed once is dropped for good. Returns `{:retry | :dead, q}`.
+  an item that already failed once is dropped for good, but fresh items merged into the same batch still go
+  back. Returns `{:retry | :dead, q}` (`:dead` when nothing was put back).
   """
   def fail(q, id) do
     case Enum.split_with(q.inflight, &(&1["id"] == id)) do
@@ -100,12 +101,14 @@ defmodule Polianka.Root.MgrQueue do
         {:dead, q}
 
       {bs, rest} ->
-        if Enum.any?(bs, fn b -> Enum.any?(b["items"], &(&1["failed"] == true)) end) do
-          {:dead, %{q | inflight: rest}}
-        else
-          marked = for b <- bs, do: %{b | "items" => Enum.map(b["items"], &Map.put(&1, "failed", true))}
-          {:retry, requeue(%{q | inflight: rest}, marked)}
-        end
+        fresh =
+          for b <- bs,
+              items = for(i <- b["items"], i["failed"] != true, do: Map.put(i, "failed", true)),
+              items != [],
+              do: %{b | "items" => items}
+
+        q = %{q | inflight: rest}
+        if fresh == [], do: {:dead, q}, else: {:retry, requeue(q, fresh)}
     end
   end
 
