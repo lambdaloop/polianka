@@ -308,19 +308,31 @@ defmodule PoliankaWeb.Read.Reports do
     end
   end
 
+  @doc false
+  # The topic that owns the result comes from the id index; scanning every topic (which starts each server and reads
+  # its whole results table) is only the fallback while the boot rebuild of the index is still running.
+  def candidate_topics(rid, opts) do
+    cond do
+      opts[:topic] != nil ->
+        [opts[:topic]]
+
+      owner = Polianka.Core.Indexes.id_topic("results", rid) ->
+        [owner]
+
+      Polianka.Core.Indexes.ready?() ->
+        []
+
+      true ->
+        case Topics.topics(opts) do
+          {:ok, ts} -> Enum.map(ts, & &1.id)
+          _ -> []
+        end
+    end
+  end
+
   @doc "A result by id: scans topics for its row. opts `topic:` narrows the scan."
   def result(rid, opts \\ []) do
-    tids =
-      case opts[:topic] do
-        nil ->
-          case Topics.topics(opts) do
-            {:ok, ts} -> Enum.map(ts, & &1.id)
-            _ -> []
-          end
-
-        t ->
-          [t]
-      end
+    tids = candidate_topics(rid, opts)
 
     Enum.find_value(tids, {:error, :not_found}, fn tid ->
       case Read.table(tid, "results", opts) do
