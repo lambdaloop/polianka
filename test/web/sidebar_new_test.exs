@@ -149,7 +149,7 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute Map.has_key?(v, :watching)
     end
 
-    test "the pill row has the five filters with counts, no All pill, on one line" do
+    test "the pill row has the five filters with counts, no All pill, and wraps onto rows" do
       html = render([topic([n(%{id: "a", status: "needs_you"})])])
       for f <- ~w(star need jobs old recent), do: assert(html =~ ~s(data-filter="#{f}"))
       refute html =~ ~s(data-filter="all")
@@ -157,7 +157,9 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert html =~ "Unvisited 1d+"
       assert html =~ "Recent"
       assert File.read!("priv/static/sidebar.css") =~ ".sb-pills"
-      assert File.read!("priv/static/sidebar.css") =~ "nowrap"
+      css = File.read!("priv/static/sidebar.css")
+      assert css =~ ".sb-pills{display:flex;flex-wrap:wrap"
+      refute css =~ ".sb-pills{display:flex;flex-wrap:nowrap"
     end
 
     test "each filter has its own quiet empty line" do
