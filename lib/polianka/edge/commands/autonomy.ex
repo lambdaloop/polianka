@@ -149,7 +149,10 @@ defmodule Polianka.Edge.Commands.Autonomy do
 
   defp start_pause_all(st, c, topic) do
     set = Lifecycle.pause_all_set(rows(st), topic, @live)
-    prev = get_in(st.autonomy, ["topics", topic])
+    saved = get_in(st.autonomy, ["pause_all", topic])
+    # a second pause_all keeps what the first one saved: its previous setting and its sessions
+    prev = if saved, do: saved["prev"], else: get_in(st.autonomy, ["topics", topic])
+    set = if saved, do: Enum.uniq((saved["set"] || []) ++ set), else: set
     st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
     st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
 
