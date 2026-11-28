@@ -212,31 +212,38 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   def hub_list(a, ctx) do
     case list_filters(a) do
       {:ok, f} ->
-        ss = Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic))
-        ss = if a["scope"] in ["children", nil], do: Enum.filter(ss, &(&1["parent"] == ctx.session)), else: ss
-        who = [ctx.session, Lookup.get(ctx, "sessions", ctx.session)["name"]] |> Enum.reject(&is_nil/1)
-        ss = ss |> Enum.filter(&list_match?(&1, f, who)) |> Enum.sort_by(& &1["id"])
-
-        if f.line? do
-          jobs = ReportTool.live_jobs(ctx)
-
-          rows =
-            Enum.map(
-              ss,
-              &(short_row(&1)
-                |> Map.put("status_detail", &1["status_detail"])
-                |> Map.put("jobs", Map.get(jobs, &1["id"], [])))
-            )
-
-          ok([], rows |> Enum.map(&full_line/1) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => rows})
-        else
-          rows = Enum.map(ss, &short_row/1)
-          ok([], rows |> Enum.map(&short_line/1) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => rows})
-        end
+        ss = list_sessions(a, ctx, f)
+        if f.line?, do: list_full(ss, ctx), else: list_short(ss)
 
       {:error, e} ->
         {:error, "hub_list: " <> e}
     end
+  end
+
+  defp list_sessions(a, ctx, f) do
+    ss = Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic))
+    ss = if a["scope"] in ["children", nil], do: Enum.filter(ss, &(&1["parent"] == ctx.session)), else: ss
+    who = [ctx.session, Lookup.get(ctx, "sessions", ctx.session)["name"]] |> Enum.reject(&is_nil/1)
+    ss |> Enum.filter(&list_match?(&1, f, who)) |> Enum.sort_by(& &1["id"])
+  end
+
+  defp list_full(ss, ctx) do
+    jobs = ReportTool.live_jobs(ctx)
+
+    rows =
+      Enum.map(
+        ss,
+        &(short_row(&1)
+          |> Map.put("status_detail", &1["status_detail"])
+          |> Map.put("jobs", Map.get(jobs, &1["id"], [])))
+      )
+
+    ok([], Enum.map_join(rows, "\n", &full_line/1) |> default("No sessions."), %{"sessions" => rows})
+  end
+
+  defp list_short(ss) do
+    rows = Enum.map(ss, &short_row/1)
+    ok([], Enum.map_join(rows, "\n", &short_line/1) |> default("No sessions."), %{"sessions" => rows})
   end
 
   defp list_filters(a) do
