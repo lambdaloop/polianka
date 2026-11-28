@@ -1862,6 +1862,21 @@ defmodule Polianka.Edge.RuntimeTest do
       assert Enum.sort(r) == ["a1", "a2"]
     end
 
+    test "a second pause_all keeps the first one's sessions so resume restores them all", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("a1"))
+      assert_receive {:fake, {:send_message, "a1", _}}
+      assert %{"affected" => ["a1"]} = Runtime.handle(rt, %{"op" => "pause_all", "topic" => "t1"})
+      Runtime.handle(rt, spawn_cmd("a2"))
+      assert_receive {:fake, {:send_message, "a2", _}}
+      assert %{"affected" => _} = Runtime.handle(rt, %{"op" => "pause_all", "topic" => "t1"})
+
+      assert %{"resumed" => r} =
+               Runtime.handle(rt, %{"op" => "pause_all", "topic" => "t1", "args" => %{"resume" => true}})
+
+      assert Enum.sort(r) == ["a1", "a2"]
+    end
+
     test "R6: a watch wake to the manager is recorded in the root wake budget", c do
       {_, rt} = start(c, hosts: false)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
