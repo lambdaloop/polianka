@@ -30,6 +30,8 @@ defmodule Polianka.Worktrees.Prune do
   @first_ms 600_000
   @header "verdict\taction\trepo\tname\tbranch\tpath\thead\towner\tidle_days\treason"
   @session_done ~w(complete idle)
+  # one tree's checks running longer than this are killed and the tree is kept
+  @check_timeout_ms 120_000
   # ignored top-level entries rebuilt on demand; any other ignored file keeps its tree
   @build_cache ~w(_build deps node_modules .pixi .elixir_ls cover tmp)
 
@@ -172,19 +174,23 @@ defmodule Polianka.Worktrees.Prune do
 
   Options: `repos` (required), `apply` (default false), `idle_days` (default config, 2), `root` (the var dir,
   default ./var), `now` (unix seconds, for tests), `session` (`fn topic, sid -> row | nil end`, for tests; the
-  default reads the topic's session rows).
+  default reads the topic's session rows), `budget_ms` (default none: once the budget is used up, the candidates still
+  to check are kept as "not checked: time budget used up", and each git read waits no longer than the time left).
   """
   def run(opts) do
     repos = opts |> Keyword.fetch!(:repos) |> Enum.uniq()
     now = opts[:now] || System.system_time(:second)
     root = opts[:root] || Path.expand("var")
 
+    started = now_ms()
+
     cx = %{
       apply: opts[:apply] == true,
       now: now,
       min_idle: opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 2,
       procs: process_cwds(),
-      session: opts[:session] || (&session_row/2)
+      session: opts[:session] || session_lookup(repos),
+      deadline: if(opts[:budget_ms], do: started + opts[:budget_ms])
     }
 
     rows = Enum.flat_map(repos, &run_repo(&1, cx))
@@ -200,14 +206,46 @@ defmodule Polianka.Worktrees.Prune do
     if cx.apply and Trees.rebuild(repo) == :error do
       []
     else
-      for {snap, t} <- candidates(repo) do
-        row = assess(repo, snap, t, cx)
+      # the trees are checked in parallel (the git reads wait on the file server); removal stays one tree at a time.
+      # A check that outlives its timeout is killed and its tree is kept.
+      cands = candidates(repo)
 
+      checked =
+        cands
+        |> Task.async_stream(fn {snap, t} -> assess(repo, snap, t, cx) end,
+          max_concurrency: 4,
+          timeout: @check_timeout_ms,
+          on_timeout: :kill_task,
+          ordered: true
+        )
+        |> Enum.zip(cands)
+        |> Enum.map(fn
+          {{:ok, row}, {_snap, t}} -> {t, row}
+          {_, {_snap, t}} -> {t, kept_row(repo, t, "not checked: check timed out")}
+        end)
+
+      for {t, row} <- checked do
         if cx.apply and row.verdict == :prune,
           do: %{row | action: remove(repo, t, row, cx)},
           else: row
       end
     end
+  end
+
+  defp kept_row(repo, t, reason) do
+    %{
+      verdict: :keep,
+      action: "kept",
+      reason: reason,
+      repo: repo,
+      name: t.branch |> String.split("/") |> List.last(),
+      branch: t.branch,
+      path: t.path,
+      head: t.head,
+      owner: nil,
+      idle_days: nil,
+      facts: %{}
+    }
   end
 
   defp changed?(action), do: String.starts_with?(action, "removed") or String.starts_with?(action, "remove failed")
@@ -228,8 +266,13 @@ defmodule Polianka.Worktrees.Prune do
 
     {verdict, reason, f} =
       case decide_cheap(cheap) do
-        {:keep, reason} -> {:keep, reason, cheap}
-        nil -> judged(facts(repo, snap, t, cx, true))
+        {:keep, reason} ->
+          {:keep, reason, cheap}
+
+        nil ->
+          if over_budget?(cx),
+            do: {:keep, "not checked: time budget used up", cheap},
+            else: judged(facts(repo, snap, t, cx, true))
       end
 
     %{
@@ -254,11 +297,11 @@ defmodule Polianka.Worktrees.Prune do
     real = Trees.real(t.path)
     dir? = File.dir?(t.path)
     owner = Map.get(snap.owners, real) || %{}
-    head = head_for(t, dir?, git?)
+    head = head_for(t, dir?, git?, cx)
     landed = head != nil and MapSet.member?(snap.merged, {t.branch, head})
     admin = if dir?, do: admin_dir(repo, t.path)
     session = session_facts(cx, owner)
-    commit_idle = if git? and landed, do: idle_of(commit_time(t.path), cx.now)
+    commit_idle = if git? and landed, do: idle_of(commit_time(t.path, cx), cx.now)
     idle_days = min_days([commit_idle | session_idle(session)])
     read? = git? and dir?
 
@@ -266,8 +309,8 @@ defmodule Polianka.Worktrees.Prune do
       prunable: t.prunable == true,
       dir?: dir?,
       admin: admin,
-      clean: if(read?, do: clean?(t.path)),
-      ignored: if(read?, do: ignored_names(t.path)),
+      clean: if(read?, do: clean?(t.path, cx)),
+      ignored: if(read?, do: ignored_names(t.path, cx)),
       busy: if(dir?, do: busy_in(cx.procs, real)),
       git_busy: dir? and git_busy?(t.path, admin),
       owner: owner["session"],
@@ -279,10 +322,10 @@ defmodule Polianka.Worktrees.Prune do
     }
   end
 
-  defp head_for(t, dir?, git?) do
+  defp head_for(t, dir?, git?, cx) do
     cond do
       not git? -> t.head
-      dir? -> head_of(t.path)
+      dir? -> head_of(t.path, cx)
       true -> nil
     end
   end
@@ -411,9 +454,20 @@ defmodule Polianka.Worktrees.Prune do
 
   # ------------------------------------------------------------------ git reads
 
+  # the git timeout for one read: at most `ms`, and no longer than the time left in the run's budget
+  defp budget(%{deadline: nil}, ms), do: ms
+  defp budget(%{deadline: deadline}, ms), do: min(ms, max(deadline - now_ms(), 1_000))
+
+  defp over_budget?(%{deadline: nil}), do: false
+  defp over_budget?(%{deadline: deadline}), do: now_ms() >= deadline
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
   # top-level names of the ignored files and directories in the tree; nil when git cannot list them
-  defp ignored_names(path) do
-    case Git.run(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], timeout: 60_000) do
+  defp ignored_names(path, cx) do
+    case Git.run(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"],
+           timeout: budget(cx, 60_000)
+         ) do
       {:ok, out} ->
         out
         |> String.split("\n", trim: true)
@@ -425,22 +479,22 @@ defmodule Polianka.Worktrees.Prune do
     end
   end
 
-  defp head_of(path) do
-    case Git.rev(path, "HEAD", timeout: 30_000) do
+  defp head_of(path, cx) do
+    case Git.rev(path, "HEAD", timeout: budget(cx, 30_000)) do
       {:ok, sha} -> sha
       _ -> nil
     end
   end
 
-  defp clean?(path) do
-    case Git.run(path, ["status", "--porcelain", "--untracked-files=normal"], timeout: 60_000) do
+  defp clean?(path, cx) do
+    case Git.run(path, ["status", "--porcelain", "--untracked-files=normal"], timeout: budget(cx, 60_000)) do
       {:ok, out} -> String.trim(out) == ""
       _ -> nil
     end
   end
 
-  defp commit_time(path) do
-    case Git.run(path, ["log", "-1", "--format=%ct", "HEAD"], timeout: 30_000) do
+  defp commit_time(path, cx) do
+    case Git.run(path, ["log", "-1", "--format=%ct", "HEAD"], timeout: budget(cx, 30_000)) do
       {:ok, out} ->
         case Integer.parse(String.trim(out)) do
           {n, _} -> n
@@ -468,15 +522,48 @@ defmodule Polianka.Worktrees.Prune do
   end
 
   # the session row of an owner in its topic's session table (nil when the topic or the row is not loaded)
-  defp session_row(topic, sid) when is_binary(topic) do
-    case Polianka.Topic.slim_rows(topic, "sessions", 5_000) do
-      {:ok, rows} -> Enum.find(rows, &(&1["id"] == sid))
+  # the session rows of every owner topic, read once per run: one topic read serves all of its trees
+  defp session_lookup(repos) do
+    rows =
+      repos
+      |> Enum.flat_map(fn repo -> for {snap, t} <- candidates(repo), do: owner_topic(snap, t) end)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+      |> Map.new(&{&1, topic_rows(&1)})
+
+    fn topic, sid ->
+      case Map.fetch(rows, topic) do
+        {:ok, :error} -> nil
+        {:ok, by_id} -> Map.get(by_id, sid)
+        :error -> session_row(topic, sid)
+      end
+    end
+  end
+
+  defp owner_topic(snap, t) do
+    case Map.get(snap.owners, Trees.real(t.path)) do
+      %{"topic" => topic} when is_binary(topic) -> topic
       _ -> nil
+    end
+  end
+
+  # the topic's session rows by id; :error when the topic cannot be read (its sessions then count as missing)
+  defp topic_rows(topic) do
+    case Polianka.Topic.slim_rows(topic, "sessions", 5_000) do
+      {:ok, rows} -> Map.new(rows, &{&1["id"], &1})
+      _ -> :error
     end
   catch
     kind, reason ->
-      Logger.warning("worktree prune: session row of #{sid} unreadable: #{kind} #{inspect(reason, limit: 4)}")
-      nil
+      Logger.warning("worktree prune: session rows of topic #{topic} unreadable: #{kind} #{inspect(reason, limit: 4)}")
+      :error
+  end
+
+  defp session_row(topic, sid) when is_binary(topic) do
+    case topic_rows(topic) do
+      %{} = by_id -> Map.get(by_id, sid)
+      _ -> nil
+    end
   end
 
   defp session_row(_topic, _sid), do: nil
