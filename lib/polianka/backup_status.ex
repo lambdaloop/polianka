@@ -103,7 +103,6 @@ defmodule Polianka.BackupStatus do
   defp build_report(store, conf, now) do
     snap = get(store, :snapshot) || refreshed(store, :snapshot_scan, now, fn -> newest(conf.backups_dir) end)
     seg = get(store, :segment) || refreshed(store, :segment_scan, now, fn -> newest(conf.segments_dir) end)
-    record_fun = Map.get(conf, :record_fun) || fn -> record(conf.segments_dir) end
     limit = schedule_ms(conf.backup_hours)
     snap_stale = stale?(snap && snap.at, limit && limit + @grace_ms, conf.started_at, now)
     seg_at = seg && (seg[:ok_at] || seg[:at])
@@ -120,7 +119,7 @@ defmodule Polianka.BackupStatus do
         last_ok_at: iso(seg_at)
       },
       blob_mirror: blob_report(),
-      record: refreshed(store, :record, now, record_fun),
+      record: refreshed(store, :record, now, record_pass(conf)),
       newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
       drill: drill_report(last_drill(store), now),
       stale: snap_stale or seg_stale,
@@ -136,7 +135,7 @@ defmodule Polianka.BackupStatus do
     {at, v} = get(store, {:bg, what}) || {nil, nil}
 
     if (is_nil(at) or now - at >= @scan_ms) and claim(store, what) do
-      Task.start(fn ->
+      Polianka.Bg.start("backup_status.#{what}", fn ->
         try do
           put(store, {:bg, what}, {now, fun.()})
         after
@@ -159,6 +158,9 @@ defmodule Polianka.BackupStatus do
     if ref = get(store, :flight), do: :atomics.put(ref, @flights[what], 0)
     :ok
   end
+
+  # the record pass; a `record_fun` in the config replaces it (tests)
+  defp record_pass(conf), do: Map.get(conf, :record_fun) || fn -> record(conf.segments_dir) end
 
   # the complete record: files in the segments dir, rowid span and bytes
   defp record(dir) do
