@@ -231,7 +231,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
       assert e =~ "manager"
       refute File.exists?(marker)
 
-      mgr = %{ctx | role: "manager"}
+      mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
       assert {:ok, _} = wt(mgr, %{"op" => "land", "name" => "lc4", "tests" => "t", "check" => "touch #{marker}"})
       assert File.exists?(marker)
     end
