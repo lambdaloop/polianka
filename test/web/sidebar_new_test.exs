@@ -65,6 +65,8 @@ defmodule PoliankaWeb.SidebarNewTest do
     render_component(&Sidebar.side/1, side: side, cur_topic: nil)
   end
 
+  defp toggles(html), do: length(Regex.scan(~r/data-done-toggle=/, html))
+
   describe "status dot" do
     test "needs you is a filled orange dot, stuck a red ring, resting a hollow ring, working nothing" do
       assert Model.dot_kind(n(%{status: "needs_you"})) == :move
@@ -285,6 +287,43 @@ defmodule PoliankaWeb.SidebarNewTest do
       assert html =~ "starred done"
       refute html =~ "plain done"
       assert html =~ "show completed (2)"
+    end
+
+    test "the completed list has a hide control above it and one below it when open" do
+      kids = [
+        n(%{id: "a", name: "open one"}),
+        n(%{id: "f", name: "plain done", done: true, status: "complete"})
+      ]
+
+      html = render([topic(kids, %{done_open: true})])
+      assert toggles(html) == 2
+      {top, _} = :binary.match(html, "data-done-toggle")
+      {open_at, _} = :binary.match(html, "open one")
+      {done_at, _} = :binary.match(html, "plain done")
+      assert open_at < top and top < done_at
+    end
+
+    test "folded with nothing shown, only the control below the list renders" do
+      kids = [
+        n(%{id: "a", name: "open one"}),
+        n(%{id: "f", name: "plain done", done: true, status: "complete"})
+      ]
+
+      html = render([topic(kids)])
+      assert toggles(html) == 1
+    end
+
+    test "folded with a starred completed session shown, the control is above and below it" do
+      kids = [
+        n(%{id: "s", name: "starred done", done: true, status: "complete"}),
+        n(%{id: "f", name: "plain done", done: true, status: "complete"})
+      ]
+
+      html = render([topic(kids)], %{SidebarPrefs.empty() | starred: ["s"]})
+      assert toggles(html) == 2
+      {top, _} = :binary.match(html, "data-done-toggle")
+      {starred_at, _} = :binary.match(html, "starred done")
+      assert top < starred_at
     end
 
     test "more than six completed sessions group by day when the fold is open" do
