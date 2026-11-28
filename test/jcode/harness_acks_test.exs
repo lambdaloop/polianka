@@ -48,8 +48,8 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert [%{"resend" => 2}] = :queue.to_list(again.follow_ups)
   end
 
-  test "a duplicate accepted answer drops the input: the daemon held it before, no injection will follow" do
-    d = Map.merge(@v2, %{inflight: [%{"cmd_id" => "c1", "text" => "t"}, %{"cmd_id" => "c2"}], follow_ups: :queue.new()})
+  test "a duplicate accepted answer marks an unmarked input as accepted, so a later session_closed still requeues it" do
+    d = Map.merge(@v2, %{inflight: [%{"cmd_id" => "c1", "text" => "t"}], follow_ups: :queue.new()})
 
     dup =
       Acks.settle(d, %{
@@ -59,11 +59,16 @@ defmodule Polianka.Jcode.HarnessAcksTest do
         "duplicate" => true
       })
 
-    assert [%{"cmd_id" => "c2"}] = dup.inflight
-    # a first accept marks it, with the time
-    first = Acks.settle(d, %{"ev" => "message_accepted", "client_msg_id" => "c1", "disposition" => "turn"})
-    assert [%{"cmd_id" => "c1", "accepted" => _, "accepted_at" => at}, _] = first.inflight
+    assert [%{"cmd_id" => "c1", "accepted" => _, "accepted_at" => at}] = dup.inflight
     assert is_integer(at)
+
+    closed = Acks.settle(dup, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "session_closed"})
+    assert [%{"cmd_id" => "c1", "resend" => 1}] = :queue.to_list(closed.follow_ups)
+
+    # an entry marked before keeps its first mark (and so its age)
+    old = %{d | inflight: [%{"cmd_id" => "c1", "accepted" => 0, "accepted_at" => 5}]}
+    kept = Acks.settle(old, %{"ev" => "message_accepted", "client_msg_id" => "c1", "duplicate" => true})
+    assert [%{"accepted" => 0, "accepted_at" => 5}] = kept.inflight
   end
 
   test "frames map to command.result states" do

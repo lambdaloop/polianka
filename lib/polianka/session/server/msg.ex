@@ -155,7 +155,7 @@ defmodule Polianka.Session.Server.Msg do
 
   # R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its
   # client_msg_id; one without it gets them again (at least once beats losing her message).
-  def recover_inputs(d, how \\ :launched), do: requeue_inputs(d, how)
+  def recover_inputs(d, how \\ :launched, working \\ false), do: requeue_inputs(d, how, working)
 
   # v2 settles an input only by its id, so one without an id cannot be told apart from an input jcode already got
   # (the turn end drops such entries too): a recovery on the v2 branch does not send those again
@@ -170,16 +170,20 @@ defmodule Polianka.Session.Server.Msg do
   # An input the daemon accepted long ago and never injected is not coming: a daemon that held it for this long ran
   # it or lost it with its session, and sending it again would deliver a day-old message as news. After a relaunch
   # only inputs accepted within `@accepted_ttl_ms` go out again (under a fresh id); entries marked before the
-  # timestamp existed have none and count as old. Returns `{fresh, old}`.
+  # timestamp existed have none and count as old. A session that was in a turn when the daemon went away (`working`)
+  # has no old inputs: a follow-up the daemon queued during a long turn is still waiting for it, and only the resend
+  # delivers it. Returns `{fresh, old}`.
   @accepted_ttl_ms 600_000
-  defp split_old(d, inflight, how) do
+  defp split_old(d, inflight, how, working) do
     now = System.system_time(:millisecond)
 
     old? = fn m ->
       accepted?(m) and (not is_integer(m["accepted_at"]) or now - m["accepted_at"] > @accepted_ttl_ms)
     end
 
-    if how == :launched and Acks.v2?(d), do: Enum.split_with(inflight, &(not old?.(&1))), else: {inflight, []}
+    if how == :launched and not working and Acks.v2?(d),
+      do: Enum.split_with(inflight, &(not old?.(&1))),
+      else: {inflight, []}
   end
 
   defp log_skipped(d, owned, unsettled, old) do
@@ -204,9 +208,9 @@ defmodule Polianka.Session.Server.Msg do
 
   # an input the daemon accepted (`"accepted"` set by Acks.settle) is the daemon's: a reattach to the same daemon
   # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again
-  def requeue_inputs(d, how \\ :launched) do
+  def requeue_inputs(d, how \\ :launched, working \\ false) do
     {owned, rest_inflight} = split_owned(d, Map.get(d, :inflight, []), how)
-    {fresh, old} = split_old(d, rest_inflight, how)
+    {fresh, old} = split_old(d, rest_inflight, how, working)
     {inflight, unsettled} = split_settleable(d, fresh)
     log_skipped(d, owned, unsettled, old)
 

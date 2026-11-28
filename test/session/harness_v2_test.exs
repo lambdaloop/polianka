@@ -224,6 +224,29 @@ defmodule Polianka.Session.HarnessV2Test do
     assert relaunched.inflight == []
   end
 
+  test "a daemon that went away mid-turn: an input it accepted long ago (a long turn) is sent again", %{id: id} = c do
+    boot(c)
+    d = sdata(id)
+    now = System.system_time(:millisecond)
+
+    queued = %{
+      "cmd_id" => "long1",
+      "text" => "queued during a 15 minute turn",
+      "accepted" => 3,
+      "accepted_at" => now - 15 * 60_000
+    }
+
+    legacy = %{"cmd_id" => "long2", "text" => "marked before timestamps", "accepted" => 3}
+    d = %{d | inflight: [queued, legacy]}
+
+    working = Msg.requeue_inputs(d, :launched, true)
+    assert ["long1", "long2"] = for(%{"cmd_id" => c, "resend" => 1} <- :queue.to_list(working.follow_ups), do: c)
+
+    # the same inputs after an idle period: dropped
+    idle = Msg.requeue_inputs(d, :launched, false)
+    assert :queue.to_list(idle.follow_ups) == []
+  end
+
   test "an idle session with an accepted input from long ago sends nothing after a relaunch", %{id: id} = c do
     boot(c)
     d = sdata(id)
