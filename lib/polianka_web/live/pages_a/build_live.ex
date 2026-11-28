@@ -10,7 +10,7 @@ defmodule PoliankaWeb.PagesA.BuildLive do
   alias PoliankaWeb.Read.PagesA, as: R
 
   @impl true
-  def mount(params, session, socket), do: {:ok, Common.mount(params, session, socket, "Build", :build)}
+  def mount(params, session, socket), do: {:ok, Common.mount(params, session, socket, "Changes", :build)}
 
   @impl true
   def handle_info({:events, _}, socket), do: {:noreply, Common.load(socket)}
@@ -43,7 +43,7 @@ defmodule PoliankaWeb.PagesA.BuildLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page pa-page" id="build-page">
-      <div class="page-head"><h1>Build</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · gates, worktrees, suggestions · root-made commits can be reverted here or from the <a href={"/t/#{@tid}/audit"}>activity log</a></div></div>
+      <div class="page-head"><h1>Changes</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · gates, worktrees, suggestions · root-made commits can be reverted here or from the <a href={"/t/#{@tid}/audit"}>activity log</a></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="banner small" id="pa-msg">{@flash_msg}</p>
 

@@ -199,11 +199,13 @@ defmodule Polianka.Edge.Runtime.Prompts do
   def delegate_text(%{task: task} = r) do
     quoted = task |> String.split("\n") |> Enum.map_join("\n", &("> " <> &1))
 
+    s = Polianka.Settings.normalize(r[:settings] || Polianka.Settings.preset(r.mode) || %{})
+
     req =
-      "Requested: mode #{r.mode} · name #{r[:name] || "(pick one)"} · model #{r[:model] || "default"} · thinking #{r[:thinking] || "default"}."
+      "Requested: #{Polianka.Settings.summary(s)} · name #{r[:name] || "(pick one)"} · model #{r[:model] || "default"} · thinking #{r[:thinking] || "default"}."
 
     args =
-      ~s(mode:"#{r.mode}") <>
+      ~s(access:#{JSON.encode!(s["access"])}, pace:"#{s["pace"]}", plan:"#{s["plan"]}") <>
         if(r[:name], do: ~s(, name:"#{r.name}"), else: "") <>
         if(r[:model], do: ~s(, model:"#{r.model}"), else: "") <>
         if(r[:thinking], do: ~s(, thinking:"#{r.thinking}"), else: "")
@@ -217,7 +219,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
         req,
         "Do this now: write a good task card (goal, context/links, done criteria, budget, write paths if known, first step) and call hub_spawn with #{args} and that card as the task (pick a readable slug name if none was given).",
         "If it duplicates a live session, send it there with hub_send instead and say so. Don't do the work yourself.",
-        "Then reply in one or two lines with hub_note: the session name, its mode and model, and its first step."
+        "Then reply in one or two lines with hub_note: the session name, its settings and model, and its first step."
       ],
       "\n"
     )

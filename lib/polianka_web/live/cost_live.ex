@@ -65,10 +65,10 @@ defmodule PoliankaWeb.CostLive do
       </table>
       <h3>Sessions</h3>
       <table class="tbl" id="cost-sessions">
-        <tr><th>Session</th><th>Mode</th><th>Model</th><th>Status</th><th>Cost</th></tr>
+        <tr><th>Session</th><th>Settings</th><th>Model</th><th>Status</th><th>Cost</th></tr>
         <tr :for={s <- @rows}>
           <td><a href={"/n/#{g(s, :id)}"}>{g(s, :title) || g(s, :name) || g(s, :id)}</a></td>
-          <td>{g(s, :mode)}</td><td>{g(s, :model)}</td><td>{g(s, :status)}</td><td>{TopicLive.usd(s["cost"])}</td>
+          <td>{Polianka.Settings.summary(Polianka.Settings.of_row(%{"mode" => g(s, :mode), "settings" => g(s, :settings)}))}</td><td>{g(s, :model)}</td><td>{g(s, :status)}</td><td>{TopicLive.usd(s["cost"])}</td>
         </tr>
       </table>
     </div>

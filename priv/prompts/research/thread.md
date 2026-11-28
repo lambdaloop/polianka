@@ -11,7 +11,7 @@ Answer **your thread's question** or finish **your job** (see <polianka_task>) w
 - As soon as a result contradicts the card's "known" section, raise a **surprise**: hub_status with surprise=true and a one-line explanation. Then keep going unless told otherwise.
 - Each finding or dead end is a claim (hub_claim; see Your report). The claims that answer the question are the ones you cite in report_update `answer`.
 - Stay on your question. If you find a better question, report it in `next` rather than switching.
-- To try a code change, use a worktree or a monkeypatch runner (see the mode section); a winning change becomes a build suggestion (hub_suggest).
+- To try a code change, use a worktree or a monkeypatch runner (see the access section); a winning change becomes a build suggestion (hub_suggest).
 - Watch your budget. At 80% you'll get a reminder; wrap up then.
 
 `report.json` (schema polianka.report/thread/1):

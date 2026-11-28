@@ -47,18 +47,31 @@ defmodule Polianka.Access do
   @doc "The empty declared access (editor default: nothing beyond reading)."
   def blank, do: @blank
 
-  @doc "Mode/role template of a declared access (TS templateFor)."
-  def template(mode, role) do
+  @doc """
+  The template of a declared access for a session's settings (a map with `"access"`, `"pace"`,
+  `"plan"`) or, for legacy rows and callers, a preset name, and its role (TS templateFor).
+
+  `code` grants a commit, `jobs` jobs, `read` and `data` nothing by themselves (data paths are
+  listed per session), Pace together keeps the network to the hub, a reviewer is hub-only.
+  """
+  def template(%{} = settings, role) do
+    s = Polianka.Settings.normalize(settings)
+    tags = s["access"]
     base = %{@blank | "network" => "on"}
 
-    case if(role == "reviewer", do: :reviewer, else: mode) do
-      :reviewer -> %{base | "network" => "hub-only"}
-      "ops" -> %{base | "jobs" => true}
-      "build" -> %{base | "commit" => true}
-      "studio" -> %{base | "commit" => true, "network" => "hub-only"}
-      _ -> base
+    if role == "reviewer" do
+      %{base | "network" => "hub-only"}
+    else
+      %{
+        base
+        | "commit" => "code" in tags,
+          "jobs" => "jobs" in tags,
+          "network" => if("code" in tags and s["pace"] == "together", do: "hub-only", else: "on")
+      }
     end
   end
+
+  def template(mode, role), do: template(Polianka.Settings.preset(mode) || Polianka.Settings.preset("research"), role)
 
   # ------------------------------------------------------------------ compute
 

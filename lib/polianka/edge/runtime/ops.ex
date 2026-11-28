@@ -45,7 +45,7 @@ defmodule Polianka.Edge.Runtime.Ops do
   # default, which decides its tool list (build -> builder has hub_watch, worker does not)
   @doc false
   def child_role(c) do
-    case c["mode"] || get_in(c, ["spawn", "mode"]) do
+    case Polianka.Settings.launch_family(c) do
       "build" -> "builder"
       "ops" -> "operator"
       "studio" -> "studio"

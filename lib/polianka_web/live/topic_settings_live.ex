@@ -277,7 +277,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     <section class="card" id="models"><h2>Models for new sessions here</h2>
       <form phx-submit="models" id="models-form">
         <div :for={m <- SessionModels.modes()} class="small">
-          <label>{m}</label>
+          <label>{Polianka.Settings.preset_label(m)}</label>
           <input name={"model_#{m}"} value={get_in(@models, [m, "model"])} placeholder={get_in(@global, [m, "model"]) || "default"}/>
           <select name={"thinking_#{m}"}>
             <option value="">thinking: default</option>

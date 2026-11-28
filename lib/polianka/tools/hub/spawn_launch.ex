@@ -108,7 +108,15 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
 
     [
       ev(ctx, 0, "session.spawned", p, "spawned #{name}"),
-      SessionReports.seed_report(ctx, 1, sid, a["title"] || name, a["task"], a["done_when"], a["mode"])
+      SessionReports.seed_report(
+        ctx,
+        1,
+        sid,
+        a["title"] || name,
+        a["task"],
+        a["done_when"],
+        Polianka.Settings.family_of_row(p["session"])
+      )
     ] ++
       if(waits != [], do: [on(ev(ctx, 2, "session.status", %{"node" => sid, "waiting_on" => waits}), sid)], else: []) ++
       resolved

@@ -683,7 +683,6 @@ defmodule PoliankaWeb.Sidebar do
       {"results", "Results"},
       {"ledger", "Ledger"},
       {"watches", "Watches"},
-      {"studio", "Studio"},
       {"media", "Media"},
       {"cost", "Cost"},
       {"grants", "Grants"}

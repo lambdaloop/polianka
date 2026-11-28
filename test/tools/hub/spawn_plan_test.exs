@@ -8,12 +8,12 @@ defmodule Polianka.Tools.Hub.SpawnPlanTest do
     assert is_list(acc["write"])
   end
 
-  test "child inherits caller mode" do
-    assert {:ok, %{mode: "ops"}} = SpawnPlan.resolve(%{}, "ops", "agent")
+  test "a child does not inherit the caller's kind: no settings means read, solo, no plan" do
+    assert {:ok, %{mode: "research", settings: %{"access" => ["read"]}}} = SpawnPlan.resolve(%{}, "ops", "agent")
   end
 
-  test "unknown mode is an error" do
-    assert {:error, "mode: unknown" <> _} = SpawnPlan.resolve(%{"mode" => "bogus"}, nil, "agent")
+  test "an unknown preset is an error that points at the three settings" do
+    assert {:error, "preset: unknown" <> _} = SpawnPlan.resolve(%{"mode" => "bogus"}, nil, "agent")
   end
 
   test "agent may not spawn treevee, human may" do

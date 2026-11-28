@@ -1072,7 +1072,7 @@
   {
    "name": "hub_spawn",
    "label": "Spawn session",
-   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable. Send only the fields that change; unset fields keep their value and Start runs the latest version. To change part of the task send task_edits instead of rewriting it. Its report arrives as a message; never poll.",
+   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). Three settings say what it may do and how it works: access_tags (read|code|jobs|data, any mix; default read), pace (together|solo|tending; default solo), plan (first|off; first needs code; default off). Only the manager or a session with code access starts a session with code. access (object): the exact paths when the tags are too coarse. preset (build|research|ops|studio) is only a shortcut that fills the three settings; mode is its old name. Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, access_tags, pace, plan, access, done_when, title) is revisable. Send only the fields that change; unset fields keep their value and Start runs the latest version. To change part of the task send task_edits instead of rewriting it. Its report arrives as a message; never poll.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1117,7 +1117,8 @@
       "type": "string"
      },
      "mode": {
-      "type": "string"
+      "type": "string",
+      "description": "legacy name of preset; use access_tags, pace and plan"
      },
      "preset": {
       "type": "string",

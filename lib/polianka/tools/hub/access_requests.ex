@@ -434,6 +434,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "session" => r.ctx.session,
       "session_name" => r.name,
       "mode" => me["mode"],
+      "settings" => Polianka.Settings.of_row(me),
       "role" => me["role"],
       "model" => me["model"],
       "thinking" => me["thinking"],
@@ -609,7 +610,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   end
 
   defp current_access(me) do
-    base = Polianka.Root.Access.template_for(me["mode"], me["role"])
+    base = Polianka.Root.Access.template_for(Polianka.Settings.of_row(me), me["role"])
     if is_map(me["access"]), do: Map.merge(base, me["access"]), else: base
   end
 

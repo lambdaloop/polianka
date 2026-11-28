@@ -6,7 +6,8 @@ defmodule PoliankaWeb.ReportLive.Model do
 
   alias PoliankaWeb.ReportLive.Model.{Dev, Feed, Footer, Revs, Util}
 
-  @light_modes ~w(build ops)
+  # sessions that change something (code, jobs, data) get the light report; read-only ones the full one
+  @light_families ~w(build ops)
   @key_findings 3
 
   def status_label(st) do
@@ -96,7 +97,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     %{
       rev: 0,
       updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
-      variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
+      variant: if(Polianka.Settings.family_of_row(s) in @light_families, do: "light", else: "full"),
       doc: %{"result" => Feed.fallback_answer(results, reported)},
       fallback: true
     }
@@ -350,7 +351,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       stale: c.stale,
       cost: s["cost_usd"],
       confidence: c.confidence,
-      mode: s["mode"],
+      mode: Polianka.Settings.family_of_row(s),
       n_changed: length(c.blocks),
       n_revs: length(c.revs),
       revisions: c.revs,

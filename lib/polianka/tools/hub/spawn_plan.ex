@@ -1,84 +1,112 @@
 defmodule Polianka.Tools.Hub.SpawnPlan do
   @moduledoc """
   hub_spawn plan (TS children.ts `plan`, access/index.ts `normalizeAccess`): the child's
-  mode, role and access, validated before anything is written. Pure.
+  settings, role and access, validated before anything is written. Pure.
 
-      SpawnPlan.resolve(args, parent_mode, actor) #=> {:ok, %{mode, role, access}} | {:error, msg}
+      SpawnPlan.resolve(args, parent_family, actor)
+      #=> {:ok, %{mode, role, access, settings}} | {:error, msg}
 
-  * mode: the given one, else the caller's mode (a root caller: research). Unknown → error.
-  * a non-human caller may not spawn treevee (kind_not_allowed); build is started by Lili,
-    the manager or another build session.
-  * role: a build caller's build children default to worker, otherwise the mode's default
-    child role; a role that doesn't fit the mode falls back to that default.
-  * access: the mode/role template with the given fields validated over it (errors listed);
-    a build non-reviewer also writes dev/specs/** (D56).
+  * settings: Access / Pace / Plan from `access`, `pace` and `plan`; a `preset` (build | research |
+    ops | studio, also accepted as the legacy `mode`) is only a shortcut that supplies the three
+    values, which the single arguments then override. Without any, read · solo · plan off.
+  * `access` is a tag list (`["code", "jobs"]` or "code,jobs"); an object {write, commit, network,
+    jobs, data_write, notes} (or its JSON) instead edits the declared sandbox access.
+  * `mode` of the plan is the legacy value stored with the row: the preset the settings equal, else
+    their family. `family` (internal) picks the role texts and child-role rules.
+  * a non-human caller may not spawn treevee (kind_not_allowed); a code session without Pace
+    together is started by Lili, the manager or another such session.
+  * role: a code caller's code children default to worker, otherwise the family's default child
+    role; a role that doesn't fit falls back to that default.
+  * access: the template of the settings and role with the given fields validated over it (errors
+    listed); a code session that plans first also writes dev/specs/** (D56).
   """
-  alias Polianka.Root.{Access, PromptKinds, PromptError}
+  alias Polianka.Root.{Access, PromptKinds}
+  alias Polianka.Settings
 
   @nets Polianka.Access.Policy.levels()
   @fields "an object {write, commit, network, jobs, data_write, notes}"
 
-  def resolve(a, parent_mode, actor) do
-    # a preset (build | research | ops | studio) stands in for the mode; pace / plan / access_tags
-    # then override single settings of it
-    given = a["mode"] || a["preset"]
+  def resolve(a, parent_family, actor) do
+    with {:ok, settings} <- settings(a),
+         family = Settings.family(settings),
+         :ok <- allowed(a, family, parent_family, actor) do
+      role = role(a["role"], family, parent_family)
 
-    with :ok <- allowed(a, given || parent_mode, parent_mode, actor),
-         {:ok, mode} <- mode(given || parent_mode),
-         {:ok, settings} <- settings(a, mode) do
-      role = role(a["role"], mode, parent_mode)
-
-      with {:ok, access} <- access(access_arg(a, settings), mode, role),
+      with {:ok, access} <- access(access_arg(a), settings, role),
            do:
              {:ok,
               %{
-                mode: mode,
+                mode: Settings.mode_of(settings),
+                family: family,
                 role: role,
-                access: dev_specs(access, mode, role),
+                access: dev_specs(access, settings, role),
                 settings: settings
               }}
     end
   end
 
-  # the three settings of the new session: the mode's preset with the given overrides; nil when none were
-  # given (the session then shows the preset of its mode and what access it was granted)
-  defp settings(a, mode) do
-    keys = for k <- ~w(pace plan access_tags), a[k] not in [nil, ""], do: k
+  # the three settings of the new session: the preset's values (a shortcut) or read · solo · plan off,
+  # then the single arguments over them
+  defp settings(a) do
+    given = (a["preset"] not in [nil, ""] && a["preset"]) || a["mode"]
 
-    if keys == [] and a["preset"] in [nil, ""] do
-      {:ok, nil}
-    else
-      base = Polianka.Settings.preset(mode) || Polianka.Settings.preset("research")
+    with {:ok, base} <- preset(given) do
+      keys =
+        for {k, v} <- [{"access", tags(a)}, {"pace", a["pace"]}, {"plan", a["plan"]}], v not in [nil, ""], do: {k, v}
 
-      Enum.reduce_while(keys, {:ok, base}, fn k, {:ok, acc} ->
-        name = if k == "access_tags", do: "access", else: k
-
-        case Polianka.Settings.check(name, a[k]) do
-          {:ok, v} -> {:cont, {:ok, Map.put(acc, name, v)}}
+      Enum.reduce_while(keys, {:ok, base}, fn {k, v}, {:ok, acc} ->
+        case Settings.check(k, v) do
+          {:ok, v} -> {:cont, {:ok, Map.put(acc, k, v)}}
           {:error, e} -> {:halt, {:error, e}}
         end
       end)
+      |> plan_needs_code()
     end
   end
 
-  # access tags without an explicit access object: the mode's template with the tags applied
-  defp access_arg(a, %{"access" => tags}) when is_list(tags) do
+  defp preset(g) when g in [nil, ""], do: {:ok, Settings.preset("research")}
+  defp preset("treevee"), do: {:ok, Settings.preset("research")}
+
+  defp preset(g) do
+    case Settings.preset(g) do
+      nil ->
+        {:error,
+         "preset: unknown #{inspect(g)} (#{Enum.join(Settings.preset_names(), ", ")}); give access, pace and plan instead"}
+
+      p ->
+        {:ok, p}
+    end
+  end
+
+  defp plan_needs_code({:ok, %{"plan" => "first", "access" => acc} = s}) do
+    if "code" in acc, do: {:ok, s}, else: {:error, "plan first needs code in access"}
+  end
+
+  defp plan_needs_code(other), do: other
+
+  # access given as tags (a list or "code,jobs", `access_tags` the older name) is a setting; a map or a
+  # JSON object is the declared sandbox access
+  defp tags(a) do
     cond do
-      a["access"] not in [nil, ""] -> a["access"]
-      a["access_tags"] in [nil, ""] -> nil
-      true -> %{"commit" => "code" in tags, "jobs" => "jobs" in tags}
+      is_list(a["access"]) -> a["access"]
+      a["access_tags"] not in [nil, ""] -> a["access_tags"]
+      tags_string?(a["access"]) -> a["access"]
+      true -> nil
     end
   end
 
-  defp access_arg(a, _), do: a["access"]
+  defp tags_string?(s) when is_binary(s), do: String.trim(s) != "" and not String.starts_with?(String.trim(s), "{")
+  defp tags_string?(_), do: false
 
-  defp mode(m) do
-    {:ok, PromptKinds.normalize_mode!(m || "research")}
-  rescue
-    PromptError -> {:error, "mode: unknown #{m} (research, ops, build or studio)"}
+  defp access_arg(a) do
+    cond do
+      is_map(a["access"]) -> a["access"]
+      is_binary(a["access"]) and not tags_string?(a["access"]) -> a["access"]
+      true -> nil
+    end
   end
 
-  defp allowed(a, mode, parent_mode, actor) do
+  defp allowed(a, family, parent_family, actor) do
     cond do
       actor == "human" ->
         :ok
@@ -86,25 +114,27 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
       a["mode"] == "treevee" or a["role"] == "treevee_init" ->
         {:error, "kind_not_allowed: only Lili starts treevee sessions"}
 
-      mode == "build" and parent_mode not in [nil, "build"] ->
-        {:error, "kind_not_allowed: only Lili, the manager or a build session may spawn a build session"}
+      family == "build" and parent_family not in [nil, "build"] ->
+        {:error,
+         "kind_not_allowed: only Lili, the manager or a session with code access may spawn a session with code access"}
 
       true ->
         :ok
     end
   end
 
-  defp role(given, mode, parent_mode) do
-    dflt = if mode == "build" and parent_mode == "build", do: "worker", else: PromptKinds.default_child_role!(mode)
+  defp role(given, family, parent_family) do
+    dflt =
+      if family == "build" and parent_family == "build", do: "worker", else: PromptKinds.default_child_role!(family)
 
-    if is_binary(given) and given != "" and PromptKinds.role_allowed?(mode, given, false),
+    if is_binary(given) and given != "" and PromptKinds.role_allowed?(family, given, false),
       do: PromptKinds.normalize_role!(given),
       else: dflt
   end
 
-  @doc "normalizeAccess: the template for mode/role with `raw` validated over it."
-  def access(raw, mode, role) do
-    t = Access.template_for(mode, role)
+  @doc "normalizeAccess: the template for settings (or a legacy preset name) and role with `raw` validated over it."
+  def access(raw, settings, role) do
+    t = Access.template_for(settings, role)
 
     case decode(raw) do
       nil -> {:ok, t}
@@ -269,8 +299,8 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
   defp bool(_, d), do: d
 
   # D56: a builder drafts its spec in dev/specs (hub_spec): a listed write with a note
-  defp dev_specs(a, "build", role) when role != "reviewer" do
-    if Enum.any?(a["write"], &(&1 in ["**", "dev/**", "dev/specs/**"])),
+  defp dev_specs(a, %{"access" => acc, "plan" => "first"}, role) when role != "reviewer" do
+    if "code" not in acc or Enum.any?(a["write"], &(&1 in ["**", "dev/**", "dev/specs/**"])),
       do: a,
       else:
         a

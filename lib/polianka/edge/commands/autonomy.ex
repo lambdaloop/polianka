@@ -15,7 +15,6 @@ defmodule Polianka.Edge.Commands.Autonomy do
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
 
@@ -197,45 +196,42 @@ defmodule Polianka.Edge.Commands.Autonomy do
   defp set_session_autonomy(st, _c, node, _lv, nil), do: {err("set_autonomy: unknown session #{inspect(node)}"), st}
   defp set_session_autonomy(st, c, node, lv, _row), do: Sessions.set_session_autonomy(st, c, node, lv)
 
-  # R20: a session's mode (build/ops/studio/thread...) switched from the web
+  # R20 (legacy): the old "mode" switch from the web. A preset name now means its three settings: each
+  # that differs is applied as a settings change (Pace and Plan at once, Access as the access editor does)
   defp do_set_mode("set_mode", c, st) do
     sid = sid(c)
-    mode = get_in(c, ["args", "mode"]) || c["mode"]
+    mode = get_in(c, ["args", "mode"]) || c["mode"] || get_in(c, ["args", "preset"])
 
     case row(st, sid) do
       nil ->
         {err("set_mode: unknown session #{inspect(sid)}"), st}
 
       _ when not is_binary(mode) or mode == "" ->
-        {err("set_mode: mode required"), st}
+        {err("set_mode: preset required"), st}
 
       s ->
-        st = Runtime.update(st, sid, %{"mode" => mode})
+        case Polianka.Settings.preset(mode) do
+          nil -> {err("set_mode: unknown preset #{inspect(mode)}"), st}
+          preset -> apply_preset(st, sid, s, mode, preset, c)
+        end
+    end
+  end
 
-        Effects.publish(
-          st,
-          s,
-          "mode.changed",
-          reject_nil(%{
-            "node" => sid,
-            "from" => s["mode"] || get_in(s, ["spawn", "mode"]),
-            "to" => mode,
-            "actor" => c["actor"],
-            "via" => c["via"]
-          })
-        )
+  defp apply_preset(st, sid, s, mode, preset, c) do
+    Enum.reduce_while(Polianka.Settings.setting_names(), {nil, st}, fn setting, {_, st} ->
+      cur = row(st, sid) || s
 
-        from = s["mode"] || get_in(s, ["spawn", "mode"]) || "default"
+      case Polianka.Edge.Runtime.SettingsChange.change(st, sid, cur, setting, preset[setting], c) do
+        {%{"accepted" => false} = reply, st} -> {:halt, {reply, st}}
+        {reply, st} -> {:cont, {reply, st}}
+      end
+    end)
+    |> case do
+      {%{"accepted" => false} = reply, st} ->
+        {reply, st}
 
-        if Roots.live?(st, sid),
-          do:
-            Effects.send_message(
-              st,
-              sid,
-              "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions."
-            )
-
-        {ok(%{"session" => sid, "mode" => mode}), st}
+      {reply, st} ->
+        {ok(%{"session" => sid, "mode" => mode, "settings" => reply["settings"] || preset}), st}
     end
   end
 end

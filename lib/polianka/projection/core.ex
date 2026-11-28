@@ -35,9 +35,13 @@ defmodule Polianka.Projection.Core do
     out = Map.take(s, @session_cols)
 
     out =
-      if Map.has_key?(s, "mode") do
-        m = norm_mode(s["mode"])
-        out |> Map.put("mode", m) |> Map.put("format", if(m, do: format_of_mode(m)))
+      if Map.has_key?(s, "mode") or Map.has_key?(s, "settings") do
+        # the format follows the settings (legacy rows: the mode preset); `mode` stays as stored, readable
+        has_type = norm_mode(s["mode"]) != nil or is_map(s["settings"]) or is_binary(s["settings"])
+
+        out
+        |> Map.put("mode", norm_mode(s["mode"]))
+        |> Map.put("format", if(has_type, do: Polianka.Settings.format(Polianka.Settings.of_row(s))))
       else
         out
       end

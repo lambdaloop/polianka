@@ -55,7 +55,7 @@ defmodule PoliankaWeb.Components.StartCard do
     "task_md" => "task",
     "model" => "model",
     "thinking" => "thinking",
-    "mode" => "mode",
+    "settings" => "settings",
     "role" => "role",
     "access" => "access",
     "done_when" => "done when",
@@ -74,7 +74,7 @@ defmodule PoliankaWeb.Components.StartCard do
     op = ac["op"] || "start"
     pp = prop_info(prop_ref(ac), opts[:proposal], opts[:author_name])
     fl = pp && pp.full
-    mode = (fl && fl["mode"]) || ac["mode"]
+    {mode, label} = kind_and_label(fl, ac)
     opts_l = jdec(a["options"]) || []
 
     %{
@@ -87,24 +87,54 @@ defmodule PoliankaWeb.Components.StartCard do
       name: ac["session_name"] || opts[:node_name] || a["node"],
       href: "/n/#{ac["session"] || a["node"]}",
       mode: mode,
+      label: label,
       takeaway: a["takeaway"],
-      title: if(fl && fl["title"] && fl["title"] != (ac["session_name"] || ""), do: fl["title"]),
-      task: (fl && fl["task_md"]) || ac["task"],
-      done_when: (fl && fl["done_when"]) || [],
-      meta: meta(fl, ac, mode),
-      cwd: ((fl && fl["access"]) || ac["proposed"] || %{})["cwd"] || ".",
+      meta: meta(fl, ac, label),
       prop: pp,
-      access:
-        if(op == "request",
-          do: ac["proposed"] && plain(ac["proposed"], mode),
-          else: plain((fl && fl["access"]) || ac["proposed"] || %{}, mode)
-        ),
       why: ac["why"],
-      adds: if(op == "request", do: added(ac, mode), else: []),
-      now_line: if(op == "request" and ac["current"], do: line(ac["current"], mode)),
       eff: opts[:effective_access] || ac["effective_access"],
       options: Enum.map(opts_l, &option_view/1)
     }
+    |> Map.merge(request_fields(op, fl, ac, mode))
+    |> Map.merge(full_fields(fl, ac))
+  end
+
+  # fields read from the proposal's full body, falling back to the ask's own payload
+  defp full_fields(fl, ac) do
+    fl = fl || %{}
+    title = fl["title"]
+
+    %{
+      task: fl["task_md"] || ac["task"],
+      done_when: fl["done_when"] || [],
+      cwd: (fl["access"] || ac["proposed"] || %{})["cwd"] || ".",
+      title: if(title && title != (ac["session_name"] || ""), do: title)
+    }
+  end
+
+  defp request_fields("request", _fl, ac, mode) do
+    %{
+      access: ac["proposed"] && plain(ac["proposed"], mode),
+      adds: added(ac, mode),
+      now_line: ac["current"] && line(ac["current"], mode)
+    }
+  end
+
+  defp request_fields(_op, fl, ac, mode) do
+    %{access: plain((fl && fl["access"]) || ac["proposed"] || %{}, mode), adds: [], now_line: nil}
+  end
+
+  # `mode` stays the legacy-derived kind the access wording is keyed by; `label` is what the card shows
+  defp kind_and_label(fl, ac) do
+    mode = (fl && fl["mode"]) || ac["mode"]
+    stored = (fl && fl["settings"]) || ac["settings"]
+
+    if mode || stored do
+      set = Polianka.Settings.of_row(%{"mode" => mode, "settings" => stored})
+      {Polianka.Settings.family(set), Polianka.Settings.summary(set)}
+    else
+      {nil, nil}
+    end
   end
 
   defp option_view(o) do
@@ -116,11 +146,11 @@ defmodule PoliankaWeb.Components.StartCard do
   defp opt(o, "label") when is_binary(o), do: o
   defp opt(_, _), do: nil
 
-  defp meta(fl, ac, mode) do
+  defp meta(fl, ac, label) do
     f = fn k -> (fl && fl[k]) || ac[k] end
 
     [
-      mode || "session",
+      label || "session",
       f.("role"),
       model_short(f.("model")),
       f.("thinking"),
@@ -205,12 +235,27 @@ defmodule PoliankaWeb.Components.StartCard do
   end
 
   defp field_diffs(pb, cb) do
-    fields = for k <- ~w(model thinking mode title effort), pb[k] != cb[k], do: %{k: k, old: pb[k], new: cb[k]}
+    fields = for k <- ~w(model thinking title effort), pb[k] != cb[k], do: %{k: k, old: pb[k], new: cb[k]}
+    fields = fields ++ settings_diff(pb, cb)
     po = Enum.map(pb["done_when"] || [], &to_string/1)
     pn = Enum.map(cb["done_when"] || [], &to_string/1)
-    ad = if pb["access"] != cb["access"], do: plain_diff(pb["access"] || %{}, cb["access"] || %{}, cb["mode"]), else: []
+
+    ad =
+      if pb["access"] != cb["access"],
+        do: plain_diff(pb["access"] || %{}, cb["access"] || %{}, family_of_body(cb)),
+        else: []
+
     {fields, %{add: pn -- po, rm: po -- pn}, ad}
   end
+
+  # the three settings changed between two versions (older versions carry only the legacy type: preset table)
+  defp settings_diff(pb, cb) do
+    sum = fn b -> if b["mode"] || b["settings"], do: Polianka.Settings.summary(Polianka.Settings.of_row(b)) end
+    {o, n} = {sum.(pb), sum.(cb)}
+    if o != n, do: [%{k: "settings", old: o, new: n}], else: []
+  end
+
+  defp family_of_body(b), do: if(b["mode"] || b["settings"], do: Polianka.Settings.family_of_row(b))
 
   defp non_empty([_ | _] = l), do: l
   defp non_empty(_), do: nil
@@ -300,10 +345,12 @@ defmodule PoliankaWeb.Components.StartCard do
   end
 
   defp changed_fields(prev, body) do
-    for k <- ~w(task_md model thinking mode role access done_when title effort context),
-        prev[k] != body[k],
+    for k <- ~w(task_md model thinking settings role access done_when title effort context),
+        if(k == "settings", do: settings_changed?(prev, body), else: prev[k] != body[k]),
         do: if(k == "task_md", do: "task", else: k)
   end
+
+  defp settings_changed?(prev, body), do: settings_diff(prev, body) != []
 
   @doc "Line diff `[{mark, line}]`, mark \"+\" | \"-\" | \" \" (difflib.ndiff equivalent at line level)."
   def line_diff(a, b) do
@@ -379,7 +426,7 @@ defmodule PoliankaWeb.Components.StartCard do
       <div class="acc-head">
         <span class="acc-icon" aria-hidden="true">🔒</span>
         <a class="acc-name" href={@v.href}>{@v.name}</a>
-        <span :if={@v.request? && @v.mode} class={"chip k-#{@v.mode}"}>{@v.mode}</span>
+        <span :if={@v.request? && @v.label} class={"chip k-#{@v.mode}"}>{@v.label}</span>
         <span :if={@v.prop} class="vchip" data-vchip title="a proposal is a versioned record, not a session: nothing exists until Start, and Start runs exactly this version">v{@v.prop.version}<span :if={@v.prop.changed_labels != []}> · changed: {Enum.join(@v.prop.changed_labels, ", ")}</span></span>
         <button type="button" class="sc-x" data-sc-close aria-label="Close" title="Close (Esc)">✕</button>
       </div>

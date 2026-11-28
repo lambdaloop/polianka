@@ -230,7 +230,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def tree_session?(s, repo) do
     is_binary(repo) and s["role"] not in ["manager", "root"] and not is_binary(s["cwd"]) and
-      (s["mode"] || get_in(s, ["spawn", "mode"])) == "build"
+      Polianka.Settings.launch_family(s) == "build"
   end
 
   @doc false
@@ -493,7 +493,7 @@ defmodule Polianka.Edge.Runtime.Launch do
       access =
         Bounds.launch_access(
           access,
-          s["mode"] || get_in(s, ["spawn", "mode"]),
+          Polianka.Settings.launch_family(s),
           s["role"],
           Bounds.of_topic(s["topic"]),
           troot,

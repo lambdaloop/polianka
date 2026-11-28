@@ -46,6 +46,7 @@ defmodule Polianka.Settings do
   def plans, do: @plans
   def setting_names, do: @settings
   def presets, do: @presets
+  # shortcut ids, kept as stored legacy values
   def preset_names, do: ~w(build research ops studio)
 
   @doc "Allowed values of one setting (`\"access\"` is multi-valued)."
@@ -65,6 +66,66 @@ defmodule Polianka.Settings do
   end
 
   def preset_of(_), do: nil
+
+  @doc """
+  The prompt family of settings (which role texts and child-role rules apply): Pace together is
+  `studio`, else `code` in Access is `build`, else `jobs` or `data` is `ops`, else `research`. For
+  the four presets it equals the preset name. Internal (file layout, templates), never shown to Lili.
+  """
+  def family(%{} = s) do
+    s = normalize(s)
+
+    cond do
+      s["pace"] == "together" -> "studio"
+      "code" in s["access"] -> "build"
+      Enum.any?(s["access"], &(&1 in ["jobs", "data"])) -> "ops"
+      true -> "research"
+    end
+  end
+
+  def family(_), do: "research"
+
+  @doc "The family of a session row (stored settings, else the legacy mode preset plus granted access)."
+  def family_of_row(row), do: family(of_row(row))
+
+  @doc """
+  The family a session was launched with: its stored settings, else its (spawn) mode preset. Unlike
+  `family_of_row/1` it ignores the access declared later, so role defaults, worktree and studio
+  decisions do not flip when access is edited.
+  """
+  def launch_family(row) when is_map(row) do
+    case stored(row) do
+      nil -> family_of_mode(row["mode"] || get_in(row, ["spawn", "mode"]))
+      s -> family(normalize(s, preset(row["mode"] || get_in(row, ["spawn", "mode"])) || %{}))
+    end
+  end
+
+  def launch_family(_), do: "research"
+
+  @doc "The family a legacy mode name stands for (a preset name); unknown and nil are `research`."
+  def family_of_mode(mode), do: family(preset(mode) || @presets["research"])
+
+  @doc "The projection format of settings: Pace together is `live`, code with plan first `gated`, else `async`."
+  def format(%{} = s) do
+    s = normalize(s)
+
+    cond do
+      s["pace"] == "together" -> "live"
+      "code" in s["access"] and s["plan"] == "first" -> "gated"
+      true -> "async"
+    end
+  end
+
+  def format(_), do: "async"
+
+  @doc "The legacy `mode` value stored for settings: the preset they equal, else their family."
+  def mode_of(%{} = s), do: preset_of(s) || family(s)
+
+  @doc "True when a session row (or a settings map) works live with Lili (Pace together)."
+  def together?(%{"mode" => _} = row), do: of_row(row)["pace"] == "together"
+  def together?(%{"settings" => _} = row), do: of_row(row)["pace"] == "together"
+  def together?(%{} = s), do: normalize(s)["pace"] == "together"
+  def together?(_), do: false
 
   @doc "Normalise to `%{access: sorted list, pace, plan}` (string keys); missing parts come from `base`."
   def normalize(%{} = s, base \\ %{}) do
@@ -263,6 +324,20 @@ defmodule Polianka.Settings do
   def block_id("plan", v), do: "settings/plan/" <> v
 
   # ---------------------------------------------------------------- display
+
+  @doc "One line for the three settings of a map: `code · solo · plan first`."
+  def summary(%{} = s) do
+    s = normalize(s)
+    "#{label("access", s["access"])} · #{s["pace"]} · plan #{s["plan"]}"
+  end
+
+  @doc "Descriptive name of a shortcut (legacy preset id): its three settings, never the legacy word."
+  def preset_label(name) do
+    case preset(name) do
+      nil -> to_string(name)
+      s -> summary(s)
+    end
+  end
 
   @doc "Short chip text of a setting."
   def label("access", tags), do: tags |> access_list() |> Enum.join(" + ")

@@ -6,7 +6,15 @@ defmodule Polianka.Root.PromptError do
 end
 
 defmodule Polianka.Root.PromptKinds do
-  @moduledoc "Modes, roles and formats (port of ext/src/prompts/kinds.ts). Pure."
+  @moduledoc """
+  Families, roles and formats (port of ext/src/prompts/kinds.ts). Pure.
+
+  A *family* (`research`, `ops`, `build`, `studio`) is the internal grouping that `Polianka.Settings.family/1`
+  derives from a session's Access / Pace / Plan settings. It only picks the role text files
+  (`priv/prompts/<family>/<role>.md`), the default and allowed child roles and the access template. It is
+  never a stored choice or a UI label; the old `mode` field of a session row is a legacy value read through
+  `Polianka.Settings.of_row/1`. (The functions keep their `mode` names for the family argument.)
+  """
   alias Polianka.Root.PromptError
 
   @modes [
@@ -14,7 +22,7 @@ defmodule Polianka.Root.PromptKinds do
       mode: "research",
       format: "async",
       default_child_role: "thread",
-      meaning: "questions, experiments, diagnosis, audits; async; never edits tracked code"
+      meaning: "read only: questions, experiments, diagnosis, audits; never edits tracked code"
     },
     %{
       mode: "ops",
@@ -27,13 +35,13 @@ defmodule Polianka.Root.PromptKinds do
       mode: "build",
       format: "gated",
       default_child_role: "builder",
-      meaning: "code changes behind a gate: a small fix (diagnosis + diff) or a full spec"
+      meaning: "code access: a small fix (diagnosis + diff) or, with plan first, a full spec behind a gate"
     },
     %{
       mode: "studio",
       format: "live",
       default_child_role: "studio",
-      meaning: "live work with Lili: figures, viewers, curation, design, Q&A, writing"
+      meaning: "Pace together: live work with Lili: figures, viewers, curation, design, Q&A, writing"
     }
   ]
   @mode_names Enum.map(@modes, & &1.mode)

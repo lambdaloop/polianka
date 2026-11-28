@@ -75,6 +75,7 @@ GET /t/:tid/policies
 GET /t/:tid/recovery
 GET /t/:tid/results
 GET /t/:tid/sandbox
+GET /t/:tid/sessions
 GET /t/:tid/settings
 GET /t/:tid/studio
 GET /t/:tid/subagents

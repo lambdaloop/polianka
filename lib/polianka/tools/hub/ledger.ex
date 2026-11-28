@@ -123,7 +123,7 @@ defmodule Polianka.Tools.Hub.Ledger do
   @doc false
   def hub_suggest(a, ctx) do
     me = Lookup.get(ctx, "sessions", ctx.session)
-    mode = mode_or(me["mode"])
+    mode = Polianka.Settings.family_of_row(me)
     title = String.trim(to_string(a["title"] || ""))
 
     errs = suggest_errors(a, title)
@@ -303,7 +303,7 @@ defmodule Polianka.Tools.Hub.Ledger do
           "text" => a["text"],
           "level" => a["level"],
           "why" => a["why"],
-          "scope" => if(a["modes"], do: %{"modes" => a["modes"]}),
+          "scope" => policy_scope(a),
           "fields" => %{"role" => "rule", "source_ref" => a["source_ref"]}
         })
 
@@ -406,6 +406,12 @@ defmodule Polianka.Tools.Hub.Ledger do
       )
 
     %{"files" => files, "lines" => changed}
+  end
+
+  # entry scope from the optional modes (legacy preset names), pace and access filters
+  defp policy_scope(a) do
+    scope = for k <- ~w(modes pace access), a[k] not in [nil, "", []], into: %{}, do: {k, a[k]}
+    if scope == %{}, do: nil, else: scope
   end
 
   defp render_suggestion(id, b, at) do

@@ -25,8 +25,11 @@ defmodule Polianka.Tools.Hub.Spawn do
   @doc false
   def hub_spawn(a, ctx) do
     a = spawn_harness(a, ctx)
-    parent_mode = if root?(ctx), do: nil, else: Lookup.get(ctx, "sessions", ctx.session)["mode"]
-    plan = Polianka.Tools.Hub.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
+
+    parent_family =
+      if root?(ctx), do: nil, else: Polianka.Settings.family_of_row(Lookup.get(ctx, "sessions", ctx.session))
+
+    plan = Polianka.Tools.Hub.SpawnPlan.resolve(a, parent_family, ctx[:actor])
 
     case spawn_refusal(a, ctx, plan) do
       nil -> spawn_resolved(a, ctx, elem(plan, 1))
@@ -195,7 +198,7 @@ defmodule Polianka.Tools.Hub.Spawn do
 
     task = to_string(a["task"] || "")
 
-    Polianka.Tools.Hub.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
+    Polianka.Tools.Hub.Starts.without_card(plan.access || %{}, plan.family, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,
       root: root,
       project_roots: Polianka.ProjectRoots.paths(set),
@@ -308,8 +311,12 @@ defmodule Polianka.Tools.Hub.Spawn do
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
   end
 
+  # the three settings of a proposal (a legacy proposal without them: its mode's preset)
+  defp start_settings(body),
+    do: Polianka.Settings.summary(Polianka.Settings.of_row(%{"mode" => body["mode"], "settings" => body["settings"]}))
+
   defp start_ask_text(name, body, reasons, failed) do
-    head = if failed, do: "**#{name}** could not start: #{failed}", else: "Start **#{name}** (#{body["mode"]})?"
+    head = if failed, do: "**#{name}** could not start: #{failed}", else: "Start **#{name}** (#{start_settings(body)})?"
 
     head <>
       "\n\n" <>
@@ -371,17 +378,27 @@ defmodule Polianka.Tools.Hub.Spawn do
 
     body = proposal_body(a, plan, name)
 
-    body =
-      if prev,
-        do: Map.merge(prev["body"] || %{}, body, fn _, old, new -> if new in [nil, ""], do: old, else: new end),
-        else: body
-
-    # plan.access is the mode template when the revision names no access: keep the open version's
-    # access (and mode/role) instead of silently dropping its writes and commit
-    pb = (prev && prev["body"]) || %{}
-    body = if prev && no_arg?(a["access"]) && pb["access"], do: Map.put(body, "access", pb["access"]), else: body
-    if prev && no_arg?(a["mode"]) && pb["mode"], do: Map.merge(body, Map.take(pb, ["mode", "role"])), else: body
+    if prev,
+      do: a |> revise_body(body, prev["body"] || %{}),
+      else: body
   end
+
+  # the open version's fields carry over where the revision gives none
+  defp revise_body(a, body, pb) do
+    body = Map.merge(pb, body, fn _, old, new -> if new in [nil, ""], do: old, else: new end)
+
+    # plan.access is the settings template when the revision names no access: keep the open version's
+    # access (and settings/role) instead of silently dropping its writes and commit
+    body = if no_arg?(a["access"]) && pb["access"], do: Map.put(body, "access", pb["access"]), else: body
+    no_settings = Enum.all?(~w(mode preset pace plan access_tags), &no_arg?(a[&1])) and tags_free?(a["access"])
+
+    if no_settings && pb["mode"],
+      do: Map.merge(body, Map.take(pb, ["mode", "role", "settings"])),
+      else: body
+  end
+
+  # `access` given as an object is the sandbox access, not a setting
+  defp tags_free?(v), do: no_arg?(v) or is_map(v) or (is_binary(v) and String.starts_with?(String.trim(v), "{"))
 
   defp proposed_events(ctx, nil, base, card) do
     {[ev(ctx, 0, "session.proposed", base, "proposed #{base["name"]}"), card], "Proposed"}
