@@ -87,7 +87,7 @@ defmodule PoliankaWeb.Layouts do
     t.querySelectorAll('.sb-topic').forEach(function(n){n.classList.toggle('jump-hit',n.dataset.key===hitK&&Date.now()-hitT<1600)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
       n.querySelectorAll('.sb-done:not(.is-star)').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
-      var b=n.querySelector('[data-done-toggle]');if(b)b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')});
+      n.querySelectorAll('[data-done-toggle]').forEach(function(b){b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')})});
     t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}
     var st=document.getElementById('side-strip'),ct=t.querySelector('.sb-topic.sel-path');if(st)st.querySelectorAll('.sj').forEach(function(j){j.classList.toggle('on',!!ct&&j.dataset.jt===ct.dataset.key)})}
