@@ -83,6 +83,7 @@ defmodule Polianka.Worktrees.Git do
       # the copy in the common git dir is the one the hub trusts: a session may write its tree's admin folder
       # (and others' in the same repo) but not `<repo>/.git` itself, so it cannot claim a tree it did not make
       _ = File.mkdir_p(Path.dirname(record_path(gd)))
+      _ = backfill_owners(gd)
       _ = Raw.write(:marker, record_path(gd), body)
       Raw.write(:marker, Path.join(gd, "polianka-owner"), body)
     end
@@ -94,14 +95,42 @@ defmodule Polianka.Worktrees.Git do
   """
   def record_path(admin), do: Path.join([Path.dirname(Path.dirname(admin)), "polianka-owners", Path.basename(admin)])
 
-  @doc "The owner text of an admin folder: the hub's own copy when there is one, else the folder's (a tree made before copies existed)."
+  @doc """
+  The owner text of an admin folder: the hub's own copy, nothing else. Trees made before copies existed
+  are copied once (the first read in a repo with no `.backfilled` marker copies every admin folder's owner
+  file, then writes the marker); after that an admin folder without a copy has no owner, so a session
+  cannot make a fresh admin folder and claim a tree.
+  """
   def owner_text(admin) do
     case File.read(record_path(admin)) do
       {:ok, body} ->
         {:ok, body}
 
       _ ->
-        File.read(Path.join(admin, "polianka-owner"))
+        if backfill_owners(admin), do: File.read(record_path(admin)), else: {:error, :enoent}
+    end
+  end
+
+  # copies the owner file of every existing admin folder next to the hub's records, once per repo;
+  # true when this call did it
+  defp backfill_owners(admin) do
+    dir = Path.dirname(record_path(admin))
+    marker = Path.join(dir, ".backfilled")
+
+    if File.exists?(marker) do
+      false
+    else
+      _ = File.mkdir_p(dir)
+      wt = Path.dirname(admin)
+
+      for name <- List.wrap(File.ls(wt) |> elem(1)),
+          not File.exists?(Path.join(dir, name)),
+          {:ok, body} <- [File.read(Path.join([wt, name, "polianka-owner"]))] do
+        Raw.write(:marker, Path.join(dir, name), body)
+      end
+
+      Raw.write(:marker, marker, "")
+      true
     end
   end
 
