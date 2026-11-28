@@ -114,8 +114,26 @@ defmodule Polianka.Sandbox.Session do
           g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]),
           do: g
 
-    Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
+    Enum.uniq(dirs ++ git ++ build_dirs(dirs, o[:worktree_topic])) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
+
+  # The node-local build dirs of the topic's future trees: `<build root>/<repo>/<topic>`. A tree's `_build` and
+  # `target` are hub-made symlinks into `<build root>/<repo>/<topic>/<tree>/`, so binding the topic dir at launch
+  # makes the link targets of trees created later writable too.
+  defp build_dirs(dirs, topic) when is_binary(topic) and topic != "" do
+    case Polianka.Tools.Worktree.build_root_path() do
+      nil ->
+        []
+
+      root ->
+        for d <- dirs,
+            Path.basename(d) == "worktrees",
+            Path.basename(Path.dirname(d)) == "dev",
+            do: Path.join([root, Path.basename(Path.dirname(Path.dirname(d))), topic])
+    end
+  end
+
+  defp build_dirs(_dirs, _topic), do: []
 
   @doc """
   The session's effective access record (`Polianka.Access.Policy.effective/2`): the declared access
