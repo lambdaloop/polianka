@@ -35,6 +35,7 @@ defmodule Polianka.Watches.Hub do
               wakes: %{},
               persisted: nil,
               wake_buf: %{},
+              paused: false,
               inflight: 0,
               slots: %{},
               hub_down: false,
@@ -190,6 +191,17 @@ defmodule Polianka.Watches.Hub do
   # pre-slot callers (hot upgrade): nothing to match, keep the count consistent
   def do_cast(:release, st), do: {:noreply, st}
   def do_cast({:owner_ended, owner, why}, st), do: {:noreply, Armed.owner_ended(st, owner, why)}
+
+  # archive (on = true) pauses every armed watch of the topic and holds its wakes; unarchive resumes them and flushes
+  def do_cast({:topic_pause, true, why}, st) do
+    for {_, a} <- st.armed, is_pid(a.pid), do: GenServer.cast(a.pid, {:pause, why})
+    {:noreply, %{st | paused: true}}
+  end
+
+  def do_cast({:topic_pause, false, _why}, st) do
+    for {_, a} <- st.armed, is_pid(a.pid), do: GenServer.cast(a.pid, :resume)
+    {:noreply, Wakes.flush_all(%{st | paused: false})}
+  end
 
   # the owner session resumed: deliver the wakes held for it
   def do_cast({:owner_resumed, owner}, st) do

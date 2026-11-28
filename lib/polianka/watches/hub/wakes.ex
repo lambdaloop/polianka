@@ -46,12 +46,18 @@ defmodule Polianka.Watches.Hub.Wakes do
     {w, note}
   end
 
+  # a paused topic (archived) keeps its wakes in the buffer until it is resumed
   @doc false
+  def flush(%{paused: true} = st, _owner), do: st
+
   def flush(st, owner) do
     {buf, rest} = Map.pop(st.wake_buf, owner)
     st = %{st | wake_buf: rest}
     if buf && buf.items != [], do: send_wake(st, owner, buf.items), else: st
   end
+
+  @doc false
+  def flush_all(st), do: Enum.reduce(Map.keys(st.wake_buf), st, &flush(&2, &1))
 
   defp outbox?(i), do: Restore.outbox?(i)
 

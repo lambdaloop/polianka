@@ -32,6 +32,19 @@ defmodule Polianka.EventStore.Reader do
          do: {:ok, Enum.map(rows, &decode/1)}
   end
 
+  @doc "Events of `topic` with `type`: the newest `limit`, returned oldest first. The filter runs in SQL."
+  def of_type(store, topic, type, limit, timeout \\ @timeout) do
+    with {:ok, rows} <-
+           q(
+             store,
+             "SELECT #{@cols} FROM events WHERE topic = ?1 AND type = ?2 ORDER BY seq DESC LIMIT ?3",
+             [topic, type, min(limit, @max_limit)],
+             timeout
+           ) do
+      {:ok, rows |> Enum.map(&decode/1) |> Enum.reverse()}
+    end
+  end
+
   def stream(fun), do: stream(@store, :all, fun)
   def stream(topic, fun), do: stream(@store, topic, fun)
 

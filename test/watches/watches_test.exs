@@ -336,6 +336,26 @@ defmodule Polianka.WatchesTest do
     assert Watches.list(hub) == []
   end
 
+  test "archive pauses a topic's watches and unarchive resumes them" do
+    hub = start(%{run: script([r("x")])})
+    assert {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert_receive {:emit, "watch.registered", "s1", %{"name" => "job"}, nil}
+
+    Watches.topic_pause(hub, true, "topic_archived")
+    assert_receive {:emit, "watch.registered", "s1", %{"paused_by" => "topic_archived"}, nil}
+    assert %{"paused_by" => "topic_archived"} = Watches.get(hub, "job")
+
+    Watches.topic_pause(hub, false, "topic_archived")
+    assert_receive {:emit, "watch.registered", "s1", %{"name" => "job"} = w, nil}
+    refute Map.has_key?(w, "paused_by")
+    refute Map.has_key?(Watches.get(hub, "job"), "paused_by")
+  end
+
+  test "a paused hub keeps its buffered wakes until it is resumed" do
+    st = %{paused: true, wake_buf: %{"s1" => %{items: [:wake]}}}
+    assert Polianka.Watches.Hub.Wakes.flush(st, "s1") == st
+  end
+
   test "restore rearms armed rows from the projection" do
     hub = start(%{run: script([r("x")])})
     spec = Core.normalize(@spec_, min_every: 1)

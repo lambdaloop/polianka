@@ -2,7 +2,9 @@ defmodule PoliankaWeb.Actions.Admin do
   @moduledoc """
   Access, grants, command resend, replay and topic rename.
   """
+  alias Polianka.EventStore.Reader
   alias Polianka.Topic
+  alias Polianka.Topic.Ops
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Grants
@@ -312,6 +314,33 @@ defmodule PoliankaWeb.Actions.Admin do
     end
   end
 
+  @undo_window 200
+
+  @doc """
+  Dry run of undoing the last rename: `{:ok, %{"plan", "hash"}}`, the plan's `to` is the name it goes back to.
+  Apply it with `undo_rename/3` and the same hash; `{:error, :plan_changed}` when the topic moved on since.
+  """
+  def undo_rename_preview(tid, opts \\ []) do
+    with {:ok, ts} <- Read.table(tid, "topics", opts),
+         %{} = row <- Enum.find(ts, &(&1["id"] == tid)) || {:error, :not_found},
+         {:ok, events} <-
+           Reader.of_type(Topic.store_name(), tid, "topic.renamed", @undo_window, Read.timeout(opts)) do
+      case Ops.rename_undo_plan(tid, row["name"], events) do
+        {:ok, plan} -> {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
+        {:error, _} = err -> err
+      end
+    end
+  end
+
+  @doc "Undo the last rename, only if the previewed plan (`hash` from `undo_rename_preview/2`) is still the plan."
+  def undo_rename(tid, hash, opts \\ []) do
+    with {:ok, %{"plan" => plan, "hash" => now}} <- undo_rename_preview(tid, opts) do
+      if now == hash,
+        do: rename_topic(tid, plan["to"], Keyword.put(opts, :undo_of, plan["undo_of"])),
+        else: {:error, :plan_changed}
+    end
+  end
+
   defp topic_slug(raw) do
     raw
     |> String.downcase()
@@ -333,20 +362,25 @@ defmodule PoliankaWeb.Actions.Admin do
     old_title = row["title"] || ""
     title = if old_title in ["", old], do: name, else: old_title
     t = Read.timeout(opts)
+    undo_of = Keyword.get(opts, :undo_of)
 
     ev = %{
       "type" => "topic.renamed",
       "node" => row["root_session"],
-      "takeaway" => "renamed from #{old} to #{name}",
-      "payload" => %{
-        "topic" => tid,
-        "from" => old,
-        "to" => name,
-        "title_from" => old_title,
-        "title_to" => title,
-        "actor" => "human",
-        "via" => "web"
-      }
+      "takeaway" => if(undo_of, do: "rename undone: #{old} to #{name}", else: "renamed from #{old} to #{name}"),
+      "payload" =>
+        Map.merge(
+          %{
+            "topic" => tid,
+            "from" => old,
+            "to" => name,
+            "title_from" => old_title,
+            "title_to" => title,
+            "actor" => "human",
+            "via" => "web"
+          },
+          if(undo_of, do: %{"undo_of" => undo_of}, else: %{})
+        )
     }
 
     case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do

@@ -195,6 +195,9 @@ defmodule Polianka.Watches do
   @doc "The owner session is live again: deliver the wakes held while it was away."
   def owner_resumed(hub, owner), do: GenServer.cast(hub, {:owner_resumed, owner})
 
+  @doc "Archive (on = true) or unarchive a topic's watches: pause every armed watch and hold its wakes, or resume both."
+  def topic_pause(hub, on?, why), do: GenServer.cast(hub, {:topic_pause, on?, why})
+
   @doc "The owner session completed or was killed: its watches are removed, except those with on_owner_end: keep."
   def owner_ended(hub, owner, why), do: GenServer.cast(hub, {:owner_ended, owner, why})
 
