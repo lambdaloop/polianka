@@ -13,6 +13,26 @@ defmodule Polianka.WatchesTest do
       assert_raise ArgumentError, fn -> Core.parse_duration("soon", 1) end
     end
 
+    test "normalize refuses a digest whose counters or tail_lines would crash the watch at its end" do
+      base = %{name: "a", check: "x", done_when: %{regex: "DONE"}, wake: "w"}
+
+      assert_raise ArgumentError, ~r/log_counters.oom: not a valid regex/, fn ->
+        Core.normalize(Map.put(base, :digest, %{log_counters: %{oom: "("}}))
+      end
+
+      assert_raise ArgumentError, ~r/log_counters: a map/, fn ->
+        Core.normalize(Map.put(base, :digest, %{log_counters: "x"}))
+      end
+
+      assert_raise ArgumentError, ~r/tail_lines/, fn -> Core.normalize(Map.put(base, :digest, %{tail_lines: "20"})) end
+      assert %{"digest" => _} = Core.normalize(Map.put(base, :digest, %{log_counters: %{oom: "oom"}, tail_lines: 5}))
+
+      # an already stored bad spec no longer crashes the digest
+      w = %{"spec" => %{"digest" => %{"log_counters" => %{"a" => "(", "b" => "x"}, "tail_lines" => "9"}}}
+      assert Polianka.Watches.Digest.log_part(w, "l1\nx\nl3") =~ "l1"
+      assert Polianka.Watches.Digest.log_counts(w, "x\nx") == "b=2"
+    end
+
     test "normalize validates and fills" do
       s = Core.normalize(%{name: "train", check: "cat log", done_when: %{regex: "DONE"}, wake: "look", every: "1m"})
       assert s["every"] == 60 and s["timeout"] == 60 and s["guard"] == "default"
