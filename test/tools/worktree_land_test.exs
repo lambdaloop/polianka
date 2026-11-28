@@ -55,6 +55,20 @@ defmodule Polianka.Tools.WorktreeLandTest do
     assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
   end
 
+  test "land refuses when the release checkout switches to main during the check, and moves nothing",
+       %{ctx: ctx, repo: repo} do
+    git!(repo, ~w(checkout -q --detach))
+    tree_commit(ctx, repo, "rb2", "x.txt", "x\n")
+    before = git!(repo, ~w(rev-parse refs/heads/main))
+    # the check runs after the first on-branch guard passed; it puts the release checkout on main
+    check = "git -C #{repo} checkout -q main"
+
+    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb2", "tests" => "t", "check" => check})
+    assert e =~ "is on branch main"
+    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    assert git!(repo, ~w(status --porcelain --untracked-files=no)) == ""
+  end
+
   test "two lands racing both land: each rebases on the main the other left", %{ctx: ctx, repo: repo} do
     tree_commit(ctx, repo, "ra", "x.txt", "x\n")
     tree_commit(ctx, repo, "rb", "y.txt", "y\n")
