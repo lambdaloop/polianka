@@ -30,6 +30,8 @@ defmodule Polianka.Blobs do
       stored =
         case File.stat(path) do
           {:ok, %{size: n}} ->
+            # a re-upload makes the blob fresh again: the GC's age guard reads this mtime
+            _ = File.touch(path)
             {:ok, n}
 
           _ ->
