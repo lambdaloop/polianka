@@ -5,6 +5,9 @@ commit_policy: current_branch
 ---
 # Polianka Elixir rewrite build plan
 
+> History (2026-11-21): the original rewrite plan. The system as built is in `docs/architecture.md`.
+
+
 **Takeaway:** TS stopgaps first (half a day), then a 1-2 day spike that stops for Lili, then phases 0-4 in a new repo `polianka-elixir/` running beside the live system on its own URL, data copy and jcode sockets; cutover is one switch with TS as the rollback, only after Lili approves.
 
 Source of truth: `dev/sessions/polianka-arch-review/polianka-elixir-spec.md` (19:07Z). Section numbers below are the spec's. Copy of this plan: `polianka-elixir/docs/plan.md`.

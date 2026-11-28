@@ -1,7 +1,9 @@
 # Tool handler reads of `ctx.proj`
 
-Agent tool calls (`Polianka.Tools.Hub`) read the projection in `ctx.proj`. With flag
-`:tools_per_topic` on, `ctx.proj` is the projection of the call's own topic (the `Topic.Server` state),
+> Which tool reads of `ctx.proj` can name another topic and go through `Tools.Hub.Lookup`. Budget: 500 tokens.
+
+Agent tool calls (`Polianka.Tools.Hub`) read the projection in `ctx.proj`. Since step 05 (19b0982d) tools always run per topic
+(the global `Core.ToolHandler` and the `:tools_per_topic` flag are gone), and `ctx.proj` is the projection of the call's own topic (the `Topic.Server` state),
 so every read that can name something of another topic goes through `Polianka.Tools.Hub.Lookup`
 (local row first, then `Polianka.Core.Indexes` -> `Topic.row/4`).
 

@@ -1,5 +1,7 @@
 # Spike results (§12 steps 1-6), 2026-11-21
 
+> History: measurements from the first spike. Current numbers are in `docs/architecture.md` and `docs/testing.md`.
+
 All runs: Elixir 1.20.5 / OTP 29, private jcode daemons (JCODE_HOME per session, JCODE_TEST_SESSION=1), fake OpenAI-compatible LLM, NFS worktree. Raw JSON and logs in var/spike/.
 
 | Step | Check | Result |

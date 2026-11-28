@@ -1,6 +1,8 @@
 # Parity checklist (Lili: implement every missing/partial item of both reviews, except spec drops)
 
-Retired with the TS stack: the adopt, rollback, `/ws/ext` and `/ext/*` rows below stay as history. What remains is import only (docs/ts_free.md).
+> History: parity items from the TS port; only the import rows still apply. Budget: 9500 tokens.
+
+Retired with the TS stack: the adopt, rollback, `/ws/ext` and `/ext/*` rows below stay as history. What remains is import only (docs/history/ts_free.md).
 
 Sources: jcode/dev/sessions/elixir-host-parity/{parity,bugfix-parity,still-open}.md (host, @631eeef), jcode/dev/sessions/hub-parity-review/{parity,bugfixes,robustness}.md (hub).
 State: open | done <sha> | dropped <reason> | verify (lane must first check whether a later commit already fixed it).
