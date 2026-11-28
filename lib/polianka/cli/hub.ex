@@ -314,10 +314,11 @@ defmodule Polianka.CLI.Hub do
   end
 
   defp resolve(api, topic, name) do
-    ss = api.sessions()
+    # only a session of the chosen topic: an id or live name of another topic is "no session"
+    ss = Enum.filter(api.sessions(), &(&1["topic"] == topic))
 
-    case Enum.find(ss, &(&1["id"] == name)) || Enum.find(ss, &(&1["topic"] == topic and &1["name"] == name)) ||
-           Enum.find(ss, &(&1["name"] == name and &1["status"] in @live)) do
+    case Enum.find(ss, &(&1["id"] == name)) || Enum.find(ss, &(&1["name"] == name and &1["status"] in @live)) ||
+           Enum.find(ss, &(&1["name"] == name)) do
       nil -> {:error, "pi-hub: no session #{name}", 4}
       s -> {:ok, s["id"]}
     end

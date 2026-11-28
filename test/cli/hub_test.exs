@@ -13,7 +13,8 @@ defmodule Polianka.CLI.HubTest do
     def sessions,
       do: [
         %{"id" => "m1", "name" => "manager", "topic" => "t1", "role" => "manager", "status" => "working"},
-        %{"id" => "s2", "name" => "worker", "topic" => "t1", "status" => "idle"}
+        %{"id" => "s2", "name" => "worker", "topic" => "t1", "status" => "idle"},
+        %{"id" => "s9", "name" => "stranger", "topic" => "t2", "status" => "working"}
       ]
 
     def rows("t1", "asks"),
@@ -73,6 +74,16 @@ defmodule Polianka.CLI.HubTest do
     assert_received {:cmd, %{"op" => "pause", "args" => %{"node" => "s2"}}}
     assert {:print, _} = run(["away"])
     assert_received {:cmd, %{"op" => "presence", "args" => %{"state" => "away"}}}
+  end
+
+  test "a session of another topic cannot be reached by id or by name" do
+    assert {:error, "pi-hub: no session s9", 4} = run(["send", "s9", "hi"])
+    assert {:error, "pi-hub: no session stranger", 4} = run(["kill", "stranger"])
+    assert {:error, "pi-hub: no session stranger", 4} = run(["abort", "stranger"])
+    refute_received {:cmd, _}
+    # with its own topic chosen it resolves
+    assert {:print, "aborted"} = run(["abort", "stranger", "--topic", "t2"])
+    assert_received {:cmd, %{"op" => "rpc", "session" => "s9"}}
   end
 
   test "polianka hub routes to Hub" do
