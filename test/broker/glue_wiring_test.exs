@@ -94,6 +94,26 @@ defmodule Polianka.Broker.GlueWiringTest do
              Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx, %{"argv" => ["sbatch", "c.sh"]}))
   end
 
+  test "a retry that attaches to an ask whose card was never emitted emits the card", ctx do
+    # the first request's caller timed out before it could emit the card: only the broker has the record
+    req = %{
+      "argv" => ["sbatch", "job.sh"],
+      "cwd" => ctx.tmp_dir,
+      "class" => "jobs",
+      "paths" => [],
+      "reason" => "run it",
+      "topic" => "t1"
+    }
+
+    assert {:ask, %{"id" => id}} = Broker.request(ctx.b, "s1", req)
+    refute_received {:card, _, _, _, _}
+
+    assert {:ok, %{"details" => %{"state" => "attached", "id" => ^id}}} =
+             Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx))
+
+    assert_receive {:card, "ask.created", "s1", %{"id" => ^id, "topic" => "t1"}, _}, 2000
+  end
+
   test "deny → one wake with the refusal, nothing runs", ctx do
     {:ok, %{"details" => %{"id" => id}}} = Polianka.Tools.call(ctx.t, "hub_run_approved", args(ctx))
     assert :ok = Glue.answer(ctx.b, id, "lili", "deny")

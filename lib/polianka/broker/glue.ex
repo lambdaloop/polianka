@@ -245,7 +245,11 @@ defmodule Polianka.Broker.Glue do
      }}
   end
 
-  defp approved_reply({:attached, id}, _ctx, _req) do
+  # the request that opened this ask may have timed out on its caller before the card was emitted: an attach to an ask
+  # that is still open emits the card again (same id, so `ask.created` lands on the same card)
+  defp approved_reply({:attached, id}, ctx, req) do
+    reemit_open_card(ctx, id, req)
+
     {:ok,
      %{
        "id" => id,
@@ -264,6 +268,18 @@ defmodule Polianka.Broker.Glue do
        "state" => "asked",
        "text" => "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."
      }}
+  end
+
+  defp reemit_open_card(ctx, id, req) do
+    case Broker.get(ctx[:broker] || Broker, id) do
+      %{"state" => "asked", "ask" => %{} = spec} ->
+        emit_card(ctx, manager_route(spec, req, ctx[:topic], ctx[:grants_path] || Grants.path()))
+
+      _ ->
+        :ok
+    end
+  catch
+    :exit, _ -> :ok
   end
 
   @doc """
