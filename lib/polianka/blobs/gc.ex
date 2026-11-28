@@ -128,21 +128,25 @@ defmodule Polianka.Blobs.Gc do
   # frame, so it is decoded first; one that does not decode would hide references, so GC refuses.
   @doc false
   def shas(<<0x28, 0xB5, 0x2F, 0xFD, _::binary>> = z, acc) do
-    text =
-      try do
-        Reader.payload(z)
-      rescue
-        e ->
-          raise "cannot decode a zstd value (#{Exception.message(e)}): refusing to GC without a complete reference set"
-      catch
-        _, e -> raise "cannot decode a zstd value (#{inspect(e)}): refusing to GC without a complete reference set"
-      end
+    case decode_zstd(z) do
+      {:ok, text} ->
+        shas_in(text, acc)
 
-    shas_in(text, acc)
+      {:error, detail} ->
+        raise "cannot decode a zstd value (#{detail}): refusing to GC without a complete reference set"
+    end
   end
 
   def shas(v, acc) when is_binary(v), do: shas_in(v, acc)
   def shas(_, acc), do: acc
+
+  defp decode_zstd(z) do
+    {:ok, Reader.payload(z)}
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    _, e -> {:error, inspect(e)}
+  end
 
   defp shas_in(v, acc),
     do: @hex |> Regex.scan(String.downcase(v)) |> Enum.reduce(acc, fn [s], a -> MapSet.put(a, s) end)

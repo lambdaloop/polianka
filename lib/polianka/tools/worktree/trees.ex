@@ -227,10 +227,10 @@ defmodule Polianka.Tools.Worktree.Trees do
       nil ->
         w
 
-      why ->
+      problem ->
         Util.fail(
           "tampered",
-          "worktree #{w["name"]}: #{why}; the hub will not run git in it. Ask the manager to remove it, then create a new one."
+          "worktree #{w["name"]}: #{problem}; the hub will not run git in it. Ask the manager to remove it, then create a new one."
         )
     end
   end

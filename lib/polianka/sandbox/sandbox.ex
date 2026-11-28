@@ -414,79 +414,43 @@ defmodule Polianka.Sandbox do
              &(not String.starts_with?(&1, "/") and (&1 == "dev" or String.starts_with?(&1, "dev/")))
            ), do: [], else: [{dev, "topic dev/ (polianka tools only)"}]
 
-    need_rw = [eff.tmp.host | host_paths]
+    {overlays, skipped} = pi_overlays(overlays, Enum.uniq([repo, cwd]), [eff.tmp.host | host_paths])
 
-    {overlays, skipped} =
-      Enum.reduce(Enum.uniq([repo, cwd]), {overlays, []}, fn d, {o, s} ->
-        pi = Path.join(d, ".pi")
-
-        if Enum.any?(need_rw, &inside?(&1, pi)),
-          do: {o, s ++ [%{path: pi, reason: "holds the session's home; left writable"}]},
-          else: {o ++ [{pi, "root-owned runtime state (.pi/)"}], s}
-      end)
-
-    overlays =
-      overlays ++
-        for(gd <- commit_dirs, n <- ["hooks", "config"], do: {Path.join(gd, n), "git hooks/config (never writable)"})
-
-    overlays =
-      overlays ++
-        for g <- Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))]),
-            g not in commit_repos,
-            dg = fs.realpath.(Path.join(g, ".git")),
-            not (dg != nil and dg in commit_dirs),
-            do:
-              {Path.join(g, ".git"),
-               if(acc["commit"],
-                 do: "git internals (not this session's repo)",
-                 else: "git internals (no commit access)"
-               )}
-
-    repos = Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))])
-    overlays = overlays ++ admin_overlays(repos, inp[:worktree_topic])
+    overlays = overlays ++ git_overlays(inp, acc, repo, {commit_dirs, commit_repos}, fs)
 
     {overlays ++ for(o <- inp[:extra_ro] || [], do: {realpath_loose(o, fs), "sandbox.extra_ro"}), skipped}
   end
 
-  # The pointers of every linked tree that exists at launch stay read-only, though the session writes the rest of
-  # `.git/worktrees` to commit: a rewritten `commondir`, `gitdir` or tree `.git` file would send the hub's own git
-  # runs to a repo the session controls (its config can run commands), and `polianka-owner` names the tree's owner.
-  # Trees made after the launch are covered by `Trees.verify_admin!/1` instead.
-  @admin_files ~w(commondir gitdir config.worktree polianka-owner)
-  defp admin_overlays(_repos, nil), do: []
+  # `.pi/` of the repo and the cwd is root-owned runtime state, unless the session's home lives inside it
+  defp pi_overlays(overlays, dirs, need_rw) do
+    Enum.reduce(dirs, {overlays, []}, fn d, {o, s} ->
+      pi = Path.join(d, ".pi")
 
-  defp admin_overlays(repos, topic) do
-    for g <- repos,
-        dir = Path.join([g, ".git", "worktrees"]),
-        {:ok, names} <- [File.ls(dir)],
-        name <- names,
-        admin = Path.join(dir, name),
-        topic_tree?(admin, topic),
-        item <- admin_items(admin),
-        do: {item, "worktree admin pointers (hub-owned)"}
+      if Enum.any?(need_rw, &inside?(&1, pi)),
+        do: {o, s ++ [%{path: pi, reason: "holds the session's home; left writable"}]},
+        else: {o ++ [{pi, "root-owned runtime state (.pi/)"}], s}
+    end)
   end
 
-  # one topic's trees only: a repo can have hundreds, and each overlay is a bind in the launch command
-  defp topic_tree?(admin, topic) do
-    case File.read(Path.join(admin, "polianka-owner")) do
-      {:ok, body} -> String.contains?("\n" <> body, "\ntopic #{topic}\n")
-      _ -> false
-    end
-  end
+  # hooks/config of the commit dirs, the .git of every repo this session does not commit to, and the tree pointers
+  defp git_overlays(inp, acc, repo, {commit_dirs, commit_repos}, fs) do
+    hooks =
+      for(gd <- commit_dirs, n <- ["hooks", "config"], do: {Path.join(gd, n), "git hooks/config (never writable)"})
 
-  defp admin_items(admin) do
-    files = for f <- @admin_files, do: Path.join(admin, f)
+    internals =
+      for g <- Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))]),
+          g not in commit_repos,
+          dg = fs.realpath.(Path.join(g, ".git")),
+          not (dg != nil and dg in commit_dirs),
+          do:
+            {Path.join(g, ".git"),
+             if(acc["commit"],
+               do: "git internals (not this session's repo)",
+               else: "git internals (no commit access)"
+             )}
 
-    tree_git =
-      with {:ok, g} <- File.read(Path.join(admin, "gitdir")),
-           dotgit = String.trim(g),
-           {:ok, %{type: :regular}} <- File.lstat(dotgit) do
-        [dotgit]
-      else
-        _ -> []
-      end
-
-    files ++ tree_git
+    repos = Enum.uniq([repo | for(x <- inp[:git_repos] || [], do: realpath_loose(x, fs))])
+    hooks ++ internals ++ Polianka.Sandbox.AdminOverlays.for_repos(repos, inp[:worktree_topic])
   end
 
   defp resolve_overlays(overlays, skipped, rw, eff, fs) do
