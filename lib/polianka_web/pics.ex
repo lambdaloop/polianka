@@ -3,7 +3,8 @@ defmodule PoliankaWeb.Pics do
   The topic pictures under `priv/static/pics/<set>/<Name>.png`: CC0 pixel art from
   Ninja Adventure (characters, creatures, monsters), Superpowers (prehistoric, space),
   tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, fish,
-  insects) and moikmell's animated birds (birds), all CC0, see `priv/static/pics/LICENSE.txt`.
+  insects), moikmell's animated birds (birds), ArlanTR's emoji (emoji) and Luca Pixel's game
+  icons (ui), all CC0, see `priv/static/pics/LICENSE.txt`.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
@@ -15,6 +16,7 @@ defmodule PoliankaWeb.Pics do
     "pixel-animals" => "Animals",
     "pixel-birds" => "Birds",
     "pixel-creatures" => "Creatures",
+    "pixel-emoji" => "Emoji",
     "pixel-fish" => "Fish",
     "pixel-food" => "Food",
     "pixel-icons" => "Icons",
@@ -22,6 +24,7 @@ defmodule PoliankaWeb.Pics do
     "pixel-monsters" => "Monsters",
     "pixel-prehistoric" => "Prehistoric",
     "pixel-space" => "Space",
+    "pixel-ui" => "UI",
     "pixel-things" => "Things",
     "pixel-wildlife" => "Wildlife"
   }
