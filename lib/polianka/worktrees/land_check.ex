@@ -35,7 +35,7 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   defp run_in_sandbox(ctx, cmd, dir, timeout) do
-    scope_of = Application.get_env(:polianka, :land_check_scope_of, &Polianka.Edge.Runtime.HostDeps.scope_of/1)
+    scope_of = Polianka.Config.get(:test_land_check_scope_of)
 
     case safe_scope(scope_of, ctx.session_id) do
       {:ok, %{sandbox: inp}} when is_map(inp) ->
@@ -43,7 +43,7 @@ defmodule Polianka.Worktrees.LandCheck do
 
         case Polianka.Watches.Runner.sandbox_argv(inp, cmd, dir) do
           {:ok, argv} -> Util.run_argv(argv, dir, timeout)
-          {:error, why} -> refuse("your sandbox could not be built (#{why})")
+          {:error, detail} -> refuse("your sandbox could not be built (#{detail})")
         end
 
       {:ok, %{sandbox: nil}} ->
@@ -67,11 +67,11 @@ defmodule Polianka.Worktrees.LandCheck do
 
   defp sandboxed_hub?, do: Polianka.Sandbox.Session.enabled?()
 
-  defp refuse(why),
+  defp refuse(reason),
     do:
       Util.fail(
         "check_sandbox",
-        "the land check was not run: #{why}. It runs your tree's code, so it needs your sandbox."
+        "the land check was not run: #{reason}. It runs your tree's code, so it needs your sandbox."
       )
 
   @doc "`{command | nil, timeout_ms}` for a land of `tree` into `repo` (`trusted?`: the caller is the manager)."

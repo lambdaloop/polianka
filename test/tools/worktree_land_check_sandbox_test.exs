@@ -7,13 +7,7 @@ defmodule Polianka.Tools.Worktree.LandCheckSandboxTest do
   @moduletag :tmp_dir
 
   setup %{tmp_dir: tmp} do
-    old = Application.get_env(:polianka, :land_check_scope_of)
-
     on_exit(fn ->
-      if old,
-        do: Application.put_env(:polianka, :land_check_scope_of, old),
-        else: Application.delete_env(:polianka, :land_check_scope_of)
-
       Polianka.Config.put_test(:sandbox, nil)
     end)
 
@@ -23,7 +17,7 @@ defmodule Polianka.Tools.Worktree.LandCheckSandboxTest do
     %{session: session, manager: manager, marker: Path.join(tmp, "ran")}
   end
 
-  defp scope(result), do: Application.put_env(:polianka, :land_check_scope_of, fn _ -> result end)
+  defp scope(result), do: Polianka.Config.put_test(:test_land_check_scope_of, fn _ -> result end)
 
   test "the manager check runs on the hub without asking for a sandbox", ctx do
     scope({:error, "must not be asked"})
@@ -64,7 +58,7 @@ defmodule Polianka.Tools.Worktree.LandCheckSandboxTest do
 
   test "a scope lookup that crashes counts as unknown", ctx do
     Polianka.Config.put_test(:sandbox, true)
-    Application.put_env(:polianka, :land_check_scope_of, fn _ -> exit(:noproc) end)
+    Polianka.Config.put_test(:test_land_check_scope_of, fn _ -> exit(:noproc) end)
 
     assert_raise Polianka.Tools.Worktree.Fail, fn ->
       LandCheck.run(ctx.session, "touch '#{ctx.marker}'", ctx.tmp_dir, 10_000)
