@@ -14,4 +14,10 @@ defmodule PoliankaWeb.LowWebEventsTest do
     socket = Commands.event("topic_op", %{"op" => "no_such_op"}, socket)
     assert socket.assigns.send_error =~ "unknown topic operation"
   end
+
+  test "an unreadable health report is a degraded 503 body, not a crash" do
+    assert {200, %{"a" => "1"}} = PoliankaWeb.HealthController.body(%{a: "1"})
+    assert {503, %{"status" => "degraded"}} = PoliankaWeb.HealthController.body(%URI{})
+    assert {503, %{"status" => "degraded"}} = PoliankaWeb.HealthController.body(:oops)
+  end
 end

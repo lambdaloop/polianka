@@ -16,6 +16,12 @@ defmodule Polianka.Asks.AnswerCheckTest do
     assert {:ok, _} = C.check(%{"options" => @opts}, %{"text" => "hi"})
   end
 
+  test "an answer text that is not text is treated as no text instead of crashing" do
+    assert {:error, _} = C.check(%{"options" => @opts, "allow_free_text" => false}, %{"text" => 42})
+    assert {:error, _} = C.check(%{"options" => @opts}, %{"text" => %{"x" => 1}})
+    assert {:ok, _} = C.check(%{"options" => @opts}, %{"option" => "a", "text" => 42})
+  end
+
   test "review edit/reject need a note" do
     ask = %{"kind" => "review", "options" => ~w(accept edit reject)}
     assert {:error, "edit/reject need a note"} = C.check(ask, %{"option" => "edit"})
