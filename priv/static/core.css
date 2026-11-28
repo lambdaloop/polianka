@@ -3326,7 +3326,8 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .av-row.c-report .av-name{color:#fff}
 
 /* session settings: Access / Pace / Plan chips and kind-of-work marks */
-.set-chips{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.set-chips{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:100%;min-width:0}
+@media (max-width:860px){.shead .set-chips{display:flex;flex:1 1 100%}}
 .set-chip{cursor:pointer;white-space:nowrap}.set-chip b{font-weight:var(--fw-strong);opacity:.7;margin-right:2px}
 .set-chip.on{border-color:var(--violet-fg)}
 .set-pop{min-width:min(92vw,300px)}
