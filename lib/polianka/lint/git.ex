@@ -11,7 +11,7 @@ defmodule Polianka.Lint.Git do
 
   @doc "Paths added or modified since the merge base of `ref` (working tree included) matching `glob` (a git pathspec)."
   def changed_files(ref, glob) do
-    {out, 0} = System.cmd("git", ["diff", "--name-only", "--diff-filter=AM", base(ref), "--", glob])
+    {out, 0} = diff(["--name-only", "--diff-filter=AM", base(ref), "--", glob])
     {untracked, 0} = System.cmd("git", ["ls-files", "--others", "--exclude-standard", "--", glob])
 
     (String.split(out, "\n", trim: true) ++ String.split(untracked, "\n", trim: true))
@@ -29,7 +29,7 @@ defmodule Polianka.Lint.Git do
 
   @doc "Added lines of the diff since the merge base as `[{path, line_text}]`."
   def added_lines(ref, glob) do
-    {out, 0} = System.cmd("git", ["diff", "-U0", "--no-color", base(ref), "--", glob])
+    {out, 0} = diff(["-U0", "--no-color", base(ref), "--", glob])
 
     out
     |> String.split("\n")
@@ -41,5 +41,25 @@ defmodule Polianka.Lint.Git do
     end)
     |> elem(1)
     |> Enum.reverse()
+  end
+
+  # `git diff` refreshes the index it reads and rewrites it, which takes .git/index.lock in the shared
+  # checkout. A concurrent checkout or commit then fails with "index.lock: File exists". Diffing against
+  # a private copy of the index leaves the checkout's own index untouched.
+  defp diff(args) do
+    tmp = Path.join(System.tmp_dir!(), "pe-lint-index-#{:os.getpid()}-#{System.unique_integer([:positive])}")
+    index = git_index()
+    if File.exists?(index), do: File.cp!(index, tmp)
+
+    try do
+      System.cmd("git", ["diff" | args], env: [{"GIT_INDEX_FILE", tmp}])
+    after
+      File.rm(tmp)
+    end
+  end
+
+  defp git_index do
+    {out, 0} = System.cmd("git", ["rev-parse", "--git-path", "index"])
+    Path.expand(String.trim(out))
   end
 end
