@@ -6,7 +6,7 @@ defmodule PoliankaWeb.ActivityLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  alias PoliankaWeb.Attention.{Activity, Nav, Needs}
+  alias PoliankaWeb.Attention.{Activity, Needs}
 
   @impl true
   def mount(_p, _s, socket) do
@@ -20,9 +20,8 @@ defmodule PoliankaWeb.ActivityLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:activity}>
       <div class="attn" id="attn-activity-page">
-        <Nav.bar active={:activity} needs={@count} />
         <div id="attn-activity" phx-update="ignore" data-payload={@data}></div>
       </div>
     </PoliankaWeb.Layouts.app>

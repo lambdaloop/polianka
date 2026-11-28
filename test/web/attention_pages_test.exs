@@ -83,6 +83,11 @@ defmodule PoliankaWeb.AttentionPagesTest do
       assert Typed.strip("[Lili · 2026-11-28 02:09Z]\nplease check") == "please check"
       assert Typed.strip("plain words") == "plain words"
       assert Typed.typed(%{"body" => %{"text" => "[polianka task] x"}}) == nil
+
+      assert Typed.typed(%{"body" => %{"text" => "[2026-11-28T03:59:53.006Z] [polianka] message from jcode: hi"}}) ==
+               nil
+
+      assert Typed.typed(%{"body" => %{"text" => "<system-reminder>\nSession Context"}}) == nil
       assert %{text: "hello"} = Typed.typed(%{"body" => %{"text" => "[Lili · 2026-11-28 02:09Z] hello"}, "ts" => @now})
     end
   end
@@ -133,6 +138,45 @@ defmodule PoliankaWeb.AttentionPagesTest do
       assert [%{open: true, headline: "Found a thing"}, %{open: false, headline: "Second result"}] = rows
       assert Findings.day("2026-11-28T01:00:00Z") == "Sat, Nov 28"
       assert Findings.day(nil) == "Earlier"
+    end
+  end
+
+  describe "Findings.rows/1 with claims" do
+    test "the thumbnail is the first figure, the headline the first standing claim, ruled-out ones are listed" do
+      res = fn id, claim, at, detail, post ->
+        %{
+          "id" => id,
+          "node" => "s1",
+          "claim" => claim,
+          "created_at" => at,
+          "post" => post,
+          "detail" => detail,
+          "status" => "accepted"
+        }
+      end
+
+      ov = %{
+        sessions: [
+          %{"id" => "s1", "name" => "one", "status" => "working", "last_activity_at" => "2026-11-28T01:00:00Z"}
+        ],
+        results: [
+          res.("r1", "First claim.", "2026-11-26T01:00:00Z", %{}, "p1"),
+          res.("r2", "Newer claim.", "2026-11-27T01:00:00Z", %{}, "p2"),
+          res.("r3", "Dead end idea.", "2026-11-28T01:00:00Z", %{"state" => "ruled_out", "reason" => "too slow"}, nil)
+        ],
+        posts: [%{"id" => "p1"}, %{"id" => "p2"}],
+        attachments: [
+          %{"post" => "p1", "blob" => "b_first", "mime" => "image/png", "idx" => 0},
+          %{"post" => "p2", "blob" => "b_second", "mime" => "image/png", "idx" => 0}
+        ],
+        reports: []
+      }
+
+      assert [row] = Findings.rows(ov)
+      assert row.headline == "First claim."
+      assert row.thumb.src =~ "b_first"
+      assert row.ruled_out == [%{title: "Dead end idea.", reason: "too slow"}]
+      assert Enum.map(row.claims, & &1.id) == ["r3", "r2", "r1"]
     end
   end
 

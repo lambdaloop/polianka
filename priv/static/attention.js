@@ -85,13 +85,13 @@
       for (var q = 0; q < steps.length; q++) if (span / steps[q] <= PW / 70) { step = steps[q]; break; }
       for (var tt = Math.ceil(t0 / step) * step; tt <= t1; tt += step)
         s += '<text class="px" x="' + X(tt) + '" y="' + (H - 14) + '" text-anchor="middle">' + hm(tt) + "</text>";
-      rows.forEach(function (r, i) { s += row(r, i, TOP + i * LH, L, X, pps); });
-      box.innerHTML = s + "</svg>" + '<p class="at-hint">Tap a window above the chart to zoom in, tap it again for the whole day. Tap a bar for its session.</p>';
+      rows.forEach(function (r, i) { s += row(r, i, TOP + i * LH, L, X, pps, W); });
+      box.innerHTML = s + "</svg>" + '<p class="at-hint">Tap a window above the chart to zoom in, tap it again for the whole day. Tap or hover a bar for its session.</p>';
     }
 
-    function row(r, i, yy, L, X, pps) {
+    function row(r, i, yy, L, X, pps, W) {
       var c = topics[r.t], s = "";
-      if (i > 0) s += '<line x1="12" x2="' + (L + 4000) + '" y1="' + (yy - 2) + '" y2="' + (yy - 2) + '" stroke="#fff" stroke-opacity=".07"/>';
+      if (i > 0) s += '<line x1="12" x2="' + (W - 12) + '" y1="' + (yy - 2) + '" y2="' + (yy - 2) + '" stroke="#fff" stroke-opacity=".07"/>';
       s += '<text class="pl" x="' + (L - 14) + '" y="' + (yy + 34) + '" text-anchor="end" fill="' + c + '">' + esc(clip(r.t, Math.floor((L - 18) / 8.4))) + "</text>";
       s += '<text class="pa" x="' + (L - 14) + '" y="' + (yy + 50) + '" text-anchor="end">' + fd(r.sec) + "</text>";
       s += '<g clip-path="url(#at-clip)">';
@@ -142,7 +142,7 @@
       var nd = Object.keys(days).length, ns = Object.keys(sess).length;
       var back = Object.keys(sess).filter(function (k) { return Object.keys(sess[k].d).length > 1; }).length;
       var pc = function (n, d) { return d ? Math.round(100 * n / d) : 0; };
-      var lead = "<p>You made " + vs.length + " visits over " + nd + (nd === 1 ? " day" : " days") + ", " + fd(total) + " in front of the hub in all.</p>" +
+      var lead = topicLine(vs) + "<p>You made " + vs.length + " visits over " + nd + (nd === 1 ? " day" : " days") + ", " + fd(total) + " in front of the hub in all.</p>" +
         "<p>" + pc(short, vs.length) + "% of visits were under 25 seconds. About " + pc(long, vs.length) + "% lasted over five minutes.</p>" +
         (jumps ? "<p>" + pc(same, jumps) + "% of jumps stayed inside one topic.</p>" : "") +
         "<p>You opened " + ns + (ns === 1 ? " session" : " sessions") + " and came back to " + back + " of them on a second day.</p>";
@@ -150,6 +150,18 @@
       h += '<div class="at-two"><div class="at-card"><h3>Pairs you go back and forth between</h3>' + pairBars(pairs) + "</div>" +
         '<div class="at-card"><h3>Where the time went</h3>' + timeBars(sess) + "</div></div>";
       box.innerHTML = h;
+    }
+
+    // "Most of the time went to A (3.2 h), then B (40 min) and C (9 min)." from the time per topic
+    function topicLine(vs) {
+      var per = {};
+      vs.forEach(function (v) { var t = A.s[v[2]][0]; per[t] = (per[t] || 0) + v[1]; });
+      var items = Object.keys(per).map(function (t) { return [t, per[t]]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 3);
+      if (!items.length) return "";
+      var f = function (it) { return "<b>" + esc(it[0]) + "</b> (" + fd(it[1]) + ")"; };
+      var s = "Most of the time went to " + f(items[0]);
+      if (items[1]) s += ", then " + f(items[1]) + (items[2] ? " and " + f(items[2]) : "");
+      return "<p>" + s + ".</p>";
     }
 
     function bars(items, unit) {

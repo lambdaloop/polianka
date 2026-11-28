@@ -39,9 +39,13 @@ defmodule PoliankaWeb.Layouts do
   attr :mainclass, :string, default: ""
   attr :side, :list, default: nil, doc: "PoliankaWeb.Sidebar model (assigned by its on_mount)"
   attr :cur_topic, :string, default: nil
+  attr :tab, :atom, default: :sessions, doc: "which top tab is lit (Nav.tabs/0 ids; nil = none)"
+  attr :needs, :integer, default: nil, doc: "count on the Needs you tab; nil reads the cached one"
   slot :inner_block, required: true
 
   def app(assigns) do
+    assigns = assign(assigns, :needs, assigns.needs || PoliankaWeb.Attention.Needs.count())
+
     ~H"""
     <div class="app">
       <aside class="side" id="side" aria-label="Topics and sessions">
@@ -50,10 +54,13 @@ defmodule PoliankaWeb.Layouts do
       <div class="side-resize" aria-hidden="true"></div>
       <div class="scrim" data-drawer-close aria-hidden="true"></div>
       <div class="mainwrap">
-        <header class="mtop">
-          <button type="button" id="drawer-btn" class="btn ghost icon-btn" aria-label="Open menu"><PoliankaWeb.Sidebar.icon name="menu" /></button>
-          <span class="crumbs">{render_slot(@crumbs)}</span>
-        </header>
+        <div class="topstack">
+          <PoliankaWeb.Attention.Nav.bar active={@tab} needs={@needs} />
+          <header class="mtop">
+            <button type="button" id="drawer-btn" class="btn ghost icon-btn" aria-label="Open menu"><PoliankaWeb.Sidebar.icon name="menu" /></button>
+            <span class="crumbs">{render_slot(@crumbs)}</span>
+          </header>
+        </div>
         <main class={"main #{@mainclass}"} id="main">{render_slot(@inner_block)}</main>
       </div>
     </div>

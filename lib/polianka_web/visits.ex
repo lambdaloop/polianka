@@ -125,7 +125,7 @@ defmodule PoliankaWeb.Visits do
   @doc "Days (`YYYY-MM-DD`) that have any visit, oldest first."
   def day_keys, do: days() |> Enum.reject(&(elem(&1, 1) == [])) |> Enum.map(&elem(&1, 0)) |> Enum.sort()
 
-  @doc "Unix seconds each session was last visited: `%{nid => t}` (the visit's start)."
+  @doc "Unix seconds each session was last visited: `%{nid => t}` (where its newest visit ended)."
   def last_visits(visits \\ nil) do
     Enum.reduce(visits || all(), %{}, fn [s, secs, nid], acc -> Map.update(acc, nid, s + secs, &max(&1, s + secs)) end)
   end

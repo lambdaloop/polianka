@@ -10,10 +10,11 @@ defmodule PoliankaWeb.LooseLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  alias PoliankaWeb.Attention.{Groups, Loose, Nav, Needs}
+  alias PoliankaWeb.Attention.{Groups, Loose, Needs}
   alias PoliankaWeb.HomeLive.Pages
 
   @toast_ms 12_000
+  @refresh_ms 30_000
 
   @impl true
   def mount(_p, _s, socket) do
@@ -31,6 +32,7 @@ defmodule PoliankaWeb.LooseLive do
         show_never: false
       )
 
+    if connected?(socket), do: Process.send_after(self(), :tick, @refresh_ms)
     {:ok, socket |> load()}
   end
 
@@ -114,6 +116,11 @@ defmodule PoliankaWeb.LooseLive do
   def handle_info({:toast_off, ref}, %{assigns: %{toast: %{ref: ref}}} = socket),
     do: {:noreply, assign(socket, toast: nil)}
 
+  def handle_info(:tick, socket) do
+    Process.send_after(self(), :tick, @refresh_ms)
+    {:noreply, load(socket)}
+  end
+
   def handle_info(_, socket), do: {:noreply, socket}
 
   # completes each session in turn; the ones that worked leave the list at once and can be undone together
@@ -151,9 +158,8 @@ defmodule PoliankaWeb.LooseLive do
       )
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:loose}>
       <div class="attn" id="attn-loose">
-        <Nav.bar active={:loose} needs={@count} />
         <form class="attn-pick" id="pick-form" phx-change="topic">
           <select name="topic" id="topic-pick" aria-label="Topic">
             <option value="" selected={@topic == ""}>all topics</option>

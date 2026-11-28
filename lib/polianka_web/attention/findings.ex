@@ -4,7 +4,7 @@ defmodule PoliankaWeb.Attention.Findings do
   per session. Built from the topic's raw rows (`PoliankaWeb.Read.Reports.overview/1`), pure in `rows/1`.
 
   A row: `%{nid, name, open, headline, thumb, at, ruled_out: [%{title, reason}]}`. The headline is the session's report
-  line, else its key claim, else its newest standing claim. `open` is true until the session is complete.
+  line, else its key claim, else its first standing claim; the thumbnail is its first figure. `open` is true until the session is complete.
   """
   alias PoliankaWeb.ReportLive.Model.Feed
 
@@ -45,14 +45,15 @@ defmodule PoliankaWeb.Attention.Findings do
 
   defp row(s, claims, rep) do
     key = Enum.find(claims, &(&1.key and not &1.ruled))
-    head = key || Enum.find(claims, &(not &1.ruled)) || List.first(claims)
+    first = Enum.reverse(claims)
+    head = key || Enum.find(first, &(not &1.ruled)) || List.first(first)
 
     %{
       nid: s["id"],
       name: s["name"] || s["id"],
       open: s["status"] != "complete",
       headline: report_line(rep) || (head && head.title),
-      thumb: Enum.find_value(claims, & &1.thumb),
+      thumb: Enum.find_value(first, & &1.thumb),
       at: Enum.max([s["last_activity_at"] || "", (rep && rep["updated_at"]) || "" | Enum.map(claims, & &1.at)]),
       claims: claims,
       ruled_out: for(c <- claims, c.ruled, do: %{title: c.title, reason: c.reason})
