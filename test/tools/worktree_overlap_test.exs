@@ -70,8 +70,8 @@ defmodule Polianka.Tools.WorktreeOverlapTest do
     tree_commit(ctx, repo, "x", "a.txt", "x\n")
     tree_commit(ctx, repo, "y", "a.txt", "y\n")
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "x", "tests" => "unit", "check" => "true"})
-    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "y", "tests" => "unit", "check" => "true"})
+    assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "x", "tests" => "unit", "check" => "true"})
+    assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "y", "tests" => "unit", "check" => "true"})
 
     assert e =~ "conflicts in a.txt"
     assert e =~ "The commit that landed first:"
@@ -87,7 +87,17 @@ defmodule Polianka.Tools.WorktreeOverlapTest do
     tree_commit(ctx, repo, "c1", "c.txt", "c\n")
     lock = Path.join([root, "dev", ".land.lock"])
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "c1", "tests" => "unit", "check" => "test ! -e #{lock}"})
+    assert {:ok, _} =
+             wt(manager(ctx), %{"op" => "land", "name" => "c1", "tests" => "unit", "check" => "test ! -e #{lock}"})
+
     assert git!(repo, ~w(log -1 --format=%s main)) == "add c.txt"
   end
+
+  defp manager(ctx),
+    do:
+      Ctx.build(ctx.session_id, ctx.topic, ctx.cwd, "manager",
+        wt_root: ctx[:wt_root],
+        budget_ms: ctx[:budget_ms],
+        emit: ctx[:emit]
+      )
 end

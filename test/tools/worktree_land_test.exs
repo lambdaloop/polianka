@@ -50,7 +50,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
        %{ctx: ctx, repo: repo} do
     tree_commit(ctx, repo, "rb1", "x.txt", "x\n")
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "rb1", "tests" => "t", "check" => "true"})
+    assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "rb1", "tests" => "t", "check" => "true"})
     assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
     assert git!(repo, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/main))
     assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
@@ -66,7 +66,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
     # update-ref would leave the index and files at the old main
     check = "git -C #{repo} checkout -q main"
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "rb2", "tests" => "t", "check" => check})
+    assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "rb2", "tests" => "t", "check" => check})
     assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
     assert git!(repo, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/main))
     assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
@@ -80,7 +80,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
     before = git!(repo, ~w(rev-parse refs/heads/main))
     File.write!(Path.join(repo, "a.txt"), "local\n")
 
-    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb3", "tests" => "t", "check" => "true"})
+    assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "rb3", "tests" => "t", "check" => "true"})
     assert e =~ "fast-forwarding it to"
     assert git!(repo, ~w(rev-parse refs/heads/main)) == before
     assert git!(repo, ~w(rev-parse HEAD)) == before
@@ -221,7 +221,9 @@ defmodule Polianka.Tools.WorktreeLandTest do
       marker = Path.join(root, "caller-ran")
       tree_commit(ctx, repo, "lc4", "x.txt", "x\n")
 
-      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "lc4", "tests" => "t", "check" => "touch #{marker}"})
+      assert {:error, e} =
+               wt(ctx, %{"op" => "land", "name" => "lc4", "tests" => "t", "check" => "touch #{marker}"})
+
       assert e =~ "manager"
       refute File.exists?(marker)
 
@@ -243,4 +245,12 @@ defmodule Polianka.Tools.WorktreeLandTest do
       assert e =~ "say what you ran"
     end
   end
+
+  defp manager(ctx),
+    do:
+      Ctx.build(ctx.session_id, ctx.topic, ctx.cwd, "manager",
+        wt_root: ctx[:wt_root],
+        budget_ms: ctx[:budget_ms],
+        emit: ctx[:emit]
+      )
 end
