@@ -1,5 +1,7 @@
 /* sidebar jobs marker (a quiet ⧗ while something runs) and its popover. Colours come from the shared tokens, so dark and light both work. */
 .sb-jobs{flex:none;border:0;background:none;color:var(--muted);opacity:.7;font:inherit;font-size:var(--fs-sm);line-height:1;cursor:pointer}
+/* a sidebar row with running jobs: the ⧗ in the run colour at full strength (status.css design), so it reads at a glance */
+.sb-row .sb-jobs{color:var(--run);opacity:1}
 .sb-jobs:hover,.sb-jobs:focus-visible{opacity:1;color:var(--fg)}
 .sb-jobs:focus-visible{outline:2px solid var(--accent,#ef80bf);outline-offset:1px}
 .sb-row.sel .sb-jobs{color:var(--sel-fg)}
