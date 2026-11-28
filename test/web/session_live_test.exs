@@ -1216,6 +1216,51 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert has_element?(lv, ".entry.user", "fix the render and then the tests")
     end
 
+    test "a status event and the row it belongs to arriving together leave no bubble beside the row", %{conn: conn} do
+      on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+      {:ok, lv, _} = live(conn, "/n/n1")
+      lv |> form("#composer-n1", %{"text" => "same batch"}) |> render_submit(%{"as" => "send", "idem" => "k-batch"})
+      assert has_element?(lv, "#e-pend-k-batch.pend")
+
+      row = %{
+        entry_id: "u:batch-1",
+        kind: "user",
+        role: "user",
+        ts: DateTime.utc_now() |> DateTime.to_iso8601(),
+        body: %{"text" => "same batch", "src" => "native", "actor" => "lili", "cmd_id" => "c1"}
+      }
+
+      put_ms([
+        ms_ev("command.created", %{"cmd_id" => "c1", "target" => "n1"}, 1),
+        ms_ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "n1"}, 2),
+        ms_ev("turn.started", %{"cmd_id" => "c1", "node" => "n1"}, 3)
+      ])
+
+      # the agent has already answered something and its row is shown below the bubble, so a stored row for
+      # the message is no longer adopted into the bubble's place: it must be cleared instead
+      earlier = %{
+        entry_id: "a:batch-0",
+        kind: "assistant_text",
+        role: "assistant",
+        ts: DateTime.utc_now() |> DateTime.to_iso8601(),
+        body: %{"text" => "working on it"}
+      }
+
+      :persistent_term.put({StubRead, :extra}, [earlier])
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+      assert has_element?(lv, "#e-pend-k-batch.pend")
+      :persistent_term.put({StubRead, :extra}, [earlier, row])
+
+      # one batch of events: the status change that re-inserts the bubble and the stored row that removes it
+      push_events(lv, [
+        %{"type" => "turn.started", "node" => "n1", "payload" => %{"cmd" => "c1"}},
+        %{node: "n1", kind: "entry"}
+      ])
+
+      assert lv |> element(".entry.user", "same batch") |> render() =~ "same batch"
+      refute has_element?(lv, ".entry.user.pend", "same batch"), "the read bubble stayed beside its stored row"
+    end
+
     test "a bubble the hub then reports read drops beside its row the page already shows", %{conn: conn} do
       on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
       {:ok, lv, _} = live(conn, "/n/n1")
