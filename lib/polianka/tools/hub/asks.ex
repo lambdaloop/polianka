@@ -87,7 +87,17 @@ defmodule Polianka.Tools.Hub.Asks do
     (class_errors(open, irr, a) ++ question_errors(a["questions"], irr))
     |> Enum.filter(&is_binary/1)
     |> Kernel.++(ask_shape_errors(a))
+    |> Kernel.++(supersede_errors(a, ctx))
   end
+
+  # supersedes cancels the old ask: only whoever could cancel it may name it
+  defp supersede_errors(%{"supersedes" => id}, ctx) when is_binary(id) do
+    if open_ask?(ctx, id) and not may_cancel_ask?(ctx, Lookup.get(ctx, "asks", id)),
+      do: ["supersedes: not your ask #{id} (only its session, an ancestor, or Lili)"],
+      else: []
+  end
+
+  defp supersede_errors(_, _), do: []
 
   defp class_errors(open, irr, a) do
     [
