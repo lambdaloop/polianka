@@ -180,16 +180,75 @@ defmodule Polianka.Session.HarnessV2Test do
     wait(fn -> FakeHarness.injected(h) == ["sc1~1"] end)
   end
 
-  test "an accepted input is sent under a fresh id when its daemon was relaunched", %{id: id, h: h} = c do
+  test "an accepted input keeps its wire id when its daemon was relaunched", %{id: id, h: h} = c do
     boot(c)
     FakeHarness.no_inject(h, true)
     :ok = Server.send_message(id, "old daemon held it", cmd_id: "rl1")
     wait(fn -> Enum.any?(sdata(id).inflight, &is_integer(&1["accepted"])) end)
     d = sdata(id)
-    # what Connect.recover does after a daemon relaunch (`how == :launched`)
+    # what Connect.recover does after a daemon relaunch (`how == :launched`): the new daemon either remembers the id
+    # (answers duplicate) or accepts it once, so the id stays and no resend counter moves
     d2 = Msg.requeue_inputs(d, :launched)
-    assert [%{"cmd_id" => "rl1", "resend" => 1, "recovered" => true}] = :queue.to_list(d2.follow_ups)
+    assert [%{"cmd_id" => "rl1", "recovered" => true} = m] = :queue.to_list(d2.follow_ups)
+    refute Map.has_key?(m, "resend")
+    refute Map.has_key?(m, "accepted")
     assert d2.inflight == []
+  end
+
+  test "after a daemon relaunch an input the old daemon injected is not sent again", %{id: id} = c do
+    boot(c)
+
+    d = %{
+      sdata(id)
+      | inflight: [%{"cmd_id" => "inj1", "text" => "injected"}, %{"cmd_id" => "nyi1", "text" => "not yet"}]
+    }
+
+    relaunched = Msg.requeue_inputs(d, :launched, false, MapSet.new(["inj1"]))
+    assert [%{"cmd_id" => "nyi1", "resend" => 1}] = :queue.to_list(relaunched.follow_ups)
+    assert relaunched.inflight == []
+    # a reattach to the same daemon keeps both inputs: the delivered set is only read on a relaunch
+    reattached = Msg.requeue_inputs(d, :reattached, false, MapSet.new(["inj1"]))
+    assert ["inj1", "nyi1"] = for(%{"cmd_id" => c} <- :queue.to_list(reattached.follow_ups), do: c)
+  end
+
+  test "the connect read finds the in-flight inputs the event store marks injected", %{id: id} = c do
+    boot(c)
+    dir = Path.join(System.tmp_dir!(), "pe-rd-#{id}")
+    File.mkdir_p!(dir)
+    store = :hv_read_store
+
+    start_supervised!(
+      {Polianka.EventStore,
+       [path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off]}
+    )
+
+    prev = Application.get_env(:polianka, Polianka.Topic)
+    Application.put_env(:polianka, Polianka.Topic, Keyword.put(prev || [], :store_name, store))
+
+    on_exit(fn ->
+      if prev,
+        do: Application.put_env(:polianka, Polianka.Topic, prev),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+
+      File.rm_rf(dir)
+    end)
+
+    topic = "rd-#{System.unique_integer([:positive])}"
+    at = "2026-11-28T00:00:00Z"
+
+    ev = fn cid, how ->
+      %{
+        "node" => id,
+        "ts" => at,
+        "type" => "input.delivered",
+        "id" => "input.delivered:#{how}:#{cid}",
+        "payload" => %{"node" => id, "cmd_id" => cid, "how" => how, "at" => at}
+      }
+    end
+
+    {:ok, _} = Polianka.EventStore.append(store, topic, [ev.("inj1", "injected"), ev.("q1", "queued")])
+    assert Connect.delivered_cmds(%{topic: topic, inflight_cmds: ["inj1", "q1", "other"]}) == MapSet.new(["inj1"])
+    assert Connect.delivered_cmds(%{topic: topic, inflight_cmds: []}) == MapSet.new()
   end
 
   test "after a daemon relaunch an input the old daemon may have seen but we never saw accepted gets a fresh id",
@@ -220,7 +279,8 @@ defmodule Polianka.Session.HarnessV2Test do
     d = %{d | inflight: [old, legacy | Enum.filter(d.inflight, &(&1["cmd_id"] == "age1"))]}
 
     relaunched = Msg.requeue_inputs(d, :launched)
-    assert [%{"cmd_id" => "age1", "resend" => 1}] = :queue.to_list(relaunched.follow_ups)
+    assert [%{"cmd_id" => "age1"} = m] = :queue.to_list(relaunched.follow_ups)
+    refute Map.has_key?(m, "resend")
     assert relaunched.inflight == []
   end
 
@@ -240,7 +300,8 @@ defmodule Polianka.Session.HarnessV2Test do
     d = %{d | inflight: [queued, legacy]}
 
     working = Msg.requeue_inputs(d, :launched, true)
-    assert ["long1", "long2"] = for(%{"cmd_id" => c, "resend" => 1} <- :queue.to_list(working.follow_ups), do: c)
+    assert ["long1", "long2"] = for(%{"cmd_id" => c} <- :queue.to_list(working.follow_ups), do: c)
+    assert Enum.all?(:queue.to_list(working.follow_ups), &(not Map.has_key?(&1, "resend")))
 
     # the same inputs after an idle period: dropped
     idle = Msg.requeue_inputs(d, :launched, false)

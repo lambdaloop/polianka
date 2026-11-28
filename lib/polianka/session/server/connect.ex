@@ -25,6 +25,9 @@ defmodule Polianka.Session.Server.Connect do
       owner_token: Server.owner_token(d.home),
       sandbox: d.sandbox,
       resume_after: Map.get(d, :jcode_seq),
+      # E1: a relaunch reads which in-flight inputs the old daemon injected (`delivered_cmds/1`), off the session process
+      topic: d.topic || d.id,
+      inflight_cmds: for(%{"cmd_id" => c} when is_binary(c) <- Map.get(d, :inflight, []), do: c),
       ping: Acks.v2?(d),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (H.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]
@@ -84,7 +87,8 @@ defmodule Polianka.Session.Server.Connect do
           pid = GenServer.whereis(conn)
           :ok = :gen_tcp.controlling_process(sock, pid)
           _ = owner
-          {:ok, sock, info, how}
+          delivered = if how == :launched, do: delivered_cmds(a), else: MapSet.new()
+          {:ok, sock, info, how, delivered}
         end
 
       err ->
@@ -92,6 +96,40 @@ defmodule Polianka.Session.Server.Connect do
     end
   catch
     kind, why -> {:error, {:daemon, {kind, why}}}
+  end
+
+  @delivered_read_ms 1_500
+  @delivered_limit 1_000
+
+  @doc false
+  # E1: the in-flight command ids the old daemon injected into a turn (an `input.delivered` with how `injected` in the
+  # topic's event store). Read by the connect task, never by the session process. A failed or slow read gives an
+  # empty set: those inputs go out again as before (at least once beats losing a message).
+  def delivered_cmds(%{inflight_cmds: []}), do: MapSet.new()
+
+  def delivered_cmds(%{topic: topic, inflight_cmds: cmds}) do
+    wanted = MapSet.new(cmds)
+
+    case Polianka.EventStore.Reader.of_type(
+           Polianka.Topic.store_name(),
+           topic,
+           "input.delivered",
+           @delivered_limit,
+           @delivered_read_ms
+         ) do
+      {:ok, evs} ->
+        for %{"payload" => %{"cmd_id" => c, "how" => "injected"}} <- evs,
+            MapSet.member?(wanted, c),
+            into: MapSet.new(),
+            do: c
+
+      other ->
+        Logger.warning(
+          "session #{topic}: delivered inputs not read (#{inspect(other, limit: 5)}), in-flight inputs go out again"
+        )
+
+        MapSet.new()
+    end
   end
 
   # Idle, nothing in flight, no background task: replace a daemon whose binary
@@ -175,7 +213,7 @@ defmodule Polianka.Session.Server.Connect do
   def settle_steers(d, :launched), do: Map.put(d, :steers, [])
   def settle_steers(d, _how), do: d
 
-  def connected(d, info, how) do
+  def connected(d, info, how, delivered \\ MapSet.new()) do
     d = Delivery.reply_waiters(d, :ok)
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
     was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
@@ -191,7 +229,7 @@ defmodule Polianka.Session.Server.Connect do
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
     d = Fanout.put_status(d, if(busy, do: {"working", "turn running"}, else: {"idle", if(was_errored, do: "resumed")}))
-    d = recover(d, info, how, saved, busy)
+    d = recover(d, info, how, saved, busy, delivered)
     # a steer is only pending inside the daemon it was handed to: a relaunched daemon has none, and what was in flight
     # went back to the follow-ups above, so listing it as a steer too would show it twice and demote it into a
     # second copy at the turn end (a reattach to the same daemon keeps the list: that daemon still holds them)
@@ -255,11 +293,11 @@ defmodule Polianka.Session.Server.Connect do
     end
   end
 
-  defp recover(d, info, how, saved, busy) do
+  defp recover(d, info, how, saved, busy, delivered) do
     # R8: inputs sent but unconfirmed when we went down; a busy reattached turn will settle them itself
     d =
       if Map.get(d, :inflight, []) != [] and (how == :launched or not busy),
-        do: Msg.recover_inputs(d, how, saved["working"] == true),
+        do: Msg.recover_inputs(d, how, saved["working"] == true, delivered),
         else: d
 
     # R13: one recovery note for watchers

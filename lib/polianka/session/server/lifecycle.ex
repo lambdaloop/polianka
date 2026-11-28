@@ -106,9 +106,9 @@ defmodule Polianka.Session.Server.Lifecycle do
     d = %{d | task: nil}
 
     case result do
-      {:ok, sock, info, how} ->
+      {:ok, sock, info, how, delivered} ->
         :ok = H.adopt(d.conn, sock, info, self())
-        Connect.connected(d, info, how)
+        Connect.connected(d, info, how, delivered)
 
       {:error, {:daemon, why}} ->
         daemon_failed(d, why)
