@@ -100,6 +100,15 @@ defmodule Polianka.TopicTest do
     assert {:ok, _} = Topic.ensure_started(t)
   end
 
+  test "a crash-looping topic is retried after the cool-down", %{topic: t} do
+    for i <- 1..6, do: Topic.note_start(t, i)
+    %{at_ms: at} = Topic.errored(t)
+    assert Topic.errored(t, at + 1_000)
+    assert Topic.errored(t, at + 400_000) == nil
+    refute Topic.errored?(t)
+    assert {:ok, _} = Topic.ensure_started(t)
+  end
+
   test "82: mark_seen stores the last seen rowid per session", %{topic: t} do
     {:ok, _} = Topic.ensure_started(t)
     assert {:ok, %{"prev" => nil, "seen" => s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)

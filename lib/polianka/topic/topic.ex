@@ -131,12 +131,32 @@ defmodule Polianka.Topic do
     end
   end
 
+  @errored_cooldown_ms 300_000
+
   @doc """
   Restart budget (§3.2): every `Topic.Server` start is recorded; the 6th start within 60 s marks the
   topic errored (with the last crash reason) and the supervisor stops it instead of restarting, so a
   crash loop never escalates to `Polianka.Topics`. Kept in :persistent_term (written only on starts).
   """
-  def errored(topic), do: :persistent_term.get({__MODULE__, :errored, topic}, nil)
+  def errored(topic), do: errored(topic, System.monotonic_time(:millisecond))
+
+  # a crash loop is parked for a cool-down, then the next ensure tries again (the restart budget starts empty)
+  @doc false
+  def errored(topic, now_ms) do
+    case :persistent_term.get({__MODULE__, :errored, topic}, nil) do
+      %{at_ms: at} = e ->
+        if now_ms - at > @errored_cooldown_ms do
+          clear_errored(topic)
+          nil
+        else
+          e
+        end
+
+      other ->
+        other
+    end
+  end
+
   def errored?(topic), do: errored(topic) != nil
 
   def clear_errored(topic) do
@@ -153,7 +173,8 @@ defmodule Polianka.Topic do
     if length(starts) > 5 do
       :persistent_term.put({__MODULE__, :errored, topic}, %{
         reason: :restart_budget,
-        at: DateTime.utc_now() |> DateTime.to_iso8601()
+        at: DateTime.utc_now() |> DateTime.to_iso8601(),
+        at_ms: System.monotonic_time(:millisecond)
       })
 
       :errored
