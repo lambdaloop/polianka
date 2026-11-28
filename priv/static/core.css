@@ -3351,3 +3351,5 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .set-tick{color:var(--violet-fg)}
 .chip.mark{color:var(--muted);background:transparent;border-color:var(--line-2)}
 .fd-marks{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+/* the info popover hangs below the title row, so the title row must not clip it (the title itself ellipsizes) */
+.main .phd>.shead>.sh-main,.phd>.shead .sh-main,.shead-wrap .shead .sh-main{overflow:visible}

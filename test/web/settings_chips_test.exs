@@ -122,4 +122,18 @@ defmodule PoliankaWeb.SettingsChipsTest do
     assert h =~ ~r/id="settings-n_1-tag-plan".*Plan<\/b> off/s
     assert h =~ ~s(phx-target="#settings-n_1")
   end
+
+  test "the info icon toggles the popover on tap and closes it on a second tap" do
+    {:noreply, s} = SettingsChips.handle_event("info", %{}, sock(@base))
+    assert s.assigns.info
+    {:noreply, s} = SettingsChips.handle_event("info", %{}, s)
+    refute s.assigns.info
+  end
+
+  test "the stylesheet never clips the title row, so the info popover is visible" do
+    css = File.read!(Path.join(:code.priv_dir(:polianka), "static/core.css"))
+    # the last rule for .sh-main wins: it must be overflow:visible
+    [last | _] = Regex.scan(~r/[^{}]*\.sh-main\s*\{[^}]*\}/, css) |> Enum.reverse() |> hd()
+    assert last =~ "overflow:visible"
+  end
 end
