@@ -311,6 +311,21 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_g", "option" => "reject"}}}
   end
 
+  test "hub_delegate checks extra paths and jobs against Lili's own words, not the agent's quote", %{h: h} do
+    _kid = child(h)
+    lili = Map.put(@human, "last_human", %{"text" => "let the manager handle kid", "at" => 1})
+    args = %{"sessions" => ["kid"], "extra_paths" => ["/a/b/proj"], "quote" => "she said /a/b/proj", "hours" => 2}
+    r = call(h, 2, "hub_delegate", args, @root, lili)
+    refute r["ok"], inspect(r)
+    assert text(r) =~ "her quote must mention /a/b/proj"
+    r = call(h, 3, "hub_delegate", %{args | "extra_paths" => []} |> Map.put("jobs", true), @root, lili)
+    refute r["ok"], inspect(r)
+    assert text(r) =~ "must mention jobs"
+    said = Map.put(@human, "last_human", %{"text" => "also /a/b/proj and the cluster jobs", "at" => 1})
+    r = call(h, 4, "hub_delegate", Map.put(args, "jobs", true), @root, said)
+    assert r["ok"], inspect(r)
+  end
+
   test "hub_delegate refuses home, shallow, relative and too many extra_paths (delegation.ts:61-64)", %{h: h} do
     _kid = child(h)
     home = System.get_env("HOME")
