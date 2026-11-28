@@ -102,29 +102,42 @@ defmodule Polianka.Worktrees.Repo do
     File.mkdir_p!(st.pool_dir)
     main = st.main || detect_main(st.repo)
 
-    tip =
-      case Git.rev(st.repo, "refs/heads/" <> main, timeout: 10_000) do
-        {:ok, sha} -> sha
-        e -> raise "worktrees: no main branch #{main} in #{st.repo}: #{inspect(e)}"
-      end
+    case Git.rev(st.repo, "refs/heads/" <> main, timeout: 10_000) do
+      {:ok, tip} ->
+        st = %{st | main: main, tip: tip}
 
-    st = %{st | main: main, tip: tip}
+        st =
+          run_free(
+            st,
+            fn ->
+              Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms))
+            end,
+            :boot_list
+          )
 
-    st =
-      run_free(
-        st,
-        fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end,
-        :boot_list
-      )
+        if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
+        {:noreply, st}
 
-    if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
-    {:noreply, st}
+      e ->
+        # a repo without its main branch (empty, renamed, or git too slow right now) is not a crash: stopping
+        # normally is not restarted, so a retry loop cannot exhaust the Repos supervisor and take every pool
+        # down; the next `ensure_repo` boots a fresh pool
+        Logger.warning("worktrees: no main branch #{main} in #{st.repo}, pool not started: #{inspect(e)}")
+        {:stop, :normal, st}
+    end
   end
 
+  # main, master, then the branch HEAD points at
   defp detect_main(repo) do
-    Enum.find(["main", "master"], "main", fn b ->
-      match?({:ok, _}, Git.rev(repo, "refs/heads/" <> b, timeout: 10_000))
-    end)
+    Enum.find(["main", "master"], &match?({:ok, _}, Git.rev(repo, "refs/heads/" <> &1, timeout: 10_000))) ||
+      head_branch(repo) || "main"
+  end
+
+  defp head_branch(repo) do
+    case Git.run(repo, ["symbolic-ref", "-q", "--short", "HEAD"], timeout: 10_000) do
+      {:ok, out} when out != "" -> String.trim(out)
+      _ -> nil
+    end
   end
 
   # ---------------------------------------------------------------- calls

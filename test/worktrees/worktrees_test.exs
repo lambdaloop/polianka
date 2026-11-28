@@ -62,6 +62,24 @@ defmodule Polianka.WorktreesTest do
     assert Map.has_key?(st.leases, p1)
   end
 
+  test "a repo without a main branch stops its pool normally instead of crashing it", %{root: root} do
+    empty = Path.join(root, "empty")
+    File.mkdir_p!(empty)
+    git!(empty, ~w(init -q -b trunk))
+
+    {:ok, pid} = Worktrees.ensure_repo(empty, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool_empty"))
+    ref = Process.monitor(pid)
+    # :normal, so the :transient child is not restarted and the Repos supervisor keeps its budget
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 15_000
+    assert [] = Registry.lookup(Polianka.Worktrees.Registry, Path.expand(empty))
+  end
+
+  test "a repo whose only branch is not main or master uses the branch HEAD points at", %{root: root, repo: repo} do
+    git!(repo, ~w(branch -m main trunk))
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 0, poll_ms: 0, pool_dir: Path.join(root, "pool_trunk"))
+    assert %{main: "trunk"} = Worktrees.status(repo)
+  end
+
   test "spawn at an explicit base", %{root: root, repo: repo} do
     first = git!(repo, ~w(rev-parse HEAD))
     File.write!(Path.join(repo, "b.txt"), "b\n")
