@@ -155,16 +155,23 @@ defmodule Polianka.Tools do
       revising and reason == "" ->
         {:error, "hub_claim: reason is required with revises (one line: why this version)"}
 
-      media == [] and tables == [] and not md and not metrics and not revising ->
+      media == [] and tables == [] and not md and not metrics and not revising and args["ruled_out"] != true ->
         a = %{"takeaway" => String.slice(text, 0, 200), "level" => "fyi"}
         a = if is_binary(args["summary"]) and args["summary"] != "", do: Map.put(a, "text", args["summary"]), else: a
 
-        {:ok, "hub_post", a,
-         "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim."}
+        {:ok, "hub_post", a, no_evidence_hint(args)}
 
       true ->
         {:ok, "hub_result", claim_result_args(args, text, media, revises, reason), nil}
     end
+  end
+
+  defp no_evidence_hint(args) do
+    dropped =
+      if args["refs"] not in [nil, []], do: " Its refs were not recorded: they only attach to a claim.", else: ""
+
+    "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim." <>
+      dropped
   end
 
   defp claim_result_args(args, text, media, revises, reason) do

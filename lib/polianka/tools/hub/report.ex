@@ -340,7 +340,7 @@ defmodule Polianka.Tools.Hub.Report do
       o["kind"] == "now" ->
         err.("there is one now block; use set on id now")
 
-      o["id"] != nil and Enum.any?(acc.blocks ++ acc.folded, &(&1["id"] == o["id"])) ->
+      o["id"] != nil and Enum.any?(acc.blocks ++ acc.folded, &(&1["id"] == stored_id(o["id"]))) ->
         err.("block #{o["id"]} exists; use set")
 
       true ->
@@ -368,9 +368,12 @@ defmodule Polianka.Tools.Hub.Report do
       else: %{acc | blocks: Enum.map(acc.blocks, &if(&1 == cur, do: b, else: &1))}
   end
 
+  # the id a block is stored under: text, at most 40 chars
+  defp stored_id(id), do: String.slice(to_string(id), 0, 40)
+
   defp op_add(o, rev, acc, where) do
     {kind, fields, errs} = norm(o["kind"], o, acc.errs, where)
-    id = if o["id"], do: String.slice(to_string(o["id"]), 0, 40), else: next_id(acc, kind)
+    id = if o["id"], do: stored_id(o["id"]), else: next_id(acc, kind)
     b = Map.merge(%{"id" => id, "kind" => kind, "rev" => rev}, fields)
 
     place(

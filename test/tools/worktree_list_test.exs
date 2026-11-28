@@ -71,7 +71,9 @@ defmodule Polianka.Tools.WorktreeListTest do
     Registry.unregister(Polianka.Registry, {:session, "s1"})
 
     ob = rows.()["b"]
-    File.rm!(Path.join([repo, ".git", "worktrees", Path.basename(ob["path"]), "polianka-owner"]))
+    admin = Path.join([repo, ".git", "worktrees", Path.basename(ob["path"])])
+    File.rm!(Path.join(admin, "polianka-owner"))
+    File.rm!(Polianka.Worktrees.Git.record_path(admin))
     assert rows.()["b"]["state"] == "old_layout"
 
     assert rows.()["c"]["state"] == "stray"

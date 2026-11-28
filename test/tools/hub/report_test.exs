@@ -96,6 +96,17 @@ defmodule Polianka.Tools.Hub.ReportTest do
     refute Map.has_key?(r2.doc, "answer")
   end
 
+  test "a block id longer than 40 chars or a number is checked against the id it is stored under" do
+    long = String.duplicate("a", 50)
+    add = fn id -> %{"op" => "add", "kind" => "text", "id" => id, "md" => "x"} end
+    assert {:ok, r} = Report.update(nil, "s", %{"ops" => [add.(long)]}, @none, "t")
+    assert {:error, m} = Report.update(r.doc, "s", %{"ops" => [add.(long)]}, @none, "t")
+    assert m =~ "exists; use set"
+    assert {:ok, r2} = Report.update(nil, "s", %{"ops" => [add.(7)]}, @none, "t")
+    assert {:error, m2} = Report.update(r2.doc, "s", %{"ops" => [add.(7)]}, @none, "t")
+    assert m2 =~ "exists; use set"
+  end
+
   test "more than 12 blocks fold the oldest text blocks into history" do
     doc = %{
       "rev" => 1,

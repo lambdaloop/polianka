@@ -20,6 +20,8 @@ defmodule Polianka.Tools.Hub.Spawn do
   @retry_options [%{"id" => "retry", "label" => "Retry"}, %{"id" => "stop", "label" => "Stop"}]
 
   @ended ~w(complete completed stopped killed archived dead)
+  # sessions that no longer count against max_live_sessions
+  @live_exclude @ended ++ ["errored"]
 
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   @doc false
@@ -146,7 +148,7 @@ defmodule Polianka.Tools.Hub.Spawn do
     Db.where(
       ctx.proj,
       "sessions",
-      &(&1["topic"] == ctx.topic and &1["status"] not in ["complete", "stopped", "archived"])
+      &(&1["topic"] == ctx.topic and &1["status"] not in @live_exclude)
     )
     |> length()
   end

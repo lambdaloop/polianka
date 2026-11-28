@@ -91,6 +91,16 @@ defmodule Polianka.ToolsTest do
       assert b["state"] == "ruled_out" and b["reason"] == "no separation"
     end
 
+    test "a ruled-out claim without media is still a claim, and refs without evidence are called out" do
+      assert {:ok, "hub_result", a, nil} =
+               Tools.canonical("hub_claim", %{"text" => "PCA fails", "ruled_out" => true, "reason" => "no separation"})
+
+      assert a["state"] == "ruled_out" and a["reason"] == "no separation"
+
+      assert {:ok, "hub_post", _, hint} = Tools.canonical("hub_claim", %{"text" => "k=6", "refs" => ["r_9"]})
+      assert hint =~ "stored as a note" and hint =~ "refs were not recorded"
+    end
+
     test "revises needs a reason; text is required" do
       assert {:error, "hub_claim: reason is required" <> _} =
                Tools.canonical("hub_claim", %{"text" => "x", "revises" => "r_1", "media" => [1]})
