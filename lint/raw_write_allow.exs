@@ -52,6 +52,7 @@
   "lib/polianka/tools/worktree/merge_loop.ex" => [:log],
   "lib/polianka/tools/worktree/sweep.ex" => [:export],
   "lib/polianka/tools/worktree/trees.ex" => [:export],
+  "lib/polianka/topic/move.ex" => [:workfile],
   "lib/polianka/topic/tables_parity.ex" => [:log],
   "lib/polianka/worktrees/git.ex" => [:marker],
   "lib/polianka/worktrees/repo.ex" => [:marker, :workfile],

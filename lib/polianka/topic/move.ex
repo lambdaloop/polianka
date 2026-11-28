@@ -10,6 +10,7 @@ defmodule Polianka.Topic.Move do
   Runs on the node that holds the folder, after `Polianka.Topic.Ops.move_plan/3` said no live sessions.
   """
   alias Polianka.EventStore.Reader
+  alias Polianka.Persist.Raw
   alias Polianka.Topic
 
   @t 30_000
@@ -28,7 +29,7 @@ defmodule Polianka.Topic.Move do
           ok
 
         err ->
-          _ = File.ln_s(to, from)
+          _ = Raw.symlink(:workfile, to, from)
           err
       end
     else
@@ -64,7 +65,7 @@ defmodule Polianka.Topic.Move do
   end
 
   defp rename(from, to) do
-    case File.rename(from, to) do
+    case Raw.rename(:workfile, from, to) do
       :ok -> :ok
       {:error, why} -> {:error, {:rename_failed, why}}
     end
@@ -73,12 +74,12 @@ defmodule Polianka.Topic.Move do
   defp link(_from, _to, false), do: :ok
 
   defp link(from, to, true) do
-    case File.ln_s(to, from) do
+    case Raw.symlink(:workfile, to, from) do
       :ok ->
         :ok
 
       {:error, why} ->
-        _ = File.rename(to, from)
+        _ = Raw.rename(:workfile, to, from)
         {:error, {:symlink_failed, why}}
     end
   end
@@ -101,7 +102,7 @@ defmodule Polianka.Topic.Move do
 
       other ->
         if link?, do: File.rm(from)
-        _ = File.rename(to, from)
+        _ = Raw.rename(:workfile, to, from)
         {:error, {:append_failed, other}}
     end
   end
