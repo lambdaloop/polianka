@@ -1191,5 +1191,29 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert has_element?(lv, "#e-pend-r-h.pend-restarting", "session restarting")
       assert has_element?(lv, "#e-pend-r-f.pend-failed", "Resend")
     end
+
+    test "a restored bubble whose row joined other messages clears by its command id, not its text", %{conn: conn} do
+      # jcode joins messages queued while busy into one row, so the row's text is longer than the restored bubble's
+      :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-j", "status" => "ok"}])
+
+      put_ms([
+        ms_ev("command.created", %{"cmd_id" => "c1", "target" => "n1"}, 1),
+        ms_ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "n1"}, 2)
+      ])
+
+      joined = %{
+        entry_id: "j1",
+        kind: "user",
+        role: "user",
+        body: %{"text" => "fix the render and then the tests", "src" => "native", "actor" => "lili", "cmd_id" => "c1"}
+      }
+
+      :persistent_term.put({StubRead, :extra}, [joined])
+      {:ok, lv, _} = live(conn, "/n/n1")
+      render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "k-j", "text" => "fix the render"}]})
+
+      refute has_element?(lv, "#e-pend-k-j"), "the restored bubble stayed beside the row that carries its command id"
+      assert has_element?(lv, ".entry.user", "fix the render and then the tests")
+    end
   end
 end

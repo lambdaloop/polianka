@@ -6,7 +6,7 @@ defmodule PoliankaWeb.SessionLive.Composer do
   use Phoenix.Component
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.SessionLive.{Model, Pending}
+  alias PoliankaWeb.SessionLive.{Model, MsgStatus, Pending}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @page 100
@@ -101,6 +101,8 @@ defmodule PoliankaWeb.SessionLive.Composer do
 
     # drop those already in the transcript first, then show the rest (no insert + delete in one diff)
     socket = assign(socket, pending: (socket.assigns[:pending] || []) ++ items)
+    # a page row matches a restored bubble by its command id, which the browser does not have: resolve it first
+    socket = if items != [], do: MsgStatus.resolve(socket), else: socket
 
     socket =
       case items != [] && Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]) do
