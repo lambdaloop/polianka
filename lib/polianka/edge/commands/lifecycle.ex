@@ -18,6 +18,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Notes
@@ -80,6 +81,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       "resume",
       "pause",
       "close_topic",
+      "topic_watches",
       "reopen_session",
       "handoff",
       "handoff_note",
@@ -99,6 +101,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   def apply(%{"op" => "resume"} = c, st), do: do_resume("resume", c, st)
   def apply(%{"op" => "pause"} = c, st), do: do_pause("pause", c, st)
   def apply(%{"op" => "close_topic"} = c, st), do: do_close_topic("close_topic", c, st)
+  def apply(%{"op" => "topic_watches"} = c, st), do: do_topic_watches(c, st)
   def apply(%{"op" => "delegate"} = c, st), do: do_delegate("delegate", c, st)
   def apply(%{"op" => "relaunch_root"} = c, st), do: do_relaunch_root("relaunch_root", c, st)
   def apply(%{"op" => "relaunch_stale"} = c, st), do: do_relaunch_stale("relaunch_stale", c, st)
@@ -302,6 +305,21 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       else
         {err("close_topic: topic required"), st}
       end
+    end
+  end
+
+  # topic_watches: archive pauses the topic's armed watches (records kept) and holds their wakes; unarchive resumes
+  # both. A topic with no watch hub running has nothing to pause: its restored records carry paused_by.
+  defp do_topic_watches(c, st) do
+    topic = Lifecycle.topic(c, rows(st), sid(c))
+    on? = get_in(c, ["args", "paused"]) in [true, "true"]
+    why = get_in(c, ["args", "why"]) || "topic_archived"
+
+    if is_binary(topic) do
+      Hosts.pause_watches(st, topic, on?, why)
+      {ok(%{"topic" => topic, "paused" => on?}), st}
+    else
+      {err("topic_watches: topic required"), st}
     end
   end
 

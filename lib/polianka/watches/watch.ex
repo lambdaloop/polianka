@@ -51,6 +51,13 @@ defmodule Polianka.Watches.Watch do
       false
   end
 
+  # a watch paused with its topic (archived) keeps its record and heartbeat, but schedules no check
+  defp schedule(%{w: %{"paused_by" => _}} = st) do
+    if st.tref, do: Process.cancel_timer(st.tref)
+    GenServer.cast(st.hub, {:beat, self(), st.w})
+    %{st | tref: nil}
+  end
+
   defp schedule(st) do
     if st.tref, do: Process.cancel_timer(st.tref)
     d = max(0, (st.w["checks"]["next_at"] || now(st)) - now(st))
@@ -141,6 +148,9 @@ defmodule Polianka.Watches.Watch do
     end
   end
 
+  # a paused watch answers with its last result and runs no check
+  def handle_call(:check_now, _f, %{w: %{"paused_by" => _}} = st), do: {:reply, {:ok, st.w, st.last}, st}
+
   def handle_call(:check_now, f, st), do: {:noreply, try_probe(%{st | waiters: st.waiters ++ [f]}, :check_now)}
 
   defp remove(st, reason, by) do
@@ -162,6 +172,19 @@ defmodule Polianka.Watches.Watch do
     if st.w["spec"]["on_owner_end"] == "keep" or st.w["state"] != "armed",
       do: {:noreply, st},
       else: {:stop, :normal, %{st | w: remove(st, "owner session #{why}", "system")}}
+  end
+
+  # topic pause (archive): the record gets paused_by and is re-announced, so a restart restores it paused
+  def handle_cast({:pause, why}, st) do
+    w = st.w |> Map.put("paused_by", why) |> Map.put("paused_at", Core.iso(now(st)))
+    st.cfg.emit.("watch.registered", w["owner"], w, nil)
+    {:noreply, schedule(%{st | w: w})}
+  end
+
+  def handle_cast(:resume, st) do
+    w = Map.drop(st.w, ["paused_by", "paused_at"])
+    st.cfg.emit.("watch.registered", w["owner"], w, nil)
+    {:noreply, schedule(%{st | w: w})}
   end
 
   @impl true

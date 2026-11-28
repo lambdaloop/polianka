@@ -91,6 +91,8 @@ defmodule PoliankaWeb.Actions do
   defdelegate retry_command(a1, a2 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate replay_actor(a1), to: PoliankaWeb.Actions.Admin
   defdelegate rename_topic(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate undo_rename_preview(a1, a2 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate undo_rename(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
 
   # Hub pages lane: pairing, workstations, presence.
   defdelegate decide_pair(a1, a2), to: PoliankaWeb.Actions.Hub

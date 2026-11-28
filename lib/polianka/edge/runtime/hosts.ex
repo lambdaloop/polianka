@@ -21,6 +21,13 @@ defmodule Polianka.Edge.Runtime.Hosts do
     if Process.whereis(n), do: n
   end
 
+  @doc "Pause (archive) or resume (unarchive) the topic's watch hub, off the runtime process."
+  def pause_watches(st, topic, on?, why) do
+    Polianka.Edge.Runtime.run(st, fn ->
+      if hub = watches(topic), do: Polianka.Watches.topic_pause(hub, on?, why)
+    end)
+  end
+
   defp lookup(key) do
     case Registry.lookup(Polianka.Registry, key) do
       [{pid, _}] -> pid

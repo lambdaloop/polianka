@@ -37,7 +37,9 @@ defmodule PoliankaWeb.ExtHttp.Ops do
                      "topic #{t["name"]} archived"
                    )
                ) do
-          {:ok, %{"topic" => tid, "archived" => true, "stopped" => cmds}}
+          # always sent: re-archiving an archived topic retries a pause the edge missed while offline
+          paused = watch_pause(tid, true, actor, via)
+          {:ok, %{"topic" => tid, "archived" => true, "stopped" => cmds, "watches_paused" => paused}}
         end
       end
     end
@@ -57,7 +59,7 @@ defmodule PoliankaWeb.ExtHttp.Ops do
                ),
              else: :ok
            ) do
-      {:ok, %{"topic" => tid, "archived" => false}}
+      {:ok, %{"topic" => tid, "archived" => false, "watches_resumed" => watch_pause(tid, false, actor, via)}}
     end
   end
 
@@ -99,6 +101,20 @@ defmodule PoliankaWeb.ExtHttp.Ops do
       {:ok, %{"id" => id}} -> [id]
       _ -> []
     end
+  end
+
+  # the edge pauses (on? true) or resumes (false) the topic's armed watches and their held wakes; false when the edge
+  # is offline, and the pause is then retried by archiving the topic again
+  defp watch_pause(tid, on?, actor, via) do
+    c = %{
+      "op" => "topic_watches",
+      "args" => %{"topic" => tid, "paused" => on?, "why" => "topic_archived"},
+      "node" => nil,
+      "actor" => actor,
+      "via" => via
+    }
+
+    match?({:ok, _}, safe(fn -> Topic.command(tid, c, @t) end))
   end
 
   defp append(tid, node, type, payload, takeaway) do

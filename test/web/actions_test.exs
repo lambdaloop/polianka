@@ -411,5 +411,20 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ")
       assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic")
     end
+
+    test "undo_rename walks back each rename and refuses a plan that moved on", c do
+      assert {:ok, %{"from" => orig}} = Actions.rename_topic(c.topic, "Undo A")
+      assert {:ok, %{"plan" => %{"to" => ^orig}, "hash" => h1}} = Actions.undo_rename_preview(c.topic)
+
+      assert {:ok, _} = Actions.rename_topic(c.topic, "Undo B")
+      assert {:error, :plan_changed} = Actions.undo_rename(c.topic, h1)
+
+      assert {:ok, %{"plan" => %{"to" => "undo-a"}, "hash" => h2}} = Actions.undo_rename_preview(c.topic)
+      assert {:ok, %{"name" => "undo-a"}} = Actions.undo_rename(c.topic, h2)
+
+      assert {:ok, %{"plan" => %{"to" => ^orig}, "hash" => h3}} = Actions.undo_rename_preview(c.topic)
+      assert {:ok, %{"name" => ^orig}} = Actions.undo_rename(c.topic, h3)
+      assert {:error, :nothing_to_undo} = Actions.undo_rename_preview(c.topic)
+    end
   end
 end
