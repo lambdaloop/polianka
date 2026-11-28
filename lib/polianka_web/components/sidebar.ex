@@ -512,13 +512,15 @@ defmodule PoliankaWeb.Sidebar do
   # One small picture per topic, in the list's order (it wraps to a second line when it must).
   # Tap: the list scrolls to that topic and opens it. Orange pip: a session of that topic needs you.
   # The outline of the topic you are in is drawn by the page script from the selected row.
+  # Each picture is a link to the topic's own page, so a tap still does something on a page whose
+  # script predates the strip (the script turns the tap into the jump instead).
   defp topic_strip(assigns) do
     ~H"""
     <div class="sb-strip" id="side-strip" role="group" aria-label="Jump to a topic">
-      <button :for={t <- @tree} type="button" class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} title={strip_title(t)} aria-label={strip_title(t)}>
+      <a :for={t <- @tree} href={t.alt || t.href} class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} title={strip_title(t)} aria-label={strip_title(t)}>
         <img :if={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} src={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} alt="" width="20" height="20" />
         <span :if={strip_need(t) > 0} class="pip" aria-hidden="true"></span>
-      </button>
+      </a>
     </div>
     """
   end

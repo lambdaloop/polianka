@@ -206,6 +206,7 @@ defmodule PoliankaWeb.SidebarNewTest do
     test "the topic you are in is outlined and Alt+Up / Alt+Down step through topics" do
       html = render_component(&Sidebar.side/1, side: [topic([])], cur_topic: "t1")
       assert html =~ ~r/class="sj on"/
+      assert html =~ ~r/<a href="\/t\/[^"]+" class="sj/
       js = PoliankaWeb.Layouts.shell_js()
       assert js =~ "stepTopic" and js =~ "ArrowDown" and js =~ "jumpTopic"
     end

@@ -77,6 +77,7 @@ defmodule PoliankaWeb.Layouts do
     ['need','star','jobs','old','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
     t.querySelectorAll('.pill[data-filter]').forEach(function(p){var on=p.dataset.filter===fl;p.classList.toggle('on',on);p.setAttribute('aria-pressed',on?'true':'false')});
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
+    t.querySelectorAll('.sb-topic').forEach(function(n){n.classList.toggle('jump-hit',n.dataset.key===hitK&&Date.now()-hitT<1600)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
       n.querySelectorAll('.sb-done:not(.is-star)').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
       var b=n.querySelector('[data-done-toggle]');if(b)b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')});
@@ -84,9 +85,10 @@ defmodule PoliankaWeb.Layouts do
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}
     var st=document.getElementById('side-strip'),ct=t.querySelector('.sb-topic.sel-path');if(st)st.querySelectorAll('.sj').forEach(function(j){j.classList.toggle('on',!!ct&&j.dataset.jt===ct.dataset.key)})}
   // the picture strip: scroll the list to a topic and open it (a filter that hides it goes back to All)
+  var hitK=null,hitT=0; // the topic a strip tap just jumped to: re-marked by every list patch for a moment
   function topicNode(k){var r=null;document.querySelectorAll('#side-tree .sb-topic').forEach(function(n){if(n.dataset.key===k)r=n});return r}
   function jumpTopic(k){var t=document.getElementById('side-tree'),n=topicNode(k);if(!t||!n)return;var c=J(KC,[]),i=c.indexOf(k);if(i>=0){c.splice(i,1);S(KC,c)}
-    if(J(KP,'')&&!n.offsetHeight)S(KP,'');applySide();var pin=t.querySelector('.sb-pin'),box=t.getBoundingClientRect();t.scrollTop+=n.getBoundingClientRect().top-box.top-(pin?pin.offsetHeight:0)-4}
+    if(J(KP,'')&&!n.offsetHeight)S(KP,'');hitK=k;hitT=Date.now();applySide();setTimeout(applySide,1650);var pin=t.querySelector('.sb-pin'),box=t.getBoundingClientRect();t.scrollTop+=n.getBoundingClientRect().top-box.top-(pin?pin.offsetHeight:0)-4}
   function stepTopic(dir){var t=document.getElementById('side-tree');if(!t)return;var ns=Array.prototype.filter.call(t.querySelectorAll('.sb-topic'),function(n){return n.offsetHeight>0});if(!ns.length)return;
     var pin=t.querySelector('.sb-pin'),top=t.getBoundingClientRect().top+(pin?pin.offsetHeight:0),cur=-1;ns.forEach(function(n,i){if(n.getBoundingClientRect().top<=top+8)cur=i});
     var k=dir>0?cur+1:(cur>=0&&ns[cur].getBoundingClientRect().top<top-8?cur:cur-1);k=Math.max(0,Math.min(ns.length-1,k));jumpTopic(ns[k].dataset.key)}
@@ -108,7 +110,7 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
     if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
     if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
-    if(el=x.closest('#side-strip .sj')){jumpTopic(el.dataset.jt);return}
+    if(el=x.closest('#side-strip .sj')){e.preventDefault();jumpTopic(el.dataset.jt);return}
     if(el=x.closest('.pill[data-filter]')){var fv=el.dataset.filter;S(KP,J(KP,'')===fv?'':fv);applySide();return}
     if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}
     if(el=x.closest('#side-pick .pk-tab')){var pk=document.getElementById('side-pick');pk.querySelectorAll('.pk-tab').forEach(function(b){b.classList.toggle('on',b===el)});pk.querySelectorAll('.pk-grid').forEach(function(g){g.hidden=g.dataset.set!==el.dataset.set;if(!g.hidden)fillPick(g)});return}

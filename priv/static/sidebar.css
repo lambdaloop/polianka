@@ -10,6 +10,7 @@
 .sb-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px 2px}
 .sb-strip .sj{position:relative;width:26px;height:26px;padding:0;border:1px solid transparent;border-radius:6px;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .sb-strip .sj img{width:20px;height:20px;image-rendering:pixelated;image-rendering:crisp-edges;object-fit:contain}
+.sb-strip .sj{text-decoration:none;color:inherit}
 .sb-strip .sj:hover{background:var(--surface-2,#3c2a30)}
 .sb-strip .sj.on{border-color:var(--link,#4a9eff);background:var(--surface-2,#3c2a30)}
 .sb-strip .sj .pip{position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:var(--sd-orange);border:1.5px solid var(--side-bg,#2a1019)}
@@ -124,3 +125,6 @@
 .sj-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);text-decoration:none}
 .sj-c{flex:none;font-size:11px;font-weight:600;color:var(--sd-quiet)}
 .sj-none{margin:4px;color:var(--sd-quiet)}
+
+/* the topic the strip just jumped to: marked for a moment, so a jump that needs no scrolling still shows */
+#side .sb-topic.jump-hit>.sb-row.topic{outline:2px solid var(--link,#4a9eff);outline-offset:-2px;border-radius:6px}
