@@ -641,6 +641,10 @@ defmodule Polianka.EdgeLink.Client do
 
   defp accept_cmd(st, id, f) do
     case EdgeStore.applied_get(st.db, id) do
+      # an unreadable store cannot say whether the command ran: do not apply it, answer failed (nothing is written)
+      {:error, e} ->
+        cmd_result(st, id, %{"status" => "failed", "result" => "edge store read failed: #{inspect(e)}"})
+
       # applied before a crash or not at all: never re-apply, report unknown (review S6)
       %{"status" => "started"} ->
         cmd_result(st, id, %{"status" => "unknown", "dup" => true})
