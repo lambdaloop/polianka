@@ -304,6 +304,8 @@ defmodule PoliankaWeb.SessionLive.Md do
 
   @doc false
   def inline(text) do
+    # the control characters below stand for stashed code, anchors and underscores: text may not carry them
+    text = String.replace(text, ["\u0000", "\u0001", "\u0002"], "")
     # code spans first: pull them out so nothing inside is interpreted
     {text, codes} =
       Regex.split(~r/(`+)(.+?)\1/s, text, include_captures: true)

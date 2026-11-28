@@ -24,4 +24,18 @@ defmodule PoliankaWeb.MdLinkBoldTest do
     assert h =~ "<em>x</em>"
     assert balanced?(h)
   end
+
+  test "control characters in the text cannot forge stash markers" do
+    h = html("a `code` \u0000 b \u0002 c \u0001 [x](http://h:1/)")
+    assert h =~ "<code>code</code>"
+    refute h =~ <<0>>
+    refute h =~ <<2>>
+    assert balanced?(h)
+  end
+
+  test "a pin script escapes the node id" do
+    js = PoliankaWeb.SessionLive.Model.pin_script("x\"</script>") |> Phoenix.HTML.safe_to_string()
+    assert length(String.split(js, "</script>")) == 2
+    assert js =~ "<\\/script>"
+  end
 end
