@@ -26,6 +26,9 @@ defmodule PoliankaWeb.Pics do
     "pixel-wildlife" => "Wildlife"
   }
 
+  # The set list below is read at compile time: recompile when a set folder gains or loses a picture.
+  for set <- Map.keys(@labels), do: @external_resource(Path.join(@dir, set))
+
   @sets (for {set, label} <- @labels, File.dir?(Path.join(@dir, set)) do
            names =
              Path.join(@dir, set)
