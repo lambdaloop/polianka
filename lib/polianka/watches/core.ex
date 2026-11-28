@@ -516,15 +516,7 @@ defmodule Polianka.Watches.Core do
     started = parse_iso(w["created_at"]) || now
     v3? = spec["v"] == 3
 
-    norm =
-      try do
-        {:ok,
-         normalize(Map.merge(%{"name" => w["name"], "owner" => w["owner"]}, spec),
-           min_every: Keyword.get(opts, :min_every, 15)
-         )}
-      rescue
-        e in ArgumentError -> {:error, e.message}
-      end
+    norm = carry_norm(w, spec, opts)
 
     cond do
       not is_binary(w["owner"]) or w["owner"] == "" ->
@@ -549,6 +541,13 @@ defmodule Polianka.Watches.Core do
     end
   end
 
+  defp carry_norm(w, spec, opts) do
+    base = Map.merge(%{"name" => w["name"], "owner" => w["owner"]}, spec)
+    {:ok, normalize(base, min_every: Keyword.get(opts, :min_every, 15))}
+  rescue
+    e in ArgumentError -> {:error, e.message}
+  end
+
   @doc "The live state a checkpoint keeps, stamped with its time `at` (ms)."
   def checkpoint(w, now) do
     w |> Map.take(["checks", "progress", "log", "alerts", "idle_next_at", "paused_s"]) |> Map.put("at", now)
@@ -567,22 +566,23 @@ defmodule Polianka.Watches.Core do
         Map.take(c["checks"] || %{}, ["count", "last_at", "last_exit", "last_ms", "backoff_s", "last_excerpt"])
       )
 
-    log = Map.merge(w["log"], Map.take(c["log"] || %{}, ["size"]))
-
-    log =
-      case parse_iso((c["log"] || %{})["grew_at"]) do
-        g when is_integer(g) -> Map.put(log, "grew_at", iso(g + down))
-        _ -> log
-      end
-
     w
     |> Map.put("checks", checks)
     |> Map.put("progress", Map.merge(w["progress"], c["progress"] || %{}))
-    |> Map.put("log", log)
+    |> Map.put("log", resume_log(w["log"], c["log"] || %{}, down))
     |> Map.put("alerts", Map.merge(w["alerts"], c["alerts"] || %{}))
     |> Map.put("idle_next_at", shift.(c["idle_next_at"]) || w["idle_next_at"])
     |> Map.put("paused_s", (c["paused_s"] || 0) + div(down, 1000))
     |> Map.merge(Map.take(c, ["paused_by", "paused_at"]))
+  end
+
+  defp resume_log(log, saved, down) do
+    log = Map.merge(log, Map.take(saved, ["size"]))
+
+    case parse_iso(saved["grew_at"]) do
+      g when is_integer(g) -> Map.put(log, "grew_at", iso(g + down))
+      _ -> log
+    end
   end
 
   @doc "Held wakes of a pre-queue projection row (Watches.Restore): the `held` list (JSON text from SQLite or a term), else a list `held_wakes` of an older row."

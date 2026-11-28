@@ -2,6 +2,7 @@ defmodule Polianka.WatchesTest do
   use ExUnit.Case, async: true
   alias Polianka.Watches
   alias Polianka.Watches.Core
+  alias Polianka.Watches.Digest
 
   defp r(out, exit \\ 0), do: %{exit: exit, stdout: out, stderr: "", ms: 1, error: false}
 
@@ -29,8 +30,8 @@ defmodule Polianka.WatchesTest do
 
       # an already stored bad spec no longer crashes the digest
       w = %{"spec" => %{"digest" => %{"log_counters" => %{"a" => "(", "b" => "x"}, "tail_lines" => "9"}}}
-      assert Polianka.Watches.Digest.log_part(w, "l1\nx\nl3") =~ "l1"
-      assert Polianka.Watches.Digest.log_counts(w, "x\nx") == "b=2"
+      assert Digest.log_part(w, "l1\nx\nl3") =~ "l1"
+      assert Digest.log_counts(w, "x\nx") == "b=2"
     end
 
     test "normalize validates and fills" do

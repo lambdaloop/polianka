@@ -2,6 +2,7 @@ defmodule PoliankaWeb.Read.Reports do
   @moduledoc """
   Report, results, ledger, watches and check reads behind `PoliankaWeb.Read`.
   """
+  alias Polianka.Core.Indexes
   alias PoliankaWeb.Read
   alias PoliankaWeb.Read.{Nodes, Topics}
 
@@ -316,10 +317,10 @@ defmodule PoliankaWeb.Read.Reports do
       opts[:topic] != nil ->
         [opts[:topic]]
 
-      owner = Polianka.Core.Indexes.id_topic("results", rid) ->
+      owner = Indexes.id_topic("results", rid) ->
         [owner]
 
-      Polianka.Core.Indexes.ready?() ->
+      Indexes.ready?() ->
         []
 
       true ->

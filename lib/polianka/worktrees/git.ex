@@ -63,6 +63,19 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
+  @doc "main, master, then the branch HEAD points at (\"main\" when none exists yet)."
+  def default_branch(repo) do
+    Enum.find(["main", "master"], &match?({:ok, _}, rev(repo, "refs/heads/" <> &1, timeout: 10_000))) ||
+      head_branch(repo) || "main"
+  end
+
+  defp head_branch(repo) do
+    case run(repo, ["symbolic-ref", "-q", "--short", "HEAD"], timeout: 10_000) do
+      {:ok, out} when out != "" -> String.trim(out)
+      _ -> nil
+    end
+  end
+
   @doc """
   The owner line of a tree: `polianka-owner` in its admin folder (`<repo>/.git/worktrees/<name>`), naming the
   session that made it and its topic. Written at create; it goes away with the tree.
