@@ -7,7 +7,7 @@ defmodule PoliankaWeb.FindingsLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  alias PoliankaWeb.Attention.{Findings, Groups, Nav, Needs}
+  alias PoliankaWeb.Attention.{Findings, Groups, Needs}
   alias PoliankaWeb.Read.Marks
 
   @impl true
@@ -78,9 +78,8 @@ defmodule PoliankaWeb.FindingsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:findings}>
       <div class="attn" id="attn-findings">
-        <Nav.bar active={:findings} needs={@count} />
         <form class="attn-pick" id="pick-form" phx-change="topic">
           <select name="topic" id="topic-pick" aria-label="Topic">
             <optgroup :for={{label, ts} <- @groups} label={label}>

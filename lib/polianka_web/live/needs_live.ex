@@ -7,11 +7,14 @@ defmodule PoliankaWeb.NeedsLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
-  alias PoliankaWeb.Attention.{Needs, Nav}
+  alias PoliankaWeb.Attention.Needs
   alias PoliankaWeb.InboxLive
+
+  @refresh_ms 30_000
 
   @impl true
   def mount(_p, _s, socket) do
+    if connected?(socket), do: Process.send_after(self(), :tick, @refresh_ms)
     {:ok, socket |> assign(page_title: "Needs you", i: 0, open: false, msg: nil) |> load()}
   end
 
@@ -19,12 +22,19 @@ defmodule PoliankaWeb.NeedsLive do
     case Needs.load() do
       {:ok, m} ->
         Needs.put_count(m)
-        i = min(socket.assigns.i, max(length(m.decide) - 1, 0))
+        i = stay(socket.assigns, m.decide)
         assign(socket, decide: m.decide, approve: m.approve, other: m.other, error: nil, i: i)
 
       {:error, why} ->
         assign(socket, decide: [], approve: [], other: 0, error: why)
     end
+  end
+
+  # keep showing the same decision when the list changes under it, else the next one at the same place
+  defp stay(a, decide) do
+    prev = a |> Map.get(:decide, []) |> Enum.at(a.i)
+    same = prev && Enum.find_index(decide, &(&1["ask"]["id"] == prev["ask"]["id"]))
+    same || min(a.i, max(length(decide) - 1, 0))
   end
 
   @impl true
@@ -46,6 +56,11 @@ defmodule PoliankaWeb.NeedsLive do
   end
 
   @impl true
+  def handle_info(:tick, socket) do
+    Process.send_after(self(), :tick, @refresh_ms)
+    {:noreply, load(socket)}
+  end
+
   def handle_info(_, socket), do: {:noreply, socket}
 
   defp approve(socket, aids) do
@@ -65,9 +80,8 @@ defmodule PoliankaWeb.NeedsLive do
     assigns = assign(assigns, :cur, current(assigns.decide, assigns.i))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:needs} needs={length(@decide) + length(@approve)}>
       <div class="attn" id="attn-needs">
-        <Nav.bar active={:needs} needs={length(@decide) + length(@approve)} />
         <p :if={@error} class="banner small" id="load-error">{@error}</p>
         <p :if={@msg} class="attn-msg" id="flash-msg">{@msg}</p>
         <.decision :if={@cur} cur={@cur} i={@i} n={length(@decide)} />

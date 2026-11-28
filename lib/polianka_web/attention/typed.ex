@@ -52,7 +52,7 @@ defmodule PoliankaWeb.Attention.Typed do
     text = to_string(get_in(e, ["body", "text"]) || e["text"] || "")
     body = strip(text)
 
-    if String.starts_with?(text, "[polianka") or body == "" do
+    if machine?(text) or body == "" do
       nil
     else
       %{text: clip(body), at: unix(e["ts"])}
@@ -60,6 +60,12 @@ defmodule PoliankaWeb.Attention.Typed do
   end
 
   def typed(_), do: nil
+
+  # hub and harness messages: `[polianka …]`, `<system-reminder>`, optionally behind a `[2026-11-28T03:59:53Z]` stamp
+  defp machine?(text) do
+    t = text |> String.trim_leading() |> String.replace(~r/\A\[\d{4}-\d\d-\d\d[T ][^\]]*\]\s*/u, "")
+    String.starts_with?(t, "[polianka") or String.starts_with?(t, "<system-reminder")
+  end
 
   @doc "Drop the leading `[Lili · …]` header line."
   def strip(text) do

@@ -141,7 +141,6 @@ defmodule PoliankaWeb.HomeLive do
     ~H"""
     <Layouts.app side={@side} mainclass="home-main">
       <div id="home-main" class="home">
-        <PoliankaWeb.Attention.Nav.bar active={:sessions} needs={PoliankaWeb.Attention.Needs.count()} />
         <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
         <.title needs={@needs} running={@running} />
         <.needs :if={@needs != []} needs={@needs} />

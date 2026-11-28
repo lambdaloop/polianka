@@ -6,13 +6,17 @@
 .attn .mut{color:var(--muted,#a79ca1)}
 
 /* tab row: one line at every width */
-.attn-tabs{display:flex;flex-wrap:nowrap;gap:4px;position:sticky;top:0;z-index:5;margin:0 0 12px;padding:8px 0;background:var(--bg,#190a0f);overflow:hidden}
+/* the tab row sits at the very top of every page: one sticky stack of the tabs and (phone) the menu bar */
+:root{--nav-h:42px;--top-h:42px}
+.topstack{position:sticky;top:0;z-index:20;background:var(--bg,#190a0f)}
+.topstack .mtop{position:static}
+.attn-tabs{display:flex;flex-wrap:nowrap;gap:4px;box-sizing:border-box;height:var(--nav-h);align-items:center;margin:0;padding:0 var(--s6,24px);background:var(--bg,#190a0f);border-bottom:1px solid var(--line-2,#3c2a30);overflow:hidden}
 .attn-tabs a{flex:0 1 auto;min-width:0;padding:5px 10px;border-radius:var(--r-pill,999px);color:var(--muted,#a79ca1);font-size:13.5px;line-height:18px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .attn-tabs a:hover{color:var(--fg)}
 .attn-tabs a.on{background:var(--surface-2,#3c2a30);color:#fff}
 .attn-tabs i{margin-left:5px;font-style:normal;font-weight:700;color:var(--at-orange)}
-@media (max-width:480px){.attn-tabs{gap:1px}.attn-tabs a{padding:5px 7px;font-size:12.5px}.attn-tabs i{margin-left:3px}}
-.home .attn-tabs{margin-bottom:6px}
+@media (max-width:860px){:root{--top-h:90px}.attn-tabs{padding:0 var(--s3,12px)}.topstack .mtop{height:48px}}
+@media (max-width:480px){.attn-tabs{gap:1px;padding:0 6px}.attn-tabs a{padding:5px 7px;font-size:12.5px}.attn-tabs i{margin-left:3px}}
 
 .attn-h{margin:6px 0 10px;font-size:20px;font-weight:700;color:var(--fg)}
 .attn-empty,.attn-msg{margin:18px 0;color:var(--muted,#a79ca1)}
@@ -133,3 +137,4 @@
 .at-bar u{display:block;height:12px;border-radius:2px;background:#4a7fc8;text-decoration:none}
 .at-bar .mut{text-align:right;white-space:nowrap}
 @media (max-width:480px){.at-hm{grid-template-columns:52px repeat(24,minmax(0,1fr))}.at-bar{grid-template-columns:minmax(0,96px) minmax(0,1fr) 58px}}
+@media print{.topstack{display:none!important}}
