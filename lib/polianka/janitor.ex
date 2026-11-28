@@ -56,11 +56,17 @@ defmodule Polianka.Janitor do
   end
 
   defp old_releases(root, keep) do
-    entries(Path.join(root, "releases"))
+    dir = Path.join(root, "releases")
+    all = entries(dir)
+    # the release `current` runs and the one `current.prev` rolls back to stay, however old
+    pinned = for {p, _} <- all, symlink?(p), t <- [link_target(p)], t, do: t
+
+    all
     |> Enum.reject(fn {p, _} -> Path.basename(p) == "current" or symlink?(p) end)
     |> Enum.sort_by(&elem(&1, 1), :desc)
     |> Enum.drop(keep)
     |> Enum.map(&elem(&1, 0))
+    |> Enum.reject(&(Path.expand(&1) in pinned))
   end
 
   defp orphan_builds(root, wt) do
@@ -82,6 +88,14 @@ defmodule Polianka.Janitor do
   end
 
   defp subdirs(dir), do: for({p, _} <- entries(dir), File.dir?(p) and not symlink?(p), do: p)
+
+  defp link_target(p) do
+    case File.read_link(p) do
+      {:ok, t} -> Path.expand(t, Path.dirname(p))
+      _ -> nil
+    end
+  end
+
   defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
   defp inside?(p, root), do: String.starts_with?(Path.expand(p), Path.expand(root) <> "/")
 
