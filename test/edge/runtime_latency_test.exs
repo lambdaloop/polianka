@@ -259,6 +259,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
           extra
         )
       )
+
     Polianka.TestLease.hold(name, ["t1"])
 
     pid

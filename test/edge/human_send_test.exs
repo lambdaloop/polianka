@@ -70,6 +70,7 @@ defmodule Polianka.Edge.HumanSendTest do
         stop: fn _ -> :ok end,
         session: FakeSession
       )
+
     Polianka.TestLease.hold(rt, ["t1"])
 
     {:ok, pid} =

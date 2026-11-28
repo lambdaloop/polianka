@@ -90,6 +90,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
           end,
           stop: fn _ -> :ok end
         )
+
       Polianka.TestLease.hold(name, ["t1"])
 
       Runtime.handle(rt, %{
@@ -142,6 +143,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
             end
           ] ++ extra
         )
+
       Polianka.TestLease.hold(name, ["t1"])
 
       Runtime.handle(rt, %{
@@ -319,6 +321,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
           end,
           stop: fn _ -> :ok end
         )
+
       Polianka.TestLease.hold(name, ["t1"])
 
       Runtime.handle(rt, %{

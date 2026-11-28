@@ -45,6 +45,7 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
         stop: fn _ -> :ok end,
         session: FlakySession
       )
+
     Polianka.TestLease.hold(rt, ["t1"])
 
     Runtime.handle(rt, %{
@@ -113,6 +114,7 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
         stop: fn _ -> :ok end,
         session: DeadSession
       )
+
     Polianka.TestLease.hold(rt, ["t1"])
 
     Runtime.handle(rt, %{
@@ -196,6 +198,7 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
         stop: fn _ -> :ok end,
         session: StuckSession
       )
+
     Polianka.TestLease.hold(rt, ["t1"])
 
     Runtime.handle(rt, %{

@@ -2501,7 +2501,8 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:stop, "w2"}
       refute_received {:reap, ^run2}
       # reopening the manager brings the child back on a fresh daemon, one after another
-      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
+      # reopen attaches the topic first, as the jcode CLI does
+      Polianka.TestLease.hold(rt, ["t1"])
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 15_000
       assert_receive {:start, _}, 15_000
@@ -2556,7 +2557,8 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
 
       :persistent_term.put({FakeSession, :status, "w1"}, :idle)
-      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
+      # reopen attaches the topic first, as the jcode CLI does
+      Polianka.TestLease.hold(rt, ["t1"])
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 15_000
       assert_receive {:start, _}, 15_000
@@ -2636,7 +2638,8 @@ defmodule Polianka.Edge.RuntimeTest do
       for _ <- 1..2, do: assert_receive({:start, _})
       Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1"})
       assert_receive {:stop, "m1"}, 15_000
-      Polianka.TestLease.hold(rt, ["t1"])  # reopen attaches the topic first, as the jcode CLI does
+      # reopen attaches the topic first, as the jcode CLI does
+      Polianka.TestLease.hold(rt, ["t1"])
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       # the close is cancelled: w1 is never paused (its old build still queues it for a topic restart, turn first)
       refute_receive {:stop, "w1"}, 300
@@ -4127,6 +4130,7 @@ defmodule Polianka.Edge.RuntimeTest do
           hosts: false,
           boot_opts: [every_ms: 1, batch: 12]
         )
+
       for _ <- 1..12, do: assert_receive({:start, _}, 10_000)
       for n <- 1..6, do: assert(is_pid(TopicEdge.whereis(rt, "bt#{n}")))
       assert map_size(Runtime.sessions(rt)) == 12

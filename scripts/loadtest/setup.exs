@@ -49,7 +49,8 @@ result =
     end
   end
 
-opts = Plug.Session.init(store: :cookie, key: "_polianka_elixir", signing_salt: "pe-sess", same_site: "Lax", max_age: 3600)
+opts =
+  Plug.Session.init(store: :cookie, key: "_polianka_elixir", signing_salt: "pe-sess", same_site: "Lax", max_age: 3600)
 
 conn =
   Plug.Test.conn(:get, "/")
