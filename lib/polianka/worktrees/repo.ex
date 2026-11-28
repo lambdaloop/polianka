@@ -119,26 +119,13 @@ defmodule Polianka.Worktrees.Repo do
         {:noreply, st}
 
       e ->
-        # a repo without its main branch (empty, renamed, or git too slow right now) is not a crash: stopping
-        # normally is not restarted, so a retry loop cannot exhaust the Repos supervisor and take every pool
-        # down; the next `ensure_repo` boots a fresh pool
+        # not a crash: a normal stop is not restarted, so a retry loop cannot exhaust the Repos supervisor
         Logger.warning("worktrees: no main branch #{main} in #{st.repo}, pool not started: #{inspect(e)}")
         {:stop, :normal, st}
     end
   end
 
-  # main, master, then the branch HEAD points at
-  defp detect_main(repo) do
-    Enum.find(["main", "master"], &match?({:ok, _}, Git.rev(repo, "refs/heads/" <> &1, timeout: 10_000))) ||
-      head_branch(repo) || "main"
-  end
-
-  defp head_branch(repo) do
-    case Git.run(repo, ["symbolic-ref", "-q", "--short", "HEAD"], timeout: 10_000) do
-      {:ok, out} when out != "" -> String.trim(out)
-      _ -> nil
-    end
-  end
+  defp detect_main(repo), do: Git.default_branch(repo)
 
   # ---------------------------------------------------------------- calls
 

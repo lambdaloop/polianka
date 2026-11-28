@@ -11,7 +11,6 @@ defmodule Polianka.Edge.Runtime.Launch do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Access.Bounds
-  alias Polianka.Persist.Raw
   alias Polianka.Root.PromptsRt
   alias Polianka.Sandbox.Session
   alias Polianka.Worktrees.Git
@@ -130,56 +129,12 @@ defmodule Polianka.Edge.Runtime.Launch do
     end
   end
 
-  # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
-  # written once (a relaunch keeps a card Lili may have edited)
   @doc false
-  def write_task_md(s, cwd, ledger \\ nil, repo \\ nil) do
-    with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
-         folder = session_folder?(s, repo),
-         path = if(folder, do: Path.join(cwd, "task.md"), else: task_md_path(s, cwd)),
-         false <- Fs.exists?(path) do
-      tree = tree_session?(s, repo)
-      branch = if tree, do: "polianka/wt/#{s["topic"]}/#{Path.basename(cwd)}"
-      Fs.mkdir_p!(Path.dirname(path))
-
-      Raw.write!(
-        :env,
-        path,
-        Prompts.task_md(s["name"], s["spawn"],
-          role: s["role"],
-          cwd: cwd,
-          branch: branch,
-          repo: repo,
-          scratch: if(folder, do: "."),
-          ledger: ledger
-        )
-      )
-    end
-
-    :ok
-  rescue
-    e ->
-      Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}")
-      :ok
-  end
-
-  # TS children.ts spawn: the task-relevant ledger slice goes in task.md ("" / nil: none)
+  defdelegate write_task_md(s, cwd, ledger \\ nil, repo \\ nil), to: Polianka.Edge.Runtime.TaskCard
   @doc false
-  def ledger_slice(root, kids, s) when is_pid(root) and is_map(s) do
-    with %{} = view <- Polianka.Root.Server.root_view(root, kids),
-         t when t != "" <- PromptsRt.slice_for(view, s["id"], get_in(s, ["spawn", "task"])) do
-      t
-    else
-      _ -> nil
-    end
-  catch
-    _, _ -> nil
-  end
-
-  def ledger_slice(_, _, _), do: nil
-
+  defdelegate ledger_slice(root, kids, s), to: Polianka.Edge.Runtime.TaskCard
   @doc false
-  def task_md_path(s, cwd), do: Path.join([cwd, "dev/sessions", s["name"] || s["id"], "task.md"])
+  defdelegate task_md_path(s, cwd), to: Polianka.Edge.Runtime.TaskCard
 
   @doc false
   def started({:ok, pid}), do: {:ok, pid}

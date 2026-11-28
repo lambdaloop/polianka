@@ -238,10 +238,7 @@ defmodule Polianka.EdgeLink.Native do
         isolated(topic, sid, :protocol, fn -> put_protocol(store, store_name, topic, list) end)
         isolated(topic, sid, :transcript, fn -> put_transcript(store, store_name, topic, sid, list) end)
 
-        isolated(topic, sid, :compaction, fn ->
-          for %{"type" => "compaction"} = ev <- list,
-              do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
-        end)
+        isolated(topic, sid, :compaction, fn -> refresh_compactions(topic, sid, list) end)
 
       _ ->
         :ok
@@ -266,6 +263,11 @@ defmodule Polianka.EdgeLink.Native do
       [] -> :ok
       pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
     end
+  end
+
+  defp refresh_compactions(topic, sid, list) do
+    for %{"type" => "compaction"} = ev <- list,
+        do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
   end
 
   defp isolated(topic, sid, step, fun) do

@@ -2,6 +2,7 @@ defmodule Polianka.Broker.GrantArgsTest do
   # a standing publish or upload grant names the destination, not a way to run a command on the way there
   use ExUnit.Case, async: true
   alias Polianka.Broker
+  alias Polianka.Broker.Confine
 
   defp publish?(argv, cwd \\ "/nonexistent"),
     do: Broker.granted?([%{class: "publish", pattern: ""}], %{"class" => "publish", "argv" => argv, "cwd" => cwd})
@@ -68,7 +69,7 @@ defmodule Polianka.Broker.GrantArgsTest do
 
   test "a granted publish runs with hooks off and the hub's transport" do
     argv =
-      Polianka.Broker.Confine.bwrap_argv(%{
+      Confine.bwrap_argv(%{
         "class" => "publish",
         "cwd" => "/",
         "paths" => [],
@@ -79,7 +80,7 @@ defmodule Polianka.Broker.GrantArgsTest do
     assert "core.sshCommand=ssh" in argv
 
     other =
-      Polianka.Broker.Confine.bwrap_argv(%{
+      Confine.bwrap_argv(%{
         "class" => "upload",
         "cwd" => "/",
         "paths" => [],

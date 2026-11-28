@@ -13,6 +13,7 @@
   "lib/polianka/drill.ex" => [:eventlog],
   "lib/polianka/edge/effects/live.ex" => [:workfile],
   "lib/polianka/edge/runtime/launch.ex" => [:env],
+  "lib/polianka/edge/runtime/task_card.ex" => [:env],
   "lib/polianka/edge/runtime/launch_home.ex" => [:env],
   "lib/polianka/edge/runtime/models.ex" => [:marker],
   "lib/polianka/edge_store/edge_store.ex" => [:blob],
