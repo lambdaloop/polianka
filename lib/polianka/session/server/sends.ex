@@ -26,6 +26,10 @@ defmodule Polianka.Session.Server.Sends do
   def send_message(from, text, st, d) when st in [:connecting, :working, :waiting_ask],
     do: queue_send(from, text, st, d)
 
+  # E2: while jcode has not settled the steers of the last turn, a new message waits behind the queue
+  def send_message(from, text, :idle, d) when is_map_key(d, :steer_hold) and :erlang.map_get(:steer_hold, d) == true,
+    do: queue_send(from, text, :idle, d)
+
   def send_message(from, text, :idle, d) when :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
   def send_message(from, msg, :idle, d) when d.follow_ups != {[], []}, do: flush_send(from, msg, d)
   def send_message(from, msg, :idle, d), do: idle_send(from, msg, d)
@@ -177,6 +181,9 @@ defmodule Polianka.Session.Server.Sends do
     cond do
       n == 0 ->
         {:keep_state_and_data, [{:reply, from, {:ok, %{sent: false, count: 0, reason: "nothing queued"}}}]}
+
+      Delivery.steer_hold?(d) ->
+        {:keep_state_and_data, [{:reply, from, {:ok, %{sent: false, count: n, reason: "steers pending"}}}]}
 
       st == :idle ->
         {:next_state, ns, d2} = Delivery.kick_follow_up(d)

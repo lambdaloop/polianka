@@ -17,6 +17,7 @@ defmodule Polianka.Session.Server.Timers do
   def timeout(:resume_wait, :expire, _st, d), do: {:keep_state, Delivery.reply_waiters(d, {:ok, :starting})}
   def timeout(:errored_retry, :retry, st, d), do: errored_retry(st, d)
   def timeout(:foreign_stale, :check, st, d), do: foreign_stale(st, d)
+  def timeout(:steer_settle, :check, st, d), do: steer_settle(st, d)
   def timeout(:stall, _, st, d), do: stall(st, d)
   def timeout(:continue, seq, st, d), do: continue(seq, st, d)
 
@@ -51,6 +52,22 @@ defmodule Polianka.Session.Server.Timers do
   end
 
   defp foreign_stale(_st, _d), do: :keep_state_and_data
+
+  # E2: jcode answers a steer cancel at once, so this runs only when that answer never came (link lost, jcode stuck).
+  # The queue goes on; the listed steers stay until jcode settles them, so none is sent twice.
+  defp steer_settle(st, d) do
+    if Delivery.steer_hold?(d) do
+      n = length(Map.get(d, :steers, []))
+
+      Logger.warning(
+        "session #{d.id}: #{n} steer(s) not settled by jcode in #{Delivery.steer_settle_ms()} ms, sending the queue"
+      )
+
+      Delivery.resume_held(Map.put(d, :steer_hold, false), st)
+    else
+      :keep_state_and_data
+    end
+  end
 
   # No frame from jcode for the stall time (stall_ms/0) during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame

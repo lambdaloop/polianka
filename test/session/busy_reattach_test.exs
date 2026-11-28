@@ -76,6 +76,21 @@ defmodule Polianka.Session.BusyReattachTest do
 
   defp sends(h), do: for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
 
+  # jcode answers every cancel of a queued steer at once with soft_interrupts_cancelled, as the daemon does
+  defp answer_cancel(h, jsid) do
+    wait(fn -> Enum.any?(FakeHarness.frames(h), &match?(%{"req" => "cancel_soft_interrupts"}, &1)) end)
+
+    for %{"req" => "cancel_soft_interrupts", "client_ids" => cids} <- FakeHarness.frames(h) do
+      :ok =
+        FakeHarness.push(h, %{
+          "ev" => "soft_interrupts_cancelled",
+          "cancelled" => cids,
+          "not_queued" => [],
+          "session_id" => jsid
+        })
+    end
+  end
+
   test "a send while jcode runs a turn it started itself waits for that turn" do
     {id, h} = boot([])
     jsid = Server.info(id).jsid
@@ -151,6 +166,7 @@ defmodule Polianka.Session.BusyReattachTest do
     assert Server.info(id).status == :working
     :ok = FakeHarness.release(h)
     # first re-sent once jcode's own turn ends, second joins it as a steer (here demoted to a send)
+    answer_cancel(h, jsid)
     wait(fn -> Enum.map(sends(h), & &1["content"]) == ["first", "first", "second"] end)
     assert Server.info(id).status == :idle
   end

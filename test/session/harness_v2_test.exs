@@ -131,6 +131,84 @@ defmodule Polianka.Session.HarnessV2Test do
     assert Enum.count(sends(h), &(&1["content"] =~ "go left")) == 1
   end
 
+  test "a steer jcode injects just before the turn ends is not sent again as a follow-up", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> status(id) == :idle end)
+    # the steer stays listed until jcode answers: nothing is sent or queued behind it meanwhile
+    assert [{"st1", _}] = sdata(id).steers
+    assert sdata(id).steer_hold == true
+    assert :queue.is_empty(sdata(id).follow_ups)
+
+    send(
+      server_pid(id),
+      {:jcode, nil, frame(%{"ev" => "soft_interrupt_injected", "client_ids" => ["st1"], "session_id" => "fake-1"})}
+    )
+
+    wait(fn -> sdata(id).steers == [] end)
+    refute sdata(id).steer_hold == true
+    assert :queue.is_empty(sdata(id).follow_ups)
+    refute Enum.any?(sends(h), &(&1["content"] =~ "go left"))
+    assert length(reqs(h, "soft_interrupt")) == 1
+  end
+
+  test "a steer still queued at turn end holds new messages until jcode answers the cancel", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.send_message(id, "later", cmd_id: "st2", actor: "human")
+    assert [%{"text" => "later"}] = :queue.to_list(sdata(id).follow_ups)
+    refute Enum.any?(sends(h), &(&1["content"] =~ "later"))
+
+    send(
+      server_pid(id),
+      {:jcode, nil,
+       frame(%{
+         "ev" => "soft_interrupts_cancelled",
+         "cancelled" => ["st1"],
+         "not_queued" => [],
+         "session_id" => "fake-1"
+       })}
+    )
+
+    wait(fn -> Enum.any?(sends(h), &(&1["content"] =~ "go left")) end)
+    assert Enum.count(sends(h), &(&1["content"] =~ "go left")) == 1
+    assert [{_, %{"text" => "later"}}] = sdata(id).steers
+    refute Enum.any?(sends(h), &(&1["content"] =~ "later"))
+  end
+
+  test "when jcode never answers the steer cancel, the settle timer sends the queue and keeps the steer listed",
+       %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "st0", actor: "human")
+    wait(fn -> status(id) == :working end)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.steer(id, "go left", cmd_id: "st1", actor: "human")
+    wait(fn -> Enum.any?(sdata(id).steers, &(elem(&1, 0) == "st1")) end)
+
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "turn_done", "session_id" => "fake-1"})})
+    wait(fn -> status(id) == :idle end)
+    d = sdata(id)
+    assert d.steer_hold == true
+
+    assert {:next_state, :idle, d2} = Polianka.Session.Server.Timers.timeout(:steer_settle, :check, :idle, d)
+    refute d2.steer_hold == true
+    assert d2.steers == d.steers
+    assert :queue.is_empty(d2.follow_ups)
+  end
+
   test "a relaunched daemon holds no steers: the list is cleared, a reattach to the same daemon keeps it",
        %{id: id, h: h} = c do
     boot(c)
