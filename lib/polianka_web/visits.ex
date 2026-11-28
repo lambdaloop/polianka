@@ -64,15 +64,15 @@ defmodule PoliankaWeb.Visits do
       {nil, _} ->
         :ok
 
-      {v, true} ->
-        :ets.insert(@tab, {:last, v})
-        put_day(day_of(hd(v)), day(day_of(hd(v))) ++ [v])
-
-      {v, false} ->
+      {v, append?} ->
         :ets.insert(@tab, {:last, v})
         d = day_of(hd(v))
-        put_day(d, replace_last(day(d), last, v))
+
+        {list, stored?} = day(d)
+        put_day(d, if(append?, do: list ++ [v], else: replace_last(list, last, v)), stored?)
     end
+
+    :ok
   end
 
   defp replace_last(list, last, v) do
@@ -99,8 +99,9 @@ defmodule PoliankaWeb.Visits do
     visits
     |> Enum.group_by(fn [s | _] -> day_of(s) end)
     |> Enum.each(fn {d, list} ->
-      kept = Enum.reject(day(d), fn [s | _] -> s < before end)
-      put_day(d, Enum.sort_by(list ++ kept, &hd/1))
+      {stored, stored?} = day(d)
+      kept = Enum.reject(stored, fn [s | _] -> s < before end)
+      put_day(d, Enum.sort_by(list ++ kept, &hd/1), stored?)
     end)
 
     :ok
@@ -138,9 +139,14 @@ defmodule PoliankaWeb.Visits do
   # every stored day merged with the days touched in this process (the newer copy wins)
   defp days do
     tab()
-    base = stored()
-    mine = for {{:day, d}, l} <- :ets.tab2list(@tab), do: {d, l}
-    Map.merge(Map.new(base), Map.new(mine)) |> Enum.to_list()
+    base = with :unavailable <- stored(), do: []
+    base = Map.new(base)
+
+    mine =
+      for {{:day, d}, l} <- :ets.tab2list(@tab),
+          do: {d, if(:ets.member(@tab, {:partial, d}), do: merge_partial(Map.get(base, d, []), l), else: l)}
+
+    Map.merge(base, Map.new(mine)) |> Enum.to_list()
   end
 
   defp stored do
@@ -150,17 +156,26 @@ defmodule PoliankaWeb.Visits do
       [{_, at, v}] when now - at < @cache_ms ->
         v
 
-      _ ->
-        v = query()
-        :ets.insert(@tab, {:stored, now, v})
-        v
+      other ->
+        case query() do
+          {:ok, v} ->
+            :ets.insert(@tab, {:stored, now, v})
+            v
+
+          # a failed read is not cached: the last good copy (else nothing) is served and the next call retries
+          :error ->
+            case other do
+              [{_, _, v}] -> v
+              _ -> :unavailable
+            end
+        end
     end
   end
 
   defp query do
     case PoliankaWeb.Read.q("SELECT k, v FROM meta WHERE k LIKE 'visits:%'", [], 5_000) do
-      {:ok, rows} -> for [k, v] <- rows, l = decode(v), do: {String.replace_prefix(k, @prefix, ""), l}
-      _ -> []
+      {:ok, rows} -> {:ok, for([k, v] <- rows, l = decode(v), do: {String.replace_prefix(k, @prefix, ""), l})}
+      _ -> :error
     end
   end
 
@@ -171,16 +186,36 @@ defmodule PoliankaWeb.Visits do
     end
   end
 
+  # `{visits of the day, stored?}`. When the stored days cannot be read (a failed query), the day
+  # is kept in memory only and marked partial, so history is never replaced by this process's visits;
+  # once the store answers again the stored day and the partial one are merged and written.
   defp day(d) do
-    case :ets.lookup(@tab, {:day, d}) do
-      [{_, l}] -> l
-      _ -> Map.get(Map.new(stored()), d, [])
+    mine =
+      case :ets.lookup(@tab, {:day, d}),
+        do: (
+          [{_, l}] -> l
+          _ -> nil
+        )
+
+    cond do
+      mine != nil and not :ets.member(@tab, {:partial, d}) -> {mine, true}
+      stored() == :unavailable -> {mine || [], false}
+      true -> {merge_partial(Map.get(Map.new(stored()), d, []), mine || []), true}
     end
   end
 
-  defp put_day(d, list) do
+  @doc false
+  def merge_partial(stored, partial), do: (stored ++ partial) |> Enum.uniq() |> Enum.sort_by(&hd/1)
+
+  defp put_day(d, list, stored?) do
     :ets.insert(@tab, {{:day, d}, list})
-    persist(@prefix <> d, JSON.encode!(list))
+
+    if stored? do
+      :ets.delete(@tab, {:partial, d})
+      persist(@prefix <> d, JSON.encode!(list))
+    else
+      :ets.insert(@tab, {{:partial, d}, true})
+    end
   end
 
   defp persist(k, v) do

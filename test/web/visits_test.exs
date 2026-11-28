@@ -41,6 +41,13 @@ defmodule PoliankaWeb.VisitsTest do
     assert Visits.day_of(t) in Visits.day_keys()
   end
 
+  test "days kept while the store was unreadable merge with the stored day and never replace it" do
+    assert [[1, 5, "a"], [2, 5, "b"], [9, 1, "c"]] =
+             PoliankaWeb.Visits.merge_partial([[1, 5, "a"], [9, 1, "c"]], [[2, 5, "b"], [1, 5, "a"]])
+
+    assert [[1, 5, "a"]] = PoliankaWeb.Visits.merge_partial([[1, 5, "a"]], [])
+  end
+
   describe "journal back-fill" do
     alias PoliankaWeb.Visits.Backfill
 
