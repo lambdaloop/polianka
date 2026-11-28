@@ -221,7 +221,7 @@ defmodule PoliankaWeb.HomeLive do
 
   defp age(assigns) do
     ~H"""
-    <time :if={@at} class="ht-age" title={@at}>{Pages.ago(@at)}</time><span :if={!@at} class="ht-age"></span>
+    <time :if={@at} class="ht-age">{Pages.ago(@at)}</time><span :if={!@at} class="ht-age"></span>
     """
   end
 

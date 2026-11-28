@@ -517,7 +517,7 @@ defmodule PoliankaWeb.Sidebar do
   defp topic_strip(assigns) do
     ~H"""
     <div class="sb-strip" id="side-strip" role="group" aria-label="Jump to a topic">
-      <a :for={t <- @tree} href={t.alt || t.href} class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} {nav(t.alt || t.href)} title={strip_title(t)} aria-label={strip_title(t)}>
+      <a :for={t <- @tree} href={t.alt || t.href} class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} data-tip={strip_title(t)} {nav(t.alt || t.href)} aria-label={strip_title(t)}>
         <img :if={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} src={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} alt="" width="20" height="20" />
         <span :if={strip_need(t) > 0} class="pip" aria-hidden="true"></span>
       </a>

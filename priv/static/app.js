@@ -283,7 +283,6 @@
       if (isNaN(d)) continue;
       var hm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
       els[i].dataset.hm = hm;
-      els[i].title = els[i].title || d.toLocaleString();
       var sm = els[i].tagName === "DETAILS" && els[i].querySelector(":scope>summary");
       if (sm) sm.dataset.hm = hm;
     }

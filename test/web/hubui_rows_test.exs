@@ -26,4 +26,14 @@ defmodule PoliankaWeb.HubUiRowsTest do
     js = File.read!(Path.join(:code.priv_dir(:polianka), "static/app.js"))
     assert js =~ "addedNodes.length" and js =~ "stampQ"
   end
+
+  test "no hover time: localtime, chat stamps, home age and report commit rows set no time title" do
+    lt = File.read!(Path.join(:code.priv_dir(:polianka), "static/localtime.js"))
+    refute lt =~ "el.title = full"
+    js = File.read!(Path.join(:code.priv_dir(:polianka), "static/app.js"))
+    refute js =~ "toLocaleString"
+    refute js =~ ".title ="
+    refute File.read!("lib/polianka_web/live/home_live.ex") =~ ~s(class="ht-age" title=)
+    refute File.read!("lib/polianka_web/live/report_live/components.ex") =~ ~s(<span class="cm-l" title=)
+  end
 end
