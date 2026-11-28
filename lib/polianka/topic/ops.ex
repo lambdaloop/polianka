@@ -29,6 +29,83 @@ defmodule Polianka.Topic.Ops do
     end
   end
 
+  @live ~w(working waiting_watch waiting_ask idle claimed errored)
+
+  @doc """
+  Dry run of merging topic `b` into topic `a`. `facts`: `:b_sessions` and `:b_watches` (rows), `:b_events` (count).
+  Returns the plan with `"blockers"` (empty when the merge may run); nothing is read or written here.
+  """
+  def merge_plan(a, b, facts) do
+    sessions = facts[:b_sessions] || []
+    live = Enum.filter(sessions, &(&1["is_root"] not in [1, true] and &1["status"] in @live))
+
+    blockers =
+      Enum.reject(
+        [
+          a["id"] == b["id"] && "same_topic",
+          a["archived"] in [1, true] && "target_archived",
+          live != [] && "live_sessions_in_source"
+        ],
+        &(&1 == false)
+      )
+
+    %{
+      "op" => "merge",
+      "from" => b["id"],
+      "into" => a["id"],
+      "from_name" => b["name"],
+      "into_name" => a["name"],
+      "events" => facts[:b_events] || 0,
+      "sessions" => length(sessions),
+      "live_sessions" => Enum.map(live, & &1["name"]),
+      "watches" => length(facts[:b_watches] || []),
+      "blockers" => blockers
+    }
+  end
+
+  @doc """
+  Dry run of moving a topic's folder to `to`. `facts`: `:sessions` (rows), `:to_kind` (`:dir | :file | :missing`),
+  `:same_device` (rename(2) works only within one filesystem), `:other_folders` (folders of the other topics),
+  `:worktrees` (names under `<from>/dev/worktrees`), `:roots` (project roots under the old folder).
+  """
+  def move_plan(row, to, facts) do
+    from = row["folder"] || ""
+    live = Enum.filter(facts[:sessions] || [], &(&1["status"] in @live))
+    others = facts[:other_folders] || []
+
+    blockers =
+      Enum.reject(
+        [
+          from == "" && "no_folder",
+          from == to && "same_folder",
+          not String.starts_with?(to, "/") && "target_not_absolute",
+          facts[:to_kind] != :missing && "target_exists",
+          facts[:same_device] == false && "cross_filesystem",
+          Enum.any?(others, &inside?(to, &1)) && "target_inside_other_topic",
+          inside?(to, from) && "target_inside_source",
+          live != [] && "live_sessions"
+        ],
+        &(&1 == false)
+      )
+
+    %{
+      "op" => "move_folder",
+      "topic" => row["id"],
+      "from" => from,
+      "to" => to,
+      "live_sessions" => Enum.map(live, & &1["name"]),
+      "worktrees" => facts[:worktrees] || [],
+      "roots" => facts[:roots] || [],
+      "blockers" => blockers
+    }
+  end
+
+  @doc "True when `path` is `dir` or lies under it (whole path segments)."
+  def inside?(path, dir) when is_binary(path) and is_binary(dir) and dir != "",
+    do: path == dir or String.starts_with?(path, String.trim_trailing(dir, "/") <> "/")
+
+  def inside?(_, _), do: false
+
   @doc "Short hash of a plan: first 16 hex chars of the sha256 of its deterministic term encoding."
   def plan_hash(plan) do
     :crypto.hash(:sha256, :erlang.term_to_binary(plan, [:deterministic]))

@@ -341,6 +341,113 @@ defmodule PoliankaWeb.Actions.Admin do
     end
   end
 
+  @doc """
+  Dry run of merging topic `from_tid` into `into_tid`: `{:ok, %{"plan", "hash"}}`. The plan's `"blockers"` must be
+  empty before a merge may run. Read-only.
+  """
+  def topic_merge_preview(into_tid, from_tid, opts \\ []) do
+    with {:ok, a} <- topic_row(into_tid, opts),
+         {:ok, b} <- topic_row(from_tid, opts) do
+      sessions = rows(from_tid, "sessions", opts)
+
+      facts = %{
+        b_sessions: sessions,
+        b_watches: rows(from_tid, "watches", opts),
+        b_events: Reader.last_seq(Topic.store_name(), from_tid) || 0
+      }
+
+      plan = Ops.merge_plan(a, b, facts)
+      {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
+    end
+  end
+
+  @doc """
+  Dry run of moving a topic's folder to `to`: `{:ok, %{"plan", "hash"}}`, with the worktrees and project roots that
+  follow it and the `"blockers"` that stop it. Reads the disk (stat, listing), writes nothing.
+  """
+  def topic_move_preview(tid, to, opts \\ []) do
+    with {:ok, row} <- topic_row(tid, opts) do
+      to = Path.expand(to || "")
+      from = row["folder"] || ""
+
+      others =
+        case Read.topics(opts) do
+          {:ok, l} ->
+            for %{id: id} <- l,
+                id != tid,
+                {:ok, r} <- [topic_row(id, opts)],
+                r["folder"] not in [nil, ""],
+                do: r["folder"]
+
+          _ ->
+            []
+        end
+
+      facts = %{
+        sessions: rows(tid, "sessions", opts),
+        to_kind: kind(to),
+        same_device: same_device(from, to),
+        other_folders: others,
+        worktrees: list_dir(Path.join(from, "dev/worktrees")),
+        roots:
+          for(
+            e <- List.wrap(get_in(row, ["settings", "project_roots"])),
+            is_map(e),
+            Ops.inside?(e["path"], from),
+            do: e["path"]
+          )
+      }
+
+      plan = Ops.move_plan(row, to, facts)
+      {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
+    end
+  end
+
+  defp topic_row(tid, opts) do
+    with {:ok, ts} <- Read.table(tid, "topics", opts) do
+      case Enum.find(ts, &(&1["id"] == tid)) do
+        nil -> {:error, :not_found}
+        r -> {:ok, r}
+      end
+    end
+  end
+
+  defp rows(tid, table, opts) do
+    case Read.table(tid, table, opts) do
+      {:ok, l} -> l
+      _ -> []
+    end
+  end
+
+  defp kind(path) do
+    case File.stat(path) do
+      {:ok, %{type: :directory}} -> :dir
+      {:ok, _} -> :file
+      _ -> :missing
+    end
+  end
+
+  # the target does not exist yet, so compare with its nearest existing parent
+  defp same_device(from, to) do
+    with {:ok, %{major_device: a, minor_device: b}} <- File.stat(from),
+         {:ok, %{major_device: c, minor_device: d}} <- File.stat(existing_parent(to)) do
+      {a, b} == {c, d}
+    else
+      _ -> nil
+    end
+  end
+
+  defp existing_parent(path) do
+    if path in ["/", "."] or File.exists?(path), do: path, else: existing_parent(Path.dirname(path))
+  end
+
+  defp list_dir(dir) do
+    case File.ls(dir) do
+      {:ok, l} -> Enum.sort(l)
+      _ -> []
+    end
+  end
+
   defp topic_slug(raw) do
     raw
     |> String.downcase()

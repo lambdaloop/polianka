@@ -43,4 +43,58 @@ defmodule Polianka.Topic.OpsTest do
     assert byte_size(Ops.plan_hash(plan)) == 16
     refute Ops.plan_hash(plan) == Ops.plan_hash(%{plan | "to" => "other"})
   end
+
+  describe "merge_plan" do
+    @a %{"id" => "t_a", "name" => "jcode", "archived" => 0}
+    @b %{"id" => "t_b", "name" => "polianka", "archived" => 0}
+
+    test "counts what moves and has no blockers when B is quiet" do
+      facts = %{
+        b_sessions: [%{"name" => "m", "is_root" => 1, "status" => "idle"}, %{"name" => "w", "status" => "complete"}],
+        b_watches: [%{}, %{}],
+        b_events: 40
+      }
+
+      assert %{"events" => 40, "sessions" => 2, "watches" => 2, "blockers" => []} = Ops.merge_plan(@a, @b, facts)
+    end
+
+    test "refuses itself, an archived target and live sessions in B" do
+      live = %{b_sessions: [%{"name" => "w", "is_root" => 0, "status" => "working"}]}
+      assert %{"blockers" => ["same_topic"]} = Ops.merge_plan(@a, @a, %{})
+      assert %{"blockers" => ["target_archived"]} = Ops.merge_plan(%{@a | "archived" => 1}, @b, %{})
+      assert %{"blockers" => ["live_sessions_in_source"], "live_sessions" => ["w"]} = Ops.merge_plan(@a, @b, live)
+    end
+
+    test "the plan hash changes with the plan" do
+      refute Ops.plan_hash(Ops.merge_plan(@a, @b, %{b_events: 1})) ==
+               Ops.plan_hash(Ops.merge_plan(@a, @b, %{b_events: 2}))
+    end
+  end
+
+  describe "move_plan" do
+    @row %{"id" => "t_a", "folder" => "/p/old"}
+    @ok %{to_kind: :missing, same_device: true, other_folders: ["/p/other"], sessions: []}
+
+    test "a free target on the same filesystem has no blockers" do
+      assert %{"blockers" => [], "from" => "/p/old", "to" => "/p/new"} = Ops.move_plan(@row, "/p/new", @ok)
+    end
+
+    test "each precondition is its own blocker" do
+      blockers = fn to, facts -> Ops.move_plan(@row, to, Map.merge(@ok, facts))["blockers"] end
+      assert blockers.("/p/new", %{to_kind: :dir}) == ["target_exists"]
+      assert blockers.("/p/new", %{same_device: false}) == ["cross_filesystem"]
+      assert blockers.("/p/other/x", %{}) == ["target_inside_other_topic"]
+      assert blockers.("/p/old/x", %{}) == ["target_inside_source"]
+      assert blockers.("rel", %{}) == ["target_not_absolute"]
+      assert blockers.("/p/new", %{sessions: [%{"status" => "idle"}]}) == ["live_sessions"]
+      assert Ops.move_plan(%{@row | "folder" => ""}, "/p/new", @ok)["blockers"] == ["no_folder"]
+    end
+
+    test "inside? matches whole path segments only" do
+      assert Ops.inside?("/p/other/x", "/p/other")
+      assert Ops.inside?("/p/other", "/p/other")
+      refute Ops.inside?("/p/others", "/p/other")
+      refute Ops.inside?("/p/x", "")
+    end
+  end
 end

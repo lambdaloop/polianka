@@ -426,5 +426,23 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:ok, %{"name" => ^orig}} = Actions.undo_rename(c.topic, h3)
       assert {:error, :nothing_to_undo} = Actions.undo_rename_preview(c.topic)
     end
+
+    test "topic_merge_preview and topic_move_preview only read", c do
+      assert {:ok, %{"plan" => %{"blockers" => blockers, "sessions" => 2, "watches" => 1}}} =
+               Actions.topic_merge_preview(c.topic, c.topic)
+
+      assert "same_topic" in blockers
+      assert {:error, :not_found} = Actions.topic_merge_preview(c.topic, "t_nope")
+
+      free = Path.join(System.tmp_dir!(), "topic-move-#{System.unique_integer([:positive])}")
+      assert {:ok, %{"plan" => plan, "hash" => h}} = Actions.topic_move_preview(c.topic, free)
+      assert plan["to"] == free
+      assert is_binary(h) and byte_size(h) == 16
+      assert {:ok, %{"hash" => ^h}} = Actions.topic_move_preview(c.topic, free)
+      refute File.exists?(free)
+
+      assert {:ok, %{"plan" => %{"blockers" => blockers}}} = Actions.topic_move_preview(c.topic, System.tmp_dir!())
+      assert "target_exists" in blockers
+    end
   end
 end
