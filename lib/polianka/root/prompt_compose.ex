@@ -277,8 +277,8 @@ defmodule Polianka.Root.PromptCompose do
     topic = inp.topic
     session = inp.session
     paths = inp.paths
-    dev = paths[:dev] || String.replace(paths.repo, ~r/\/+$/, "") <> "/dev"
-    parent_name = if root?, do: "Lili", else: session[:parent_name] || "your parent"
+    dev = dev_dir(paths)
+    parent_name = parent_name(session, root?)
     where = "topic **#{topic.name}**"
     tdir = present(topic[:dir]) || topic.name
     pf = inp[:plan_fyi] || %{}
@@ -298,9 +298,7 @@ defmodule Polianka.Root.PromptCompose do
       "role" => role,
       "repo" => paths.repo,
       "dev" => dev,
-      "session_dir" =>
-        paths[:session_dir] ||
-          "#{dev}/sessions/#{if root?, do: present(topic[:dir]) || session.name, else: session.name}",
+      "session_dir" => session_dir(inp, root?, dev),
       "cwd" => paths[:cwd] || paths.repo,
       "topic_dir" => "#{dev}/topics/#{tdir}",
       "commit_policy" => inp[:commit_policy] || "current_branch",
@@ -313,6 +311,16 @@ defmodule Polianka.Root.PromptCompose do
       "identity_line" => identity_line(inp, root?, {mode, role}, {parent_name, where})
     }
     |> Map.merge(plan_fyi_vars(pf))
+  end
+
+  defp dev_dir(paths), do: paths[:dev] || String.replace(paths.repo, ~r/\/+$/, "") <> "/dev"
+
+  defp parent_name(_session, true), do: "Lili"
+  defp parent_name(session, false), do: session[:parent_name] || "your parent"
+
+  defp session_dir(%{topic: topic, session: session, paths: paths}, root?, dev) do
+    paths[:session_dir] ||
+      "#{dev}/sessions/#{if root?, do: present(topic[:dir]) || session.name, else: session.name}"
   end
 
   defp identity_line(inp, true, _mode_role, {_parent_name, where}),

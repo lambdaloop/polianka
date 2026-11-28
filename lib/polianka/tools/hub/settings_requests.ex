@@ -68,18 +68,7 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
       "allow_free_text" => false,
       "irreversible_class" => "access",
       "auto_assume" => false,
-      "access" => %{
-        "op" => "settings",
-        "session" => ctx.session,
-        "session_name" => name,
-        "mode" => me["mode"],
-        "settings" => Polianka.Settings.of_row(me),
-        "role" => me["role"],
-        "changes" => Map.new(changes),
-        "lines" => lines,
-        "why" => reason,
-        "meanwhile" => meanwhile
-      }
+      "access" => card_access(ctx, me, name, {changes, lines}, {reason, meanwhile})
     }
 
     ok(
@@ -87,5 +76,20 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
       "Settings request #{id} (#{Enum.join(lines, ", ")}) is with Lili; wait for her answer.",
       %{"ask" => id}
     )
+  end
+
+  defp card_access(ctx, me, name, {changes, lines}, {reason, meanwhile}) do
+    %{
+      "op" => "settings",
+      "session" => ctx.session,
+      "session_name" => name,
+      "mode" => me["mode"],
+      "settings" => Polianka.Settings.of_row(me),
+      "role" => me["role"],
+      "changes" => Map.new(changes),
+      "lines" => lines,
+      "why" => reason,
+      "meanwhile" => meanwhile
+    }
   end
 end

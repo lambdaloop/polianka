@@ -80,31 +80,7 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
     waits =
       a["waiting_on"] |> List.wrap() |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.map(&%{"session" => &1})
 
-    resolved =
-      if prop,
-        do:
-          [
-            ev(
-              ctx,
-              3,
-              "session.proposal_resolved",
-              %{
-                "proposal" => prop["id"],
-                "parent" => prop["node"],
-                "name" => name,
-                "outcome" => "started",
-                "session" => sid,
-                "via" => "start",
-                "ask" => prop["ask"]
-              },
-              "started #{name}"
-            )
-          ] ++
-            if(prop["ask"] && open_ask?(ctx, prop["ask"]),
-              do: [ev(ctx, 4, "ask.cancelled", %{"ask" => prop["ask"], "reason" => "started"})],
-              else: []
-            ),
-        else: []
+    resolved = resolved_events(ctx, prop, name, sid)
 
     [
       ev(ctx, 0, "session.spawned", p, "spawned #{name}"),
@@ -120,6 +96,26 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
     ] ++
       if(waits != [], do: [on(ev(ctx, 2, "session.status", %{"node" => sid, "waiting_on" => waits}), sid)], else: []) ++
       resolved
+  end
+
+  defp resolved_events(_ctx, nil, _name, _sid), do: []
+
+  defp resolved_events(ctx, prop, name, sid) do
+    resolved = %{
+      "proposal" => prop["id"],
+      "parent" => prop["node"],
+      "name" => name,
+      "outcome" => "started",
+      "session" => sid,
+      "via" => "start",
+      "ask" => prop["ask"]
+    }
+
+    [ev(ctx, 3, "session.proposal_resolved", resolved, "started #{name}")] ++
+      if(prop["ask"] && open_ask?(ctx, prop["ask"]),
+        do: [ev(ctx, 4, "ask.cancelled", %{"ask" => prop["ask"], "reason" => "started"})],
+        else: []
+      )
   end
 
   # Rule 3: Lili's Start card on a topic with no approved bounds yet is the bounds card: answering
