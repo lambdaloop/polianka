@@ -4,6 +4,7 @@ defmodule Polianka.Tools.WorktreeListTest do
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
   alias Polianka.Worktrees.Git, as: WtGit
+  alias Polianka.Worktrees.Snapshot
 
   setup do
     base = Path.join(System.tmp_dir!(), "wtl_#{System.unique_integer([:positive])}") |> Path.expand()
@@ -46,7 +47,12 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   test "state: in_use, landed, stray, and a tree without an owner line is old_layout", %{ctx: ctx, repo: repo} do
     for n <- ~w(a b c), do: assert({:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => n}))
-    rows = fn -> Map.new(Worktree.list(ctx), &{&1["name"], &1}) end
+    # the test changes git behind the hub's back, so each read drops the stored snapshot first
+    rows = fn ->
+      Snapshot.drop(repo)
+      Map.new(Worktree.list(ctx), &{&1["name"], &1})
+    end
+
     # a fresh branch sits at main so counts as merged
     assert Enum.all?(Map.values(rows.()), &(&1["state"] == "landed"))
 
@@ -89,6 +95,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
     # a polianka/wt tree of the topic still lists beside it, and listing changes nothing in git
     mktree(repo, "t_list", "n1")
+    Snapshot.drop(repo)
     before = System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0)
     assert Enum.sort(Enum.map(Worktree.list(ctx), & &1["name"])) == ["n1", "sess9"]
     assert System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0) == before
@@ -114,8 +121,8 @@ defmodule Polianka.Tools.WorktreeListTest do
       )
 
     WtGit.write_owner(path, owner, topic)
-    # plain git bypasses the hub's own refresh: drop the cached tree list as a create would
-    Polianka.Worktrees.TreeCache.invalidate(repo)
+    # plain git bypasses the hub's own refresh: drop the stored snapshot as a create would
+    Snapshot.drop(repo)
     path
   end
 

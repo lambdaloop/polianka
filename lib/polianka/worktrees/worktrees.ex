@@ -20,10 +20,13 @@ defmodule Polianka.Worktrees do
       # first, so it stops last: its terminate waits for in-flight git writes and recovers
       Polianka.GitLock,
       {Registry, keys: :unique, name: Polianka.Worktrees.Registry},
+      # the per-repo worktree snapshots (trees, owners, merged branches) that hub ops read from memory
+      Polianka.Worktrees.Snapshot,
       {Task.Supervisor, name: Polianka.Worktrees.Tasks},
       {DynamicSupervisor, name: Polianka.Worktrees.Repos, strategy: :one_for_one, max_restarts: 20, max_seconds: 60},
       Polianka.Worktrees.Dirty,
-      Polianka.Worktrees.TreeCache
+      # the periodic prune of merged, clean, idle polianka worktrees (dry run unless worktree_prune_apply)
+      Polianka.Worktrees.Prune
     ]
 
     Supervisor.init(children, strategy: :rest_for_one)
@@ -138,18 +141,24 @@ defmodule Polianka.Worktrees do
   end
 
   @doc """
-  Re-read the tree list after a create, land or remove: one `git worktree list` run here, stored in the running
-  Repo (no-op when none runs). Synchronous, so the next `cached_trees` sees the change.
+  Re-read a repo after a create, land or remove: the snapshot is dropped (so a read still running from before the
+  change is not joined or stored), then the trees, owner files and merged branches are stored again before this
+  returns, so the next hub read sees the change. The running Repo, if any, gets the new trees too. A failed git read
+  leaves no stored snapshot, so the next hub read goes to git.
   """
   def refresh_trees(repo) do
     repo = Path.expand(repo)
-    Polianka.Worktrees.TreeCache.invalidate(repo)
+    Polianka.Worktrees.Snapshot.drop(repo)
 
-    with [{pid, _}] <- Registry.lookup(Polianka.Worktrees.Registry, repo),
-         {:ok, out} <- Polianka.Worktrees.Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 30_000) do
-      call(pid, {:set_trees, Polianka.Worktrees.Git.parse_worktrees(out)}, 5_000)
-    else
-      _ -> :ok
+    case Polianka.Tools.Worktree.Trees.rebuild(repo) do
+      {:ok, %{trees: trees}} ->
+        case Registry.lookup(Polianka.Worktrees.Registry, repo) do
+          [{pid, _}] -> call(pid, {:set_trees, trees}, 5_000)
+          [] -> :ok
+        end
+
+      :error ->
+        :ok
     end
   end
 

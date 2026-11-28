@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
+  alias Polianka.Worktrees.Snapshot
 
   # ------------------------------------------------------------------ paths and registry
 
@@ -29,8 +30,8 @@ defmodule Polianka.Tools.Worktree.Trees do
   def branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
 
   @doc """
-  The topic's trees, derived from git (there is no registry file). Each known repo's tree list (its cache when a
-  Repo runs for it, else one `git worktree list`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
+  The topic's trees, derived from git (there is no registry file). Each known repo's tree list (its snapshot, see
+  `snapshot/1`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
   purpose, created) come from each tree's admin folder; `landed` says its branch is merged into main. String keys.
   """
   def load(ctx), do: Enum.flat_map(scan(ctx), &elem(&1, 1))
@@ -41,9 +42,7 @@ defmodule Polianka.Tools.Worktree.Trees do
     prefix = "polianka/wt/#{ctx.topic}/"
 
     for repo <- known_repos(ctx) do
-      owners = owner_files(repo)
-      merged = merged_branches(repo)
-      all = trees_of(repo)
+      %{owners: owners, merged: merged, trees: all} = snapshot(repo)
 
       rows =
         for t <- all, String.starts_with?(t.branch || "", prefix) do
@@ -59,7 +58,7 @@ defmodule Polianka.Tools.Worktree.Trees do
             "purpose" => info["purpose"],
             "created_at" => info["created"],
             "base_commit" => nil,
-            "landed" => MapSet.member?(merged, t.branch),
+            "landed" => MapSet.member?(merged, {t.branch, t.head}),
             "prunable" => t.prunable
           }
         end
@@ -95,44 +94,108 @@ defmodule Polianka.Tools.Worktree.Trees do
     end
   end
 
-  # the polianka/wt branches already merged into the repo's main branch: one for-each-ref per repo
+  # the polianka/wt branches already merged into the repo's main branch, each with the tip it had then ({name, sha}):
+  # one for-each-ref per repo. A branch that moved since this read is not in the set
+  # at its new tip, so it is not landed.
   @doc false
-  def merged_branches(repo) do
+  def merged_tips(repo) do
     with m when is_binary(m) <- main_branch(repo),
          {:ok, o} <-
            Git.run(
              repo,
-             ["for-each-ref", "--merged=refs/heads/#{m}", "--format=%(refname:short)", "refs/heads/polianka/wt/"],
+             [
+               "for-each-ref",
+               "--merged=refs/heads/#{m}",
+               "--format=%(refname:short) %(objectname)",
+               "refs/heads/polianka/wt/"
+             ],
              timeout: 30_000
            ) do
-      MapSet.new(String.split(o, "\n", trim: true))
+      o
+      |> String.split("\n", trim: true)
+      |> Enum.flat_map(fn line ->
+        case String.split(line, " ", parts: 2) do
+          [name, sha] -> [{name, sha}]
+          _ -> []
+        end
+      end)
+      |> MapSet.new()
     else
       _ -> MapSet.new()
     end
   end
 
-  # the trees of a repo: the cached list when its Repo runs, else one git worktree list
   @doc false
-  def trees_of(repo) do
-    case Polianka.Worktrees.cached_trees(repo) do
-      nil -> git_trees(repo)
-      list -> list
+  def merged_branches(repo), do: repo |> merged_tips() |> MapSet.new(fn {name, _sha} -> name end)
+
+  # The repo's snapshot (trees, owner files, merged branches), read from memory. A repo never read is read now, one
+  # read at a time per repo; a stale one is served at once while a background read refreshes it, so a hub op does
+  # not wait on git.
+  @empty %{trees: [], owners: %{}, merged: MapSet.new(), at: nil}
+
+  @doc false
+  def snapshot(repo) do
+    repo = Path.expand(repo)
+
+    case Snapshot.get(repo) do
+      nil ->
+        case Snapshot.fetch(repo, fn -> read_snapshot(repo) end) do
+          {:ok, snap} -> snap
+          :error -> @empty
+        end
+
+      snap ->
+        if stale?(snap), do: refresh_snapshot(repo)
+        snap
     end
   end
 
-  # one git worktree list per repo at a time, kept for tree_cache_ms (8-17 s on NFS with hundreds of trees)
-  defp git_trees(repo) do
-    read = fn ->
-      case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
-        {:ok, o} -> {:ok, Git.parse_worktrees(o)}
-        _ -> :error
-      end
-    end
+  @doc """
+  Read the repo in full now (one `git worktree list`, the owner files, the merged branches) and store it. `:error`
+  when git fails, and the stored snapshot stays as it was.
+  """
+  def rebuild(repo) do
+    repo = Path.expand(repo)
 
-    case Polianka.Worktrees.TreeCache.fetch(repo, read) do
-      {:ok, list} -> list
-      _ -> []
+    case read_snapshot(repo) do
+      {:ok, snap} -> {:ok, Snapshot.put(repo, snap)}
+      :error -> :error
     end
+  end
+
+  # `at` is the start of the read, so a read that began before a land cannot replace the one made after it
+  @doc false
+  def read_snapshot(repo) do
+    started = now_ms()
+
+    case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
+      {:ok, o} ->
+        snap = %{
+          trees: Git.parse_worktrees(o),
+          owners: owner_files(repo),
+          merged: merged_tips(repo),
+          at: started
+        }
+
+        {:ok, snap}
+
+      _ ->
+        :error
+    end
+  end
+
+  @doc false
+  def trees_of(repo), do: snapshot(repo).trees
+
+  defp stale?(%{at: at}), do: now_ms() - at > Polianka.Config.get(:worktree_snapshot_ms)
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  # serve the stale snapshot now and read the repo in the background; Snapshot.fetch joins a read already running
+  defp refresh_snapshot(repo) do
+    Task.Supervisor.start_child(Polianka.Worktrees.Tasks, fn -> Snapshot.fetch(repo, fn -> read_snapshot(repo) end) end)
+    :ok
+  catch
+    :exit, _ -> :ok
   end
 
   @doc false

@@ -25,7 +25,16 @@ defmodule Polianka.Config.Schema.Limits do
     {:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"},
     {:janitor_log_days, :int, 7, :limits, [:global, :user],
      "var/log and var/parity entries older than this many days are deleted"},
-    {:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases"}
+    {:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases"},
+    {:worktree_snapshot_ms, :int, 20_000, :limits, [:global, :user],
+     "how long a repo's worktree snapshot is served before a background re-read (hub worktree ops read it from memory)"},
+    {:worktree_prune_enabled, :bool, true, :limits, [:global, :user],
+     "run the periodic prune of merged, clean, idle polianka worktrees (writes a plan file each run)"},
+    {:worktree_prune_apply, :bool, false, :limits, [:global, :user],
+     "the periodic prune removes the trees its plan lists (off: dry run only, nothing is deleted)"},
+    {:worktree_prune_idle_days, :int, 3, :limits, [:global, :user],
+     "a merged, clean worktree is pruned only after its last commit and owner are this many days old"},
+    {:worktree_prune_every_hours, :int, 24, :limits, [:global, :user], "hours between periodic prune runs"}
   ]
 
   @doc "The `%Key{}` declarations of this module."
