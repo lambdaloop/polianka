@@ -149,6 +149,18 @@ defmodule Polianka.Worktrees.PruneTest do
     assert File.read!(res.plan) =~ "removed, branch kept"
   end
 
+  test "a run out of time budget keeps the trees it has not checked and deletes nothing", c do
+    t = setup_trees(c)
+    res = run(c, apply: true, now: now_plus(4), budget_ms: 0)
+
+    assert res.removed == 0
+    assert File.dir?(t.done) and branch_exists?(c, "polianka/wt/t1/done")
+    assert File.dir?(t.done2) and branch_exists?(c, "polianka/wt/t1/done2")
+    done = Enum.find(res.rows, &(&1.name == "done"))
+    assert done.verdict == :keep
+    assert done.reason == "not checked: time budget used up"
+  end
+
   test "an ignored file outside the build cache keeps its tree", c do
     t = setup_trees(c)
     exclude!(c, ["notes.txt"])
