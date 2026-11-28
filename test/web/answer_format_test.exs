@@ -57,6 +57,15 @@ defmodule PoliankaWeb.AnswerFormatTest do
     refute html =~ "%{"
   end
 
+  test "answer lines look up question ids without creating atoms" do
+    qid = "q_never_an_atom_" <> Integer.to_string(System.unique_integer([:positive]))
+    other = qid <> "_unanswered"
+    qs = [%{"id" => qid, "question" => "Why?"}, %{"id" => other, "question" => "And?"}]
+    a = %{"questions" => qs, "answer" => %{"answers" => %{qid => %{"text" => "because"}}}}
+    assert {"Why?", "because"} in Timeline.answer_lines(a)
+    assert_raise ArgumentError, fn -> String.to_existing_atom(other) end
+  end
+
   test "plain string, choice JSON and free text answers" do
     base = %{"options" => ["yes", "no"], "status" => "answered"}
     assert elem(Timeline.outcome(Map.put(base, "answer", "yes")), 2) == "yes"
