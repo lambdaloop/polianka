@@ -2,7 +2,7 @@ defmodule PoliankaWeb.Read.Marks do
   @moduledoc """
   The kind-of-work marks of a session, read from its record (never set by hand):
 
-    * `made`   - commits it made (`dev.committed` events)
+    * `made`   - commits it made (`dev.committed` events and worktree commits)
     * `ran`    - jobs it submitted or watches it registered (`intent.recorded` of a compute submit, `watch.registered`)
     * `found`  - claims it wrote (`result.created` events)
     * `talked` - messages Lili sent it (`input.received` with actor human)
@@ -46,7 +46,10 @@ defmodule PoliankaWeb.Read.Marks do
   # one SQL query per mark; payloads of large events are stored compressed, so only short markers in the
   # text payload (never the content) are matched
   @sql %{
-    made: "SELECT count(*) FROM events WHERE node = ?1 AND type = 'dev.committed'",
+    made:
+      "SELECT count(*) FROM events WHERE node = ?1 AND (type = 'dev.committed' OR " <>
+        "(type = 'worktree.changed' AND (payload LIKE '%\"op\":\"committed\"%' OR " <>
+        "payload LIKE '%\"op\": \"committed\"%')))",
     ran:
       "SELECT count(*) FROM events WHERE node = ?1 AND (type = 'watch.registered' OR " <>
         "(type = 'intent.recorded' AND payload LIKE '%compute_submit%'))",
