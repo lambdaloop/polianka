@@ -75,14 +75,23 @@ defmodule PoliankaWeb.Actions.Topics do
       rows
       |> Enum.filter(&(&1["topic"] in [tid, nil] and &1["status"] in ~w(working claimed)))
       |> Enum.sort_by(&{if(&1["is_root"] in [true, 1], do: 0, else: 1), &1["depth"] || 0, &1["id"]})
-      |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
-        o = if opts[:idem_key], do: Keyword.put(opts, :idem_key, "#{opts[:idem_key]}:#{s["id"]}"), else: opts
+      |> Enum.map(&abort_session(tid, &1, opts))
+      |> stop_result()
+    end
+  end
 
-        case Cmd.cmd(tid, s["id"], "rpc", %{"rpc" => %{"type" => "abort"}}, o) do
-          {:ok, id} -> {:cont, {:ok, acc ++ [id]}}
-          e -> {:halt, e}
-        end
-      end)
+  # One session failing to take the abort must not leave the others running: every
+  # working session gets its abort, and the error is only returned when none went out.
+  defp abort_session(tid, s, opts) do
+    o = if opts[:idem_key], do: Keyword.put(opts, :idem_key, "#{opts[:idem_key]}:#{s["id"]}"), else: opts
+    Cmd.cmd(tid, s["id"], "rpc", %{"rpc" => %{"type" => "abort"}}, o)
+  end
+
+  @doc false
+  def stop_result(results) do
+    case {for({:ok, id} <- results, do: id), Enum.find(results, &(not match?({:ok, _}, &1)))} do
+      {[], err} when err != nil -> err
+      {ids, _} -> {:ok, ids}
     end
   end
 
