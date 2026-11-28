@@ -58,7 +58,7 @@ defmodule Polianka.Edge.Runtime.Launch do
 
     with {:ok, cwd} <- workdir(repo, st.root, s),
          :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
-         opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
+         opts = launch_opts(opts0, st, s, cwd),
          {:ok, _} <- started(Runtime.start_fun(o).(opts)) do
       {:ok, cwd}
     end
@@ -307,6 +307,29 @@ defmodule Polianka.Edge.Runtime.Launch do
       e ->
         e
     end
+  end
+
+  # The daemon options once the working folder is known. A session that had no saved cwd (its first launch) has no
+  # sandbox input yet (session_opts builds it only for a known cwd) and would run with the default access: build it
+  # now from its own access record and the folder just made.
+  @doc false
+  def launch_opts(opts0, st, s, cwd) do
+    s = Map.put(s, "cwd", cwd)
+
+    if opts0[:cwd] do
+      opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd)
+    else
+      {opts, sbx} = late_sandbox(opts0, st.o, s, cwd)
+      with_policy(opts, st, s, cwd, true, sbx)
+    end
+  end
+
+  @doc false
+  def late_sandbox(opts0, o, s, cwd) do
+    s = Map.put(s, "cwd", cwd)
+    sbx = sandbox_opts(o, s, opts0, sbx_root(nil, s))
+    opts = Keyword.put(opts0, :cwd, cwd)
+    {if(sbx, do: Keyword.put(opts, :sandbox, Session.input(sbx)), else: opts), sbx}
   end
 
   @doc false
