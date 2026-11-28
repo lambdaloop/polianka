@@ -5,6 +5,8 @@ defmodule PoliankaWeb.Pics do
   tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, fish,
   insects), moikmell's animated birds (birds), ArlanTR's emoji (emoji) and Luca Pixel's game
   icons (ui), all CC0, see `priv/static/pics/LICENSE.txt`.
+  The reef fish and the ants (fish, insects) are ARoachIFoundOnMyPillow's pixel fish and ant
+  sprites, and the spiders (insects) are aman7's spider set; both CC0 on OpenGameArt.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
