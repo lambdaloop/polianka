@@ -16,7 +16,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
                    remote contents ignore-revs-file)
   # Short option clusters containing -O (grep: open files in pager), e.g. `-nO`.
   @git_bad_short ~r/^-[A-Za-z0-9]*O/
-  @git_ro ~w(log diff show status rev-parse ls-files ls-tree blame grep describe shortlog reflog cat-file
+  @git_ro ~w(log diff show status rev-parse ls-files ls-tree blame grep describe shortlog cat-file
              rev-list merge-base name-rev show-ref for-each-ref whatchanged count-objects check-ignore version)
   # Config forced on every read: no fsmonitor/pager/hook/external-diff commands from repo config.
   @git_safe_cfg [
@@ -173,6 +173,8 @@ defmodule Polianka.Tools.Worktree.GitTool do
   defp ro_extra?("remote", rest), do: ro_remote?(rest)
   defp ro_extra?("stash", rest), do: List.first(rest) in ["list", "show"]
   defp ro_extra?("worktree", rest), do: List.first(rest) == "list"
+  # `reflog expire` and `reflog delete` rewrite the reflogs; plain `reflog`, `show` and `exists` do not
+  defp ro_extra?("reflog", rest), do: List.first(rest) not in ["expire", "delete"]
   defp ro_extra?("config", rest), do: ro_config?(rest)
   defp ro_extra?(_sub, _rest), do: false
 
