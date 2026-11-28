@@ -40,6 +40,8 @@ defmodule Polianka.Projection.Watches do
     end
   end
 
+  @pause_keys ["paused_by", "paused_at"]
+
   def watch_registered(st, ev) do
     w = ev["payload"]
     wid = w["id"]
@@ -47,7 +49,7 @@ defmodule Polianka.Projection.Watches do
     if not truthy?(wid) do
       st
     else
-      st = Db.replace(st, "watches", watch_row(ev, w, wid))
+      st = Db.replace(st, "watches", keep_checkpoint(watch_row(ev, w, wid), Db.get(st, "watches", wid), w))
       ids = watch_event_ids(st, wid)
 
       Db.update_where(
@@ -61,6 +63,33 @@ defmodule Polianka.Projection.Watches do
       )
     end
   end
+
+  # a re-announce (owner change, rename, edit, pause) carries no live state: keep the checkpoint the row already has,
+  # and record in it whether the watch is paused, so a restart restores a paused watch paused
+  defp keep_checkpoint(row, old, w) do
+    c = ckpt_map(old && old["checkpoint"]) |> Map.drop(@pause_keys) |> Map.merge(Map.take(w, @pause_keys))
+
+    row =
+      if old,
+        do:
+          Enum.reduce(["last_check_at", "next_check_at"], row, fn k, r ->
+            if r[k] == nil, do: Map.put(r, k, old[k]), else: r
+          end),
+        else: row
+
+    Map.put(row, "checkpoint", if(c == %{}, do: nil, else: c))
+  end
+
+  defp ckpt_map(c) when is_map(c), do: c
+
+  defp ckpt_map(c) when is_binary(c) do
+    case JSON.decode(c) do
+      {:ok, m} when is_map(m) -> m
+      _ -> %{}
+    end
+  end
+
+  defp ckpt_map(_), do: %{}
 
   defp watch_row(ev, w, wid) do
     checks = por(w["checks"], %{})
@@ -149,6 +178,8 @@ defmodule Polianka.Projection.Watches do
       %{"state" => "armed"} ->
         c = por(p["state"], %{})
         checks = por(c["checks"], %{})
+
+        c = Map.merge(c, Map.take(ckpt_map(Db.get(st, "watches", wid)["checkpoint"]), @pause_keys))
 
         Db.update(st, "watches", wid, %{
           "checkpoint" => jd_if(c),
