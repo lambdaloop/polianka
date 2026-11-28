@@ -107,18 +107,15 @@ defmodule Polianka.Harness.Jcode.Acks do
   # the daemon took the message (a duplicate answer means it had it already): it owns it from here, so a reconnect
   # of the same daemon must not send it again (`Msg.requeue_inputs/2`), and the turn that follows its turn
   # (`Turns.track_turn_end/3`, one turn later) drops it. A `session_closed` discard still finds and requeues it.
-  # A `duplicate: true` answer says the daemon held the id before this send: the input went through the daemon in an
-  # earlier life of this connection, no injection frame will follow for it, so it leaves the list outright (left in,
-  # an idle session kept it for days and a daemon relaunch delivered it again).
-  def settle(d, %{"ev" => "message_accepted", "client_msg_id" => w} = f) when is_binary(w),
-    do: if(v2?(d), do: accepted(d, cmd_id(w), f["duplicate"] == true), else: d)
+  # A `duplicate: true` answer says the daemon held the id before this send (we never saw its first accepted frame):
+  # it counts as accepted too, so a later `session_closed` discard still finds it; an entry already marked keeps
+  # its first mark (and its age), and `Msg.requeue_inputs/3` lets an old one go after a relaunch.
+  def settle(d, %{"ev" => "message_accepted", "client_msg_id" => w}) when is_binary(w),
+    do: if(v2?(d), do: accepted(d, cmd_id(w)), else: d)
 
   def settle(d, _f), do: d
 
-  defp accepted(d, c, true),
-    do: Map.update(d, :inflight, [], fn l -> Enum.reject(l, &match?(%{"cmd_id" => ^c}, &1)) end)
-
-  defp accepted(d, c, false) do
+  defp accepted(d, c) do
     seq = Map.get(d, :turns, 0)
     at = System.system_time(:millisecond)
 

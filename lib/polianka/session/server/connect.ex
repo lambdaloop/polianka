@@ -257,7 +257,11 @@ defmodule Polianka.Session.Server.Connect do
 
   defp recover(d, info, how, saved, busy) do
     # R8: inputs sent but unconfirmed when we went down; a busy reattached turn will settle them itself
-    d = if Map.get(d, :inflight, []) != [] and (how == :launched or not busy), do: Msg.recover_inputs(d, how), else: d
+    d =
+      if Map.get(d, :inflight, []) != [] and (how == :launched or not busy),
+        do: Msg.recover_inputs(d, how, saved["working"] == true),
+        else: d
+
     # R13: one recovery note for watchers
     if saved["jsid"] != nil and saved["clean"] != true,
       do:
