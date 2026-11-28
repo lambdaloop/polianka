@@ -25,9 +25,13 @@ defmodule PoliankaWeb.SessionLive.Pending do
   # load the rows and give every pending bubble the state of its row (a row never moves backwards)
   def sync_pending(socket) do
     socket = MsgStatus.load(socket)
+    # the projected state of each bubble, read before anything is inserted: a bubble dropped as shown is never
+    # re-inserted (an insert and a delete of one DOM id in the same render leave the element on the page)
+    states = Map.new(socket.assigns[:pending] || [], fn p -> {p.idem, MsgStatus.state(socket, p)} end)
+    socket = drop_shown(socket, states)
 
     Enum.reduce(socket.assigns[:pending] || [], socket, fn p, s ->
-      case MsgStatus.state(s, p) do
+      case Map.get(states, p.idem) do
         nil -> s
         st -> if st == Map.get(p, :state), do: s, else: put_pending(s, %{idem: p.idem, cid: p[:cid], state: st})
       end
@@ -90,12 +94,41 @@ defmodule PoliankaWeb.SessionLive.Pending do
   def clear_pending(socket, entries) do
     # a stored row is the bubble's message when it carries the bubble's command id (Model.row_is_bubble?)
     users = for e <- entries, to_string(g(e, :kind)) == "user", do: e
+    socket = remember_shown(socket, users)
 
     pend = socket.assigns[:pending] || []
 
     {gone, pending} =
       Enum.split_with(pend, fn p -> Enum.any?(users, &Model.row_is_bubble?(p, &1)) end)
 
+    drop(socket, pending, gone)
+  end
+
+  # a bubble the hub reports delivered or read is the message whose row the page already shows, by command id or
+  # text, even when the row came first and the bubble's state arrived later (the row missed the clock check then)
+  defp drop_shown(socket, states) do
+    shown = socket.assigns[:shown_users] || []
+
+    {gone, pending} =
+      Enum.split_with(socket.assigns[:pending] || [], fn p ->
+        Map.get(states, p.idem) in [:delivered, :read] and Enum.any?(shown, &shown_match?(p, &1))
+      end)
+
+    drop(socket, pending, gone)
+  end
+
+  defp shown_match?(p, u) do
+    (is_binary(p[:cid]) and u.cmd != nil and Model.base_cmd(p.cid) == u.cmd) or
+      (u.text != "" and u.text == String.trim(to_string(p[:text] || "")))
+  end
+
+  # the page's latest user rows (by command id and text), kept for drop_shown
+  defp remember_shown(socket, users) do
+    rows = for e <- users, do: %{cmd: Model.row_cmd(e), text: String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))}
+    assign(socket, shown_users: Enum.take(rows ++ (socket.assigns[:shown_users] || []), 50))
+  end
+
+  defp drop(socket, pending, gone) do
     adopted = Map.values(socket.assigns[:pend_alias] || %{})
 
     socket =
