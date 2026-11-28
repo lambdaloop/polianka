@@ -582,7 +582,7 @@ defmodule Polianka.Jcode.Daemon do
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
     ] ++
       ToolHomes.tool_home_env(run) ++
-      if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd])}], else: [])
+      if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd], opts[:repo])}], else: [])
   end
 
   defdelegate pid_bridge(a), to: Polianka.Jcode.Daemon.Bridge
@@ -602,6 +602,7 @@ defmodule Polianka.Jcode.Daemon do
   defdelegate seed_tool_homes(a, b), to: Polianka.Jcode.Daemon.ToolHomes
   defdelegate seed_tool_homes(a, b, c), to: Polianka.Jcode.Daemon.ToolHomes
   defdelegate git_ceiling(a), to: Polianka.Jcode.Daemon.ToolHomes
+  defdelegate git_ceiling(a, b), to: Polianka.Jcode.Daemon.ToolHomes
   defdelegate inherited_jcode_vars(a), to: Polianka.Jcode.Daemon.ToolHomes
   defdelegate inherited_jcode_vars(a, b), to: Polianka.Jcode.Daemon.ToolHomes
   defdelegate node_vars(a), to: Polianka.Jcode.Daemon.ToolHomes
