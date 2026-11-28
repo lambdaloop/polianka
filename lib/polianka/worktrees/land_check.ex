@@ -47,7 +47,7 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   # a session's land runs the main checkout's script (trusted: sessions cannot write it), not the tree's own copy
-  defp script(repo, tree, true) do
+  defp script(_repo, tree, true) do
     if File.regular?(Path.join(tree, "scripts/land_check.sh")), do: "scripts/land_check.sh"
   end
 

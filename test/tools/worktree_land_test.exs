@@ -93,7 +93,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
     git!(repo, ~w(checkout -q --detach))
 
     run = fn name ->
-      Task.async(fn -> wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit", "check" => "true"}) end)
+      Task.async(fn -> wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit"}) end)
     end
 
     results = [run.("ra"), run.("rb")] |> Enum.map(&Task.await(&1, 120_000))
@@ -112,7 +112,7 @@ defmodule Polianka.Tools.WorktreeLandTest do
     for i <- 1..10 do
       name = "seq#{i}"
       tree_commit(ctx, repo, name, "f#{i}.txt", "#{i}\n")
-      assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit", "check" => "true"})
+      assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit"})
       assert git!(repo, ~w(status --porcelain --untracked-files=no)) == "", "dirty after land #{i}"
     end
 
@@ -195,18 +195,44 @@ defmodule Polianka.Tools.WorktreeLandTest do
       assert File.read!(marker) == "cfg\n"
     end
 
-    test "a tree with scripts/land_check.sh lands through it", %{ctx: ctx, repo: repo, root: root} do
+    test "a session's land runs the main checkout's scripts/land_check.sh, not the tree's own copy",
+         %{ctx: ctx, repo: repo, root: root} do
       git!(repo, ~w(checkout -q --detach))
-      marker = Path.join(root, "script-ran")
+      trusted = Path.join(root, "trusted-ran")
+      pwned = Path.join(root, "tree-ran")
+      File.mkdir_p!(Path.join(repo, "scripts"))
+      File.write!(Path.join(repo, "scripts/land_check.sh"), "#!/bin/sh\ntouch #{trusted}\n")
+      git!(repo, ~w(add scripts))
+      git!(repo, ~w(commit -q -m script))
       assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => "lc2"})
       path = tree_path(repo, "lc2")
       File.mkdir_p!(Path.join(path, "scripts"))
-      File.write!(Path.join(path, "scripts/land_check.sh"), "#!/bin/sh\ntouch #{marker}\n")
-      File.chmod!(Path.join(path, "scripts/land_check.sh"), 0o755)
+      File.write!(Path.join(path, "scripts/land_check.sh"), "#!/bin/sh\ntouch #{pwned}\n")
       git!(path, ~w(add scripts))
       git!(path, ~w(commit -q -m script))
 
       assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "lc2"})
+      assert File.exists?(trusted)
+      refute File.exists?(pwned)
+    end
+
+    test "a session may not name its own check command, the manager may", %{ctx: ctx, repo: repo, root: root} do
+      git!(repo, ~w(checkout -q --detach))
+      marker = Path.join(root, "caller-ran")
+      tree_commit(ctx, repo, "lc4", "x.txt", "x\n")
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "lc4", "tests" => "t", "check" => "touch #{marker}"})
+      assert e =~ "manager"
+      refute File.exists?(marker)
+
+      assert {:error, e} =
+               wt(ctx, %{"op" => "merge", "from" => "main", "into" => "lc4", "check" => "touch #{marker}"})
+
+      assert e =~ "manager"
+      refute File.exists?(marker)
+
+      mgr = %{ctx | role: "manager"}
+      assert {:ok, _} = wt(mgr, %{"op" => "land", "name" => "lc4", "tests" => "t", "check" => "touch #{marker}"})
       assert File.exists?(marker)
     end
 
