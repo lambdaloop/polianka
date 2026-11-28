@@ -7,7 +7,10 @@ defmodule Polianka.BackupStatus do
   persistent_term cost stays negligible.
 
   Until a snapshot or segment has been recorded since boot, the newest file in the
-  dir is used, from a dir stat cached for 60 s.
+  dir is used. The dir scans (newest file, complete record) run in a background task,
+  at most one per kind at a time, and a report serves the last value they produced
+  (nil until the first pass ends). On NFS a pass stats every segment file, so a
+  request must never run one.
 
   `stale` is true when the last snapshot is older than the longest gap between the
   scheduled `backup_hours` plus 2 h, or the last successful segment export (a written
@@ -16,6 +19,8 @@ defmodule Polianka.BackupStatus do
 
   @grace_ms 2 * 3_600_000
   @scan_ms 60_000
+  # one background pass per kind at a time, claimed with a compare-and-swap
+  @flights %{snapshot_scan: 1, segment_scan: 2, record: 3}
 
   defp key(store, what), do: {__MODULE__, store, what}
   defp get(store, what), do: :persistent_term.get(key(store, what), nil)
@@ -23,8 +28,11 @@ defmodule Polianka.BackupStatus do
 
   defp now_ms, do: System.system_time(:millisecond)
 
-  @doc "EventStore init: dirs and schedule."
-  def configure(store, conf), do: put(store, :conf, Map.put(conf, :started_at, now_ms()))
+  @doc "EventStore init: dirs and schedule (`record_fun` replaces the record pass, for tests)."
+  def configure(store, conf) do
+    put(store, :flight, :atomics.new(3, signed: false))
+    put(store, :conf, Map.put(conf, :started_at, now_ms()))
+  end
 
   @doc "A verified snapshot landed."
   def snapshot(store, file, bytes), do: put(store, :snapshot, %{at: now_ms(), file: file, bytes: bytes})
@@ -93,8 +101,9 @@ defmodule Polianka.BackupStatus do
   end
 
   defp build_report(store, conf, now) do
-    snap = get(store, :snapshot) || scan(store, :snapshot, conf.backups_dir, now)
-    seg = get(store, :segment) || scan(store, :segment, conf.segments_dir, now)
+    snap = get(store, :snapshot) || refreshed(store, :snapshot_scan, now, fn -> newest(conf.backups_dir) end)
+    seg = get(store, :segment) || refreshed(store, :segment_scan, now, fn -> newest(conf.segments_dir) end)
+    record_fun = Map.get(conf, :record_fun) || fn -> record(conf.segments_dir) end
     limit = schedule_ms(conf.backup_hours)
     snap_stale = stale?(snap && snap.at, limit && limit + @grace_ms, conf.started_at, now)
     seg_at = seg && (seg[:ok_at] || seg[:at])
@@ -111,7 +120,7 @@ defmodule Polianka.BackupStatus do
         last_ok_at: iso(seg_at)
       },
       blob_mirror: blob_report(),
-      record: cached(store, :record, now, fn -> record(conf.segments_dir) end),
+      record: refreshed(store, :record, now, record_fun),
       newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
       drill: drill_report(last_drill(store), now),
       stale: snap_stale or seg_stale,
@@ -120,16 +129,35 @@ defmodule Polianka.BackupStatus do
     }
   end
 
-  defp cached(store, what, now, fun) do
-    case get(store, {:scan, what}) do
-      {t, v} when now - t < @scan_ms ->
-        v
+  # Serve the last value at once. Start one background pass when there is none or it is
+  # older than @scan_ms; a pass already running is not repeated. A failed pass keeps the
+  # old value and is retried on the next report.
+  defp refreshed(store, what, now, fun) do
+    {at, v} = get(store, {:bg, what}) || {nil, nil}
 
-      _ ->
-        v = fun.()
-        put(store, {:scan, what}, {now, v})
-        v
+    if (is_nil(at) or now - at >= @scan_ms) and claim(store, what) do
+      Task.start(fn ->
+        try do
+          put(store, {:bg, what}, {now, fun.()})
+        after
+          release(store, what)
+        end
+      end)
     end
+
+    v
+  end
+
+  defp claim(store, what) do
+    case get(store, :flight) do
+      nil -> false
+      ref -> :atomics.compare_exchange(ref, @flights[what], 0, 1) == :ok
+    end
+  end
+
+  defp release(store, what) do
+    if ref = get(store, :flight), do: :atomics.put(ref, @flights[what], 0)
+    :ok
   end
 
   # the complete record: files in the segments dir, rowid span and bytes
@@ -186,19 +214,6 @@ defmodule Polianka.BackupStatus do
     hs = hours |> Enum.uniq() |> Enum.sort()
     gaps = Enum.zip(hs, tl(hs) ++ [hd(hs) + 24]) |> Enum.map(fn {a, b} -> b - a end)
     Enum.max(gaps) * 3_600_000
-  end
-
-  # newest file in dir, cached for 60 s
-  defp scan(store, what, dir, now) do
-    case get(store, {:scan, what}) do
-      {t, v} when now - t < @scan_ms ->
-        v
-
-      _ ->
-        v = newest(dir)
-        put(store, {:scan, what}, {now, v})
-        v
-    end
   end
 
   defp newest(dir) do

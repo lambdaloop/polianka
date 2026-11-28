@@ -60,19 +60,69 @@ defmodule Polianka.BackupStatusTest do
     refute r.stale_segments
   end
 
-  test "falls back to cached dir stat before anything is recorded", %{root: root, store: store} do
+  test "falls back to the newest backup file before anything is recorded", %{root: root, store: store} do
     conf(root, store)
     f = Path.join([root, "backups", "core-20260101.db"])
     File.write!(f, "abcd")
     File.write!(Path.join([root, "backups", "x.tmp-1"]), "zz")
     now = System.system_time(:millisecond)
-    r = BackupStatus.report(store, now)
+    # the first report starts the background scan and does not wait for it
+    assert BackupStatus.report(store, now).snapshot == nil
+    r = settle(fn -> BackupStatus.report(store, now) end, &(&1.snapshot != nil))
     assert r.snapshot.file == f and r.snapshot.bytes == 4
     assert r.segments.last_file == nil
     # cached: a newer file is not seen within 60 s
     File.write!(Path.join([root, "backups", "core-20260102.db"]), "abcdef")
     assert BackupStatus.report(store, now + 1000).snapshot.file == f
-    assert BackupStatus.report(store, now + 61_000).snapshot.bytes in [4, 6]
+    # past 60 s the last value is served at once while the refresh runs
+    assert BackupStatus.report(store, now + 61_000).snapshot.file == f
+  end
+
+  test "the record scan runs in the background, once, never in the caller", %{root: root, store: store} do
+    counter = :counters.new(1, [])
+
+    scan = fn ->
+      :counters.add(counter, 1, 1)
+      Process.sleep(300)
+      %{files: 7, first_rowid: 1, last_rowid: 9, bytes: 42}
+    end
+
+    BackupStatus.configure(store, %{
+      dir: root,
+      backups_dir: Path.join(root, "backups"),
+      segments_dir: Path.join(root, "segments"),
+      backup_hours: [3],
+      record_fun: scan
+    })
+
+    now = System.system_time(:millisecond)
+    {us, r} = :timer.tc(fn -> BackupStatus.report(store, now) end)
+    assert r.record == nil
+    assert us < 200_000
+
+    # concurrent reports while the pass runs start no second pass
+    for _ <- 1..5, do: BackupStatus.report(store, now)
+    assert %{files: 7, bytes: 42} = settle(fn -> BackupStatus.report(store, now).record end)
+    assert :counters.get(counter, 1) == 1
+
+    # past 60 s the last value is served at once, and one new pass runs
+    assert BackupStatus.report(store, now + 61_000).record.files == 7
+    settle(fn -> :counters.get(counter, 1) == 2 end, & &1)
+    assert :counters.get(counter, 1) == 2
+  end
+
+  # background passes finish in milliseconds: poll the report until the value is there
+  defp settle(fun, done? \\ &(&1 != nil), tries \\ 300) do
+    v = fun.()
+
+    cond do
+      done?.(v) or tries == 0 ->
+        v
+
+      true ->
+        Process.sleep(10)
+        settle(fun, done?, tries - 1)
+    end
   end
 
   test "never-done counts as stale only after the limit since start", %{root: root, store: store} do
