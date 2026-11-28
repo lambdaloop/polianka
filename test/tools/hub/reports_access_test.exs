@@ -203,7 +203,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
   test "session_report at settle builds the same report events", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
     {:ok, evs} = Hub.session_report(proj(h), @topic, kid, "done", "finished the sweep", "2024-11-20T01:00:00Z", "turn1")
-    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot", "session.status"]
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
     {:ok, [e]} = Hub.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
     assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
@@ -221,7 +221,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     }
 
     evs = Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> proj(h) end)
-    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot", "session.status"]
     assert hd(evs)["payload"]["stopped_by"] == "x"
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
     assert Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> nil end) == [bare]
@@ -235,7 +235,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, JSON.encode!(%{"takeaway" => "old hand"}))
     File.touch!(path, System.os_time(:second) - 3600)
-    {:ok, [_, s1]} = Hub.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
+    {:ok, [_, s1 | _]} = Hub.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
     assert s1["payload"]["report_json"]["takeaway"] == "old hand"
     # once a snapshot exists past the file's mtime, the hand file is not reused
     p2 =
@@ -249,7 +249,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
         })
       )
 
-    {:ok, [_, s2]} = Hub.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
+    {:ok, [_, s2 | _]} = Hub.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
     refute s2["payload"]["report_json"]["takeaway"] == "old hand"
   end
 

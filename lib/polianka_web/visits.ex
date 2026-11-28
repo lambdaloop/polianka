@@ -89,6 +89,23 @@ defmodule PoliankaWeb.Visits do
     end
   end
 
+  @doc """
+  Store back-filled visits: for every day they touch, replace what that day holds from before `before`
+  (unix seconds) with them and keep everything from `before` on. Running it again gives the same result.
+  """
+  def put_before(visits, before) do
+    tab()
+
+    visits
+    |> Enum.group_by(fn [s | _] -> day_of(s) end)
+    |> Enum.each(fn {d, list} ->
+      kept = Enum.reject(day(d), fn [s | _] -> s < before end)
+      put_day(d, Enum.sort_by(list ++ kept, &hd/1))
+    end)
+
+    :ok
+  end
+
   # ------------------------------------------------------------------ reading
 
   @doc """
