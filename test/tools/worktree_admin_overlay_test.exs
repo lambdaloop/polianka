@@ -157,14 +157,24 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
       assert Worktrees.Git.owner(tree) == "s1"
     end
 
-    test "a tree made before records existed keeps the admin folder's owner line", %{
+    test "a tree made before records existed is copied once, by the first read", %{
       repo: repo,
       admin: admin,
       tree: tree
     } do
-      File.rm!(Path.join([repo, ".git", "polianka-owners", "w1"]))
+      dir = Path.join([repo, ".git", "polianka-owners"])
+      File.rm!(Path.join(dir, "w1"))
+      File.rm!(Path.join(dir, ".backfilled"))
       File.write!(Path.join(admin, "polianka-owner"), "session s-old\ntopic t1\n")
       assert Worktrees.Git.owner(tree) == "s-old"
+      assert File.regular?(Path.join(dir, "w1"))
+      assert File.regular?(Path.join(dir, ".backfilled"))
+    end
+
+    test "after the copy, an admin folder without a record has no owner", %{repo: repo, admin: admin, tree: tree} do
+      File.rm!(Path.join([repo, ".git", "polianka-owners", "w1"]))
+      File.write!(Path.join(admin, "polianka-owner"), "session s-evil\ntopic t1\n")
+      assert Worktrees.Git.owner(tree) == nil
     end
   end
 end
