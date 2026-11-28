@@ -2,8 +2,8 @@ defmodule Polianka.Edge.ReplayModelTest do
   # a reattached session whose stored model is unknown learns the real one from jcode (get_runtime_info) and stores it;
   # its effort is replayed from the stored level and jcode's own effort is never stored
   use ExUnit.Case, async: false
-  alias Polianka.Edge.Runtime
   alias Polianka.Edge.Node.Env
+  alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.{Mirror, Models}
 
   defmodule FakeSession do
@@ -31,7 +31,7 @@ defmodule Polianka.Edge.ReplayModelTest do
     :persistent_term.put({FakeSession, :live}, nil)
 
     opts = [
-      name: :"rt#{System.unique_integer([:positive])}",
+      name: :replay_model_test_rt,
       root: root,
       edge: "e1",
       start: fn _ -> {:ok, self()} end,
