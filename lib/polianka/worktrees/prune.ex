@@ -86,19 +86,45 @@ defmodule Polianka.Worktrees.Prune do
     end
   end
 
+  # the cheap verdict: only the snapshot, the process list, the session row and the merge state, so no git call per
+  # tree. `{:keep, reason}` keeps the tree; nil sends it to the full check (decide/1 on facts read from git). A cheap
+  # keep is one decide/1 gives too: the same checks run in the same order.
+  def decide_cheap(f) do
+    reason =
+      cheap_tree_reason(f) || session_reason(f) ||
+        cond do
+          f.head == nil -> nil
+          not f.landed -> "not merged into main"
+          f.idle_days != nil and f.idle_days < f.min_idle_days -> idle_reason(f)
+          true -> nil
+        end
+
+    if reason, do: {:keep, reason}
+  end
+
   # the tree itself: git state, ignored files and running processes
-  defp tree_reason(f) do
+  defp tree_reason(f), do: cheap_tree_reason(f) || git_tree_reason(f)
+
+  # no git call: the directory, its git admin entry, running processes and git locks
+  defp cheap_tree_reason(f) do
     cond do
       f.prunable -> "git lists it prunable"
       not f.dir? -> "directory missing"
       f.admin == nil -> "no git admin entry"
+      f.busy == nil -> "cannot list processes"
+      f.busy != [] -> "process #{hd(f.busy)} runs in the tree"
+      f.git_busy -> "git operation, lock or build seeding in progress"
+      true -> nil
+    end
+  end
+
+  # read from the tree with git: uncommitted or untracked files, and ignored files outside the build cache
+  defp git_tree_reason(f) do
+    cond do
       f.clean == nil -> "git status failed"
       f.clean == false -> "uncommitted or untracked files"
       f.ignored == nil -> "cannot list ignored files"
       unsafe_ignored(f) != [] -> "ignored files outside the build cache: #{Enum.join(unsafe_ignored(f), ", ")}"
-      f.busy == nil -> "cannot list processes"
-      f.busy != [] -> "process #{hd(f.busy)} runs in the tree"
-      f.git_busy -> "git operation, lock or build seeding in progress"
       true -> nil
     end
   end
@@ -119,7 +145,7 @@ defmodule Polianka.Worktrees.Prune do
       f.head == nil -> "HEAD unreadable"
       not f.landed -> "not merged into main"
       f.idle_days == nil -> "no commit or session time"
-      f.idle_days < f.min_idle_days -> "idle #{days(f.idle_days)} days, under #{f.min_idle_days}"
+      f.idle_days < f.min_idle_days -> idle_reason(f)
       true -> nil
     end
   end
@@ -130,6 +156,13 @@ defmodule Polianka.Worktrees.Prune do
   defp unsafe_ignored(%{ignored: ignored}) when is_list(ignored), do: ignored -- @build_cache
 
   defp days(d), do: Float.round(d * 1.0, 1)
+
+  defp idle_reason(f), do: "idle #{days(f.idle_days)} days, under #{f.min_idle_days}"
+
+  defp judged(f) do
+    {verdict, reason} = decide(f)
+    {verdict, reason, f}
+  end
 
   # ------------------------------------------------------------------ run
 
@@ -191,8 +224,13 @@ defmodule Polianka.Worktrees.Prune do
   end
 
   defp assess(repo, snap, t, cx) do
-    f = facts(repo, snap, t, cx)
-    {verdict, reason} = decide(f)
+    cheap = facts(repo, snap, t, cx, false)
+
+    {verdict, reason, f} =
+      case decide_cheap(cheap) do
+        {:keep, reason} -> {:keep, reason, cheap}
+        nil -> judged(facts(repo, snap, t, cx, true))
+      end
 
     %{
       verdict: verdict,
@@ -209,32 +247,44 @@ defmodule Polianka.Worktrees.Prune do
     }
   end
 
-  defp facts(repo, snap, t, cx) do
+  # the facts of one tree. With git? false no git call is made: HEAD comes from the snapshot and the clean and
+  # ignored facts stay nil (decide_cheap never reads them). With git? true HEAD, status, ignored files and the commit
+  # time are read from the tree.
+  defp facts(repo, snap, t, cx, git?) do
     real = Trees.real(t.path)
     dir? = File.dir?(t.path)
     owner = Map.get(snap.owners, real) || %{}
-    head = if dir?, do: head_of(t.path)
+    head = head_for(t, dir?, git?)
+    landed = head != nil and MapSet.member?(snap.merged, {t.branch, head})
     admin = if dir?, do: admin_dir(repo, t.path)
-    ignored = if dir?, do: ignored_names(t.path)
     session = session_facts(cx, owner)
-    commit_idle = if head, do: idle_of(commit_time(t.path), cx.now)
+    commit_idle = if git? and landed, do: idle_of(commit_time(t.path), cx.now)
     idle_days = min_days([commit_idle | session_idle(session)])
+    read? = git? and dir?
 
     %{
       prunable: t.prunable == true,
       dir?: dir?,
       admin: admin,
-      clean: if(dir?, do: clean?(t.path)),
-      ignored: ignored,
+      clean: if(read?, do: clean?(t.path)),
+      ignored: if(read?, do: ignored_names(t.path)),
       busy: if(dir?, do: busy_in(cx.procs, real)),
       git_busy: dir? and git_busy?(t.path, admin),
       owner: owner["session"],
       session: session,
       head: head,
-      landed: head != nil and MapSet.member?(snap.merged, {t.branch, head}),
+      landed: landed,
       idle_days: idle_days,
       min_idle_days: cx.min_idle
     }
+  end
+
+  defp head_for(t, dir?, git?) do
+    cond do
+      not git? -> t.head
+      dir? -> head_of(t.path)
+      true -> nil
+    end
   end
 
   # the owner's session row: its status and how long ago it was last active; :missing when the row is unknown
