@@ -165,7 +165,7 @@ defmodule PoliankaWeb.Visits do
   end
 
   defp decode(v) do
-    case Jason.decode(v || "") do
+    case JSON.decode(v || "") do
       {:ok, l} when is_list(l) -> for [s, n, id] <- l, is_integer(s), is_integer(n), do: [s, n, to_string(id)]
       _ -> nil
     end
@@ -180,7 +180,7 @@ defmodule PoliankaWeb.Visits do
 
   defp put_day(d, list) do
     :ets.insert(@tab, {{:day, d}, list})
-    persist(@prefix <> d, Jason.encode!(list))
+    persist(@prefix <> d, JSON.encode!(list))
   end
 
   defp persist(k, v) do

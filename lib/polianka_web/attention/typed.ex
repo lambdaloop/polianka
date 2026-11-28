@@ -42,7 +42,7 @@ defmodule PoliankaWeb.Attention.Typed do
         "json_extract(data, '$.kind') = 'user' ORDER BY json_extract(data, '$.ord') DESC LIMIT 12"
 
     case Read.q(sql, [nid], 1_500) do
-      {:ok, rows} -> Enum.find_value(rows, fn [d] -> d |> Jason.decode!() |> typed() end)
+      {:ok, rows} -> Enum.find_value(rows, fn [d] -> d |> JSON.decode!() |> typed() end)
       _ -> nil
     end
   end
