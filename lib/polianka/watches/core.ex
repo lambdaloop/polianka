@@ -299,6 +299,7 @@ defmodule Polianka.Watches.Core do
     s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
     s = Map.put(s, "v", 3)
     check_read_only(s, bad)
+    Polianka.Watches.Digest.validate(s["digest"], bad)
     s
   end
 

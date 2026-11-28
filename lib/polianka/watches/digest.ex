@@ -25,6 +25,31 @@ defmodule Polianka.Watches.Digest do
     end
   end
 
+  @doc """
+  Registration check of a spec's `digest` options: `log_counters` is a map of name => regex that compiles, and
+  `tail_lines` a positive integer (either would crash the watch when it ends). `bad` raises.
+  """
+  def validate(nil, _bad), do: :ok
+
+  def validate(%{} = d, bad) do
+    case d["log_counters"] do
+      nil -> :ok
+      %{} = m -> Enum.each(m, fn {k, re} -> counter_regex!(k, re, bad) end)
+      _ -> bad.("digest.log_counters: a map of name => regex")
+    end
+
+    tl = d["tail_lines"]
+    unless tl == nil or (is_integer(tl) and tl > 0), do: bad.("digest.tail_lines: a positive integer")
+    :ok
+  end
+
+  def validate(_, bad), do: bad.("digest: an object ({log_counters?, tail_lines?, extra_cmd?})")
+
+  defp counter_regex!(k, re, bad) do
+    ok? = is_binary(re) and match?({:ok, _}, Regex.compile(re, "im"))
+    unless ok?, do: bad.("digest.log_counters.#{k}: not a valid regex")
+  end
+
   @counters %{
     "oom" => "out of memory|OOM|CUDA out of memory",
     "nan" => "\\bnan\\b",
@@ -74,11 +99,20 @@ defmodule Polianka.Watches.Digest do
       else: ""
   end
 
-  defp log_counts(_w, ""), do: ""
+  @doc false
+  def log_counts(_w, ""), do: ""
 
-  defp log_counts(w, log_tail) do
+  def log_counts(w, log_tail) do
     counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
-    Enum.map_join(counters, " ", fn {k, re} -> "#{k}=#{length(Regex.scan(Regex.compile!(re, "im"), log_tail))}" end)
+
+    counters
+    |> Enum.flat_map(fn {k, re} ->
+      case is_binary(re) && Regex.compile(re, "im") do
+        {:ok, rx} -> ["#{k}=#{length(Regex.scan(rx, log_tail))}"]
+        _ -> []
+      end
+    end)
+    |> Enum.join(" ")
   end
 
   defp check_output(nil), do: ""
@@ -90,14 +124,22 @@ defmodule Polianka.Watches.Digest do
     if out != "", do: "--- check output ---\n#{out}", else: ""
   end
 
-  defp log_part(_w, ""), do: ""
+  @doc false
+  def log_part(_w, ""), do: ""
 
-  defp log_part(w, log_tail) do
+  def log_part(w, log_tail) do
     lines = Core.clean(log_tail) |> String.split("\n")
     n = length(lines)
     tb = Enum.find((n - 1)..max(0, n - 200)//-1, fn i -> String.starts_with?(Enum.at(lines, i), "Traceback") end)
-    take = if tb, do: Enum.drop(lines, tb), else: Enum.take(lines, -(get_in(w, ["spec", "digest", "tail_lines"]) || 20))
+    take = if tb, do: Enum.drop(lines, tb), else: Enum.take(lines, -tail_lines(w))
     Enum.join(take, "\n")
+  end
+
+  defp tail_lines(w) do
+    case get_in(w, ["spec", "digest", "tail_lines"]) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> 20
+    end
   end
 
   defp inspect_exit(nil), do: "null"
