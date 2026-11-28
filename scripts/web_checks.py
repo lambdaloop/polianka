@@ -205,10 +205,28 @@ def case_answered_fold(b):
     check("answered card stays folded after reload", again > 0, str(again))
 
 
+def case_topic_strip(b):
+    # a tap on a topic picture jumps in the list (no page change) and marks the topic; at 1280 and 390 px
+    for w, phone in ((1280, False), (390, True)):
+        page = open_page(b, viewport={"width": w, "height": 700}, has_touch=phone)
+        if phone:
+            page.click("#drawer-btn")
+            page.wait_for_timeout(300)
+        js = page.locator("#side-strip .sj")
+        check(f"strip has pictures at {w}", js.count() > 0, str(js.count()))
+        key = js.first.get_attribute("data-jt")
+        js.first.tap() if phone else js.first.click()
+        page.wait_for_timeout(300)
+        hit = page.evaluate("(k) => [...document.querySelectorAll('#side-tree .sb-topic.jump-hit')].map(n => n.dataset.key)", key)
+        check(f"strip tap marks its topic at {w}", hit == [key], str(hit))
+        check(f"strip tap stays on the page at {w}", page.evaluate("location.pathname") == f"/n/{nid}", page.evaluate("location.pathname"))
+        check(f"no sideways scroll at {w}", page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
+
+
 CASES = {
     "draft": case_draft, "sidebar_nav": case_sidebar_nav, "popovers": case_popovers, "status_line": case_status_line,
     "details_open": case_details_open, "enter_key": case_enter_key, "one_selected": case_one_selected,
-    "answered_fold": case_answered_fold,
+    "answered_fold": case_answered_fold, "topic_strip": case_topic_strip,
 }
 
 with sync_playwright() as p:
