@@ -37,6 +37,14 @@ defmodule Polianka.Jobs.Sources do
     end
   end
 
+  @doc """
+  The liveness check for pids named in bg status files. `loaded` is `loaded_sessions/1`: nil means the jcode
+  home's own pids are not visible on the host (a sandboxed daemon in its own pid namespace), so a bg task's pid
+  cannot be judged either: everything counts as alive and only the status file decides (never "lost").
+  """
+  def bg_pid_alive(nil), do: fn _ -> true end
+  def bg_pid_alive(_loaded), do: &pid_alive?/1
+
   @doc "Decoded `<tmpdir>/jcode-bg-tasks/*.status.json` for `session_id` (one id or a list; all when nil). `{:ok, list} | :error`."
   def bg_status_files(tmpdir, session_id) do
     dir = Path.join(tmpdir, "jcode-bg-tasks")
