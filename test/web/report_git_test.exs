@@ -34,7 +34,9 @@ defmodule PoliankaWeb.ReportGitTest do
   end
 
   defp wt(repo, n),
-    do: %{"path" => repo <> "/dev/worktrees/w", "base_commit" => "base#{n}", "last_commit_sha" => "head#{n}"}
+    do: %{"path" => repo <> "/dev/worktrees/w", "base_commit" => hex("b", n), "last_commit_sha" => hex("c", n)}
+
+  defp hex(p, n), do: p <> String.pad_leading(Integer.to_string(n, 16) |> String.downcase(), 39, "0")
 
   defp calls(log),
     do: if(File.exists?(log), do: log |> File.read!() |> String.split("\n") |> Enum.count(&(&1 == "called")), else: 0)
@@ -42,6 +44,20 @@ defmodule PoliankaWeb.ReportGitTest do
   test "git's stderr is discarded, not inherited from the VM", c do
     assert Git.commits([wt(c.repo, System.unique_integer([:positive]))]) == []
     assert File.read!(c.log) =~ "/dev/null"
+  end
+
+  test "a range that is not made of object names never reaches git", c do
+    for {base, head} <- [
+          {"--output=/tmp/x", hex("c", 1)},
+          {hex("b", 1), "--upload-pack=x"},
+          {"main", "HEAD"},
+          {"abc", "def"}
+        ] do
+      w = %{"path" => c.repo <> "/dev/worktrees/w", "base_commit" => base, "last_commit_sha" => head}
+      assert Git.commits([w]) == []
+    end
+
+    assert calls(c.log) == 0
   end
 
   test "a failed read is cached briefly: a refresh does not run git again", c do

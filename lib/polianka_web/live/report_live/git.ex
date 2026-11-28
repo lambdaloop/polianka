@@ -28,7 +28,7 @@ defmodule PoliankaWeb.ReportLive.Git do
         repo = repo_of(w),
         base = w["base_commit"],
         head = w["last_commit_sha"],
-        is_binary(base) and is_binary(head) and base != "" and head != "",
+        sha?(base) and sha?(head),
         c <- cached({:v2, repo, base, head}, fn -> log(repo, base, head) end) do
       c
     end
@@ -93,8 +93,21 @@ defmodule PoliankaWeb.ReportLive.Git do
     end
   end
 
+  # the range comes from event data: only hex object names go into the git argv (never an option or a ref name)
+  defp sha?(s), do: is_binary(s) and s =~ ~r/\A[0-9a-f]{7,64}\z/
+
   defp log(repo, base, head) do
-    case git(repo, ["log", "--numstat", "-n", "#{@max_commits}", "--format=%x1e%H%x1f%cI%x1f%s", "#{base}..#{head}"]) do
+    args = [
+      "log",
+      "--numstat",
+      "-n",
+      "#{@max_commits}",
+      "--format=%x1e%H%x1f%cI%x1f%s",
+      "--end-of-options",
+      "#{base}..#{head}"
+    ]
+
+    case git(repo, args) do
       {:ok, out} -> {:ok, out |> parse_log() |> Enum.map(&Map.put(&1, "repo", repo))}
       e -> e
     end
