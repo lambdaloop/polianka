@@ -251,9 +251,9 @@ defmodule Polianka.Session.Server.Delivery do
   def resume_held(d, :idle), do: resume_queue(d)
   def resume_held(d, _st), do: {:keep_state, d}
 
-  # J2/E2: steers jcode did not inject before the turn ended are cancelled there. They stay listed until jcode
-  # answers (injected or cancelled) and the queue waits meanwhile, so a steer injected just before the cancel is not
-  # sent a second time as a follow-up.
+  # Steers jcode did not inject before the turn ended are cancelled there. They stay listed until jcode answers
+  # (injected or cancelled) and the queue waits meanwhile, so a steer injected just before the cancel is not sent
+  # a second time as a follow-up.
   def demote_steers(d, %{"ev" => k}) when k in ~w(turn_done turn_failed turn_stopped) do
     case Map.get(d, :steers, []) do
       [] ->
