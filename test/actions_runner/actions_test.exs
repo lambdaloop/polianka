@@ -478,6 +478,23 @@ defmodule Polianka.ActionsRunnerTest do
     assert_receive {:ev, "ask.cancelled", _, %{"ask" => ^a, "reason" => "withdrawn by worker-1: changed my mind"}, _}
   end
 
+  test "cancel survives the who dep returning nothing for the requester", %{tmp_dir: dir} do
+    {:ok, known} = Agent.start_link(fn -> true end)
+
+    who = fn
+      "s1" -> if Agent.get(known, & &1), do: %{name: "worker-1", mode: "build"}
+      _ -> nil
+    end
+
+    hub(dir, %{"x" => %{"run" => "true"}})
+    s = start(dir, %{who: who})
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    Agent.update(known, fn _ -> false end)
+
+    assert {:ok, %{details: %{status: "cancelled"}}} = Server.cancel(s, "s1", %{"id" => a, "reason" => "gone"})
+    assert_receive {:ev, "ask.cancelled", _, %{"ask" => ^a, "reason" => "withdrawn by s1: gone"}, _}
+  end
+
   # ------------------------------------------------------------------ review round 2
 
   test "timeout kills the whole process group, grandchildren included", %{tmp_dir: dir} do
