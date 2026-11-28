@@ -42,6 +42,16 @@ defmodule Polianka.Root.MgrQueueTest do
     assert {:dead, ^q} = MgrQueue.fail(q, "b2")
   end
 
+  test "fail: a fresh item merged into a batch with a failed one is not lost" do
+    {true, q} = MgrQueue.new() |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
+    {:retry, q} = MgrQueue.fail(q, "b1")
+    q = MgrQueue.add(q, it("fresh"))
+    {true, q} = MgrQueue.flush(q, now: @base + 1, id: "b2")
+    assert {:retry, q} = MgrQueue.fail(q, "b2")
+    assert [%{"key" => "fresh", "failed" => true}] = q.pending
+    assert q.inflight == []
+  end
+
   test "not ready: nothing flushes; confirm removes the batch" do
     q = MgrQueue.new() |> MgrQueue.add(it("a"))
     assert {false, ^q} = MgrQueue.flush(q, now: @base, ready: false)
