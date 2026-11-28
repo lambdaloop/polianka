@@ -25,7 +25,6 @@ defmodule Polianka.Tools.Hub.Delegation do
   @doc false
   def hub_delegate(a, ctx) do
     names = trimmed_list(a["sessions"])
-    # the words the paths and jobs are checked against are Lili's own latest message, never the agent's "quote"
     quote = lili_words(ctx, to_string(a["quote"] || ""))
     raw = trimmed_list(a["extra_paths"])
     # delegation.ts:61-64: absolute folders only, >= 3 levels deep, never home or a mount root
@@ -44,13 +43,6 @@ defmodule Polianka.Tools.Hub.Delegation do
     case delegate_error(a, ctx, p) do
       nil -> delegation_event(a, ctx, {names, extra, quote}, hours)
       msg -> {:error, msg}
-    end
-  end
-
-  defp lili_words(ctx, agent_quote) do
-    case ctx[:last_human] do
-      %{"text" => t} when is_binary(t) -> t
-      _ -> if ctx[:actor] == "human", do: agent_quote, else: ""
     end
   end
 

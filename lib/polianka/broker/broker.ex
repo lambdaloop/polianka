@@ -251,36 +251,28 @@ defmodule Polianka.Broker do
     # `git push` (to the granted remote), data_delete only `rm` of paths inside the granted root,
     # upload only a known transfer tool, jobs only a matching command line; anything else asks
     Enum.any?(grants, fn gr ->
-      to_string(gr[:class]) == r["class"] and
-        case {r["class"], gr[:pattern]} do
-          {"publish", p} when p in [nil, ""] ->
-            git_push?(r["argv"]) and GrantArgs.push_safe?(r["argv"])
-
-          {_, p} when p in [nil, ""] ->
-            false
-
-          {"jobs", p} ->
-            jobs_match?(to_string(p), r["argv"], line)
-
-          {"publish", p} ->
-            git_push?(r["argv"]) and GrantArgs.push_safe?(r["argv"]) and is_binary(key) and
-              glob_match?(to_string(p), key)
-
-          {"data_delete", p} ->
-            root = to_string(p)
-
-            rm?(r["argv"]) and r["paths"] != [] and Enum.all?(r["paths"], &inside?(&1, root)) and
-              outside_targets(r["argv"], r["cwd"], [root]) == []
-
-          {"upload", p} ->
-            upload_tool?(r["argv"]) and GrantArgs.upload_safe?(r["argv"]) and is_binary(key) and
-              glob_match?(to_string(p), key)
-
-          {_, p} ->
-            glob_match?(to_string(p), line)
-        end
+      to_string(gr[:class]) == r["class"] and covers?(r["class"], gr[:pattern], r, line, key)
     end)
   end
+
+  defp covers?("publish", p, r, _, _) when p in [nil, ""], do: push_ok?(r["argv"])
+  defp covers?(_, p, _, _, _) when p in [nil, ""], do: false
+  defp covers?("jobs", p, r, line, _), do: jobs_match?(to_string(p), r["argv"], line)
+  defp covers?("publish", p, r, _, key), do: push_ok?(r["argv"]) and key_match?(p, key)
+
+  defp covers?("data_delete", p, r, _, _) do
+    root = to_string(p)
+
+    rm?(r["argv"]) and r["paths"] != [] and Enum.all?(r["paths"], &inside?(&1, root)) and
+      outside_targets(r["argv"], r["cwd"], [root]) == []
+  end
+
+  defp covers?("upload", p, r, _, key), do: upload_ok?(r["argv"]) and key_match?(p, key)
+  defp covers?(_, p, _, line, _), do: glob_match?(to_string(p), line)
+
+  defp push_ok?(argv), do: git_push?(argv) and GrantArgs.push_safe?(argv)
+  defp upload_ok?(argv), do: upload_tool?(argv) and GrantArgs.upload_safe?(argv)
+  defp key_match?(pattern, key), do: is_binary(key) and glob_match?(to_string(pattern), key)
 
   @doc """
   Where a jobs request runs and what it runs: `{host, program}`. `ssh [opts] host cmd ...` (the
