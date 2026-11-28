@@ -113,4 +113,13 @@ defmodule PoliankaWeb.SettingsChipsTest do
     assert Marks.present(%{"talked" => 2, made: 1}) == [made: 1, talked: 2]
     assert Marks.present(nil) == []
   end
+
+  test "the strip above the header shows the three settings as one row of tags" do
+    h = render_component(&SettingsChips.strip/1, %{node: %{@node | "mode" => "ops"}, nid: "n_1"})
+    assert h =~ ~s(id="settings-n_1-strip")
+    assert h =~ ~r/id="settings-n_1-tag-access".*Access<\/b> jobs \+ data/s
+    assert h =~ ~r/id="settings-n_1-tag-pace".*Pace<\/b> tending/s
+    assert h =~ ~r/id="settings-n_1-tag-plan".*Plan<\/b> off/s
+    assert h =~ ~s(phx-target="#settings-n_1")
+  end
 end
