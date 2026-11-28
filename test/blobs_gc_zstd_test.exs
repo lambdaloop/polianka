@@ -43,4 +43,16 @@ defmodule Polianka.Blobs.GcZstdTest do
     bad = <<0x28, 0xB5, 0x2F, 0xFD>> <> "not a frame"
     assert_raise RuntimeError, ~r/refusing to GC/, fn -> Gc.shas(bad, MapSet.new()) end
   end
+
+  test "a blob uploaded again counts as fresh for the age guard", %{store: s} do
+    {:ok, sha} = Polianka.Blobs.put("same bytes", store: s)
+    {:ok, dir} = Polianka.Blobs.blobs_dir(store: s)
+    path = Polianka.Blobs.path(dir, sha)
+    old = System.os_time(:second) - 40 * 86_400
+    File.touch!(path, old)
+    assert Enum.any?(Gc.run(store: s, min_age_days: 30).candidates, &(&1.sha == sha))
+
+    {:ok, ^sha} = Polianka.Blobs.put("same bytes", store: s)
+    refute Enum.any?(Gc.run(store: s, min_age_days: 30).candidates, &(&1.sha == sha))
+  end
 end
