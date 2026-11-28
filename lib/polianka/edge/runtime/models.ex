@@ -22,6 +22,8 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   @live ~w(starting live)
+  # how long a replay waits for jcode to name its model (get_runtime_info) when the stored model is unknown
+  @learn_wait_ms 15_000
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -245,7 +247,7 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def replay_effort(st, s, off_once?) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
-    model = live_model(Runtime.mod(st), s["id"]) || known_model(s["model"])
+    model = session_model(st, s, deadline)
 
     case replay_level(s["thinking"], model, off_once?) do
       :skip ->
@@ -292,6 +294,32 @@ defmodule Polianka.Edge.Runtime.Models do
 
   defp replace_level("off", model, true) when model != nil, do: {Effort.planned(model), :off_once}
   defp replace_level(stored, model, _off_once?), do: Effort.resolve(stored, model)
+
+  # The model a reattached session runs: the live report, else the stored one, else (stored model unknown) jcode is asked
+  # (get_runtime_info, bounded) and the answer is stored, so the row knows its model from then on. Only a model is learned:
+  # jcode's own effort is never stored. A known stored model is never overwritten by a report.
+  @doc false
+  def session_model(st, s, deadline) do
+    m = Runtime.mod(st)
+    live_model(m, s["id"]) || known_model(s["model"]) || learn_model(st, m, s, deadline)
+  end
+
+  defp learn_model(st, m, s, deadline) do
+    deadline = min(deadline, System.monotonic_time(:millisecond) + @learn_wait_ms)
+
+    with true <- function_exported?(m, :call, 3),
+         {:ok, %{"model" => model} = info} when is_binary(model) <-
+           Rpc.call_when_connected(m, s["id"], %{req: "get_runtime_info"}, deadline, true),
+         model when model != nil <- known_model(model) do
+      spec = if is_binary(info["provider"]), do: H.model_spec(H.provider_key(info["provider"]), model), else: model
+      Logger.warning("edge runtime: #{s["id"]} model was #{inspect(s["model"])}, jcode runs #{spec}: stored")
+      Runtime.update(st, s["id"], %{"model" => spec})
+      Runtime.publish(st, s, "session.status", %{"model" => spec})
+      spec
+    else
+      _ -> nil
+    end
+  end
 
   # a model name jcode or the boot row reports (nil while unknown)
   @doc false
