@@ -40,14 +40,12 @@ defmodule Polianka.Topic.Ops do
     live = Enum.filter(sessions, &(&1["is_root"] not in [1, true] and &1["status"] in @live))
 
     blockers =
-      Enum.reject(
-        [
-          a["id"] == b["id"] && "same_topic",
-          a["archived"] in [1, true] && "target_archived",
-          live != [] && "live_sessions_in_source"
-        ],
-        &(&1 == false)
-      )
+      for {true, why} <- [
+            {a["id"] == b["id"], "same_topic"},
+            {a["archived"] in [1, true], "target_archived"},
+            {live != [], "live_sessions_in_source"}
+          ],
+          do: why
 
     %{
       "op" => "merge",
@@ -74,19 +72,17 @@ defmodule Polianka.Topic.Ops do
     others = facts[:other_folders] || []
 
     blockers =
-      Enum.reject(
-        [
-          from == "" && "no_folder",
-          from == to && "same_folder",
-          not String.starts_with?(to, "/") && "target_not_absolute",
-          facts[:to_kind] != :missing && "target_exists",
-          facts[:same_device] == false && "cross_filesystem",
-          Enum.any?(others, &inside?(to, &1)) && "target_inside_other_topic",
-          inside?(to, from) && "target_inside_source",
-          live != [] && "live_sessions"
-        ],
-        &(&1 == false)
-      )
+      for {true, why} <- [
+            {from == "", "no_folder"},
+            {from == to, "same_folder"},
+            {not String.starts_with?(to, "/"), "target_not_absolute"},
+            {facts[:to_kind] != :missing, "target_exists"},
+            {facts[:same_device] == false, "cross_filesystem"},
+            {Enum.any?(others, &inside?(to, &1)), "target_inside_other_topic"},
+            {inside?(to, from), "target_inside_source"},
+            {live != [], "live_sessions"}
+          ],
+          do: why
 
     %{
       "op" => "move_folder",
