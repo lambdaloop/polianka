@@ -27,7 +27,7 @@ defmodule Polianka.Tools.Worktree.Land do
     w = Trees.must(ctx, name, only)
     repo = Trees.repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
-    {check, ck_timeout} = LandCheck.resolve(check, repo, w["path"])
+    {check, ck_timeout} = LandCheck.resolve(check, repo, w["path"], Polianka.Tools.Worktree.manager?(ctx))
 
     if tests == "" and check == nil,
       do:

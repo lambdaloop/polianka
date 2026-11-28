@@ -28,6 +28,7 @@ defmodule Polianka.Tools.Worktree do
   alias Polianka.Tools.Worktree.Sweep
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
+  alias Polianka.Worktrees.LandCheck
 
   defmodule Fail do
     @moduledoc "The error raised inside the worktree modules and turned into `{:error, \"code: message\"}` by `run/2`."
@@ -56,7 +57,8 @@ defmodule Polianka.Tools.Worktree do
 
   # ------------------------------------------------------------------ tool cases (root.ts)
 
-  defp manager?(ctx),
+  @doc false
+  def manager?(ctx),
     do: ctx[:role] in ["manager", "root"] or (ctx[:root_sid] != nil and ctx[:root_sid] == ctx.session_id)
 
   defp hub_git(ctx, args) do
@@ -204,6 +206,7 @@ defmodule Polianka.Tools.Worktree do
     name = Util.s(args["name"])
     repo = args["repo"]
     mine(ctx, name, repo)
+    LandCheck.caller_check!(ctx, args["check"])
     r = Land.land(ctx, name, args["tests"], args["check"], sid, repo)
     if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
 
@@ -230,6 +233,7 @@ defmodule Polianka.Tools.Worktree do
         )
 
     mine(ctx, w["name"])
+    LandCheck.caller_check!(ctx, args["check"])
 
     r =
       MergeLoop.merge(ctx, %{
