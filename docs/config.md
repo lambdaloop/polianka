@@ -79,6 +79,7 @@ Read values with `Polianka.Config.get/2`.
 | `tool_deadline_ms` | ms | `100000` | global, user, topic | deadline of one tool call of a session |
 | `tool_progress_ms` | ms | `60000` | global, user, topic | tool_progress heartbeat of a parked tool, ms |
 | `topic_call_ms` | ms | `10000` | global, user | default call timeout of a topic server |
+| `tree_cache_ms` | ms | `15000` | global, user | how long a repo's worktree list is served from cache |
 | `triage_stale_ms` | ms | `43200000` | global, user | intent age after which triage marks it stale |
 | `watch_hub_ms` | ms | `15000` | global, user | watch hub call timeout |
 | `watch_restore_retry_ms` | ms | `2000` | global, user | base delay between retries when restoring a watch |

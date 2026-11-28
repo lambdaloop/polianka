@@ -120,9 +120,17 @@ defmodule Polianka.Tools.Worktree.Trees do
     end
   end
 
+  # one git worktree list per repo at a time, kept for tree_cache_ms (8-17 s on NFS with hundreds of trees)
   defp git_trees(repo) do
-    case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
-      {:ok, o} -> Git.parse_worktrees(o)
+    read = fn ->
+      case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
+        {:ok, o} -> {:ok, Git.parse_worktrees(o)}
+        _ -> :error
+      end
+    end
+
+    case Polianka.Worktrees.TreeCache.fetch(repo, read) do
+      {:ok, list} -> list
       _ -> []
     end
   end

@@ -114,6 +114,8 @@ defmodule Polianka.Tools.WorktreeListTest do
       )
 
     WtGit.write_owner(path, owner, topic)
+    # plain git bypasses the hub's own refresh: drop the cached tree list as a create would
+    Polianka.Worktrees.TreeCache.invalidate(repo)
     path
   end
 

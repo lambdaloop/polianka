@@ -103,6 +103,7 @@ defmodule Polianka.Config.Schema.Timeouts do
     {:subcall_default_ms, :ms, 20000, :timeouts, [:global, :user], "subcall timeout when the request names none"},
     {:subcall_max_ms, :ms, 30000, :timeouts, [:global, :user], "upper bound for a subcall timeout"},
     {:dirty_stale_ms, :ms, 30000, :timeouts, [:global, :user], "worktree dirty cache max age"},
+    {:tree_cache_ms, :ms, 15000, :timeouts, [:global, :user], "how long a repo's worktree list is served from cache"},
     {:parity_stale_ms, :ms, 600_000, :timeouts, [:global, :user], "parity run age after which it counts as stale"},
     {:triage_stale_ms, :ms, 43_200_000, :timeouts, [:global, :user], "intent age after which triage marks it stale"},
     {:sidebar_retry_ms, :ms, 2000, :timeouts, [:global, :user], "sidebar reload retry delay"},
