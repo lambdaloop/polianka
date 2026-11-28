@@ -5,6 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MIX_ENV=test
 
+# The land runner may not have the pixi env on PATH: use the env's own mix, erl and elixir when mix is missing.
+if ! command -v mix >/dev/null 2>&1 && [ -x .pixi/envs/default/bin/mix ]; then
+  export PATH="$PWD/.pixi/envs/default/bin:$PATH"
+fi
+
 # credo diff and lint.size compare with the merge base: fail loudly when there is none (shallow clone)
 git merge-base main HEAD >/dev/null || { echo "land check: no merge base with main (shallow clone?)"; exit 1; }
 
