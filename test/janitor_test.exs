@@ -49,6 +49,27 @@ defmodule Polianka.JanitorTest do
     refute File.exists?(Path.join(d, "parity/o"))
   end
 
+  test "the releases current and current.prev point at are never pruned, however old", %{tmp_dir: d} do
+    now = System.os_time(:second)
+
+    for i <- 1..6 do
+      File.mkdir_p!(Path.join(d, "releases/r#{i}"))
+      File.touch!(Path.join(d, "releases/r#{i}"), now - i * 3600)
+    end
+
+    # the running release and the rollback one are the two oldest
+    File.ln_s!("r6", Path.join(d, "releases/current"))
+    File.ln_s!(Path.join(d, "releases/r5"), Path.join(d, "releases/current.prev"))
+
+    Janitor.sweep(root: d, keep_releases: 2, now: now)
+    assert File.dir?(Path.join(d, "releases/r6"))
+    assert File.dir?(Path.join(d, "releases/r5"))
+    assert File.dir?(Path.join(d, "releases/r1"))
+    assert File.dir?(Path.join(d, "releases/r2"))
+    refute File.exists?(Path.join(d, "releases/r3"))
+    refute File.exists?(Path.join(d, "releases/r4"))
+  end
+
   test "no worktrees dir known leaves builds alone; tmp_path layout", %{tmp_dir: d} do
     File.mkdir_p!(Path.join(d, "build/x"))
     Janitor.sweep(root: d)
