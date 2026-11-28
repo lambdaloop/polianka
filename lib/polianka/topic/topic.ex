@@ -180,6 +180,9 @@ defmodule Polianka.Topic do
 
   def info(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :info, timeout)
 
+  @doc "Forget the projection and replay the stream (see `Polianka.Topic.Restore.rebuild/1`). Long on a big topic."
+  def rebuild(topic, timeout \\ 600_000), do: call(topic, :rebuild, timeout)
+
   @doc """
   Create a command for the topic's root (hub.py `create_command`): sent now when the root is connected,
   queued when the op is queueable (wire `x-op-meta` q), else `{:error, :offline_node}`.

@@ -194,7 +194,7 @@ defmodule Polianka.CLI.Open do
     mgrs =
       for s <- api.sessions(),
           s["role"] in ["manager", "root"],
-          s["cwd"] == cwd,
+          same_dir?(s["cwd"], cwd),
           s["status"] not in ["complete", "killed", "dead", "released"],
           do: s
 
@@ -223,6 +223,13 @@ defmodule Polianka.CLI.Open do
 
   # ------------------------------------------------------------ find
 
+  # a moved topic folder leaves a symlink at its old path (`Polianka.Topic.Move`): the manager's recorded cwd is the
+  # old path, the caller stands in the new one
+  defp same_dir?(a, b) when is_binary(a) and is_binary(b),
+    do: a == b or Polianka.GitLock.realpath(a) == Polianka.GitLock.realpath(b)
+
+  defp same_dir?(_, _), do: false
+
   defp find(api, slug, cwd, _opts) do
     mgrs =
       for s <- api.sessions(),
@@ -230,7 +237,7 @@ defmodule Polianka.CLI.Open do
           s["status"] not in ["complete", "killed", "dead", "released"],
           do: s
 
-    here = Enum.filter(mgrs, &(&1["cwd"] == cwd))
+    here = Enum.filter(mgrs, &same_dir?(&1["cwd"], cwd))
 
     here =
       if slug,

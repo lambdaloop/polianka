@@ -23,7 +23,14 @@ defmodule PoliankaWeb.TopicLive do
     else
       _ -> mount_overview(tid, socket)
     end
+    |> merged_redirect()
   end
+
+  # a topic merged into another one points at it (the old links keep working; undo clears merged_into)
+  defp merged_redirect({:ok, %{assigns: %{topic: %{topic: %{"merged_into" => into}}}} = socket}) when is_binary(into),
+    do: {:ok, push_navigate(socket, to: "/t/#{into}", replace: true)}
+
+  defp merged_redirect(res), do: res
 
   defp mount_overview(tid, socket) do
     if connected?(socket) do

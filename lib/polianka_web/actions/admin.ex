@@ -4,7 +4,7 @@ defmodule PoliankaWeb.Actions.Admin do
   """
   alias Polianka.EventStore.Reader
   alias Polianka.Topic
-  alias Polianka.Topic.Ops
+  alias Polianka.Topic.{Merge, Move, Ops}
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Grants
@@ -381,6 +381,84 @@ defmodule PoliankaWeb.Actions.Admin do
 
       plan = Ops.move_plan(row, to, facts)
       {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
+    end
+  end
+
+  @doc """
+  Merge `from_tid` into `into_tid`, only if the previewed plan (`hash` from `topic_merge_preview/3`) is still the plan
+  and it has no blockers. Backs up the event store first, copies the events, then archives the source (its page redirects).
+  """
+  def topic_merge(into_tid, from_tid, hash, opts \\ []) do
+    with {:ok, %{"plan" => plan, "hash" => now}} <- topic_merge_preview(into_tid, from_tid, opts),
+         :ok <- plan_ok(plan, now, hash),
+         {:ok, res} <- Merge.run(into_tid, from_tid, ctx(opts)),
+         {:ok, _} <- PoliankaWeb.ExtHttp.Ops.archive_topic(from_tid, true, "human", "web") do
+      {:ok, Map.put(res, "into", into_tid)}
+    else
+      {:error, _, _} = e -> {:error, e}
+      other -> other
+    end
+  end
+
+  @doc "Undo a finished merge of `from_tid` into `into_tid`: its events leave the target and the source is restored."
+  def topic_merge_undo(into_tid, from_tid, opts \\ []) do
+    with {:ok, res} <- Merge.undo(into_tid, from_tid, ctx(opts)),
+         {:ok, _} <- PoliankaWeb.ExtHttp.Ops.unarchive_topic(from_tid, "human", "web") do
+      {:ok, res}
+    else
+      {:error, _, _} = e -> {:error, e}
+      other -> other
+    end
+  end
+
+  @doc """
+  Move the topic's folder to `to`, only if the previewed plan (`hash` from `topic_move_preview/3`) is still the plan and
+  has no blockers. Project roots inside the old folder follow.
+  """
+  def topic_move(tid, to, hash, opts \\ []) do
+    with {:ok, %{"plan" => plan, "hash" => now}} <- topic_move_preview(tid, to, opts),
+         :ok <- plan_ok(plan, now, hash),
+         {:ok, res} <- Move.run(tid, plan["from"], plan["to"], ctx(opts)) do
+      {:ok, Map.put(res, "roots", follow_roots(tid, plan["from"], plan["to"], opts))}
+    end
+  end
+
+  @doc "Undo the last folder move: the folder goes back and so do the project roots that followed it."
+  def topic_move_undo(tid, opts \\ []) do
+    with {:ok, res} <- Move.undo(tid, ctx(opts)) do
+      {:ok, Map.put(res, "roots", follow_roots(tid, res["from"], res["to"], opts))}
+    end
+  end
+
+  defp ctx(opts), do: %{actor: opts[:actor] || "human", via: opts[:via] || "web"}
+
+  defp plan_ok(plan, now, hash) do
+    cond do
+      now != hash -> {:error, :plan_changed}
+      plan["blockers"] != [] -> {:error, {:blocked, plan["blockers"]}}
+      true -> :ok
+    end
+  end
+
+  # project roots that sat inside `from` now sit inside `to`; the list is written back as it was otherwise
+  defp follow_roots(tid, from, to, opts) do
+    with {:ok, row} <- topic_row(tid, opts),
+         roots when roots != [] <- List.wrap(get_in(row, ["settings", "project_roots"])),
+         true <- Enum.any?(roots, &(is_map(&1) and Ops.inside?(&1["path"], from))) do
+      new =
+        for e <- roots,
+            do:
+              if(is_map(e) and Ops.inside?(e["path"], from),
+                do: %{
+                  e
+                  | "path" => to <> binary_part(e["path"], byte_size(from), byte_size(e["path"]) - byte_size(from))
+                },
+                else: e
+              )
+
+      match?({:ok, _}, PoliankaWeb.Actions.Topics.set_project_roots(tid, new, opts))
+    else
+      _ -> false
     end
   end
 

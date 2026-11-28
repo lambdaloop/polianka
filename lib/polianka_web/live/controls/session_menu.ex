@@ -218,6 +218,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         <button :if={@can_delete} id={"#{@id}-delete"} class="danger" phx-click="op" phx-value-op="delete" phx-target={@myself} data-confirm={"Delete #{@name} for good? Its hub data (chat, posts, asks) is removed; files on the workstation stay."}>🗑 Delete…<span class="hint">remove its hub data for good; workstation files stay</span></button>
         <button :if={@can_topic} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{get(@node, :topic_name) || @name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>
         <button :if={@can_topic} phx-click="op" phx-value-op="archive_completed" phx-target={@myself}>🗄 Archive all completed<span class="hint">hide every completed session; chats are kept</span></button>
+        <details :if={@can_topic} class="smenu-tops"><summary>⚙ Merge, move or undo…<span class="hint">topic tools, each with a preview first</span></summary>
+          <.live_component module={PoliankaWeb.Controls.TopicOps} id={"#{@id}-tops"} tid={get(@node, :topic)} actions={@actions_override} /></details>
         <button :if={@can_kill} class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>
       </div>
     """

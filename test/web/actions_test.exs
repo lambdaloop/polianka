@@ -444,5 +444,17 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:ok, %{"plan" => %{"blockers" => blockers}}} = Actions.topic_move_preview(c.topic, System.tmp_dir!())
       assert "target_exists" in blockers
     end
+
+    test "topic_merge and topic_move refuse a stale or blocked plan before touching anything", c do
+      {:ok, %{"hash" => h}} = Actions.topic_merge_preview(c.topic, c.topic)
+      assert {:error, :plan_changed} = Actions.topic_merge(c.topic, c.topic, "0000000000000000")
+      assert {:error, {:blocked, blockers}} = Actions.topic_merge(c.topic, c.topic, h)
+      assert "same_topic" in blockers
+
+      free = Path.join(System.tmp_dir!(), "topic-move-#{System.unique_integer([:positive])}")
+      assert {:error, :plan_changed} = Actions.topic_move(c.topic, free, "0000000000000000")
+      assert {:error, :nothing_to_undo} = Actions.topic_move_undo(c.topic)
+      assert {:error, :not_merged} = Actions.topic_merge_undo(c.topic, c.topic)
+    end
   end
 end

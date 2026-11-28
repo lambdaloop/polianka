@@ -1,0 +1,138 @@
+defmodule Polianka.Topic.Move do
+  @moduledoc """
+  Move a topic's folder on disk and undo it. The folder is renamed (`File.rename/2`: same filesystem only, checked in
+  the plan), a symlink is left at the old path so everything that stored it (session cwds and worktree records, sandbox
+  binds, jcode homes, launchers) keeps resolving, git worktrees inside are repaired
+  (`git worktree repair`, best effort), and `topic.root_moved` (`from`, `to`, `undo_of`) is appended: the projection
+  then shows the new folder. A failed step rolls the earlier ones back. Undo removes the symlink, moves the folder
+  back and appends a `topic.root_moved` whose `undo_of` is the seq it reverses.
+
+  Runs on the node that holds the folder, after `Polianka.Topic.Ops.move_plan/3` said no live sessions.
+  """
+  alias Polianka.EventStore.Reader
+  alias Polianka.Topic
+
+  @t 30_000
+
+  @doc "Move `tid`'s folder `from` to `to`. `{:ok, %{from, to, repaired}}` or `{:error, reason}`."
+  def run(tid, from, to, ctx \\ %{}), do: move(tid, from, to, ctx, nil, true)
+
+  @doc "Undo the newest move that is not an undo and not undone. `{:error, :nothing_to_undo | :link_changed}`."
+  def undo(tid, ctx \\ %{}) do
+    with {:ok, evs} <- Reader.of_type(Topic.store_name(), tid, "topic.root_moved", 50),
+         %{"seq" => seq, "payload" => %{"from" => from, "to" => to}} <- target(evs),
+         :ok <- link_intact(from, to),
+         :ok <- File.rm(from) do
+      case move(tid, to, from, ctx, seq, false) do
+        {:ok, _} = ok ->
+          ok
+
+        err ->
+          _ = File.ln_s(to, from)
+          err
+      end
+    else
+      nil -> {:error, :nothing_to_undo}
+      {:error, _} = err -> err
+      other -> {:error, other}
+    end
+  end
+
+  @doc "The move to revert, from `events` oldest first: the newest root move that is not an undo and not undone."
+  def target(events) do
+    undone = events |> Enum.map(& &1["payload"]["undo_of"]) |> Enum.reject(&is_nil/1) |> MapSet.new()
+
+    events
+    |> Enum.filter(&(&1["payload"]["undo_of"] == nil and not MapSet.member?(undone, &1["seq"])))
+    |> List.last()
+  end
+
+  defp link_intact(from, to) do
+    case File.read_link(from) do
+      {:ok, ^to} -> if File.dir?(to), do: :ok, else: {:error, :folder_missing}
+      _ -> {:error, :link_changed}
+    end
+  end
+
+  defp move(tid, from, to, ctx, undo_of, link?) do
+    with :ok <- rename(from, to),
+         :ok <- link(from, to, link?),
+         repaired = repair(to),
+         :ok <- announce(tid, from, to, ctx, undo_of, link?) do
+      {:ok, %{"from" => from, "to" => to, "repaired" => repaired}}
+    end
+  end
+
+  defp rename(from, to) do
+    case File.rename(from, to) do
+      :ok -> :ok
+      {:error, why} -> {:error, {:rename_failed, why}}
+    end
+  end
+
+  defp link(_from, _to, false), do: :ok
+
+  defp link(from, to, true) do
+    case File.ln_s(to, from) do
+      :ok ->
+        :ok
+
+      {:error, why} ->
+        _ = File.rename(to, from)
+        {:error, {:symlink_failed, why}}
+    end
+  end
+
+  defp announce(tid, from, to, ctx, undo_of, link?) do
+    payload = %{
+      "topic" => tid,
+      "from" => from,
+      "to" => to,
+      "undo_of" => undo_of,
+      "actor" => ctx[:actor],
+      "via" => ctx[:via]
+    }
+
+    ev = %{"type" => "topic.root_moved", "takeaway" => "folder moved to #{to}", "payload" => payload}
+
+    case Topic.append(tid, [ev], @t) do
+      {:ok, _} ->
+        :ok
+
+      other ->
+        if link?, do: File.rm(from)
+        _ = File.rename(to, from)
+        {:error, {:append_failed, other}}
+    end
+  end
+
+  # repos in the folder (itself, or one level down) with checkouts under dev/worktrees
+  defp repair(dir) do
+    for repo <- [dir | children(dir)],
+        File.exists?(Path.join(repo, ".git")),
+        wts = worktrees(repo),
+        wts != [] do
+      {_, code} =
+        System.cmd("git", ["-C", repo, "worktree", "repair" | wts],
+          stderr_to_stdout: true,
+          env: [{"GIT_TERMINAL_PROMPT", "0"}]
+        )
+
+      %{"repo" => repo, "worktrees" => length(wts), "ok" => code == 0}
+    end
+  end
+
+  defp children(dir), do: for(n <- list(dir), p = Path.join(dir, n), File.dir?(p), do: p)
+
+  defp worktrees(repo) do
+    base = Path.join(repo, "dev/worktrees")
+    for n <- list(base), p = Path.join(base, n), File.exists?(Path.join(p, ".git")), do: p
+  end
+
+  defp list(dir) do
+    case File.ls(dir) do
+      {:ok, l} -> l
+      _ -> []
+    end
+  end
+end

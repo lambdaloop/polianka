@@ -95,6 +95,10 @@ defmodule PoliankaWeb.Actions do
   defdelegate undo_rename(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate topic_merge_preview(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate topic_move_preview(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate topic_merge(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate topic_merge_undo(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate topic_move(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate topic_move_undo(a1, a2 \\ []), to: PoliankaWeb.Actions.Admin
 
   # Hub pages lane: pairing, workstations, presence.
   defdelegate decide_pair(a1, a2), to: PoliankaWeb.Actions.Hub

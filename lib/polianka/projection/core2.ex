@@ -566,6 +566,29 @@ defmodule Polianka.Projection.Core2 do
       else: st
   end
 
+  # a finished merge marks the source as merged into the target (the page redirects there); an undo clears it
+  def topic_merged(st, ev) do
+    p = ev["payload"]
+    tid = por(p["topic"], ev["topic"])
+
+    cond do
+      not Db.exists?(st, "topics", tid) -> st
+      ev["type"] == "topic.unmerged" -> Db.update(st, "topics", tid, %{"merged_into" => nil})
+      p["phase"] == "done" -> Db.update(st, "topics", tid, %{"merged_into" => p["into"]})
+      true -> st
+    end
+  end
+
+  # the folder moved: the topic row shows the new one, and a later hello carrying the old one does not undo it
+  def topic_root_moved(st, ev) do
+    p = ev["payload"]
+    tid = por(p["topic"], ev["topic"])
+
+    if Db.exists?(st, "topics", tid) and truthy?(p["to"]),
+      do: st |> Db.put_aux({:folder, tid}, p["to"]) |> Db.update("topics", tid, %{"folder" => p["to"]}),
+      else: st
+  end
+
   def topic_renamed(st, ev) do
     p = ev["payload"]
     tid = por(p["topic"], ev["topic"])
