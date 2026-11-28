@@ -269,11 +269,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
            )
          end) do
       {%{"accepted" => true} = reply, st1} ->
-        reply = busy_reply(reply, st1, sid(c))
+        {reply, why} = busy_reply_why(reply, st1, sid(c))
         # a message to a busy session is shown queued, whether it steers at the next tool step or waits for
         # the turn to end: it is never silently "delivered" while it only sits in jcode's queue
         how = if reply["queued"], do: "queued"
-        {reply, human_control(input_events(st1, sid(c), r, c, cid, how), sid(c), r, c)}
+        {reply, human_control(input_events(st1, sid(c), r, c, cid, how, why), sid(c), r, c)}
 
       {_, _} = res when st1 != st ->
         put_elem(res, 1, st)
@@ -285,16 +285,20 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   # the sender learns its message waits: "queued: <session> is busy (<why>)"
   @doc false
-  def busy_reply(reply, st, sid) do
+  def busy_reply(reply, st, sid), do: reply |> busy_reply_why(st, sid) |> elem(0)
+
+  # the busy reason jcode gave (nil when not busy) is recorded on input.delivered as its `reason`
+  @doc false
+  def busy_reply_why(reply, st, sid) do
     m = Runtime.mod(st)
     # only a hint for the sender: never wait long on a busy session server inside the runtime call
     case Answers.quick_info(m, sid) do
       %{busy: why} when is_binary(why) ->
         name = get_in(row(st, sid), ["name"]) || sid
-        Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
+        {Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"}), why}
 
       _ ->
-        reply
+        {reply, nil}
     end
   end
 
@@ -521,7 +525,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   defdelegate note_human(st, sid, r, c), to: SessionsInput
 
   @doc false
-  defdelegate input_events(st, sid, r, c, cid, how \\ nil), to: SessionsInput
+  defdelegate input_events(st, sid, r, c, cid, how \\ nil, reason \\ nil), to: SessionsInput
 
   @doc false
   defdelegate input_publish(st, sid, r, c, cid, how), to: SessionsInput

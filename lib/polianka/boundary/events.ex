@@ -32,7 +32,7 @@ defmodule Polianka.Boundary.Events do
   defmodule InputDelivered do
     @moduledoc "`input.delivered`: the hand-off of an input to the daemon was confirmed."
     @enforce_keys [:node, :extra]
-    defstruct [:node, :cmd_id, :msg_id, :at, :how, :disposition, :behind, :dropped, extra: %{}]
+    defstruct [:node, :cmd_id, :msg_id, :at, :how, :disposition, :behind, :dropped, :reason, extra: %{}]
     @type t :: %__MODULE__{}
   end
 
@@ -73,7 +73,7 @@ defmodule Polianka.Boundary.Events do
     "input.received" =>
       {InputReceived, ~w(node actor kind via reason cmd_id text text_excerpt chars from as streaming_behavior),
        ~w(node)},
-    "input.delivered" => {InputDelivered, ~w(node cmd_id msg_id at how disposition behind dropped), ~w(node)},
+    "input.delivered" => {InputDelivered, ~w(node cmd_id msg_id at how disposition behind dropped reason), ~w(node)},
     "session.status" =>
       {SessionStatus,
        ~w(node status status_detail status_reason model thinking waiting_on next_step report_at report_reason
