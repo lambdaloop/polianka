@@ -148,9 +148,13 @@ defmodule Polianka.Edge.Runtime.Mirror do
 
     if reply["accepted"] do
       try do
-        reply = Sessions.busy_reply(reply, st, sid)
+        # E3: the fast path records the busy reason too, as the send path does
+        {reply, why} = Sessions.busy_reply_why(reply, st, sid)
         how = if reply["queued"], do: "queued"
-        if Sessions.input_publish(st, sid, r, c, cid, how), do: GenServer.cast(st.server, {:fast_book, sid, r, cid})
+
+        if Sessions.input_publish(st, sid, r, c, cid, how, why),
+          do: GenServer.cast(st.server, {:fast_book, sid, r, cid})
+
         {:ok, reply}
       catch
         _, _ -> {:ok, reply}

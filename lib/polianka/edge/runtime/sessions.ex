@@ -283,11 +283,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
     end
   end
 
-  # the sender learns its message waits: "queued: <session> is busy (<why>)"
-  @doc false
-  def busy_reply(reply, st, sid), do: reply |> busy_reply_why(st, sid) |> elem(0)
-
-  # the busy reason jcode gave (nil when not busy) is recorded on input.delivered as its `reason`
+  # the sender learns its message waits: "queued: <session> is busy (<why>)"; the busy reason
+  # jcode gave (nil when not busy) is returned too, and recorded on input.delivered as its `reason`
   @doc false
   def busy_reply_why(reply, st, sid) do
     m = Runtime.mod(st)
@@ -528,7 +525,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   defdelegate input_events(st, sid, r, c, cid, how \\ nil, reason \\ nil), to: SessionsInput
 
   @doc false
-  defdelegate input_publish(st, sid, r, c, cid, how), to: SessionsInput
+  defdelegate input_publish(st, sid, r, c, cid, how, reason \\ nil), to: SessionsInput
 
   @doc false
   defdelegate input_book(st, s, r, cid), to: SessionsInput
