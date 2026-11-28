@@ -134,6 +134,12 @@ defmodule Polianka.Edge.Runtime.Rpc do
       else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
   end
 
+  # a request the translation could not make (unknown type, no level) is an error of the command, not a skip
+  defp rpc_one({:error, msg}, %{id: id}, _st, _s, _r) when is_binary(msg) do
+    Logger.warning("edge runtime: rpc #{id} refused: #{msg}")
+    {:error, msg}
+  end
+
   defp rpc_one(other, %{id: id}, _st, _s, _r), do: Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
 
   defp rpc_follow_up(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx, msg) do
