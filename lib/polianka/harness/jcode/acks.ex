@@ -51,6 +51,15 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   def resend(_d, msg), do: msg
 
+  @doc """
+  Mark a message the daemon accepted before a relaunch to be sent again under its own wire id (v2): the daemon answers
+  a duplicate if it still remembers the id, and accepts the input once if it does not. No resend counter moves.
+  """
+  def redeliver(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "",
+    do: if(v2?(d), do: Map.drop(msg, ["accepted", "accepted_at"]), else: msg)
+
+  def redeliver(_d, msg), do: msg
+
   defp cmd_id(c), do: String.replace(c, ~r/~\d+$/, "")
 
   @doc "The `command.result` event (a map for `publish/2`) for a jcode frame, or nil."

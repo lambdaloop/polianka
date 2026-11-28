@@ -155,7 +155,8 @@ defmodule Polianka.Session.Server.Msg do
 
   # R8 / J5 B4: inputs in flight at a restart. A daemon with msg_ids dedupes the resend by its
   # client_msg_id; one without it gets them again (at least once beats losing her message).
-  def recover_inputs(d, how \\ :launched, working \\ false), do: requeue_inputs(d, how, working)
+  def recover_inputs(d, how \\ :launched, working \\ false, delivered \\ MapSet.new()),
+    do: requeue_inputs(d, how, working, delivered)
 
   # v2 settles an input only by its id, so one without an id cannot be told apart from an input jcode already got
   # (the turn end drops such entries too): a recovery on the v2 branch does not send those again
@@ -207,17 +208,22 @@ defmodule Polianka.Session.Server.Msg do
   end
 
   # an input the daemon accepted (`"accepted"` set by Acks.settle) is the daemon's: a reattach to the same daemon
-  # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again
-  def requeue_inputs(d, how \\ :launched, working \\ false) do
+  # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again.
+  # E1: `delivered` holds the command ids the old daemon injected into a turn (read from the event store by the connect
+  # task, `Connect.delivered_cmds/1`): a relaunched daemon remembers none of them, so they are not sent again.
+  def requeue_inputs(d, how \\ :launched, working \\ false, delivered \\ MapSet.new()) do
     {owned, rest_inflight} = split_owned(d, Map.get(d, :inflight, []), how)
     {fresh, old} = split_old(d, rest_inflight, how, working)
+    {fresh, injected} = split_injected(fresh, how, delivered)
     {inflight, unsettled} = split_settleable(d, fresh)
     log_skipped(d, owned, unsettled, old)
+    log_injected(d, injected)
 
     # the old daemon records an id as seen when it acks the message, before the accepted frame reaches us, so a
     # daemon that died in between holds ids we never marked: under the same id the new daemon answers "duplicate"
-    # and drops the input. After a relaunch every input with a command id goes out under a fresh wire id (an id
-    # the daemon never saw costs nothing); a reattach to the same daemon keeps the id, which it dedupes.
+    # and drops the input. So after a relaunch an input we never saw accepted goes out under a fresh wire id (an id
+    # the daemon never saw costs nothing). An input we saw accepted keeps its wire id: a daemon that still remembers
+    # it answers "duplicate" (it holds the input), one that does not accepts it once. A reattach keeps every id.
     marked =
       Enum.map(inflight, fn
         m when is_map(m) -> m |> fresh_wire_id(d, how) |> Map.put("recovered", true)
@@ -231,7 +237,29 @@ defmodule Polianka.Session.Server.Msg do
     announce_recovered(d, inflight, how)
   end
 
-  defp fresh_wire_id(m, d, :launched), do: Acks.resend(d, m)
+  # E1: an input the old daemon injected into a turn is done. Only a relaunch reads the event store (a reattach keeps
+  # its inputs with the daemon that holds them). Returns `{rest, injected}`.
+  defp split_injected(fresh, :launched, delivered) do
+    if MapSet.size(delivered) == 0,
+      do: {fresh, []},
+      else: Enum.split_with(fresh, &(not injected?(&1, delivered)))
+  end
+
+  defp split_injected(fresh, _how, _delivered), do: {fresh, []}
+
+  defp injected?(m, delivered), do: is_map(m) and MapSet.member?(delivered, m["cmd_id"])
+
+  defp log_injected(_d, []), do: :ok
+
+  defp log_injected(d, injected) do
+    ids = Enum.map(injected, & &1["cmd_id"])
+
+    Logger.info(
+      "session #{d.id}: #{length(injected)} inputs the daemon already injected not sent again: #{inspect(ids)}"
+    )
+  end
+
+  defp fresh_wire_id(m, d, :launched), do: if(accepted?(m), do: Acks.redeliver(d, m), else: Acks.resend(d, m))
   defp fresh_wire_id(m, d, _how), do: if(accepted?(m), do: Acks.resend(d, m), else: m)
 
   defp announce_recovered(d, [], _how), do: d
