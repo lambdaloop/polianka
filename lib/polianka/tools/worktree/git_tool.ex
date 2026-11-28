@@ -8,12 +8,19 @@ defmodule Polianka.Tools.Worktree.GitTool do
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
 
-  # Options that run commands, write files, read outside the repo or contact remotes, on any subcommand.
-  @git_bad_opt ~r/^(--output|--ext-diff|--textconv|--filters|--upload-pack|--receive-pack|--exec|--open-files-in-pager|-O.*|--no-index|--paginate|--config-env|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--remote|--contents|--ignore-revs-file)(=.*)?$/
+  # Long options that run commands, write files, read outside the repo or contact remotes, on any
+  # subcommand. git accepts any unique prefix of a long option (`--open-files-in=cmd`), so an argument
+  # is refused when its name is a prefix of one of these.
+  @git_bad_long ~w(output ext-diff textconv filters upload-pack receive-pack exec open-files-in-pager
+                   no-index paginate config-env git-dir work-tree namespace super-prefix exec-path
+                   remote contents ignore-revs-file)
+  # Short option clusters containing -O (grep: open files in pager), e.g. `-nO`.
+  @git_bad_short ~r/^-[A-Za-z0-9]*O/
   @git_ro ~w(log diff show status rev-parse ls-files ls-tree blame grep describe shortlog reflog cat-file
              rev-list merge-base name-rev show-ref for-each-ref whatchanged count-objects check-ignore version)
   # Config forced on every read: no fsmonitor/pager/hook/external-diff commands from repo config.
   @git_safe_cfg [
+    "--no-pager",
     "-c",
     "core.fsmonitor=false",
     "-c",
@@ -139,7 +146,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
       String.starts_with?(sub, "-") ->
         "global git option #{sub} is not allowed (only a leading -C <worktree>)"
 
-      bad = Enum.find(rest, &Regex.match?(@git_bad_opt, &1)) ->
+      bad = Enum.find(rest, &bad_opt?/1) ->
         "option #{bad} can run commands, write files or leave the repo"
 
       sub in @git_ro or ro_extra?(sub, rest) ->
@@ -149,6 +156,16 @@ defmodule Polianka.Tools.Worktree.GitTool do
         "git #{sub} changes the repository or is not allowlisted"
     end
   end
+
+  defp bad_opt?("--"), do: false
+
+  defp bad_opt?("--" <> long) do
+    name = long |> String.split("=", parts: 2) |> hd()
+    name != "" and Enum.any?(@git_bad_long, &String.starts_with?(&1, name))
+  end
+
+  defp bad_opt?("-" <> _ = short), do: Regex.match?(@git_bad_short, short)
+  defp bad_opt?(_), do: false
 
   # subcommands that are read-only only with certain arguments
   defp ro_extra?("branch", rest), do: ro_branch?(rest)
