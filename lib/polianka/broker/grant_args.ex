@@ -10,17 +10,19 @@ defmodule Polianka.Broker.GrantArgs do
       `-M`, curl `-K`/`--config`, and more than one distinct remote host
   """
 
+  alias Polianka.Broker.RemoteCommand
+
   # git config keys that run a program or choose a transport helper
-  @cfg_bad ~r/ssh|proxy|pack|command|exec|helper|hook|ext|editor|pager|askpass|fsmonitor|alias|url\./i
+  @cfg_bad ~r/ssh|proxy|pack|command|exec|helper|hook|ext|editor|pager|askpass|fsmonitor|alias|url\.|include/i
   @push_long ~w(receive-pack exec upload-pack config-env)
 
   @upload_tools ~w(scp rsync sftp curl rclone aws gsutil gcloud hf huggingface-cli)
   @doc "True when the argv runs a known transfer tool."
-  def upload_tool?([c | _]), do: Path.basename(c) in @upload_tools
+  def upload_tool?([c | _]), do: RemoteCommand.prog_name(c) in @upload_tools
   def upload_tool?(_), do: false
 
   @doc "True for `git [-C dir | -c k=v | --flag]... push ...`."
-  def git_push?([c | rest]), do: Path.basename(c) == "git" and git_sub(rest) == "push"
+  def git_push?([c | rest]), do: RemoteCommand.prog_name(c) == "git" and git_sub(rest) == "push"
   def git_push?(_), do: false
 
   defp git_sub([f, _ | rest]) when f in ["-C", "-c", "--git-dir", "--work-tree"], do: git_sub(rest)
@@ -51,7 +53,7 @@ defmodule Polianka.Broker.GrantArgs do
 
   @doc "True when an upload argv carries nothing that runs a command and names one destination host."
   def upload_safe?(argv) when is_list(argv) do
-    prog = argv |> hd() |> Path.basename()
+    prog = argv |> hd() |> RemoteCommand.prog_name()
 
     not Enum.any?(pairs(argv), &upload_bad?(prog, &1)) and one_host?(argv)
   end
@@ -70,6 +72,10 @@ defmodule Polianka.Broker.GrantArgs do
   defp upload_bad?("rsync", {"-" <> f, _}), do: Regex.match?(~r/^[A-Za-z]*[eM]/, f)
   defp upload_bad?("curl", {"--" <> n, _}), do: long_bad?(opt_name(n), ~w(config next))
   defp upload_bad?("curl", {"-" <> f, _}), do: Regex.match?(~r/^[A-Za-z]*K/, f)
+  defp upload_bad?("rclone", {"--" <> n, _}), do: long_bad?(opt_name(n), ~w(sftp-ssh config))
+  defp upload_bad?("rclone", {a, _}), do: Regex.match?(~r/:sftp[,:]|ssh\s*=|^:/i, a)
+  defp upload_bad?("gsutil", {"-o", _}), do: true
+  defp upload_bad?("gsutil", {"-" <> f, _}), do: Regex.match?(~r/^[A-Za-z]*o/, f)
   defp upload_bad?(_, _), do: false
 
   defp opt_name(n), do: n |> String.split("=") |> hd()
