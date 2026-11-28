@@ -33,6 +33,15 @@ defmodule PoliankaWeb.HubSettingsTest do
     assert for(i <- 1..40, do: m["k#{i}"]) == Enum.to_list(1..40)
   end
 
+  test "an unreadable store refuses the update and quarantines nothing", %{dir: dir} do
+    p = Path.join(dir, "web_settings.json")
+    File.mkdir_p!(p)
+
+    assert_raise RuntimeError, ~r/not readable/, fn -> HubSettings.put("a", 1) end
+    assert File.dir?(p)
+    assert Path.wildcard(p <> ".corrupt-*") == []
+  end
+
   test "concurrent updates of one counter are serialized" do
     1..30
     |> Enum.map(fn _ -> Task.async(fn -> HubSettings.update("n", 0, &(&1 + 1)) end) end)
@@ -73,7 +82,7 @@ defmodule PoliankaWeb.HubSettingsTest do
     File.write!(HubSettings.path(), "{not json")
     # a store that refuses the write whether or not the table was created before: a view of the table's name
     {:ok, broken} = Exqlite.Sqlite3.open(":memory:")
-    :ok = Exqlite.Sqlite3.execute(broken, "CREATE VIEW k_hub_settings AS SELECT 1 AS key")
+    :ok = Exqlite.Sqlite3.execute(broken, "CREATE VIEW k_hub_settings AS SELECT 1 AS key, 1 AS body, 1 AS v")
     %{db: good, tables: tables} = :sys.get_state(Polianka.Persist.Db)
     :sys.replace_state(Polianka.Persist.Db, &%{&1 | db: broken})
 
