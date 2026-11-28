@@ -102,23 +102,24 @@ defmodule Polianka.Worktrees.Prune do
     min_idle = opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 3
     now = opts[:now] || System.system_time(:second)
 
-    rows =
-      Enum.flat_map(repos, fn repo ->
-        # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped
-        if apply? and Trees.rebuild(repo) == :error do
-          []
-        else
-          for {snap, t} <- candidates(repo) do
-            row = assess(repo, snap, t, now, min_idle)
-            if apply? and row.verdict == :prune, do: %{row | action: remove(repo, t, row, now, min_idle)}, else: row
-          end
-        end
-      end)
+    rows = Enum.flat_map(repos, &run_repo(&1, apply?, now, min_idle))
 
     removed_repos = for r <- rows, r.action == "removed", uniq: true, do: r.repo
     Enum.each(removed_repos, &Polianka.Worktrees.refresh_trees/1)
     plan = write_plan(rows, opts[:root])
     %{rows: rows, plan: plan, removed: Enum.count(rows, &(&1.action == "removed"))}
+  end
+
+  # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped
+  defp run_repo(repo, apply?, now, min_idle) do
+    if apply? and Trees.rebuild(repo) == :error do
+      []
+    else
+      for {snap, t} <- candidates(repo) do
+        row = assess(repo, snap, t, now, min_idle)
+        if apply? and row.verdict == :prune, do: %{row | action: remove(repo, t, row, now, min_idle)}, else: row
+      end
+    end
   end
 
   # the polianka/wt trees under the repo's dev/worktrees, with the snapshot they were read from
