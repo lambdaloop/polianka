@@ -69,6 +69,9 @@ defmodule Polianka.Projection.Core do
     end
   end
 
+  @doc "The newest topic.root_moved seen so far wins over a (stale) root folder."
+  def held_folder(st, tid, folder), do: Db.aux(st, {:folder, tid}) || folder
+
   def upsert_session(st, s, topic, at, is_root \\ nil, extra \\ nil) do
     f = s |> session_fields() |> Map.merge(extra || %{}) |> coerce_enums()
     sid = s["id"]
@@ -179,7 +182,7 @@ defmodule Polianka.Projection.Core do
       "title" => title,
       "host" => por(p["host"], t["host"], ""),
       # B86: a hello without a folder (stale snapshot) keeps the known one
-      "folder" => por(t["folder"], old && old["folder"], ""),
+      "folder" => held_folder(st, tid, por(t["folder"], old && old["folder"], "")),
       "root_session" => t["root_session"],
       "online" => 1,
       "generation" => por(p["gen"], t["generation"]),

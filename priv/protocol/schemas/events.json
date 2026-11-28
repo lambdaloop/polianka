@@ -3503,6 +3503,120 @@
         "kind"
       ],
       "additionalProperties": true
+    },
+    "TopicMergedPayload": {
+      "type": "object",
+      "description": "hub-origin, written on the source topic: a merge of this topic into `into` began (`phase` begun) or finished (done). A finished merge archives the source; its events were copied into `into` with `payload.merged_from`. See Polianka.Topic.Merge.",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "into": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "a_seq": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "copied": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "backup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "TopicUnmergedPayload": {
+      "type": "object",
+      "description": "hub-origin, on both topics: the merge of `topic` into `into` was undone. The copied events stay in the stream and are skipped when the target's projection is rebuilt.",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "into": {
+          "type": "string"
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "TopicRootMovedPayload": {
+      "type": "object",
+      "description": "hub-origin: the topic's folder moved from `from` to `to` on disk (`undo_of` names the seq of the move it reverses).",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "undo_of": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
     }
   },
   "x-event-catalog": {
@@ -3960,6 +4074,21 @@
       "class": "control",
       "takeaway_required": true,
       "payload": "TopicStalePayload"
+    },
+    "topic.merged": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicMergedPayload"
+    },
+    "topic.unmerged": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicUnmergedPayload"
+    },
+    "topic.root_moved": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicRootMovedPayload"
     }
   }
 }

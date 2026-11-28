@@ -157,6 +157,7 @@ defmodule Polianka.Topic.Server do
   end
 
   def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
+  def handle_call(:rebuild, _from, st), do: {:reply, :ok, Restore.rebuild(st)}
   def handle_call(:info, _from, st), do: {:reply, {:ok, info(st)}, st}
   def handle_call({:get_command, id}, _from, st), do: CommandLog.get(st, id)
   def handle_call({:await_command, id, timeout}, from, st), do: CommandLog.await(st, id, timeout, from)

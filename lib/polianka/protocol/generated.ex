@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "e65f6ff35641859b"
+  def schema_hash, do: "095a247a38c9158d"
 
   def events do
     %{
@@ -273,6 +273,11 @@ defmodule Polianka.Protocol.Generated do
         takeaway_required: false
       },
       "topic.hello" => %{class: "control", payload: "TopicHelloPayload", takeaway_required: false},
+      "topic.merged" => %{
+        class: "control",
+        payload: "TopicMergedPayload",
+        takeaway_required: false
+      },
       "topic.offline" => %{
         class: "control",
         payload: "TopicOfflinePayload",
@@ -284,6 +289,11 @@ defmodule Polianka.Protocol.Generated do
         takeaway_required: true
       },
       "topic.renamed" => %{class: "control", payload: "RenamedPayload", takeaway_required: false},
+      "topic.root_moved" => %{
+        class: "control",
+        payload: "TopicRootMovedPayload",
+        takeaway_required: false
+      },
       "topic.settings_changed" => %{
         class: "control",
         payload: "TopicSettingsChangedPayload",
@@ -293,6 +303,11 @@ defmodule Polianka.Protocol.Generated do
       "topic.unarchived" => %{
         class: "control",
         payload: "ArchivedPayload",
+        takeaway_required: false
+      },
+      "topic.unmerged" => %{
+        class: "control",
+        payload: "TopicUnmergedPayload",
         takeaway_required: false
       },
       "turn.ended" => %{class: "behavior", payload: "TurnEndedPayload", takeaway_required: false},
@@ -530,11 +545,14 @@ defmodule Polianka.Protocol.Generated do
       "ToolResFrame",
       "Topic",
       "TopicHelloPayload",
+      "TopicMergedPayload",
       "TopicOfflinePayload",
       "TopicRelaunchedPayload",
+      "TopicRootMovedPayload",
       "TopicSettingsChangedPayload",
       "TopicStalePayload",
       "TopicStateFrame",
+      "TopicUnmergedPayload",
       "TranscriptEntrySummary",
       "TranscriptImage",
       "TranscriptPullArgs",

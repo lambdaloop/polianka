@@ -32,6 +32,7 @@ defmodule Polianka.Topic.Restore do
   defp reset_tables(topic), do: Tables.reset(topic) |> tap(fn _ -> Process.put(:tables_ref, Tables.watch()) end)
 
   def restore(st) do
+    Process.put(:unmerged, unmerged(st))
     tid = reset_tables(st.topic)
     {seq, term, proj} = load_checkpoint(st, tid)
     st = st |> from_checkpoint(seq, term, proj) |> replay_tables(seq) |> load_ingest()
@@ -80,6 +81,25 @@ defmodule Polianka.Topic.Restore do
   end
 
   defp ingest_key(topic), do: "ingest:" <> topic
+
+  @doc "Store key of the topics merged into `topic` and then undone: their copied events are skipped on replay."
+  def unmerged_key(topic), do: "unmerged:" <> topic
+
+  defp unmerged(st) do
+    case safe(fn -> st.store.checkpoint_get(st.store_name, unmerged_key(st.topic)) end) do
+      {_, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  @doc """
+  Forget the projection and replay the whole stream (after a merge was undone: see `Polianka.Topic.Merge`). The
+  checkpoint is reset first, so a crash during the replay starts from the stream again.
+  """
+  def rebuild(st) do
+    safe(fn -> st.store.checkpoint_put(st.store_name, ckpt_key(st.topic), 0, %{}) end)
+    restore(%{st | seq: 0, since_ckpt: 0})
+  end
 
   # The projection checkpoint is `%{v: 2, aux, errors, tables: [{table, key, row}], ingest, host, ...}` under
   # `ckpt_key/1` (the rows go back into the topic's table). The key of vsn <= 3 (`%{proj: map, ...}` under the bare
@@ -146,7 +166,16 @@ defmodule Polianka.Topic.Restore do
 
   def fold(ev, st), do: fold(ev, st, true)
 
-  defp fold(ev, st, finalize?) do
+  # events copied in by a merge that was undone since: only the position moves on
+  defp fold(%{"payload" => %{"merged_from" => %{"topic" => b}}} = ev, st, finalize?) do
+    if b in Process.get(:unmerged, []),
+      do: %{st | seq: max(st.seq, ev["seq"] || st.seq)},
+      else: fold_event(ev, st, finalize?)
+  end
+
+  defp fold(ev, st, finalize?), do: fold_event(ev, st, finalize?)
+
+  defp fold_event(ev, st, finalize?) do
     Polianka.Core.Indexes.note(st.topic, [ev])
 
     st = %{

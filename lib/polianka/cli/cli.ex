@@ -19,6 +19,7 @@ defmodule Polianka.CLI do
   `Polianka.Sessions`) with `ensure_manager(topic | nil) :: {:ok, %{socket: path}}`,
   `socket_for(session) :: {:ok, path}` and `list_topics() :: [%{id, title, state}]`.
   """
+  alias Polianka.CLI.TopicOps
 
   @doc "Entry from `bin/polianka`; prints the reply."
   def rpc(b64) do
@@ -65,6 +66,13 @@ defmodule Polianka.CLI do
       [slug] -> Polianka.CLI.Open.close(slug, cwd, Polianka.Config.get(:cli_open))
       _ -> {:error, usage()}
     end
+  end
+
+  # rename, merge, move a topic's folder, archive: explicit topic ids, dry run first (CLI.TopicOps)
+  def run(["topic" | rest] = argv, api, cwd, env) do
+    if TopicOps.handles?(rest),
+      do: TopicOps.run(rest),
+      else: dispatch(argv, api || Polianka.Config.get(:test_cli_sessions), cwd, env)
   end
 
   def run(argv, api, cwd, env), do: dispatch(argv, api || Polianka.Config.get(:test_cli_sessions), cwd, env)
@@ -166,5 +174,5 @@ defmodule Polianka.CLI do
 
   def usage,
     do:
-      "usage: polianka topic open [slug] | topic close [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
+      "usage: polianka topic open [slug] | topic close [slug] | topic preview|merge|move|undo|rename|archive (see CLI.TopicOps) | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end

@@ -4173,6 +4173,37 @@
       "required": ["topic","host"],
       "type": "object"
     },
+    "TopicMergedPayload": {
+      "additionalProperties": true,
+      "description": "hub-origin, written on the source topic: a merge of this topic into `into` began (`phase` begun) or finished (done). A finished merge archives the source; its events were copied into `into` with `payload.merged_from`. See Polianka.Topic.Merge.",
+      "properties": {
+        "a_seq": {
+          "type": ["integer","null"]
+        },
+        "actor": {
+          "type": ["string","null"]
+        },
+        "backup": {
+          "type": ["string","null"]
+        },
+        "copied": {
+          "type": ["integer","null"]
+        },
+        "into": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "topic": {
+          "type": ["string","null"]
+        },
+        "via": {
+          "type": ["string","null"]
+        }
+      },
+      "type": "object"
+    },
     "TopicOfflinePayload": {
       "additionalProperties": true,
       "properties": {
@@ -4203,6 +4234,31 @@
         }
       },
       "required": ["sha","by","ok"],
+      "type": "object"
+    },
+    "TopicRootMovedPayload": {
+      "additionalProperties": true,
+      "description": "hub-origin: the topic's folder moved from `from` to `to` on disk (`undo_of` names the seq of the move it reverses).",
+      "properties": {
+        "actor": {
+          "type": ["string","null"]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "topic": {
+          "type": ["string","null"]
+        },
+        "undo_of": {
+          "type": ["integer","null"]
+        },
+        "via": {
+          "type": ["string","null"]
+        }
+      },
       "type": "object"
     },
     "TopicSettingsChangedPayload": {
@@ -4303,6 +4359,25 @@
         }
       },
       "required": ["t","archived"],
+      "type": "object"
+    },
+    "TopicUnmergedPayload": {
+      "additionalProperties": true,
+      "description": "hub-origin, on both topics: the merge of `topic` into `into` was undone. The copied events stay in the stream and are skipped when the target's projection is rebuilt.",
+      "properties": {
+        "actor": {
+          "type": ["string","null"]
+        },
+        "into": {
+          "type": "string"
+        },
+        "topic": {
+          "type": ["string","null"]
+        },
+        "via": {
+          "type": ["string","null"]
+        }
+      },
       "type": "object"
     },
     "TranscriptEntrySummary": {
@@ -5233,6 +5308,11 @@
       "payload": "TopicHelloPayload",
       "takeaway_required": false
     },
+    "topic.merged": {
+      "class": "control",
+      "payload": "TopicMergedPayload",
+      "takeaway_required": false
+    },
     "topic.offline": {
       "class": "control",
       "payload": "TopicOfflinePayload",
@@ -5248,6 +5328,11 @@
       "payload": "RenamedPayload",
       "takeaway_required": false
     },
+    "topic.root_moved": {
+      "class": "control",
+      "payload": "TopicRootMovedPayload",
+      "takeaway_required": false
+    },
     "topic.settings_changed": {
       "class": "control",
       "payload": "TopicSettingsChangedPayload",
@@ -5261,6 +5346,11 @@
     "topic.unarchived": {
       "class": "control",
       "payload": "ArchivedPayload",
+      "takeaway_required": false
+    },
+    "topic.unmerged": {
+      "class": "control",
+      "payload": "TopicUnmergedPayload",
       "takeaway_required": false
     },
     "turn.ended": {
