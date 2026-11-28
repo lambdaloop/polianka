@@ -378,6 +378,7 @@ defmodule Polianka.Projection.Schema do
         "last_activity_at",
         "task_card_ref",
         "task_excerpt",
+        "thread",
         "rollup_status",
         "rollup_cost",
         "attention",
