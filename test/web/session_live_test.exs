@@ -130,7 +130,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       do:
         (
           send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid})
-          {:ok, "c2"}
+          if :persistent_term.get({StubRead, :abort_fail}, false), do: {:error, :unavailable}, else: {:ok, "c2"}
         )
 
     def clear_queue(nid),
@@ -712,6 +712,29 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem_key: "k-3"]}
     lv |> element("[data-stop]") |> render_click()
     assert_receive {:act, :abort, "n1"}
+  end
+
+  test "Stop shows Stopping at once and clears when the timer runs out", %{conn: conn} do
+    :persistent_term.put({StubRead, :status}, "working")
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> element("[data-stop]") |> render_click()
+    assert_receive {:act, :abort, "n1"}
+    assert has_element?(lv, "[data-stop].stopping", "Stopping")
+    send(lv.pid, {:stop_timeout, "n1"})
+    refute has_element?(lv, "[data-stop].stopping")
+    assert has_element?(lv, "[data-stop]", "■")
+  end
+
+  test "a failed Stop reverts the button and says so", %{conn: conn} do
+    :persistent_term.put({StubRead, :status}, "working")
+    :persistent_term.put({StubRead, :abort_fail}, true)
+    on_exit(fn -> :persistent_term.erase({StubRead, :abort_fail}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> element("[data-stop]") |> render_click()
+    assert_receive {:act, :abort, "n1"}
+    assert render_async(lv) =~ "Stop failed"
+    assert has_element?(lv, "[data-stop]", "■")
+    refute has_element?(lv, "[data-stop].stopping")
   end
 
   test "working composer: status line without key hints, Steer + After turn, queued chip edits back", %{conn: conn} do

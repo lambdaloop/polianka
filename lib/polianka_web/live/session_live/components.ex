@@ -506,6 +506,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   attr :s, :map, required: true
+  attr :stopping, :boolean, default: false, doc: "Stop was pressed and the turn has not ended yet"
 
   @doc "The composer's buttons: Send; while the agent works Steer (Enter), After turn (Alt+Enter) and Stop (Esc)."
   def composer_mode(assigns) do
@@ -514,7 +515,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     ~H"""
     <div class="row cmode" id={"cmode-#{g(@s, :id)}"}>
       <%= if @working do %>
-        <button type="button" class="btn danger cstop" data-stop phx-click="abort" title="Stop the current turn now (Esc)" aria-label="Stop">■</button>
+        <button type="button" class={["btn danger cstop", @stopping && "stopping"]} data-stop phx-click="abort" title={if @stopping, do: "Stopping the current turn…", else: "Stop the current turn now (Esc)"} aria-label={if @stopping, do: "Stopping", else: "Stop"} aria-busy={to_string(@stopping)}>{if @stopping, do: "Stopping…", else: "■"}</button>
         <button class="btn" data-later name="as" value="follow_up" title="Send it after the current turn (Alt+Enter)">After turn</button>
         <button class="btn primary" data-send name="as" value="steer" title="Steer the current turn (Enter)">Steer</button>
       <% else %>
@@ -546,7 +547,8 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
-  defp working?(s), do: (live_status(g(s, :id)) || to_string(g(s, :status))) in ["working", "claimed"]
+  @doc false
+  def working?(s), do: (live_status(g(s, :id)) || to_string(g(s, :status))) in ["working", "claimed"]
 
   @doc false
   # {:starting, since} while the session comes up; {:failed, reason} once its start failed before any turn ended

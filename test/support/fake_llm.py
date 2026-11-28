@@ -9,6 +9,9 @@ The last user message drives the turn (directives, one per message):
   sleep SECS      wait SECS, then text
   steps K N [MS]  K steps of N streamed words then a bash call (`echo i`) in the same message, then N words
   cmds            one bash call per command of $FAKE_LLM_CMDS (JSON list), then text
+  fail CODE [N]   HTTP CODE for the first N requests of this prompt (default 1), then text
+                  "recovered"; N=99 keeps the provider failing (retry/backoff)
+  ipy SECS        one ipython cell `time.sleep(SECS)` (a blocking cell), then text
 anything else     reply "ok"
 Every request is appended as one JSON line to $FAKE_LLM_LOG (if set).
 """
@@ -17,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = os.environ.get("FAKE_LLM_LOG")
 _lock = threading.Lock()
+FAILS = {}
 
 
 def log(rec):
@@ -46,7 +50,7 @@ def plan(messages):
             t = text_of(m).strip()
             line = re.sub(r"^\s*\[[^\]]*\]\s*", "", t.splitlines()[0] if t else "")
             w = line.strip().split()
-            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep", "cmds", "steps"):
+            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep", "cmds", "steps", "fail", "ipy"):
                 directive = line.strip()
             break
     done = sum(1 for m in messages[last_user + 1 :] if m.get("role") == "tool")
@@ -80,6 +84,12 @@ def plan(messages):
     if w[0] == "sleep":
         time.sleep(float(w[1]))
         return ("text", ["slept"], 0)
+    if w[0] == "ipy":
+        if done == 0:
+            return ("tool", "ipython", {"code": f"import time\ntime.sleep({float(w[1])})", "timeout_seconds": 120})
+        return ("text", ["ipy done"], 0)
+    if w[0] == "fail":
+        return ("fail", int(w[1]), int(w[2]) if len(w) > 2 else 1)
     return ("text", ["ok"], 0)
 
 
@@ -111,6 +121,14 @@ class H(BaseHTTPRequestHandler):
         log({"t": time.time(), "path": self.path, "n": len(msgs), "plan": p[:2], "stream": body.get("stream", False),
              "roles": [m.get("role") for m in msgs], "last_user": (users[-1] if users else "")[-300:],
              "last_tool": next((text_of(m)[-2000:] for m in reversed(msgs) if m.get("role") == "tool"), None)})
+        if p[0] == "fail":
+            key = users[-1] if users else ""
+            with _lock:
+                seen = FAILS.get(key, 0)
+                FAILS[key] = seen + 1
+            if seen < p[2]:
+                return self._json(p[1], {"error": {"message": "fake transient failure", "type": "server_error"}})
+            p = ("text", ["recovered"], 0)
         cid = f"chatcmpl-{int(time.time()*1000)}"
         if not body.get("stream"):
             if p[0] == "tool":

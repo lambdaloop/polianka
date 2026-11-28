@@ -66,6 +66,7 @@ defmodule PoliankaWeb.SessionLive.Panels do
   attr :actions, :any, default: nil
   attr :pending, :any, default: nil
   attr :send_error, :any, default: nil
+  attr :stopping, :boolean, default: false
 
   def composer(assigns) do
     ~H"""
@@ -83,7 +84,7 @@ defmodule PoliankaWeb.SessionLive.Panels do
             <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{Model.model_label(@s)} ▾</span></span>
             <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached" id={"attached-#{@nid}"} phx-update="ignore"></span>
             <Header.ctx_usage s={@s} nid={@nid} />
-            <.composer_mode s={@s} />
+            <.composer_mode s={@s} stopping={@stopping} />
           </div>
         </div>
         <p :if={@send_error} class="banner danger small" id={"senderr-#{@nid}"} phx-click="dismiss_error">{@send_error}</p>
