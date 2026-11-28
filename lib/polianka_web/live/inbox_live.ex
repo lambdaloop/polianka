@@ -31,7 +31,16 @@ defmodule PoliankaWeb.InboxLive do
     only = Pages.param(params, session, "topic")
 
     {:ok,
-     socket |> assign(only: blank(only), load_error: nil, flash_msg: nil, sent: [], page_title: "Questions") |> load()}
+     socket
+     |> assign(
+       only: blank(only),
+       load_error: nil,
+       flash_msg: nil,
+       sent: [],
+       page_title: "Questions",
+       subscribed: MapSet.new()
+     )
+     |> load()}
   end
 
   defp all_live?(socket), do: (t = socket.assigns[:tids]) != nil and t != [] and Enum.all?(t, &Folded.live?/1)
@@ -48,12 +57,25 @@ defmodule PoliankaWeb.InboxLive do
       {:ok, ts} ->
         ts = Enum.reject(ts, &(g(&1, :archived) in [true, 1]))
         ts = if t = socket.assigns.only, do: Enum.filter(ts, &(g(&1, :id) == t)), else: ts
-        if connected?(socket), do: for(t <- ts, do: Pages.subscribe("topic:" <> g(t, :id)))
+        socket = subscribe_new(socket, ts)
         names = Map.new(ts, &{g(&1, :id), g(&1, :title) || g(&1, :slug) || g(&1, :id)})
         build(socket, ts, names)
 
       {:error, why} ->
         assign(socket, sections([], [], %{}) |> Map.put(:load_error, Pages.format_err(why)))
+    end
+  end
+
+  # load/1 runs on every event and action: subscribe only to topics not yet subscribed, or each reload
+  # would add one more subscription per topic and every event would arrive (and reload) once per past reload
+  defp subscribe_new(socket, ts) do
+    if connected?(socket) do
+      done = socket.assigns.subscribed
+      new = ts |> Enum.map(&g(&1, :id)) |> Enum.reject(&MapSet.member?(done, &1))
+      for tid <- new, do: Pages.subscribe("topic:" <> tid)
+      assign(socket, :subscribed, Enum.into(new, done))
+    else
+      socket
     end
   end
 
