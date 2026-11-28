@@ -87,6 +87,18 @@ defmodule Polianka.Tools.WorktreeLandTest do
     assert File.read!(Path.join(repo, "a.txt")) == "local\n"
   end
 
+  test "land refuses a tree whose HEAD no longer descends from main after the check, and moves nothing",
+       %{ctx: ctx, repo: repo} do
+    tree_commit(ctx, repo, "rb4", "x.txt", "x\n")
+    before = git!(repo, ~w(rev-parse refs/heads/main))
+    # the check runs in the tree: it swaps the tree's branch for an unrelated root commit
+    check = "git checkout -q --orphan other && git rm -rfq . && git commit -q --allow-empty -m unrelated"
+
+    assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "rb4", "tests" => "t", "check" => check})
+    assert e =~ "no longer descends"
+    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+  end
+
   test "two lands racing both land: each rebases on the main the other left", %{ctx: ctx, repo: repo} do
     tree_commit(ctx, repo, "ra", "x.txt", "x\n")
     tree_commit(ctx, repo, "rb", "y.txt", "y\n")

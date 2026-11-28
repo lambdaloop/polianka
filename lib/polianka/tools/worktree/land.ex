@@ -97,6 +97,12 @@ defmodule Polianka.Tools.Worktree.Land do
       {:checkout_failed, out} ->
         checkout_ff_failed(repo, main, new, out)
 
+      :diverged ->
+        Util.fail(
+          "diverged",
+          "#{w["branch"]} no longer descends from #{main} after the rebase and the check (something moved its HEAD). Nothing changed: rebase it on #{main} and land again."
+        )
+
       true ->
         {new, seen}
 
@@ -121,6 +127,10 @@ defmodule Polianka.Tools.Worktree.Land do
       cond do
         Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
           false
+
+        # the check runs in the tree and may have moved its HEAD: only a descendant of main is ever moved onto
+        not match?({:ok, 0, _}, Git.code(repo, ["merge-base", "--is-ancestor", seen, new], timeout: @long)) ->
+          :diverged
 
         git_on_branch?(repo, main) ->
           ff_checkout(repo, new)
