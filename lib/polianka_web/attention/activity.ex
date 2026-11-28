@@ -5,15 +5,17 @@ defmodule PoliankaWeb.Attention.Activity do
   works in the browser's own time zone, so the payload carries unix seconds only.
 
   `v` is `[[start, seconds, session_index]]` oldest first, `s` is `[[topic, name, is_manager]]`.
-  Visits to a session the sidebar no longer lists are shown under the topic "other".
+  Visits to a session the sidebar no longer lists take the name stored for it by the back-fill
+  (`visits_names:<nid>`), and show under the topic "other" only when no name is known.
   """
   alias PoliankaWeb.Sidebar.Model
   alias PoliankaWeb.Visits
+  alias PoliankaWeb.Visits.Backfill
 
   @doc "`%{v: visits, s: sessions, now: unix}` for the visits (default: the whole stored record)."
-  def payload(side, visits \\ nil, now \\ nil) do
+  def payload(side, visits \\ nil, now \\ nil, stored \\ nil) do
     visits = visits || Visits.all()
-    names = names(side)
+    names = Map.merge(stored || Backfill.stored_names(), names(side))
     ids = visits |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq()
     index = ids |> Enum.with_index() |> Map.new()
 

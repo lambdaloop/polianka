@@ -61,8 +61,8 @@ defmodule PoliankaWeb.VisitsTest do
     test "run stores visits for old days and a second run does not double them" do
       lines = [line("2020-03-04T10:00:00+00:00", "bf_a", true), line("2020-03-04T10:00:30+00:00", "bf_a", false)]
       before = 1_583_400_000
-      assert {:ok, %{visits: 1, days: 1}} = Backfill.run(lines: lines, before: before)
-      assert {:ok, %{visits: 1}} = Backfill.run(lines: lines, before: before)
+      assert {:ok, %{visits: 1, days: 1}} = Backfill.run(lines: lines, before: before, touches: [])
+      assert {:ok, %{visits: 1}} = Backfill.run(lines: lines, before: before, touches: [])
       mine = Enum.filter(Visits.all(from: 1_583_300_000, to: 1_583_400_000), fn [_, _, n] -> n == "bf_a" end)
       assert mine == [[1_583_316_000, 30, "bf_a"]]
     end
