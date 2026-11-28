@@ -47,7 +47,7 @@ defmodule PoliankaWeb.TableController do
   # ---------------------------------------------------------------- full-screen page
   def show(conn, %{"sha" => sha} = p) do
     with true <- Regex.match?(@hex, sha), {:ok, t} <- load(sha) do
-      {:ok, offset} = nonneg(p["offset"], 0)
+      offset = offset_param(p["offset"])
       sort = if p["sort"] in Enum.map(t.columns, & &1["name"]), do: p["sort"]
       pg = page(t, offset, @page, sort, p["dir"] == "desc", p["q"])
       spec = %{"columns" => Enum.map(t.columns, &Map.take(&1, ["name"])), "rows" => pg.rows}
@@ -76,6 +76,15 @@ defmodule PoliankaWeb.TableController do
 
       _ ->
         send_resp(conn, 404, "table unavailable")
+    end
+  end
+
+  # a bad ?offset= (negative, not a number) means the first page, never a 500
+  @doc false
+  def offset_param(v) do
+    case nonneg(v, 0) do
+      {:ok, o} -> o
+      :bad -> 0
     end
   end
 

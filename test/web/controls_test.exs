@@ -379,10 +379,11 @@ defmodule PoliankaWeb.ControlsTest do
       h = render_component(AdoptCard, id: "sg-p_1", sg: @sg, actions: Fake)
       assert h =~ "Add cache" and h =~ ~s(href="/r/r_9") and h =~ ~s(href="/ledger/L-3") and h =~ "<code>x</code>"
       assert h =~ "01234567" and h =~ "Adopt"
-      s = sock(AdoptCard, %{id: "sg-p_1", sg: @sg, actions: Fake})
+      s = sock(AdoptCard, %{id: "sg-p_1", sg: @sg, actions: Fake, notify: self()})
       {:noreply, s} = AdoptCard.handle_event("adopt", %{}, s)
       {:noreply, s} = AdoptCard.handle_event("adopt", %{}, s)
       assert_received {:adopt, "p_1", [topic: "t_1"]}
+      assert_received {:control_done, :adopt, "p_1"}
       refute_received {:adopt, _, _}
       assert html(AdoptCard, s) =~ "adopted (sent)"
     end

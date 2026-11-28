@@ -74,6 +74,7 @@ defmodule PoliankaWeb.SessionLive.Commands do
         "resume_all" -> a.pause_all(tid, resume: true)
         "stop_all" -> a.stop_all(tid)
         "hold" -> a.hold(tid)
+        _ -> {:error, "unknown topic operation"}
       end
 
     assign(socket, send_error: match?({:error, _}, res) && PoliankaWeb.Controls.Helpers.err_text(elem(res, 1)))

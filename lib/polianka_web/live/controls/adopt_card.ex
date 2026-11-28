@@ -50,13 +50,17 @@ defmodule PoliankaWeb.Controls.AdoptCard do
 
     case res do
       {:ok, _} ->
-        if is_pid(a[:notify]), do: send(a.notify, {:control_done, String.to_existing_atom(op), sid})
+        if is_pid(a[:notify]), do: send(a.notify, {:control_done, op_atom(op), sid})
         {:noreply, socket |> assign(sent: op, error: nil) |> PoliankaWeb.Ack.later(:sent, false)}
 
       {:error, r} ->
         {:noreply, assign(socket, error: err_text(r))}
     end
   end
+
+  defp op_atom("adopt"), do: :adopt
+  defp op_atom("reject"), do: :reject
+  defp op_atom("defer"), do: :defer
 
   defp sent_label("adopt"), do: "adopted (sent)"
   defp sent_label("reject"), do: "rejected (sent)"

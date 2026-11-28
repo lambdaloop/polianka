@@ -28,6 +28,10 @@ defmodule Polianka.Actions.Request do
     end
   end
 
+  defp canceller(%{manager: true}, _sid), do: "manager"
+  defp canceller(%{name: name}, _sid), do: name
+  defp canceller(_, sid), do: to_string(sid)
+
   # hub_action_cancel
   def cancel(st, sid, p) do
     safe(st, fn ->
@@ -37,7 +41,7 @@ defmodule Polianka.Actions.Request do
       if why == "",
         do: fail!("invalid_args", "reason is required (one line; Lili sees it on the card and the requester is told)")
 
-      st = withdraw(st, a["id"], why, if(who(st, sid).manager, do: "manager", else: who(st, sid).name))
+      st = withdraw(st, a["id"], why, canceller(who(st, sid), sid))
 
       {{:ok,
         %{
