@@ -58,7 +58,10 @@ defmodule Polianka.Topic.Create do
     }
 
     # a folder topic (`polianka topic open <slug>`): the manager works in the folder, found by cwd + slug
-    cmd |> put_opt("cwd", opts[:cwd]) |> put_opt("slug", opts[:slug])
+    cmd = cmd |> put_opt("cwd", opts[:cwd]) |> put_opt("slug", opts[:slug])
+
+    # an explicit create (`polianka topic open`, Lili's terminal) attaches the topic's lease before its manager starts
+    if opts[:explicit] == true, do: Map.put(cmd, "explicit", true), else: cmd
   end
 
   defp spawned(sid) do

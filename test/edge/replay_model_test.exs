@@ -41,6 +41,7 @@ defmodule Polianka.Edge.ReplayModelTest do
     ]
 
     start_supervised!({Runtime, opts}, id: opts[:name])
+    Polianka.TestLease.hold(opts[:name], ["t1"])
     {:ok, rt: opts[:name]}
   end
 

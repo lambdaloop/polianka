@@ -12,7 +12,6 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   import Polianka.Edge.Runtime.Ops
 
   @live ~w(starting live)
-  @boot_roots 4
   @boot_tries 3
 
   @doc false
@@ -36,12 +35,22 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   end
 
   defp start(st) do
+    if Polianka.Edge.Runtime.Lease.attached?(st) do
+      start_attached(st)
+    else
+      # nothing starts while the topic's jcode is not attached: the waiters are answered, the boot waits for attached/1
+      for {_, _} = w <- st.boot_waiters, do: GenServer.reply(w, :ok)
+      %{st | boot_waiters: [], unattached_boot: true}
+    end
+  end
+
+  defp start_attached(st) do
     # per incarnation: a crash before `settle/1` finds this flag and `resume/1`s
     mput(st.mirror, {:booting, st.topic}, (mget(st.mirror, {:booting, st.topic}) || 0) + 1)
 
     st = Enum.reduce(for({id, %{"completing" => %{}}} <- trows(st), do: id), st, &Sessions.finalize_pending(&2, &1))
     # roots first: reattached managers and children get the composed root prompt
-    # at most @boot_roots topic roots start at once; the rest wait in st.boot_roots until a slot frees
+    # at most BootSlots.cap() topic roots start at once across the node; the rest wait in st.boot_roots for a slot
     boot_children(%{st | boot_roots: Enum.filter(live(st), &(&1["role"] in ["manager", "root"]))})
   end
 
@@ -53,6 +62,15 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       Enum.reduce(live(st), st, fn s, st ->
         if s["role"] in ["manager", "root"], do: Roots.ensure_root(st, s), else: st
       end)
+
+  @doc "The topic's jcode attached: the boot that waited for it runs now, or a booted topic gets its roots back."
+  def attached(st) do
+    cond do
+      st.unattached_boot -> start(%{st | unattached_boot: false})
+      st.booted -> recover(st)
+      true -> st
+    end
+  end
 
   # reattach the live sessions and relaunch the half-spawned ones, once no topic root is still starting
   # (with the async-io flag off the roots are already up here)
@@ -82,12 +100,21 @@ defmodule Polianka.Edge.TopicEdge.Boot do
 
   defp roots_starting?(st), do: Enum.any?(Map.keys(st.io), &match?({:root, _}, &1))
 
-  defp boot_roots(st) do
-    running = Enum.count(Map.keys(st.io), &match?({:root, _}, &1))
-    {now, later} = Enum.split(st.boot_roots, max(@boot_roots - running, 0))
-    st = Enum.reduce(now, %{st | boot_roots: later}, &Roots.ensure_root(&2, &1))
-    # roots that started inline (flag off) took no slot: the rest follow at once
-    if later != [] and now != [] and not roots_starting?(st), do: boot_roots(st), else: st
+  # a root takes a node-wide slot (BootSlots) from its start until Roots.io_finished/4; without a slot it waits in
+  # st.boot_roots, and the boot's 25 ms tick tries again
+  defp boot_roots(%{boot_roots: []} = st), do: st
+
+  defp boot_roots(%{boot_roots: [s | later]} = st) do
+    case Polianka.Edge.Runtime.BootSlots.acquire(st) do
+      :full ->
+        st
+
+      :ok ->
+        st = Roots.ensure_root(%{st | boot_roots: later}, s)
+        # a root that started inline (flag off), or was already up, holds no slot past this call
+        unless Map.has_key?(st.io, {:root, s["topic"]}), do: Polianka.Edge.Runtime.BootSlots.release(st)
+        boot_roots(st)
+    end
   end
 
   defp boot_reattach(_st, [], _once_off), do: :ok

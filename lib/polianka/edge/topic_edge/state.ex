@@ -48,11 +48,13 @@ defmodule Polianka.Edge.TopicEdge.State do
             io: %{},
             booted: false,
             boot_waiters: [],
-            boot_roots: []
+            boot_roots: [],
+            unattached_boot: false,
+            refused: []
 
   @type t :: %__MODULE__{vsn: pos_integer(), o: term(), topic: String.t(), inst: atom() | nil}
 
-  @current 3
+  @current 4
 
   @doc "Every key of the state (the fields without `vsn`)."
   def keys, do: Map.keys(%__MODULE__{o: nil}) -- [:__struct__, :vsn]

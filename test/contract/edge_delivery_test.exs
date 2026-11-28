@@ -80,6 +80,8 @@ defmodule Polianka.Contract.DeliveryEdgeTest do
       )
     )
 
+    Polianka.TestLease.hold(rt, ["t1"])
+
     start_supervised!(
       spec(
         :cl,

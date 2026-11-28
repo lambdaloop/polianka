@@ -20,6 +20,9 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Lease
+  alias Polianka.Edge.Commands.Message
+  alias Polianka.Edge.TopicEdge.Boot
   alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Roots
@@ -81,6 +84,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       "resume",
       "pause",
       "close_topic",
+      "topic_attach",
       "topic_watches",
       "reopen_session",
       "handoff",
@@ -101,6 +105,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   def apply(%{"op" => "resume"} = c, st), do: do_resume("resume", c, st)
   def apply(%{"op" => "pause"} = c, st), do: do_pause("pause", c, st)
   def apply(%{"op" => "close_topic"} = c, st), do: do_close_topic("close_topic", c, st)
+  def apply(%{"op" => "topic_attach"} = c, st), do: do_topic_attach(c, st)
   def apply(%{"op" => "topic_watches"} = c, st), do: do_topic_watches(c, st)
   def apply(%{"op" => "delegate"} = c, st), do: do_delegate("delegate", c, st)
   def apply(%{"op" => "relaunch_root"} = c, st), do: do_relaunch_root("relaunch_root", c, st)
@@ -124,7 +129,28 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     end
   end
 
+  # a session starts only while the topic's jcode is attached (Lease): a spawn without it is kept, not started.
+  # An explicit spawn is `polianka topic open` at Lili's terminal: it attaches the lease, then starts the manager.
   defp spawn_session(c, st, sid) do
+    cond do
+      Lease.attached?(st) -> spawn_attached(c, st, sid)
+      c["explicit"] == true -> spawn_attached(c, elem(Lease.attach(st), 1), sid)
+      true -> spawn_waiting(c, st, sid)
+    end
+  end
+
+  # `polianka topic new` (or a child spawn while the root is gone) writes the row paused, topic_not_running, and runs
+  # nothing: the next `polianka topic <slug>` attaches and resumes it, so no ghost "starting" row is left behind
+  defp spawn_waiting(c, st, sid) do
+    s = c |> spawn_row(sid) |> Map.merge(%{"status" => "paused", "status_reason" => "topic_not_running"})
+    st = Runtime.put(st, s)
+
+    Effects.publish(st, s, "session.paused", %{"reason" => "topic_not_running", "actor" => "system", "via" => "spawn"})
+
+    {ok(%{"session" => sid, "queued" => true, "reason" => "topic_not_running", "detail" => Lease.not_running()}), st}
+  end
+
+  defp spawn_attached(c, st, sid) do
     # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
     pick = blank_nil(c["thinking"]) || blank_nil(Models.spawn_effort_arg(c))
     s = spawn_row(c, sid)
@@ -286,25 +312,53 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # of the topic, children and manager, is queued to stop once its own turn, ask and connecting state have ended
   # (a turn is never cut). A child stops with its daemon reaped (what runs inside it dies: Lili's answer), is marked
   # paused with status_reason "manager_close" and gets a resume note. Reopening the manager resumes these children on
-  # the current jcode build (start_resume/4). Watches stay armed: only complete and kill end them.
+  # the current jcode build (start_resume/4). The topic's watches pause (paused_by topic_close) and resume at the next attach.
   defp do_close_topic("close_topic", c, st) do
     topic = Lifecycle.topic(c, rows(st), sid(c))
     now? = Lifecycle.flag?(c, "now")
 
-    if is_binary(topic) and now? do
-      # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed.
+    if is_binary(topic) do
+      # the close ends the topic's root lease (no start until a jcode attaches) and pauses its watches for the close
       ids = Lifecycle.live_ids(rows(st), topic, @live)
-      {st, shared} = Stale.close_now(st, ids)
-      left = Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
-      {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
-    else
-      if is_binary(topic) do
-        ids = Lifecycle.live_ids(rows(st), topic, @live)
+      st = Lease.clear(st)
+      Hosts.pause_watches(st, topic, true, "topic_close")
+
+      if now? do
+        # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed,
+        # and the topic's root process stops (the next attach starts it again).
+        {st, shared} = Stale.close_now(st, ids)
+        st = Roots.stop_root(st, topic)
+        left = Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
+        {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
+      else
         st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
         {ok(%{"topic" => topic, "queued" => ids}), st}
-      else
-        {err("close_topic: topic required"), st}
       end
+    else
+      {err("close_topic: topic required"), st}
+    end
+  end
+
+  # topic_attach: the topic's jcode TUI renews the root lease (bin/polianka-leave, every 5 s). The first attach after a
+  # lapse (or a hub restart) starts what waited for it: the boot, the watches paused by the close, and the messages
+  # refused as "topic not running", in arrival order.
+  defp do_topic_attach(c, st) do
+    topic = Lifecycle.topic(c, rows(st), sid(c))
+
+    if is_binary(topic) do
+      {was?, st} = Lease.attach(st)
+
+      st =
+        if was? do
+          st
+        else
+          Hosts.pause_watches(st, topic, false, "topic_close")
+          st |> Boot.attached() |> Message.replay_refused()
+        end
+
+      {ok(%{"topic" => topic, "attached" => true, "was_attached" => was?}), st}
+    else
+      {err("topic_attach: topic required"), st}
     end
   end
 

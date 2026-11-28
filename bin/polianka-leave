@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # polianka-leave <wait-pid> <start-ticks> <presence-dir> <presence-file> <slug> <cwd>
 # Started detached (setsid) by bin/polianka for a topic TUI. While the TUI's launcher (wait-pid) lives it keeps the
-# presence file fresh; when the launcher is gone, whatever way it ended (quit, crash, hung-up terminal, kill -9), the
-# presence file is removed and, if no other TUI of the same topic keeps a fresh presence file, the topic is closed:
-# `polianka topic close <slug>` stops every session of it now and kills every process of it. The quit never waits on
-# this. A presence file older than POLIANKA_PRESENCE_TTL seconds (default 20) counts as gone (a crashed host).
+# presence file fresh and, every 5 s, renews the topic's root lease (`polianka topic attach`: the hub starts a topic's
+# sessions only while its jcode is attached). When the launcher is gone, whatever way it ended (quit, crash, hung-up
+# terminal, kill -9), the presence file is removed and, if no other TUI of the same topic keeps a fresh presence file,
+# the topic is closed: `polianka topic close <slug>` stops every session of it now and kills every process of it. The
+# quit never waits on this. A presence file older than POLIANKA_PRESENCE_TTL seconds (default 20) counts as gone.
 set -u
 pid=$1 ticks=$2 dir=$3 file=$4 slug=$5 cwd=$6
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -15,10 +16,17 @@ start_of() { local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; s="${s
 
 n=0
 while [[ "$(start_of "$pid")" == "$ticks" ]]; do
-  ((n % 10 == 0)) && touch "$file" 2>/dev/null
+  if ((n % 10 == 0)); then
+    touch "$file" 2>/dev/null
+    # the heartbeat: renews the topic's root lease (a topic's sessions start only while its jcode is attached).
+    # Detached, so a slow edge call never stalls the presence touch.
+    (cd "$cwd" 2>/dev/null && exec timeout 10 "$here/polianka" topic attach "$slug" "$pid" >/dev/null 2>&1) &
+  fi
   n=$((n + 1))
   sleep "$tick"
 done
+# let an in-flight heartbeat land first, so the close below is the last word on the topic's lease
+wait
 rm -f "$file"
 now=$(date +%s)
 for f in "$dir"/*; do

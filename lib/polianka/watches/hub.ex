@@ -198,8 +198,8 @@ defmodule Polianka.Watches.Hub do
     {:noreply, %{st | paused: true}}
   end
 
-  def do_cast({:topic_pause, false, _why}, st) do
-    for {_, a} <- st.armed, is_pid(a.pid), do: GenServer.cast(a.pid, :resume)
+  def do_cast({:topic_pause, false, why}, st) do
+    for {_, a} <- st.armed, is_pid(a.pid), do: GenServer.cast(a.pid, {:resume, why})
     {:noreply, Wakes.flush_all(%{st | paused: false})}
   end
 

@@ -43,7 +43,7 @@ result =
     prev = Jason.decode!(File.read!(Path.join(run, "setup.prev.json")))
     %{topic: topic_id, manager: prev["manager"]}
   else
-    case Polianka.Topic.create("loadtest", host: edge, id: topic_id, title: "Load test") do
+    case Polianka.Topic.create("loadtest", host: edge, id: topic_id, title: "Load test", explicit: true) do
       {:ok, info} -> info
       other -> raise "topic create failed: #{inspect(other)}"
     end

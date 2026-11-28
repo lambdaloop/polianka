@@ -5,7 +5,7 @@ defmodule Polianka.Edge.TopicEdge.StateTest do
   test "migrate fills every key of a v4 state and drops the dead ones" do
     old = %{vsn: 4, o: [], db: nil, tasks: %{}, mgr_relaunch: %{"t" => %{"n" => 1}}}
     st = State.migrate(old)
-    assert %State{vsn: 3} = st
+    assert %State{vsn: 4} = st
     refute Map.has_key?(st, :tasks)
     assert st.mgr_relaunch == %{"t" => %{"n" => 1}}
     assert st.respec == %{busy: nil, done: %{}, seen: %{}}
@@ -14,8 +14,8 @@ defmodule Polianka.Edge.TopicEdge.StateTest do
   end
 
   test "migrate turns a v2 keys-map and an older struct into the current struct" do
-    assert %State{vsn: 3, topic: "t", o: []} = State.migrate(%{vsn: 2, o: [], topic: "t", tasks: %{}})
-    assert %State{vsn: 3, topic: "t"} = State.migrate(%State{vsn: 2, o: [], topic: "t"})
+    assert %State{vsn: 4, topic: "t", o: []} = State.migrate(%{vsn: 2, o: [], topic: "t", tasks: %{}})
+    assert %State{vsn: 4, topic: "t"} = State.migrate(%State{vsn: 2, o: [], topic: "t"})
   end
 
   test "the old single-process Runtime state (vsn 7) maps onto the node's processes" do

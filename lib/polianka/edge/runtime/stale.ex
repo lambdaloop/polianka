@@ -272,7 +272,8 @@ defmodule Polianka.Edge.Runtime.Stale do
   end
 
   # the probe of every live session's build, in a task (one at a time, every 30 s): the snapshot keeps the
-  # launched build of each session's run, its busy state and what blocks a relaunch (see Builds)
+  # launched build of each session's run, its busy state and what blocks a relaunch (see Builds). The probe is
+  # read-only (it starts and stops nothing), so the lease does not gate it; the restarts it feeds are gated.
   @doc false
   def builds_watch(st) do
     now = System.monotonic_time(:millisecond)
@@ -319,7 +320,14 @@ defmodule Polianka.Edge.Runtime.Stale do
   # each session starts again on the current build. A run that moved to the current build since the probe (up
   # to 30 s old) is not touched: only this session's flags are released.
   @doc false
+  # an unattached topic stops and starts nothing: the queued relaunch is released, the next probe queues it again
   def stale_restart(st, sid, s) do
+    if Polianka.Edge.Runtime.Lease.attached?(st, s["topic"]),
+      do: stale_restart_attached(st, sid, s),
+      else: stale_release(st, sid, s)
+  end
+
+  defp stale_restart_attached(st, sid, s) do
     opts = Launch.session_opts(st, s)
     dir = opts[:run]
     bin = H.binary(opts[:jcode_bin])
@@ -401,6 +409,9 @@ defmodule Polianka.Edge.Runtime.Stale do
     backoff = st.o[:mgr_backoff_ms] || @mgr_backoff_ms
 
     cond do
+      not Polianka.Edge.Runtime.Lease.attached?(st, topic) ->
+        st
+
       a["gave_up"] ->
         st
 
@@ -428,8 +439,12 @@ defmodule Polianka.Edge.Runtime.Stale do
   # working manager is restarted at its turn boundary (the after_restart path)
   @doc false
   def relaunch_manager(st, s, by, why \\ nil, c \\ @async) do
-    # the busy probes, the daemon stop and reap, and the launch options touch sessions, processes and disk: a job (Defer)
-    Defer.run(c, st, fn -> {:done, relaunch_probe(st, s)} end, {__MODULE__, :relaunched, [s, by, why]}, 120_000)
+    if Polianka.Edge.Runtime.Lease.attached?(st, s["topic"]) do
+      # the busy probes, the daemon stop and reap, and the launch options touch sessions, processes and disk: a job (Defer)
+      Defer.run(c, st, fn -> {:done, relaunch_probe(st, s)} end, {__MODULE__, :relaunched, [s, by, why]}, 120_000)
+    else
+      {%{"accepted" => false, "error" => Polianka.Edge.Runtime.Lease.not_running()}, st}
+    end
   end
 
   # off the runtime: is the manager working (then it restarts at its turn end), else stop it and replace a stale daemon

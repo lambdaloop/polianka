@@ -187,6 +187,10 @@ defmodule Polianka.Watches.Watch do
     {:noreply, schedule(%{st | w: w})}
   end
 
+  # resume only what this reason paused: an attach must not lift an archive pause
+  def handle_cast({:resume, why}, %{w: %{"paused_by" => why}} = st), do: handle_cast(:resume, st)
+  def handle_cast({:resume, _why}, st), do: {:noreply, st}
+
   @impl true
   def handle_info(:check, st), do: {:noreply, try_probe(%{st | tref: nil}, :check)}
   def handle_info(:check_now, st), do: {:noreply, if(st.waiters != [], do: try_probe(st, :check_now), else: st)}

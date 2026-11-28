@@ -68,6 +68,16 @@ defmodule Polianka.CLI do
     end
   end
 
+  # the topic's jcode renews its root lease (the TUI heartbeat from bin/polianka-leave): `topic attach [slug] [pid]`
+  def run(["topic", "attach" | rest], _api, cwd, _env) do
+    case rest do
+      [] -> Polianka.CLI.Open.attach(nil, cwd, nil, Polianka.Config.get(:cli_open))
+      [slug] -> Polianka.CLI.Open.attach(slug, cwd, nil, Polianka.Config.get(:cli_open))
+      [slug, pid] -> Polianka.CLI.Open.attach(slug, cwd, pid, Polianka.Config.get(:cli_open))
+      _ -> {:error, usage()}
+    end
+  end
+
   # rename, merge, move a topic's folder, archive: explicit topic ids, dry run first (CLI.TopicOps)
   def run(["topic" | rest] = argv, api, cwd, env) do
     if TopicOps.handles?(rest),

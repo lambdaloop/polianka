@@ -17,7 +17,7 @@ defmodule Polianka.Edge.TopicEdge do
   alias Polianka.Edge.Runtime.{Cmd, Mirror, Roots, Slow}
   alias Polianka.Edge.TopicEdge.{Boot, Calls, Casts, Infos}
 
-  @vsn 3
+  @vsn 4
   @call_ms 15_000
   @default Polianka.Edge.Runtime
 

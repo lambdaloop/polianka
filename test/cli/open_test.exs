@@ -67,7 +67,7 @@ defmodule Polianka.CLI.OpenTest do
 
     assert {:ok, r} = Open.resolve("proj", folder, opts)
     assert %{home: ^home, run: "/tmp/pe-run/abc", jsid: "session_live", manager: "s_mgr", created: false} = r
-    assert [%{"op" => "resume", "session" => "s_mgr"}] = Api.get(:handled)
+    assert [%{"op" => "resume", "session" => "s_mgr"}, %{"op" => "topic_attach"}] = Api.get(:handled)
 
     assert {:exec, argv} = Open.run("proj", folder, %{}, opts)
 
@@ -123,7 +123,7 @@ defmodule Polianka.CLI.OpenTest do
 
     Api.put({:info, "s3"}, %{home: "/h", run: "/r", jsid: "j3"})
     assert {:ok, %{slug: "foo", jsid: "j3"}} = Open.resolve(nil, tmp, opts)
-    assert Api.get(:handled) == nil
+    assert Enum.all?(Api.get(:handled, []), &(&1["op"] == "topic_attach"))
   end
 
   test "topic list: this folder's managers, newest first", %{tmp: tmp, opts: opts} do

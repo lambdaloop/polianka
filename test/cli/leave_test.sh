@@ -24,12 +24,14 @@ launch() { # launch <kill-signal> <presence-file>: a fake launcher, watched by p
   sleep 0.5
   kill "-$1" "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
-calls() { cat "$tmp/calls" 2>/dev/null | wc -l; }
+# the stub logs heartbeats (topic attach) too: count only the closes
+calls() { local n; n=$(grep -c '^topic close' "$tmp/calls" 2>/dev/null); echo "${n:-0}"; }
 waitfor() { local n=0; while [[ $n -lt 40 ]]; do eval "$1" && return 0; sleep 0.1; n=$((n + 1)); done; return 1; }
 
 # 1. the only TUI quits: the topic is closed, once
 launch TERM "$tmp/presence/h.1"
-waitfor '[[ $(calls) -ge 1 ]]' && [[ "$(head -1 "$tmp/calls")" == "topic close proj" ]] && ok "quit closes the topic" || bad "quit closes the topic"
+waitfor '[[ $(calls) -ge 1 ]]' && [[ "$(grep -m1 '^topic close' "$tmp/calls")" == "topic close proj" ]] && ok "quit closes the topic" || bad "quit closes the topic"
+grep -q '^topic attach proj ' "$tmp/calls" && ok "heartbeat renews the lease" || bad "heartbeat renews the lease"
 sleep 0.5; [[ $(calls) -eq 1 ]] && ok "closed once" || bad "closed once ($(calls) calls)"
 [[ ! -e "$tmp/presence/h.1" ]] && ok "presence file removed" || bad "presence file removed"
 

@@ -51,6 +51,8 @@ defmodule Polianka.MockContractsTest do
         session: DeadSession
       )
 
+    Polianka.TestLease.hold(rt, ["t1"])
+
     Runtime.handle(rt, %{
       "op" => "spawn",
       "session" => "m1",

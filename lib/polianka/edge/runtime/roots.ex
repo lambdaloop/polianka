@@ -58,6 +58,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     targets = Tick.targets(scope(st), @live)
     t = System.monotonic_time(:millisecond)
     # a probe task that died without answering must not block the watch for good: after 30 s look again
+    # a probe is read-only: a look that finds a root gone or unresponsive only reaches the (gated) relaunch
     if targets == [] or not Tick.due?(st.root_probing, t, 30_000) do
       st
     else
@@ -193,6 +194,9 @@ defmodule Polianka.Edge.Runtime.Roots do
   @doc false
   def ensure_root(st, %{"role" => r, "topic" => topic} = s) when r in ["manager", "root"] and is_binary(topic) do
     cond do
+      not Polianka.Edge.Runtime.Lease.attached?(st) ->
+        st
+
       is_pid(st.roots[topic]) and Process.alive?(st.roots[topic]) ->
         st
 
@@ -207,6 +211,17 @@ defmodule Polianka.Edge.Runtime.Roots do
   end
 
   def ensure_root(st, _), do: st
+
+  # the topic's jcode closed: its root process stops, and the next attach starts it again
+  @doc false
+  def stop_root(st, topic) do
+    case st.roots[topic] do
+      pid when is_pid(pid) -> Process.exit(pid, :shutdown)
+      _ -> :ok
+    end
+
+    %{st | roots: Map.delete(st.roots, topic)}
+  end
 
   # the start of a topic's root: builds its options (audit_opt reads the repo) and starts it unlinked, off the
   # runtime when the flag is on. The runtime links the pid when the result arrives.
@@ -338,13 +353,24 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   @doc false
   def io_finished(st, {:root, topic} = key, e, res) do
+    # the root's start is over (done, failed or late): its node-wide boot slot, if it held one, is free again
+    Polianka.Edge.Runtime.BootSlots.release(st)
+
     if e == nil do
       # a late result after the deadline: nobody waits for it, a root that did start must not be left running
       with {:ok, pid} when is_pid(pid) <- res, do: Process.exit(pid, :shutdown)
       Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
       st
     else
-      st = root_started(st, topic, e.ctx, res)
+      # a root that started after its topic's jcode closed is stopped at once: the close is the last word
+      st =
+        if Polianka.Edge.Runtime.Lease.attached?(st) do
+          root_started(st, topic, e.ctx, res)
+        else
+          with {:ok, pid} when is_pid(pid) <- res, do: Process.exit(pid, :shutdown)
+          st
+        end
+
       Enum.each(e.waiters, &GenServer.reply(&1, st.hosts[topic]))
       st
     end

@@ -186,6 +186,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
 
   test "turn updates on a large session table stay fast", %{tmp_dir: dir} do
     rt = start_rt(dir, unique(), [])
+    Polianka.TestLease.hold(rt, for(i <- 1..12, do: "t#{i}"))
     big = String.duplicate("x", 30_000)
 
     for i <- 1..12 do
@@ -258,6 +259,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
           extra
         )
       )
+    Polianka.TestLease.hold(name, ["t1"])
 
     pid
   end

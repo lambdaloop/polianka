@@ -87,6 +87,7 @@ defmodule Polianka.Edge.WatchRestoreRetryTest do
     log =
       capture_log(fn ->
         start_supervised!({Runtime, opts}, id: opts[:name])
+        Polianka.TestLease.hold(opts[:name], [topic])
 
         Runtime.handle(opts[:name], %{"op" => "spawn", "session" => "m-#{topic}", "topic" => topic, "role" => "manager"})
 

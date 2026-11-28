@@ -56,6 +56,7 @@ defmodule Polianka.Edge.SteerQueueTest do
         session: Fake,
         publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end
       )
+    Polianka.TestLease.hold(rt, ["t1"])
 
     Runtime.handle(rt, %{
       "op" => "spawn",

@@ -324,6 +324,7 @@
         "relaunch_root",
         "relaunch_stale",
         "close_topic",
+        "topic_attach",
         "revert_commit",
         "recovery_apply",
         "sandbox_ctl",
@@ -1571,6 +1572,12 @@
       "d": false,
       "h": false,
       "note": "manager-close: stop every live session of the topic once its turn ends (never cut); reopening the manager resumes the children on the current jcode build"
+    },
+    "topic_attach": {
+      "q": false,
+      "d": false,
+      "h": false,
+      "note": "root lease: the jcode TUI of a topic renews it (every 5 s); while it is current the topic may start its sessions, else starts wait for the next attach"
     }
   },
   "x-proto": 2
