@@ -1132,6 +1132,46 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "nope"})
   end
 
+  test "Lili's message resumes a killed session and is delivered; a manager message does not resume it", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("k1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+
+    assert %{"status" => "killed"} = Runtime.handle(rt, %{"op" => "kill", "node" => "k1"})
+    assert_receive {:stop, "k1"}
+
+    # manager, system and agent messages (wakes included) are refused: the killed session stays killed
+    for actor <- ["manager", "system", "agent"] do
+      Runtime.handle(rt, %{
+        "op" => "rpc",
+        "session" => "k1",
+        "actor" => actor,
+        "rpc" => %{"type" => "prompt", "message" => "wake"}
+      })
+    end
+
+    refute_receive {:start, _}, 200
+    refute_received {:fake, {:send_message, "k1", "wake"}}
+    assert %{"k1" => %{"status" => "killed"}} = Runtime.sessions(rt)
+
+    # Lili's own message (web) resumes it and is delivered
+    assert %{"pending" => true} =
+             Runtime.handle(rt, %{
+               "op" => "rpc",
+               "session" => "k1",
+               "actor" => "human",
+               "via" => "web",
+               "rpc" => %{"type" => "prompt", "message" => "back again"}
+             })
+
+    assert_receive {:start, o}, 1_000
+    assert o[:id] == "k1"
+    assert_receive {:fake, {:send_message, "k1", "back again"}}, 15_000
+    wait_status(rt, "k1", "live", 300)
+    assert %{"k1" => %{"status" => "live"}} = Runtime.sessions(rt)
+  end
+
   # a slow stop (terminate writes the session to disk) must not hold the runtime: the ✔ answer and the
   # sidebar update come back at once, the stop finishes after
   test "complete answers at once while a slow stop runs off the runtime", c do
