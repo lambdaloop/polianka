@@ -370,37 +370,39 @@ defmodule PoliankaWeb.Actions.Admin do
       to = Path.expand(to || "")
       from = row["folder"] || ""
 
-      others =
-        case Read.topics(opts) do
-          {:ok, l} ->
-            for %{id: id} <- l,
-                id != tid,
-                {:ok, r} <- [topic_row(id, opts)],
-                r["folder"] not in [nil, ""],
-                do: r["folder"]
-
-          _ ->
-            []
-        end
-
       facts = %{
         sessions: rows(tid, "sessions", opts),
         to_kind: kind(to),
         same_device: same_device(from, to),
-        other_folders: others,
+        other_folders: other_folders(tid, opts),
         worktrees: list_dir(Path.join(from, "dev/worktrees")),
-        roots:
-          for(
-            e <- List.wrap(get_in(row, ["settings", "project_roots"])),
-            is_map(e),
-            Ops.inside?(e["path"], from),
-            do: e["path"]
-          )
+        roots: roots_under(row, from)
       }
 
       plan = Ops.move_plan(row, to, facts)
       {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
     end
+  end
+
+  defp other_folders(tid, opts) do
+    case Read.topics(opts) do
+      {:ok, l} ->
+        for %{id: id} <- l,
+            id != tid,
+            {:ok, r} <- [topic_row(id, opts)],
+            r["folder"] not in [nil, ""],
+            do: r["folder"]
+
+      _ ->
+        []
+    end
+  end
+
+  defp roots_under(row, from) do
+    for e <- List.wrap(get_in(row, ["settings", "project_roots"])),
+        is_map(e),
+        Ops.inside?(e["path"], from),
+        do: e["path"]
   end
 
   defp topic_row(tid, opts) do
