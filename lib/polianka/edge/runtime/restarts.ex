@@ -380,7 +380,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
       kind == :hold ->
         hold_for_restart(st, sid, ans["text"])
 
-      kind == :access and is_map(ask["access"]) and ask["access"]["op"] in ~w(project_roots topic_grant request start) ->
+      kind == :access and is_map(ask["access"]) and
+          ask["access"]["op"] in ~w(project_roots topic_grant request start settings) ->
         access_op_answered(ask["access"]["op"], st, sid, ask, ans, c, yes?)
 
       kind == :access and yes? and is_map(ask["access"]) ->
@@ -427,6 +428,25 @@ defmodule Polianka.Edge.Runtime.Restarts do
   defp access_op_answered("project_roots", st, sid, ask, ans, _c, yes?), do: roots_answered(st, sid, ask, ans, yes?)
   defp access_op_answered("topic_grant", st, sid, ask, ans, _c, yes?), do: topic_grant_answered(st, sid, ask, ans, yes?)
   defp access_op_answered("request", st, sid, ask, ans, c, _yes?), do: access_request_answered(st, sid, ask, ans, c)
+
+  # Pace / Plan change a session asked for: Allow runs set_settings (no restart), Deny tells the session
+  defp access_op_answered("settings", st, sid, ask, _ans, c, yes?) do
+    changes = (ask["access"] || %{})["changes"] || %{}
+
+    if yes? do
+      Enum.reduce(changes, st, fn {setting, value}, st ->
+        args = %{"node" => sid, "setting" => setting, "value" => value}
+        {_, st} = Commands.run("set_settings", Map.merge(c, %{"internal" => true, "args" => args}), st)
+        st
+      end)
+    else
+      m = Runtime.mod(st)
+      lines = Enum.join((ask["access"] || %{})["lines"] || [], ", ")
+      text = "[polianka settings] Lili denied your request (#{lines}). Carry on as you are; don't ask again."
+      if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, text) end)
+      st
+    end
+  end
 
   # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
   defp access_op_answered("start", st, _sid, _ask, _ans, _c, _yes?), do: st

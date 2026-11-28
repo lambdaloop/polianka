@@ -83,6 +83,7 @@ defmodule PoliankaWeb.Actions do
 
   # Access, grants, command resend, replay and topic rename.
   defdelegate set_access(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
+  defdelegate set_settings(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate allow_grant(a1, a2, a3, a4, a5 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate allow_all_actions(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin
   defdelegate create_grant(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Admin

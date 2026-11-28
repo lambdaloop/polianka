@@ -8,6 +8,7 @@ defmodule Polianka.Root.PromptCompose do
   """
   alias Polianka.Fs
   alias Polianka.Root.{PromptError, PromptFile, PromptKinds}
+  alias Polianka.Settings
 
   @section_order ~w(polianka_base polianka_asks polianka_role polianka_overview polianka_ledger_card polianka_task polianka_presence)
   @folder_heading "## Folder additions"
@@ -156,12 +157,13 @@ defmodule Polianka.Root.PromptCompose do
   end
 
   # ------------------------------------------------------------------ composition
-  @doc "Ids of the polianka_role layers present in `files` (mode file for the mode's main role + role file)."
-  def role_layer_ids(files, mode, role) do
-    ids =
-      if mode && role == PromptKinds.default_child_role!(mode) && Map.has_key?(files, "modes/#{mode}"),
-        do: ["modes/#{mode}"],
-        else: []
+  @doc """
+  Ids of the polianka_role layers present in `files`, for the mode's main role: one block per
+  setting value (`settings/access/*`, `settings/pace/*`, `settings/plan/*`, from `settings`, the
+  mode's preset when nil), a legacy `modes/<mode>` file when one exists (folder overrides), then the role file.
+  """
+  def role_layer_ids(files, mode, role, settings \\ nil) do
+    ids = setting_layer_ids(files, mode, role, settings)
 
     cands =
       cond do
@@ -175,7 +177,30 @@ defmodule Polianka.Root.PromptCompose do
     {if(role_file, do: ids ++ [role_file], else: ids), role_file}
   end
 
+  defp setting_layer_ids(files, mode, role, settings) do
+    if mode && role == PromptKinds.default_child_role!(mode) do
+      blocks = for id <- Settings.block_ids(settings || Settings.preset(mode) || %{}), Map.has_key?(files, id), do: id
+      blocks ++ if(Map.has_key?(files, "modes/#{mode}"), do: ["modes/#{mode}"], else: [])
+    else
+      []
+    end
+  end
+
   defp hash_of(s), do: "sha256:" <> PromptFile.sha256hex(s)
+
+  @doc """
+  The rendered text of prompt blocks `ids` (shipped, then a folder override of the same id), for
+  `inp` as `compose!/2` takes it. Used to tell a running session the rules of a setting that changed.
+  Ids missing from the library are skipped.
+  """
+  def blocks_text!(lib, inp, ids) do
+    mode = PromptKinds.normalize_mode!(inp[:mode] || "")
+    vars = template_vars(inp, false, mode, inp[:role])
+
+    ids
+    |> Enum.flat_map(fn id -> Enum.reject([lib.shipped[id], lib.folder[id]], &is_nil/1) end)
+    |> Enum.map_join("\n\n", fn f -> String.trim_trailing(PromptFile.render!(f.body, vars, f.id)) end)
+  end
 
   @doc "Compose sections and the PromptRecord. Raises PromptError."
   def compose!(lib, inp) do
@@ -315,7 +340,7 @@ defmodule Polianka.Root.PromptCompose do
     end
   end
 
-  defp render_layers(lib, inp, vars, root?, mode, role) do
+  defp base_layers(lib, vars, root?) do
     base = lib.shipped["base"] || raise PromptError.new("no_prompt_for", "no_prompt_for(base)")
     {base_text, layers} = use_layer(base, [], vars)
     {fb, layers} = folder_block(List.wrap(lib.folder["base"]), layers, vars)
@@ -328,17 +353,23 @@ defmodule Polianka.Root.PromptCompose do
         else: {base_text, layers}
 
     {asks, layers} = if f = lib.shipped["asks"], do: use_layer(f, layers, vars), else: {nil, layers}
+    {base_text, asks, layers}
+  end
 
-    {sl_ids, sl_role} = role_layer_ids(lib.shipped, mode, role)
-    if sl_role == nil, do: raise(PromptError.new("no_prompt_for", "no_prompt_for(#{mode || "null"},#{role})"))
-
-    role_ids =
-      if (root? and inp[:explore]) && Map.has_key?(lib.shipped, "cycles"), do: sl_ids ++ ["cycles"], else: sl_ids
-
+  defp render_layers(lib, inp, vars, root?, mode, role) do
+    {base_text, asks, layers} = base_layers(lib, vars, root?)
+    {role_ids, sl_role} = shipped_role_ids(lib, inp, root?, mode, role)
     {role_texts, layers} = use_all(Enum.map(role_ids, &lib.shipped[&1]), layers, vars)
-    {pl_ids, _} = role_layer_ids(lib.folder, mode, role)
+    {pl_ids, _} = role_layer_ids(lib.folder, mode, role, inp[:settings])
     {fr, layers} = folder_block(Enum.map(pl_ids, &lib.folder[&1]), layers, vars)
     {base_text, asks, Enum.join(role_texts, "\n\n") <> fr, layers, sl_role}
+  end
+
+  defp shipped_role_ids(lib, inp, root?, mode, role) do
+    {sl_ids, sl_role} = role_layer_ids(lib.shipped, mode, role, inp[:settings])
+    if sl_role == nil, do: raise(PromptError.new("no_prompt_for", "no_prompt_for(#{mode || "null"},#{role})"))
+    explore? = (root? and inp[:explore]) && Map.has_key?(lib.shipped, "cycles")
+    {if(explore?, do: sl_ids ++ ["cycles"], else: sl_ids), sl_role}
   end
 
   defp prompt_record(inp, role_file, {layers, base_text, role_text, task}, {mode, role, bytes}) do

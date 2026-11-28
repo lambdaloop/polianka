@@ -30,7 +30,8 @@ defmodule Polianka.Edge.Runtime.Ops do
         "status" => c["status"],
         "cwd" => c["cwd"],
         "scratch_dir" => scratch_dir(c["name"]),
-        "access" => c["access"]
+        "access" => c["access"],
+        "settings" => c["settings"]
       })
     end
     |> Enum.sort_by(& &1["id"])

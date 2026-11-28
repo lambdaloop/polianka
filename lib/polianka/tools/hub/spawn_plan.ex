@@ -19,14 +19,58 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
   @fields "an object {write, commit, network, jobs, data_write, notes}"
 
   def resolve(a, parent_mode, actor) do
-    with :ok <- allowed(a, a["mode"] || parent_mode, parent_mode, actor),
-         {:ok, mode} <- mode(a["mode"] || parent_mode) do
+    # a preset (build | research | ops | studio) stands in for the mode; pace / plan / access_tags
+    # then override single settings of it
+    given = a["mode"] || a["preset"]
+
+    with :ok <- allowed(a, given || parent_mode, parent_mode, actor),
+         {:ok, mode} <- mode(given || parent_mode),
+         {:ok, settings} <- settings(a, mode) do
       role = role(a["role"], mode, parent_mode)
 
-      with {:ok, access} <- access(a["access"], mode, role),
-           do: {:ok, %{mode: mode, role: role, access: dev_specs(access, mode, role)}}
+      with {:ok, access} <- access(access_arg(a, settings), mode, role),
+           do:
+             {:ok,
+              %{
+                mode: mode,
+                role: role,
+                access: dev_specs(access, mode, role),
+                settings: settings
+              }}
     end
   end
+
+  # the three settings of the new session: the mode's preset with the given overrides; nil when none were
+  # given (the session then shows the preset of its mode and what access it was granted)
+  defp settings(a, mode) do
+    keys = for k <- ~w(pace plan access_tags), a[k] not in [nil, ""], do: k
+
+    if keys == [] and a["preset"] in [nil, ""] do
+      {:ok, nil}
+    else
+      base = Polianka.Settings.preset(mode) || Polianka.Settings.preset("research")
+
+      Enum.reduce_while(keys, {:ok, base}, fn k, {:ok, acc} ->
+        name = if k == "access_tags", do: "access", else: k
+
+        case Polianka.Settings.check(name, a[k]) do
+          {:ok, v} -> {:cont, {:ok, Map.put(acc, name, v)}}
+          {:error, e} -> {:halt, {:error, e}}
+        end
+      end)
+    end
+  end
+
+  # access tags without an explicit access object: the mode's template with the tags applied
+  defp access_arg(a, %{"access" => tags}) when is_list(tags) do
+    cond do
+      a["access"] not in [nil, ""] -> a["access"]
+      a["access_tags"] in [nil, ""] -> nil
+      true -> %{"commit" => "code" in tags, "jobs" => "jobs" in tags}
+    end
+  end
+
+  defp access_arg(a, _), do: a["access"]
 
   defp mode(m) do
     {:ok, PromptKinds.normalize_mode!(m || "research")}

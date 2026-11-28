@@ -8,6 +8,7 @@ defmodule PoliankaWeb.FindingsLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Attention.{Findings, Groups, Nav, Needs}
+  alias PoliankaWeb.Read.Marks
 
   @impl true
   def mount(_p, _s, socket) do
@@ -49,7 +50,7 @@ defmodule PoliankaWeb.FindingsLive do
 
   defp load(%{assigns: %{tid: tid, nid: nid}} = socket) do
     case Findings.session(tid, nid) do
-      {:ok, row} -> assign(socket, row: row, rows: [], error: nil)
+      {:ok, row} -> assign(socket, row: Map.put(row, :marks, Marks.present(Marks.counts(nid))), rows: [], error: nil)
       :error -> assign(socket, row: nil, rows: [], error: "No findings for this session yet.")
       {:error, e} -> assign(socket, row: nil, rows: [], error: inspect(e))
     end
@@ -131,6 +132,9 @@ defmodule PoliankaWeb.FindingsLive do
     ~H"""
     <a class="bk" href={"/findings/#{@topic.id}"}>← {@topic.name}</a>
     <h1 class="attn-h">{@row.name}<span :if={@row.open} class="tag o">open</span></h1>
+    <p :if={@row[:marks] not in [nil, []]} class="fd-marks" id="fd-marks">
+      <span :for={{k, n} <- @row.marks} class={"chip mark mark-#{k}"} id={"fd-mark-#{k}"} title={"#{Marks.title(k)}: #{n}"}>{Marks.label(k)} {n}</span>
+    </p>
     <p :if={@row.headline} class="big">{@row.headline}</p>
     <div :for={c <- @row.claims} class={["cl", c.ruled && "ruled"]} id={"c-#{c.id}"}>
       <a :if={c.thumb} class="fig" href={c.thumb.full}><img src={c.thumb.src} alt="" loading="lazy" /></a>

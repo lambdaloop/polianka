@@ -37,6 +37,55 @@ defmodule PoliankaWeb.Actions.Admin do
   end
 
   @doc """
+  Change one per-session setting (`"access"` | `"pace"` | `"plan"`, see `Polianka.Settings`): `set_settings {node, setting, value}`.
+  Pace and Plan change at once and restart nothing. Access follows `set_access/3`: a widening without `confirm_widen: true` is
+  `{:confirm_needed, msg, widens}`, a narrowing applies at once. The manager's settings are fixed.
+  """
+  @spec set_settings(String.t(), String.t(), term, keyword) ::
+          PoliankaWeb.Actions.cmd_result() | {:error, {:confirm_needed, String.t(), [String.t()]}}
+  def set_settings(nid, setting, value, opts \\ []) do
+    with {:ok, s} <- Read.node(nid, opts),
+         {:ok, v} <- check_setting(setting, value) do
+      decide_settings(s, nid, setting, v, opts)
+    end
+  end
+
+  defp check_setting(setting, value) do
+    case Polianka.Settings.check(setting, value) do
+      {:error, msg} -> {:error, {:bad_arg, msg}}
+      ok -> ok
+    end
+  end
+
+  defp decide_settings(s, nid, setting, v, opts) do
+    wide = settings_widens(s, setting, v)
+
+    cond do
+      s["is_root"] in [true, 1] ->
+        {:error, {:refused, "the manager's settings are fixed"}}
+
+      v == Polianka.Settings.of_row(s)[setting] ->
+        {:ok, %{"unchanged" => true}}
+
+      wide != [] and opts[:confirm_widen] != true ->
+        {:error, {:confirm_needed, "widens access (#{Enum.join(wide, "; ")}): confirm first", wide}}
+
+      true ->
+        args = %{"node" => nid, "setting" => setting, "value" => v, "confirm_widen" => opts[:confirm_widen] == true}
+        Cmd.cmd(s["topic"], nid, "set_settings", args, opts)
+    end
+  end
+
+  # what an Access change would widen (nothing for Pace and Plan)
+  defp settings_widens(s, "access", tags) do
+    declared = Cmd.dec(s["access"]) || %{}
+    new = Polianka.Settings.apply_access(declared, tags, Cmd.dec(s["settings_stash"]) || %{})
+    Access.widens(declared, new)
+  end
+
+  defp settings_widens(_s, _setting, _v), do: []
+
+  @doc """
   One-tap grant from a suggestion (TS /api/grants/allow): `class` (action → topic_action), a narrow `scope`
   (hosts / remotes / paths / actions; never `any` or a regex), `when` "24h" | "topic". `grant {op: create}` to the root.
   """

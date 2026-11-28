@@ -2033,7 +2033,7 @@
       "type": "object"
     },
     "Op": {
-      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","relaunch_stale","close_topic","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
+      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","relaunch_stale","close_topic","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","set_settings","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
       "type": "string"
     },
     "PiEventFrame": {
@@ -3506,6 +3506,38 @@
       "required": ["session","reason"],
       "type": "object"
     },
+    "SessionSettingsChangedPayload": {
+      "additionalProperties": true,
+      "description": "A session's Access / Pace / Plan setting changed (or was set at start). `settings` is the full result; `setting` names the one that changed.",
+      "properties": {
+        "ask": {
+          "type": ["string","null"]
+        },
+        "by": {
+          "type": "string"
+        },
+        "from": {},
+        "node": {
+          "type": "string"
+        },
+        "setting": {
+          "enum": ["access","pace","plan"],
+          "type": "string"
+        },
+        "settings": {
+          "type": "object"
+        },
+        "to": {},
+        "via": {
+          "type": ["string","null"]
+        },
+        "why": {
+          "type": ["string","null"]
+        }
+      },
+      "required": ["node","setting"],
+      "type": "object"
+    },
     "SessionSpawnedPayload": {
       "additionalProperties": true,
       "description": "DECISION: core says 'Session + {task_card_ref…}'; we nest the Session under `session` for codegen clarity.",
@@ -3643,6 +3675,23 @@
         }
       },
       "required": ["level"],
+      "type": "object"
+    },
+    "SetSettingsArgs": {
+      "additionalProperties": true,
+      "properties": {
+        "confirm_widen": {
+          "type": "boolean"
+        },
+        "node": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string"
+        },
+        "value": {}
+      },
+      "required": ["node","setting","value"],
       "type": "object"
     },
     "SnapshotFrame": {
@@ -5129,6 +5178,11 @@
       "payload": "SessionLifecyclePayload",
       "takeaway_required": false
     },
+    "session.settings_changed": {
+      "class": "control",
+      "payload": "SessionSettingsChangedPayload",
+      "takeaway_required": false
+    },
     "session.spawned": {
       "class": "behavior",
       "payload": "SessionSpawnedPayload",
@@ -5412,6 +5466,12 @@
     "set_mode": {
       "d": false,
       "h": true,
+      "q": true
+    },
+    "set_settings": {
+      "d": false,
+      "h": true,
+      "note": "per-session Access / Pace / Plan: one setting per command; Access goes through set_access, Pace and Plan never restart the session",
       "q": true
     },
     "spawn": {

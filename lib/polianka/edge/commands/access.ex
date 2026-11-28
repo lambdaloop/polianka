@@ -14,7 +14,7 @@ defmodule Polianka.Edge.Commands.Access do
   alias Polianka.Edge.Effects
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime.{Sessions, SettingsCache}
+  alias Polianka.Edge.Runtime.{Sessions, SettingsCache, SettingsChange}
   # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
   # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
   # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
@@ -76,12 +76,13 @@ defmodule Polianka.Edge.Commands.Access do
 
   @doc "Every op this family owns."
   @spec ops() :: [String.t()]
-  def ops, do: ["set_access", "auto_add", "grant", "write_files", "topic_settings"]
+  def ops, do: ["set_access", "set_settings", "auto_add", "grant", "write_files", "topic_settings"]
 
   @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
   @spec apply(map, map) :: {map, map}
   def apply(%{"op" => "write_files"} = c, st), do: do_write_files("write_files", c, st)
   def apply(%{"op" => "set_access"} = c, st), do: do_set_access("set_access", c, st)
+  def apply(%{"op" => "set_settings"} = c, st), do: do_set_settings(c, st)
   def apply(%{"op" => "auto_add"} = c, st), do: do_auto_add("auto_add", c, st)
   def apply(%{"op" => "grant"} = c, st), do: do_grant("grant", c, st)
   def apply(%{"op" => "topic_settings"} = c, st), do: do_topic_settings("topic_settings", c, st)
@@ -114,6 +115,23 @@ defmodule Polianka.Edge.Commands.Access do
                widens
              ), st},
           else: Sessions.set_access(st, sid, s, acc, widens != [], c)
+    end
+  end
+
+  # per-session settings (Access / Pace / Plan): see Polianka.Edge.Runtime.SettingsChange
+  defp do_set_settings(c, st) do
+    a = c["args"] || %{}
+    sid = a["node"] || sid(c)
+
+    case row(st, sid) do
+      nil ->
+        {err("set_settings: unknown session #{inspect(sid)}"), st}
+
+      %{"role" => r} when r in ["manager", "root"] ->
+        {err("set_settings: the manager's settings are fixed"), st}
+
+      s ->
+        SettingsChange.change(st, sid, s, a["setting"], a["value"], c)
     end
   end
 

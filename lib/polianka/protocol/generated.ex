@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "4aaf32258b1e1163"
+  def schema_hash, do: "e65f6ff35641859b"
 
   def events do
     %{
@@ -222,6 +222,11 @@ defmodule Polianka.Protocol.Generated do
         payload: "SessionLifecyclePayload",
         takeaway_required: false
       },
+      "session.settings_changed" => %{
+        class: "control",
+        payload: "SessionSettingsChangedPayload",
+        takeaway_required: false
+      },
       "session.spawned" => %{
         class: "behavior",
         payload: "SessionSpawnedPayload",
@@ -354,6 +359,7 @@ defmodule Polianka.Protocol.Generated do
       "set_access" => %{q: true, d: false, h: true},
       "set_autonomy" => %{q: true, d: false, h: true},
       "set_mode" => %{q: true, d: false, h: true},
+      "set_settings" => %{q: true, d: false, h: true},
       "spawn" => %{q: false, d: false, h: false},
       "studio_pick" => %{q: false, d: false, h: true},
       "studio_undo" => %{q: false, d: false, h: true},
@@ -504,11 +510,13 @@ defmodule Polianka.Protocol.Generated do
       "SessionProposedPayload",
       "SessionReopenedPayload",
       "SessionReportedPayload",
+      "SessionSettingsChangedPayload",
       "SessionSpawnedPayload",
       "SessionStatus",
       "SessionStatusPayload",
       "SetAccessArgs",
       "SetAutonomyArgs",
+      "SetSettingsArgs",
       "SnapshotFrame",
       "SpawnArgs",
       "StatusRecord",

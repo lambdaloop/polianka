@@ -50,7 +50,7 @@ defmodule PoliankaWeb.Read.Timeline do
 
     String.starts_with?(t, "ask.") or
       String.starts_with?(t, "result.") or t == "post.created" or
-      t in ~w(session.access_proposed session.access_changed session.proposed session.proposal_resolved
+      t in ~w(session.access_proposed session.access_changed session.settings_changed session.proposed session.proposal_resolved
               session.proposal_revised grant.changed approval.delegated)
   end
 

@@ -2615,6 +2615,54 @@
       ],
       "additionalProperties": true
     },
+    "SessionSettingsChangedPayload": {
+      "type": "object",
+      "description": "A session's Access / Pace / Plan setting changed (or was set at start). `settings` is the full result; `setting` names the one that changed.",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string",
+          "enum": [
+            "access",
+            "pace",
+            "plan"
+          ]
+        },
+        "from": {},
+        "to": {},
+        "settings": {
+          "type": "object"
+        },
+        "by": {
+          "type": "string"
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "setting"
+      ],
+      "additionalProperties": true
+    },
     "SessionReportedPayload": {
       "type": "object",
       "description": "A session reported to its parent (02 §7.3): done / blocked / errored / aborted / killed / fyi, or waiting (an interim settle: no polianka.report message, the session's status line says what it waits for). The parent gets a polianka.report message (compact for the model, full items in its details); this event lets the hub show blocked reports in Needs you (closed when the session resumes, gets input, completes or reports again).",
@@ -3852,6 +3900,11 @@
       "class": "control",
       "takeaway_required": true,
       "payload": "SessionAccessChangedPayload"
+    },
+    "session.settings_changed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionSettingsChangedPayload"
     },
     "session.proposed": {
       "class": "behavior",

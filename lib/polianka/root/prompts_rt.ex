@@ -12,6 +12,7 @@ defmodule Polianka.Root.PromptsRt do
   Times print in UTC (the TS prints the host's local HH:MM).
   """
   alias Polianka.Root.{Access, Ledger, PromptCompose, PromptKinds}
+  alias Polianka.Settings
 
   def child(st, sid), do: Enum.find(st["children"] || [], &(&1["id"] == sid))
   def node_name(st, sid), do: (child(st, sid) || %{})["name"] || sid
@@ -115,36 +116,34 @@ defmodule Polianka.Root.PromptsRt do
     PromptCompose.compose!(lib, compose_input(st, sid, s, {root?, mode, role}, opts))
   end
 
+  @doc "Rendered prompt blocks `ids` for session `sid` (see `PromptCompose.blocks_text!/3`)."
+  def blocks_for(st, lib, sid, ids) do
+    s = child(st, sid)
+    mode = PromptKinds.normalize_mode!((s && s["mode"]) || "research")
+
+    role =
+      (s && s["role"] && PromptKinds.role_after_switch(s["role"], mode, false)) || PromptKinds.default_child_role!(mode)
+
+    PromptCompose.blocks_text!(lib, compose_input(st, sid, s, {false, mode, role}, []), ids)
+  end
+
+  # the session's three settings; none when the mode is overridden for a preview
+  defp settings_of(nil, _opts), do: nil
+  defp settings_of(s, opts), do: if(!(opts[:over] || %{})[:mode], do: Settings.of_row(s))
+
   defp compose_input(st, sid, s, {root?, mode, role}, opts) do
     repo = st["repo"]
     read_task = opts[:read_task] || fn p -> Map.get(st["tasks"] || %{}, Path.relative_to(p, repo)) end
     task = if s && s["scratch_dir"], do: read_task.(Path.join([repo, s["scratch_dir"], "task.md"]))
-    t = st["topic"]
-    settings = t["settings"] || %{}
-
-    parent_name = parent_name(st, s, t)
-
-    access = session_access(s, mode, role)
-    paths = session_paths(repo, s)
-
-    pf = settings["plan_fyi"]
 
     %{
       mode: mode,
       role: role,
+      settings: settings_of(s, opts),
       is_root: root?,
-      depth: if(root?, do: 0, else: to_num((s && s["depth"]) || 1)),
-      max_depth: to_num(settings["max_depth"] || 3),
-      topic: %{name: t["name"], title: t["title"], dir: st["dir_key"]},
-      session: %{name: if(root?, do: t["name"], else: (s && s["name"]) || sid), parent_name: parent_name},
-      model: if(root?, do: st["root_model"], else: (s && s["model"]) || "?"),
-      thinking: if(root?, do: st["root_thinking"], else: (s && s["thinking"]) || "off"),
-      paths: paths,
-      commit_policy: settings["commit_policy"],
-      plan_fyi: pf && %{jobs: pf["jobs"], lines: pf["lines"], hours: pf["hours"], spawns: pf["spawns"]},
+      paths: session_paths(repo, s),
       explore: root? and !!st["explore"],
-      access: access,
-      models: if(root?, do: st["models_line"], else: nil),
+      access: session_access(s, mode, role),
       sections: %{
         polianka_ledger_card: with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)),
         polianka_task: task,
@@ -154,7 +153,32 @@ defmodule Polianka.Root.PromptsRt do
       run: run_of(st, sid, s),
       now: st["now"]
     }
+    |> Map.merge(model_fields(st, s, root?))
+    |> Map.merge(topic_fields(st, sid, s, root?))
   end
+
+  defp topic_fields(st, sid, s, root?) do
+    t = st["topic"]
+    settings = t["settings"] || %{}
+
+    %{
+      depth: if(root?, do: 0, else: to_num((s && s["depth"]) || 1)),
+      max_depth: to_num(settings["max_depth"] || 3),
+      topic: %{name: t["name"], title: t["title"], dir: st["dir_key"]},
+      session: %{name: if(root?, do: t["name"], else: (s && s["name"]) || sid), parent_name: parent_name(st, s, t)},
+      commit_policy: settings["commit_policy"],
+      plan_fyi: plan_fyi(settings["plan_fyi"])
+    }
+  end
+
+  defp model_fields(st, _s, true),
+    do: %{model: st["root_model"], thinking: st["root_thinking"], models: st["models_line"]}
+
+  defp model_fields(_st, s, false),
+    do: %{model: (s && s["model"]) || "?", thinking: (s && s["thinking"]) || "off", models: nil}
+
+  defp plan_fyi(nil), do: nil
+  defp plan_fyi(pf), do: %{jobs: pf["jobs"], lines: pf["lines"], hours: pf["hours"], spawns: pf["spawns"]}
 
   defp session_access(nil, _mode, _role), do: nil
 
