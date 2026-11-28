@@ -52,4 +52,39 @@ defmodule Polianka.Broker.JobsGrantSshTest do
       refute granted?(["ssh"] ++ opts ++ ["login1", "bsub x"]), inspect(opts)
     end
   end
+
+  test "a program is matched by its name only when it is bare or in a system dir, never by basename of any path" do
+    refute granted?(["ssh", "login1", "/agent/dir/bsub x"])
+    refute granted?(["ssh", "login1", "./bsub x"])
+    refute granted?(["/agent/dir/bsub", "-J", "x"])
+    refute Broker.granted?([%{class: "jobs", pattern: "local: bsub"}], req(["/agent/dir/bsub", "x"]))
+    assert Broker.granted?([%{class: "jobs", pattern: "local: bsub"}], req(["bsub", "x"]))
+    assert Broker.granted?([%{class: "jobs", pattern: "local: bsub"}], req(["/usr/bin/bsub", "x"]))
+    assert granted?(["ssh", "login1", "/usr/bin/bsub x"])
+    # an agent-written program named ssh is not ssh: it runs locally and matches no grant for a host
+    refute granted?(["/agent/dir/ssh", "login1", "bsub x"])
+    assert {"local", "/agent/dir/ssh"} == Broker.jobs_target(["/agent/dir/ssh", "login1", "bsub x"])
+    assert {"login1", "bsub"} == Broker.jobs_target(["/usr/bin/ssh", "login1", "bsub x"])
+  end
+
+  test "options after the host are not skipped, so they cannot hide a command" do
+    refute granted?(["ssh", "login1", "-oProxyCommand=touch /tmp/x", "bsub x"])
+    refute granted?(["ssh", "login1", "-o", "ProxyCommand=touch /tmp/x", "bsub", "x"])
+    refute granted?(["ssh", "login1", "-F", "/tmp/evil", "bsub", "x"])
+    assert {"login1", ""} == Broker.jobs_target(["ssh", "login1", "-oProxyCommand=x", "bsub"])
+    # a dash after the program belongs to that program
+    assert granted?(["ssh", "login1", "bsub", "-J", "x"])
+  end
+
+  test "the legacy command-line pattern also refuses an unsafe ssh request" do
+    legacy = [%{class: "jobs", pattern: "ssh login1 *"}]
+    assert Broker.granted?(legacy, req(["ssh", "login1", "bsub x"]))
+    refute Broker.granted?(legacy, req(["ssh", "login1", "bsub x; rm y"]))
+    refute Broker.granted?(legacy, req(["ssh", "-oProxyCommand=touch /tmp/x", "login1", "bsub x"]))
+  end
+
+  test "ssh value options -W -O -I -Q -e consume their value before the host" do
+    assert {"login1", "bsub"} == Broker.jobs_target(["ssh", "-W", "h:22", "login1", "bsub x"])
+    assert {"login1", "bsub"} == Broker.jobs_target(["ssh", "-e", "none", "-I", "lib", "login1", "bsub x"])
+  end
 end
