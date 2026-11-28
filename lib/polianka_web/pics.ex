@@ -1,17 +1,17 @@
 defmodule PoliankaWeb.Pics do
   @moduledoc """
   The topic pictures under `priv/static/pics/<set>/<Name>.png`: CC0 pixel art from
-  Ninja Adventure (characters, creatures, monsters), Superpowers (prehistoric, space),
-  tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, birds, fish,
-  insects), ArlanTR's emoji (emoji) and Luca Pixel's game icons (ui), all CC0, see
+  Ninja Adventure (characters, creatures, monsters & dinos), Superpowers (monsters & dinos,
+  space & science), tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (animals,
+  birds, sea life, insects), ArlanTR's emoji (emoji) and Luca Pixel's game icons (ui), all CC0, see
   `priv/static/pics/LICENSE.txt`. Sources and the full picture list: `docs/topic-pictures.md`.
-  The reef fish and the ants (fish, insects) are ARoachIFoundOnMyPillow's pixel fish and ant
+  The reef fish (sea life) and the ants (insects) are ARoachIFoundOnMyPillow's pixel fish and ant
   sprites, and the spiders (insects) are aman7's spider set; both CC0 on OpenGameArt.
-  The alchemy symbols (alchemy) are Idylwild's Alchemical Codex, CC0 on OpenGameArt.
+  The alchemy symbols (Alchemy) are Idylwild's Alchemical Codex, CC0 on OpenGameArt.
   The nature, symbols and puzzles pictures are Nieobie's Game Icon Pack, CC0 on GitHub.
-  The smooth-* sets (bugs, birds, sea, science, abstract) are game-icons.net icons by Lorc,
-  Delapouite, Cathelineau, Carl Olsen, Skoll and Lord Berandas, CC BY, recoloured to the
-  palette.
+  The smooth icons in the Insects, Birds, Sea life, Space & science and Shapes & abstract sets
+  are game-icons.net icons by Lorc, Delapouite, Cathelineau, Carl Olsen, Skoll and Lord
+  Berandas, CC BY, recoloured to the palette.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
@@ -25,24 +25,17 @@ defmodule PoliankaWeb.Pics do
     "pixel-birds" => "Birds",
     "pixel-creatures" => "Creatures",
     "pixel-emoji" => "Emoji",
-    "pixel-fish" => "Fish",
+    "pixel-fish" => "Sea life",
     "pixel-food" => "Food",
     "pixel-icons" => "Icons",
     "pixel-insects" => "Insects",
-    "pixel-monsters" => "Monsters",
+    "pixel-monsters" => "Monsters & dinos",
     "pixel-nature" => "Nature",
-    "pixel-prehistoric" => "Prehistoric",
     "pixel-puzzles" => "Puzzles",
-    "pixel-space" => "Space",
-    "pixel-symbols" => "Symbols",
-    "pixel-ui" => "UI",
+    "pixel-space" => "Space & science",
+    "pixel-symbols" => "Shapes & abstract",
     "pixel-things" => "Things",
-    "pixel-wildlife" => "Wildlife",
-    "smooth-abstract" => "Abstract",
-    "smooth-birds" => "Bird icons",
-    "smooth-bugs" => "Bug icons",
-    "smooth-science" => "Science",
-    "smooth-sea" => "Sea"
+    "pixel-ui" => "UI"
   }
 
   # The set list below is read at compile time: recompile when a set folder gains or loses a picture.
