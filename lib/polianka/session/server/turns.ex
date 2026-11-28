@@ -5,7 +5,7 @@ defmodule Polianka.Session.Server.Turns do
   import Polianka.Session.Server.Base
   alias Polianka.EdgeLink.Native.Turn
   alias Polianka.Harness.H
-  alias Polianka.Session.Server.{Connect, Fanout, Persist, ToolSetup}
+  alias Polianka.Session.Server.{Fanout, Persist, ToolSetup}
 
   # per-turn notes for turn.ended (kept outside the Data struct): J16 reasoning closed into a
   # thinking row at the step's text / tool / turn end, C24 retries and an agent-declared quiet turn
@@ -307,14 +307,32 @@ defmodule Polianka.Session.Server.Turns do
   end
 
   # D65 (TS children.ts waitingWhy): this run's settle signals; a report.json written this run makes
-  # the settle final, armed watches owned by the session make it an interim `waiting`
+  # the settle final, armed watches owned by the session make it an interim `waiting`.
+  # The signals read the file system and the watch list: they run in a task with a deadline, so a
+  # stalled disk costs the turn end at most @settle_io_ms (no final report, no watches) and never
+  # freezes the session process.
+  @settle_io_ms 1_500
+
   @doc false
   def settle_signals(d, started_wall) do
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> read_settle_signals(d, started_wall) end)
+
+    case Task.yield(task, @settle_io_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, signals} ->
+        signals
+
+      other ->
+        Logger.warning("session #{d.id}: settle signals not read within #{@settle_io_ms} ms (#{inspect(other)})")
+        %{"final_report" => false, "watches" => 0}
+    end
+  end
+
+  defp read_settle_signals(d, started_wall) do
     name = Map.get(d, :name) || d.id
 
     final? =
       with cwd when is_binary(cwd) <- d.cwd,
-           folder when is_binary(folder) <- Connect.topic_folder(cwd) || cwd,
+           folder when is_binary(folder) <- ToolSetup.topic_folder(cwd) || cwd,
            {:ok, %File.Stat{mtime: mt}} <-
              File.stat(Path.join([folder, "dev", "sessions", to_string(name), "report.json"]), time: :posix) do
         mt * 1000 >= (started_wall || 0) - 1000
