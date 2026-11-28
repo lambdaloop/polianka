@@ -14,7 +14,8 @@ defmodule PoliankaWeb.Attention.Activity do
 
   @doc "`%{v: visits, s: sessions, now: unix}` for the visits (default: the whole stored record)."
   def payload(side, visits \\ nil, now \\ nil, stored \\ nil) do
-    visits = visits || Visits.all()
+    now = now || System.os_time(:second)
+    visits = until(visits || Visits.all(), now)
     names = Map.merge(stored || Backfill.stored_names(), names(side))
     ids = visits |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq()
     index = ids |> Enum.with_index() |> Map.new()
@@ -22,8 +23,14 @@ defmodule PoliankaWeb.Attention.Activity do
     %{
       v: for([s, secs, nid] <- visits, do: [s, secs, index[nid]]),
       s: for(nid <- ids, do: Map.get(names, nid, ["other", String.slice(nid, 0, 8), false])),
-      now: now || System.os_time(:second)
+      now: now
     }
+  end
+
+  # The page shows nothing after now: a visit that starts later is dropped, and one still running
+  # (a live visit keeps 30 s past its last ping) is cut at now. The stored record is not changed.
+  defp until(visits, now) do
+    for [s, secs, nid] <- visits, s <= now, do: [s, min(secs, now - s), nid]
   end
 
   @doc "JSON safe to put inside a script tag."

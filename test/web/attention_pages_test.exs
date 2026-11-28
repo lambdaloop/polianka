@@ -114,6 +114,15 @@ defmodule PoliankaWeb.AttentionPagesTest do
       assert Activity.json(p) =~ ~s("now":#{@now})
       refute Activity.json(%{x: "</script>"}) =~ "</"
     end
+
+    test "drops visits that start after now and cuts a running one at now" do
+      s = side([sess("a")])
+      visits = [[@now - 100, 30, "a"], [@now - 10, 30, "a"], [@now + 50, 30, "m1"]]
+      p = Activity.payload(s, visits, @now)
+      assert p.v == [[@now - 100, 30, 0], [@now - 10, 10, 0]]
+      assert p.s == [["alpha", "a", false]]
+      assert p.now == @now
+    end
   end
 
   describe "Findings.rows/1" do
