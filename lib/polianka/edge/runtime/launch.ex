@@ -511,8 +511,8 @@ defmodule Polianka.Edge.Runtime.Launch do
         role: s["role"],
         name: s["name"],
         topic_root: troot,
-        git_repos: Enum.reject([o[:repo]], &is_nil/1),
-        worktree_dirs: worktree_dirs(access, troot, s["topic"]),
+        git_repos: Enum.reject([session_repo(o, s)], &is_nil/1),
+        worktree_dirs: worktree_dirs(access, troot, s["topic"], session_repo(o, s)),
         worktree_topic: s["topic"]
       ]
     end
@@ -522,7 +522,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   # approved project root: those dirs are bound writable up front, so a new worktree is
   # writable at once, with no access card and no relaunch (sessions that may write at all)
   @doc false
-  def worktree_dirs(access, troot, topic) do
+  def worktree_dirs(access, troot, topic, repo \\ nil) do
     if is_map(access) and access["write"] == false do
       []
     else
@@ -533,7 +533,7 @@ defmodule Polianka.Edge.Runtime.Launch do
           _ -> []
         end
 
-      ([troot] ++ roots)
+      ([troot, repo] ++ roots)
       |> Enum.filter(&(is_binary(&1) and File.dir?(Path.join(&1, ".git"))))
       |> Enum.map(&Polianka.Tools.Worktree.wt_dir/1)
       |> Enum.uniq()
