@@ -183,6 +183,9 @@ defmodule Polianka.Watches.Watch do
 
   def handle_cast(:resume, st) do
     w = Map.drop(st.w, ["paused_by", "paused_at"])
+    # the check clock stood still while paused: check now, not at a next_at that is long past (which the
+    # hub would take for a missed heartbeat)
+    w = if is_map(w["checks"]), do: put_in(w, ["checks", "next_at"], now(st)), else: w
     st.cfg.emit.("watch.registered", w["owner"], w, nil)
     {:noreply, schedule(%{st | w: w})}
   end
