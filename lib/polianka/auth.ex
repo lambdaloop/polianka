@@ -9,9 +9,15 @@ defmodule Polianka.Auth do
   def users do
     case :persistent_term.get(@key, nil) do
       nil ->
-        u = load()
-        :persistent_term.put(@key, u)
-        u
+        # only a successful read is kept: a failed one (db missing or locked) is retried by the next login
+        case load() do
+          {:ok, u} ->
+            :persistent_term.put(@key, u)
+            u
+
+          :error ->
+            %{}
+        end
 
       u ->
         u
@@ -44,9 +50,9 @@ defmodule Polianka.Auth do
          {:ok, rows} <- Exqlite.Sqlite3.fetch_all(db, st) do
       Exqlite.Sqlite3.release(db, st)
       Exqlite.Sqlite3.close(db)
-      Map.new(rows, fn [u, h] -> {u, h} end)
+      {:ok, Map.new(rows, fn [u, h] -> {u, h} end)}
     else
-      _ -> %{}
+      _ -> :error
     end
   end
 end
