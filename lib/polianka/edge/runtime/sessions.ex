@@ -250,7 +250,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
-  # stopped (paused) or that finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
+  # stopped (paused), that was killed (killed) or that finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
   @doc false
   def send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
@@ -296,7 +296,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     s = row(st, sid)
 
     is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
-      ((s["status"] in ["failed", "paused"] and human_actor?(c)) or
+      ((s["status"] in ["failed", "paused", "killed"] and human_actor?(c)) or
          (s["status"] == "paused" and s["status_reason"] == "settled"))
   end
 
@@ -312,7 +312,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
       end
 
     note_human(st, sid, r, c)
-    {_, st} = do_resume(sid, s, st, [r["message"]])
+    # Lili's message ends her Stop on the session (as reopen_stopped/2 does), so the resumed session takes it
+    st = if s["stopped_by"], do: Runtime.update(st, sid, %{"stopped_by" => nil}), else: st
+    {_, st} = do_resume(sid, row(st, sid), st, [r["message"]])
     st = input_events(st, sid, r, c, cid)
     {ok(%{"session" => sid, "queued" => true, "pending" => true, "detail" => detail}), st}
   end
