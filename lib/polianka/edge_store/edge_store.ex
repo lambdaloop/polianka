@@ -267,11 +267,12 @@ defmodule Polianka.EdgeStore do
 
   @applied_keep 10_000
 
-  @doc "The record of command `id` (`%{\"status\" => ...}`), or nil."
+  @doc "The record of command `id` (`%{\"status\" => ...}`), nil, or `{:error, e}` when the store cannot be read."
   def applied_get(db, id) do
     case Sql.one(db, "SELECT body FROM applied_cmds WHERE id = ?1", [id]) do
       {:ok, nil} -> nil
       {:ok, v} -> JSON.decode!(v)
+      {:error, _} = e -> e
     end
   end
 
