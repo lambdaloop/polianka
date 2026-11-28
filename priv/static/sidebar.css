@@ -19,8 +19,8 @@
 .sj-tip{position:fixed;z-index:400;max-width:min(260px,calc(100vw - 8px));padding:3px 7px;border:1px solid var(--line,#695960);border-radius:5px;background:var(--surface-2,#392a2f);color:var(--fg,#f3eef0);box-shadow:0 4px 14px #0006;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .sj-tip[hidden]{display:none}
 
-/* filters: one row, never wraps */
-.sb-pills{display:flex;flex-wrap:nowrap;gap:2px;padding:3px 4px 2px;overflow:hidden}
+/* filters: wrap onto more rows so no chip is cut off at the edge */
+.sb-pills{display:flex;flex-wrap:wrap;gap:2px;padding:3px 4px 2px}
 .sb-pills .pill{flex:0 0 auto;min-width:0;display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border:1px solid var(--line,#5b424a);border-radius:5px;background:none;color:var(--sd-quiet);font:inherit;font-size:11px;line-height:18px;white-space:nowrap;cursor:pointer}
 .sb-pills .pill b{font-weight:600}
 .sb-pills .pill .pi{width:11px;height:11px}
