@@ -42,7 +42,7 @@ defmodule Polianka.Tools.WorktreeRestartLandTest do
   end
 
   defp git!(dir, args) do
-    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [])
     String.trim(out)
   end
 

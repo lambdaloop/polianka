@@ -51,6 +51,7 @@ Read values with `Polianka.Config.get/2`.
 | `restore_model_poll_ms` | ms | `200` | global, user | poll interval while waiting for the model to come back after a restore |
 | `restore_model_wait_ms` | ms | `180000` | global, user | how long a restore waits for the session model to be restored |
 | `resume_ack_ms` | ms | `40000` | global, user | how long a resume waits for the edge to acknowledge |
+| `root_lease_ms` | ms | `20000` | global, user | how long a topic's jcode lease lasts without a heartbeat from its TUI; past it no new start happens until the TUI renews |
 | `root_retry_ms` | ms | `5000` | global, user | root server resubscribe and flush retry delay |
 | `root_stale_ms` | ms | `600000` | global, user | how long a down root release watch may stay stale before the topic is marked stale |
 | `runtime_call_ms` | ms | `nil` | global, user | call timeout of the edge runtime |

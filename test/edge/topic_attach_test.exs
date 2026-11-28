@@ -17,7 +17,9 @@ defmodule Polianka.Edge.TopicAttachTest do
   end
 
   defp attach(rt, topic), do: Runtime.handle(rt, %{"op" => "topic_attach", "topic" => topic, "pid" => 4242})
-  defp close(rt, topic), do: Runtime.handle(rt, %{"op" => "close_topic", "topic" => topic, "now" => true, "actor" => "lili"})
+
+  defp close(rt, topic),
+    do: Runtime.handle(rt, %{"op" => "close_topic", "topic" => topic, "now" => true, "actor" => "lili"})
 
   defp spawn_cmd(sid, topic) do
     %{
@@ -46,6 +48,7 @@ defmodule Polianka.Edge.TopicAttachTest do
 
   test "a spawn while unattached is kept paused and runs only once the jcode attaches", %{rt: rt} do
     t = "ta-spawn"
+
     assert %{"accepted" => true, "queued" => true, "reason" => "topic_not_running", "detail" => detail} =
              Runtime.handle(rt, spawn_cmd("w1", t))
 
@@ -69,7 +72,10 @@ defmodule Polianka.Edge.TopicAttachTest do
     assert %{"accepted" => true} = Runtime.handle(rt, spawn_cmd("w2", t))
     assert %{"accepted" => true} = close(rt, t)
     refute Lease.attached?(edge_state(rt, t))
-    assert %{"accepted" => true, "queued" => true, "reason" => "topic_not_running"} = Runtime.handle(rt, spawn_cmd("w3", t))
+
+    assert %{"accepted" => true, "queued" => true, "reason" => "topic_not_running"} =
+             Runtime.handle(rt, spawn_cmd("w3", t))
+
     assert %{"status" => "paused"} = Runtime.session_row(rt, "w3")
   end
 

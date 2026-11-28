@@ -35,11 +35,15 @@ defmodule Polianka.Edge.Runtime.BootSlots do
 
   # the holders are read and written under a :global lock, so two topic edges never both take the last slot
   defp change(tab, f) do
-    :global.trans({{__MODULE__, tab}, self()}, fn ->
-      old = Mirror.mget(tab, @key) || []
-      {reply, new} = f.(Enum.filter(old, fn {_topic, pid} -> Process.alive?(pid) end))
-      Mirror.mput(tab, @key, new)
-      reply
-    end, [node()])
+    :global.trans(
+      {{__MODULE__, tab}, self()},
+      fn ->
+        old = Mirror.mget(tab, @key) || []
+        {reply, new} = f.(Enum.filter(old, fn {_topic, pid} -> Process.alive?(pid) end))
+        Mirror.mput(tab, @key, new)
+        reply
+      end,
+      [node()]
+    )
   end
 end
