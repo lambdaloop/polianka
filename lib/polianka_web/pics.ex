@@ -1,8 +1,9 @@
 defmodule PoliankaWeb.Pics do
   @moduledoc """
   The topic pictures under `priv/static/pics/<set>/<Name>.png`: CC0 pixel art from
-  Ninja Adventure (characters, creatures, monsters), Superpowers (prehistoric, space)
-  and tstamborski/pixelart-icons (icons), see `priv/static/pics/LICENSE.txt`.
+  Ninja Adventure (characters, creatures, monsters), Superpowers (prehistoric, space),
+  tstamborski/pixelart-icons (icons), Clint Bellanger's Tiny Creatures (wildlife, fish,
+  insects) and moikmell's animated birds (birds), all CC0, see `priv/static/pics/LICENSE.txt`.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
@@ -12,13 +13,17 @@ defmodule PoliankaWeb.Pics do
   @labels %{
     "characters" => "Characters",
     "pixel-animals" => "Animals",
+    "pixel-birds" => "Birds",
     "pixel-creatures" => "Creatures",
+    "pixel-fish" => "Fish",
     "pixel-food" => "Food",
     "pixel-icons" => "Icons",
+    "pixel-insects" => "Insects",
     "pixel-monsters" => "Monsters",
     "pixel-prehistoric" => "Prehistoric",
     "pixel-space" => "Space",
-    "pixel-things" => "Things"
+    "pixel-things" => "Things",
+    "pixel-wildlife" => "Wildlife"
   }
 
   @sets (for {set, label} <- @labels, File.dir?(Path.join(@dir, set)) do
