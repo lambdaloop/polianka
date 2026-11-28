@@ -223,6 +223,8 @@ Read values with `Polianka.Config.get/2`.
 | `test_pagesb_cmd` | any | `nil` | test | test seam: function replacing the topic command round trip of the B pages |
 | `test_recovery_latest_event` | any | `nil` | test | test seam: function returning a topic's latest event for recovery |
 | `test_session_max_age` | any | `nil` | test | test seam: maximum age of a session before it is retired |
+| `test_tool_prep_delay_ms` | any | `nil` | test | test seam: ms a tool call's attachment reads stall for (a slow disk) |
+| `test_topic_folder_delay_ms` | any | `nil` | test | test seam: ms a tool context's topic folder lookup sleeps (a slow disk) |
 | `test_unread_baseline` | any | `nil` | test | test seam: fixed unread baseline timestamp |
 | `user_jcode_home` | any | `nil` | global, user | the user's own jcode home, read for models and auth (default ~/.jcode) |
 | `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | base URL used in view-only links |
