@@ -86,7 +86,13 @@ defmodule Polianka.Session.Server.ToolSetup do
   # the topic folder lookup walks the file system: run it in a task, never on the session process
   @doc false
   def topic_folder(cwd) do
-    if ms = Polianka.Config.get(:test_topic_folder_delay_ms), do: Process.sleep(ms)
+    if ms = Polianka.Config.get(:test_topic_folder_delay_ms) do
+      receive do
+      after
+        ms -> :ok
+      end
+    end
+
     Connect.topic_folder(cwd)
   end
 
