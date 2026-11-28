@@ -100,6 +100,14 @@ defmodule Polianka.Edge.SteerQueueTest do
     end
   end
 
+  defp delivered_reason(id) do
+    receive do
+      {:pub, "q1", _, %{"type" => "input.delivered", "payload" => %{"cmd" => ^id, "reason" => reason}}} -> reason
+    after
+      2_000 -> :none
+    end
+  end
+
   test "a send to a session busy in a turn is accepted, queued and handed to jcode as a steer", %{rt: rt} do
     :persistent_term.put({Fake, :info}, %{status: :working, busy: "turn running"})
     r = web_send(rt, "b1", "steer me")
@@ -107,6 +115,13 @@ defmodule Polianka.Edge.SteerQueueTest do
     assert_receive {:fake, {:steer, "q1", "steer me"}}, 2_000
     # the steer (the web's default send) is shown queued, not "delivered"
     assert delivered_how("b1") == "queued"
+  end
+
+  test "the queued input.delivered says why it waits: the busy reason jcode gave", %{rt: rt} do
+    :persistent_term.put({Fake, :info}, %{status: :working, busy: "turn running"})
+    r = web_send(rt, "b2", "steer me too")
+    assert %{"accepted" => true, "queued" => true} = r
+    assert delivered_reason("b2") == "turn running"
   end
 
   test "a follow-up while a tool is in flight is queued and delivered once", %{rt: rt} do

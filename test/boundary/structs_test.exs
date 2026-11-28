@@ -55,6 +55,16 @@ defmodule Polianka.BoundaryStructsTest do
       assert Counters.count("event:node") >= 1
     end
 
+    test "a queued input.delivered keeps the busy reason jcode gave, as its own field" do
+      assert {:ok, %Event{payload: %Events.InputDelivered{how: "queued", reason: "turn running", extra: extra}}} =
+               Event.parse(%{
+                 "type" => "input.delivered",
+                 "payload" => %{"node" => "s1", "cmd_id" => "c", "how" => "queued", "reason" => "turn running"}
+               })
+
+      refute Map.has_key?(extra, "reason")
+    end
+
     test "session.status needs no key, command.* and unknown types parse" do
       assert {:ok, %Event{payload: %Events.SessionStatus{status: "working"}}} =
                Event.parse(%{"type" => "session.status", "payload" => %{"status" => "working"}})

@@ -89,8 +89,8 @@ defmodule Polianka.Edge.Runtime.SessionsInput do
   # R2/R3: Lili's prompt is recorded (input.received closes her open reports) and its hand-off
   # to the daemon confirmed (input.delivered)
   @doc false
-  def input_events(st, sid, r, c, cid, how \\ nil) do
-    case input_publish(st, sid, r, c, cid, how) do
+  def input_events(st, sid, r, c, cid, how \\ nil, reason \\ nil) do
+    case input_publish(st, sid, r, c, cid, how, reason) do
       nil -> st
       s -> input_book(st, s, r, cid)
     end
@@ -98,7 +98,7 @@ defmodule Polianka.Edge.Runtime.SessionsInput do
 
   # input.received then input.delivered for one of Lili's messages (publish is non-blocking); nil otherwise
   @doc false
-  def input_publish(st, sid, r, c, cid, how) do
+  def input_publish(st, sid, r, c, cid, how, reason \\ nil) do
     s = row(st, sid)
 
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) &&
@@ -108,6 +108,9 @@ defmodule Polianka.Edge.Runtime.SessionsInput do
 
       delivered =
         Map.merge(base, %{"how" => how || if(Sessions.held?(st, sid), do: "held", else: r["type"] || "prompt")})
+
+      # E3: a queued input says why it waits (the busy reason jcode gave), so a queue can be told apart later
+      delivered = if reason, do: Map.put(delivered, "reason", reason), else: delivered
 
       Runtime.publish(st, s, "input.received", received)
       Runtime.publish(st, s, "input.delivered", delivered)
