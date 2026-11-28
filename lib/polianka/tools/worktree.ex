@@ -202,8 +202,9 @@ defmodule Polianka.Tools.Worktree do
 
   defp wt_land(ctx, args, sid) do
     name = Util.s(args["name"])
-    mine(ctx, name)
-    r = Land.land(ctx, name, args["tests"], args["check"], sid)
+    repo = args["repo"]
+    mine(ctx, name, repo)
+    r = Land.land(ctx, name, args["tests"], args["check"], sid, repo)
     if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
 
     {"Landed #{name} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{Util.short(r.sha)}); say it is landed in your report.",
@@ -301,8 +302,8 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
-  defp mine(ctx, name) do
-    w = Trees.must(ctx, name)
+  defp mine(ctx, name, repo \\ nil) do
+    w = Trees.must(ctx, name, repo)
     o = w["owner"]
 
     ok =
@@ -333,7 +334,7 @@ defmodule Polianka.Tools.Worktree do
   defdelegate dirty_files(path, timeout \\ 60_000), to: Polianka.Tools.Worktree.Changes
   defdelegate list(ctx), to: Polianka.Tools.Worktree.Changes
   defdelegate land_owner_dead?(lock), to: Polianka.Tools.Worktree.Trees
-  defdelegate land(ctx, name, tests, check, node), to: Polianka.Tools.Worktree.Land
+  defdelegate land(ctx, name, tests, check, node, repo \\ nil), to: Polianka.Tools.Worktree.Land
   defdelegate adopt(ctx, a), to: Polianka.Tools.Worktree.Land
   defdelegate merge(ctx, a), to: Polianka.Tools.Worktree.MergeLoop
   defdelegate sweep(ctx), to: Polianka.Tools.Worktree.Sweep
