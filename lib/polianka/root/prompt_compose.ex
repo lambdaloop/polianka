@@ -324,10 +324,19 @@ defmodule Polianka.Root.PromptCompose do
   end
 
   defp identity_line(inp, true, _mode_role, {_parent_name, where}),
-    do: "You are the manager of #{where}, on #{inp.model} · #{inp.thinking}."
+    do: "You are the manager of #{where}#{model_suffix(inp.model, inp.thinking)}."
 
   defp identity_line(inp, false, {mode, role}, {parent_name, where}) do
     "You are **#{inp.session.name}**, a #{role} session with #{settings_label(inp, mode)} (depth #{inp.depth}/#{inp.max_depth}) in #{where}, on #{inp.model} · #{inp.thinking}; you report to **#{parent_name}**."
+  end
+
+  # the root's model is only known once the view carries it: never print an empty "on  · "
+  defp model_suffix(model, thinking) do
+    case {present(model), present(thinking)} do
+      {nil, _} -> ""
+      {m, nil} -> ", on #{m}"
+      {m, t} -> ", on #{m} · #{t}"
+    end
   end
 
   defp plan_fyi_vars(pf) do
