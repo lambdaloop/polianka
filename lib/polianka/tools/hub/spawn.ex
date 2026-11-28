@@ -196,7 +196,8 @@ defmodule Polianka.Tools.Hub.Spawn do
     parent_acc =
       if root?(ctx), do: nil, else: Polianka.Tools.Hub.Starts.parent_access(Lookup.get(ctx, "sessions", ctx.session))
 
-    task = to_string(a["task"] || "")
+    # only Lili's own words can say the task needs the network: the task text is the agent's
+    task = lili_words(ctx, to_string(a["task"] || ""))
 
     Polianka.Tools.Hub.Starts.without_card(plan.access || %{}, plan.family, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,

@@ -210,4 +210,37 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert [_] = d
     assert Db.get(ToolHost.projection(h), "asks", "ask_m")["status"] == "answered"
   end
+
+  test "B034: only Lili's words, not the agent's task text, let a network start skip the card", %{h: h, folder: folder} do
+    access = %{"write" => [Path.join(folder, "src/**")], "network" => "on", "commit" => true}
+
+    r =
+      call(
+        h,
+        30,
+        "hub_spawn",
+        %{"task" => "download and fetch http", "name" => "n1", "role" => "reviewer", "access" => access},
+        @root
+      )
+
+    assert r["details"]["access_pending"] == true, inspect(r)
+    refute_received {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+
+    last = %{"text" => "please download the dataset", "at" => 1}
+
+    r2 =
+      ToolHost.call(
+        h,
+        31,
+        "hub_spawn",
+        %{"task" => "get it", "name" => "n2", "role" => "reviewer", "access" => access},
+        @root,
+        %{
+          "actor" => "human",
+          "last_human" => last
+        }
+      )
+
+    assert r2["details"]["launch"] == true, inspect(r2)
+  end
 end
