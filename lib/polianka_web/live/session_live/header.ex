@@ -28,10 +28,8 @@ defmodule PoliankaWeb.SessionLive.Header do
       tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
       <:crumb><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></:crumb>
       <:main>
-          <.live_component :if={!@root && @mode} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} />
-          <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
-          <span :if={@access_pending} class="chip warn" id={"accpend-#{@nid}"} title="allowed access applies when the sandbox relaunches, at the next tool call">access pending</span>
-          <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
+          <.live_component :if={@mode || @s["role"]} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
+            online={@online} access_pending={@access_pending} harness={@harness} />
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
       </:main>
       <:side>

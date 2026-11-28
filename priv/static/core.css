@@ -3325,12 +3325,21 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .av-topic{flex:none;max-width:72px;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av-row.c-report .av-name{color:#fff}
 
-/* session settings: Access / Pace / Plan chips and kind-of-work marks */
-.set-chips{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:100%;min-width:0}
-@media (max-width:860px){.shead .set-chips{display:flex;flex:1 1 100%}}
-.set-chip{cursor:pointer;white-space:nowrap}.set-chip b{font-weight:var(--fw-strong);opacity:.7;margin-right:2px}
-.set-chip.on{border-color:var(--violet-fg)}
-.set-pop{min-width:min(92vw,300px)}
+/* session settings: one info icon in the header; its popover holds Access / Pace / Plan, marks and model facts */
+.set-chips{display:inline-flex;align-items:center;flex:0 0 auto}
+.info-btn{cursor:pointer;padding:0 7px;line-height:1.5;font-size:var(--fs-ui);color:var(--muted);background:transparent;border-color:var(--line-2)}
+.info-btn.on{border-color:var(--violet-fg);color:inherit}
+.info-btn.warn{border-color:var(--warn,#d9a441);color:var(--warn,#d9a441)}
+.shead .set-info{left:0;right:auto;width:min(360px,calc(100vw - 20px))}
+@media (max-width:640px){.shead .set-info{left:8px;right:8px;width:auto}}
+.set-row{display:flex;flex-direction:column;gap:2px}
+.set-chip{display:flex;justify-content:space-between;gap:10px;width:100%;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
+.set-chip:hover{background:var(--bg-2,rgba(127,127,127,.12))}
+.set-chip b{font-weight:var(--fw-strong);opacity:.7}
+.set-chip.on{background:var(--bg-2,rgba(127,127,127,.12))}
+.set-opts{display:flex;flex-direction:column;padding-left:8px}
+.set-marks{display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px}
+.set-info .kv{display:flex;justify-content:space-between;gap:10px;padding:2px 6px}
 .set-opt{display:grid;grid-template-columns:16px auto;column-gap:6px;text-align:left;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}
 .set-opt:hover{background:var(--bg-2,rgba(127,127,127,.12))}
 .set-opt.on b{color:var(--violet-fg)}

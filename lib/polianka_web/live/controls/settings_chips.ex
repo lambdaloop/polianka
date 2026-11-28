@@ -1,7 +1,9 @@
 defmodule PoliankaWeb.Controls.SettingsChips do
   @moduledoc """
-  The three per-session settings in the session header: Access, Pace and Plan, one chip each (see `Polianka.Settings`),
-  and the kind-of-work marks read from the record (made, ran, found, talked).
+  One small info icon in the session header. Its popover lists the three per-session settings Access, Pace and Plan
+  (see `Polianka.Settings`, editable), the kind-of-work marks read from the record (made, ran, found, talked) and the
+  read-only facts: model, effort, harness, type, role, offline and access-pending notes. Nothing else sits in the
+  title row, so it stays one row at phone width.
 
   Mount:
       <.live_component module={PoliankaWeb.Controls.SettingsChips} id={"settings-" <> nid} node={session_row} />
@@ -9,7 +11,8 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   One tap on a chip opens its options, one tap on an option changes the setting (`Actions.set_settings/4`). Pace and
   Plan restart nothing. Access toggles one of read | code | jobs | data and keeps the sandbox relaunch behaviour. The
   tap is Lili's own decision, so a widening needs no second confirmation here.
-  Assigns: `:node` (session row), optional `:actions`, `:marks_inject` (counts, for tests).
+  Assigns: `:node` (session row), optional `:root` (manager: no settings or marks), `:online`, `:access_pending`,
+  `:harness`, `:actions`, `:marks_inject` (counts, for tests).
   """
   use Phoenix.LiveComponent
   import PoliankaWeb.Controls.Helpers
@@ -21,7 +24,8 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   @marks_ttl_ms 10_000
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, open: nil, error: nil, marks: nil, marks_at: 0, node: nil)}
+  def mount(socket),
+    do: {:ok, assign(socket, open: nil, info: false, error: nil, marks: nil, marks_at: 0, node: nil, root: false)}
 
   @impl true
   def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
@@ -29,7 +33,8 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   def update(assigns, socket) do
     socket = assign(socket, assigns)
     row = Map.new(socket.assigns.node || %{}, fn {k, v} -> {to_string(k), v} end)
-    {:ok, socket |> assign(set: Settings.of_row(row)) |> refresh_marks(row["id"])}
+    socket = assign(socket, set: Settings.of_row(row))
+    {:ok, if(socket.assigns.root, do: socket, else: refresh_marks(socket, row["id"]))}
   end
 
   # the marks cost a few queries: read them at most every few seconds (tests inject `:marks`)
@@ -48,7 +53,10 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   def handle_event("open", %{"s" => s}, socket) when s in @names,
     do: {:noreply, assign(socket, open: if(socket.assigns.open == s, do: nil, else: s), error: nil)}
 
-  def handle_event("close", _p, socket), do: {:noreply, assign(socket, open: nil)}
+  def handle_event("info", _p, socket),
+    do: {:noreply, assign(socket, info: !socket.assigns.info, open: nil, error: nil)}
+
+  def handle_event("close", _p, socket), do: {:noreply, assign(socket, open: nil, info: false)}
 
   def handle_event("pick", %{"s" => name, "v" => v}, socket) when name in @names do
     a = socket.assigns
@@ -91,24 +99,57 @@ defmodule PoliankaWeb.Controls.SettingsChips do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, row: row_of(assigns.node), warn: warn?(assigns))
+
     ~H"""
     <span id={@id} class="set-chips" phx-click-away="close" phx-target={@myself}>
-      <span :for={name <- ~w(access pace plan)} class="chpop-anchor">
-        <button type="button" id={"#{@id}-#{name}"} class={"chip set-chip set-#{name}#{if @open == name, do: " on"}"} aria-haspopup="true"
-          aria-expanded={to_string(@open == name)} phx-click="open" phx-value-s={name} phx-target={@myself}
-          title={"#{titles()[name]}: #{meaning_all(name, @set)}"}><b>{titles()[name]}</b> {text(@set, name)}</button>
-        <div :if={@open == name} class="chpop set-pop" id={"#{@id}-pop-#{name}"} phx-window-keydown="close" phx-key="Escape" phx-target={@myself}>
-          <div class="chpop-h">{titles()[name]}{if name == "access", do: " (any mix)"}</div>
-          <button :for={v <- options(name)} type="button" class={"set-opt#{if on?(name, @set, v), do: " on"}"} id={"#{@id}-#{name}-#{v}"}
-            phx-click="pick" phx-value-s={name} phx-value-v={v} phx-target={@myself} aria-pressed={to_string(on?(name, @set, v))}>
-            <span class="set-tick">{if on?(name, @set, v), do: "✓", else: ""}</span><b>{v}</b><small>{Settings.meaning(name, v)}</small>
-          </button>
-          <div :if={@error} class="warn">{@error}</div>
+      <span class="chpop-anchor">
+        <button type="button" id={"#{@id}-info"} class={"chip info-btn#{if @info, do: " on"}#{if @warn, do: " warn"}"} aria-haspopup="true"
+          aria-expanded={to_string(@info)} aria-label="Session info" title="Settings, marks, model" phx-click="info" phx-target={@myself}>ⓘ</button>
+        <div :if={@info} class="chpop set-info" id={"#{@id}-pop"} phx-window-keydown="close" phx-key="Escape" phx-target={@myself}>
+          <div :if={!@root} class="chpop-h">Settings</div>
+          <div :for={name <- settings_rows(@root)} class="set-row">
+            <button type="button" id={"#{@id}-#{name}"} class={"set-chip set-#{name}#{if @open == name, do: " on"}"} aria-expanded={to_string(@open == name)}
+              phx-click="open" phx-value-s={name} phx-target={@myself} title={"#{titles()[name]}: #{meaning_all(name, @set)}"}>
+              <b>{titles()[name]}</b><span>{text(@set, name)}</span></button>
+            <div :if={@open == name} class="set-opts" id={"#{@id}-pop-#{name}"}>
+              <button :for={v <- options(name)} type="button" class={"set-opt#{if on?(name, @set, v), do: " on"}"} id={"#{@id}-#{name}-#{v}"}
+                phx-click="pick" phx-value-s={name} phx-value-v={v} phx-target={@myself} aria-pressed={to_string(on?(name, @set, v))}>
+                <span class="set-tick">{if on?(name, @set, v), do: "✓", else: ""}</span><b>{v}</b><small>{Settings.meaning(name, v)}</small>
+              </button>
+              <div :if={@error} class="warn">{@error}</div>
+            </div>
+          </div>
+          <div :if={!@root and Marks.present(@marks || %{}) != []} class="set-marks">
+            <span :for={{k, n} <- Marks.present(@marks || %{})} class={"chip mark mark-#{k}"} id={"#{@id}-mark-#{k}"} title={"#{Marks.title(k)}: #{n}"}>{Marks.label(k)} {n}</span>
+          </div>
+          <div class="chpop-h">Session</div>
+          <div :for={{k, v} <- facts(@row, assigns)} class="kv" id={"#{@id}-fact-#{k}"}><span>{k}</span><b>{v}</b></div>
         </div>
       </span>
-      <span :for={{k, n} <- Marks.present(@marks || %{})} class={"chip mark mark-#{k}"} id={"#{@id}-mark-#{k}"} title={"#{Marks.title(k)}: #{n}"}>{Marks.label(k)} {n}</span>
     </span>
     """
+  end
+
+  defp settings_rows(true), do: []
+  defp settings_rows(_), do: @names
+
+  defp row_of(node), do: Map.new(node || %{}, fn {k, v} -> {to_string(k), v} end)
+
+  defp warn?(a), do: a[:online] == false or a[:access_pending] == true
+
+  # read-only facts of the session, only those that are known
+  defp facts(row, a) do
+    [
+      {"Model", row["model"]},
+      {"Effort", row["thinking"]},
+      {"Harness", a[:harness]},
+      {"Type", row["mode"]},
+      {"Role", row["role"]},
+      {"Offline", if(a[:online] == false, do: "the workstation is not connected; this is the last copy")},
+      {"Access", if(a[:access_pending] == true, do: "pending until the sandbox relaunches at the next tool call")}
+    ]
+    |> Enum.filter(fn {_k, v} -> is_binary(v) and v != "" end)
   end
 
   defp titles, do: @titles
