@@ -159,7 +159,7 @@ defmodule Polianka.Egress.Conn do
 
         res =
           cond do
-            p.mode == :allow_all -> {:ok, host}
+            p.mode == :allow_all and not match?({:granted, _}, allowed) -> {:ok, host}
             Policy.ip_literal?(host) or Map.get(p, :allow_private, false) -> {:ok, host}
             true -> public_ip(host, port)
           end
