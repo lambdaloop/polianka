@@ -18,6 +18,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   # create fails with create_timeout. Git fallbacks use @git_ms, not the 600 s wait they had before.
   @create_ms 60_000
   @git_ms 60_000
+  # worktree remove in trash_tree keeps the old 10 min budget: it runs in the background and is not on the create path
+  @remove_ms 600_000
   @parallel ["-c", "checkout.workers=32", "-c", "checkout.thresholdForParallelism=64"]
   @purposes ~w(experiment suggestion fix)
 
@@ -418,7 +420,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
 
       _ ->
         case Git.run(repo, ["worktree", "remove"] ++ if(dirty != [], do: ["--force"], else: []) ++ [w["path"]],
-               timeout: @long
+               timeout: @remove_ms
              ) do
           {:ok, _} ->
             :ok

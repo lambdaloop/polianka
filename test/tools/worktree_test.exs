@@ -41,8 +41,7 @@ defmodule Polianka.Tools.WorktreeTest do
   # fallback racing the lane's own build of the same path); the lane has no spare, so the spawn is pending
   test "create fails with create_timeout when the repo lane answers after the create budget", %{
     root: root,
-    repo: repo,
-    ctx: ctx
+    repo: repo
   } do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 0, cap: 2, poll_ms: 0, sync_ms: 1, pool_dir: Path.join(root, "pool"))
 
