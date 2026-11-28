@@ -9,6 +9,9 @@ defmodule PoliankaWeb.Pics do
   sprites, and the spiders (insects) are aman7's spider set; both CC0 on OpenGameArt.
   The alchemy symbols (alchemy) are Idylwild's Alchemical Codex, CC0 on OpenGameArt.
   The nature, symbols and puzzles pictures are Nieobie's Game Icon Pack, CC0 on GitHub.
+  The smooth-* sets (bugs, birds, sea, science, abstract) are game-icons.net icons by Lorc,
+  Delapouite, Cathelineau, Carl Olsen, Skoll and Lord Berandas, CC BY, recoloured to the
+  palette.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
@@ -34,7 +37,12 @@ defmodule PoliankaWeb.Pics do
     "pixel-symbols" => "Symbols",
     "pixel-ui" => "UI",
     "pixel-things" => "Things",
-    "pixel-wildlife" => "Wildlife"
+    "pixel-wildlife" => "Wildlife",
+    "smooth-abstract" => "Abstract",
+    "smooth-birds" => "Bird icons",
+    "smooth-bugs" => "Bug icons",
+    "smooth-science" => "Science",
+    "smooth-sea" => "Sea"
   }
 
   # The set list below is read at compile time: recompile when a set folder gains or loses a picture.
