@@ -3340,6 +3340,10 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .set-opts{display:flex;flex-direction:column;padding-left:8px}
 .set-marks{display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px}
 .set-info .kv{display:flex;justify-content:space-between;gap:10px;padding:2px 6px}
+.set-strip{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;min-width:0;padding:2px 12px;font-size:var(--fs-ui);color:var(--muted)}
+.set-tag{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line-2);border-radius:999px;padding:0 8px;background:transparent;color:inherit;font:inherit;line-height:1.5;cursor:pointer}
+.set-tag b{font-weight:var(--fw-strong);opacity:.7}
+.set-tag:hover{border-color:var(--violet-fg)}
 .set-opt{display:grid;grid-template-columns:16px auto;column-gap:6px;text-align:left;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}
 .set-opt:hover{background:var(--bg-2,rgba(127,127,127,.12))}
 .set-opt.on b{color:var(--violet-fg)}

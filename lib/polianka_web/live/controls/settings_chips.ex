@@ -131,6 +131,25 @@ defmodule PoliankaWeb.Controls.SettingsChips do
     """
   end
 
+  @doc """
+  The thin row above a session page's header: the three settings as read-only tags, one row that never wraps and
+  truncates with an ellipsis. A tap on a tag opens the info popover of the header (`SettingsChips` with the same `nid`).
+  """
+  attr :node, :map, required: true
+  attr :nid, :string, required: true
+
+  def strip(assigns) do
+    assigns = assign(assigns, set: Settings.of_row(row_of(assigns.node)), names: @names, titles: @titles)
+
+    ~H"""
+    <div class="set-strip" id={"settings-#{@nid}-strip"}>
+      <button :for={name <- @names} type="button" class={"set-tag set-tag-#{name}"} id={"settings-#{@nid}-tag-#{name}"}
+        phx-click="info" phx-target={"#settings-#{@nid}"} title={"#{@titles[name]}: #{meaning_all(name, @set)}"}>
+        <b>{@titles[name]}</b> {text(@set, name)}</button>
+    </div>
+    """
+  end
+
   defp settings_rows(true), do: []
   defp settings_rows(_), do: @names
 
