@@ -325,6 +325,7 @@ defmodule Polianka.Edge.Runtime.Launch do
       run: run,
       jcode_bin: o[:jcode_bin],
       cwd: s["cwd"],
+      repo: session_repo(o, s),
       adopted: if(s["adopted"], do: true)
     ]
 

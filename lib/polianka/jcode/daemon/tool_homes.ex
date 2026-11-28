@@ -117,12 +117,24 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
          _ -> []
        end)
 
-  @doc "GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it."
-  def git_ceiling(root) do
-    root = Path.expand(root)
+  @doc """
+  GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it.
+  A session whose folder is inside its repo (`<repo>/dev/sessions/<name>`) takes the ceiling from the repo instead,
+  so git can still reach the repo it works in.
+  """
+  def git_ceiling(root, repo \\ nil) do
+    root = ceiling_root(root, repo)
     real = resolve(root)
     [Path.dirname(root), Path.dirname(real)] |> Enum.uniq() |> Enum.join(":")
   end
+
+  defp ceiling_root(cwd, repo) when is_binary(repo) and repo != "" do
+    cwd = Path.expand(cwd)
+    repo = Path.expand(repo)
+    if cwd == repo or String.starts_with?(cwd, repo <> "/"), do: repo, else: cwd
+  end
+
+  defp ceiling_root(cwd, _), do: Path.expand(cwd)
 
   def resolve(path) do
     case System.cmd("realpath", ["-m", path], stderr_to_stdout: true, env: []) do
