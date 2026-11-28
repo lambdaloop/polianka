@@ -44,12 +44,17 @@ defmodule PoliankaWeb.Visits do
   def record(nid, visible?, t \\ nil) do
     t = t || System.os_time(:second)
     nid = to_string(nid)
-    tab()
 
-    :global.trans({{__MODULE__, :rec}, self()}, fn -> do_record(nid, visible?, t) end, [node()], 5)
+    Polianka.Safe.run(
+      :visits_record,
+      fn ->
+        tab()
+        :global.trans({{__MODULE__, :rec}, self()}, fn -> do_record(nid, visible?, t) end, [node()], 5)
+      end,
+      nil
+    )
+
     :ok
-  rescue
-    _ -> :ok
   end
 
   defp do_record(nid, visible?, t) do
@@ -92,12 +97,12 @@ defmodule PoliankaWeb.Visits do
   """
   def all(opts \\ []) do
     from = opts[:from] || 0
-    to = opts[:to] || :infinity
+    to = opts[:to] || 4_102_444_800
 
     days()
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.flat_map(&elem(&1, 1))
-    |> Enum.filter(fn [s | _] -> s >= from and (to == :infinity or s < to) end)
+    |> Enum.filter(fn [s | _] -> s >= from and s < to end)
   end
 
   @doc "Days (`YYYY-MM-DD`) that have any visit, oldest first."
@@ -162,46 +167,16 @@ defmodule PoliankaWeb.Visits do
   end
 
   defp persist(k, v) do
-    Task.start(fn ->
-      try do
-        Polianka.Topic.store().meta_put(Polianka.Topic.store_name(), k, v)
-      rescue
-        _ -> :ok
-      catch
-        :exit, _ -> :ok
-      end
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      Polianka.Safe.run(
+        :visits_persist,
+        fn -> Polianka.Topic.store().meta_put(Polianka.Topic.store_name(), k, v) end,
+        nil
+      )
     end)
 
     :ok
   end
 
-  # owned by a process that never exits, so it survives the request that created it and hot reloads
-  defp tab do
-    case :ets.whereis(@tab) do
-      :undefined ->
-        me = self()
-        ref = make_ref()
-
-        spawn(fn ->
-          try do
-            :ets.new(@tab, [:named_table, :public, :set, read_concurrency: true])
-            send(me, {ref, :ok})
-            Process.sleep(:infinity)
-          rescue
-            ArgumentError -> send(me, {ref, :ok})
-          end
-        end)
-
-        receive do
-          {^ref, :ok} -> :ok
-        after
-          1_000 -> :ok
-        end
-
-        @tab
-
-      _ ->
-        @tab
-    end
-  end
+  defp tab, do: PoliankaWeb.Attention.Tables.ensure(@tab)
 end

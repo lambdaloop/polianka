@@ -99,7 +99,9 @@ defmodule PoliankaWeb.Attention.Loose do
   end
 
   @doc "Expanded row: the session's next steps and what it left undone, from its newest turn report."
-  def detail(nid) do
+  def detail(nid), do: Polianka.Safe.run(:loose_detail, fn -> do_detail(nid) end, %{next: [], undone: []})
+
+  defp do_detail(nid) do
     case PoliankaWeb.Read.Reports.reported(nid) do
       [r | _] ->
         v = PoliankaWeb.ReportCard.view(r)
@@ -108,7 +110,5 @@ defmodule PoliankaWeb.Attention.Loose do
       _ ->
         %{next: [], undone: []}
     end
-  rescue
-    _ -> %{next: [], undone: []}
   end
 end
