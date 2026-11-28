@@ -115,13 +115,11 @@ defmodule Polianka.BackupStatusTest do
   defp settle(fun, done? \\ &(&1 != nil), tries \\ 300) do
     v = fun.()
 
-    cond do
-      done?.(v) or tries == 0 ->
-        v
-
-      true ->
-        Process.sleep(10)
-        settle(fun, done?, tries - 1)
+    if done?.(v) or tries == 0 do
+      v
+    else
+      Process.sleep(10)
+      settle(fun, done?, tries - 1)
     end
   end
 
