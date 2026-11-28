@@ -48,8 +48,8 @@ defmodule PoliankaWeb.Read.Marks do
   @sql %{
     made:
       "SELECT count(*) FROM events WHERE node = ?1 AND (type = 'dev.committed' OR " <>
-        "(type = 'worktree.changed' AND (payload LIKE '%\"op\":\"committed\"%' OR " <>
-        "payload LIKE '%\"op\": \"committed\"%')))",
+        ~s{(type = 'worktree.changed' AND (payload LIKE '%"op":"committed"%' OR } <>
+        ~s{payload LIKE '%"op": "committed"%')))},
     ran:
       "SELECT count(*) FROM events WHERE node = ?1 AND (type = 'watch.registered' OR " <>
         "(type = 'intent.recorded' AND payload LIKE '%compute_submit%'))",
