@@ -112,7 +112,8 @@ defmodule Polianka.Tools.Hub.SessionReports do
     one = String.replace(to_string(takeaway || ""), ~r/\s+/, " ")
 
     evs =
-      [on(ev(ctx, n0, "session.reported", item, "#{name} #{reason}: #{one}"), sid)] ++ snapshot_events(ctx, sid, rj, n0)
+      [on(ev(ctx, n0, "session.reported", item, "#{name} #{reason}: #{one}"), sid)] ++
+        snapshot_events(ctx, sid, rj, n0) ++ declared_done_events(ctx, sid, reason, n0)
 
     if reason == "done",
       do:
@@ -172,6 +173,13 @@ defmodule Polianka.Tools.Hub.SessionReports do
       "report_takeaway" => trunc(String.trim(to_string(tk || "")), 800)
     }
   end
+
+  # a final report ("done") is the plain signal that the work is finished and only Lili's complete is left:
+  # the same done flag hub_status done: true sets (Loose ends lists it under "say they are finished")
+  defp declared_done_events(ctx, sid, "done", n0),
+    do: [on(ev(ctx, n0 + 2, "session.status", %{"declared_done" => true}), sid)]
+
+  defp declared_done_events(_ctx, _sid, _reason, _n0), do: []
 
   defp snapshot_events(_ctx, _sid, nil, _n0), do: []
 

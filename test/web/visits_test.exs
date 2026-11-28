@@ -40,4 +40,31 @@ defmodule PoliankaWeb.VisitsTest do
     assert Visits.last_visits(mine)[id] == t + 50
     assert Visits.day_of(t) in Visits.day_keys()
   end
+
+  describe "journal back-fill" do
+    alias PoliankaWeb.Visits.Backfill
+
+    defp line(ts, nid, vis),
+      do: "#{ts} host polianka[1]:   Parameters: %{\"nid\" => \"#{nid}\", \"view\" => \"chat\", \"visible\" => #{vis}}"
+
+    test "parse reads ping lines and skips the rest" do
+      lines = [line("2020-03-04T10:00:00+00:00", "s_a", true), "noise", line("2020-03-04T10:00:30+00:00", "s_a", false)]
+      assert [{t, "s_a", true}, {_, "s_a", false}] = Backfill.parse(lines)
+      assert t == 1_583_316_000
+    end
+
+    test "pings fold into the same visits as live recording and respect the cut-off" do
+      pings = [{1000, "a", true}, {1030, "a", true}, {1045, "a", false}, {1200, "b", true}, {5000, "a", true}]
+      assert Backfill.visits(pings, 4000) == [[1000, 45, "a"], [1200, 30, "b"]]
+    end
+
+    test "run stores visits for old days and a second run does not double them" do
+      lines = [line("2020-03-04T10:00:00+00:00", "bf_a", true), line("2020-03-04T10:00:30+00:00", "bf_a", false)]
+      before = 1_583_400_000
+      assert {:ok, %{visits: 1, days: 1}} = Backfill.run(lines: lines, before: before)
+      assert {:ok, %{visits: 1}} = Backfill.run(lines: lines, before: before)
+      mine = Enum.filter(Visits.all(from: 1_583_300_000, to: 1_583_400_000), fn [_, _, n] -> n == "bf_a" end)
+      assert mine == [[1_583_316_000, 30, "bf_a"]]
+    end
+  end
 end
