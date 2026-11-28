@@ -7,6 +7,7 @@ defmodule PoliankaWeb.Pics do
   icons (ui), all CC0, see `priv/static/pics/LICENSE.txt`.
   The reef fish and the ants (fish, insects) are ARoachIFoundOnMyPillow's pixel fish and ant
   sprites, and the spiders (insects) are aman7's spider set; both CC0 on OpenGameArt.
+  The alchemy symbols (alchemy) are Idylwild's Alchemical Codex, CC0 on OpenGameArt.
   A picture id is `"<set>/<Name>"`; the set list is read from the directory at
   compile time.
   """
@@ -15,6 +16,7 @@ defmodule PoliankaWeb.Pics do
 
   @labels %{
     "characters" => "Characters",
+    "pixel-alchemy" => "Alchemy",
     "pixel-animals" => "Animals",
     "pixel-birds" => "Birds",
     "pixel-creatures" => "Creatures",
