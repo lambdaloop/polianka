@@ -61,9 +61,13 @@ defmodule PoliankaWeb.SidebarPrefs do
 
   @doc "Prefs for one topic's rows: `%{pic: url, pic_id: id, note: text | nil}`."
   def topic_view(prefs, tid) do
-    id = Map.get(prefs.pic, to_string(tid)) || Pics.default(tid)
+    id = shipped(Map.get(prefs.pic, to_string(tid))) || Pics.default(tid)
     %{pic_id: id, pic: Pics.url(id), note: Map.get(prefs.note, to_string(tid))}
   end
+
+  # A pick whose picture was later removed from the shipped set falls back to the default.
+  defp shipped(nil), do: nil
+  defp shipped(id), do: if(Pics.valid?(id), do: id)
 
   # ------------------------------------------------------------------ internals
 

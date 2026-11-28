@@ -71,6 +71,13 @@ defmodule PoliankaWeb.SidebarPrefsTest do
     assert %{pic_id: ^id, pic: "/static/pics/" <> _} = SidebarPrefs.topic_view(SidebarPrefs.get(), "t1")
   end
 
+  test "a chosen picture that is no longer shipped falls back to the topic's default" do
+    prefs = Map.put(SidebarPrefs.empty(), :pic, %{"t2" => "pixel-birds/Pigeon"})
+    view = SidebarPrefs.topic_view(prefs, "t2")
+    assert Pics.valid?(view.pic_id)
+    assert view.pic_id == SidebarPrefs.topic_view(SidebarPrefs.empty(), "t2").pic_id
+  end
+
   test "a topic with no chosen picture gets the same stable one every time" do
     a = SidebarPrefs.topic_view(SidebarPrefs.empty(), "topic-x")
     b = SidebarPrefs.topic_view(SidebarPrefs.empty(), "topic-x")
