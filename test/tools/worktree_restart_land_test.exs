@@ -68,7 +68,7 @@ defmodule Polianka.Tools.WorktreeRestartLandTest do
 
     restart!()
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "s1", "tests" => "t", "check" => "true"})
+    assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "s1", "tests" => "t", "check" => "true"})
     assert git!(sib, ~w(log -1 --format=%s main)) == "add x.txt"
     refute File.dir?(Path.join([sib, "dev", "worktrees", "s1"]))
   end
@@ -79,8 +79,18 @@ defmodule Polianka.Tools.WorktreeRestartLandTest do
 
     restart!()
 
-    assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "s2", "repo" => sib, "tests" => "t", "check" => "true"})
+    assert {:ok, _} =
+             wt(manager(ctx), %{"op" => "land", "name" => "s2", "repo" => sib, "tests" => "t", "check" => "true"})
+
     assert git!(sib, ~w(log -1 --format=%s main)) == "add y.txt"
     assert git!(repo, ~w(rev-parse refs/heads/main)) == main_before
   end
+
+  defp manager(ctx),
+    do:
+      Ctx.build(ctx.session_id, ctx.topic, ctx.cwd, "manager",
+        wt_root: ctx[:wt_root],
+        budget_ms: ctx[:budget_ms],
+        emit: ctx[:emit]
+      )
 end
