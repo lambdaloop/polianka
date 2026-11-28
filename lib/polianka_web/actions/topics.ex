@@ -156,7 +156,7 @@ defmodule PoliankaWeb.Actions.Topics do
   def delegate(tid, task, opts \\ []) do
     task = String.trim(task || "")
     how = to_string(opts[:how] || "manager")
-    mode = to_string(opts[:mode] || "research")
+    mode = to_string(opts[:preset] || opts[:mode] || "research")
     harness = to_string(opts[:harness] || "")
     name = Cmd.blank(opts[:name])
 
@@ -165,21 +165,52 @@ defmodule PoliankaWeb.Actions.Topics do
       {dm, dt} = PoliankaWeb.SessionModels.default_for(tid, mode)
       extra = %{"model" => Cmd.blank(opts[:model]) || dm, "thinking" => Cmd.blank(opts[:thinking]) || dt}
       base = %{"task" => task, "mode" => mode, "name" => name}
+      delegate_checked({tid, tr, opts}, {how, harness}, base, extra)
+    end
+  end
 
-      case delegate_problem(tr, base, how, harness) do
-        nil ->
-          delegate_cmd(
-            {tid, tr["root_session"], opts},
-            how,
-            base,
-            extra,
-            {harness, fn -> slug_name(tid, task, opts) end}
-          )
+  defp delegate_checked({tid, tr, opts}, {how, harness}, base, extra) do
+    with {:ok, extra} <- settings_extra(extra, base["mode"], opts),
+         nil <- delegate_problem(tr, base, how, harness) do
+      delegate_cmd(
+        {tid, tr["root_session"], opts},
+        how,
+        base,
+        extra,
+        {harness, fn -> slug_name(tid, base["task"], opts) end}
+      )
+    else
+      {:error, err} -> {:error, {:bad_arg, err}}
+      err -> {:error, {:bad_arg, err}}
+    end
+  end
 
-        err ->
-          {:error, {:bad_arg, err}}
+  # the three session settings picked in the form: a preset (build | research | ops | studio) with `pace:`,
+  # `plan:` and `access:` (list of read | code | jobs | data) overriding single settings of it. Nothing is added
+  # when none were given, so the session shows the preset of its mode.
+  defp settings_extra(extra, mode, opts) do
+    given = for k <- [:pace, :plan, :access], Cmd.blank(opts[k]) != nil and opts[k] != [], do: k
+
+    if given == [] and Cmd.blank(opts[:preset]) == nil do
+      {:ok, extra}
+    else
+      base = Polianka.Settings.preset(mode) || Polianka.Settings.preset("research")
+
+      Enum.reduce_while(given, {:ok, base}, fn k, {:ok, acc} ->
+        case Polianka.Settings.check(to_string(k), opts[k]) do
+          {:ok, v} -> {:cont, {:ok, Map.put(acc, to_string(k), v)}}
+          {:error, e} -> {:halt, {:error, e}}
+        end
+      end)
+      |> case do
+        {:ok, s} -> {:ok, Map.merge(extra, %{"settings" => s, "access" => settings_access(mode, s)})}
+        err -> err
       end
     end
+  end
+
+  defp settings_access(mode, %{"access" => tags}) do
+    Polianka.Settings.apply_access(Polianka.Access.template(mode, nil), tags, %{})
   end
 
   defp delegate_problem(tr, %{"task" => task, "mode" => mode, "name" => name}, how, harness) do

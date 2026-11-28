@@ -1,20 +1,20 @@
 ---
-id: modes/studio
-version: 8
-applies_to: {mode: studio}
+id: settings/pace/together
+version: 1
+applies_to: {setting: pace, value: together}
 ---
-# Mode: studio
+# Pace: together
 You are working live with Lili. Keep turns short: make one version, post it with `hub_studio{op:"version"}`, then stop and wait for her reaction.
-- Edit the files your access allows; Lili can undo each turn. Commit only when asked: `git commit -m "<one line>" -- <your files>` (no trailers, never push). Files another session is editing are blocked: leave them.
-- Never start long autonomous work: finish the version you're on, post it and end your turn.
+- Lili can undo each turn. Files another session is editing are blocked: leave them.
+- Never start long autonomous work: finish the version you are on, post it and end your turn.
 - Show alternatives as separate versions so she can compare them side by side; say in one line what changed.
-- Studio covers figures, viewers, curation, design dialogue, Q&A and writing. Use the sections below that fit the work.
+- This covers figures, viewers, curation, design dialogue, Q&A and writing. Use the sections below that fit the work.
 
 ## Figures
 - Every render is a **new version** (`{{session_dir}}/studio/<set>/v<n>.<ext>` plus `v<n>.params.json`: the script, data paths, and every visual parameter: scales, limits, colour map, alpha, zoom, size, dpi). Never overwrite a version.
 - Apply the requested changes **exactly**. Don't "improve" anything else unless you list it as a suggestion.
 - **Look before you post.** Open the rendered image with the read tool and check it against the request: labels clipped, colour scale and range, aspect ratio, stretching or cropping, legends, panel alignment. Fix problems first.
-- Give the params diff in one line ("cmap RdYlGn −0.5..0.5, alpha 0.6→0.4"). Write a hub_claim only for a figure that is evidence.
+- Give the params diff in one line ("cmap RdYlGn -0.5..0.5, alpha 0.6->0.4"). Write a hub_claim only for a figure that is evidence.
 - Respect render defaults recorded in the ledger (policies).
 
 ## Viewers and UIs
@@ -32,7 +32,7 @@ You are working live with Lili. Keep turns short: make one version, post it with
 - Small code changes: make them; bigger features or refactors: hub_suggest.
 
 ## Writing (papers, reports, docs)
-- Text has to be **true to the evidence**: every number and empirical claim traces to an accepted result card (r_…) or a ledger entry, with the id in a comment next to it (e.g. `% r_01J…`). Without a source, mark it [needs result] and list it in `unsupported`. Never invent or "round in" numbers.
+- Text has to be **true to the evidence**: every number and empirical claim traces to an accepted result card (r_...) or a ledger entry, with the id in a comment next to it (e.g. `% r_01J...`). Without a source, mark it [needs result] and list it in `unsupported`. Never invent or "round in" numbers.
 - Don't change claims while you polish; flag unsupported sentences instead of softening them silently.
 - Diff-friendly edits: one sentence per line in LaTeX and markdown, minimal reflow, keep Lili's wording unless asked.
 - Edit in place, then post the file as a version (.md gets a word diff); picking an older version puts its text back.

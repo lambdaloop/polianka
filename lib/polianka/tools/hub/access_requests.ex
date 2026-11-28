@@ -8,6 +8,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.AccessDelta
   alias Polianka.Tools.Hub.Lookup
+  alias Polianka.Tools.Hub.SettingsRequests
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -67,6 +68,9 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       is_map(a["add"]) and Enum.any?(~w(upload publish data_delete), &Map.has_key?(a["add"], &1)) ->
         {:error,
          "hub_access_request: upload / publish / data_delete are not sandbox access: run the exact command through hub_run_approved (class upload, publish or data_delete); Lili approves it there, or proposes a standing grant on that card"}
+
+      SettingsRequests.keys?(a) ->
+        SettingsRequests.request(a, ctx, me, why)
 
       (unknown = unknown_access_keys(a)) != [] ->
         {:error,

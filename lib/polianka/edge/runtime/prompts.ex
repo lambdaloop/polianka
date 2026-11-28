@@ -71,6 +71,19 @@ defmodule Polianka.Edge.Runtime.Prompts do
     e in Polianka.Root.PromptError -> {:error, e}
   end
 
+  @doc """
+  Rendered text of the prompt blocks `ids` for session `sid` (a setting that changed mid-session),
+  from the same library `compose/3` reads. Raises like `compose/3` when no prompts dir is set.
+  """
+  def blocks_text(st, sid, ids, opts \\ []) do
+    alias Polianka.Root.{PromptCompose, PromptsRt}
+
+    dir = opts[:prompts_dir] || Polianka.Config.get(:prompts_dir)
+    repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
+    lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
+    PromptsRt.blocks_for(st, lib, sid, ids)
+  end
+
   @doc false
   def strip_front_matter("---\n" <> rest) do
     case String.split(rest, "\n---\n", parts: 2) do

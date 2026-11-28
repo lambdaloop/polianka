@@ -428,6 +428,16 @@ defmodule Polianka.Projection.Core2 do
 
   defp sb_map(_), do: %{}
 
+  @doc "session.settings_changed: the new settings map rides in the payload (`settings`), applied as is."
+  def settings_changed(st, ev) do
+    p = ev["payload"]
+    node = por(p["node"], ev["node"])
+
+    if truthy?(node) and is_map(p["settings"]) and Db.get(st, "sessions", node) != nil,
+      do: Db.update(st, "sessions", node, %{"settings" => p["settings"], "updated_at" => ev["received_at"]}),
+      else: st
+  end
+
   def access_changed(st, ev) do
     p = ev["payload"]
     node = por(p["node"], ev["node"])

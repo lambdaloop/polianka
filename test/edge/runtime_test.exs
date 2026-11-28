@@ -2703,6 +2703,81 @@ defmodule Polianka.Edge.RuntimeTest do
                })
     end
 
+    test "set_settings: pace and plan change with no restart, publish an event and tell the session", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("st1"))
+      assert_receive {:start, _}
+
+      assert %{"accepted" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_settings",
+                 "actor" => "human",
+                 "args" => %{"node" => "st1", "setting" => "pace", "value" => "together"}
+               })
+
+      assert_receive {:pub, "st1", "t1",
+                      %{
+                        "type" => "session.settings_changed",
+                        "payload" => %{"setting" => "pace", "to" => "together"} = pl
+                      }}
+
+      assert pl["settings"]["pace"] == "together"
+      assert pl["from"] == "solo"
+      refute_receive {:stop, "st1"}, 300
+
+      assert %{"accepted" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_settings",
+                 "args" => %{"node" => "st1", "setting" => "plan", "value" => "first"}
+               })
+
+      assert_receive {:pub, "st1", "t1",
+                      %{"type" => "session.settings_changed", "payload" => %{"setting" => "plan", "settings" => s}}}
+
+      assert s["plan"] == "first" and s["pace"] == "together"
+      refute_receive {:stop, "st1"}, 300
+
+      # a bad value and an unchanged value are not events
+      assert %{"error" => _} =
+               Runtime.handle(rt, %{
+                 "op" => "set_settings",
+                 "args" => %{"node" => "st1", "setting" => "pace", "value" => "x"}
+               })
+
+      Runtime.handle(rt, %{
+        "op" => "set_settings",
+        "args" => %{"node" => "st1", "setting" => "plan", "value" => "first"}
+      })
+
+      refute_receive {:pub, "st1", _, %{"type" => "session.settings_changed"}}, 200
+    end
+
+    test "set_settings access: widening needs a confirm, narrowing does not, and the sandbox relaunches", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("st2"))
+      assert_receive {:start, _}
+      wait_status(rt, "st2", "live", 300)
+      cmd = %{"op" => "set_settings", "args" => %{"node" => "st2", "setting" => "access", "value" => ["code", "jobs"]}}
+
+      assert %{"accepted" => false, "error" => "confirm_needed" <> _} = Runtime.handle(rt, cmd)
+      refute_receive {:pub, "st2", _, %{"type" => "session.access_changed"}}, 100
+
+      assert %{"accepted" => true} = Runtime.handle(rt, put_in(cmd, ["args", "confirm_widen"], true))
+      assert_receive {:pub, "st2", "t1", %{"type" => "session.access_changed"}}
+      assert_receive {:pub, "st2", "t1", %{"type" => "session.settings_changed", "payload" => %{"settings" => s}}}
+      assert s["access"] == ["code", "jobs"]
+      assert_receive {:stop, "st2"}, 15_000
+
+      assert %{"accepted" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_settings",
+                 "args" => %{"node" => "st2", "setting" => "access", "value" => ["read"]}
+               })
+
+      assert_receive {:pub, "st2", "t1", %{"type" => "session.settings_changed", "payload" => %{"settings" => s2}}}
+      assert s2["access"] == ["read"]
+    end
+
     test "an access request card: allow applies the proposed access and tells the session after the restart; deny tells it now",
          c do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)

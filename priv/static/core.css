@@ -3324,3 +3324,16 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .av-name{font-size:13px;line-height:18px}
 .av-topic{flex:none;max-width:72px;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av-row.c-report .av-name{color:#fff}
+
+/* session settings: Access / Pace / Plan chips and kind-of-work marks */
+.set-chips{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.set-chip{cursor:pointer;white-space:nowrap}.set-chip b{font-weight:var(--fw-strong);opacity:.7;margin-right:2px}
+.set-chip.on{border-color:var(--violet-fg)}
+.set-pop{min-width:min(92vw,300px)}
+.set-opt{display:grid;grid-template-columns:16px auto;column-gap:6px;text-align:left;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.set-opt:hover{background:var(--bg-2,rgba(127,127,127,.12))}
+.set-opt.on b{color:var(--violet-fg)}
+.set-opt small{grid-column:2;color:var(--muted);font-size:var(--fs-xs)}
+.set-tick{color:var(--violet-fg)}
+.chip.mark{color:var(--muted);background:transparent;border-color:var(--line-2)}
+.fd-marks{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}

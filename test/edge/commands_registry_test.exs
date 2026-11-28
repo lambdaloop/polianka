@@ -7,7 +7,7 @@ defmodule Polianka.Edge.CommandsRegistryTest do
     Polianka.Edge.Commands.Message => ~w(rpc send),
     Polianka.Edge.Commands.Model => ~w(set_model set_thinking_level),
     Polianka.Edge.Commands.Asks => ~w(answer_ask broker_answer),
-    Polianka.Edge.Commands.Access => ~w(set_access auto_add grant write_files topic_settings),
+    Polianka.Edge.Commands.Access => ~w(set_access set_settings auto_add grant write_files topic_settings),
     Polianka.Edge.Commands.Review => ~w(request_review review_result),
     Polianka.Edge.Commands.Autonomy => ~w(pause_all set_autonomy set_mode),
     Polianka.Edge.Commands.Docs =>

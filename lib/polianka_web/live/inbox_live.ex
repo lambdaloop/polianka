@@ -191,6 +191,7 @@ defmodule PoliankaWeb.InboxLive do
       match?(%{"op" => "start"}, a["access"]) -> "Start"
       match?(%{"op" => "project_roots"}, a["access"]) -> "Roots"
       match?(%{"op" => "topic_grant"}, a["access"]) -> "Topic access"
+      match?(%{"op" => "settings"}, a["access"]) -> "Settings"
       is_map(a["access"]) -> "Access"
       is_map(a["gate"]) -> "Run"
       a["kind"] == "review" -> "Spec"

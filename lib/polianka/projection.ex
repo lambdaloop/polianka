@@ -78,6 +78,7 @@ defmodule Polianka.Projection do
     "topic.settings_changed" => [{Core2, :topic_settings_changed}],
     "assumption.made" => [{Core2, :assumption_made}],
     "session.access_changed" => [{Core2, :access_changed}],
+    "session.settings_changed" => [{Core2, :settings_changed}],
     "dev.committed" => [{Core2, :dev_committed}],
     "result.reviewed" => [{Core2, :result_reviewed}],
     "result.updated" => [{Core2, :result_updated}],

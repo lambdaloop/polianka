@@ -387,6 +387,7 @@ defmodule Polianka.Projection.Schema do
         "cost_by_purpose",
         "tokens",
         "access",
+        "settings",
         "completed_at",
         "completed_by",
         "outcome",

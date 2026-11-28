@@ -11,7 +11,7 @@ defmodule Polianka.Projection.Core do
   @session_cols ~w(parent name title depth kind harness model thinking mode role effort access sandbox sandbox_state gate
     plan_ref autonomy autonomy_effective process_target status status_detail status_reason next_step pending_inputs_count
     claimed_by claim context_tokens context_window compactions cost_usd cost_base_usd session_file scratch_dir process
-    prompt task_card_ref completed_at completed_by outcome effective_access)
+    prompt task_card_ref completed_at completed_by outcome effective_access settings)
   @not_null_defaults %{
     "title" => "",
     "model" => "",

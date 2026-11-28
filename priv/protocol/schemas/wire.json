@@ -330,6 +330,7 @@
         "doc_get",
         "delegate",
         "set_access",
+        "set_settings",
         "complete_session",
         "reopen_session",
         "archive_session",
@@ -1046,6 +1047,27 @@
       ],
       "additionalProperties": true
     },
+    "SetSettingsArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string"
+        },
+        "value": {},
+        "confirm_widen": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "setting",
+        "value"
+      ],
+      "additionalProperties": true
+    },
     "DelegateArgs": {
       "type": "object",
       "description": "D41: 'Ask manager' from the web Delegate box. The root delivers it to the manager as a polianka.delegate message; the manager writes the task card and calls hub_spawn.",
@@ -1496,6 +1518,12 @@
       "q": true,
       "d": false,
       "h": true
+    },
+    "set_settings": {
+      "q": true,
+      "d": false,
+      "h": true,
+      "note": "per-session Access / Pace / Plan: one setting per command; Access goes through set_access, Pace and Plan never restart the session"
     },
     "complete_session": {
       "q": true,

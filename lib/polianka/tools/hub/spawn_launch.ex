@@ -26,6 +26,7 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
                "role" => plan.role,
                "mode" => plan.mode,
                "access" => plan.access,
+               "settings" => plan[:settings],
                "model" => a["model"],
                "thinking" => a["thinking"]
              }
@@ -55,6 +56,7 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
         "thinking" => a["thinking"],
         "mode" => plan.mode,
         "role" => plan.role,
+        "settings" => plan[:settings],
         "created_at" => ctx.ts
       }
       |> Enum.reject(fn {_, v} -> v == nil end)
