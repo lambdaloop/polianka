@@ -13,6 +13,8 @@ defmodule Polianka.Sandbox.Session do
   `:bwrap`.
   """
 
+  alias Polianka.Tools.Worktree
+
   @doc "True when sessions are sandboxed (`config :polianka, :sandbox`)."
   def enabled?, do: Polianka.Config.get(:sandbox) == true
 
@@ -111,7 +113,7 @@ defmodule Polianka.Sandbox.Session do
       for d <- dirs,
           Path.basename(d) == "worktrees",
           Path.basename(Path.dirname(d)) == "dev",
-          g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]),
+          g <- Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]),
           do: g
 
     Enum.uniq(dirs ++ git ++ build_dirs(dirs, o[:worktree_topic])) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
@@ -121,7 +123,7 @@ defmodule Polianka.Sandbox.Session do
   # `target` are hub-made symlinks into `<build root>/<repo>/<topic>/<tree>/`, so binding the topic dir at launch
   # makes the link targets of trees created later writable too.
   defp build_dirs(dirs, topic) when is_binary(topic) and topic != "" do
-    case Polianka.Tools.Worktree.build_root_path() do
+    case Worktree.build_root_path() do
       nil ->
         []
 

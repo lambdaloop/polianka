@@ -154,7 +154,7 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
       File.write!(Path.join(admin, "polianka-owner"), "session s-evil\ntopic t-evil\n")
 
       assert %{"session" => "s1", "topic" => "t1"} = Trees.owner_files(repo)[Trees.real(tree)]
-      assert Polianka.Worktrees.Git.owner(tree) == "s1"
+      assert Worktrees.Git.owner(tree) == "s1"
     end
 
     test "a tree made before records existed keeps the admin folder's owner line", %{
@@ -164,7 +164,7 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
     } do
       File.rm!(Path.join([repo, ".git", "polianka-owners", "w1"]))
       File.write!(Path.join(admin, "polianka-owner"), "session s-old\ntopic t1\n")
-      assert Polianka.Worktrees.Git.owner(tree) == "s-old"
+      assert Worktrees.Git.owner(tree) == "s-old"
     end
   end
 end
