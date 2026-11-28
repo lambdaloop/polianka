@@ -181,6 +181,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_edge_core` | module | `nil` | test | test seam: edge link core module (default Polianka.EdgeLink.Core) |
 | `test_event_sink` | any | `nil` | test | test seam: :remote pins the event sink to the edge link path (tests of the remote edge) |
 | `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | test seam: function that creates a topic from the home page |
+| `test_land_check_scope_of` | fun | `&Polianka.Edge.Runtime.HostDeps.scope_of/1` | test | test seam: function giving the scope (sandbox input) of the session whose land check runs |
 | `test_launch_slots` | module | `nil` | test | test seam: number of concurrent jcode daemon boots allowed (default 16) |
 | `test_native_command_sender` | module | `nil` | test | test seam: function sending native commands from a topic |
 | `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | test seam: actions module of the A pages |
