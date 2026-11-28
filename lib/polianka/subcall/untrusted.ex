@@ -26,10 +26,11 @@ defmodule Polianka.Subcall.Untrusted do
     s
     |> to_string()
     |> String.replace(~r/\r\n?/, "\n")
-    |> then(&Regex.replace(re(:tag), &1, "[removed-tag]"))
+    # strip the invisible characters first: one hidden inside "</untrusted" must not survive the tag check
     |> then(&Regex.replace(re(:ctrl), &1, ""))
     |> then(&Regex.replace(re(:bidi), &1, ""))
     |> then(&Regex.replace(re(:zw), &1, ""))
+    |> then(&Regex.replace(re(:tag), &1, "[removed-tag]"))
   end
 
   defp re(:tag), do: Regex.compile!(@tag_src, "iu")
