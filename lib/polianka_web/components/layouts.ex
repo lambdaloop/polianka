@@ -117,8 +117,6 @@ defmodule PoliankaWeb.Layouts do
   document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});
   document.addEventListener('click',function(e){var x=e.target.closest?e.target:null;if(!x)return;var el;
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
-    if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
-    if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
     if(el=x.closest('#side-strip .sj')){jumpTopic(el.dataset.jt);if(el.classList.contains('on')||!el.dataset.phxLink)e.preventDefault();return}
     if(el=x.closest('.pill[data-filter]')){var fv=el.dataset.filter;S(KP,J(KP,'')===fv?'':fv);applySide();return}
     if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}

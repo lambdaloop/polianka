@@ -258,6 +258,13 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute html =~ ~s(data-jobs-pop)
     end
 
+    test "the header has no collapse or expand all buttons" do
+      html = render([topic([n(%{id: "a", name: "alpha"})])])
+      refute html =~ ~s(id="tree-collapse")
+      refute html =~ ~s(id="tree-expand")
+      assert html =~ ~s(id="side-jobs-btn")
+    end
+
     test "every row has a star button, filled when on" do
       kids = [n(%{id: "a", name: "alpha"}), n(%{id: "b", name: "beta"})]
       html = render([topic(kids)], %{SidebarPrefs.empty() | starred: ["a"]})
