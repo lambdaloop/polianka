@@ -1,5 +1,6 @@
 defmodule Polianka.Lint.Git do
   @moduledoc "Git helpers for the lint tasks: changed files and file content at a base ref."
+  alias Polianka.Persist.Raw
 
   @doc "Merge base of `ref` and HEAD. Raises when there is none (a shallow clone would make the diff compare against nothing)."
   def base(ref) do
@@ -45,11 +46,12 @@ defmodule Polianka.Lint.Git do
 
   # `git diff` refreshes the index it reads and rewrites it, which takes .git/index.lock in the shared
   # checkout. A concurrent checkout or commit then fails with "index.lock: File exists". Diffing against
-  # a private copy of the index leaves the checkout's own index untouched.
+  # a private copy of the index leaves the checkout's own index untouched. GIT_OPTIONAL_LOCKS=0 is not
+  # enough: git 2.43 `git diff` still refreshes and rewrites the index with it set.
   defp diff(args) do
     tmp = Path.join(System.tmp_dir!(), "pe-lint-index-#{:os.getpid()}-#{System.unique_integer([:positive])}")
     index = git_index()
-    if File.exists?(index), do: File.cp!(index, tmp)
+    if File.exists?(index), do: Raw.copy!(:scratch, index, tmp)
 
     try do
       System.cmd("git", ["diff" | args], env: [{"GIT_INDEX_FILE", tmp}])
