@@ -9,7 +9,7 @@ defmodule PoliankaWeb.Sidebar do
   """
   use Phoenix.Component
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
-  alias PoliankaWeb.Components.Data
+  alias PoliankaWeb.Components.{Data, Jobs}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Sidebar.Model
 
@@ -531,6 +531,7 @@ defmodule PoliankaWeb.Sidebar do
           <a class="lbl" href={w.s.href} role="treeitem" tabindex="-1" {nav(w.s.href)}><span class="name">{w.s.name}</span></a>
           <span class="wtime">{Pages.ago(w.s.at)}</span>
           <button type="button" class="ri wx" phx-click="side_unwatch" phx-value-id={w.s.id} aria-label={"Stop watching #{w.s.name}"}><.icon name="x" /></button>
+          <Jobs.marker badge={job_badge(w.s)} nid={to_string(w.s.id)} name={to_string(w.s.name)} tabindex="-1" />
           <.mark n={w.s} />
         </div>
       </div>
@@ -587,6 +588,9 @@ defmodule PoliankaWeb.Sidebar do
     <span class={["ldot", "lk-#{@k}", @jobs? && "hollow", @blank? && "blank"]} role={@label && "img"} aria-label={@label} aria-hidden={@blank? && "true"}></span>
     """
   end
+
+  # the ⧗ marker shows exactly when the session is in the Jobs filter and its dot is hollow (Model.has_jobs?/1)
+  defp job_badge(s), do: if(Model.has_jobs?(s), do: Jobs.of(s))
 
   defp ldot_label(:done), do: "Done"
   defp ldot_label(:ask), do: "Waiting on you"
@@ -755,6 +759,7 @@ defmodule PoliankaWeb.Sidebar do
         <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}><span class="name">{@s.name}</span></a>
         <button type="button" class={["ri eye", @watched && "on"]} phx-click="side_watch" phx-value-id={@id} aria-pressed={to_string(@watched)} aria-label={"Watch #{@s.name}"}><.icon name="eye" /></button>
         <button type="button" class={["ri star", @starred && "on"]} phx-click="side_star" phx-value-id={@id} aria-pressed={to_string(@starred)} aria-label={"Star #{@s.name}"}><.icon name="star" /></button>
+        <Jobs.marker badge={job_badge(@s)} nid={to_string(@id)} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" aria-label={"More for #{@s.name}"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: @id}, target: "#side-smenu")}>⋯</button>
         <.mark n={@s} />

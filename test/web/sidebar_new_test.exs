@@ -352,10 +352,22 @@ defmodule PoliankaWeb.SidebarNewTest do
       refute second =~ "hollow"
     end
 
-    test "rows carry no ⧗ marker or hover text; the header button opens the running-jobs panel" do
+    test "a row with running jobs shows the ⧗ marker in the session list and in Waiting; idle rows and done rows show none" do
+      kids = [
+        n(%{id: "a", name: "alpha", status: "working", live: true, jb: @badge, jobs: 2}),
+        n(%{id: "b", name: "beta", status: "idle"}),
+        n(%{id: "d", name: "delta", done: true, status: "complete", jb: @badge, jobs: 2})
+      ]
+
+      html = render([topic(kids)], %{SidebarPrefs.empty() | watched: ["a", "b", "d"]})
+      # alpha: once in its session row, once in its Waiting row
+      assert length(String.split(html, ~s(data-jobs-pop="a"))) - 1 == 2
+      refute html =~ ~s(data-jobs-pop="b")
+      refute html =~ ~s(data-jobs-pop="d")
+    end
+
+    test "the header button opens the running-jobs panel" do
       html = render([topic([n(%{id: "a", name: "alpha", jb: @badge, jobs: 2})])])
-      refute html =~ ~s(data-jobs-pop="a")
-      refute html =~ ~s(title="2 watches running")
       assert html =~ ~s(id="side-jobs-btn")
       assert html =~ ~s(popovertarget="side-jobs-pop")
       assert html =~ "Running jobs in 1 session"
