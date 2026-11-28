@@ -28,6 +28,7 @@
   "lib/polianka/jcode/daemon/tool_homes.ex" => [:env, :marker],
   "lib/polianka/latency.ex" => [:log],
   "lib/polianka/lifecycle/lifecycle.ex" => [:archive],
+  "lib/polianka/lint/git.ex" => [:scratch],
   "lib/polianka/pi/import.ex" => [:secret],
   "lib/polianka/read_timing.ex" => [:log],
   "lib/polianka/root/audit_scan.ex" => [:export],
