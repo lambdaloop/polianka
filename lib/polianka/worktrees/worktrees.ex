@@ -22,7 +22,8 @@ defmodule Polianka.Worktrees do
       {Registry, keys: :unique, name: Polianka.Worktrees.Registry},
       {Task.Supervisor, name: Polianka.Worktrees.Tasks},
       {DynamicSupervisor, name: Polianka.Worktrees.Repos, strategy: :one_for_one, max_restarts: 20, max_seconds: 60},
-      Polianka.Worktrees.Dirty
+      Polianka.Worktrees.Dirty,
+      Polianka.Worktrees.TreeCache
     ]
 
     Supervisor.init(children, strategy: :rest_for_one)
@@ -142,6 +143,7 @@ defmodule Polianka.Worktrees do
   """
   def refresh_trees(repo) do
     repo = Path.expand(repo)
+    Polianka.Worktrees.TreeCache.invalidate(repo)
 
     with [{pid, _}] <- Registry.lookup(Polianka.Worktrees.Registry, repo),
          {:ok, out} <- Polianka.Worktrees.Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 30_000) do

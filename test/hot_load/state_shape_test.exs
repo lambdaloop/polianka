@@ -37,6 +37,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
+    Polianka.Worktrees.TreeCache =>
+      "named ETS table; state is read refs and waiting callers, no funs; started on first use after a hot load",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
     Polianka.Jcode.LaunchGate =>
       "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
