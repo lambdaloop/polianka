@@ -64,6 +64,22 @@ for {mod, v2} <- [{Polianka.Contract.DeliveryLegacyTest, false}, {Polianka.Contr
     end
 
     defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
+
+    # jcode answers a cancel of a steer that is still pending at turn end at once (cancel_soft_interrupts_by_id)
+    defp answer_cancel(h) do
+      wait(fn -> reqs(h, "cancel_soft_interrupts") != [] end)
+
+      for %{"client_ids" => cids} <- reqs(h, "cancel_soft_interrupts") do
+        :ok =
+          FakeHarness.push(h, %{
+            "ev" => "soft_interrupts_cancelled",
+            "cancelled" => cids,
+            "not_queued" => [],
+            "session_id" => "fake-1"
+          })
+      end
+    end
+
     # what reached the harness, in order, reduced to the delivery-relevant requests
     defp trace(h),
       do:
@@ -180,6 +196,8 @@ for {mod, v2} <- [{Polianka.Contract.DeliveryLegacyTest, false}, {Polianka.Contr
       assert Server.info(id).follow_ups == 1
       :ok = Server.send_message(id, "after stop", cmd_id: "c3c-c", actor: "human")
       wait(fn -> length(reqs(h, "send_message")) >= 2 end)
+      # the steer that missed the turn end is sent again only once jcode has answered its cancel
+      answer_cancel(h)
       FakeHarness.release(h)
       wait(fn -> status(id) == :idle and length(reqs(h, "send_message")) >= 3 end)
       assert [_, one, two] = Enum.map(reqs(h, "send_message"), &text/1)
