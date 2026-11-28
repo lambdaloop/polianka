@@ -416,8 +416,6 @@ defmodule PoliankaWeb.Sidebar do
   @icon_paths %{
     "search" => ~s(<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>),
     "bell" => ~s(<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>),
-    "fold" => ~s(<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>),
-    "unfold" => ~s(<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>),
     "more" => ~s(<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>),
     "sun" =>
       ~s(<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>),
@@ -471,8 +469,6 @@ defmodule PoliankaWeb.Sidebar do
       <a class="brand" href="/" aria-label="polianka home" {nav("/")}><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
       <span class="conn" role="status"></span>
       <button type="button" class={["btn ghost icon-btn side-jobs", @view.jobs == 0 && "idle"]} id="side-jobs-btn" popovertarget="side-jobs-pop" aria-label={jobs_title(@view.jobs)}><span aria-hidden="true">⧗</span><span :if={@view.jobs > 0} class="sj-n">{@view.jobs}</span></button>
-      <button type="button" class="btn ghost icon-btn" id="tree-collapse" aria-label="Collapse all"><.icon name="fold" /></button>
-      <button type="button" class="btn ghost icon-btn" id="tree-expand" aria-label="Expand all"><.icon name="unfold" /></button>
       <button type="button" class="btn ghost icon-btn side-close" data-drawer-close aria-label="Close menu"><.icon name="x" /></button>
     </div>
     <div id="side-jobs-pop" class="sj-pop" popover="auto" role="dialog" aria-label="Running jobs">
