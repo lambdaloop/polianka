@@ -23,8 +23,8 @@ defmodule Polianka.Tools.Worktree.Land do
   end
 
   @doc false
-  def land(ctx, name, tests, check, node) do
-    w = Trees.must(ctx, name)
+  def land(ctx, name, tests, check, node, only \\ nil) do
+    w = Trees.must(ctx, name, only)
     repo = Trees.repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
     {check, ck_timeout} = LandCheck.resolve(check, repo, w["path"])
@@ -43,7 +43,7 @@ defmodule Polianka.Tools.Worktree.Land do
     {sha, before} = land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
     s = Util.shortstat(repo, [before, sha])
     commits = Util.count(repo, "#{before}..#{sha}")
-    rm = Lifecycle.remove(ctx, name, false, node || w["owner"], "landed")
+    rm = Lifecycle.remove(ctx, name, false, node || w["owner"], "landed", only)
     Util.safe(fn -> Polianka.Worktrees.main_moved(repo) end)
 
     %{

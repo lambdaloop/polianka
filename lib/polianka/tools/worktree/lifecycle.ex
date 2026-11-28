@@ -398,8 +398,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   # ------------------------------------------------------------------ remove
 
   @doc false
-  def remove(ctx, name, force, node, _reason) do
-    w = Trees.must(ctx, name)
+  def remove(ctx, name, force, node, _reason, only \\ nil) do
+    w = Trees.must(ctx, name, only)
     exists = File.exists?(w["path"])
     dirty = if exists, do: Changes.dirty_files(w["path"]), else: []
     repo = Trees.repo_of(ctx, w)

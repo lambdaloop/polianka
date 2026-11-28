@@ -34,14 +34,16 @@ defmodule Polianka.Tools.Worktree.Trees do
   `snapshot/1`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
   purpose, created) come from each tree's admin folder; `landed` says its branch is merged into main. String keys.
   """
-  def load(ctx), do: Enum.flat_map(scan(ctx), &elem(&1, 1))
+  def load(ctx, only \\ nil), do: Enum.flat_map(scan(ctx, only), &elem(&1, 1))
 
-  # per known repo: {repo, owned rows, all trees}. One tree list per repo, shared by load and list.
+  # per known repo: {repo, owned rows, all trees}. One tree list per repo, shared by load and list. `only` (a dir in
+  # the repo, as hub_worktree{op:"create"} takes it) limits the scan to that one repo.
   @doc false
-  def scan(ctx) do
+  def scan(ctx, only \\ nil) do
     prefix = "polianka/wt/#{ctx.topic}/"
+    repos = if only in [nil, ""], do: known_repos(ctx), else: [resolve_repo(ctx, only)]
 
-    for repo <- known_repos(ctx) do
+    for repo <- repos do
       %{owners: owners, merged: merged, trees: all} = snapshot(repo)
 
       rows =
@@ -199,10 +201,11 @@ defmodule Polianka.Tools.Worktree.Trees do
   end
 
   @doc false
-  def get(ctx, name), do: Enum.find(load(ctx), &(&1["name"] == name))
+  def get(ctx, name, only \\ nil), do: Enum.find(load(ctx, only), &(&1["name"] == name))
 
+  # `only` (a repo, when given) is the repo the tree must be in: the same name in another repo is not found
   @doc false
-  def must(ctx, name), do: with_base(get(ctx, name)) || not_found(ctx, name)
+  def must(ctx, name, only \\ nil), do: with_base(get(ctx, name, only)) || not_found(ctx, name)
 
   @doc false
   def git_must(ctx, name),
@@ -464,21 +467,30 @@ defmodule Polianka.Tools.Worktree.Trees do
   @doc false
   def known_repos(ctx) do
     running = Registry.select(Polianka.Worktrees.Registry, [{{:"$1", :_, :_}, [], [:"$1"]}])
-    r = root(ctx)
 
-    kids =
-      case File.ls(r) do
-        {:ok, xs} ->
-          for d <- xs,
-              not String.starts_with?(d, "."),
-              d not in ["dev", "node_modules"],
-              File.exists?(Path.join([r, d, ".git"])),
-              do: Path.join(r, d)
+    # the topic root and its approved project roots: a sibling repo there is still known after a hub restart,
+    # when no Repo process runs for it
+    (running ++ Enum.flat_map([root(ctx) | project_roots(ctx)], &repos_at/1))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
 
-        _ ->
-          []
-      end
+  # a folder that is a repo, and the repos directly under it (dot folders, dev and node_modules skipped)
+  defp repos_at(dir) do
+    if File.dir?(dir), do: Enum.map([dir | repo_kids(dir)], &main_checkout/1), else: []
+  end
 
-    (running ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+  defp repo_kids(dir) do
+    case File.ls(dir) do
+      {:ok, xs} ->
+        for d <- xs,
+            not String.starts_with?(d, "."),
+            d not in ["dev", "node_modules"],
+            File.exists?(Path.join([dir, d, ".git"])),
+            do: Path.join(dir, d)
+
+      _ ->
+        []
+    end
   end
 end
