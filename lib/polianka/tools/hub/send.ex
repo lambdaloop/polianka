@@ -63,7 +63,7 @@ defmodule Polianka.Tools.Hub.Send do
   defp send_by_status(ctx, to, a, text) do
     cond do
       to["status"] in ["stopped", "killed", "paused", "errored"] and a.lili_asked == true and root?(ctx) and text != "" ->
-        resume_and_send(ctx, to, text, a)
+        lili_resume(ctx, to, text, a)
 
       to["status"] in ["stopped", "killed"] ->
         {:error,
@@ -296,6 +296,17 @@ defmodule Polianka.Tools.Hub.Send do
   def busy_note(%{"status" => "asking"}), do: "waiting for an answer"
   def busy_note(%{"status" => "starting"}), do: "starting"
   def busy_note(_), do: nil
+
+  # lili_asked is the agent's own claim: it only counts in a turn Lili started or after she wrote
+  # (frame "last_human"); a timer or watch wake-up cannot record the resume as her action
+  defp lili_resume(ctx, to, text, a) do
+    if lili_words(ctx, "") != "" or ctx[:actor] == "human" do
+      resume_and_send(ctx, to, text, a)
+    else
+      {:error,
+       "hub_send: lili_asked: no message from Lili in this turn; ask her, or send without lili_asked (a stopped session stays stopped)."}
+    end
+  end
 
   defp resume_and_send(ctx, to, text, %ToolCall.HubSend{} = a) do
     me = Lookup.get(ctx, "sessions", ctx.session)

@@ -70,9 +70,11 @@ defmodule Polianka.Tools.Hub.HubSendTest do
 
   defp req(n), do: ToolHost.req(n)
 
-  defp call(h, n, tool, args, from) do
-    ToolHost.call(h, n, tool, args, from)
+  defp call(h, n, tool, args, from, extra \\ %{}) do
+    ToolHost.call(h, n, tool, args, from, extra)
   end
+
+  @lili %{"last_human" => %{"text" => "please wake kid up", "at" => 1}}
 
   defp child(h) do
     assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
@@ -164,6 +166,9 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     r = call(h, 4, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, kid)
     refute r["ok"], "only the manager resumes"
     r = call(h, 5, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root)
+    refute r["ok"], "no message from Lili in this turn"
+    assert inspect(r) =~ "no message from Lili"
+    r = call(h, 6, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root, @lili)
     assert r["ok"], inspect(r)
     assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"message" => m}}}}
@@ -179,7 +184,7 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
     flush_pushed()
     send(edge, {:answer_resume, core, %{"accepted" => false, "error" => "resume failed: refusing writable bind /w"}})
-    r = call(h, 3, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root)
+    r = call(h, 3, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root, @lili)
     refute r["ok"], inspect(r)
     assert r["text"] =~ "resume failed: refusing writable bind /w"
   end
@@ -189,13 +194,13 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
     flush_pushed()
     args = %{"to" => "kid", "text" => "carry on", "lili_asked" => true}
-    r = call(h, 3, "hub_send", args, @root)
+    r = call(h, 3, "hub_send", args, @root, @lili)
     assert r["ok"], inspect(r)
     assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid}}}
     flush_pushed()
     seq = ToolHost.last_seq(h)
-    assert call(h, 3, "hub_send", args, @root)["ok"]
+    assert call(h, 3, "hub_send", args, @root, @lili)["ok"]
     assert ToolHost.last_seq(h) == seq, "the retry ran the tool again"
   end
 
