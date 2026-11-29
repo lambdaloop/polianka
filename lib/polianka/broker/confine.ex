@@ -50,7 +50,19 @@ defmodule Polianka.Broker.Confine do
   # transport config must not run, whatever the grant matched
   defp hardened(%{"class" => "publish", "argv" => [prog | rest] = argv}) do
     if Polianka.Broker.GrantArgs.git_push?(argv) do
-      [prog, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.sshCommand=ssh" | rest]
+      [
+        prog,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.sshCommand=ssh",
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "credential.helper=" | rest
+      ]
     else
       argv
     end

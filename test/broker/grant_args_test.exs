@@ -78,6 +78,7 @@ defmodule Polianka.Broker.GrantArgsTest do
 
     assert ["git", "-c", "core.hooksPath=/dev/null" | _] = Enum.drop_while(argv, &(&1 != "git"))
     assert "core.sshCommand=ssh" in argv
+    assert "protocol.file.allow=never" in argv and "credential.helper=" in argv
 
     other =
       Confine.bwrap_argv(%{
