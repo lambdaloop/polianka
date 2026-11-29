@@ -52,7 +52,7 @@ defmodule Polianka.Watches.Watch do
   end
 
   # a watch paused with its topic (archived) keeps its record and heartbeat, but schedules no check
-  defp schedule(%{w: %{"paused_by" => _}} = st) do
+  defp schedule(%{w: %{"paused_by" => by}} = st) when not is_nil(by) do
     if st.tref, do: Process.cancel_timer(st.tref)
     GenServer.cast(st.hub, {:beat, self(), st.w})
     %{st | tref: nil}
@@ -149,7 +149,8 @@ defmodule Polianka.Watches.Watch do
   end
 
   # a paused watch answers with its last result and runs no check
-  def handle_call(:check_now, _f, %{w: %{"paused_by" => _}} = st), do: {:reply, {:ok, st.w, st.last}, st}
+  def handle_call(:check_now, _f, %{w: %{"paused_by" => by}} = st) when not is_nil(by),
+    do: {:reply, {:ok, st.w, st.last}, st}
 
   def handle_call(:check_now, f, st), do: {:noreply, try_probe(%{st | waiters: st.waiters ++ [f]}, :check_now)}
 

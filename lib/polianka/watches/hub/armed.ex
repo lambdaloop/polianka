@@ -265,7 +265,7 @@ defmodule Polianka.Watches.Hub.Armed do
   # for a full parallel budget
   # A watch paused with its archived topic schedules no check and no heartbeat, so it has no deadline:
   # next_at is stale by then and the sweep would kill and remove it as overdue.
-  defp due(%{"paused_by" => _}), do: nil
+  defp due(%{"paused_by" => by}) when not is_nil(by), do: nil
 
   defp due(w) do
     s = w["spec"] || %{}

@@ -23,6 +23,12 @@ defmodule Polianka.Watches.PausedOverdueTest do
 
   defp idle, do: spawn(fn -> Process.sleep(:infinity) end)
 
+  test "a nil paused_by does not count as paused" do
+    pid = idle()
+    st = Armed.beat(armed(pid), pid, watch(%{"paused_by" => nil}))
+    assert is_integer(st.armed["w1"].due)
+  end
+
   test "a paused watch has no deadline and survives the sweep" do
     pid = idle()
     st = Armed.beat(armed(pid), pid, watch(%{"paused_by" => "topic_archived"}))
