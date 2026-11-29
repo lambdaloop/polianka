@@ -208,8 +208,9 @@ defmodule Polianka.Egress.Conn do
   end
 
   defp relay(c, u, idle) do
-    :inet.setopts(c, active: :once)
-    :inet.setopts(u, active: :once)
+    # exit_on_close false: a peer's half-close must not close our side of the socket too
+    :inet.setopts(c, active: :once, exit_on_close: false)
+    :inet.setopts(u, active: :once, exit_on_close: false)
     loop(c, u, idle)
   end
 
@@ -225,13 +226,38 @@ defmodule Polianka.Egress.Conn do
         :inet.setopts(u, active: :once)
         loop(c, u, idle)
 
-      {:tcp_closed, _} ->
-        done(c, u)
+      # a half-close (a client that sent its request and shut down its writing side) ends only
+      # that direction: the other side still gets to answer
+      {:tcp_closed, ^c} ->
+        :gen_tcp.shutdown(u, :write)
+        drain(u, c, idle)
+
+      {:tcp_closed, ^u} ->
+        :gen_tcp.shutdown(c, :write)
+        drain(c, u, idle)
 
       {:tcp_error, _, _} ->
         done(c, u)
     after
       idle -> done(c, u)
+    end
+  end
+
+  # one direction is finished: relay `from` to `to` until `from` closes too
+  defp drain(from, to, idle) do
+    receive do
+      {:tcp, ^from, d} ->
+        :gen_tcp.send(to, d)
+        :inet.setopts(from, active: :once)
+        drain(from, to, idle)
+
+      {:tcp_closed, ^from} ->
+        done(from, to)
+
+      {:tcp_error, _, _} ->
+        done(from, to)
+    after
+      idle -> done(from, to)
     end
   end
 

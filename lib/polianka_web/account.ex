@@ -82,8 +82,45 @@ defmodule PoliankaWeb.Account do
 
   # ---------------------------------------------------------------- brute-force limit
 
-  @rl {__MODULE__, :fails}
-  def reset_limits, do: :persistent_term.put(@rl, %{})
+  # Failure times per key in a public ETS table (a persistent_term rewrite per failed login made every
+  # attempt a VM-wide GC scan). Like the other lazy tables, the owner is a small unlinked process.
+  @rl :polianka_login_fails
+  @prune_over 1_000
+
+  def reset_limits, do: :ets.delete_all_objects(table())
+
+  defp table do
+    if :ets.whereis(@rl) == :undefined do
+      me = self()
+
+      pid =
+        spawn(fn ->
+          try do
+            :ets.new(@rl, [:named_table, :public, :set, write_concurrency: true])
+          rescue
+            ArgumentError -> :ok
+          end
+
+          send(me, {@rl, :ready})
+          Process.sleep(:infinity)
+        end)
+
+      receive do
+        {@rl, :ready} -> :ok
+      after
+        1000 -> Process.exit(pid, :kill)
+      end
+    end
+
+    @rl
+  end
+
+  defp times(key) do
+    case :ets.lookup(table(), key) do
+      [{_, l}] -> l
+      [] -> []
+    end
+  end
 
   # Keyed per {client ip, username} (any term works): behind `tailscale serve` many people share one
   # proxy address, so a per-ip hard lockout would lock the owner out too. After @max_fails failures
@@ -94,7 +131,7 @@ defmodule PoliankaWeb.Account do
   @doc "ms until `key` may try again (0 = now)."
   def retry_after(key) do
     t = System.monotonic_time(:millisecond)
-    recent = Enum.filter(Map.get(:persistent_term.get(@rl, %{}), key, []), &(t - &1 <= @fail_window_ms))
+    recent = Enum.filter(times(key), &(t - &1 <= @fail_window_ms))
     n = length(recent)
     if n < @max_fails, do: 0, else: max(0, hd(recent) + backoff_ms(n) - t)
   end
@@ -107,17 +144,21 @@ defmodule PoliankaWeb.Account do
 
   def failed(key) do
     t = System.monotonic_time(:millisecond)
-    m = :persistent_term.get(@rl, %{})
-    recent = Enum.filter(Map.get(m, key, []), &(t - &1 <= @fail_window_ms))
-    m = m |> Map.filter(fn {_, l} -> Enum.any?(l, &(t - &1 <= @fail_window_ms)) end) |> Map.put(key, [t | recent])
-    :persistent_term.put(@rl, m)
+    recent = Enum.filter(times(key), &(t - &1 <= @fail_window_ms))
+    :ets.insert(table(), {key, [t | recent]})
+    if :ets.info(@rl, :size) > @prune_over, do: prune(t)
+    :ok
+  end
+
+  defp prune(t) do
+    for {k, l} <- :ets.tab2list(@rl), not Enum.any?(l, &(t - &1 <= @fail_window_ms)), do: :ets.delete(@rl, k)
   end
 
   @doc "Failed sign-ins within the window, all addresses (for /metrics)."
   def failed_count do
     t = System.monotonic_time(:millisecond)
-    :persistent_term.get(@rl, %{}) |> Map.values() |> List.flatten() |> Enum.count(&(t - &1 <= @fail_window_ms))
+    table() |> :ets.tab2list() |> Enum.flat_map(&elem(&1, 1)) |> Enum.count(&(t - &1 <= @fail_window_ms))
   end
 
-  def succeeded(key), do: :persistent_term.put(@rl, Map.delete(:persistent_term.get(@rl, %{}), key))
+  def succeeded(key), do: :ets.delete(table(), key) && :ok
 end
