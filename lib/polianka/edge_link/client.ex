@@ -37,7 +37,7 @@ defmodule Polianka.EdgeLink.Client do
   alias Polianka.EdgeLink.{WS, Ulid}
   alias Polianka.EdgeLink.Client.{Outbox, Page}
   import Polianka.EdgeLink.Client.Cmds, only: [norm_run: 1, run_cmd: 1]
-  import Polianka.EdgeLink.Client.Outbox, only: [drain_unstored: 1, banner: 1]
+  import Polianka.EdgeLink.Client.Outbox, only: [drain_unstored: 1, banner: 1, held?: 2]
 
   @defaults [
     coalesce_ms: 50,
@@ -385,7 +385,7 @@ defmodule Polianka.EdgeLink.Client do
 
   defp info_drain(st) do
     st = %{st | drain_q: false} |> drain_unstored()
-    reply = if st.unstored == [], do: fn id -> {:ok, id} end, else: fn _ -> {:error, {:store, st.store_err}} end
+    reply = fn id -> if held?(st, id), do: {:error, {:store, st.store_err}}, else: {:ok, id} end
     for {from, id} <- Enum.reverse(st.waiters), do: GenServer.reply(from, reply.(id))
     {:noreply, pump(%{st | waiters: []})}
   end

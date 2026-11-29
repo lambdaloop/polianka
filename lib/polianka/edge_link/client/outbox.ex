@@ -16,6 +16,9 @@ defmodule Polianka.EdgeLink.Client.Outbox do
   defp norm_row({sid, topic, ev, delta?}),
     do: {if(is_binary(sid), do: sid, else: to_string(sid)), norm_topic(topic), ev, delta?}
 
+  @doc "True while the event `id` still waits in `unstored` (the store refused it)."
+  def held?(st, id), do: Enum.any?(st.unstored, fn {_, _, ev, _} -> is_map(ev) and ev["id"] == id end)
+
   def drain_unstored(%{unstored: []} = st), do: st
 
   def drain_unstored(%{unstored: rows} = st) do
