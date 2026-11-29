@@ -146,7 +146,7 @@ defmodule PoliankaWeb.TableController do
   defp meta(store, sha) do
     # the index row holds the original size: a blob over the cap is refused without reading it
     case EventStore.Reader.q(store, "SELECT mime, bytes FROM blobs WHERE sha256 = ?1", [sha], 5_000) do
-      {:ok, [[m, n]]} -> {if(is_binary(m), do: m), nil, if(is_integer(n), do: n)}
+      {:ok, [[m, n]]} -> {if(is_binary(m), do: m), PoliankaWeb.Uploads.name(sha), if(is_integer(n), do: n)}
       _ -> {nil, nil, nil}
     end
   rescue

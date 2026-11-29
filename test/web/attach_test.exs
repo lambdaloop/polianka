@@ -74,6 +74,23 @@ defmodule PoliankaWeb.AttachTest do
     assert Path.wildcard(Path.join([dir, ".incoming", "#{h}.*"])) == []
   end
 
+  test "B142: a CSV uploaded with a generic mime is still read as a table through its file name" do
+    data = "a,b\n1,2\n3,4\n#{System.unique_integer()}\n"
+    h = sha(data)
+    mime = "application/octet-stream"
+    assert post(%{"sha256" => h, "bytes" => byte_size(data), "mime" => mime, "name" => "data.csv"}).status == 200
+    assert patch(h, 0, data).status == 200
+
+    assert {:ok, %{columns: [%{"name" => "a"}, %{"name" => "b"}], name: "data.csv"}} =
+             PoliankaWeb.TableController.load(h)
+
+    other = "a,b\n9,9\n#{System.unique_integer()}\n"
+    h2 = sha(other)
+    assert post(%{"sha256" => h2, "bytes" => byte_size(other), "mime" => mime, "name" => "notes.bin"}).status == 200
+    assert patch(h2, 0, other).status == 200
+    assert PoliankaWeb.TableController.load(h2) == :error
+  end
+
   test "bad args, too large, hash mismatch" do
     assert post(%{"sha256" => "nope", "bytes" => 3}).status == 400
     assert post(%{"sha256" => String.duplicate("a", 64), "bytes" => 0}).status == 400
