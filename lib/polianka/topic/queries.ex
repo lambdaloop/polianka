@@ -19,6 +19,7 @@ defmodule Polianka.Topic.Queries do
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}
 
+  # `scope` project/all are accepted for the hub client but a topic server only holds its own topic's items
   defp inbox(args, st) do
     state = args["state"] || "open"
 
@@ -79,13 +80,17 @@ defmodule Polianka.Topic.Queries do
       |> Enum.filter(&((&1["event_rowid"] || 0) > since))
       |> Enum.sort_by(&(&1["event_rowid"] || 0))
 
+    # a page of at most `limit` (default and cap @max_limit): the cursor is the last row returned, so the client
+    # continues from it while `more` is true
+    {page, rest} = Enum.split(lines, limit(args, @max_limit))
+
     cursor =
-      case List.last(lines) do
+      case List.last(page) do
         nil -> since
         l -> l["event_rowid"]
       end
 
-    {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
+    {:ok, %{"entries" => page, "cursor" => Integer.to_string(cursor), "more" => rest != []}}
   end
 
   # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list), `ids` (command or
