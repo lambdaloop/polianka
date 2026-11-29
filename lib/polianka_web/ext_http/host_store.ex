@@ -289,18 +289,42 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     do:
       q("UPDATE pairings SET state = 'expired' WHERE state IN ('pending','approved') AND expires_at < ?1", [now_iso()])
 
-  @rl {__MODULE__, :starts}
-  def reset_rate_limits, do: :persistent_term.put(@rl, %{})
+  # Pairing starts per client key in a public duplicate_bag ETS table ({key, t}), owned by a supervised
+  # Agent under Polianka.Aux that is started on first use (a fixed child id: racing first callers make one
+  # owner). An unauthenticated request must not rewrite a global :persistent_term.
+  @rl :polianka_pair_starts
+  @rl_prune_over 1_000
+
+  def reset_rate_limits, do: :ets.delete_all_objects(rl_table())
+
+  defp rl_table do
+    if :ets.whereis(@rl) == :undefined do
+      spec = %{
+        id: __MODULE__.RateTable,
+        start:
+          {Agent, :start_link,
+           [fn -> :ets.new(@rl, [:named_table, :public, :duplicate_bag, write_concurrency: true]) end]}
+      }
+
+      Supervisor.start_child(Polianka.Aux, spec)
+    end
+
+    @rl
+  end
 
   defp rate_ok(key) do
     t = System.monotonic_time(:millisecond)
-    m = :persistent_term.get(@rl, %{})
-    recent = Enum.filter(Map.get(m, key, []), &(t - &1 <= 60_000))
+    tab = rl_table()
+
+    if :ets.info(tab, :size) > @rl_prune_over,
+      do: :ets.select_delete(tab, [{{:_, :"$1"}, [{:<, :"$1", t - 60_000}], [true]}])
+
+    recent = for {_, at} <- :ets.lookup(tab, key), t - at <= 60_000, do: at
 
     if length(recent) >= @start_per_min do
       false
     else
-      :persistent_term.put(@rl, Map.put(m, key, [t | recent]))
+      :ets.insert(tab, {key, t})
       true
     end
   end

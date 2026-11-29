@@ -43,6 +43,13 @@ defmodule PoliankaWeb.PairTest do
 
   defp poll(s), do: ext("/api/pair/poll", %{"pair_id" => s["pair_id"], "poll_secret" => s["poll_secret"]})
 
+  test "pairing starts are counted in ETS, not in a :persistent_term rewritten per request" do
+    before = :persistent_term.get({HostStore, :starts}, :none)
+    start()
+    assert :persistent_term.get({HostStore, :starts}, :none) == before
+    assert :ets.info(:polianka_pair_starts, :size) >= 1
+  end
+
   test "approve_url points at the /pair/<code> page" do
     s = start()
     assert s["approve_url"] =~ ~r{/pair/#{s["code"]}$}
