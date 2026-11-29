@@ -48,14 +48,14 @@ defmodule Polianka.Watches.HubTest do
 
   test "a check command that cannot run (exit 127) does not count toward the guard" do
     hub = start(%{run: by_cmd(%{"bad" => r("FAILED: command not found", 127)})})
-    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad", fail_when: %{exit_code: 2}}))
     assert %{"default" => %{"state" => state}} = Watches.guards(hub)
     refute state == "tripped"
   end
 
   test "hub crash keeps armed watches and tripped guards" do
-    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING"), "bad" => r("FAILED")})})
-    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING"), "bad" => r("FAILED", 2)})})
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad", fail_when: %{exit_code: 2}}))
     {:ok, _, _} = reg(hub, spec("live"))
     assert %{"default" => %{"state" => "tripped"}} = Watches.guards(hub)
     old = Process.whereis(hub)
@@ -74,16 +74,16 @@ defmodule Polianka.Watches.HubTest do
 
     hub =
       start(%{
-        run: by_cmd(%{"bad" => r("FAILED")}),
+        run: by_cmd(%{"bad" => r("FAILED", 2)}),
         hard_stop: fn g, text -> send(me, {:hard_stop, g, text}) end,
         guard_config: fn _ -> %{"submit_regex" => "^sbatch"} end
       })
 
-    for i <- 1..9, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    for i <- 1..9, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad", fail_when: %{exit_code: 2}}))
     assert_receive {:hard_stop, "default", text}
     assert text =~ "hard-stopped"
     assert_receive {:emit, "watch.guard", _, %{"kind" => "hard", "why" => %{"fail_log" => [_ | _]}}, _}
-    assert {:error, "Blocked" <> _} = reg(hub, spec("f10", %{check: "bad"}))
+    assert {:error, "Blocked" <> _} = reg(hub, spec("f10", %{check: "bad", fail_when: %{exit_code: 2}}))
     assert %{block: true, hard: true} = Watches.submit_verdict(hub, "sbatch x", "n1")
     assert %{block: true, hard: true} = Watches.submit_verdict(hub, "sbatch x", "n1")
     # a hard trip clears only by the manager
@@ -95,9 +95,9 @@ defmodule Polianka.Watches.HubTest do
 
   test "advisory submit verdict blocks once per node; invalid regex never matches" do
     cfgs = %{"default" => %{"submit_regex" => "^sbatch"}, "odd" => %{"submit_regex" => "("}}
-    hub = start(%{run: by_cmd(%{"bad" => r("FAILED")}), guard_config: &cfgs[&1]})
-    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
-    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("o#{i}", %{check: "bad", guard: "odd"}))
+    hub = start(%{run: by_cmd(%{"bad" => r("FAILED", 2)}), guard_config: &cfgs[&1]})
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad", fail_when: %{exit_code: 2}}))
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("o#{i}", %{check: "bad", fail_when: %{exit_code: 2}, guard: "odd"}))
     assert %{block: true, hard: false, reason: reason} = Watches.submit_verdict(hub, "sbatch run.sh", "n1")
     assert reason =~ "Advisory"
     assert %{block: false} = Watches.submit_verdict(hub, "sbatch run.sh", "n1")

@@ -238,7 +238,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       dst = Path.join(path, "_build")
       File.mkdir_p!(dst)
       Raw.write!(:marker, Path.join(dst, ".polianka-seeding"), src)
-      Task.start(fn -> do_seed(src, dst) end)
+      Task.start(fn -> do_seed(src, dst, repo) end)
       true
     else
       false
@@ -246,7 +246,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   end
 
   @doc false
-  def do_seed(src, dst) do
+  def do_seed(src, dst, repo) do
     t0 = System.monotonic_time(:millisecond)
 
     jobs =
@@ -265,6 +265,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
           stderr_to_stdout: true,
           env: Polianka.SafeEnv.env()
         )
+
+        relink_repo_links(src, dst, repo, Path.join([dst, env, "lib", lib]), Path.dirname(dst))
       end,
       max_concurrency: 16,
       timeout: :infinity
@@ -282,6 +284,50 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
       0
   end
+
+  @doc false
+  # A copied link that points into the repo (outside the build) breaks: a relative link such as
+  # `priv -> ../../../../priv` resolves inside the node-local build dir, not the checkout. Point it at
+  # the worktree's own file (absolute), so it resolves wherever `_build` lives. Links that stay inside
+  # the build keep their relative form.
+  def relink_repo_links(src_root, dst_root, repo, dst_lib, wt) do
+    each_link(dst_lib, fn link ->
+      origin = Path.join(src_root, Path.relative_to(link, dst_root))
+
+      with {:ok, target} <- File.read_link(link),
+           :relative <- Path.type(target),
+           intended = Path.expand(target, Path.dirname(origin)),
+           false <- inside?(intended, src_root),
+           true <- inside?(intended, repo) do
+        File.rm(link)
+        File.ln_s(Path.join(wt, Path.relative_to(intended, repo)), link)
+      else
+        _ -> :ok
+      end
+    end)
+  end
+
+  defp each_link(dir, fun) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        for name <- names do
+          path = Path.join(dir, name)
+
+          case File.lstat(path) do
+            {:ok, %{type: :symlink}} -> fun.(path)
+            {:ok, %{type: :directory}} -> each_link(path, fun)
+            _ -> :ok
+          end
+        end
+
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp inside?(path, root), do: String.starts_with?(path, Path.expand(root) <> "/")
 
   @doc "A fresh worktree has no dependencies: link them (and the repo's `env_links` config) from the checkout and exclude the links."
   def link_deps(repo, path) do

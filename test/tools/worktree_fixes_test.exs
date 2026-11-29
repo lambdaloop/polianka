@@ -1,6 +1,9 @@
 defmodule Polianka.Tools.WorktreeFixesTest do
   use ExUnit.Case, async: false
 
+  # git create and commit on NFS under 8-BEAM load took over the 60 s ExUnit default
+  @moduletag timeout: 180_000
+
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
   alias Polianka.Jcode.Daemon
@@ -105,6 +108,43 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     refute File.exists?(Path.join(b, "prod"))
     # a private copy, not a link back to the checkout
     refute match?({:ok, _}, File.read_link(Path.join(b, "test/lib/jason")))
+  end
+
+  test "a seeded _build keeps a link into the repo working from the worktree", %{ctx: ctx, repo: repo, base: base} do
+    System.put_env("PE_BUILD_LOCAL", Path.join(base, "nvme/elixir"))
+    on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
+    File.write!(Path.join(repo, ".gitignore"), "_build\n")
+    File.write!(Path.join(repo, "mix.exs"), "")
+    File.mkdir_p!(Path.join(repo, "priv/static"))
+    File.write!(Path.join(repo, "priv/static/x.txt"), "x")
+    {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
+    {_, 0} = System.cmd("git", ~w(commit -q -m priv), cd: repo)
+    # the checkout's build links its priv back to the repo, as mix does
+    File.mkdir_p!(Path.join(repo, "_build/test/lib/polianka/ebin"))
+    File.write!(Path.join(repo, "_build/test/lib/polianka/ebin/x.beam"), "b")
+    File.ln_s!("../../../../priv", Path.join(repo, "_build/test/lib/polianka/priv"))
+
+    {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "p1"})
+    assert t =~ ".polianka-seeding"
+    wt = Path.join([repo, "dev", "worktrees", "p1"])
+    b = Path.join(wt, "_build")
+    Polianka.TestWait.until(fn -> File.exists?(Path.join(b, ".polianka-seeded")) end)
+
+    # the seeded copy points at the worktree's own priv (absolute), so the static files resolve
+    assert File.read_link(Path.join(b, "test/lib/polianka/priv")) == {:ok, Path.join(wt, "priv")}
+    assert File.read!(Path.join(b, "test/lib/polianka/priv/static/x.txt")) == "x"
+  end
+
+  test "a worktree create replies with the tree on disk, not \"still running\", when the reply budget is short", %{
+    ctx: ctx
+  } do
+    ctx = Map.put(ctx, :budget_ms, 1)
+
+    {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "b1"})
+
+    refute t =~ "still running"
+    assert [_, path] = Regex.run(~r/created at (\S+) \(repo /, t)
+    assert File.dir?(path)
   end
 
   test "no _build source: no seeding", %{repo: repo, base: base} do
