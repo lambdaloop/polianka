@@ -1406,6 +1406,16 @@ defmodule Polianka.Edge.RuntimeTest do
     assert text =~ "in time"
   end
 
+  test "B188: the node tick sees autonomy changed after its first tick", c do
+    {_, rt} = start(c)
+    inst = Router.inst(rt)
+    Runtime.tick(rt)
+    refute Map.has_key?(:sys.get_state(Polianka.Edge.Node.Tick.name(inst)).st.autonomy["topics"] || %{}, "t188")
+    Polianka.Edge.Node.Env.put_autonomy(inst, "t188", %{"level" => "full"})
+    Runtime.tick(rt)
+    assert %{"t188" => "full"} = :sys.get_state(Polianka.Edge.Node.Tick.name(inst)).st.autonomy["topics"]
+  end
+
   test "B185: the default cwd of a watch is not the home folder when the edge is busy" do
     me = self()
 
