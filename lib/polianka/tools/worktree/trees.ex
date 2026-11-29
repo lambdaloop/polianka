@@ -620,23 +620,14 @@ defmodule Polianka.Tools.Worktree.Trees do
     end
   end
 
-  defp wait_again(lock, token, left) do
-    if left <= 0 do
-      :busy
-    else
-      Process.sleep(250)
-      wait_lock(lock, token, left - 250)
-    end
-  end
-
   # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
   defp wait_lock(lock, token, left) do
     cond do
       take_lock(lock, token) ->
         :ok
 
-      lock_stale?(lock) ->
-        if take_over_stale(lock, token), do: :ok, else: wait_again(lock, token, left)
+      lock_stale?(lock) and take_over_stale(lock, token) ->
+        :ok
 
       left <= 0 ->
         :busy
