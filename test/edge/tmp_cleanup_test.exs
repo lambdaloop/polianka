@@ -48,6 +48,31 @@ defmodule Polianka.Edge.TmpCleanupTest do
     assert {:skip, :run_too_shallow} = TmpCleanup.clean("/tmp")
   end
 
+  test "B184: a session that started on the run after the check keeps its tmp", %{root: root} do
+    run = Path.join(root, "run")
+    File.mkdir_p!(Path.join(run, "tmp"))
+    done = [%{"id" => "w1", "status" => "completed", "run" => run}]
+    live = [%{"id" => "m2", "status" => "live", "run" => run} | done]
+    me = self()
+
+    # the new manager appears before the task starts
+    assert :busy = TmpCleanup.reap_and_clean(run, "t", "/d", fn -> live end, fn _ -> send(me, :reaped) end)
+    refute_received :reaped
+    assert File.dir?(Path.join(run, "tmp"))
+
+    # the new manager appears while the daemon is being reaped
+    {:ok, agent} = Agent.start_link(fn -> done end)
+
+    assert :busy =
+             TmpCleanup.reap_and_clean(run, "t", "/d", fn -> Agent.get(agent, & &1) end, fn _ ->
+               Agent.update(agent, fn _ -> live end)
+             end)
+
+    assert File.dir?(Path.join(run, "tmp"))
+    assert [_] = TmpCleanup.reap_and_clean(run, "t", "/d", fn -> done end, fn _ -> :ok end)
+    refute File.exists?(Path.join(run, "tmp"))
+  end
+
   test "a shared run is idle only when every session on it finished" do
     ss = [
       %{"id" => "m", "status" => "live", "run" => "/r/a"},

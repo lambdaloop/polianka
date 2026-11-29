@@ -110,11 +110,8 @@ defmodule Polianka.Edge.Runtime.Ops do
     if st.o[:tmp_cleanup] != false and
          TmpCleanup.run_idle?(Launch.with_runs(st), run, Launch.default_run(st)) do
       reap = st.o[:reap] || (&H.reap/1)
-
-      background(fn ->
-        reap.(run)
-        TmpCleanup.clean_all([run], cause)
-      end)
+      default = Launch.default_run(st)
+      background(fn -> TmpCleanup.reap_and_clean(run, cause, default, fn -> Launch.with_runs(st) end, reap) end)
     end
   end
 
