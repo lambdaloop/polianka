@@ -197,20 +197,7 @@ defmodule Polianka.ExportView do
   def files(topic, sessions, ledger, results, reports, blocks) do
     names = Map.new(sessions, &{&1["id"], &1["name"] || &1["id"]})
     title = topic["title"] || topic["name"] || topic["id"]
-    blocks_by = Enum.group_by(blocks, & &1["session"])
-
-    shared =
-      reports
-      |> Enum.filter(&is_binary(&1["session"]))
-      |> Enum.frequencies_by(&slug(names[&1["session"]] || &1["session"]))
-
-    report_files =
-      for r <- reports, is_binary(r["session"]) do
-        n = names[r["session"]] || r["session"]
-        # two sessions with the same name must not overwrite each other's report
-        file = if shared[slug(n)] > 1, do: "#{slug(n)}-#{slug(r["session"])}", else: slug(n)
-        {"reports/#{file}.md", report_md(r, n, Enum.sort_by(blocks_by[r["session"]] || [], &(&1["pos"] || 0)))}
-      end
+    report_files = report_files(reports, names, blocks)
 
     [
       {"README.md",
@@ -221,6 +208,21 @@ defmodule Polianka.ExportView do
       {"results.md", results_md(title, results, names)}
       | report_files
     ]
+  end
+
+  defp report_files(reports, names, blocks) do
+    blocks_by = Enum.group_by(blocks, & &1["session"])
+    reports = Enum.filter(reports, &is_binary(&1["session"]))
+    name = fn r -> names[r["session"]] || r["session"] end
+    shared = Enum.frequencies_by(reports, &slug(name.(&1)))
+
+    for r <- reports do
+      n = name.(r)
+      # two sessions with the same name must not overwrite each other's report
+      file = if shared[slug(n)] > 1, do: "#{slug(n)}-#{slug(r["session"])}", else: slug(n)
+      mine = Enum.sort_by(blocks_by[r["session"]] || [], &(&1["pos"] || 0))
+      {"reports/#{file}.md", report_md(r, n, mine)}
+    end
   end
 
   defp ledger_md(title, entries) do
