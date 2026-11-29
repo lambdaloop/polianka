@@ -13,6 +13,31 @@ defmodule Polianka.Root.Server.Calls do
   alias Polianka.Wake.Items
   alias Polianka.Root.Server.{Outbox, Recovery, Sweeps}
 
+  # Per-session turn records and re-surfaced proposal keys live in the persisted server state:
+  # both are bounded so a long-running root does not grow them without limit
+  @max_runs 500
+  @surfaced_ttl_ms 30 * 86_400_000
+
+  @doc false
+  def prune_runs(runs, cap \\ @max_runs) when is_map(runs) do
+    if map_size(runs) <= cap do
+      runs
+    else
+      keep = runs |> Enum.sort_by(fn {_sid, {at, _}} -> at end, :desc) |> Enum.take(cap)
+      Map.new(keep)
+    end
+  end
+
+  @doc false
+  def prune_surfaced(seen, now_ms, ttl \\ @surfaced_ttl_ms) when is_map(seen) do
+    Map.reject(seen, fn {_key, at} ->
+      case Polianka.Root.Text.parse_iso_ms(at) do
+        ms when is_integer(ms) -> now_ms - ms > ttl
+        _ -> false
+      end
+    end)
+  end
+
   def handle({:enqueue, it}, _from, st), do: on_enqueue(it, st)
   def handle({:turn_ended, sid, t}, _from, st), do: on_turn_ended(sid, t, st)
   def handle({:turn_started, sid}, _from, st), do: {:reply, :ok, turn_started(sid, st)}
@@ -44,7 +69,7 @@ defmodule Polianka.Root.Server.Calls do
 
   def turn_started(sid, st) do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
-    st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
+    st = Map.put(st, :runs, prune_runs(Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false})))
     st = if sid == st.root_sid, do: Outbox.release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
 
     st =
@@ -105,7 +130,7 @@ defmodule Polianka.Root.Server.Calls do
 
   # a stuck proposal the sweep task found: queued for the manager once per key
   def on_surfaced(key, line, st) do
-    seen = (st.obl || %{})["surfaced"] || %{}
+    seen = prune_surfaced((st.obl || %{})["surfaced"] || %{}, now(st))
 
     if Map.has_key?(seen, key) do
       {:reply, false, st}
