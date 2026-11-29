@@ -88,9 +88,8 @@ defmodule Polianka.Projection.Inbox do
   defp to_int(n) when is_integer(n), do: n
   defp to_int(n) when is_float(n), do: trunc(n)
   defp to_int(s) when is_binary(s), do: Reports.to_i(s)
-  defp to_int(_), do: 0
   defp to_int(true), do: 1
-  defp to_int(false), do: 0
+  defp to_int(_), do: 0
 
   def floor_for_turn_error(st, node) do
     s = session_status(st, node)
