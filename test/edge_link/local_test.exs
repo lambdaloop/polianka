@@ -109,6 +109,24 @@ defmodule Polianka.EdgeLinkLocalTest do
     refute_receive :ran_again, 300
   end
 
+  test "a late reopen message for an unknown or finished command changes nothing", %{name: name} do
+    me = self()
+
+    pid =
+      start_local(name, fn _ ->
+        send(me, :ran)
+        %{}
+      end)
+
+    until(fn -> match?({:ok, _}, cmd(name, "c9")) end)
+    assert_receive :ran, 2_000
+    until(fn -> match?(%{"status" => "applied"}, Core.command_status("c9", name)) end)
+    send(pid, {:reopen, "c9"})
+    send(pid, {:reopen, "nobody"})
+    refute_receive :ran, 300
+    assert Process.alive?(pid)
+  end
+
   test "commands of one node run in order, other nodes side by side", %{name: name} do
     me = self()
 

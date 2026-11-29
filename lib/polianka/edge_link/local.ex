@@ -118,6 +118,13 @@ defmodule Polianka.EdgeLink.Local do
     end
   end
 
+  def handle_info({:reopen, id}, st) do
+    case st.cmds do
+      %{^id => %{"status" => "pending"} = c} when not is_map_key(st.run, id) -> {:noreply, reopen(st, c)}
+      _ -> {:noreply, st}
+    end
+  end
+
   # a worker killed before it reported
   def handle_info({:DOWN, _ref, :process, pid, reason}, st) when reason != :normal do
     case Enum.find(st.run, fn {_, {p, _}} -> p == pid end) do
@@ -169,7 +176,10 @@ defmodule Polianka.EdgeLink.Local do
         st
     end
   catch
-    :exit, _ -> st
+    :exit, _ ->
+      # the store did not answer (boot): ask again instead of leaving the command pending for good
+      Process.send_after(self(), {:reopen, id}, 1_000)
+      st
   end
 
   defp accept(st, %{"id" => id} = c) do
