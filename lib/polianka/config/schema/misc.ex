@@ -46,6 +46,8 @@ defmodule Polianka.Config.Schema.Misc do
      "with local_edge on, still accept /ws/edge connections from remote edges"},
     {:sandbox_deny_tcp, :any, nil, :misc, [:global, :user],
      "TCP ports denied inside the sandbox; [] disables the default hub ports"},
+    {:sandbox_extra_rw, :any, nil, :paths, [:global, :user],
+     "extra absolute paths every sandboxed session may write, as a list (e.g. ~/.cargo, ~/.cache/uv)"},
     {:test_session_max_age, :any, nil, :misc, [:test], "test seam: maximum age of a session before it is retired"},
     {:test_unread_baseline, :any, nil, :misc, [:test], "test seam: fixed unread baseline timestamp"},
     {:user_jcode_home, :any, nil, :misc, [:global, :user],

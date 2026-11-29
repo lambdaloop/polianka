@@ -315,7 +315,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   defp access_card(assigns) do
     ~H"""
     <section class="card access-sec" id="access"><h2>Access for this topic</h2>
-      <p class="small muted">Everything allowed here, for every session of the topic, until you revoke it. Sessions launch inside these bounds and never ask for them again.</p>
+      <p class="small muted">Everything allowed here, until you revoke it. The topic manager approves session requests inside it without asking you; sessions do not get it automatically.</p>
       <ul id="access-list">
         <li :for={r <- @access_rows} class="small access-row" id={"access-" <> to_string(r.kind) <> "-" <> Integer.to_string(:erlang.phash2(r.revoke || r.what))}>
           <span class="chip">{r.class}</span> <code>{r.what}</code>

@@ -9,8 +9,9 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   Per-session tool *state* homes, in the session's private tmp (`<run>/tmp`, the sandbox's
   /tmp, also bound at its own path): MIX_HOME, HEX_HOME, REBAR_CACHE_DIR, npm_config_cache.
   Never inside a worktree (nothing to commit by accident) and never the shared ones (a
-  sandboxed session cannot write them). Package caches that are shared on purpose (cargo,
-  pip, pixi) are not here. `seed_tool_homes/2` fills them before launch.
+  sandboxed session cannot write them). Package caches that are shared (cargo, pip, pixi)
+  are not here and are read-only in a sandbox: list the ones a node needs writable in the
+  config key `sandbox_extra_rw`. `seed_tool_homes/2` fills the homes before launch.
   """
   def tool_home_env(run) do
     t = Path.join(run, "tmp")
