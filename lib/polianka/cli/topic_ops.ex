@@ -20,7 +20,15 @@ defmodule Polianka.CLI.TopicOps do
   def handles?(_), do: false
 
   @doc "Run one command. `{:print, text}` or `{:error, text}`."
-  def run(args), do: args |> call(Polianka.Config.get(:test_web_actions)) |> reply()
+  def run(args, cwd \\ nil), do: args |> absolute(cwd) |> call(Polianka.Config.get(:test_web_actions)) |> reply()
+
+  # a folder typed relative to where the command was typed: the node that runs it has a different working directory
+  defp absolute(["move", tid, to, hash], cwd) when is_binary(cwd), do: ["move", tid, Path.expand(to, cwd), hash]
+
+  defp absolute(["preview", "move", tid, to], cwd) when is_binary(cwd),
+    do: ["preview", "move", tid, Path.expand(to, cwd)]
+
+  defp absolute(args, _cwd), do: args
 
   defp call(["preview", "merge", into, from], m), do: m.topic_merge_preview(into, from)
   defp call(["preview", "move", tid, to], m), do: m.topic_move_preview(tid, to)

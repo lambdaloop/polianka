@@ -81,7 +81,7 @@ defmodule Polianka.CLI do
   # rename, merge, move a topic's folder, archive: explicit topic ids, dry run first (CLI.TopicOps)
   def run(["topic" | rest] = argv, api, cwd, env) do
     if TopicOps.handles?(rest),
-      do: TopicOps.run(rest),
+      do: TopicOps.run(rest, cwd),
       else: dispatch(argv, api || Polianka.Config.get(:test_cli_sessions), cwd, env)
   end
 
