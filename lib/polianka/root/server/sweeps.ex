@@ -228,29 +228,56 @@ defmodule Polianka.Root.Server.Sweeps do
 
   def late_sweep(st), do: run_late(st, %{})
 
+  @late_task_ms 120_000
+
   def run_late(st, presence) do
     case st.o[:proposals] do
-      %{read: r, emit: e} ->
-        forced = match?(%{"state" => "away"}, presence["forced"])
-        n = now(st)
-        me = self()
-        # ids handed to a conversion task: a sweep before its events are readable must not convert twice
-        done = Map.get(st, :late_done) || MapSet.new()
-
-        run_task(fn ->
-          asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
-          plan = Polianka.Root.LateConversion.plan(asks, forced: forced, now: n)
-          # marked before the events are written: a sweep that runs meanwhile must not convert them again
-          send(me, {:late_done, for({"ask.answered", _, pl} <- plan.events, do: pl["ask"])})
-          for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
-          for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
-        end)
-
-        st
-
-      _ ->
-        st
+      %{read: r, emit: e} -> if(late_running?(), do: st, else: start_late(st, r, e, presence))
+      _ -> st
     end
+  end
+
+  # one conversion task at a time: two tasks that read the asks before either marked its ids converted them twice
+  # (a task that never reports back is given up on after @late_task_ms)
+  defp late_running? do
+    case Process.get(:late_running) do
+      nil -> false
+      until -> System.monotonic_time(:millisecond) < until
+    end
+  end
+
+  defp start_late(st, r, e, presence) do
+    forced = match?(%{"state" => "away"}, presence["forced"])
+    n = now(st)
+    me = self()
+    # ids handed to a conversion task: a sweep before its events are readable must not convert twice
+    done = Map.get(st, :late_done) || MapSet.new()
+    Process.put(:late_running, System.monotonic_time(:millisecond) + @late_task_ms)
+
+    run_task(fn ->
+      try do
+        asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
+        plan = Polianka.Root.LateConversion.plan(asks, forced: forced, now: n)
+        ids = for {"ask.answered", _, pl} <- plan.events, do: pl["ask"]
+        # marked before the events are written: a sweep that runs meanwhile must not convert them again
+        send(me, {:late_done, ids})
+        emit_late(plan.events, e, me, ids)
+        for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
+      after
+        send(me, :late_finished)
+      end
+    end)
+
+    st
+  end
+
+  # a failed write gives the ids back, so the next sweep converts those asks again
+  defp emit_late(events, e, me, ids) do
+    for {t, node, pl} <- events, do: cb(e, [t, node, pl])
+  catch
+    k, err ->
+      send(me, {:late_undo, ids})
+      :erlang.raise(k, err, __STACKTRACE__)
   end
 
   def sweep(st) do
