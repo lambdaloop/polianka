@@ -18,6 +18,7 @@ defmodule Polianka.Application do
   are detached (setsid, KillMode=process) and outlive it.
   """
   use Application
+  require Logger
 
   # one_for_one branch: a crash of the index or the task supervisor restarts only itself
   defp aux_spec do
@@ -51,6 +52,20 @@ defmodule Polianka.Application do
     if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
   end
 
+  @doc """
+  Read the layered config files before anything reads a key (roles, data dir, ...). The Loader child only
+  starts later, so without this the boot-time reads would see the defaults and ignore the files.
+  """
+  def boot_config do
+    case Polianka.Config.reload() do
+      :ok -> :ok
+      {:error, errors} -> Logger.warning("config files rejected at boot: " <> inspect(errors))
+    end
+  end
+
+  # an edge-only node has no core tree (where the Loader lives): it still reloads the files on change
+  defp config_loader(roles), do: if("core" in roles, do: [], else: [Polianka.Config.Loader])
+
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()
@@ -59,6 +74,7 @@ defmodule Polianka.Application do
     PoliankaWeb.Read.init_cache()
     # read the login shell's PATH off the launch path, once
     Task.start(fn -> Polianka.Actions.Runner.child_path() end)
+    boot_config()
     roles = Polianka.Config.get(:roles)
 
     children =
@@ -68,7 +84,7 @@ defmodule Polianka.Application do
         {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
         Polianka.Jcode.LaunchGate,
         roles_spec(roles)
-      ] ++ pollers(roles) ++ presence(roles)
+      ] ++ config_loader(roles) ++ pollers(roles) ++ presence(roles)
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.
     Supervisor.start_link(children,
