@@ -6,7 +6,11 @@ defmodule Polianka.Test.FakeHarnessPeer do
   """
 
   def start(mode, test_pid, opts \\ []) do
-    {:ok, seen} = Agent.start(fn -> %{inject: Keyword.get(opts, :inject, true), ids: MapSet.new()} end)
+    {:ok, seen} =
+      Agent.start(fn ->
+        %{inject: Keyword.get(opts, :inject, true), ids: MapSet.new(), big_early: Keyword.get(opts, :big_early, false)}
+      end)
+
     start_seen(mode, test_pid, seen)
   end
 
@@ -61,6 +65,7 @@ defmodule Polianka.Test.FakeHarnessPeer do
         f = JSON.decode!(line)
         {m, seen} = mode
         send(t, {:peer_got, m, f})
+        big_early(s, seen, f)
         reply(s, m, f)
         deliver(s, m, seen, f)
         serve_lines(s, mode, t, rest)
@@ -83,6 +88,16 @@ defmodule Polianka.Test.FakeHarnessPeer do
   end
 
   defp deliver(_, _, _, _), do: :ok
+
+  # `big_early: true`: an event over 16 MiB (replayed history) arrives before the hello reply
+  defp big_early(s, seen, %{"req" => "hello"}) do
+    if Agent.get(seen, & &1.big_early) do
+      pad = String.duplicate("x", 17 * 1024 * 1024)
+      :gen_tcp.send(s, ~s({"ev":"history","blob":"#{pad}"}) <> "\n")
+    end
+  end
+
+  defp big_early(_, _, _), do: :ok
 
   defp send_frame(s, m), do: :gen_tcp.send(s, JSON.encode!(m) <> "\n")
 

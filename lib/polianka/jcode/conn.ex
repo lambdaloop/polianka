@@ -267,16 +267,38 @@ defmodule Polianka.Jcode.Conn do
         end
 
       :more when byte_size(w.buf) > @max_line ->
-        {:error, :line_too_long}
+        oversized_line(w, id)
 
       :more ->
         case :gen_tcp.recv(w.sock, 0, left(w.deadline)) do
-          {:ok, data} -> recv_reply(%{w | buf: w.buf <> data}, id)
+          {:ok, data} -> recv_reply(append_unless_skipping(w, data), id)
           {:error, :timeout} -> {:error, :handshake_timeout}
           {:error, e} -> {:error, {:recv, e}}
         end
     end
   end
+
+  # an oversized event streamed before the reply (replayed history) is dropped like the post-handshake path does:
+  # failing made the session reconnect, get the same frame again and fail again; only the reply itself is fatal
+  defp oversized_line(w, id) do
+    head = binary_part(w.buf, 0, min(byte_size(w.buf), 512))
+
+    if String.contains?(head, ~s("reply_to":#{id})) do
+      {:error, :line_too_long}
+    else
+      Logger.error("jcode conn: handshake frame over #{@max_line} bytes dropped (#{inspect(head)})")
+      recv_reply(w |> Map.put(:skipping, true) |> Map.put(:buf, ""), id)
+    end
+  end
+
+  defp append_unless_skipping(%{skipping: true} = w, data) do
+    case :binary.split(data, "\n") do
+      [_] -> w
+      [_, rest] -> w |> Map.put(:skipping, false) |> Map.put(:buf, w.buf <> rest)
+    end
+  end
+
+  defp append_unless_skipping(w, data), do: %{w | buf: w.buf <> data}
 
   # ------------------------------------------------------------ process
 
