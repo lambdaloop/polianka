@@ -19,10 +19,8 @@ defmodule Polianka.PjcodePickTest do
         :skip
 
       py ->
-        py
-        |> System.cmd(["-c", @py, @script, hex], stderr_to_stdout: true, env: [{"RELEASE_COOKIE", nil}])
-        |> elem(0)
-        |> String.trim()
+        {out, 0} = System.cmd(py, ["-c", @py, @script, hex], stderr_to_stdout: true, env: [{"RELEASE_COOKIE", nil}])
+        String.trim(out)
     end
   end
 
