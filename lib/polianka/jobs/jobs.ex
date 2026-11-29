@@ -242,7 +242,8 @@ defmodule Polianka.Jobs do
     if MapSet.member?(sent, key) do
       sent
     else
-      st.emit.("subagent.message", st.node, Map.merge(m, %{"node" => st.node, "subagent" => hid}), nil)
+      payload = Map.merge(m, %{"node" => st.node, "subagent" => hid})
+      st.emit.("subagent.message", st.node, payload, nil)
       MapSet.put(sent, key)
     end
   end
