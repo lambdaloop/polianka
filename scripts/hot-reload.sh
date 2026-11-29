@@ -151,10 +151,15 @@ if [ -s "$OLD/.src-fingerprint" ] && [ "$(readlink -f "$ROOT/var/releases/curren
   exit 0
 fi
 
+# --check must leave the links exactly as they were: remember where both pointed
+CUR0=$(readlink "$ROOT/var/releases/current" 2>/dev/null || true); PREV0=$(readlink "$ROOT/var/releases/current.prev" 2>/dev/null || true)
 PE_DEPLOY_MODE=systemd scripts/deploy.sh "$PE_SHA" >/dev/null
 NEW=$(readlink -f "$ROOT/var/releases/current")
 log "built release:   $NEW"
-if [ $check = 1 ]; then ln -sfn "$OLD" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current"; fi  # --check leaves current alone
+if [ $check = 1 ]; then  # --check leaves current and current.prev alone
+  if [ -n "$CUR0" ]; then ln -sfn "$CUR0" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current"; fi
+  if [ -n "$PREV0" ]; then ln -sfn "$PREV0" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current.prev"; else rm -f "$ROOT/var/releases/current.prev"; fi
+fi
 
 restart_reasons=()
 # sys.config term with every list sorted: the compile-env list order varies between builds

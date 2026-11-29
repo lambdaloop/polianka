@@ -102,4 +102,27 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     assert File.read_link!(Path.join(root, "var/releases/current")) == Path.join(root, "var/releases/old")
     refute File.exists?(Path.join(root, "var/restart-result.json"))
   end
+
+  @tag :tmp_dir
+  test "check restores current and current.prev to where they pointed before", %{tmp_dir: tmp} do
+    root = fake_checkout(tmp, "[{a,[1,2]},{b,[x,y]}].\n", "beam2")
+    rels = Path.join(root, "var/releases")
+    other = Path.join(rels, "other")
+    File.cp_r!(Path.join(rels, "old"), other)
+    File.rm!(Path.join(rels, "current"))
+    File.ln_s!(other, Path.join(rels, "current"))
+    File.ln_s!(Path.join(rels, "new"), Path.join(rels, "current.prev"))
+
+    File.write!(Path.join(root, "scripts/deploy.sh"), """
+    #!/bin/sh
+    ln -sfn #{rels}/new #{rels}/current.tmp && mv -T #{rels}/current.tmp #{rels}/current
+    ln -sfn #{other} #{rels}/current.prev
+    """)
+
+    {out, code} = run_check(root, tmp)
+
+    assert code == 0, out
+    assert File.read_link!(Path.join(rels, "current")) == other
+    assert File.read_link!(Path.join(rels, "current.prev")) == Path.join(rels, "new")
+  end
 end
