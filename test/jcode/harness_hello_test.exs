@@ -36,6 +36,14 @@ defmodule Polianka.Jcode.HarnessHelloTest do
     assert info.granted == [] and info.branch == :legacy
   end
 
+  test "B216: an oversized event before the hello reply is dropped, the handshake still completes" do
+    peer = {path, _, _, _} = Peer.start(:v2, self(), big_early: true)
+    on_exit(fn -> Peer.stop(peer) end)
+    assert {:ok, sock, info} = Conn.handshake(socket: path, cwd: "/tmp", tools: %{})
+    :gen_tcp.close(sock)
+    assert info.branch == :v2
+  end
+
   test "granted ignores unknown caps and a missing field" do
     assert Hello.granted(%{"granted" => ["msg_ids", "bogus"]}) == ["msg_ids"]
     assert Hello.granted(%{}) == []
