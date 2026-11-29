@@ -45,7 +45,7 @@ defmodule Polianka.Worktrees.LandCheckScriptTest do
   end
 
   defp git!(dir, args) do
-    {out, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true)
+    {out, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true, env: Polianka.SafeEnv.env())
     out
   end
 end
