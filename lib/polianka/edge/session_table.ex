@@ -73,6 +73,12 @@ defmodule Polianka.Edge.SessionTable do
     end
   end
 
+  @doc """
+  Merge `attrs` into row `sid` inside the table process: the read and the write cannot interleave with another
+  writer (a boot task and the edge both updating one row used to lose one of the two updates). `{:ok, row}` or `:missing`.
+  """
+  def merge(pid, sid, attrs), do: GenServer.call(pid, {:merge, sid, attrs}, 5_000)
+
   @doc "Persist pending rows now."
   def flush(pid), do: GenServer.call(pid, :flush, 15_000)
 
@@ -122,10 +128,17 @@ defmodule Polianka.Edge.SessionTable do
   end
 
   @impl true
-  def handle_call({:put, %{"id" => sid} = row}, _from, st) do
-    new? = :ets.insert_new(st.tab, {sid, row})
-    unless new?, do: :ets.insert(st.tab, {sid, row})
-    {:reply, :ok, arm(%{st | dirty: MapSet.put(st.dirty, sid), index?: st.index? or new?})}
+  def handle_call({:put, %{"id" => sid} = row}, _from, st), do: {:reply, :ok, store_row(st, sid, row)}
+
+  def handle_call({:merge, sid, attrs}, _from, st) do
+    case :ets.lookup(st.tab, sid) do
+      [{_, row}] ->
+        row = Map.merge(row, attrs)
+        {:reply, {:ok, row}, store_row(st, sid, row)}
+
+      _ ->
+        {:reply, :missing, st}
+    end
   end
 
   def handle_call(:flush, _from, %{db: nil} = st), do: {:reply, :ok, st}
@@ -137,6 +150,12 @@ defmodule Polianka.Edge.SessionTable do
     if idle?(st),
       do: {:reply, :ok, st},
       else: {:noreply, %{st | waiters: [from | st.waiters]}}
+  end
+
+  defp store_row(st, sid, row) do
+    new? = :ets.insert_new(st.tab, {sid, row})
+    unless new?, do: :ets.insert(st.tab, {sid, row})
+    arm(%{st | dirty: MapSet.put(st.dirty, sid), index?: st.index? or new?})
   end
 
   @impl true

@@ -163,9 +163,14 @@ defmodule Polianka.Edge.Runtime.Ops do
 
   @doc false
   def update(st, sid, attrs) do
-    case row(st, sid) do
-      nil -> st
-      s -> put(st, Map.merge(s, attrs))
+    # merged inside the table process: a read here and a put later could lose a write made in between
+    case SessionTable.merge(st.stab_pid, sid, attrs) do
+      {:ok, _row} ->
+        Roots.reg_sid(sid)
+        mirror_base(st)
+
+      :missing ->
+        st
     end
   end
 end
