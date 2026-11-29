@@ -231,13 +231,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # a failed start leaves the row failed (not live) and the parked messages queued for the next start
   defp finish_resume(st, s, me, {:error, e}, _kick) do
     Logger.warning("edge runtime: resume #{s["id"]} failed: #{inspect(e, limit: 10)}")
-
-    Polianka.Edge.TopicEdge.notify(
-      st.inst,
-      s["topic"] || "",
-      me,
-      {:spawned, s["id"], %{"status" => "failed", "error" => inspect(e, limit: 10)}}
-    )
+    row = {:spawned, s["id"], %{"status" => "failed", "error" => inspect(e, limit: 10)}}
+    Polianka.Edge.TopicEdge.notify(st.inst, s["topic"] || "", me, row)
   end
 
   defp finish_resume(st, s, _me, _ok, kick) do

@@ -11,6 +11,7 @@ defmodule PoliankaWeb.ToolCardController do
   """
   use Phoenix.Controller, formats: [:html]
   import Plug.Conn
+  alias Phoenix.HTML.Safe
   alias PoliankaWeb.Components.StartCard
   alias PoliankaWeb.Read
   alias PoliankaWeb.SessionLive.Md
@@ -273,7 +274,7 @@ defmodule PoliankaWeb.ToolCardController do
   defp text(v), do: inspect(v, limit: 50)
 
   defp md(t),
-    do: t |> text() |> Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+    do: t |> text() |> Md.html() |> Safe.to_iodata() |> IO.iodata_to_binary()
 
   defp esc(v), do: v |> text() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end
