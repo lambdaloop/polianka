@@ -77,17 +77,36 @@ defmodule Polianka.Edge.Runtime.RootsExtra do
     name = "audit-" <> Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
     dest = Path.join([repo, "dev", "worktrees", name])
 
-    with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo) do
-      patch = is_binary(patch_rel) && Path.expand(patch_rel, repo)
-
-      if patch && File.regular?(patch) do
-        case Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000) do
-          {:ok, _} -> Polianka.Worktrees.commit(repo, info.path, "Move uncommitted changes out of the checkout")
-          e -> Logger.warning("edge runtime: audit move: git apply failed: #{inspect(e, limit: 5)}")
-        end
-      end
-
+    with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo),
+         {:ok, patch} <- patch_file(patch_rel, repo),
+         {:ok, _} <- Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000),
+         :ok <- commit_moved(repo, info.path) do
       {:ok, name}
+    else
+      {:error, e} = err ->
+        Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
+        err
+
+      e ->
+        Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
+        {:error, e}
+    end
+  end
+
+  defp patch_file(rel, repo) when is_binary(rel) do
+    path = Path.expand(rel, repo)
+    if File.regular?(path), do: {:ok, path}, else: {:error, :patch_missing}
+  end
+
+  defp patch_file(_, _), do: {:error, :patch_missing}
+
+  defp commit_moved(repo, path) do
+    with {:ok, h} <- Polianka.Worktrees.commit(repo, path, "Move uncommitted changes out of the checkout"),
+         {:error, _} = err <- Polianka.Worktrees.await(repo, h) do
+      err
+    else
+      {:error, _} = err -> err
+      _ -> :ok
     end
   end
 
