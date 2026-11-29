@@ -82,48 +82,33 @@ defmodule PoliankaWeb.Account do
 
   # ---------------------------------------------------------------- brute-force limit
 
-  # Failure times per key in a public ETS table (a persistent_term rewrite per failed login made every
-  # attempt a VM-wide GC scan). The owner is a small task under Polianka.Tasks.
+  # Failure times per key in a public duplicate_bag ETS table ({key, t}: parallel failed logins each add
+  # a row, none is lost). The table is owned by a supervised Agent under Polianka.Aux, started on first
+  # use with a fixed child id, so two racing first callers cannot create two owners.
   @rl :polianka_login_fails
   @prune_over 1_000
 
   def reset_limits, do: :ets.delete_all_objects(table())
 
   defp table do
-    if :ets.whereis(@rl) == :undefined do
-      me = self()
-
-      {:ok, pid} =
-        Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          try do
-            :ets.new(@rl, [:named_table, :public, :set, write_concurrency: true])
-          rescue
-            ArgumentError -> :ok
-          end
-
-          send(me, {@rl, :ready})
-          # owns the table for the life of the node
-          receive do
-            :stop -> :ok
-          end
-        end)
-
-      receive do
-        {@rl, :ready} -> :ok
-      after
-        1000 -> Process.exit(pid, :kill)
-      end
-    end
-
+    if :ets.whereis(@rl) == :undefined, do: ensure_table()
     @rl
   end
 
-  defp times(key) do
-    case :ets.lookup(table(), key) do
-      [{_, l}] -> l
-      [] -> []
-    end
+  defp ensure_table do
+    spec = %{
+      id: __MODULE__.LimitsTable,
+      start:
+        {Agent, :start_link,
+         [fn -> :ets.new(@rl, [:named_table, :public, :duplicate_bag, write_concurrency: true]) end]}
+    }
+
+    Supervisor.start_child(Polianka.Aux, spec)
+    :ok
   end
+
+  # failure times for `key`, newest first
+  defp times(key), do: table() |> :ets.lookup(key) |> Enum.map(&elem(&1, 1)) |> Enum.sort(:desc)
 
   # Keyed per {client ip, username} (any term works): behind `tailscale serve` many people share one
   # proxy address, so a per-ip hard lockout would lock the owner out too. After @max_fails failures
@@ -147,20 +132,17 @@ defmodule PoliankaWeb.Account do
 
   def failed(key) do
     t = System.monotonic_time(:millisecond)
-    recent = Enum.filter(times(key), &(t - &1 <= @fail_window_ms))
-    :ets.insert(table(), {key, [t | recent]})
+    :ets.insert(table(), {key, t})
     if :ets.info(@rl, :size) > @prune_over, do: prune(t)
     :ok
   end
 
-  defp prune(t) do
-    for {k, l} <- :ets.tab2list(@rl), not Enum.any?(l, &(t - &1 <= @fail_window_ms)), do: :ets.delete(@rl, k)
-  end
+  defp prune(t), do: :ets.select_delete(@rl, [{{:_, :"$1"}, [{:<, :"$1", t - @fail_window_ms}], [true]}])
 
   @doc "Failed sign-ins within the window, all addresses (for /metrics)."
   def failed_count do
     t = System.monotonic_time(:millisecond)
-    table() |> :ets.tab2list() |> Enum.flat_map(&elem(&1, 1)) |> Enum.count(&(t - &1 <= @fail_window_ms))
+    :ets.select_count(table(), [{{:_, :"$1"}, [{:>=, :"$1", t - @fail_window_ms}], [true]}])
   end
 
   def succeeded(key), do: :ets.delete(table(), key) && :ok
