@@ -279,8 +279,12 @@ defmodule Polianka.Worktrees.Git do
 
   # MuonTrap's port is linked to the caller, and now and then (first run on a fresh node, NFS)
   # the caller dies from a stray :epipe exit signal that try/rescue can't catch, although git
-  # itself is fine. Run each call in a monitored child process and retry once on such a death.
-  defp exec1(dir, args, opts), do: exec_isolated(fn -> exec_port(dir, args, opts) end, opts, 2)
+  # itself is fine. Run each call in a monitored child process and retry once on such a death,
+  # but only a call that only reads: a write may already have finished when its runner died.
+  defp exec1(dir, args, opts), do: exec_isolated(fn -> exec_port(dir, args, opts) end, opts, attempts(args))
+
+  @doc false
+  def attempts(args), do: if(read_only?(args), do: 2, else: 1)
 
   @doc false
   def exec_isolated(fun, opts, tries) do
