@@ -231,39 +231,7 @@ defmodule PoliankaWeb.Uploads do
       Raw.write!(:blob, tmp, bytes)
 
       try do
-        case MuonTrap.cmd(
-               exe,
-               [
-                 # bounded memory, area and time: the bytes are user-uploaded and decoded on the send path
-                 "-limit",
-                 "memory",
-                 "256MiB",
-                 "-limit",
-                 "map",
-                 "512MiB",
-                 "-limit",
-                 "area",
-                 "128MP",
-                 "-limit",
-                 "time",
-                 "20",
-                 tmp <> "[0]",
-                 "-auto-orient",
-                 "-resize",
-                 "2048x2048>",
-                 "-background",
-                 "white",
-                 "-flatten",
-                 "-quality",
-                 "90",
-                 "jpeg:-"
-               ],
-               stderr_to_stdout: false,
-               timeout: 30_000
-             ) do
-          {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
-          _ -> :error
-        end
+        convert(exe, tmp)
       after
         File.rm(tmp)
       end
@@ -272,6 +240,19 @@ defmodule PoliankaWeb.Uploads do
     end
   rescue
     _ -> :error
+  end
+
+  # bounded memory, area and time: the bytes are user-uploaded and decoded on the send path
+  @convert_limits ~w(-limit memory 256MiB -limit map 512MiB -limit area 128MP -limit time 20)
+  @convert_ops ~w(-auto-orient -resize 2048x2048> -background white -flatten -quality 90 jpeg:-)
+
+  defp convert(exe, tmp) do
+    args = @convert_limits ++ [tmp <> "[0]"] ++ @convert_ops
+
+    case MuonTrap.cmd(exe, args, stderr_to_stdout: false, timeout: 30_000) do
+      {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
+      _ -> :error
+    end
   end
 
   @doc """
