@@ -23,6 +23,12 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.RequireLogin
   end
 
+  # LiveDashboard can kill processes and its events are not covered by the view-only event gate,
+  # so a read-only view cookie never gets the page (and so never the signed socket session).
+  pipeline :no_view_cookie do
+    plug :refuse_view_cookie
+  end
+
   pipeline :topic_manager do
     plug PoliankaWeb.TopicRedirect
   end
@@ -75,6 +81,11 @@ defmodule PoliankaWeb.Router do
     get "/offline", PwaController, :offline
   end
 
+  scope "/" do
+    pipe_through [:browser, :login_required, :no_view_cookie]
+    live_dashboard "/dashboard", metrics: Polianka.Telemetry
+  end
+
   scope "/", PoliankaWeb do
     pipe_through [:browser, :login_required]
     get "/status", StatusController, :index
@@ -101,7 +112,6 @@ defmodule PoliankaWeb.Router do
     get "/frag/text/:sha", FullViewController, :text_frag
     get "/frag/toolcall/:nid/*eid", FullViewController, :toolcall
     get "/frag/toolcard/:nid/*eid", ToolCardController, :show
-    live_dashboard "/dashboard", metrics: Polianka.Telemetry
 
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
     live_session :authed, on_mount: [PoliankaWeb.LiveAuth, PoliankaWeb.Sidebar, PoliankaWeb.Assets, PoliankaWeb.Ack] do
@@ -155,5 +165,12 @@ defmodule PoliankaWeb.Router do
       live "/evals/:topic/:run", PagesB.EvalsLive
       live "/diff/:sha", PagesB.DiffLive
     end
+  end
+
+  @doc false
+  def refuse_view_cookie(conn, _) do
+    if get_session(conn, :view_only) == true,
+      do: conn |> send_resp(403, "read-only view") |> halt(),
+      else: conn
   end
 end

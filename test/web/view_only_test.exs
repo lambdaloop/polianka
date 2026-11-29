@@ -78,6 +78,13 @@ defmodule PoliankaWeb.ViewOnlyTest do
     assert render_hook(lv, "jobs_open", %{}) =~ ~s(id="jobs-dlg")
   end
 
+  test "B207: a view-only cookie never gets the live dashboard" do
+    c = PoliankaWeb.ViewOnly.mint("n1", System.os_time(:second) + 600)
+    conn = get(cookie_conn(c), "/dashboard")
+    assert conn.status == 403
+    assert conn.resp_body =~ "read-only view"
+  end
+
   test "expired view-only cookie is refused" do
     now = System.os_time(:second)
     c = PoliankaWeb.ViewOnly.mint("n1", now - 10, now - 100)
