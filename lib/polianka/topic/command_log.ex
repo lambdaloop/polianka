@@ -26,8 +26,26 @@ defmodule Polianka.Topic.CommandLog do
 
   defp duplicate(st, a) do
     (a["id"] && st.commands[a["id"]]) ||
-      (a["idem_key"] && Enum.find_value(st.commands, fn {_, c} -> if c["idem_key"] == a["idem_key"], do: c end))
+      (a["idem_key"] && Enum.find_value(st.commands, fn {_, c} -> if same_attempt?(c, a["idem_key"]), do: c end))
   end
+
+  # An idem key stops a double click or a redelivery, not a deliberate repeat: a failed, dead or expired command
+  # is retried, and an answer to an ask that finished long ago is sent again (the ask may have been re-opened by
+  # a withdraw, and the same pick must reach the agent again).
+  @answer_dedupe_s 30
+  defp same_attempt?(%{"idem_key" => key} = c, key), do: retriable?(c) == false
+  defp same_attempt?(_, _), do: false
+
+  defp retriable?(%{"status" => s}) when s in ["failed", "dead", "expired"], do: true
+
+  defp retriable?(%{"status" => "ok", "idem_key" => "ask:" <> _, "created_at" => at}) do
+    case DateTime.from_iso8601(to_string(at)) do
+      {:ok, dt, _} -> DateTime.diff(DateTime.utc_now(), dt) > @answer_dedupe_s
+      _ -> false
+    end
+  end
+
+  defp retriable?(_), do: false
 
   defp new_cmd(st, a, op, args, q, durable) do
     cmd = %{
