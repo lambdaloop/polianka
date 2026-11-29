@@ -271,6 +271,9 @@ defmodule Polianka.Tools.Hub.Ledger do
       old == nil ->
         {:error, "ledger_supersede: unknown entry #{a["id"]}"}
 
+      Db.get(ctx.proj, "ledger_entries", a["id"]) == nil ->
+        {:error, "ledger_supersede: #{a["id"]} belongs to another topic: supersede it from there"}
+
       old["status"] != "active" ->
         {:error, "ledger_supersede: #{a["id"]} is #{old["status"]}"}
 
@@ -346,17 +349,23 @@ defmodule Polianka.Tools.Hub.Ledger do
         {:error, "hub_result_update: unknown result #{a["result"]}"}
 
       r ->
-        patch = Map.take(a, ~w(key series thread)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-
-        if patch == %{},
-          do: {:error, "hub_result_update: nothing to change"},
-          else:
-            ok(
-              [ev(ctx, 0, "result.updated", %{"result" => r["id"], "patch" => patch, "reason" => a["reason"]})],
-              "Result #{r["id"]} updated.",
-              %{"result" => r["id"], "patch" => patch}
-            )
+        if Db.get(ctx.proj, "results", a["result"]) == nil,
+          do: {:error, "hub_result_update: #{a["result"]} belongs to another topic: update it from there"},
+          else: result_patch(a, ctx, r)
     end
+  end
+
+  defp result_patch(a, ctx, r) do
+    patch = Map.take(a, ~w(key series thread)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+
+    if patch == %{},
+      do: {:error, "hub_result_update: nothing to change"},
+      else:
+        ok(
+          [ev(ctx, 0, "result.updated", %{"result" => r["id"], "patch" => patch, "reason" => a["reason"]})],
+          "Result #{r["id"]} updated.",
+          %{"result" => r["id"], "patch" => patch}
+        )
   end
 
   @doc false
