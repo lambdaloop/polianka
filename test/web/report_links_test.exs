@@ -48,4 +48,20 @@ defmodule PoliankaWeb.ReportLinksTest do
     ov = Overview.build(%{sessions: [%{"id" => "nB", "name" => "beta"}], results: [@r1, @r2, @rb], posts: [@post]})
     assert [%{node: "nB", text: "beta uses v1 of" <> _}] = ov.stale
   end
+
+  test "B169: a topic with a thousand results and posts is scanned in one pass" do
+    results =
+      for n <- 1..1_000,
+          do: %{
+            "id" => "r_bulkid#{n}",
+            "node" => "n#{rem(n, 7)}",
+            "claim" => "claim #{n}",
+            "created_at" => "2026-11-23T10:00:00Z"
+          }
+
+    posts = for n <- 1..1_000, do: %{"id" => "p#{n}", "node" => "q#{rem(n, 5)}", "text" => "building on r_bulkid#{n}"}
+    {us, ls} = :timer.tc(fn -> Links.uses(results, posts) end)
+    assert length(ls) == 1_000
+    assert us < 1_000_000
+  end
 end
