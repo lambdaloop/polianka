@@ -8,6 +8,15 @@ defmodule Polianka.Topic.OpsTest do
     %{"type" => "topic.renamed", "seq" => seq, "payload" => payload}
   end
 
+  test "B200: a starting session blocks a merge and a move" do
+    sessions = [%{"id" => "s1", "name" => "w", "status" => "starting"}]
+    a = %{"id" => "a", "name" => "A"}
+    b = %{"id" => "b", "name" => "B"}
+    assert ["live_sessions_in_source"] = Ops.merge_plan(a, b, %{b_sessions: sessions})["blockers"]
+    plan = Ops.move_plan(%{"folder" => "/x/from"}, "/x/to", %{sessions: sessions, to_kind: :missing, same_device: true})
+    assert plan["blockers"] != []
+  end
+
   test "no rename means nothing to undo" do
     assert Ops.rename_undo_target([]) == nil
     assert {:error, :nothing_to_undo} = Ops.rename_undo_plan("t_x", "a", [])
