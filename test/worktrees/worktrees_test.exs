@@ -236,6 +236,23 @@ defmodule Polianka.WorktreesTest do
     assert {:error, :dest_exists} = Worktrees.spawn(repo, dest, "s/other")
   end
 
+  test "B222: a spare take that fails after the move leaves no half-made tree, so a retry works", %{
+    root: root,
+    repo: repo
+  } do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    # the branch name is taken, so the take fails after the spare was moved to dest
+    git!(repo, ~w(branch s/taken))
+    dest = Path.join(root, "half")
+    assert {:error, _} = finish(Worktrees.spawn(repo, dest, "s/taken"), repo)
+    Polianka.TestWait.until(fn -> not File.exists?(dest) end)
+    # someone else's branch is never deleted
+    assert git!(repo, ~w(branch --list s/taken)) =~ "s/taken"
+    wait_spares(repo, 1)
+    assert {:ok, %{path: ^dest, branch: "s/free"}} = finish(Worktrees.spawn(repo, dest, "s/free"), repo)
+  end
+
   test "a repo process holding state from before the sync fields existed still takes a spare", %{root: root, repo: repo} do
     {:ok, pid} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
     wait_spares(repo, 1)
