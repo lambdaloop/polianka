@@ -117,8 +117,8 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     File.write!(Path.join(repo, "mix.exs"), "")
     File.mkdir_p!(Path.join(repo, "priv/static"))
     File.write!(Path.join(repo, "priv/static/x.txt"), "x")
-    {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
-    {_, 0} = System.cmd("git", ~w(commit -q -m priv), cd: repo)
+    {_, 0} = System.cmd("git", ~w(add -A), cd: repo, env: Polianka.SafeEnv.env())
+    {_, 0} = System.cmd("git", ~w(commit -q -m priv), cd: repo, env: Polianka.SafeEnv.env())
     # the checkout's build links its priv back to the repo, as mix does
     File.mkdir_p!(Path.join(repo, "_build/test/lib/polianka/ebin"))
     File.write!(Path.join(repo, "_build/test/lib/polianka/ebin/x.beam"), "b")

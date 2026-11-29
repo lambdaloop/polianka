@@ -248,26 +248,12 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   @doc false
   def do_seed(src, dst, repo) do
     t0 = System.monotonic_time(:millisecond)
-
-    jobs =
-      for env <- ls_dir(src),
-          env in ~w(dev test),
-          File.dir?(Path.join([src, env, "lib"])),
-          lib <- ls_dir(Path.join([src, env, "lib"])),
-          do: {env, lib}
+    jobs = seed_jobs(src)
 
     for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
 
     jobs
-    |> Task.async_stream(
-      fn {env, lib} ->
-        System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])],
-          stderr_to_stdout: true,
-          env: Polianka.SafeEnv.env()
-        )
-
-        relink_repo_links(src, dst, repo, Path.join([dst, env, "lib", lib]), Path.dirname(dst))
-      end,
+    |> Task.async_stream(fn {env, lib} -> seed_lib(src, dst, repo, env, lib) end,
       max_concurrency: 16,
       timeout: :infinity
     )
@@ -283,6 +269,23 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       File.rm(Path.join(dst, ".polianka-seeding"))
       Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
       0
+  end
+
+  defp seed_jobs(src) do
+    for env <- ls_dir(src),
+        env in ~w(dev test),
+        File.dir?(Path.join([src, env, "lib"])),
+        lib <- ls_dir(Path.join([src, env, "lib"])),
+        do: {env, lib}
+  end
+
+  defp seed_lib(src, dst, repo, env, lib) do
+    System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])],
+      stderr_to_stdout: true,
+      env: Polianka.SafeEnv.env()
+    )
+
+    relink_repo_links(src, dst, repo, Path.join([dst, env, "lib", lib]), Path.dirname(dst))
   end
 
   @doc false
