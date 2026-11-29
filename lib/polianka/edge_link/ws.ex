@@ -55,16 +55,16 @@ defmodule Polianka.EdgeLink.WS do
     [
       verify: :verify_peer,
       cacerts: system_cacerts(),
-      server_name_indication: sni(host),
       customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
-    ]
+    ] ++ sni(host)
   end
 
-  # an IP address is not a server name: SNI is off for it, the certificate must still list the address
+  # an IP address is not a server name: no SNI option at all (`:disable` would also switch the host
+  # check off), so ssl sends no SNI and still matches the certificate's IP SAN against the address
   defp sni(host) do
     case :inet.parse_address(String.to_charlist(host)) do
-      {:ok, _} -> :disable
-      _ -> String.to_charlist(host)
+      {:ok, _} -> []
+      _ -> [server_name_indication: String.to_charlist(host)]
     end
   end
 
