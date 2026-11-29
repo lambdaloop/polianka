@@ -165,6 +165,25 @@ defmodule Polianka.WorktreesTest do
            end)
   end
 
+  test "B220: a scan that was forgotten while it ran does not put its result back", %{repo: repo} do
+    path = Path.join(repo, "recycled-#{System.unique_integer([:positive])}")
+    kept = Path.join(repo, "kept-#{System.unique_integer([:positive])}")
+    gone_ref = make_ref()
+    kept_ref = make_ref()
+
+    :sys.replace_state(Dirty, fn st ->
+      %{st | running: st.running |> Map.put(gone_ref, path) |> Map.put(kept_ref, kept)}
+    end)
+
+    Dirty.forget(path)
+    send(Dirty, {gone_ref, {path, {:ok, "stale.txt\0"}}})
+    send(Dirty, {kept_ref, {kept, {:ok, "fresh.txt\0"}}})
+    _ = :sys.get_state(Dirty)
+
+    assert {:ok, :unknown, nil} = Dirty.untracked(path)
+    assert {:ok, ["fresh.txt"], _} = Dirty.untracked(kept)
+  end
+
   test "taking a spare starts its refill at once (before the move finishes)", %{root: root, repo: repo} do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
     wait_spares(repo, 1)
