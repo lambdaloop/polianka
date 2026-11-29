@@ -173,4 +173,16 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     assert Outbox.held?(st, "bad")
     refute Outbox.held?(st, "good")
   end
+
+  test "B155: a row held on a transient error keeps later rows behind it" do
+    rows = for n <- 1..4, do: {"s", "t", %{"id" => "e#{n}", "type" => "x"}, false}
+
+    put = fn
+      {_, _, %{"id" => "e2"}, _} -> {:error, "disk I/O error"}
+      {_, _, %{"id" => id}, _} -> [String.to_integer(String.trim_leading(id, "e"))]
+    end
+
+    assert {[1], held} = Outbox.write_each(rows, put)
+    assert Enum.map(held, fn {_, _, ev, _} -> ev["id"] end) == ["e2", "e3", "e4"]
+  end
 end

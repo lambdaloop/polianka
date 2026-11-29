@@ -201,7 +201,25 @@ defmodule Polianka.Jobs do
 
   # C21: parent <-> swarm member traffic read from the member's jcode session files, once per entry id
   defp emit_messages(st) do
-    Enum.reduce(Core.rows(st.jobs), st, fn r, st ->
+    rows = Core.rows(st.jobs)
+    forget_gone(st, rows) |> emit_rows(rows)
+  end
+
+  # msg_seen and msg_sent only matter while the swarm row exists: drop the rest so they cannot grow forever
+  @doc false
+  def forget_gone(st, rows) do
+    live = MapSet.new(rows, & &1["id"])
+
+    %{
+      st
+      | msg_seen: Map.filter(st.msg_seen, fn {sid, _} -> MapSet.member?(live, sid) end),
+        msg_sent:
+          MapSet.filter(st.msg_sent, fn {hid, _} -> MapSet.member?(live, String.replace_prefix(hid, "swarm:", "")) end)
+    }
+  end
+
+  defp emit_rows(st, rows) do
+    Enum.reduce(rows, st, fn r, st ->
       sid = r["id"]
       mt = r["kind"] == "swarm" && Transcript.mtime(st.home, sid)
 
