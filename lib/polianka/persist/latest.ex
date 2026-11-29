@@ -171,8 +171,18 @@ defmodule Polianka.Persist.Latest.Index do
   def code_change(_old, files, _extra) when is_map(files), do: {:ok, %State{files: files}}
 
   @impl true
-  def handle_call({:put, file, pid, owner}, _from, st),
-    do: {:reply, :ok, %{st | files: Map.put(st.files, file, {pid, owner})}}
+  def handle_call({:put, file, pid, owner}, _from, st) do
+    # forget the file when its holder dies, or the map grows by one entry per distinct state file for ever
+    if is_pid(pid), do: Process.monitor(pid)
+    {:reply, :ok, %{st | files: Map.put(st.files, file, {pid, owner})}}
+  end
 
   def handle_call({:get, file}, _from, st), do: {:reply, Map.get(st.files, file), st}
+
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, st) do
+    {:noreply, %{st | files: Map.reject(st.files, fn {_file, {p, _owner}} -> p == pid end)}}
+  end
+
+  def handle_info(_msg, st), do: {:noreply, st}
 end

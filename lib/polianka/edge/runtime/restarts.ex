@@ -259,10 +259,12 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # is void, or respec would stay busy for good. busy_at is absent in a state made before this field existed.
   defp respec_free?(%{respec: %{busy: nil}}), do: true
 
-  defp respec_free?(%{respec: r} = st) do
-    now = System.monotonic_time(:millisecond)
-    now - Map.get(r, :busy_at, now) > (st.o[:respec_deadline_ms] || 900_000)
+  defp respec_free?(%{respec: %{busy_at: at}} = st) when is_integer(at) do
+    System.monotonic_time(:millisecond) - at > (st.o[:respec_deadline_ms] || 900_000)
   end
+
+  # a claim from before busy_at existed (hot reload while a check hung) is the stuck case: treat it as expired
+  defp respec_free?(_st), do: true
 
   defp claim_respec(st, ref) do
     put_in(st.respec, Map.merge(st.respec, %{busy: ref, busy_at: System.monotonic_time(:millisecond)}))
