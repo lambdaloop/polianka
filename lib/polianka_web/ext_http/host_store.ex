@@ -199,16 +199,16 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
   defp poll_state("approved", pair_id, alias, hostname, _exp) do
     had = alias_live?(alias)
-    token = add_host(alias, hostname)
 
-    {:ok, _} =
-      q("UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3", [
-        now_iso(),
-        if(had, do: 1, else: 0),
-        pair_id
-      ])
-
-    %{"state" => "claimed", "token" => token, "host_alias" => alias}
+    # claim first, atomically: of two concurrent polls only the one whose UPDATE changed the row
+    # mints the token, so the first token returned is never silently overwritten
+    case q(
+           "UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3 AND state = 'approved' RETURNING id",
+           [now_iso(), if(had, do: 1, else: 0), pair_id]
+         ) do
+      {:ok, [_]} -> %{"state" => "claimed", "token" => add_host(alias, hostname), "host_alias" => alias}
+      _ -> %{"state" => "claimed", "interval_s" => @interval_s}
+    end
   end
 
   defp poll_state("pending" = st, _pair_id, _alias, _hostname, exp) do
