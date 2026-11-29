@@ -136,6 +136,19 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
 
   defp ceiling_root(cwd, _), do: Path.expand(cwd)
 
+  @pixi_bin ".pixi/envs/default/bin"
+
+  @doc """
+  The repo's pixi environment `bin` dir (where `mix` and `elixir` live) for a session, or nil.
+  The session folder's own checkout is tried first (a worktree links the main checkout's `.pixi`), then the repo.
+  """
+  def pixi_bin(cwd, repo) do
+    [cwd, repo]
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.map(&Path.join(&1, @pixi_bin))
+    |> Enum.find(&File.dir?/1)
+  end
+
   def resolve(path) do
     case System.cmd("realpath", ["-m", path], stderr_to_stdout: true, env: []) do
       {out, 0} -> String.trim(out)

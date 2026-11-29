@@ -221,7 +221,7 @@ defmodule Polianka.Actions.Runner do
     base = merge_path(hub, if(login in [nil, ""], do: fallback_path(home), else: login))
 
     user_dirs =
-      ~w(.local/bin .cargo/bin)
+      ~w(.local/bin .cargo/bin .pixi/bin)
       |> Enum.map(&Path.join(home, &1))
       |> Enum.filter(&File.dir?/1)
       |> Enum.join(":")
