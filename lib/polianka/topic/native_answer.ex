@@ -64,6 +64,31 @@ defmodule Polianka.Topic.NativeAnswer do
     end
   end
 
+  # The answer is recorded (and a spec/fix gate applied) before the command is logged. When logging the command then
+  # fails, the answer stays recorded and the card is closed: a plain retry would be refused as already answered and
+  # the text (with the gate's deliver text) would never reach the session. The prepared command is kept, in this
+  # server process only, so the retry of the same answer is delivered once.
+  @doc false
+  def keep_if_unrecorded(%{"op" => "answer_ask", "args" => %{"ask" => aid}} = cmd, {:error, _} = failed)
+      when is_binary(aid) do
+    Process.put({:answer_unlogged, aid}, cmd)
+    failed
+  end
+
+  def keep_if_unrecorded(_cmd, result), do: result
+
+  # the retry of the same answer (same option and text) is delivered with the kept command's args
+  defp unlogged_retry(aid, args) do
+    with %{"args" => kept} <- Process.get({:answer_unlogged, aid}),
+         true <-
+           (kept["option"] || kept["answer"]) == (args["option"] || args["answer"]) and kept["text"] == args["text"] do
+      Process.delete({:answer_unlogged, aid})
+      kept
+    else
+      _ -> nil
+    end
+  end
+
   defp answer_ask_open(st, cmd, args, ask) do
     aid = args["ask"]
     option = args["option"] || args["answer"]
@@ -77,7 +102,10 @@ defmodule Polianka.Topic.NativeAnswer do
         native_record(st, ask, aid, option, args, cmd)
 
       true ->
-        answer_checked(st, cmd, args, ask, option)
+        case ask["status"] == "answered" && unlogged_retry(aid, args) do
+          kept when is_map(kept) -> {:ok, st, Map.put(cmd, "args", kept)}
+          _ -> answer_checked(st, cmd, args, ask, option)
+        end
     end
   end
 

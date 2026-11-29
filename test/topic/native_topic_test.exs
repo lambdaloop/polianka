@@ -197,6 +197,63 @@ defmodule Polianka.Topic.NativeTest do
              Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "no"}})
   end
 
+  defmodule FlakyStore do
+    @moduledoc false
+    # the real store, except that the next append carrying a command.created event fails when armed
+    for {f, a} <- Polianka.EventStore.__info__(:functions), f != :append do
+      args = Macro.generate_arguments(a, __MODULE__)
+      def unquote(f)(unquote_splicing(args)), do: apply(Polianka.EventStore, unquote(f), unquote(args))
+    end
+
+    def append(name, topic, events, timeout) do
+      if :persistent_term.get({__MODULE__, :fail}, false) and Enum.any?(events, &(&1["type"] == "command.created")) do
+        :persistent_term.put({__MODULE__, :fail}, false)
+        {:error, :boom}
+      else
+        Polianka.EventStore.append(name, topic, events, timeout)
+      end
+    end
+  end
+
+  test "B133: an answer whose command could not be logged is delivered when the same answer is sent again" do
+    old = Application.get_env(:polianka, Polianka.Topic)
+    Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store, FlakyStore))
+    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, old) end)
+    %{topic: t, manager: m} = create("unlogged #{System.unique_integer([:positive])}")
+
+    ask = %{
+      "type" => "ask.created",
+      "node" => m,
+      "payload" => %{
+        "id" => "a_ul",
+        "node" => m,
+        "session" => m,
+        "kind" => "question",
+        "status" => "open",
+        "takeaway" => "Go?",
+        "options" => [%{"id" => "yes", "label" => "Yes"}, %{"id" => "no", "label" => "No"}]
+      }
+    }
+
+    {:ok, _} = Topic.append(t, [ask])
+    cmd = %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_ul", "option" => "yes"}, "actor" => "human"}
+
+    :persistent_term.put({FlakyStore, :fail}, true)
+    assert {:error, {:store_unavailable, _}} = Topic.command(t, cmd)
+    # the card is closed by now: this is what made a plain retry lose the answer
+    {:ok, asks} = Topic.rows(t, "asks")
+    assert %{"status" => "answered"} = Enum.find(asks, &(&1["id"] == "a_ul"))
+
+    assert {:ok, c} = Topic.command(t, cmd)
+    assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"ask" => "a_ul"}}}, 5_000
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+
+    # the kept command is used once: a third try is refused as already answered
+    assert {:error, {:already_answered, "answered"}} = Topic.command(t, cmd)
+    :persistent_term.erase({FlakyStore, :fail})
+  end
+
   test "TS asks.ts:199: answers are validated (free text off, review notes, question sets)" do
     %{topic: t, manager: m} = create("check #{System.unique_integer([:positive])}")
 
