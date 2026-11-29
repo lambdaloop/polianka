@@ -26,6 +26,12 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     sessions = Enum.uniq(Enum.reject([g["owner"] | g["sessions"] || []], &is_nil/1))
     ctx = Map.put(ctx, :by, answerer(ans, ask))
 
+    with nil <- early_outcome(ctx, g, ask, rel) do
+      decide(ctx, g, rel, ask, {opt, text}, sessions)
+    end
+  end
+
+  defp early_outcome(ctx, g, ask, rel) do
     cond do
       is_nil(ctx.by) ->
         %{
@@ -33,11 +39,18 @@ defmodule Polianka.Tools.Files.SpecAnswer do
           "deliver" => "A build spec is approved only by Lili or the topic manager; the ask stays open."
         }
 
+      g["spec"] && g["spec"]["ask"] == ask["id"] && not get_in(ask, ["gate", "fast"]) ->
+        %{"outcome" => "ignored", "deliver" => ""}
+
+      true ->
+        nil
+    end
+  end
+
+  defp decide(ctx, g, rel, ask, {opt, text}, sessions) do
+    cond do
       get_in(ask, ["gate", "fast"]) ->
         answer_fast(ctx, g, rel, {opt, text}, sessions)
-
-      g["spec"] && g["spec"]["ask"] == ask["id"] ->
-        %{"outcome" => "ignored", "deliver" => ""}
 
       # an answer to an older submission's ask never decides a newer one
       stale_answer?(g, ask) ->

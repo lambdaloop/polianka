@@ -7,6 +7,7 @@ defmodule Polianka.Root.Server.Calls do
   alias Polianka.Root.AskRouting
   alias Polianka.Root.MgrQueue
   alias Polianka.Root.Obligations
+  alias Polianka.Root.Text
   alias Polianka.Root.Timed
   alias Polianka.Root.Wakes
   alias Polianka.Wake.AutoResume
@@ -31,7 +32,7 @@ defmodule Polianka.Root.Server.Calls do
   @doc false
   def prune_surfaced(seen, now_ms, ttl \\ @surfaced_ttl_ms) when is_map(seen) do
     Map.reject(seen, fn {_key, at} ->
-      case Polianka.Root.Text.parse_iso_ms(at) do
+      case Text.parse_iso_ms(at) do
         ms when is_integer(ms) -> now_ms - ms > ttl
         _ -> false
       end
