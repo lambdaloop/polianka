@@ -462,7 +462,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
 
   defp branch_safe_to_delete?(repo, w) do
     case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
-      {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or Util.ancestor?(repo, h, "HEAD")
+      {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or Util.ancestor?(repo, h, Trees.main_branch(repo) || "HEAD")
       _ -> false
     end
   end
