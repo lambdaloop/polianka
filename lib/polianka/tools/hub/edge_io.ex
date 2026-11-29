@@ -106,7 +106,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
 
   @doc false
   def put_attachment(full) do
-    with {:ok, bytes} <- File.read(full),
+    with true <- Polianka.Tools.Attachments.readable?(full),
+         {:ok, bytes} <- File.read(full),
          {:ok, sha} <-
            Polianka.Blobs.put(bytes,
              store: Polianka.Config.get(:test_blob_store),

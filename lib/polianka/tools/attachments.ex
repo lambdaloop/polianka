@@ -115,6 +115,22 @@ defmodule Polianka.Tools.Attachments do
       else: Map.get(@kinds, String.downcase(Path.extname(path)), {"file", "application/octet-stream"})
   end
 
+  @doc false
+  # A figure upload runs with the hub's (or the edge's) rights, not the session's: only a regular file of a
+  # sane size outside the polianka config dir (the hub token) may be read.
+  def readable?(full, ctx \\ %{}) do
+    real = realpath(Path.expand(full))
+
+    with true <- File.regular?(real),
+         false <- in_config_dir?(ctx, real),
+         {:ok, %{size: size}} <- File.stat(real),
+         true <- size <= @max_blob do
+      true
+    else
+      _ -> false
+    end
+  end
+
   defp in_config_dir?(ctx, real) do
     dir =
       ctx[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
