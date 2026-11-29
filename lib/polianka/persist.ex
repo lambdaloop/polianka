@@ -103,6 +103,23 @@ defmodule Polianka.Persist do
     if k.store == :sqlite, do: get_db(k, key), else: get_file(k, key)
   end
 
+  @doc """
+  Like `get/2`, but a failed read of a sqlite-backed kind is `{:error, reason}` instead of the kind's
+  default, so a caller that writes back what it read can refuse to overwrite the store with a default.
+  """
+  @spec get_checked(atom(), Path.t()) :: {:ok, term()} | {:error, term()}
+  def get_checked(kind, key) do
+    k = kind!(kind)
+
+    with true <- k.store == :sqlite,
+         {:error, e} <- Db.get(k.name, key) do
+      Logger.error("persist read #{k.name} #{key} failed: #{inspect(e)}")
+      {:error, e}
+    else
+      _ -> {:ok, get(kind, key)}
+    end
+  end
+
   defp get_db(k, key) do
     case Db.get(k.name, key) do
       {:ok, {v, body}} ->

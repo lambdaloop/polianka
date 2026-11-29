@@ -130,7 +130,11 @@ defmodule Polianka.Broker.Grants do
   @doc "Apply a `grant.changed` payload to the projection file; returns the new projection."
   def record(path \\ path(), payload) do
     locked(path, fn ->
-      store(path, reduce(load(path), payload))
+      # a failed read must not turn into a one-grant projection written over the real one
+      case Polianka.Persist.get_checked(:broker_grants, path) do
+        {:ok, cur} -> store(path, reduce(cur, payload))
+        {:error, _} = e -> e
+      end
     end)
   end
 
