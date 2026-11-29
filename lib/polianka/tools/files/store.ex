@@ -173,23 +173,29 @@ defmodule Polianka.Tools.Files.Store do
       Raw.write!(:workfile, tmp, input)
 
       try do
-        {out, code} =
-          System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args],
-            cd: dir,
-            stderr_to_stdout: true,
-            env: [{"GIT_OPTIONAL_LOCKS", "0"}]
-          )
-
-        %{code: code, stdout: out}
+        run_git("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args], dir)
       after
         File.rm(tmp)
       end
     else
-      {out, code} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}])
-      %{code: code, stdout: out}
+      run_git("git", args, dir)
     end
   rescue
     _ -> %{code: 1, stdout: ""}
+  end
+
+  # Gate answers run this inside the topic server: a git that hangs (a lock, a slow disk) is killed at the default
+  # git timeout (with its OS child) instead of freezing the topic for ever.
+  defp run_git(cmd, args, dir) do
+    case MuonTrap.cmd(cmd, args,
+           cd: dir,
+           stderr_to_stdout: true,
+           env: [{"GIT_OPTIONAL_LOCKS", "0"}],
+           timeout: Polianka.Config.get(:git_default_ms)
+         ) do
+      {out, :timeout} -> %{code: 124, stdout: out <> "\ngit timed out"}
+      {out, code} -> %{code: code, stdout: out}
+    end
   end
 
   @doc false
