@@ -553,6 +553,7 @@ defmodule Polianka.Watches.Core do
     w |> Map.take(["checks", "progress", "log", "alerts", "idle_next_at", "paused_s"]) |> Map.put("at", now)
   end
 
+  @resume_check_keys ~w(count last_at last_exit last_ms backoff_s last_excerpt fail_base)
   # resume a checkpoint: the time the node was down counts as paused (max_runtime, stall and idle clocks exclude it)
   defp resume(w, nil, _now), do: w
 
@@ -563,15 +564,7 @@ defmodule Polianka.Watches.Core do
     checks =
       Map.merge(
         w["checks"],
-        Map.take(c["checks"] || %{}, [
-          "count",
-          "last_at",
-          "last_exit",
-          "last_ms",
-          "backoff_s",
-          "last_excerpt",
-          "fail_base"
-        ])
+        Map.take(c["checks"] || %{}, @resume_check_keys)
       )
 
     w

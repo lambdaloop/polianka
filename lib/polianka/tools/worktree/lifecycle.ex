@@ -238,7 +238,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       dst = Path.join(path, "_build")
       File.mkdir_p!(dst)
       Raw.write!(:marker, Path.join(dst, ".polianka-seeding"), src)
-      Task.start(fn -> do_seed(src, dst, repo) end)
+      Task.start(fn -> do_seed(src, dst) end)
       true
     else
       false
@@ -246,14 +246,26 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   end
 
   @doc false
-  def do_seed(src, dst, repo) do
+  def do_seed(src, dst) do
     t0 = System.monotonic_time(:millisecond)
-    jobs = seed_jobs(src)
+
+    jobs =
+      for env <- ls_dir(src),
+          env in ~w(dev test),
+          File.dir?(Path.join([src, env, "lib"])),
+          lib <- ls_dir(Path.join([src, env, "lib"])),
+          do: {env, lib}
 
     for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
 
     jobs
-    |> Task.async_stream(fn {env, lib} -> seed_lib(src, dst, repo, env, lib) end,
+    |> Task.async_stream(
+      fn {env, lib} ->
+        System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])],
+          stderr_to_stdout: true,
+          env: Polianka.SafeEnv.env()
+        )
+      end,
       max_concurrency: 16,
       timeout: :infinity
     )
@@ -270,67 +282,6 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
       0
   end
-
-  defp seed_jobs(src) do
-    for env <- ls_dir(src),
-        env in ~w(dev test),
-        File.dir?(Path.join([src, env, "lib"])),
-        lib <- ls_dir(Path.join([src, env, "lib"])),
-        do: {env, lib}
-  end
-
-  defp seed_lib(src, dst, repo, env, lib) do
-    System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])],
-      stderr_to_stdout: true,
-      env: Polianka.SafeEnv.env()
-    )
-
-    relink_repo_links(src, dst, repo, Path.join([dst, env, "lib", lib]), Path.dirname(dst))
-  end
-
-  @doc false
-  # A copied link that points into the repo (outside the build) breaks: a relative link such as
-  # `priv -> ../../../../priv` resolves inside the node-local build dir, not the checkout. Point it at
-  # the worktree's own file (absolute), so it resolves wherever `_build` lives. Links that stay inside
-  # the build keep their relative form.
-  def relink_repo_links(src_root, dst_root, repo, dst_lib, wt) do
-    each_link(dst_lib, fn link ->
-      origin = Path.join(src_root, Path.relative_to(link, dst_root))
-
-      with {:ok, target} <- File.read_link(link),
-           :relative <- Path.type(target),
-           intended = Path.expand(target, Path.dirname(origin)),
-           false <- inside?(intended, src_root),
-           true <- inside?(intended, repo) do
-        File.rm(link)
-        File.ln_s(Path.join(wt, Path.relative_to(intended, repo)), link)
-      else
-        _ -> :ok
-      end
-    end)
-  end
-
-  defp each_link(dir, fun) do
-    case File.ls(dir) do
-      {:ok, names} ->
-        for name <- names do
-          path = Path.join(dir, name)
-
-          case File.lstat(path) do
-            {:ok, %{type: :symlink}} -> fun.(path)
-            {:ok, %{type: :directory}} -> each_link(path, fun)
-            _ -> :ok
-          end
-        end
-
-        :ok
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp inside?(path, root), do: String.starts_with?(path, Path.expand(root) <> "/")
 
   @doc "A fresh worktree has no dependencies: link them (and the repo's `env_links` config) from the checkout and exclude the links."
   def link_deps(repo, path) do
@@ -414,8 +365,20 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
         []
       end
 
+    if local != [], do: link_tree_roots(Path.join([root, Path.basename(repo), topic, name]), path)
     exclude_links(repo, Enum.map(local, &elem(&1, 0)))
     Enum.map(local, &elem(&1, 1))
+  end
+
+  # Mix writes the `priv` and `deps` links in `_build` relative to the tree (`../../../../priv`). With `_build` on
+  # node-local disk those resolve inside the node-local tree dir, so that dir links the tree's own `priv` and `deps`.
+  defp link_tree_roots(tree_dir, path) do
+    for entry <- ~w(priv deps),
+        File.exists?(Path.join(path, entry)),
+        not lexists?(Path.join(tree_dir, entry)),
+        do: Raw.symlink(:workfile, Path.join(path, entry), Path.join(tree_dir, entry))
+
+    :ok
   end
 
   @doc """
