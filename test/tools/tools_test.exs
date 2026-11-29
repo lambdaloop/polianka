@@ -237,13 +237,31 @@ defmodule Polianka.ToolsTest do
       c =
         ctx(%{
           cache: fn _, _ -> :miss end,
-          core: fn %{"tool" => "ledger_query"}, 10_000 -> {:ok, %{"n" => 0}} end
+          core: fn %{"tool" => "ledger_query"}, 12_000 -> {:ok, %{"n" => 0}} end
         })
 
       assert {:ok, %{"details" => %{"source" => "core", "data" => %{"n" => 0}}}} =
                Tools.call(c, "ledger_query", %{})
 
       assert {:error, "hub_results: core unavailable"} = Tools.call(ctx(), "hub_results", %{})
+    end
+
+    test "B229: the core call gets a longer timeout than the reply budget" do
+      me = self()
+
+      c =
+        ctx(%{
+          cache: fn _, _ -> :miss end,
+          budget_ms: 700,
+          core: fn _, timeout ->
+            send(me, {:core_timeout, timeout})
+            {:ok, %{"n" => 0}}
+          end
+        })
+
+      assert {:ok, _} = Tools.call(c, "ledger_query", %{})
+      assert_received {:core_timeout, t}
+      assert t > 700
     end
 
     test "hub_spec runs on the edge (Tools.Files), never queued" do

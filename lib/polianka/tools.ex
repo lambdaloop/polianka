@@ -379,7 +379,7 @@ defmodule Polianka.Tools do
     tool = req["tool"]
 
     if ctx[:core] do
-      case safe(fn -> ctx.core.(req, budget(ctx)) end) do
+      case safe(fn -> ctx.core.(req, core_timeout(ctx)) end) do
         {:ok, %{"text" => t} = d} when is_binary(t) -> {:ok, %{"text" => t, "details" => Map.delete(d, "text")}}
         {:ok, t} when is_binary(t) -> {:ok, %{"text" => t, "details" => %{}}}
         {:ok, d} -> {:ok, %{"text" => text(d), "details" => %{"data" => d}}}
@@ -394,7 +394,7 @@ defmodule Polianka.Tools do
 
   defp core(ctx, req) do
     if ctx[:core] do
-      case safe(fn -> ctx.core.(req, budget(ctx)) end) do
+      case safe(fn -> ctx.core.(req, core_timeout(ctx)) end) do
         {:ok, data} -> {:ok, %{"text" => text(data), "details" => %{"data" => data}}}
         other -> err(other, req["tool"])
       end
@@ -535,6 +535,11 @@ defmodule Polianka.Tools do
   defp put_some(m, k, v), do: Map.put(m, k, v)
 
   defp budget(ctx), do: ctx[:budget_ms] || @default_budget
+
+  # the core call outlives the reply budget: when it runs long the caller gets the handle and the late result
+  # (or its timeout error) through the wake, instead of racing the budget and answering "still running" for an error
+  @core_grace 2_000
+  defp core_timeout(ctx), do: budget(ctx) + @core_grace
 
   defp safe(f) do
     f.()
