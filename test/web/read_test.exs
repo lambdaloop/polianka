@@ -129,12 +129,18 @@ defmodule PoliankaWeb.ReadTest do
 
   test "J62: a runtime_info push marks the session's catalog stale, at most every 5 s" do
     nid = "j62-#{System.unique_integer([:positive])}"
-    key = {PoliankaWeb.Read, :models_stale, nid}
+    key = {:models_stale, nid}
     PoliankaWeb.Read.models_stale(nid)
-    at = :persistent_term.get(key)
+    [{_, at}] = :ets.lookup(:polianka_models_cache, key)
     assert is_integer(at)
     PoliankaWeb.Read.models_stale(nid)
-    assert :persistent_term.get(key) == at
-    :persistent_term.erase(key)
+    assert [{_, ^at}] = :ets.lookup(:polianka_models_cache, key)
+    :ets.delete(:polianka_models_cache, key)
+  end
+
+  test "B066: the model catalog cache is a bounded ETS table, not persistent_term keys per session" do
+    before = :persistent_term.info().count
+    for i <- 1..50, do: PoliankaWeb.Read.models_stale("b066-#{i}-#{System.unique_integer([:positive])}")
+    assert :persistent_term.info().count == before
   end
 end

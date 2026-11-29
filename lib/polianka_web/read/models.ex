@@ -6,6 +6,38 @@ defmodule PoliankaWeb.Read.Models do
   alias PoliankaWeb.Read.Nodes
 
   @models_ttl_ms 60_000
+  @cache :polianka_models_cache
+  @cache_max 5_000
+
+  defp cget(key) do
+    case :ets.lookup(@cache, key) do
+      [{_, v}] -> v
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  # bounded: cleared when it grows past the cap (a catalog is refetched on the next picker read)
+  defp cput(key, v) do
+    if :ets.whereis(@cache) == :undefined, do: ensure_cache()
+    if :ets.info(@cache, :size) > @cache_max, do: :ets.delete_all_objects(@cache)
+    :ets.insert(@cache, {key, v})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # owned by a supervised Agent under Polianka.Aux, started on first write (fixed child id: no second owner)
+  defp ensure_cache do
+    spec = %{
+      id: __MODULE__.CacheOwner,
+      start: {Agent, :start_link, [fn -> :ets.new(@cache, [:named_table, :public, :set, read_concurrency: true]) end]}
+    }
+
+    Supervisor.start_child(Polianka.Aux, spec)
+    :ok
+  end
 
   @doc """
   Model picker data for `nid`: `%{models: [catalog entry], current: model, thinking: level, effort, error: nil | msg}`.
@@ -34,16 +66,16 @@ defmodule PoliankaWeb.Read.Models do
     end
   end
 
-  # ---- model catalog (per topic, :persistent_term; written at most once a minute per topic)
+  # ---- model catalog (per session, bounded ETS; written at most once a minute per session)
 
   @doc "J62: the session's runtime pushed a new catalog; the next picker read refetches (marked at most every 5 s)."
   def models_stale(nid) do
-    key = {PoliankaWeb.Read, :models_stale, nid}
+    key = {:models_stale, nid}
     now = System.monotonic_time(:millisecond)
 
-    case :persistent_term.get(key, nil) do
+    case cget(key) do
       at when is_integer(at) and now - at < 5_000 -> :ok
-      _ -> :persistent_term.put(key, now)
+      _ -> cput(key, now)
     end
   end
 
@@ -52,18 +84,17 @@ defmodule PoliankaWeb.Read.Models do
   session, with the row's model and thinking. No rpc and no topic call: `{:ok, nil}` when nothing is cached.
   """
   def models_cached(nid) do
-    case :persistent_term.get({PoliankaWeb.Read, :models_nid, nid}, nil) ||
-           :persistent_term.get({PoliankaWeb.Read, :models_last}, nil) do
+    case cget({:models_nid, nid}) || cget(:models_last) do
       {_, models} when is_list(models) and models != [] -> {:ok, %{models: models, error: nil}}
       _ -> {:ok, nil}
     end
   end
 
   defp catalog(tid, nid, refresh, t) do
-    key = {PoliankaWeb.Read, :models, tid, nid}
+    key = {:models, tid, nid}
     now = System.monotonic_time(:millisecond)
-    cached = :persistent_term.get(key, nil)
-    stale = :persistent_term.get({PoliankaWeb.Read, :models_stale, nid}, nil)
+    cached = cget(key)
+    stale = cget({:models_stale, nid})
     refresh = refresh or (is_integer(stale) and match?({at, _} when at < stale, cached))
 
     case cached do
@@ -75,11 +106,11 @@ defmodule PoliankaWeb.Read.Models do
 
         case PoliankaWeb.Actions.list_models(tid, refresh, t, nid) do
           {:ok, models} ->
-            :persistent_term.put(key, {now, models})
+            cput(key, {now, models})
             # the picker's instant list (models_cached/1); rewritten only when the catalog changed
-            for k <- [{PoliankaWeb.Read, :models_nid, nid}, {PoliankaWeb.Read, :models_last}],
-                not match?({_, ^models}, :persistent_term.get(k, nil)),
-                do: :persistent_term.put(k, {now, models})
+            for k <- [{:models_nid, nid}, :models_last],
+                not match?({_, ^models}, cget(k)),
+                do: cput(k, {now, models})
 
             {models, nil}
 
