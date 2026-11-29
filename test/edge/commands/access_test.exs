@@ -31,6 +31,6 @@ defmodule Polianka.Edge.Commands.AccessTest do
 
   test "auto_add text" do
     assert Access.auto_add_text("/b", "why", false) == "Added /b to your writes (why)."
-    assert Access.auto_add_text("/b", "why", true) =~ "restarts at your next tool call"
+    assert Access.auto_add_text("/b", "why", true) =~ "at a tool-call boundary or when your turn ends"
   end
 end

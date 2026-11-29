@@ -72,7 +72,7 @@ defmodule Polianka.Edge.Commands.Access do
   @doc "What auto_add tells the agent."
   @spec auto_add_text(String.t(), String.t(), boolean) :: String.t()
   def auto_add_text(entry, note, restart?) do
-    "Added #{entry} to your writes (#{note})#{if restart?, do: "; it becomes writable when your session restarts at your next tool call", else: ""}."
+    "Added #{entry} to your writes (#{note})#{if restart?, do: "; it becomes writable when your session restarts, at a tool-call boundary or when your turn ends", else: ""}."
   end
 
   @doc "Every op this family owns."

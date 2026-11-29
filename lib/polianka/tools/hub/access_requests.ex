@@ -25,7 +25,11 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     ]
 
   @request_options [
-    %{"id" => "allow", "label" => "Allow", "description" => "added; applies at the session's next tool call"},
+    %{
+      "id" => "allow",
+      "label" => "Allow",
+      "description" => "added; the session restarts with it at a tool-call boundary or when its turn ends"
+    },
     %{"id" => "deny", "label" => "Deny", "description" => "the session is told no and continues without it"},
     %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
   ]
@@ -782,7 +786,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
     ok(
       evs,
-      "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at your next tool call; continue, then re-run what was blocked.",
+      "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at a tool-call boundary or when your turn ends; continue, then re-run what was blocked.",
       Map.merge(det, %{"auto" => by})
     )
   end
