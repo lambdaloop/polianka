@@ -20,7 +20,7 @@ defmodule Polianka.Edge.Runtime.RootsReview do
       %{"review" => %{}} = s ->
         # the report is read from the checkout (NFS), off the runtime
         job = fn -> read_report(Roots.host_repo(st, s) || "", s["name"] || sid) end
-        Roots.io_then(st, s["topic"], {:review_settled, sid}, job, 30_000, {:review_settled, sid, outcome})
+        Roots.io_then(st, s["topic"], {:review_settled, sid, outcome}, job, 30_000, {:review_settled, sid, outcome})
 
       _ ->
         st

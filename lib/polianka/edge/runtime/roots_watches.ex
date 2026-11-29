@@ -54,10 +54,10 @@ defmodule Polianka.Edge.Runtime.RootsWatches do
 
   @doc false
   def restore_watches(topic, rows, try_n \\ 1) do
-    hub = Hosts.watches(topic)
-
-    case read_rows(topic, rows) do
-      {:ok, {ws, gs, wk}} ->
+    # the hub is resolved after the rows are read and again on every retry: a hub that restarted
+    # while the topic replayed would otherwise be restored into through its dead pid
+    case read_rows(topic, rows) |> with_hub(topic) do
+      {:ok, hub, {ws, gs, wk}} ->
         restore_rows(topic, hub, ws, gs, wk)
 
       e ->
@@ -74,6 +74,15 @@ defmodule Polianka.Edge.Runtime.RootsWatches do
         end
     end
   end
+
+  defp with_hub({:ok, {ws, gs, wk} = rows}, topic) do
+    case Hosts.watches(topic) do
+      nil when ws != [] or gs != [] or wk != [] -> {:error, :no_watch_hub}
+      hub -> {:ok, hub, rows}
+    end
+  end
+
+  defp with_hub(e, _topic), do: e
 
   @doc false
   def fn_rows(f, kind) do
