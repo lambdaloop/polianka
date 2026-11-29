@@ -16,9 +16,18 @@ defmodule Polianka.Edge.Runtime.Cmd do
     topic = Router.topic_for(Router.inst(server), cmd)
     inflight(mirror_for(server), cmd, :inc, topic)
 
-    timed(cmd_label(cmd), cmd_caller(cmd), fn ->
-      Router.call(server, {:topic, topic}, {:cmd, cmd}, Runtime.call_ms())
-    end)
+    try do
+      timed(cmd_label(cmd), cmd_caller(cmd), fn ->
+        Router.call(server, {:topic, topic}, {:cmd, cmd}, Runtime.call_ms())
+      end)
+    catch
+      :exit, reason ->
+        # the edge decrements when it handles the command. A call that never reached a live edge (no edge, or
+        # the edge died with it queued) is never handled: undo here or the fast lane stays off for good.
+        # A timeout leaves the command queued, so the edge still decrements for it.
+        unless match?({:timeout, _}, reason), do: inflight(mirror_for(server), cmd, :dec, topic)
+        exit(reason)
+    end
   end
 
   @doc false
