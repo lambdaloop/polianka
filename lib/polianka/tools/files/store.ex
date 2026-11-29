@@ -18,7 +18,8 @@ defmodule Polianka.Tools.Files.Store do
   def dev_dir(ctx), do: ctx[:dev_dir] || Path.join(repo(ctx), "dev")
   @doc false
   def topic_dir(ctx), do: Path.join([dev_dir(ctx), "topics", to_string(ctx.topic)])
-  defp build_file(ctx), do: Path.join([topic_dir(ctx), "build", "build.json"])
+  @doc false
+  def build_file(ctx), do: Path.join([topic_dir(ctx), "build", "build.json"])
   @doc false
   def tasks_file(ctx), do: Path.join([topic_dir(ctx), "build", "tasks.json"])
 
