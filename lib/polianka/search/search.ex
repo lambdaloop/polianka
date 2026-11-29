@@ -445,7 +445,7 @@ defmodule Polianka.Search do
     Sql.exec!(db, "BEGIN IMMEDIATE")
 
     try do
-      Enum.each(ops, &op(db, &1))
+      Enum.each(ops, &safe_op(db, &1))
       Enum.each(metas, fn {k, v} -> meta_put(db, k, v) end)
       Sql.exec!(db, "COMMIT")
       :ok
@@ -455,6 +455,15 @@ defmodule Polianka.Search do
         Logger.warning("search index: #{Exception.message(e)}")
         {:error, Exception.message(e)}
     end
+  end
+
+  # one document that cannot be indexed (odd field type, SQLite error) is logged and skipped so the
+  # page still commits and the cursor moves on instead of retrying the same page forever
+  @doc false
+  def safe_op(db, o) do
+    op(db, o)
+  rescue
+    e -> Logger.warning("search index: skipped one document (#{Exception.message(e)})")
   end
 
   defp op(db, {:put, d}) do
