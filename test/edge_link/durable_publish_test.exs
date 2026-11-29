@@ -159,8 +159,10 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
       capture_log(fn ->
         assert {:ok, "after"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "after"})
         # The drop runs in a :drain_unstored message queued behind the reply; a status call
-        # is answered only after it, so the log line is inside the capture window.
+        # is answered only after it. The log event reaches the capture from the Logger's own
+        # process, so wait for the Logger to handle it before the capture ends.
         _ = Client.status(pid)
+        Logger.flush()
       end)
 
     assert log =~ "dropped unstorable event"
