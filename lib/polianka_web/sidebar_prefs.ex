@@ -43,21 +43,33 @@ defmodule PoliankaWeb.SidebarPrefs do
 
   @doc "Set a topic's picture (`\"set/Name\"`); an unknown picture is refused."
   def set_pic(tid, pic) do
-    if Pics.valid?(pic),
-      do: update(&Map.update!(&1, :pic, fn m -> Map.put(m, to_string(tid), pic) end)),
-      else: {:error, :unknown_picture}
+    cond do
+      not good_id?(tid) -> {:error, :bad_id}
+      not Pics.valid?(pic) -> {:error, :unknown_picture}
+      true -> update(&Map.update!(&1, :pic, fn m -> put_capped(m, to_string(tid), pic) end))
+    end
   end
 
   @doc "Set a topic's one sentence; blank removes it."
   def set_note(tid, text) do
     text = text |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, @note_max)
 
-    update(fn p ->
-      Map.update!(p, :note, fn m ->
-        if text == "", do: Map.delete(m, to_string(tid)), else: Map.put(m, to_string(tid), text)
+    if good_id?(tid) do
+      update(fn p ->
+        Map.update!(p, :note, fn m ->
+          if text == "", do: Map.delete(m, to_string(tid)), else: put_capped(m, to_string(tid), text)
+        end)
       end)
-    end)
+    else
+      {:error, :bad_id}
+    end
   end
+
+  # a topic id is short; a longer or empty one is not a topic, and the maps stay bounded
+  @max_entries 2_000
+  defp good_id?(tid), do: is_binary(tid) and byte_size(tid) in 1..80
+
+  defp put_capped(m, k, v), do: if(map_size(m) >= @max_entries and not is_map_key(m, k), do: m, else: Map.put(m, k, v))
 
   @doc "Prefs for one topic's rows: `%{pic: url, pic_id: id, note: text | nil}`."
   def topic_view(prefs, tid) do

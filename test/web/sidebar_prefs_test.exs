@@ -71,6 +71,17 @@ defmodule PoliankaWeb.SidebarPrefsTest do
     assert %{pic_id: ^id, pic: "/static/pics/" <> _} = SidebarPrefs.topic_view(SidebarPrefs.get(), "t1")
   end
 
+  test "B213: a picture or sentence for an empty or oversized topic id is refused" do
+    [{set, _label, [name | _]} | _] = Pics.sets()
+    id = set <> "/" <> name
+    big = String.duplicate("t", 81)
+    assert {:error, :bad_id} = SidebarPrefs.set_pic(big, id)
+    assert {:error, :bad_id} = SidebarPrefs.set_pic("", id)
+    assert {:error, :bad_id} = SidebarPrefs.set_note(big, "hello")
+    refute Map.has_key?(SidebarPrefs.get().note, big)
+    refute Map.has_key?(SidebarPrefs.get().pic, big)
+  end
+
   test "a chosen picture that is no longer shipped falls back to the topic's default" do
     prefs = Map.put(SidebarPrefs.empty(), :pic, %{"t2" => "pixel-birds/Pigeon"})
     view = SidebarPrefs.topic_view(prefs, "t2")
