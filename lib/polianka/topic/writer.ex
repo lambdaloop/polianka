@@ -265,24 +265,51 @@ defmodule Polianka.Topic.Writer do
     end
   end
 
+  # The cache of confirmed owners lives @owner_ttl_ms: an ownership transfer (core's set_owner) reaches this writer
+  # at the next lookup instead of never. The age sits in the process dictionary, so the state shape is unchanged.
+  @owner_ttl_ms 30_000
+
   defp owner(st, sid, edge) do
+    st = expire_owners(st)
+
     if MapSet.member?(st.owners, {sid, edge}) do
       {:ok, st}
     else
-      case EventStore.entity_get(Topic.store_name(), "session_owner", sid) do
-        %{"edge" => ^edge} ->
-          {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
-
-        %{"edge" => _} ->
-          {:error, :not_owner}
-
-        nil ->
-          claim(st, sid, edge)
-
-        other ->
-          Logger.warning("writer #{st.topic}: owner lookup of #{sid}: #{inspect(other)}")
-          {:error, :store}
+      # lookup and claim as one step: two writers racing for a fresh session cannot both claim it
+      :global.trans({{:session_owner, sid}, self()}, fn -> lookup_or_claim(st, sid, edge) end, [node()], 5)
+      |> case do
+        :aborted -> {:error, :store}
+        res -> res
       end
+    end
+  end
+
+  defp expire_owners(st) do
+    now = System.monotonic_time(:millisecond)
+    since = Process.get(:owners_since)
+
+    if is_nil(since) or now - since > @owner_ttl_ms do
+      Process.put(:owners_since, now)
+      %{st | owners: MapSet.new()}
+    else
+      st
+    end
+  end
+
+  defp lookup_or_claim(st, sid, edge) do
+    case EventStore.entity_get(Topic.store_name(), "session_owner", sid) do
+      %{"edge" => ^edge} ->
+        {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
+
+      %{"edge" => _} ->
+        {:error, :not_owner}
+
+      nil ->
+        claim(st, sid, edge)
+
+      other ->
+        Logger.warning("writer #{st.topic}: owner lookup of #{sid}: #{inspect(other)}")
+        {:error, :store}
     end
   end
 
