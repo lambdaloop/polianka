@@ -100,25 +100,24 @@ defmodule Polianka.Projection.Subagents do
       keep = MapSet.new(live, &to_string/1)
       reason = String.slice(to_string(por(p["reason"], "no longer running in jcode")), 0, 200)
 
-      Db.update_where(
-        st,
-        "subagents",
-        fn r ->
-          r["node"] == node and r["status"] in ["running", "idle"] and r["deleted"] in [0, nil, false] and
-            String.starts_with?(to_string(r["id"]), ["bg:", "swarm:"]) and not MapSet.member?(keep, to_string(r["id"])) and
-            (r["at"] || "") <= at
-        end,
-        fn r ->
-          Map.merge(r, %{
-            "status" => "cancelled",
-            "reason" => reason,
-            "ended_at" => r["ended_at"] || at,
-            "at" => at,
-            "event_rowid" => ev["rowid"]
-          })
-        end
-      )
+      Db.update_where(st, "subagents", &phantom?(&1, node, keep, at), &cancel_phantom(&1, reason, at, ev))
     end
+  end
+
+  defp phantom?(r, node, keep, at) do
+    r["node"] == node and r["status"] in ["running", "idle"] and r["deleted"] in [0, nil, false] and
+      String.starts_with?(to_string(r["id"]), ["bg:", "swarm:"]) and not MapSet.member?(keep, to_string(r["id"])) and
+      (r["at"] || "") <= at
+  end
+
+  defp cancel_phantom(r, reason, at, ev) do
+    Map.merge(r, %{
+      "status" => "cancelled",
+      "reason" => reason,
+      "ended_at" => r["ended_at"] || at,
+      "at" => at,
+      "event_rowid" => ev["rowid"]
+    })
   end
 
   def subagent_message(st, ev) do

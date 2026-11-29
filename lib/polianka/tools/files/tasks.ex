@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Files.Tasks do
   Task registration and spec-edit reactions for an approved spec, and the build summary.
   """
 
+  alias Polianka.Boundary.TaskFile
   alias Polianka.Persist.Raw
 
   require Logger
@@ -110,7 +111,7 @@ defmodule Polianka.Tools.Files.Tasks do
   # ---------------------------------------------------------- tasks / summary
 
   defp load_tasks_all(ctx) do
-    case Polianka.Boundary.TaskFile.parse_tasks(Store.read_json(Store.tasks_file(ctx), nil)) do
+    case TaskFile.parse_tasks(Store.read_json(Store.tasks_file(ctx), nil)) do
       {:ok, specs} -> specs
       {:error, _refused} -> []
     end
@@ -200,7 +201,7 @@ defmodule Polianka.Tools.Files.Tasks do
     f = Store.tasks_file(ctx)
 
     File.exists?(f) and
-      match?({:error, _}, Polianka.Boundary.TaskFile.parse_tasks(Store.read_json(f, :unreadable)))
+      match?({:error, _}, TaskFile.parse_tasks(Store.read_json(f, :unreadable)))
   end
 
   defp register_tasks_locked(ctx, a, g, input) do
@@ -221,12 +222,7 @@ defmodule Polianka.Tools.Files.Tasks do
       Enum.find(all, &(&1["spec_path"] == g["spec_path"])) ||
         %{"spec_path" => g["spec_path"], "spec_sha" => g["spec"] && g["spec"]["sha"], "tasks" => []}
 
-    used = for s <- all, t <- s["tasks"], n = Store.fix_n(t["id"]), n > 0, do: n
-    start = if used == [], do: 1, else: Enum.max(used) + 1
-
-    {draft, _} =
-      Enum.map_reduce(input, start, fn t, n -> if t["id"], do: {t, n}, else: {Map.put(t, "id", "B#{n}"), n + 1} end)
-
+    draft = number_drafts(all, input)
     v = validate_tasks(g, draft)
 
     if v.errors != [] do
@@ -236,19 +232,31 @@ defmodule Polianka.Tools.Files.Tasks do
 
       cur = %{cur | "tasks" => tasks} |> Map.put("spec_sha", g["spec"] && g["spec"]["sha"])
       save_tasks_all(ctx, Enum.reject(all, &(&1["spec_path"] == g["spec_path"])) ++ [cur])
-
-      for t <- created,
-          do:
-            Store.emit(
-              ctx,
-              "build.task",
-              a.node,
-              %{"op" => "created", "task" => Map.put(t, "spec", g["spec_path"])},
-              "build task #{t["id"]}: #{t["title"]}"
-            )
-
+      emit_created(ctx, a, g, created)
       %{"ok" => true, "errors" => [], "warnings" => v.warnings, "tasks" => tasks}
     end
+  end
+
+  defp number_drafts(all, input) do
+    used = for s <- all, t <- s["tasks"], n = Store.fix_n(t["id"]), n > 0, do: n
+    start = if used == [], do: 1, else: Enum.max(used) + 1
+
+    {draft, _} =
+      Enum.map_reduce(input, start, fn t, n -> if t["id"], do: {t, n}, else: {Map.put(t, "id", "B#{n}"), n + 1} end)
+
+    draft
+  end
+
+  defp emit_created(ctx, a, g, created) do
+    for t <- created,
+        do:
+          Store.emit(
+            ctx,
+            "build.task",
+            a.node,
+            %{"op" => "created", "task" => Map.put(t, "spec", g["spec_path"])},
+            "build task #{t["id"]}: #{t["title"]}"
+          )
   end
 
   defp merge_task(t, {ts, cr}) do
