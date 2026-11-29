@@ -33,9 +33,15 @@ defmodule Polianka.Health.Sampler do
   def report, do: :persistent_term.get(@key, [])
 
   @doc "Warnings for rows whose queue stayed over the limit for the window."
-  def warnings(rows \\ report(), window_ms \\ 30_000) do
-    for %{over_ms: o} = r <- rows, o > 0 and o >= window_ms, do: "#{r.name}: mailbox #{r.queue} for #{div(o, 1000)}s"
+  def warnings(rows \\ report(), window_ms \\ window()) do
+    # the same `%{topic, warning}` shape as every other health source
+    for %{over_ms: o} = r <- rows,
+        o > 0 and o >= window_ms,
+        do: %{topic: nil, warning: "#{r.name}: mailbox #{r.queue} for #{div(o, 1000)}s"}
   end
+
+  # the configured window of the running sampler (30 s before the first tick)
+  defp window, do: :persistent_term.get({__MODULE__, :window}, @defaults[:window_ms])
 
   @doc "Sample `targets` (`[{name, pid}]`); `over` maps name to the monotonic ms its queue first exceeded the limit."
   def sample(targets, over, now, limit) do
@@ -136,6 +142,7 @@ defmodule Polianka.Health.Sampler do
     now = System.monotonic_time(:millisecond)
     {rows, over} = sample(targets(o[:top_cells], o[:extra]), st.over, now, o[:queue_limit])
     :persistent_term.put(@key, Enum.map(rows, &Map.drop(&1, [:key, :since])))
+    :persistent_term.put({__MODULE__, :window}, o[:window_ms])
 
     for r <- rows do
       :telemetry.execute([:polianka, :health, :sample], Map.take(r, [:queue, :memory, :reductions]), %{name: r.name})

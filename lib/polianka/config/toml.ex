@@ -5,6 +5,8 @@ defmodule Polianka.Config.Toml do
   Anything else is a parse error naming the line.
   """
 
+  @escapes %{"b" => "\b", "t" => "\t", "n" => "\n", "f" => "\f", "r" => "\r", "\"" => "\"", "\\" => "\\"}
+
   @doc "Parse `text` into `{:ok, %{String.t() => term}}` or `{:error, \"line N: ...\"}`."
   @spec parse(String.t()) :: {:ok, map} | {:error, String.t()}
   def parse(text) do
@@ -57,16 +59,18 @@ defmodule Polianka.Config.Toml do
       |> String.graphemes()
       |> Enum.reduce_while({[], nil}, fn
         "#", {acc, nil} -> {:halt, {acc, nil}}
-        c, {acc, q} when c in ["\"", "'"] -> {:cont, {[c | acc], toggle(q, c)}}
-        c, {acc, q} -> {:cont, {[c | acc], q}}
+        c, {acc, q} -> {:cont, {[c | acc], quote_state(q, c)}}
       end)
 
     out |> Enum.reverse() |> Enum.join() |> String.trim()
   end
 
-  defp toggle(nil, c), do: c
-  defp toggle(c, c), do: nil
-  defp toggle(q, _), do: q
+  # nil outside a string, "\"" or "'" inside one, :esc right after a backslash in a basic string
+  defp quote_state(:esc, _), do: "\""
+  defp quote_state("\"", "\\"), do: :esc
+  defp quote_state(nil, c) when c in ["\"", "'"], do: c
+  defp quote_state(c, c), do: nil
+  defp quote_state(q, _), do: q
 
   defp parse_line(""), do: :skip
   defp parse_line("[" <> _), do: :skip
@@ -88,8 +92,8 @@ defmodule Polianka.Config.Toml do
 
   defp value("true"), do: {:ok, true}
   defp value("false"), do: {:ok, false}
-  defp value("\"" <> _ = s), do: quoted(s, ~r/^"((?:[^"\\]|\\.)*)"$/)
-  defp value("'" <> _ = s), do: quoted(s, ~r/^'([^']*)'$/)
+  defp value("\"" <> _ = s), do: quoted(s, ~r/^"((?:[^"\\]|\\.)*)"$/, &unescape/1)
+  defp value("'" <> _ = s), do: quoted(s, ~r/^'([^']*)'$/, & &1)
   defp value("[" <> _ = s), do: array(s)
 
   defp value(s) do
@@ -102,11 +106,31 @@ defmodule Polianka.Config.Toml do
     end
   end
 
-  defp quoted(s, re) do
+  defp quoted(s, re, decode) do
     case Regex.run(re, s) do
-      [_, body] -> {:ok, body |> String.replace("\\\"", "\"") |> String.replace("\\\\", "\\")}
+      [_, body] -> {:ok, decode.(body)}
       _ -> {:error, "bad string #{inspect(s)}"}
     end
+  end
+
+  # the TOML basic-string escapes: \b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX; anything else stays as written
+  defp unescape(body) do
+    Regex.replace(~r/\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))/su, body, fn whole, u4, u8, c ->
+      cond do
+        u4 != "" -> codepoint(u4, whole)
+        u8 != "" -> codepoint(u8, whole)
+        true -> Map.get(@escapes, c, whole)
+      end
+    end)
+  end
+
+  defp codepoint(hex, whole) do
+    case hex |> String.to_integer(16) |> then(&:unicode.characters_to_binary([&1])) do
+      s when is_binary(s) -> s
+      _ -> whole
+    end
+  rescue
+    _ in [ArgumentError] -> whole
   end
 
   defp array(s) do
@@ -136,8 +160,7 @@ defmodule Polianka.Config.Toml do
       |> String.graphemes()
       |> Enum.reduce({[], [], nil}, fn
         ",", {items, cur, nil} -> {[cur |> Enum.reverse() |> Enum.join() | items], [], nil}
-        c, {items, cur, q} when c in ["\"", "'"] -> {items, [c | cur], toggle(q, c)}
-        c, {items, cur, q} -> {items, [c | cur], q}
+        c, {items, cur, q} -> {items, [c | cur], quote_state(q, c)}
       end)
 
     [cur |> Enum.reverse() |> Enum.join() | items] |> Enum.reverse() |> Enum.reject(&(String.trim(&1) == ""))

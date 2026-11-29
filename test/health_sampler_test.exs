@@ -10,7 +10,10 @@ defmodule Polianka.Health.SamplerTest do
     Process.sleep(200)
     row = Enum.find(Sampler.report(), &(&1.name == ":flooded"))
     assert row.queue == 1000 and row.memory > 0 and row.reductions >= 0
-    assert [w] = Enum.filter(Sampler.warnings(Sampler.report(), 60), &String.contains?(&1, "flooded"))
+
+    assert [%{topic: nil, warning: w}] =
+             Enum.filter(Sampler.warnings(Sampler.report(), 60), &String.contains?(&1.warning, "flooded"))
+
     assert w =~ "mailbox 1000"
     GenServer.stop(s)
     :persistent_term.erase({Sampler, :rows})
