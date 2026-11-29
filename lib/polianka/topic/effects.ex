@@ -94,14 +94,16 @@ defmodule Polianka.Topic.Effects do
          {reason, node} <- dev_trigger(fresh),
          f when is_binary(f) <- topic_folder(st),
          true <- File.dir?(Path.join(f, "dev")) do
-      me = self()
-      Polianka.Root.DevRepo.touch(f, reason, node, fn r -> send(me, {:dev_committed, r}) end)
+      Polianka.Root.DevRepo.touch(f, reason, node, {__MODULE__, :dev_committed, [self()]})
     end
 
     :ok
   rescue
     _ -> :ok
   end
+
+  @doc false
+  def dev_committed(pid, res), do: send(pid, {:dev_committed, res})
 
   def topic_folder(st) do
     case Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) do

@@ -251,7 +251,7 @@ defmodule Polianka.Root.DevRepo do
 
     case r do
       {:ok, res} ->
-        p.cb && p.cb.(res)
+        run_cb(p.cb, res)
         {r, %{st | pending: nil, timer: nil}}
 
       :clean ->
@@ -265,6 +265,12 @@ defmodule Polianka.Root.DevRepo do
         {r, %{st | pending: nil, timer: nil}}
     end
   end
+
+  # the callback waits up to max_delay in the state: a fun would break (badfun) after two reloads of its module, so
+  # {m, f, a} is accepted too and called with the result appended
+  defp run_cb(nil, _res), do: nil
+  defp run_cb(f, res) when is_function(f, 1), do: f.(res)
+  defp run_cb({m, f, a}, res), do: apply(m, f, a ++ [res])
 
   @max_tries 3
 

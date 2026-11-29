@@ -34,7 +34,7 @@ defmodule Polianka.Root.MgrCmd do
     }
 
     frame = %{"op" => "send", "node" => sid, "topic" => topic, "args" => args, "cmd_id" => cmd["id"]}
-    send = fn -> answer(apply_cb(deliver, [sid, text, "follow_up"])) end
+    send = {__MODULE__, :deliver_text, [deliver, sid, text]}
 
     if Queue.submit(topic, %{
          id: cmd["id"],
@@ -87,6 +87,9 @@ defmodule Polianka.Root.MgrCmd do
   @doc "Keep the exact text sent for batch `id` in its in-flight row (notice lines included) for a resubmit after a restart."
   def remember_text(q, id, text),
     do: %{q | inflight: Enum.map(q.inflight, &if(&1["id"] == id, do: Map.put(&1, "text", text), else: &1))}
+
+  @doc false
+  def deliver_text(deliver, sid, text), do: answer(apply_cb(deliver, [sid, text, "follow_up"]))
 
   defp answer(:ok), do: {:ok, %{}}
   defp answer({:ok, _} = ok), do: ok

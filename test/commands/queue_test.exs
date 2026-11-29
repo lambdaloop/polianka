@@ -74,6 +74,18 @@ defmodule Polianka.Commands.QueueTest do
     refute_receive {:try, "slow", _}, 500
   end
 
+  def send_ok(pid, id) do
+    send(pid, {:mfa_sent, id})
+    {:ok, %{"accepted" => true}}
+  end
+
+  test "B073: a send given as {m, f, a} is called by the queue", %{topic: t} do
+    base = item("mfa", "s1")
+    Queue.submit(t, %{base | send: {__MODULE__, :send_ok, [self(), "mfa"]}})
+    assert_receive {:mfa_sent, "mfa"}, 2_000
+    assert result("mfa")["ok"]
+  end
+
   test "a poison command is dead after 5 attempts and later commands still go out", %{topic: t} do
     Queue.submit(t, item("bad", "s1"))
     Queue.submit(t, item("good", "s1"))
