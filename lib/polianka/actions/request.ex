@@ -16,7 +16,7 @@ defmodule Polianka.Actions.Request do
       [_, "pending"] ->
         {:reply,
          {:error, "unknown",
-          "this request (same idempotency key) was in flight when the root restarted: its outcome is unknown, check the log (hub_action runs) before requesting again"},
+          "this request (same idempotency key) is still in flight or was in flight when the root restarted: its outcome is not known yet, check the log (hub_action runs) before requesting again"},
          st}
 
       [_, reply] ->

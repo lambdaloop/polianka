@@ -36,7 +36,13 @@ def read_key(fd):
     b = os.read(fd, 1)
     if not b:
         return "eof"
+    if b[0] >= 0xC0:
+        # a multi-byte character: read its continuation bytes so it is one key, never an empty string
+        n = 3 if b[0] >= 0xF0 else 2 if b[0] >= 0xE0 else 1
+        b += os.read(fd, n)
     c = b.decode("utf-8", "ignore")
+    if c == "":
+        return "ignore"
     if c == ESC:
         # arrows arrive as ESC [ A / ESC O A; a lone ESC (nothing follows) cancels
         import select
@@ -178,4 +184,5 @@ def main():
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
