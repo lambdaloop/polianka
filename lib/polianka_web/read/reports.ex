@@ -61,12 +61,6 @@ defmodule PoliankaWeb.Read.Reports do
   # the report's own rows (its posts, results, asks, ...) of the topic's tables
   defp report_map(tid, nid, reps, blocks, tb, t) do
     rep = Enum.find(reps, &(&1["session"] == nid))
-    rows = fn table -> Map.get(tb, table, []) end
-    mine = fn table, key -> rows.(table) |> Enum.filter(&(&1[key] == nid)) end
-    posts = mine.("posts", "node")
-    ids = MapSet.new(posts, & &1["id"])
-    results = mine.("results", "node")
-    rids = MapSet.new(results, & &1["post"])
 
     %{
       report: rep,
@@ -74,23 +68,40 @@ defmodule PoliankaWeb.Read.Reports do
       summary: rep && rep["subtitle"],
       blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
       topic: tid,
-      topic_name: rows.("topics") |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
+      topic_name: tb |> rows_of("topics") |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
       node: node_row(tid, nid, t),
       sessions: slim_sessions(tid, t),
-      reports: Enum.map(reps, & &1["session"]),
+      reports: Enum.map(reps, & &1["session"])
+    }
+    |> Map.merge(own_rows(tb, nid))
+  end
+
+  defp rows_of(tb, table), do: Map.get(tb, table, [])
+
+  defp mine(tb, table, key, nid), do: tb |> rows_of(table) |> Enum.filter(&(&1[key] == nid))
+
+  defp own_rows(tb, nid) do
+    posts = mine(tb, "posts", "node", nid)
+    results = mine(tb, "results", "node", nid)
+    ids = MapSet.new(posts, & &1["id"])
+    rids = MapSet.new(results, & &1["post"])
+
+    %{
       posts: posts,
       results: results,
       attachments:
-        rows.("attachments")
+        tb
+        |> rows_of("attachments")
         |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
       asks:
-        rows.("asks")
+        tb
+        |> rows_of("asks")
         |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
         |> Enum.map(&Nodes.slim_ask/1),
-      intents: mine.("intents", "node"),
-      worktrees: mine.("worktrees", "node"),
-      build_gates: mine.("build_gates", "node"),
-      revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc)
+      intents: mine(tb, "intents", "node", nid),
+      worktrees: mine(tb, "worktrees", "node", nid),
+      build_gates: mine(tb, "build_gates", "node", nid),
+      revisions: mine(tb, "report_revisions", "session", nid) |> Enum.sort_by(&(&1["rev"] || 0), :desc)
     }
   end
 

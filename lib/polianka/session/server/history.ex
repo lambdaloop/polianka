@@ -129,15 +129,7 @@ defmodule Polianka.Session.Server.History do
           String.trim(t) != "",
           do: {i, t}
 
-    seen = Map.get(d, :hist_seen)
-
-    fresh =
-      case seen do
-        nil -> Enum.take(users, -1)
-        # history shrank (fresh jsid or compaction): the saved index is meaningless, same as no baseline
-        n when is_integer(n) and n > length(msgs) -> Enum.take(users, -1)
-        n -> Enum.filter(users, fn {i, _} -> i >= n end)
-      end
+    fresh = fresh_users(users, Map.get(d, :hist_seen), length(msgs))
 
     {d, own} =
       Enum.reduce(fresh, {d, Map.get(d, :own_sent, [])}, fn {i, t}, {d, own} ->
@@ -152,6 +144,11 @@ defmodule Polianka.Session.Server.History do
 
     d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
   end
+
+  defp fresh_users(users, nil, _n), do: Enum.take(users, -1)
+  # history shrank (fresh jsid or compaction): the saved index is meaningless, same as no baseline
+  defp fresh_users(users, seen, n) when is_integer(seen) and seen > n, do: Enum.take(users, -1)
+  defp fresh_users(users, seen, _n), do: Enum.filter(users, fn {i, _} -> i >= seen end)
 
   def human_row(d, i, t, own) do
     h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
