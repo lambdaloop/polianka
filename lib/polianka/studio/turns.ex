@@ -200,22 +200,21 @@ defmodule Polianka.Studio.Turns do
   end
 
   defp diff_files(repo, a, b) do
-    {ns, _} = git(repo, ["diff", "--no-renames", "--name-status", a, b])
+    # -z: names come back raw (NUL separated), not C-quoted, so non-ASCII or odd file names survive
+    {ns, _} = git(repo, ["diff", "-z", "--no-renames", "--name-status", a, b])
 
     st =
-      for l <- String.split(ns, "\n", trim: true),
-          [s, p] <- [String.split(l, "\t", parts: 2)],
-          into: %{},
-          do:
-            {p,
-             case s do
-               "T" -> "M"
-               x -> x
-             end}
+      ns
+      |> String.split(<<0>>, trim: true)
+      |> Enum.chunk_every(2)
+      |> Map.new(fn
+        [s, p] -> {p, if(s == "T", do: "M", else: s)}
+        [s] -> {s, "M"}
+      end)
 
-    {num, _} = git(repo, ["diff", "--no-renames", "--numstat", a, b])
+    {num, _} = git(repo, ["diff", "-z", "--no-renames", "--numstat", a, b])
 
-    for l <- String.split(num, "\n", trim: true), [ad, de, p] <- [String.split(l, "\t", parts: 3)] do
+    for l <- String.split(num, <<0>>, trim: true), [ad, de, p] <- [String.split(l, "\t", parts: 3)] do
       bin = ad == "-"
       %{"path" => p, "status" => st[p] || "M", "added" => int(ad), "deleted" => int(de), "binary" => bin}
     end
