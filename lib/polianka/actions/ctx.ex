@@ -43,6 +43,15 @@ defmodule Polianka.Actions.Ctx do
 
   def read(st), do: Decl.read_file(Path.join(st.repo, ".pi/hub.json"))
 
+  # the in-memory list is bounded like the saved one; a run still running is never dropped
+  @doc false
+  def trim_runs(%{runs: runs} = st) when length(runs) <= @keep_runs, do: st
+
+  def trim_runs(%{runs: runs} = st) do
+    recent = runs |> Enum.take(-@keep_runs) |> MapSet.new(& &1["id"])
+    %{st | runs: Enum.filter(runs, &(&1["state"] == "running" or &1["id"] in recent))}
+  end
+
   def live_run(st, name), do: (id = st.live[name]) && run_by_id(st, id)
   def run_by_id(st, id), do: Enum.find(st.runs, &(&1["id"] == id))
   def put_run(st, r), do: %{st | runs: Enum.map(st.runs, &if(&1["id"] == r["id"], do: r, else: &1))}

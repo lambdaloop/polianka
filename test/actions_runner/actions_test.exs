@@ -821,4 +821,14 @@ defmodule Polianka.ActionsRunnerTest do
     Polianka.Broker.Grants.record(path, Polianka.Broker.Grants.revoked_payload(gid))
     assert Polianka.Broker.Grants.action_grants("T1", path) == []
   end
+
+  test "the in-memory run list is bounded and keeps a run that is still running" do
+    old = %{"id" => "r_old", "state" => "running"}
+    done = for i <- 1..150, do: %{"id" => "r#{i}", "state" => "done"}
+    st = Polianka.Actions.Ctx.trim_runs(%{runs: [old | done]})
+    assert length(st.runs) == 101
+    assert hd(st.runs)["id"] == "r_old"
+    assert List.last(st.runs)["id"] == "r150"
+    assert Polianka.Actions.Ctx.trim_runs(%{runs: done}).runs |> length() == 100
+  end
 end
