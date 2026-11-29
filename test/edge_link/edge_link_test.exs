@@ -272,6 +272,16 @@ defmodule Polianka.EdgeLinkTest do
     assert {:error, {:offline, "edge9"}} = Core.fetch_blob("edge9", missing, core: ctx.core)
   end
 
+  test "lazy blob: a blob too big for one frame is refused with an error and the link stays up", ctx do
+    c = client(ctx, ctx.port, host_id: "another-machine")
+    until(fn -> Client.status(c).up end)
+    {:ok, ref} = Client.put_blob(c, :crypto.strong_rand_bytes(12 * 1_048_576))
+    sha = ref["sha256"]
+    assert {:error, {:edge, msg}} = Core.fetch_blob("edge1", sha, core: ctx.core, timeout: 10_000)
+    assert to_string(msg) =~ "too large"
+    assert Client.status(c).up
+  end
+
   test "lazy blob: an edge that never answers times out", ctx do
     s = raw(ctx.port)
     hello(s)
