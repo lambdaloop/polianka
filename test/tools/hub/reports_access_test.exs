@@ -440,6 +440,48 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert r["ok"] and r["text"] =~ "is with Lili"
   end
 
+  test "a figure under a folder the session may write in is uploaded, one elsewhere is not", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    Application.put_env(:polianka, :test_blob_store, ToolHost.store())
+    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
+    data = Path.join(Path.dirname(folder), "granted-data-#{System.unique_integer([:positive])}")
+    elsewhere = Path.join(Path.dirname(folder), "elsewhere-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(data)
+    File.mkdir_p!(elsewhere)
+    on_exit(fn -> File.rm_rf(data) && File.rm_rf(elsewhere) end)
+    File.write!(Path.join(data, "g.png"), "GRANTED")
+    File.write!(Path.join(elsewhere, "e.png"), "ELSE")
+
+    {:ok, _} =
+      Polianka.Topic.append(h, [
+        %{
+          "id" => "ev_fig_#{System.unique_integer([:positive])}",
+          "type" => "sandbox.changed",
+          "node" => kid,
+          "ts" => "2024-11-21T00:00:00Z",
+          "payload" => %{
+            "node" => kid,
+            "state" => "on",
+            "effective_access" => Polianka.Access.from_declared(%{"write" => [data]}, folder)
+          }
+        }
+      ])
+
+    figure = fn n, path ->
+      op = %{"op" => "add", "kind" => "figure", "attachment" => path, "caption" => "c", "made_by" => "p.py"}
+      call(h, n, "report_update", %{"ops" => [op]}, kid, %{"cwd" => folder})
+    end
+
+    figs = fn -> Enum.filter(Db.get(proj(h), "reports", kid)["report"]["blocks"], &(&1["kind"] == "figure")) end
+
+    figure.(2, Path.join(data, "g.png"))
+    assert [%{"blob" => blob}] = figs.()
+    assert blob == :crypto.hash(:sha256, "GRANTED") |> Base.encode16(case: :lower)
+
+    figure.(3, Path.join(elsewhere, "e.png"))
+    refute Enum.any?(figs.(), &(&1["blob"] == :crypto.hash(:sha256, "ELSE") |> Base.encode16(case: :lower)))
+  end
+
   test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now",
        %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix it"})
