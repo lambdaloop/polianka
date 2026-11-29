@@ -59,6 +59,13 @@ defmodule Polianka.Session.ForeignPromptTest do
     assert %{"text" => "mark stuff done"} = d3.last_human
   end
 
+  test "B236: a history that shrank below the saved index still yields the newest prompt" do
+    d0 = Map.put(d(), :hist_seen, 50)
+    d1 = Server.foreign_users(d0, h([{"user", "old"}, {"assistant", "a"}, {"user", "after compaction"}]))
+    assert [%{"text" => "after compaction"}] = users()
+    assert d1.hist_seen == 3
+  end
+
   defp h_keep(list),
     do:
       Enum.map(list, fn
