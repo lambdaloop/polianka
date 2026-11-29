@@ -260,4 +260,21 @@ defmodule Polianka.Edge.SessionTableTest do
       assert {%{"a" => %{"topic" => "t"}}, false} = SessionTable.load(db)
     end
   end
+
+  test "B070: merges from many processes into one row lose none of the updates", %{db: db} do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    tab = :"st_test_#{System.unique_integer([:positive])}"
+    {:ok, pid} = SessionTable.start_link(table: tab, db: db)
+    :ok = SessionTable.put(pid, %{"id" => "s1", "topic" => "t1"})
+
+    1..100
+    |> Task.async_stream(fn i -> SessionTable.merge(pid, "s1", %{"k#{i}" => i}) end, max_concurrency: 50)
+    |> Stream.run()
+
+    row = SessionTable.get(tab, "s1")
+    assert Enum.all?(1..100, &(row["k#{&1}"] == &1))
+    assert row["topic"] == "t1"
+    assert SessionTable.merge(pid, "missing", %{"a" => 1}) == :missing
+    assert SessionTable.get(tab, "missing") == nil
+  end
 end
