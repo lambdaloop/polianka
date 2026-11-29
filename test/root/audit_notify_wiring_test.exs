@@ -34,6 +34,7 @@ defmodule Polianka.Root.AuditNotifyWiringTest do
     File.write!(Path.join(dir, "a.txt"), "2\n")
 
     me = self()
+
     a = %{
       repo: dir,
       sessions: {__MODULE__, :sessions, []},
