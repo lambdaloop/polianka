@@ -31,9 +31,24 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
     path
   end
 
+  # main moves on, so a tree whose branch has no commit of its own now counts as landed
+  defp advance_main(repo) do
+    File.write!(Path.join(repo, "main-#{System.unique_integer([:positive])}.txt"), "m\n")
+    {_, 0} = System.cmd("git", ~w(add -A), cd: repo, env: [])
+    {_, 0} = System.cmd("git", ~w(commit -q -m advance), cd: repo, env: [])
+  end
+
+  test "B221: a fresh tree still at main's tip is moved, not removed as landed", %{repo: repo} do
+    fresh = old_tree(repo, "fresh", false)
+    steps = Migrate.run(repo, "t1")
+    assert [{%{action: :move}, :dry}] = steps
+    assert File.dir?(fresh)
+  end
+
   test "dry run changes nothing and names a move for unlanded work and a removal for a landed clean tree", %{repo: repo} do
     keep = old_tree(repo, "keep", true)
     gone = old_tree(repo, "gone", false)
+    advance_main(repo)
     steps = Migrate.run(repo, "t1")
     assert Enum.all?(steps, &match?({_, :dry}, &1))
     assert Map.new(steps, fn {s, _} -> {Path.basename(s.path), s.action} end) == %{"keep" => :move, "gone" => :remove}
@@ -44,6 +59,7 @@ defmodule Polianka.Tools.WorktreeMigrateTest do
        %{repo: repo} do
     keep = old_tree(repo, "keep", true)
     gone = old_tree(repo, "gone", false)
+    advance_main(repo)
     assert [{_, :ok}, {_, :ok}] = Migrate.run(repo, "t1", true)
 
     to = Path.join([repo, "dev", "worktrees", "keep"])
