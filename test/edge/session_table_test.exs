@@ -34,6 +34,41 @@ defmodule Polianka.Edge.SessionTableTest do
     assert {%{"a" => _}, false} = SessionTable.load(db)
   end
 
+  test "B189: a row whose topic changes mid-write is not written by a second lane until the first landed", %{db: db} do
+    me = self()
+
+    writer = fn db, pairs ->
+      topics = for {"s:" <> _, r} <- pairs, do: r["topic"]
+
+      if topics != [] do
+        send(me, {:write, self(), topics})
+
+        receive do
+          :go -> :ok
+        end
+      end
+
+      EdgeStore.kv_put_many(db, pairs)
+    end
+
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    tab = :"st_test_#{System.unique_integer([:positive])}"
+    {:ok, pid} = SessionTable.start_link(table: tab, db: db, writer: writer)
+    :ok = SessionTable.put(pid, %{"id" => "s1", "topic" => "A"})
+    first = Task.async(fn -> SessionTable.flush(pid) end)
+    assert_receive {:write, lane_a, ["A"]}
+    :ok = SessionTable.put(pid, %{"id" => "s1", "topic" => "B"})
+    second = Task.async(fn -> SessionTable.flush(pid) end)
+    refute_receive {:write, _, _}, 200
+
+    send(lane_a, :go)
+    assert_receive {:write, lane_b, ["B"]}, 2_000
+    send(lane_b, :go)
+    assert :ok = Task.await(first, 5_000)
+    assert :ok = Task.await(second, 5_000)
+    assert {%{"s1" => %{"topic" => "B"}}, false} = SessionTable.load(db)
+  end
+
   test "readers of a table that is gone get nil, not a crash" do
     assert SessionTable.get(:no_such_table_x, "s") == nil
     assert SessionTable.all(:no_such_table_x) == %{}
