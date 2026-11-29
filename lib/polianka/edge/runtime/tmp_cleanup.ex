@@ -32,6 +32,20 @@ defmodule Polianka.Edge.Runtime.TmpCleanup do
   def run_idle?(sessions, run, default),
     do: Enum.all?(sessions, fn s -> run_of(s, default) != run or s["status"] in @done end)
 
+  @doc """
+  The task body of a session's tmp cleanup: the idle check is made again here, because the one that
+  started the task is stale by now (a manager may have been spawned on the same run meanwhile), and once
+  more after the daemon is reaped, so a late spawn keeps its tmp. `rows` is a fun returning the session rows.
+  """
+  def reap_and_clean(run, cause, default, rows, reap) do
+    if run_idle?(rows.(), run, default) do
+      reap.(run)
+      if run_idle?(rows.(), run, default), do: clean_all([run], cause), else: :busy
+    else
+      :busy
+    end
+  end
+
   @doc "Delete `<run>/tmp` after the realpath checks: `{:ok, path}`, `:absent` or `{:skip, why}`."
   def clean(run) when is_binary(run) do
     with {:ok, run_real} <- realpath(run),
