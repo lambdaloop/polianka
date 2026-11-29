@@ -553,7 +553,6 @@ defmodule PoliankaWeb.TopicLive do
       <a href={"/t/#{@tid}/cost"}>Cost</a>
       <a href={"/t/#{@tid}/settings"}>Settings</a>
       <a :if={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} id="spec-link">Spec</a>
-      <a :if={!(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={"/t/#{@tid}/spec"} id="spec-link">Spec</a>
     </nav>
     """
   end

@@ -21,7 +21,11 @@ defmodule PoliankaWeb.PagesTest do
       do:
         {:ok,
          %{
-           topic: %{"id" => tid, "title" => "Alpha"},
+           topic: %{
+             "id" => tid,
+             "title" => "Alpha",
+             "spec_url" => if(tid == "withspec", do: "https://example.test/spec")
+           },
            manager: "n1",
            sessions: [
              %{id: "n1", name: "manager", status: "idle"},
@@ -125,7 +129,14 @@ defmodule PoliankaWeb.PagesTest do
     assert html =~ ~s(href="/r/r1")
     assert html =~ ~s(id="sess-tab-chat")
     assert html =~ ~s(href="/n/n2")
+    # no spec url on this topic: no link (it used to point at a route that does not exist)
+    refute html =~ ~s(id="spec-link")
+  end
+
+  test "topic with a spec url links to it", %{conn: conn} do
+    {:ok, _view, html} = with_params(nil, conn, PoliankaWeb.TopicLive, %{"tid" => "withspec"})
     assert html =~ ~s(id="spec-link")
+    assert html =~ ~s(href="https://example.test/spec")
   end
 
   test "a slow read shows a placeholder, not a crash", %{conn: conn} do
@@ -231,7 +242,8 @@ defmodule PoliankaWeb.PagesDirectTest do
     s = mount(PoliankaWeb.TopicLive, %{"tid" => "t1"})
     assert [{%{id: "n1"}, 1, [{%{id: "n2"}, 2, []}]}] = PoliankaWeb.TopicLive.tree(s.assigns.topic.sessions)
     h = html(PoliankaWeb.TopicLive, s)
-    assert h =~ ~s(href="/n/n2") and h =~ "spec-link" and h =~ "/t/t1/results"
+    assert h =~ ~s(href="/n/n2") and h =~ "/t/t1/results"
+    refute h =~ "spec-link"
   end
 
   test "slow read: placeholder within the 2 s cap" do
