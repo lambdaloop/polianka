@@ -102,6 +102,7 @@ Read values with `Polianka.Config.get/2`.
 |---|---|---|---|---|
 | `actions_call_timeout` | int | `2500` | global, user | call timeout of the actions server (tests raise it under full-suite load) |
 | `counters_threshold` | int | `20` | global, user | how many events in the counters window raise the alarm |
+| `edge_cmd_timeout_ms` | int | `900000` | global, user | how long an edge command may run before it is killed and answered failed (the node is then free again) |
 | `janitor_keep_releases` | int | `10` | global, user | release dirs kept under var/releases |
 | `janitor_log_days` | int | `7` | global, user | var/log and var/parity entries older than this many days are deleted |
 | `janitor_tmp_days` | int | `7` | global, user | var/tmp entries older than this many days are deleted |

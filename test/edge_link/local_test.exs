@@ -165,4 +165,34 @@ defmodule Polianka.EdgeLinkLocalTest do
     assert Hub.core("elsewhere") == Local or Hub.core("elsewhere") == Core
     GenServer.stop(pid)
   end
+
+  test "B154: a hung handler is killed after the limit, answered failed, and its node runs the next command", %{
+    name: name
+  } do
+    Polianka.Config.put_test(:edge_cmd_timeout_ms, 150)
+    me = self()
+
+    start_local(name, fn
+      %{"op" => "hang"} ->
+        send(me, {:hung, self()})
+        Process.sleep(:infinity)
+
+      _ ->
+        send(me, :next_ran)
+        %{"ok" => true}
+    end)
+
+    until(fn -> match?({:ok, _}, cmd(name, "h1", %{"op" => "hang", "node" => "n1"})) end)
+    until(fn -> match?({:ok, _}, cmd(name, "h2", %{"op" => "x", "node" => "n1"})) end)
+    assert_receive {:hung, worker}, 2_000
+    ref = Process.monitor(worker)
+    assert_receive {:DOWN, ^ref, :process, _, :killed}, 3_000
+    assert_receive :next_ran, 3_000
+
+    until(fn ->
+      match?(%{"status" => "failed", "result" => "timed out after 150 ms"}, Core.command_status("h1", name))
+    end)
+
+    until(fn -> match?(%{"status" => "applied"}, Core.command_status("h2", name)) end)
+  end
 end

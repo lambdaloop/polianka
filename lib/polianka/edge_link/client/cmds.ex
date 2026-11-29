@@ -50,8 +50,28 @@ defmodule Polianka.EdgeLink.Client.Cmds do
             send(parent, {:cmd_done, id, r})
           end)
 
+        watchdog(parent, id, pid)
         run_cmd(%{st | cmd_q: :queue.from_list(rest), cmd_run: Map.put(st.cmd_run, ref, {id, pid, key})})
     end
+  end
+
+  # A hung handler would hold its node forever and, with 16 of them, every command: after the
+  # configured time the command is answered failed and its worker killed. The watchdog ends with
+  # the worker, so a command that finishes in time leaves nothing behind.
+  defp watchdog(parent, id, pid) do
+    ms = Polianka.Config.get(:edge_cmd_timeout_ms)
+
+    spawn(fn ->
+      mon = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^mon, :process, _, _} -> :ok
+      after
+        ms ->
+          send(parent, {:cmd_done, id, %{"status" => "failed", "result" => "timed out after #{ms} ms"}})
+          Process.exit(pid, :kill)
+      end
+    end)
   end
 
   # the first queued command that may start now: its node is idle, no earlier queued command has the same

@@ -125,6 +125,19 @@ defmodule Polianka.EdgeLink.Local do
     end
   end
 
+  # the handler of a command is still running past the limit (a worker that already returned has left `run`)
+  def handle_info({:cmd_timeout, id, pid, ms}, st) do
+    case st.run do
+      %{^id => {^pid, _}} ->
+        Process.exit(pid, :kill)
+        finish(st, id, %{"status" => "failed", "result" => "timed out after #{ms} ms"})
+        {:noreply, run(%{st | run: Map.delete(st.run, id)})}
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
   # a worker killed before it reported
   def handle_info({:DOWN, _ref, :process, pid, reason}, st) when reason != :normal do
     case Enum.find(st.run, fn {_, {p, _}} -> p == pid end) do
@@ -213,6 +226,7 @@ defmodule Polianka.EdgeLink.Local do
         h = st.handler || (&nohandler/1)
         edge = st.edge
         {pid, _} = spawn_monitor(fn -> work(parent, edge, id, cmd, h) end)
+        watchdog(parent, id, pid)
         run(%{st | q: rest, run: Map.put(st.run, id, {pid, key})})
     end
   end
@@ -230,6 +244,22 @@ defmodule Polianka.EdgeLink.Local do
     if blocked,
       do: next(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global),
       else: {item, key, Enum.reverse(skipped) ++ rest}
+  end
+
+  # a handler that hangs would hold its node (and with 16 of them every command) forever: after
+  # the configured time the parent answers it failed and kills the worker
+  defp watchdog(parent, id, pid) do
+    ms = Polianka.Config.get(:edge_cmd_timeout_ms)
+
+    spawn(fn ->
+      mon = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^mon, :process, _, _} -> :ok
+      after
+        ms -> send(parent, {:cmd_timeout, id, pid, ms})
+      end
+    end)
   end
 
   defp key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global

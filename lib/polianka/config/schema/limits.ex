@@ -25,6 +25,8 @@ defmodule Polianka.Config.Schema.Limits do
     {:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"},
     {:janitor_log_days, :int, 7, :limits, [:global, :user],
      "var/log and var/parity entries older than this many days are deleted"},
+    {:edge_cmd_timeout_ms, :int, 900_000, :limits, [:global, :user],
+     "how long an edge command may run before it is killed and answered failed (the node is then free again)"},
     {:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases"},
     {:worktree_snapshot_ms, :int, 20_000, :limits, [:global, :user],
      "how long a repo's worktree snapshot is served before a background re-read (hub worktree ops read it from memory)"},
