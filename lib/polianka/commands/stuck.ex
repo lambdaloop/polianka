@@ -15,7 +15,7 @@ defmodule Polianka.Commands.Stuck do
     for row <- Projection.rows(proj, "commands"),
         row["state"] not in @terminal,
         age = age_ms(row, now_ms),
-        age >= threshold_ms,
+        is_integer(age) and age >= threshold_ms,
         reduce: %{} do
       acc -> Map.update(acc, row["state"] || "unknown", 1, &(&1 + 1))
     end

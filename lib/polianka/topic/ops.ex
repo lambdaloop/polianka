@@ -29,7 +29,7 @@ defmodule Polianka.Topic.Ops do
     end
   end
 
-  @live ~w(working waiting_watch waiting_ask idle claimed errored)
+  @live ~w(starting running working waiting_watch waiting_ask idle claimed errored)
 
   @doc """
   Dry run of merging topic `b` into topic `a`. `facts`: `:b_sessions` and `:b_watches` (rows), `:b_events` (count).

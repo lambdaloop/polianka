@@ -7,7 +7,7 @@ defmodule PoliankaWeb.ExtHttp.Ops do
   alias PoliankaWeb.Read
 
   @t 5_000
-  @live ~w(working waiting_watch waiting_ask idle claimed errored)
+  @live ~w(starting running working waiting_watch waiting_ask idle claimed errored)
 
   # ---------------------------------------------------------------- topics
 

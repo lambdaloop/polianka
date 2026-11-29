@@ -23,6 +23,17 @@ defmodule Polianka.Commands.StuckTest do
     assert %{"queued" => 1} = Stuck.summarize(proj, now)
   end
 
+  test "B227: a command with an unreadable created_at is not counted as stuck" do
+    proj =
+      Enum.reduce(
+        [ev("command.created", %{"cmd_id" => "a", "op" => "rpc", "target" => "s1"}, "not a time")],
+        Projection.new(),
+        fn e, st -> Projection.apply(st, e) end
+      )
+
+    assert Stuck.summarize(proj, DateTime.to_unix(~U[2026-01-01 00:10:00Z], :millisecond)) == %{}
+  end
+
   test "note/2 feeds the report, warnings and telemetry" do
     me = self()
     :telemetry.attach("stuck-test", [:polianka, :commands, :stuck], fn _, m, md, _ -> send(me, {:tel, m, md}) end, nil)
