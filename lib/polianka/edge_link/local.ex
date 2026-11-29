@@ -106,49 +106,15 @@ defmodule Polianka.EdgeLink.Local do
   # the handler returned: the node is free for its next command while the result is recorded
   def handle_info({:cmd_ran, id}, st), do: {:noreply, run(%{st | run: Map.delete(st.run, id)})}
 
-  def handle_info({:cmd_result, id, r}, st) do
-    case st.cmds do
-      %{^id => %{"status" => "pending"} = c} ->
-        done = CmdLog.done(c, r)
-        notify(id, done)
-        {:noreply, %{st | cmds: Map.put(st.cmds, id, done)}}
-
-      _ ->
-        {:noreply, st}
-    end
-  end
-
-  def handle_info({:reopen, id}, st) do
-    case st.cmds do
-      %{^id => %{"status" => "pending"} = c} when not is_map_key(st.run, id) -> {:noreply, reopen(st, c)}
-      _ -> {:noreply, st}
-    end
-  end
+  def handle_info({:cmd_result, id, r}, st), do: {:noreply, cmd_result(st, id, r)}
+  def handle_info({:reopen, id}, st), do: {:noreply, reopen_pending(st, id)}
 
   # the handler of a command is still running past the limit (a worker that already returned has left `run`)
-  def handle_info({:cmd_timeout, id, pid, ms}, st) do
-    case st.run do
-      %{^id => {^pid, _}} ->
-        Process.exit(pid, :kill)
-        finish(st, id, %{"status" => "failed", "result" => "timed out after #{ms} ms"})
-        {:noreply, run(%{st | run: Map.delete(st.run, id)})}
-
-      _ ->
-        {:noreply, st}
-    end
-  end
+  def handle_info({:cmd_timeout, id, pid, ms}, st), do: {:noreply, cmd_timeout(st, id, pid, ms)}
 
   # a worker killed before it reported
-  def handle_info({:DOWN, _ref, :process, pid, reason}, st) when reason != :normal do
-    case Enum.find(st.run, fn {_, {p, _}} -> p == pid end) do
-      {id, _} ->
-        finish(st, id, %{"status" => "failed", "result" => "command worker died: #{inspect(reason, limit: 5)}"})
-        {:noreply, run(%{st | run: Map.delete(st.run, id)})}
-
-      nil ->
-        {:noreply, st}
-    end
-  end
+  def handle_info({:DOWN, _ref, :process, pid, reason}, st) when reason != :normal,
+    do: {:noreply, worker_down(st, pid, reason)}
 
   def handle_info(_, st), do: {:noreply, st}
 
@@ -158,6 +124,48 @@ defmodule Polianka.EdgeLink.Local do
   def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   # ---------------------------------------------------------------- commands
+
+  defp cmd_result(st, id, r) do
+    case st.cmds do
+      %{^id => %{"status" => "pending"} = c} ->
+        done = CmdLog.done(c, r)
+        notify(id, done)
+        %{st | cmds: Map.put(st.cmds, id, done)}
+
+      _ ->
+        st
+    end
+  end
+
+  defp reopen_pending(st, id) do
+    case st.cmds do
+      %{^id => %{"status" => "pending"} = c} when not is_map_key(st.run, id) -> reopen(st, c)
+      _ -> st
+    end
+  end
+
+  defp cmd_timeout(st, id, pid, ms) do
+    case st.run do
+      %{^id => {^pid, _}} ->
+        Process.exit(pid, :kill)
+        finish(st, id, %{"status" => "failed", "result" => "timed out after #{ms} ms"})
+        run(%{st | run: Map.delete(st.run, id)})
+
+      _ ->
+        st
+    end
+  end
+
+  defp worker_down(st, pid, reason) do
+    case Enum.find(st.run, fn {_, {p, _}} -> p == pid end) do
+      {id, _} ->
+        finish(st, id, %{"status" => "failed", "result" => "command worker died: #{inspect(reason, limit: 5)}"})
+        run(%{st | run: Map.delete(st.run, id)})
+
+      nil ->
+        st
+    end
+  end
 
   # the open commands of this edge come from its command topic: started ones are `unknown` (never
   # re-applied), the others are applied now

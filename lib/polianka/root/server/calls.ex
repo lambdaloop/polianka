@@ -7,12 +7,12 @@ defmodule Polianka.Root.Server.Calls do
   alias Polianka.Root.AskRouting
   alias Polianka.Root.MgrQueue
   alias Polianka.Root.Obligations
+  alias Polianka.Root.Server.{Outbox, Recovery, Sweeps}
   alias Polianka.Root.Text
   alias Polianka.Root.Timed
   alias Polianka.Root.Wakes
   alias Polianka.Wake.AutoResume
   alias Polianka.Wake.Items
-  alias Polianka.Root.Server.{Outbox, Recovery, Sweeps}
 
   # Per-session turn records and re-surfaced proposal keys live in the persisted server state:
   # both are bounded so a long-running root does not grow them without limit
