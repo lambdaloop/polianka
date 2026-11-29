@@ -164,34 +164,21 @@ defmodule PoliankaWeb.Unread do
     :ok
   end
 
-  # The table is owned by a process that never exits, so it survives the LiveView or Task that
-  # happened to create it (and hot code reloads).
+  # The table is owned by a supervised Agent under Polianka.Aux, started on first use with a fixed child id
+  # (two racing first callers cannot create two owners). It outlives the LiveView or Task that happened to
+  # create it, and a crash of the owner is restarted by the supervisor instead of leaking a stray process.
   defp tab do
-    case :ets.whereis(@tab) do
-      :undefined ->
-        me = self()
-        ref = make_ref()
+    if :ets.whereis(@tab) == :undefined, do: ensure_tab()
+    @tab
+  end
 
-        spawn(fn ->
-          try do
-            :ets.new(@tab, [:named_table, :public, :set, read_concurrency: true])
-            send(me, {ref, :ok})
-            Process.sleep(:infinity)
-          rescue
-            ArgumentError -> send(me, {ref, :ok})
-          end
-        end)
+  defp ensure_tab do
+    spec = %{
+      id: __MODULE__.TableOwner,
+      start: {Agent, :start_link, [fn -> :ets.new(@tab, [:named_table, :public, :set, read_concurrency: true]) end]}
+    }
 
-        receive do
-          {^ref, :ok} -> :ok
-        after
-          1_000 -> :ok
-        end
-
-        @tab
-
-      _ ->
-        @tab
-    end
+    Supervisor.start_child(Polianka.Aux, spec)
+    :ok
   end
 end

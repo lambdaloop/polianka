@@ -17,6 +17,13 @@ defmodule PoliankaWeb.UnreadTest do
 
   defp iso(offset_s), do: DateTime.utc_now() |> DateTime.add(offset_s) |> DateTime.to_iso8601()
 
+  test "the table is owned by a supervised child of Polianka.Aux, not a stray process" do
+    Unread.viewed("owner-check")
+    owner = :ets.info(:polianka_unread, :owner)
+    pids = for {_, pid, _, _} <- Supervisor.which_children(Polianka.Aux), is_pid(pid), do: pid
+    assert owner in pids
+  end
+
   test "anything before the baseline counts as seen", %{nid: nid} do
     assert %{kind: nil, n: 0} = Unread.state(nid, "2025-12-31T00:00:00Z", false, [{:item, "2025-12-30T00:00:00Z"}])
   end
