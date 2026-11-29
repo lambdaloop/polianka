@@ -77,13 +77,14 @@ defmodule Polianka.Session.Server.Msg do
     do: Map.put(d, :inflight, cap_inflight(Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1)))
 
   # Unacked inputs that never settle (v2 settles by cmd_id only) must not pile up: a reconnect resends
-  # the whole list at once (6.5k manager digests timed the socket out). Same text once; of hub notices
+  # the whole list at once (6.5k manager digests timed the socket out). Same text once (two inputs that carry their
+  # own cmd_id are distinct sends and both stay: a person who sent "yes" twice meant two); of hub notices
   # (`[polianka] ...`, superseded by the next digest) only the newest @notices_max; newest @inflight_max overall.
   @inflight_max 50
   @notices_max 3
   @doc false
   def cap_inflight(list) do
-    newest = list |> Enum.reverse() |> Enum.uniq_by(&msg_text/1)
+    newest = list |> Enum.reverse() |> Enum.uniq_by(&inflight_key/1)
     notices = newest |> Enum.filter(&hub_notice?(msg_text(&1))) |> Enum.drop(@notices_max) |> MapSet.new(&msg_text/1)
 
     newest
@@ -91,6 +92,9 @@ defmodule Polianka.Session.Server.Msg do
     |> Enum.take(@inflight_max)
     |> Enum.reverse()
   end
+
+  defp inflight_key(%{"cmd_id" => id} = m) when is_binary(id), do: {msg_text(m), id}
+  defp inflight_key(m), do: {msg_text(m), nil}
 
   @doc false
   def replayable?(%{"actor" => "system"}), do: false
