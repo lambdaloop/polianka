@@ -24,7 +24,10 @@ defmodule Polianka.Root.AuditNotifyWiringTest do
 
   @tag :tmp_dir
   test "a swept audit passes the notify callback to the scan", %{tmp_dir: dir} do
-    git = fn args -> {_, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true) end
+    git = fn args ->
+      {_, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true, env: [{"GIT_TERMINAL_PROMPT", "0"}])
+    end
+
     git.(["init", "-q"])
     git.(["config", "user.email", "t@t"])
     git.(["config", "user.name", "t"])
