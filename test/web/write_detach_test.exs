@@ -33,4 +33,8 @@ defmodule PoliankaWeb.WriteDetachTest do
     assert_receive :menu_finished, 2_000
     assert Helpers.err_text(:still_running) =~ "check before"
   end
+
+  test "the page error text for a write still running is readable" do
+    assert PoliankaWeb.HomeLive.Pages.format_err(:still_running) =~ "check before"
+  end
 end

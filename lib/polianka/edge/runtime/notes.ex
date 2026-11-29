@@ -94,7 +94,7 @@ defmodule Polianka.Edge.Runtime.Notes do
 
   @doc false
   def with_notes(st, sid, %{"message" => msg} = r)
-      when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
+      when is_binary(msg) and (not is_map_key(r, "type") or :erlang.map_get("type", r) in [nil, "prompt", "follow_up"]) do
     case row(st, sid) do
       %{"notes" => [_ | _] = notes} ->
         {Map.put(r, "message", notes_prefix(notes) <> "\n\n" <> msg), Runtime.update(st, sid, %{"notes" => []})}

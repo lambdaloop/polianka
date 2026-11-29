@@ -72,4 +72,12 @@ defmodule Polianka.Jcode.ConnTest do
 
     :gen_udp.close(sock)
   end
+
+  test "adopting a new socket forgets the skip state of the previous one" do
+    {:ok, sock} = :gen_udp.open(0)
+    st = %Conn.State{sock: sock, owner: self(), skip: %{head: "", bytes: 5}, buf: "junk"}
+    {:reply, :ok, st} = Conn.handle_call({:adopt, sock, %{}, self()}, nil, st)
+    assert st.skip == nil and st.buf == ""
+    :gen_udp.close(sock)
+  end
 end

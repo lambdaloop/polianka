@@ -331,7 +331,16 @@ defmodule Polianka.Jcode.Conn do
 
   @impl true
   def handle_call({:adopt, sock, info, owner}, _from, st) do
-    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1, paused: false}
+    st = %{
+      st
+      | sock: sock,
+        owner: owner,
+        buf: info[:buffer] || "",
+        next_id: info[:next_id] || 1,
+        paused: false,
+        skip: nil
+    }
+
     Process.monitor(owner)
     # events read during the handshake go out first, in order
     for ev <- info[:early] || [], do: forward(%{owner: owner}, ev)
@@ -342,7 +351,7 @@ defmodule Polianka.Jcode.Conn do
 
   def handle_call(:detach, _from, st) do
     if st.sock, do: :gen_tcp.close(st.sock)
-    {:reply, :ok, %{st | sock: nil, buf: ""}}
+    {:reply, :ok, %{st | sock: nil, buf: "", skip: nil}}
   end
 
   def handle_call({:req, _}, _from, %{sock: nil} = st), do: {:reply, {:error, :not_connected}, st}
