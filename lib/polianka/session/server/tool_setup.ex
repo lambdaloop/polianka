@@ -9,6 +9,7 @@ defmodule Polianka.Session.Server.ToolSetup do
   # jcode-map.ts:1052 JCODE_READ_ONLY ++ JCODE_DECIDED: gmail, calendar, computer use (anything unlisted) stay off
   @jcode_enabled ~w(read agentgrep todo bg compress decompress context_status memory conversation_search session_search initiative jcode_docs
                     write edit ipython apply_patch websearch webfetch mcp mcp_call mcp_search selfdev debug_socket swarm schedule schedule_ambient
+                    scholar_search scholar_lookup scholar_citations scholar_references scholar_related scholar_fulltext
                     end_ambient_cycle request_permission send_message codemode batch integration_tools)
   @tool_budget_ms 9_000
   # The model as the picker and TS rows name it ("anthropic/claude-sonnet-5-5"): jcode's model_info
