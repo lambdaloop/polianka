@@ -83,7 +83,7 @@ defmodule PoliankaWeb.Account do
   # ---------------------------------------------------------------- brute-force limit
 
   # Failure times per key in a public ETS table (a persistent_term rewrite per failed login made every
-  # attempt a VM-wide GC scan). Like the other lazy tables, the owner is a small unlinked process.
+  # attempt a VM-wide GC scan). The owner is a small task under Polianka.Tasks.
   @rl :polianka_login_fails
   @prune_over 1_000
 
@@ -93,8 +93,8 @@ defmodule PoliankaWeb.Account do
     if :ets.whereis(@rl) == :undefined do
       me = self()
 
-      pid =
-        spawn(fn ->
+      {:ok, pid} =
+        Task.Supervisor.start_child(Polianka.Tasks, fn ->
           try do
             :ets.new(@rl, [:named_table, :public, :set, write_concurrency: true])
           rescue
@@ -102,7 +102,10 @@ defmodule PoliankaWeb.Account do
           end
 
           send(me, {@rl, :ready})
-          Process.sleep(:infinity)
+          # owns the table for the life of the node
+          receive do
+            :stop -> :ok
+          end
         end)
 
       receive do
