@@ -51,6 +51,22 @@ defmodule PoliankaWeb.ToolCardTest do
         "spawned worker (#{ids.child})",
         1
       ) ++
+        call(
+          ids,
+          "odd",
+          "hub_spawn",
+          %{"task" => %{"x" => 1}, "role" => ["a"], "model" => 7, "done_when" => [%{"k" => "v"}, 3], "name" => "w2"},
+          "spawned w2",
+          9
+        ) ++
+        call(
+          ids,
+          "oh",
+          "hub_send",
+          %{"to" => "worker", "message" => 5, "reason" => %{"r" => 1}, "as" => ["x"]},
+          "ok",
+          11
+        ) ++
         call(ids, "hs", "hub_send", %{"to" => "worker", "message" => "please rebase"}, "Delivered to worker.", 3) ++
         call(ids, "ha", "hub_action", %{"name" => "deploy", "intent" => "x"}, "act_ab12cd running", 5) ++
         call(ids, "bx", "bash", %{"command" => "ls"}, "ok", 7)
@@ -66,6 +82,13 @@ defmodule PoliankaWeb.ToolCardTest do
 
     assert b =~ ~s(href="/n/#{c.child}") and b =~ "<strong>bug</strong>" and b =~ "tests pass" and
              b =~ "claude-sonnet-5-5"
+  end
+
+  test "agent args of the wrong type render as text and do not crash the card", c do
+    for eid <- ["odd", "oh"] do
+      r = get("/frag/toolcard/#{c.root}/#{eid}")
+      assert r.status == 200
+    end
   end
 
   test "hub_send opens the target session, hub_action the run; other tools have no card", c do

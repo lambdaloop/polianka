@@ -80,7 +80,7 @@ defmodule PoliankaWeb.ToolCardController do
 
     label =
       if name == "contact_parent",
-        do: "to parent" <> if(a["reason"], do: " · #{a["reason"]}", else: ""),
+        do: "to parent" <> if(a["reason"], do: " · #{text(a["reason"])}", else: ""),
         else: "message"
 
     msg = a["message"] || a["text"] || ""
@@ -132,7 +132,7 @@ defmodule PoliankaWeb.ToolCardController do
       ]
       |> Enum.reject(fn {_, v} -> v in [nil, ""] end)
 
-    done = List.wrap(a["done_when"]) |> Enum.map(&to_string/1)
+    done = List.wrap(a["done_when"]) |> Enum.map(&text/1)
 
     wrap(
       "hub_spawn",
@@ -265,8 +265,14 @@ defmodule PoliankaWeb.ToolCardController do
   defp fmt(v) when is_binary(v), do: v
   defp fmt(v), do: JSON.encode!(v)
 
-  defp md(t),
-    do: t |> to_string() |> PoliankaWeb.SessionLive.Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+  # agent-supplied args are any JSON: a map or list where text is expected must render, not crash the card
+  defp text(v) when is_binary(v), do: v
+  defp text(nil), do: ""
+  defp text(v) when is_atom(v) or is_number(v), do: to_string(v)
+  defp text(v), do: inspect(v, limit: 50)
 
-  defp esc(v), do: v |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+  defp md(t),
+    do: t |> text() |> PoliankaWeb.SessionLive.Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+
+  defp esc(v), do: v |> text() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end
