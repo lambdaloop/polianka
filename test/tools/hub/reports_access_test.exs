@@ -23,8 +23,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
   defp sid(n), do: "s_" <> String.downcase(req(n))
 
-  defp call(h, n, tool, args, from) do
-    ToolHost.call(h, n, tool, args, from)
+  defp call(h, n, tool, args, from, extra \\ %{}) do
+    ToolHost.call(h, n, tool, args, from, extra)
   end
 
   defp spawn_kid(h, n, args) do
@@ -507,7 +507,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
             }
           ]
         },
-        kid
+        kid,
+        %{"cwd" => folder}
       )
 
     assert r["ok"], inspect(r)
@@ -778,10 +779,10 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       File.write!(png, "PNGDATA")
       :ok = :sys.suspend(blobs)
       args = %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => png, "caption" => "c", "made_by" => "x"}]}
-      slow = Task.async(fn -> call(h, 2, "report_update", args, kid) end)
+      slow = Task.async(fn -> call(h, 2, "report_update", args, kid, %{"cwd" => folder}) end)
       # a retry of the same call joins it
       Process.sleep(100)
-      dup = Task.async(fn -> call(h, 2, "report_update", args, kid) end)
+      dup = Task.async(fn -> call(h, 2, "report_update", args, kid, %{"cwd" => folder}) end)
       Process.sleep(100)
       refute Task.yield(slow, 0)
 

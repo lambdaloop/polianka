@@ -122,12 +122,33 @@ defmodule Polianka.Tools.Attachments do
     real = realpath(Path.expand(full))
 
     with true <- File.regular?(real),
+         true <- in_session_roots?(ctx, real),
          false <- in_config_dir?(ctx, real),
          {:ok, %{size: size}} <- File.stat(real),
          true <- size <= @max_blob do
       true
     else
       _ -> false
+    end
+  end
+
+  # With a session cwd the file must lie under it, its repo (the main checkout of a tree) or the run dir:
+  # the hub user can read far more (ssh keys, other topics' data). Without a cwd nothing is narrowed.
+  defp in_session_roots?(%{cwd: cwd} = ctx, real) when is_binary(cwd) and cwd != "" do
+    roots =
+      [cwd, repo_of(cwd), ctx[:run_dir]]
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+      |> Enum.map(&realpath(Path.expand(&1)))
+
+    Enum.any?(roots, &(real == &1 or String.starts_with?(real, &1 <> "/")))
+  end
+
+  defp in_session_roots?(_ctx, _real), do: true
+
+  defp repo_of(cwd) do
+    case Regex.run(~r{\A(.*)/dev/worktrees/[^/]+}, cwd) do
+      [_, repo] -> repo
+      _ -> nil
     end
   end
 

@@ -101,12 +101,12 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def upload_attachment(ctx, path) do
     full = if Path.type(path) == :absolute, do: path, else: Path.expand(path, ctx.cwd || File.cwd!())
-    io({:upload, full}, nil, fn -> put_attachment(full) end)
+    io({:upload, full}, nil, fn -> put_attachment(full, ctx) end)
   end
 
   @doc false
-  def put_attachment(full) do
-    with true <- Polianka.Tools.Attachments.readable?(full),
+  def put_attachment(full, ctx \\ %{}) do
+    with true <- Polianka.Tools.Attachments.readable?(full, ctx),
          {:ok, bytes} <- File.read(full),
          {:ok, sha} <-
            Polianka.Blobs.put(bytes,

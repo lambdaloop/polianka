@@ -14,6 +14,7 @@ defmodule PoliankaWeb.SidebarPrefs do
   @cache {__MODULE__, :prefs}
   @topic "side_prefs"
   @note_max 140
+  @max_entries 2_000
   @empty %{starred: [], pic: %{}, note: %{}}
 
   def topic, do: @topic
@@ -46,6 +47,7 @@ defmodule PoliankaWeb.SidebarPrefs do
     cond do
       not good_id?(tid) -> {:error, :bad_id}
       not Pics.valid?(pic) -> {:error, :unknown_picture}
+      full?(:pic, tid) -> {:error, :full}
       true -> update(&Map.update!(&1, :pic, fn m -> put_capped(m, to_string(tid), pic) end))
     end
   end
@@ -54,16 +56,29 @@ defmodule PoliankaWeb.SidebarPrefs do
   def set_note(tid, text) do
     text = text |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, @note_max)
 
-    if good_id?(tid),
-      do: update(&Map.update!(&1, :note, fn m -> note_put(m, to_string(tid), text) end)),
-      else: {:error, :bad_id}
+    cond do
+      not good_id?(tid) -> {:error, :bad_id}
+      text != "" and full?(:note, tid) -> {:error, :full}
+      true -> update(&Map.update!(&1, :note, fn m -> note_put(m, to_string(tid), text) end))
+    end
+  end
+
+  # a new topic entry is refused (not dropped silently) once the stored map is full
+  defp full?(field, tid) do
+    case ensure() do
+      {:ok, p} ->
+        m = Map.fetch!(p, field)
+        map_size(m) >= @max_entries and not is_map_key(m, to_string(tid))
+
+      :error ->
+        false
+    end
   end
 
   defp note_put(m, tid, ""), do: Map.delete(m, tid)
   defp note_put(m, tid, text), do: put_capped(m, tid, text)
 
   # a topic id is short; a longer or empty one is not a topic, and the maps stay bounded
-  @max_entries 2_000
   defp good_id?(tid), do: is_binary(tid) and byte_size(tid) in 1..80
 
   defp put_capped(m, k, v), do: if(map_size(m) >= @max_entries and not is_map_key(m, k), do: m, else: Map.put(m, k, v))
