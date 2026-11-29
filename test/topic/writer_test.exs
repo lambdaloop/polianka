@@ -45,6 +45,31 @@ defmodule Polianka.Topic.WriterTest do
     assert {:error, :not_owner} = Writer.write(t, "own1", "edge-b", [ev(2)], 2_000)
   end
 
+  test "B228: writers of two topics racing for one fresh session: exactly one edge claims it" do
+    n = System.unique_integer([:positive])
+
+    results =
+      for i <- 1..8 do
+        Task.async(fn -> Writer.write("wr_race#{n}_#{rem(i, 4)}", "race#{n}", "edge-#{i}", [ev(i)], 5_000) end)
+      end
+      |> Task.await_many(15_000)
+
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+    assert Enum.count(results, &(&1 == {:error, :not_owner})) == 7
+  end
+
+  test "B228: a transferred session is refused for the old edge once the writer's owner cache expired" do
+    t = "wr_#{System.unique_integer([:positive])}"
+    assert {:ok, _} = Writer.write(t, "xfer1", "edge-a", [ev(1)], 2_000)
+    assert :ok = EventStore.entity_put(@store, "session_owner", "xfer1", "edge:edge-b", %{"edge" => "edge-b"})
+    # the cached owner still answers until the ttl passes: age the cache by hand
+    :sys.replace_state(Writer.whereis(t), fn st ->
+      Process.put(:owners_since, System.monotonic_time(:millisecond) - 100_000) && st
+    end)
+
+    assert {:error, :not_owner} = Writer.write(t, "xfer1", "edge-a", [ev(2)], 2_000)
+  end
+
   test "one writer blocked for 2 s does not slow the 29 others (I11: p99 under 300 ms)" do
     n = System.unique_integer([:positive])
     tids = for i <- 1..30, do: "wr_l#{n}_#{i}"
