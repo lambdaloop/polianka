@@ -2,7 +2,9 @@ defmodule PoliankaWeb.PagesATest do
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
+  alias PoliankaWeb.PagesA.Common
   alias PoliankaWeb.Read.PagesA, as: R
+  alias PoliankaWeb.ViewOnly
   @endpoint PoliankaWeb.Endpoint
 
   defmodule FakeRead do
@@ -234,9 +236,9 @@ defmodule PoliankaWeb.PagesATest do
   test "a view-only process gets the refusing actions module on the lane A pages" do
     Process.put(:polianka_view_only, true)
     on_exit(fn -> Process.delete(:polianka_view_only) end)
-    assert PoliankaWeb.PagesA.Common.actions() == PoliankaWeb.ViewOnly.Actions
-    assert {:error, "read-only view"} = PoliankaWeb.PagesA.Common.actions().audit_undo("t1", 5, [])
+    assert Common.actions() == ViewOnly.Actions
+    assert {:error, "read-only view"} = Common.actions().audit_undo("t1", 5, [])
     Process.delete(:polianka_view_only)
-    refute PoliankaWeb.PagesA.Common.actions() == PoliankaWeb.ViewOnly.Actions
+    refute Common.actions() == ViewOnly.Actions
   end
 end

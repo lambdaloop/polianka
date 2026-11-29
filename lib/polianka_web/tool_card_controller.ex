@@ -13,6 +13,7 @@ defmodule PoliankaWeb.ToolCardController do
   import Plug.Conn
   alias PoliankaWeb.Components.StartCard
   alias PoliankaWeb.Read
+  alias PoliankaWeb.SessionLive.Md
 
   @tools ~w(hub_spawn hub_send contact_parent hub_action)
   def tools, do: @tools
@@ -272,7 +273,7 @@ defmodule PoliankaWeb.ToolCardController do
   defp text(v), do: inspect(v, limit: 50)
 
   defp md(t),
-    do: t |> text() |> PoliankaWeb.SessionLive.Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+    do: t |> text() |> Md.html() |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
 
   defp esc(v), do: v |> text() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end
