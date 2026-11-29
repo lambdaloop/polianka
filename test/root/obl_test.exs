@@ -479,6 +479,14 @@ defmodule Polianka.Root.OblTest do
         "created_at" => DateTime.to_iso8601(DateTime.from_unix!(created_ms, :millisecond))
       }
 
+    # the conversion task of the sweep before has reported back (one runs at a time)
+    defp late_idle(s) do
+      Polianka.TestWait.until(fn ->
+        {:dictionary, d} = Process.info(s, :dictionary)
+        not Keyword.has_key?(d, :late_running)
+      end)
+    end
+
     test "R13: an ask converts on a later sweep once 10 min old, exactly once, present or not", %{dir: dir} do
       t0 = 1_800_000_000_000
       clock = :atomics.new(1, [])
@@ -498,6 +506,7 @@ defmodule Polianka.Root.OblTest do
       send(s, :sweep)
       # the sweep reads the clock when it runs: wait for it before the clock moves
       _ = :sys.get_state(s)
+      late_idle(s)
       refute_received {:emitted, "ask.answered", _, _}
 
       :atomics.put(clock, 1, t0 + 1_000 + 600_000)
@@ -505,9 +514,11 @@ defmodule Polianka.Root.OblTest do
       assert_receive {:emitted, "ask.answered", "mgr", %{"ask" => "q1"}}, 2_000
       assert Process.alive?(s)
       # the read still shows it open (events not applied here): no second conversion
+      late_idle(s)
       send(s, :sweep)
       Process.sleep(100)
       refute_received {:emitted, "ask.answered", _, _}
+      late_idle(s)
 
       # R13: presence plays no part: present, an old ask still goes ahead
       Server.put_view(s, %{"presence" => %{"present" => true}})
