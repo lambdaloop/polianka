@@ -27,39 +27,31 @@ defmodule PoliankaWeb.Ptable do
 
   def fmt_number(v, fmt) when is_number(v) do
     case Regex.run(@format, fmt || "") do
-      [_, comma, p, t] ->
-        # Float.round accepts 0..15 only
-        prec = if p == "", do: nil, else: min(String.to_integer(p), 15)
-        fv = v * 1.0
-
-        case t do
-          "%" ->
-            fixed(fv * 100, prec || 0) <> "%"
-
-          "e" ->
-            expo(fv, prec || 6)
-
-          _ ->
-            s =
-              case t do
-                "f" -> fixed(fv, prec || 6)
-                "d" -> Integer.to_string(round(fv))
-                "g" -> sig(fv, prec || 6)
-              end
-
-            if comma == ",", do: group(s), else: s
-        end
-
-      _ ->
-        cond do
-          is_integer(v) -> Integer.to_string(v)
-          v == Float.round(v) and abs(v) < 1.0e15 -> Integer.to_string(trunc(v))
-          true -> sig(v, 4)
-        end
+      # Float.round accepts 0..15 only
+      [_, comma, p, t] -> formatted(v * 1.0, comma, if(p == "", do: nil, else: min(String.to_integer(p), 15)), t)
+      _ -> plain_number(v)
     end
   end
 
   def fmt_number(v, _), do: to_string(v)
+
+  defp formatted(fv, _comma, prec, "%"), do: fixed(fv * 100, prec || 0) <> "%"
+  defp formatted(fv, _comma, prec, "e"), do: expo(fv, prec || 6)
+
+  defp formatted(fv, comma, prec, t) do
+    s =
+      case t do
+        "f" -> fixed(fv, prec || 6)
+        "d" -> Integer.to_string(round(fv))
+        "g" -> sig(fv, prec || 6)
+      end
+
+    if comma == ",", do: group(s), else: s
+  end
+
+  defp plain_number(v) when is_integer(v), do: Integer.to_string(v)
+  defp plain_number(v) when v == trunc(v) and abs(v) < 1.0e15, do: Integer.to_string(trunc(v))
+  defp plain_number(v), do: sig(v, 4)
 
   defp fixed(v, p), do: :erlang.float_to_binary(v * 1.0, decimals: p) |> neg_zero()
   defp neg_zero("-" <> r = s), do: if(String.trim(r, "0") in ["", "."], do: r, else: s)
