@@ -426,6 +426,35 @@ defmodule Polianka.EdgeLinkTest do
     assert %{"status" => "pending"} = Core.command_status("p2", ctx.core)
   end
 
+  test "B154: a hung command handler is killed after the limit and the node runs its next command", ctx do
+    Polianka.Config.put_test(:edge_cmd_timeout_ms, 150)
+    me = self()
+
+    c =
+      client(ctx, ctx.port,
+        command_handler: fn
+          %{"op" => "hang"} ->
+            send(me, {:hung, self()})
+            Process.sleep(:infinity)
+
+          cmd ->
+            send(me, {:applied, cmd})
+            "ok"
+        end
+      )
+
+    until(fn -> Client.status(c).up end)
+    {:ok, "pending"} = Core.command("edge1", "t1", %{"op" => "hang", "node" => "n1"}, 60_000, ctx.core)
+    {:ok, "pending"} = Core.command("edge1", "t2", %{"op" => "next", "node" => "n1"}, 60_000, ctx.core)
+    assert_receive {:hung, worker}, 2_000
+    ref = Process.monitor(worker)
+    assert_receive {:DOWN, ^ref, :process, _, :killed}, 3_000
+    assert_receive {:applied, %{"op" => "next"}}, 3_000
+    until(fn -> Core.command_status("t1", ctx.core)["status"] == "failed" end)
+    assert Core.command_status("t1", ctx.core)["result"] =~ "timed out after 150 ms"
+    stop(c)
+  end
+
   test "commands: exactly once across redelivery; expired reported, not applied", ctx do
     me = self()
 
