@@ -250,12 +250,36 @@ defmodule Polianka.Root.DevRepo do
     r = if File.dir?(Path.join(st.repo, "dev")), do: safe_commit(st.repo, p), else: :gone
 
     case r do
-      {:ok, res} -> p.cb && p.cb.(res)
-      :clean -> :ok
-      dropped -> Logger.warning("dev repo commit for #{st.repo} gave no callback: #{inspect(dropped)}")
-    end
+      {:ok, res} ->
+        p.cb && p.cb.(res)
+        {r, %{st | pending: nil, timer: nil}}
 
-    {r, %{st | pending: nil, timer: nil}}
+      :clean ->
+        {r, %{st | pending: nil, timer: nil}}
+
+      {:error, _} = e ->
+        retry_or_drop(st, p, e)
+
+      dropped ->
+        Logger.warning("dev repo commit for #{st.repo} gave no callback: #{inspect(dropped)}")
+        {r, %{st | pending: nil, timer: nil}}
+    end
+  end
+
+  @max_tries 3
+
+  # a git error (index lock, busy disk) must not lose the pending commit: try again a few times
+  defp retry_or_drop(st, p, {:error, _} = e) do
+    tries = Map.get(p, :tries, 0) + 1
+
+    if tries < @max_tries do
+      Logger.warning("dev repo commit for #{st.repo} failed (#{inspect(e)}), retrying")
+      timer = Process.send_after(self(), :flush, max(st.debounce, 50))
+      {e, %{st | pending: Map.put(p, :tries, tries), timer: timer}}
+    else
+      Logger.warning("dev repo commit for #{st.repo} gave no callback: #{inspect(e)}")
+      {e, %{st | pending: nil, timer: nil}}
+    end
   end
 
   @impl true
