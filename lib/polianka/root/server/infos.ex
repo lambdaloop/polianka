@@ -11,6 +11,14 @@ defmodule Polianka.Root.Server.Infos do
 
   def handle({:late_done, ids}, st), do: on_late_done(ids, st)
 
+  def handle(:late_finished, st) do
+    Process.delete(:late_running)
+    {:noreply, st}
+  end
+
+  def handle({:late_undo, ids}, st),
+    do: {:noreply, Map.put(st, :late_done, MapSet.difference(Map.get(st, :late_done) || MapSet.new(), MapSet.new(ids)))}
+
   def handle({:late_deliver, sid, text}, st),
     do: {:noreply, Outbox.deliver_async(st, {:late, sid}, sid, text, "follow_up")}
 
