@@ -116,8 +116,13 @@ defmodule Polianka.Root.Server.Sweeps do
       is_map(a) and (unsandboxed? or n - last >= throttle) ->
         audit_now(st, sid, a, n)
 
-      is_map(a) and Map.get(st, :audit_t) == nil ->
-        Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last))))
+      is_map(a) ->
+        # every throttled session is a suspect of the one deferred scan, not only the first
+        st = Map.update(st, :audit_pending, [sid], &Enum.uniq([sid | &1]))
+
+        if Map.get(st, :audit_t) == nil,
+          do: Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last)))),
+          else: st
 
       true ->
         st
@@ -132,7 +137,7 @@ defmodule Polianka.Root.Server.Sweeps do
       o = %{
         repo: a.repo,
         sessions: cb(a.sessions, []),
-        suspect_sids: [sid],
+        suspect_sids: List.wrap(sid),
         root_sid: root,
         now: n,
         emit: a[:emit],
