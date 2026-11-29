@@ -5,6 +5,7 @@ defmodule Polianka.Edge.RuntimeTest do
   alias Polianka.Edge.SessionTable
 
   alias Polianka.Edge.Runtime
+  alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Tick
   alias Polianka.Edge.TopicEdge
@@ -1430,7 +1431,7 @@ defmodule Polianka.Edge.RuntimeTest do
       end)
 
     assert_receive :registered
-    assert_raise ArgumentError, ~r/busy/, fn -> Polianka.Edge.Runtime.HostDeps.cwd_of("b185") end
+    assert_raise ArgumentError, ~r/busy/, fn -> HostDeps.cwd_of("b185") end
     send(busy, :stop)
   end
 
@@ -3537,7 +3538,7 @@ defmodule Polianka.Edge.RuntimeTest do
 
   test "R46: land notice names sha and deploy hint" do
     t =
-      Polianka.Edge.Runtime.HostDeps.landed_text(%{
+      HostDeps.landed_text(%{
         name: "w1",
         sha: "abcdef1234567",
         files: ["a", "b"],

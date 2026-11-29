@@ -139,14 +139,8 @@ defmodule Polianka.EventStore.Backup do
       with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
         r = Enum.reduce_while(stmts, :ok, fn {q, p}, :ok -> step_ok(run(st.db, q, p)) end)
 
-        # compaction may delete rows the copy already holds: the copy then has more events than main,
-        # never fewer, and that is the count the verification must find in the file
         with :ok <- r,
-             {:ok, main_n} <- Sql.one(st.db, "SELECT count(*) FROM main.events"),
-             {:ok, n} <- Sql.one(st.db, "SELECT count(*) FROM bk.events"),
-             {:ok, main_max} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM main.events"),
-             {:ok, max} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM bk.events"),
-             :ok <- copy_complete(n, main_n, max, main_max),
+             {:ok, n} <- copy_counts(st.db),
              :ok <- Sqlite3.execute(st.db, "COMMIT") do
           {:ok, n}
         else
@@ -162,6 +156,18 @@ defmodule Polianka.EventStore.Backup do
       %{st | backup: Map.merge(b, %{phase: :verify, task: task, events: n})}
     else
       e -> fail(st, b, e)
+    end
+  end
+
+  # compaction may delete rows the copy already holds: the copy then has more events than main,
+  # never fewer, and that is the count the verification must find in the file
+  defp copy_counts(db) do
+    with {:ok, main_n} <- Sql.one(db, "SELECT count(*) FROM main.events"),
+         {:ok, n} <- Sql.one(db, "SELECT count(*) FROM bk.events"),
+         {:ok, main_max} <- Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM main.events"),
+         {:ok, max} <- Sql.one(db, "SELECT coalesce(max(rowid), 0) FROM bk.events"),
+         :ok <- copy_complete(n, main_n, max, main_max) do
+      {:ok, n}
     end
   end
 

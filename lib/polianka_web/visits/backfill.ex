@@ -193,19 +193,22 @@ defmodule PoliankaWeb.Visits.Backfill do
       Visits.put_before(list, before)
       names = write_names(list, src.names)
 
-      {:ok,
-       %{
-         visits: length(list),
-         days: list |> Enum.map(&Visits.day_of(hd(&1))) |> Enum.uniq() |> length(),
-         sessions: list |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq() |> length(),
-         seconds: Enum.sum(for [_, s, _] <- list, do: s),
-         before: before,
-         from: from,
-         pings: Enum.count(pings, fn {t, _, _} -> t < before end),
-         touches: src.counts,
-         names: names
-       }}
+      {:ok, counts(list, pings, src, before, from, names)}
     end
+  end
+
+  defp counts(list, pings, src, before, from, names) do
+    %{
+      visits: length(list),
+      days: list |> Enum.map(&Visits.day_of(hd(&1))) |> Enum.uniq() |> length(),
+      sessions: list |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq() |> length(),
+      seconds: Enum.sum(for [_, s, _] <- list, do: s),
+      before: before,
+      from: from,
+      pings: Enum.count(pings, fn {t, _, _} -> t < before end),
+      touches: src.counts,
+      names: names
+    }
   end
 
   defp sources(opts) do

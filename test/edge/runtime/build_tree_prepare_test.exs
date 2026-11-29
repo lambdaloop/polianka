@@ -2,6 +2,7 @@ defmodule Polianka.Edge.Runtime.BuildTreePrepareTest do
   use ExUnit.Case, async: false
 
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Worktrees.Git
 
   @moduletag :tmp_dir
 
@@ -79,6 +80,6 @@ defmodule Polianka.Edge.Runtime.BuildTreePrepareTest do
     assert {:ok, pa} = Task.await(a, 30_000)
     assert {:ok, pb} = Task.await(b, 30_000)
     assert pa != pb
-    assert Polianka.Worktrees.Git.owner(pa) != Polianka.Worktrees.Git.owner(pb)
+    assert Git.owner(pa) != Git.owner(pb)
   end
 end
