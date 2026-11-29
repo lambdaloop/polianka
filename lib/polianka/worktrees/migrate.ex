@@ -97,8 +97,12 @@ defmodule Polianka.Worktrees.Migrate do
 
   defp merged?(_repo, nil, _branch), do: false
 
-  defp merged?(repo, main, branch),
-    do: match?({:ok, _}, Git.run(repo, ["merge-base", "--is-ancestor", branch, main], lock: false))
+  # Landed means main moved past the branch. A branch still at main's tip may be a session's
+  # fresh tree with no commit yet, so it is kept (moved) rather than removed.
+  defp merged?(repo, main, branch) do
+    match?({:ok, _}, Git.run(repo, ["merge-base", "--is-ancestor", branch, main], lock: false)) and
+      Git.rev(repo, branch, lock: false) != Git.rev(repo, main, lock: false)
+  end
 
   defp clean?(t) do
     not File.exists?(t.path) or match?({:ok, ""}, Git.run(t.path, ["status", "--porcelain"], lock: false))
