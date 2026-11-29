@@ -205,17 +205,27 @@ defmodule Polianka.Jobs do
     forget_gone(st, rows) |> emit_rows(rows)
   end
 
-  # msg_seen and msg_sent only matter while the swarm row exists: drop the rest so they cannot grow forever
-  @doc false
-  def forget_gone(st, rows) do
-    live = MapSet.new(rows, & &1["id"])
+  # msg_seen and msg_sent only matter while the swarm row exists, but a row that comes back (a job table
+  # reload) would emit all its old messages again: keep the tracking of vanished rows until it grows past
+  # @msg_track_cap entries, then drop what belongs to rows that are gone
+  @msg_track_cap 2_000
 
-    %{
+  @doc false
+  def forget_gone(st, rows, cap \\ @msg_track_cap) do
+    if MapSet.size(st.msg_sent) + map_size(st.msg_seen) <= cap do
       st
-      | msg_seen: Map.filter(st.msg_seen, fn {sid, _} -> MapSet.member?(live, sid) end),
-        msg_sent:
-          MapSet.filter(st.msg_sent, fn {hid, _} -> MapSet.member?(live, String.replace_prefix(hid, "swarm:", "")) end)
-    }
+    else
+      live = MapSet.new(rows, & &1["id"])
+
+      %{
+        st
+        | msg_seen: Map.filter(st.msg_seen, fn {sid, _} -> MapSet.member?(live, sid) end),
+          msg_sent:
+            MapSet.filter(st.msg_sent, fn {hid, _} ->
+              MapSet.member?(live, String.replace_prefix(hid, "swarm:", ""))
+            end)
+      }
+    end
   end
 
   defp emit_rows(st, rows) do
