@@ -10,7 +10,7 @@ defmodule PoliankaWeb.MetricsController do
   @doc "The metric lines (pure enough to unit-test)."
   def text do
     topics = Registry.select(Polianka.Registry, [{{{:topic, :"$1"}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}])
-    online = Enum.count(topics, fn {_, pid} -> connected?(pid) end)
+    online = online_count(topics)
     mem = :erlang.memory()
 
     lines =
@@ -28,6 +28,18 @@ defmodule PoliankaWeb.MetricsController do
       ]
 
     Enum.map_join(lines, "", fn {k, v} -> "#{k} #{v}\n" end)
+  end
+
+  # asked in parallel: one slow topic costs one 200 ms wait, not one per topic in the scrape
+  defp online_count(topics) do
+    Polianka.Tasks
+    |> Task.Supervisor.async_stream_nolink(topics, fn {_, pid} -> connected?(pid) end,
+      timeout: 500,
+      on_timeout: :kill_task,
+      max_concurrency: 64,
+      ordered: false
+    )
+    |> Enum.count(&match?({:ok, true}, &1))
   end
 
   defp connected?(pid) do
