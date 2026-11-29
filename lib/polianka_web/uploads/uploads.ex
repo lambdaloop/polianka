@@ -50,32 +50,37 @@ defmodule PoliankaWeb.Uploads do
         {:error, :disk_low}
 
       true ->
-        d = dir()
-        File.mkdir_p!(d)
+        # under the same lock as write_chunk: a re-offer from another tab must not truncate a part being appended
+        :global.trans({{__MODULE__, sha}, self()}, fn -> start_offer(sha, n, mime, name) end)
+    end
+  end
 
-        if is_binary(name) and name != "",
-          do: Raw.write!(:blob, name_path(d, sha), String.slice(name, 0, 200))
+  defp start_offer(sha, n, mime, name) do
+    d = dir()
+    File.mkdir_p!(d)
 
-        if complete?(sha) do
-          {:ok, n}
-        else
-          old = with {:ok, mj} <- File.read(meta_path(d, sha)), %{} = m <- JSON.decode!(mj), do: m, else: (_ -> %{})
-          meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
-          Raw.write!(:blob, meta_path(d, sha), JSON.encode!(meta))
-          p = part_path(d, sha)
+    if is_binary(name) and name != "",
+      do: Raw.write!(:blob, name_path(d, sha), String.slice(name, 0, 200))
 
-          size =
-            case File.stat(p) do
-              {:ok, %{size: s}} when s <= n ->
-                s
+    if complete?(sha) do
+      {:ok, n}
+    else
+      old = with {:ok, mj} <- File.read(meta_path(d, sha)), %{} = m <- JSON.decode!(mj), do: m, else: (_ -> %{})
+      meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
+      Raw.write!(:blob, meta_path(d, sha), JSON.encode!(meta))
+      p = part_path(d, sha)
 
-              _ ->
-                Raw.write!(:blob, p, "")
-                0
-            end
+      size =
+        case File.stat(p) do
+          {:ok, %{size: s}} when s <= n ->
+            s
 
-          {:ok, size}
+          _ ->
+            Raw.write!(:blob, p, "")
+            0
         end
+
+      {:ok, size}
     end
   end
 
@@ -226,9 +231,22 @@ defmodule PoliankaWeb.Uploads do
       Raw.write!(:blob, tmp, bytes)
 
       try do
-        case System.cmd(
+        case MuonTrap.cmd(
                exe,
                [
+                 # bounded memory, area and time: the bytes are user-uploaded and decoded on the send path
+                 "-limit",
+                 "memory",
+                 "256MiB",
+                 "-limit",
+                 "map",
+                 "512MiB",
+                 "-limit",
+                 "area",
+                 "128MP",
+                 "-limit",
+                 "time",
+                 "20",
                  tmp <> "[0]",
                  "-auto-orient",
                  "-resize",
@@ -240,7 +258,8 @@ defmodule PoliankaWeb.Uploads do
                  "90",
                  "jpeg:-"
                ],
-               stderr_to_stdout: false
+               stderr_to_stdout: false,
+               timeout: 30_000
              ) do
           {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
           _ -> :error
