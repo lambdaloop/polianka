@@ -566,7 +566,9 @@ defmodule Polianka.Edge.Runtime.Launch do
         _ -> Polianka.Guard.Policy.launch_writes(s, cwd, sandbox_opts)
       end
 
-    p = Map.merge(%{writes: writes}, o[:policy] || %{})
+    # the session's checkout and home: without them the gate cannot tell a file in the repo from a data dir, and its
+    # protected-path and tracked-file checks never run
+    p = Map.merge(%{writes: writes, repo: cwd, home: opts[:home]}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts
   end
