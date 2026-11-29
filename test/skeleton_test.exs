@@ -23,11 +23,18 @@ defmodule Polianka.SkeletonTest do
     # LiveView test files start a bare endpoint and may leave it running
     # (a supervisor ignores exit signals from non-parents: stop it synchronously)
     if pid = Process.whereis(PoliankaWeb.Endpoint), do: Supervisor.stop(pid)
+
+    # an edge-only app runs its own config loader (Application.config_loader/1); the core tree
+    # starts one too, so hand the name over for the test and restore the app-level loader after
+    handed_over? =
+      Supervisor.terminate_child(Polianka.Supervisor, Polianka.Config.Loader) == :ok
+
     {:ok, _} = Supervisor.start_child(Polianka.Roles, Polianka.Core.Supervisor)
 
     on_exit(fn ->
       Supervisor.terminate_child(Polianka.Roles, Polianka.Core.Supervisor)
       Supervisor.delete_child(Polianka.Roles, Polianka.Core.Supervisor)
+      if handed_over?, do: Supervisor.restart_child(Polianka.Supervisor, Polianka.Config.Loader)
     end)
   end
 
