@@ -132,8 +132,8 @@ defmodule PoliankaWeb.ReportLive do
   end
 
   def handle_info({:control_done, :complete, _nid}, socket) do
-    {:noreply,
-     socket |> assign(completing: nil) |> start_async(:fresh, fn -> Pages.read(:report, [socket.assigns.nid]) end)}
+    nid = socket.assigns.nid
+    {:noreply, socket |> assign(completing: nil) |> start_async(:fresh, fn -> Pages.read(:report, [nid]) end)}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
