@@ -82,7 +82,7 @@ defmodule PoliankaWeb.PageWarmer do
       safe(
         fn ->
           case PoliankaWeb.Read.topics() do
-            {:ok, l} -> Enum.map(l, &(&1[:id] || &1["id"] || &1[:tid]))
+            {:ok, l} -> l |> Enum.reject(&archived?/1) |> Enum.map(&(&1[:id] || &1["id"] || &1[:tid]))
             _ -> []
           end
         end,
@@ -95,6 +95,10 @@ defmodule PoliankaWeb.PageWarmer do
 
     :ok
   end
+
+  # an archived topic is dormant: warming its overview would only start its idle server
+  @doc false
+  def archived?(row), do: (row[:archived] || row["archived"]) in [1, true]
 
   @doc "One topic's Overview warm-up (see `overviews/0`)."
   def overview(tid) do

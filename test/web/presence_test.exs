@@ -40,6 +40,21 @@ defmodule PoliankaWeb.PresenceTest do
     assert Presence.views(s) == %{}
   end
 
+  test "B209: slow pings run side by side, so one tick takes about one ping, not the sum" do
+    s =
+      start(fn _ ->
+        Process.sleep(300)
+        :ok
+      end)
+
+    t = now()
+    for n <- ~w(a b c d), do: Presence.visible(n, true, "v", s, t)
+    for n <- ~w(a b c d), do: Presence.visible(n, true, "v", s, t + 40)
+    t0 = System.monotonic_time(:millisecond)
+    assert Enum.sort(Presence.tick(s, t + 61)) == ~w(a b c d) |> Enum.sort()
+    assert System.monotonic_time(:millisecond) - t0 < 900
+  end
+
   test "a failed ping (offline topic) is retried next tick" do
     s = start(fn _ -> :error end)
     t = now()

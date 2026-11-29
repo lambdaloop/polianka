@@ -110,4 +110,17 @@ defmodule PoliankaWeb.VisitsBackfillTest do
   end
 
   defp mine(nid), do: Enum.filter(Visits.all(from: @base - 1, to: @base + 1000), fn [_, _, n] -> n == nid end)
+
+  test "B210: a store that cannot answer the remembered cut-off is an error, not a new cut-off" do
+    old = Application.get_env(:polianka, Polianka.Topic)
+    Application.put_env(:polianka, Polianka.Topic, Keyword.put(old || [], :store_name, :no_such_store_b210))
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:polianka, Polianka.Topic, old),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
+
+    assert Backfill.run(lines: [], touches: [], names: %{}) == {:error, :cutoff_unreadable}
+  end
 end
