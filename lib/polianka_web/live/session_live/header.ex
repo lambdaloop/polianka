@@ -55,6 +55,13 @@ defmodule PoliankaWeb.SessionLive.Header do
   def shown_cost(roll, cost) when is_number(roll) and is_number(cost), do: max(roll, cost)
   def shown_cost(roll, cost), do: roll || cost
 
+  defp status_label("complete"), do: "✔Completed"
+  defp status_label("starting"), do: "Starting up"
+  defp status_label(disp), do: disp |> String.replace("_", " ") |> String.capitalize()
+
+  defp sigma?(roll, cost) when is_number(roll) and is_number(cost), do: roll > cost + 0.005
+  defp sigma?(_, _), do: false
+
   defp shead_assigns(assigns) do
     s = assigns.s
     status = to_string(g(s, :status) || "idle")
@@ -67,14 +74,9 @@ defmodule PoliankaWeb.SessionLive.Header do
 
     assign(assigns,
       status: if(disp == "starting", do: "working", else: disp),
-      slabel:
-        cond do
-          disp == "complete" -> "✔Completed"
-          disp == "starting" -> "Starting up"
-          true -> disp |> String.replace("_", " ") |> String.capitalize()
-        end,
+      slabel: status_label(disp),
       cost: shown,
-      sigma: roll && cost && roll > cost + 0.005,
+      sigma: sigma?(roll, cost),
       own_cost: cost,
       roll: roll,
       harness: g(s, :harness),

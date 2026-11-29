@@ -4,6 +4,7 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
   import ExUnit.CaptureLog
   alias Polianka.EdgeStore
   alias Polianka.EdgeLink.Client
+  alias Polianka.EdgeLink.Client.Outbox
   alias Exqlite.Sqlite3
 
   setup do
@@ -169,7 +170,7 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
 
   test "B088: only a waiter whose own event is still unstored is told the store failed" do
     st = %{unstored: [{"s", "t", %{"id" => "bad"}, false}, {"s", "t", %{"type" => "no id"}, false}]}
-    assert Polianka.EdgeLink.Client.Outbox.held?(st, "bad")
-    refute Polianka.EdgeLink.Client.Outbox.held?(st, "good")
+    assert Outbox.held?(st, "bad")
+    refute Outbox.held?(st, "good")
   end
 end
