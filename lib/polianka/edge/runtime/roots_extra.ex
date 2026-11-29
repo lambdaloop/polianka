@@ -77,20 +77,37 @@ defmodule Polianka.Edge.Runtime.RootsExtra do
     name = "audit-" <> Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
     dest = Path.join([repo, "dev", "worktrees", name])
 
-    with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo),
-         {:ok, patch} <- patch_file(patch_rel, repo),
+    case spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo) do
+      {:ok, info} -> apply_moved(repo, info, patch_rel, name)
+      other -> move_failed(other)
+    end
+  end
+
+  defp apply_moved(repo, info, patch_rel, name) do
+    with {:ok, patch} <- patch_file(patch_rel, repo),
          {:ok, _} <- Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000),
          :ok <- commit_moved(repo, info.path) do
       {:ok, name}
     else
-      {:error, e} = err ->
-        Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
-        err
-
-      e ->
-        Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
-        {:error, e}
+      failure ->
+        drop_tree(repo, info.path)
+        move_failed(failure)
     end
+  end
+
+  # a failed move must not leave a half-made audit tree behind
+  defp drop_tree(repo, path) do
+    with {:ok, h} <- Polianka.Worktrees.recycle(repo, path), do: Polianka.Worktrees.await(repo, h)
+  end
+
+  defp move_failed({:error, e} = err) do
+    Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
+    err
+  end
+
+  defp move_failed(e) do
+    Logger.warning("edge runtime: audit move failed: #{inspect(e, limit: 5)}")
+    {:error, e}
   end
 
   defp patch_file(rel, repo) when is_binary(rel) do
