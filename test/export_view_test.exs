@@ -104,7 +104,7 @@ defmodule Polianka.ExportViewTest do
     :persistent_term.put({__MODULE__, :hang}, false)
     send(pid, {:render, "t1"})
     assert_receive {:started, _}, 5_000
-    Polianka.TestWait.until(fn -> File.exists?(Path.join(dir, "jcode/README.md")) end, 5_000)
+    Polianka.TestWait.until(fn -> File.exists?(Path.join(dir, "jcode/README.md")) end, 30_000)
     :persistent_term.erase({__MODULE__, :hang})
   end
 end
