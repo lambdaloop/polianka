@@ -186,12 +186,28 @@ defmodule Polianka.Tools.Files.Store do
 
   # Gate answers run this inside the topic server: a git that hangs (a lock, a slow disk) is killed at the default
   # git timeout (with its OS child) instead of freezing the topic for ever.
+  # MuonTrap's port is linked to this caller, so a stray :epipe exit from the port kills the caller, which rescue
+  # can't catch. Run the call in a monitored child, as Git.exec_isolated does for the worktree tools.
   defp run_git(cmd, args, dir) do
+    ms = Polianka.Config.get(:git_default_ms)
+
+    case Polianka.Worktrees.Git.exec_isolated(
+           fn -> muon_git(cmd, args, dir, ms) end,
+           [timeout: ms],
+           Polianka.Worktrees.Git.attempts(args)
+         ) do
+      %{} = r -> r
+      {:ok, msg, code} -> %{code: code, stdout: msg}
+      {:error, :timeout} -> %{code: 124, stdout: "git timed out"}
+    end
+  end
+
+  defp muon_git(cmd, args, dir, ms) do
     case MuonTrap.cmd(cmd, args,
            cd: dir,
            stderr_to_stdout: true,
            env: [{"GIT_OPTIONAL_LOCKS", "0"}],
-           timeout: Polianka.Config.get(:git_default_ms)
+           timeout: ms
          ) do
       {out, :timeout} -> %{code: 124, stdout: out <> "\ngit timed out"}
       {out, code} -> %{code: code, stdout: out}
