@@ -131,6 +131,12 @@ defmodule Polianka.Session.Server.Frames do
     end
   end
 
+  # a second question while one is open would overwrite it: its card could then never be answered
+  defp ask_call(%{"call_id" => cid}, _st, %{ask: open} = d) when is_binary(open) and open != cid do
+    H.tool_result(d, cid, "", "another question is still open: wait for its answer before asking again")
+    {:keep_state, d}
+  end
+
   defp ask_call(%{"call_id" => cid} = ev, _st, d) do
     d = Fanout.fanout(%{d | ask: cid}, ev)
     Fanout.emit_ask_card(d, cid, ev)
