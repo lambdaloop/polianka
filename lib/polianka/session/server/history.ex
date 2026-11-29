@@ -134,6 +134,8 @@ defmodule Polianka.Session.Server.History do
     fresh =
       case seen do
         nil -> Enum.take(users, -1)
+        # history shrank (fresh jsid or compaction): the saved index is meaningless, same as no baseline
+        n when is_integer(n) and n > length(msgs) -> Enum.take(users, -1)
         n -> Enum.filter(users, fn {i, _} -> i >= n end)
       end
 
