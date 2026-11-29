@@ -1,5 +1,5 @@
 defmodule Polianka.LowBatchCTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Polianka.Capture.Classifier
   alias Polianka.CLI.Hub
@@ -46,6 +46,18 @@ defmodule Polianka.LowBatchCTest do
   test "a column format with a large precision does not crash" do
     assert is_binary(Ptable.fmt_number(3.14159, ".99g"))
     assert is_binary(Ptable.fmt_number(3.14159, ".50e"))
+  end
+
+  test "failed logins are counted without touching persistent_term" do
+    PoliankaWeb.Account.reset_limits()
+    for i <- 1..1_100, do: PoliankaWeb.Account.failed({"ip", "u#{i}"})
+    assert PoliankaWeb.Account.failed_count() > 0
+    for _ <- 1..5, do: PoliankaWeb.Account.failed(:k)
+    assert PoliankaWeb.Account.limited?(:k)
+    PoliankaWeb.Account.succeeded(:k)
+    refute PoliankaWeb.Account.limited?(:k)
+    assert :persistent_term.get({PoliankaWeb.Account, :fails}, :none) == :none
+    PoliankaWeb.Account.reset_limits()
   end
 
   test "float ms timestamps sort like the same instant in seconds" do

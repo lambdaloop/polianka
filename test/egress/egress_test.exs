@@ -33,7 +33,7 @@ defmodule Polianka.EgressTest do
 
   # TLS-less "host": echo server, or a tiny HTTP responder.
   defp server(kind) do
-    {:ok, ls} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+    {:ok, ls} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true, exit_on_close: false])
     {:ok, port} = :inet.port(ls)
     spawn_link(fn -> accept(ls, kind) end)
     port
@@ -62,6 +62,18 @@ defmodule Polianka.EgressTest do
     {:ok, _} = :gen_tcp.recv(s, 0)
     :gen_tcp.send(s, "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nhello-egress\n")
     :gen_tcp.close(s)
+  end
+
+  # reads until the peer shuts down its writing side, then answers (a client that half-closes)
+  defp serve(s, :eof_reply) do
+    case :gen_tcp.recv(s, 0) do
+      {:ok, _} ->
+        serve(s, :eof_reply)
+
+      {:error, :closed} ->
+        :gen_tcp.send(s, "bye")
+        :gen_tcp.close(s)
+    end
   end
 
   defp proxy_req(sock, req) do
@@ -103,6 +115,16 @@ defmodule Polianka.EgressTest do
     assert resp =~ "HTTP/1.1 200"
     :gen_tcp.send(c, "ping")
     assert {:ok, "ping"} = :gen_tcp.recv(c, 0, 2000)
+  end
+
+  test "a client half-close still gets the upstream answer", ctx do
+    port = server(:eof_reply)
+    {_pid, sock} = start_proxy(ctx, %{allow: ["127.0.0.1:#{port}"]})
+    {c, resp} = proxy_req(sock, "CONNECT 127.0.0.1:#{port} HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert resp =~ "HTTP/1.1 200"
+    :ok = :gen_tcp.send(c, "request")
+    :ok = :gen_tcp.shutdown(c, :write)
+    assert {:ok, "bye"} = :gen_tcp.recv(c, 0, 3000)
   end
 
   test "plain absolute-URI HTTP is forwarded in origin form", ctx do
