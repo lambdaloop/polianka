@@ -184,6 +184,21 @@ defmodule Polianka.Tools.Hub.HubSendTest do
     assert r["text"] =~ "resume failed: refusing writable bind /w"
   end
 
+  test "a retry of a call that waited on an explicit resume gets its reply and does not run again", %{h: h} do
+    kid = child(h)
+    assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
+    flush_pushed()
+    args = %{"to" => "kid", "text" => "carry on", "lili_asked" => true}
+    r = call(h, 3, "hub_send", args, @root)
+    assert r["ok"], inspect(r)
+    assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid}}}
+    flush_pushed()
+    seq = ToolHost.last_seq(h)
+    assert call(h, 3, "hub_send", args, @root)["ok"]
+    assert ToolHost.last_seq(h) == seq, "the retry ran the tool again"
+  end
+
   @models [
     %{"provider" => "anthropic", "id" => "claude-opus-5-5"},
     %{"provider" => "anthropic", "id" => "claude-sonnet-5-5"},
