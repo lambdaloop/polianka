@@ -11,6 +11,7 @@ defmodule PoliankaWeb.Presence do
 
   @tick_ms 5_000
   @stale_s 45
+  @ping_ms 10_000
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
@@ -72,18 +73,23 @@ defmodule PoliankaWeb.Presence do
         if t - v.since > st.after_s, do: Map.update(acc, node, v, &if(v.since < &1.since, do: v, else: &1)), else: acc
       end)
 
-    {out, lp} =
-      Enum.reduce(by_node, {[], st.last_ping}, fn {node, _}, {out, lp} ->
-        last = lp[node]
+    due = for {node, _} <- by_node, st.last_ping[node] == nil or t - st.last_ping[node] >= st.every_s, do: node
+    out = ping_all(due, st.ping)
+    {out, %{st | views: views, last_ping: Enum.reduce(out, st.last_ping, &Map.put(&2, &1, t))}}
+  end
 
-        cond do
-          last != nil and t - last < st.every_s -> {out, lp}
-          st.ping.(node) == :ok -> {[node | out], Map.put(lp, node, t)}
-          true -> {out, lp}
-        end
-      end)
-
-    {out, %{st | views: views, last_ping: lp}}
+  # pings run side by side, not one after another: a slow topic must not hold up the others (or this process)
+  defp ping_all(nodes, ping) do
+    nodes
+    |> Task.async_stream(fn node -> {node, ping.(node)} end,
+      max_concurrency: 8,
+      timeout: @ping_ms,
+      on_timeout: :kill_task
+    )
+    |> Enum.flat_map(fn
+      {:ok, {node, :ok}} -> [node]
+      _ -> []
+    end)
   end
 
   # presence_ping is non-queueable: an offline topic answers {:error, :offline_node} and is skipped (TS: "never queued")

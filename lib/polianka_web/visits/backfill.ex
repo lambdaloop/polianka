@@ -185,9 +185,9 @@ defmodule PoliankaWeb.Visits.Backfill do
   def run(opts \\ []) do
     lines = opts[:lines] || journal()
     pings = parse(lines)
-    before = opts[:before] || cutoff()
 
-    with {:ok, src} <- sources(opts) do
+    with {:ok, before} <- before(opts),
+         {:ok, src} <- sources(opts) do
       from = opts[:from] || first_ping(pings) || before
       list = fold(pings, src.touches, from, before)
       Visits.put_before(list, before)
@@ -358,14 +358,18 @@ defmodule PoliankaWeb.Visits.Backfill do
 
   defp decode(_), do: %{}
 
+  defp before(opts), do: if(opts[:before], do: {:ok, opts[:before]}, else: cutoff())
+
+  # a failed read of the remembered cut is an error, not "never ran": guessing a new cut would be saved and
+  # move the boundary between backfilled and live visits for good
   defp cutoff do
     store = Polianka.Topic.store()
 
-    case store.meta_get(Polianka.Topic.store_name(), @cut_key) do
+    case safe_meta_get(store) do
       {:ok, v} when is_binary(v) ->
-        String.to_integer(v)
+        {:ok, String.to_integer(v)}
 
-      _ ->
+      {:ok, nil} ->
         t =
           case Visits.all() do
             [[s | _] | _] -> s
@@ -373,8 +377,17 @@ defmodule PoliankaWeb.Visits.Backfill do
           end
 
         store.meta_put(Polianka.Topic.store_name(), @cut_key, Integer.to_string(t))
-        t
+        {:ok, t}
+
+      _ ->
+        {:error, :cutoff_unreadable}
     end
+  end
+
+  defp safe_meta_get(store) do
+    store.meta_get(Polianka.Topic.store_name(), @cut_key)
+  catch
+    :exit, e -> {:error, e}
   end
 
   defp journal do
