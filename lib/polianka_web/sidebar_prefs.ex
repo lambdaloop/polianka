@@ -54,16 +54,13 @@ defmodule PoliankaWeb.SidebarPrefs do
   def set_note(tid, text) do
     text = text |> to_string() |> String.replace(~r/\s+/u, " ") |> String.trim() |> String.slice(0, @note_max)
 
-    if good_id?(tid) do
-      update(fn p ->
-        Map.update!(p, :note, fn m ->
-          if text == "", do: Map.delete(m, to_string(tid)), else: put_capped(m, to_string(tid), text)
-        end)
-      end)
-    else
-      {:error, :bad_id}
-    end
+    if good_id?(tid),
+      do: update(&Map.update!(&1, :note, fn m -> note_put(m, to_string(tid), text) end)),
+      else: {:error, :bad_id}
   end
+
+  defp note_put(m, tid, ""), do: Map.delete(m, tid)
+  defp note_put(m, tid, text), do: put_capped(m, tid, text)
 
   # a topic id is short; a longer or empty one is not a topic, and the maps stay bounded
   @max_entries 2_000
