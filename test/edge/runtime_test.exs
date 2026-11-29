@@ -1287,6 +1287,28 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:send_message, "m1", "again"}}, 15_000
   end
 
+  test "B067/B072: notes whose send failed are queued again in front of newer ones, a delivered send keeps them gone",
+       c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    st = :sys.get_state(Polianka.Edge.TopicEdge.whereis(rt, "t1"))
+    sent = [%{"kind" => "k", "text" => "old1"}, %{"kind" => "k", "text" => "old2"}]
+    newer = %{"kind" => "k", "text" => "newer"}
+    Polianka.Edge.Runtime.Ops.update(st, "m1", %{"notes" => [newer]})
+
+    # delivered: nothing comes back
+    assert :ok = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", sent, :ok)
+    assert Runtime.sessions(rt)["m1"]["notes"] == [newer]
+
+    # failed (the session process was gone, or the send errored): back in front of the newer note
+    assert :error = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", sent, :error)
+    assert Runtime.sessions(rt)["m1"]["notes"] == sent ++ [newer]
+    assert {:error, :x} = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", [newer], {:error, :x})
+    assert Runtime.sessions(rt)["m1"]["notes"] == [newer] ++ sent ++ [newer]
+  end
+
   test "B163: notes also reach a prompt sent without a type", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))

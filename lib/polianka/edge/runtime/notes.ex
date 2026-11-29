@@ -12,7 +12,7 @@ defmodule Polianka.Edge.Runtime.Notes do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.{Answers, Roots}
   @live ~w(starting live)
   # R9 (TS root.ts sessionDeltaToRoot / onLedgerChange): hidden next-turn notes. They are kept on
   # the session ("notes") and prepended to its next prompt; no turn is triggered by them.
@@ -43,7 +43,11 @@ defmodule Polianka.Edge.Runtime.Notes do
         if Roots.live?(st, sid) do
           m = Runtime.mod(st)
           text = notes_prefix(notes)
-          Runtime.run(st, fn -> Runtime.custom_send(m, sid, text, false) end)
+
+          Runtime.run(st, fn ->
+            requeue_unless_sent(st, sid, notes, Answers.catch_exit(fn -> Runtime.custom_send(m, sid, text, false) end))
+          end)
+
           Runtime.update(st, sid, %{"notes" => []})
         else
           st
@@ -53,6 +57,24 @@ defmodule Polianka.Edge.Runtime.Notes do
         st
     end
   end
+
+  # The notes are cleared before the send runs (off the runtime process): when the send then fails or its session is
+  # gone, they go back in front of whatever was queued meanwhile, instead of being lost.
+  @doc false
+  def requeue_unless_sent(st, sid, notes, result) do
+    if failed?(result) do
+      Runtime.update(st, sid, fn row ->
+        %{"notes" => Enum.take(notes ++ (row["notes"] || []), -@note_max)}
+      end)
+    end
+
+    result
+  end
+
+  defp failed?({:error, _}), do: true
+  defp failed?(:error), do: true
+  defp failed?({:exit, _}), do: true
+  defp failed?(_), do: false
 
   @doc false
   def session_delta(st, s, text) do

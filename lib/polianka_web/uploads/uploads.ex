@@ -164,7 +164,8 @@ defmodule PoliankaWeb.Uploads do
     end
   end
 
-  defp copy_part(path, w) do
+  @doc false
+  def copy_part(path, w) do
     path
     |> File.stream!(1_048_576)
     |> Enum.reduce_while({:ok, w}, fn chunk, {:ok, w} ->
@@ -181,6 +182,11 @@ defmodule PoliankaWeb.Uploads do
         Blobs.abort_stream(w)
         e
     end
+  rescue
+    # reading the part file failed midway: the temp blob must not be left behind
+    e in File.Error ->
+      Blobs.abort_stream(w)
+      {:error, e}
   end
 
   @doc "Index row `%{\"bytes\", \"mime\"}` of a stored blob, or nil."
