@@ -38,16 +38,24 @@ ask() {
 # A topic TUI (the exec argv carries POLIANKA_JCODE_MANAGER_TOPIC=<slug>) is the topic's open handle. presence_begin
 # writes a presence file per TUI (dir per cwd+slug, file per host+pid, kept fresh by a detached watcher) and starts
 # bin/polianka-leave, which closes the topic once this launcher is gone and no other TUI of the topic is attached.
+# opening_marker is touched before the open RPC and removed once this launcher's presence file exists (or the open
+# came to nothing): an older launcher's polianka-leave waits for it instead of closing the topic under the new open.
+opening_marker() {
+  local base="${POLIANKA_PRESENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/polianka/attached}"
+  printf '%s/opening-%s' "$base" "$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)"
+}
+
 presence_begin() {
   local slug="" a key dir file ticks
   for a in "$@"; do [[ $a == POLIANKA_JCODE_MANAGER_TOPIC=* ]] && slug="${a#*=}"; done
-  [[ -n $slug && -x "$ROOT/bin/polianka-leave" ]] || return 0
+  [[ -n $slug && -x "$ROOT/bin/polianka-leave" ]] || { rm -f "$(opening_marker)"; return 0; }
   key="$(printf '%s|%s' "$PWD" "$slug" | cksum | cut -d' ' -f1)"
   dir="${POLIANKA_PRESENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/polianka/attached}/$key"
   file="$dir/$(hostname -s 2>/dev/null || echo host).$$"
-  mkdir -p "$dir" 2>/dev/null && : >"$file" 2>/dev/null || return 0
+  mkdir -p "$dir" 2>/dev/null && : >"$file" 2>/dev/null || { rm -f "$(opening_marker)"; return 0; }
   ticks="$(cat /proc/$$/stat)"; ticks="${ticks##*) }"; set -- $ticks; ticks="${20}"
   setsid -f "$ROOT/bin/polianka-leave" "$$" "$ticks" "$dir" "$file" "$slug" "$PWD" </dev/null >/dev/null 2>&1 || true
+  rm -f "$(opening_marker)"
 }
 
 run_restoring_tty() {
@@ -70,9 +78,9 @@ act() {
   mapfile -t out <<<"$1"
   case "${out[0]:-error}" in
     exec) run_restoring_tty "${out[@]:1}" ;;
-    print) printf '%s\n' "${out[@]:1}" ;;
-    "error "[0-9]*) printf '%s\n' "${out[@]:1}" >&2; exit "${out[0]#error }" ;;
-    *) printf '%s\n' "${out[@]}" >&2; exit 1 ;;
+    print) rm -f "$(opening_marker)"; printf '%s\n' "${out[@]:1}" ;;
+    "error "[0-9]*) rm -f "$(opening_marker)"; printf '%s\n' "${out[@]:1}" >&2; exit "${out[0]#error }" ;;
+    *) rm -f "$(opening_marker)"; printf '%s\n' "${out[@]}" >&2; exit 1 ;;
   esac
 }
 
@@ -88,5 +96,7 @@ if [[ "${1:-}" == attach && "${3:-}" == --host && -n "${4:-}" ]]; then
   run_restoring_tty "${PE_JCODE_BIN:-jcode}" --socket "$local_sock"
 fi
 
+# only a topic open needs the marker (it is removed again by act), but any command can be one: touch it cheaply
+mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 2>/dev/null || true
 reply="$(ask "$@")" || true
 act "$reply"

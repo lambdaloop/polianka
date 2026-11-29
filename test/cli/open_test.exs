@@ -108,6 +108,28 @@ defmodule Polianka.CLI.OpenTest do
     assert msg =~ "no topic"
   end
 
+  test "B224: a topic without a valid slug is opened, closed and attached by its topic id", %{tmp: tmp, opts: opts} do
+    Api.put(:sessions, [
+      %{
+        "id" => "s_mgr",
+        "topic" => "t_01ABCDEF",
+        "slug" => "My Topic",
+        "role" => "manager",
+        "status" => "idle",
+        "cwd" => tmp
+      }
+    ])
+
+    r = %{home: "/h", run: "/r", jsid: "j", slug: "My Topic", topic: "t_01ABCDEF", name: "My Topic"}
+    assert "POLIANKA_JCODE_MANAGER_TOPIC=t_01ABCDEF" in Open.argv(r)
+    assert "POLIANKA_JCODE_MANAGER_TOPIC=proj" in Open.argv(%{r | slug: "proj"})
+
+    Api.put(:reply, %{"accepted" => true, "closed" => ["s_mgr"], "left_procs" => 0})
+    assert {:print, text} = Open.close("t_01ABCDEF", tmp, opts)
+    assert text =~ "closed topic"
+    assert {:error, "polianka: bad topic slug" <> _} = Open.close("Bad Slug", tmp, opts)
+  end
+
   test "quitting a topic's TUI closes the topic unless another TUI of it is attached (shell test)" do
     {out, code} =
       System.cmd("bash", ["test/cli/leave_test.sh"], stderr_to_stdout: true, env: [{"TMPDIR", System.tmp_dir!()}])

@@ -54,4 +54,16 @@ rm -f "$tmp/calls"
 launch TERM "$tmp/presence/h.4"
 waitfor '[[ $(calls) -ge 1 ]]' && ok "a stale presence file does not keep it open" || bad "a stale presence file does not keep it open"
 
+# 5. a `polianka` still opening a topic in this folder (marker, no presence file yet) is waited for, not closed under
+rm -f "$tmp/calls"
+marker="$tmp/opening-$(printf '%s' "$tmp" | cksum | cut -d' ' -f1)"
+: >"$marker"
+launch TERM "$tmp/presence/h.5"
+sleep 1.2
+[[ $(calls) -eq 0 ]] && ok "an opening in flight holds the close back" || bad "an opening in flight holds the close back"
+: >"$tmp/presence/new.1"; rm -f "$marker"
+sleep 1.2
+[[ $(calls) -eq 0 ]] && ok "the new presence file then keeps the topic open" || bad "the new presence file then keeps the topic open"
+rm -f "$tmp/presence/new.1"
+
 exit $fail
