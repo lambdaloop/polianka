@@ -43,6 +43,8 @@ defmodule Polianka.Subcall.Jcode do
   def call(model, context, opts) do
     with b when is_binary(b) <- bin() || {:error, "no jcode binary"},
          auth when is_binary(auth) <- login() || {:error, "no jcode Claude login"},
+         prompt = prompt(context),
+         :ok <- check_size(prompt),
          :ok <- prepare(home(), auth) do
       timeout_s = max(div((opts[:timeout_ms] || 20_000) + 999, 1000), 1)
 
@@ -60,7 +62,7 @@ defmodule Polianka.Subcall.Jcode do
         "claude",
         "-m",
         model.id,
-        prompt(context)
+        prompt
       ]
 
       case System.cmd("timeout", args, env: env(home(), model.id), stderr_to_stdout: false, cd: home()) do
@@ -72,6 +74,16 @@ defmodule Polianka.Subcall.Jcode do
   rescue
     e -> {:error, Exception.message(e)}
   end
+
+  # the prompt is one argv string: Linux refuses a single argument over 128 KiB (E2BIG)
+  @max_prompt_bytes 120_000
+
+  @doc false
+  def check_size(prompt) when byte_size(prompt) <= @max_prompt_bytes, do: :ok
+
+  def check_size(prompt),
+    do:
+      {:error, "prompt of #{byte_size(prompt)} bytes is too large for the jcode transport (limit #{@max_prompt_bytes})"}
 
   @doc false
   def prompt(%{system: sys, messages: msgs}) do
