@@ -97,6 +97,22 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert m.n_revs == 2
   end
 
+  test "the reports to manager chip has reports to show in its drawer" do
+    rep = %{
+      "id" => "rp1",
+      "node" => "s1",
+      "takeaway" => "shipped the thing",
+      "reason" => "done",
+      "ts" => "2026-11-21T10:00:00Z"
+    }
+
+    m = Model.build(Map.put(raw(), :reported, [rep]), "s1")
+
+    assert Enum.any?(m.more, &(&1.id == "reports"))
+    assert [%{kind: "report", takeaway: "shipped the thing"}] = m.reports
+    assert length(m.reports) == Enum.find(m.more, &(&1.id == "reports")).n
+  end
+
   test "no report and no activity is nil" do
     assert Model.build(%{report: nil, blocks: []}, "s1") == nil
   end

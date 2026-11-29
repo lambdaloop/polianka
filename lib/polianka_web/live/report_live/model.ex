@@ -364,6 +364,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       n_feed_posts: Enum.count(c.fitems, &(&1.kind == "post")),
       n_feed_results: Enum.count(c.fitems, &(&1.kind == "result")),
       n_feed_reports: Enum.count(c.fitems, &(&1.kind == "report")),
+      reports: Enum.filter(c.fitems, &(&1.kind == "report")),
       now: now_line(c)
     }
   end
