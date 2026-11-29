@@ -28,7 +28,8 @@ defmodule PoliankaWeb.Ptable do
   def fmt_number(v, fmt) when is_number(v) do
     case Regex.run(@format, fmt || "") do
       [_, comma, p, t] ->
-        prec = if p == "", do: nil, else: String.to_integer(p)
+        # Float.round accepts 0..15 only
+        prec = if p == "", do: nil, else: min(String.to_integer(p), 15)
         fv = v * 1.0
 
         case t do

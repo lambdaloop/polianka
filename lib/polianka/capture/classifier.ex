@@ -41,11 +41,12 @@ defmodule Polianka.Capture.Classifier do
         entries = entries_block(inp)
         context = context_block(inp)
 
+        # one pass: text substituted for one placeholder is never scanned for the others
+        vals = %{"entries" => entries, "context" => context, "message" => String.trim(inp[:message] || "")}
+
         user =
-          tail
-          |> sub(~r/\{\{\s*entries\s*\}\}/, entries)
-          |> sub(~r/\{\{\s*context\s*\}\}/, context)
-          |> sub(~r/\{\{\s*message\s*\}\}/, String.trim(inp[:message] || ""))
+          ~r/\{\{\s*(entries|context|message)\s*\}\}/
+          |> Regex.replace(tail, fn _, name -> Map.fetch!(vals, name) end)
           |> String.trim_trailing()
 
         %{
@@ -79,7 +80,6 @@ defmodule Polianka.Capture.Classifier do
       else: "(none)"
   end
 
-  defp sub(s, re, val), do: Regex.replace(re, s, fn _ -> val end, global: false)
   defp nonempty("", d), do: d
   defp nonempty(s, _), do: s
 

@@ -50,7 +50,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
         "session" => sid,
         "topic" => ctx.topic,
         "actor" => "agent",
-        "from" => ctx[:session_id],
+        "from" => ctx[:session_id] || ctx[:session],
         "cmd_id" => "msg:" <> ctx.key,
         "rpc" => %{"type" => as, "message" => msg}
       }
