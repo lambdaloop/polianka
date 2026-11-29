@@ -28,4 +28,13 @@ defmodule Polianka.Edge.RouterCastTest do
     assert :ok = Router.cast(rt, {:topic, t}, {:noop, t})
     assert TopicEdge.whereis(rt, t) != nil
   end
+
+  test "B187: a spawn naming no topic and no parent routes to the topic its row will carry", %{rt: rt} do
+    inst = Router.inst(rt)
+
+    assert Router.topic_for(inst, %{"op" => "spawn", "session" => "own-1"}) == "own-1"
+    assert Router.topic_for(inst, %{"op" => "spawn", "session" => "own-2", "topic" => "tt"}) == "tt"
+    # other commands without a topic still route to the empty edge
+    assert Router.topic_for(inst, %{"op" => "send"}) == ""
+  end
 end

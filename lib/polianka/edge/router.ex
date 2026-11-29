@@ -76,8 +76,14 @@ defmodule Polianka.Edge.Router do
   def topic_for(inst, {:sid, sid}), do: row_topic(inst, sid) || ""
 
   def topic_for(inst, %{} = cmd) do
-    row_topic(inst, cmd["session"] || cmd["node"]) || topic_of(cmd) || row_topic(inst, cmd["parent"]) || ""
+    row_topic(inst, cmd["session"] || cmd["node"]) || topic_of(cmd) || row_topic(inst, cmd["parent"]) ||
+      spawn_own_topic(cmd) || ""
   end
+
+  # a spawn naming no topic and no known parent starts a topic of its own: the row's topic is its session id
+  # (Commands.Lifecycle.spawn_row), so the command goes to that topic's edge, not to the edge ""
+  defp spawn_own_topic(%{"op" => "spawn", "session" => sid}) when is_binary(sid) and sid != "", do: sid
+  defp spawn_own_topic(_), do: nil
 
   defp row_topic(_inst, sid) when not is_binary(sid), do: nil
 
