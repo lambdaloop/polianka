@@ -74,8 +74,11 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       st.unattached_boot ->
         start(%{st | unattached_boot: false})
 
-      st.booted -> recover(st)
-      true -> st
+      st.booted ->
+        recover(st)
+
+      true ->
+        st
     end
   end
 
