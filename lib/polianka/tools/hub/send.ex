@@ -260,7 +260,7 @@ defmodule Polianka.Tools.Hub.Send do
         "session" => to["id"],
         "topic" => ctx.topic,
         "actor" => "agent",
-        "from" => ctx[:session_id],
+        "from" => ctx[:session_id] || ctx[:session],
         "rpc" => rpc
       }
 
