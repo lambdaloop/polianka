@@ -6,6 +6,8 @@ defmodule Polianka.Edge.RuntimeTest do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.HostDeps
+  alias Polianka.Edge.Runtime.Notes
+  alias Polianka.Edge.Runtime.Ops
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Tick
   alias Polianka.Edge.TopicEdge
@@ -1293,19 +1295,19 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
     assert_receive {:start, _}
     Process.sleep(20)
-    st = :sys.get_state(Polianka.Edge.TopicEdge.whereis(rt, "t1"))
+    st = :sys.get_state(TopicEdge.whereis(rt, "t1"))
     sent = [%{"kind" => "k", "text" => "old1"}, %{"kind" => "k", "text" => "old2"}]
     newer = %{"kind" => "k", "text" => "newer"}
-    Polianka.Edge.Runtime.Ops.update(st, "m1", %{"notes" => [newer]})
+    Ops.update(st, "m1", %{"notes" => [newer]})
 
     # delivered: nothing comes back
-    assert :ok = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", sent, :ok)
+    assert :ok = Notes.requeue_unless_sent(st, "m1", sent, :ok)
     assert Runtime.sessions(rt)["m1"]["notes"] == [newer]
 
     # failed (the session process was gone, or the send errored): back in front of the newer note
-    assert :error = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", sent, :error)
+    assert :error = Notes.requeue_unless_sent(st, "m1", sent, :error)
     assert Runtime.sessions(rt)["m1"]["notes"] == sent ++ [newer]
-    assert {:error, :x} = Polianka.Edge.Runtime.Notes.requeue_unless_sent(st, "m1", [newer], {:error, :x})
+    assert {:error, :x} = Notes.requeue_unless_sent(st, "m1", [newer], {:error, :x})
     assert Runtime.sessions(rt)["m1"]["notes"] == [newer] ++ sent ++ [newer]
   end
 
