@@ -23,6 +23,8 @@ defmodule Polianka.CLI.Open do
 
   @live ~w(starting working idle waiting blocked running waiting_ask)
   @slug ~r/^[a-z0-9][a-z0-9-]{0,39}$/
+  # `close` and `attach` also take the topic id: the TUI's env carries it when the topic has no valid slug
+  @topic_id ~r/^t_[0-9A-Za-z]{4,40}$/
 
   # ------------------------------------------------------------ default backend
 
@@ -87,7 +89,7 @@ defmodule Polianka.CLI.Open do
     [
       "env",
       "JCODE_HOME=" <> home,
-      "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]),
+      "POLIANKA_JCODE_MANAGER_TOPIC=" <> tui_handle(r),
       "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]),
       "JCODE_SESSION_LABEL=" <> (r[:name] || r[:slug] || r[:topic]),
       "JCODE_EXTERNAL_SERVER=1",
@@ -99,6 +101,13 @@ defmodule Polianka.CLI.Open do
       jsid
     ]
   end
+
+  # the slug when it is a valid one, else the topic id: polianka-leave closes the topic by this value
+  defp tui_handle(r) do
+    if is_binary(r[:slug]) and Regex.match?(@slug, r[:slug]), do: r[:slug], else: r[:topic] || r[:slug]
+  end
+
+  defp handle?(v), do: Regex.match?(@slug, v) or Regex.match?(@topic_id, v)
 
   @doc """
   CLI verb `polianka topic close [slug]` (pjcode close, and the watcher behind a quit TUI): close the folder's topic
@@ -113,7 +122,7 @@ defmodule Polianka.CLI.Open do
       not is_binary(cwd) or cwd == "" ->
         {:error, "polianka: no working directory"}
 
-      slug != nil and not Regex.match?(@slug, slug) ->
+      slug != nil and not handle?(slug) ->
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
@@ -140,7 +149,7 @@ defmodule Polianka.CLI.Open do
       not is_binary(cwd) or cwd == "" ->
         {:error, "polianka: no working directory"}
 
-      slug != nil and not Regex.match?(@slug, slug) ->
+      slug != nil and not handle?(slug) ->
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->

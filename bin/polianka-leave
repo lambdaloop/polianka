@@ -28,6 +28,15 @@ done
 # let an in-flight heartbeat land first, so the close below is the last word on the topic's lease
 wait
 rm -f "$file"
+# a `polianka` opening a topic in this folder right now has not written its presence file yet (it does so after the
+# open RPC answered): wait for it, or this watcher would close the topic that opening is about to attach to
+opening="$(dirname "$dir")/opening-$(printf '%s' "$cwd" | cksum | cut -d' ' -f1)"
+for _ in $(seq 200); do
+  [[ -e $opening ]] || break
+  m=$(stat -c %Y "$opening" 2>/dev/null) || break
+  (($(date +%s) - m < ttl)) || break
+  sleep "$tick"
+done
 now=$(date +%s)
 for f in "$dir"/*; do
   [[ -e $f ]] || continue
