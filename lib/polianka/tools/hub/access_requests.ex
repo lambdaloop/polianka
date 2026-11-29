@@ -100,8 +100,13 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     rec = Judge.running(me, cur)
     missing = Judge.missing(rec, add, cwd, cur)
     lines = add_lines(%{}, missing)
+    # what the running sandbox lacks even though the declared access has it: granted, not yet applied
+    unapplied = add_lines(%{}, Judge.missing(rec, add, cwd))
 
     cond do
+      lines == [] and unapplied != [] ->
+        granted_not_applied(unapplied)
+
       lines == [] ->
         granted_request(ctx, name, rec, add, cwd, why)
 
@@ -499,6 +504,17 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         "Access request #{id} #{who}. End your turn now; the answer arrives as a message (if allowed, after a restart with the new access)."
   end
 
+  # allowed on the session's record already, but its sandbox still runs the older access
+  defp granted_not_applied(lines) do
+    ok(
+      [],
+      "Already granted, nothing to request: " <>
+        Enum.join(lines, "; ") <>
+        ". Your sandbox has not picked it up yet: it restarts with the new access when your turn ends (a write before then still fails read-only, that is expected). End your turn or continue with other work.",
+      %{"noop" => true, "covered" => lines, "pending_restart" => true}
+    )
+  end
+
   defp granted_request(ctx, name, rec, add, cwd, why) do
     line = Polianka.Access.line(rec)
     lines = explained(Judge.explain(rec, add, cwd), add)
@@ -540,7 +556,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   # a repeat pauses the session; the first time tells the manager. Returns whether it was a repeat.
   defp report_noop_bug(ctx, name, add, {what, line}, why) do
-    key = {Polianka.Projection.version(ctx.proj, ctx.topic), ctx.session, :erlang.phash2(add)}
+    # not the topic version: it changes with every event, so a repeat would never be recognized
+    key = {ctx.topic, ctx.session, :erlang.phash2(add)}
     again = noop_seen?(key)
 
     if again do

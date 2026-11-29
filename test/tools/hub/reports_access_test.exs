@@ -346,6 +346,37 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert inspect(r) =~ "hub_run_approved"
     end
 
+    test "S6: access declared but not yet applied to the running sandbox is not 'sandbox bug' territory", %{
+      h: h,
+      folder: folder
+    } do
+      kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
+      drain([])
+      # the sandbox record (what the running daemon enforces) has no commit; the declared access has it
+      running = Polianka.Access.from_declared(%{"write" => [folder], "commit" => false}, folder)
+      assert running["commit"] == false
+
+      {:ok, _} =
+        Polianka.Topic.append(h, [
+          %{
+            "id" => "ev_s6_#{System.unique_integer([:positive])}",
+            "type" => "sandbox.changed",
+            "node" => kid,
+            "ts" => "2024-11-21T00:00:00Z",
+            "payload" => %{"node" => kid, "state" => "on", "effective_access" => running}
+          }
+        ])
+
+      assert Db.get(proj(h), "sessions", kid)["effective_access"]["commit"] == false
+
+      r = call(h, 2, "hub_access_request", %{"commit" => true, "why" => "git commit failed"}, kid)
+      assert r["ok"], inspect(r)
+      assert r["text"] =~ "not picked it up yet"
+      refute r["text"] =~ "polianka bug"
+      assert r["details"]["pending_restart"] == true
+      refute Enum.any?(drain_all([]), &(is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "asked for commits"))
+    end
+
     test "TS 03b5f97: asking for commits it already has tells the manager once and stops the session on repeat", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
       drain([])
