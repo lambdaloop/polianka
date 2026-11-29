@@ -31,6 +31,7 @@ defmodule PoliankaWeb.ReportLive do
         figs_all: false,
         tab: if(is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"),
         pop: nil,
+        completing: nil,
         diff: nil,
         send_error: nil
       )
@@ -130,6 +131,11 @@ defmodule PoliankaWeb.ReportLive do
     {:noreply, socket}
   end
 
+  def handle_info({:control_done, :complete, _nid}, socket) do
+    {:noreply,
+     socket |> assign(completing: nil) |> start_async(:fresh, fn -> Pages.read(:report, [socket.assigns.nid]) end)}
+  end
+
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true
@@ -138,7 +144,7 @@ defmodule PoliankaWeb.ReportLive do
   def handle_async(:fresh, _, socket), do: {:noreply, socket}
 
   @ui ~w(more view tab filter cap allcards drawer ev exp figsall rows popclose popnav popkey pop)
-  @act ~w(diff undiff hist answer review send)
+  @act ~w(diff undiff hist answer review send complete)
 
   @impl true
   def handle_event(e, p, s) when e in @ui, do: {:noreply, ui(e, p, s)}
@@ -182,6 +188,7 @@ defmodule PoliankaWeb.ReportLive do
   defp act("answer", %{"ask" => aid, "answer" => ans} = p, s), do: answer_one(s, aid, String.trim(ans), p)
   defp act("review", %{"rid" => rid, "st" => st}, s) when st in ["accepted", "rejected"], do: review(s, rid, st)
   defp act("send", %{"text" => text}, s), do: send_text(s, text)
+  defp act("complete", %{"node" => nid}, s) when is_binary(nid), do: assign(s, completing: complete_node(s, nid))
   defp act(_, _, s), do: s
 
   # the diff popup of a Development row: the repo comes from the model, never from the client
@@ -327,6 +334,12 @@ defmodule PoliankaWeb.ReportLive do
 
   defp reviewed(raw, _, _), do: raw
 
+  # the session row the "Mark complete…" card button names: this page's own node, else a bare row
+  defp complete_node(s, nid) do
+    own = s.assigns[:s] || %{}
+    if own["id"] == nid, do: own, else: %{"id" => nid, "name" => nid}
+  end
+
   defp toggle(set, id), do: if(MapSet.member?(set, id), do: MapSet.delete(set, id), else: MapSet.put(set, id))
 
   @impl true
@@ -344,6 +357,7 @@ defmodule PoliankaWeb.ReportLive do
     </div></div>
     <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
     <.diff_dlg diff={@diff} />
+    <.live_component :if={@completing} module={PoliankaWeb.Controls.CompleteDialog} id="cmpl" node={@completing} notify={self()} />
     </PoliankaWeb.Layouts.app>
     """
   end

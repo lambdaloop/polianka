@@ -29,4 +29,15 @@ defmodule PoliankaWeb.ReportLiveSubscribeTest do
     {:noreply, _} = ReportLive.handle_async(:fresh, {:ok, {:ok, report}}, s)
     assert length(Registry.lookup(Polianka.PubSub, "topic:t_rl_sub")) == 1
   end
+
+  test "Mark complete on a report card opens the complete dialog for that session" do
+    own = %{"id" => "s_rl_sub", "name" => "the one"}
+    s = %{socket(nil) | assigns: Map.merge(socket(nil).assigns, %{s: own, completing: nil})}
+
+    {:noreply, s1} = ReportLive.handle_event("complete", %{"node" => "s_rl_sub"}, s)
+    assert s1.assigns.completing == own
+
+    {:noreply, s2} = ReportLive.handle_event("complete", %{"node" => "s_other"}, s)
+    assert s2.assigns.completing == %{"id" => "s_other", "name" => "s_other"}
+  end
 end
