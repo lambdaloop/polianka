@@ -411,7 +411,7 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp info_connect(st) do
-    case WS.connect(st.o.url, st.o.connect_timeout) do
+    case WS.connect(st.o.url, st.o.connect_timeout, tls_verify: st.o[:tls_verify] != false) do
       {:ok, sock, rest} ->
         st = %{st | sock: sock, buf: "", frag: nil, last_rx: mono(), connects: st.connects + 1}
 

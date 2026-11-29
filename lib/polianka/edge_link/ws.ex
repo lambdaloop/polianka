@@ -7,12 +7,12 @@ defmodule Polianka.EdgeLink.WS do
   import Bitwise
 
   @doc "Connect and upgrade. Returns `{:ok, {mod, sock}, rest}` (socket in passive mode)."
-  def connect(url, timeout \\ 5_000) do
+  def connect(url, timeout \\ 5_000, o \\ []) do
     u = URI.parse(url)
 
     {mod, opts} =
       case u.scheme do
-        "wss" -> {:ssl, [verify: :verify_none]}
+        "wss" -> {:ssl, tls_opts(u.host, Keyword.get(o, :tls_verify, true))}
         _ -> {:gen_tcp, []}
       end
 
@@ -43,6 +43,20 @@ defmodule Polianka.EdgeLink.WS do
             {:error, {:upgrade, head}}
           )
     end
+  end
+
+  @doc false
+  # The hello carries the edge token, so the server certificate is checked against the system CA store
+  # and the host name unless the edge is configured with `tls_verify: false`.
+  def tls_opts(_host, false), do: [verify: :verify_none]
+
+  def tls_opts(host, _) do
+    [
+      verify: :verify_peer,
+      cacerts: :public_key.cacerts_get(),
+      server_name_indication: String.to_charlist(host),
+      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
+    ]
   end
 
   defp read_head(mod, s, buf, deadline) do
