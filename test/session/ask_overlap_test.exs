@@ -13,4 +13,11 @@ defmodule Polianka.Session.AskOverlapTest do
     assert_received {:"$gen_cast", {:send, %{req: "tool_result", call_id: "sdk-2", error: error}}}
     assert error =~ "still open"
   end
+
+  test "B193: a stale ask left by an interrupted turn does not refuse a later question" do
+    ev = %{"ev" => "tool_call", "name" => "polianka_ask", "call_id" => "sdk-3", "input" => %{"question" => "later?"}}
+
+    assert {:next_state, :waiting_ask, %{ask: "sdk-3"}} =
+             Frames.frame(ev, :working, struct(Polianka.Session.Server.Data, Map.to_list(d())))
+  end
 end

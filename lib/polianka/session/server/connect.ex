@@ -141,7 +141,7 @@ defmodule Polianka.Session.Server.Connect do
     # cheap checks first: the /proc scan (child_procs) and the swarm file read only run for a daemon
     # that is already known to be stale, not on every 5 s tick of every idle session
     quiet = fn ->
-      MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
+      MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and
         not live_swarm?(d) and H.child_procs(d.run) == []
     end
 

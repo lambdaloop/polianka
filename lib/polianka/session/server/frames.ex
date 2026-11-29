@@ -132,7 +132,8 @@ defmodule Polianka.Session.Server.Frames do
   end
 
   # a second question while one is open would overwrite it: its card could then never be answered
-  defp ask_call(%{"call_id" => cid}, _st, %{ask: open} = d) when is_binary(open) and open != cid do
+  # only while the session is in waiting_ask: a stale d.ask left by an interrupted turn must not block later asks
+  defp ask_call(%{"call_id" => cid}, :waiting_ask, %{ask: open} = d) when is_binary(open) and open != cid do
     H.tool_result(d, cid, "", "another question is still open: wait for its answer before asking again")
     {:keep_state, d}
   end
