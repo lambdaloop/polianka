@@ -50,6 +50,20 @@ defmodule PoliankaWeb.PairTest do
     assert :ets.info(:polianka_pair_starts, :size) >= 1
   end
 
+  test "B139: concurrent polls of an approved pairing hand out exactly one token" do
+    s = start()
+    web(:post, :approve, %{"code" => s["code"]})
+
+    replies =
+      1..8
+      |> Task.async_stream(fn _ -> poll(s) end, max_concurrency: 8, timeout: 30_000)
+      |> Enum.map(fn {:ok, {200, r}} -> r end)
+
+    assert [%{"token" => tok}] = Enum.filter(replies, &Map.has_key?(&1, "token"))
+    assert HostStore.check(tok) == {:ok, "laptop"}
+    assert Enum.all?(replies, &(&1["state"] == "claimed"))
+  end
+
   test "approve_url points at the /pair/<code> page" do
     s = start()
     assert s["approve_url"] =~ ~r{/pair/#{s["code"]}$}
