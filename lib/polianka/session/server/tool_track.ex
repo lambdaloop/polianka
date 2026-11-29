@@ -126,8 +126,9 @@ defmodule Polianka.Session.Server.ToolTrack do
       when is_binary(c) and c != "" and is_binary(x) do
     t = Map.get(d.tool_in, c, %{name: nil, input: []})
 
+    # past the cap the streamed input is cut and no longer valid JSON: tool_exec's assembled input replaces it
     if IO.iodata_length(t.input) > @tool_in_cap,
-      do: d,
+      do: %{d | tool_in: Map.put(d.tool_in, c, Map.put(t, :cut, true))},
       else: %{d | tool_in: Map.put(d.tool_in, c, %{t | input: [t.input, x]})}
   end
 
@@ -140,6 +141,7 @@ defmodule Polianka.Session.Server.ToolTrack do
   def note_tool(d, %{"ev" => "tool_exec", "call_id" => c, "input" => %{} = i}) when is_binary(c) do
     case Map.get(d.tool_in, c) do
       %{input: []} = t -> %{d | tool_in: Map.put(d.tool_in, c, %{t | input: i})}
+      %{cut: true} = t -> %{d | tool_in: Map.put(d.tool_in, c, t |> Map.delete(:cut) |> Map.put(:input, i))}
       _ -> d
     end
   end
