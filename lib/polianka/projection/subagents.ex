@@ -90,11 +90,14 @@ defmodule Polianka.Projection.Subagents do
     node = por(p["node"], ev["node"])
     live = p["live"]
 
-    if not truthy?(node) or not is_list(live) do
+    # a reducer must replay the same: with no time on the event there is nothing to compare rows
+    # against (the wall clock would cancel a different set on every replay), so it changes nothing
+    at = por(canon(p["at"]), canon(ev["ts"]), nil)
+
+    if not truthy?(node) or not is_list(live) or is_nil(at) do
       st
     else
       keep = MapSet.new(live, &to_string/1)
-      at = por(canon(p["at"]), canon(ev["ts"]), DateTime.utc_now() |> DateTime.to_iso8601())
       reason = String.slice(to_string(por(p["reason"], "no longer running in jcode")), 0, 200)
 
       Db.update_where(
