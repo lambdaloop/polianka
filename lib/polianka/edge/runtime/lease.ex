@@ -10,6 +10,7 @@ defmodule Polianka.Edge.Runtime.Lease do
   table is per node instance: after a hub restart every topic is unattached until its TUI renews.
   """
   alias Polianka.Edge.Runtime.Mirror
+  require Logger
 
   @doc "Lease length in milliseconds (config root_lease_ms)."
   def ttl_ms, do: Polianka.Config.get(:root_lease_ms)
@@ -18,6 +19,7 @@ defmodule Polianka.Edge.Runtime.Lease do
   def attach(st) do
     was? = attached?(st)
     put(st, st.topic, now() + ttl_ms())
+    unless was?, do: Logger.info("topic #{st.topic}: root lease attached (its jcode renews it)")
     {was?, st}
   end
 
@@ -37,6 +39,7 @@ defmodule Polianka.Edge.Runtime.Lease do
 
   @doc "Drop the lease of the state's topic: its TUI closed."
   def clear(st) do
+    Logger.info("topic #{st.topic}: root lease cleared (its jcode closed)")
     put(st, st.topic, nil)
     st
   end

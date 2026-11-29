@@ -19,6 +19,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Lease
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Stale
@@ -33,6 +34,20 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # start waits on. Wait for :spawned (live or failed), at most :starting_wait_ms (default 5 min).
   @doc false
   def access_restart(st, sid, deadline \\ nil) do
+    # a pending access restart waits for its topic's jcode: no stop and no start while the lease is not held (a close still stops)
+    case row(st, sid) do
+      %{"access_pending_restart" => true} = s ->
+        # a topic close is an explicit stop (it clears the lease first), so its stop still runs; no start does
+        if Lease.attached?(st, s["topic"]) or s["restart_reason"] == "manager_close",
+          do: access_restart_attached(st, sid, deadline),
+          else: recheck_access_restart(st, sid)
+
+      _ ->
+        access_restart_attached(st, sid, deadline)
+    end
+  end
+
+  defp access_restart_attached(st, sid, deadline) do
     now = System.monotonic_time(:millisecond)
     deadline = deadline || now + (st.o[:starting_wait_ms] || 300_000)
 
@@ -172,7 +187,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     m = Runtime.mod(st)
     t = System.monotonic_time(:millisecond)
 
-    if is_integer(st.rehome_probing) and t - st.rehome_probing < 30_000 do
+    if not Lease.attached?(st) or (is_integer(st.rehome_probing) and t - st.rehome_probing < 30_000) do
       st
     else
       me = self()
@@ -237,7 +252,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     me = self()
     stale = st.o[:stale_fun] || (&H.stale_sandbox/1)
     build = st.o[:respec_opts] || (&Launch.session_opts(st, &1))
-    cands = respec_candidates(st)
+    cands = if Lease.attached?(st), do: respec_candidates(st), else: []
 
     ref = make_ref()
     st = if cands != [] and respec_free?(st), do: claim_respec(st, ref), else: st

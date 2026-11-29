@@ -2,7 +2,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
   @moduledoc """
   What a topic edge does for its hosts (step 10): a watch wake, a root note and a custom message, delivered to a session.
   """
-  alias Polianka.Edge.Runtime.{Answers, Notes, Roots}
+  alias Polianka.Edge.Runtime.{Answers, Lease, Notes, Roots}
   alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
@@ -25,7 +25,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
 
   @doc false
   def host_wake(st, owner, text) do
-    if Roots.live?(st, owner) do
+    if Roots.live?(st, owner) and Lease.attached?(st) do
       m = mod(st)
       s = row(st, owner)
       # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
@@ -50,7 +50,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
 
   @doc false
   def host_note(st, m, sid, text, wake?) do
-    if Roots.live?(st, sid) do
+    if Roots.live?(st, sid) and Lease.attached?(st) do
       run(st, fn ->
         cond do
           wake? ->

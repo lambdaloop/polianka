@@ -44,7 +44,7 @@ defmodule Polianka.Edge.Commands.Message do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] ->
         Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
 
-      Sessions.message_starts?(st, sid(c), r, c) and not Polianka.Edge.Runtime.Lease.attached?(st) ->
+      turn_message?(r) and is_map(row(st, sid(c))) and not Polianka.Edge.Runtime.Lease.attached?(st) ->
         refuse(st, c)
 
       Sessions.message_starts?(st, sid(c), r, c) ->
@@ -57,6 +57,9 @@ defmodule Polianka.Edge.Commands.Message do
         Sessions.send_live(st, r, c, cid)
     end
   end
+
+  # a message that starts or wakes a turn (a prompt, follow-up or steer with text): refused while the topic is not attached
+  defp turn_message?(r), do: is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"])
 
   # a message that would start a stopped session, while the topic's jcode is not attached: it waits (the
   # session is never started by it) and goes out on attach (replay_refused/1); the sender sees why
