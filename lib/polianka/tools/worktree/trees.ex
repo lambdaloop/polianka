@@ -402,7 +402,31 @@ defmodule Polianka.Tools.Worktree.Trees do
           "the git repo of #{from} is #{top}, outside the root folder (#{root}) and the topic's approved project roots"
         )
 
-    top
+    # the sandbox grants a session the dev/worktrees of the topic's repo and of the approved project roots
+    # that are git repos (Polianka.Edge.Runtime.worktree_dirs/3). A repo nested in one of them (jcode/dev
+    # inside jcode) would put its trees in its own dev/worktrees, which is not granted: use the enclosing one
+    granted = for r <- roots, File.dir?(Path.join(r, ".git")), do: real(wt_dir(r))
+    enclosing_granted(top, root, granted) || top
+  end
+
+  defp enclosing_granted(_repo, _root, []), do: nil
+
+  defp enclosing_granted(repo, root, granted) do
+    up = Path.dirname(repo)
+
+    cond do
+      real(wt_dir(repo)) in granted ->
+        repo
+
+      up != repo and (real(up) == root or String.starts_with?(real(up), root <> "/")) ->
+        case main_checkout(up) do
+          outer when is_binary(outer) and outer != repo -> enclosing_granted(outer, root, granted)
+          _ -> nil
+        end
+
+      true ->
+        nil
+    end
   end
 
   # option C: a sibling repo inside one of the topic's approved project roots is fine too

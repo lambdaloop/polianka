@@ -91,6 +91,21 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     end
   end
 
+  test "a repo nested in the topic's repo resolves to the enclosing repo whose dev/worktrees is granted", %{base: base} do
+    outer = Path.join(base, "outer")
+    inner = Path.join(outer, "dev")
+    for r <- [outer, inner], do: init!(r)
+    ctx = Ctx.build("s3", "t_nest", outer, "build", wt_root: outer, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
+
+    assert {:ok, %{"text" => t}} =
+             Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "nest1", "repo" => inner})
+
+    wt = Path.join([outer, "dev", "worktrees", "nest1"])
+    assert File.dir?(wt)
+    assert t =~ "created at #{wt} (repo #{outer})"
+    refute File.exists?(Path.join([inner, "dev", "worktrees", "nest1"]))
+  end
+
   test "project_roots/1 prefers ctx :project_roots" do
     assert Polianka.Tools.Worktree.project_roots(%{project_roots: ["/a/b/c"], topic: "x"}) == ["/a/b/c"]
     assert Polianka.Tools.Worktree.project_roots(%{}) == []
