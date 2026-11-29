@@ -16,13 +16,18 @@ defmodule Polianka.Tools.Hub.AccessNoops do
     :ets.insert(@table, {key, true})
   end
 
+  # Owned by a supervised Agent under Polianka.Aux (fixed child id: racing first callers cannot make two owners):
+  # a table created inside the tool call's own short-lived process died with it, so a repeat was never recognized.
   defp ensure_table do
     if :ets.whereis(@table) == :undefined do
-      try do
-        :ets.new(@table, [:named_table, :public, :set])
-      rescue
-        ArgumentError -> :ok
-      end
+      spec = %{
+        id: __MODULE__.TableOwner,
+        start: {Agent, :start_link, [fn -> :ets.new(@table, [:named_table, :public, :set]) end]}
+      }
+
+      Supervisor.start_child(Polianka.Aux, spec)
     end
+
+    :ok
   end
 end
