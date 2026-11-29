@@ -137,6 +137,19 @@ defmodule PoliankaWeb.SidebarPrefsTest do
     assert :error = SidebarPrefs.decode("not json")
   end
 
+  test "a full note map refuses a new topic instead of answering ok" do
+    on_exit(&SidebarPrefs.reset_cache/0)
+    full = Map.new(1..2_000, &{"t#{&1}", "n"})
+    :persistent_term.put({SidebarPrefs, :prefs}, %{starred: [], pic: full, note: full})
+
+    assert {:error, :full} = SidebarPrefs.set_note("brand-new", "hello")
+
+    assert {:error, :full} =
+             SidebarPrefs.set_pic("brand-new", Pics.sets() |> hd() |> then(fn {s, _, [n | _]} -> s <> "/" <> n end))
+
+    assert SidebarPrefs.get().note == full
+  end
+
   test "changes reach every open page through PubSub" do
     Phoenix.PubSub.subscribe(Polianka.PubSub, SidebarPrefs.topic())
     SidebarPrefs.toggle_star("pubsub-1")

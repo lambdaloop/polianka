@@ -24,6 +24,22 @@ defmodule Polianka.Tools.FigureUploadReadTest do
     refute Attachments.readable?(Path.join(dir, "missing.png"), ctx)
   end
 
+  test "B175: with a session cwd only its cwd, its repo and its run dir are read", %{tmp_dir: dir} do
+    repo = Path.join(dir, "repo")
+    tree = Path.join(repo, "dev/worktrees/t1")
+    File.mkdir_p!(tree)
+    File.write!(Path.join(repo, "a.png"), "x")
+    File.write!(Path.join(tree, "b.png"), "x")
+    other = Path.join(dir, "elsewhere")
+    File.mkdir_p!(other)
+    File.write!(Path.join(other, "key"), "secret")
+    ctx = %{cwd: tree, run_dir: nil, config_dir: Path.join(dir, "cfg")}
+
+    assert Attachments.readable?(Path.join(tree, "b.png"), ctx)
+    assert Attachments.readable?(Path.join(repo, "a.png"), ctx)
+    refute Attachments.readable?(Path.join(other, "key"), ctx)
+  end
+
   test "put_attachment answers nil for a path that is not a readable file", %{tmp_dir: dir} do
     assert EdgeIo.put_attachment(dir) == nil
     assert EdgeIo.put_attachment(Path.join(dir, "nope")) == nil
