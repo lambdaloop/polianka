@@ -22,6 +22,14 @@ defmodule Polianka.Worktrees.GitIsolatedTest do
     end)
   end
 
+  test "B219: only a call that reads is run a second time after its runner died" do
+    assert Git.attempts(["status", "--short"]) == 2
+    assert Git.attempts(["worktree", "list", "--porcelain"]) == 2
+    assert Git.attempts(["commit", "-m", "x"]) == 1
+    assert Git.attempts(["-C", "/x", "worktree", "add", "/y"]) == 1
+    assert {:ok, "git call died: :epipe", 127} = Git.exec_isolated(fn -> exit(:epipe) end, [timeout: 1000], 1)
+  end
+
   test "real git still works through the isolated runner" do
     assert {:ok, out} = Git.run(File.cwd!(), ["rev-parse", "--is-inside-work-tree"])
     assert String.trim(out) == "true"
