@@ -64,7 +64,7 @@ defmodule Polianka.EventStore.Ticks do
     slot = {today, hour}
 
     if st.backup == nil and st.backups.day != slot and hour in EventStore.backup_hours(st),
-      do: {:noreply, Backup.start(%{st | backups: %{st.backups | day: slot}}, nil)},
+      do: {:noreply, Backup.start(%{st | backups: %{st.backups | day: slot, retry: 0}}, nil)},
       else: {:noreply, st}
   end
 

@@ -99,7 +99,10 @@ defmodule Polianka.EventStore.Watch do
   defp publish_ok(st, ms) do
     now = System.monotonic_time(:millisecond)
 
-    if st.wedged or st.misses > 0 or now - Process.get(:published_at, -@ok_every_ms) >= @ok_every_ms do
+    # monotonic time may be negative: a missing :published_at must not be compared as a number
+    last = Process.get(:published_at)
+
+    if st.wedged or st.misses > 0 or is_nil(last) or now - last >= @ok_every_ms do
       publish(%{
         wedged: false,
         misses: 0,
