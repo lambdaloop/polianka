@@ -83,6 +83,12 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert ev["payload"]["ask"] == id
   end
 
+  test "a request that is already covered names what it asked for in the reply", %{h: h} do
+    kid = spawn_kid(h, 1)
+    r = call(h, 2, "hub_access_request", %{"network" => "on", "why" => "w"}, kid)
+    assert text(r) =~ "Already allowed, nothing to request: " and not (text(r) =~ "request: .")
+  end
+
   test "outside the root, network and data areas stay Lili's card", %{h: h} do
     kid = spawn_kid(h, 1)
     assert text(call(h, 2, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
