@@ -1,6 +1,6 @@
 defmodule Polianka.ActionsRunnerTest do
   use ExUnit.Case, async: true
-  alias Polianka.Actions.{Decl, Runner, Server}
+  alias Polianka.Actions.{Ctx, Decl, Runner, Server}
 
   @moduletag :tmp_dir
 
@@ -825,10 +825,10 @@ defmodule Polianka.ActionsRunnerTest do
   test "the in-memory run list is bounded and keeps a run that is still running" do
     old = %{"id" => "r_old", "state" => "running"}
     done = for i <- 1..150, do: %{"id" => "r#{i}", "state" => "done"}
-    st = Polianka.Actions.Ctx.trim_runs(%{runs: [old | done]})
+    st = Ctx.trim_runs(%{runs: [old | done]})
     assert length(st.runs) == 101
     assert hd(st.runs)["id"] == "r_old"
     assert List.last(st.runs)["id"] == "r150"
-    assert Polianka.Actions.Ctx.trim_runs(%{runs: done}).runs |> length() == 100
+    assert Ctx.trim_runs(%{runs: done}).runs |> length() == 100
   end
 end

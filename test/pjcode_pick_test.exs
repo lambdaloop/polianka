@@ -15,8 +15,14 @@ defmodule Polianka.PjcodePickTest do
 
   defp key(hex) do
     case System.find_executable("python3") do
-      nil -> :skip
-      py -> py |> System.cmd(["-c", @py, @script, hex], stderr_to_stdout: true) |> elem(0) |> String.trim()
+      nil ->
+        :skip
+
+      py ->
+        py
+        |> System.cmd(["-c", @py, @script, hex], stderr_to_stdout: true, env: [{"RELEASE_COOKIE", nil}])
+        |> elem(0)
+        |> String.trim()
     end
   end
 
