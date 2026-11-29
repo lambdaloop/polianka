@@ -130,7 +130,8 @@ defmodule Polianka.EdgeLink.Local do
       %{^id => %{"status" => "pending"} = c} ->
         done = CmdLog.done(c, r)
         notify(id, done)
-        %{st | cmds: Map.put(st.cmds, id, done)}
+        cmds = Map.put(st.cmds, id, done)
+        %{st | cmds: if(map_size(cmds) > 2_000, do: CmdLog.prune(cmds), else: cmds)}
 
       _ ->
         st

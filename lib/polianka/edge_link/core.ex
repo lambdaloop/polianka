@@ -124,6 +124,8 @@ defmodule Polianka.EdgeLink.Core do
 
   # a repeated idem_key answers with the stored status; a new command is logged, then pushed to the edge
   defp create_command(st, edge, idem_key, c) do
+    st = if map_size(st.cmds) > 2_000, do: %{st | cmds: CmdLog.prune(st.cmds)}, else: st
+
     case st.cmds do
       %{^idem_key => old} -> {:reply, {:ok, old["status"]}, st}
       _ -> store_command(st, edge, idem_key, c)
