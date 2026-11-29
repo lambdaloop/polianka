@@ -136,6 +136,7 @@ defmodule Polianka.Root.Server.Sweeps do
         root_sid: root,
         now: n,
         emit: a[:emit],
+        notify: a[:notify],
         swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)
       }
 

@@ -269,7 +269,7 @@ defmodule Polianka.Edge.Runtime.Roots do
         read: {Polianka.Edge.Runtime.Roots, :root_rows, [topic]},
         emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}
       },
-      audit: audit_opt(repo, topic),
+      audit: audit_opt(repo, topic, m),
       # C32: post-turn watch nudge from the topic's intents and armed watches
       nudge: %{
         intents: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "intents"]},
@@ -545,15 +545,20 @@ defmodule Polianka.Edge.Runtime.Roots do
   # the audit runs only on a checkout that is its own git repo: a folder inside a bigger repo (the home
   # dir is one here) would report the whole outer repo's changes as outside every session's access
   @doc false
-  def audit_opt(repo, topic) do
+  def audit_opt(repo, topic, m \\ nil) do
     if is_binary(repo) and File.exists?(Path.join(repo, ".git")),
       do: %{
         repo: repo,
         sessions: {Polianka.Edge.Runtime.Roots, :root_access, [topic, repo]},
-        emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}
+        emit: {Polianka.Edge.Runtime.Roots, :root_emit, []},
+        # G11: each suspect is told to stop editing there
+        notify: m && {Polianka.Edge.Runtime.Roots, :root_audit_notify, [m]}
       },
       else: nil
   end
+
+  @doc false
+  def root_audit_notify(m, sid, _kind, text, _meta), do: m.send_message(sid, text)
 
   # Root.Server callbacks (run in its tasks, never in its loop)
   @doc false
