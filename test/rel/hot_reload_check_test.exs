@@ -125,4 +125,26 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     assert File.read_link!(Path.join(rels, "current")) == other
     assert File.read_link!(Path.join(rels, "current.prev")) == Path.join(rels, "new")
   end
+
+  defp run_load(root, tmp, args) do
+    File.chmod!(Path.join(root, "scripts/hot-reload.sh"), 0o755)
+
+    System.cmd("bash", [Path.join(root, "scripts/hot-reload.sh"), "--no-restart", "--watch-seconds", "0" | args],
+      env: [{"HOME", tmp}, {"HOT_RELOAD_LOG", Path.join(tmp, "hr.log")}, {"PE_LOCK_HELD", "1"}, {"RELEASE_COOKIE", nil}],
+      stderr_to_stdout: true
+    )
+  end
+
+  @tag :tmp_dir
+  test "B161: a later run covers a request for the main tip but not one for an explicit commit", %{tmp_dir: tmp} do
+    root = fake_checkout(tmp, "[{a,[1,2]},{b,[x,y]}].\n", "beam2")
+    # a run that started far in the future of any request has succeeded
+    File.write!(Path.join(root, "var/.hot-reload-last-ok"), "#{System.os_time(:nanosecond) + 600_000_000_000}\n")
+
+    {out, 0} = run_load(root, tmp, [])
+    assert out =~ "covered by a run that started after this request"
+
+    {out, _} = run_load(root, tmp, ["cafebabe"])
+    refute out =~ "covered by a run"
+  end
 end
