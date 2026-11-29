@@ -130,7 +130,7 @@ defmodule Polianka.Actions.Runs do
     intent = record_intent(st, run, decl, values)
 
     run = Map.put(run, "intent", intent)
-    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save_sync()
+    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> trim_runs() |> save_sync()
 
     pid = spawn_job(st, run, decl, values)
     mref = Process.monitor(pid)
