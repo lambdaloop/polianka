@@ -112,8 +112,8 @@ defmodule Polianka.Actions.Request do
     me = self()
     repos = (st.deps.known_repos && call(st, :known_repos, [])) || [st.repo]
     git = st.deps.git
-    # tests raise this per server (deps.landed_ms): git can be slow under full-suite load
-    budget = Map.get(st.deps, :landed_ms, 2_000)
+    # up to 5 git calls of 2 s each (Defaults.git), so the budget must exceed their sum; tests set deps.landed_ms
+    budget = Map.get(st.deps, :landed_ms, 12_000)
 
     Polianka.Bg.start("landed check #{ref}", fn ->
       t = Task.async(Landed, :landed_check, [git, repos, ref])

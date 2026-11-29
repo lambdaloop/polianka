@@ -8,7 +8,18 @@ defmodule Polianka.Actions.Landed do
   else a local `main`, else `master` (never the checked-out branch). `:ok` or `{:refused, msg}`.
   """
   def landed_check(git, repos, ref) do
-    Enum.reduce_while(repos, :ok, fn repo, ok ->
+    case check_repos(git, repos, ref) do
+      :unresolved ->
+        {:refused,
+         "deploy refused: #{ref} does not resolve to a commit in any known repo, so it cannot be shown to be landed. Nothing ran; check the ref (a landed sha or main) and request it again."}
+
+      res ->
+        res
+    end
+  end
+
+  defp check_repos(git, repos, ref) do
+    Enum.reduce_while(repos, :unresolved, fn repo, ok ->
       case git.(repo, ["rev-parse", "--verify", "-q", ref <> "^{commit}"]) do
         {sha, 0} when is_binary(sha) and sha != "" ->
           sha = String.trim(sha)
