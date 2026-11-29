@@ -30,12 +30,13 @@ defmodule PoliankaWeb.ReportLive.Links do
         for p <- Enum.filter(posts || [], &is_map/1),
             do: {p["node"], p["created_at"], text(Map.take(p, ~w(text takeaway)))}
 
-    for {rid, {cid, v, owner}} <- idx,
-        String.length(rid) >= 8,
-        {from, at, t} <- citers,
+    # one pass over each citing text: its id-like tokens are looked up in `idx` (a scan of every
+    # result id against every text was quadratic in the size of the topic)
+    for {from, at, t} <- citers,
         from != nil,
-        from != owner,
-        String.contains?(t, rid) do
+        tok <- tokens(t),
+        {cid, v, owner} <- List.wrap(idx[tok]),
+        from != owner do
       {from, cid, v, at}
     end
     |> Enum.group_by(fn {from, cid, _, _} -> {from, cid} end)
@@ -93,6 +94,8 @@ defmodule PoliankaWeb.ReportLive.Links do
     d = if is_map(r["detail"]), do: r["detail"], else: %{}
     one(d["title"]) || one(r["claim"]) || r["id"]
   end
+
+  defp tokens(t), do: ~r/[A-Za-z0-9_\-]{8,}/ |> Regex.scan(t) |> List.flatten() |> Enum.uniq()
 
   defp text(m), do: inspect(m, limit: :infinity, printable_limit: :infinity)
 
