@@ -230,4 +230,13 @@ defmodule PoliankaWeb.PagesATest do
     assert R.undo_label(%{"op" => "revert_commit", "args" => %{"sha" => "1234567890"}}) == "Undo (revert 12345678)"
     assert [%{cls: "add"}, %{cls: "del"}, %{cls: "hunk"}] = PoliankaWeb.PagesA.BuildLive.diff_lines("+a\n-b\n@@ x")
   end
+
+  test "a view-only process gets the refusing actions module on the lane A pages" do
+    Process.put(:polianka_view_only, true)
+    on_exit(fn -> Process.delete(:polianka_view_only) end)
+    assert PoliankaWeb.PagesA.Common.actions() == PoliankaWeb.ViewOnly.Actions
+    assert {:error, "read-only view"} = PoliankaWeb.PagesA.Common.actions().audit_undo("t1", 5, [])
+    Process.delete(:polianka_view_only)
+    refute PoliankaWeb.PagesA.Common.actions() == PoliankaWeb.ViewOnly.Actions
+  end
 end
