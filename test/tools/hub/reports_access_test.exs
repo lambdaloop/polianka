@@ -48,6 +48,28 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert Enum.map(Hub.dependents(proj(h), @topic, Db.get(proj(h), "sessions", kid)), & &1["id"]) == [sib]
   end
 
+  test "B180: a scratch folder that is a symlink out of the topic folder gets no report.json", %{h: h, folder: folder} do
+    outside = Path.join(Path.dirname(folder), "outside")
+    File.mkdir_p!(outside)
+    File.mkdir_p!(Path.join(folder, "dev/sessions"))
+    File.ln_s!(outside, Path.join(folder, "dev/sessions/kid"))
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    assert call(h, 3, "report_update", %{"result" => "r"}, kid)["ok"]
+    assert call(h, 4, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
+    refute File.exists?(Path.join(outside, "report.json"))
+  end
+
+  test "B180: a report.json that is itself a symlink is not followed", %{h: h, folder: folder} do
+    target = Path.join(Path.dirname(folder), "elsewhere.json")
+    File.write!(target, ~s({"schema":"mine"}))
+    File.mkdir_p!(Path.join(folder, "dev/sessions/kid"))
+    File.ln_s!(target, Path.join(folder, "dev/sessions/kid/report.json"))
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    assert call(h, 3, "report_update", %{"result" => "r"}, kid)["ok"]
+    assert call(h, 4, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
+    assert File.read!(target) == ~s({"schema":"mine"})
+  end
+
   test "contact_parent done: session.reported, report.json + report.snapshot, waiting siblings told (X5, C33, C34, C36)",
        %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "done_when" => ["it works"]})
