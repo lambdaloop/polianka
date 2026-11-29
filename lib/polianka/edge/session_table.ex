@@ -209,8 +209,13 @@ defmodule Polianka.Edge.SessionTable do
     {rows, for({sid, []} <- looked, do: sid)}
   end
 
+  # a sid already being written by another lane (its topic changed meanwhile) stays dirty until that lane has landed,
+  # so two lanes never race with different versions of one row
   defp topic_lane({topic, rows}, st) do
-    if Map.has_key?(st.lanes, {:topic, topic}) do
+    held = for {_, _, sids} <- Map.values(st.lanes), sid <- sids, into: MapSet.new(), do: sid
+    rows = Enum.reject(rows, fn {_, sid, _} -> MapSet.member?(held, sid) end)
+
+    if Map.has_key?(st.lanes, {:topic, topic}) or rows == [] do
       st
     else
       sids = MapSet.new(rows, &elem(&1, 1))
