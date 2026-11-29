@@ -165,6 +165,24 @@ defmodule PoliankaWeb.ControlsTest do
       assert_received {:set_model, "n_1", "openai/gpt-5", "low"}
     end
 
+    test "the thinking selector starts on the session's level, also an unlisted one, never on off" do
+      sel = fn node ->
+        s = sock(ModelPicker, %{id: "mpt", node: node, read: Fake, actions: Fake})
+        {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+        {s, html(ModelPicker, s)}
+      end
+
+      {_, h} = sel.(%{@node | thinking: "max"})
+      assert h =~ ~r/<option[^>]*value="max"[^>]*selected|<option[^>]*selected[^>]*value="max"/
+      refute h =~ ~r/<option[^>]*value="off"[^>]*selected|<option[^>]*selected[^>]*value="off"/
+
+      {s, h} = sel.(%{@node | thinking: nil})
+      assert h =~ ~r/<option[^>]*value=""[^>]*selected|<option[^>]*selected[^>]*value=""/
+      # Apply with the unchanged choice keeps the model's own level instead of sending an empty one
+      {:noreply, _} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => ""}, s)
+      assert_received {:set_model, "n_1", "openai/gpt-5", nil}
+    end
+
     test "chip renders, list loads on open, apply calls set_model" do
       h = render_component(ModelPicker, id: "mp", node: @node, read: Fake, actions: Fake)
       assert h =~ "claude-opus-4 · medium ▾"
