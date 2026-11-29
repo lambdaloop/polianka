@@ -22,24 +22,54 @@ defmodule PoliankaWeb.Read.Topics do
     t = Read.timeout(opts)
 
     with {:ok, tids} <- store_topics(t) do
+      %{read: read, reuse: reuse, wait: wait} = plan_reads(tids)
+
       list =
-        tids
+        read
         |> Task.async_stream(fn tid -> {tid, topic_row(tid, t)} end,
           timeout: t + 500,
           on_timeout: :kill_task,
           max_concurrency: 16,
           ordered: true
         )
-        |> Enum.zip(tids)
+        |> Enum.zip(read)
         |> Enum.flat_map(fn
           {{:ok, {tid, {:ok, row}}}, _} -> [remember_summary(tid, Read.summary(tid, row))]
           {{:ok, {_tid, {:error, :not_found}}}, _} -> []
           {{:ok, {tid, {:error, _}}}, _} -> [stale_or_loading(tid)]
           {{:exit, _}, tid} -> [stale_or_loading(tid)]
         end)
+        |> Kernel.++(Enum.map(reuse, &page_cache_get({:topic_summary, &1})))
+        |> Kernel.++(Enum.map(wait, &stale_or_loading/1))
         |> Enum.sort_by(&(&1.updated_at || ""), :desc)
 
       {:ok, list}
+    end
+  end
+
+  # One home page load must not replay every idle topic: a topic without a running server whose summary was read
+  # less than @summary_ttl_ms ago is answered from that summary, and only @cold_per_load such topics are started
+  # per load (the rest show their last summary or "loading" and get their turn on the next load).
+  @summary_ttl_ms 300_000
+  @cold_per_load 8
+
+  @doc false
+  def plan_reads(tids, running? \\ &running_server?/1, fresh? \\ &fresh_summary?/1, cap \\ @cold_per_load) do
+    {live, idle} = Enum.split_with(tids, running?)
+    {reuse, cold} = Enum.split_with(idle, fresh?)
+    {start, wait} = Enum.split(cold, cap)
+    %{read: live ++ start, reuse: reuse, wait: wait}
+  end
+
+  defp running_server?(tid), do: is_pid(Topic.whereis(tid))
+
+  defp fresh_summary?(tid) do
+    case page_cache_get({:topic_summary_at, tid}) do
+      at when is_integer(at) ->
+        System.monotonic_time(:millisecond) - at < @summary_ttl_ms and is_map(page_cache_get({:topic_summary, tid}))
+
+      _ ->
+        false
     end
   end
 
@@ -252,6 +282,7 @@ defmodule PoliankaWeb.Read.Topics do
 
   defp remember_summary(tid, sum) do
     page_cache_put({:topic_summary, tid}, sum)
+    page_cache_put({:topic_summary_at, tid}, System.monotonic_time(:millisecond))
     sum
   end
 

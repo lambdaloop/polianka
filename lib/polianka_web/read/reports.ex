@@ -47,14 +47,22 @@ defmodule PoliankaWeb.Read.Reports do
     with {:ok, tid} <- Topics.topic_of(nid, t),
          {:ok, reps} <- Read.rows(tid, "reports", t),
          {:ok, blocks} <- Read.rows(tid, "report_blocks", t) do
-      {:ok, report_map(tid, nid, reps, blocks, t) |> Map.merge(report_extras(tid, nid, t))}
+      tb = load_tables(tid, t)
+      {:ok, report_map(tid, nid, reps, blocks, tb, t) |> Map.merge(report_extras(tid, nid, tb, t))}
     end
   end
 
+  @report_tables ~w(topics posts results attachments asks intents worktrees build_gates report_revisions ledger_entries watches)
+
+  # Each table is copied out of the topic's tables once: the report and its extras share the same posts and
+  # results copies (they used to read both twice).
+  defp load_tables(tid, t), do: Map.new(@report_tables, fn table -> {table, rep_rows(tid, table, t)} end)
+
   # the report's own rows (its posts, results, asks, ...) of the topic's tables
-  defp report_map(tid, nid, reps, blocks, t) do
+  defp report_map(tid, nid, reps, blocks, tb, t) do
     rep = Enum.find(reps, &(&1["session"] == nid))
-    mine = fn table, key -> rep_rows(tid, table, t) |> Enum.filter(&(&1[key] == nid)) end
+    rows = fn table -> Map.get(tb, table, []) end
+    mine = fn table, key -> rows.(table) |> Enum.filter(&(&1[key] == nid)) end
     posts = mine.("posts", "node")
     ids = MapSet.new(posts, & &1["id"])
     results = mine.("results", "node")
@@ -66,17 +74,17 @@ defmodule PoliankaWeb.Read.Reports do
       summary: rep && rep["subtitle"],
       blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
       topic: tid,
-      topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
+      topic_name: rows.("topics") |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
       node: node_row(tid, nid, t),
       sessions: slim_sessions(tid, t),
       reports: Enum.map(reps, & &1["session"]),
       posts: posts,
       results: results,
       attachments:
-        rep_rows(tid, "attachments", t)
+        rows.("attachments")
         |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
       asks:
-        rep_rows(tid, "asks", t)
+        rows.("asks")
         |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
         |> Enum.map(&Nodes.slim_ask/1),
       intents: mine.("intents", "node"),
@@ -100,17 +108,19 @@ defmodule PoliankaWeb.Read.Reports do
     end
   end
 
-  defp report_extras(tid, nid, t) do
+  defp report_extras(_tid, nid, tb, t) do
+    rows = fn table -> Map.get(tb, table, []) end
+
     %{
       reported: reported(nid, t),
       checks: checks(nid, t),
       task: spawn_task(nid, t),
-      topic_results: rep_rows(tid, "results", t),
-      topic_posts: rep_rows(tid, "posts", t),
+      topic_results: rows.("results"),
+      topic_posts: rows.("posts"),
       ledger:
-        rep_rows(tid, "ledger_entries", t)
+        rows.("ledger_entries")
         |> Enum.filter(&(&1["by_node"] == nid and &1["type"] in ~w(agreement assumption))),
-      watches: rep_rows(tid, "watches", t) |> Enum.filter(&(&1["owner"] == nid)),
+      watches: rows.("watches") |> Enum.filter(&(&1["owner"] == nid)),
       chat: rep_chat(nid, t)
     }
   end
