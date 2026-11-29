@@ -504,30 +504,88 @@ defmodule Polianka.Tools.Worktree.Trees do
     _ -> false
   end
 
+  @lock_beat_ms 30_000
+
   @doc false
   def with_land_lock(ctx, fun) do
     lock = Path.join(dev(ctx), ".land.lock")
     File.mkdir_p!(dev(ctx))
 
-    if wait_lock(lock, 180_000) == :busy,
+    token = lock_token()
+
+    if wait_lock(lock, token, 180_000) == :busy,
       do: Util.fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
+
+    # the lock is the holder's while it lives: a heartbeat keeps the owner file fresh through a long check, so a
+    # waiter never takes it for stale, and the release below only removes a lock that is still ours
+    beat = lock_heartbeat(lock, token)
 
     try do
       fun.()
     after
-      File.rm_rf(lock)
+      send(beat, :stop)
+      release_lock(lock, token)
     end
   end
 
-  defp take_lock(lock) do
+  defp lock_token,
+    do: "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()} #{System.unique_integer([:positive])}\n"
+
+  defp lock_heartbeat(lock, token) do
+    me = self()
+
+    {:ok, pid} =
+      Task.Supervisor.start_child(Polianka.Tasks, fn -> beat_loop(lock, token, Process.monitor(me)) end)
+
+    pid
+  end
+
+  defp beat_loop(lock, token, ref) do
+    receive do
+      :stop -> :ok
+      {:DOWN, ^ref, _, _, _} -> :ok
+    after
+      @lock_beat_ms ->
+        if lock_owner(lock) == token, do: Raw.write(:export, Path.join(lock, "owner"), token)
+        beat_loop(lock, token, ref)
+    end
+  end
+
+  defp lock_owner(lock) do
+    case File.read(Path.join(lock, "owner")) do
+      {:ok, s} -> s
+      _ -> nil
+    end
+  end
+
+  defp release_lock(lock, token) do
+    if lock_owner(lock) == token, do: File.rm_rf(lock)
+  end
+
+  # stale: its owner file (refreshed by the holder's heartbeat) is older than 10 minutes, or the owner process is
+  # gone from this host
+  @doc false
+  def lock_stale?(lock) do
+    age =
+      case File.stat(Path.join(lock, "owner"), time: :posix) do
+        {:ok, st} -> System.os_time(:second) - st.mtime
+        _ -> lock_dir_age(lock)
+      end
+
+    age > 600 or land_owner_dead?(lock)
+  end
+
+  defp lock_dir_age(lock) do
+    case File.stat(lock, time: :posix) do
+      {:ok, st} -> System.os_time(:second) - st.mtime
+      _ -> 0
+    end
+  end
+
+  defp take_lock(lock, token) do
     case File.mkdir(lock) do
       :ok ->
-        Raw.write(
-          :export,
-          Path.join(lock, "owner"),
-          "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"
-        )
-
+        Raw.write(:export, Path.join(lock, "owner"), token)
         true
 
       _ ->
@@ -536,28 +594,21 @@ defmodule Polianka.Tools.Worktree.Trees do
   end
 
   # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
-  defp wait_lock(lock, left) do
-    if take_lock(lock) do
-      :ok
-    else
-      age =
-        case File.stat(lock, time: :posix) do
-          {:ok, st} -> System.os_time(:second) - st.mtime
-          _ -> 0
-        end
+  defp wait_lock(lock, token, left) do
+    cond do
+      take_lock(lock, token) ->
+        :ok
 
-      if age > 600 or land_owner_dead?(lock) do
+      lock_stale?(lock) ->
         File.rm_rf(lock)
-        if take_lock(lock), do: :ok, else: :busy
-      else
-        if left <= 0,
-          do: :busy,
-          else:
-            (
-              Process.sleep(250)
-              wait_lock(lock, left - 250)
-            )
-      end
+        if take_lock(lock, token), do: :ok, else: :busy
+
+      left <= 0 ->
+        :busy
+
+      true ->
+        Process.sleep(250)
+        wait_lock(lock, token, left - 250)
     end
   end
 
