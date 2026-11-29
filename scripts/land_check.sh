@@ -3,7 +3,9 @@
 # Usage: scripts/land_check.sh [partitions]   (run from the worktree, MIX_ENV=test)
 # POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
 set -eu
-cd "$(dirname "$0")/.."
+# Check the tree this is started from: a land runs the main checkout's copy of this script with the tree as cwd.
+# Started from a directory without mix.exs, it checks the repo that holds this script.
+[ -f mix.exs ] || cd "$(dirname "$0")/.."
 export MIX_ENV=test
 
 # The land runner may not have the pixi env on PATH: use the env's own mix, erl and elixir when mix is missing.
