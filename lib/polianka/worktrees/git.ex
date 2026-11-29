@@ -283,6 +283,31 @@ defmodule Polianka.Worktrees.Git do
   # but only a call that only reads: a write may already have finished when its runner died.
   defp exec1(dir, args, opts), do: exec_isolated(fn -> exec_port(dir, args, opts) end, opts, attempts(args))
 
+  # A spawn that moved a spare into place: create its branch, point HEAD at it (and reset when asked).
+  # A later failure takes the branch back so a retry can reuse the name instead of hitting "already exists".
+  @doc false
+  def finish_moved(repo, req, to) do
+    ms = Polianka.Config.get(:repo_admin_ms)
+
+    with {:ok, _} <- run(repo, ["branch", req.branch, req.commit], timeout: ms) do
+      with {:ok, _} <- run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch], timeout: ms),
+           {:ok, _} <-
+             if(req[:reset], do: run(req.dest, ["reset", "-q", "--hard", req.commit], timeout: to), else: {:ok, ""}) do
+        :ok
+      else
+        err ->
+          drop_branch(repo, req.branch)
+          err
+      end
+    end
+  end
+
+  @doc false
+  def drop_branch(_repo, nil), do: :ok
+
+  def drop_branch(repo, branch),
+    do: run(repo, ["update-ref", "-d", "refs/heads/" <> branch], timeout: Polianka.Config.get(:repo_admin_ms))
+
   @doc false
   def attempts(args), do: if(read_only?(args), do: 2, else: 1)
 
