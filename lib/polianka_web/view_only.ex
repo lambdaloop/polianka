@@ -23,7 +23,7 @@ defmodule PoliankaWeb.ViewOnly do
 
   # LiveView events that only change what this page shows (filters, popups, paging, search)
   @read_events ~w(all-kinds allcards cap close drawer ev exp figsall filter full kind more
-    open pop popclose popkey popnav refresh rows search view menu jobs_open jobs_close)
+    open pop popclose popkey popnav prefetch refresh rows search side_done view menu jobs_open jobs_close)
 
   def msg, do: @msg
   def max_ttl, do: @max_ttl
