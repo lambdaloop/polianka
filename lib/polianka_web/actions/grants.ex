@@ -81,7 +81,7 @@ defmodule PoliankaWeb.Actions.Grants do
   end
 
   # `/home/<user>`, `/groups/<lab>`, `~/` and the like: a person's or a lab's whole tree
-  defp home_dir?([root, _]), do: ("/" <> root) in @broad
+  defp home_dir?([root, _]), do: root != "tmp" and ("/" <> root) in @broad
   defp home_dir?(_), do: false
 
   @doc "A comma / newline separated list (or a list) as trimmed non-empty strings."

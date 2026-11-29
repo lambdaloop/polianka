@@ -44,27 +44,20 @@ defmodule PoliankaWeb.TableController do
     end
   end
 
+  defp show_assigns(t, sha, p) do
+    offset = offset_param(p["offset"])
+    sort = if p["sort"] in Enum.map(t.columns, & &1["name"]), do: p["sort"]
+    pg = page(t, offset, @page, sort, p["dir"] == "desc", p["q"])
+    spec = %{"columns" => Enum.map(t.columns, &Map.take(&1, ["name"])), "rows" => pg.rows}
+    v = Ptable.view(spec, sha: sha, name: t.name) |> Map.put(:title, title(t.name, sha))
+
+    [page_title: v.title, t: v, sha: sha, pg: pg, offset: offset, sort: sort, desc: p["dir"] == "desc", q: p["q"]]
+  end
+
   # ---------------------------------------------------------------- full-screen page
   def show(conn, %{"sha" => sha} = p) do
     with true <- Regex.match?(@hex, sha), {:ok, t} <- load(sha) do
-      offset = offset_param(p["offset"])
-      sort = if p["sort"] in Enum.map(t.columns, & &1["name"]), do: p["sort"]
-      pg = page(t, offset, @page, sort, p["dir"] == "desc", p["q"])
-      spec = %{"columns" => Enum.map(t.columns, &Map.take(&1, ["name"])), "rows" => pg.rows}
-      v = Ptable.view(spec, sha: sha, name: t.name) |> Map.put(:title, title(t.name, sha))
-
-      conn
-      |> put_view(html: __MODULE__.HTML)
-      |> render(:show,
-        page_title: v.title,
-        t: v,
-        sha: sha,
-        pg: pg,
-        offset: offset,
-        sort: sort,
-        desc: p["dir"] == "desc",
-        q: p["q"]
-      )
+      conn |> put_view(html: __MODULE__.HTML) |> render(:show, show_assigns(t, sha, p))
     else
       :parquet ->
         conn
