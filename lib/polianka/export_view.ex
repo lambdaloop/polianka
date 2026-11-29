@@ -99,21 +99,34 @@ defmodule Polianka.ExportView do
     if Map.has_key?(st.running, topic) do
       {:noreply, %{st | again: MapSet.put(st.again, topic)}}
     else
-      %Task{ref: ref} = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
+      %Task{ref: ref, pid: pid} =
+        Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
+
+      Process.put({:export_pid, ref}, pid)
       Process.send_after(self(), {:render_timeout, ref}, Polianka.Config.get(:render_timeout_ms))
       {:noreply, put_in(st.running[topic], ref)}
     end
   end
 
   defp task_result(st, ref, result) do
+    Process.delete({:export_pid, ref})
     Process.demonitor(ref, [:flush])
     with {:error, e} <- result, do: Logger.warning("export view: #{inspect(e)}")
     {:noreply, done(st, ref)}
   end
 
   defp render_timeout(st, ref) do
-    if Enum.any?(st.running, fn {_, r} -> r == ref end), do: Logger.warning("export view render timed out")
-    {:noreply, st}
+    if Enum.any?(st.running, fn {_, r} -> r == ref end) do
+      Logger.warning("export view render timed out; stopping it so the topic can render again")
+      # a hung render would otherwise keep its topic "running" for ever: no later append could refresh it
+      with pid when is_pid(pid) <- Process.delete({:export_pid, ref}),
+           do: Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+
+      Process.demonitor(ref, [:flush])
+      {:noreply, done(st, ref)}
+    else
+      {:noreply, st}
+    end
   end
 
   defp resubscribe(st) do
@@ -158,7 +171,26 @@ defmodule Polianka.ExportView do
     files = files(t, get.("sessions"), get.("ledger_entries"), get.("results"), get.("reports"), get.("report_blocks"))
     base = Path.join(dir, slug(t["name"] || topic))
     written = for {rel, body} <- files, write_if_changed(Path.join(base, rel), body), do: rel
+    prune_stale(base, Enum.map(files, &elem(&1, 0)))
     {:ok, written}
+  end
+
+  # Reports that were renamed or removed leave their old .md behind; the export is a derived view, so drop them.
+  defp prune_stale(base, keep) do
+    for dir <- [base, Path.join(base, "reports")],
+        name <- list_md(dir),
+        rel = Path.relative_to(Path.join(dir, name), base),
+        rel not in keep,
+        do: File.rm(Path.join(dir, name))
+
+    :ok
+  end
+
+  defp list_md(dir) do
+    case File.ls(dir) do
+      {:ok, names} -> Enum.filter(names, &String.ends_with?(&1, ".md"))
+      _ -> []
+    end
   end
 
   @doc "The export files of one topic as `[{relpath, markdown}]` (pure)."
@@ -167,10 +199,17 @@ defmodule Polianka.ExportView do
     title = topic["title"] || topic["name"] || topic["id"]
     blocks_by = Enum.group_by(blocks, & &1["session"])
 
+    shared =
+      reports
+      |> Enum.filter(&is_binary(&1["session"]))
+      |> Enum.frequencies_by(&slug(names[&1["session"]] || &1["session"]))
+
     report_files =
       for r <- reports, is_binary(r["session"]) do
         n = names[r["session"]] || r["session"]
-        {"reports/#{slug(n)}.md", report_md(r, n, Enum.sort_by(blocks_by[r["session"]] || [], &(&1["pos"] || 0)))}
+        # two sessions with the same name must not overwrite each other's report
+        file = if shared[slug(n)] > 1, do: "#{slug(n)}-#{slug(r["session"])}", else: slug(n)
+        {"reports/#{file}.md", report_md(r, n, Enum.sort_by(blocks_by[r["session"]] || [], &(&1["pos"] || 0)))}
       end
 
     [

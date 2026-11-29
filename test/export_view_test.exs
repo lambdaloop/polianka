@@ -56,4 +56,55 @@ defmodule Polianka.ExportViewTest do
     refute_received {:rendered, _}
     assert File.exists?(Path.join(dir, "jcode/README.md"))
   end
+
+  @tag :tmp_dir
+  test "B127: same-named sessions keep separate reports and stale files are pruned", %{tmp_dir: dir} do
+    tables = %{
+      @tables
+      | "sessions" => [%{"id" => "s1", "name" => "worker"}, %{"id" => "s2", "name" => "worker"}],
+        "reports" => [%{"session" => "s1", "title" => "One"}, %{"session" => "s2", "title" => "Two"}]
+    }
+
+    rows = fn _topic, t -> {:ok, Map.get(tables, t, [])} end
+    assert {:ok, written} = ExportView.render_topic(dir, "t1", rows)
+    assert "reports/worker-s1.md" in written and "reports/worker-s2.md" in written
+    assert File.read!(Path.join(dir, "jcode/reports/worker-s1.md")) =~ "# One"
+    assert File.read!(Path.join(dir, "jcode/reports/worker-s2.md")) =~ "# Two"
+
+    # one report disappears: its file goes, the other stays
+    gone = %{tables | "reports" => [%{"session" => "s1", "title" => "One"}]}
+    assert {:ok, _} = ExportView.render_topic(dir, "t1", fn _t, t -> {:ok, Map.get(gone, t, [])} end)
+    refute File.exists?(Path.join(dir, "jcode/reports/worker-s2.md"))
+    assert File.exists?(Path.join(dir, "jcode/reports/worker.md"))
+    refute File.exists?(Path.join(dir, "jcode/reports/worker-s1.md"))
+  end
+
+  @tag :tmp_dir
+  test "B126: a render that hangs is stopped at its timeout and the topic renders again", %{tmp_dir: dir} do
+    me = self()
+
+    rows = fn topic, t ->
+      if t == "topics" do
+        send(me, {:started, self()})
+        if Process.get(:hang) != false and :persistent_term.get({__MODULE__, :hang}, true), do: Process.sleep(:infinity)
+      end
+
+      rows(topic, t)
+    end
+
+    :persistent_term.put({__MODULE__, :hang}, true)
+    Polianka.Config.put_test(:render_timeout_ms, 100)
+    {:ok, pid} = ExportView.start_link(name: :ev_hang, dir: dir, subscribe: false, debounce_ms: 600_000, rows: rows)
+    send(pid, {:render, "t1"})
+    assert_receive {:started, task}, 5_000
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, _}, 5_000
+    Polianka.TestWait.until(fn -> :sys.get_state(pid).running == %{} end, 5_000)
+
+    :persistent_term.put({__MODULE__, :hang}, false)
+    send(pid, {:render, "t1"})
+    assert_receive {:started, _}, 5_000
+    Polianka.TestWait.until(fn -> File.exists?(Path.join(dir, "jcode/README.md")) end, 5_000)
+    :persistent_term.erase({__MODULE__, :hang})
+  end
 end
