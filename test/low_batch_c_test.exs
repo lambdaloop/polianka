@@ -60,6 +60,18 @@ defmodule Polianka.LowBatchCTest do
     PoliankaWeb.Account.reset_limits()
   end
 
+  test "parallel failed logins are all counted and the table is created once" do
+    PoliankaWeb.Account.reset_limits()
+
+    1..200
+    |> Enum.map(fn _ -> Task.async(fn -> PoliankaWeb.Account.failed({"par", "u"}) end) end)
+    |> Task.await_many()
+
+    assert PoliankaWeb.Account.failed_count() == 200
+    assert :ets.info(:polianka_login_fails, :type) == :duplicate_bag
+    PoliankaWeb.Account.reset_limits()
+  end
+
   test "float ms timestamps sort like the same instant in seconds" do
     assert Timeline.tkey(1_700_000_000_000.0) == Timeline.tkey(1_700_000_000)
     assert Timeline.tkey("1700000000000.5") > Timeline.tkey(1_700_000_000)
