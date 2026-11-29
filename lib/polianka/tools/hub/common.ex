@@ -239,7 +239,7 @@ defmodule Polianka.Tools.Hub.Common do
 
   # the last settled turn (frame "last_settled_at"), as TS lastHumanInput / lastSettledAt
   @doc false
-  def human_asked?(ctx, re) do
+  def human_asked?(ctx, re, opts \\ []) do
     case ctx[:last_human] do
       %{"text" => t} = h when is_binary(t) ->
         settled = ctx[:last_settled_at]
@@ -252,11 +252,21 @@ defmodule Polianka.Tools.Hub.Common do
             true -> true
           end
 
-        fresh and Regex.match?(re, t)
+        fresh and Regex.match?(re, if(opts[:negations], do: strip_negated(t, re), else: t))
 
       _ ->
         false
     end
+  end
+
+  @negation ~S"\b(?:not|never|no|without|unless|until|don'?t|doesn'?t|isn'?t|aren'?t|wasn'?t|shouldn'?t|can'?t|won'?t)"
+  @filler ~S"(?:yet|really|quite|just|be|been|fully|actually|it|them|this|that|to)"
+
+  # "don't complete it" / "not yet done" must not count as asking for it: drop the negated word
+  @doc false
+  def strip_negated(text, re) do
+    neg = Regex.compile!(@negation <> "\\s+(?:" <> @filler <> "\\s+)*(?:" <> Regex.source(re) <> ")", "iu")
+    Regex.replace(neg, text, " ")
   end
 
   @doc false

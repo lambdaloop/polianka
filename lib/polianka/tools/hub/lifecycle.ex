@@ -130,7 +130,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
       starred ->
         {:error, "hub_session: #{op} refused: " <> starred}
 
-      not human and not human_asked?(ctx, @session_words[op]) ->
+      not human and not human_asked?(ctx, @session_words[op], negations: true) ->
         Logger.info(
           "hub_session #{op} refused for #{ctx.session}: actor=#{inspect(ctx[:actor])} last_human=#{inspect(ctx[:last_human], limit: 6, printable_limit: 120)} settled=#{inspect(ctx[:last_settled_at])}"
         )
