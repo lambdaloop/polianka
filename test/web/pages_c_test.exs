@@ -198,6 +198,16 @@ defmodule PoliankaWeb.PagesCTest do
         extra
       )
 
+  test "B149: a digest that hit the event limit says that older unseen events are not listed" do
+    full = fn _tid, _since, limit -> {:ok, for(i <- 1..limit, do: ev(i, "tool.called", "noise"))} end
+    Polianka.Config.put_test(:test_pages_c_events, full)
+    assert {:ok, %{truncated: true}} = PagesC.digest("t1", "lili", 0)
+
+    few = fn _tid, _since, _limit -> {:ok, [ev(1, "tool.called", "noise")]} end
+    Polianka.Config.put_test(:test_pages_c_events, few)
+    assert {:ok, %{truncated: false}} = PagesC.digest("t1", "lili", 0)
+  end
+
   test "56: digest build groups, pairs asks, collapses watches, caps fyi" do
     evs = [
       ev(1, "post.created", "plan: do X", %{"level" => "plan"}),
