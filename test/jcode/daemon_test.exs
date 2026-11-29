@@ -124,7 +124,10 @@ defmodule Polianka.Jcode.DaemonTest do
 
     [server] = Daemon.procs(run)
     assert Daemon.probe(run) == :down
+    File.write!(Daemon.paths(run).bin, "old-binary-id\n")
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    # B214: the kept server still runs the old binary, so its recorded id stays
+    assert Daemon.launched_bin_id(run) == "old-binary-id"
     assert File.exists?("/proc/#{server}")
     assert server in Daemon.procs(run)
     # a second bridge death: only the bridge is replaced again
