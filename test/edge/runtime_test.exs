@@ -1045,6 +1045,25 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:fake, {:send_message, "k1", _}}, 200
   end
 
+  test "B071: a resume whose start fails leaves the session failed and its parked text queued", c do
+    me = self()
+    n = :counters.new(1, [])
+
+    start_fn = fn o ->
+      :counters.add(n, 1, 1)
+      send(me, {:start, o})
+      if :counters.get(n, 1) < 2, do: {:ok, self()}, else: {:error, :boom}
+    end
+
+    {_, rt} = start(c, start: start_fn)
+    Runtime.handle(rt, spawn_cmd("rf1"))
+    assert_receive {:start, _}
+    Runtime.handle(rt, %{"op" => "kill", "node" => "rf1"})
+    Runtime.handle(rt, %{"op" => "resume", "node" => "rf1"})
+    wait_status(rt, "rf1", "failed", 300)
+    assert Runtime.sessions(rt)["rf1"]["status"] == "failed"
+  end
+
   test "C39: JobsFeed rows become the session's work snapshot; unchanged or killed sessions keep theirs", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("w1", %{"spawn" => nil}))

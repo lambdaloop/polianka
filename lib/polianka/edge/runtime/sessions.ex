@@ -211,6 +211,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     m = Runtime.mod(st)
     start = Runtime.start_fun(st.o)
     kick = kickoff?(s)
+    me = self()
 
     Runtime.run(st, fn ->
       # session setup (child home, policy, sandbox) is file work: it runs in the task, not the runtime
@@ -222,11 +223,27 @@ defmodule Polianka.Edge.Runtime.Sessions do
           r -> r
         end
 
-      # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
-      if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-      Parked.release(sid)
+      finish_resume(st, s, me, r, kick)
       r
     end)
+  end
+
+  # a failed start leaves the row failed (not live) and the parked messages queued for the next start
+  defp finish_resume(st, s, me, {:error, e}, _kick) do
+    Logger.warning("edge runtime: resume #{s["id"]} failed: #{inspect(e, limit: 10)}")
+
+    Polianka.Edge.TopicEdge.notify(
+      st.inst,
+      s["topic"] || "",
+      me,
+      {:spawned, s["id"], %{"status" => "failed", "error" => inspect(e, limit: 10)}}
+    )
+  end
+
+  defp finish_resume(st, s, _me, _ok, kick) do
+    # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
+    if kick, do: Runtime.mod(st).send_message(s["id"], Prompts.task_card(s["name"], s["spawn"]))
+    Parked.release(s["id"])
   end
 
   # still starting (worktree, process, task card): hold the message until it is live, so the
