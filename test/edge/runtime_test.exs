@@ -3805,6 +3805,21 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:respec_build, "old1", 2}, 15_000
   end
 
+  test "B186: a duplicate access-restart message does not release held deploy actions again", c do
+    me = self()
+
+    {_, rt} =
+      start(c, root_watch_ms: 0, hold_actions: fn topic, on? -> send(me, {:hold, topic, on?}) end)
+
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+    assert_receive {:start, _}, 15_000
+    wait_status(rt, "m1", "live")
+    # no relaunch is pending (the first waiter already did it): a late duplicate message changes nothing for the hold
+    send(TopicEdge.whereis(rt, "t1"), {:access_restart, "m1"})
+    Runtime.tick(rt)
+    refute_receive {:hold, _, _}, 300
+  end
+
   test "access-v2-fix: a stale-sandbox relaunch never kills busy sessions; 5 busy sessions keep running until idle",
        c do
     me = self()

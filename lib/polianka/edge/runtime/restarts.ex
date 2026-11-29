@@ -96,7 +96,12 @@ defmodule Polianka.Edge.Runtime.Restarts do
       "edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})"
     )
 
-    if s["role"] in ["manager", "root"], do: Stale.hold_actions(s["topic"], false)
+    # only when a relaunch was really pending and did not happen: a duplicate waiter's message arrives after the
+    # first relaunch already cleared the flag (and released the hold itself once the new run is up), and releasing
+    # held deploy actions then, while that run is still starting, would be too early
+    if s["access_pending_restart"] == true and s["role"] in ["manager", "root"],
+      do: (st.o[:hold_actions] || (&Stale.hold_actions/2)).(s["topic"], false)
+
     # never drop a grant notice: release what was parked (the session queues it until it is up)
     st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
     Parked.release_ready(st, sid)
@@ -148,11 +153,12 @@ defmodule Polianka.Edge.Runtime.Restarts do
     s = row(st, sid)
     start = Runtime.start_fun(st.o)
     mgr? = s["role"] in ["manager", "root"]
+    hold = st.o[:hold_actions] || (&Stale.hold_actions/2)
 
     Runtime.run(st, fn ->
       start.(Launch.with_prompt(opts, st, s))
       Parked.release(sid)
-      if mgr?, do: Stale.hold_actions(s["topic"], false)
+      if mgr?, do: hold.(s["topic"], false)
     end)
 
     added = s["access_added"] || []
