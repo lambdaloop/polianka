@@ -1311,6 +1311,23 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.sessions(rt)["m1"]["notes"] == [newer] ++ sent ++ [newer]
   end
 
+  test "B067/B072 (u): a note added while a requeue lands is appended, not overwritten", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    st = :sys.get_state(TopicEdge.whereis(rt, "t1"))
+    # a turn is running, so add_note only queues (no drain)
+    Runtime.turn_started(rt, "m1")
+    Process.sleep(20)
+    st = Ops.update(st, "m1", %{"notes" => [%{"kind" => "k", "text" => "first"}]})
+    # the requeue of an earlier failed send arrives after add_note read the row, as a merge on the live row
+    Notes.requeue_unless_sent(st, "m1", [%{"kind" => "k", "text" => "requeued"}], :error)
+    Notes.add_note(st, "m1", "k", "added")
+    texts = for n <- Runtime.sessions(rt)["m1"]["notes"], do: n["text"]
+    assert texts == ["requeued", "first", "added"]
+  end
+
   test "B163: notes also reach a prompt sent without a type", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))

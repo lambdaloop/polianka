@@ -29,8 +29,9 @@ defmodule Polianka.Edge.Runtime.Notes do
 
       s ->
         text = if String.length(text) > @note_chars, do: String.slice(text, 0, @note_chars - 1) <> "…", else: text
-        notes = Enum.take((s["notes"] || []) ++ [%{"kind" => kind, "text" => text}], -@note_max)
-        st = Runtime.update(st, sid, %{"notes" => notes})
+        # appended inside the table process: a requeue that lands between a read here and the write is not overwritten
+        note = %{"kind" => kind, "text" => text}
+        st = Runtime.update(st, sid, fn row -> %{"notes" => Enum.take((row["notes"] || []) ++ [note], -@note_max)} end)
         if s["in_turn"] == true, do: st, else: drain_notes(st, sid)
     end
   end
@@ -43,12 +44,15 @@ defmodule Polianka.Edge.Runtime.Notes do
         if Roots.live?(st, sid) do
           m = Runtime.mod(st)
           text = notes_prefix(notes)
+          # cleared first: a send that fails fast requeues from its task, and a clear made after the task started
+          # would wipe what it put back
+          st = Runtime.update(st, sid, %{"notes" => []})
 
           Runtime.run(st, fn ->
             requeue_unless_sent(st, sid, notes, Answers.catch_exit(fn -> Runtime.custom_send(m, sid, text, false) end))
           end)
 
-          Runtime.update(st, sid, %{"notes" => []})
+          st
         else
           st
         end
