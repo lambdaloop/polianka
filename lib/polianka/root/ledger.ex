@@ -216,7 +216,7 @@ defmodule Polianka.Root.Ledger do
         t =
           if f["role"] == "write_root",
             do: "#{Enum.join(f["paths"] || [], ", ")} (#{f["scope"] || "topic"})",
-            else: e["text"]
+            else: to_string(e["text"])
 
         t =
           if f["expires_at"] not in [nil, "", false],
@@ -516,7 +516,9 @@ defmodule Polianka.Root.Ledger do
         end)
 
       {live, settled} = Enum.split_with(folded, &(&1["status"] in ["active", "proposed"] or &1["pinned"]))
-      keep = MapSet.new(Enum.take(live ++ Enum.reverse(settled), cap), & &1["id"])
+      # live entries are never dropped, even when they alone pass the cap: only settled ones make room
+      room = max(cap - length(live), 0)
+      keep = MapSet.new(live ++ Enum.take(Enum.reverse(settled), room), & &1["id"])
       Enum.filter(folded, &MapSet.member?(keep, &1["id"]))
     end
   end
