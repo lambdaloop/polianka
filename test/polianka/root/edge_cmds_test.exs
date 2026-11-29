@@ -83,4 +83,15 @@ defmodule Polianka.Root.EdgeCmdsTest do
     assert_received {:send, "n1", "[polianka] Lili resolved intent i1: happened" <> _}
     assert %{"entries" => [%{"id" => "e2"}], "more" => false} = EdgeCmds.page([%{}, %{}, %{}], "e1", 10_000)
   end
+
+  test "B128: page treats a bad max_bytes as the default and caps a huge one" do
+    entries = for i <- 1..3, do: %{"id" => "e#{i}", "text" => String.duplicate("x", 100)}
+
+    for bad <- [nil, "10", -5, 0, 1.5, 10_000_000_000] do
+      assert %{"entries" => kept} = EdgeCmds.page(entries, nil, bad)
+      assert length(kept) == 3
+    end
+
+    assert %{"entries" => [%{"id" => "e3"}], "more" => true} = EdgeCmds.page(entries, nil, 10)
+  end
 end

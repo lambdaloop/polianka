@@ -472,7 +472,7 @@ defmodule Polianka.Root.EdgeCmds do
 
       true ->
         case (ctx[:history] || fn _ -> {:error, :unsupported} end).(s["id"]) do
-          {:ok, entries} -> {:ok, page(entries, a["since"], a["max_bytes"] || @max_doc)}
+          {:ok, entries} -> {:ok, page(entries, a["since"], a["max_bytes"])}
           {:error, e} -> {:error, "transcript_pull: #{inspect(e)}"}
         end
     end
@@ -480,6 +480,8 @@ defmodule Polianka.Root.EdgeCmds do
 
   @doc "Entries after `since` (an entry id or index), newest-first trimmed to `max_bytes`: `%{entries, more, leaf_id}`."
   def page(entries, since, max_bytes) do
+    max_bytes = if is_integer(max_bytes) and max_bytes > 0, do: min(max_bytes, @max_doc), else: @max_doc
+
     entries =
       Enum.with_index(List.wrap(entries), fn e, i ->
         if is_map(e), do: Map.put_new(e, "id", "e#{i}"), else: %{"id" => "e#{i}", "text" => inspect(e)}
