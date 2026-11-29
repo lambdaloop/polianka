@@ -57,6 +57,10 @@ defmodule PoliankaWeb.ViewOnlyTest do
     assert ev |> inspect() =~ "n1"
   end
 
+  test "the sidebar's own read events are allowed for a view-only viewer" do
+    for ev <- ~w(prefetch side_done), do: assert(ev in PoliankaWeb.ViewOnly.read_events())
+  end
+
   test "view-only cookie: GET page works, POST refused, write events refused" do
     c = PoliankaWeb.ViewOnly.mint("n1", System.os_time(:second) + 600)
     conn = get(cookie_conn(c), "/n/n1")
