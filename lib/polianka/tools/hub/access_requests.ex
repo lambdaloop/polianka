@@ -501,7 +501,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   defp granted_request(ctx, name, rec, add, cwd, why) do
     line = Polianka.Access.line(rec)
-    lines = Judge.explain(rec, add, cwd)
+    lines = explained(Judge.explain(rec, add, cwd), add)
     what = granted_what(add)
     covered = "Already allowed, nothing to request: " <> Enum.join(lines, "; ") <> ". Your enforced access: #{line}."
 
@@ -519,6 +519,16 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       )
     end
   end
+
+  # a request judge has no per-item line for (the network switch) still names what it asked for
+  defp explained([], add) do
+    case add |> Map.keys() |> Enum.filter(&truthy?(add[&1])) |> Enum.sort() do
+      [] -> ["the access you asked for"]
+      keys -> Enum.map(keys, &"#{&1} is already granted")
+    end
+  end
+
+  defp explained(lines, _), do: lines
 
   defp granted_what(add) do
     cond do
