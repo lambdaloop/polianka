@@ -10,6 +10,7 @@ defmodule Polianka.Jcode.Daemon do
   stays in the node's cgroup and the daemon log says so.
   """
   require Logger
+  alias Polianka.Actions.Runner
   alias Polianka.Fs
   alias Polianka.Jcode.LaunchGate
   alias Polianka.Jcode.Daemon.{Bridge, Lost, Procs, ToolHomes}
@@ -308,7 +309,7 @@ defmodule Polianka.Jcode.Daemon do
 
     bin =
       opts[:jcode_bin] ||
-        Polianka.Actions.Runner.resolve("jcode", "/", [{"PATH", Polianka.Actions.Runner.child_path()}])
+        Runner.resolve("jcode", "/", [{"PATH", Runner.child_path()}])
 
     id = bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
@@ -587,11 +588,11 @@ defmodule Polianka.Jcode.Daemon do
 
   # the repo's pixi env bin goes first, so `mix` and `elixir` resolve in the session's shell
   defp session_path(opts) do
-    base = opts[:path] || Polianka.Actions.Runner.child_path()
+    base = opts[:path] || Runner.child_path()
 
     case ToolHomes.pixi_bin(opts[:cwd], opts[:repo]) do
       nil -> base
-      bin -> Polianka.Actions.Runner.merge_path(bin, base)
+      bin -> Runner.merge_path(bin, base)
     end
   end
 
