@@ -32,6 +32,18 @@ defmodule Polianka.Jcode.GitCeilingTest do
     assert Path.dirname(other) in String.split(ToolHomes.git_ceiling(other, repo), ":")
   end
 
+  test "the session PATH starts with the repo's pixi env bin when it exists", %{repo: repo, cwd: cwd} do
+    opts = [home: "/h", edge: "e", cwd: cwd, repo: repo, path: "/usr/bin"]
+    p = %{api: "/a", main: "/m"}
+    {_, plain} = List.keyfind(Daemon.launch_env(opts, "/r", p), "PATH", 0)
+    assert plain == "/usr/bin"
+
+    bin = Path.join(repo, ".pixi/envs/default/bin")
+    File.mkdir_p!(bin)
+    {_, path} = List.keyfind(Daemon.launch_env(opts, "/r", p), "PATH", 0)
+    assert String.split(path, ":") == [bin, "/usr/bin"]
+  end
+
   test "the daemon env takes the ceiling from the repo", %{repo: repo, cwd: cwd} do
     env = Daemon.launch_env([home: "/h", edge: "e", cwd: cwd, repo: repo], "/r", %{api: "/a", main: "/m"})
     {_, ceil} = List.keyfind(env, "GIT_CEILING_DIRECTORIES", 0)

@@ -561,7 +561,7 @@ defmodule Polianka.Jcode.Daemon do
     [
       # the hub's PATH plus the user's login dirs (cargo, ~/.local/bin, nvm node): a hub started
       # with a minimal PATH must not leave uv or the user's tools missing in the daemon
-      {"PATH", opts[:path] || Polianka.Actions.Runner.child_path()},
+      {"PATH", session_path(opts)},
       {"JCODE_HOME", opts[:home]},
       {"JCODE_STATE_DIR", Path.join(opts[:home], "state")},
       {"JCODE_RUNTIME_DIR", run},
@@ -583,6 +583,16 @@ defmodule Polianka.Jcode.Daemon do
     ] ++
       ToolHomes.tool_home_env(run) ++
       if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd], opts[:repo])}], else: [])
+  end
+
+  # the repo's pixi env bin goes first, so `mix` and `elixir` resolve in the session's shell
+  defp session_path(opts) do
+    base = opts[:path] || Polianka.Actions.Runner.child_path()
+
+    case ToolHomes.pixi_bin(opts[:cwd], opts[:repo]) do
+      nil -> base
+      bin -> Polianka.Actions.Runner.merge_path(bin, base)
+    end
   end
 
   defdelegate pid_bridge(a), to: Polianka.Jcode.Daemon.Bridge

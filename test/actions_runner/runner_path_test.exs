@@ -22,10 +22,11 @@ defmodule Polianka.Actions.RunnerPathTest do
 
   test "the child PATH adds the user's ~/.local/bin and ~/.cargo/bin when the login shell lacks them" do
     home = tmp_home()
-    for d <- [".local/bin", ".cargo/bin"], do: File.mkdir_p!(Path.join(home, d))
+    for d <- [".local/bin", ".cargo/bin", ".pixi/bin"], do: File.mkdir_p!(Path.join(home, d))
     parts = Runner.child_path_for("/usr/bin:/bin", "/usr/bin", home) |> String.split(":")
     assert Enum.take(parts, 2) == ["/usr/bin", "/bin"]
     assert Path.join(home, ".local/bin") in parts and Path.join(home, ".cargo/bin") in parts
+    assert Path.join(home, ".pixi/bin") in parts
     File.rm_rf(home)
   end
 
