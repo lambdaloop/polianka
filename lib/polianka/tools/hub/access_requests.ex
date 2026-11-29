@@ -47,7 +47,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     %{
       "id" => "allow",
       "label" => "Allow",
-      "description" => "every session of the topic gets it, now and later, until you revoke it"
+      "description" => "the topic manager may approve requests inside it without asking you, until you revoke it"
     },
     %{"id" => "deny", "label" => "Deny", "description" => "the topic stays as it is"}
   ]

@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.ReportsAccessTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  # the commit-already-allowed tests log the manager-facing sandbox warning on purpose
+  @moduletag :capture_log
   alias Polianka.EventStore
   alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost

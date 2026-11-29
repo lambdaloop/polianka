@@ -59,7 +59,16 @@ defmodule Polianka.Sandbox.Session do
     user_home = o[:user_home] || System.user_home!()
     base = base_input(o, acc, cwd, user_home)
     base = if b = Polianka.Config.get(:bwrap), do: Map.put(base, :bwrap, b), else: base
+    base = config_extra_rw(base)
     Map.merge(base, net(acc, o))
+  end
+
+  # `sandbox_extra_rw` in the config: paths every sandboxed session may write (toolchain homes)
+  defp config_extra_rw(base) do
+    case for(p <- List.wrap(Polianka.Config.get(:sandbox_extra_rw)), is_binary(p) and p != "", do: Path.expand(p)) do
+      [] -> base
+      paths -> Map.put(base, :extra_rw, paths)
+    end
   end
 
   defp base_input(o, acc, cwd, user_home) do

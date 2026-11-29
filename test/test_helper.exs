@@ -10,7 +10,7 @@ exclude =
       exclude
 
     why ->
-      IO.puts("NOTE: nested bwrap is unusable here (#{why}); excluding @tag :bwrap tests")
+      IO.puts("NOTE: @tag :bwrap tests are excluded: bwrap cannot nest in this environment (#{why}). This is a test-environment limit, not a sandbox bug.")
       [{:bwrap, true} | exclude]
   end
 

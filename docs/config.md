@@ -140,6 +140,7 @@ Read values with `Polianka.Config.get/2`.
 | `prompts_dir` | path | `nil` | global, user | directory of the role prompt files (built-in text when missing) |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
 | `sandbox_config_dir` | path | `nil` | global, user | config directory masked inside the sandbox (holds tokens) |
+| `sandbox_extra_rw` | any | `nil` | global, user | extra absolute paths every sandboxed session may write, as a list (e.g. ~/.cargo, ~/.cache/uv) |
 | `segments_dir` | path | `(computed)` | global, user | directory of the sealed event segments kept for backup (default <backup_dir>/segments) |
 | `upload_dir` | path | `nil` | global, user | partial-upload directory (beside the blobs dir when nil) |
 | `worktree_root` | path | `nil` | global, user | directory new worktrees are created under |
