@@ -195,7 +195,26 @@ defmodule Polianka.Tools.Files.Tasks do
     Store.locked(Store.tasks_file(ctx), fn -> register_tasks_locked(ctx, a, g, input) end)
   end
 
+  # a tasks file that exists but cannot be read is never replaced: that would drop every other spec's tasks
+  defp tasks_unreadable?(ctx) do
+    f = Store.tasks_file(ctx)
+
+    File.exists?(f) and
+      match?({:error, _}, Polianka.Boundary.TaskFile.parse_tasks(Store.read_json(f, :unreadable)))
+  end
+
   defp register_tasks_locked(ctx, a, g, input) do
+    if tasks_unreadable?(ctx) do
+      msg =
+        "the topic's build/tasks.json cannot be read: fix or remove it, registering now would drop the other specs' tasks"
+
+      %{"ok" => false, "errors" => [msg], "warnings" => [], "tasks" => []}
+    else
+      register_tasks_readable(ctx, a, g, input)
+    end
+  end
+
+  defp register_tasks_readable(ctx, a, g, input) do
     all = load_tasks_all(ctx)
 
     cur =
@@ -487,13 +506,18 @@ defmodule Polianka.Tools.Files.Tasks do
       %{"op" => "none"}
   end
 
+  @doc false
+  def names(%{code: 0, stdout: out}), do: String.split(out, "\n")
+  def names(_), do: []
+
   defp changed_since_base(ctx, g) do
     case g["spec"] && g["spec"]["base_commit"] do
       b when is_binary(b) and b != "" ->
         r = Store.git(Store.repo_of(ctx, g), ["diff", "--name-only", b])
         u = Store.git(Store.repo_of(ctx, g), ["ls-files", "--others", "--exclude-standard"])
 
-        (String.split(r.stdout, "\n") ++ String.split(u.stdout, "\n"))
+        # git's error text (stderr is merged into stdout) is not a list of file names
+        (names(r) ++ names(u))
         |> Enum.map(&String.trim/1)
         |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "dev/") or Polianka.GitIgnore.ignored?(&1)))
         |> Enum.uniq()
