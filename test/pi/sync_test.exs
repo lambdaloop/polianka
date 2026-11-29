@@ -223,4 +223,34 @@ defmodule Polianka.Pi.SyncTest do
     assert for(e <- Sync.branch_since(f, "c"), do: e["id"]) == ["d", "e"]
     assert Sync.branch_since(f, "unknown") == nil
   end
+
+  @tag :tmp_dir
+  test "B102: the initial seed keeps shell runs and custom-role messages like the delta sync", %{tmp_dir: tmp} do
+    f = Path.join(tmp, "c.jsonl")
+
+    write_pi(f, [
+      %{"type" => "session", "id" => "s"},
+      %{
+        "type" => "message",
+        "id" => "a",
+        "parentId" => nil,
+        "message" => %{"role" => "bashExecution", "command" => "ls", "output" => "x"}
+      },
+      %{
+        "type" => "message",
+        "id" => "b",
+        "parentId" => "a",
+        "message" => %{"role" => "bashExecution", "command" => "cat k", "output" => "no", "excludeFromContext" => true}
+      },
+      %{"type" => "message", "id" => "c", "parentId" => "b", "message" => %{"role" => "custom", "content" => "note"}}
+    ])
+
+    texts =
+      f
+      |> Import.context_messages()
+      |> Import.to_jcode_messages()
+      |> Enum.map(&get_in(&1, ["content", Access.at(0), "text"]))
+
+    assert texts == ["Ran `ls`\nx", "note"]
+  end
 end
