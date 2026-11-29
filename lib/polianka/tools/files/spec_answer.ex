@@ -26,12 +26,12 @@ defmodule Polianka.Tools.Files.SpecAnswer do
     sessions = Enum.uniq(Enum.reject([g["owner"] | g["sessions"] || []], &is_nil/1))
     ctx = Map.put(ctx, :by, answerer(ans, ask))
 
-    with nil <- early_outcome(ctx, g, ask, rel) do
+    with nil <- early_outcome(ctx, g, ask) do
       decide(ctx, g, rel, ask, {opt, text}, sessions)
     end
   end
 
-  defp early_outcome(ctx, g, ask, rel) do
+  defp early_outcome(ctx, g, ask) do
     cond do
       is_nil(ctx.by) ->
         %{
