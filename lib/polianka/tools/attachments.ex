@@ -7,6 +7,8 @@ defmodule Polianka.Tools.Attachments do
   holds the hub token), and files up to 50 MiB are uploaded to the edge blob store
   (`ctx[:put_blob]` or `Polianka.EdgeLink.Client.put_blob/2`). URL-only entries become links.
   """
+  require Logger
+
   @max_blob 50 * 1024 * 1024
 
   @kinds %{
@@ -132,11 +134,12 @@ defmodule Polianka.Tools.Attachments do
     end
   end
 
-  # With a session cwd the file must lie under it, its repo (the main checkout of a tree) or the run dir:
+  # With a session cwd the file must lie under it, its repo (the main checkout of a tree), the run dir or a
+  # folder its access record lets it write in:
   # the hub user can read far more (ssh keys, other topics' data). Without a cwd nothing is narrowed.
   defp in_session_roots?(%{cwd: cwd} = ctx, real) when is_binary(cwd) and cwd != "" do
     roots =
-      [cwd, repo_of(cwd), ctx[:run_dir]]
+      ([cwd, repo_of(cwd), ctx[:run_dir]] ++ granted_roots(ctx))
       |> Enum.filter(&(is_binary(&1) and &1 != ""))
       |> Enum.map(&realpath(Path.expand(&1)))
 
@@ -144,6 +147,20 @@ defmodule Polianka.Tools.Attachments do
   end
 
   defp in_session_roots?(_ctx, _real), do: true
+
+  # every folder the session may write in (its effective access record): data paths, sibling repos
+  defp granted_roots(%{session: sid} = ctx) when is_binary(sid) do
+    case Polianka.Tools.Hub.Lookup.get(ctx, "sessions", sid) do
+      %{} = row -> row |> Polianka.Access.of_row() |> Polianka.Access.writable()
+      _ -> []
+    end
+  rescue
+    e ->
+      Logger.warning("attachments: session access unreadable: #{Exception.message(e)}")
+      []
+  end
+
+  defp granted_roots(_ctx), do: []
 
   defp repo_of(cwd) do
     case Regex.run(~r{\A(.*)/dev/worktrees/[^/]+}, cwd) do
