@@ -129,8 +129,24 @@ defmodule Polianka.Pi.Import do
     end)
     |> Enum.reverse()
     |> Enum.flat_map(fn
-      %{"type" => "message", "message" => %{"role" => r} = m} when r != "system" ->
+      %{"type" => "message", "message" => %{"role" => r} = m} when r in ["user", "assistant", "toolResult"] ->
         [m]
+
+      # same as the delta sync: a shell run becomes user text unless pi keeps it out of its context
+      %{"type" => "message", "message" => %{"role" => "bashExecution"} = m} ->
+        if m["excludeFromContext"],
+          do: [],
+          else: [
+            %{
+              "role" => "user",
+              "content" => [%{"type" => "text", "text" => "Ran `#{m["command"]}`\n#{m["output"] || ""}"}],
+              "timestamp" => m["timestamp"]
+            }
+          ]
+
+      %{"type" => "message", "message" => %{"role" => r, "content" => c} = m}
+      when r != "system" and (is_binary(c) or is_list(c)) ->
+        [%{"role" => "user", "content" => c, "timestamp" => m["timestamp"]}]
 
       %{"type" => "custom_message", "content" => c} = e ->
         [
