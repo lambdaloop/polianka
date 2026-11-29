@@ -74,6 +74,18 @@ defmodule Polianka.WorktreesTest do
     assert [] = Registry.lookup(Polianka.Worktrees.Registry, Path.expand(empty))
   end
 
+  test "a call to a pool that already stopped answers an error tuple, not an exit", %{root: root} do
+    empty = Path.join(root, "empty2")
+    File.mkdir_p!(empty)
+    git!(empty, ~w(init -q -b trunk))
+
+    {:ok, pid} = Worktrees.ensure_repo(empty, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool_empty2"))
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 15_000
+
+    assert {:error, {:down, _}} = Worktrees.call(pid, :status, 1_000)
+  end
+
   test "a repo whose only branch is not main or master uses the branch HEAD points at", %{root: root, repo: repo} do
     git!(repo, ~w(branch -m main trunk))
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 0, poll_ms: 0, pool_dir: Path.join(root, "pool_trunk"))
