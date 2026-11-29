@@ -25,7 +25,7 @@ defmodule Polianka.EdgeLink.WsTlsTest do
   test "an IP wss host whose certificate does not list that address is refused" do
     %{server_config: server, client_config: client} =
       :public_key.pkix_test_data(%{
-        server_chain: %{root: [key: {:rsa, 2048, 65537}], peer: [key: {:rsa, 2048, 65537}]},
+        server_chain: %{root: [key: {:rsa, 2048, 65_537}], peer: [key: {:rsa, 2048, 65_537}]},
         client_chain: %{root: [], peer: []}
       })
 
