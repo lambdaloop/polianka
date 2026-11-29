@@ -14,4 +14,8 @@ defmodule Polianka.EdgeLink.WsTlsTest do
   test "verification is switched off only by an explicit tls_verify: false" do
     assert WS.tls_opts("core.example.org", false) == [verify: :verify_none]
   end
+
+  test "an IP address host turns SNI off" do
+    assert WS.tls_opts("10.1.2.3", true)[:server_name_indication] == :disable
+  end
 end

@@ -5,6 +5,7 @@ defmodule Polianka.EdgeLink.WS do
   are reassembled). Used by `Polianka.EdgeLink.Client`; swap for Mint.WebSocket if it is added.
   """
   import Bitwise
+  require Logger
 
   @doc "Connect and upgrade. Returns `{:ok, {mod, sock}, rest}` (socket in passive mode)."
   def connect(url, timeout \\ 5_000, o \\ []) do
@@ -53,10 +54,27 @@ defmodule Polianka.EdgeLink.WS do
   def tls_opts(host, _) do
     [
       verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      server_name_indication: String.to_charlist(host),
+      cacerts: system_cacerts(),
+      server_name_indication: sni(host),
       customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
     ]
+  end
+
+  # an IP address is not a server name: SNI is off for it, the certificate must still list the address
+  defp sni(host) do
+    case :inet.parse_address(String.to_charlist(host)) do
+      {:ok, _} -> :disable
+      _ -> String.to_charlist(host)
+    end
+  end
+
+  # no system CA store: the connect fails the certificate check (a clear error) instead of crashing the client
+  defp system_cacerts do
+    :public_key.cacerts_get()
+  rescue
+    e ->
+      Logger.warning("edge link: no system CA store for wss: #{Exception.message(e)}")
+      []
   end
 
   defp read_head(mod, s, buf, deadline) do
