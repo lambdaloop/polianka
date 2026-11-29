@@ -139,11 +139,17 @@ defmodule Polianka.Jcode.Daemon do
     File.mkdir_p(run)
     deadline = now() + (opts[:lease_wait_ms] || 60_000)
 
-    case acquire_lease(run, opts[:lease_ms] || 120_000, deadline) do
-      :ok ->
+    ttl = opts[:lease_ms] || 120_000
+
+    case acquire_lease(run, ttl, deadline) do
+      {:ok, mine} ->
+        # the launch may wait for a slot of the launch gate longer than the ttl: renew while it runs
+        {:ok, beat} = Task.Supervisor.start_child(Polianka.Tasks, fn -> lease_beat(run, mine, ttl) end)
+
         try do
           fun.()
         after
+          send(beat, :stop)
           release_lease(run)
         end
 
@@ -160,6 +166,9 @@ defmodule Polianka.Jcode.Daemon do
     cond do
       not lease_held?(run, ttl, mine) ->
         write_lease(run, mine)
+        # two callers can both find the lease free: the later write wins, and the other one yields
+        Process.sleep(10)
+        if lease_held?(run, ttl, mine), do: acquire_lease(run, ttl, deadline), else: {:ok, mine}
 
       now() > deadline ->
         :timeout
@@ -187,6 +196,24 @@ defmodule Polianka.Jcode.Daemon do
   defp lease_fresh?(at, ttl) do
     case Integer.parse(at) do
       {t, ""} -> System.os_time(:millisecond) - t < ttl
+      _ -> false
+    end
+  end
+
+  defp lease_beat(run, mine, ttl) do
+    receive do
+      :stop ->
+        :ok
+    after
+      max(div(ttl, 3), 50) ->
+        if lease_mine?(run, mine), do: write_lease(run, mine)
+        lease_beat(run, mine, ttl)
+    end
+  end
+
+  defp lease_mine?(run, mine) do
+    case File.read(lease_path(run)) do
+      {:ok, txt} -> String.starts_with?(txt, mine <> " ")
       _ -> false
     end
   end

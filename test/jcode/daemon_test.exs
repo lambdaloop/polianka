@@ -63,6 +63,26 @@ defmodule Polianka.Jcode.DaemonTest do
     refute File.exists?(Path.join(run, "launches"))
   end
 
+  test "B215: the ensure lease is renewed while the launch is still running", %{run: run} do
+    me = self()
+
+    probe = fn _, _ ->
+      send(me, {:lease_at, File.read!(Daemon.lease_path(run))})
+      Process.sleep(900)
+      send(me, {:lease_at, File.read!(Daemon.lease_path(run))})
+      :up
+    end
+
+    assert {:ok, :reused} =
+             Daemon.ensure(run: run, lease_ms: 300, jcode_bin: "/bin/false", probe_fun: probe)
+
+    assert_received {:lease_at, first}
+    assert_received {:lease_at, last}
+    at = fn txt -> txt |> String.split() |> List.last() |> String.to_integer() end
+    assert at.(last) > at.(first)
+    refute File.exists?(Daemon.lease_path(run))
+  end
+
   test "a bare pid only counts when it is this run's bridge", %{run: run} do
     File.write!(Daemon.paths(run).pid, "#{System.pid()}\n")
     refute Daemon.bridge_running?(run)
