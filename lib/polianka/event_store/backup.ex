@@ -144,7 +144,9 @@ defmodule Polianka.EventStore.Backup do
         with :ok <- r,
              {:ok, main_n} <- Sql.one(st.db, "SELECT count(*) FROM main.events"),
              {:ok, n} <- Sql.one(st.db, "SELECT count(*) FROM bk.events"),
-             :ok <- copy_complete(n, main_n),
+             {:ok, main_max} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM main.events"),
+             {:ok, max} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM bk.events"),
+             :ok <- copy_complete(n, main_n, max, main_max),
              :ok <- Sqlite3.execute(st.db, "COMMIT") do
           {:ok, n}
         else
@@ -285,8 +287,15 @@ defmodule Polianka.EventStore.Backup do
   end
 
   @doc false
-  def copy_complete(n, main_n) when n >= main_n, do: :ok
-  def copy_complete(n, main_n), do: {:error, {:copy_incomplete, n, main_n}}
+  # at least as many events and a last row at least as new as main's: a copy with a stale tail fails even when
+  # its count happens to reach main's
+  def copy_complete(n, main_n, max \\ nil, main_max \\ nil)
+  def copy_complete(n, main_n, _max, _main_max) when n < main_n, do: {:error, {:copy_incomplete, n, main_n}}
+
+  def copy_complete(n, main_n, max, main_max) when is_integer(max) and is_integer(main_max) and max < main_max,
+    do: {:error, {:copy_incomplete, n, main_n, max, main_max}}
+
+  def copy_complete(_n, _main_n, _max, _main_max), do: :ok
 
   defp fail(st, b, e) do
     Logger.error("event store backup failed: #{inspect(e)}")

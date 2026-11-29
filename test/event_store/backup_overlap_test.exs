@@ -26,6 +26,10 @@ defmodule Polianka.EventStore.BackupOverlapTest do
     assert Backup.copy_complete(10, 10) == :ok
     assert Backup.copy_complete(12, 10) == :ok
     assert {:error, {:copy_incomplete, 8, 10}} = Backup.copy_complete(8, 10)
+    # note q: enough events but a stale tail (last row older than main's) is not complete
+    assert Backup.copy_complete(10, 10, 50, 50) == :ok
+    assert Backup.copy_complete(12, 10, 60, 50) == :ok
+    assert {:error, {:copy_incomplete, 10, 10, 40, 50}} = Backup.copy_complete(10, 10, 40, 50)
   end
 
   test "B136 a backup verifies when superseded rows are deleted after they were copied", %{tmp_dir: dir} do
