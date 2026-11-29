@@ -141,6 +141,8 @@ defmodule PoliankaWeb.ReportLive.Git do
   # a good read is kept for the head; a failed one (bad range, git timeout) only for @fail_ms, so the page
   # refreshing every few seconds does not run git again on each render, yet a repo that comes back is read again
   @fail_ms 30_000
+  # the cache holds parsed logs: past this many entries it is emptied, so a long-lived node does not keep every head
+  @max_entries 500
   defp cached(key, f) do
     case table() == :ok && :ets.lookup(@table, key) do
       [{_, v}] ->
@@ -154,13 +156,18 @@ defmodule PoliankaWeb.ReportLive.Git do
   defp read_and_keep(key, f) do
     case f.() do
       {:ok, v} ->
-        if table() == :ok, do: :ets.insert(@table, {key, v})
+        if table() == :ok, do: keep(key, v)
         v
 
       _ ->
         if table() == :ok, do: :ets.insert(@table, {{:failed, key}, System.monotonic_time(:millisecond)})
         []
     end
+  end
+
+  defp keep(key, v) do
+    if :ets.info(@table, :size) >= @max_entries, do: :ets.delete_all_objects(@table)
+    :ets.insert(@table, {key, v})
   end
 
   defp failed_recently?(key) do

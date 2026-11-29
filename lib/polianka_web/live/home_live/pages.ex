@@ -51,12 +51,21 @@ defmodule PoliankaWeb.HomeLive.Pages do
     end
   end
 
-  @doc "Assign `key` from a read; on error assign `default` and record the error under :load_error."
+  @doc """
+  Assign `key` from a read; on error assign `default` and record the error under :load_error. The errors are
+  kept per key, so a later good read of the same key clears its banner while another key's error stays.
+  """
   def assign_read(socket, key, fun, args, default) do
+    errs = Map.get(socket.assigns, :load_errors, %{})
+
     case read(fun, args) do
-      {:ok, v} -> assign(socket, key, v)
-      {:error, why} -> socket |> assign(key, default) |> assign(:load_error, format_err(why))
+      {:ok, v} -> socket |> assign(key, v) |> put_load_errors(Map.delete(errs, key))
+      {:error, why} -> socket |> assign(key, default) |> put_load_errors(Map.put(errs, key, format_err(why)))
     end
+  end
+
+  defp put_load_errors(socket, errs) do
+    socket |> assign(:load_errors, errs) |> assign(:load_error, errs |> Map.values() |> List.first())
   end
 
   def format_err(:timeout), do: "still loading (the store is slow); refresh in a moment"

@@ -1,6 +1,6 @@
 defmodule Polianka.Edge.TopicEdge do
   @moduledoc """
-  The edge of one topic (step 10): a `:temporary` process under the topic's `TopicSup`, the only writer of the
+  The edge of one topic (step 10): a `:permanent` process under the topic's `TopicSup`, the only writer of the
   state of that topic. It holds the `TopicEdge.State` shape scoped to the topic: the topic's root and hosts pids,
   autonomy slice, topic settings, relaunch and restart bookkeeping, held inputs and io jobs. Every command, host
   callback, timer and io result of the topic's sessions is one message in this one mailbox, so messages of a topic
