@@ -41,35 +41,27 @@ defmodule Polianka.Config.Schema do
   def groups, do: @groups
 
   @doc "The `%Key{}` for `name`, or nil."
-  def get(name) do
-    # a key declared by a hot-loaded module is not in the cached index: rebuild once before saying "unknown"
-    case Map.get(index(), name) do
-      nil -> Map.get(rebuild(), name)
-      k -> k
-    end
-  end
+  def get(name), do: Map.get(index(), name)
 
   @doc "All keys, in group order then by name."
   def keys do
-    Enum.sort_by(Map.values(rebuild()), fn k -> {Enum.find_index(@groups, &(&1 == k.group)), k.name} end)
+    Enum.sort_by(Map.values(index()), fn k -> {Enum.find_index(@groups, &(&1 == k.group)), k.name} end)
   end
 
+  # cached per code version of the declaring modules: a hot-loaded schema module changes the
+  # fingerprint, so the index is rebuilt once, and a lookup of an unknown key never rebuilds it
   defp index do
+    fp = Enum.map(@declared_in, & &1.module_info(:md5))
+
     case :persistent_term.get({__MODULE__, :index}, nil) do
-      nil ->
-        idx = Map.new(declared(), fn k -> {k.name, k} end)
-        :persistent_term.put({__MODULE__, :index}, idx)
+      {^fp, idx} ->
         idx
 
-      idx ->
+      _ ->
+        idx = Map.new(declared(), fn k -> {k.name, k} end)
+        :persistent_term.put({__MODULE__, :index}, {fp, idx})
         idx
     end
-  end
-
-  defp rebuild do
-    idx = Map.new(declared(), fn k -> {k.name, k} end)
-    if idx != index(), do: :persistent_term.put({__MODULE__, :index}, idx)
-    idx
   end
 
   defp declared do
