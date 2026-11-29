@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{AccessRequests, Lookup, NamedHost, SpecDelegation}
+  alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -765,31 +765,24 @@ defmodule Polianka.Tools.Hub.Delegation do
     |> Enum.filter(&(&1 != "" and not Polianka.PathSafe.dotdot?(&1)))
   end
 
-  defp gate_delete(gate, s, task, cls, sid, ctx, scoped) do
-    targets = Enum.map(gate["targets"] || [], &to_string/1)
-    root = String.trim_trailing(Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd || "", "/")
-
+  # the session's scratch dir, its worktrees and /tmp
+  defp own_delete_dirs(s, root, sid, ctx) do
     wts =
       Db.where(ctx.proj, "worktrees", &(&1["topic"] == ctx.topic and &1["node"] == sid))
       |> Enum.map(& &1["path"])
       |> Enum.reject(&is_nil/1)
 
-    own = Enum.reject([s["scratch_dir"] && "#{root}/#{s["scratch_dir"]}"], &is_nil/1) ++ wts ++ ["/tmp"]
+    Enum.reject([s["scratch_dir"] && "#{root}/#{s["scratch_dir"]}"], &is_nil/1) ++ wts ++ ["/tmp"]
+  end
 
-    under = fn p, d ->
-      (d != "/tmp" and Polianka.PathSafe.under?(p, d)) or (d == "/tmp" and String.starts_with?(p, "/tmp/"))
-    end
+  defp gate_delete(gate, s, task, cls, sid, ctx, scoped) do
+    targets = Enum.map(gate["targets"] || [], &to_string/1)
+    root = String.trim_trailing(Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd || "", "/")
 
+    own = own_delete_dirs(s, root, sid, ctx)
     named = task_paths(task)
-
-    bad =
-      Enum.filter(targets, fn t ->
-        if scoped and not Polianka.PathSafe.dotdot?(t) and scoped_ok?(t, s, root),
-          do: false,
-          else:
-            not String.starts_with?(t, "/") or Polianka.PathSafe.dotdot?(t) or t == "/" or
-              not (Enum.any?(own, &under.(t, &1)) or Enum.any?(named, &Polianka.PathSafe.under?(String.downcase(t), &1)))
-      end)
+    scoped_ok = fn t -> scoped and not Polianka.PathSafe.dotdot?(t) and scoped_ok?(t, s, root) end
+    bad = Enum.reject(targets, &(scoped_ok.(&1) or DeleteTarget.ok?(&1, own, named)))
 
     cond do
       targets == [] -> refuse("the card names no paths")

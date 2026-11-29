@@ -306,29 +306,8 @@ defmodule PoliankaWeb.SessionLive.Md do
   def inline(text) do
     # the control characters below stand for stashed code, anchors and underscores: text may not carry them
     text = String.replace(text, ["\u0000", "\u0001", "\u0002"], "")
-    # code spans first: pull them out so nothing inside is interpreted
-    {text, codes} =
-      Regex.split(~r/(`+)(.+?)\1/s, text, include_captures: true)
-      |> Enum.reduce({[], []}, fn part, {out, codes} ->
-        case Regex.run(~r/^(`+)(.+?)\1$/s, part) do
-          [_, _, c] -> {["\u0000#{length(codes)}\u0000" | out], codes ++ [c]}
-          _ -> {[part | out], codes}
-        end
-      end)
-      |> then(fn {out, codes} -> {out |> Enum.reverse() |> Enum.join(), codes} end)
-
-    # links next: stash each anchor so emphasis can wrap it but never reach inside its href
-    {text, anchors} =
-      text
-      |> esc()
-      |> links()
-      |> then(&Regex.split(~r/<a\s[^>]*>.*?<\/a>/s, &1, include_captures: true))
-      |> Enum.reduce({[], []}, fn part, {out, as} ->
-        if String.starts_with?(part, "<a "),
-          do: {["\u0002#{length(as)}\u0002" | out], as ++ [part]},
-          else: {[part | out], as}
-      end)
-      |> then(fn {out, as} -> {out |> Enum.reverse() |> Enum.join(), as} end)
+    {text, codes} = stash_codes(text)
+    {text, anchors} = stash_anchors(text)
 
     text
     |> no_intraword_underscores()
@@ -344,6 +323,32 @@ defmodule PoliankaWeb.SessionLive.Md do
     end)
     |> then(&Regex.replace(~r/\x{2}(\d+)\x{2}/u, &1, fn _, i -> Enum.at(anchors, String.to_integer(i)) end))
     |> String.replace("\u0001", "_")
+  end
+
+  # code spans first: pull them out so nothing inside is interpreted
+  defp stash_codes(text) do
+    Regex.split(~r/(`+)(.+?)\1/s, text, include_captures: true)
+    |> Enum.reduce({[], []}, fn part, {out, codes} ->
+      case Regex.run(~r/^(`+)(.+?)\1$/s, part) do
+        [_, _, c] -> {["\u0000#{length(codes)}\u0000" | out], codes ++ [c]}
+        _ -> {[part | out], codes}
+      end
+    end)
+    |> then(fn {out, codes} -> {out |> Enum.reverse() |> Enum.join(), codes} end)
+  end
+
+  # links next: stash each anchor so emphasis can wrap it but never reach inside its href
+  defp stash_anchors(text) do
+    text
+    |> esc()
+    |> links()
+    |> then(&Regex.split(~r/<a\s[^>]*>.*?<\/a>/s, &1, include_captures: true))
+    |> Enum.reduce({[], []}, fn part, {out, as} ->
+      if String.starts_with?(part, "<a "),
+        do: {["\u0002#{length(as)}\u0002" | out], as ++ [part]},
+        else: {[part | out], as}
+    end)
+    |> then(fn {out, as} -> {out |> Enum.reverse() |> Enum.join(), as} end)
   end
 
   # H19 (TS mdunder.py): an `_`/`__` run between path-ish characters (src/pkg/__init__.py, snake_case)

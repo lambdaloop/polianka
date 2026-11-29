@@ -20,6 +20,19 @@ defmodule Polianka.Blobs do
     put_hashed(sha, bytes, opts)
   end
 
+  defp store_new(path, bytes, opts) do
+    z = EventStore.zstd(bytes)
+    with :ok <- write(path, z, opts[:dir_sync]), do: {:ok, byte_size(z)}
+  end
+
+  # false when the file vanished meanwhile (the GC took it): the caller writes it again
+  defp refresh(path) do
+    Polianka.Persist.Raw.touch!(:blob, path)
+    true
+  rescue
+    File.Error -> false
+  end
+
   @doc false
   def put_hashed(sha, bytes, opts) do
     store = opts[:store] || EventStore
@@ -31,12 +44,10 @@ defmodule Polianka.Blobs do
         case File.stat(path) do
           {:ok, %{size: n}} ->
             # a re-upload makes the blob fresh again: the GC's age guard reads this mtime
-            _ = File.touch(path)
-            {:ok, n}
+            if refresh(path), do: {:ok, n}, else: store_new(path, bytes, opts)
 
           _ ->
-            z = EventStore.zstd(bytes)
-            with :ok <- write(path, z, opts[:dir_sync]), do: {:ok, byte_size(z)}
+            store_new(path, bytes, opts)
         end
 
       with {:ok, n} <- stored,

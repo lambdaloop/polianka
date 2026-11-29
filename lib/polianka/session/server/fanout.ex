@@ -149,16 +149,14 @@ defmodule Polianka.Session.Server.Fanout do
         SessionStatus.compute(rec, %{"active" => true, "detail" => "thinking"})
 
       kind == "tool_call" and ev["name"] in @ask_tools ->
-        q = Enum.find([get_in(ev, ["input", "question"]), get_in(ev, ["input", "title"])], "a question", &is_binary/1)
-        SessionStatus.compute(rec, %{"blocking_asks" => [%{"takeaway" => trunc_line(q, 100)}]})
+        SessionStatus.compute(rec, %{"blocking_asks" => [%{"takeaway" => trunc_line(ask_question(ev), 100)}]})
 
       kind == "tool_start" and is_binary(ev["name"]) ->
         SessionStatus.compute(rec, %{"active" => true, "detail" => ev["name"]})
 
       kind in ~w(turn_done turn_failed turn_stopped) ->
         t = if is_map(ev["turn"]), do: ev["turn"], else: %{}
-        take = if is_binary(t["last_text"]) and String.trim(t["last_text"]) != "", do: trunc_line(t["last_text"], 100)
-        rt = %{"last_takeaway" => take, "autonomy" => if(Map.get(d, :on_hold) == true, do: "hold")}
+        rt = %{"last_takeaway" => last_takeaway(t), "autonomy" => if(Map.get(d, :on_hold) == true, do: "hold")}
         SessionStatus.compute(Map.put(rec, "stopped_by", t["stopped_by"]), rt)
 
       true ->
@@ -167,6 +165,15 @@ defmodule Polianka.Session.Server.Fanout do
   end
 
   def status_for(_d, _ev), do: nil
+
+  defp ask_question(ev),
+    do: Enum.find([get_in(ev, ["input", "question"]), get_in(ev, ["input", "title"])], "a question", &is_binary/1)
+
+  defp last_takeaway(%{"last_text" => text}) when is_binary(text) do
+    if String.trim(text) != "", do: trunc_line(text, 100)
+  end
+
+  defp last_takeaway(_turn), do: nil
 
   # the event path (Session.Emit -> Events.Sink): never wait on a store here, never keep a copy
   def publish(d, ev), do: Polianka.Session.Emit.publish(d, ev)

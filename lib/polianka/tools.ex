@@ -142,8 +142,6 @@ defmodule Polianka.Tools do
     text = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
     media = List.wrap(args["media"]) ++ List.wrap(args["attachments"])
     tables = List.wrap(args["tables"]) ++ List.wrap(args["table"])
-    md = is_binary(args["markdown"]) and String.trim(args["markdown"]) != ""
-    metrics = is_map(args["metrics"]) and map_size(args["metrics"]) > 0
     revises = args["revises"]
     revising = is_binary(revises) and revises != ""
     reason = args["reason"] |> to_string() |> String.trim()
@@ -155,7 +153,7 @@ defmodule Polianka.Tools do
       revising and reason == "" ->
         {:error, "hub_claim: reason is required with revises (one line: why this version)"}
 
-      media == [] and tables == [] and not md and not metrics and not revising and args["ruled_out"] != true ->
+      not revising and no_evidence?(args, media, tables) ->
         a = %{"takeaway" => String.slice(text, 0, 200), "level" => "fyi"}
         a = if is_binary(args["summary"]) and args["summary"] != "", do: Map.put(a, "text", args["summary"]), else: a
 
@@ -166,9 +164,16 @@ defmodule Polianka.Tools do
     end
   end
 
+  # a claim with no figure, table, markdown, metrics or ruled-out mark is only a note
+  defp no_evidence?(args, media, tables) do
+    md = is_binary(args["markdown"]) and String.trim(args["markdown"]) != ""
+    metrics = is_map(args["metrics"]) and map_size(args["metrics"]) > 0
+    media == [] and tables == [] and not md and not metrics and args["ruled_out"] != true
+  end
+
   defp no_evidence_hint(args) do
     dropped =
-      if args["refs"] not in [nil, []], do: " Its refs were not recorded: they only attach to a claim.", else: ""
+      if args["refs"] in [nil, []], do: "", else: " Its refs were not recorded: they only attach to a claim."
 
     "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim." <>
       dropped

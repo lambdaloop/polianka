@@ -313,40 +313,58 @@ defmodule Polianka.Tools.Hub.Report do
     cur = o["id"] && Enum.find(acc.blocks, &(&1["id"] == o["id"]))
     err = fn m -> %{acc | errs: acc.errs ++ ["#{where}: #{m}"]} end
 
-    cond do
-      o["op"] not in ~w(set add remove move) ->
-        err.("op must be set, add, remove or move")
-
-      o["op"] in ~w(remove move) and cur == nil ->
-        err.("no block #{o["id"] || "(id missing)"}")
-
-      o["op"] in ~w(remove move) and cur["id"] == "now" ->
-        err.("now always stays first")
-
-      o["op"] in ~w(remove move) ->
-        op_remove(o, cur, acc)
-
-      o["op"] == "set" and cur != nil and o["kind"] not in [nil, cur["kind"]] ->
-        err.("#{cur["id"]} is a #{cur["kind"]}; remove it and add a #{o["kind"]}")
-
-      o["op"] == "set" and cur != nil ->
-        op_set(o, cur, rev, acc, where)
-
-      o["kind"] in [nil, ""] ->
-        err.(
-          "#{if o["op"] == "set", do: "no block #{o["id"]}; to add one give its kind", else: "add needs a kind"} (#{Enum.join(@kinds -- ["now"], ", ")})"
-        )
-
-      o["kind"] == "now" ->
-        err.("there is one now block; use set on id now")
-
-      o["id"] != nil and Enum.any?(acc.blocks ++ acc.folded, &(&1["id"] == stored_id(o["id"]))) ->
-        err.("block #{o["id"]} exists; use set")
-
-      true ->
-        op_add(o, rev, acc, where)
+    case op_problem(o, cur) do
+      nil -> op_apply(o, cur, rev, acc, where, err)
+      m -> err.(m)
     end
   end
+
+  defp op_apply(%{"op" => k} = o, cur, _rev, acc, _where, _err) when k in ~w(remove move), do: op_remove(o, cur, acc)
+  defp op_apply(%{"op" => "set"} = o, cur, rev, acc, where, _err) when cur != nil, do: op_set(o, cur, rev, acc, where)
+
+  defp op_apply(o, _cur, rev, acc, where, err) do
+    case add_problem(o, acc) do
+      nil -> op_add(o, rev, acc, where)
+      m -> err.(m)
+    end
+  end
+
+  # why an op cannot be applied to the block it names, nil when it can
+  defp op_problem(o, cur) do
+    kind = o["op"]
+
+    cond do
+      kind not in ~w(set add remove move) ->
+        "op must be set, add, remove or move"
+
+      kind in ~w(remove move) and cur == nil ->
+        "no block #{o["id"] || "(id missing)"}"
+
+      kind in ~w(remove move) and cur["id"] == "now" ->
+        "now always stays first"
+
+      kind == "set" and cur != nil and o["kind"] not in [nil, cur["kind"]] ->
+        "#{cur["id"]} is a #{cur["kind"]}; remove it and add a #{o["kind"]}"
+
+      true ->
+        nil
+    end
+  end
+
+  # why an add (or a set of an unknown block) cannot go ahead, nil when it can
+  defp add_problem(o, acc), do: add_problem(o["kind"], o, acc)
+
+  defp add_problem(kind, o, _acc) when kind in [nil, ""] do
+    "#{if o["op"] == "set", do: "no block #{o["id"]}; to add one give its kind", else: "add needs a kind"} (#{Enum.join(@kinds -- ["now"], ", ")})"
+  end
+
+  defp add_problem("now", _o, _acc), do: "there is one now block; use set on id now"
+
+  defp add_problem(_kind, %{"id" => id}, acc) when id != nil do
+    if Enum.any?(acc.blocks ++ acc.folded, &(&1["id"] == stored_id(id))), do: "block #{id} exists; use set"
+  end
+
+  defp add_problem(_kind, _o, _acc), do: nil
 
   defp op_remove(o, cur, acc) do
     acc = %{

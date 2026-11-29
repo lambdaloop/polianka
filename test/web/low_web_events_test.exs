@@ -1,6 +1,6 @@
 defmodule PoliankaWeb.LowWebEventsTest do
   use ExUnit.Case, async: true
-  alias PoliankaWeb.{TableController, SessionLive.Commands}
+  alias PoliankaWeb.{SessionLive.Commands, TableController}
 
   test "a bad table offset falls back to the first page" do
     assert TableController.offset_param(nil) == 0
