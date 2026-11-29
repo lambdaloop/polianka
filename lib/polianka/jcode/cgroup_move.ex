@@ -64,11 +64,12 @@ defmodule Polianka.Jcode.CgroupMove do
       |> read_manifest()
       |> Map.values()
       |> Enum.reduce(
-        %{restored: 0, gone: 0, skipped: 0, refused: 0},
+        %{restored: 0, gone: 0, skipped: 0, refused: 0, restored_pids: []},
         &restore_one(&1, &2, lookup, root)
       )
 
-    if res.refused == 0, do: File.rm(Path.join(run, @manifest))
+    {pids, res} = Map.pop(res, :restored_pids)
+    finish_rollback(run, res, pids)
     {:ok, res}
   end
 
@@ -320,10 +321,18 @@ defmodule Polianka.Jcode.CgroupMove do
     end
   end
 
+  # A rollback that was refused for some pids keeps its manifest, but the pids it did
+  # put back must leave it: a later move would otherwise count them as already moved.
+  defp finish_rollback(run, %{refused: 0}, _pids), do: File.rm(Path.join(run, @manifest))
+
+  defp finish_rollback(run, _res, pids) do
+    write_manifest(run, run |> read_manifest() |> Map.drop(pids))
+  end
+
   defp put_back(e, acc) do
     case Raw.write(:kernel, Path.join(e["from"], "cgroup.procs"), e["pid"]) do
       :ok ->
-        bump(acc, :restored)
+        acc |> bump(:restored) |> Map.update!(:restored_pids, &[e["pid"] | &1])
 
       {:error, r} ->
         Logger.warning("cgroup rollback: pid #{e["pid"]} not put back (#{inspect(r)})")
