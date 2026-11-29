@@ -7,7 +7,7 @@ defmodule Polianka.Projection.Costs do
     p = ev["payload"]
     node = ev["node"]
 
-    if p["cost_usd"] == nil or node == nil do
+    if not is_number(p["cost_usd"]) or node == nil do
       st
     else
       c = p["cost_usd"] / 1

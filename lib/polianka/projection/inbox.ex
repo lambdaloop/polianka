@@ -2,6 +2,7 @@ defmodule Polianka.Projection.Inbox do
   @moduledoc "Port of `polianka_hub/inbox/__init__.py`: rule floors and the inbox item lifecycle (triage is a dropped type)."
   import Polianka.Projection.Util
   alias Polianka.Projection.Db
+  alias Polianka.Projection.Reports
 
   @rank %{"fyi" => 0, "soon" => 1, "now" => 2}
   @class_label %{
@@ -86,7 +87,8 @@ defmodule Polianka.Projection.Inbox do
   defp to_int(nil), do: 0
   defp to_int(n) when is_integer(n), do: n
   defp to_int(n) when is_float(n), do: trunc(n)
-  defp to_int(s) when is_binary(s), do: String.to_integer(String.trim(s))
+  defp to_int(s) when is_binary(s), do: Reports.to_i(s)
+  defp to_int(_), do: 0
   defp to_int(true), do: 1
   defp to_int(false), do: 0
 

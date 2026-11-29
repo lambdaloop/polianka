@@ -19,6 +19,11 @@ defmodule Polianka.Session.InflightCapTest do
     assert List.last(kept)["text"] == "m80"
 
     notices = for n <- 1..6, do: %{"text" => "[polianka] digest #{n}", "cmd_id" => "n#{n}"}
-    assert Msg.cap_inflight(notices) |> Enum.map(& &1["text"]) == ["[polianka] digest 4", "[polianka] digest 5", "[polianka] digest 6"]
+
+    assert Msg.cap_inflight(notices) |> Enum.map(& &1["text"]) == [
+             "[polianka] digest 4",
+             "[polianka] digest 5",
+             "[polianka] digest 6"
+           ]
   end
 end
