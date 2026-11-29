@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Files.Store do
   alias Polianka.Persist.Raw
   alias Polianka.Tools.Files.SpecText
   alias Polianka.Tools.Files.BuildError
+  alias Polianka.Worktrees.Git
 
   @doc false
   def fail(code, msg), do: raise(BuildError, code: code, message: msg)
@@ -191,10 +192,10 @@ defmodule Polianka.Tools.Files.Store do
   defp run_git(cmd, args, dir) do
     ms = Polianka.Config.get(:git_default_ms)
 
-    case Polianka.Worktrees.Git.exec_isolated(
+    case Git.exec_isolated(
            fn -> muon_git(cmd, args, dir, ms) end,
            [timeout: ms],
-           Polianka.Worktrees.Git.attempts(args)
+           Git.attempts(args)
          ) do
       %{} = r -> r
       {:ok, msg, code} -> %{code: code, stdout: msg}
