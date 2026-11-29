@@ -604,29 +604,9 @@ defmodule Polianka.Worktrees.Repo do
       File.mkdir_p!(Path.dirname(req.dest))
 
       with {:ok, _} <-
-             Git.run(repo, ["worktree", "move", spare, req.dest], timeout: Polianka.Config.get(:repo_admin_ms)),
-           {:ok, _} <- Git.run(repo, ["branch", req.branch, req.commit], timeout: Polianka.Config.get(:repo_admin_ms)) do
-        # the branch is ours from here on: a later failure takes it back so a retry can reuse the name
-        case finish_moved(req, to) do
-          :ok ->
-            :ok
-
-          err ->
-            drop_branch(repo, req.branch)
-            err
-        end
+             Git.run(repo, ["worktree", "move", spare, req.dest], timeout: Polianka.Config.get(:repo_admin_ms)) do
+        Git.finish_moved(repo, req, to)
       end
-    end
-  end
-
-  defp finish_moved(req, to) do
-    with {:ok, _} <-
-           Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch],
-             timeout: Polianka.Config.get(:repo_admin_ms)
-           ),
-         {:ok, _} <-
-           if(req[:reset], do: Git.run(req.dest, ["reset", "-q", "--hard", req.commit], timeout: to), else: {:ok, ""}) do
-      :ok
     end
   end
 
@@ -675,18 +655,11 @@ defmodule Polianka.Worktrees.Repo do
         {:ok, _} -> :ok
         _ -> if File.exists?(path), do: Raw.rename(:workfile, path, trash), else: :ok
       end
-      |> tap(fn _ -> drop_branch(repo, branch) end)
+      |> tap(fn _ -> Git.drop_branch(repo, branch) end)
     end
 
     enqueue(st, :low, fun, {:trash_moved, trash})
   end
-
-  # a failed spawn leaves its half-made tree and branch behind, which would turn every retry
-  # into :dest_exists / "branch already exists"
-  defp drop_branch(_repo, nil), do: :ok
-
-  defp drop_branch(repo, branch),
-    do: Git.run(repo, ["update-ref", "-d", "refs/heads/" <> branch], timeout: Polianka.Config.get(:repo_admin_ms))
 
   # branch: only passed when this spawn certainly created the branch itself
   defp abandon_spawn(st, req, branch \\ nil) do
