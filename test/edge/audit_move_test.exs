@@ -31,6 +31,15 @@ defmodule Polianka.Edge.AuditMoveTest do
     assert {:error, :patch_missing} = RootsExtra.audit_move(repo, nil, nil)
   end
 
+  test "a failed move leaves no audit tree behind", %{repo: repo} do
+    File.write!(Path.join(repo, "bad.patch"), "this is not a patch\n")
+    assert {:error, _} = RootsExtra.audit_move(repo, "bad.patch", nil)
+    assert {:error, :patch_missing} = RootsExtra.audit_move(repo, "no-such.patch", nil)
+    dir = Path.join([repo, "dev", "worktrees"])
+    left = if File.dir?(dir), do: Enum.filter(File.ls!(dir), &String.starts_with?(&1, "audit-")), else: []
+    assert left == []
+  end
+
   test "a patch that does not apply is an error", %{repo: repo} do
     File.write!(Path.join(repo, "bad.patch"), "this is not a patch\n")
     assert {:error, _} = RootsExtra.audit_move(repo, "bad.patch", nil)
