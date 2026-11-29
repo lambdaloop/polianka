@@ -36,6 +36,16 @@ defmodule Polianka.Edge.Runtime.Launch do
   # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
   @doc false
   def launch(st, s, first?, extra \\ []) do
+    # no launch (worktree, daemon, first prompt) while the topic's jcode is not attached: the session stays as it is
+    if Polianka.Edge.Runtime.Lease.attached?(st) do
+      launch_attached(st, s, first?, extra)
+    else
+      Logger.info("edge runtime: #{s["id"]} launch skipped, topic #{st.topic} is not attached")
+      st
+    end
+  end
+
+  defp launch_attached(st, s, first?, extra) do
     # what is to follow the launch waits in the session's queue (behind its task card), released once it is live
     st = Enum.reduce(extra, st, &Parked.park(&2, s["id"], &1))
     {st, s} = Models.settle_effort(st, s)

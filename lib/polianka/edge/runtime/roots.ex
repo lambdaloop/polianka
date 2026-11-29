@@ -230,7 +230,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     topic = s["topic"]
     m = Runtime.mod(st)
     # MFA callbacks, not closures: the root outlives hot loads of this module
-    deliver = {Polianka.Edge.Runtime.Roots, :root_deliver, [m]}
+    deliver = {Polianka.Edge.Runtime.Roots, :root_deliver, [m, topic, st.inst]}
     sid = s["id"]
     # the root watches the manager session: its turn events hold and release the pending batch
     watch = [subscribe: {Polianka.Edge.Runtime.Roots, :root_subscribe, [m]}]
@@ -397,10 +397,18 @@ defmodule Polianka.Edge.Runtime.Roots do
     st
   end
 
+  # a root's message (auto-resume, answer, batch notice) goes out only while the topic's jcode is attached: otherwise
+  # it is reported as not delivered, and the root's outbox raises the notice to the manager (queued until the attach)
   @doc false
-  def root_deliver(m, sid, text, "steer"), do: m.request(sid, H.steer_text(text, false))
-  def root_deliver(m, sid, text, "no_reply"), do: Runtime.custom_send(m, sid, text, false)
-  def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
+  def root_deliver(m, topic, inst, sid, text, how) do
+    if Polianka.Edge.Runtime.Lease.attached?(%{inst: inst}, topic),
+      do: root_send(m, sid, text, how),
+      else: {:error, Polianka.Edge.Runtime.Lease.not_running()}
+  end
+
+  defp root_send(m, sid, text, "steer"), do: m.request(sid, H.steer_text(text, false))
+  defp root_send(m, sid, text, "no_reply"), do: Runtime.custom_send(m, sid, text, false)
+  defp root_send(m, sid, text, _how), do: m.send_message(sid, text)
 
   @doc false
   def topic_root(st, topic),

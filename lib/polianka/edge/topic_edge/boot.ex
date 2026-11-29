@@ -7,7 +7,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   node kept running (the sessions stay attached, only its root and hosts died with it).
   """
   require Logger
-  alias Polianka.Edge.Runtime.{Launch, Models, Roots, Sessions}
+  alias Polianka.Edge.Runtime.{Launch, Lease, Models, Roots, Sessions}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
 
@@ -47,6 +47,8 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   defp start_attached(st) do
     # per incarnation: a crash before `settle/1` finds this flag and `resume/1`s
     mput(st.mirror, {:booting, st.topic}, (mget(st.mirror, {:booting, st.topic}) || 0) + 1)
+    # the edge incarnation that began this boot: an attach after a lapse mid-boot resumes it without counting a new try
+    mput(st.mirror, {:boot_pid, st.topic}, self())
 
     st = Enum.reduce(for({id, %{"completing" => %{}}} <- trows(st), do: id), st, &Sessions.finalize_pending(&2, &1))
     # roots first: reattached managers and children get the composed root prompt
@@ -66,7 +68,12 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   @doc "The topic's jcode attached: the boot that waited for it runs now, or a booted topic gets its roots back."
   def attached(st) do
     cond do
-      st.unattached_boot -> start(%{st | unattached_boot: false})
+      st.unattached_boot and mget(st.mirror, {:boot_pid, st.topic}) == self() ->
+        boot_children(%{st | unattached_boot: false})
+
+      st.unattached_boot ->
+        start(%{st | unattached_boot: false})
+
       st.booted -> recover(st)
       true -> st
     end
@@ -76,6 +83,11 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   # (with the async-io flag off the roots are already up here)
   @doc false
   def boot_children(st) do
+    # a lapse mid-boot stops the boot's ticks: nothing starts until the attach resumes it (attached/1)
+    if Lease.attached?(st), do: boot_children_attached(st), else: %{st | unattached_boot: true}
+  end
+
+  defp boot_children_attached(st) do
     st = boot_roots(st)
 
     if st.boot_roots != [] or roots_starting?(st) do
