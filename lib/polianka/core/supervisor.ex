@@ -21,25 +21,28 @@ defmodule Polianka.Core.Supervisor do
   end
 
   defp store_children(data, backups) do
-    [
-      # layered config files (user, project): loaded at boot, reloaded on a changed mtime
-      Polianka.Config.Loader,
-      {
-        Polianka.EventStore,
-        # per-minute segment exports go with the backups (another filesystem than core.db, §6.3)
-        path: Path.join(data, "core.db"),
-        backups_dir: backups,
-        segments_dir: Polianka.Config.get(:segments_dir),
-        backup_hours: Polianka.Config.get(:backup_hours)
-      },
-      # copies new content-addressed blob files to the backup filesystem
-      blob_mirror(data, backups),
-      # probes the writer every 5 s; /health turns not-ok when it stops answering
-      Polianka.EventStore.Watch,
-      # folds the latest flag.changed per flag and topic into persistent_term, then exits
-      Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary)
-    ]
+    config_loader() ++
+      [
+        {
+          Polianka.EventStore,
+          # per-minute segment exports go with the backups (another filesystem than core.db, §6.3)
+          path: Path.join(data, "core.db"),
+          backups_dir: backups,
+          segments_dir: Polianka.Config.get(:segments_dir),
+          backup_hours: Polianka.Config.get(:backup_hours)
+        },
+        # copies new content-addressed blob files to the backup filesystem
+        blob_mirror(data, backups),
+        # probes the writer every 5 s; /health turns not-ok when it stops answering
+        Polianka.EventStore.Watch,
+        # folds the latest flag.changed per flag and topic into persistent_term, then exits
+        Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary)
+      ]
   end
+
+  # layered config files (user, project): loaded at boot, reloaded on a changed mtime. An edge-only node
+  # starts the Loader in the application tree: a core tree started later (tests) reuses it.
+  defp config_loader, do: if(Process.whereis(Polianka.Config.Loader), do: [], else: [Polianka.Config.Loader])
 
   defp bus_children do
     [

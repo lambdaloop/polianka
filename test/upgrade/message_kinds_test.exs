@@ -34,7 +34,11 @@ defmodule Polianka.Upgrade.MessageKindsTest do
     %{
       Index =>
         {%{"/tmp/f" => {self(), self()}},
-         [{:handle_call, {:put, "/tmp/g", self(), self()}}, {:handle_call, {:get, "/tmp/f"}}]},
+         [
+           {:handle_call, {:put, "/tmp/g", self(), self()}},
+           {:handle_call, {:get, "/tmp/f"}},
+           {:handle_info, {:DOWN, make_ref(), :process, self(), :normal}}
+         ]},
       Tables =>
         {nil,
          [
