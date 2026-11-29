@@ -14,7 +14,13 @@ defmodule Mix.Tasks.Polianka.Vacuum do
   @impl true
   def run(args) do
     {opts, [path], _} = OptionParser.parse(args, strict: [yes_this_is_a_copy: :boolean])
-    {:ok, db} = Sqlite3.open(path)
+    # :readwrite never creates the file: a mistyped path must not leave an empty sqlite file behind
+    db =
+      case Sqlite3.open(path, mode: :readwrite) do
+        {:ok, db} -> db
+        {:error, e} -> Mix.raise("cannot open #{path}: #{inspect(e)}")
+      end
+
     {:ok, mode} = Sql.one(db, "PRAGMA auto_vacuum")
     {:ok, pages} = Sql.one(db, "PRAGMA page_count")
     {:ok, free} = Sql.one(db, "PRAGMA freelist_count")

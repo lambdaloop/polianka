@@ -48,4 +48,12 @@ defmodule Mix.Tasks.Polianka.ToolHandler.DropCheckpointTest do
     DropCheckpoint.run([path, "--yes-this-is-a-copy"])
     assert_received {:mix_shell, :info, ["0 tool handler checkpoint row(s)"]}
   end
+
+  test "a mistyped path raises and creates no file", %{tmp_dir: dir} do
+    missing = Path.join(dir, "typo.db")
+    assert_raise Mix.Error, fn -> DropCheckpoint.run([missing, "--yes-this-is-a-copy"]) end
+    refute File.exists?(missing)
+    assert_raise Mix.Error, fn -> Mix.Tasks.Polianka.Vacuum.run([missing]) end
+    refute File.exists?(missing)
+  end
 end
