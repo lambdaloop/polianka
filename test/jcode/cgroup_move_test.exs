@@ -154,6 +154,35 @@ defmodule Polianka.Jcode.CgroupMoveTest do
     refute File.exists?(manifest(a))
   end
 
+  test "a refused rollback drops the processes it did put back from the manifest", %{
+    opts: opts,
+    a: a,
+    cg: cg,
+    procs: procs
+  } do
+    assert {:ok, %{moved: 4}} = CgroupMove.move(opts)
+    leaf = Daemon.cgroup_target(a, @self, cg)
+    in_leaf = "/" <> Path.relative_to(leaf, cg)
+    lookup = fn pid -> with i when i != nil <- procs[pid], do: %{i | cgroup: in_leaf} end
+
+    # pid 202 can no longer go back: its source has a directory where cgroup.procs belongs
+    blocked = Path.join(cg, "blocked")
+    File.mkdir_p!(Path.join(blocked, "cgroup.procs"))
+    {:ok, bin} = File.read(manifest(a))
+    {:ok, %{"entries" => es} = doc} = JSON.decode(bin)
+    es = Enum.map(es, &if(&1["pid"] == "202", do: %{&1 | "from" => blocked}, else: &1))
+    File.write!(manifest(a), JSON.encode!(%{doc | "entries" => es}))
+
+    {{:ok, %{restored: 2, refused: 1}}, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        CgroupMove.rollback(a, cgroup_root: cg, lookup: lookup)
+      end)
+
+    assert state_of(a, "200") == nil
+    assert state_of(a, "201") == nil
+    assert state_of(a, "202") == "moved"
+  end
+
   test "rollback counts a process that exited as gone", %{opts: opts, a: a, cg: cg} do
     assert {:ok, %{moved: 4}} = CgroupMove.move(opts)
 
