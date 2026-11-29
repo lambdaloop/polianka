@@ -80,7 +80,11 @@ defmodule Polianka.Jobs.Sources do
     end
   end
 
-  @doc "Newest swarm snapshot's members (`<state>/swarm/*.json`, by updated_at_unix_ms)."
+  @doc """
+  Members of every swarm snapshot (`<state>/swarm/*.json`). A session listed by several
+  snapshots comes from the newest one (by updated_at_unix_ms), so members of an older
+  swarm are not taken for vanished ones.
+  """
   def swarm_members(jcode_home, env \\ System.get_env()) do
     dir = if d = env["JCODE_STATE_DIR"], do: Path.join(d, "swarm"), else: Path.join([jcode_home, "state", "swarm"])
 
@@ -91,8 +95,10 @@ defmodule Polianka.Jobs.Sources do
         |> Enum.flat_map(fn n ->
           with {:ok, s} <- File.read(Path.join(dir, n)), {:ok, %{} = m} <- JSON.decode(s), do: [m], else: (_ -> [])
         end)
-        |> Enum.max_by(&(&1["updated_at_unix_ms"] || 0), fn -> %{} end)
-        |> Map.get("members", [])
+        |> Enum.sort_by(&(&1["updated_at_unix_ms"] || 0), :desc)
+        |> Enum.flat_map(&List.wrap(&1["members"]))
+        |> Enum.filter(&is_map/1)
+        |> Enum.uniq_by(& &1["session_id"])
 
       _ ->
         []
