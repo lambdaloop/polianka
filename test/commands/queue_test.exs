@@ -58,6 +58,22 @@ defmodule Polianka.Commands.QueueTest do
     assert Queue.whereis(t) != old
   end
 
+  test "B225: a send that answered just as its timeout fired is not timed out and retried", %{topic: t} do
+    Queue.submit(t, item("slow", "s1") |> Map.put(:attempt_ms, 600_000))
+    assert_receive {:try, "slow", task}, 2_000
+    q = Queue.whereis(t)
+    ref = Process.monitor(task)
+    [{ref_of_task, _}] = :sys.get_state(q).running |> Map.values()
+    :sys.suspend(q)
+    # the timeout is in the queue's mailbox first, the (successful) answer lands behind it
+    send(q, {:attempt_timeout, ref_of_task, task})
+    send(task, {:ans, {:ok, %{"accepted" => true}}})
+    assert_receive {:DOWN, ^ref, _, _, _}, 2_000
+    :sys.resume(q)
+    assert result("slow")["ok"]
+    refute_receive {:try, "slow", _}, 500
+  end
+
   test "a poison command is dead after 5 attempts and later commands still go out", %{topic: t} do
     Queue.submit(t, item("bad", "s1"))
     Queue.submit(t, item("good", "s1"))

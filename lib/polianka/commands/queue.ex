@@ -224,9 +224,18 @@ defmodule Polianka.Commands.Queue do
 
   def handle_info({:attempt_timeout, ref, pid}, st) do
     if Enum.any?(st.running, fn {_, {r, _}} -> r == ref end) do
-      Task.Supervisor.terminate_child(Polianka.Tasks, pid)
-      Process.demonitor(ref, [:flush])
-      {:noreply, finished(st, ref, {:error, "send_timeout"})}
+      # the task may have answered just before the timer fired: its reply is already in our mailbox, and
+      # treating a delivered send as timed out would retry it (the command would be sent twice)
+      receive do
+        {^ref, outcome} ->
+          Process.demonitor(ref, [:flush])
+          {:noreply, finished(st, ref, outcome)}
+      after
+        0 ->
+          Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+          Process.demonitor(ref, [:flush])
+          {:noreply, finished(st, ref, {:error, "send_timeout"})}
+      end
     else
       {:noreply, st}
     end
