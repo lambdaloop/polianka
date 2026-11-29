@@ -56,10 +56,12 @@ run_restoring_tty() {
   trap 'exit 129' HUP TERM
   [[ -t 0 ]] && saved="$(stty -g 2>/dev/null)" || true
   restore() { [[ -n $saved ]] && { stty "$saved" 2>/dev/null || stty sane 2>/dev/null; printf '\e[?1049l\e[?25h\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?2004l' >/dev/tty 2>/dev/null; } || true; }
-  trap restore EXIT
+  # POLIANKA_EXIT_HOOK (attach --host: ssh forward and local socket) runs on every way out; it is idempotent
+  trap 'restore; eval "${POLIANKA_EXIT_HOOK:-}"' EXIT
   trap '' INT QUIT
   "$@" || rc=$?
   restore
+  eval "${POLIANKA_EXIT_HOOK:-}"
   trap - EXIT INT QUIT
   exit "$rc"
 }
@@ -80,7 +82,8 @@ if [[ "${1:-}" == attach && "${3:-}" == --host && -n "${4:-}" ]]; then
   local_sock="${XDG_RUNTIME_DIR:-/tmp}/polianka-attach-$$.sock"
   ssh -N -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -L "$local_sock:$remote" "$host" &
   fwd=$!
-  trap 'kill $fwd 2>/dev/null; rm -f "$local_sock"' EXIT
+  POLIANKA_EXIT_HOOK='kill $fwd 2>/dev/null; rm -f "$local_sock"'
+  trap "$POLIANKA_EXIT_HOOK" EXIT
   for _ in $(seq 100); do [[ -S "$local_sock" ]] && break; sleep 0.1; done
   run_restoring_tty "${PE_JCODE_BIN:-jcode}" --socket "$local_sock"
 fi
