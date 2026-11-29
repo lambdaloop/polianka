@@ -43,8 +43,7 @@ defmodule PoliankaWeb.ReportLive do
       )
       |> then(fn s -> if connected?(s), do: start_async(s, :fresh, fn -> Pages.read(:report, [nid]) end), else: s end)
 
-    tid = g(socket.assigns.report, :topic)
-    if connected?(socket) && tid, do: Pages.subscribe("topic:" <> tid)
+    socket = subscribe_topic(socket)
     # the seen beacon (TS report.html: after 3 s visible): what this viewer saw now counts as seen on the
     # next visit; this page keeps highlighting against the state it opened with
     if connected?(socket), do: Process.send_after(self(), :seen, Polianka.Config.get(:report_seen_ms))
@@ -70,9 +69,21 @@ defmodule PoliankaWeb.ReportLive do
     )
   end
 
+  # topic events feed the report refresh: subscribe once, as soon as a read (cached or fresh) names the topic
+  defp subscribe_topic(socket) do
+    tid = g(socket.assigns.report, :topic)
+
+    if connected?(socket) and is_binary(tid) and socket.assigns[:sub_tid] != tid do
+      Pages.subscribe("topic:" <> tid)
+      assign(socket, :sub_tid, tid)
+    else
+      socket
+    end
+  end
+
   defp put_report(socket, res, default) do
     case res do
-      {:ok, v} -> socket |> assign(:report, slim(v)) |> derive()
+      {:ok, v} -> socket |> assign(:report, slim(v)) |> derive() |> subscribe_topic()
       {:error, why} -> socket |> assign(report: default, load_error: Pages.format_err(why)) |> derive()
     end
   end

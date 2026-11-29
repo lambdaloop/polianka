@@ -82,7 +82,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   def handle_event("apply", params, socket) do
     a = socket.assigns
     model = params["model"] || a.sel_model || a.cur
-    thinking = params["thinking"] || a.sel_thinking || get(a.node, :thinking)
+    thinking = blank_to_nil(params["thinking"]) || a.sel_thinking || get(a.node, :thinking)
     nid = get(a.node, :id)
     mod = actions_mod(a)
     # same model as the session runs NOW, other thinking level: a thinking switch only (a bare current id has no
@@ -295,6 +295,19 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
 
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(v), do: v
+
+  # The selector starts on the level the session runs, whatever it is: a level outside the known list ("max")
+  # gets its own option and a session without a level gets an "unchanged" one, so Apply never sends "off" by default.
+  defp think_options(level) when is_binary(level) and level != "" do
+    if level in @thinks, do: @thinks, else: @thinks ++ [level]
+  end
+
+  defp think_options(_), do: [""] ++ @thinks
+
+  defp a_think(a), do: blank_to_nil(a.sel_thinking) || get(a.node, :thinking)
+
   @impl true
   def render(assigns) do
     refs = Enum.map(assigns.models, &ref/1)
@@ -303,7 +316,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     assigns =
       assign(assigns,
         form: Map.get(assigns, :form),
-        thinks: @thinks,
+        thinks: think_options(a_think(assigns)),
+        sel_think: a_think(assigns) || "",
         nid: get(assigns.node, :id),
         model: model,
         thinking: thinking,
@@ -335,7 +349,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
               <option :if={@cur && !@cur_listed} value={@cur} selected={@sel_model == @cur}>{model_short(@cur)} · current (not in the available list)</option>
             </select>
             <select name="thinking" form={@form} data-mp-think aria-label="thinking level">
-              <option :for={l <- @thinks} value={l} selected={l == @sel_thinking}>{l}{if l == @dflt_thinking, do: " · default"}</option>
+              <option :for={l <- @thinks} value={l} selected={l == @sel_think}>{if l == "", do: "unchanged", else: l}{if l == @dflt_thinking, do: " · default"}</option>
             </select>
             <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
