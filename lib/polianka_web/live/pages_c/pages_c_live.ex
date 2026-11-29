@@ -238,6 +238,9 @@ defmodule PoliankaWeb.DigestLive do
           {@d.counts.results} results ({@d.counts.key} key) · {@d.counts.open} open asks · {@d.counts.watch_fail} watch failures</div>
       </div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
+      <p :if={Map.get(@d, :truncated)} class="banner small" id="digest-truncated">
+        More events than fit arrived: only the newest are summarised, older unseen ones are not listed.
+      </p>
       <p :if={@d.behavior == [] and @d.infra == []} id="digest-empty" class="sub">Nothing new.</p>
       <ul class="digest" id="digest-lines">
         <li :for={l <- @d.behavior} class={"g-" <> l["group"]}><span class="sub">{l["node_name"] || l["node"]}</span> {l["text"]}</li>

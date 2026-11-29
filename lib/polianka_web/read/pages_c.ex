@@ -158,6 +158,7 @@ defmodule PoliankaWeb.Read.PagesC do
   @no_take ~w(ask.answered proposal.resolved session.stopped topic.offline)
   @order %{"pinned" => 0, "needs_you" => 1, "results" => 2, "ledger" => 3, "posts" => 4}
   @cap 30
+  @digest_events 2_000
 
   @doc "Seen-marker key of a reader for a topic (HubSettings)."
   def seen_key(user, tid), do: "digest_seen:#{user || "_"}:#{tid}"
@@ -172,14 +173,15 @@ defmodule PoliankaWeb.Read.PagesC do
   def digest(tid, user, since \\ nil) do
     since = since || seen(user, tid)
 
-    with {:ok, evs} <- events(tid, since, 2_000) do
+    with {:ok, evs} <- events(tid, since, @digest_events) do
       names =
         case Pages.read(:topic, [tid, [slim: true]]) do
           {:ok, %{} = m} -> Map.new(m[:sessions] || m["sessions"] || [], &{g(&1, :id), g(&1, :title) || g(&1, :name)})
           _ -> %{}
         end
 
-      {:ok, build(evs, names, since)}
+      # the newest @digest_events are read: with more unseen than that the oldest are not listed, say so
+      {:ok, Map.put(build(evs, names, since), :truncated, length(evs) >= @digest_events)}
     end
   end
 
