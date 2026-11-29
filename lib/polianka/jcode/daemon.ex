@@ -304,14 +304,16 @@ defmodule Polianka.Jcode.Daemon do
     fresh = fresh_run?(p)
     Bridge.kill_ghosts(run, opts)
     t1 = now()
-    stop_old(run, p, fresh, opts)
+    kept = stop_old(run, p, fresh, opts) == :kept_server
     t2 = now()
 
     bin =
       opts[:jcode_bin] ||
         Runner.resolve("jcode", "/", [{"PATH", Runner.child_path()}])
 
-    id = bin_id(bin)
+    # a kept server still runs the binary recorded in the bin file: the new bridge must not
+    # claim its id, or the stale-binary swap would never fire for this run
+    id = if kept, do: nil, else: bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
     cmd = spawn_cmd(opts, run, p, bin)
@@ -359,11 +361,13 @@ defmodule Polianka.Jcode.Daemon do
 
       Procs.main_state(p.main) != :down ->
         Bridge.term_kill(Bridge.pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
-        for f <- [p.api, p.pid, p.bin], do: File.rm(f)
+        for f <- [p.api, p.pid], do: File.rm(f)
+        :kept_server
 
       true ->
         Bridge.term_kill(Procs.procs(run) |> Procs.stamp(), &(want in &1), opts[:term_ms] || 3000)
         for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
+        :ok
     end
   end
 
