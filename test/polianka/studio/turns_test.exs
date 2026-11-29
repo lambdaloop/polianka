@@ -34,4 +34,22 @@ defmodule Polianka.Studio.TurnsTest do
     {st, 0} = System.cmd("git", ["status", "--porcelain"], cd: repo)
     assert st =~ "?? b.txt"
   end
+
+  test "B103: files with non-ASCII or quoted names are listed by their real name and undo restores them", %{repo: repo} do
+    odd = ~s(caf\u00e9 "q".txt)
+    File.write!(Path.join(repo, odd), "old\n")
+    {_, 0} = System.cmd("git", ["add", "."], cd: repo)
+    {_, 0} = System.cmd("git", ["commit", "-qm", "odd"], cd: repo)
+
+    open = Turns.begin(repo)
+    File.write!(Path.join(repo, odd), "old\nnew\n")
+    File.write!(Path.join(repo, "d\u00e9j\u00e0.txt"), "x\n")
+    t = Turns.finish(repo, "s2", open)
+
+    assert t["files"] |> Enum.map(& &1["path"]) |> Enum.sort() == Enum.sort([odd, "d\u00e9j\u00e0.txt"])
+    assert {:ok, %{"files" => files}} = Turns.undo(repo, "s2")
+    assert length(files) == 2
+    assert File.read!(Path.join(repo, odd)) == "old\n"
+    refute File.exists?(Path.join(repo, "d\u00e9j\u00e0.txt"))
+  end
 end
