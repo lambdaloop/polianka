@@ -48,13 +48,7 @@ defmodule Polianka.EventStore.Watch do
   def handle_info({:probed, {:ok, _}, ms}, st) do
     if st.wedged, do: Logger.warning("store recovered (probe #{ms} ms)")
 
-    publish(%{
-      wedged: false,
-      misses: 0,
-      latency_ms: ms,
-      last_ok_at: DateTime.utc_now() |> DateTime.to_iso8601(),
-      writer: nil
-    })
+    publish_ok(st, ms)
 
     {:noreply, %{st | misses: 0, wedged: false}}
   end
@@ -94,7 +88,27 @@ defmodule Polianka.EventStore.Watch do
     %{st | misses: misses, wedged: wedged}
   end
 
-  defp publish(m), do: :persistent_term.put(@key, m)
+  defp publish(m) do
+    Process.put(:published_at, System.monotonic_time(:millisecond))
+    :persistent_term.put(@key, m)
+  end
+
+  # every :persistent_term replacement makes the VM scan all processes, so a healthy store
+  # republishes at most once a minute (a recovery from wedged publishes at once)
+  @ok_every_ms 60_000
+  defp publish_ok(st, ms) do
+    now = System.monotonic_time(:millisecond)
+
+    if st.wedged or st.misses > 0 or now - Process.get(:published_at, -@ok_every_ms) >= @ok_every_ms do
+      publish(%{
+        wedged: false,
+        misses: 0,
+        latency_ms: ms,
+        last_ok_at: DateTime.utc_now() |> DateTime.to_iso8601(),
+        writer: nil
+      })
+    end
+  end
 
   defp writer_info(store) do
     with pid when is_pid(pid) <- GenServer.whereis(store),
