@@ -3,6 +3,9 @@ defmodule Polianka.Tools.WorktreeGitResultTest do
   # never an empty message, both on the sync path and on the async wake path.
   use ExUnit.Case, async: false
 
+  # hub_git commit and land run git on NFS; under 8-BEAM load a land passes the 60 s ExUnit default
+  @moduletag timeout: 180_000
+
   alias Polianka.Session.Server
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}

@@ -10,6 +10,8 @@ defmodule Polianka.Tools.WorktreeDiffBaseTest do
   alias Polianka.Worktrees
 
   @moduletag :tmp_dir
+  # each diff runs git on NFS; under 8-BEAM load four diffs pass the 60 s ExUnit default
+  @moduletag timeout: 180_000
 
   setup %{tmp_dir: root} do
     repo = Path.join(root, "repo")

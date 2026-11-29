@@ -12,8 +12,8 @@ defmodule Polianka.Tools.WorktreeSweepTest do
   alias Polianka.Worktrees
 
   @moduletag :tmp_dir
-  # each test builds five trees with git on NFS; under 8-BEAM load the setup alone takes up to ~60 s
-  @moduletag timeout: 180_000
+  # each test builds five trees with git on NFS; under 8-BEAM load setup plus sweep passed 180 s once
+  @moduletag timeout: 300_000
 
   setup %{tmp_dir: tmp} do
     # tmp_dir can be a symlink (test_helper moves tmp/ off NFS); git and the sweep report the real path
