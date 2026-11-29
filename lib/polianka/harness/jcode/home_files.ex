@@ -1,7 +1,7 @@
 defmodule Polianka.Harness.Jcode.HomeFiles do
   @moduledoc """
   The files jcode keeps in a session's home (`Polianka.Harness.Home`): the short run dir its sockets live in, the
-  login and config seeding from the manager's home, and the reasoning effort pinned in `config.toml`.
+  login, config and MCP server seeding from the manager's home, and the reasoning effort pinned in `config.toml`.
   """
   alias Polianka.Fs
   alias Polianka.Persist.Raw
@@ -17,7 +17,7 @@ defmodule Polianka.Harness.Jcode.HomeFiles do
 
   @doc "Link or copy the login and config files of `from` into `to` (never overwriting what `to` has)."
   def seed_home(from, to) do
-    for n <- ["auth.json", "openai-auth.json", "config.toml"] do
+    for n <- ["auth.json", "openai-auth.json", "config.toml", "mcp.json"] do
       src = Path.join(from, n)
       dst = Path.join(to, n)
 
