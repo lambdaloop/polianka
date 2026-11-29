@@ -50,13 +50,18 @@ defmodule PoliankaWeb.SessionLive.Header do
     """
   end
 
+  @doc false
+  # a rollup that lags behind the session's own cost must not lower the chip
+  def shown_cost(roll, cost) when is_number(roll) and is_number(cost), do: max(roll, cost)
+  def shown_cost(roll, cost), do: roll || cost
+
   defp shead_assigns(assigns) do
     s = assigns.s
     status = to_string(g(s, :status) || "idle")
     online = Map.get(assigns, :online, true)
     cost = num(g(s, :cost_usd)) || num(g(s, :cost))
     roll = num(g(s, :rollup_cost))
-    shown = if roll && cost && roll > cost + 0.005, do: roll, else: roll || cost
+    shown = shown_cost(roll, cost)
     disp = PoliankaWeb.Sidebar.disp(Map.put(s, "_offline", !online))
     disp = to_string(if disp == status, do: g(s, :display_status) || disp, else: disp)
 

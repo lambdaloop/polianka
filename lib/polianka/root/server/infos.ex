@@ -112,7 +112,8 @@ defmodule Polianka.Root.Server.Infos do
   end
 
   def on_audit_deferred(sid, st) do
-    st = Map.put(st, :audit_t, nil)
-    {:noreply, if(is_map(st.o[:audit]), do: Sweeps.audit_now(st, sid, st.o[:audit], now(st)), else: st)}
+    sids = Enum.uniq([sid | Map.get(st, :audit_pending) || []])
+    st = st |> Map.put(:audit_t, nil) |> Map.put(:audit_pending, [])
+    {:noreply, if(is_map(st.o[:audit]), do: Sweeps.audit_now(st, sids, st.o[:audit], now(st)), else: st)}
   end
 end
