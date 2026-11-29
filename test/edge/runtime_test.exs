@@ -1286,6 +1286,40 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:send_message, "m1", "again"}}, 15_000
   end
 
+  test "B163: notes also reach a prompt sent without a type", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("s1", %{"name" => "calib-fix", "spawn" => nil}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    # a busy manager: notes wait for the turn to settle (or its next prompt)
+    Runtime.turn_started(rt, "m1")
+
+    assert %{"status" => "completed"} =
+             Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1", "args" => %{"outcome" => "fixed"}})
+
+    assert %{"accepted" => true} =
+             Runtime.handle(rt, %{
+               "op" => "ledger",
+               "node" => "s1",
+               "topic" => "t1",
+               "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}
+             })
+
+    assert %{"reopened" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1"})
+    # no turn is triggered by the notes
+    refute_receive {:fake, {:send_message, "m1", _}}, 100
+    assert [_, _, _] = Runtime.sessions(rt)["m1"]["notes"]
+    Runtime.handle(rt, %{"op" => "rpc", "node" => "m1", "rpc" => %{"message" => "hi"}})
+    assert_receive {:fake, {:send_message, "m1", text}}, 15_000
+    assert text =~ "✔ calib-fix complete: fixed"
+    assert text =~ "[polianka] Ledger update (binding like your ledger card):\n+ decision [L1] use v2"
+    assert text =~ "↺ calib-fix reopened"
+    assert String.ends_with?(text, "\n\nhi")
+    assert Runtime.sessions(rt)["m1"]["notes"] == []
+  end
+
   test "queued notes: idle delivery is passive, a busy manager gets them when the turn settles, capped at 40", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))

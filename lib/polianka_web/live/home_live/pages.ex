@@ -69,6 +69,7 @@ defmodule PoliankaWeb.HomeLive.Pages do
   end
 
   def format_err(:timeout), do: "still loading (the store is slow); refresh in a moment"
+  def format_err(:still_running), do: "Still working on it; check before trying again."
   def format_err(why) when is_binary(why), do: why
   def format_err(why), do: inspect(why)
 
