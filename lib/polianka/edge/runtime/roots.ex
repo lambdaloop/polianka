@@ -527,11 +527,18 @@ defmodule Polianka.Edge.Runtime.Roots do
   # the per-topic budget (5 restarts / 60 s) is spent: retry a few times, slowly, then stay down
   @doc false
   def hosts_died(st, topic, reason) do
-    n = Map.get(st.host_fails, topic, 0) + 1
+    now = System.monotonic_time(:millisecond)
+    n = recent_host_fails(Map.get(st.host_fails, topic), now) + 1
     Logger.error("edge runtime: hosts for #{topic} down (#{n}): #{inspect(reason, limit: 5)}")
     if n <= 3, do: Process.send_after(self(), {:restart_hosts, topic}, st.o[:hosts_retry_ms] || 30_000)
-    %{st | host_fails: Map.put(st.host_fails, topic, n)}
+    %{st | host_fails: Map.put(st.host_fails, topic, {n, now})}
   end
+
+  # the count restarts once the hosts have been quiet for an hour (an older state kept a bare integer)
+  @host_fail_window_ms 3_600_000
+  defp recent_host_fails({n, at}, now) when now - at < @host_fail_window_ms, do: n
+  defp recent_host_fails(n, _now) when is_integer(n), do: n
+  defp recent_host_fails(_, _now), do: 0
 
   @doc false
   defdelegate restore_watches(topic, rows, try_n \\ 1), to: Polianka.Edge.Runtime.RootsWatches
