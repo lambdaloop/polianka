@@ -16,7 +16,14 @@ defmodule Polianka.Projection.Subagents do
     cond do
       not truthy?(x) -> 0.0
       is_number(x) -> x * 1.0
-      true -> elem(Float.parse(to_string(x)), 0)
+      true -> parse_float(x)
+    end
+  end
+
+  defp parse_float(x) do
+    case Float.parse(to_string(x)) do
+      {n, _} -> n
+      :error -> 0.0
     end
   end
 

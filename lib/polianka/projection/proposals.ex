@@ -2,6 +2,7 @@ defmodule Polianka.Projection.Proposals do
   @moduledoc "Port of hub proposals.py reducers (session proposals; turn.ended wrapper clears `revising`)."
   import Polianka.Projection.Util
   alias Polianka.Projection.Db
+  alias Polianka.Projection.Reports
 
   @fields ["task_md", "model", "thinking", "mode", "role", "access", "done_when", "title", "effort", "context"]
 
@@ -67,7 +68,8 @@ defmodule Polianka.Projection.Proposals do
   defp to_int(nil), do: 0
   defp to_int(v) when is_integer(v), do: v
   defp to_int(v) when is_float(v), do: trunc(v)
-  defp to_int(v) when is_binary(v), do: String.to_integer(String.trim(v))
+  defp to_int(v) when is_binary(v), do: Reports.to_i(v)
+  defp to_int(_), do: 0
 
   def session_proposed(st, ev) do
     p = ev["payload"]

@@ -8,7 +8,15 @@ defmodule Polianka.Projection.Reports do
   def to_i(true), do: 1
   def to_i(x) when is_integer(x), do: x
   def to_i(x) when is_float(x), do: trunc(x)
-  def to_i(x) when is_binary(x), do: x |> String.trim() |> String.to_integer()
+
+  def to_i(x) when is_binary(x) do
+    case x |> String.trim() |> Integer.parse() do
+      {n, _} -> n
+      :error -> 0
+    end
+  end
+
+  def to_i(_), do: 0
 
   defp ival(v), do: if(truthy?(v), do: to_i(v), else: 0)
 
