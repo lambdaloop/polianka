@@ -259,7 +259,7 @@ defmodule Polianka.EdgeLink.Local do
   defp watchdog(parent, id, pid) do
     ms = Polianka.Config.get(:edge_cmd_timeout_ms)
 
-    spawn(fn ->
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
       mon = Process.monitor(pid)
 
       receive do
