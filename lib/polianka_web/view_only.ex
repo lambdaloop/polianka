@@ -157,11 +157,12 @@ defmodule PoliankaWeb.ViewOnly.Actions do
   """
   require PoliankaWeb.Actions
   require PoliankaWeb.Actions.Extra
+  require PoliankaWeb.Actions.PagesA
 
   @passthrough ~r/^(list_|get_|replay_actor$)|_text$/
 
   funs =
-    for mod <- [PoliankaWeb.Actions, PoliankaWeb.Actions.Extra],
+    for mod <- [PoliankaWeb.Actions, PoliankaWeb.Actions.Extra, PoliankaWeb.Actions.PagesA],
         {f, a} <- mod.__info__(:functions),
         not String.starts_with?(Atom.to_string(f), "__"),
         do: {mod, f, a}

@@ -49,5 +49,6 @@ defmodule PoliankaWeb.PagesA.Common do
   def err({:bad_arg, m}), do: m
   def err(e), do: Pages.format_err(e)
 
-  def actions, do: Polianka.Config.get(:test_pages_a_actions)
+  # a view-only viewer gets the stand-in module whose every write answers "read-only view"
+  def actions, do: PoliankaWeb.ViewOnly.actions_mod(Polianka.Config.get(:test_pages_a_actions))
 end
