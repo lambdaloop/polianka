@@ -148,7 +148,15 @@ defmodule Polianka.Edge.Runtime do
         }
 
       true ->
-        %{"accepted" => false, "error" => "runtime busy: no answer in #{call_ms()} ms, try again"}
+        # the call is still in the topic edge's mailbox and will run: answering "failed, try again" made a
+        # retry start a second relaunch or write
+        %{
+          "accepted" => true,
+          "queued" => true,
+          "session" => sid(cmd),
+          "detail" =>
+            "queued: the runtime is busy (no answer in #{call_ms()} ms), the command runs when it is free: do not repeat it"
+        }
     end
   end
 
