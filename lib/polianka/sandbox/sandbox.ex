@@ -48,7 +48,9 @@ defmodule Polianka.Sandbox do
       end,
       # a `.git` this user cannot open (e.g. a root-owned 0500 /groups/.git) is no repo:
       # binding or Landlock-adding it makes the sandbox fail to start
-      usable?: fn p -> if File.dir?(p), do: match?({:ok, _}, File.ls(p)), else: File.exists?(p) end
+      usable?: fn p -> if File.dir?(p), do: match?({:ok, _}, File.ls(p)), else: File.exists?(p) end,
+      # branch ref dirs that do not exist yet (after pack-refs or a gc) are created, not dropped
+      mkdir_p: fn p -> File.mkdir_p(p) end
     }
   end
 
@@ -151,18 +153,19 @@ defmodule Polianka.Sandbox do
   defp tree_commit_paths(gd, common, fs) do
     case GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
       prefix when is_binary(prefix) ->
-        dirs = GitDirs.branch_dirs(common, prefix)
+        ensure = Map.get(fs, :mkdir_p, fn _ -> :ok end)
 
-        [
-          gd
-          | Enum.flat_map(dirs, fn d ->
-              with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
-            end)
-        ]
+        [gd | Enum.flat_map(GitDirs.branch_dirs(common, prefix), &existing_dir(&1, fs, ensure))]
 
+      # a detached HEAD still commits objects
       _ ->
-        [gd]
+        [gd | Enum.flat_map([Path.join(common, "objects")], &existing_dir(&1, fs, fn _ -> :ok end))]
     end
+  end
+
+  defp existing_dir(d, fs, ensure) do
+    ensure.(d)
+    with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
   end
 
   defp usable_git?(dotgit, fs),

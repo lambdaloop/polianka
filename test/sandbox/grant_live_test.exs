@@ -81,6 +81,30 @@ defmodule Polianka.GrantLiveTest do
     refute Path.join(common, "refs/heads") in spec.rw
   end
 
+  test "S7: a missing branch ref dir is created, and a detached HEAD still gets the objects", %{dir: dir, repo: repo} do
+    wt = Path.join(repo, "dev/worktrees/y")
+    gd = Path.join(repo, ".git/worktrees/y")
+    common = Path.join(repo, ".git")
+    File.mkdir_p!(Path.join(wt, "lib"))
+    File.mkdir_p!(gd)
+    File.mkdir_p!(Path.join(common, "objects"))
+    File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
+    File.write!(Path.join(gd, "commondir"), "../..\n")
+    File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t2/x\n")
+    refute File.dir?(Path.join(common, "refs/heads/polianka/wt/t2"))
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
+    assert File.dir?(Path.join(common, "refs/heads/polianka/wt/t2"))
+    assert Path.join(common, "refs/heads/polianka/wt/t2") in spec.rw
+    assert Path.join(common, "logs/refs/heads/polianka/wt/t2") in spec.rw
+
+    # detached HEAD: no branch prefix, objects only
+    File.write!(Path.join(gd, "HEAD"), "0123456789012345678901234567890123456789\n")
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
+    assert gd in spec.rw
+    assert Path.join(common, "objects") in spec.rw
+    refute common in spec.rw
+  end
+
   test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{
     dir: dir,
     repo: repo
