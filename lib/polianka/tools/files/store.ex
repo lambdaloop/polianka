@@ -92,10 +92,21 @@ defmodule Polianka.Tools.Files.Store do
   # Paths an agent may hand to hub tools: its topic folder/worktree and dev/sessions/<name>,
   # checked after resolving symlinks. Returns the resolved path.
   defp allowed_roots(ctx) do
-    [ctx[:repo], ctx[:cwd], Path.join([dev_dir(ctx), "sessions", session_dir_name(ctx, ctx.session_id)])]
+    name = session_dir_name(ctx, ctx.session_id)
+
+    [ctx[:repo], ctx[:cwd], Path.join([dev_dir(ctx), "sessions", name])]
+    |> Enum.concat(main_session_dirs(ctx, name))
     |> Enum.reject(&is_nil/1)
     |> Enum.map(&Polianka.GitLock.realpath/1)
     |> Enum.uniq()
+  end
+
+  # a session working in a worktree (<main>/dev/worktrees/<tree>) still owns its folder in the main checkout
+  defp main_session_dirs(ctx, name) do
+    case ctx[:cwd] && Regex.run(~r{\A(.+)/dev/worktrees/[^/]+(?:/|\z)}, to_string(ctx[:cwd])) do
+      [_, main] -> [Path.join([main, "dev", "sessions", name])]
+      _ -> []
+    end
   end
 
   @doc false
