@@ -105,11 +105,38 @@ defmodule Polianka.Guard.Policy do
         from_access(m[:access] || m["access"], m[:layout] || m["layout"] || %{})
 
       Map.has_key?(m, :writes) ->
-        # spike shape: absolute write roots
-        %__MODULE__{data_write: Enum.map(m.writes, &(String.trim_trailing(&1, "/") <> "/**")), enabled: m[:enabled]}
+        from_writes(m)
 
       true ->
         %__MODULE__{root?: true, enabled: m[:enabled]}
+    end
+  end
+
+  # Absolute write roots. With a `:repo` (the session's checkout) the roots inside it become repo-relative `write`
+  # globs, so the protected-path and tracked-file checks apply to them; the roots outside it are data dirs. Without a
+  # repo every root is a data dir (the first shape of this map: nothing relative to a checkout is known).
+  defp from_writes(%{writes: writes} = m) do
+    repo = if is_binary(m[:repo]), do: Path.expand(m.repo)
+    {inside, outside} = if repo, do: Enum.split_with(writes, &inside_repo?(&1, repo)), else: {[], writes}
+
+    %__MODULE__{
+      write: Enum.map(inside, &rel_root(&1, repo)),
+      data_write: Enum.map(outside, &(String.trim_trailing(&1, "/") <> "/**")),
+      enabled: m[:enabled]
+    }
+    |> then(fn p ->
+      if repo,
+        do: %{p | repo: repo, home: m[:home] && Path.expand(m.home), tmp: Path.expand(m[:tmp] || "/tmp")},
+        else: p
+    end)
+  end
+
+  defp inside_repo?(w, repo), do: Polianka.Guard.Paths.inside?(Path.expand(String.trim_trailing(w, "/")), repo)
+
+  defp rel_root(w, repo) do
+    case Path.relative_to(Path.expand(String.trim_trailing(w, "/")), repo) do
+      "." -> "**"
+      rel -> rel
     end
   end
 
