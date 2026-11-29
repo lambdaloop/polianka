@@ -77,4 +77,21 @@ defmodule Polianka.LowBatchCTest do
     assert Timeline.tkey("1700000000000.5") > Timeline.tkey(1_700_000_000)
     assert Timeline.tkey(1_700_000_000.5) == 1_700_000_000.5
   end
+
+  test "the host restart count starts over after an hour of quiet" do
+    alias Polianka.Edge.Runtime.Roots
+    st = %{host_fails: %{}, o: [hosts_retry_ms: 0]}
+    st = Enum.reduce(1..4, st, fn _, st -> Roots.hosts_died(st, "t1", :boom) end)
+    assert {4, _} = st.host_fails["t1"]
+    # four failures: the fourth got no retry
+    assert_receive {:restart_hosts, "t1"}, 500
+    assert_receive {:restart_hosts, "t1"}, 500
+    assert_receive {:restart_hosts, "t1"}, 500
+    refute_receive {:restart_hosts, "t1"}, 100
+
+    old = %{st | host_fails: %{"t1" => {4, System.monotonic_time(:millisecond) - 3_700_000}}}
+    st = Roots.hosts_died(old, "t1", :boom)
+    assert {1, _} = st.host_fails["t1"]
+    assert_receive {:restart_hosts, "t1"}, 500
+  end
 end
