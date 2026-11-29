@@ -209,7 +209,11 @@ defmodule Polianka.Edge.Runtime.Launch do
     # the name is chosen from the folder's owner records and then created: two spawns asking for the same name
     # must not both see it free, so choose and create under one lock
     key = {{:build_tree, repo, s["name"] || s["id"]}, self()}
-    :global.trans(key, fn -> build_tree_locked(o, repo, s) end, [node()], :infinity)
+
+    case :global.trans(key, fn -> build_tree_locked(o, repo, s) end, [node()], 200) do
+      :aborted -> build_tree_locked(o, repo, s)
+      r -> r
+    end
   end
 
   defp build_tree_locked(o, repo, s) do
