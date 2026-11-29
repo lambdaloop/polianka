@@ -118,8 +118,9 @@ defmodule Polianka.Pi.Sync do
     end
   end
 
-  # The pi tip no longer descends from the saved leaf (the user went back in pi and branched): what was copied before stays,
-  # and the entries of the new branch since it left the old one are the delta. nil when the saved leaf is unknown.
+  # The pi tip no longer descends from the saved leaf (the user went back in pi and branched): what was copied
+  # before stays, and the entries of the new branch since it left the old one are the delta.
+  # nil when the saved leaf is unknown.
   defp diverged(_tip, _by, nil), do: nil
 
   defp diverged(tip, by, after_leaf) do

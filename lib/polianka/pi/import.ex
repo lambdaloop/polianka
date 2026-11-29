@@ -128,42 +128,36 @@ defmodule Polianka.Pi.Import do
       e -> {e, e["parentId"] && Map.get(by_id, e["parentId"])}
     end)
     |> Enum.reverse()
-    |> Enum.flat_map(fn
-      %{"type" => "message", "message" => %{"role" => r} = m} when r in ["user", "assistant", "toolResult"] ->
-        [m]
-
-      # same as the delta sync: a shell run becomes user text unless pi keeps it out of its context
-      %{"type" => "message", "message" => %{"role" => "bashExecution"} = m} ->
-        if m["excludeFromContext"],
-          do: [],
-          else: [
-            %{
-              "role" => "user",
-              "content" => [%{"type" => "text", "text" => "Ran `#{m["command"]}`\n#{m["output"] || ""}"}],
-              "timestamp" => m["timestamp"]
-            }
-          ]
-
-      %{"type" => "message", "message" => %{"role" => r, "content" => c} = m}
-      when r != "system" and (is_binary(c) or is_list(c)) ->
-        [%{"role" => "user", "content" => c, "timestamp" => m["timestamp"]}]
-
-      %{"type" => "custom_message", "content" => c} = e ->
-        [
-          %{
-            "role" => "user",
-            "content" => if(is_binary(c), do: [%{"type" => "text", "text" => c}], else: c),
-            "timestamp" => e["timestamp"]
-          }
-        ]
-
-      %{"type" => "compaction", "summary" => s} when is_binary(s) and s != "" ->
-        [%{"role" => "user", "content" => [%{"type" => "text", "text" => "<summary>\n#{s}\n</summary>"}]}]
-
-      _ ->
-        []
-    end)
+    |> Enum.flat_map(&context_entry/1)
   end
+
+  defp context_entry(%{"type" => "message", "message" => %{"role" => r} = m})
+       when r in ["user", "assistant", "toolResult"],
+       do: [m]
+
+  # same as the delta sync: a shell run becomes user text unless pi keeps it out of its context
+  defp context_entry(%{"type" => "message", "message" => %{"role" => "bashExecution"} = m}) do
+    if m["excludeFromContext"] do
+      []
+    else
+      text = "Ran `#{m["command"]}`\n#{m["output"] || ""}"
+      [%{"role" => "user", "content" => [%{"type" => "text", "text" => text}], "timestamp" => m["timestamp"]}]
+    end
+  end
+
+  defp context_entry(%{"type" => "message", "message" => %{"role" => r, "content" => c} = m})
+       when r != "system" and (is_binary(c) or is_list(c)),
+       do: [%{"role" => "user", "content" => c, "timestamp" => m["timestamp"]}]
+
+  defp context_entry(%{"type" => "custom_message", "content" => c} = e) do
+    content = if is_binary(c), do: [%{"type" => "text", "text" => c}], else: c
+    [%{"role" => "user", "content" => content, "timestamp" => e["timestamp"]}]
+  end
+
+  defp context_entry(%{"type" => "compaction", "summary" => s}) when is_binary(s) and s != "",
+    do: [%{"role" => "user", "content" => [%{"type" => "text", "text" => "<summary>\n#{s}\n</summary>"}]}]
+
+  defp context_entry(_), do: []
 
   @doc """
   pi messages (user / assistant / toolResult) → jcode StoredMessages. Thinking becomes a history-only reasoning trace; a

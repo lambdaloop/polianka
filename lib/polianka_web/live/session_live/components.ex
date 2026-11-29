@@ -576,7 +576,8 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   # the row status can lag (swarm waits): a Session.Server on this edge says what the turn is doing now
-  # one render asks twice (buttons and status line) and a busy session server answers late: remember the answer for a moment
+  # one render asks twice (buttons and status line) and a busy session server answers late:
+  # remember the answer for a moment
   @live_status_ttl_ms 250
 
   @doc false

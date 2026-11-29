@@ -229,21 +229,22 @@ defmodule Polianka.Jobs do
         hid = "swarm:#{sid}"
         ms = Transcript.parent_messages(Transcript.messages(st.home, sid), name: r["name"] || sid)
 
-        sent =
-          Enum.reduce(ms, st.msg_sent, fn m, sent ->
-            key = {hid, m["entry_id"]}
-
-            if MapSet.member?(sent, key) do
-              sent
-            else
-              st.emit.("subagent.message", st.node, Map.merge(m, %{"node" => st.node, "subagent" => hid}), nil)
-              MapSet.put(sent, key)
-            end
-          end)
+        sent = Enum.reduce(ms, st.msg_sent, &emit_message(st, hid, &1, &2))
 
         %{st | msg_sent: sent, msg_seen: Map.put(st.msg_seen, sid, mt)}
       end
     end)
+  end
+
+  defp emit_message(st, hid, m, sent) do
+    key = {hid, m["entry_id"]}
+
+    if MapSet.member?(sent, key) do
+      sent
+    else
+      st.emit.("subagent.message", st.node, Map.merge(m, %{"node" => st.node, "subagent" => hid}), nil)
+      MapSet.put(sent, key)
+    end
   end
 
   defp do_pull(st, hid, opts) do
