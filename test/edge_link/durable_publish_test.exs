@@ -166,4 +166,10 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     assert Enum.map(EdgeStore.page(db, 0, 10), & &1["ev"]["id"]) == ["poison", "after"]
     EdgeStore.close(db)
   end
+
+  test "B088: only a waiter whose own event is still unstored is told the store failed" do
+    st = %{unstored: [{"s", "t", %{"id" => "bad"}, false}, {"s", "t", %{"type" => "no id"}, false}]}
+    assert Polianka.EdgeLink.Client.Outbox.held?(st, "bad")
+    refute Polianka.EdgeLink.Client.Outbox.held?(st, "good")
+  end
 end
