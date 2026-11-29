@@ -198,8 +198,8 @@ defmodule PoliankaWeb.Read.Nodes do
       items =
         posts
         |> Enum.filter(&(&1["topic"] == tid))
-        |> Enum.filter(&(before == nil or (&1["created_at"] || "") < before))
-        |> Enum.sort_by(&{&1["created_at"] || "", &1["event_rowid"] || 0}, :desc)
+        |> Enum.filter(&before_cursor?(&1, before))
+        |> Enum.sort_by(&post_key/1, :desc)
 
       page =
         items
@@ -213,8 +213,31 @@ defmodule PoliankaWeb.Read.Nodes do
           |> Map.put("claim", r && r["claim"])
         end)
 
-      cursor = if length(items) > limit, do: List.last(page)["created_at"], else: nil
+      cursor = if length(items) > limit, do: cursor_of(List.last(page)), else: nil
       {:ok, %{items: page, cursor: cursor}}
+    end
+  end
+
+  defp post_key(p), do: {p["created_at"] || "", p["event_rowid"] || 0}
+
+  # the cursor is "<created_at>#<rowid>" so posts sharing the boundary's created_at are neither
+  # repeated nor skipped; a bare created_at (older callers) still means "strictly older"
+  @doc false
+  def cursor_of(p), do: "#{elem(post_key(p), 0)}##{elem(post_key(p), 1)}"
+
+  @doc false
+  def before_cursor?(_p, nil), do: true
+
+  def before_cursor?(p, before) do
+    case String.split(before, "#", parts: 2) do
+      [at, rowid] ->
+        case Integer.parse(rowid) do
+          {n, ""} -> post_key(p) < {at, n}
+          _ -> (p["created_at"] || "") < at
+        end
+
+      [at] ->
+        (p["created_at"] || "") < at
     end
   end
 
