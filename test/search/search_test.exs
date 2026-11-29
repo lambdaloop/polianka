@@ -82,6 +82,23 @@ defmodule Polianka.SearchTest do
     assert [] = Indexer.event(%{"type" => "post.created", "payload" => "garbage"}) |> then(fn _ -> [] end)
   end
 
+  test "B203: a document that cannot be indexed is skipped, not raised" do
+    doc = %{
+      id: "post:x",
+      kind: "post",
+      topic: nil,
+      node: nil,
+      author: nil,
+      ts: %{"bad" => 1},
+      title: "t",
+      body: "b",
+      status: nil
+    }
+
+    log = ExUnit.CaptureLog.capture_log(fn -> assert :ok = Search.safe_op(nil, {:put, doc}) end)
+    assert log =~ "skipped one document"
+  end
+
   test "query parsing" do
     p = Query.parse(~s(kind:result,post by:me "exact phrase" -bad foo*))
     assert p.kinds == ["result", "post"]
