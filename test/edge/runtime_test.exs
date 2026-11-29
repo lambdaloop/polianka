@@ -1391,6 +1391,39 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.sessions(rt)["m1"]["notes"] == []
   end
 
+  test "B185: a host wake that reaches the edge after its caller's deadline is not applied", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    Runtime.turn_started(rt, "m1")
+    late = System.monotonic_time(:millisecond) - 1
+    assert :pending_resume = Router.call(rt, {:sid, "m1"}, {:host_wake, "m1", "too late", late})
+    refute_receive {:fake, {:send_message, "m1", _}}, 300
+    soon = System.monotonic_time(:millisecond) + 60_000
+    assert :delivered = Router.call(rt, {:sid, "m1"}, {:host_wake, "m1", "in time", soon})
+    assert_receive {:fake, {:send_message, "m1", text}}, 15_000
+    assert text =~ "in time"
+  end
+
+  test "B185: the default cwd of a watch is not the home folder when the edge is busy" do
+    me = self()
+
+    {:ok, busy} =
+      Task.start_link(fn ->
+        {:ok, _} = Registry.register(Polianka.Registry, {:edge_rt_sid, "b185"}, nil)
+        send(me, :registered)
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive :registered
+    assert_raise ArgumentError, ~r/busy/, fn -> Polianka.Edge.Runtime.HostDeps.cwd_of("b185") end
+    send(busy, :stop)
+  end
+
   test "reopen_session restarts a completed session and delivers the text (R40)", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
