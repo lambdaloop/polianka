@@ -117,13 +117,32 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   end
 
   @doc "A watch wake for `owner`: `:delivered` when live, else `:pending_resume` (held until `owner_resumed`)."
-  def wake(owner, text, _details, _mode), do: call(owner, {:host_wake, owner, text}, :pending_resume)
+  def wake(owner, text, _details, _mode) do
+    # a call that times out against a busy edge is taken as pending by the caller, so the edge must not apply it
+    # later too (the wake would go out again when the owner resumes): the message carries its deadline
+    deadline = System.monotonic_time(:millisecond) + @call_ms
+    call(owner, {:host_wake, owner, text, deadline}, :pending_resume)
+  end
 
   def resolve_owner(owner), do: call(owner, {:host_owner, owner}, {owner, nil})
 
   def owner_name(owner), do: (who(owner) || %{})[:name] || owner
 
-  def cwd_of(owner), do: call(owner, {:host_cwd, owner}, nil) || System.user_home!()
+  # a busy edge is not an unknown session: the watch is refused to be registered again, not given $HOME as its cwd
+  def cwd_of(owner) do
+    case rt(owner) do
+      nil ->
+        System.user_home!()
+
+      pid ->
+        try do
+          GenServer.call(pid, {:host_cwd, owner}, @call_ms) || System.user_home!()
+        catch
+          :exit, _ ->
+            raise ArgumentError, "busy: the session's runtime did not answer in time; register the watch again"
+        end
+    end
+  end
 
   @doc """
   What watch checks and log reads of session `owner` may touch: `{:ok, %{sandbox: input | nil, roots: [path]}}`

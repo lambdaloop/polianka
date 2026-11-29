@@ -88,6 +88,13 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   defp do_call_2(msg, f, st), do: do_call_2_2(msg, f, st)
 
+  defp do_call_2_2({:host_wake, owner, text, deadline}, f, st) do
+    # the caller gave up at its deadline and holds the wake as pending: applying it now would send it twice
+    if System.monotonic_time(:millisecond) > deadline,
+      do: {:reply, :pending_resume, st},
+      else: do_call_2_2({:host_wake, owner, text}, f, st)
+  end
+
   defp do_call_2_2({:host_wake, owner, text}, _f, st) do
     if Roots.live?(st, owner) and Sessions.held?(st, owner),
       do: {:reply, :delivered, Sessions.hold_input(st, owner, text, true)},
