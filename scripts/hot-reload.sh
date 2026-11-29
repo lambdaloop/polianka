@@ -99,7 +99,8 @@ PE_SHA=$(pe_resolve_commit "$ref") || { log "refused: ${ref:-the main branch tip
 pe_detach_at "$PE_SHA" || { log "refused: could not check out $PE_SHA, nothing built or loaded"; exit 5; }
 trap 'pe_reattach_main "$PE_SHA"' EXIT
 MARK="$(dirname "$PE_LOCK")/.hot-reload-last-ok"
-if [ $check = 0 ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
+# Only a request for the main tip can be covered: a run that built the tip later says nothing about an explicit older commit.
+if [ $check = 0 ] && [ -z "$ref" ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
   log "covered by a run that started after this request: nothing to do"; exit 0
 fi
 START_NS=$(date +%s%N)
