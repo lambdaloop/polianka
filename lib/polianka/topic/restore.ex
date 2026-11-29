@@ -10,6 +10,7 @@ defmodule Polianka.Topic.Restore do
   alias Polianka.Topic.{Effects, Ingest, Tables, TableSync, Write}
 
   @checkpoint_every 200
+  @checkpoint_retry 50
 
   # vsn 3 -> 4: the projection's tables moved from the process heap (maps in `st.proj`) into the topic's ETS table
   # (`Tables`), and the per-topic rows cache (a pdict ETS registered under {:topic_ets, topic}) is gone.
@@ -274,8 +275,14 @@ defmodule Polianka.Topic.Restore do
       deleted: st.deleted
     }
 
-    safe(fn -> st.store.checkpoint_put(st.store_name, ckpt_key(st.topic), st.seq, term) end)
-    %{st | since_ckpt: 0}
+    case safe(fn -> st.store.checkpoint_put(st.store_name, ckpt_key(st.topic), st.seq, term) end) do
+      {:error, _} ->
+        # the write failed: do not claim a checkpoint, try again after a short run of events
+        %{st | since_ckpt: max(@checkpoint_every - @checkpoint_retry, 0)}
+
+      _ ->
+        %{st | since_ckpt: 0}
+    end
   end
 
   def follow(st) do
