@@ -40,6 +40,24 @@ defmodule Polianka.Tools.Hub.CrossTopicTest do
     assert {:ok, ^before} = Topic.info(@ta)
   end
 
+  test "B117: ledger_supersede refuses an entry of another topic instead of recording a no-op" do
+    text = "The nightly export must finish before the report job starts every day."
+    r = call(7, @ta, "ledger_append", %{"type" => "fact", "text" => text}, @ra)
+    assert r["ok"], inspect(r)
+    id = r["details"]["id"]
+    r2 = call(8, @tb, "ledger_supersede", %{"id" => id, "entry" => %{"text" => "x"}, "reason" => "r"}, @rb)
+    refute r2["ok"]
+    assert inspect(r2) =~ "another topic"
+
+    assert call(
+             9,
+             @ta,
+             "ledger_supersede",
+             %{"id" => id, "entry" => %{"text" => "The export runs at night."}, "reason" => "r"},
+             @ra
+           )["ok"]
+  end
+
   test "hub_send reaches a session of another topic through the index" do
     assert call(3, @tb, "hub_spawn", %{"task" => "x", "name" => "kid"}, @rb)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
