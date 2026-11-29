@@ -40,23 +40,36 @@ defmodule Polianka.EdgeLink.Client.Outbox do
   # A constraint failure is deterministic (the same row fails again on every retry): write the
   # rows one by one and drop the rows that can never be stored, so they cannot block the rest.
   defp drain_each(st, rows) do
-    {ok, held} =
-      Enum.reduce(rows, {[], []}, fn {sid, _t, ev, _d} = row, {ok, held} ->
-        case EdgeStore.put_many(st.db, [row]) do
-          [seq] ->
-            {[seq | ok], held}
+    {ok, held} = write_each(rows, &EdgeStore.put_many(st.db, [&1]))
+    stored(st, ok, held)
+  end
 
-          {:error, e} ->
-            if constraint?(e) do
-              Logger.error("edge.db dropped unstorable event #{sid}/#{ev["type"]} #{ev["id"]}: #{inspect(e)}")
-              {ok, held}
-            else
-              {ok, [row | held]}
-            end
-        end
+  @doc false
+  # Writes `rows` one by one through `put` (row -> [seq] | {:error, e}). Returns {seqs, held}. A
+  # row that can never be stored is dropped; a row held on a transient error keeps every later
+  # row waiting behind it, so events are never stored out of order.
+  def write_each(rows, put) do
+    {ok, held} =
+      Enum.reduce(rows, {[], []}, fn
+        row, {ok, [_ | _] = held} ->
+          {ok, [row | held]}
+
+        {sid, _t, ev, _d} = row, {ok, held} ->
+          case put.(row) do
+            [seq] ->
+              {[seq | ok], held}
+
+            {:error, e} ->
+              if constraint?(e) do
+                Logger.error("edge.db dropped unstorable event #{sid}/#{ev["type"]} #{ev["id"]}: #{inspect(e)}")
+                {ok, held}
+              else
+                {ok, [row | held]}
+              end
+          end
       end)
 
-    stored(st, Enum.reverse(ok), Enum.reverse(held))
+    {Enum.reverse(ok), Enum.reverse(held)}
   end
 
   defp constraint?(e), do: is_binary(e) and String.contains?(e, "constraint failed")

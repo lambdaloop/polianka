@@ -151,4 +151,15 @@ defmodule Polianka.Jobs.TranscriptTest do
 
     assert {:error, "node and subagent required"} = EdgeCmds.handle("subagent_pull", %{"args" => %{}}, ctx)
   end
+
+  test "B158: message tracking of a swarm member that left the job table is forgotten" do
+    st = %{
+      msg_seen: %{"a" => 1, "b" => 2},
+      msg_sent: MapSet.new([{"swarm:a", "m1"}, {"swarm:b", "m1"}, {"swarm:b", "m2"}])
+    }
+
+    out = Jobs.forget_gone(st, [%{"id" => "a"}])
+    assert out.msg_seen == %{"a" => 1}
+    assert MapSet.to_list(out.msg_sent) == [{"swarm:a", "m1"}]
+  end
 end
