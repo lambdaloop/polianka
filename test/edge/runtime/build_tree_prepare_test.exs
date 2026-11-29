@@ -62,4 +62,23 @@ defmodule Polianka.Edge.Runtime.BuildTreePrepareTest do
     assert {:ok, _p} =
              Launch.build_tree([worktree: worktree_fn(ctx.repo), prepare_tree: boom], ctx.repo, s)
   end
+
+  test "B235: two spawns asking for the same tree name get different trees", ctx do
+    slow = fn repo, dest, branch ->
+      Process.sleep(150)
+      worktree_fn(repo).(repo, dest, branch)
+    end
+
+    mk = fn id ->
+      s = %{"id" => id, "name" => "same", "topic" => "t_prep", "role" => "build"}
+      Task.async(fn -> Launch.build_tree([worktree: slow, prepare_tree: fn _, _, _, _ -> :ok end], ctx.repo, s) end)
+    end
+
+    a = mk.("sa")
+    b = mk.("sb")
+    assert {:ok, pa} = Task.await(a, 30_000)
+    assert {:ok, pb} = Task.await(b, 30_000)
+    assert pa != pb
+    assert Polianka.Worktrees.Git.owner(pa) != Polianka.Worktrees.Git.owner(pb)
+  end
 end

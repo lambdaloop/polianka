@@ -206,6 +206,13 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   @doc false
   def build_tree(o, repo, s) do
+    # the name is chosen from the folder's owner records and then created: two spawns asking for the same name
+    # must not both see it free, so choose and create under one lock
+    key = {{:build_tree, repo, s["name"] || s["id"]}, self()}
+    :global.trans(key, fn -> build_tree_locked(o, repo, s) end, [node()], :infinity)
+  end
+
+  defp build_tree_locked(o, repo, s) do
     dir = Path.join(repo, "dev/worktrees")
     name = tree_name(dir, s)
     dest = Path.join(dir, name)
