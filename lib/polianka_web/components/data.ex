@@ -26,7 +26,24 @@ defmodule PoliankaWeb.Components.Data do
 
   defp mod_for(_), do: read_mod()
 
-  def act(fun, args), do: bounded(actions_mod(), fun, args)
+  # A write is never killed midway: past the cap the caller stops waiting (`{:error, :still_running}`)
+  # and the action runs on in a task that outlives the page process.
+  def act(fun, args, timeout \\ @timeout) do
+    mod = actions_mod()
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> safe_apply(mod, fun, args) end)
+
+    case Task.yield(task, timeout) do
+      {:ok, res} ->
+        res
+
+      {:exit, r} ->
+        {:error, {:exit, r}}
+
+      nil ->
+        Task.ignore(task)
+        {:error, :still_running}
+    end
+  end
 
   defp bounded(mod, fun, args) do
     task = Task.async(fn -> safe_apply(mod, fun, args) end)
