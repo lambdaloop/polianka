@@ -241,12 +241,21 @@ defmodule Polianka.Tools.Hub.SessionReports do
          true <- is_binary(scratch) and not String.starts_with?(scratch, "/"),
          {:ok, dir} <- Polianka.PathSafe.normalize(scratch, folder),
          {:ok, base} <- Polianka.PathSafe.normalize(folder),
-         true <- dir != base do
-      Path.join(dir, "report.json")
+         true <- dir != base,
+         {:ok, real} <- Polianka.PathSafe.realpath_loose(dir),
+         {:ok, real_base} <- Polianka.PathSafe.realpath(folder),
+         true <- real != real_base and Polianka.PathSafe.under?(real, real_base),
+         file = Path.join(real, "report.json"),
+         true <- not symlink?(file) do
+      file
     else
       _ -> nil
     end
   end
+
+  # the scratch folder is the session's own: a symlink in it (or on the way) must not lead the hub's read and
+  # write of report.json outside the topic folder
+  defp symlink?(path), do: match?({:ok, _}, File.read_link(path))
 
   # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
   defp read_hand_report(path) do
