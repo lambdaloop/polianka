@@ -526,7 +526,7 @@ defmodule Polianka.Edge.Runtime.Launch do
         end
 
       ([troot, repo] ++ roots)
-      |> Enum.filter(&(is_binary(&1) and File.dir?(Path.join(&1, ".git"))))
+      |> Enum.filter(&(is_binary(&1) and File.exists?(Path.join(&1, ".git"))))
       |> Enum.map(&Polianka.Tools.Worktree.wt_dir/1)
       |> Enum.uniq()
     end
