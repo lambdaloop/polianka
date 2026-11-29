@@ -19,7 +19,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
   end
 
   # the notes that rode along are cleared before this runs: when the send fails they are queued again
-  defp wake_send(st, m, root, owner, msg, text, notes) do
+  defp wake_send(st, {m, root, owner}, msg, text, notes) do
     if is_pid(root), do: Answers.catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
     res = Answers.catch_exit(fn -> m.send_message(owner, msg) end)
     if notes != [], do: Notes.requeue_unless_sent(st, owner, notes, res)
@@ -35,7 +35,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       # queued notes ride along with the wake (TS: handed over at the earliest moment)
       {msg, st, notes} = wake_message(st, s, owner, text)
-      run(st, fn -> wake_send(st, m, root, owner, msg, text, notes) end)
+      run(st, fn -> wake_send(st, {m, root, owner}, msg, text, notes) end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}
