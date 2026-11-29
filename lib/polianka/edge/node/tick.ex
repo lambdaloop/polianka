@@ -69,8 +69,13 @@ defmodule Polianka.Edge.Node.Tick do
   end
 
   # node-wide probes on a state that carries only the probe bookkeeping (kept between ticks)
+  # the base state is rebuilt every tick (autonomy and options change at runtime, a state cached at the first tick
+  # went stale); only the probe bookkeeping is carried over
   defp tick(ctx, inst) do
-    st = ctx.st || Env.base_st(inst)
+    st = carry(Env.base_st(inst), ctx.st)
     st |> Stale.builds_watch() |> Restarts.ghost_sweep()
   end
+
+  defp carry(fresh, nil), do: fresh
+  defp carry(fresh, old), do: %{fresh | builds_probing: old.builds_probing, ghost_swept: old.ghost_swept}
 end
