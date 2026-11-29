@@ -100,7 +100,8 @@ defmodule Polianka.Root.Server.Infos do
     old = Map.get(st, :ledger) || []
     ledger = EventFold.ledger_from_events(old, evs)
     st2 = %{st | obl: obl} |> Map.put(:ledger, ledger) |> EventFold.notify_overrides(old, evs)
-    {:noreply, if(obl == st.obl and ledger == old, do: st, else: save(st2))}
+    # notify_overrides may have started delivery tasks: keep its state even when nothing needs saving
+    {:noreply, if(obl == st.obl and ledger == old, do: st2, else: save(st2))}
   end
 
   def on_task_timeout(ref, st) do
