@@ -1,7 +1,8 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Land check for polianka-elixir worktrees: lint gates, then the full partitioned suite (includes test/upgrade).
 # Usage: scripts/land_check.sh [partitions]   (run from the worktree, MIX_ENV=test)
-set -euo pipefail
+# POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
+set -eu
 cd "$(dirname "$0")/.."
 export MIX_ENV=test
 
