@@ -373,4 +373,27 @@ defmodule Polianka.JobsTest do
     refute Sources.bg_pid_alive(MapSet.new()).(4_000_000)
     assert Sources.bg_pid_alive(MapSet.new()).(String.to_integer(System.pid()))
   end
+
+  @tag :tmp_dir
+  test "B218: members of an older swarm snapshot are still listed", %{tmp_dir: d} do
+    dir = Path.join([d, "home", "state", "swarm"])
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, "old.json"),
+      JSON.encode!(%{
+        updated_at_unix_ms: 1,
+        members: [%{session_id: "a1", status: "running"}, %{session_id: "shared", status: "running"}]
+      })
+    )
+
+    File.write!(
+      Path.join(dir, "new.json"),
+      JSON.encode!(%{updated_at_unix_ms: 2, members: [%{session_id: "shared", status: "completed"}]})
+    )
+
+    ms = Sources.swarm_members(Path.join(d, "home"), %{})
+    assert Enum.sort(Enum.map(ms, & &1["session_id"])) == ["a1", "shared"]
+    assert Enum.find(ms, &(&1["session_id"] == "shared"))["status"] == "completed"
+  end
 end
