@@ -111,7 +111,39 @@ defmodule Polianka.Pi.Sync do
   def branch_since(file, after_leaf) do
     es = for %{"id" => id} = e <- Import.read_entries(file), id != nil, do: e
     by_id = Map.new(es, &{&1["id"], &1})
-    walk(List.last(es), by_id, after_leaf, [])
+
+    case walk(List.last(es), by_id, after_leaf, []) do
+      nil -> diverged(List.last(es), by_id, after_leaf)
+      entries -> entries
+    end
+  end
+
+  # The pi tip no longer descends from the saved leaf (the user went back in pi and branched): what was copied before stays,
+  # and the entries of the new branch since it left the old one are the delta. nil when the saved leaf is unknown.
+  defp diverged(_tip, _by, nil), do: nil
+
+  defp diverged(tip, by, after_leaf) do
+    if Map.has_key?(by, after_leaf) do
+      old = ancestry(Map.get(by, after_leaf), by, MapSet.new())
+      new_since(tip, by, old, [])
+    end
+  end
+
+  defp ancestry(nil, _by, acc), do: acc
+
+  defp ancestry(%{"id" => id} = e, by, acc),
+    do: ancestry(e["parentId"] && Map.get(by, e["parentId"]), by, MapSet.put(acc, id))
+
+  defp new_since(nil, _by, _old, _acc), do: nil
+
+  defp new_since(%{"id" => id} = e, by, old, acc) do
+    cond do
+      MapSet.member?(old, id) -> acc
+      e["parentId"] == nil -> [e | acc]
+      # a dangling parent: the branch is not connected to anything we know, so it is not copied
+      Map.has_key?(by, e["parentId"]) -> new_since(Map.get(by, e["parentId"]), by, old, [e | acc])
+      true -> nil
+    end
   end
 
   defp walk(nil, _by, nil, acc), do: acc

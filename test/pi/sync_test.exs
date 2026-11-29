@@ -198,4 +198,29 @@ defmodule Polianka.Pi.SyncTest do
   test "G59: strip_refs" do
     assert Sync.strip_refs("a [context-ref: m1] b\n[context-ref: m00002]") == "a b"
   end
+
+  @tag :tmp_dir
+  test "B101: a pi tip that left the saved leaf's branch still delivers the new branch", %{tmp_dir: tmp} do
+    f = Path.join(tmp, "b.jsonl")
+
+    msg = fn id, parent, text ->
+      %{"type" => "message", "id" => id, "parentId" => parent, "message" => %{"role" => "user", "content" => text}}
+    end
+
+    write_pi(f, [%{"type" => "session", "id" => "s"}, msg.("a", nil, "a"), msg.("b", "a", "b"), msg.("c", "b", "c")])
+    assert for(e <- Sync.branch_since(f, "b"), do: e["id"]) == ["c"]
+
+    # the user went back to "a" in pi and wrote "d", "e" on a new branch: the saved leaf is "c"
+    write_pi(f, [
+      %{"type" => "session", "id" => "s"},
+      msg.("a", nil, "a"),
+      msg.("b", "a", "b"),
+      msg.("c", "b", "c"),
+      msg.("d", "a", "d"),
+      msg.("e", "d", "e")
+    ])
+
+    assert for(e <- Sync.branch_since(f, "c"), do: e["id"]) == ["d", "e"]
+    assert Sync.branch_since(f, "unknown") == nil
+  end
 end
