@@ -309,7 +309,7 @@ defmodule Polianka.Commands.Queue do
   end
 
   defp launch(st, i) do
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(i.send.(), i.frame) end)
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(run_send(i.send), i.frame) end)
     # an item may bound one attempt (`attempt_ms`): a hung send is killed and counts as a transient `send_timeout`
     if ms = Map.get(i, :attempt_ms), do: Process.send_after(self(), {:attempt_timeout, task.ref, task.pid}, ms)
 
@@ -324,6 +324,10 @@ defmodule Polianka.Commands.Queue do
           )
     }
   end
+
+  # a send is a fun, or {m, f, a}: a fun held by a long-lived queue breaks (badfun) once its module was reloaded twice
+  defp run_send(f) when is_function(f, 0), do: f.()
+  defp run_send({m, f, a}), do: apply(m, f, a)
 
   defp arm(%{timer: nil} = st, [_ | _] = wait, t) do
     ms = wait |> Enum.map(& &1.next_at) |> Enum.min() |> Kernel.-(t) |> max(1)

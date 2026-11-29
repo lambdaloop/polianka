@@ -40,6 +40,17 @@ defmodule Polianka.Root.DevRepoTest do
     GenServer.stop(pid)
   end
 
+  # a test callback as {m, f, a}: the result is appended to args
+  def report(pid, res), do: send(pid, {:c, res})
+
+  test "B073: the commit callback may be {m, f, a}, which survives a reload of the caller's module", %{repo: repo} do
+    DevRepo.init_repo(repo)
+    File.write!(Path.join(repo, "dev/a.md"), "a")
+    pid = DevRepo.touch(repo, "auto", "n1", {__MODULE__, :report, [self()]}, debounce_ms: 50)
+    assert_receive {:c, %{"nodes" => ["n1"], "sha" => _}}, 5_000
+    GenServer.stop(pid)
+  end
+
   test "a commit that fails on git is retried, not dropped", %{repo: repo} do
     me = self()
     DevRepo.init_repo(repo)
