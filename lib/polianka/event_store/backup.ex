@@ -139,8 +139,12 @@ defmodule Polianka.EventStore.Backup do
       with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
         r = Enum.reduce_while(stmts, :ok, fn {q, p}, :ok -> step_ok(run(st.db, q, p)) end)
 
+        # compaction may delete rows the copy already holds: the copy then has more events than main,
+        # never fewer, and that is the count the verification must find in the file
         with :ok <- r,
-             {:ok, n} <- Sql.one(st.db, "SELECT count(*) FROM main.events"),
+             {:ok, main_n} <- Sql.one(st.db, "SELECT count(*) FROM main.events"),
+             {:ok, n} <- Sql.one(st.db, "SELECT count(*) FROM bk.events"),
+             :ok <- copy_complete(n, main_n),
              :ok <- Sqlite3.execute(st.db, "COMMIT") do
           {:ok, n}
         else
@@ -279,6 +283,10 @@ defmodule Polianka.EventStore.Backup do
     if b.from, do: GenServer.reply(b.from, {:ok, info})
     %{st | backup: nil, backups: %{st.backups | retry: 0}}
   end
+
+  @doc false
+  def copy_complete(n, main_n) when n >= main_n, do: :ok
+  def copy_complete(n, main_n), do: {:error, {:copy_incomplete, n, main_n}}
 
   defp fail(st, b, e) do
     Logger.error("event store backup failed: #{inspect(e)}")
