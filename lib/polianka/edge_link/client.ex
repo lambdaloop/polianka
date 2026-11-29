@@ -56,6 +56,8 @@ defmodule Polianka.EdgeLink.Client do
   ]
   @vsn 2
   @page_bytes 4 * 1_048_576
+  # base64 inflates by 4/3 and the socket takes frames up to 16 MiB: 11 MiB of bytes fits
+  @max_blob_frame 11 * 1_048_576
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -420,7 +422,7 @@ defmodule Polianka.EdgeLink.Client do
             "token" => st.o.token,
             "edge" => st.o.edge,
             # same-machine blob handoff: core reads blob files from this dir (Polianka.Locality)
-            "host_id" => Polianka.Locality.host_id(),
+            "host_id" => st.o[:host_id] || Polianka.Locality.host_id(),
             "blob_dir" => Path.expand(blob_dir(st))
           })
 
@@ -614,8 +616,14 @@ defmodule Polianka.EdgeLink.Client do
 
   defp blob_get(ref, sha, st) do
     case EdgeStore.blob_get(blob_dir(st), sha) do
-      {:ok, bytes} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "data" => Base.encode64(bytes)})
-      {:error, e} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "error" => inspect(e)})
+      {:ok, bytes} when byte_size(bytes) > @max_blob_frame ->
+        tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "error" => "blob too large for the edge link"})
+
+      {:ok, bytes} ->
+        tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "data" => Base.encode64(bytes)})
+
+      {:error, e} ->
+        tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "error" => inspect(e)})
     end
   end
 
