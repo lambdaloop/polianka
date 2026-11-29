@@ -107,8 +107,7 @@ defmodule Polianka.Session.Server.Lifecycle do
 
     case result do
       {:ok, sock, info, how, delivered} ->
-        :ok = H.adopt(d.conn, sock, info, self())
-        Connect.connected(d, info, how, delivered)
+        adopt_connected(d, sock, info, how, delivered)
 
       {:error, {:daemon, why}} ->
         daemon_failed(d, why)
@@ -130,6 +129,27 @@ defmodule Polianka.Session.Server.Lifecycle do
       {:error, why} ->
         Retry.connect_errored(d, {:connect_failed, why})
     end
+  end
+
+  # the adopt call can time out or find the conn gone: that is a failed connect (retried), not a crash
+  defp adopt_connected(d, sock, info, how, delivered) do
+    case adopt(d, sock, info) do
+      :ok ->
+        Connect.connected(d, info, how, delivered)
+
+      {:error, reason} ->
+        Logger.warning("session #{d.id}: adopting the connection failed: #{inspect(reason)}")
+        Retry.connect_errored(d, {:connect_failed, {:adopt, reason}})
+    end
+  end
+
+  defp adopt(d, sock, info) do
+    case H.adopt(d.conn, sock, info, self()) do
+      :ok -> :ok
+      other -> {:error, other}
+    end
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
   end
 
   defp daemon_failed(d, why) do
