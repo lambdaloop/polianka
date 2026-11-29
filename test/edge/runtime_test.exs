@@ -3742,6 +3742,38 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:respec_build, "slow1"}, 1_000
   end
 
+  test "B168: a respec check that never reports back is given up on after its deadline", c do
+    me = self()
+    {:ok, n} = Agent.start_link(fn -> 0 end)
+
+    build = fn s ->
+      k = Agent.get_and_update(n, &{&1 + 1, &1 + 1})
+      send(me, {:respec_build, s["id"], k})
+      # the first check hangs for good, as a task stuck on a dead NFS mount would
+      if k == 1, do: Process.sleep(:infinity)
+      nil
+    end
+
+    {_, rt} =
+      start(c,
+        restart_poll_ms: 10,
+        root_watch_ms: 0,
+        respec_opts: build,
+        respec_every_ms: 1,
+        respec_deadline_ms: 300,
+        reap: fn run -> send(me, {:reap, run}) end
+      )
+
+    Runtime.handle(rt, spawn_cmd("hung1"))
+    assert_receive {:start, _}, 15_000
+    wait_status(rt, "hung1", "live")
+    Runtime.tick(rt)
+    assert_receive {:respec_build, "hung1", 1}, 15_000
+    Process.sleep(450)
+    Runtime.tick(rt)
+    assert_receive {:respec_build, "hung1", 2}, 15_000
+  end
+
   test "access-v2-fix: a stale-sandbox relaunch never kills busy sessions; 5 busy sessions keep running until idle",
        c do
     me = self()

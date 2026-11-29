@@ -240,7 +240,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     cands = respec_candidates(st)
 
     ref = make_ref()
-    st = if cands != [] and st.respec.busy == nil, do: put_in(st.respec.busy, ref), else: st
+    st = if cands != [] and respec_free?(st), do: claim_respec(st, ref), else: st
 
     if cands != [] and st.respec.busy == ref do
       Runtime.run(st, fn ->
@@ -253,6 +253,19 @@ defmodule Polianka.Edge.Runtime.Restarts do
     end
 
     st
+  end
+
+  # a check whose task was killed (hung NFS read, crash) never sends :respec_done: after a deadline its claim
+  # is void, or respec would stay busy for good. busy_at is absent in a state made before this field existed.
+  defp respec_free?(%{respec: %{busy: nil}}), do: true
+
+  defp respec_free?(%{respec: r} = st) do
+    now = System.monotonic_time(:millisecond)
+    now - Map.get(r, :busy_at, now) > (st.o[:respec_deadline_ms] || 900_000)
+  end
+
+  defp claim_respec(st, ref) do
+    put_in(st.respec, Map.merge(st.respec, %{busy: ref, busy_at: System.monotonic_time(:millisecond)}))
   end
 
   # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
