@@ -14,6 +14,11 @@ defmodule Polianka.Tools.Files.SpecAnswer do
   the caller delivers `deliver`, appends `agreement` to the ledger, restarts `restart.sessions`.
   """
   def on_spec_answered(ctx, ask, ans) do
+    # read-modify-write of build.json: hold the same lock Store.put takes (re-entrant for this process)
+    Store.locked(Store.build_file(ctx), fn -> answered_locked(ctx, ask, ans) end)
+  end
+
+  defp answered_locked(ctx, ask, ans) do
     rel = to_string(get_in(ask, ["gate", "spec_path"]) || "")
     g = Store.must_gate(ctx, rel)
     opt = to_string(ans["option"] || "")

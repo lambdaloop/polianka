@@ -583,7 +583,9 @@ defmodule Polianka.Tools.Files.SpecOps do
     }
   end
 
-  def set_ask(ctx, p, ask_id) do
+  def set_ask(ctx, p, ask_id), do: Store.locked(Store.build_file(ctx), fn -> set_ask_locked(ctx, p, ask_id) end)
+
+  defp set_ask_locked(ctx, p, ask_id) do
     g = Store.must_gate(ctx, p)
 
     cond do
