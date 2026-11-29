@@ -82,4 +82,32 @@ defmodule Polianka.Edge.Runtime.BuildTreePrepareTest do
     assert pa != pb
     assert Git.owner(pa) != Git.owner(pb)
   end
+
+  test "B235: a launch that cannot get the tree-name lock fails as busy instead of building unlocked", ctx do
+    s = %{"id" => "sl", "name" => "locked", "topic" => "t_prep", "role" => "build"}
+    me = self()
+
+    holder =
+      spawn_link(fn ->
+        :global.trans({{:build_tree, ctx.repo, "locked"}, self()}, fn ->
+          send(me, :held)
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    assert_receive :held, 5_000
+    made = fn _, _, _ -> flunk("must not build without the lock") end
+
+    assert {:error, "busy" <> _} =
+             Launch.build_tree(
+               [worktree: made, tree_lock_retries: 1, prepare_tree: fn _, _, _, _ -> :ok end],
+               ctx.repo,
+               s
+             )
+
+    send(holder, :release)
+  end
 end

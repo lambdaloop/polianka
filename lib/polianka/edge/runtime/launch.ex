@@ -210,8 +210,9 @@ defmodule Polianka.Edge.Runtime.Launch do
     # must not both see it free, so choose and create under one lock
     key = {{:build_tree, repo, s["name"] || s["id"]}, self()}
 
-    case :global.trans(key, fn -> build_tree_locked(o, repo, s) end, [node()], 200) do
-      :aborted -> build_tree_locked(o, repo, s)
+    # when the lock cannot be had the launch fails as retryable: building without it would bring back the race
+    case :global.trans(key, fn -> build_tree_locked(o, repo, s) end, [node()], o[:tree_lock_retries] || 200) do
+      :aborted -> {:error, "busy: another launch is making a tree of this name; retry"}
       r -> r
     end
   end
