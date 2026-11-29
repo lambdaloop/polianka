@@ -296,6 +296,21 @@ defmodule Polianka.Tools.WorktreeTest do
     assert File.read!(Path.join([trees, "_build", "marker"])) == "m"
   end
 
+  test "B182: a branch merged into main is deleted with its tree even when the checkout sits on another branch",
+       %{ctx: ctx, repo: repo} do
+    assert {:ok, %{"text" => _}} = wt(ctx, %{"op" => "create", "name" => "m1"})
+    path = Path.join([repo, "dev", "worktrees", "m1"])
+    branch = path |> git!(~w(rev-parse --abbrev-ref HEAD)) |> String.trim()
+    File.write!(Path.join(path, "m1.txt"), "m\n")
+    git!(path, ~w(add m1.txt))
+    git!(path, ~w(commit -q -m m1))
+    tip = path |> git!(~w(rev-parse HEAD)) |> String.trim()
+    git!(repo, ~w(checkout -q -b elsewhere))
+    git!(repo, ["branch", "-f", "main", tip])
+    assert {:ok, %{"text" => _}} = wt(ctx, %{"op" => "remove", "name" => "m1"})
+    refute git!(repo, ["branch", "--list", branch]) =~ branch
+  end
+
   test "PE_BUILD_LOCAL=off keeps the tree without build links", %{ctx: ctx, repo: repo} do
     System.put_env("PE_BUILD_LOCAL", "off")
     on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
