@@ -12,6 +12,7 @@ defmodule Polianka.ActionsRestartHoldTest do
 
   defp start(dir, opts \\ []) do
     me = self()
+    {exec, opts} = Keyword.pop(opts, :deps_extra)
 
     deps = %{
       emit: fn t, n, p, tk -> send(me, {:ev, t, n, p, tk}) end,
@@ -25,6 +26,8 @@ defmodule Polianka.ActionsRestartHoldTest do
       restart_root: fn sid, why -> send(me, {:restart_root, sid, why}) end,
       env: fn -> [] end
     }
+
+    deps = if exec, do: Map.put(deps, :exec, exec), else: deps
 
     {:ok, pid} =
       Server.start_link(
@@ -139,5 +142,39 @@ defmodule Polianka.ActionsRestartHoldTest do
     GenServer.stop(s)
     _ = start(dir, hold_release_ms: 20)
     wait_note("s1", ~r/root restarted before it could start/)
+  end
+
+  test "B092: a handed-over run finishing after the root restart does not restart the root again", %{tmp_dir: dir} do
+    hub(dir, %{"reload" => %{"run" => "sleep 30", "approve" => "auto", "restart_root" => true}})
+    me = self()
+
+    exec = fn _argv, o ->
+      {_, res} = List.keyfind(o.env, "POLIANKA_ACTION_RESULT", 0)
+      File.write!(res, ~s({"state":"restarting","at":"x"}))
+      send(me, {:executing, res})
+      Process.sleep(:infinity)
+    end
+
+    s = start(dir, deps_extra: exec)
+    {:ok, _} = Server.request(s, "s1", %{"name" => "reload"})
+    assert_receive {:executing, res}, 5_000
+    Process.unlink(s)
+    Process.exit(s, :kill)
+    flush_restarts()
+
+    s2 = start(dir, handoff_poll_ms: 100)
+    Process.sleep(300)
+    File.write!(res, ~s({"state":"done","ok":true,"ms":1,"line":"restarted"}))
+    wait_note("s1", ~r/reload/)
+    refute_receive {:restart_root, _, _}, 300
+    assert [%{"state" => "done"}] = Server.snapshot(s2).runs
+  end
+
+  defp flush_restarts do
+    receive do
+      {:restart_root, _, _} -> flush_restarts()
+    after
+      0 -> :ok
+    end
   end
 end

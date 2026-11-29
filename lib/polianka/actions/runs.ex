@@ -364,7 +364,8 @@ defmodule Polianka.Actions.Runs do
             read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
 
           append_out(r)
-          finish(st, id, decl, res)
+          # the run was started before the root restarted: its restart already happened, do not ask for another
+          finish(st, id, %{decl | restart_root: false}, res)
 
         _ ->
           poll_again(st, r, id, deadline)
