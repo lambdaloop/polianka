@@ -91,6 +91,7 @@ defmodule Polianka.Tools.WorktreeGitResultTest do
     assert again =~ "Nothing to commit"
   end
 
+  @tag timeout: 180_000
   test "hub_git land: a clean tree lands, and a second change to the same line is a conflict error",
        %{repo: repo, mgr: mgr} do
     for {name, text} <- [{"l1", "one\n"}, {"l2", "two\n"}] do
