@@ -26,7 +26,20 @@ defmodule Polianka.Topic.Warmer do
   Warm-up progress: `%{started: ms | nil, done: n, total: n | nil, finished_at: ms | nil}`
   (system ms; `nil` total while the topic list loads). `nil` when warm-up never ran.
   """
-  def state, do: :persistent_term.get(@key, nil)
+  def state do
+    case :persistent_term.get(@key, nil) do
+      %{counter: c} = s when c != nil -> %{s | done: :counters.get(c, 1)}
+      s -> s
+    end
+  end
+
+  # progress lives in a counter: every :persistent_term.put makes the VM scan all processes for the old term
+  defp bump do
+    case :persistent_term.get(@key, nil) do
+      %{counter: c} when c != nil -> :counters.add(c, 1, 1)
+      _ -> :ok
+    end
+  end
 
   @doc "\"warming up N/M\" while running, nil otherwise."
   def label do
@@ -72,7 +85,15 @@ defmodule Polianka.Topic.Warmer do
 
   def run(opts \\ []) do
     opts = Keyword.merge(@defaults, Keyword.merge(Polianka.Config.module_opts(__MODULE__), opts))
-    put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
+
+    put(%{
+      started: System.system_time(:millisecond),
+      done: 0,
+      total: nil,
+      finished_at: nil,
+      counter: :counters.new(1, [])
+    })
+
     settle(opts)
     t0 = System.monotonic_time(:millisecond)
 
@@ -122,7 +143,7 @@ defmodule Polianka.Topic.Warmer do
       on_timeout: :kill_task,
       ordered: false
     )
-    |> Enum.map(fn r -> put(%{state() | done: state().done + 1}) && r end)
+    |> Enum.map(fn r -> bump() && r end)
     |> Enum.frequencies_by(fn
       {:ok, :running} -> :already_running
       {:ok, {:ok, _}} -> :started
@@ -204,6 +225,7 @@ defmodule Polianka.Topic.Warmer do
   end
 
   defp finish do
-    put(Map.put(state() || %{started: nil, done: 0, total: 0}, :finished_at, System.system_time(:millisecond)))
+    s = state() || %{started: nil, done: 0, total: 0}
+    put(s |> Map.merge(%{done: s.total || s.done, counter: nil, finished_at: System.system_time(:millisecond)}))
   end
 end
