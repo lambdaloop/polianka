@@ -40,6 +40,19 @@ defmodule Polianka.Root.DevRepoTest do
     GenServer.stop(pid)
   end
 
+  test "a commit that fails on git is retried, not dropped", %{repo: repo} do
+    me = self()
+    DevRepo.init_repo(repo)
+    File.write!(Path.join(repo, "dev/a.md"), "a")
+    lock = Path.join(repo, "dev/.git/index.lock")
+    File.write!(lock, "")
+    pid = DevRepo.touch(repo, "auto", "n1", fn r -> send(me, {:c, r}) end, debounce_ms: 50)
+    refute_receive {:c, _}, 300
+    File.rm!(lock)
+    assert_receive {:c, %{"sha" => _}}, 5_000
+    GenServer.stop(pid)
+  end
+
   test "X10: turn ends and ledger writes trigger dev/ auto-commit" do
     assert Polianka.Topic.Server.dev_trigger([%{"type" => "turn.ended", "node" => "n1"}]) == {"auto", "n1"}
     assert Polianka.Topic.Server.dev_trigger([%{"type" => "ledger.appended", "node" => "n1"}]) == {"ledger", nil}
