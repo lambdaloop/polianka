@@ -55,18 +55,44 @@ defmodule Polianka.EventStore.Bounded do
     try do
       Sql.all(db, sql, params) |> interrupted(sql, budget)
     after
-      send(killer, {ref, :done})
+      stop_killer(killer, ref)
     end
+  end
+
+  # The killer is stopped with an acknowledgement: when this read returns the killer has either never fired or has
+  # already fired (while this read's statement was still the one running). Without the wait, a killer that woke at the
+  # same instant could call interrupt after the worker had begun its next request and cancel that one instead.
+  defp stop_killer(killer, ref) do
+    mon = Process.monitor(killer)
+    send(killer, {ref, :done})
+
+    receive do
+      {^ref, :ack} -> :ok
+      {:DOWN, ^mon, _, _, _} -> :ok
+    after
+      5_000 -> :ok
+    end
+
+    Process.demonitor(mon, [:flush])
   end
 
   defp interrupt_after(db, me, ref, budget) do
     mon = Process.monitor(me)
 
     receive do
-      {^ref, :done} -> :ok
-      {:DOWN, ^mon, _, _, _} -> :ok
+      {^ref, :done} ->
+        send(me, {ref, :ack})
+
+      {:DOWN, ^mon, _, _, _} ->
+        :ok
     after
-      budget -> Sqlite3.interrupt(db)
+      budget ->
+        Sqlite3.interrupt(db)
+
+        receive do
+          {^ref, :done} -> send(me, {ref, :ack})
+          {:DOWN, ^mon, _, _, _} -> :ok
+        end
     end
   end
 
