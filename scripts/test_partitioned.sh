@@ -3,7 +3,8 @@
 # Each BEAM gets a list of whole test files. Files are assigned longest-first to the least-loaded
 # bin (LPT), weighted by scripts/test_timings.tsv (unknown files weigh 3 s), so the bins finish together.
 # Exit code is 0 only when every bin passes. Output of bin i goes to tmp/test-part-i.log.
-# Each bin is killed after TEST_BIN_TIMEOUT seconds (default 400), so a hung BEAM fails the run instead of blocking it.
+# Each bin is killed after TEST_BIN_TIMEOUT seconds (default 900), so a hung BEAM fails the run instead of blocking it.
+# 400 was too short on a loaded box: bins ran 225-400+ s and were killed before reporting.
 set -u
 cd "$(dirname "$0")/.."
 N=${1:-8}; shift || true
@@ -40,7 +41,7 @@ per=$(( $(nproc) / N ))
 pids=()
 for i in $(seq 1 "$N"); do
   [ -f "tmp/test-bin-$i.txt" ] || continue
-  ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "${TEST_BIN_TIMEOUT:-400}" mix test $(cat "tmp/test-bin-$i.txt") "$@" >"tmp/test-part-$i.log" 2>&1 &
+  ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "${TEST_BIN_TIMEOUT:-900}" mix test $(cat "tmp/test-bin-$i.txt") "$@" >"tmp/test-part-$i.log" 2>&1 &
   pids+=($!)
 done
 rc=0
