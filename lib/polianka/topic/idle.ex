@@ -8,7 +8,7 @@ defmodule Polianka.Topic.Idle do
   """
   alias Polianka.Commands.Queue
 
-  @done ["ok", "failed", "error", "expired"]
+  @done ["ok", "failed", "error", "expired", "dead"]
 
   @doc "Reasons held by the server's own state. `[]` means nothing in the server needs it."
   def server_holders(st) do
