@@ -123,7 +123,7 @@ defmodule Polianka.Session.Server.Frames do
                 x
             end
 
-          if dec == :allow and studio?, do: Gate.studio_checkpoint(id)
+          if dec == :allow and studio?, do: Gate.bounded_checkpoint(id)
           send(me, {:gate_done, cid, t0, dec, Gate.gate_info(inp)})
         end)
 
