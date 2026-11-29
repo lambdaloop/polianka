@@ -61,6 +61,19 @@ defmodule PoliankaWeb.AttachTest do
     assert j(post(%{"sha256" => h, "bytes" => byte_size(data)}))["offset"] == byte_size(data)
   end
 
+  test "B141: a multi-megabyte upload is stored through the streaming blob writer and reads back identical" do
+    data = :crypto.strong_rand_bytes(2_500_000)
+    h = sha(data)
+    assert post(%{"sha256" => h, "bytes" => byte_size(data), "mime" => "application/octet-stream"}).status == 200
+    c = patch(h, 0, data)
+    assert c.status == 200 and j(c)["complete"] == true
+    assert {:ok, ^data} = Blobs.get(h, store: Fixtures.store())
+    assert Uploads.row(h)["bytes"] == byte_size(data)
+    # no temp file is left behind in the blob store
+    {:ok, dir} = Blobs.blobs_dir(store: Fixtures.store())
+    assert Path.wildcard(Path.join([dir, ".incoming", "#{h}.*"])) == []
+  end
+
   test "bad args, too large, hash mismatch" do
     assert post(%{"sha256" => "nope", "bytes" => 3}).status == 400
     assert post(%{"sha256" => String.duplicate("a", 64), "bytes" => 0}).status == 400
