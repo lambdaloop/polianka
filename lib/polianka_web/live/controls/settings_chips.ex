@@ -166,7 +166,7 @@ defmodule PoliankaWeb.Controls.SettingsChips do
       {"Type", row["mode"]},
       {"Role", row["role"]},
       {"Offline", if(a[:online] == false, do: "the workstation is not connected; this is the last copy")},
-      {"Access", if(a[:access_pending] == true, do: "pending until the sandbox relaunches at the next tool call")}
+      {"Access", if(a[:access_pending] == true, do: "pending until the sandbox relaunches (tool-call boundary or end of turn)")}
     ]
     |> Enum.filter(fn {_k, v} -> is_binary(v) and v != "" end)
   end
