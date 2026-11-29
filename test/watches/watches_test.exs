@@ -228,13 +228,25 @@ defmodule Polianka.WatchesTest do
     assert text =~ "check command looks broken (exit 127"
     assert [_ | _] = d["warnings"]
 
-    hub = start(%{run: script([r("job FAILED")])})
+    hub = start(%{run: script([r("job FAILED", 2)])})
 
     {:ok, text, %{"first_check" => %{"matched" => true}}} =
-      Watches.register(hub, %{@spec_ | name: "j2"}, %{owner: "s1", node: "s1"})
+      Watches.register(hub, %{@spec_ | name: "j2", fail_when: %{exit_code: 2}}, %{owner: "s1", node: "s1"})
 
     assert text =~ "fail_when matched on the very first check"
     assert Watches.list(hub) == []
+  end
+
+  test "register keeps a watch armed when fail_when matches output already there" do
+    hub = start(%{run: script([r("job FAILED earlier")])})
+
+    {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert d["first_check"]["matched"] == false
+    assert text =~ "already in the output at registration"
+    assert [%{"name" => "job", "state" => "armed"}] = Watches.list(hub)
+
+    {:ok, _} = Watches.check_now(hub, "job")
+    assert %{"state" => "armed"} = Watches.get(hub, "job")
   end
 
   test "register explains a refused sandbox and a failed hub ssh instead of calling the command broken" do
@@ -272,11 +284,11 @@ defmodule Polianka.WatchesTest do
   end
 
   test "failures trip the advisory guard; success clears it" do
-    hub = start(%{run: script([r("FAILED")])})
+    hub = start(%{run: script([r("FAILED", 2)])})
 
     for i <- 1..3 do
       {:ok, _, %{"first_check" => %{"matched" => true}}} =
-        Watches.register(hub, %{@spec_ | name: "j#{i}"}, %{owner: "s1", node: "s1"})
+        Watches.register(hub, %{@spec_ | name: "j#{i}", fail_when: %{exit_code: 2}}, %{owner: "s1", node: "s1"})
     end
 
     assert_receive {:emit, "watch.guard", _, %{"state" => "tripped", "kind" => "advisory"}, _}
@@ -309,10 +321,11 @@ defmodule Polianka.WatchesTest do
 
   test "web watch_ctl clears a hard-stopped guard" do
     me = self()
-    hub = start(%{run: script([r("FAILED")]), hard_stop: fn g, _ -> send(me, {:hard, g}) end})
+    hub = start(%{run: script([r("FAILED", 2)]), hard_stop: fn g, _ -> send(me, {:hard, g}) end})
 
     for i <- 1..9 do
-      {:ok, _, _} = Watches.register(hub, %{@spec_ | name: "h#{i}"}, %{owner: "s1", node: "s1"})
+      {:ok, _, _} =
+        Watches.register(hub, %{@spec_ | name: "h#{i}", fail_when: %{exit_code: 2}}, %{owner: "s1", node: "s1"})
     end
 
     assert_receive {:hard, "default"}, 2000

@@ -6,6 +6,9 @@ defmodule Polianka.Tools.WorktreeRestartLandTest do
   """
   use ExUnit.Case, async: false
 
+  # creates and commits run git on NFS under 8-BEAM load: the 60 s ExUnit default timed out (see prune_test)
+  @moduletag timeout: 180_000
+
   alias Polianka.ProjectRoots
   alias Polianka.Tools
   alias Polianka.Tools.Ctx

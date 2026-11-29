@@ -326,7 +326,7 @@ defmodule Polianka.Tools.Worktree do
   defdelegate create(ctx, a), to: Polianka.Tools.Worktree.Lifecycle
   defdelegate build_source(repo), to: Polianka.Tools.Worktree.Lifecycle
   defdelegate seed_build(repo, path), to: Polianka.Tools.Worktree.Lifecycle
-  defdelegate do_seed(src, dst), to: Polianka.Tools.Worktree.Lifecycle
+  defdelegate do_seed(src, dst, repo), to: Polianka.Tools.Worktree.Lifecycle
   defdelegate link_deps(repo, path), to: Polianka.Tools.Worktree.Lifecycle
   defdelegate tree_build_root(), to: Polianka.Tools.Worktree.Lifecycle
   defdelegate build_root_path(), to: Polianka.Tools.Worktree.Lifecycle

@@ -563,7 +563,15 @@ defmodule Polianka.Watches.Core do
     checks =
       Map.merge(
         w["checks"],
-        Map.take(c["checks"] || %{}, ["count", "last_at", "last_exit", "last_ms", "backoff_s", "last_excerpt"])
+        Map.take(c["checks"] || %{}, [
+          "count",
+          "last_at",
+          "last_exit",
+          "last_ms",
+          "backoff_s",
+          "last_excerpt",
+          "fail_base"
+        ])
       )
 
     w

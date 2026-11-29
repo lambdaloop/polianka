@@ -20,7 +20,7 @@ defmodule Polianka.Watches.Step do
   def wants(w, r, t) do
     s = w["spec"]
 
-    if (r.error or Core.cond_matches(s["fail_when"], r)) || Core.cond_matches(s["done_when"], r) do
+    if (r.error or fail_reason(w, r)) || Core.cond_matches(s["done_when"], r) do
       []
     else
       if(is_map(s["stalled_when"]), do: [:size], else: []) ++
@@ -48,15 +48,78 @@ defmodule Polianka.Watches.Step do
     %{w | "checks" => c, "updated_at" => Core.iso(t)}
   end
 
+  @doc """
+  Why the fail rule fires on an ok check, or nil. The fail regex counts only output lines beyond the baseline the
+  registration dry run stored (see baseline/2); exit_code and json rules fire at once.
+  """
+  def fail_reason(w, r) do
+    s = w["spec"]["fail_when"]
+    rest = if is_map(s), do: Map.delete(s, "regex"), else: s
+    Core.cond_matches(rest, r) || regex_reason(w, r)
+  end
+
   @doc "Apply one observation. Returns {w, effects}."
   def run(w, obs, t) do
     r = obs.result
-    w = record(w, r, t)
+    w = w |> baseline(r) |> record(r, t)
     {w, fx} = if r.error, do: on_error(w, r, t), else: on_ok(w, obs, t)
     {w, Enum.reverse(fx)}
   end
 
   defp next_at(w, t, s), do: put_in(w, ["checks", "next_at"], t + round(s * 1000))
+
+  # The first check is the registration dry run: lines that already match the fail regex are old text (a log tail,
+  # an earlier run). They become the baseline (digest => count) and only matching lines that show up later can fail.
+  defp baseline(w, r) do
+    case fail_regex(w) do
+      re when is_binary(re) ->
+        if (w["checks"]["count"] || 0) == 0,
+          do: put_in(w, ["checks", "fail_base"], r |> matching_lines(re) |> Enum.frequencies_by(&digest/1)),
+          else: w
+
+      nil ->
+        w
+    end
+  end
+
+  defp regex_reason(w, r) do
+    with re when is_binary(re) <- fail_regex(w),
+         [_ | _] = fresh <- new_hits(matching_lines(r, re), w["checks"]["fail_base"] || %{}) do
+      ~s(regex matched: "#{Core.truncate(hd(fresh), 80)}")
+    else
+      _ -> nil
+    end
+  end
+
+  defp fail_regex(w) do
+    case w["spec"]["fail_when"] do
+      %{"regex" => re} when is_binary(re) and re != "" -> re
+      _ -> nil
+    end
+  end
+
+  # output lines (stdout then stderr) that match the regex, one at a time, as the regex's `m` flag reads them
+  defp matching_lines(r, re) do
+    rx = Regex.compile!(re, "m")
+    "#{r.stdout}\n#{r.stderr}" |> String.split("\n") |> Enum.filter(&Regex.match?(rx, &1))
+  end
+
+  defp digest(line), do: Integer.to_string(:erlang.phash2(line, 4_294_967_296))
+
+  # the matching lines not covered by the baseline counts (each baseline count covers one identical line)
+  defp new_hits(hits, base) do
+    {fresh, _} =
+      Enum.reduce(hits, {[], base}, fn line, {acc, left} ->
+        d = digest(line)
+
+        case Map.get(left, d, 0) do
+          n when n > 0 -> {acc, Map.put(left, d, n - 1)}
+          _ -> {[line | acc], left}
+        end
+      end)
+
+    Enum.reverse(fresh)
+  end
 
   defp on_error(w, r, t) do
     e = w["alerts"]["error"]
@@ -93,7 +156,7 @@ defmodule Polianka.Watches.Step do
     fx = if prog, do: [{:progress, elem(prog, 0), elem(prog, 1)} | fx], else: fx
 
     cond do
-      why = Core.cond_matches(w["spec"]["fail_when"], r) -> {w, [{:end, "failed", r, why} | fx]}
+      why = fail_reason(w, r) -> {w, [{:end, "failed", r, why} | fx]}
       why = Core.cond_matches(w["spec"]["done_when"], r) -> {w, [{:end, "done", r, why} | fx]}
       true -> {w, fx} |> stall(obs, t) |> idle(obs, t) |> then(fn {w, fx} -> limits(w, fx, r, t) end)
     end

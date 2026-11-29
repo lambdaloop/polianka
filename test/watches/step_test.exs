@@ -26,12 +26,43 @@ defmodule Polianka.Watches.StepTest do
 
   defp kinds(fx), do: Enum.map(fx, fn t -> elem(t, 0) end)
 
+  # a watch past its registration dry run: the dry run's output is the fail baseline
+  defp armed(extra \\ %{}) do
+    {w, _} = Step.run(watch(extra), %{result: r("step")}, 0)
+    w
+  end
+
   test "done, failed, still running: one observation each" do
     for {out, want} <- [{"all DONE", [{:end, "done"}]}, {"Traceback DONE", [{:end, "failed"}]}, {"step 5", []}] do
-      {w, fx} = Step.run(watch(), %{result: r(out)}, 1000)
+      {w, fx} = Step.run(armed(), %{result: r(out)}, 1000)
       assert Enum.map(fx, fn {:end, s, _, _} -> {:end, s} end) == want
-      assert w["checks"]["count"] == 1 and w["checks"]["next_at"] == 1000 + w["spec"]["every"] * 1000
+      assert w["checks"]["count"] == 2 and w["checks"]["next_at"] == 1000 + w["spec"]["every"] * 1000
     end
+  end
+
+  test "fail_when text already in the registration check stays armed, a later match fails" do
+    {w, fx} = Step.run(watch(), %{result: r("Traceback old\nstep")}, 0)
+    assert fx == [] and w["state"] == "armed"
+    assert w["checks"]["fail_base"] == %{Integer.to_string(:erlang.phash2("Traceback old", 4_294_967_296)) => 1}
+
+    {w, fx} = Step.run(w, %{result: r("Traceback old\nstep 2")}, 1000)
+    assert fx == [] and w["state"] == "armed"
+
+    {_, fx} = Step.run(w, %{result: r("Traceback old\nTraceback new")}, 2000)
+    assert [{:end, "failed", _, "regex matched: \"Traceback new\""}] = fx
+  end
+
+  test "a repeated stale line fails only past its baseline count" do
+    {w, _} = Step.run(watch(), %{result: r("Traceback a")}, 0)
+    {w, fx} = Step.run(w, %{result: r("Traceback a")}, 1000)
+    assert fx == []
+    {_, fx} = Step.run(w, %{result: r("Traceback a\nTraceback a")}, 2000)
+    assert [{:end, "failed", _, _}] = fx
+  end
+
+  test "an exit_code fail rule still fires on the registration check" do
+    {_, fx} = Step.run(watch(%{fail_when: %{exit_code: 2}}), %{result: r("x", 2)}, 0)
+    assert [{:end, "failed", _, _}] = fx
   end
 
   test "errors back off, alert once at the third, recover with one effect" do

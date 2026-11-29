@@ -77,7 +77,7 @@ defmodule Polianka.Tools do
       # stalled file read answers "still running" at the budget instead of holding the caller's call
       id = if f = ctx[:new_id], do: f.(), else: Id.ulid()
 
-      budgeted(ctx, id, fn ->
+      budgeted(reply_budget(ctx, name, args), id, fn ->
         with {:ok, args} <- attachments(ctx, name, args),
              {:ok, ctx} <- with_catalog(ctx, name, args) do
           req = frame(ctx, name, args, id)
@@ -540,6 +540,15 @@ defmodule Polianka.Tools do
   # (or its timeout error) through the wake, instead of racing the budget and answering "still running" for an error
   @core_grace 2_000
   defp core_timeout(ctx), do: budget(ctx) + @core_grace
+
+  # A worktree create answers with the tree on disk (the caller cds into it and waits for _build to
+  # seed), so it waits for its own bound (Lifecycle @create_ms, 60 s) instead of replying "still running"
+  # at the 10 s default, when the tree may not exist yet.
+  @create_reply_ms 70_000
+  defp reply_budget(ctx, "hub_worktree", %{"op" => "create"}),
+    do: Map.put(ctx, :budget_ms, max(budget(ctx), @create_reply_ms))
+
+  defp reply_budget(ctx, _name, _args), do: ctx
 
   defp safe(f) do
     f.()
