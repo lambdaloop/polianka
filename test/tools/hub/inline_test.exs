@@ -4,7 +4,24 @@ defmodule Polianka.Tools.Hub.InlineTest do
   alias Polianka.Tools.Hub
   alias Polianka.Tools.Hub.Inline
 
+  @moduletag :tmp_dir
   @topic "tp_inl"
+
+  setup %{tmp_dir: dir} do
+    {:ok, s} =
+      Polianka.EventStore.start_link(
+        path: Path.join(dir, "core.db"),
+        name: nil,
+        segment_ms: nil,
+        disk_ms: nil,
+        backup_hour: nil,
+        lock_wait: 2_000
+      )
+
+    Polianka.Config.put_test(:test_blob_store, s)
+    {:ok, store: s}
+  end
+
   defp proj do
     at = "2024-11-20T00:00:00Z"
 
@@ -54,6 +71,18 @@ defmodule Polianka.Tools.Hub.InlineTest do
     a = %{"claim" => "c", "table" => %{"columns" => ["x"], "rows" => [[1]]}}
     assert {:ok, evs, _} = Hub.build("hub_result", a, ctx())
     assert [%{"kind" => "table"}] = payload(evs, "result.created")["post"]["attachments"]
+  end
+
+  test "B177: an attachment whose blob cannot be stored fails the call instead of pointing at nothing" do
+    [t] = Inline.tables(%{"table" => %{"title" => "x", "columns" => ["a"], "rows" => [[1]]}})
+
+    assert [%{"kind" => "table"}] = Inline.table_attachments([t], "stem", store: false)
+
+    Polianka.Config.put_test(:test_blob_store, :no_such_event_store)
+
+    assert_raise ArgumentError, ~r/could not store the attachment/, fn ->
+      Inline.table_attachments([t], "stem")
+    end
   end
 
   test "bad tables and markdown are refused" do

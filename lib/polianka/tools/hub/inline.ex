@@ -343,16 +343,22 @@ defmodule Polianka.Tools.Hub.Inline do
   defp store(data, mime, opts) do
     sha = :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
 
-    if Keyword.get(opts, :store, true) do
-      try do
-        Polianka.Blobs.put_hashed(sha, data, mime: mime, origin: "inline")
-      rescue
-        _ -> :ok
-      catch
-        _, _ -> :ok
-      end
-    end
-
+    if Keyword.get(opts, :store, true), do: put_blob(sha, data, mime, Keyword.get(opts, :put_opts, []))
     sha
+  end
+
+  # a blob that could not be stored fails the call (rescued into an error result by Common.inline/4): the attachment
+  # would otherwise point at a sha with no bytes behind it
+  defp put_blob(sha, data, mime, extra) do
+    case Polianka.Blobs.put_hashed(
+           sha,
+           data,
+           [mime: mime, origin: "inline", store: Polianka.Config.get(:test_blob_store)] ++ extra
+         ) do
+      {:error, e} -> raise ArgumentError, "could not store the attachment (#{inspect(e, limit: 3)})"
+      _ -> :ok
+    end
+  catch
+    :exit, e -> raise ArgumentError, "could not store the attachment (#{inspect(e, limit: 3)})"
   end
 end
