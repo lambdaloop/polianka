@@ -44,7 +44,7 @@ defmodule Polianka.Access.Bounds do
       roots = roots |> Enum.filter(&is_binary/1) |> Enum.uniq()
       cur = declared["write"]
       # a declared write list replaces the default (the session's cwd), so keep the cwd in it
-      cur = if is_list(cur), do: cur, else: List.wrap(cwd)
+      cur = declared_writes(cur, cwd)
       writes = Enum.uniq(cur ++ Enum.map(roots, &Path.join(&1, "**")))
 
       declared
@@ -55,6 +55,10 @@ defmodule Polianka.Access.Bounds do
       declared
     end
   end
+
+  defp declared_writes(l, _) when is_list(l), do: l
+  defp declared_writes(s, _) when is_binary(s) and s != "", do: [s]
+  defp declared_writes(_, cwd), do: List.wrap(cwd)
 
   @doc """
   The bounds a topic's first Start card proposes (Rule 3): the topic folder, plus the folder of

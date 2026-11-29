@@ -32,6 +32,11 @@ defmodule Polianka.Access.BoundsTest do
     assert acc["write"] == ["/wt/a", @root <> "/**", dir <> "/**"]
   end
 
+  test "a write declared as one string is kept, not replaced by the cwd", %{dir: dir} do
+    acc = Bounds.launch_access(%{"write" => "src/**"}, "build", "builder", %{roots: [@root]}, dir, "/wt/a")
+    assert acc["write"] == ["src/**", @root <> "/**", dir <> "/**"]
+  end
+
   test "write: false stays read-only", %{dir: dir} do
     declared = %{"write" => false}
     assert Bounds.launch_access(declared, "build", "builder", %{roots: [@root]}, dir, nil) == declared
