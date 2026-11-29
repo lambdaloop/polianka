@@ -168,39 +168,50 @@ defmodule Polianka.Session.Server.Delivery do
         # persisted as in flight before sending: recovery dedups against the jcode history
         msg = Msg.ensure_cmd_id(d, msg)
         rest = Enum.map(:queue.to_list(q), &Msg.ensure_cmd_id(d, &1))
+        d0 = d
         d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
         d = Msg.inflight_add(d, [msg | rest])
         Persist.write_state(d, :working)
 
-        d =
-          case H.send(d, msg) do
-            {:ok, id} -> note_send(d, id, msg)
-            _ -> d
-          end
-
-        # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
-        # transcript rows come with jcode's injection ack)
-        st = send_steers(d, rest)
-        d = Map.put(d, :held, nil)
-        d = if st == [], do: d, else: queue_update(Map.put(d, :steers, Map.get(d, :steers, []) ++ st))
-        # a re-sent recovered input already has its transcript row
-        d =
-          if is_map(msg) and msg["recovered"],
-            do:
-              d
-              |> Map.put(
-                :own_sent,
-                Enum.take([Polianka.ContextRef.strip(Msg.msg_text(msg)) | Map.get(d, :own_sent, [])], 20)
-              )
-              |> Msg.bump_seq(),
-            else: Msg.user_event(d, msg)
-
-        {:next_state, :working, d}
+        case H.send(d, msg) do
+          {:ok, id} -> follow_up_started(note_send(d, id, msg), msg, rest)
+          {:error, e} -> follow_up_send_failed(d0, e)
+          _ -> follow_up_started(d, msg, rest)
+        end
 
       {:empty, _} ->
         Persist.write_state(d, :idle)
         {:next_state, :idle, d}
     end
+  end
+
+  # a send that failed leaves the follow-ups queued (nothing was taken by jcode) and the session idle,
+  # so the next event retries instead of waiting on a turn that never started
+  defp follow_up_send_failed(d0, e) do
+    Logger.warning("session #{d0.id}: sending the queued follow-up failed: #{inspect(e)}, kept queued")
+    Persist.write_state(d0, :idle)
+    {:next_state, :idle, queue_update(d0)}
+  end
+
+  defp follow_up_started(d, msg, rest) do
+    # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
+    # transcript rows come with jcode's injection ack)
+    st = send_steers(d, rest)
+    d = Map.put(d, :held, nil)
+    d = if st == [], do: d, else: queue_update(Map.put(d, :steers, Map.get(d, :steers, []) ++ st))
+    # a re-sent recovered input already has its transcript row
+    d =
+      if is_map(msg) and msg["recovered"],
+        do:
+          d
+          |> Map.put(
+            :own_sent,
+            Enum.take([Polianka.ContextRef.strip(Msg.msg_text(msg)) | Map.get(d, :own_sent, [])], 20)
+          )
+          |> Msg.bump_seq(),
+        else: Msg.user_event(d, msg)
+
+    {:next_state, :working, d}
   end
 
   # J10/B27: after a stopped turn the queue is held (listed, Send now or her next message sends it)
