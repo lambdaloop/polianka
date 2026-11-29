@@ -593,6 +593,42 @@ defmodule Polianka.Tools.Worktree.Trees do
     end
   end
 
+  # Taking over a stale lock is itself a critical section: with two waiters that both judged it stale, the second
+  # would otherwise delete the lock the first had just taken and both would land at once. The takeover mutex
+  # serialises them and the staleness is judged again inside it.
+  defp take_over_stale(lock, token) do
+    mutex = lock <> ".takeover"
+
+    if File.mkdir(mutex) == :ok do
+      try do
+        if lock_stale?(lock) do
+          File.rm_rf(lock)
+          take_lock(lock, token)
+        else
+          false
+        end
+      after
+        File.rm_rf(mutex)
+      end
+    else
+      # a crashed taker must not block takeovers for ever
+      with {:ok, st} <- File.stat(mutex, time: :posix),
+           true <- System.os_time(:second) - st.mtime > 30,
+           do: File.rm_rf(mutex)
+
+      false
+    end
+  end
+
+  defp wait_again(lock, token, left) do
+    if left <= 0 do
+      :busy
+    else
+      Process.sleep(250)
+      wait_lock(lock, token, left - 250)
+    end
+  end
+
   # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
   defp wait_lock(lock, token, left) do
     cond do
@@ -600,8 +636,7 @@ defmodule Polianka.Tools.Worktree.Trees do
         :ok
 
       lock_stale?(lock) ->
-        File.rm_rf(lock)
-        if take_lock(lock, token), do: :ok, else: :busy
+        if take_over_stale(lock, token), do: :ok, else: wait_again(lock, token, left)
 
       left <= 0 ->
         :busy

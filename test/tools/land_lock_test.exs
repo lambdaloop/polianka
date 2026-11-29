@@ -35,4 +35,29 @@ defmodule Polianka.Tools.LandLockTest do
 
     assert File.read!(Path.join(lock, "owner")) == "1 1 someone else\n"
   end
+
+  @tag :tmp_dir
+  test "B181: two waiters that both find the lock stale never hold it at once", %{tmp_dir: d} do
+    ctx = %{cwd: d, wt_root: d}
+    lock = Path.join(Trees.dev(ctx), ".land.lock")
+    File.mkdir_p!(lock)
+    File.write!(Path.join(lock, "owner"), "999999 1 otherhost\n")
+    File.touch!(Path.join(lock, "owner"), System.os_time(:second) - 3_600)
+    inside = :counters.new(2, [])
+
+    run = fn ->
+      Trees.with_land_lock(ctx, fn ->
+        :counters.add(inside, 1, 1)
+        :counters.put(inside, 2, max(:counters.get(inside, 2), :counters.get(inside, 1)))
+        Process.sleep(500)
+        :counters.sub(inside, 1, 1)
+        :done
+      end)
+    end
+
+    tasks = for _ <- 1..4, do: Task.async(run)
+    results = Enum.map(tasks, &Task.await(&1, 30_000))
+    assert Enum.all?(results, &(&1 == :done or &1 == {:ok, :done}))
+    assert :counters.get(inside, 2) == 1
+  end
 end
