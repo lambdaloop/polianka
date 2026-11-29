@@ -126,21 +126,22 @@ defmodule Polianka.Watches do
         ],
         else: []
 
-    # old text: the regex matched lines already in the output. The watch stays armed and fails only on later matches.
-    stale =
-      case map_size(w["checks"]["fail_base"] || %{}) do
-        0 ->
-          []
+    broken ++ fired ++ stale_warnings(w)
+  end
 
-        _ ->
-          n = w["checks"]["fail_base"] |> Map.values() |> Enum.sum()
+  # old text: the regex matched lines already in the output. The watch stays armed and fails only on later matches.
+  defp stale_warnings(w) do
+    case map_size(w["checks"]["fail_base"] || %{}) do
+      0 ->
+        []
 
-          [
-            "fail_when matched #{n} line(s) already in the output at registration. That old text does not fail the watch: only matching lines that appear later do. If the job has really failed already, the watch will not fire on it: cancel it and re-register with a narrower fail_when."
-          ]
-      end
+      _ ->
+        n = w["checks"]["fail_base"] |> Map.values() |> Enum.sum()
 
-    broken ++ fired ++ stale
+        [
+          "fail_when matched #{n} line(s) already in the output at registration. That old text does not fail the watch: only matching lines that appear later do. If the job has really failed already, the watch will not fire on it: cancel it and re-register with a narrower fail_when."
+        ]
+    end
   end
 
   @doc "Re-arm watches, guards and undelivered wakes (`watch_wakes` outbox rows) from the projection after a restart."

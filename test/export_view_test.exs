@@ -102,6 +102,9 @@ defmodule Polianka.ExportViewTest do
     Polianka.TestWait.until(fn -> :sys.get_state(pid).running == %{} end, 5_000)
 
     :persistent_term.put({__MODULE__, :hang}, false)
+    # the 100 ms timeout above is for the hanging render only; the recovery render gets the default (under load it
+    # can take longer than 100 ms, so it timed out again and the README never appeared)
+    Polianka.Config.delete_test(:render_timeout_ms)
     send(pid, {:render, "t1"})
     assert_receive {:started, _}, 5_000
     Polianka.TestWait.until(fn -> File.exists?(Path.join(dir, "jcode/README.md")) end, 30_000)

@@ -130,8 +130,9 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     b = Path.join(wt, "_build")
     Polianka.TestWait.until(fn -> File.exists?(Path.join(b, ".polianka-seeded")) end)
 
-    # the seeded copy points at the worktree's own priv (absolute), so the static files resolve
-    assert File.read_link(Path.join(b, "test/lib/polianka/priv")) == {:ok, Path.join(wt, "priv")}
+    # the build's relative priv link resolves through the node-local tree dir, which links the worktree's priv
+    {:ok, node_build} = File.read_link(b)
+    assert File.read_link(Path.join(Path.dirname(node_build), "priv")) == {:ok, Path.join(wt, "priv")}
     assert File.read!(Path.join(b, "test/lib/polianka/priv/static/x.txt")) == "x"
   end
 
