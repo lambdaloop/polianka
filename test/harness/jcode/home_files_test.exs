@@ -14,11 +14,11 @@ defmodule Polianka.Harness.Jcode.HomeFilesTest do
 
   test "a child home links the manager's mcp.json, so jcode finds the MCP servers", %{from: from, to: to} do
     mcp = Path.join(from, "mcp.json")
-    File.write!(mcp, ~s({"mcpServers":{"scholar-openalex":{"command":"python3","args":[]}}}))
+    File.write!(mcp, ~s({"mcpServers":{"example-server":{"command":"python3","args":[]}}}))
 
     assert :ok = HomeFiles.seed_home(from, to)
     assert File.read_link!(Path.join(to, "mcp.json")) == mcp
-    assert File.read!(Path.join(to, "mcp.json")) =~ "scholar-openalex"
+    assert File.read!(Path.join(to, "mcp.json")) =~ "example-server"
   end
 
   test "a child home with its own mcp.json keeps it", %{from: from, to: to} do
