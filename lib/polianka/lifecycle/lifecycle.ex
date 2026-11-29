@@ -14,6 +14,12 @@ defmodule Polianka.Lifecycle do
   `fold/2` and `archive_topic/3` work on a database file opened here, so they run on a copy
   (tests) or while the store is stopped (maintenance). Running them against the live store
   needs a hook in `Polianka.EventStore` that hands this code its connection (lead / L1a).
+
+  Not wired up: nothing in `lib/` calls this module (only its test does). Before it is, two
+  things must change: `fold/2` folds every topic older than `cutoff`, not only finished ones
+  (pass `topics:` of finished topics), and a blob written by `write_blob/2` or
+  `transcript_blob/3` stays invisible to `Polianka.Blobs.GC` until a row that names its sha
+  (the `fold:<topic>` meta row, a result or an attachment) is committed in the same step.
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.{Reader, Sql}
