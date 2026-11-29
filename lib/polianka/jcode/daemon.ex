@@ -167,7 +167,11 @@ defmodule Polianka.Jcode.Daemon do
       not lease_held?(run, ttl, mine) ->
         write_lease(run, mine)
         # two callers can both find the lease free: the later write wins, and the other one yields
-        Process.sleep(10)
+        receive do
+        after
+          10 -> :ok
+        end
+
         if lease_held?(run, ttl, mine), do: acquire_lease(run, ttl, deadline), else: {:ok, mine}
 
       now() > deadline ->
