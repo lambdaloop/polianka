@@ -11,16 +11,19 @@ defmodule Polianka.Edge.TopicEdge.Host do
     case s["notes"] do
       [_ | _] = notes ->
         msg = Notes.notes_prefix(notes) <> "\n\n" <> Polianka.Notice.compact(text)
-        {msg, update(st, owner, %{"notes" => []})}
+        {msg, update(st, owner, %{"notes" => []}), notes}
 
       _ ->
-        {Polianka.Notice.compact(text), st}
+        {Polianka.Notice.compact(text), st, []}
     end
   end
 
-  defp wake_send(m, root, owner, msg, text) do
+  # the notes that rode along are cleared before this runs: when the send fails they are queued again
+  defp wake_send(st, m, root, owner, msg, text, notes) do
     if is_pid(root), do: Answers.catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
-    m.send_message(owner, msg)
+    res = Answers.catch_exit(fn -> m.send_message(owner, msg) end)
+    if notes != [], do: Notes.requeue_unless_sent(st, owner, notes, res)
+    res
   end
 
   @doc false
@@ -31,8 +34,8 @@ defmodule Polianka.Edge.TopicEdge.Host do
       # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       # queued notes ride along with the wake (TS: handed over at the earliest moment)
-      {msg, st} = wake_message(st, s, owner, text)
-      run(st, fn -> wake_send(m, root, owner, msg, text) end)
+      {msg, st, notes} = wake_message(st, s, owner, text)
+      run(st, fn -> wake_send(st, m, root, owner, msg, text, notes) end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}

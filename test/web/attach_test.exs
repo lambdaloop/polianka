@@ -91,6 +91,12 @@ defmodule PoliankaWeb.AttachTest do
     assert PoliankaWeb.TableController.load(h2) == :error
   end
 
+  test "B141: a part file that cannot be read leaves no temp blob behind" do
+    {:ok, w} = Blobs.open_stream(String.duplicate("c", 64), store: Fixtures.store())
+    assert {:error, %File.Error{}} = Uploads.copy_part("/nonexistent/part-file", w)
+    refute File.exists?(w.tmp)
+  end
+
   test "bad args, too large, hash mismatch" do
     assert post(%{"sha256" => "nope", "bytes" => 3}).status == 400
     assert post(%{"sha256" => String.duplicate("a", 64), "bytes" => 0}).status == 400

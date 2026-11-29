@@ -133,6 +133,8 @@ defmodule Polianka.Edge.SessionTable do
   def handle_call({:merge, sid, attrs}, _from, st) do
     case :ets.lookup(st.tab, sid) do
       [{_, row}] ->
+        # attrs may be a fun of the row, for an update that depends on what the row holds right now
+        attrs = if is_function(attrs, 1), do: attrs.(row), else: attrs
         row = Map.merge(row, attrs)
         {:reply, {:ok, row}, store_row(st, sid, row)}
 
