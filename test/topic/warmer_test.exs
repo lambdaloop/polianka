@@ -27,6 +27,28 @@ defmodule Polianka.Topic.WarmerTest do
     assert %{done: 6, total: 6} = Warmer.state()
   end
 
+  test "B230: progress is a counter, so a warm-up publishes its state term only at start and end" do
+    topics = Enum.map(1..40, &"t_p#{&1}")
+    Warmer.run(Keyword.merge(@quick, topics: topics, start: fn _ -> {:ok, self()} end))
+    assert %{done: 40, total: 40, finished_at: f, counter: nil} = Warmer.state()
+    assert f != nil
+    # nothing but the counter moved while running: the term holds a counter reference
+    me = self()
+
+    Warmer.run(
+      Keyword.merge(@quick,
+        topics: ["t_q1", "t_q2"],
+        start: fn _ ->
+          send(me, {:mid, :persistent_term.get({Warmer, :state}).done, Warmer.state().done})
+          {:ok, self()}
+        end
+      )
+    )
+
+    assert_received {:mid, 0, 0}
+    assert_received {:mid, 0, 1}
+  end
+
   test "waits for boot to settle, then yields to demand and a slow store" do
     me = self()
     ready = flag()
