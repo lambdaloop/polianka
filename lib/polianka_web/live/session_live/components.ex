@@ -576,8 +576,27 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   # the row status can lag (swarm waits): a Session.Server on this edge says what the turn is doing now
+  # one render asks twice (buttons and status line) and a busy session server answers late: remember the answer for a moment
+  @live_status_ttl_ms 250
+
   @doc false
   def live_status(id) when is_binary(id) do
+    now = System.monotonic_time(:millisecond)
+
+    case Process.get({:live_status, id}) do
+      {at, v} when now - at < @live_status_ttl_ms ->
+        v
+
+      _ ->
+        v = ask_live_status(id)
+        Process.put({:live_status, id}, {now, v})
+        v
+    end
+  end
+
+  def live_status(_), do: nil
+
+  defp ask_live_status(id) do
     case Registry.lookup(Polianka.Registry, {:session, id}) do
       [{pid, _} | _] ->
         try do
@@ -594,8 +613,6 @@ defmodule PoliankaWeb.SessionLive.Components do
         nil
     end
   end
-
-  def live_status(_), do: nil
 
   attr :s, :map, required: true
   attr :root, :boolean, default: false
