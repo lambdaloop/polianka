@@ -118,8 +118,7 @@ defmodule Polianka.Blobs do
   end
 
   def write_stream(w, data) do
-    {_, out} = :zstd.stream(w.z, data)
-    out = IO.iodata_to_binary(out)
+    out = w.z |> compress_chunk(data, []) |> IO.iodata_to_binary()
 
     with :ok <- :file.write(w.fd, out) do
       head =
@@ -138,9 +137,24 @@ defmodule Polianka.Blobs do
     end
   end
 
+  # zstd answers `{:continue, rest, out}` while the output buffer fills before the input is consumed (any chunk over
+  # a few hundred KB): keep feeding the rest, or the tail of a large chunk would be dropped or crash the writer
+  defp compress_chunk(z, data, acc) do
+    case :zstd.stream(z, data) do
+      {:continue, rest, o} -> compress_chunk(z, rest, [acc, o])
+      {_, o} -> [acc, o]
+    end
+  end
+
+  defp finish_chunk(z, acc) do
+    case :zstd.finish(z, <<>>) do
+      {:continue, _rest, o} -> finish_chunk(z, [acc, o])
+      {_, o} -> [acc, o]
+    end
+  end
+
   def close_stream(w, mime, opts \\ []) do
-    {_, out} = :zstd.finish(w.z, <<>>)
-    out = IO.iodata_to_binary(out)
+    out = w.z |> finish_chunk([]) |> IO.iodata_to_binary()
     sha = :crypto.hash_final(w.h) |> Base.encode16(case: :lower)
 
     with :ok <- :file.write(w.fd, out),

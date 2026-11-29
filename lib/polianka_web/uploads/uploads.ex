@@ -145,17 +145,41 @@ defmodule PoliankaWeb.Uploads do
   end
 
   defp finish(d, sha, p, mime, n) do
-    bytes = File.read!(p)
+    # streamed in 1 MiB chunks: the part file (up to the upload cap, 200 MB by default) is never held in memory
+    result =
+      with {:ok, w} <- Blobs.open_stream(sha, store: store()) do
+        case copy_part(p, w) do
+          {:ok, w} -> Blobs.close_stream(w, mime, store: store(), origin: "web")
+          e -> e
+        end
+      end
+
     File.rm(p)
     File.rm(meta_path(d, sha))
 
-    if :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) == sha do
-      case Blobs.put_hashed(sha, bytes, store: store(), mime: mime, origin: "web") do
-        {:ok, _} -> {:have, n}
-        e -> {:error, e}
+    case result do
+      {:ok, _} -> {:have, n}
+      {:error, :sha_mismatch} -> {:error, :hash_mismatch}
+      e -> {:error, e}
+    end
+  end
+
+  defp copy_part(path, w) do
+    path
+    |> File.stream!(1_048_576)
+    |> Enum.reduce_while({:ok, w}, fn chunk, {:ok, w} ->
+      case Blobs.write_stream(w, chunk) do
+        {:ok, w} -> {:cont, {:ok, w}}
+        e -> {:halt, e}
       end
-    else
-      {:error, :hash_mismatch}
+    end)
+    |> case do
+      {:ok, w} ->
+        {:ok, w}
+
+      e ->
+        Blobs.abort_stream(w)
+        e
     end
   end
 
