@@ -7,6 +7,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   alias Polianka.Access.Judge
   alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.AccessDelta
+  alias Polianka.Tools.Hub.AccessNoops
   alias Polianka.Tools.Hub.Lookup
   alias Polianka.Tools.Hub.SettingsRequests
   require Logger
@@ -52,7 +53,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     %{"id" => "deny", "label" => "Deny", "description" => "the topic stays as it is"}
   ]
 
-  @noop_table :polianka_access_noops
   @doc false
   def hub_access_request(a, ctx) do
     me = Lookup.get(ctx, "sessions", ctx.session)
@@ -91,15 +91,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp request_judged(a, ctx, me, add, why) do
     cur = current_access(me)
     name = me["name"] || ctx.session
-
-    open =
-      Db.first(
-        ctx.proj,
-        "asks",
-        &(&1["status"] == "open" and &1["irreversible_class"] == "access" and
-            &1["access"]["op"] == "request" and (&1["session"] == ctx.session or &1["access"]["session"] == ctx.session))
-      )
-
+    open = open_access_ask(ctx)
     cwd = me["cwd"] || ctx.cwd
     rec = Judge.running(me, cur)
     missing = Judge.missing(rec, add, cwd, cur)
@@ -108,23 +100,29 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     unapplied = add_lines(%{}, Judge.missing(rec, add, cwd))
 
     cond do
-      lines == [] and unapplied != [] ->
-        granted_not_applied(unapplied)
-
-      lines == [] ->
-        granted_request(ctx, name, rec, add, cwd, why)
-
+      lines == [] and unapplied != [] -> granted_not_applied(unapplied)
+      lines == [] -> granted_request(ctx, name, rec, add, cwd, why)
       # Option E: an identical (or narrower) ask attaches to the open card; a wider one replaces it below
-      open && add_lines(open["access"]["proposed"] || %{}, missing) == [] ->
-        ok(
-          [],
-          "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
-          %{"ask" => open["id"], "duplicate" => true}
-        )
-
-      true ->
-        request_card(a, ctx, me, {name, cur, cwd}, {missing, add, open}, why)
+      open && add_lines(open["access"]["proposed"] || %{}, missing) == [] -> attach_to_open(open)
+      true -> request_card(a, ctx, me, {name, cur, cwd}, {missing, add, open}, why)
     end
+  end
+
+  defp open_access_ask(ctx) do
+    Db.first(
+      ctx.proj,
+      "asks",
+      &(&1["status"] == "open" and &1["irreversible_class"] == "access" and
+          &1["access"]["op"] == "request" and (&1["session"] == ctx.session or &1["access"]["session"] == ctx.session))
+    )
+  end
+
+  defp attach_to_open(open) do
+    ok(
+      [],
+      "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
+      %{"ask" => open["id"], "duplicate" => true}
+    )
   end
 
   defp request_card(a, ctx, me, {name, cur, cwd}, {missing, full, open}, why) do
@@ -562,14 +560,14 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp report_noop_bug(ctx, name, add, {what, line}, why) do
     # not the topic version: it changes with every event, so a repeat would never be recognized
     key = {ctx.topic, ctx.session, :erlang.phash2(add)}
-    again = noop_seen?(key)
+    again = AccessNoops.seen?(key)
 
     if again do
       pause_repeat(ctx)
     else
       Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
       tell_manager_noop_bug(ctx, name, {what, line}, why)
-      mark_noop(key)
+      AccessNoops.mark(key)
     end
 
     again
@@ -596,28 +594,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
           "follow_up",
           "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili."
         )
-  end
-
-  # Read-only: the marker is written after the delivery (mark_noop), so a build re-run after an io
-  # park sees the same first-time decision instead of its own marker.
-  defp noop_seen?(key) do
-    ensure_noop_table()
-    :ets.lookup(@noop_table, key) != []
-  end
-
-  defp mark_noop(key) do
-    ensure_noop_table()
-    :ets.insert(@noop_table, {key, true})
-  end
-
-  defp ensure_noop_table do
-    if :ets.whereis(@noop_table) == :undefined do
-      try do
-        :ets.new(@noop_table, [:named_table, :public, :set])
-      rescue
-        ArgumentError -> :ok
-      end
-    end
   end
 
   # what the topic's open topic grants already add (core grants table), as one access delta
