@@ -27,4 +27,14 @@ defmodule Polianka.Projection.SubagentReconcileTest do
     assert status["bg:late"] == "running"
     assert status["rlm:x"] == "running"
   end
+
+  test "B238: a reconcile event with no time changes nothing (no wall clock in the reducer)" do
+    bare = %{"type" => "subagent.reconcile", "node" => "s1", "topic" => "t1", "payload" => %{"live" => []}}
+
+    st =
+      [up("bg:a", "2026-11-22T01:00:00Z", 1), bare]
+      |> Enum.reduce(Projection.new(), &Projection.apply(&2, &1))
+
+    assert [%{"status" => "running"}] = Projection.rows(st, "subagents")
+  end
 end
