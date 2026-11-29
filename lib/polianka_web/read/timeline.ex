@@ -521,7 +521,7 @@ defmodule PoliankaWeb.Read.Timeline do
   @doc "Sortable key of a timestamp (ISO 8601 string, unix seconds or ms)."
   def tkey(nil), do: 0
   def tkey(n) when is_integer(n), do: if(n > 10_000_000_000, do: n / 1000, else: n * 1.0)
-  def tkey(n) when is_float(n), do: n
+  def tkey(n) when is_float(n), do: if(n > 1.0e10, do: n / 1000, else: n)
 
   def tkey(s) when is_binary(s) do
     case DateTime.from_iso8601(s) do

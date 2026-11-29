@@ -124,7 +124,7 @@ defmodule Polianka.Search.Indexer do
   end
 
   defp ask_created(p, ev) do
-    o = fn os -> Enum.map_join(l(os), " ", fn x -> "#{s(x["label"])} #{s(x["consequence"])}" end) end
+    o = fn os -> Enum.map_join(l(os), " ", &option_text/1) end
     qs = Enum.map_join(l(p["questions"]), " ", fn q -> "#{s(q["question"])} #{o.(q["options"])}" end)
 
     [
@@ -140,6 +140,10 @@ defmodule Polianka.Search.Indexer do
       )
     ]
   end
+
+  # an option is a {label, consequence} map or a plain string
+  defp option_text(x) when is_map(x), do: "#{s(x["label"])} #{s(x["consequence"])}"
+  defp option_text(x), do: s(x)
 
   defp ask_answered(p) do
     a = m(p["answer"])

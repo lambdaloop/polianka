@@ -88,6 +88,10 @@ defmodule Polianka.CLI.Hub do
         &(&1["folder"] not in [nil, ""] and (cwd == &1["folder"] or String.starts_with?(cwd, &1["folder"] <> "/")))
       )
 
+    # nested topic folders: the deepest one is the topic of this directory
+    deepest = Enum.max_by(here, &String.length(&1["folder"]), fn -> nil end)
+    here = if deepest, do: Enum.filter(here, &(&1["folder"] == deepest["folder"])), else: here
+
     cond do
       length(here) == 1 ->
         {:ok, hd(here)}
