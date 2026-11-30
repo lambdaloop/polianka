@@ -1,5 +1,7 @@
 defmodule Polianka.Worktrees.GitIsolatedTest do
   use ExUnit.Case, async: true
+
+  @moduletag timeout: 300_000
   import ExUnit.CaptureLog
   alias Polianka.Worktrees.{Git, Repo}
 

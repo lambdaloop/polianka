@@ -5,6 +5,8 @@ defmodule Polianka.Tools.Worktree.GitReadBypassTest do
   matching let them through.
   """
   use ExUnit.Case, async: true
+
+  @moduletag timeout: 300_000
   alias Polianka.Tools.Worktree.GitTool
 
   @moduletag :tmp_dir

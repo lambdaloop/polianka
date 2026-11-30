@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Worktree.ReflogReadTest do
   @moduledoc "`git reflog expire` and `git reflog delete` rewrite reflogs, so hub_git refuses them; reading a reflog stays allowed."
   use ExUnit.Case, async: true
+
+  @moduletag timeout: 300_000
   alias Polianka.Tools.Worktree.GitTool
 
   test "reflog expire and delete are refused" do

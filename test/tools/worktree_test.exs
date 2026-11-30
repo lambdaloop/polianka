@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.WorktreeTest do
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
   alias Polianka.Worktrees

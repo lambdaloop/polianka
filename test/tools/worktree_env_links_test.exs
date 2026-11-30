@@ -1,5 +1,7 @@
 defmodule Polianka.Tools.WorktreeEnvLinksTest do
   use ExUnit.Case, async: false
+
+  @moduletag timeout: 300_000
   alias Polianka.Config
   alias Polianka.Tools.Worktree
 

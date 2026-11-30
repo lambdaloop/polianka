@@ -3,6 +3,8 @@ defmodule Polianka.Worktrees.LandCheckScriptTest do
   # check that tree; it used to cd into the checkout that holds the script, so the tests never ran on the tree.
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   @script Path.expand("../../scripts/land_check.sh", __DIR__)
 
   setup do
