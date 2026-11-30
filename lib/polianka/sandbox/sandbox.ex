@@ -482,6 +482,13 @@ defmodule Polianka.Sandbox do
   end
 
   defp base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp) do
+    # A bind nested in another bind is a mountpoint, and rmdir of a mountpoint fails with EBUSY even
+    # when it is empty. A bind over a read-only overlay hides the overlays under it. So each own or
+    # granted dir is bound once, at the top of its nest, and the read-only overlays under those tops
+    # are applied again after them.
+    tops = top_only(Enum.uniq(rebind ++ regrant))
+    {under, now} = Enum.split_with(ro, fn {r, _} -> Enum.any?(tops, &(&1 != r and inside?(r, &1))) end)
+
     [
       %{op: "ro-bind", src: "/", dst: "/", why: "whole FS read-only"},
       %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs and ttys"},
@@ -496,10 +503,25 @@ defmodule Polianka.Sandbox do
         )
       ] ++
       for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
-      for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
-      for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"}) ++
-      for(g <- regrant, do: %{op: "bind", src: g, dst: g, why: "granted (over a read-only overlay)"})
+      for({p, why} <- now, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
+      for(t <- tops, do: top_bind(t, rebind)) ++
+      for(
+        {p, why} <- Enum.sort_by(under, fn {r, _} -> length(Path.split(r)) end),
+        do: %{op: "ro-bind", src: p, dst: p, why: why}
+      )
   end
+
+  defp top_bind(t, rebind) do
+    why =
+      if t in rebind,
+        do: "own scratch/worktree/home (over a read-only overlay)",
+        else: "granted (over a read-only overlay)"
+
+    %{op: "bind", src: t, dst: t, why: why}
+  end
+
+  # the paths with no strict ancestor in the list
+  defp top_only(paths), do: Enum.reject(paths, fn p -> Enum.any?(paths, &(&1 != p and inside?(p, &1))) end)
 
   defp config_mask(binds, skipped, rw, config, fs) do
     cond do
