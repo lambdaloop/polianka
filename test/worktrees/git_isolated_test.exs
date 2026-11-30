@@ -14,7 +14,7 @@ defmodule Polianka.Worktrees.GitIsolatedTest do
     end
 
     log = capture_log(fn -> assert Git.exec_isolated(fun, [timeout: 1000], 2) == {:ok, "fine", 0} end)
-    assert log =~ "retrying once"
+    assert log =~ "retrying"
     assert :counters.get(n, 1) == 2
   end
 
@@ -24,9 +24,9 @@ defmodule Polianka.Worktrees.GitIsolatedTest do
     end)
   end
 
-  test "B219: only a call that reads is run a second time after its runner died" do
-    assert Git.attempts(["status", "--short"]) == 2
-    assert Git.attempts(["worktree", "list", "--porcelain"]) == 2
+  test "B219: only a call that reads is run again after its runner died, up to three times in all" do
+    assert Git.attempts(["status", "--short"]) == 3
+    assert Git.attempts(["worktree", "list", "--porcelain"]) == 3
     assert Git.attempts(["commit", "-m", "x"]) == 1
     assert Git.attempts(["-C", "/x", "worktree", "add", "/y"]) == 1
     assert {:ok, "git call died: :epipe", 127} = Git.exec_isolated(fn -> exit(:epipe) end, [timeout: 1000], 1)

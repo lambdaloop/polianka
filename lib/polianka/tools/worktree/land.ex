@@ -38,6 +38,7 @@ defmodule Polianka.Tools.Worktree.Land do
 
     main = land_main(repo)
     land_clean!(w, repo, main, name)
+    land_overlap!(w, repo, main, name)
 
     # the rebase, the check and the move run under the land lock, in queue order: a land checks once, against the main
     # it rebased on, and no other land moves main meanwhile
@@ -85,16 +86,69 @@ defmodule Polianka.Tools.Worktree.Land do
         )
   end
 
+  # Release checkout on main: landing moves its files, so uncommitted edits there that the landed files also change
+  # would make the fast-forward refuse, but only after the gate ran. Refuse here, before the gate and the lock, naming
+  # the edited paths and the worktrees that hold the same content.
+  defp land_overlap!(w, repo, main, name) do
+    if git_on_branch?(repo, main) do
+      landed = landed_paths(w["path"], main)
+      overlap = Enum.filter(Changes.dirty_files(repo), &(&1 in landed))
+
+      if overlap != [],
+        do:
+          Util.fail(
+            "release_dirty",
+            "the release checkout #{repo} has uncommitted edits to #{overlap_list(overlap)} that #{name} also changes. " <>
+              "Nothing ran and nothing landed. Held by #{holders(w, repo, overlap)}. " <>
+              "Commit or move those edits, then land #{name} again."
+          )
+    end
+
+    :ok
+  end
+
+  defp landed_paths(path, main) do
+    case Git.run(path, ["diff", "--name-only", "--no-renames", main <> "...HEAD"], timeout: 60_000) do
+      {:ok, out} -> String.split(out, "\n", trim: true)
+      _ -> []
+    end
+  end
+
+  defp overlap_list(overlap) do
+    shown = overlap |> Enum.take(4) |> Enum.join(", ")
+    if length(overlap) > 4, do: "#{shown} and #{length(overlap) - 4} more", else: shown
+  end
+
+  # for each overlapping path: the worktrees beside the landing tree whose copy of the file has the same content as
+  # the release checkout's edit (its owner); none means no worktree holds that edit
+  defp holders(w, repo, overlap) do
+    trees = Path.dirname(w["path"])
+
+    dirs =
+      case File.ls(trees) do
+        {:ok, names} -> for n <- names, Path.join(trees, n) != w["path"], do: Path.join(trees, n)
+        _ -> []
+      end
+
+    overlap
+    |> Enum.take(4)
+    |> Enum.map_join("; ", fn file ->
+      edit = File.read(Path.join(repo, file))
+      held = for d <- dirs, match?({:ok, _}, edit), File.read(Path.join(d, file)) == edit, do: Path.basename(d)
+
+      case held do
+        [] -> "#{file} in no worktree"
+        names -> "#{file} in worktree #{Enum.join(names, ", ")}"
+      end
+    end)
+  end
+
   # rebase and check run in the tree, under the land lock. The move happens only if main is still where the rebase
   # started (it moves only under this lock, so this holds unless something outside the queue moved it); if it moved,
   # the rebase and the check run again (three tries at most)
   defp land_loop(ctx, w, repo, main, {check, ck_timeout} = ck, attempt) do
     seen = Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main])
-
-    case Git.code(w["path"], ["rebase", main], timeout: @long) do
-      {:ok, 0, _} -> :ok
-      _ -> rebase_conflict(w, repo, main)
-    end
+    rebase_onto(w, repo, main)
 
     land_check(ctx, check, ck_timeout, w, main)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
@@ -237,6 +291,31 @@ defmodule Polianka.Tools.Worktree.Land do
          ) do
       {:ok, o} -> String.split(o, "\0", trim: true)
       _ -> []
+    end
+  end
+
+  # git exits 1 when a rebase stops on a conflict. Any other failure is a git call that died (Git.exec_isolated and
+  # exec_port report that as exit 127): the rebase is aborted and run once more, so a load death is not reported as a
+  # conflict. Nothing moves on main here, so the second try is safe.
+  defp rebase_onto(w, repo, main, tries \\ 2) do
+    case Git.code(w["path"], ["rebase", main], timeout: @long) do
+      {:ok, 0, _} ->
+        :ok
+
+      {:ok, 1, _} ->
+        rebase_conflict(w, repo, main)
+
+      _died when tries > 1 ->
+        _ = Git.code(w["path"], ["rebase", "--abort"])
+        rebase_onto(w, repo, main, tries - 1)
+
+      other ->
+        _ = Git.code(w["path"], ["rebase", "--abort"])
+
+        Util.fail(
+          "git_failed",
+          "git stopped rebasing #{w["branch"]} on #{main} twice (#{inspect(other, limit: 5)}). Nothing changed: land again."
+        )
     end
   end
 
