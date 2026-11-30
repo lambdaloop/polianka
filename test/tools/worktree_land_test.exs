@@ -80,17 +80,33 @@ defmodule Polianka.Tools.WorktreeLandTest do
     assert git!(repo, ~w(status --porcelain --untracked-files=no)) == ""
   end
 
-  test "land refuses when uncommitted edits on main overlap the landed files, and moves nothing",
-       %{ctx: ctx, repo: repo} do
+  test "land refuses before the check when uncommitted edits on main overlap the landed files, and moves nothing",
+       %{ctx: ctx, repo: repo, root: root} do
     tree_commit(ctx, repo, "rb3", "a.txt", "landed\n")
     before = git!(repo, ~w(rev-parse refs/heads/main))
     File.write!(Path.join(repo, "a.txt"), "local\n")
+    marker = Path.join(root, "check-ran")
 
-    assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "rb3", "tests" => "t", "check" => "true"})
-    assert e =~ "fast-forwarding it to"
+    assert {:error, e} =
+             wt(manager(ctx), %{"op" => "land", "name" => "rb3", "tests" => "t", "check" => "touch #{marker}"})
+
+    assert e =~ "uncommitted edits to a.txt"
+    assert e =~ "Nothing ran and nothing landed"
+    assert e =~ "a.txt in no worktree"
+    refute File.exists?(marker)
     assert git!(repo, ~w(rev-parse refs/heads/main)) == before
     assert git!(repo, ~w(rev-parse HEAD)) == before
     assert File.read!(Path.join(repo, "a.txt")) == "local\n"
+  end
+
+  test "the early land refusal names the worktree that holds the same uncommitted edit", %{ctx: ctx, repo: repo} do
+    tree_commit(ctx, repo, "rb5", "a.txt", "landed\n")
+    assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => "holder"})
+    File.write!(Path.join(tree_path(repo, "holder"), "a.txt"), "local\n")
+    File.write!(Path.join(repo, "a.txt"), "local\n")
+
+    assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "rb5", "tests" => "t", "check" => "true"})
+    assert e =~ "a.txt in worktree holder"
   end
 
   test "land refuses a tree whose HEAD no longer descends from main after the check, and moves nothing",
@@ -103,6 +119,39 @@ defmodule Polianka.Tools.WorktreeLandTest do
     assert {:error, e} = wt(manager(ctx), %{"op" => "land", "name" => "rb4", "tests" => "t", "check" => check})
     assert e =~ "no longer descends"
     assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+  end
+
+  test "a rebase whose git call dies is run again and lands, not reported as a conflict",
+       %{ctx: ctx, repo: repo, root: root} do
+    tree_commit(ctx, repo, "rd1", "x.txt", "x\n")
+    # main moves on, so the land must rebase. The first rebase exits 127, what a git call killed by a stray :epipe
+    # reports; every later git call runs the real git
+    File.write!(Path.join(repo, "other.txt"), "o\n")
+    git!(repo, ~w(add other.txt))
+    git!(repo, ~w(commit -q -m other))
+
+    real = System.find_executable("git")
+    mark = Path.join(root, "rebase_died")
+    fake = Path.join(root, "git_dies_once")
+
+    File.write!(fake, """
+    #!/bin/sh
+    # argv: -C <dir> <subcommand> ...
+    if [ "$3" = "rebase" ] && [ "$4" != "--abort" ] && [ ! -e "#{mark}" ]; then
+      : > "#{mark}"
+      exit 127
+    fi
+    exec "#{real}" "$@"
+    """)
+
+    File.chmod!(fake, 0o755)
+    System.put_env("PE_GIT_BIN", fake)
+    on_exit(fn -> System.delete_env("PE_GIT_BIN") end)
+
+    assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "rd1", "tests" => "t", "check" => "true"})
+    assert File.exists?(mark)
+    assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
+    assert File.read!(Path.join(repo, "x.txt")) == "x\n"
   end
 
   test "two lands racing both land: each rebases on the main the other left", %{ctx: ctx, repo: repo} do

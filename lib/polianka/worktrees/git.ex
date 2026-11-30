@@ -308,8 +308,12 @@ defmodule Polianka.Worktrees.Git do
   def drop_branch(repo, branch),
     do: run(repo, ["update-ref", "-d", "refs/heads/" <> branch], timeout: Polianka.Config.get(:repo_admin_ms))
 
+  # A read that died (a stray :epipe under load) is run again up to three times in all. Deaths come in bursts, so the
+  # pause lets the burst pass before the next try. Writes run once: a write may already have happened.
+  @died_wait_ms 1_000
+
   @doc false
-  def attempts(args), do: if(read_only?(args), do: 2, else: 1)
+  def attempts(args), do: if(read_only?(args), do: 3, else: 1)
 
   @doc false
   def exec_isolated(fun, opts, tries) do
@@ -338,7 +342,8 @@ defmodule Polianka.Worktrees.Git do
         r
 
       {:DOWN, ^ref, :process, ^pid, why} when tries > 1 ->
-        Logger.warning("git call died (#{inspect(why)}), retrying once")
+        Logger.warning("git call died (#{inspect(why)}), retrying")
+        Process.sleep(@died_wait_ms)
         exec_isolated(fun, opts, tries - 1)
 
       {:DOWN, ^ref, :process, ^pid, why} ->
