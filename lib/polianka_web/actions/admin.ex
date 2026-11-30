@@ -376,7 +376,8 @@ defmodule PoliankaWeb.Actions.Admin do
         same_device: same_device(from, to),
         other_folders: other_folders(tid, opts),
         worktrees: list_dir(Path.join(from, "dev/worktrees")),
-        roots: roots_under(row, from)
+        roots: roots_under(row, from),
+        access: move_access(tid, to)
       }
 
       plan = Ops.move_plan(row, to, facts)
@@ -432,6 +433,13 @@ defmodule PoliankaWeb.Actions.Admin do
 
   defp ctx(opts), do: %{actor: opts[:actor] || "human", via: opts[:via] || "web"}
 
+  # writing into the destination's parent: inside the topic's project roots, Lili's topic grant, or neither
+  @doc false
+  def move_access(tid, to) do
+    grant = Polianka.TopicAccess.merged(tid)["write"] || []
+    Ops.move_access(Path.dirname(to), Polianka.ProjectRoots.for_topic(tid), grant)
+  end
+
   defp plan_ok(plan, now, hash) do
     cond do
       now != hash -> {:error, :plan_changed}
@@ -462,7 +470,8 @@ defmodule PoliankaWeb.Actions.Admin do
     end
   end
 
-  defp other_folders(tid, opts) do
+  @doc false
+  def other_folders(tid, opts) do
     case Read.topics(opts) do
       {:ok, l} ->
         for %{id: id} <- l,
@@ -483,7 +492,8 @@ defmodule PoliankaWeb.Actions.Admin do
         do: e["path"]
   end
 
-  defp topic_row(tid, opts) do
+  @doc false
+  def topic_row(tid, opts) do
     with {:ok, ts} <- Read.table(tid, "topics", opts) do
       case Enum.find(ts, &(&1["id"] == tid)) do
         nil -> {:error, :not_found}

@@ -474,51 +474,86 @@ defmodule PoliankaWeb.ControlsTest do
     end
   end
 
-  describe "SessionMenu write ops" do
-    test "pause / clear queue / send now / handoff / relaunch / rename" do
-      w =
-        render_component(SessionMenu,
-          id: "sm",
-          node: Map.merge(@node, %{status: "working", topic: "t_1"}),
-          actions: Fake
-        )
+  describe "SessionMenu topic and session items" do
+    @root Map.merge(@node, %{is_root: true, topic: "t_1", topic_name: "Topic One"})
+    @gone [
+      "Pause",
+      "Resume all",
+      "Clear queue",
+      "Handoff",
+      "Copy id",
+      "Archive all completed",
+      "Open chat",
+      "Open report"
+    ]
 
-      assert w =~ "⏸ Pause" and w =~ "Clear queue" and w =~ "Send now" and w =~ "Handoff" and not (w =~ "Relaunch")
-      r = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{is_root: true, topic: "t_1"}), actions: Fake)
+    defp mi(h), do: Enum.map(Regex.scan(~r/data-mi="([a-z_]+)"/, h), &List.last/1)
 
-      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and
-               r =~ "Archive topic" and r =~ "Model" and r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings")
+    defp drain do
+      receive do
+        {:control_done, _, _} -> drain()
+      after
+        0 -> :ok
+      end
+    end
 
-      refute w =~ "smenu-topic-settings"
-      refute r =~ "Mark complete"
-      root = Map.merge(@node, %{is_root: true, topic: "t_1"})
+    test "the topic menu has exactly the seven topic items, in order, and none of the removed ones" do
+      for st <- ~w(working idle) do
+        r = render_component(SessionMenu, id: "sm", node: %{@root | status: st}, actions: Fake)
+        assert mi(r) == ~w(rename settings model where relaunch tops archive_topic)
 
-      for {op, msg} <- [
-            {"pause_all", {:pause_all, "t_1", []}},
-            {"resume_all", {:pause_all, "t_1", [resume: true]}},
-            {"archive_topic", {:archive_topic, "t_1"}}
+        assert r =~ "✎ Rename topic" and r =~ "⚙ Topic settings" and r =~ "◇ Model" and r =~ "✎ Where to" and
+                 r =~ "⟳ Restart manager" and r =~ "⇉ Merge, move or undo…" and r =~ "🗄 Archive topic…"
+
+        assert r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings") and r =~ ">Topic</h3>" and
+                 r =~ ">Move and undo</h3>"
+
+        for g <- @gone ++ ["Mark complete", "■ Stop", "Send now"], do: refute(r =~ g, g)
+      end
+    end
+
+    test "a session's menu shows at most eight items, only the ones its state allows" do
+      for {extra, want} <- [
+            {%{status: "working"}, ~w(complete stop send_now kill)},
+            {%{status: "working", topic_online: false}, ~w(complete send_now kill)},
+            {%{status: "idle"}, ~w(complete archive kill)},
+            {%{status: "paused"}, ~w(complete resume archive kill)},
+            {%{status: "stopped"}, ~w(complete resume archive)},
+            {%{status: "complete"}, ~w(reopen archive)},
+            {%{status: "complete", archived_at: "2026-01-01"}, ~w(reopen unarchive delete)}
           ] do
-        s = sock(SessionMenu, %{id: "sm", node: root, actions: Fake, notify: self()})
+        h = render_component(SessionMenu, id: "sm", node: Map.merge(@node, extra), actions: Fake)
+        assert mi(h) == want, inspect(extra)
+        assert length(want) <= 8
+        for g <- @gone ++ ["Rename topic", "Where to"], do: refute(h =~ g, g)
+      end
+    end
+
+    test "send now, restart manager and archive topic call Actions; a removed op errors without a crash" do
+      n = Map.merge(@node, %{status: "working", topic: "t_1"})
+      s = sock(SessionMenu, %{id: "sm", node: n, actions: Fake, notify: self()})
+      {:noreply, s} = SessionMenu.handle_event("op", %{"op" => "send_now"}, s)
+      assert_received {:send_now, "n_1"}
+      refute s.assigns.show
+
+      for {op, msg} <- [{"relaunch", {:relaunch_root, "t_1"}}, {"archive_topic", {:archive_topic, "t_1"}}] do
+        s = sock(SessionMenu, %{id: "sm", node: @root, actions: Fake, notify: self()})
         {:noreply, _} = SessionMenu.handle_event("op", %{"op" => op}, s)
         assert_received ^msg
       end
 
-      n = Map.merge(@node, %{status: "working", topic: "t_1"})
+      drain()
 
-      for {op, msg} <- [
-            {"pause", {:pause, "n_1"}},
-            {"clear_queue", {:clear_queue, "n_1"}},
-            {"send_now", {:send_now, "n_1"}},
-            {"relaunch", {:relaunch_root, "t_1"}},
-            {"handoff", {:handoff, "n_1", "after_task"}}
-          ] do
+      for op <- ~w(pause clear_queue handoff pause_all resume_all archive_completed) do
         s = sock(SessionMenu, %{id: "sm", node: n, actions: Fake, notify: self()})
         {:noreply, s} = SessionMenu.handle_event("op", %{"op" => op}, s)
-        assert_received ^msg
-        refute s.assigns.show
+        assert s.assigns.show and s.assigns.error =~ "no longer"
+        refute_received {:control_done, _, _}
       end
+    end
 
-      s = sock(SessionMenu, %{id: "sm", node: Map.put(n, :is_root, true), actions: Fake, notify: self()})
+    test "rename topic saves through Actions" do
+      s = sock(SessionMenu, %{id: "sm", node: @root, actions: Fake, notify: self()})
       {:noreply, s} = SessionMenu.handle_event("rename", %{}, s)
       assert s.assigns.renaming and html(SessionMenu, s) =~ "rename_save"
       {:noreply, s2} = SessionMenu.handle_event("rename_save", %{"name" => ""}, s)

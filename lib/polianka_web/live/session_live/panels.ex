@@ -13,8 +13,6 @@ defmodule PoliankaWeb.SessionLive.Panels do
   def hdr_ops(assigns) do
     ~H"""
     <div class="hdr-ops row">
-      <button class="btn sm ghost" phx-click="topic_op" phx-value-op="pause_all">⏸ Pause all</button>
-      <button class="btn sm ghost" phx-click="topic_op" phx-value-op="resume_all">▶ Resume all</button>
       <button class="btn sm danger" phx-click="topic_op" phx-value-op="stop_all" data-confirm="Stop every working session?">■ Stop all</button>
       <button class="btn sm ghost" phx-click="topic_op" phx-value-op="hold">✋ Hold</button>
       <a class="btn sm ghost" id="topic-settings-link" href={"/t/#{@tid}/settings"}>⚙ Settings</a>

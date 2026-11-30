@@ -99,6 +99,23 @@ defmodule Polianka.Topic.OpsTest do
       assert Ops.move_plan(%{@row | "folder" => ""}, "/p/new", @ok)["blockers"] == ["no_folder"]
     end
 
+    test "a destination outside the topic's write access is flagged, not blocked, with who answers the card" do
+      assert Ops.move_plan(@row, "/p/new", @ok)["needs_access"] == nil
+      plan = Ops.move_plan(@row, "/q/new", Map.put(@ok, :access, :lili))
+      assert plan["blockers"] == [] and plan["needs_access"] == %{"dir" => "/q", "route" => "lili"}
+      assert Ops.move_plan(@row, "/q/new", Map.put(@ok, :access, :manager))["needs_access"]["route"] == "manager"
+      assert Ops.move_plan(@row, "/q/new", Map.put(@ok, :access, :granted))["needs_access"] == nil
+    end
+
+    test "move_access: project roots are granted, Lili's topic grant routes to the manager, the rest to Lili" do
+      root = "/srv/proj"
+      assert Ops.move_access(Path.join(root, "a"), [root], []) == :granted
+      assert Ops.move_access("/srv/shared/x", [root], ["/srv/shared/**"]) == :manager
+      assert Ops.move_access("/srv/sharedx", [root], ["/srv/shared/**"]) == :lili
+      # a grant on everything never counts as a folder grant
+      assert Ops.move_access("/srv/other", [], ["/**"]) == :lili
+    end
+
     test "inside? matches whole path segments only" do
       assert Ops.inside?("/p/other/x", "/p/other")
       assert Ops.inside?("/p/other", "/p/other")

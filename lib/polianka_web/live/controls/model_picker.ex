@@ -9,6 +9,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     * `:node`    (required) session row map; uses `id`, `model`, `thinking` (atom or string keys)
     * `:read`    (optional) Read module, default `PoliankaWeb.Read`
     * `:actions` (optional) Actions module, default `PoliankaWeb.Actions`
+    * `:dom`     (optional) key for its element ids (`msum-`, `mnow-`, `mstate-`), default the node id;
+      a second picker for the same node on one page (the topic menu's) sets its own
 
   The list loads lazily when the `<details>` opens (event `open`), from `Read.models(nid)`, expected
   `{:ok, %{models: [%{provider, id, name, tier, reasoning}], current: ref, effort: lvl, default: ref,
@@ -319,6 +321,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         thinks: think_options(a_think(assigns)),
         sel_think: a_think(assigns) || "",
         nid: get(assigns.node, :id),
+        dom: Map.get(assigns, :dom) || get(assigns.node, :id),
         model: model,
         thinking: thinking,
         cur_listed: assigns.cur in refs
@@ -332,7 +335,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
-        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
+        <span id={"msum-#{@dom}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>
@@ -340,7 +343,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
         <.mp_wrap :if={@loaded} form={@form} myself={@myself} id={"mpf-#{@id}"}>
-          <.mp_now nid={@nid} model={@model} thinking={@thinking} myself={@myself} />
+          <.mp_now nid={@dom} model={@model} thinking={@thinking} myself={@myself} />
           <div class="mp-row">
             <select name="model" form={@form} data-mp-model aria-label="model">
               <optgroup :for={{prov, ms} <- groups(@models)} label={prov_label(prov)}>
@@ -353,7 +356,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             </select>
             <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
-          <.mp_state nid={@nid} state={@state} state_msg={@state_msg} />
+          <.mp_state nid={@dom} state={@state} state_msg={@state_msg} />
         </.mp_wrap>
       </div>
     </details>
