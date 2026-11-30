@@ -181,6 +181,26 @@ defmodule Polianka.BrokerTest do
   end
 
   @tag :bwrap
+  test "bwrap confinement: listed empty dirs removable with rm -d, unlisted sibling dir stays", ctx do
+    b = start(ctx)
+    w = work(ctx)
+    tree = Path.join(w, "tree")
+    a = Path.join(tree, "a")
+    bb = Path.join(tree, "b")
+    c = Path.join(tree, "c")
+    Enum.each([a, bb, c], &File.mkdir_p!/1)
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{argv: ["rm", "-d", a, bb], cwd: w, class: "data_delete", paths: [a, bb]})
+
+    Broker.approve(b, id)
+    assert_receive {:delivered, _, %{id: ^id, exit: 0}}, 5000
+    refute File.exists?(a)
+    refute File.exists?(bb)
+    assert File.dir?(c)
+  end
+
+  @tag :bwrap
   test "timeout kills the process group", ctx do
     b = start(ctx, timeout_ms: 700)
     w = work(ctx)
