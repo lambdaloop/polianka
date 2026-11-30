@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # worktree-prune-one.sh NAME [dry|apply] : one-tree trial of the worktree prune in the running polianka-elixir node.
 # Looks only at the tree named NAME (its branch's last segment). dry (default) deletes nothing. apply deletes that one
-# tree in place if it still passes every check, keeps its branch, and prints the outcome. The plan TSV is written
-# before the delete (the manifest) and again with the outcome.
+# tree in place if it still passes every check and keeps its branch. The plan TSV is written before the delete (the
+# manifest) and again with the outcome. The node runs the delete in the background: this script waits at most 90 s
+# for it and prints the outcome, or "still running" with the plan path, which then gets the outcome when the run ends.
 set -euo pipefail
 NAME=${1:-}
 MODE=${2:-dry}
@@ -17,11 +18,15 @@ EXPR=$(cat <<EOF
 try do
   repos = Polianka.Worktrees.Prune.periodic_repos()
   started = System.monotonic_time(:millisecond)
-  r = Polianka.Worktrees.Prune.run(repos: repos, apply: $APPLY, root: "$ROOT/var", only: ["$NAME"])
-  secs = Float.round((System.monotonic_time(:millisecond) - started) / 1000, 1)
-  IO.puts("worktree prune one: name=$NAME mode=$MODE rows=#{length(r.rows)} removed=#{r.removed} elapsed=#{secs}s plan=#{r.plan}")
-  for row <- r.rows do
-    IO.puts(Enum.join([row.repo, row.name, row.branch, row.path, Atom.to_string(row.verdict), row.action, row.reason], " | "))
+  case Polianka.Worktrees.Prune.run_bounded([repos: repos, apply: $APPLY, root: "$ROOT/var", only: ["$NAME"]], 90_000) do
+    {:running, plan} ->
+      IO.puts("worktree prune one: name=$NAME mode=$MODE status=still running in the node, plan=#{plan || "not written yet"}")
+    {:done, r} ->
+      secs = Float.round((System.monotonic_time(:millisecond) - started) / 1000, 1)
+      IO.puts("worktree prune one: name=$NAME mode=$MODE status=done rows=#{length(r.rows)} removed=#{r.removed} elapsed=#{secs}s plan=#{r.plan}")
+      for row <- r.rows do
+        IO.puts(Enum.join([row.repo, row.name, row.branch, row.path, Atom.to_string(row.verdict), row.action, row.reason], " | "))
+      end
   end
 rescue
   e -> IO.puts("ERROR: " <> Exception.message(e))
