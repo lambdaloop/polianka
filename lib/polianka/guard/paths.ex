@@ -45,8 +45,10 @@ defmodule Polianka.Guard.Paths do
   @doc "Real filesystem, symlinks resolved component by component (max 40 hops)."
   def os_fs, do: %{realpath: &os_realpath/1}
 
+  # Polianka.Fs, not File: a launch resolves hundreds of paths, and through the VM's one file server
+  # a launch burst queued every other file call of the hub behind them
   def os_realpath(abs) do
-    if File.exists?(abs), do: resolve(Path.split(abs), "/", 40), else: nil
+    if Polianka.Fs.exists?(abs), do: resolve(Path.split(abs), "/", 40), else: nil
   end
 
   defp resolve([], acc, _), do: acc
@@ -56,7 +58,7 @@ defmodule Polianka.Guard.Paths do
   defp resolve([seg | rest], acc, n) do
     p = Path.join(acc, seg)
 
-    case File.read_link(p) do
+    case Polianka.Fs.read_link(p) do
       {:ok, target} -> resolve(Path.split(Path.expand(target, acc)) ++ rest, "/", n - 1)
       _ -> resolve(rest, p, n)
     end

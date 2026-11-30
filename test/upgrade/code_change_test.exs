@@ -200,7 +200,10 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.SessionTable =>
       %Polianka.Edge.SessionTable.State{tab: :old_tab, vsn: 2} |> Map.drop([:writer, :lanes, :waiters]),
     Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
-    Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
+    # v2: the State struct without :rq and :relaunch_slots, held mon => pid (v1 was the same as a bare map)
+    Polianka.Jcode.LaunchGate =>
+      %Polianka.Jcode.LaunchGate.State{slots: 4, q: :queue.new(), vsn: 2, held: %{:mon => self()}}
+      |> Map.drop([:rq, :relaunch_slots]),
     # no @vsn before: plain maps with the keys of the vsn 1 State structs
     # (Tables was nil, Latest.Index the bare file map)
     Polianka.BuildSlots.TestCache => %{},

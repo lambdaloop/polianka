@@ -14,6 +14,7 @@ defmodule Polianka.Jcode.Daemon do
   alias Polianka.Fs
   alias Polianka.Jcode.LaunchGate
   alias Polianka.Jcode.Daemon.{Bridge, Lost, Procs, ToolHomes}
+  alias Polianka.Sandbox.AdminOverlays
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id do
@@ -347,13 +348,14 @@ defmodule Polianka.Jcode.Daemon do
     id = if kept, do: nil, else: bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
-    cmd = spawn_cmd(opts, run, p, bin)
-    # the boot (spawn until the socket answers) holds one slot of the launch gate
-    booted = boot(run, p, id, cmd)
+    # the launch (sandbox spec, then spawn until the socket answers) holds one slot of the launch gate; a run
+    # that had a daemon before waits behind every new session
+    kind = if fresh and not Fs.exists?(Path.join(run, "sandbox.json")), do: :start, else: :relaunch
+    booted = boot(run, p, id, kind, fn -> spawn_cmd(opts, run, p, bin) end)
 
     case booted do
-      {:ok, tg, t4, res} ->
-        log_launch_steps(run, [t0, t1, t2, t3, tg, t4, now()])
+      {:ok, steps, res} ->
+        log_launch_steps(run, kind, [t0, t1, t2, t3 | steps] ++ [now()])
         self_test(res, opts)
 
       {:failed, out, code} ->
@@ -362,13 +364,14 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  defp log_launch_steps(run, [t0, t1, t2, t3, tg, t4, t5]) do
-    log_steps(run, t5 - t0,
+  defp log_launch_steps(run, kind, [t0, t1, t2, t3, tg, ts, t4, t5]) do
+    log_steps("#{run} (#{kind})", t5 - t0,
       ghosts_pre: t1 - t0,
       stop_old: t2 - t1,
       seed_homes: t3 - t2,
       gate_wait: tg - t3,
-      spawn: t4 - tg,
+      sandbox_spec: ts - tg,
+      spawn: t4 - ts,
       wait_ready_and_post: t5 - t4
     )
   end
@@ -419,19 +422,25 @@ defmodule Polianka.Jcode.Daemon do
     launch_cmd(Keyword.put(opts, :cgroup, Procs.cgroup_for(run)), bin, p, envs, unset)
   end
 
-  defp boot(run, p, id, cmd) do
-    LaunchGate.run(fn ->
-      tg = now()
+  defp boot(run, p, id, kind, cmd_fun) do
+    LaunchGate.run(
+      fn ->
+        tg = now()
+        cmd = cmd_fun.()
+        ts = now()
 
-      case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
-        {_, 0} ->
-          t4 = now()
-          {:ok, tg, t4, launched(run, p, id)}
+        case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
+          {_, 0} ->
+            t4 = now()
+            {:ok, [tg, ts, t4], launched(run, p, id)}
 
-        {out, code} ->
-          {:failed, out, code}
-      end
-    end)
+          {out, code} ->
+            {:failed, out, code}
+        end
+      end,
+      LaunchGate,
+      kind
+    )
   end
 
   # nothing of an earlier daemon is left in this run dir
@@ -539,7 +548,7 @@ defmodule Polianka.Jcode.Daemon do
       Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) ->
         "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
 
-      Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) ->
+      ro_changed?(rec["ro_overlays"] || [], want) ->
         "read-only overlays"
 
       (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] ->
@@ -552,6 +561,20 @@ defmodule Polianka.Jcode.Daemon do
         nil
     end
   end
+
+  # The tree pointers among the overlays are a snapshot of the topic's trees at launch (trees made since are
+  # checked by Trees.verify_admin!), so a tree made, claimed or removed is no sandbox change. Before this every
+  # spare tree the pool made judged each writing session of the topic stale, and the relaunch found the next one.
+  defp ro_changed?(rec_ro, want) do
+    admin = AdminOverlays.why()
+    pointers = for %{path: p, why: ^admin} <- get_in(want, [:effective, :readonly]) || [], into: MapSet.new(), do: p
+    rec_set = MapSet.new(rec_ro)
+    added = for p <- want.ro_overlays, p not in rec_set, p not in pointers, do: p
+    gone = for p <- MapSet.difference(rec_set, MapSet.new(want.ro_overlays)), not gone_pointer?(p), do: p
+    added != [] or gone != []
+  end
+
+  defp gone_pointer?(p), do: AdminOverlays.pointer?(p) or not Fs.exists?(p)
 
   defp recorded_sandbox(run) do
     with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),

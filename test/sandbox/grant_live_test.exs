@@ -166,6 +166,52 @@ defmodule Polianka.GrantLiveTest do
       assert Daemon.stale_sandbox(run: run, sandbox: Map.put(new, :session, "other"), respec: true) == nil
     end
 
+    test "a tree of the topic made or removed since the launch is no stale sandbox; another read-only change is", %{
+      dir: dir,
+      run: run,
+      repo: repo
+    } do
+      tree = fn name ->
+        wt = Path.join(repo, "dev/worktrees/#{name}")
+        gd = Path.join(repo, ".git/worktrees/#{name}")
+        File.mkdir_p!(Path.join(wt, "lib"))
+        File.mkdir_p!(gd)
+        File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
+        File.write!(Path.join(gd, "commondir"), "../..\n")
+        File.write!(Path.join(gd, "gitdir"), Path.join(wt, ".git") <> "\n")
+        File.write!(Path.join(gd, "polianka-owner"), "session s9\ntopic T\n")
+        {wt, gd}
+      end
+
+      access = %{"write" => ["#{repo}/lib/**"], "commit" => true}
+      at = fn -> inp(dir, access, worktree_topic: "T") end
+      {wt_a, gd_a} = tree.("a")
+      Daemon.sandbox_spec(at.(), ["/bin/jc"], run)
+      rec = JSON.decode!(File.read!(Path.join(run, "sandbox.json")))
+      assert Path.join(gd_a, "commondir") in rec["ro_overlays"]
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == nil
+
+      # the spare-tree pool makes a tree: its pointers join the wanted overlays, the live sandbox is still current
+      {_, gd_b} = tree.("b")
+      assert Path.join(gd_b, "commondir") in Sandbox.build(Map.put(at.(), :argv, [])).ro_overlays
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == nil
+
+      # a tree is removed: its recorded pointers are gone
+      File.rm_rf!(wt_a)
+      File.rm_rf!(gd_a)
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == nil
+
+      # a read-only overlay the live sandbox lacks, or one it has that is no longer wanted, still relaunches
+      hooks = Path.join(repo, ".git/hooks")
+      assert hooks in rec["ro_overlays"]
+      drop = Map.update!(rec, "ro_overlays", &List.delete(&1, hooks))
+      File.write!(Path.join(run, "sandbox.json"), JSON.encode!(drop))
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == "read-only overlays"
+      extra = Map.update!(rec, "ro_overlays", &[Path.join(repo, "lib") | &1])
+      File.write!(Path.join(run, "sandbox.json"), JSON.encode!(extra))
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == "read-only overlays"
+    end
+
     test "ensure (resume/restart) with a stale spec reaps and relaunches; a matching spec is reused", %{
       dir: dir,
       run: run,

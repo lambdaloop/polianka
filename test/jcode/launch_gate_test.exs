@@ -63,5 +63,85 @@ defmodule Polianka.Jcode.LaunchGateTest do
 
   test "without a gate process the fun runs directly" do
     assert LaunchGate.run(fn -> :direct end, :no_such_gate) == :direct
+    assert LaunchGate.run_timed(fn -> :direct end, :no_such_gate, :relaunch) == {0, :direct}
+  end
+
+  test "a new session start gets the next slot before queued relaunches, and relaunches hold at most relaunch_slots" do
+    gate = :"gate_#{System.unique_integer([:positive])}"
+    {:ok, _} = LaunchGate.start_link(name: gate, slots: 3, relaunch_slots: 2)
+    me = self()
+
+    hold = fn kind, tag ->
+      spawn(fn ->
+        LaunchGate.run(
+          fn ->
+            send(me, {:in, tag})
+            receive do: (:go -> :ok)
+          end,
+          gate,
+          kind
+        )
+      end)
+    end
+
+    # a wave of relaunches: only 2 run, the third slot stays free for a start
+    rs = for i <- 1..4, do: {i, hold.(:relaunch, {:r, i})}
+    for i <- 1..2, do: assert_receive({:in, {:r, ^i}}, 1_000)
+    refute_receive {:in, {:r, _}}, 100
+    assert %{held: 2, relaunches: 2, relaunches_queued: 2} = LaunchGate.state(gate)
+
+    # a start arriving after them runs at once
+    s1 = hold.(:start, :s1)
+    assert_receive {:in, :s1}, 1_000
+    assert %{held: 3, starts_queued: 0} = LaunchGate.state(gate)
+
+    # all slots full: a later start still goes before the older relaunches
+    s2 = hold.(:start, :s2)
+    Polianka.TestWait.until(fn -> match?(%{starts_queued: 1, relaunches_queued: 2}, LaunchGate.state(gate)) end)
+    {1, r1} = List.keyfind(rs, 1, 0)
+    send(r1, :go)
+    assert_receive {:in, :s2}, 1_000
+    refute_receive {:in, {:r, _}}, 100
+
+    # a freed relaunch slot goes to the next relaunch
+    {2, r2} = List.keyfind(rs, 2, 0)
+    send(r2, :go)
+    assert_receive {:in, {:r, 3}}, 1_000
+    for pid <- [s1, s2 | Enum.map(rs, &elem(&1, 1))], do: Process.exit(pid, :kill)
+  end
+
+  test "run_timed reports how long the caller waited for its slot", %{gate: gate} do
+    me = self()
+
+    held = fn ->
+      send(me, :held)
+      receive do: (:go -> :ok)
+    end
+
+    holders = for _ <- 1..2, do: spawn(fn -> LaunchGate.run(held, gate) end)
+
+    for _ <- 1..2, do: assert_receive(:held, 1_000)
+    t = Task.async(fn -> LaunchGate.run_timed(fn -> :ran end, gate, :relaunch) end)
+    Polianka.TestWait.until(fn -> LaunchGate.state(gate).queued == 1 end)
+    Process.sleep(100)
+    send(hd(holders), :go)
+    assert {waited, :ran} = Task.await(t, 2_000)
+    assert waited >= 100
+    send(List.last(holders), :go)
+  end
+
+  test "code_change: a v2 state (one queue, held mon => pid) keeps its holders and waiters as starts" do
+    mon = make_ref()
+    q = :queue.from_list([{make_ref(), {self(), make_ref()}}])
+    v2 = %LaunchGate.State{slots: 16, q: q, vsn: 2, held: %{mon => self()}} |> Map.drop([:rq, :relaunch_slots])
+
+    assert {:ok, %LaunchGate.State{vsn: 3, slots: 16, q: ^q, relaunch_slots: 4} = st} =
+             LaunchGate.code_change(2, v2, [])
+
+    assert st.held == %{mon => {self(), :start}}
+    assert :queue.is_empty(st.rq)
+    # v1: the same as a bare map
+    assert {:ok, %LaunchGate.State{slots: 2, relaunch_slots: 2}} =
+             LaunchGate.code_change(1, %{slots: 2, held: %{}, q: :queue.new()}, [])
   end
 end
