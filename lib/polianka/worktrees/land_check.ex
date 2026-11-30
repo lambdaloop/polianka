@@ -54,11 +54,11 @@ defmodule Polianka.Worktrees.LandCheck do
     Map.get(acc, "commit") == true or Map.get(acc, :commit) == true
   end
 
-  defp refuse_commit(name, why),
+  defp refuse_commit(name, cause),
     do:
       Util.fail(
         "refused",
-        "#{name} was not landed: #{why}. Ask the manager to land it, or to give this topic commit access."
+        "#{name} was not landed: #{cause}. Ask the manager to land it, or to give this topic commit access."
       )
 
   @doc """
