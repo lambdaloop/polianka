@@ -147,7 +147,8 @@ defmodule Polianka.Edge.SessionTableTest do
       end
 
       # a slow read-back must not hold the caller (the table process, inside its flush): sample returns
-      # while run waits, or the call blocks and the test fails on its timeout (no wall-clock bound, so load cannot flake it)
+      # while run waits, or the call blocks and the test fails on its timeout
+      # (no wall-clock bound, so load cannot flake it)
       assert :ok = SessionParity.sample(db, tab, ["a"], fn -> 1 end, run)
       assert_receive {:running, task, %{"a" => %{"v" => 1}}}
       # the table moves on before the read-back runs: not a mismatch of the flushed row
