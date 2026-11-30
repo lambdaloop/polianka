@@ -11,6 +11,8 @@ defmodule Polianka.Tools.Worktree.Changes do
   alias Polianka.Worktrees.Git
   alias Polianka.Worktrees.State
 
+  require Logger
+
   @commit_skip ~w(.mixhome .mix .hex .cache .pixi .elixir_ls .venv .npm node_modules _build _build_lead deps
                   __pycache__ var/build var/mix var/hex var/wt)
   @diff_cap 200 * 1024
@@ -253,16 +255,53 @@ defmodule Polianka.Tools.Worktree.Changes do
   # hub_worktree list: the derived trees; present = the folder exists; dirty = the cached untracked-file scan
   # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
   # First-layout trees (`pe/` branches under `var/worktrees`) follow, read-only, as old_layout.
+  # Rows for hub_worktree list, and timings (ms): scan (known repos, per repo snapshot and rows),
+  # stat (is each tree dir present), merge (dirty flag, state, old layout). Logged once per call.
   @doc false
-  def list(ctx) do
-    Enum.flat_map(Trees.scan(ctx), fn {repo, rows, all} ->
-      Enum.map(rows, fn w ->
-        p = File.exists?(w["path"])
-        w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
-        Map.put(w, "state", State.state_of(w))
-      end) ++ State.old_layout(repo, all)
-    end)
+  def list(ctx), do: ctx |> list_timed() |> elem(0)
+
+  @doc false
+  def list_timed(ctx) do
+    t0 = System.monotonic_time(:microsecond)
+    {scanned, scan_timing} = Trees.scan_timed(ctx)
+    t1 = System.monotonic_time(:microsecond)
+    {stat_us, present} = :timer.tc(fn -> presence(scanned) end)
+    t2 = System.monotonic_time(:microsecond)
+
+    rows =
+      Enum.flat_map(scanned, fn {repo, rows, all} ->
+        Enum.map(rows, fn w ->
+          p = Map.get(present, w["path"], false)
+          w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
+          Map.put(w, "state", State.state_of(w))
+        end) ++ State.old_layout(repo, all)
+      end)
+
+    t3 = System.monotonic_time(:microsecond)
+
+    timing =
+      Map.merge(scan_timing, %{
+        "total_ms" => ms(t3 - t0),
+        "scan_ms" => ms(t1 - t0),
+        "stat_ms" => ms(stat_us),
+        "merge_ms" => ms(t3 - t2),
+        "owned" => map_size(present)
+      })
+
+    Logger.info(
+      "worktree list in #{timing["total_ms"]} ms: known repos #{timing["known_repos_ms"]} ms, " <>
+        "scan #{timing["scan_ms"]} ms, stat #{timing["stat_ms"]} ms, merge #{timing["merge_ms"]} ms, " <>
+        "#{timing["owned"]} owned trees in #{length(scanned)} repos"
+    )
+
+    {rows, timing}
   end
+
+  defp presence(scanned) do
+    for {_repo, rows, _all} <- scanned, w <- rows, into: %{}, do: {w["path"], File.exists?(w["path"])}
+  end
+
+  defp ms(us), do: div(us, 1000)
 
   defp dirty_cached?(path) do
     match?({:ok, [_ | _], _}, Dirty.untracked(path))

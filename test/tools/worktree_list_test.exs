@@ -45,6 +45,21 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert Worktree.list(other) == []
   end
 
+  test "list_timed returns the same rows as list, with a timing for each phase", %{ctx: ctx} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "tm1"})
+
+    {rows, timing} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    assert Enum.map(rows, & &1["name"]) == ["tm1"]
+    assert Enum.map(Worktree.list(ctx), & &1["name"]) == ["tm1"]
+
+    for key <- ~w(total_ms known_repos_ms scan_ms stat_ms merge_ms) do
+      assert is_integer(timing[key]) and timing[key] >= 0, "missing timing #{key}: #{inspect(timing)}"
+    end
+
+    assert timing["owned"] == 1
+    assert [_ | _] = timing["repos"]
+  end
+
   test "state: in_use, landed, stray, and a tree without an owner line is old_layout", %{ctx: ctx, repo: repo} do
     for n <- ~w(a b c), do: assert({:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => n}))
     # the test changes git behind the hub's back, so each read drops the stored snapshot first
