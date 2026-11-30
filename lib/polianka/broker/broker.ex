@@ -61,12 +61,13 @@ defmodule Polianka.Broker do
 
   require Logger
   alias Polianka.Actions.Runner
+  alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
   alias Polianka.Broker.GrantArgs
   alias Polianka.Broker.RemoteCommand
 
-  @classes ~w(publish data_delete jobs upload)
   @timeout_ms 600_000
+  @request_ms 60_000
   @cap 256 * 1024
   @unknown "state unknown, not re-run"
   @settled_states ["done", "denied", "unknown"]
@@ -77,9 +78,14 @@ defmodule Polianka.Broker do
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
+  @doc "How long `request/3` waits for the broker's answer (path checks can be slow on a loaded NFS)."
+  def request_ms, do: @request_ms
+
   @doc "Validate a request; `{:ask, spec} | {:run, id} | {:error, reason}`."
-  def request(server \\ __MODULE__, session, req),
-    do: GenServer.call(server, {:request, session, req}, 5_000)
+  def request(server \\ __MODULE__, session, req), do: request(server, session, req, @request_ms)
+
+  def request(server, session, req, timeout),
+    do: GenServer.call(server, {:request, session, req}, timeout)
 
   @doc "Approve an ask: `{:ok, :running}` while it runs, `{:ok, result}` once done, never a second run."
   def approve(server \\ __MODULE__, id, approver \\ nil, option \\ "once"),
@@ -94,107 +100,7 @@ defmodule Polianka.Broker do
   # ------------------------------------------------------------------ pure helpers
 
   @doc "Validate and normalize a request. `roots` = the session's writable roots."
-  def validate(req, roots) do
-    req = string_keys(req)
-    argv = req["argv"]
-    cwd = req["cwd"]
-    class = to_string(req["class"] || "")
-    paths = req["paths"] || []
-
-    case problem(argv, cwd, class, paths, roots) do
-      nil ->
-        {:ok,
-         %{
-           "argv" => argv,
-           "cwd" => real(cwd),
-           "class" => class,
-           "paths" => Enum.map(paths, &real_parent/1),
-           "reason" => to_string(req["reason"] || ""),
-           "topic" => req["topic"]
-         }}
-
-      msg ->
-        {:error, msg}
-    end
-  end
-
-  defp problem(argv, cwd, class, paths, roots) do
-    cond do
-      not (is_list(argv) and argv != [] and Enum.all?(argv, &(is_binary(&1) and &1 != ""))) ->
-        "argv must be a non-empty list of strings (no shell)"
-
-      class not in @classes ->
-        "class must be one of #{Enum.join(@classes, ", ")}"
-
-      not (is_binary(cwd) and abs?(cwd)) ->
-        "cwd must be an absolute path"
-
-      # B3: confinement on resolved paths (a symlink in cwd must not redirect the rw bind)
-      not Enum.any?(real_roots(roots), &inside?(real(cwd), &1)) ->
-        "cwd #{cwd} is outside the session's writable roots"
-
-      not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
-        "paths must be absolute"
-
-      # B2: paths are bound writable, so outside data_delete they must sit in the writable roots
-      class != "data_delete" and outside_paths(paths, roots) != [] ->
-        "paths outside the session's writable roots: #{Enum.join(outside_paths(paths, roots), ", ")}"
-
-      class == "upload" and upload_dest(argv) == nil ->
-        "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"
-
-      class == "data_delete" and paths == [] ->
-        "data_delete needs the paths it deletes"
-
-      class == "data_delete" and Enum.any?(paths, &symlink?/1) ->
-        "data_delete paths must not be symlinks: #{Enum.join(Enum.filter(paths, &symlink?/1), ", ")}"
-
-      class == "data_delete" and outside_targets(argv, cwd, paths) != [] ->
-        "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"
-
-      true ->
-        nil
-    end
-  end
-
-  defp real(p),
-    do:
-      (case Polianka.PathSafe.realpath_loose(Path.expand(p)) do
-         {:ok, r} -> r
-         :error -> "/nonexistent/\0"
-       end)
-
-  defp outside_paths(paths, roots),
-    do: Enum.reject(paths, fn p -> Enum.any?(real_roots(roots), &inside?(real(p), &1)) end)
-
-  defp real_roots(roots), do: Enum.map(roots, &real/1)
-  # data_delete removes the link itself, not its target: resolve the parent, keep the last component
-  defp real_parent(p),
-    do:
-      (
-        p = Path.expand(p)
-        if(p == "/", do: "/", else: Path.join(real(Path.dirname(p)), Path.basename(p)))
-      )
-
-  defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
-
-  # rm targets (non-flag args; everything after `--`) must sit inside one of `paths`.
-  defp outside_targets([cmd | args], cwd, paths) do
-    if Path.basename(cmd) == "rm" do
-      {_, targets} =
-        Enum.reduce(args, {false, []}, fn
-          "--", {false, acc} -> {true, acc}
-          "-" <> _, {false, acc} -> {false, acc}
-          a, {d, acc} -> {d, [a | acc]}
-        end)
-
-      targets
-      |> Enum.reverse()
-      |> Enum.reject(fn t -> Enum.any?(paths, &inside?(Path.expand(t, cwd), Path.expand(&1))) end)
-    else
-      []
-    end
-  end
+  defdelegate validate(req, roots), to: Check
 
   @doc "POSIX shell quoting of an argv, for the card."
   def shell_join(argv), do: Enum.map_join(argv, " ", &quote_arg/1)
@@ -264,7 +170,7 @@ defmodule Polianka.Broker do
     root = to_string(p)
 
     rm?(r["argv"]) and r["paths"] != [] and Enum.all?(r["paths"], &inside?(&1, root)) and
-      outside_targets(r["argv"], r["cwd"], [root]) == []
+      Check.outside_targets(r["argv"], r["cwd"], [root]) == []
   end
 
   defp covers?("upload", p, r, _, key), do: upload_ok?(r["argv"]) and key_match?(p, key)
@@ -430,18 +336,24 @@ defmodule Polianka.Broker do
     end)
   end
 
+  # The writable roots and the path checks (a realpath per path component, often on NFS) took
+  # 10-18 s under load, inside this one process: every other call and every finished run waited
+  # behind them. They run in a process of their own; the caller is answered when it reports back.
   @impl true
-  def handle_call({:request, session, req}, _from, st), do: on_request(st, session, req)
+  def handle_call({:request, session, req}, from, st) do
+    case Polianka.Bg.start("broker request check", {Check, :check, [self(), from, st.roots, session, req]}) do
+      {:ok, _} -> {:noreply, st}
+      other -> {:reply, {:error, "could not start the request check: #{inspect(other)}"}, st}
+    end
+  end
 
   def handle_call({:approve, id, approver}, from, st), do: on_approve(st, id, approver, "once", from)
   def handle_call({:approve, id, approver, option}, from, st), do: on_approve(st, id, approver, option, from)
   def handle_call({:deny, id}, _from, st), do: on_deny(st, id)
   def handle_call({:get, id}, _from, st), do: {:reply, st.recs[id], st}
 
-  defp on_request(st, session, req) do
-    roots = if is_function(st.roots, 1), do: st.roots.(session), else: st.roots
-
-    case validate(req, Enum.map(roots, &Path.expand/1)) do
+  defp on_checked(st, session, checked) do
+    case checked do
       {:error, _} = e ->
         {:reply, e, st}
 
@@ -543,6 +455,12 @@ defmodule Polianka.Broker do
 
   @impl true
   def handle_info({:broker_res, id, res}, st), do: finish(st, id, res)
+
+  def handle_info({:checked, from, session, checked}, st) do
+    {:reply, reply, st} = on_checked(st, session, checked)
+    GenServer.reply(from, reply)
+    {:noreply, st}
+  end
 
   def handle_info({:approve_done, id}, st) do
     case Map.pop(st.approving, id) do
@@ -766,18 +684,7 @@ defmodule Polianka.Broker do
 
   # ------------------------------------------------------------------ util
 
-  # requests arrive atom-keyed (Glue) or string-keyed (frames, tests): read one shape
-  defp string_keys(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
-
-  defp abs?(p), do: Path.type(p) == :absolute
-
-  defp inside?(p, root),
-    do:
-      (
-        p = Path.expand(p)
-        root = Path.expand(root)
-        p == root or String.starts_with?(p, String.trim_trailing(root, "/") <> "/")
-      )
+  defp inside?(p, root), do: Check.inside?(p, root)
 
   defp trunc(s, n), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
   defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()

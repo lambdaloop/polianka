@@ -211,8 +211,8 @@ defmodule Polianka.Broker.Glue do
 
   @doc """
   Edge route for `hub_run_approved`. ctx: `:session_id`, `:topic`, optional `:broker` (server,
-  default `Polianka.Broker`) and `:emit` (`fn type, sid, payload, takeaway end`, default
-  `Defaults.emit/4`) for the ask card.
+  default `Polianka.Broker`), `:broker_timeout` (ms, default `Broker.request_ms/0`) and `:emit`
+  (`fn type, sid, payload, takeaway end`, default `Defaults.emit/4`) for the ask card.
   """
   def run_approved(ctx, args) do
     server = ctx[:broker] || Broker
@@ -229,10 +229,31 @@ defmodule Polianka.Broker.Glue do
       "topic" => ctx[:topic]
     }
 
-    server |> Broker.request(sid, req) |> approved_reply(ctx, req)
+    server |> Broker.request(sid, req, ctx[:broker_timeout] || Broker.request_ms()) |> approved_reply(ctx, req)
   catch
-    :exit, _ -> {:error, "hub_run_approved: broker not running on this edge"}
+    :exit, ex -> {:error, "hub_run_approved: " <> broker_exit_text(ex, ctx[:broker] || Broker)}
   end
+
+  @doc false
+  # An exit out of a broker call: only :noproc means the broker is not running. A timeout means
+  # it is alive but busy (the request may still go ahead), anything else is reported as it is.
+  def broker_exit_text({:noproc, {GenServer, :call, [server | _]}}, server), do: "broker not running on this edge"
+
+  def broker_exit_text({:timeout, {GenServer, :call, [server, _, ms]}}, server),
+    do:
+      "the broker is running but busy and did not answer within #{ms_text(ms)}. " <>
+        "If a standing grant covers the command it may still run: wait for its outcome message before resubmitting. " <>
+        "Otherwise call again with the same command: while the first request is pending, a repeat attaches to it"
+
+  def broker_exit_text({reason, {GenServer, :call, [server | _]}}, server),
+    do: "the broker stopped while answering (#{short_exit(reason)}); check before resubmitting"
+
+  def broker_exit_text(ex, _server), do: "failed after the broker answered: #{short_exit(ex)}"
+
+  defp short_exit(ex), do: ex |> inspect(limit: 8, printable_limit: 200) |> String.slice(0, 300)
+
+  defp ms_text(ms) when is_integer(ms) and ms >= 1000, do: "#{div(ms, 1000)} s"
+  defp ms_text(ms), do: "#{inspect(ms)} ms"
 
   defp approved_reply({:error, why}, _ctx, _req), do: {:error, "refused: #{why}"}
 
