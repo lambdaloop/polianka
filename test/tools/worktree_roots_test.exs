@@ -112,7 +112,11 @@ defmodule Polianka.Tools.WorktreeRootsTest do
   end
 
   test "a folder that is not a repo does not stand for the repo it sits in" do
-    {real, 0} = System.cmd("realpath", ["-m", Path.join(System.tmp_dir!(), "wtr_loose_#{System.unique_integer([:positive])}")])
+    {real, 0} =
+      System.cmd("realpath", ["-m", Path.join(System.tmp_dir!(), "wtr_loose_#{System.unique_integer([:positive])}")],
+        env: Polianka.SafeEnv.env()
+      )
+
     base = String.trim(real)
     outer = Path.join(base, "outer")
     loose = Path.join(outer, "loose")
