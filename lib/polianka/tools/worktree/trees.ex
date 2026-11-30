@@ -39,35 +39,51 @@ defmodule Polianka.Tools.Worktree.Trees do
   # per known repo: {repo, owned rows, all trees}. One tree list per repo, shared by load and list. `only` (a dir in
   # the repo, as hub_worktree{op:"create"} takes it) limits the scan to that one repo.
   @doc false
-  def scan(ctx, only \\ nil) do
+  def scan(ctx, only \\ nil), do: ctx |> scan_timed(only) |> elem(0)
+
+  # scan/2 plus timings (ms) for hub_worktree list: known repos (or the one repo `only` names), then per repo the
+  # snapshot and the owned rows.
+  @doc false
+  def scan_timed(ctx, only \\ nil) do
     prefix = "polianka/wt/#{ctx.topic}/"
-    repos = if only in [nil, ""], do: known_repos(ctx), else: [resolve_repo(ctx, only)]
 
-    for repo <- repos do
-      %{owners: owners, merged: merged, trees: all} = snapshot(repo)
+    {known_us, repos} =
+      :timer.tc(fn -> if only in [nil, ""], do: known_repos(ctx), else: [resolve_repo(ctx, only)] end)
 
-      rows =
-        for t <- all, String.starts_with?(t.branch || "", prefix) do
-          name = String.replace_prefix(t.branch, prefix, "")
-          info = Map.get(owners, real(t.path)) || %{}
+    scanned =
+      for repo <- repos do
+        {snap_us, %{owners: owners, merged: merged, trees: all}} = :timer.tc(fn -> snapshot(repo) end)
+        {rows_us, rows} = :timer.tc(fn -> owned_rows(repo, all, owners, merged, prefix) end)
 
-          %{
-            "name" => name,
-            "path" => t.path,
-            "branch" => t.branch,
-            "repo" => repo,
-            "owner" => info["session"],
-            "purpose" => info["purpose"],
-            "created_at" => info["created"],
-            "base_commit" => nil,
-            "landed" => MapSet.member?(merged, {t.branch, t.head}),
-            "prunable" => t.prunable
-          }
-        end
+        {{repo, rows, all},
+         %{"repo" => Path.basename(repo), "snapshot_ms" => ms_of(snap_us), "rows_ms" => ms_of(rows_us)}}
+      end
 
-      {repo, rows, all}
+    {Enum.map(scanned, &elem(&1, 0)),
+     %{"known_repos_ms" => ms_of(known_us), "repos" => Enum.map(scanned, &elem(&1, 1))}}
+  end
+
+  defp owned_rows(repo, all, owners, merged, prefix) do
+    for t <- all, String.starts_with?(t.branch || "", prefix) do
+      name = String.replace_prefix(t.branch, prefix, "")
+      info = Map.get(owners, real(t.path)) || %{}
+
+      %{
+        "name" => name,
+        "path" => t.path,
+        "branch" => t.branch,
+        "repo" => repo,
+        "owner" => info["session"],
+        "purpose" => info["purpose"],
+        "created_at" => info["created"],
+        "base_commit" => nil,
+        "landed" => MapSet.member?(merged, {t.branch, t.head}),
+        "prunable" => t.prunable
+      }
     end
   end
+
+  defp ms_of(us), do: div(us, 1000)
 
   # the admin folders of a repo's linked trees: tree path => owner map (file reads only, no git call per tree)
   @doc false

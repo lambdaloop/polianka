@@ -189,7 +189,7 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp wt_list(ctx, _args, _sid) do
-    xs = Changes.list(ctx)
+    {xs, timing} = Changes.list_timed(ctx)
 
     text =
       if xs == [],
@@ -199,7 +199,7 @@ defmodule Polianka.Tools.Worktree do
             "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["state"], do: " · #{w["state"]}", else: ""}#{if w["present"], do: "", else: " · missing"}"
           end)
 
-    {text, %{"worktrees" => xs}}
+    {text, %{"worktrees" => xs, "timing" => timing}}
   end
 
   defp wt_land(ctx, args, sid) do
