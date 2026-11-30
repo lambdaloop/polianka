@@ -308,39 +308,51 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   """
   def chat_items(posts_all, results_all, atts, opts \\ []) do
     only = opts[:only] && to_string(opts[:only])
-    mine = fn r -> only == nil or to_string(r["node"] || "") == only end
-    posts_all = Enum.filter(posts_all, mine)
-    results_all = Enum.filter(results_all, mine)
-    att_by = atts |> Enum.filter(&is_map/1) |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
+    posts_all = Enum.filter(posts_all, &mine?(&1, only))
+    results_all = Enum.filter(results_all, &mine?(&1, only))
+    att_by = atts_by_post(atts)
     post_by = Map.new(posts_all, &{&1["id"], &1})
     allres = Enum.map(results_all, &result(&1, post_by, att_by))
     res_posts = MapSet.new(allres, & &1["post"])
     node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
+    ps = chat_posts(posts_all, res_posts, att_by, only, opts)
+    rs = chat_results(allres, only, opts)
+    for it <- feed_items(ps, rs), do: decorate(it, node)
+  end
 
-    ps =
-      for p <- posts_all,
-          only != nil or opts[:notes] == true or Map.get(att_by, p["id"], []) != [],
-          not MapSet.member?(res_posts, p["id"]) do
-        a = Map.get(att_by, p["id"], [])
+  defp decorate(it, node), do: it |> Map.put(:node, node[it.id]) |> then(&Map.put(&1, :upd, update_row(&1)))
 
-        %{
-          "id" => p["id"],
-          "node" => p["node"],
-          "takeaway" => Util.one(p["takeaway"]),
-          "text" => String.trim(p["text"] || ""),
-          "level" => p["level"],
-          "created_at" => p["created_at"],
-          "attachments" => a
-        }
-      end
+  defp mine?(r, only), do: only == nil or to_string(r["node"] || "") == only
 
-    rs =
-      for r <- heads(allres),
-          r["status"] not in ["superseded", "rejected"],
-          only != nil or opts[:all] == true or r["key"] in [true, 1],
-          do: r
+  defp atts_by_post(atts) do
+    atts |> Enum.filter(&is_map/1) |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
+  end
 
-    for it <- feed_items(ps, rs), do: it |> Map.put(:node, node[it.id]) |> then(&Map.put(&1, :upd, update_row(&1)))
+  defp chat_results(allres, only, opts) do
+    for r <- heads(allres),
+        r["status"] not in ["superseded", "rejected"],
+        only != nil or opts[:all] == true or r["key"] in [true, 1],
+        do: r
+  end
+
+  defp chat_posts(posts_all, res_posts, att_by, only, opts) do
+    for p <- posts_all,
+        only != nil or opts[:notes] == true or Map.get(att_by, p["id"], []) != [],
+        not MapSet.member?(res_posts, p["id"]) do
+      post_row(p, Map.get(att_by, p["id"], []))
+    end
+  end
+
+  defp post_row(p, a) do
+    %{
+      "id" => p["id"],
+      "node" => p["node"],
+      "takeaway" => Util.one(p["takeaway"]),
+      "text" => String.trim(p["text"] || ""),
+      "level" => p["level"],
+      "created_at" => p["created_at"],
+      "attachments" => a
+    }
   end
 
   def feed_items(posts, results) do
