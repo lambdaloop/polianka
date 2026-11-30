@@ -80,6 +80,10 @@ defmodule Polianka.Jcode.Effort do
   def wire("minimal"), do: "low"
   def wire(level), do: Catalog.effort(level)
 
+  @doc "The polianka level for a reasoning effort jcode reports (the reverse of wire: none is off)."
+  def from_wire("none"), do: "off"
+  def from_wire(effort), do: effort
+
   defp base(model) do
     model
     |> to_string()

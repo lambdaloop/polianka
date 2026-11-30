@@ -5,6 +5,7 @@ defmodule Polianka.Session.Server.Turns do
   import Polianka.Session.Server.Base
   alias Polianka.EdgeLink.Native.Turn
   alias Polianka.Harness.H
+  alias Polianka.Jcode.Effort
   alias Polianka.Session.Server.{Fanout, Persist, ToolSetup}
 
   # per-turn notes for turn.ended (kept outside the Data struct): J16 reasoning closed into a
@@ -124,10 +125,21 @@ defmodule Polianka.Session.Server.Turns do
 
     cond do
       m != m0 and is_binary(m) ->
-        Fanout.fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
+        Fanout.fanout(d, %{
+          "ev" => "model_change",
+          "text" => spec,
+          "model" => spec,
+          "level" => Effort.from_wire(e),
+          "id" => id
+        })
 
       e != e0 and is_binary(e) ->
-        Fanout.fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
+        Fanout.fanout(d, %{
+          "ev" => "model_change",
+          "text" => "thinking: #{Effort.from_wire(e)}",
+          "level" => Effort.from_wire(e),
+          "id" => id
+        })
 
       true ->
         d

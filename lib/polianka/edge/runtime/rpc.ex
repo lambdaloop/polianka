@@ -170,6 +170,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
     if kind == :set_effort,
       do: Models.log_effort(st, s, H.setting(body), r["origin"] || "switch", Models.effort_outcome(res))
 
+    Models.settle_switch(st, s, kind, res)
     res
   end
 

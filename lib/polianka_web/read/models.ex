@@ -62,7 +62,8 @@ defmodule PoliankaWeb.Read.Models do
       # a refresh makes jcode re-discover every provider (about 5 s): it gets a longer wait
       t = if opts[:refresh] == true, do: max(t, 15_000), else: max(t, 5_000)
       {models, err} = catalog(tid, nid, opts[:refresh] == true, t)
-      {:ok, %{models: models, current: s["model"], thinking: s["thinking"], effort: s["effort"], error: err}}
+      # the row keeps one effort: its thinking (no effort field is ever written)
+      {:ok, %{models: models, current: s["model"], thinking: s["thinking"], effort: s["thinking"], error: err}}
     end
   end
 

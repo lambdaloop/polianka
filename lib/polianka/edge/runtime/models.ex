@@ -352,8 +352,7 @@ defmodule Polianka.Edge.Runtime.Models do
   end
 
   # jcode reasoning effort -> polianka level (the reverse of Effort.wire: none is off)
-  defp from_wire("none"), do: "off"
-  defp from_wire(effort), do: effort
+  defp from_wire(effort), do: Effort.from_wire(effort)
 
   # a model name jcode or the boot row reports (nil while unknown)
   @doc false
@@ -388,6 +387,57 @@ defmodule Polianka.Edge.Runtime.Models do
   def setting_note(st, s, what, why) do
     Logger.warning("edge runtime: #{s["id"]} #{what} not set: #{why}")
     Runtime.publish(st, s, "session.status", %{"status_detail" => "#{what} not set: #{why}"})
+  end
+
+  # What jcode answers to a live switch: applied, queued (no answer in time: jcode applies it before its next request)
+  # or refused. The hub never guesses: a refused pick is read back from jcode (get_runtime_info), so the row shows
+  # what jcode runs and a refused pick does not stay on the row.
+  @doc false
+  def switch_outcome({:error, :timeout}), do: :queued
+  def switch_outcome({:error, e}), do: {:refused, inspect(e, limit: 5)}
+  def switch_outcome(_), do: :applied
+
+  # the row values jcode reports: its model (as a spec) and its effort (as a level); what jcode does not report is left out
+  @doc false
+  def readback_attrs(%{} = info) do
+    model =
+      case info["model"] do
+        model when is_binary(model) ->
+          if known_model(model),
+            do: if(is_binary(info["provider"]), do: H.model_spec(H.provider_key(info["provider"]), model), else: model)
+
+        _ ->
+          nil
+      end
+
+    thinking = if is_binary(info["reasoning_effort"]), do: from_wire(info["reasoning_effort"])
+    reject_nil(%{"model" => model, "thinking" => thinking})
+  end
+
+  @doc false
+  def settle_switch(st, s, kind, res) do
+    what = if kind == :set_model, do: "model", else: "thinking"
+
+    case switch_outcome(res) do
+      :applied ->
+        :ok
+
+      :queued ->
+        Runtime.publish(st, s, "session.status", %{"status_detail" => "#{what} queued: applies at jcode's next request"})
+
+      {:refused, why} ->
+        setting_note(st, s, what, why)
+        keep = if kind == :set_model, do: ["model", "thinking"], else: ["thinking"]
+        info = runtime_info(Runtime.mod(st), s, System.monotonic_time(:millisecond) + @learn_wait_ms) || %{}
+        attrs = Map.take(readback_attrs(info), keep)
+
+        if attrs != %{} do
+          Runtime.update(st, s["id"], attrs)
+          Runtime.publish(st, s, "session.status", attrs)
+        end
+
+        :ok
+    end
   end
 
   # A model / thinking choice is recorded on the session (its next start runs it) and shown on its row at once:
