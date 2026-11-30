@@ -106,4 +106,22 @@ defmodule PoliankaWeb.ClaimsChatTest do
     html = render_component(&PoliankaWeb.SessionLive.Components.chat_card/1, id: "cc-x", c: hd(ch))
     assert html =~ "cline note muted"
   end
+
+  test "a blob-less file keeps its post's node on the card, so it can open from its posted path" do
+    legacy = %{
+      "post" => "outline1",
+      "idx" => 0,
+      "blob" => nil,
+      "kind" => "file",
+      "local_path" => "dev/sessions/s1/studio/outline/v1.md",
+      "meta" => %{"name" => "v1.md"}
+    }
+
+    [item] =
+      Model.chat_items([post("outline1", "fyi", "outline v1", "2026-11-23T10:00:00Z")], [], [legacy], notes: true)
+
+    assert [doc] = item.docs
+    assert doc["node"] == "n1"
+    assert doc["local_path"] == "dev/sessions/s1/studio/outline/v1.md"
+  end
 end
