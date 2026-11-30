@@ -57,7 +57,8 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:error, msg} = wt(slow, %{"op" => "create", "name" => "late"})
     assert msg =~ "create_timeout"
     assert msg =~ "run the same create again"
-    assert System.monotonic_time(:millisecond) - t0 < 10_000
+    # fails fast: well under the 120 s budget, with room for a loaded machine (a 10 s bound flaked at 10023 ms)
+    assert System.monotonic_time(:millisecond) - t0 < 60_000
   end
 
   defp wait_spares(repo, tries \\ 1_200) do

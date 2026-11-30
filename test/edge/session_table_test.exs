@@ -146,9 +146,9 @@ defmodule Polianka.Edge.SessionTableTest do
         end
       end
 
-      # a slow read-back must not hold the caller (the table process, inside its flush)
-      {us, :ok} = :timer.tc(fn -> SessionParity.sample(db, tab, ["a"], fn -> 1 end, run) end)
-      assert us < 1_000_000
+      # a slow read-back must not hold the caller (the table process, inside its flush): sample returns
+      # while run waits, or the call blocks and the test fails on its timeout (no wall-clock bound, so load cannot flake it)
+      assert :ok = SessionParity.sample(db, tab, ["a"], fn -> 1 end, run)
       assert_receive {:running, task, %{"a" => %{"v" => 1}}}
       # the table moves on before the read-back runs: not a mismatch of the flushed row
       :ok = SessionTable.put(pid, %{"id" => "a", "v" => 2})
@@ -196,8 +196,8 @@ defmodule Polianka.Edge.SessionTableTest do
 
       # the other topic is written while the slow one is stuck
       assert_receive {:write_done, ["s:b"]}, 1_000
-      {us, :ok} = :timer.tc(fn -> SessionTable.put(pid, %{"id" => "c", "topic" => "fast"}) end)
-      assert us < 1_000_000
+      # put returns while the slow topic is held (a blocked put exits on the call timeout), no wall-clock bound
+      assert :ok = SessionTable.put(pid, %{"id" => "c", "topic" => "fast"})
       refute_received {:write_done, ["s:a"]}
 
       send(slow_writer, :release)

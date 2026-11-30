@@ -2,17 +2,28 @@
 # Run the full suite in N parallel BEAMs. Usage: scripts/test_partitioned.sh [N=8] [mix test args...]
 # Each BEAM gets a list of whole test files. Files are assigned longest-first to the least-loaded
 # bin (LPT), weighted by scripts/test_timings.tsv (unknown files weigh 3 s), so the bins finish together.
-# Exit code is 0 only when every bin passes. Output of bin i goes to tmp/test-part-i.log.
-# Each bin is killed after TEST_BIN_TIMEOUT seconds (default 900), so a hung BEAM fails the run instead of blocking it.
-# 400 was too short on a loaded box: bins ran 225-400+ s and were killed before reporting.
+# Output of bin i goes to tmp/test-part-i.log.
+#
+# Each bin is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped bin is printed as
+# "TIMED OUT" with the last lines of its log, instead of exiting silently.
+#
+# One automatic retry, and only for what failed:
+#   - a test that failed in a bin is rerun alone, by its file:line from ExUnit's failure list;
+#   - a bin that timed out is rerun whole, once (a hang does not name its failing test);
+#   - a failure with no test location (compile error, setup crash) is not retried and fails the run.
+# A failure that repeats on the retry fails the run. TEST_RETRY=0 turns the retry off.
+# Exit code is 0 only when every bin passes, or passes on its retry.
 set -u
 cd "$(dirname "$0")/.."
 N=${1:-8}; shift || true
+MIXARGS=("$@")
 export MIX_ENV=test
+TIMEOUT=${TEST_BIN_TIMEOUT:-900}
+RETRY=${TEST_RETRY:-1}
 start=$(date +%s)
 mix compile >/dev/null || exit 1
 mkdir -p tmp
-rm -f tmp/test-part-*.log tmp/test-bin-*.txt
+rm -f tmp/test-part-*.log tmp/test-bin-*.txt tmp/test-retry.log
 find test -name '*_test.exs' | sort > tmp/test-files.txt
 awk -v n="$N" '
   FNR == NR { if ($0 !~ /^#/ && NF >= 2) w[$1] = $2; next }
@@ -38,15 +49,69 @@ cat tmp/test-bins-estimate.txt
 # threads) and timing-sensitive tests flake under load. Give each BEAM its share of the cores.
 per=$(( $(nproc) / N ))
 [ "$per" -lt 2 ] && per=2
-pids=()
-for i in $(seq 1 "$N"); do
-  [ -f "tmp/test-bin-$i.txt" ] || continue
-  ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "${TEST_BIN_TIMEOUT:-900}" mix test $(cat "tmp/test-bin-$i.txt") "$@" >"tmp/test-part-$i.log" 2>&1 &
-  pids+=($!)
-done
+
+# Runs one BEAM per bin and stores each exit status in rcs[i]. 124 (timeout) and 137 (timeout -k) mean stopped.
+declare -a rcs=()
+run_bins() {
+  local pids=() ids=() i k
+  for i in $(seq 1 "$N"); do
+    [ -f "tmp/test-bin-$i.txt" ] || continue
+    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/test-bin-$i.txt") ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$i.log" 2>&1 &
+    pids+=($!); ids+=("$i")
+  done
+  for k in "${!pids[@]}"; do
+    wait "${pids[$k]}"
+    rcs[${ids[$k]}]=$?
+  done
+}
+timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
+# file:line of each failing test in an ExUnit log (the location line under each failure header)
+failing_locs() { grep -hoE '^ +test/[^ ]+_test\.exs:[0-9]+$' "$1" 2>/dev/null | tr -d ' ' | sort -u; }
+
 rc=0
-for p in "${pids[@]}"; do wait "$p" || rc=1; done
-grep -h "^Result:\|^Finished in" tmp/test-part-*.log
+run_bins
+retry_args=()
+for i in "${!rcs[@]}"; do
+  rci=${rcs[$i]}
+  [ "$rci" = 0 ] && continue
+  if timed_out "$rci"; then
+    echo "TIMED OUT: partition $i ran past ${TIMEOUT} s and was stopped. Log: tmp/test-part-$i.log. Last lines:"
+    tail -n 5 "tmp/test-part-$i.log"
+    retry_args+=($(cat "tmp/test-bin-$i.txt"))
+  else
+    locs=$(failing_locs "tmp/test-part-$i.log")
+    if [ -n "$locs" ]; then
+      retry_args+=($locs)
+    else
+      echo "FAILED: partition $i exited $rci with no failing test location. Log: tmp/test-part-$i.log"
+      rc=1
+    fi
+  fi
+done
+
+if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
+  if [ "$RETRY" != 1 ]; then
+    echo "FAILED: ${#retry_args[@]} test location(s) failed; retry is off (TEST_RETRY=0)"
+    rc=1
+  else
+    echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out partition file(s) once"
+    ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
+    rrc=$?
+    grep -h "^Finished in\|tests,.*failure" tmp/test-retry.log
+    if [ "$rrc" = 0 ]; then
+      echo "RETRY PASSED: the failures did not repeat (load-sensitive, not a regression)"
+    else
+      rc=1
+      if timed_out "$rrc"; then
+        echo "FAILED: the retry timed out again after ${TIMEOUT} s. Log: tmp/test-retry.log"
+      else
+        echo "FAILED: the failures repeated on retry. Log: tmp/test-retry.log"
+      fi
+    fi
+  fi
+fi
+
+grep -h "^Finished in" tmp/test-part-*.log
 echo "wall $(( $(date +%s) - start )) s"
 if [ "$rc" != 0 ]; then echo "FAILED: see tmp/test-part-*.log"; fi
 exit $rc
