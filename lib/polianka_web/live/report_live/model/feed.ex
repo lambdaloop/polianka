@@ -202,6 +202,9 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     end)
   end
 
+  # the node a post or result belongs to, so its blob-less file attachments can be opened from it
+  defp with_node(atts, nid), do: Enum.map(atts || [], &Map.put_new(&1, "node", nid))
+
   @doc "Result metrics `%{name => %{value, better?} | number}` as display chips, in name order."
   def metrics(m) when is_map(m) and map_size(m) > 0 do
     for {k, v} <- Enum.sort_by(m, &to_string(elem(&1, 0))), {val, better} = metric_val(v), val != nil do
@@ -352,7 +355,7 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   end
 
   defp post_item(p) do
-    {f, t, o, d} = parts(p["attachments"])
+    {f, t, o, d} = parts(with_node(p["attachments"], p["node"]))
 
     %{
       id: p["id"],
@@ -402,7 +405,7 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   end
 
   defp result_item(r) do
-    {f, t, o, d} = parts(r["attachments"])
+    {f, t, o, d} = parts(with_node(r["attachments"], r["node"]))
     key = r["key"] in [true, 1] and r["status"] != "rejected"
 
     %{

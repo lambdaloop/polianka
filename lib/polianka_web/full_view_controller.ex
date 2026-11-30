@@ -166,6 +166,37 @@ defmodule PoliankaWeb.FullViewController do
     :exit, _ -> send_resp(conn, 404, "not uploaded yet")
   end
 
+  @local_max 4_000_000
+
+  @doc """
+  `GET /frag/local/:nid?path=&name=`: a text or markdown attachment posted without bytes, read from the file
+  it names on this machine (only a path the node itself attached, see `PoliankaWeb.LocalFile`). Same rendering as `text_frag`.
+  """
+  def local_frag(conn, %{"nid" => nid}) do
+    query = Plug.Conn.fetch_query_params(conn).query_params
+    path = to_string(query["path"])
+    name = to_string(query["name"] || Path.basename(path))
+
+    with {:ok, file} <- PoliankaWeb.LocalFile.resolve(nid, path),
+         {:ok, %{size: size}} when size <= @local_max <- File.stat(file),
+         {:ok, bytes} <- File.read(file),
+         head = if(size > @text_cap, do: cut_utf8(bytes), else: bytes),
+         true <- String.valid?(head) and not String.contains?(binary_part(head, 0, min(byte_size(head), 8192)), <<0>>) do
+      html =
+        text_html(head, name) <>
+          if(size > @text_cap, do: ~s(<p class="small muted">… cut at 400 KB</p>), else: "")
+
+      conn |> put_resp_content_type("text/html") |> send_resp(200, html)
+    else
+      _ -> send_resp(conn, 404, "not available")
+    end
+  catch
+    :exit, _ -> send_resp(conn, 404, "not available")
+  end
+
+  defp cut_utf8(bytes),
+    do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join()
+
   @doc "How a text attachment reads in a card: :md | :csv | :tsv | :json | :html | :code."
   def text_kind(name, mime \\ nil) do
     m = String.downcase(to_string(mime))
