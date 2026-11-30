@@ -11,7 +11,7 @@ defmodule PoliankaWeb.Layouts do
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="csrf-token" content={Plug.CSRFProtection.get_csrf_token()} />
         <title>{assigns[:page_title] || "polianka"}</title>
-        <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('plk.co'))document.documentElement.classList.add('co');}catch(e){}})();</script>
+        <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('plk.co'))document.documentElement.classList.add('co');var w=parseInt(localStorage.getItem('plk.sideW'),10);if(w>=200&&w<=480)document.documentElement.style.setProperty('--side-w',w+'px');}catch(e){}})();</script>
         <link rel="icon" href={PoliankaWeb.Assets.url("favicon.svg")} type="image/svg+xml" />
         <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="apple-touch-icon" href={PoliankaWeb.Assets.url("icon-192.png")} />
@@ -51,7 +51,7 @@ defmodule PoliankaWeb.Layouts do
       <aside class="side" id="side" aria-label="Topics and sessions">
         <PoliankaWeb.Sidebar.side side={@side} cur_topic={@cur_topic} />
       </aside>
-      <div class="side-resize" aria-hidden="true"></div>
+      <div class="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="480" aria-valuenow="280" tabindex="0" title="Drag to resize the sidebar. Double-click to reset."></div>
       <div class="scrim" data-drawer-close aria-hidden="true"></div>
       <div class="mainwrap">
         <div class="topstack">
@@ -184,6 +184,7 @@ defmodule PoliankaWeb.Layouts do
   defp scripts(assigns) do
     ~H"""
     <script defer src={PoliankaWeb.Assets.url("nav.js")}></script>
+    <script defer src={PoliankaWeb.Assets.url("sideresize.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("stepfold.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("app.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("jobs.js")}></script>
