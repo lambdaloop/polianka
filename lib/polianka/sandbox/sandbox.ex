@@ -21,6 +21,8 @@ defmodule Polianka.Sandbox do
   `:extra_ro`, `:new_session` (default true), `:setenv`, `:bwrap`.
   """
   alias Polianka.Access.GitDirs
+  alias Polianka.Fs
+  alias Polianka.Guard.Paths
   alias Polianka.Sandbox.CredMasks
 
   defmodule Error do
@@ -34,23 +36,25 @@ defmodule Polianka.Sandbox do
   @build_caches ~w(_build deps target var/build node_modules/.cache)
   @flags ~w(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --share-net)
 
-  @doc "Real filesystem probe."
+  @doc "Real filesystem probe (Polianka.Fs: these calls must not queue behind the VM's one file server)."
   def real_fs do
     %{
-      realpath: fn p -> if File.exists?(p), do: Polianka.Guard.Paths.os_realpath(p), else: nil end,
-      dir?: &File.dir?/1,
-      symlink?: fn p -> match?({:ok, %{type: :symlink}}, File.lstat(p)) end,
+      realpath: &Paths.os_realpath/1,
+      dir?: &Fs.dir?/1,
+      symlink?: fn p -> Fs.link_type(p) == :symlink end,
       read: fn p ->
-        case File.read(p) do
+        case Fs.read(p) do
           {:ok, b} -> b
           _ -> nil
         end
       end,
       # a `.git` this user cannot open (e.g. a root-owned 0500 /groups/.git) is no repo:
       # binding or Landlock-adding it makes the sandbox fail to start
-      usable?: fn p -> if File.dir?(p), do: match?({:ok, _}, File.ls(p)), else: File.exists?(p) end,
+      usable?: fn p ->
+        if Fs.dir?(p), do: match?({:ok, _}, Fs.ls(p)), else: Fs.exists?(p)
+      end,
       # branch ref dirs that do not exist yet (after pack-refs or a gc) are created, not dropped
-      mkdir_p: fn p -> File.mkdir_p(p) end
+      mkdir_p: &Fs.mkdir_p/1
     }
   end
 
@@ -171,7 +175,7 @@ defmodule Polianka.Sandbox do
   defp usable_git?(dotgit, fs),
     do: fs.realpath.(dotgit) != nil and Map.get(fs, :usable?, fn _ -> true end).(dotgit)
 
-  defp inside?(p, root), do: Polianka.Guard.Paths.inside?(p, root)
+  defp inside?(p, root), do: Paths.inside?(p, root)
 
   @doc "The nearest dir at or above `p` holding a `.git` (dir or worktree file), below `home`; nil when none."
   def enclosing_repo(p, home, fs) do

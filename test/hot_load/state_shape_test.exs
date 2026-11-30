@@ -43,7 +43,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
     Polianka.Jcode.LaunchGate =>
-      "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
+      "launch-slot semaphore; state is counts, pids, kinds, monitor refs and two queues of {ref, from}, no funs",
     Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
     Polianka.Search => "opens search.db and subscribes; state holds no funs",
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",

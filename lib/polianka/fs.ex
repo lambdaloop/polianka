@@ -43,6 +43,14 @@ defmodule Polianka.Fs do
     end
   end
 
+  @doc "The type of the path itself, a symlink not followed (like `File.lstat/1`'s `:type`), or `{:error, posix}`."
+  def link_type(path) do
+    case :prim_file.read_link_info(path(path)) do
+      {:ok, info} -> elem(info, 2)
+      other -> other
+    end
+  end
+
   @doc "Like `File.dir?/1`."
   def dir?(path), do: type(path) == :directory
 
