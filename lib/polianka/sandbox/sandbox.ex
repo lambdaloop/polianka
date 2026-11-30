@@ -42,21 +42,17 @@ defmodule Polianka.Sandbox do
       realpath: &Paths.os_realpath/1,
       dir?: &Fs.dir?/1,
       symlink?: fn p -> Fs.link_type(p) == :symlink end,
-      read: fn p ->
-        case Fs.read(p) do
-          {:ok, b} -> b
-          _ -> nil
-        end
-      end,
+      read: &ok_or_nil(Fs.read(&1)),
       # a `.git` this user cannot open (e.g. a root-owned 0500 /groups/.git) is no repo:
       # binding or Landlock-adding it makes the sandbox fail to start
-      usable?: fn p ->
-        if Fs.dir?(p), do: match?({:ok, _}, Fs.ls(p)), else: Fs.exists?(p)
-      end,
+      usable?: fn p -> if Fs.dir?(p), do: match?({:ok, _}, Fs.ls(p)), else: Fs.exists?(p) end,
       # branch ref dirs that do not exist yet (after pack-refs or a gc) are created, not dropped
       mkdir_p: &Fs.mkdir_p/1
     }
   end
+
+  defp ok_or_nil({:ok, b}), do: b
+  defp ok_or_nil(_), do: nil
 
   @doc "Realpath of a path that may not exist yet: resolve the deepest existing ancestor."
   def realpath_loose(p, fs) do
