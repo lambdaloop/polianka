@@ -32,6 +32,7 @@ GET /findings
 GET /findings/:tid
 GET /findings/:tid/:nid
 GET /frag/jobs/:nid
+GET /frag/local/:nid
 GET /frag/md/:sha
 GET /frag/spec/:aid
 GET /frag/start/:aid
