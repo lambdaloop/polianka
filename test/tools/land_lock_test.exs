@@ -29,7 +29,7 @@ defmodule Polianka.Tools.LandLockTest do
     ctx = %{cwd: d, wt_root: d}
     lock = Path.join(Trees.dev(ctx), ".land.lock")
 
-    Trees.with_land_lock(ctx, fn ->
+    Trees.with_land_lock(ctx, "test", fn ->
       File.write!(Path.join(lock, "owner"), "1 1 someone else\n")
     end)
 
@@ -46,7 +46,7 @@ defmodule Polianka.Tools.LandLockTest do
     inside = :counters.new(2, [])
 
     run = fn ->
-      Trees.with_land_lock(ctx, fn ->
+      Trees.with_land_lock(ctx, "test", fn ->
         :counters.add(inside, 1, 1)
         :counters.put(inside, 2, max(:counters.get(inside, 2), :counters.get(inside, 1)))
         Process.sleep(500)
@@ -59,5 +59,55 @@ defmodule Polianka.Tools.LandLockTest do
     results = Enum.map(tasks, &Task.await(&1, 30_000))
     assert Enum.all?(results, &(&1 == :done or &1 == {:ok, :done}))
     assert :counters.get(inside, 2) == 1
+  end
+
+  @tag :tmp_dir
+  test "lands take the land lock in the order they queued", %{tmp_dir: d} do
+    ctx = %{cwd: d, wt_root: d}
+    me = self()
+
+    holder =
+      Task.async(fn ->
+        Trees.with_land_lock(ctx, "holder", fn ->
+          send(me, :holding)
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    assert_receive :holding, 10_000
+
+    waiters =
+      for i <- 1..3 do
+        t =
+          Task.async(fn ->
+            Trees.with_land_lock(ctx, "w#{i}", fn ->
+              send(me, {:in, i})
+              Process.sleep(50)
+            end)
+          end)
+
+        # each waiter queues after the one before it
+        Process.sleep(500)
+        t
+      end
+
+    send(holder.pid, :release)
+    Task.await(holder, 30_000)
+    Enum.each(waiters, &Task.await(&1, 30_000))
+
+    order =
+      for _ <- 1..3 do
+        receive do
+          {:in, i} -> i
+        after
+          1_000 -> :timeout
+        end
+      end
+
+    assert order == [1, 2, 3]
+    refute File.exists?(Path.join(Trees.dev(ctx), ".land.lock"))
   end
 end

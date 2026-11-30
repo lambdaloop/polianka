@@ -39,8 +39,13 @@ defmodule Polianka.Tools.Worktree.Land do
     main = land_main(repo)
     land_clean!(w, repo, main, name)
 
-    # the rebase and the check run outside the land lock (land_loop takes it only to move main)
-    {sha, before} = land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
+    # the rebase, the check and the move run under the land lock, in queue order: a land checks once, against the main
+    # it rebased on, and no other land moves main meanwhile
+    {sha, before} =
+      Trees.with_land_lock(ctx, "land #{name}", fn ->
+        land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
+      end)
+
     s = Util.shortstat(repo, [before, sha])
     commits = Util.count(repo, "#{before}..#{sha}")
     rm = Lifecycle.remove(ctx, name, false, node || w["owner"], "landed", only)
@@ -80,8 +85,9 @@ defmodule Polianka.Tools.Worktree.Land do
         )
   end
 
-  # rebase and check run in the tree, outside the land lock. The lock is taken only to move the ref, and only if
-  # main is still where the rebase started; if main moved, the rebase and the check run again (three tries at most)
+  # rebase and check run in the tree, under the land lock. The move happens only if main is still where the rebase
+  # started (it moves only under this lock, so this holds unless something outside the queue moved it); if it moved,
+  # the rebase and the check run again (three tries at most)
   defp land_loop(ctx, w, repo, main, {check, ck_timeout} = ck, attempt) do
     seen = Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main])
 
@@ -117,28 +123,26 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
-  # Under the lock main must still be where the rebase started, else false (land again). A detached release checkout
+  # Main must still be where the rebase started, else false (land again). A detached release checkout
   # needs only the ref moved (no file or index changes). A release checkout on main (deploys put it back there) is
   # fast-forwarded in place, so its HEAD, index and files move together: update-ref would leave its index and files
   # at the old main. Which of the two is decided here, under the lock, so a switch to main during the rebase or the
   # check is seen.
-  defp move_main(ctx, repo, main, new, seen) do
-    Trees.with_land_lock(ctx, fn ->
-      cond do
-        Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
-          false
+  defp move_main(_ctx, repo, main, new, seen) do
+    cond do
+      Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
+        false
 
-        # the check runs in the tree and may have moved its HEAD: only a descendant of main is ever moved onto
-        not match?({:ok, 0, _}, Git.code(repo, ["merge-base", "--is-ancestor", seen, new], timeout: @long)) ->
-          :diverged
+      # the check runs in the tree and may have moved its HEAD: only a descendant of main is ever moved onto
+      not match?({:ok, 0, _}, Git.code(repo, ["merge-base", "--is-ancestor", seen, new], timeout: @long)) ->
+        :diverged
 
-        git_on_branch?(repo, main) ->
-          ff_checkout(repo, new)
+      git_on_branch?(repo, main) ->
+        ff_checkout(repo, new)
 
-        true ->
-          match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
-      end
-    end)
+      true ->
+        match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
+    end
   end
 
   # git merge --ff-only checks the whole tree before it writes: when uncommitted edits overlap the landed files it
