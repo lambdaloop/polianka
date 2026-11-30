@@ -249,6 +249,28 @@ defmodule Polianka.Worktrees.Prune do
     %{rows: rows, plan: plan, removed: Enum.count(rows, &String.starts_with?(&1.action, "removed"))}
   end
 
+  @doc """
+  Runs `run/1` in a background task and waits at most `wait_ms` for it. Returns `{:done, result}` when the run ended
+  in time. Otherwise returns `{:running, plan}`: the run goes on in the node and its plan file gets the outcome when it
+  ends. `plan` is nil when the manifest is not written yet. A caller that gives up does not stop the run.
+  """
+  def run_bounded(opts, wait_ms) do
+    parent = self()
+    ref = make_ref()
+    opts = Keyword.put(opts, :on_manifest, fn plan -> send(parent, {ref, :manifest, plan}) end)
+    {:ok, _pid} = Task.Supervisor.start_child(Polianka.Worktrees.Tasks, fn -> send(parent, {ref, :done, run(opts)}) end)
+    await(ref, now_ms() + wait_ms, nil)
+  end
+
+  defp await(ref, deadline, manifest) do
+    receive do
+      {^ref, :manifest, path} -> await(ref, deadline, path)
+      {^ref, :done, result} -> {:done, result}
+    after
+      max(deadline - now_ms(), 0) -> {:running, manifest}
+    end
+  end
+
   # the facts every check of one run shares: the clock, the thresholds, the live processes and the session lookup
   defp context(opts, repos) do
     started = now_ms()
@@ -266,11 +288,12 @@ defmodule Polianka.Worktrees.Prune do
 
   defp row_of({_repo, _t, row}), do: row
 
-  # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped.
+  # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped. A repo with no
+  # candidate is not re-read, so a one-tree run reads only that tree's repo.
   # The trees are checked in parallel (the git reads wait on the file server). A check that outlives its timeout
   # is killed and its tree is kept.
   defp check_repo(repo, cx) do
-    if cx.apply and Trees.rebuild(repo) == :error do
+    if cx.apply and has_candidates?(repo, cx) and Trees.rebuild(repo) == :error do
       []
     else
       cands = repo |> candidates() |> named(cx.only)
@@ -289,6 +312,8 @@ defmodule Polianka.Worktrees.Prune do
       end)
     end
   end
+
+  defp has_candidates?(repo, cx), do: repo |> candidates() |> named(cx.only) != []
 
   # removal stays one tree at a time; remove/4 reads each prune verdict again before it deletes
   defp remove_all(checked, cx) do

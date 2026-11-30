@@ -182,6 +182,64 @@ defmodule Polianka.Worktrees.PruneTest do
     assert File.read!(manifest.plan) =~ "removed, branch kept"
   end
 
+  test "run_bounded returns the outcome when the run ends within the wait", c do
+    t = setup_trees(c)
+
+    assert {:done, res} =
+             Prune.run_bounded(
+               [
+                 repos: [c.repo],
+                 root: c.root,
+                 idle_days: 2,
+                 session: &fake_session/2,
+                 apply: true,
+                 now: now_plus(4),
+                 only: ["done"]
+               ],
+               60_000
+             )
+
+    assert res.removed == 1
+    refute File.dir?(t.done)
+    assert branch_exists?(c, "polianka/wt/t1/done")
+  end
+
+  test "run_bounded stops waiting but the run goes on and writes its outcome to the plan", c do
+    t = setup_trees(c)
+
+    slow = fn topic, sid ->
+      Process.sleep(300)
+      fake_session(topic, sid)
+    end
+
+    assert {:running, _plan} =
+             Prune.run_bounded(
+               [
+                 repos: [c.repo],
+                 root: c.root,
+                 idle_days: 2,
+                 session: slow,
+                 apply: true,
+                 now: now_plus(4),
+                 only: ["done"]
+               ],
+               0
+             )
+
+    Polianka.TestWait.until(fn -> not File.dir?(t.done) end, 30_000)
+
+    Polianka.TestWait.until(
+      fn ->
+        Path.join([c.root, "log", "worktree-prune", "*.tsv"])
+        |> Path.wildcard()
+        |> Enum.any?(&(File.read!(&1) =~ "removed, branch kept"))
+      end,
+      30_000
+    )
+
+    assert branch_exists?(c, "polianka/wt/t1/done")
+  end
+
   test "only checks the named trees", c do
     setup_trees(c)
     res = run(c, only: ["done"], now: now_plus(4))
@@ -255,6 +313,9 @@ defmodule Polianka.Worktrees.PruneTest do
 
   test "a pruned tree comes back on its kept branch, with its committed files", c do
     t = setup_trees(c)
+    File.write!(Path.join(t.done, "x.txt"), "done\n")
+    commit!(t.done, "add x.txt")
+    merge!(c, "done")
     tip = c.repo |> git!(["rev-parse", "polianka/wt/t1/done"]) |> String.trim()
     res = run(c, apply: true, now: now_plus(4))
     assert res.removed == 2
@@ -313,21 +374,15 @@ defmodule Polianka.Worktrees.PruneTest do
     }
   end
 
+  # done, dirty, live and done2 sit on the main tip: their branches are merged already, so each costs one git call
   defp setup_trees(c) do
-    done = tree!(c, "gone1", "done", "x.txt")
-    merge!(c, "done")
-    dirty = tree!(c, "gone3", "dirty", "z.txt")
-    merge!(c, "dirty")
+    done = worktree!(c, "gone1", "done")
+    dirty = worktree!(c, "gone3", "dirty")
     File.write!(Path.join(dirty, "scratch.txt"), "s\n")
-    live = tree!(c, "live-#{System.unique_integer([:positive])}", "live", "l.txt")
-    merge!(c, "live")
-    done2 = tree!(c, "gone4", "done2", "d2.txt")
-    merge!(c, "done2")
+    live = worktree!(c, "live-#{System.unique_integer([:positive])}", "live")
+    done2 = worktree!(c, "gone4", "done2")
     wip = tree!(c, "gone2", "wip", "y.txt")
     git!(c.repo, ["branch", "polianka/wt/t1/orphan", "main"])
-    # every commit above starts a background git ls-files in its tree (Dirty); a prune scan that
-    # runs while one is alive sees a busy tree and keeps it, so wait for the scans to finish first
-    Polianka.TestWait.until(fn -> :sys.get_state(Polianka.Worktrees.Dirty).running == %{} end, 90_000)
     %{done: done, dirty: dirty, live: live, done2: done2, wip: wip}
   end
 
@@ -350,13 +405,29 @@ defmodule Polianka.Worktrees.PruneTest do
   # the clock four days on: every tree's last commit and session are then past the 2-day threshold
   defp now_plus(days), do: System.system_time(:second) + days * @day
 
-  defp tree!(c, sid, name, file) do
-    ctx = ctx_for(sid, "build", c)
-    {:ok, _} = wt(ctx, %{"op" => "create", "name" => name, "purpose" => "fix"})
+  # plain git for the tree and its commit, and the owner line written the way create writes it; no hub
+  # call here, since a hub create or commit makes setup take minutes under load (the hub path has its own tests)
+  # a tree on the main tip with its owner line, as create writes it; one git call
+  defp worktree!(c, sid, name) do
     path = Path.join([c.repo, "dev", "worktrees", name])
-    File.write!(Path.join(path, file), "#{name}\n")
-    {:ok, _} = wt(ctx, %{"op" => "commit", "name" => name, "message" => "add #{file}"})
+    File.mkdir_p!(Path.dirname(path))
+    git!(c.repo, ["worktree", "add", "-q", "-b", "polianka/wt/t1/#{name}", path, "main"])
+    Git.write_owner(path, sid, "t1", %{"purpose" => "fix", "created" => DateTime.utc_now() |> DateTime.to_iso8601()})
+    assert Git.owner(path) == sid
     path
+  end
+
+  # a worktree with one unmerged commit of its own
+  defp tree!(c, sid, name, file) do
+    path = worktree!(c, sid, name)
+    File.write!(Path.join(path, file), "#{name}\n")
+    commit!(path, "add #{file}")
+    path
+  end
+
+  defp commit!(path, message) do
+    git!(path, ["add", "-A"])
+    git!(path, ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", message])
   end
 
   defp merge!(c, name), do: git!(c.repo, ["merge", "--ff-only", "polianka/wt/t1/#{name}"])
