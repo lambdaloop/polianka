@@ -348,8 +348,10 @@ defmodule Polianka.Jcode.Daemon do
     id = if kept, do: nil, else: bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
-    # the launch (sandbox spec, then spawn until the socket answers) holds one slot of the launch gate; a run
-    # that had a daemon before waits behind every new session
+    # the launch (sandbox spec, then spawn until the socket answers) holds one slot of the launch gate. A run
+    # that booted before (a live daemon, or a sandbox.json left by one: access and stale-sandbox relaunches
+    # stop and reap the old daemon first, so only that file tells them apart) is a relaunch and waits behind
+    # every new session; a stopped session that is resumed counts as one too
     kind = if fresh and not Fs.exists?(Path.join(run, "sandbox.json")), do: :start, else: :relaunch
     booted = boot(run, p, id, kind, fn -> spawn_cmd(opts, run, p, bin) end)
 

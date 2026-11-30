@@ -210,6 +210,11 @@ defmodule Polianka.GrantLiveTest do
       extra = Map.update!(rec, "ro_overlays", &[Path.join(repo, "lib") | &1])
       File.write!(Path.join(run, "sandbox.json"), JSON.encode!(extra))
       assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == "read-only overlays"
+
+      # a recorded read-only path that no longer exists protects nothing: it is no reason to relaunch
+      vanished = Map.update!(rec, "ro_overlays", &[Path.join(dir, "gone/config") | &1])
+      File.write!(Path.join(run, "sandbox.json"), JSON.encode!(vanished))
+      assert Daemon.stale_sandbox(run: run, sandbox: at.(), respec: true) == nil
     end
 
     test "ensure (resume/restart) with a stale spec reaps and relaunches; a matching spec is reused", %{

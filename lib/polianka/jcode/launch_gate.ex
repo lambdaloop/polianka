@@ -11,7 +11,7 @@ defmodule Polianka.Jcode.LaunchGate do
   Two kinds wait here, each in arrival order: `:start` (a session's first
   daemon) and `:relaunch` (a run that had a daemon before: access or stale
   sandbox relaunches, crash restarts). A free slot goes to a waiting start
-  first, and at most `relaunch_slots` (default 4) relaunches hold slots at
+  first, and at most `relaunch_slots` (config `launch_relaunch_slots`, default 4) relaunches hold slots at
   once, so a wave of relaunches never queues a new session behind it.
 
   The slot count is `config :polianka, :test_launch_slots` (default 16). A holder
@@ -63,7 +63,7 @@ defmodule Polianka.Jcode.LaunchGate do
   @impl true
   def init(opts) do
     slots = max(opts[:slots] || (Polianka.Config.get(:test_launch_slots) || @default_slots), 1)
-    relaunch = opts[:relaunch_slots] || @default_relaunch_slots
+    relaunch = opts[:relaunch_slots] || Polianka.Config.get(:launch_relaunch_slots) || @default_relaunch_slots
     {:ok, %State{slots: slots, q: :queue.new(), rq: :queue.new(), relaunch_slots: relaunch |> min(slots) |> max(1)}}
   end
 

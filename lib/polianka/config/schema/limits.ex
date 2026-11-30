@@ -23,6 +23,8 @@ defmodule Polianka.Config.Schema.Limits do
     {:worktree_spares_cap, :int, 8, :limits, [:global, :user],
      "most spare worktrees a repo may hold including taken and recycled ones"},
     {:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"},
+    {:launch_relaunch_slots, :int, 4, :limits, [:global, :user],
+     "most jcode daemon relaunches (access, stale sandbox, restarts) booting at once; new sessions always go first"},
     {:janitor_log_days, :int, 7, :limits, [:global, :user],
      "var/log and var/parity entries older than this many days are deleted"},
     {:edge_cmd_timeout_ms, :int, 900_000, :limits, [:global, :user],
