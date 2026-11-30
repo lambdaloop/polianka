@@ -739,10 +739,16 @@ defmodule Polianka.Tools.Worktree.Trees do
   defp repos_at(dir) do
     if File.dir?(dir) do
       own = if File.exists?(Path.join(dir, ".git")), do: [dir], else: []
-      Enum.map(own ++ repo_kids(dir), &main_checkout/1)
+      Enum.map(own ++ repo_kids(dir), &checkout_of/1)
     else
       []
     end
+  end
+
+  # a folder whose .git is a directory is its own main checkout: no git call. known_repos runs once per
+  # hub_worktree list over every project root and its repos, and each git call costs seconds under load
+  defp checkout_of(dir) do
+    if File.dir?(Path.join(dir, ".git")), do: dir, else: main_checkout(dir)
   end
 
   defp repo_kids(dir) do
