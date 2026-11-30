@@ -297,6 +297,8 @@ defmodule PoliankaWeb.SidebarNewTest do
 
       html = render([topic(kids, %{done_open: true})])
       assert toggles(html) == 2
+      assert length(Regex.scan(~r/hide completed \(1\)/, html)) == 2
+      refute html =~ "show completed"
       {top, _} = :binary.match(html, "data-done-toggle")
       {open_at, _} = :binary.match(html, "open one")
       {done_at, _} = :binary.match(html, "plain done")
@@ -311,19 +313,23 @@ defmodule PoliankaWeb.SidebarNewTest do
 
       html = render([topic(kids)])
       assert toggles(html) == 1
+      assert html =~ "show completed (1)"
+      refute html =~ "hide completed"
     end
 
-    test "folded with a starred completed session shown, the control is above and below it" do
+    test "folded with a starred completed session shown, the one control sits below it" do
       kids = [
         n(%{id: "s", name: "starred done", done: true, status: "complete"}),
         n(%{id: "f", name: "plain done", done: true, status: "complete"})
       ]
 
       html = render([topic(kids)], %{SidebarPrefs.empty() | starred: ["s"]})
-      assert toggles(html) == 2
-      {top, _} = :binary.match(html, "data-done-toggle")
+      assert toggles(html) == 1
+      assert html =~ "show completed (2)"
+      refute html =~ "hide completed"
+      {toggle, _} = :binary.match(html, "data-done-toggle")
       {starred_at, _} = :binary.match(html, "starred done")
-      assert top < starred_at
+      assert starred_at < toggle
     end
 
     test "more than six completed sessions group by day when the fold is open" do
