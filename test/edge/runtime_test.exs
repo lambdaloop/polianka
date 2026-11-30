@@ -3030,6 +3030,40 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_receive {:stop, "m1"}, 100
     end
 
+    test "a folder move card: Lili's allow runs the previewed move, deny moves nothing, a manager answer counts only when routed to it",
+         c do
+      me = self()
+      mover = fn tid, to, hash, opts -> send(me, {:moved, tid, to, hash, opts[:actor]}) && {:ok, %{"to" => to}} end
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, topic_move: mover)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+
+      acc = %{
+        "op" => "topic_move",
+        "session" => "m1",
+        "topic" => "t1",
+        "to" => "/x/new/t1",
+        "dir" => "/x/new",
+        "hash" => "h1"
+      }
+
+      ask = %{"id" => "a_mv", "session" => "m1", "irreversible_class" => "access", "access" => acc}
+      answer = fn a, ans -> Runtime.edge_send(rt, "t1", {:root_handler, :access, a, ans}) end
+
+      answer.(ask, %{"option" => "deny", "actor" => "human", "via" => "web"})
+      answer.(ask, %{"option" => "allow", "actor" => "manager", "via" => "delegation"})
+      refute_receive {:moved, _, _, _, _}, 200
+
+      answer.(ask, %{"option" => "allow", "actor" => "human", "via" => "web"})
+      assert_receive {:moved, "t1", "/x/new/t1", "h1", "human"}, 5_000
+
+      routed = put_in(ask, ["access", "route"], "manager")
+      answer.(routed, %{"option" => "allow", "actor" => "manager", "via" => "delegation"})
+      assert_receive {:moved, "t1", "/x/new/t1", "h1", "manager"}, 5_000
+      # an allowed move card never widens the manager's own access
+      refute_receive {:stop, "m1"}, 100
+    end
+
     test "a topic access card: Lili's allow records one topic grant that sessions get nothing from (no relaunch); a manager answer or deny records nothing",
          c do
       gp = Path.join(c.root, "grants.json")

@@ -418,7 +418,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         hold_for_restart(st, sid, ans["text"])
 
       kind == :access and is_map(ask["access"]) and
-          ask["access"]["op"] in ~w(project_roots topic_grant request start settings) ->
+          ask["access"]["op"] in ~w(project_roots topic_grant request start settings topic_move) ->
         access_op_answered(ask["access"]["op"], st, sid, ask, ans, c, yes?)
 
       kind == :access and yes? and is_map(ask["access"]) ->
@@ -485,6 +485,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
     end
   end
 
+  defp access_op_answered("topic_move", st, sid, ask, ans, _c, yes?), do: move_answered(st, sid, ask, ans, yes?)
+
   # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
   defp access_op_answered("start", st, _sid, _ask, _ans, _c, _yes?), do: st
 
@@ -524,6 +526,34 @@ defmodule Polianka.Edge.Runtime.Restarts do
   end
 
   def save_first_bounds(st, _s, _bounds), do: st
+
+  # Move-folder card (Move browser "Request access & move"): Allow runs the move it carries, re-checked
+  # against its plan hash; Deny leaves the folder. Only Lili, or the manager on a card routed to it, moves.
+  defp move_answered(st, sid, ask, ans, yes?) do
+    acc = ask["access"] || %{}
+    human? = to_string(ans["actor"] || "human") in ["human", "lili"]
+
+    if yes? and not human? and acc["route"] != "manager" do
+      Logger.warning("edge runtime: move card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored")
+    else
+      mover = st.o[:topic_move] || (&PoliankaWeb.Actions.topic_move/4)
+      Runtime.run(st, fn -> HostDeps.manager_line(sid, move_line(mover, acc, ans, yes?)) end)
+    end
+
+    st
+  end
+
+  defp move_line(_mover, acc, _ans, false),
+    do: "[polianka] The folder move to #{acc["to"]} was declined; nothing moved."
+
+  defp move_line(mover, acc, ans, true) do
+    opts = [actor: to_string(ans["actor"] || "human"), via: ans["via"] || "web"]
+
+    case mover.(acc["topic"], acc["to"], acc["hash"], opts) do
+      {:ok, _} -> "[polianka] Access approved: the topic folder moved to #{acc["to"]}."
+      other -> "[polianka] Access approved, but the folder move did not run (#{inspect(other)}); nothing moved."
+    end
+  end
 
   # hub_propose_roots card: Lili's Approve saves the proposed roots to the topic settings (the same
   # topic_settings command the settings page sends); Reject leaves them; the manager gets one line

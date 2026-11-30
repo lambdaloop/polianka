@@ -70,8 +70,6 @@ defmodule PoliankaWeb.SessionLive.Commands do
 
     res =
       case op do
-        "pause_all" -> a.pause_all(tid)
-        "resume_all" -> a.pause_all(tid, resume: true)
         "stop_all" -> a.stop_all(tid)
         "hold" -> a.hold(tid)
         _ -> {:error, "unknown topic operation"}

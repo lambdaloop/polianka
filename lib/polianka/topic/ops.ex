@@ -64,7 +64,9 @@ defmodule Polianka.Topic.Ops do
   @doc """
   Dry run of moving a topic's folder to `to`. `facts`: `:sessions` (rows), `:to_kind` (`:dir | :file | :missing`),
   `:same_device` (rename(2) works only within one filesystem), `:other_folders` (folders of the other topics),
-  `:worktrees` (names under `<from>/dev/worktrees`), `:roots` (project roots under the old folder).
+  `:worktrees` (names under `<from>/dev/worktrees`), `:roots` (project roots under the old folder),
+  `:access` (`move_access/3` of the destination's parent: `:granted | :manager | :lili`). A destination outside the
+  topic's write access is not a blocker: `"needs_access"` names the folder and who answers the access card.
   """
   def move_plan(row, to, facts) do
     from = row["folder"] || ""
@@ -92,9 +94,36 @@ defmodule Polianka.Topic.Ops do
       "live_sessions" => Enum.map(live, & &1["name"]),
       "worktrees" => facts[:worktrees] || [],
       "roots" => facts[:roots] || [],
+      "needs_access" => needs_access(to, facts[:access]),
       "blockers" => blockers
     }
   end
+
+  defp needs_access(to, route) when route in [:manager, :lili],
+    do: %{"dir" => Path.dirname(to), "route" => Atom.to_string(route)}
+
+  defp needs_access(_to, _route), do: nil
+
+  @doc """
+  Who lets a topic folder move into `dir`: `:granted` when `dir` lies inside the topic's approved project `roots`,
+  `:manager` when it lies inside a write glob of Lili's topic grant (`grant_writes`), else `:lili`.
+  """
+  def move_access(dir, roots, grant_writes) do
+    cond do
+      Polianka.ProjectRoots.inside?(dir, roots) -> :granted
+      Enum.any?(List.wrap(grant_writes), &grant_covers?(&1, dir)) -> :manager
+      true -> :lili
+    end
+  end
+
+  defp grant_covers?(g, dir) when is_binary(g) do
+    case Polianka.ProjectRoots.glob_dir(g, nil) do
+      base when is_binary(base) and base != "/" -> inside?(Path.expand(dir), base)
+      _ -> false
+    end
+  end
+
+  defp grant_covers?(_g, _dir), do: false
 
   @doc "True when `path` is `dir` or lies under it (whole path segments)."
   def inside?(path, dir) when is_binary(path) and is_binary(dir) and dir != "",

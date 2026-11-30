@@ -610,7 +610,7 @@ defmodule PoliankaWeb.Sidebar do
         <span :if={@attn > 0} class="tbadge">{@attn}</span>
         <span :if={@n_open > 0} class="tcount">{@n_open}</span>
         <button type="button" class="sb-more" tabindex="-1" aria-label={"Topic menu for #{@t.name}"}
-          phx-click={Phoenix.LiveView.JS.push("open_topic", value: %{tid: to_string(@t.id), name: @t.name}, target: "#side-smenu")}>⋯</button>
+          phx-click={Phoenix.LiveView.JS.push("open_topic", value: %{tid: to_string(@t.id), name: @t.name, manager: Map.get(@t, :manager) && to_string(@t.manager)}, target: "#side-smenu")}>⋯</button>
       </div>
       <div :if={@note} class="sb-tnote">{@note}</div>
       <div :if={@t.kids != []} class="sb-kids" role="group">

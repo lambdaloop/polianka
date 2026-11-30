@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, NamedHost, SpecDelegation}
+  alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -337,6 +337,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
     with true <- is_binary(ask["id"]) and is_binary(root) and not truthy?(ask["reopened"]),
          false <- ask["session"] == root and ask["irreversible_class"] != "access",
+         false <- MoveCards.lili_only?(ask),
          {d, opt} when is_binary(opt) <- wake_option(ask, ctx) do
       line = wake_line(ctx, ask, d, opt)
 
@@ -588,6 +589,10 @@ defmodule Polianka.Tools.Hub.Delegation do
 
   # a session's access request or job that Lili's topic access covers is the manager's to answer
   # (the topic grant is its allowance; Lili sees one muted line). {:error, nil}: not such a card.
+  defp check_topic(%{"access" => %{"op" => "topic_move"}} = ask, opt, ctx) do
+    with :ok <- MoveCards.check(ask, opt, ctx), do: chk("topic_move", "Lili's topic access", "access", ask["session"])
+  end
+
   defp check_topic(ask, opt, ctx) do
     cls = to_string(ask["irreversible_class"] || "")
 

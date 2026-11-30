@@ -64,8 +64,9 @@ defmodule Polianka.Topic.Move do
     end
   end
 
+  # the destination's parent may be a folder made in the Move browser ("Create folder here"): create it first
   defp rename(from, to) do
-    case Raw.rename(:workfile, from, to) do
+    case with(:ok <- File.mkdir_p(Path.dirname(to)), do: Raw.rename(:workfile, from, to)) do
       :ok -> :ok
       {:error, why} -> {:error, {:rename_failed, why}}
     end

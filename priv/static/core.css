@@ -2559,6 +2559,58 @@ dialog.smenu:modal{max-height:min(80vh,40rem);overflow:auto}
 .smenu-mp .smenu-k{color:var(--muted);font-size:var(--fs-sm,12px);min-width:3.5rem}
 .smenu-copy .hint{font-family:var(--mono,monospace)}
 
+/* topic menu (topic-menu redesign): section labels, separators, inline rename / where-to forms */
+.smenu-h{margin:10px .7rem 2px;font-size:var(--fs-xs);font-weight:var(--fw-medium);color:var(--muted);text-transform:uppercase;letter-spacing:var(--ls-caps)}
+hr.smenu-sep{border:0;border-top:1px solid var(--line-2);margin:6px .7rem;width:auto}
+.smenu-list .rename-f{display:flex;flex-wrap:wrap;gap:var(--s2);padding:4px .7rem;align-items:center}
+.smenu-list .rename-f input{flex:1 1 9rem;min-width:0}
+.smenu-list .btn,.smenu-list .tops-tab,.smenu-list .mvb-chip,.smenu-list .mvb-crumb{display:inline-flex;flex-direction:row;align-items:center;width:auto;font-size:var(--fs-ui)}
+.smenu-list .btn{padding:.4rem .85rem;border:1px solid var(--line-2);background:var(--surface)}
+.smenu-list .btn:disabled{opacity:.5;cursor:default}
+.smenu-tops>summary{list-style:none;cursor:pointer;padding:.6rem .7rem;border-radius:var(--r-sm);font-size:var(--fs-md)}
+.smenu-tops>summary::-webkit-details-marker{display:none}
+.smenu-tops>summary:hover{background:var(--hover)}
+.smenu-tops>summary .hint{display:block}
+
+/* merge, move or undo: tabs, type-ahead, plan card */
+.tops{padding:0 .7rem 6px;min-width:0}
+.tops-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
+.smenu-list .tops-tab{padding:.35rem .7rem;border:1px solid var(--line-2);border-radius:var(--r-pill);background:none}
+.smenu-list .tops-tab.on{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.tops-merge input{width:100%;box-sizing:border-box}
+.tops-hits{list-style:none;margin:4px 0;padding:0;display:flex;flex-direction:column}
+.tops-hits button{padding:.45rem .6rem}
+.tops-hit-n{overflow-wrap:anywhere}
+.tops-hit-n mark,.tops mark{background:var(--amber-bg);color:var(--amber-fg);border-radius:3px;padding:0 1px}
+.tops-lines{margin:4px 0;padding-left:1.2em;overflow-wrap:anywhere}
+.tops-card{border:1px solid var(--line-2);border-radius:var(--r);padding:var(--s2) var(--s3);margin:6px 0;overflow-wrap:anywhere}
+.tops-undo{margin:0}
+
+/* Move folder browser: shortcuts, breadcrumb browser, changes panel (3 columns on wide screens) */
+.mvb{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);min-width:0}
+.mvb-chips{display:flex;flex-wrap:wrap;gap:6px}
+.smenu-list .mvb-chip{gap:6px;padding:.3rem .6rem;border:1px solid var(--line-2);border-radius:var(--r-pill);max-width:100%;overflow-wrap:anywhere}
+.smenu-list .mvb-chip.on{border-color:var(--accent)}
+.mvb-acc{font-size:var(--fs-xs);color:var(--green-fg)}.mvb-acc.need{color:var(--amber-fg)}
+.mvb-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin-bottom:6px;min-width:0}
+.smenu-list .mvb-crumb{padding:.2rem .35rem;color:var(--link);overflow-wrap:anywhere}
+.mvb-tools{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.mvb-filter{flex:1 1 10rem;min-width:0}.mvb-filter input{width:100%;box-sizing:border-box}
+.smenu-list .mvb-new{margin:6px 0;border:1px dashed var(--line);color:var(--muted);flex-direction:row}
+.mvb-list{list-style:none;margin:0;padding:0;max-height:18rem;overflow-y:auto}
+.smenu-list .mvb-dir{padding:.4rem .6rem;overflow-wrap:anywhere}
+.smenu-list .mvb-dir:disabled{opacity:.55;cursor:not-allowed}
+.mvb-name{display:flex;flex-direction:column;gap:2px}.mvb-name input{width:100%;box-sizing:border-box}
+.mvb-dest{margin:6px 0;overflow-wrap:anywhere}.mvb-dest code{word-break:break-all}
+.mvb-need{margin:6px 0;padding:var(--s2) var(--s3);border-radius:var(--r-sm);background:var(--amber-bg);color:var(--amber-fg);overflow-wrap:anywhere}
+.mvb-plan .cdlg-acts{flex-wrap:wrap}
+@media (min-width:900px){
+  dialog.smenu:has(.mvb){width:min(68rem,96vw);max-width:96vw}
+  .mvb{grid-template-columns:minmax(0,12rem) minmax(0,1fr) minmax(0,18rem)}
+  .mvb-chips{flex-direction:column;align-items:stretch}
+  .smenu-list .mvb-start .mvb-chip{flex-direction:column;align-items:flex-start;gap:0;border-radius:var(--r-sm);text-align:left}
+}
+
 /* foldable cards (Lili 18:49): every card folds to one line "icon · type badge · takeaway", a click toggles it;
    open asks stay open. Same look as the folded agent messages (.mnr), a little stronger for cards. */
 details.fold.mnr{margin:2px 0}

@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.SidebarPrefsTest do
   # the prefs live in one ETS table + the event store's meta: serial
   use ExUnit.Case, async: false
+  import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.{Pics, SidebarPrefs}
 
   setup_all do
@@ -32,34 +33,48 @@ defmodule PoliankaWeb.SidebarPrefsTest do
     refute Map.has_key?(n2, "t1")
   end
 
-  test "the topic menu's where-to editor saves, reads back after a restart, and blank clears" do
-    alias PoliankaWeb.Controls.SideMenu
+  test "the topic menu's where-to item saves, reads back after a restart, and blank clears" do
+    alias PoliankaWeb.Controls.{SessionMenu, SideMenu}
     {:ok, s0} = SideMenu.mount(%Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: nil}})
 
+    # the sidebar topic ⋯ opens the one topic menu (no separate where-to dialog any more)
     {:noreply, s} = SideMenu.handle_event("open_topic", %{"tid" => "t9", "name" => "Topic nine"}, s0)
-    assert s.assigns.topic == %{id: "t9", name: "Topic nine", note: ""}
-    assert render_editor(s) =~ "Where to"
-    assert render_editor(s) =~ ~s(name="text")
+    assert %{"topic" => "t9", "topic_name" => "Topic nine", "is_root" => true} = s.assigns.node
+    assert_raise FunctionClauseError, fn -> SideMenu.handle_event("save_where", %{"text" => "x"}, s) end
 
-    {:noreply, s} = SideMenu.handle_event("save_where", %{"text" => "  ship  the\n editor  "}, s)
-    assert s.assigns.topic == nil
+    m = menu(s.assigns.node)
+    assert render_menu(m) =~ "✎ Where to"
+    {:noreply, m} = SessionMenu.handle_event("where", %{}, m)
+    assert render_menu(m) =~ ~s(name="text") and render_menu(m) =~ ~s(maxlength="140")
+    {:noreply, m} = SessionMenu.handle_event("where_save", %{"text" => "  ship  the\n editor  "}, m)
+    refute m.assigns.show
+    assert_received {:control_done, :where_to, "t9"}
     assert SidebarPrefs.topic_view(SidebarPrefs.get(), "t9").note == "ship the editor"
 
-    # a restart reads the sentence back from the store, and the editor shows it
+    # a restart reads the sentence back from the store, and the item and its editor show it
     SidebarPrefs.reset_cache()
-    {:noreply, s} = SideMenu.handle_event("open_topic", %{"tid" => "t9", "name" => "Topic nine"}, s0)
-    assert s.assigns.topic.note == "ship the editor"
-    assert render_editor(s) =~ ~s(value="ship the editor")
+    m = menu(s.assigns.node)
+    assert render_menu(m) =~ "ship the editor"
+    {:noreply, m} = SessionMenu.handle_event("where", %{}, m)
+    assert render_menu(m) =~ ~s(value="ship the editor")
 
-    {:noreply, s} = SideMenu.handle_event("save_where", %{"text" => "  "}, s)
-    assert s.assigns.topic == nil
+    {:noreply, _} = SessionMenu.handle_event("where_save", %{"text" => "  "}, m)
     assert SidebarPrefs.topic_view(SidebarPrefs.get(), "t9").note == nil
   end
 
-  defp render_editor(s) do
-    assigns = s.assigns |> Map.put(:id, "side-smenu") |> Map.put(:myself, %Phoenix.LiveComponent.CID{cid: 1})
-    Phoenix.LiveViewTest.rendered_to_string(PoliankaWeb.Controls.SideMenu.render(assigns))
+  defp menu(node) do
+    alias PoliankaWeb.Controls.SessionMenu
+    {:ok, m} = SessionMenu.mount(%Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: nil}})
+    {:ok, m} = SessionMenu.update(%{id: "sm", node: node, notify: self()}, m)
+    m
   end
+
+  defp render_menu(m),
+    do:
+      render_component(
+        PoliankaWeb.Controls.SessionMenu,
+        Map.drop(m.assigns, [:__changed__, :myself, :flash])
+      )
 
   test "only a shipped picture can be chosen" do
     assert {:error, :unknown_picture} = SidebarPrefs.set_pic("t1", "characters/Nobody At All")

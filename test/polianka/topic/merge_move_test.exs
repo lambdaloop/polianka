@@ -116,6 +116,14 @@ defmodule Polianka.Topic.MergeMoveTest do
       assert {:error, :nothing_to_undo} = Move.undo("t_move")
     end
 
+    test "a folder made with Create folder here is created when the move runs", %{from: from, tmp_dir: dir} do
+      to = Path.join([dir, "new-parent", "moved"])
+      refute File.exists?(Path.dirname(to))
+      assert {:ok, %{"to" => ^to}} = Move.run("t_move", from, to, %{actor: "t", via: "test"})
+      assert File.read!(Path.join(to, "note.txt")) == "hi"
+      assert topic_row("t_move")["folder"] == to
+    end
+
     test "a failed rename changes nothing", %{from: from} do
       assert {:error, {:rename_failed, _}} = Move.run("t_move", from, "/nonexistent-root-dir/x/y", %{})
       assert File.dir?(from)

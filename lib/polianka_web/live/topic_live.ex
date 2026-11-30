@@ -148,6 +148,14 @@ defmodule PoliankaWeb.TopicLive do
 
   def handle_event("more", _, socket), do: {:noreply, load_feed(socket, socket.assigns.cursor)}
 
+  # the header ⋯ opens the same topic menu as the sidebar topic ⋯ (hosted by the layout's side menu)
+  def handle_event("menu", _, socket) do
+    t = socket.assigns.topic
+    p = %{"tid" => socket.assigns.tid, "name" => title(t, socket.assigns.tid), "manager" => g(t, :manager)}
+    send_update(PoliankaWeb.Controls.SideMenu, id: "side-smenu", open_topic: p)
+    {:noreply, socket}
+  end
+
   def handle_event("relaunch", _, socket) do
     msg =
       case (socket.assigns[:actions] || PoliankaWeb.Actions).relaunch_root(socket.assigns.tid) do

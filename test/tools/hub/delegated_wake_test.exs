@@ -178,4 +178,38 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     assert nil == Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
+
+  defp move_card(id, route, dir) do
+    acc = %{
+      "op" => "topic_move",
+      "session" => @root,
+      "topic" => @topic,
+      "dir" => dir,
+      "to" => dir <> "/dw",
+      "hash" => "h"
+    }
+
+    ask(id, "access")
+    |> Map.merge(%{"session" => @root, "node" => @root})
+    |> Map.put("access", if(route, do: Map.put(acc, "route", route), else: acc))
+  end
+
+  test "a folder move card inside Lili's topic grant wakes the manager; one routed to Lili, or out of the grant, does not" do
+    g = put_in(@grant, ["scope", "access"], %{"write" => ["/srv/shared/**"]})
+    p = Db.replace(proj(nil), "grants", g)
+    assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, move_card("a_m1", "manager", "/srv/shared/x"), @now)
+    assert line =~ ~s(hub_approve{ask: "a_m1", option: "allow"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root}}}
+
+    assert nil == Hub.wake_for_delegated_card(p, @topic, move_card("a_m2", nil, "/srv/shared/x"), @now)
+    assert nil == Hub.wake_for_delegated_card(p, @topic, move_card("a_m3", "manager", "/srv/elsewhere"), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+
+    ctx = %{proj: p, topic: @topic}
+    assert :ok = Hub.MoveCards.check(move_card("a_m1", "manager", "/srv/shared/x"), "allow", ctx)
+    assert :ok = Hub.MoveCards.check(move_card("a_m3", "manager", "/srv/elsewhere"), "deny", ctx)
+    assert {:error, why} = Hub.MoveCards.check(move_card("a_m2", nil, "/srv/shared/x"), "allow", ctx)
+    assert why =~ "she answers"
+    assert {:error, _} = Hub.MoveCards.check(move_card("a_m3", "manager", "/srv/elsewhere"), "allow", ctx)
+  end
 end

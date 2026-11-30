@@ -1,37 +1,31 @@
 defmodule PoliankaWeb.Controls.SessionMenu do
   @moduledoc """
-  A session's ⋯ menu as a sheet (port of `_session_menu.html`; right-click / long-press opening stays a JS
-  concern of the sidebar owner: push an event that sets `:show` true).
+  A session's ⋯ menu as a sheet; the topic's manager (root) shows the topic menu instead. The sidebar
+  topic row ⋯ and the topic page ⋯ both open this one menu on the manager node, so they list the same items.
 
   Mount: `<.live_component module={PoliankaWeb.Controls.SessionMenu} id="smenu" node={@node} show={@menu_open} />`
 
   Assigns:
     * `:id`      (required)
     * `:node`    (required) session row: `id, name, status ("working"|"idle"|"complete"|"stopped"|"dead"…),
-                 display_status, mode, outcome, is_root, kind, has_report, topic_online`
+                 display_status, mode, outcome, is_root, kind, topic, topic_name, topic_online`
     * `:show`    (optional, default true) dialog open
     * `:live_kids`, `:outcome` (optional) forwarded to the complete dialog
     * `:actions` (optional) Actions module, default `PoliankaWeb.Actions`
-    * `:notify`  (optional) pid; gets `{:control_done, op, nid}` op in :abort | :resume | :kill | :reopen | :complete | :pause | :clear_queue | :send_now | :relaunch_root | :handoff | :rename_topic (id = topic)
+    * `:notify`  (optional) pid; gets `{:control_done, op, nid}` op in :abort | :resume | :kill | :reopen | :complete
+      | :archive | :unarchive | :delete_session | :send_now | :relaunch_root | :archive_topic | :rename_topic | :where_to
+      (id = topic for the topic ops)
     * `:on_close` (optional) JS for Close (default hides the dialog)
 
-  Items: Open chat, Open report (has_report), ■ Stop (working + topic online → `Actions.abort`),
-  ▶ Resume (stopped/dead/idle-offline non-root → `Actions.resume`), ✕ Kill (non-complete, non-root,
-  not a process → `Actions.kill`), ↺ Reopen (complete → `Actions.reopen`), ✔ Mark complete…
-  (non-complete → opens `CompleteDialog` inside the menu), Archive / Unarchive (complete or stopped, non-root).
+  Topic menu (7): Rename topic, Topic settings, Model, Where to (one sentence, up to 140 characters, saved with
+  `PoliankaWeb.SidebarPrefs.set_note/2`), Restart manager, Merge, move or undo… (`TopicOps`), Archive topic….
+  Session menu (at most 8, by state): Mark complete…, Stop, Send now, Resume, Reopen, Archive / Unarchive,
+  Delete…, Kill.
   """
   use Phoenix.LiveComponent
   import PoliankaWeb.Controls.Helpers
   alias Phoenix.LiveView.JS
-
-  @labels %{
-    "working" => "working",
-    "idle" => "idle",
-    "complete" => "complete",
-    "stopped" => "stopped",
-    "dead" => "stopped",
-    "asking" => "waiting for you"
-  }
+  alias PoliankaWeb.SidebarPrefs
 
   @impl true
   def mount(socket),
@@ -43,6 +37,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
          error: nil,
          last: nil,
          renaming: false,
+         where: false,
          note: nil,
          live_kids: [],
          outcome: "",
@@ -56,16 +51,14 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
-  def handle_event("op", %{"op" => "archive_completed"}, socket), do: archive_completed(socket)
-
-  def handle_event("op", %{"op" => op} = p, socket) do
+  def handle_event("op", %{"op" => op}, socket) do
     a = socket.assigns
     nid = get(a.node, :id)
-    {fun, id, call} = plan(op, p, actions_mod(a), nid, get(a.node, :topic))
+    {fun, id, call} = plan(op, actions_mod(a), nid, get(a.node, :topic))
     done(socket, fun, id, safe(call))
   end
 
-  def handle_event("rename", _p, socket), do: {:noreply, assign(socket, renaming: true, error: nil)}
+  def handle_event("rename", _p, socket), do: {:noreply, assign(socket, renaming: true, where: false, error: nil)}
 
   def handle_event("rename_save", %{"name" => name}, socket) do
     a = socket.assigns
@@ -73,37 +66,30 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     done(assign(socket, renaming: false), :rename_topic, tid, safe(fn -> actions_mod(a).rename_topic(tid, name) end))
   end
 
+  def handle_event("where", _p, socket), do: {:noreply, assign(socket, where: true, renaming: false, error: nil)}
+
+  def handle_event("where_save", %{"text" => text}, socket) do
+    tid = to_string(get(socket.assigns.node, :topic))
+
+    case SidebarPrefs.set_note(tid, text) do
+      {:error, _} -> {:noreply, assign(socket, error: "Could not save; try again")}
+      _prefs -> done(assign(socket, where: false), :where_to, tid, {:ok, tid})
+    end
+  end
+
   def handle_event("complete", _p, socket), do: {:noreply, assign(socket, completing: true)}
   def handle_event("close", _p, socket), do: {:noreply, assign(socket, show: false, completing: false)}
 
-  @simple_ops ~w(abort resume kill reopen archive unarchive delete pause clear_queue send_now)
+  @simple_ops ~w(abort resume kill reopen archive unarchive delete send_now)
 
-  defp plan(op, _p, mod, nid, _tid) when op in @simple_ops,
+  defp plan(op, mod, nid, _tid) when op in @simple_ops,
     do: {op_atom(op), nid, fn -> apply(mod, op_atom(op), [nid]) end}
 
-  defp plan("relaunch", _p, mod, nid, tid), do: {:relaunch_root, nid, fn -> mod.relaunch_root(tid) end}
-  defp plan("handoff", p, mod, nid, _tid), do: {:handoff, nid, fn -> mod.handoff(nid, p["when"] || "after_task") end}
   # manager (root) only: topic-wide ops
-  defp plan("pause_all", _p, mod, _nid, tid), do: {:pause_all, tid, fn -> mod.pause_all(tid) end}
-  defp plan("resume_all", _p, mod, _nid, tid), do: {:pause_all, tid, fn -> mod.pause_all(tid, resume: true) end}
-  defp plan("archive_topic", _p, mod, _nid, tid), do: {:archive_topic, tid, fn -> mod.archive_topic(tid) end}
-
-  # manager only: archive every completed session of the topic (TS archive_completed); the menu stays open with the count
-  defp archive_completed(socket) do
-    a = socket.assigns
-    tid = get(a.node, :topic)
-    mod = actions_mod(a)
-    mod = if function_exported?(mod, :archive_completed, 2), do: mod, else: PoliankaWeb.Actions.Extra
-
-    case safe(fn -> mod.archive_completed(tid, []) end) do
-      {:ok, r} ->
-        {:noreply,
-         socket |> assign(error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r)) |> PoliankaWeb.Ack.later(:note)}
-
-      {:error, r} ->
-        {:noreply, assign(socket, error: err_text(r), note: nil)}
-    end
-  end
+  defp plan("relaunch", mod, nid, tid), do: {:relaunch_root, nid, fn -> mod.relaunch_root(tid) end}
+  defp plan("archive_topic", mod, _nid, tid), do: {:archive_topic, tid, fn -> mod.archive_topic(tid) end}
+  # an item this menu no longer has (a stale page from before the redesign): say so instead of crashing
+  defp plan(_op, _mod, nid, _tid), do: {:unknown, nid, fn -> {:error, "that action is no longer in this menu"} end}
 
   # literal atoms: String.to_existing_atom/1 crashed the LiveView on a fresh node, before the
   # Actions module (which defines these function names) was loaded
@@ -115,8 +101,6 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     "archive" => :archive,
     "unarchive" => :unarchive,
     "delete" => :delete_session,
-    "pause" => :pause,
-    "clear_queue" => :clear_queue,
     "send_now" => :send_now
   }
   defp op_atom(op), do: Map.fetch!(@ops, op)
@@ -134,38 +118,47 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
   defp view(assigns) do
     n = assigns.node
-    status = to_string(get(n, :status) || "")
-    ds = to_string(get(n, :display_status) || status)
     root = get(n, :is_root) in [true, 1]
-    proc = get(n, :kind) == "process"
     topic? = root and is_binary(get(n, :topic))
-    sess? = not root and not proc
-    archived = get(n, :archived_at) not in [nil, ""]
 
-    assign(assigns,
+    assigns
+    |> assign(flags(n, root))
+    |> assign(
       nid: get(n, :id),
-      name: get(n, :name) || get(n, :id),
-      status: status,
-      mode: get(n, :mode),
-      label: String.capitalize(Map.get(@labels, ds, ds)),
-      can_stop: status == "working" and get(n, :topic_online) != false,
-      can_resume: sess? and status in ~w(stopped dead crashed offline errored failed),
-      can_kill: sess? and status not in ~w(complete stopped dead),
-      can_reopen: sess? and status == "complete",
-      can_complete: sess? and status != "complete",
-      archived: archived,
-      can_delete: not root and archived and status in ~w(complete stopped),
-      can_pause: not proc and status in ~w(working idle asking),
-      can_send_now: not proc and status == "working",
-      can_relaunch: topic?,
-      can_rename: topic?,
-      can_topic: topic?,
-      root: root,
-      can_archive: sess? and status not in ~w(working asking),
+      name: if(topic?, do: get(n, :topic_name), else: nil) || get(n, :name) || get(n, :id),
+      topic?: topic?,
+      where_note: if(topic?, do: where_note(get(n, :topic))),
       close: assigns.on_close || JS.push("close", target: assigns.myself),
       actions_override: Map.get(assigns, :actions)
     )
   end
+
+  defp flags(n, root) do
+    status = to_string(get(n, :status) || "")
+    sess? = not root and get(n, :kind) != "process"
+    archived = not root and get(n, :archived_at) not in [nil, ""]
+    working = not root and status == "working"
+
+    [
+      status: status,
+      archived: archived,
+      can_stop: working and get(n, :topic_online) != false,
+      can_send_now: working and get(n, :kind) != "process",
+      can_delete: archived and status in ~w(complete stopped)
+    ] ++ session_flags(sess?, status)
+  end
+
+  defp session_flags(sess?, status) do
+    [
+      can_resume: sess? and status in ~w(paused stopped dead crashed offline errored failed),
+      can_kill: sess? and status not in ~w(complete stopped dead),
+      can_reopen: sess? and status == "complete",
+      can_complete: sess? and status != "complete",
+      can_archive: sess? and status not in ~w(working asking)
+    ]
+  end
+
+  defp where_note(tid), do: SidebarPrefs.topic_view(SidebarPrefs.get(), to_string(tid)).note
 
   @impl true
   def render(assigns) do
@@ -177,7 +170,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         <div class="cdlg-body">
           <h2 id={"#{@id}-h"}><span :if={@status == "complete"} class="done-ck" aria-label="complete">✔</span> {@name}</h2>
           <p :if={@status == "complete" and get(@node, :outcome)} class="small muted">{get(@node, :outcome)}</p>
-          <.items {assigns} />
+          <.topic_items :if={@topic?} {assigns} />
+          <.items :if={not @topic?} {assigns} />
           <div :if={@error} class="warn">{@error}</div>
           <div :if={assigns[:note]} class="small muted smenu-note" role="status">{assigns[:note]}</div>
           <div class="cdlg-acts"><button type="button" class="btn ghost" data-dlg-close phx-click={@close}>Close</button></div>
@@ -190,37 +184,42 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     """
   end
 
+  # the topic menu: exactly these 7 items, in this order (the mockup's "Topic" and "Move and undo" groups)
+  defp topic_items(assigns) do
+    ~H"""
+      <div class="smenu-list smenu-topic">
+        <h3 class="smenu-h">Topic</h3>
+        <button :if={not @renaming} data-mi="rename" id={"#{@id}-rename"} phx-click="rename" phx-target={@myself}>✎ Rename topic<span class="hint">{@name}</span></button>
+        <form :if={@renaming} data-mi="rename" phx-submit="rename_save" phx-target={@myself} class="rename-f"><input name="name" value={get(@node, :topic_name) || ""} aria-label="New topic name" autofocus/><button class="btn">Rename</button></form>
+        <a data-mi="settings" id="smenu-topic-settings" href={"/t/#{get(@node, :topic)}/settings"}>⚙ Topic settings<span class="hint">access, delegation, what the manager may do without a tap</span></a>
+        <div class="smenu-mp" data-mi="model"><span class="smenu-k">◇ Model</span>
+          <.live_component module={PoliankaWeb.Controls.ModelPicker} id={"#{@id}-mp"} dom={"#{@id}-mp"} node={@node} actions={@actions_override} /></div>
+        <button :if={not @where} data-mi="where" id={"#{@id}-where"} phx-click="where" phx-target={@myself}>✎ Where to<span class="hint">{@where_note || "one sentence on where this goes next"}</span></button>
+        <form :if={@where} data-mi="where" phx-submit="where_save" phx-target={@myself} class="rename-f where-f"><input name="text" value={@where_note || ""} maxlength="140" autocomplete="off" placeholder="One sentence; blank removes it" aria-label="Where to" autofocus/><button class="btn">Save</button></form>
+        <button data-mi="relaunch" id={"#{@id}-relaunch"} phx-click="op" phx-value-op="relaunch" phx-target={@myself}>⟳ Restart manager<span class="hint">reload the manager when its turn ends</span></button>
+        <hr class="smenu-sep"/>
+        <h3 class="smenu-h">Move and undo</h3>
+        <details class="smenu-tops" data-mi="tops"><summary>⇉ Merge, move or undo…<span class="hint">into a topic, a folder, or undo</span></summary>
+          <.live_component module={PoliankaWeb.Controls.TopicOps} id={"#{@id}-tops"} tid={get(@node, :topic)} actions={@actions_override} /></details>
+        <hr class="smenu-sep"/>
+        <button data-mi="archive_topic" id={"#{@id}-archive-topic"} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{@name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>
+      </div>
+    """
+  end
+
+  # a session's menu: at most 8 items, the ones that fit its state
   defp items(assigns) do
     ~H"""
       <div class="smenu-list">
-        <button id={"#{@id}-complete"} :if={@can_complete} phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
-        <a href={"/n/#{@nid}"}>Open chat<span class="hint">{@label}<span :if={@mode}> · {@mode}</span></span></a>
-        <a :if={get(@node, :has_report) || @root} href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Open report<span class="hint">what it produced: results, posts, asks, commits</span></a>
-        <a :if={@can_topic} id="smenu-topic-settings" href={"/t/#{get(@node, :topic)}/settings"}>⚙ Topic settings<span class="hint">let the manager run deploys and actions without a tap, delegation</span></a>
-        <button :if={@can_stop} class="danger" phx-click="op" phx-value-op="abort" phx-target={@myself}>■ Stop<span class="hint">stop the current turn</span></button>
-        <button :if={@can_send_now} phx-click="op" phx-value-op="send_now" phx-target={@myself}>⏭ Send now<span class="hint">end this step and run the queued messages</span></button>
-        <button :if={@can_pause} phx-click="op" phx-value-op="pause" phx-target={@myself}>⏸ Pause<span class="hint">finish this step, then wait</span></button>
-        <button phx-click="op" phx-value-op="clear_queue" phx-target={@myself}>⌫ Clear queue<span class="hint">drop its queued messages</span></button>
-        <button :if={@status not in ~w(complete stopped dead)} phx-click="op" phx-value-op="handoff" phx-value-when="after_task" phx-target={@myself}>⇄ Handoff<span class="hint">hand off to a fresh context after this task</span></button>
-        <div :if={@root} class="smenu-mp"><span class="smenu-k">Model</span>
-          <.live_component module={PoliankaWeb.Controls.ModelPicker} id={"#{@id}-mp"} node={@node} actions={@actions_override} /></div>
-        <button :if={@can_relaunch} phx-click="op" phx-value-op="relaunch" phx-target={@myself}>⟳ Restart manager<span class="hint">reload the manager when its turn ends</span></button>
-        <button :if={@can_topic} phx-click="op" phx-value-op="pause_all" phx-target={@myself}>⏸ Pause all sessions<span class="hint">every session finishes its step, then waits</span></button>
-        <button :if={@can_topic} phx-click="op" phx-value-op="resume_all" phx-target={@myself}>▶ Resume all sessions<span class="hint">let paused sessions run again</span></button>
-        <button :if={@root} type="button" class="smenu-copy" data-copy={@nid}
-          onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.copy);this.querySelector('.hint').textContent='copied '+this.dataset.copy">⧉ Copy id<span class="hint">{@nid}</span></button>
-        <button :if={@can_rename and not @renaming} phx-click="rename" phx-target={@myself}>✎ Rename topic…</button>
-        <form :if={@renaming} phx-submit="rename_save" phx-target={@myself} class="rename-f"><input name="name" value={get(@node, :topic_name) || ""} aria-label="New topic name" autofocus/><button class="btn">Rename</button></form>
-        <button :if={@can_resume} phx-click="op" phx-value-op="resume" phx-target={@myself}>▶ Resume<span class="hint">start it again from its session file</span></button>
-        <button :if={@can_reopen} phx-click="op" phx-value-op="reopen" phx-target={@myself}>↺ Reopen<span class="hint">resume it from the same session file</span></button>
-        <button :if={@can_archive and not @archived} phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
-        <button :if={@archived} phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
-        <button :if={@can_delete} id={"#{@id}-delete"} class="danger" phx-click="op" phx-value-op="delete" phx-target={@myself} data-confirm={"Delete #{@name} for good? Its hub data (chat, posts, asks) is removed; files on the workstation stay."}>🗑 Delete…<span class="hint">remove its hub data for good; workstation files stay</span></button>
-        <button :if={@can_topic} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{get(@node, :topic_name) || @name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>
-        <button :if={@can_topic} phx-click="op" phx-value-op="archive_completed" phx-target={@myself}>🗄 Archive all completed<span class="hint">hide every completed session; chats are kept</span></button>
-        <details :if={@can_topic} class="smenu-tops"><summary>⚙ Merge, move or undo…<span class="hint">topic tools, each with a preview first</span></summary>
-          <.live_component module={PoliankaWeb.Controls.TopicOps} id={"#{@id}-tops"} tid={get(@node, :topic)} actions={@actions_override} /></details>
-        <button :if={@can_kill} class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>
+        <button id={"#{@id}-complete"} :if={@can_complete} data-mi="complete" phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
+        <button :if={@can_stop} data-mi="stop" class="danger" phx-click="op" phx-value-op="abort" phx-target={@myself}>■ Stop<span class="hint">stop the current turn</span></button>
+        <button :if={@can_send_now} data-mi="send_now" phx-click="op" phx-value-op="send_now" phx-target={@myself}>⏭ Send now<span class="hint">end this step and run the queued messages</span></button>
+        <button :if={@can_resume} data-mi="resume" phx-click="op" phx-value-op="resume" phx-target={@myself}>▶ Resume<span class="hint">start it again from its session file</span></button>
+        <button :if={@can_reopen} data-mi="reopen" phx-click="op" phx-value-op="reopen" phx-target={@myself}>↺ Reopen<span class="hint">resume it from the same session file</span></button>
+        <button :if={@can_archive and not @archived} data-mi="archive" phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
+        <button :if={@archived} data-mi="unarchive" phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
+        <button :if={@can_delete} data-mi="delete" id={"#{@id}-delete"} class="danger" phx-click="op" phx-value-op="delete" phx-target={@myself} data-confirm={"Delete #{@name} for good? Its hub data (chat, posts, asks) is removed; files on the workstation stay."}>🗑 Delete…<span class="hint">remove its hub data for good; workstation files stay</span></button>
+        <button :if={@can_kill} data-mi="kill" class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>
       </div>
     """
   end

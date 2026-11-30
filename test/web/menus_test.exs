@@ -22,7 +22,23 @@ defmodule PoliankaWeb.MenusTest do
            access: %{"read" => ["**"]}
          }}
 
+    def node("m1"),
+      do:
+        {:ok,
+         %{
+           id: "m1",
+           name: "manager",
+           status: "working",
+           is_root: true,
+           model: "claude-opus",
+           thinking: "high",
+           topic: "t1",
+           topic_name: "Topic One",
+           access: %{"read" => ["**"]}
+         }}
+
     def node(_), do: {:error, :not_found}
+    def transcript("m1", _), do: {:ok, %{entries: [], cursor: nil}}
     def transcript("n1", _), do: {:ok, %{entries: [%{entry_id: "1", kind: "user", text: "hello"}], cursor: nil}}
     def open_asks(_), do: {:ok, []}
     def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
@@ -31,8 +47,8 @@ defmodule PoliankaWeb.MenusTest do
   defmodule StubActions do
     defp tell(m), do: send(:persistent_term.get(:menus_test_pid), m)
 
-    def clear_queue(nid) do
-      tell({:act, :clear_queue, nid})
+    def archive(nid) do
+      tell({:act, :archive, nid})
       if :persistent_term.get({__MODULE__, :fail}, false), do: {:error, :offline_node}, else: {:ok, "c1"}
     end
 
@@ -93,8 +109,8 @@ defmodule PoliankaWeb.MenusTest do
     refute has_element?(lv, "dialog.smenu")
     open_menu(lv)
     assert has_element?(lv, "dialog.smenu[open]")
-    lv |> element("dialog.smenu button", "Clear queue") |> render_click()
-    assert_receive {:act, :clear_queue, "n1"}
+    lv |> element("dialog.smenu button", "Archive") |> render_click()
+    assert_receive {:act, :archive, "n1"}
     _ = render(lv)
     refute has_element?(lv, "dialog.smenu")
     open_menu(lv)
@@ -108,7 +124,7 @@ defmodule PoliankaWeb.MenusTest do
     :persistent_term.put({StubActions, :fail}, true)
     {:ok, lv, _} = live(conn, "/n/n1")
     open_menu(lv)
-    html = lv |> element("dialog.smenu button", "Clear queue") |> render_click()
+    html = lv |> element("dialog.smenu button", "Archive") |> render_click()
     assert html =~ "offline"
     assert has_element?(lv, "dialog.smenu[open] .warn")
   end
@@ -166,13 +182,48 @@ defmodule PoliankaWeb.MenusTest do
     lv |> element("dialog.smenu [data-dlg-close]") |> render_click()
     refute has_element?(lv, "dialog.smenu")
     lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "n1"})
-    lv |> element("dialog.smenu button", "Clear queue") |> render_click()
-    assert_receive {:act, :clear_queue, "n1"}
+    lv |> element("dialog.smenu button", "Archive") |> render_click()
+    assert_receive {:act, :archive, "n1"}
     refute has_element?(lv, "dialog.smenu[open]")
     lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "n1"})
     assert has_element?(lv, "dialog.smenu[open]")
     # unknown id: nothing opens, no crash
     lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "nope"})
     refute has_element?(lv, "dialog.smenu")
+  end
+
+  defp items(html), do: Regex.scan(~r/data-mi="([^"]+)"/, html, capture: :all_but_first) |> List.flatten()
+
+  test "topic ⋯: the sidebar topic row and the topic page open the same topic menu", %{conn: conn} do
+    {:ok, page, _} = live(conn, "/n/m1")
+    open_menu(page)
+    on_page = page |> element("dialog.smenu") |> render()
+
+    {:ok, side, _} = live_isolated(build_conn(), Host)
+
+    side
+    |> with_target("#side-smenu")
+    |> render_click("open_topic", %{"tid" => "t1", "name" => "Topic One", "manager" => "m1"})
+
+    in_side = side |> element("dialog.smenu") |> render()
+
+    topic = ~w(rename settings model where relaunch tops archive_topic)
+    assert items(on_page) == topic
+    assert items(in_side) == topic
+
+    labels = [
+      "✎ Rename topic",
+      "⚙ Topic settings",
+      "◇ Model",
+      "✎ Where to",
+      "⟳ Restart manager",
+      "Merge, move or undo…",
+      "🗄 Archive topic…"
+    ]
+
+    for l <- labels, do: assert(on_page =~ l and in_side =~ l, l)
+
+    for gone <- ["Pause", "Clear queue", "Handoff", "Copy id", "Archive all completed", "Open chat", "Open report"],
+        do: refute(on_page =~ gone or in_side =~ gone, gone)
   end
 end
