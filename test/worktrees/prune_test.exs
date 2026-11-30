@@ -161,6 +161,51 @@ defmodule Polianka.Worktrees.PruneTest do
     assert done.reason == "not checked: time budget used up"
   end
 
+  test "the plan file is the manifest: written before the first delete, with the trees still in place", c do
+    t = setup_trees(c)
+
+    manifest =
+      run(c,
+        apply: true,
+        now: now_plus(4),
+        on_manifest: fn plan ->
+          send(self(), {:manifest, plan, File.read!(plan), File.dir?(t.done), File.dir?(t.done2)})
+        end
+      )
+
+    assert_received {:manifest, plan, body, done_there?, done2_there?}
+    assert plan == manifest.plan
+    assert body =~ "to remove"
+    refute body =~ "removed, branch kept"
+    assert done_there? and done2_there?
+    refute File.dir?(t.done)
+    assert File.read!(manifest.plan) =~ "removed, branch kept"
+  end
+
+  test "only checks the named trees", c do
+    setup_trees(c)
+    res = run(c, only: ["done"], now: now_plus(4))
+
+    assert Enum.map(res.rows, & &1.name) == ["done"]
+    assert hd(res.rows).verdict == :prune
+  end
+
+  test "the periodic run's last summary is kept for the hub health report", c do
+    summary = %{
+      at: "2026-01-01T00:00:00Z",
+      apply: false,
+      checked: 3,
+      to_prune: 1,
+      removed: 0,
+      removed_names: [],
+      failed: [],
+      plan: c.root
+    }
+
+    GenServer.cast(Prune, {:last, summary})
+    assert Prune.status() == summary
+  end
+
   test "an ignored file outside the build cache keeps its tree", c do
     t = setup_trees(c)
     exclude!(c, ["notes.txt"])
