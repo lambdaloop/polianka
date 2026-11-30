@@ -614,7 +614,8 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:open, open)
       |> assign(:shown_done, shown_done)
       |> assign(:grouped, grouped)
-      |> assign(:done_top, t.n_done > 0 and (done_on? or shown_done != []))
+      |> assign(:done_on, done_on?)
+      |> assign(:done_top, done_on? and t.n_done > 0)
       |> assign(:attn, attn)
       |> assign(:n_open, t.n - t.n_done)
       |> assign(:note, PoliankaWeb.SidebarPrefs.topic_view(prefs, t.id).note)
@@ -638,7 +639,7 @@ defmodule PoliankaWeb.Sidebar do
       <div :if={@note} class="sb-tnote">{@note}</div>
       <div :if={@t.kids != []} class="sb-kids" role="group">
         <.sess :for={s <- @open} s={s} star={@star} view={@view} now_us={@now_us} />
-        <.done_toggle :if={@done_top} t={@t} />
+        <.done_toggle :if={@done_top} t={@t} open={true} />
         <%= if @grouped do %>
           <%= for g <- @grouped do %>
             <div class="sb-day sb-done" role="none">{Model.day_label(hd(g))} · {length(g)}</div>
@@ -647,7 +648,7 @@ defmodule PoliankaWeb.Sidebar do
         <% else %>
           <.sess :for={s <- @shown_done} s={s} star={@star} view={@view} now_us={@now_us} />
         <% end %>
-        <.done_toggle :if={@t.n_done > 0} t={@t} />
+        <.done_toggle :if={@t.n_done > 0} t={@t} open={@done_on} />
       </div>
     </div>
     """
@@ -655,11 +656,12 @@ defmodule PoliankaWeb.Sidebar do
 
   # the show or hide completed control: one row, shown above and below a topic's completed list
   attr :t, :map, required: true
+  attr :open, :boolean, required: true
 
   defp done_toggle(assigns) do
     ~H"""
     <div class="sb-donetog">
-      <button type="button" class="sb-donebtn" data-done-toggle={@t.id}>show completed ({@t.n_done})</button>
+      <button type="button" class="sb-donebtn" data-done-toggle={@t.id}>{if @open, do: "hide", else: "show"} completed ({@t.n_done})</button>
     </div>
     """
   end
