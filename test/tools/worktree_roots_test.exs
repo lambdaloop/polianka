@@ -110,4 +110,17 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     assert Polianka.Tools.Worktree.project_roots(%{project_roots: ["/a/b/c"], topic: "x"}) == ["/a/b/c"]
     assert Polianka.Tools.Worktree.project_roots(%{}) == []
   end
+
+  test "a folder that is not a repo does not stand for the repo it sits in" do
+    {real, 0} = System.cmd("realpath", ["-m", Path.join(System.tmp_dir!(), "wtr_loose_#{System.unique_integer([:positive])}")])
+    base = String.trim(real)
+    outer = Path.join(base, "outer")
+    loose = Path.join(outer, "loose")
+    inner = Path.join(loose, "inner")
+    init!(outer)
+    init!(inner)
+    on_exit(fn -> File.rm_rf(base) end)
+    # outer is a repo, loose is a plain folder inside it, inner is a repo inside loose: only inner is known
+    assert Polianka.Tools.Worktree.Trees.known_repos(%{wt_root: loose}) == [inner]
+  end
 end
