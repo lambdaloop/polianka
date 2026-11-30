@@ -40,7 +40,9 @@ defmodule Polianka.Worktrees.LandCheck do
         if commit_on?(inp), do: :ok, else: refuse_commit(name, "commit is off in this session's access bound")
 
       {:ok, %{sandbox: nil}} ->
-        if sandboxed_hub?(), do: refuse_commit(name, "this session has no sandbox, so no bound to land under"), else: :ok
+        if sandboxed_hub?(),
+          do: refuse_commit(name, "this session has no sandbox, so no bound to land under"),
+          else: :ok
 
       other ->
         refuse_commit(name, "its access bound could not be read (#{inspect(other)})")
