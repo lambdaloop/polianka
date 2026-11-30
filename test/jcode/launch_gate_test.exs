@@ -66,6 +66,17 @@ defmodule Polianka.Jcode.LaunchGateTest do
     assert LaunchGate.run_timed(fn -> :direct end, :no_such_gate, :relaunch) == {0, :direct}
   end
 
+  test "the relaunch cap comes from launch_relaunch_slots and never exceeds the slot count" do
+    Polianka.Config.put_test(:launch_relaunch_slots, 2)
+    gate = :"gate_#{System.unique_integer([:positive])}"
+    {:ok, _} = LaunchGate.start_link(name: gate, slots: 3)
+    assert %{relaunch_slots: 2} = LaunchGate.state(gate)
+
+    small = :"gate_#{System.unique_integer([:positive])}"
+    {:ok, _} = LaunchGate.start_link(name: small, slots: 1)
+    assert %{relaunch_slots: 1} = LaunchGate.state(small)
+  end
+
   test "a new session start gets the next slot before queued relaunches, and relaunches hold at most relaunch_slots" do
     gate = :"gate_#{System.unique_integer([:positive])}"
     {:ok, _} = LaunchGate.start_link(name: gate, slots: 3, relaunch_slots: 2)
@@ -84,8 +95,15 @@ defmodule Polianka.Jcode.LaunchGateTest do
       end)
     end
 
-    # a wave of relaunches: only 2 run, the third slot stays free for a start
-    rs = for i <- 1..4, do: {i, hold.(:relaunch, {:r, i})}
+    # a wave of relaunches: only 2 run, the third slot stays free for a start (each holder is in the gate
+    # before the next is spawned, so the arrival order is the spawn order)
+    rs =
+      for i <- 1..4 do
+        pid = hold.(:relaunch, {:r, i})
+        Polianka.TestWait.until(fn -> gate_count(gate, :relaunch) == i end)
+        {i, pid}
+      end
+
     for i <- 1..2, do: assert_receive({:in, {:r, ^i}}, 1_000)
     refute_receive {:in, {:r, _}}, 100
     assert %{held: 2, relaunches: 2, relaunches_queued: 2} = LaunchGate.state(gate)
@@ -108,6 +126,12 @@ defmodule Polianka.Jcode.LaunchGateTest do
     send(r2, :go)
     assert_receive {:in, {:r, 3}}, 1_000
     for pid <- [s1, s2 | Enum.map(rs, &elem(&1, 1))], do: Process.exit(pid, :kill)
+  end
+
+  # relaunches holding a slot plus relaunches waiting for one
+  defp gate_count(gate, :relaunch) do
+    st = LaunchGate.state(gate)
+    st.relaunches + st.relaunches_queued
   end
 
   test "run_timed reports how long the caller waited for its slot", %{gate: gate} do
