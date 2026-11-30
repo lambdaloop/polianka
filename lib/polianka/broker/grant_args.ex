@@ -21,6 +21,27 @@ defmodule Polianka.Broker.GrantArgs do
   def upload_tool?([c | _]), do: RemoteCommand.prog_name(c) in @upload_tools
   def upload_tool?(_), do: false
 
+  # shells whose `-c` string may wrap one plain command, and shell words that run no program
+  @shells ~w(sh bash dash)
+  @builtins ~w(cd export set unset source eval exec exit alias unalias read ulimit umask trap wait type command hash return shift : .)
+
+  @doc """
+  A plain `sh -c "<one command>"` stands for that command's words: `["sh", "-c", "scp a h:/x"]` is
+  `["scp", "a", "h:/x"]`, so it is judged, granted and run as the bare argv. A wrapper that needs a shell
+  (chaining, expansion, globs, a builtin, a leading `VAR=value`) is returned unchanged and matches no grant.
+  """
+  def unwrap([sh, "-c", cmd] = argv) do
+    with true <- RemoteCommand.prog_name(sh) in @shells,
+         {:ok, [first | _] = words} <- RemoteCommand.plain_words(cmd),
+         false <- first in @builtins or String.contains?(first, "=") do
+      words
+    else
+      _ -> argv
+    end
+  end
+
+  def unwrap(argv), do: argv
+
   @doc "True for `git [-C dir | -c k=v | --flag]... push ...`."
   def git_push?([c | rest]), do: RemoteCommand.prog_name(c) == "git" and git_sub(rest) == "push"
   def git_push?(_), do: false

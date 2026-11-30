@@ -17,6 +17,12 @@ defmodule Polianka.Broker.JobsGrantSshTest do
     assert granted?(["ssh", "login1", "bsub -J 'a;b' \"python c.py > out\""])
   end
 
+  test "a plain sh -c around the granted ssh submit is covered; one that chains is not" do
+    assert granted?(["sh", "-c", "ssh login1 'bsub -J x python a.py'"])
+    refute granted?(["sh", "-c", "ssh login1 'bsub x'; rm -rf ~"])
+    refute granted?(["sh", "-c", "ssh login1 bsub x | sh"])
+  end
+
   test "the grant is still bound to the host and the program" do
     refute granted?(["ssh", "login2", "bsub x"])
     refute granted?(["ssh", "login1", "rm -rf x"])
