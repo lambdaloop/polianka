@@ -85,4 +85,19 @@ defmodule Polianka.Tools.StudioBlobTest do
     refute Map.has_key?(att, "blob")
     assert att["local_path"] =~ ~r{studio/intro/v1\.md$}
   end
+
+  test "a studio post still goes out, without blob, when the hub blob store is down", %{
+    ctx: ctx,
+    repo: repo
+  } do
+    Config.put_test(:test_blob_store, :no_such_event_store)
+    File.write!(Path.join(repo, "draft.md"), "hello\n")
+
+    assert {:ok, %{"details" => %{"v" => 1}}} =
+             Files.call(ctx, "hub_studio", %{"set" => "outline", "path" => "draft.md"})
+
+    [att] = posted_attachments()
+    refute Map.has_key?(att, "blob")
+    assert att["local_path"] =~ ~r{studio/outline/v1\.md$}
+  end
 end

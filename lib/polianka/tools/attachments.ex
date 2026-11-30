@@ -111,13 +111,18 @@ defmodule Polianka.Tools.Attachments do
     end
   end
 
-  # no edge is reachable from here: the core keeps the bytes in its own blob store, so the report can open them
+  # no edge is reachable from here: the core keeps the bytes in its own blob store, so the report can open them.
+  # If that store is down the attachment goes out without bytes, as it did before, and the warning says so.
   defp hub_blob(bytes) do
     store = Polianka.Config.get(:test_blob_store) || Polianka.Topic.store_name()
 
     case Polianka.Blobs.put(bytes, store: store, origin: "report") do
-      {:ok, sha} -> {:ok, %{"sha256" => sha, "size" => byte_size(bytes)}}
-      other -> {:error, other}
+      {:ok, sha} ->
+        {:ok, %{"sha256" => sha, "size" => byte_size(bytes)}}
+
+      other ->
+        Logger.warning("attachments: hub blob store refused the bytes, posting without blob: #{inspect(other)}")
+        :skip
     end
   end
 
