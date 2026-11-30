@@ -7,6 +7,8 @@ defmodule Polianka.Tools.WorktreeLandTest do
   """
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 600_000
+
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees
@@ -256,6 +258,43 @@ defmodule Polianka.Tools.WorktreeLandTest do
       assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "lc3"})
       assert e =~ "say what you ran"
     end
+  end
+
+  test "three lands at once queue: each runs its check once, in turn, and all land", %{ctx: ctx, repo: repo, root: root} do
+    names = ~w(q1 q2 q3)
+    for n <- names, do: tree_commit(ctx, repo, n, "#{n}.txt", "#{n}\n")
+    log = Path.join(root, "checks.log")
+    check = "echo $(basename $PWD) >> #{log}; sleep 1"
+
+    started = System.monotonic_time(:millisecond)
+
+    results =
+      names
+      |> Enum.map(fn n ->
+        Task.async(fn ->
+          mgr =
+            Ctx.build("m#{n}", ctx.topic, ctx.cwd, "manager",
+              wt_root: ctx[:wt_root],
+              budget_ms: 900_000,
+              emit: fn _, _, _, _ -> :ok end
+            )
+
+          wt(mgr, %{"op" => "land", "name" => n, "tests" => "t", "check" => check})
+        end)
+      end)
+      |> Enum.map(&Task.await(&1, 900_000))
+
+    elapsed = System.monotonic_time(:millisecond) - started
+    checks = log |> File.read!() |> String.split("\n", trim: true)
+
+    IO.puts(
+      "LAND_QUEUE_MEASURE elapsed_ms=#{elapsed} landed=#{Enum.count(results, &match?({:ok, _}, &1))} checks=#{length(checks)} order=#{Enum.join(checks, ",")}"
+    )
+
+    assert Enum.all?(results, &match?({:ok, _}, &1))
+    assert Enum.sort(checks) == names
+    assert git!(repo, ~w(log --format=%s -3 main)) != ""
+    assert File.read!(Path.join(repo, "q3.txt")) == "q3\n"
   end
 
   defp manager(ctx),

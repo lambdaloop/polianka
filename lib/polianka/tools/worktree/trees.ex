@@ -521,16 +521,33 @@ defmodule Polianka.Tools.Worktree.Trees do
   end
 
   @lock_beat_ms 30_000
+  # a land or merge waits its turn this long at most; the checks of the lands ahead of it run first
+  @queue_wait_ms 7_200_000
+  # a waiter refreshes its ticket every 30 s; a ticket older than 2 min belongs to a dead waiter and is dropped
+  @ticket_stale_s 120
+  @ticket_touch_ms 30_000
 
   @doc false
-  def with_land_lock(ctx, fun) do
+  # Lands and merges take the land lock in the order they queued. A waiter touches a ticket into dev/.land.lock.queue
+  # and takes the lock only when no live ticket is ahead of its own and the lock is free or stale. The lock is held
+  # through the rebase, the check and the move, so a land checks once, against the main it rebased on.
+  def with_land_lock(ctx, label, fun) do
     lock = Path.join(dev(ctx), ".land.lock")
+    queue = lock <> ".queue"
     File.mkdir_p!(dev(ctx))
 
     token = lock_token()
+    ticket = enqueue(queue)
 
-    if wait_lock(lock, token, 180_000) == :busy,
-      do: Util.fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
+    case wait_turn(lock, queue, ticket, token, @queue_wait_ms, 0) do
+      :ok ->
+        Raw.write(:marker, Path.join(lock, "holder"), label <> "\n")
+
+      :busy ->
+        message = queue_busy_message(lock, queue, ticket)
+        File.rm(Path.join(queue, ticket))
+        Util.fail("busy", message)
+    end
 
     # the lock is the holder's while it lives: a heartbeat keeps the owner file fresh through a long check, so a
     # waiter never takes it for stale, and the release below only removes a lock that is still ours
@@ -542,6 +559,76 @@ defmodule Polianka.Tools.Worktree.Trees do
       send(beat, :stop)
       release_lock(lock, token)
     end
+  end
+
+  # the ticket is an empty marker: its name gives the order and its mtime the liveness, so no content is written
+  defp enqueue(queue) do
+    File.mkdir_p!(queue)
+    stamp = System.os_time(:microsecond) |> Integer.to_string() |> String.pad_leading(20, "0")
+    name = "#{stamp}-#{System.unique_integer([:positive])}"
+    Raw.touch!(:marker, Path.join(queue, name))
+    name
+  end
+
+  defp wait_turn(lock, queue, ticket, token, left, since_touch) do
+    cond do
+      live_ahead(queue, ticket) == [] and
+          (take_lock(lock, token) or (lock_stale?(lock) and take_over_stale(lock, token))) ->
+        File.rm(Path.join(queue, ticket))
+        :ok
+
+      left <= 0 ->
+        :busy
+
+      true ->
+        Process.sleep(250)
+
+        since =
+          if since_touch >= @ticket_touch_ms do
+            Raw.write(:marker, Path.join(queue, ticket), "")
+            0
+          else
+            since_touch + 250
+          end
+
+        wait_turn(lock, queue, ticket, token, left - 250, since)
+    end
+  end
+
+  # the tickets queued before this one whose waiter is still alive; a dead waiter's ticket is removed here
+  defp live_ahead(queue, ticket) do
+    now = System.os_time(:second)
+
+    case File.ls(queue) do
+      {:ok, names} ->
+        Enum.filter(names, &(&1 < ticket and live_ticket?(queue, &1, now)))
+
+      _ ->
+        []
+    end
+  end
+
+  defp live_ticket?(queue, name, now) do
+    case File.stat(Path.join(queue, name), time: :posix) do
+      {:ok, st} when now - st.mtime <= @ticket_stale_s ->
+        true
+
+      _ ->
+        File.rm(Path.join(queue, name))
+        false
+    end
+  end
+
+  defp queue_busy_message(lock, queue, ticket) do
+    holder =
+      case File.read(Path.join(lock, "holder")) do
+        {:ok, s} -> String.trim(s)
+        _ -> "another land or merge"
+      end
+
+    ahead = length(live_ahead(queue, ticket))
+
+    "waited 2 hours in the land queue: #{holder} still holds the land lock, with #{ahead} land(s) ahead of this one. Nothing changed. Land again when it is done."
   end
 
   defp lock_token,
@@ -633,24 +720,6 @@ defmodule Polianka.Tools.Worktree.Trees do
            do: File.rm_rf(mutex)
 
       false
-    end
-  end
-
-  # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
-  defp wait_lock(lock, token, left) do
-    cond do
-      take_lock(lock, token) ->
-        :ok
-
-      lock_stale?(lock) and take_over_stale(lock, token) ->
-        :ok
-
-      left <= 0 ->
-        :busy
-
-      true ->
-        Process.sleep(250)
-        wait_lock(lock, token, left - 250)
     end
   end
 

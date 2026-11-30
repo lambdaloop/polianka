@@ -2,7 +2,7 @@ defmodule Polianka.Tools.WorktreeOverlapTest do
   @moduledoc """
   Parts of rethink part E (spec rule 4): a commit warns when another unlanded tree changes the same files, a tree
   based on an unlanded tree says so, a land conflict names the files and the commit that landed first (no
-  "-2" advice), and the check runs outside the land lock.
+  "-2" advice), and the check runs under the land lock, so one land's gate finishes before the next land starts.
   """
   use ExUnit.Case, async: false
 
@@ -82,13 +82,13 @@ defmodule Polianka.Tools.WorktreeOverlapTest do
     assert git!(repo, ~w(status --porcelain --untracked-files=no)) == ""
   end
 
-  test "the check runs outside the land lock", %{ctx: ctx, repo: repo, root: root} do
+  test "the check runs under the land lock", %{ctx: ctx, repo: repo, root: root} do
     git!(repo, ~w(checkout -q --detach))
     tree_commit(ctx, repo, "c1", "c.txt", "c\n")
     lock = Path.join([root, "dev", ".land.lock"])
 
     assert {:ok, _} =
-             wt(manager(ctx), %{"op" => "land", "name" => "c1", "tests" => "unit", "check" => "test ! -e #{lock}"})
+             wt(manager(ctx), %{"op" => "land", "name" => "c1", "tests" => "unit", "check" => "test -d #{lock}"})
 
     assert git!(repo, ~w(log -1 --format=%s main)) == "add c.txt"
   end
