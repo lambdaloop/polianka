@@ -649,9 +649,15 @@ defmodule Polianka.Tools.Worktree.Trees do
     |> Enum.uniq()
   end
 
-  # a folder that is a repo, and the repos directly under it (dot folders, dev and node_modules skipped)
+  # a folder that is a repo, and the repos directly under it (dot folders, dev and node_modules skipped).
+  # A plain folder only counts when it has its own .git: git would otherwise answer with the repo it sits in
   defp repos_at(dir) do
-    if File.dir?(dir), do: Enum.map([dir | repo_kids(dir)], &main_checkout/1), else: []
+    if File.dir?(dir) do
+      own = if File.exists?(Path.join(dir, ".git")), do: [dir], else: []
+      Enum.map(own ++ repo_kids(dir), &main_checkout/1)
+    else
+      []
+    end
   end
 
   defp repo_kids(dir) do
