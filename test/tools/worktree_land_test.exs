@@ -27,6 +27,10 @@ defmodule Polianka.Tools.WorktreeLandTest do
     on_exit(fn -> File.rm_rf(root) end)
     # create and land run git on NFS under 8-BEAM load; the 10 s default replies "still running"
     ctx = Ctx.build("s1", "t1", repo, "build", wt_root: root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
+    # a session's land needs commit in its access bound; sandboxes are off in tests, so this bound is nil and allowed.
+    # tool calls run in a budget worker outside the test's $callers, so this seam is app env, not put_test
+    Application.put_env(:polianka, :test_land_check_scope_of, fn _ -> {:ok, %{sandbox: nil, roots: []}} end)
+    on_exit(fn -> Application.delete_env(:polianka, :test_land_check_scope_of) end)
     {:ok, root: root, repo: repo, ctx: ctx}
   end
 
@@ -295,6 +299,73 @@ defmodule Polianka.Tools.WorktreeLandTest do
     assert Enum.sort(checks) == names
     assert git!(repo, ~w(log --format=%s -3 main)) != ""
     assert File.read!(Path.join(repo, "q3.txt")) == "q3\n"
+  end
+
+  describe "the commit gate" do
+    test "a session whose access bound has commit off cannot land its tree", %{ctx: ctx, repo: repo} do
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ ->
+        {:ok, %{sandbox: %{access: %{"commit" => false}}, roots: []}}
+      end)
+
+      git!(repo, ~w(checkout -q --detach))
+      git!(repo, ["config", "polianka.landcheck", "true"])
+      tree_commit(ctx, repo, "cg1", "x.txt", "x\n")
+      before = git!(repo, ~w(rev-parse refs/heads/main))
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cg1", "tests" => "t"})
+      assert e =~ "commit is off" and e =~ "manager"
+      assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    end
+
+    test "a session whose access bound has commit on passes the gate and reaches its sandboxed check", %{
+      ctx: ctx,
+      repo: repo
+    } do
+      # bwrap cannot nest in the test environment, so the sandboxed check cannot finish here; the live
+      # land covers the full path. This test pins the gate: commit on is not refused, the land stops at the
+      # sandbox check (a minimal input cannot be built), and main is untouched.
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ ->
+        {:ok, %{sandbox: %{access: %{"commit" => true}}, roots: []}}
+      end)
+
+      git!(repo, ~w(checkout -q --detach))
+      git!(repo, ["config", "polianka.landcheck", "true"])
+      tree_commit(ctx, repo, "cg2", "x.txt", "x\n")
+      before = git!(repo, ~w(rev-parse refs/heads/main))
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cg2", "tests" => "t"})
+      assert e =~ "the land check was not run"
+      refute e =~ "not landed"
+      assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    end
+
+    test "the manager lands a tree even when the session's commit bound is off", %{ctx: ctx, repo: repo} do
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ ->
+        {:ok, %{sandbox: %{access: %{"commit" => false}}, roots: []}}
+      end)
+
+      tree_commit(ctx, repo, "cg3", "x.txt", "x\n")
+      assert {:ok, _} = wt(manager(ctx), %{"op" => "land", "name" => "cg3", "tests" => "t", "check" => "true"})
+      assert git!(repo, ~w(log -1 --format=%s main)) == "add x.txt"
+    end
+
+    test "a session whose access bound cannot be read is refused", %{ctx: ctx, repo: repo} do
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ -> {:error, "the hub holds no runtime"} end)
+      tree_commit(ctx, repo, "cg4", "x.txt", "x\n")
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cg4", "tests" => "t"})
+      assert e =~ "could not be read"
+    end
+
+    test "a sandboxed session with no sandbox input is refused", %{ctx: ctx, repo: repo} do
+      tree_commit(ctx, repo, "cg5", "x.txt", "x\n")
+      Application.put_env(:polianka, :sandbox, true)
+      on_exit(fn -> Application.put_env(:polianka, :sandbox, false) end)
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ -> {:ok, %{sandbox: nil, roots: []}} end)
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cg5", "tests" => "t"})
+      assert e =~ "no sandbox"
+    end
   end
 
   defp manager(ctx),

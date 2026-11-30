@@ -206,6 +206,7 @@ defmodule Polianka.Tools.Worktree do
     name = Util.s(args["name"])
     repo = args["repo"]
     mine(ctx, name, repo)
+    LandCheck.commit_gate!(ctx, name)
     LandCheck.caller_check!(ctx, args["check"])
     r = Land.land(ctx, name, args["tests"], args["check"], sid, repo)
     if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)

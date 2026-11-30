@@ -26,6 +26,40 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   @doc """
+  Refuses a session's land unless its access bound has commit: the record its sandbox runs under (`access`
+  of the sandbox input). The manager lands any tree. The refusal names the bound and sends the land to the
+  manager, not to a card.
+  """
+  def commit_gate!(ctx, name) do
+    if Worktree.manager?(ctx), do: :ok, else: commit_bound!(ctx, name)
+  end
+
+  defp commit_bound!(ctx, name) do
+    case safe_scope(Polianka.Config.get(:test_land_check_scope_of), ctx.session_id) do
+      {:ok, %{sandbox: %{} = inp}} ->
+        if commit_on?(inp), do: :ok, else: refuse_commit(name, "commit is off in this session's access bound")
+
+      {:ok, %{sandbox: nil}} ->
+        if sandboxed_hub?(), do: refuse_commit(name, "this session has no sandbox, so no bound to land under"), else: :ok
+
+      other ->
+        refuse_commit(name, "its access bound could not be read (#{inspect(other)})")
+    end
+  end
+
+  defp commit_on?(inp) do
+    acc = Map.get(inp, :access) || Map.get(inp, "access") || %{}
+    Map.get(acc, "commit") == true or Map.get(acc, :commit) == true
+  end
+
+  defp refuse_commit(name, why),
+    do:
+      Util.fail(
+        "refused",
+        "#{name} was not landed: #{why}. Ask the manager to land it, or to give this topic commit access."
+      )
+
+  @doc """
   Runs the land check. The manager's runs on the hub host as before. A session's check runs the tree's own code
   (mix.exs, the tests), so it runs inside that session's sandbox with `dir` writable: the binds and masks of its
   daemon, no more. The check is refused when the hub sandboxes sessions and the session's sandbox cannot be built.
