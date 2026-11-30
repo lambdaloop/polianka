@@ -149,7 +149,8 @@ defmodule Polianka.Broker do
   end
 
   @doc "Does a standing grant cover this request? A publish grant with no pattern covers any publish."
-  def granted?(grants, r) do
+  def granted?(grants, r0) do
+    r = unwrap_req(r0)
     line = shell_join(r["argv"])
     key = grant_key(r)
 
@@ -240,10 +241,16 @@ defmodule Polianka.Broker do
   defdelegate git_push?(argv), to: GrantArgs
 
   @doc "The pattern a topic24 grant stores for this request (and is matched against)."
-  def grant_key(%{"class" => "publish"} = r), do: Polianka.Broker.Remote.remote_url(r["argv"], r["cwd"])
-  def grant_key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
+  def grant_key(r), do: key(unwrap_req(r))
 
-  def grant_key(%{"class" => "jobs"} = r) do
+  # the argv a grant judges: a plain `sh -c "<command>"` is its command's words (GrantArgs.unwrap)
+  defp unwrap_req(%{"argv" => argv} = r) when is_list(argv), do: Map.put(r, "argv", GrantArgs.unwrap(argv))
+  defp unwrap_req(r), do: r
+
+  defp key(%{"class" => "publish"} = r), do: Polianka.Broker.Remote.remote_url(r["argv"], r["cwd"])
+  defp key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
+
+  defp key(%{"class" => "jobs"} = r) do
     {host, prog} = jobs_target(r["argv"])
 
     cond do
@@ -259,7 +266,7 @@ defmodule Polianka.Broker do
     end
   end
 
-  def grant_key(%{"class" => "upload"} = r), do: upload_dest(r["argv"]) || "*"
+  defp key(%{"class" => "upload"} = r), do: upload_dest(r["argv"]) || "*"
 
   defdelegate upload_dest(argv), to: Polianka.Broker.Remote
 

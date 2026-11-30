@@ -27,7 +27,7 @@ defmodule Polianka.Broker.Check do
   @doc "Validate and normalize a request. `roots` = the session's writable roots."
   def validate(req, roots) do
     req = string_keys(req)
-    argv = req["argv"]
+    argv = Polianka.Broker.GrantArgs.unwrap(req["argv"])
     cwd = req["cwd"]
     class = to_string(req["class"] || "")
     paths = req["paths"] || []

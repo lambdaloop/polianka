@@ -60,4 +60,33 @@ defmodule Polianka.Broker.RemoteCommand do
   defp scan(["$", "(" | _], _), do: true
   defp scan([c | _], :none) when c in [";", "&", "|", "<", ">", "(", ")", "\n", "\r"], do: true
   defp scan([_ | r], st), do: scan(r, st)
+
+  # expansion, chaining, globs, comments and escapes need a shell: such a line is never split into words
+  @plain_bad ~r/[$`;&|<>()\n\r*?\[\]{}~#\\]/
+
+  @doc """
+  The words of one plain shell command line (`scp -r a "b c" h:/x` gives `["scp", "-r", "a", "b c", "h:/x"]`),
+  or `:error` when the line needs a shell: expansion, chaining, globs, comments, escapes or unbalanced quotes.
+  A word that mixes both quote kinds is refused, so dropping the quote characters is exact.
+  """
+  @spec plain_words(term) :: {:ok, [String.t()]} | :error
+  def plain_words(s) when is_binary(s) do
+    if Regex.match?(@plain_bad, s), do: :error, else: split_words(String.trim(s), [])
+  end
+
+  def plain_words(_), do: :error
+
+  defp split_words("", acc), do: {:ok, Enum.reverse(acc)}
+
+  defp split_words(s, acc) do
+    case Regex.run(~r/\A((?:'[^']*'|"[^"]*"|[^\s'"])+)(?:\s+|\z)(.*)\z/s, s) do
+      [_, word, rest] ->
+        if String.contains?(word, "'") and String.contains?(word, "\""),
+          do: :error,
+          else: split_words(rest, [String.replace(word, ["'", "\""], "") | acc])
+
+      _ ->
+        :error
+    end
+  end
 end
