@@ -3,7 +3,10 @@ defmodule Polianka.Tools.Files.Studio do
   `hub_studio`: versioned studio sets in the topic folder.
   """
 
+  require Logger
+
   alias Polianka.Persist.Raw
+  alias Polianka.Tools.Attachments
   alias Polianka.Tools.Files.Store
 
   @text_ext ~r/\.(md|markdown|tex|bib|rst|txt|qmd|org)$/i
@@ -186,7 +189,7 @@ defmodule Polianka.Tools.Files.Studio do
       Map.merge(draft, %{
         "id" => post_id,
         "level" => "fyi",
-        "attachments" => Enum.map(out, &%{"local_path" => &1, "kind" => "file", "name" => Path.basename(&1)})
+        "attachments" => studio_attachments(ctx, out)
       }),
       draft["takeaway"]
     )
@@ -196,5 +199,20 @@ defmodule Polianka.Tools.Files.Studio do
     Store.write_json(studio_file(ctx, set), s)
     studio_emit(ctx, "posted", s, ver, %{"note" => note, "src" => from}, "#{set} v#{v} posted")
     %{v: v, version: ver, post_draft: draft, notes: notes}
+  end
+
+  # the posted files carry blob, bytes and mime like any other attachment, so the report can open them;
+  # when preparing fails, the post still goes out with the bare path shape
+  defp studio_attachments(ctx, out) do
+    bare = Enum.map(out, &%{"local_path" => &1, "kind" => "file", "name" => Path.basename(&1)})
+
+    case Attachments.prepare(ctx, %{"attachments" => Enum.map(out, &%{"path" => Store.abs(ctx, &1)})}) do
+      {:ok, %{"attachments" => prepared}} when length(prepared) == length(out) ->
+        Enum.zip_with(bare, prepared, &Map.merge(&1, Map.take(&2, ["blob", "bytes", "mime"])))
+
+      other ->
+        Logger.warning("studio post for #{ctx.session_id} goes out without blobs: #{inspect(other)}")
+        bare
+    end
   end
 end
