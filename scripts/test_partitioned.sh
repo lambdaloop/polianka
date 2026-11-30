@@ -3,6 +3,7 @@
 # Each BEAM gets a list of whole test files. Files are assigned longest-first to the least-loaded
 # bin (LPT), weighted by scripts/test_timings.tsv (unknown files weigh 3 s), so the bins finish together.
 # Output of bin i goes to tmp/test-part-i.log.
+# TEST_FILE_LIST=<file> runs only the test files listed in it (scripts/land_check.sh uses this for affected tests).
 #
 # Each bin is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped bin is printed as
 # "TIMED OUT" with the last lines of its log, instead of exiting silently.
@@ -32,7 +33,16 @@ start=$(date +%s)
 mix compile >/dev/null || exit 1
 mkdir -p tmp
 rm -f tmp/test-part-*.log tmp/test-bin-*.txt tmp/test-retry.log
-find test -name '*_test.exs' | sort > tmp/test-files.txt
+if [ -n "${TEST_FILE_LIST:-}" ]; then
+  # Chosen by scripts/affected_tests.py: run only these files.
+  sort "$TEST_FILE_LIST" > tmp/test-files.txt
+else
+  find test -name '*_test.exs' | sort > tmp/test-files.txt
+fi
+nfiles=$(wc -l < tmp/test-files.txt | tr -d ' ')
+if [ "$nfiles" = 0 ]; then echo "no test files to run"; echo "wall 0 s"; exit 0; fi
+# Never more bins than files: an empty bin would start a BEAM with nothing to run.
+[ "$N" -gt "$nfiles" ] && N=$nfiles
 awk -v n="$N" '
   FNR == NR { if ($0 !~ /^#/ && NF >= 2) w[$1] = $2; next }
   { f[++c] = $0 }
@@ -53,6 +63,7 @@ awk -v n="$N" '
     for (b = 1; b <= n; b++) printf "bin %d: %.0f s estimated\n", b, load[b] > "/dev/stderr"
   }' scripts/test_timings.tsv tmp/test-files.txt 2>tmp/test-bins-estimate.txt
 cat tmp/test-bins-estimate.txt
+ls tmp/test-bin-*.txt >/dev/null 2>&1 || { echo "FAILED: no test bins were built (see tmp/test-bins-estimate.txt)"; exit 1; }
 # Each BEAM starts one scheduler per core by default, so N BEAMs oversubscribe the machine (N x cores
 # threads) and timing-sensitive tests flake under load. Give each BEAM its share of the cores.
 per=$(( $(nproc) / N ))
@@ -119,7 +130,7 @@ if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
   fi
 fi
 
-grep -h "^Finished in" tmp/test-part-*.log
+grep -h "^Result:\|^Finished in" tmp/test-part-*.log
 echo "wall $(( $(date +%s) - start )) s"
 if [ "$rc" != 0 ]; then echo "FAILED: see tmp/test-part-*.log"; fi
 exit $rc
