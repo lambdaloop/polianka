@@ -16,7 +16,10 @@ defmodule Polianka.Worktrees.Prune do
   clean tree with no ignored file outside the build cache is deleted, so its branch holds all its work. Recreate:
   `hub_worktree create` with the same name reattaches the kept branch at its tip.
 
-  Each run writes a plan file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason.
+  Each run writes a plan file, `var/log/worktree-prune/<stamp>.tsv`, with every candidate's verdict and reason. The
+  file is written before the first delete (it is the manifest of what the run is about to delete) and written again
+  with each outcome. The periodic run looks for repos under the cwd and under every topic's approved project roots.
+  `status/0` returns the last periodic run's summary (the hub health report shows it).
   Trees outside dev/worktrees, the legacy var/worktrees layout and strays are never candidates.
   """
   use GenServer
@@ -42,7 +45,26 @@ defmodule Polianka.Worktrees.Prune do
   @impl true
   def init(opts) do
     Process.send_after(self(), :run, Keyword.get(opts, :first_ms, @first_ms))
-    {:ok, %{root: opts[:root]}}
+    {:ok, %{root: opts[:root], last: nil}}
+  end
+
+  @impl true
+  def handle_cast({:last, summary}, st), do: {:noreply, %{st | last: summary}}
+
+  @impl true
+  def handle_call(:status, _from, st), do: {:reply, st.last, st}
+
+  @impl true
+  def code_change(_old_vsn, st, _extra), do: {:ok, Map.put_new(st, :last, nil)}
+
+  @doc """
+  The last periodic run's summary: `at`, `apply`, `checked`, `to_prune`, `removed`, `removed_names`, `failed` (each
+  "name: action" that did not delete) and `plan`. nil before the first run.
+  """
+  def status do
+    GenServer.call(__MODULE__, :status, 2_000)
+  catch
+    :exit, _ -> nil
   end
 
   @impl true
@@ -54,16 +76,41 @@ defmodule Polianka.Worktrees.Prune do
 
   defp every_ms, do: (Polianka.Config.get(:worktree_prune_every_hours) || 24) * 3_600_000
 
+  @doc "The repos the periodic run looks at: those under the cwd and under every topic's approved project roots."
+  def periodic_repos do
+    approved = Enum.flat_map(Polianka.ProjectRoots.all_paths(), &Trees.known_repos(%{wt_root: &1}))
+    Enum.uniq(Trees.known_repos(%{cwd: File.cwd!()}) ++ approved)
+  end
+
+  defp summarize(r, apply?) do
+    %{
+      at: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+      apply: apply?,
+      checked: length(r.rows),
+      to_prune: count(r.rows, :prune),
+      removed: r.removed,
+      removed_names: for(row <- r.rows, String.starts_with?(row.action, "removed"), do: row.name),
+      failed:
+        for(
+          row <- r.rows,
+          String.starts_with?(row.action, "remove failed") or String.starts_with?(row.action, "skipped"),
+          do: "#{row.name}: #{row.action}"
+        ),
+      plan: r.plan
+    }
+  end
+
   # the run is slow (git per candidate), so it goes to the worktree task pool, never into this process
   defp background(st) do
     Task.Supervisor.start_child(Polianka.Worktrees.Tasks, fn ->
       try do
-        repos = Trees.known_repos(%{cwd: File.cwd!()})
         apply? = Polianka.Config.get(:worktree_prune_apply) == true
-        r = run(repos: repos, apply: apply?, root: st.root)
+        r = run(repos: periodic_repos(), apply: apply?, root: st.root)
+        summary = summarize(r, apply?)
+        GenServer.cast(__MODULE__, {:last, summary})
 
         Logger.info(
-          "worktree prune: #{length(r.rows)} trees checked, #{count(r.rows, :prune)} to prune, #{r.removed} removed (apply #{apply?}); plan #{r.plan}"
+          "worktree prune: #{summary.checked} trees checked, #{summary.to_prune} to prune, #{summary.removed} removed (apply #{apply?}); plan #{r.plan}"
         )
       rescue
         e -> Logger.warning("worktree prune failed: #{Exception.message(e)}")
@@ -172,65 +219,93 @@ defmodule Polianka.Worktrees.Prune do
   One pass over the repos. Returns `%{rows, plan, removed}`: `rows` has one map per candidate (verdict, action,
   reason, facts), `plan` is the TSV file written and `removed` the trees deleted (0 in a dry run).
 
+  The plan file is written before the first delete, so it is the manifest of what the run is about to delete; with
+  apply it is written again with each outcome.
+
   Options: `repos` (required), `apply` (default false), `idle_days` (default config, 2), `root` (the var dir,
   default ./var), `now` (unix seconds, for tests), `session` (`fn topic, sid -> row | nil end`, for tests; the
   default reads the topic's session rows), `budget_ms` (default none: once the budget is used up, the candidates still
-  to check are kept as "not checked: time budget used up", and each git read waits no longer than the time left).
+  to check are kept as "not checked: time budget used up", and each git read waits no longer than the time left),
+  `only` (a list of tree names: the other candidates are not looked at), `on_manifest` (`fn plan -> any end`, called
+  once the manifest is written and before any delete; for tests).
   """
   def run(opts) do
     repos = opts |> Keyword.fetch!(:repos) |> Enum.uniq()
-    now = opts[:now] || System.system_time(:second)
     root = opts[:root] || Path.expand("var")
+    cx = context(opts, repos)
 
+    checked = Enum.flat_map(repos, &check_repo(&1, cx))
+
+    plan = plan_path(root)
+    write_plan(plan, Enum.map(checked, &row_of/1))
+    if opts[:on_manifest], do: opts[:on_manifest].(plan)
+
+    rows = if cx.apply, do: remove_all(checked, cx), else: Enum.map(checked, &row_of/1)
+
+    changed_repos = for r <- rows, changed?(r.action), uniq: true, do: r.repo
+    Enum.each(changed_repos, &Polianka.Worktrees.refresh_trees/1)
+    if cx.apply, do: write_plan(plan, rows)
+
+    %{rows: rows, plan: plan, removed: Enum.count(rows, &String.starts_with?(&1.action, "removed"))}
+  end
+
+  # the facts every check of one run shares: the clock, the thresholds, the live processes and the session lookup
+  defp context(opts, repos) do
     started = now_ms()
 
-    cx = %{
+    %{
       apply: opts[:apply] == true,
-      now: now,
+      now: opts[:now] || System.system_time(:second),
       min_idle: opts[:idle_days] || Polianka.Config.get(:worktree_prune_idle_days) || 2,
+      only: opts[:only],
       procs: process_cwds(),
       session: opts[:session] || session_lookup(repos),
       deadline: if(opts[:budget_ms], do: started + opts[:budget_ms])
     }
-
-    rows = Enum.flat_map(repos, &run_repo(&1, cx))
-
-    changed_repos = for r <- rows, changed?(r.action), uniq: true, do: r.repo
-    Enum.each(changed_repos, &Polianka.Worktrees.refresh_trees/1)
-    plan = write_plan(rows, root)
-    %{rows: rows, plan: plan, removed: Enum.count(rows, &String.starts_with?(&1.action, "removed"))}
   end
 
-  # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped
-  defp run_repo(repo, cx) do
+  defp row_of({_repo, _t, row}), do: row
+
+  # apply decides only on a fresh read (merged and owner facts); when git fails this repo is skipped.
+  # The trees are checked in parallel (the git reads wait on the file server). A check that outlives its timeout
+  # is killed and its tree is kept.
+  defp check_repo(repo, cx) do
     if cx.apply and Trees.rebuild(repo) == :error do
       []
     else
-      # the trees are checked in parallel (the git reads wait on the file server); removal stays one tree at a time.
-      # A check that outlives its timeout is killed and its tree is kept.
-      cands = candidates(repo)
+      cands = repo |> candidates() |> named(cx.only)
 
-      checked =
-        cands
-        |> Task.async_stream(fn {snap, t} -> assess(repo, snap, t, cx) end,
-          max_concurrency: 4,
-          timeout: @check_timeout_ms,
-          on_timeout: :kill_task,
-          ordered: true
-        )
-        |> Enum.zip(cands)
-        |> Enum.map(fn
-          {{:ok, row}, {_snap, t}} -> {t, row}
-          {_, {_snap, t}} -> {t, kept_row(repo, t, "not checked: check timed out")}
-        end)
-
-      for {t, row} <- checked do
-        if cx.apply and row.verdict == :prune,
-          do: %{row | action: remove(repo, t, row, cx)},
-          else: row
-      end
+      cands
+      |> Task.async_stream(fn {snap, t} -> assess(repo, snap, t, cx) end,
+        max_concurrency: 4,
+        timeout: @check_timeout_ms,
+        on_timeout: :kill_task,
+        ordered: true
+      )
+      |> Enum.zip(cands)
+      |> Enum.map(fn
+        {{:ok, row}, {_snap, t}} -> {repo, t, row}
+        {_, {_snap, t}} -> {repo, t, kept_row(repo, t, "not checked: check timed out")}
+      end)
     end
   end
+
+  # removal stays one tree at a time; remove/4 reads each prune verdict again before it deletes
+  defp remove_all(checked, cx) do
+    Enum.map(checked, fn
+      {repo, t, %{verdict: :prune} = row} -> %{row | action: remove(repo, t, row, cx)}
+      {_repo, _t, row} -> row
+    end)
+  end
+
+  defp named(cands, nil), do: cands
+  defp named(cands, names), do: Enum.filter(cands, fn {_snap, t} -> tree_name(t) in names end)
+
+  defp tree_name(t), do: t.branch |> String.split("/") |> List.last()
+
+  defp action_of(:prune, %{apply: true}), do: "to remove"
+  defp action_of(:prune, _cx), do: "dry run"
+  defp action_of(_verdict, _cx), do: "kept"
 
   defp kept_row(repo, t, reason) do
     %{
@@ -277,7 +352,7 @@ defmodule Polianka.Worktrees.Prune do
 
     %{
       verdict: verdict,
-      action: if(verdict == :prune, do: "dry run", else: "kept"),
+      action: action_of(verdict, cx),
       reason: reason,
       repo: repo,
       name: t.branch |> String.split("/") |> List.last(),
@@ -570,10 +645,14 @@ defmodule Polianka.Worktrees.Prune do
 
   # ------------------------------------------------------------------ plan file
 
-  defp write_plan(rows, root) do
+  # the file name is fixed when the run starts, so the manifest and the outcome are written to the same file
+  defp plan_path(root) do
     dir = Path.join([root || Path.expand("var"), "log", "worktree-prune"])
     File.mkdir_p!(dir)
-    path = Path.join(dir, Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ") <> ".tsv")
+    Path.join(dir, Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ") <> ".tsv")
+  end
+
+  defp write_plan(path, rows) do
     body = Enum.map_join([@header | Enum.map(rows, &line/1)], "\n", & &1) <> "\n"
     Raw.write_atomic!(:export, path, body)
     path

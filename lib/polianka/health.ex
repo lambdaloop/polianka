@@ -30,6 +30,7 @@ defmodule Polianka.Health do
       counters: Polianka.Counters.report(),
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
+      worktree_prune: Polianka.Worktrees.Prune.status(),
       commands_stuck: Stuck.report(),
       queues: Sampler.report(),
       warnings: warnings()

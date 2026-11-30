@@ -202,7 +202,10 @@ except `.git`, then the `.git` file, the tree directory and last the admin entry
 `git worktree remove` or `--force`, and it keeps the branch. A tree with an ignored file outside the build cache
 (`_build`, `deps`, `node_modules`, `.pixi`, `.elixir_ls`, `cover`, `tmp`) is kept. A partial failure keeps the link, so
 the next run retries it. `hub_worktree create` with the same name reattaches the kept branch at its tip. Each run writes
-`var/log/worktree-prune/<stamp>.tsv`. Manager op: `hub_worktree prune` (dry run).
+`var/log/worktree-prune/<stamp>.tsv` before its first delete (the manifest: rows say `to remove`), then again with the
+outcome. The periodic run looks under the cwd and under every topic's approved project roots; its last summary is shown
+as `worktree_prune` in the health report. An `only` option limits a run to named trees (one-tree trial). Manager op:
+`hub_worktree prune` (dry run).
 
 ## 10. Web
 

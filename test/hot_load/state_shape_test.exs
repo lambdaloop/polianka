@@ -25,7 +25,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Janitor => "daily sweep of var/; state is its option list",
     Polianka.Worktrees.Snapshot =>
       "owns the named ETS table :polianka_worktree_snapshot; state is a State struct of running reads and current read refs, no funs",
-    Polianka.Worktrees.Prune => "periodic prune of polianka worktrees; state is %{root: path | nil}",
+    Polianka.Worktrees.Prune =>
+      "periodic prune of polianka worktrees; state is %{root: path | nil, last: summary | nil}",
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
     Polianka.Compaction =>

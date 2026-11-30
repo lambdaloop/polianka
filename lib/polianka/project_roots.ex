@@ -240,6 +240,17 @@ defmodule Polianka.ProjectRoots do
   @doc "Approved root paths for `topic` from the edge projection."
   def for_topic(topic, file \\ path()), do: paths(%{"project_roots" => load(file)[topic]})
 
+  @doc "The approved roots of every topic, each once (the periodic prune looks for repos in all of them)."
+  def all_paths(file \\ path()) do
+    case load(file) do
+      topics when is_map(topics) ->
+        topics |> Map.values() |> Enum.flat_map(&paths(%{"project_roots" => &1})) |> Enum.uniq()
+
+      _ ->
+        []
+    end
+  end
+
   @doc false
   def load(file) do
     Polianka.Persist.get(:project_roots, file)
