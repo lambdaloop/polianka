@@ -149,6 +149,7 @@ defmodule PoliankaWeb.ReportLive.Components do
       vega?(a) and sha -> vega(assigns)
       sha && md?(a, name) -> md_fold(assigns)
       sha && text_doc?(a, name) -> md_fold(assign(assigns, src: "/frag/text/#{sha}?name=#{URI.encode_www_form(name)}"))
+      is_nil(sha) && local_doc?(a, name) -> md_fold(assign(assigns, src: local_src(a, name)))
       true -> doc_link(assigns)
     end
   end
@@ -160,6 +161,13 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   defp md?(a, name), do: a["kind"] == "markdown" or String.downcase(Path.extname(name)) in [".md", ".markdown"]
+
+  # a blob-less markdown or text file, read from the path its node posted (legacy posts, see PoliankaWeb.LocalFile)
+  defp local_doc?(a, name),
+    do: is_binary(a["node"]) && is_binary(a["local_path"]) && (md?(a, name) || text_doc?(a, name))
+
+  defp local_src(a, name),
+    do: "/frag/local/#{a["node"]}?" <> URI.encode_query(%{"path" => a["local_path"], "name" => name})
 
   @doc "A markdown attachment as a collapsed fold titled by its # heading; the text loads when opened (`/frag/md/:sha`)."
   def md_fold(assigns) do
@@ -176,19 +184,21 @@ defmodule PoliankaWeb.ReportLive.Components do
         title: title,
         words: is_integer(words) && words > 0 && words,
         preview: one_line(meta["preview"]),
-        fid: "mdx-#{assigns.key}-#{String.slice(assigns.sha, 0, 12)}",
+        fid:
+          "mdx-#{assigns.key}-#{if(assigns.sha, do: String.slice(assigns.sha, 0, 12), else: Integer.to_string(:erlang.phash2(src)))}",
         src: src,
         open: open,
         page:
-          if(assigns[:src],
-            do: "/blob/#{assigns.sha}/d/text?name=#{URI.encode_www_form(assigns.name)}",
-            else: "/md/#{assigns.sha}"
-          ),
+          cond do
+            assigns[:src] && is_nil(assigns.sha) -> src
+            assigns[:src] -> "/blob/#{assigns.sha}/d/text?name=#{URI.encode_www_form(assigns.name)}"
+            true -> "/md/#{assigns.sha}"
+          end,
         icon: if(assigns[:src], do: assigns.icon, else: "📄")
       )
 
     ~H"""
-    <details class={if @open, do: "mdx inl", else: "mdx"} id={@fid} phx-update="ignore" data-src={@src} data-no-pop open={@open}><summary class="mdx-head"><span class="mdx-row"><span class="mdx-chev" aria-hidden="true"></span><span class="mdx-ico" aria-hidden="true">{@icon}</span><span class="mdx-title">{@title}</span><span :if={@words} class="mdx-meta">{@words} words</span><span :if={!@words && @size} class="mdx-meta">{@size}</span></span><span :if={@preview} class="mdx-preview">{@preview}</span></summary><div class="mdx-panel"><div class="mdx-bar"><a class="mbtn" href={@page} target="_blank" rel="noopener" title="open as a readable page">⤢ Full page</a><a class="mbtn" href={"/blob/#{@sha}"} download={@name}>↓ Download</a><span class="grow"></span><button type="button" class="mbtn" data-mdclose title="collapse">▴ Collapse</button></div><div class="mdx-body md"><span class="small muted">loading…</span></div></div></details>
+    <details class={if @open, do: "mdx inl", else: "mdx"} id={@fid} phx-update="ignore" data-src={@src} data-no-pop open={@open}><summary class="mdx-head"><span class="mdx-row"><span class="mdx-chev" aria-hidden="true"></span><span class="mdx-ico" aria-hidden="true">{@icon}</span><span class="mdx-title">{@title}</span><span :if={@words} class="mdx-meta">{@words} words</span><span :if={!@words && @size} class="mdx-meta">{@size}</span></span><span :if={@preview} class="mdx-preview">{@preview}</span></summary><div class="mdx-panel"><div class="mdx-bar"><a class="mbtn" href={@page} target="_blank" rel="noopener" title="open as a readable page">⤢ Full page</a><a :if={@sha} class="mbtn" href={"/blob/#{@sha}"} download={@name}>↓ Download</a><span class="grow"></span><button type="button" class="mbtn" data-mdclose title="collapse">▴ Collapse</button></div><div class="mdx-body md"><span class="small muted">loading…</span></div></div></details>
     """
   end
 
