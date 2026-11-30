@@ -595,31 +595,7 @@ defmodule PoliankaWeb.Sidebar do
   attr :now_us, :integer, required: true
 
   defp topic_node(assigns) do
-    t = assigns.t
-    prefs = t[:prefs] || PoliankaWeb.SidebarPrefs.empty()
-    done_on? = t[:done_open] == true
-    {open, done} = Enum.split_with(t.kids, &(not &1.done))
-    # a starred or unseen finished session is never folded away
-    shown_done =
-      if done_on?,
-        do: done,
-        else: Enum.filter(done, &(MapSet.member?(assigns.star, to_string(&1.id)) or Map.get(&1, :unread) != nil))
-
-    grouped = if done_on? and t.n_done > 6, do: Enum.chunk_by(done, &Model.day_label/1), else: nil
-    attn = t.need + Map.get(t, :fail, 0) + if(t.status == "errored", do: 1, else: 0)
-
-    assigns =
-      assigns
-      |> assign(:prefs, prefs)
-      |> assign(:open, open)
-      |> assign(:shown_done, shown_done)
-      |> assign(:grouped, grouped)
-      |> assign(:done_on, done_on?)
-      |> assign(:done_top, done_on? and t.n_done > 0)
-      |> assign(:attn, attn)
-      |> assign(:n_open, t.n - t.n_done)
-      |> assign(:note, PoliankaWeb.SidebarPrefs.topic_view(prefs, t.id).note)
-      |> assign(:topic_f, if(t.status in ["needs_you", "errored"], do: "need", else: ""))
+    assigns = topic_assigns(assigns)
 
     ~H"""
     <div class={["sb-node sb-topic", @t.kids != [] && "has-kids", Map.get(@t, :unread) == :report && "unread"]} data-key={@t.key} data-need={@t.need > 0 && "1"} data-f={@topic_f} role="none">
@@ -652,6 +628,34 @@ defmodule PoliankaWeb.Sidebar do
       </div>
     </div>
     """
+  end
+
+  # the per-topic assigns the topic row and its completed list read
+  defp topic_assigns(assigns) do
+    t = assigns.t
+    prefs = t[:prefs] || PoliankaWeb.SidebarPrefs.empty()
+    done_on? = t[:done_open] == true
+    {open, done} = Enum.split_with(t.kids, &(not &1.done))
+    # a starred or unseen finished session is never folded away
+    shown_done =
+      if done_on?,
+        do: done,
+        else: Enum.filter(done, &(MapSet.member?(assigns.star, to_string(&1.id)) or Map.get(&1, :unread) != nil))
+
+    grouped = if done_on? and t.n_done > 6, do: Enum.chunk_by(done, &Model.day_label/1), else: nil
+    attn = t.need + Map.get(t, :fail, 0) + if(t.status == "errored", do: 1, else: 0)
+
+    assigns
+    |> assign(:prefs, prefs)
+    |> assign(:open, open)
+    |> assign(:shown_done, shown_done)
+    |> assign(:grouped, grouped)
+    |> assign(:done_on, done_on?)
+    |> assign(:done_top, done_on? and t.n_done > 0)
+    |> assign(:attn, attn)
+    |> assign(:n_open, t.n - t.n_done)
+    |> assign(:note, PoliankaWeb.SidebarPrefs.topic_view(prefs, t.id).note)
+    |> assign(:topic_f, if(t.status in ["needs_you", "errored"], do: "need", else: ""))
   end
 
   # the show or hide completed control: one row, shown above and below a topic's completed list
