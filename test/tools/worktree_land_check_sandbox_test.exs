@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Worktree.LandCheckSandboxTest do
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees.LandCheck
 

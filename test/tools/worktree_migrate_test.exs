@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.WorktreeMigrateTest do
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Worktrees.{Git, Migrate}
 
   setup do

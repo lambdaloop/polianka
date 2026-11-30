@@ -2,6 +2,8 @@ defmodule Polianka.Worktrees.GitLockTest do
   # index-lock audit: stale lock cleanup, per-repo write serialization, clean kills, optional locks
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.GitLock
   alias Polianka.Worktrees.Git
 

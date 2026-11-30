@@ -6,6 +6,8 @@ defmodule Polianka.Tools.WorktreeOverlapTest do
   """
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees

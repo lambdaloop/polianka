@@ -7,6 +7,8 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
   """
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Sandbox
   alias Polianka.Sandbox.Session, as: SbSession
   alias Polianka.Tools

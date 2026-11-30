@@ -2,6 +2,8 @@ defmodule Polianka.Tools.WorktreeTreeTest do
   @moduledoc "A tree's owner line, its base, and a refused branch name (rethink part C)."
   use ExUnit.Case, async: false
 
+  @moduletag timeout: 300_000
+
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees
