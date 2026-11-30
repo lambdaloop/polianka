@@ -32,10 +32,25 @@ pe_src_fp() {
 # Checkout guard (deploy, hot-reload, restart). A build compiles the checkout as it is and names it by HEAD, so a changed
 # tracked file or an untracked source file would ship under a name that is not true. pe_dirty_report prints what is changed
 # (nothing when clean) and changes nothing. --no-optional-locks: status never writes the index, so it leaves no index.lock.
+# For one dirty path: how long ago it was edited, and the session worktree that holds the same content (its owner).
+# Edits belong in a session's own worktree, so a match names who left them; no match means the edit came from outside one.
+pe_edit_note() {
+  local p=$1 t age w owner="" when
+  t=$(stat -c %Y "$ROOT/$p" 2>/dev/null || true)
+  if [ -n "$t" ]; then age=$(( ($(date +%s) - t) / 60 )); when="edited ${age} min ago"; else when="deleted"; fi
+  for w in "$ROOT"/dev/worktrees/*/; do
+    [ -f "$w$p" ] && cmp -s "$w$p" "$ROOT/$p" && { owner=$(basename "$w"); break; }
+  done
+  if [ -n "$owner" ]; then echo "$when; same content as worktree $owner"; else echo "$when; no worktree holds this content"; fi
+}
 pe_dirty_report() {
   {
-    git -C "$ROOT" --no-optional-locks status --porcelain=v1 --untracked-files=no 2>/dev/null | cut -c4- | sed 's/^/  changed: /'
-    git -C "$ROOT" --no-optional-locks ls-files -o --exclude-standard -- lib config rel mix.exs mix.lock native priv 2>/dev/null | sed 's/^/  untracked: /'
+    git -C "$ROOT" --no-optional-locks status --porcelain=v1 --untracked-files=no 2>/dev/null | cut -c4- | while IFS= read -r p; do
+      echo "  changed: $p ($(pe_edit_note "$p"))"
+    done
+    git -C "$ROOT" --no-optional-locks ls-files -o --exclude-standard -- lib config rel mix.exs mix.lock native priv 2>/dev/null | while IFS= read -r p; do
+      echo "  untracked: $p ($(pe_edit_note "$p"))"
+    done
   } || true
 }
 # Prints the offending paths and returns 1 when the checkout is not clean. Nothing is discarded: the changes stay where they are.
@@ -43,8 +58,9 @@ pe_refuse_if_dirty() {
   local d
   d=$(pe_dirty_report)
   [ -z "$d" ] && return 0
-  echo "refusing: the checkout at $ROOT is not clean (HEAD $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)). Nothing is built or restarted. Changed:" >&2
+  echo "refusing: the checkout at $ROOT is not clean (HEAD $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)). Nothing is built, restarted or landed. Changed:" >&2
   printf '%s\n' "$d" | head -40 >&2
+  echo "Sessions edit in their own worktree, never in this checkout. Move the named edits into the owning worktree (or save them to a patch), then retry. Nothing was discarded." >&2
   return 1
 }
 # The main branch of this checkout (spec rule 1): git config polianka.main, else origin/HEAD, else main, else master.
