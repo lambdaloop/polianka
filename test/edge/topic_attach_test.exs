@@ -5,23 +5,27 @@ defmodule Polianka.Edge.TopicAttachTest do
   alias Polianka.Edge.TopicEdge.{Boot, State}
   alias Polianka.Jcode.Daemon.Bridge
 
-  @moduletag :tmp_dir
+  # each test's runtime root sits under one module base dir in the local tmp: ExUnit's own tmp dirs live in the
+  # repo's tmp (NFS here), where leftovers of an earlier run made its cleanup fail
+  setup_all do
+    # daemons a test starts come up asynchronously and can outlive the test that started them, so the
+    # module sweeps once after its last test; the next run cannot remove a dir a daemon still writes into
+    base = Path.join(System.tmp_dir!(), "ta_#{System.os_time(:nanosecond)}_#{:erlang.unique_integer([:positive])}")
+    File.mkdir_p!(base)
+    on_exit(fn -> stop_jcode(base) && File.rm_rf(base) end)
+    {:ok, base: base}
+  end
 
   # the topics of one test run in their own node (supervisor, session table, env), as in production
-  setup %{tmp_dir: dir} do
+  setup %{base: base} do
+    dir = Path.join(base, "t#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"ta_node_#{System.unique_integer([:positive])}"
     opts = [name: name, root: dir, edge: "e1", boot: false, hosts: false, watch_rows: false, root_watch_ms: 0]
     start_supervised!({Runtime, opts}, id: name)
     {:ok, rt: name}
-  end
-
-  setup_all do
-    # daemons a test starts come up asynchronously and can outlive the test that started them, so the
-    # module sweeps once after its last test; the next run cannot remove a dir a daemon still writes into
-    on_exit(fn -> stop_jcode(Path.expand("tmp/Polianka.Edge.TopicAttachTest")) end)
-    :ok
   end
 
   # kill jcode processes whose JCODE_HOME is under root, then return once none has shown up for 1 s

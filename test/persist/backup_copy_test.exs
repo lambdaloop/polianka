@@ -2,6 +2,13 @@ defmodule Polianka.Persist.BackupCopyTest do
   use ExUnit.Case, async: false
   alias Polianka.Persist.Db
 
+  # the scratch copy lives in data_dir, which every partitioned BEAM of one run shares: give each test its own dir
+  setup do
+    Polianka.Config.put_test(:data_dir, PoliankaWeb.Fixtures.tmp_dir!("pe_snap"))
+    on_exit(fn -> Polianka.Config.delete_test(:data_dir) end)
+    :ok
+  end
+
   test "snapshot writes a readable edge_state.db copy" do
     :ok = Db.put(:snap_kind, "k", 1, "v")
     dest = Path.join(System.tmp_dir!(), "edge_state_snap_#{System.unique_integer([:positive])}.db")

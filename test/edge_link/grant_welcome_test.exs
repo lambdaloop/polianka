@@ -113,7 +113,8 @@ defmodule Polianka.EdgeLinkGrantWelcomeTest do
 
     assert_receive {:welcome, {:ok, %{grants: rows}}}, 30_000
     assert length(rows) == 50
-    assert worst < 100, "core blocked #{worst} ms behind a register"
+    # a blocked core would show the 500 ms snapshot delay; under load noise a call can take ~200 ms
+    assert worst < 300, "core blocked #{worst} ms behind a register"
   end
 
   test "item 1: a warm register reads only the events appended since, not the whole grant log", ctx do

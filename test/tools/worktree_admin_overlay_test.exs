@@ -51,19 +51,22 @@ defmodule Polianka.Tools.WorktreeAdminOverlayTest do
     k, v -> {:refused, inspect({k, v})}
   end
 
-  test "an untouched tree passes", %{ctx: ctx} do
+  test "an untouched tree passes; a rewritten commondir or admin gitdir is refused", %{
+    ctx: ctx,
+    admin: admin,
+    root: root
+  } do
     assert %{"name" => "w1"} = Trees.must(ctx, "w1")
-  end
 
-  test "a rewritten commondir is refused", %{ctx: ctx, admin: admin, root: root} do
     evil = Path.join(root, "evil.git")
     File.mkdir_p!(evil)
-    File.write!(Path.join(admin, "commondir"), evil <> "\n")
+    commondir = Path.join(admin, "commondir")
+    original_commondir = File.read!(commondir)
+    File.write!(commondir, evil <> "\n")
     assert {:refused, msg} = refused(ctx)
     assert msg =~ "commondir"
-  end
+    File.write!(commondir, original_commondir)
 
-  test "a rewritten admin gitdir is refused", %{ctx: ctx, admin: admin, root: root} do
     File.write!(Path.join(admin, "gitdir"), Path.join(root, "elsewhere/.git") <> "\n")
     assert {:refused, msg} = refused(ctx)
     assert msg =~ "gitdir"

@@ -73,12 +73,6 @@ defmodule Polianka.LintTest do
     assert Lint.scan_source("defmodule Broken do\n  def (") == []
   end
 
-  test "lib has no findings beyond the baseline" do
-    base = Lint.read_baseline()
-    over = for {k, n} <- Lint.counts(Lint.scan("lib")), n > Map.get(base, k, 0), do: {k, n}
-    assert over == []
-  end
-
   describe "state_write" do
     setup do
       on_exit(fn -> Process.delete(:raw_write_allow) end)

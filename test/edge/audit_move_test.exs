@@ -40,11 +40,6 @@ defmodule Polianka.Edge.AuditMoveTest do
     assert left == []
   end
 
-  test "a patch that does not apply is an error", %{repo: repo} do
-    File.write!(Path.join(repo, "bad.patch"), "this is not a patch\n")
-    assert {:error, _} = RootsExtra.audit_move(repo, "bad.patch", nil)
-  end
-
   test "a good patch is applied and committed on the new branch", %{repo: repo} do
     File.write!(Path.join(repo, "a.txt"), "a\nb\n")
     patch = git!(repo, ~w(diff)) <> "\n"

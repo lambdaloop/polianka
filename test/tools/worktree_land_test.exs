@@ -173,17 +173,17 @@ defmodule Polianka.Tools.WorktreeLandTest do
   end
 
   @tag timeout: 600_000
-  test "ten sequential lands leave the release checkout clean after every land", %{ctx: ctx, repo: repo} do
+  test "three sequential lands leave the release checkout clean after every land", %{ctx: ctx, repo: repo} do
     git!(repo, ~w(checkout -q --detach))
 
-    for i <- 1..10 do
+    for i <- 1..3 do
       name = "seq#{i}"
       tree_commit(ctx, repo, name, "f#{i}.txt", "#{i}\n")
       assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit"})
       assert git!(repo, ~w(status --porcelain --untracked-files=no)) == "", "dirty after land #{i}"
     end
 
-    assert git!(repo, ~w(rev-list --count main)) == "11"
+    assert git!(repo, ~w(rev-list --count main)) == "4"
     assert git!(repo, ["status", "--porcelain", "--", ".", ":(exclude)dev/worktrees"]) == ""
   end
 

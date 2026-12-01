@@ -36,7 +36,7 @@ defmodule Polianka.Tools.WorktreeDiffBaseTest do
 
   defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
 
-  test "a base that looks like an option is refused and writes nothing", %{ctx: ctx, root: root} do
+  test "a base that looks like an option or names no commit is refused and writes nothing", %{ctx: ctx, root: root} do
     out = Path.join(root, "pwned")
 
     for base <- ["--output=#{out}", "--ext-diff", "-O#{out}", "--output", "main\n--output=#{out}", ""] do
@@ -44,9 +44,7 @@ defmodule Polianka.Tools.WorktreeDiffBaseTest do
       assert e =~ "base", inspect(base)
       refute File.exists?(out)
     end
-  end
 
-  test "a base that names no commit is refused", %{ctx: ctx} do
     assert {:error, e} = wt(ctx, %{"op" => "diff", "name" => "d1", "base" => "no-such-branch"})
     assert e =~ "does not name a commit"
   end

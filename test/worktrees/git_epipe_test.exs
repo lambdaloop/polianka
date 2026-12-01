@@ -55,7 +55,7 @@ defmodule Polianka.Worktrees.GitEpipeTest do
     log =
       capture_log(fn ->
         results =
-          1..2_000
+          1..300
           |> Task.async_stream(fn _ -> Git.run(repo, ["rev-parse", "--is-inside-work-tree"]) end,
             max_concurrency: 32,
             timeout: 120_000

@@ -10,6 +10,7 @@ defmodule Polianka.Tools.WorktreeSweepTest do
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees
+  alias Polianka.Worktrees.Git
 
   @moduletag :tmp_dir
   # each test builds five trees with git on NFS; under 8-BEAM load setup plus sweep passed 180 s once
@@ -33,8 +34,8 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     {:ok, root: root, repo: repo, emit: fn _, _, _, _ -> :ok end}
   end
 
-  test "lists merged clean trees of stopped owners and merged branches with no tree, keeps the rest", c do
-    setup_trees(c)
+  test "lists the sweep, and the delete run removes what the list offered and keeps the rest", c do
+    trees = setup_trees(c)
     res = sweep(c)
     text = res["text"]
 
@@ -55,7 +56,22 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     refute plan =~ "polianka/wt/t1/wip\t"
     refute plan =~ "polianka/wt/t1/dirty\t"
     refute plan =~ "polianka/wt/t1/live\t"
+
+    {out, status} = run_script(c, plan_of(res))
+
+    assert status == 0
+    assert out =~ "deleted tree #{trees.done} and branch polianka/wt/t1/done"
+    assert out =~ "deleted tree #{trees.done2} and branch polianka/wt/t1/done2"
+    assert out =~ "deleted branch polianka/wt/t1/orphan"
+    refute File.exists?(trees.done)
+    refute File.exists?(trees.done2)
+    refute branch_exists?(c, "polianka/wt/t1/orphan")
+    assert File.dir?(trees.dirty)
+    assert File.dir?(trees.live)
+    assert File.dir?(trees.wip)
+    assert branch_exists?(c, "polianka/wt/t1/wip")
   end
+
 
   test "a merged clean tree with no owner line is shown as old_layout and never offered", c do
     path = Path.join([c.repo, "dev", "worktrees", "noowner"])
@@ -73,31 +89,14 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     assert inspect(res) =~ "manager"
   end
 
-  test "the delete run removes what the list offered and keeps the rest", c do
-    trees = setup_trees(c)
-    res = sweep(c)
-    {out, status} = run_script(c, plan_of(res))
-
-    assert status == 0
-    assert out =~ "deleted tree #{trees.done} and branch polianka/wt/t1/done"
-    assert out =~ "deleted tree #{trees.done2} and branch polianka/wt/t1/done2"
-    assert out =~ "deleted branch polianka/wt/t1/orphan"
-    refute File.exists?(trees.done)
-    refute File.exists?(trees.done2)
-    refute branch_exists?(c, "polianka/wt/t1/orphan")
-    assert File.dir?(trees.dirty)
-    assert File.dir?(trees.live)
-    assert File.dir?(trees.wip)
-    assert branch_exists?(c, "polianka/wt/t1/wip")
-  end
-
   test "the delete run skips an item that changed after the list", c do
-    trees = setup_trees(c)
+    trees = setup_pair(c)
     res = sweep(c)
 
-    # done gets a commit: its HEAD moved since the list
+    # done gets a commit: its HEAD moved since the list (plain git, not the hub commit op: that op is slow under load)
     File.write!(Path.join(trees.done, "more.txt"), "m\n")
-    {:ok, _} = wt(ctx_for("gone1", "build", c), %{"op" => "commit", "name" => "done", "message" => "more"})
+    git!(trees.done, ["add", "-A"])
+    git!(trees.done, ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "more"])
 
     # done2 changes hands: its owner line names another session
     admin = git!(trees.done2, ["rev-parse", "--absolute-git-dir"]) |> String.trim()
@@ -132,12 +131,27 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     %{done: done, dirty: dirty, live: live, done2: done2, wip: wip}
   end
 
+  # done and done2 (merged, each with a tree) plus the merged orphan branch with no tree: the skip test changes
+  # the two trees and expects the orphan delete to run
+  defp setup_pair(c) do
+    done = tree!(c, "gone1", "done", "x.txt")
+    merge!(c, "done")
+    done2 = tree!(c, "gone4", "done2", "d2.txt")
+    merge!(c, "done2")
+    git!(c.repo, ["branch", "polianka/wt/t1/orphan", "main"])
+    %{done: done, done2: done2}
+  end
+
+  # a tree on the main tip with its owner line (as create writes it) and one commit of its own; plain git,
+  # since the hub create and commit calls are slow under load (the hub path has its own tests)
   defp tree!(c, sid, name, file) do
-    ctx = ctx_for(sid, "build", c)
-    {:ok, _} = wt(ctx, %{"op" => "create", "name" => name, "purpose" => "fix"})
     path = Path.join([c.repo, "dev", "worktrees", name])
+    File.mkdir_p!(Path.dirname(path))
+    git!(c.repo, ["worktree", "add", "-q", "-b", "polianka/wt/t1/#{name}", path, "main"])
+    Git.write_owner(path, sid, "t1", %{"purpose" => "fix", "created" => DateTime.utc_now() |> DateTime.to_iso8601()})
     File.write!(Path.join(path, file), "#{name}\n")
-    {:ok, _} = wt(ctx, %{"op" => "commit", "name" => name, "message" => "add #{file}"})
+    git!(path, ["add", "-A"])
+    git!(path, ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "add #{file}"])
     path
   end
 
