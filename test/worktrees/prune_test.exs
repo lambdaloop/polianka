@@ -61,7 +61,8 @@ defmodule Polianka.Worktrees.PruneTest do
     assert Enum.find(res.rows, &(&1.name == "done")).reason =~ "runs in the tree"
   end
 
-  test "a dry run moves nothing; apply deletes the idle trees in place, keeps their branches, and writes the plan before the first delete", c do
+  test "a dry run moves nothing; apply deletes the idle trees in place, keeps their branches, and writes the plan before the first delete",
+       c do
     t = setup_trees(c)
     dry = run(c, apply: false, now: now_plus(4))
     rows = Map.new(dry.rows, &{&1.name, &1})

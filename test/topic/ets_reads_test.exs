@@ -32,11 +32,13 @@ defmodule Polianka.Topic.EtsReadsTest do
 
     on_exit(fn ->
       Application.put_env(:polianka, Polianka.Topic, saved)
+
       if core && Process.alive?(core) do
         Polianka.TestWait.until(fn -> Process.whereis(Tables) == nil and Process.whereis(Heir) == nil end, 5_000)
         for m <- [Heir, Tables], do: Supervisor.restart_child(core, m)
       end
     end)
+
     {:ok, store: name}
   end
 
