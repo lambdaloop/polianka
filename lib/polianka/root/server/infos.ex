@@ -16,6 +16,11 @@ defmodule Polianka.Root.Server.Infos do
     {:noreply, st}
   end
 
+  def handle(:resubmit_finished, st) do
+    Process.delete(:resubmit_running)
+    {:noreply, st}
+  end
+
   def handle({:late_undo, ids}, st),
     do: {:noreply, Map.put(st, :late_done, MapSet.difference(Map.get(st, :late_done) || MapSet.new(), MapSet.new(ids)))}
 

@@ -16,11 +16,11 @@ defmodule Polianka.Root.MgrCmd do
   def batch_id(_), do: nil
 
   @doc "Queue batch `id`; `:ok`, or `:error` when there is no manager session or no queue supervisor runs."
-  def submit(topic, sid, id, text, deliver, attempt_ms \\ 5_000) do
-    if is_binary(sid), do: queue(topic, sid, id, text, deliver, attempt_ms), else: :error
+  def submit(topic, sid, id, text, deliver, attempt_ms \\ 5_000, reply_to \\ nil) do
+    if is_binary(sid), do: queue(topic, sid, id, text, deliver, attempt_ms, reply_to || self()), else: :error
   end
 
-  defp queue(topic, sid, id, text, deliver, attempt_ms) do
+  defp queue(topic, sid, id, text, deliver, attempt_ms, reply_to) do
     args = %{"batch" => id}
 
     cmd = %{
@@ -41,7 +41,7 @@ defmodule Polianka.Root.MgrCmd do
          cmd: cmd,
          frame: frame,
          send: send,
-         reply_to: self(),
+         reply_to: reply_to,
          attempt_ms: attempt_ms,
          keep: true
        }) == :ok, do: :ok, else: :error
@@ -75,9 +75,11 @@ defmodule Polianka.Root.MgrCmd do
   @doc """
   Hand every open batch to the queue again under its id. The queue ignores an id it holds and answers one it has
   finished, so this is safe at any time and recovers a batch whose queue died (its result would never come).
+  `reply_to` is the Root.Server pid when a task does the handing over (the default is the caller).
   """
-  def resubmit_open(q, topic, sid, deliver, attempt_ms) do
-    for b <- q.inflight, do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms)
+  def resubmit_open(q, topic, sid, deliver, attempt_ms, reply_to \\ nil) do
+    reply_to = reply_to || self()
+    for b <- q.inflight, do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms, reply_to)
     :ok
   end
 
