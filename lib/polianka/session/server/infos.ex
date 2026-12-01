@@ -16,7 +16,8 @@ defmodule Polianka.Session.Server.Infos do
   def info({:connect_step, step}, st, d), do: Lifecycle.connect_step(step, st, d)
   def info(:busy_retry, st, d), do: busy_retry(st, d)
   def info(:flush_delta, _st, d), do: {:keep_state, Delta.flush(d)}
-  def info(:sink_retry, _st, d), do: {:keep_state, SinkHold.retry(d)}
+  def info(:sink_retry, _st, d), do: {:keep_state, SinkHold.retry_async(d)}
+  def info({:sink_flushed, ref, n, result}, _st, d), do: {:keep_state, SinkHold.flushed(d, ref, n, result)}
   def info({:hist_timeout, id}, _st, d), do: hist_timeout(id, d)
   def info({:gate_done, cid, t0, decision}, _st, d), do: gate_done(cid, t0, decision, %{}, d)
   def info({:gate_done, cid, t0, decision, gi}, _st, d), do: gate_done(cid, t0, decision, gi, d)

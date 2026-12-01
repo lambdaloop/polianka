@@ -166,6 +166,37 @@ defmodule Polianka.Session.DirectEventsTest do
     assert tool_ids(c) == for(i <- 1..300, do: "c#{i}")
   end
 
+  test "a store that does not answer: send_message keeps answering fast, the held events land in order after it",
+       %{id: id, store: store, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hold on", cmd_id: "slow-1")
+    wait(fn -> Server.info(id).status == :working end)
+    tool(h, 1)
+    wait(fn -> tool_ids(c) == ["c1"] end)
+    pid = Process.whereis(store)
+    :sys.suspend(pid)
+    for i <- 2..4, do: tool(h, i)
+    wait(fn -> Map.get(:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1), :sink_backlog) end)
+
+    # the session retries every 0.2 to 2 s: while a try runs, the calls go on
+    deadline = System.monotonic_time(:millisecond) + 3_500
+
+    worst =
+      Stream.iterate(1, &(&1 + 1))
+      |> Enum.reduce_while(0, fn i, worst ->
+        t0 = System.monotonic_time(:millisecond)
+        :ok = Server.send_message(id, "q#{i}", cmd_id: "slow-q#{i}")
+        ms = System.monotonic_time(:millisecond) - t0
+        if System.monotonic_time(:millisecond) > deadline, do: {:halt, max(worst, ms)}, else: {:cont, max(worst, ms)}
+      end)
+
+    assert worst < 400
+    :sys.resume(pid)
+    wait(fn -> length(tool_ids(c)) == 4 end, 40_000)
+    assert tool_ids(c) == ["c1", "c2", "c3", "c4"]
+    wait(fn -> (:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1)).sink_backlog == nil end)
+  end
+
   test "ring overflow while the store is down: resync_required, a full attach, events keep flowing", %{
     id: id,
     store: store,

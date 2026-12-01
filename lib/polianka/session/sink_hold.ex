@@ -6,7 +6,8 @@ defmodule Polianka.Session.SinkHold do
   `@cap`) and schedules `:sink_retry`. At `@high` queued events the jcode socket is paused (`H.pause/1`, so the
   mailbox cannot fill); below it replies to requests (send_message) still get through.
   While the backlog is not empty every new event queues behind it (order). `retry/1` writes the backlog in
-  batches with a growing wait (200 ms to 2 s); when it is empty the socket is read again.
+  batches with a growing wait (200 ms to 2 s) from a task (`retry_async/1`, the session keeps answering); when it is
+  empty the socket is read again. The first try of a live event waits `Local.live_deadline/0` (500 ms), not 2 s.
 
   `last_committed_seq`: `Acks.seq/2` moves `d.jcode_seq` for every frame. `settle/2` puts it back to the seq
   of the last frame whose events are all stored (`:committed_seq`) while the backlog is not empty, and
@@ -31,6 +32,8 @@ defmodule Polianka.Session.SinkHold do
   @batch 100
   @first_wait 200
   @max_wait 2_000
+  @flush {__MODULE__, :flush}
+  @flush_ms 10_000
 
   @doc "Events waiting to be stored."
   def pending(d), do: (Map.get(d, :sink_backlog) || {0, []}) |> elem(0)
@@ -108,6 +111,101 @@ defmodule Polianka.Session.SinkHold do
       {n, l} when n > 0 -> flush(d, Enum.reverse(l))
       _ -> d
     end
+  end
+
+  @doc """
+  The `:sink_retry` timer in the session process: the batch is written from a task under `Polianka.Tasks`
+  (never in the process, which keeps answering send_message while the store is down), and the result comes back as
+  `{:sink_flushed, ref, n, result}` (`flushed/4`). The `n` oldest events stay in the backlog until then, so every
+  event that arrives meanwhile queues behind them (order). One flush runs at a time (the flag lives in the process
+  dictionary, no state shape); a flush that never answers is given up after `@flush_ms` and its late result ignored.
+  """
+  def retry_async(d) do
+    case Map.get(d, :sink_backlog) do
+      {n, l} when n > 0 -> if flushing?(), do: d, else: start_flush(d, l)
+      _ -> d
+    end
+  end
+
+  @doc "The result of a flush `retry_async/1` started: drop what was stored, then go on with the next batch or release."
+  def flushed(d, ref, n, result) do
+    case Process.get(@flush) do
+      {^ref, _} ->
+        Process.delete(@flush)
+        flushed(d, n, result)
+
+      _ ->
+        d
+    end
+  end
+
+  defp flushed(d, n, {:ok, _}), do: d |> drop_oldest(n) |> Map.put(:sink_wait, @first_wait) |> next_flush()
+
+  defp flushed(d, n, {:error, e}) when e in [:not_owner, :bad_event] do
+    Logger.error("session #{d.id}: #{n} held events refused (#{e})")
+    next_flush(%{drop_oldest(d, n) | dropped: d.dropped + n})
+  end
+
+  defp flushed(d, _n, {:error, e}) do
+    wait = min((d.sink_wait || @first_wait) * 2, @max_wait)
+    Logger.debug("session #{d.id}: sink still down (#{inspect(e)}), retry in #{wait} ms")
+    Process.send_after(self(), :sink_retry, wait)
+    Map.put(d, :sink_wait, wait)
+  end
+
+  defp next_flush(d) do
+    case Map.get(d, :sink_backlog) do
+      {n, l} when n > 0 -> start_flush(d, l)
+      _ -> release(d)
+    end
+  end
+
+  defp flushing? do
+    case Process.get(@flush) do
+      {_, deadline} -> System.monotonic_time(:millisecond) < deadline
+      _ -> false
+    end
+  end
+
+  defp start_flush(d, l) do
+    me = self()
+    ref = make_ref()
+    evs = l |> Enum.reverse() |> Enum.take(@batch)
+    n = length(evs)
+    # only what the write reads: the task does not copy the whole session state
+    slim = Map.take(d, [:id, :topic, :link])
+
+    job = fn ->
+      result =
+        try do
+          write(slim, evs)
+        catch
+          kind, reason -> {:error, {kind, reason}}
+        end
+
+      send(me, {:sink_flushed, ref, n, result})
+    end
+
+    case Task.Supervisor.start_child(Polianka.Tasks, job) do
+      {:ok, _} ->
+        Process.put(@flush, {ref, System.monotonic_time(:millisecond) + @flush_ms})
+        # if the task is killed before it answers, this timer gives the flush up and starts the next one
+        Process.send_after(self(), :sink_retry, @flush_ms + 1_000)
+        d
+
+      other ->
+        Logger.warning("session #{d.id}: sink flush task not started (#{inspect(other)}), retry in #{@max_wait} ms")
+        Process.send_after(self(), :sink_retry, @max_wait)
+        d
+    end
+  end
+
+  # the `n` oldest events (the end of the newest-first list) are stored
+  defp drop_oldest(d, n) do
+    {m, l} = Map.get(d, :sink_backlog) || {0, []}
+    keep = max(m - n, 0)
+    if keep < @cap, do: Process.delete(@overflow)
+    Map.put(d, :sink_backlog, {keep, Enum.take(l, keep)})
   end
 
   defp flush(d, []), do: release(d)

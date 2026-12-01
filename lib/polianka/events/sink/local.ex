@@ -13,9 +13,16 @@ defmodule Polianka.Events.Sink.Local do
   alias Polianka.Topic.Writer
 
   @deadline 2_000
+  # the first try of a live event, made inside the session process: a store that does not answer in this time
+  # puts the event on the session's hold (`Session.SinkHold`), which retries from a task. The id is fixed before
+  # the try, so a write that lands late is deduped by the retry.
+  @live_deadline 500
 
   @doc "Call deadline in ms."
   def deadline, do: @deadline
+
+  @doc "Deadline in ms of the first try of a live event (the session process waits that long, no longer)."
+  def live_deadline, do: @live_deadline
 
   @impl true
   def publish(_target, sid, topic, ev), do: write(sid, topic, [ev])
@@ -33,9 +40,9 @@ defmodule Polianka.Events.Sink.Local do
   def publish_live(_target, sid, topic, ev), do: Native.relay_delta(sid, topic, ev)
 
   @doc "Append `evs` (EventStore shape) of session `sid`; `{:ok, ids}` | `{:error, reason}`."
-  def write(sid, topic, evs) do
+  def write(sid, topic, evs, deadline \\ @deadline) do
     Enum.each(evs, &Latency.start(&1["id"]))
-    Writer.write(topic, sid, Daemon.edge_id(), evs, @deadline)
+    Writer.write(topic, sid, Daemon.edge_id(), evs, deadline)
   end
 
   @doc "True when the store answers now (the backlog retry probes with it)."
