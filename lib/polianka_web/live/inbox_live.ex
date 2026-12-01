@@ -181,8 +181,13 @@ defmodule PoliankaWeb.InboxLive do
   def card_type(it, ask \\ nil)
   def card_type(%{"subkind" => "ledger:assumption"}, _), do: :assumed
 
-  def card_type(%{"source_type" => t}, ask) when t in ["ask", "dialog"],
-    do: if(approval?(ask), do: :approve, else: :decide)
+  def card_type(%{"source_type" => t}, ask) when t in ["ask", "dialog"] do
+    cond do
+      manager_routed?(ask) -> nil
+      approval?(ask) -> :approve
+      true -> :decide
+    end
+  end
 
   def card_type(%{"source_type" => t}, _) when t in ["proposal", "ledger"], do: :approve
   def card_type(%{"source_type" => t}, _) when t in ["turn_error", "guard", "report"], do: :problem
@@ -191,6 +196,12 @@ defmodule PoliankaWeb.InboxLive do
       when s in ~w(watch:failed watch:stalled watch:error watch:guard), do: :problem
 
   def card_type(_, _), do: nil
+
+  @doc "An ask the topic's approval mode sends to the manager (access.route or route is manager): no Decide card for Lili."
+  def manager_routed?(%{} = a),
+    do: (is_map(a["access"]) and a["access"]["route"] == "manager") or a["route"] == "manager"
+
+  def manager_routed?(_), do: false
 
   @doc "An approval (session start, access, roots, a run or deploy, a spec or fix review); irreversible gates stay Decide."
   def approval?(%{} = a) do
