@@ -39,9 +39,9 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
     {:ok, repo: repo, bin: bin}
   end
 
-  test "a heavy file runs in chunks whose exclusions together leave every test to exactly one chunk",
+  test "by default a heavy file runs in chunks whose exclusions together leave every test to exactly one chunk",
        %{repo: repo, bin: bin} do
-    {out, 0} = run(repo, bin, [{"TEST_SPLIT", "1"}])
+    {out, 0} = run(repo, bin, [])
 
     assert out =~ "split test/heavy_test.exs (100 s, 5 tests) into 2 chunks"
     heavy = repo |> calls() |> Enum.filter(&(&1 =~ "test/heavy_test.exs"))
@@ -69,7 +69,7 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
   end
 
   test "a file lighter than the minimum chunk is not split", %{repo: repo, bin: bin} do
-    {out, 0} = run(repo, bin, [{"TEST_SPLIT", "1"}, {"TEST_CHUNK_S", "100"}])
+    {out, 0} = run(repo, bin, [{"TEST_CHUNK_S", "100"}])
 
     refute out =~ "split "
     assert "test/heavy_test.exs --exclude known_failure" in calls(repo)
