@@ -21,7 +21,10 @@
 # One automatic retry, and only for what failed:
 #   - a test that failed in a batch is rerun alone, by its file:line from ExUnit's failure list;
 #   - a batch that timed out is rerun whole, once (a hang does not name its failing test);
-#   - a failure with no test location (compile error, setup crash) is not retried and fails the run.
+#   - a batch whose BEAM died before its tests finished (no "Finished in" line) is rerun whole, once: with
+#     8 BEAMs and the lint starting on one build directory, mix itself has crashed in startup ("Application
+#     mix exited: shutdown"); a compile error or a crash in the code under test fails the rerun too;
+#   - a batch that finished with a failure but no test location (setup_all crash) is not retried and fails.
 # A failure that repeats on the retry fails the run. TEST_RETRY=0 turns the retry off.
 # Exit code is 0 only when every batch passes, or passes on its retry.
 set -u
@@ -152,6 +155,10 @@ for rf in tmp/results/*.rc; do
     locs=$(failing_locs "$log")
     if [ -n "$locs" ]; then
       retry_args+=($locs)
+    elif ! grep -q '^Finished in' "$log"; then
+      echo "CRASHED: batch $name exited $rci before its tests finished. Log: $log. Last lines:"
+      tail -n 5 "$log"
+      retry_args+=($(cat "tmp/claimed/$name.txt"))
     else
       echo "FAILED: batch $name exited $rci with no failing test location. Log: $log"
       rc=1
@@ -164,9 +171,9 @@ if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
     echo "FAILED: ${#retry_args[@]} test location(s) failed; retry is off (TEST_RETRY=0)"
     rc=1
   else
-    # the chunks of one file that all timed out name the file once each
+    # the chunks of one file that all timed out or crashed name the file once each
     mapfile -t retry_args < <(printf '%s\n' "${retry_args[@]}" | sort -u)
-    echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out batch file(s) once"
+    echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out or crashed batch file(s) once"
     ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test --no-compile "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
     rrc=$?
     grep -h "^Finished in\|tests,.*failure" tmp/test-retry.log
