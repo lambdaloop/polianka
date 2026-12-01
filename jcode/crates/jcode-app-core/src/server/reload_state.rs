@@ -53,9 +53,40 @@ impl ForeignMarkerPolicy {
     }
 }
 
+/// The jcode Elixir supervisor's os pid (`JCODE_SUPERVISOR_PID`), set only
+/// when this process runs supervised.
+pub(super) fn supervisor_pid() -> Option<u32> {
+    std::env::var("JCODE_SUPERVISOR_PID")
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|pid| *pid != 0)
+}
+
+/// Whether a marker written with `marker_pid` belongs to this process: its
+/// own pid, or its supervisor's pid after a supervised reload handover.
+fn owns_marker(marker_pid: u32, current_pid: u32) -> bool {
+    marker_pid == current_pid || supervisor_pid() == Some(marker_pid)
+}
+
+/// Supervised reload: hand our `Starting` marker to the supervisor before
+/// this process exits, so waiting clients see a live owner (the supervisor
+/// starting the next generation) instead of a dead pid. The next generation
+/// treats a marker with its supervisor's pid as its own and advances it.
+/// Does nothing without a `Starting` marker of ours. Never logs (it runs
+/// under the runtime-upgrade publication fence).
+pub(super) fn hand_reload_marker_to(pid: u32) {
+    if let Some(mut state) = ReloadState::load() {
+        if state.phase == ReloadPhase::Starting && state.pid == std::process::id() {
+            state.pid = pid;
+            state.timestamp = chrono::Utc::now().to_rfc3339();
+            state.write();
+        }
+    }
+}
+
 pub(super) fn clear_reload_marker_if_stale_for_pid(current_pid: u32, policy: ForeignMarkerPolicy) {
     if let Some(state) = ReloadState::load() {
-        if state.phase == ReloadPhase::Starting && state.pid == current_pid {
+        if state.phase == ReloadPhase::Starting && owns_marker(state.pid, current_pid) {
             return;
         }
         if policy.preserves(state.pid, current_pid) {
@@ -124,7 +155,7 @@ pub(super) fn publish_reload_socket_ready(policy: ForeignMarkerPolicy) {
     };
 
     let current_pid = std::process::id();
-    if state.phase == ReloadPhase::Starting && state.pid == current_pid {
+    if state.phase == ReloadPhase::Starting && owns_marker(state.pid, current_pid) {
         super::reload_trace::record_value(
             &state.request_id,
             "socket_ready",
@@ -647,6 +678,18 @@ mod tests {
             crate::env::set_var(key, path);
             Self { key, old }
         }
+
+        fn set(key: &'static str, value: &str) -> Self {
+            let old = std::env::var_os(key);
+            crate::env::set_var(key, value);
+            Self { key, old }
+        }
+
+        fn unset(key: &'static str) -> Self {
+            let old = std::env::var_os(key);
+            crate::env::remove_var(key);
+            Self { key, old }
+        }
     }
 
     impl Drop for EnvGuard {
@@ -951,6 +994,88 @@ mod tests {
             !reload_marker_active(Duration::from_secs(5)),
             "a Failed reload must not look active"
         );
+    }
+
+    fn starting_marker(pid: u32) {
+        ReloadState {
+            request_id: "req-sup".to_string(),
+            hash: "hash-sup".to_string(),
+            phase: ReloadPhase::Starting,
+            pid,
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            detail: Some("session-x".to_string()),
+        }
+        .write();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn hand_reload_marker_to_moves_only_our_starting_marker() {
+        let _lock = crate::storage::lock_test_env();
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvGuard::set_runtime_dir(temp.path());
+        let current = std::process::id();
+        let supervisor = current.wrapping_add(7);
+
+        starting_marker(current);
+        hand_reload_marker_to(supervisor);
+        let state = ReloadState::load().expect("marker");
+        assert_eq!(state.pid, supervisor);
+        assert_eq!(state.phase, ReloadPhase::Starting);
+        assert_eq!(state.request_id, "req-sup");
+        assert_eq!(state.detail.as_deref(), Some("session-x"));
+
+        // A marker another process owns is left alone.
+        starting_marker(current.wrapping_add(3));
+        hand_reload_marker_to(supervisor);
+        assert_eq!(
+            ReloadState::load().expect("marker").pid,
+            current.wrapping_add(3)
+        );
+
+        // So is a finished one.
+        write_reload_state("req-f", "hash-f", ReloadPhase::Failed, Some("x".into()));
+        hand_reload_marker_to(supervisor);
+        assert_eq!(ReloadState::load().expect("marker").pid, current);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn next_generation_advances_a_marker_handed_to_its_supervisor() {
+        let _lock = crate::storage::lock_test_env();
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvGuard::set_runtime_dir(temp.path());
+        let supervisor = std::process::id().wrapping_add(7);
+        let _sup = EnvGuard::set("JCODE_SUPERVISOR_PID", &supervisor.to_string());
+
+        starting_marker(supervisor);
+        clear_reload_marker_if_stale_for_pid(std::process::id(), ForeignMarkerPolicy::MayClear);
+        assert!(
+            reload_marker_exists(),
+            "bind cleanup must keep the handed-over marker"
+        );
+
+        publish_reload_socket_ready(ForeignMarkerPolicy::Preserve);
+        let state = ReloadState::load().expect("marker");
+        assert_eq!(state.phase, ReloadPhase::SocketReady);
+        assert_eq!(state.request_id, "req-sup");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn unsupervised_server_keeps_treating_other_pids_as_foreign() {
+        let _lock = crate::storage::lock_test_env();
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvGuard::set_runtime_dir(temp.path());
+        let _sup = EnvGuard::unset("JCODE_SUPERVISOR_PID");
+        let other = std::process::id().wrapping_add(7);
+
+        starting_marker(other);
+        publish_reload_socket_ready(ForeignMarkerPolicy::Preserve);
+        let state = ReloadState::load().expect("marker");
+        assert_eq!(state.phase, ReloadPhase::Starting);
+        assert_eq!(state.pid, other);
+        assert_eq!(supervisor_pid(), None);
     }
 
     #[cfg(unix)]

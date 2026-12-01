@@ -129,6 +129,17 @@ jcode Rust stays the owner of schedule content on disk; Elixir only owns the tim
   after every `hello`.
 - Channel B: `work.list` adds `schedules` (same `Schedule` shape, filtered by `session_id`).
 
+## Reload marker
+
+jcode clients wait on a reload by reading `<runtime_dir>/jcode.reload` (written by jcode Rust: `starting`, then
+`socket_ready`, or `failed` with a `detail`; `starting` with a dead pid reads as failed). Under supervision the
+old Rust process hands its `starting` marker to the supervisor (`pid` = `JCODE_SUPERVISOR_PID`, set by jcode
+Elixir in every generation's env) right after `reload.begin` is accepted and before it exits 0. The next
+generation treats a marker with its supervisor's pid as its own and advances it to `socket_ready`. jcode Elixir
+writes the marker only when a reload fails (the new binary cannot start, exits before its `hello`, or sends no
+valid `hello` in time): `phase: "failed"`, its own pid, the request id and hash kept, and the reason in `detail`.
+Plain (unsupervised) jcode has no `JCODE_SUPERVISOR_PID` and behaves as before.
+
 ## Notes
 
 - Every `hello` body carries `role` (requests and responses). protocol.md's
