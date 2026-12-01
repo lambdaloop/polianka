@@ -34,16 +34,23 @@ defmodule PoliankaWeb.LiveToolsTest do
     refute_receive {:stream, "sx", _}, 50
   end
 
-  test "live rows need a topic; settle forgets stored calls; unconfirmed marks the row" do
+  test "a finished call adds no live row; its running row is forgotten once the store has it" do
     tid = "t_lt_#{System.unique_integer([:positive])}"
-    assert LiveTools.entries("sx", nil, tool_done("c1")) == []
-    rows = LiveTools.entries("sx", tid, tool_done("c1"))
-    assert [%{"entry_id" => "tc:c1", "ord" => nil}, %{"entry_id" => "tr:c1"}] = rows
-    live = LiveTools.track(%{}, rows)
+    start = %{"ev" => "tool_start", "call_id" => "c1", "name" => "bash"}
+    assert LiveTools.entries("sx", tid, tool_done("c1")) == []
+    assert LiveTools.entries("sx", nil, start) == []
+    assert [%{"entry_id" => "tc:c1", "ord" => nil}] = LiveTools.entries("sx", tid, start)
+    live = LiveTools.track(%{}, LiveTools.entries("sx", tid, start))
     assert %{"c1" => %{"entry_id" => "tc:c1"}} = live
-    assert %{"body" => %{"tool" => %{"unconfirmed" => true}}} = LiveTools.unconfirmed(live, "c1")
-    assert LiveTools.unconfirmed(nil, "c1") == nil
     assert LiveTools.settle(live, [%{"entry_id" => "tc:c1", "ord" => nil}]) == live
     assert LiveTools.settle(live, [%{"entry_id" => "tc:c1", "ord" => 7}]) == %{}
+  end
+
+  test "only a finished call arms the settle timer, due after settle_ms" do
+    assert LiveTools.arm_settle(%{"ev" => "tool_start", "call_id" => "c1"}) == nil
+    timer = LiveTools.arm_settle(tool_done("c1"))
+    assert is_reference(timer)
+    assert Process.read_timer(timer) in 1..LiveTools.settle_ms()
+    Process.cancel_timer(timer)
   end
 end

@@ -6,7 +6,7 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   import Phoenix.LiveView
   alias PoliankaWeb.SessionLive.LiveText
   alias PoliankaWeb.SessionLive.LiveTools
-  alias PoliankaWeb.SessionLive.{Model, Transcript}
+  alias PoliankaWeb.SessionLive.{Components, Model, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @wait_ms 400
@@ -15,7 +15,6 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def live_tool(socket, []), do: socket
 
   def live_tool(socket, rows) do
-    LiveTools.arm_unconfirmed(rows)
     socket = assign(socket, live_tools: LiveTools.track(socket.assigns[:live_tools], rows))
     Transcript.apply_page(socket, {:ok, %{entries: rows, cursor: socket.assigns.cursor}})
   end
@@ -153,15 +152,27 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def info({:think_sum, key, line}, socket), do: push_event(socket, "think_sum", %{key: key, line: line})
   # legacy shape without a node id: only this page's own Session.Server sends it
   def info({:stream, %{} = ev}, socket), do: on_stream(socket, ev)
-  # live tool rows (I11)
-  def info({:stream, nid, %{"ev" => _} = ev}, %{assigns: %{nid: nid}} = socket),
-    do: live_tool(socket, LiveTools.entries(nid, Model.topic_id(socket.assigns.node), ev))
+  # live tool rows (I11): a running row shows; a finished call adds none (its stored rows come from the store)
+  def info({:stream, nid, %{"ev" => _} = ev}, %{assigns: %{nid: nid}} = socket) do
+    LiveTools.arm_settle(ev)
+    live_tool(socket, LiveTools.entries(nid, Model.topic_id(socket.assigns.node), ev))
+  end
 
   def info({:stream, _, _}, socket), do: socket
   def info({:ext_stream, _, _}, socket), do: socket
-  # live row not stored 30 s on: shown as unconfirmed, not dropped
-  def info({:tool_unconfirmed, cid}, socket),
-    do: live_tool(socket, List.wrap(LiveTools.unconfirmed(socket.assigns[:live_tools], cid)))
+
+  # a finished call's running row, still not stored 30 s after it finished: the store lacks it, so it goes (a refresh would not show it)
+  def info({:tool_settle, cid}, socket) do
+    case socket.assigns[:live_tools] do
+      %{^cid => _} = live ->
+        socket
+        |> assign(live_tools: Map.delete(live, cid))
+        |> stream_delete_by_dom_id(:entries, Components.entry_dom_id(%{"entry_id" => "tc:" <> cid}))
+
+      _ ->
+        socket
+    end
+  end
 
   defp mine(socket, nid, f), do: if(nid == socket.assigns.nid, do: f.(socket), else: socket)
 end

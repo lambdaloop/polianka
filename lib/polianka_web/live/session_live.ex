@@ -85,7 +85,7 @@ defmodule PoliankaWeb.SessionLive do
   def handle_event("menu", p, socket), do: {:noreply, assign(socket, menu_open: p["open"] in ["1", true])}
   def handle_event("dismiss_error", _p, socket), do: {:noreply, assign(socket, send_error: nil)}
 
-  @stream_msgs [:live, :live_wait, :live_tick, :think_sum, :stream, :ext_stream, :tool_unconfirmed]
+  @stream_msgs [:live, :live_wait, :live_tick, :think_sum, :stream, :ext_stream, :tool_settle]
   @refresh_msgs [:folded, :control_done, :late, :root_asks]
 
   @impl true
