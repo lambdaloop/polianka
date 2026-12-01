@@ -91,7 +91,9 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
 
   test "outside the root, network and data areas go to the manager, not Lili's card", %{h: h} do
     kid = spawn_kid(h, 1)
-    assert text(call(h, 2, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with your manager"
+
+    assert text(call(h, 2, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~
+             "is with your manager"
 
     assert text(call(h, 3, "hub_access_request", %{"write" => ["src/**"], "network" => "on", "why" => "w"}, kid)) =~
              "is with your manager"

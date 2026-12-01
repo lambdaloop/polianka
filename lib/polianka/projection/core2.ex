@@ -106,7 +106,9 @@ defmodule Polianka.Projection.Core2 do
     if por(a["status"], "open") == "open" do
       cls = a["irreversible_class"]
       route = spec_route(st, ev, a)
-      {tier, prot, rule, reason} = Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node, "route" => route}))
+
+      {tier, prot, rule, reason} =
+        Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node, "route" => route}))
 
       {st, _} =
         Inbox.create_item(st, ev,

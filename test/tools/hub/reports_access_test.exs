@@ -774,9 +774,10 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     refute inbox_floor(h, id2) == "fyi"
   end
 
-  test "the manager allows a routed session request with hub_approve; a broad write is refused; no topic grant appears", %{
-    h: h
-  } do
+  test "the manager allows a routed session request with hub_approve; a broad write is refused; no topic grant appears",
+       %{
+         h: h
+       } do
     kid = spawn_kid(h, 41, %{"name" => "kid"})
     grants = length(Db.where(proj(h), "grants", fn _ -> true end))
     r = call(h, 42, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
