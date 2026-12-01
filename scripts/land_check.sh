@@ -7,9 +7,12 @@
 # files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
 # A failing lint stops the tests at once. Output order: the lint output and its "== lint: N s" line come after
 # the tests, because lint runs in the background and its log is printed when it has finished.
-# A diff that touches jcode/ also runs cargo check on the jcode workspace and both protocol test suites (last stage).
+# A diff that touches jcode/ also runs cargo check on the jcode workspace and both protocol test suites, beside lint
+# and the tests in their own session; that output comes last.
 # Each stage prints its wall time. POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
 set -eu
+# This script's own path: the jcode stage runs it again in its own session (--jcode).
+self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 # Check the tree this is started from: a land runs the main checkout's copy of this script with the tree as cwd.
 # Started from a directory without mix.exs, it checks the repo that holds this script.
 [ -f mix.exs ] || cd "$(dirname "$0")/.."
@@ -20,11 +23,90 @@ if ! command -v mix >/dev/null 2>&1 && [ -x .pixi/envs/default/bin/mix ]; then
   export PATH="$PWD/.pixi/envs/default/bin:$PATH"
 fi
 
+# Stops a stage that runs in its own session (the tests, the jcode stage); $1 holds its pid, which setsid made the
+# session id. A group signal is not enough: GNU timeout moves each mix test into its own process group, so it would
+# survive. A session signal reaches every process of the stage. KILL follows TERM for anything still there after 5 s.
+stop_session() {
+  [ -s "$1" ] || return 0
+  sid=$(cat "$1")
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -TERM -s "$sid" 2>/dev/null || return 0
+    i=0
+    while [ "$i" -lt 10 ] && pgrep -s "$sid" >/dev/null 2>&1; do sleep 0.5; i=$((i + 1)); done
+    pkill -KILL -s "$sid" 2>/dev/null || true
+  else
+    kill -s TERM -- "-$sid" 2>/dev/null || true
+  fi
+}
+stop_tests() { stop_session tmp/tests.pid; }
+
+# jcode/ is the Rust workspace: when the diff touches it, cargo checks the jcode package and its tests. The target dir is
+# shared between lands on node-local disk when there is one (cargo locks it, so lands queue), else jcode/target.
+jcode_stage() {
+  echo "== jcode"
+  s=$(date +%s)
+  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+  if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -d "/nvme1/$(id -un)" ] && [ -w "/nvme1/$(id -un)" ]; then
+    export CARGO_TARGET_DIR="/nvme1/$(id -un)/polianka-build/jcode-landcheck-target"
+  fi
+  if (cd jcode && cargo check --offline --quiet -p jcode --all-targets) >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
+  echo "== jcode: $(( $(date +%s) - s )) s, exit $jrc"
+  if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; return "$jrc"; fi
+
+  # The supervisor protocol (jcode/protocol) has a Rust and an Elixir side; both test against the same schema and
+  # fixtures, so a change on one side that the other lacks fails here. The jcode supervisor app (jcode_supervisor,
+  # built on the Elixir side) runs its tests in the same stage.
+  echo "== jcode protocol"
+  s=$(date +%s)
+  if (cd jcode && cargo test --offline --quiet -p jcode-supervisor-protocol) >tmp/jcode-protocol.log 2>&1 &&
+     (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1 &&
+     (cd jcode/elixir/jcode_supervisor && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
+  echo "== jcode protocol: $(( $(date +%s) - s )) s, exit $prc"
+  if [ "$prc" != 0 ]; then tail -60 tmp/jcode-protocol.log; return "$prc"; fi
+}
+
+# The jcode stage, started by the check below in its own session: output to tmp/jcode.log, exit code to tmp/jcode.rc.
+# A failure stops the tests at once, as a lint failure does.
+if [ "${1:-}" = --jcode ]; then
+  if jcode_stage >tmp/jcode.log 2>&1; then jrc=0; else jrc=$?; fi
+  echo "$jrc" >tmp/jcode.rc
+  [ "$jrc" = 0 ] || stop_tests
+  exit "$jrc"
+fi
+
 # credo diff and lint.size compare with the merge base: fail loudly when there is none (shallow clone)
 git merge-base main HEAD >/dev/null || { echo "land check: no merge base with main (shallow clone?)"; exit 1; }
 
 mkdir -p tmp
-rm -f tmp/lint.rc tmp/lint.end tmp/lint.log tmp/tests.pid
+rm -f tmp/lint.rc tmp/lint.end tmp/lint.log tmp/tests.pid tmp/jcode.rc tmp/jcode.log tmp/jcode.pid tmp/select.rc tmp/select.secs
+
+# Whatever way the check ends (a failure, a signal from the land runner), the stages in their own sessions end with it.
+trap 'stop_session tmp/jcode.pid; stop_session tmp/tests.pid' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The jcode stage needs neither the Elixir build nor lint: it starts first and runs beside all of them, in its own
+# session so a failure elsewhere can stop all of it.
+jcode_pid=
+if git diff --name-only main...HEAD -- jcode | grep -q .; then
+  echo "jcode/ changed: cargo check and the protocol tests run beside lint and the tests (output after them)"
+  setsid sh "$self" --jcode </dev/null &
+  jcode_pid=$!
+  echo "$jcode_pid" >tmp/jcode.pid
+fi
+
+# The test selector reads only git and the sources, so it runs while mix compiles; its result is read below.
+select_pid=
+if [ "${POLIANKA_FULL_SUITE:-0}" != 1 ] && command -v python3 >/dev/null 2>&1; then
+  (
+    s=$(date +%s)
+    if python3 scripts/affected_tests.py main >tmp/affected-tests.txt 2>tmp/affected-reason.txt; then src=0; else src=$?; fi
+    echo $(( $(date +%s) - s )) >tmp/select.secs
+    echo "$src" >tmp/select.rc
+  ) &
+  select_pid=$!
+fi
 
 # Compile once, so lint and the test BEAMs never compile the same _build at the same time.
 echo "== compile"
@@ -32,21 +114,6 @@ s=$(date +%s)
 if mix compile >tmp/compile.log 2>&1; then crc=0; else crc=$?; fi
 echo "== compile: $(( $(date +%s) - s )) s, exit $crc"
 if [ "$crc" != 0 ]; then cat tmp/compile.log; exit "$crc"; fi
-
-# Stops the test run when lint fails. setsid made the run its own session, and the session id is the run's pid.
-# A group signal is not enough: GNU timeout moves each mix test into its own process group, so it would survive.
-# A session signal reaches every process of the run. KILL follows TERM after 5 s for anything that ignored it.
-stop_tests() {
-  [ -s tmp/tests.pid ] || return 0
-  sid=$(cat tmp/tests.pid)
-  if command -v pkill >/dev/null 2>&1; then
-    pkill -TERM -s "$sid" 2>/dev/null || true
-    sleep 5
-    pkill -KILL -s "$sid" 2>/dev/null || true
-  else
-    kill -s TERM -- "-$sid" 2>/dev/null || true
-  fi
-}
 
 # Lint in the background: its output goes to tmp/lint.log and is printed after the tests; its exit code and end
 # time are written when it finishes, so the stage time is lint's own, not the time we waited for it.
@@ -66,15 +133,17 @@ s=$(date +%s)
 mode=full
 if [ "${POLIANKA_FULL_SUITE:-0}" = 1 ]; then
   why="POLIANKA_FULL_SUITE=1"
-elif command -v python3 >/dev/null 2>&1 && python3 scripts/affected_tests.py main >tmp/affected-tests.txt 2>tmp/affected-reason.txt; then
-  mode=subset
-  why=$(cat tmp/affected-reason.txt)
+elif [ -z "$select_pid" ]; then
+  why="full suite: no python3 for the selector"
 else
+  wait "$select_pid" 2>/dev/null || true
+  if [ "$(cat tmp/select.rc 2>/dev/null || echo 1)" = 0 ]; then mode=subset; fi
   why=$(cat tmp/affected-reason.txt 2>/dev/null || true)
-  [ -n "$why" ] || why="full suite: no python3 for the selector"
+  [ -n "$why" ] || why="full suite: the selector failed"
 fi
 echo "$why"
-echo "== select tests: $(( $(date +%s) - s )) s, mode $mode"
+# the selector's own time (it ran during compile), then how long the check waited for it
+echo "== select tests: $(cat tmp/select.secs 2>/dev/null || echo 0) s, waited $(( $(date +%s) - s )) s, mode $mode"
 
 # The test stage runs in its own process group (setsid), so a lint failure can stop all of it.
 trc=0
@@ -88,9 +157,11 @@ if [ "$mode" = full ] || [ -s tmp/affected-tests.txt ]; then
   fi
   tpid=$!
   echo "$tpid" >tmp/tests.pid
-  # Lint may have failed before the group was known: then nothing else needs to run.
+  # Lint or the jcode stage may have failed before the session was known: then nothing else needs to run.
   if [ -s tmp/lint.rc ] && [ "$(cat tmp/lint.rc)" != 0 ]; then stop_tests; fi
+  if [ -s tmp/jcode.rc ] && [ "$(cat tmp/jcode.rc)" != 0 ]; then stop_tests; fi
   if wait "$tpid"; then trc=0; else trc=$?; fi
+  rm -f tmp/tests.pid
   echo "== tests: $(( $(date +%s) - tests_start )) s, exit $trc"
 else
   echo "== tests: none affected by this diff"
@@ -103,30 +174,22 @@ lend=$(cat tmp/lint.end 2>/dev/null || date +%s)
 cat tmp/lint.log
 echo "== lint: $(( lend - lint_start )) s, exit $lrc"
 
-[ "$lrc" = 0 ] || exit "$lrc"
-[ "$trc" = 0 ] || exit "$trc"
-
-# jcode/ is the Rust workspace: when the diff touches it, cargo checks the jcode package and its tests. The target dir is
-# shared between lands on node-local disk when there is one (cargo locks it, so lands queue), else jcode/target.
-if git diff --name-only main...HEAD -- jcode | grep -q .; then
-  echo "== jcode"
-  s=$(date +%s)
-  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
-  if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -d "/nvme1/$(id -un)" ] && [ -w "/nvme1/$(id -un)" ]; then
-    export CARGO_TARGET_DIR="/nvme1/$(id -un)/polianka-build/jcode-landcheck-target"
+# Collect the jcode stage. When lint or the tests failed its result no longer matters: stop it instead.
+jrc=0
+if [ -n "$jcode_pid" ]; then
+  if [ "$lrc" != 0 ] || { [ "$trc" != 0 ] && ! [ -s tmp/jcode.rc ]; }; then
+    stop_session tmp/jcode.pid
+    wait "$jcode_pid" 2>/dev/null || true
+    echo "== jcode: stopped, lint or the tests failed"
+  else
+    wait "$jcode_pid" 2>/dev/null || true
+    jrc=$(cat tmp/jcode.rc 2>/dev/null || echo 1)
+    cat tmp/jcode.log 2>/dev/null || true
   fi
-  if (cd jcode && cargo check --offline --quiet -p jcode --all-targets) >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
-  echo "== jcode: $(( $(date +%s) - s )) s, exit $jrc"
-  if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; exit "$jrc"; fi
-
-  # The supervisor protocol (jcode/protocol) has a Rust and an Elixir side; both test against the same schema and
-  # fixtures, so a change on one side that the other lacks fails here. The jcode supervisor app (jcode_supervisor,
-  # built on the Elixir side) runs its tests in the same stage.
-  echo "== jcode protocol"
-  s=$(date +%s)
-  if (cd jcode && cargo test --offline --quiet -p jcode-supervisor-protocol) >tmp/jcode-protocol.log 2>&1 &&
-     (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1 &&
-     (cd jcode/elixir/jcode_supervisor && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
-  echo "== jcode protocol: $(( $(date +%s) - s )) s, exit $prc"
-  if [ "$prc" != 0 ]; then tail -60 tmp/jcode-protocol.log; exit "$prc"; fi
+  rm -f tmp/jcode.pid
 fi
+
+# A stage that failed comes before the tests it stopped.
+[ "$lrc" = 0 ] || exit "$lrc"
+[ "$jrc" = 0 ] || exit "$jrc"
+[ "$trc" = 0 ] || exit "$trc"
