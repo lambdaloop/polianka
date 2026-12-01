@@ -15,6 +15,7 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.Broker
   alias Polianka.Actions.Defaults
   alias Polianka.Broker.Grants
+  alias Polianka.Broker.ManagerBounds
 
   @classes ~w(publish data_delete jobs upload)
 
@@ -308,17 +309,32 @@ defmodule Polianka.Broker.Glue do
   (`route: "manager"`, once or deny) with its argv, cwd and paths. Sessions get no run without a card.
   """
   def manager_route(spec, req, topic, path \\ Grants.path()) do
-    cover = if req["class"] == "jobs", do: topic_access_grants(topic, path), else: []
-
-    if cover != [] and Broker.granted?(cover, req) do
+    if manager_covers?(req, topic, path) do
       spec
       |> Map.merge(%{"route" => "manager", "argv" => req["argv"], "cwd" => req["cwd"], "paths" => req["paths"] || []})
       |> Map.put("options", [
-        %{"id" => "once", "label" => "Allow once (your manager approves it inside Lili's topic access)"},
+        %{"id" => "once", "label" => "Allow once (your manager approves it inside the topic's bounds)"},
         %{"id" => "deny", "label" => "Deny"}
       ])
     else
       spec
+    end
+  end
+
+  # a job inside Lili's topic access, or a publish, upload or delete inside the code bounds (no card to Lili)
+  defp manager_covers?(req, topic, path) do
+    cls = to_string(req["class"])
+
+    cond do
+      cls == "jobs" ->
+        cover = topic_access_grants(topic, path)
+        cover != [] and Broker.granted?(cover, req)
+
+      cls in ManagerBounds.classes() ->
+        ManagerBounds.check(req) == :ok
+
+      true ->
+        false
     end
   end
 

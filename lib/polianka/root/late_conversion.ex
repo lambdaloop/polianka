@@ -24,10 +24,11 @@ defmodule Polianka.Root.LateConversion do
     end)
   end
 
-  @doc "TS eligibility: an open question with a recommendation, reversible, auto_assume not off, old enough."
+  @doc "TS eligibility: an open question with a recommendation, reversible, auto_assume not off, old enough, not the manager's."
   def eligible?(a, now, min_age) do
     a["status"] in [nil, "open"] and (a["kind"] || "question") == "question" and a["irreversible_class"] in [nil, ""] and
-      a["auto_assume"] not in [false, 0] and is_binary(a["session"] || a["node"]) and old_enough?(a, now, min_age) and
+      a["route"] != "manager" and a["auto_assume"] not in [false, 0] and is_binary(a["session"] || a["node"]) and
+      old_enough?(a, now, min_age) and
       ((qs(a) != [] and Enum.all?(qs(a), &(rec_ids(&1) != []))) or (qs(a) == [] and rec_ids(a) != []))
   end
 
