@@ -4,9 +4,7 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   """
   use Phoenix.Component
   import Phoenix.LiveView
-  alias PoliankaWeb.SessionLive.LiveText
-  alias PoliankaWeb.SessionLive.LiveTools
-  alias PoliankaWeb.SessionLive.{Components, Model, Transcript}
+  alias PoliankaWeb.SessionLive.{Components, LiveText, LiveTools, Model, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @wait_ms 400
@@ -161,7 +159,8 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def info({:stream, _, _}, socket), do: socket
   def info({:ext_stream, _, _}, socket), do: socket
 
-  # a finished call's running row, still not stored 30 s after it finished: the store lacks it, so it goes (a refresh would not show it)
+  # a finished call's running row goes if the store still lacks it 30 s after the call finished,
+  # since a refresh would not show it either
   def info({:tool_settle, cid}, socket) do
     case socket.assigns[:live_tools] do
       %{^cid => _} = live ->
