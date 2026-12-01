@@ -1,24 +1,31 @@
 #!/bin/bash
-# Run the full suite in N parallel BEAMs. Usage: scripts/test_partitioned.sh [N=8] [mix test args...]
-# Each BEAM gets a list of whole test files. Files are assigned longest-first to the least-loaded
-# bin (LPT), weighted by scripts/test_timings.tsv (unknown files weigh 3 s), so the bins finish together.
-# Output of bin i goes to tmp/test-part-i.log.
+# Run the test files in N parallel BEAMs. Usage: scripts/test_partitioned.sh [N=8] [mix test args...]
+# The files are cut into batches, longest first, weighted by scripts/test_timings.tsv (unknown files weigh
+# 3 s). N workers take batches from one queue, so a batch that runs long does not leave the other workers
+# idle. (A static split by these weights left one of 8 bins at 438 s while the others ran 98 to 231 s.)
+# Each batch is one mix test BEAM. Output of batch NNNN goes to tmp/test-part-NNNN.log.
 # TEST_FILE_LIST=<file> runs only the test files listed in it (scripts/land_check.sh uses this for affected tests).
+# TEST_BATCH_S=<s> sets the batch weight (default: total weight / (3 N)).
+# TEST_SKIP_COMPILE=1: the caller compiled already (scripts/land_check.sh compiles once before the lint).
 #
-# Each bin is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped bin is printed as
+# Each batch is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped batch is printed as
 # "TIMED OUT" with the last lines of its log, instead of exiting silently.
 #
 # One automatic retry, and only for what failed:
-#   - a test that failed in a bin is rerun alone, by its file:line from ExUnit's failure list;
-#   - a bin that timed out is rerun whole, once (a hang does not name its failing test);
+#   - a test that failed in a batch is rerun alone, by its file:line from ExUnit's failure list;
+#   - a batch that timed out is rerun whole, once (a hang does not name its failing test);
 #   - a failure with no test location (compile error, setup crash) is not retried and fails the run.
 # A failure that repeats on the retry fails the run. TEST_RETRY=0 turns the retry off.
-# Exit code is 0 only when every bin passes, or passes on its retry.
+# Exit code is 0 only when every batch passes, or passes on its retry.
 set -u
 cd "$(dirname "$0")/.."
 N=${1:-8}; shift || true
 MIXARGS=("$@")
 export MIX_ENV=test
+# Run without the pixi env on PATH (e.g. from a bare shell): use the env's own mix.
+if ! command -v mix >/dev/null 2>&1 && [ -x .pixi/envs/default/bin/mix ]; then
+  export PATH="$PWD/.pixi/envs/default/bin:$PATH"
+fi
 # git from the pixi env lives on NFS: each exec loads it and its libraries over the network, 60 ms idle and
 # seconds under 8 BEAMs (worktree_land_test.exs: 564 s with it, 22 s with /usr/bin/git). Tests run git
 # thousands of times, so a local git goes first on PATH. Set here, before the BEAMs boot: the hub reads
@@ -30,9 +37,10 @@ fi
 TIMEOUT=${TEST_BIN_TIMEOUT:-900}
 RETRY=${TEST_RETRY:-1}
 start=$(date +%s)
-mix compile >/dev/null || exit 1
+[ "${TEST_SKIP_COMPILE:-0}" = 1 ] || mix compile >/dev/null || exit 1
 mkdir -p tmp
-rm -f tmp/test-part-*.log tmp/test-bin-*.txt tmp/test-retry.log
+rm -rf tmp/batches tmp/claimed tmp/results tmp/test-part-*.log tmp/test-retry.log
+mkdir -p tmp/batches tmp/claimed tmp/results
 if [ -n "${TEST_FILE_LIST:-}" ]; then
   # Chosen by scripts/affected_tests.py: run only these files.
   sort "$TEST_FILE_LIST" > tmp/test-files.txt
@@ -41,68 +49,75 @@ else
 fi
 nfiles=$(wc -l < tmp/test-files.txt | tr -d ' ')
 if [ "$nfiles" = 0 ]; then echo "no test files to run"; echo "wall 0 s"; exit 0; fi
-# Never more bins than files: an empty bin would start a BEAM with nothing to run.
+# Never more workers than files: an idle worker would start a BEAM with nothing to run.
 [ "$N" -gt "$nfiles" ] && N=$nfiles
-awk -v n="$N" '
+awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" '
   FNR == NR { if ($0 !~ /^#/ && NF >= 2) w[$1] = $2; next }
   { f[++c] = $0 }
   END {
-    for (i = 1; i <= c; i++) { wt[i] = (f[i] in w) ? w[f[i]] : 3; idx[i] = i }
+    for (i = 1; i <= c; i++) { wt[i] = (f[i] in w) ? w[f[i]] : 3; idx[i] = i; total += wt[i] }
     for (i = 2; i <= c; i++) {
       k = idx[i]; j = i - 1
       while (j >= 1 && wt[idx[j]] < wt[k]) { idx[j + 1] = idx[j]; j-- }
       idx[j + 1] = k
     }
-    for (b = 1; b <= n; b++) load[b] = 0
+    if (tgt <= 0) tgt = total / (n * 3)
+    b = 0; acc = 0; cur = ""
     for (i = 1; i <= c; i++) {
-      k = idx[i]; best = 1
-      for (b = 2; b <= n; b++) if (load[b] < load[best]) best = b
-      load[best] += wt[k]
-      print f[k] >> ("tmp/test-bin-" best ".txt")
+      k = idx[i]
+      if (cur != "" && acc + wt[k] > tgt) {
+        b++; fn = sprintf("tmp/batches/%04d.txt", b); printf "%s\n", cur > fn; close(fn)
+        cur = ""; acc = 0
+      }
+      cur = (cur == "") ? f[k] : cur " " f[k]; acc += wt[k]
     }
-    for (b = 1; b <= n; b++) printf "bin %d: %.0f s estimated\n", b, load[b] > "/dev/stderr"
+    if (cur != "") { b++; fn = sprintf("tmp/batches/%04d.txt", b); printf "%s\n", cur > fn; close(fn) }
+    printf "batches: %d, estimated %.0f s in total, target %.0f s per batch\n", b, total, tgt > "/dev/stderr"
   }' scripts/test_timings.tsv tmp/test-files.txt 2>tmp/test-bins-estimate.txt
 cat tmp/test-bins-estimate.txt
-ls tmp/test-bin-*.txt >/dev/null 2>&1 || { echo "FAILED: no test bins were built (see tmp/test-bins-estimate.txt)"; exit 1; }
 # Each BEAM starts one scheduler per core by default, so N BEAMs oversubscribe the machine (N x cores
 # threads) and timing-sensitive tests flake under load. Give each BEAM its share of the cores.
 per=$(( $(nproc) / N ))
 [ "$per" -lt 2 ] && per=2
 
-# Runs one BEAM per bin and stores each exit status in rcs[i]. 124 (timeout) and 137 (timeout -k) mean stopped.
-declare -a rcs=()
-run_bins() {
-  local pids=() ids=() i k
-  for i in $(seq 1 "$N"); do
-    [ -f "tmp/test-bin-$i.txt" ] || continue
-    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/test-bin-$i.txt") ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$i.log" 2>&1 &
-    pids+=($!); ids+=("$i")
-  done
-  for k in "${!pids[@]}"; do
-    wait "${pids[$k]}"
-    rcs[${ids[$k]}]=$?
-  done
-}
 timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
 # file:line of each failing test in an ExUnit log (the location line under each failure header)
 failing_locs() { grep -hoE '^ +test/[^ ]+_test\.exs:[0-9]+$' "$1" 2>/dev/null | tr -d ' ' | sort -u; }
 
+# One worker: takes the next batch by renaming it out of tmp/batches (a rename is atomic, so one worker
+# wins each batch), runs it in one BEAM and stores its exit status in tmp/results/NNNN.rc.
+work() {
+  local b name
+  for b in tmp/batches/*.txt; do
+    [ -e "$b" ] || continue
+    name=$(basename "$b" .txt)
+    mv "$b" "tmp/claimed/$name.txt" 2>/dev/null || continue
+    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/claimed/$name.txt") ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
+    echo $? >"tmp/results/$name.rc"
+  done
+}
+pids=()
+for w in $(seq 1 "$N"); do work & pids+=($!); done
+for p in "${pids[@]}"; do wait "$p"; done
+
 rc=0
-run_bins
+if [ -n "$(ls tmp/batches 2>/dev/null)" ]; then echo "FAILED: batches were not run: $(ls tmp/batches)"; rc=1; fi
 retry_args=()
-for i in "${!rcs[@]}"; do
-  rci=${rcs[$i]}
+for rf in tmp/results/*.rc; do
+  name=$(basename "$rf" .rc)
+  rci=$(cat "$rf")
   [ "$rci" = 0 ] && continue
+  log="tmp/test-part-$name.log"
   if timed_out "$rci"; then
-    echo "TIMED OUT: partition $i ran past ${TIMEOUT} s and was stopped. Log: tmp/test-part-$i.log. Last lines:"
-    tail -n 5 "tmp/test-part-$i.log"
-    retry_args+=($(cat "tmp/test-bin-$i.txt"))
+    echo "TIMED OUT: batch $name ran past ${TIMEOUT} s and was stopped. Log: $log. Last lines:"
+    tail -n 5 "$log"
+    retry_args+=($(cat "tmp/claimed/$name.txt"))
   else
-    locs=$(failing_locs "tmp/test-part-$i.log")
+    locs=$(failing_locs "$log")
     if [ -n "$locs" ]; then
       retry_args+=($locs)
     else
-      echo "FAILED: partition $i exited $rci with no failing test location. Log: tmp/test-part-$i.log"
+      echo "FAILED: batch $name exited $rci with no failing test location. Log: $log"
       rc=1
     fi
   fi
@@ -113,7 +128,7 @@ if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
     echo "FAILED: ${#retry_args[@]} test location(s) failed; retry is off (TEST_RETRY=0)"
     rc=1
   else
-    echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out partition file(s) once"
+    echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out batch file(s) once"
     ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
     rrc=$?
     grep -h "^Finished in\|tests,.*failure" tmp/test-retry.log
