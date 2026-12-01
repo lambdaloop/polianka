@@ -27,3 +27,5 @@ All runs: Elixir 1.20.5 / OTP 29, private jcode daemons (JCODE_HOME per session,
 5. bg completion reaches a client only as wake_requested in JCODE_WAKE_MODE=external.
 6. The jcode server is not in the bridge's process group: kill by JCODE_RUNTIME_DIR in /proc/*/environ, or the old server keeps the socket lock.
 7. Core dedupe must be one writer: concurrent flushes after a partition duplicated events 4x in run 1.
+
+Throwaway check: a session land of a one-line doc change, run through the session commit gate.
