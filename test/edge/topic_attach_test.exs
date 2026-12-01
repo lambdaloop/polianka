@@ -3,6 +3,7 @@ defmodule Polianka.Edge.TopicAttachTest do
   alias Polianka.Edge.{Runtime, TopicEdge}
   alias Polianka.Edge.Runtime.Lease
   alias Polianka.Edge.TopicEdge.{Boot, State}
+  alias Polianka.Jcode.Daemon.Bridge
 
   @moduletag :tmp_dir
 
@@ -14,6 +15,52 @@ defmodule Polianka.Edge.TopicAttachTest do
     opts = [name: name, root: dir, edge: "e1", boot: false, hosts: false, watch_rows: false, root_watch_ms: 0]
     start_supervised!({Runtime, opts}, id: name)
     {:ok, rt: name}
+  end
+
+  setup_all do
+    # daemons a test starts come up asynchronously and can outlive the test that started them, so the
+    # module sweeps once after its last test; the next run cannot remove a dir a daemon still writes into
+    on_exit(fn -> stop_jcode(Path.expand("tmp/Polianka.Edge.TopicAttachTest")) end)
+    :ok
+  end
+
+  # kill jcode processes whose JCODE_HOME is under root, then return once none has shown up for 1 s
+  defp stop_jcode(root) do
+    prefix = "JCODE_HOME=" <> root <> "/"
+    has_home = fn env -> Enum.any?(env, &String.starts_with?(&1, prefix)) end
+    settle(has_home, System.monotonic_time(:millisecond), System.monotonic_time(:millisecond) + 30_000)
+  end
+
+  defp settle(has_home, quiet_since, deadline) do
+    now = System.monotonic_time(:millisecond)
+
+    case jcode_under(has_home) do
+      _ when now >= deadline ->
+        :ok
+
+      [] when now - quiet_since >= 1_000 ->
+        :ok
+
+      [] ->
+        # a deliberate settle loop: nothing must appear for a second, so no condition to wait on
+        Process.sleep(50)
+        settle(has_home, quiet_since, deadline)
+
+      stamped ->
+        _ = Bridge.term_kill(stamped, has_home, 3000)
+        settle(has_home, System.monotonic_time(:millisecond), deadline)
+    end
+  end
+
+  defp jcode_under(has_home) do
+    for p <- File.ls!("/proc"),
+        String.match?(p, ~r/^\d+$/),
+        {:ok, cmd} <- [File.read("/proc/#{p}/cmdline")],
+        {:ok, env} <- [File.read("/proc/#{p}/environ")],
+        String.ends_with?(hd(String.split(cmd, <<0>>)), "jcode"),
+        has_home.(String.split(env, <<0>>)),
+        {:ok, st} <- [Bridge.start_time(p)],
+        do: {p, st}
   end
 
   defp attach(rt, topic), do: Runtime.handle(rt, %{"op" => "topic_attach", "topic" => topic, "pid" => 4242})
