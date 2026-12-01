@@ -268,15 +268,7 @@ defmodule Polianka.Tools.Worktree.Changes do
     {stat_us, present} = :timer.tc(fn -> presence(scanned) end)
     t2 = System.monotonic_time(:microsecond)
 
-    rows =
-      Enum.flat_map(scanned, fn {repo, rows, all} ->
-        Enum.map(rows, fn w ->
-          p = Map.get(present, w["path"], false)
-          w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
-          Map.put(w, "state", State.state_of(w))
-        end) ++ State.old_layout(repo, all, Map.get(Trees.snapshot(repo), :legacy, %{}))
-      end)
-
+    rows = merge_rows(scanned, present)
     t3 = System.monotonic_time(:microsecond)
 
     timing =
@@ -288,15 +280,28 @@ defmodule Polianka.Tools.Worktree.Changes do
         "owned" => map_size(present)
       })
 
+    log_timing(timing, length(scanned))
+    {rows, timing}
+  end
+
+  defp merge_rows(scanned, present) do
+    Enum.flat_map(scanned, fn {repo, rows, all} ->
+      Enum.map(rows, fn w ->
+        p = Map.get(present, w["path"], false)
+        w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
+        Map.put(w, "state", State.state_of(w))
+      end) ++ State.old_layout(repo, all, Map.get(Trees.snapshot(repo), :legacy, %{}))
+    end)
+  end
+
+  defp log_timing(timing, repos) do
     Logger.info(
       "worktree list in #{timing["total_ms"]} ms: known repos #{timing["known_repos_ms"]} ms, " <>
         "scan #{timing["scan_ms"]} ms, stat #{timing["stat_ms"]} ms, merge #{timing["merge_ms"]} ms, " <>
-        "#{timing["owned"]} owned trees in #{length(scanned)} repos (" <>
+        "#{timing["owned"]} owned trees in #{repos} repos (" <>
         Enum.map_join(timing["repos"], ", ", &"#{&1["repo"]} #{&1["source"]} #{&1["snapshot_ms"]}+#{&1["rows_ms"]} ms") <>
         ")"
     )
-
-    {rows, timing}
   end
 
   defp presence(scanned) do
