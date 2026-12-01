@@ -54,13 +54,22 @@ defmodule Polianka.Projection.Core2 do
       "delivered_at" => a["delivered_at"],
       "answer" => jd_if(a["answer"]),
       "created_at" => por(a["created_at"], ev["ts"]),
-      "access" => if(is_map(a["access"]), do: a["access"], else: nil),
+      "access" => ask_access(a),
       "questions" => if(is_list(qs) and qs != [], do: qs, else: nil),
       "closed_at" => nil
     }
 
     row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
     if sig != %{}, do: Map.put(row, "signals", sig), else: row
+  end
+
+  # a broker card the topic's approval mode routes to the manager carries its route at the top level;
+  # the inbox and hub_approve read `access.route`, so the route is copied into the access map
+  defp ask_access(a) do
+    case {a["access"], a["route"]} do
+      {acc, nil} -> if(is_map(acc), do: acc, else: nil)
+      {acc, route} -> Map.put(if(is_map(acc), do: acc, else: %{}), "route", route)
+    end
   end
 
   defp ask_signals(a) do
