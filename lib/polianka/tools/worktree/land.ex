@@ -164,13 +164,14 @@ defmodule Polianka.Tools.Worktree.Land do
   # started (it moves only under this lock, so this holds unless something outside the queue moved it); if it moved,
   # the rebase and the check run again (three tries at most)
   defp land_loop(ctx, job, w, repo, main, {check, ck_timeout} = ck, attempt) do
-    job = LandJobs.running(job, attempt)
+    job = LandJobs.running(job, attempt, first_stage(check))
     seen = Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     rebase_onto(w, repo, main)
     job = LandJobs.set_tip(job, Util.gitok!(w["path"], ["rev-parse", "HEAD"]))
 
     land_check(ctx, check, ck_timeout, w, main, job)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
+    LandJobs.stage(job, "merge")
 
     case move_main(ctx, repo, main, new, seen) do
       {:checkout_failed, out} ->
@@ -227,10 +228,14 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
+  # a land with no check goes straight to the merge; with a check, the check's stage markers move it on
+  defp first_stage(nil), do: "merge"
+  defp first_stage(_check), do: "check"
+
   defp land_check(_ctx, nil, _ck_timeout, _w, _main, _job), do: nil
 
   defp land_check(ctx, check, ck_timeout, w, main, job) do
-    case LandCheck.run(ctx, check, w["path"], ck_timeout, job["gate_log"]) do
+    case LandCheck.run(ctx, check, w["path"], ck_timeout, job["gate_log"], LandJobs.stage_sink(job)) do
       :ok ->
         :ok
 

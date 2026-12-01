@@ -58,6 +58,7 @@ defmodule Polianka.Tools.Worktree.LandJobs do
           "id" => id,
           "topic" => topic,
           "state" => "queued",
+          "stage" => "queued",
           "attempt" => 0,
           "boot" => boot(),
           "pid" => pid_string(self()),
@@ -79,11 +80,15 @@ defmodule Polianka.Tools.Worktree.LandJobs do
     rec
   end
 
-  @doc "The land is running attempt `attempt` (0 first): its gate output goes to the record's log."
-  def running(rec, attempt) do
+  @doc """
+  The land is running attempt `attempt` (0 first) at `stage` (`check`, or `merge` for a land with no check): its gate
+  output goes to the record's log.
+  """
+  def running(rec, attempt, stage \\ "check") do
     update(rec, fn r ->
       Map.merge(r, %{
         "state" => "running",
+        "stage" => stage,
         "attempt" => attempt,
         "started_at" => now(),
         "pid" => pid_string(self()),
@@ -100,6 +105,25 @@ defmodule Polianka.Tools.Worktree.LandJobs do
   def finish(rec, state, attrs) do
     update(rec, &Map.merge(&1, Map.merge(attrs, %{"state" => state, "finished_at" => now()})))
   end
+
+  @doc "The land moved to `stage` (`check`, `lint`, `tests` or `merge`): its Jobs row shows it."
+  def stage(rec, stage), do: update(rec, &Map.put(&1, "stage", stage))
+
+  @doc "A callback for the lines of a land check's output: a stage marker line moves the land to that stage."
+  def stage_sink(rec) do
+    fn line ->
+      case line_stage(line) do
+        nil -> :ok
+        stage -> stage(rec, stage)
+      end
+    end
+  end
+
+  @doc "The stage a line of the check's output starts (`== lint`, `== select tests`, `== tests`), else nil."
+  def line_stage("== lint"), do: "lint"
+  def line_stage("== select tests"), do: "tests"
+  def line_stage("== tests"), do: "tests"
+  def line_stage(_line), do: nil
 
   @doc "A result reached its session (its tool result, or its wake). `key` is `{topic, id}`."
   def delivered({topic, id}), do: update(%{"topic" => topic, "id" => id}, &Map.put(&1, "delivered", true))
@@ -118,7 +142,40 @@ defmodule Polianka.Tools.Worktree.LandJobs do
     path = Path.join(dir(topic), id <> ".json")
     File.mkdir_p!(Path.dirname(path))
     :ok = Polianka.Persist.put(:land_job, path, rec)
+    publish_row(rec)
     rec
+  end
+
+  # The land's row in its session's Jobs list: live while queued or running, `deleted` once it ends. Every write of
+  # the record publishes it (put/1), so the row follows the land; the boot sweep ends the rows of lands that died.
+  defp publish_row(%{"session" => sid, "topic" => topic} = rec) when is_binary(sid) and is_binary(topic) do
+    live? = rec["state"] in ["queued", "running"]
+
+    payload = %{
+      "node" => sid,
+      "id" => "land:" <> rec["id"],
+      "kind" => "land",
+      "name" => "land " <> to_string(rec["name"]),
+      "status" => if(live?, do: "running", else: "done"),
+      "started_at" => iso(rec["queued_at"]),
+      "last_line" => rec["stage"] || rec["state"],
+      "deleted" => not live?,
+      "at" => iso(now())
+    }
+
+    Polianka.Broker.Glue.publish(sid, topic, "subagent.updated", payload)
+  end
+
+  defp publish_row(_rec), do: :ok
+
+  defp iso(ms), do: ms |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+
+  @doc "Boot sweep: ends the lands of every topic whose process died with the last VM (see `recover/1`)."
+  def sweep_boot do
+    case File.ls(Path.join(data_root(), "land-jobs")) do
+      {:ok, topics} -> Enum.each(topics, &recover/1)
+      _ -> :ok
+    end
   end
 
   # ------------------------------------------------------------------ reads

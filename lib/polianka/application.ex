@@ -87,11 +87,16 @@ defmodule Polianka.Application do
       ] ++ config_loader(roles) ++ pollers(roles) ++ presence(roles)
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.
-    Supervisor.start_link(children,
-      strategy: :rest_for_one,
-      name: Polianka.Supervisor,
-      max_restarts: 3,
-      max_seconds: 60
-    )
+    result =
+      Supervisor.start_link(children,
+        strategy: :rest_for_one,
+        name: Polianka.Supervisor,
+        max_restarts: 3,
+        max_seconds: 60
+      )
+
+    # lands that died with the last VM end now, so their rows leave the Jobs list (their records name the dead boot)
+    Polianka.Bg.start("land jobs boot sweep", {Polianka.Tools.Worktree.LandJobs, :sweep_boot, []})
+    result
   end
 end

@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Worktree.Util do
   """
 
   alias Polianka.Tools.Worktree.Fail
+  alias Polianka.Tools.Worktree.LineSink
   alias Polianka.Worktrees.Git
 
   @long 600_000
@@ -11,16 +12,21 @@ defmodule Polianka.Tools.Worktree.Util do
   @doc false
   def fail(code, msg), do: raise(Fail, code: code, message: msg)
 
-  # runs `cmd` in `dir`; with `log` (a path) the full output is kept there whatever the result (a gate log)
+  # runs `cmd` in `dir`; with `log` (a path) the full output is kept there whatever the result (a gate log);
+  # `on_line` (nil or a 1-arity fun) gets each output line as it arrives (LineSink)
   @doc false
-  def run_check(cmd, dir, timeout \\ 120_000, log \\ nil) do
-    {out, status} = MuonTrap.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true, timeout: timeout)
-    outcome(log, out, status)
+  def run_check(cmd, dir, timeout \\ 120_000, log \\ nil, on_line \\ nil) do
+    run_out(["sh", ["-c", cmd]], dir, timeout, log, on_line)
   end
 
   @doc false
-  def run_argv([cmd | args], dir, timeout, log \\ nil) do
-    {out, status} = MuonTrap.cmd(cmd, args, cd: dir, stderr_to_stdout: true, timeout: timeout)
+  def run_argv([cmd | args], dir, timeout, log \\ nil, on_line \\ nil) do
+    run_out([cmd, args], dir, timeout, log, on_line)
+  end
+
+  defp run_out([cmd, args], dir, timeout, log, on_line) do
+    sink = LineSink.new(on_line)
+    {out, status} = MuonTrap.cmd(cmd, args, cd: dir, stderr_to_stdout: true, timeout: timeout, into: sink)
     outcome(log, out, status)
   end
 
