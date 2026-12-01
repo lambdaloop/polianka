@@ -72,7 +72,6 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     assert branch_exists?(c, "polianka/wt/t1/wip")
   end
 
-
   test "a merged clean tree with no owner line is shown as old_layout and never offered", c do
     path = Path.join([c.repo, "dev", "worktrees", "noowner"])
     git!(c.repo, ["worktree", "add", "-q", "-b", "polianka/wt/t1/noowner", path, "main"])
