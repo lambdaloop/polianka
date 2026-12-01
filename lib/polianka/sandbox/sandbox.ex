@@ -370,7 +370,7 @@ defmodule Polianka.Sandbox do
     skipped = if over_tmp, do: skipped, else: skipped ++ [tmp_skip()]
 
     {mkdir, own, rebind} = plan_dirs(inp, {rw, ro}, host_paths, tmp, mkdir, fs)
-    binds = base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp)
+    binds = base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp, tmp_reads(rw, [repo, cwd]))
     {binds, skipped} = config_mask(binds, skipped, rw, config, fs)
 
     render(
@@ -481,7 +481,18 @@ defmodule Polianka.Sandbox do
     {Enum.uniq(mkdir ++ for(o <- rebind ++ own, fs.realpath.(o) == nil, do: o)), own, rebind}
   end
 
-  defp base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp) do
+  # The checkout and cwd when they live under the host /tmp: the private /tmp hides them, so they are
+  # bound again read-only on top of it (else the sandbox sees empty dirs that bwrap made in the
+  # private tmp, and writes there look like writes to the checkout).
+  defp tmp_reads(rw, roots) do
+    roots
+    |> Enum.filter(&inside?(&1, "/tmp"))
+    |> Enum.reject(fn r -> Enum.any?(rw, fn {w, _} -> inside?(r, w) end) end)
+    |> Enum.uniq()
+    |> top_only()
+  end
+
+  defp base_binds(rw, ro, {rebind, regrant}, tmp, over_tmp, tmp_reads) do
     # A bind nested in another bind is a mountpoint, and rmdir of a mountpoint fails with EBUSY even
     # when it is empty. A bind over a read-only overlay hides the overlays under it. So each own or
     # granted dir is bound once, at the top of its nest, and the read-only overlays under those tops
@@ -502,6 +513,7 @@ defmodule Polianka.Sandbox do
           else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"}
         )
       ] ++
+      for(p <- tmp_reads, over_tmp, do: %{op: "ro-bind", src: p, dst: p, why: "checkout under the host /tmp"}) ++
       for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
       for({p, why} <- now, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
       for(t <- tops, do: top_bind(t, rebind)) ++
