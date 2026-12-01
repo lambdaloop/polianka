@@ -27,6 +27,7 @@ defmodule Polianka.Persist.KindsTest do
   @db_kinds [
     :broker_grants,
     :project_roots,
+    :approval_modes,
     :broker_request,
     :root_state,
     :actions_state,
