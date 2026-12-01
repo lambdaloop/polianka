@@ -138,16 +138,39 @@ defmodule Polianka.Root.Server.Outbox do
   end
 
   # the sweep hands the open batches to the command queue again: one whose queue died still gets its result
-  def resubmit_open(st) do
-    MgrCmd.resubmit_open(
-      st.q,
-      st.topic,
-      st.root_sid,
-      st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []},
-      st.o[:deliver_ms] || 5_000
-    )
+  # Each hand-over is a call into the topic's command queue (up to 5 s), so it runs in a task, never in the
+  # server loop, and one at a time: a sweep that finds one still out leaves it alone (a task that never reports
+  # back is given up on after @resubmit_ms). The queue's answers go to this server, not to the task.
+  @resubmit_ms 30_000
 
-    st
+  def resubmit_open(%{q: %{inflight: [_ | _]}} = st) do
+    if resubmit_running?() do
+      st
+    else
+      Process.put(:resubmit_running, System.monotonic_time(:millisecond) + @resubmit_ms)
+      {me, q, topic, sid} = {self(), st.q, st.topic, st.root_sid}
+      deliver = st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []}
+      attempt_ms = st.o[:deliver_ms] || 5_000
+
+      run_task(fn ->
+        try do
+          MgrCmd.resubmit_open(q, topic, sid, deliver, attempt_ms, me)
+        after
+          send(me, :resubmit_finished)
+        end
+      end)
+
+      st
+    end
+  end
+
+  def resubmit_open(st), do: st
+
+  defp resubmit_running? do
+    case Process.get(:resubmit_running) do
+      nil -> false
+      until -> System.monotonic_time(:millisecond) < until
+    end
   end
 
   def subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do

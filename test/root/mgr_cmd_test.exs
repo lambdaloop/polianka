@@ -109,6 +109,29 @@ defmodule Polianka.Root.MgrCmdTest do
     GenServer.stop(s)
   end
 
+  test "a sweep while the command queue is stuck leaves the server responsive", %{t: t, dir: dir} do
+    me = self()
+
+    deliver = fn _sid, text, _how ->
+      send(me, {:delivered, text})
+      Process.sleep(:infinity)
+    end
+
+    s = start(t, dir, deliver, deliver_ms: 60_000)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, _}, 2_000
+    queue = Polianka.Commands.Queue.whereis(t)
+    :sys.suspend(queue)
+    on_exit(fn -> if Process.alive?(queue), do: :sys.resume(queue) end)
+
+    # the hand-over of the open batch calls the stuck queue (5 s): the server must not wait for it
+    send(s, :sweep)
+    send(s, :sweep)
+    assert %{q: %{inflight: [_]}} = :sys.get_state(s, 1_000)
+    :sys.resume(queue)
+    GenServer.stop(s)
+  end
+
   test "submit without a manager session is an error, no redelivery state is kept" do
     assert MgrCmd.submit("no_sid_topic", nil, "b1", "x", fn _, _, _ -> :ok end) == :error
     assert Polianka.SlowLog.thresholds().root_call == 100
