@@ -73,13 +73,17 @@ defmodule Polianka.Session.Server.Msg do
   # D1/F3: only what a person (or a session) wrote is worth sending again after a crash: system
   # lines (background-task notes, resume and relaunch notes, the continue nudge) are rebuilt by the
   # session itself when needed, and replaying them is what flooded sessions with old notices
-  def inflight_add(d, msgs),
-    do: Map.put(d, :inflight, cap_inflight(Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1)))
+  def inflight_add(d, msgs) do
+    list = Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1)
+    kept = cap_inflight(list)
+    d |> Map.put(:inflight, kept) |> expire_old(inflight_overflow(list, kept))
+  end
 
   # Unacked inputs that never settle (v2 settles by cmd_id only) must not pile up: a reconnect resends
   # the whole list at once (6.5k manager digests timed the socket out). Same text once (two inputs that carry their
   # own cmd_id are distinct sends and both stay: a person who sent "yes" twice meant two); of hub notices
   # (`[polianka] ...`, superseded by the next digest) only the newest @notices_max; newest @inflight_max overall.
+  # What falls past @inflight_max is shown as expired by inflight_add/2, not dropped silently.
   @inflight_max 50
   @notices_max 3
   @doc false
@@ -95,6 +99,14 @@ defmodule Polianka.Session.Server.Msg do
 
   defp inflight_key(%{"cmd_id" => id} = m) when is_binary(id), do: {msg_text(m), id}
   defp inflight_key(m), do: {msg_text(m), nil}
+
+  # the inputs the cap pushes out of the resend list (the oldest unacked past @inflight_max). A same-text repeat
+  # that stays in the list and a superseded hub notice are not overflow: they are the same send or replaced.
+  @doc false
+  def inflight_overflow(list, kept) do
+    keep = MapSet.new(kept, &inflight_key/1)
+    Enum.reject(list, &(MapSet.member?(keep, inflight_key(&1)) or hub_notice?(msg_text(&1))))
+  end
 
   @doc false
   def replayable?(%{"actor" => "system"}), do: false
