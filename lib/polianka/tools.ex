@@ -48,6 +48,7 @@ defmodule Polianka.Tools do
   """
   alias Polianka.Tools.{Defs, Id, Schema}
   alias Polianka.Tools.Worktree.LandJobs
+  require Logger
 
   @type ctx :: map
   @type result :: {:ok, %{required(String.t()) => term}} | {:error, String.t()}
@@ -482,8 +483,13 @@ defmodule Polianka.Tools do
     end
   end
 
-  # A late result goes by wake. For a land, a wake that fails (the session is restarting or gone) is retried; a result
-  # that still does not arrive stays undelivered and is shown at the session's next hub_worktree call.
+  # A late result goes by wake. For a land, a wake that fails (the session is restarting or gone) is retried; once the
+  # fast tries are spent, the wake goes on at a slow pace for @land_wake_give_up_ms, so a session that comes back still
+  # gets the result without a hub_worktree call. A result that never arrives stays undelivered and is shown at the
+  # session's next hub_worktree call.
+  @land_wake_slow_factor 10
+  @land_wake_give_up_ms 24 * 3_600_000
+
   defp late_wake(ctx, handle, r, job, {tries, retry_ms}) do
     case ctx[:wake] && safe(fn -> ctx.wake.(handle, r) end) do
       nil ->
@@ -497,10 +503,35 @@ defmodule Polianka.Tools do
 
         if delivered?(job), do: :ok, else: late_wake(ctx, handle, r, job, {tries - 1, retry_ms})
 
+      {:error, _} when job != nil ->
+        late_wake_slow(ctx, handle, r, job, retry_ms, System.monotonic_time(:millisecond))
+
       {:error, _} ->
         :ok
 
       _ ->
+        deliver(job)
+    end
+  end
+
+  defp late_wake_slow(ctx, handle, r, job, retry_ms, since) do
+    receive do
+    after
+      retry_ms * @land_wake_slow_factor -> :ok
+    end
+
+    cond do
+      delivered?(job) ->
+        :ok
+
+      System.monotonic_time(:millisecond) - since > @land_wake_give_up_ms ->
+        Logger.warning("land #{handle}: no wake reached its session in 24 h; shown at its next hub_worktree call")
+        :ok
+
+      match?({:error, _}, safe(fn -> ctx.wake.(handle, r) end)) ->
+        late_wake_slow(ctx, handle, r, job, retry_ms, since)
+
+      true ->
         deliver(job)
     end
   end
