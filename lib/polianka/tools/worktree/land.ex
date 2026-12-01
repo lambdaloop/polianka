@@ -56,8 +56,8 @@ defmodule Polianka.Tools.Worktree.Land do
     # it rebased on, and no other land moves main meanwhile
     {sha, before} =
       recorded(job, fn ->
-        Trees.with_land_lock(ctx, "land #{name}", fn ->
-          land_loop(ctx, job, w, repo, main, {check, ck_timeout}, 0)
+        Trees.with_land_lock(ctx, "land #{name}", fn held ->
+          land_loop(ctx, job, w, repo, main, {check, ck_timeout}, 0, held)
         end)
       end)
 
@@ -163,7 +163,7 @@ defmodule Polianka.Tools.Worktree.Land do
   # rebase and check run in the tree, under the land lock. The move happens only if main is still where the rebase
   # started (it moves only under this lock, so this holds unless something outside the queue moved it); if it moved,
   # the rebase and the check run again (three tries at most)
-  defp land_loop(ctx, job, w, repo, main, {check, ck_timeout} = ck, attempt) do
+  defp land_loop(ctx, job, w, repo, main, {check, ck_timeout} = ck, attempt, held) do
     job = LandJobs.running(job, attempt, first_stage(check))
     seen = Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     rebase_onto(w, repo, main)
@@ -173,9 +173,15 @@ defmodule Polianka.Tools.Worktree.Land do
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
     LandJobs.stage(job, "merge")
 
-    case move_main(ctx, repo, main, new, seen) do
+    case move_main(ctx, repo, main, new, seen, held) do
       {:checkout_failed, out} ->
         checkout_ff_failed(repo, main, new, out)
+
+      :taken_over ->
+        Util.fail(
+          "taken_over",
+          "the land lock was taken over while #{w["branch"]} was landing (its holder stalled). Nothing changed: land again."
+        )
 
       :diverged ->
         Util.fail(
@@ -187,7 +193,7 @@ defmodule Polianka.Tools.Worktree.Land do
         {new, seen}
 
       false when attempt < 2 ->
-        land_loop(ctx, job, w, repo, main, ck, attempt + 1)
+        land_loop(ctx, job, w, repo, main, ck, attempt + 1, held)
 
       false ->
         Util.fail(
@@ -202,8 +208,12 @@ defmodule Polianka.Tools.Worktree.Land do
   # fast-forwarded in place, so its HEAD, index and files move together: update-ref would leave its index and files
   # at the old main. Which of the two is decided here, under the lock, so a switch to main during the rebase or the
   # check is seen.
-  defp move_main(_ctx, repo, main, new, seen) do
+  defp move_main(_ctx, repo, main, new, seen, held) do
     cond do
+      # a takeover while this land stalled: the new holder moves main now, so this land moves nothing
+      not held.() ->
+        :taken_over
+
       Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main]) != seen ->
         false
 
