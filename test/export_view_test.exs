@@ -110,4 +110,30 @@ defmodule Polianka.ExportViewTest do
     Polianka.TestWait.until(fn -> File.exists?(Path.join(dir, "jcode/README.md")) end, 30_000)
     :persistent_term.erase({__MODULE__, :hang})
   end
+
+  @tag :tmp_dir
+  test "export/2 of a slow topic does not block the server or exports of other topics", %{tmp_dir: dir} do
+    me = self()
+
+    rows = fn topic, t ->
+      if t == "topics" and topic == "slow" do
+        send(me, {:started, self()})
+        Process.sleep(:infinity)
+      end
+
+      rows(topic, t)
+    end
+
+    Polianka.Config.put_test(:render_timeout_ms, 3_000)
+    on_exit(fn -> Polianka.Config.delete_test(:render_timeout_ms) end)
+    {:ok, pid} = ExportView.start_link(name: :ev_conc, dir: dir, subscribe: false, debounce_ms: 600_000, rows: rows)
+    slow = Task.async(fn -> ExportView.export("slow", pid) end)
+    assert_receive {:started, _}, 5_000
+
+    # the server answers while the slow render is still running, and another topic exports meanwhile
+    assert %{running: %{}} = :sys.get_state(pid, 1_000)
+    assert {:ok, _} = ExportView.export("t1", pid)
+    assert Task.yield(slow, 0) == nil
+    assert {:error, :timeout} = Task.await(slow, 10_000)
+  end
 end

@@ -57,17 +57,26 @@ defmodule Polianka.ExportView do
   defp migrate(st) when is_map(st), do: %{struct(State, st) | vsn: @vsn}
 
   @impl true
-  def handle_call({:export, topic}, _from, st) do
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
+  def handle_call({:export, topic}, from, st) do
+    # The render and its timeout run off-process and the task answers the caller, so one slow export
+    # neither blocks the server nor serializes exports of other topics.
+    timeout = Polianka.Config.get(:render_timeout_ms)
+    {dir, rows} = {st.dir, st.rows}
 
-    reply =
-      case Task.yield(task, Polianka.Config.get(:render_timeout_ms)) || Task.shutdown(task, :brutal_kill) do
-        {:ok, r} -> r
-        {:exit, e} -> {:error, e}
-        nil -> {:error, :timeout}
-      end
+    {:ok, _} =
+      Task.Supervisor.start_child(Polianka.Tasks, fn -> GenServer.reply(from, export_now(dir, topic, rows, timeout)) end)
 
-    {:reply, reply, st}
+    {:noreply, st}
+  end
+
+  defp export_now(dir, topic, rows, timeout) do
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(dir, topic, rows) end)
+
+    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, r} -> r
+      {:exit, e} -> {:error, e}
+      nil -> {:error, :timeout}
+    end
   end
 
   @impl true
