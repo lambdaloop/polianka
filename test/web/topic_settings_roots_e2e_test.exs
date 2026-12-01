@@ -132,7 +132,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     kid = sid(1)
 
     # before: no roots, so the request goes to the manager
-    assert text(call(2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~ "is with your manager"
+    assert text(call(2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~
+             "is with your manager"
 
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => @topic})
     refute html =~ ~s(class="small root-row">#{folder})

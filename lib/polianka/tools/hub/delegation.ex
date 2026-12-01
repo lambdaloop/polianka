@@ -640,7 +640,9 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   defp check_topic_access(_ask, _opt, _ctx),
-    do: {:error, "on an access request the topic's approval mode leaves to the manager, the manager may answer allow or deny"}
+    do:
+      {:error,
+       "on an access request the topic's approval mode leaves to the manager, the manager may answer allow or deny"}
 
   # runs an approved job, publish, upload or delete with the answer Lili's card would send (approver: manager)
   defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do
