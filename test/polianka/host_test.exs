@@ -4,6 +4,7 @@ defmodule Polianka.HostTest do
 
   alias Polianka.FakeJcodeSupervisor, as: Fake
   alias Polianka.Host
+  alias Polianka.Host.Listener
   alias Polianka.TestWait
 
   setup do
@@ -202,9 +203,9 @@ defmodule Polianka.HostTest do
     open = Path.join(dir, "open")
     File.mkdir_p!(open)
     File.chmod!(open, 0o755)
-    assert {:error, {:dir_mode, ^open, "755"}} = Polianka.Host.Listener.ensure_dir(open, false)
+    assert {:error, {:dir_mode, ^open, "755"}} = Listener.ensure_dir(open, false)
     File.chmod!(open, 0o700)
-    assert :ok = Polianka.Host.Listener.ensure_dir(open, false)
+    assert :ok = Listener.ensure_dir(open, false)
   end
 
   test "off: no host link env or binds", %{} do

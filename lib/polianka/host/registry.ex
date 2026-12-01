@@ -93,11 +93,19 @@ defmodule Polianka.Host.Registry do
   end
 
   @impl true
-  def handle_call({:issue, run, topic, session}, _from, st) do
+  def handle_call({:issue, run, topic, session}, _from, st), do: {:reply, {:ok, issue_token(run, topic, session)}, st}
+  def handle_call({:revoke, run}, _from, st), do: {:reply, :ok, revoke_run(run, st)}
+
+  def handle_call({:claim, token, pid, hello}, _from, st) do
+    {reply, st} = claim_token(token, pid, hello, st)
+    {:reply, reply, st}
+  end
+
+  defp issue_token(run, topic, session) do
     case lookup(run) do
       %{token: token} = e ->
         put(%{e | topic_id: topic || e.topic_id, session_id: session || e.session_id})
-        {:reply, {:ok, token}, st}
+        token
 
       nil ->
         token = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
@@ -116,47 +124,43 @@ defmodule Polianka.Host.Registry do
           connected_at: nil
         })
 
-        {:reply, {:ok, token}, st}
+        token
     end
   end
 
-  def handle_call({:revoke, run}, _from, st) do
-    st =
-      case lookup(run) do
-        nil ->
-          st
+  defp revoke_run(run, st) do
+    case lookup(run) do
+      nil ->
+        st
 
-        e ->
-          :ets.delete(@tokens, e.token)
-          :ets.delete(@runs, run)
-          demonitor(st, e.conn)
-      end
-
-    {:reply, :ok, st}
+      e ->
+        :ets.delete(@tokens, e.token)
+        :ets.delete(@runs, run)
+        demonitor(st, e.conn)
+    end
   end
 
-  def handle_call({:claim, token, pid, hello}, _from, st) do
+  defp claim_token(token, pid, hello, st) do
     with true <- is_binary(token) || {:error, :unknown_token},
          [{^token, run}] <- :ets.lookup(@tokens, token),
          %{} = e <- lookup(run),
          true <- free?(e.conn, pid) || {:error, :duplicate} do
       st = st |> demonitor(e.conn) |> monitor(pid, run)
-      sessions = hello_sessions(hello)
 
       e = %{
         e
         | conn: pid,
           state: "up",
           hello: Map.delete(hello, "token"),
-          sessions: sessions,
+          sessions: hello_sessions(hello),
           connected_at: System.system_time(:millisecond)
       }
 
       put(e)
-      {:reply, {:ok, e}, st}
+      {{:ok, e}, st}
     else
-      {:error, _} = err -> {:reply, err, st}
-      _ -> {:reply, {:error, :unknown_token}, st}
+      {:error, _} = err -> {err, st}
+      _ -> {{:error, :unknown_token}, st}
     end
   end
 

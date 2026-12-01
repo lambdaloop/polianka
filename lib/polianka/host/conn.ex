@@ -74,25 +74,7 @@ defmodule Polianka.Host.Conn do
     {:noreply, %{st | sock: sock}}
   end
 
-  def handle_info({:tcp, sock, data}, %{sock: sock} = st) do
-    case Lines.split(st.buf, data) do
-      {:ok, lines, buf} ->
-        st = Enum.reduce_while(lines, {:cont, %{st | buf: buf}}, &line/2) |> unwrap()
-
-        case st do
-          {:close, st} ->
-            {:stop, :normal, st}
-
-          st ->
-            :ok = :inet.setopts(sock, active: :once)
-            {:noreply, st}
-        end
-
-      {:error, reason} ->
-        Logger.warning("host link: closing #{who(st)}: #{inspect(reason)}")
-        {:stop, :normal, st}
-    end
-  end
+  def handle_info({:tcp, sock, data}, %{sock: sock} = st), do: on_data(sock, data, st)
 
   def handle_info({:tcp_closed, sock}, %{sock: sock} = st), do: {:stop, :normal, st}
   def handle_info({:tcp_error, sock, _}, %{sock: sock} = st), do: {:stop, :normal, st}
@@ -104,16 +86,7 @@ defmodule Polianka.Host.Conn do
 
   def handle_info(:hello_timeout, st), do: {:noreply, st}
 
-  def handle_info({:req_timeout, id}, st) do
-    case Map.pop(st.pending, id) do
-      {{from, _tref, _type}, pending} ->
-        GenServer.reply(from, {:error, :timeout})
-        {:noreply, %{st | pending: pending}}
-
-      {nil, _} ->
-        {:noreply, st}
-    end
-  end
+  def handle_info({:req_timeout, id}, st), do: {:noreply, req_timeout(id, st)}
 
   def handle_info(_msg, st), do: {:noreply, st}
 
@@ -129,6 +102,35 @@ defmodule Polianka.Host.Conn do
   end
 
   # -- frames -------------------------------------------------------------------------------------
+
+  defp on_data(sock, data, st) do
+    case Lines.split(st.buf, data) do
+      {:ok, lines, buf} ->
+        case Enum.reduce_while(lines, {:cont, %{st | buf: buf}}, &line/2) |> unwrap() do
+          {:close, st} ->
+            {:stop, :normal, st}
+
+          st ->
+            :ok = :inet.setopts(sock, active: :once)
+            {:noreply, st}
+        end
+
+      {:error, reason} ->
+        Logger.warning("host link: closing #{who(st)}: #{inspect(reason)}")
+        {:stop, :normal, st}
+    end
+  end
+
+  defp req_timeout(id, st) do
+    case Map.pop(st.pending, id) do
+      {{from, _tref, _type}, pending} ->
+        GenServer.reply(from, {:error, :timeout})
+        %{st | pending: pending}
+
+      {nil, _} ->
+        st
+    end
+  end
 
   defp unwrap({:cont, st}), do: st
   defp unwrap({:close, st}), do: {:close, st}
@@ -151,21 +153,7 @@ defmodule Polianka.Host.Conn do
     end
   end
 
-  # the hello: validated, then bound to its token's run
-  defp frame(%Frame{kind: :req, type: "hello", id: id, body: body} = f, %{run: nil} = st) do
-    with :ok <- valid(f),
-         {:ok, entry} <- Registry.claim(body["token"], body) do
-      Process.cancel_timer(st.hello_timer)
-      :ok = send_frame(st.sock, Frame.ok(id, %{"role" => "jcode", "host_pid" => os_pid()}))
-      Logger.info("host link: #{entry.run} connected (topic #{entry.topic_id}, session #{entry.session_id})")
-      {:ok, %{st | run: entry.run}}
-    else
-      {:error, reason} ->
-        Logger.warning("host link: refused hello: #{refusal(reason)}")
-        send_frame(st.sock, Frame.error(id, error_code(reason), refusal(reason)))
-        {:close, st}
-    end
-  end
+  defp frame(%Frame{kind: :req, type: "hello"} = f, %{run: nil} = st), do: hello(f, st)
 
   defp frame(%Frame{kind: :req, id: id, type: type}, %{run: nil} = st) do
     send_frame(st.sock, Frame.error(id, "bad_request", "expected hello, got #{inspect(type)}"))
@@ -191,7 +179,25 @@ defmodule Polianka.Host.Conn do
     {:ok, st}
   end
 
-  defp frame(%Frame{kind: :res, id: id} = f, st) do
+  defp frame(%Frame{kind: :res} = f, st), do: response(f, st)
+
+  # the hello: validated, then bound to its token's run
+  defp hello(%Frame{id: id, body: body} = f, st) do
+    with :ok <- valid(f),
+         {:ok, entry} <- Registry.claim(body["token"], body) do
+      Process.cancel_timer(st.hello_timer)
+      :ok = send_frame(st.sock, Frame.ok(id, %{"role" => "jcode", "host_pid" => os_pid()}))
+      Logger.info("host link: #{entry.run} connected (topic #{entry.topic_id}, session #{entry.session_id})")
+      {:ok, %{st | run: entry.run}}
+    else
+      {:error, reason} ->
+        Logger.warning("host link: refused hello: #{refusal(reason)}")
+        send_frame(st.sock, Frame.error(id, error_code(reason), refusal(reason)))
+        {:close, st}
+    end
+  end
+
+  defp response(%Frame{id: id} = f, st) do
     case Map.pop(st.pending, id) do
       {{from, tref, type}, pending} ->
         Process.cancel_timer(tref)

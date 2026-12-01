@@ -207,7 +207,7 @@ defmodule Polianka.Jcode.DaemonHostTest do
       ])
 
     {:os_pid, os} = Port.info(port, :os_pid)
-    on_exit(fn -> System.cmd("kill", ["-KILL", to_string(os)]) end)
+    on_exit(fn -> System.cmd("kill", ["-KILL", to_string(os)], env: []) end)
 
     assert wait_until(fn -> Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(os) end) end)
   end
@@ -224,7 +224,7 @@ defmodule Polianka.Jcode.DaemonHostTest do
     user = start.([run_env])
     {:os_pid, l} = Port.info(linked, :os_pid)
     {:os_pid, u} = Port.info(user, :os_pid)
-    on_exit(fn -> System.cmd("kill", ["-KILL", to_string(l), to_string(u)]) end)
+    on_exit(fn -> System.cmd("kill", ["-KILL", to_string(l), to_string(u)], env: []) end)
 
     assert Host.lookup(run) == nil
     assert wait_until(fn -> Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(u) end) end)
