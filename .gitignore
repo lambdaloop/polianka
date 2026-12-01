@@ -17,3 +17,5 @@ erl_crash.dump
 /jcode/target/
 /jcode/target-*/
 /jcode/dev/
+/jcode/elixir/*/_build/
+/jcode/elixir/*/deps/

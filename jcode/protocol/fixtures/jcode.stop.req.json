@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "h-38",
+  "type": "jcode.stop",
+  "body": {
+    "reason": "topic_closed"
+  }
+}

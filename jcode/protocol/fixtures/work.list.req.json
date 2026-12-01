@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "h-40",
+  "type": "work.list",
+  "body": {
+    "session_id": "ses_a"
+  }
+}

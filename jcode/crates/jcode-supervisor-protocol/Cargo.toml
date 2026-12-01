@@ -1,0 +1,14 @@
+[package]
+name = "jcode-supervisor-protocol"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Supervisor protocol v1 between jcode Rust, jcode Elixir and the polianka host (schema: protocol/supervisor.v1.schema.json)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+jsonschema = { version = "0.49.3", default-features = false }

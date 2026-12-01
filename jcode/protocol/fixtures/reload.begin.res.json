@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-32",
+  "ok": true,
+  "body": {
+    "reload_token": "rl-9f2c",
+    "deadline_ms": 30000
+  }
+}

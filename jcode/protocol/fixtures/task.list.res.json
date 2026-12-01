@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-21",
+  "ok": true,
+  "body": {
+    "tasks": [
+      {
+        "task_id": "bg_8c1e",
+        "session_id": "ses_a",
+        "state": "running",
+        "os_pid": 51234,
+        "started_at": "2026-12-01T05:10:00Z",
+        "progress": {
+          "pct": 42.0,
+          "eta_s": 95,
+          "line": "84/200"
+        }
+      }
+    ]
+  }
+}

@@ -7,7 +7,7 @@
 # files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
 # A failing lint stops the tests at once. Output order: the lint output and its "== lint: N s" line come after
 # the tests, because lint runs in the background and its log is printed when it has finished.
-# A diff that touches jcode/ also runs cargo check on the jcode workspace (last stage).
+# A diff that touches jcode/ also runs cargo check on the jcode workspace and both protocol test suites (last stage).
 # Each stage prints its wall time. POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
 set -eu
 # Check the tree this is started from: a land runs the main checkout's copy of this script with the tree as cwd.
@@ -118,4 +118,13 @@ if git diff --name-only main...HEAD -- jcode | grep -q .; then
   if (cd jcode && cargo check --offline --quiet -p jcode --all-targets) >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
   echo "== jcode: $(( $(date +%s) - s )) s, exit $jrc"
   if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; exit "$jrc"; fi
+
+  # The supervisor protocol (jcode/protocol) has a Rust and an Elixir side; both test against the same schema and
+  # fixtures, so a change on one side that the other lacks fails here.
+  echo "== jcode protocol"
+  s=$(date +%s)
+  if (cd jcode && cargo test --offline --quiet -p jcode-supervisor-protocol) >tmp/jcode-protocol.log 2>&1 &&
+     (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
+  echo "== jcode protocol: $(( $(date +%s) - s )) s, exit $prc"
+  if [ "$prc" != 0 ]; then tail -60 tmp/jcode-protocol.log; exit "$prc"; fi
 fi

@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-7",
+  "type": "session.close",
+  "body": {
+    "session_id": "ses_a",
+    "reason": "closed"
+  }
+}

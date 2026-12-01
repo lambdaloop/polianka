@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "kind": "ev",
+  "type": "session.opened",
+  "body": {
+    "session_id": "ses_a"
+  }
+}

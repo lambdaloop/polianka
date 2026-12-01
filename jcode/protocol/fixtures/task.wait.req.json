@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-17",
+  "type": "task.wait",
+  "body": {
+    "task_id": "bg_8c1e",
+    "timeout_ms": 60000,
+    "return_on_progress": false
+  }
+}

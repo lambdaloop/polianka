@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "h-40",
+  "ok": true,
+  "body": {
+    "tasks": [
+      {
+        "task_id": "bg_8c1e",
+        "session_id": "ses_a",
+        "state": "running",
+        "os_pid": 51234,
+        "started_at": "2026-12-01T05:10:00Z",
+        "progress": {
+          "pct": 42.0,
+          "eta_s": 95,
+          "line": "84/200"
+        }
+      }
+    ],
+    "schedules": [
+      {
+        "session_id": "ses_a",
+        "schedule_id": "sch_1",
+        "every": "30m",
+        "task": "Check the nightly build",
+        "target": "resume",
+        "priority": "normal",
+        "next_fire_at": "2026-12-01T06:00:00Z"
+      }
+    ]
+  }
+}

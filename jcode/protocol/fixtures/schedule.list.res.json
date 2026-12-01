@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-28",
+  "ok": true,
+  "body": {
+    "schedules": [
+      {
+        "session_id": "ses_a",
+        "schedule_id": "sch_1",
+        "every": "30m",
+        "task": "Check the nightly build",
+        "target": "resume",
+        "priority": "normal",
+        "next_fire_at": "2026-12-01T06:00:00Z"
+      },
+      {
+        "session_id": "ses_a",
+        "schedule_id": "sch_2",
+        "at": "2026-12-02T09:00:00Z",
+        "task": "Send the weekly summary",
+        "target": "spawn",
+        "priority": "low",
+        "next_fire_at": "2026-12-02T09:00:00Z"
+      }
+    ]
+  }
+}

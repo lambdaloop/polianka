@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-9",
+  "type": "server.shutdown",
+  "body": {
+    "reason": "last_window_closed"
+  }
+}

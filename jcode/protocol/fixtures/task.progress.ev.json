@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "kind": "ev",
+  "type": "task.progress",
+  "body": {
+    "task_id": "bg_8c1e",
+    "session_id": "ses_a",
+    "pct": 42.0,
+    "eta_s": 95,
+    "line": "84/200"
+  }
+}
