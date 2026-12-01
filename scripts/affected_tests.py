@@ -6,6 +6,7 @@ Usage: scripts/affected_tests.py [base-ref]      run from the worktree (default 
 
 Prints the test files to run, one per line, and a one-line reason on stderr.
 Exit 0: run the printed files (none printed: nothing to test).
+jcode/ (the Rust workspace) is not Elixir: scripts/land_check.sh checks it with cargo instead.
 Exit 3: run the full suite. The reason says why: a non-Elixir or unknown file changed (config, mix files,
 scripts, lint rules, templates, test helpers), a source file was deleted or defines no module, an
 affected config or mix file names a changed module, or the subset is over half the suite.
@@ -40,6 +41,8 @@ def classify(path):
     """'src' (lib or test/support Elixir), 'test', 'ignore', or a reason string for a full run."""
     if path.endswith(".md") and not path.startswith(("lib/", "test/")):
         return "ignore"
+    if path.startswith("jcode/"):
+        return "ignore"  # the Rust workspace: scripts/land_check.sh checks it with cargo
     if path.startswith(("lib/", "test/support/")):
         return "src" if path.endswith(".ex") else f"non-Elixir file {path} in source"
     if path.startswith("test/"):

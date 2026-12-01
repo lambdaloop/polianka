@@ -1,0 +1,382 @@
+"""Helpers preloaded into the jcode ipython kernel.
+
+Ported from pi-ipython-subagents' pi_rlm_runtime: show_image, rg_files,
+rg_search, read_lines, plus a thin `swarm` adapter that calls jcode's native
+tools through the host channel. A kernel hint nudges models from shell
+rg/grep/find/cat/head/tail/sed toward these helpers (see `_install_shell_hint`).
+"""
+from __future__ import annotations
+
+import base64
+import io
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from typing import Any, Iterable
+
+__all__ = ["show_image", "rg_files", "rg_search", "read_lines", "swarm", "jcode_tool"]
+
+_RG_TIMEOUT_SECONDS = 60
+_RG_MAX_LINE_CHARS = 400
+
+
+class FileList(list):
+    def __init__(self, paths: Iterable[str] = (), truncated: bool = False, command: str = ""):
+        super().__init__(paths)
+        self.truncated = truncated
+        self.command = command
+        self.hint = ""
+
+    def __str__(self) -> str:
+        lines = list(self)
+        if self.truncated:
+            lines.append("… output truncated; narrow with path= or glob=")
+        return "\n".join(lines) or (f"(no files found: {self.hint})" if self.hint else "(no files found)")
+
+    __repr__ = __str__
+
+
+class SearchResult(str):
+    def __new__(cls, matches: Iterable[str] = (), truncated: bool = False, command: str = ""):
+        lines = tuple(matches)
+        rendered = "\n".join(lines)
+        if truncated:
+            rendered += "\n… output truncated; narrow with path= or glob="
+        obj = super().__new__(cls, rendered)
+        obj.matches = lines
+        obj.truncated = truncated
+        obj.command = command
+        return obj
+
+    def __str__(self) -> str:
+        return str.__str__(self) or "(no matches)"
+
+    __repr__ = __str__
+
+
+def _search_path(path: str) -> str:
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("path must be a non-empty string")
+    expanded = os.path.expanduser(path)
+    resolved = os.path.realpath(expanded)
+    if resolved in {"/", "/home", os.path.realpath(os.path.expanduser("~"))}:
+        raise ValueError(f"Scope the search to the project or a subdirectory; {resolved} is too large")
+    return expanded
+
+
+def _search_paths(path: str | Iterable[str]) -> list[str]:
+    if isinstance(path, (str, os.PathLike)):
+        return [_search_path(os.fspath(path))]
+    paths = [_search_path(os.fspath(p)) for p in path]
+    if not paths:
+        raise ValueError("path must be a non-empty string or list of strings")
+    return paths
+
+
+def _globs(glob: str | Iterable[str] | None) -> list[str]:
+    if not glob:
+        return []
+    return [glob] if isinstance(glob, str) else list(glob)
+
+
+_in_helper = False
+
+
+def _run_rg(args: list[str], limit: int):
+    global _in_helper
+    binary = shutil.which("rg")
+    if not binary:
+        raise RuntimeError("ripgrep (rg) is not installed or not on PATH")
+    command = shlex.join([binary, *args])
+    _in_helper = True  # the shell hint must not fire on the helpers' own rg
+    try:
+        res = subprocess.run([binary, *args], capture_output=True, text=True, errors="replace",
+                             timeout=_RG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"rg timed out after {_RG_TIMEOUT_SECONDS}s; narrow the search") from e
+    finally:
+        _in_helper = False
+    if res.returncode not in (0, 1):
+        raise RuntimeError(res.stderr.strip() or f"rg exited with status {res.returncode}")
+    raw = res.stdout.splitlines()
+    return [l[:_RG_MAX_LINE_CHARS] for l in raw[:limit]], len(raw) > limit, command
+
+
+def rg_files(glob: str | list[str] | None = None, path: str | list[str] = ".", *, hidden: bool = False,
+             no_ignore: bool = False, max_files: int = 200) -> FileList:
+    """List files with rg --files (bounded). glob first, then directory: rg_files('*.py', 'src')."""
+    if (isinstance(glob, str) and path == "." and not any(c in glob for c in "*?[{")
+            and os.path.isdir(os.path.expanduser(glob))):
+        glob, path = None, glob  # rg_files('crates') meant the directory
+    args = ["--files"]
+    if hidden:
+        args.append("--hidden")
+    if no_ignore:
+        args.append("--no-ignore")
+    for g in _globs(glob):
+        args += ["-g", g]
+    args += ["--", *_search_paths(path)]
+    out = FileList(*_run_rg(args, max_files))
+    if not out and isinstance(glob, str) and os.path.isdir(os.path.expanduser(glob)):
+        out.hint = f"glob={glob!r} is a glob, did you mean path={glob!r}?"
+    return out
+
+
+def rg_search(pattern: str, path: str | list[str] = ".", glob: str | list[str] | None = None, *,
+              literal: bool = False, ignore_case: bool = False, context: int = 0,
+              before: int = 0, after: int = 0, files_only: bool = False, count: bool = False,
+              max_count: int | None = None, type: str | None = None, max_matches: int = 100,
+              hidden: bool = False, no_ignore: bool = False) -> SearchResult:
+    """Search contents with rg (bounded): rg_search('def run', 'src', '*.py'); path/glob may be lists.
+
+    Flags mirror rg: before/after/context (-B/-A/-C), files_only (-l), count (-c),
+    max_count (-m, per file), type (-t), literal (-F), ignore_case (-i).
+    """
+    if not pattern:
+        raise ValueError("pattern must be a non-empty string")
+    args = ["--color", "never"]
+    if files_only:
+        args.append("--files-with-matches")
+    elif count:
+        args += ["--count", "--with-filename"]
+    else:
+        args += ["--line-number", "--no-heading"]
+    for flag, on in (("--hidden", hidden), ("--no-ignore", no_ignore),
+                     ("--fixed-strings", literal), ("--ignore-case", ignore_case)):
+        if on:
+            args.append(flag)
+    if not files_only and not count:
+        for flag, n in (("-C", context), ("-B", before), ("-A", after)):
+            if n:
+                args += [flag, str(int(n))]
+    if max_count:
+        args += ["-m", str(int(max_count))]
+    if type:
+        args += ["-t", type]
+    for g in _globs(glob):
+        args += ["-g", g]
+    args += ["--", pattern, *_search_paths(path)]
+    return SearchResult(*_run_rg(args, max_matches))
+
+
+def read_lines(path: str, start: int = 1, end: int | None = None, *, numbered: bool = True,
+               max_lines: int = 400) -> str:
+    """Show lines start..end (1-based, inclusive) of a file, numbered and bounded.
+
+    read_lines('src/a.rs', 40, 80); read_lines('src/a.rs', -30) shows the last 30 lines;
+    read_lines('f.txt') shows the first 400 lines. Replaces cat, head, tail and sed -n.
+    """
+    path = os.path.expanduser(os.fspath(path))
+    if os.path.isdir(path):
+        raise IsADirectoryError(f"{path} is a directory; use rg_files('*', {path!r}) to list it")
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    total = len(lines)
+    if start < 0:
+        start, end = max(total + start + 1, 1), total
+    start = max(int(start), 1)
+    end = total if end is None else min(int(end), total)
+    stop = min(end, start + max_lines - 1)
+    width = len(str(stop))
+    body = [f"{i:>{width}}\t{lines[i - 1][:_RG_MAX_LINE_CHARS * 5]}" if numbered else lines[i - 1][:_RG_MAX_LINE_CHARS * 5]
+            for i in range(start, stop + 1)]
+    footer = f"[lines {start}-{stop} of {total}" + (f"; truncated at max_lines={max_lines}" if stop < end else "") + "]"
+    return "\n".join(body + [footer]) if body else f"(no lines in range; file has {total} lines)"
+
+
+def _image_mime(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _encode_pil(image: Any, max_size: int | None):
+    if max_size is not None and max(image.size) > max_size:
+        image = image.copy()
+        image.thumbnail((max_size, max_size))
+    buf = io.BytesIO()
+    if image.mode in ("RGBA", "LA", "P"):
+        image.save(buf, format="PNG")
+        return buf.getvalue(), "image/png"
+    if image.mode not in ("RGB", "L"):
+        image = image.convert("RGB")
+    image.save(buf, format="JPEG", quality=90)
+    return buf.getvalue(), "image/jpeg"
+
+
+def show_image(image: Any, *, max_size: int | None = 1568) -> str:
+    """Attach an image (path, bytes, PIL image, or matplotlib figure) to the cell result."""
+    label = "image"
+    data = None
+    pil = None
+    if hasattr(image, "savefig"):
+        buf = io.BytesIO()
+        image.savefig(buf, format="png", bbox_inches="tight")
+        data, label = buf.getvalue(), "matplotlib figure"
+    elif hasattr(image, "save") and hasattr(image, "size") and hasattr(image, "mode"):
+        pil, label = image, "PIL image"
+    elif isinstance(image, (bytes, bytearray, memoryview)):
+        data = bytes(image)
+    else:
+        label = os.path.expanduser(os.fspath(image))
+        with open(label, "rb") as f:
+            data = f.read()
+    mime = _image_mime(data) if data is not None else None
+    if pil is None and mime is not None and max_size is not None:
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as probe:
+                if max(probe.size) > max_size and not getattr(probe, "is_animated", False):
+                    pil = probe.copy()
+        except Exception:
+            pass
+    if pil is not None or mime is None:
+        if pil is None:
+            try:
+                from PIL import Image
+            except ImportError as e:
+                raise ValueError("show_image supports PNG, JPEG, GIF, WebP without Pillow") from e
+            pil = Image.open(io.BytesIO(data))
+        data, mime = _encode_pil(pil, max_size)
+    from IPython.display import publish_display_data
+
+    desc = f"[{label}: {mime}, {len(data)} bytes]"
+    publish_display_data({mime: base64.b64encode(data).decode("ascii"), "text/plain": desc})
+    return desc
+
+
+def jcode_tool(name: str, **args: Any) -> str:
+    """Call any jcode tool by name from the kernel; returns its text output."""
+    args.setdefault("intent", f"ipython {name}")
+    return _jcode_host_call(name, args)  # noqa: F821 (injected by the driver)
+
+
+def swarm(action: str, **kwargs: Any) -> str:
+    """Thin adapter to jcode's native `swarm` tool. kwargs are its exact schema.
+
+    Example:
+        swarm("spawn", label="auth-review",
+              prompt="Review the authorization flow and report findings.")
+        swarm("await_members", mode="all", timeout_minutes=30)
+        swarm("message", to_session="auth-review", message="Check tests next.")
+    """
+    return jcode_tool("swarm", action=action, **kwargs)
+
+
+# --- shell hint -----------------------------------------------------------
+# After a cell that ran rg/grep/find/cat/head/tail/sed through a shell, print one
+# stderr line pointing at the helpers above (at most once per _HINT_EVERY cells).
+# A Popen audit hook sees the real argv (subprocess, os.system, sh wrappers);
+# `%%bash` bodies and `!` lines are scanned from the cell source. Never blocks
+# or changes a command. Disable with JCODE_IPYTHON_SHELL_HINT=0.
+_HINT_EVERY = 5
+_HINT_ALT = {
+    "rg": "rg_search('pat', 'dir', glob='*.ext') / rg_files('*.ext', 'dir')",
+    "grep": "rg_search('pat', 'dir', glob='*.ext')",
+    "find": "rg_files('*.ext', 'dir')",
+    "cat": "read_lines('path', a, b)",
+    "head": "read_lines('path', 1, 40)",
+    "tail": "read_lines('path', -40)",
+    "sed": "read_lines('path', a, b)",
+}
+_HINT_SPLIT = re.compile(r"\|\||&&|;|\n|&(?!>)")
+_hint_seen: set[str] = set()
+_hint_state = {"n": 0, "last": -10**9}
+
+
+def _hint_command(segment: str) -> str | None:
+    """Name of the search/read command that heads one shell pipeline, if it is one.
+
+    Only the command in command position counts: filters after a single `|`
+    (`git log | grep x`), heredoc writes, `sed -i` and `tail -f` are legitimate.
+    """
+    head = segment.split("|", 1)[0].strip().lstrip("(").strip()
+    try:
+        words = shlex.split(head)
+    except ValueError:
+        words = head.split()
+    while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in ("time", "sudo", "command", "exec")):
+        words.pop(0)
+    if not words:
+        return None
+    cmd, args = os.path.basename(words[0]), words[1:]
+    if cmd in ("rg", "grep", "egrep", "fgrep", "find"):
+        return "grep" if cmd in ("egrep", "fgrep") else cmd
+    if cmd == "cat":
+        return None if any(w.startswith((">", "<<")) or w in (">", ">>") for w in words) else cmd
+    if cmd == "sed":
+        return cmd if "-n" in args and not any(w.startswith("-i") or w == "--in-place" for w in args) else None
+    if cmd in ("head", "tail"):
+        has_file = any(not w.startswith("-") and not w.lstrip("+").isdigit() for w in args)
+        return cmd if has_file and not any(w in ("-f", "-F", "--follow") for w in args) else None
+    return None
+
+
+def _hint_scan(text: str) -> None:
+    for segment in _HINT_SPLIT.split(text):
+        cmd = _hint_command(segment)
+        if cmd:
+            _hint_seen.add(cmd)
+
+
+def _hint_audit(event, args):
+    if event != "subprocess.Popen" or _in_helper:
+        return
+    try:
+        argv = args[1]
+        argv = [argv] if isinstance(argv, (str, bytes)) else list(argv or [])
+        if not argv:
+            return
+        first = os.fsdecode(argv[0]) if isinstance(argv[0], bytes) else str(argv[0])
+        if os.path.basename(first) in ("sh", "bash", "zsh", "dash") and "-c" in argv:
+            _hint_scan(str(argv[-1]))
+        else:
+            _hint_scan(shlex.join([os.path.basename(first), *map(str, argv[1:])]))
+    except Exception:
+        pass
+
+
+def _hint_pre(info) -> None:
+    _hint_seen.clear()
+    _hint_state["n"] += 1
+    cell = getattr(info, "raw_cell", "") or ""
+    if cell.lstrip().startswith(("%%bash", "%%sh")):
+        _hint_scan(cell.split("\n", 1)[-1])
+    for line in cell.splitlines():
+        if line.lstrip().startswith("!"):
+            _hint_scan(line.lstrip()[1:])
+
+
+def _hint_post(result) -> None:
+    if _hint_seen and _hint_state["n"] - _hint_state["last"] >= _HINT_EVERY:
+        _hint_state["last"] = _hint_state["n"]
+        alts = "; ".join(sorted({_HINT_ALT[t] for t in _hint_seen}))
+        print(f"hint: use {alts} instead of shell {'/'.join(sorted(_hint_seen))} "
+              "(bounded, scoped, no quoting).", file=sys.stderr)
+
+
+def _install_shell_hint() -> None:
+    if os.environ.get("JCODE_IPYTHON_SHELL_HINT", "1") == "0":
+        return
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return
+    ip = get_ipython()
+    if ip is None:
+        return
+    sys.addaudithook(_hint_audit)  # cannot be removed; it only records command names
+    ip.events.register("pre_run_cell", _hint_pre)
+    ip.events.register("post_run_cell", _hint_post)
+
+
+_install_shell_hint()
