@@ -62,6 +62,32 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert [_ | _] = timing["repos"]
   end
 
+  test "list serves a stored snapshot from memory, with no git read in the caller", %{ctx: ctx} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "st1"})
+
+    {rows, timing} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    assert [%{"source" => "stored"}] = timing["repos"]
+    assert Enum.map(rows, & &1["name"]) == ["st1"]
+  end
+
+  test "a repo with no stored snapshot is read in the background, and the list answers within its budget", %{ctx: ctx} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "bg1"})
+    [repo] = Polianka.Tools.Worktree.Trees.known_repos(ctx)
+    Snapshot.drop(repo)
+
+    {elapsed_us, {rows, timing}} = :timer.tc(fn -> Polianka.Tools.Worktree.Changes.list_timed(ctx) end)
+    assert [%{"source" => source}] = timing["repos"]
+    assert source in ["read", "pending"], inspect(timing)
+    assert elapsed_us < 9_000_000, "list took #{div(elapsed_us, 1000)} ms"
+    if source == "read", do: assert(Enum.map(rows, & &1["name"]) == ["bg1"])
+
+    # the background read stores its snapshot, so the next list is served from memory
+    Polianka.TestWait.until(fn -> Snapshot.get(repo) != nil end, 60_000)
+    {rows2, timing2} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    assert [%{"source" => "stored"}] = timing2["repos"]
+    assert Enum.map(rows2, & &1["name"]) == ["bg1"]
+  end
+
   test "state: in_use, landed, stray, and a tree without an owner line is old_layout", %{ctx: ctx, repo: repo} do
     for n <- ~w(a b c), do: assert({:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => n}))
     # the test changes git behind the hub's back, so each read drops the stored snapshot first

@@ -263,7 +263,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   @doc false
   def list_timed(ctx) do
     t0 = System.monotonic_time(:microsecond)
-    {scanned, scan_timing} = Trees.scan_timed(ctx)
+    {scanned, scan_timing} = Trees.scan_timed(ctx, nil, :list)
     t1 = System.monotonic_time(:microsecond)
     {stat_us, present} = :timer.tc(fn -> presence(scanned) end)
     t2 = System.monotonic_time(:microsecond)
@@ -285,12 +285,12 @@ defmodule Polianka.Tools.Worktree.Changes do
   end
 
   defp merge_rows(scanned, present) do
-    Enum.flat_map(scanned, fn {repo, rows, all} ->
+    Enum.flat_map(scanned, fn {repo, rows, all, legacy} ->
       Enum.map(rows, fn w ->
         p = Map.get(present, w["path"], false)
         w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
         Map.put(w, "state", State.state_of(w))
-      end) ++ State.old_layout(repo, all, Map.get(Trees.snapshot(repo), :legacy, %{}))
+      end) ++ State.old_layout(repo, all, legacy)
     end)
   end
 
@@ -305,7 +305,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   end
 
   defp presence(scanned) do
-    for {_repo, rows, _all} <- scanned, w <- rows, into: %{}, do: {w["path"], File.exists?(w["path"])}
+    for {_repo, rows, _all, _legacy} <- scanned, w <- rows, into: %{}, do: {w["path"], File.exists?(w["path"])}
   end
 
   defp ms(us), do: div(us, 1000)
