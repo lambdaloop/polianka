@@ -45,8 +45,8 @@ defmodule Polianka.Worktrees.LandCheck do
           do: refuse_commit(name, "this session has no sandbox, so no bound to land under"),
           else: :ok
 
-      {:unknown, why} ->
-        refuse_commit(name, "its access bound could not be read: #{why}")
+      {:unknown, reason} ->
+        refuse_commit(name, "its access bound could not be read: #{reason}")
     end
   end
 
@@ -87,14 +87,14 @@ defmodule Polianka.Worktrees.LandCheck do
       {:ok, %{sandbox: nil}} ->
         Util.run_check(cmd, dir, timeout, log, on_line)
 
-      {:unknown, why} ->
+      {:unknown, reason} ->
         if sandboxed_hub?(),
-          do: refuse("your sandbox is unknown: #{why}"),
+          do: refuse("your sandbox is unknown: #{reason}"),
           else: Util.run_check(cmd, dir, timeout, log, on_line)
     end
   end
 
-  # The session's scope for a land: `{:ok, scope}` with a `sandbox` key (input map or nil), else `{:unknown, why}`.
+  # The session's scope for a land: `{:ok, scope}` with a `sandbox` key (input map or nil), else `{:unknown, reason}`.
   # A read that times out (the runtime is busy under host load) reuses the last good scope for up to 10 min, as the
   # watches do. An error is never reused.
   defp read_scope(sid) do
@@ -103,27 +103,27 @@ defmodule Polianka.Worktrees.LandCheck do
         ScopeMemory.put(sid, sc)
         {:ok, sc}
 
-      {:timeout, why} ->
-        reuse_scope(sid, why)
+      {:timeout, reason} ->
+        reuse_scope(sid, reason)
 
-      {:error, why} when is_binary(why) ->
-        {:unknown, "the read failed with an error (#{why})"}
+      {:error, reason} when is_binary(reason) ->
+        {:unknown, "the read failed with an error (#{reason})"}
 
       other ->
         {:unknown, "the read failed with an error (#{inspect(other)})"}
     end
   end
 
-  defp reuse_scope(sid, why) do
+  defp reuse_scope(sid, reason) do
     case ScopeMemory.recent(sid) do
       {:ok, sc} ->
         {:ok, sc}
 
       {:old, _age_ms} ->
-        {:unknown, "the read timed out (#{why}) and the last good scope is over 10 min old"}
+        {:unknown, "the read timed out (#{reason}) and the last good scope is over 10 min old"}
 
       :none ->
-        {:unknown, "the read timed out (#{why}) and no scope was read before to reuse"}
+        {:unknown, "the read timed out (#{reason}) and no scope was read before to reuse"}
     end
   end
 
