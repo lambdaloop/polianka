@@ -1,5 +1,6 @@
 defmodule Polianka.Root.MgrCmdTest do
   use ExUnit.Case, async: false
+  alias Polianka.Commands.Queue
   alias Polianka.Root.{MgrCmd, Server}
 
   setup_all do
@@ -98,7 +99,7 @@ defmodule Polianka.Root.MgrCmdTest do
     s = start(t, dir, deliver, deliver_ms: 60_000)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, text}, 2_000
-    queue = Polianka.Commands.Queue.whereis(t)
+    queue = Queue.whereis(t)
     ref = Process.monitor(queue)
     Process.exit(queue, :kill)
     assert_receive {:DOWN, ^ref, :process, _, _}, 2_000
@@ -120,7 +121,7 @@ defmodule Polianka.Root.MgrCmdTest do
     s = start(t, dir, deliver, deliver_ms: 60_000)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, _}, 2_000
-    queue = Polianka.Commands.Queue.whereis(t)
+    queue = Queue.whereis(t)
     :sys.suspend(queue)
     on_exit(fn -> if Process.alive?(queue), do: :sys.resume(queue) end)
 

@@ -130,7 +130,7 @@ defmodule Polianka.Root.Server.Outbox do
            id,
            text,
            st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []},
-           st.o[:deliver_ms] || 5_000
+           attempt_ms: st.o[:deliver_ms] || 5_000
          ) do
       :ok -> %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}
       _ -> st |> notice_line("manager batch #{id} could not be queued; kept") |> unsend(id) |> poll()
