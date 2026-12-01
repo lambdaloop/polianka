@@ -15,12 +15,17 @@ defmodule Polianka.Root.MgrCmd do
   def batch_id(%{"id" => "mgr:" <> id}), do: id
   def batch_id(_), do: nil
 
-  @doc "Queue batch `id`; `:ok`, or `:error` when there is no manager session or no queue supervisor runs."
-  def submit(topic, sid, id, text, deliver, attempt_ms \\ 5_000, reply_to \\ nil) do
-    if is_binary(sid), do: queue(topic, sid, id, text, deliver, attempt_ms, reply_to || self()), else: :error
+  @doc """
+  Queue batch `id`; `:ok`, or `:error` when there is no manager session or no queue supervisor runs.
+  Options: `:attempt_ms` (default 5000) and `:reply_to`, the pid that gets the result (default the caller).
+  """
+  def submit(topic, sid, id, text, deliver, opts \\ []) do
+    if is_binary(sid), do: queue(topic, sid, id, text, deliver, opts), else: :error
   end
 
-  defp queue(topic, sid, id, text, deliver, attempt_ms, reply_to) do
+  defp queue(topic, sid, id, text, deliver, opts) do
+    attempt_ms = Keyword.get(opts, :attempt_ms, 5_000)
+    reply_to = Keyword.get(opts, :reply_to) || self()
     args = %{"batch" => id}
 
     cmd = %{
@@ -65,7 +70,10 @@ defmodule Polianka.Root.MgrCmd do
     {open, _accepted} = Enum.split_with(q.inflight, &(!&1["accepted"]))
 
     held =
-      Enum.filter(open, &(submit(opts[:topic], sid, &1["id"], text(&1), deliver, opts[:deliver_ms] || 5_000) == :ok))
+      Enum.filter(
+        open,
+        &(submit(opts[:topic], sid, &1["id"], text(&1), deliver, attempt_ms: opts[:deliver_ms] || 5_000) == :ok)
+      )
 
     # a batch the queue could not take goes back to pending, so it is sent again once
     q = MgrQueue.requeue(%{q | inflight: []}, open -- held)
@@ -79,7 +87,7 @@ defmodule Polianka.Root.MgrCmd do
   """
   def resubmit_open(q, topic, sid, deliver, attempt_ms, reply_to \\ nil) do
     reply_to = reply_to || self()
-    for b <- q.inflight, do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms, reply_to)
+    for b <- q.inflight, do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms: attempt_ms, reply_to: reply_to)
     :ok
   end
 

@@ -11,13 +11,9 @@ defmodule Polianka.Root.Server.Infos do
 
   def handle({:late_done, ids}, st), do: on_late_done(ids, st)
 
-  def handle(:late_finished, st) do
-    Process.delete(:late_running)
-    {:noreply, st}
-  end
-
-  def handle(:resubmit_finished, st) do
-    Process.delete(:resubmit_running)
+  # a background task (late sweep, resubmit of open batches) ended: its single-flight flag goes
+  def handle(done, st) when done in [:late_finished, :resubmit_finished] do
+    Process.delete(if done == :late_finished, do: :late_running, else: :resubmit_running)
     {:noreply, st}
   end
 
