@@ -591,6 +591,17 @@ async fn connected_with(
 }
 
 fn task_done(event_id: &str, task_id: &str, state: &str, exit_code: i64) -> Frame {
+    task_done_for(event_id, "s-a", task_id, state, exit_code, None)
+}
+
+fn task_done_for(
+    event_id: &str,
+    session_id: &str,
+    task_id: &str,
+    state: &str,
+    exit_code: i64,
+    redelivery: Option<bool>,
+) -> Frame {
     let payload = serde_json::json!({
         "task_id": task_id,
         "state": state,
@@ -600,10 +611,11 @@ fn task_done(event_id: &str, task_id: &str, state: &str, exit_code: i64) -> Fram
     });
     let body = RequestBody::Deliver(DeliverReq {
         event_id: event_id.to_string(),
-        session_id: "s-a".to_string(),
+        session_id: session_id.to_string(),
         kind: DeliverKind::TaskDone,
         wake: true,
         payload: payload.as_object().cloned().unwrap(),
+        redelivery,
     });
     Frame::request(format!("req-{event_id}"), &body).unwrap()
 }
@@ -780,6 +792,146 @@ async fn supervisor_link_deliver_feeds_foreground_watch() {
     assert!(manager.status("fg-1").await.is_none());
 }
 
+// ---- step 8b: held wakes ----
+
+/// Completion events published for `task_id` so far (drains `events`).
+fn completions_for(
+    events: &mut tokio::sync::broadcast::Receiver<crate::bus::BusEvent>,
+    task_id: &str,
+) -> Vec<crate::bus::BackgroundTaskCompleted> {
+    let mut found = Vec::new();
+    loop {
+        match events.try_recv() {
+            Ok(crate::bus::BusEvent::BackgroundTaskCompleted(event))
+                if event.task_id == task_id =>
+            {
+                found.push(event)
+            }
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => return found,
+        }
+    }
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_holds_wake_for_closed_session() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    let mut events = crate::bus::Bus::global().subscribe();
+
+    // Never opened.
+    let task_id = register_running(manager).await;
+    let frame = task_done_for("ev-h1", "s-z", &task_id, "completed", 0, None);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+    assert_eq!(status.exit_code, Some(0));
+    assert!(completions_for(&mut events, &task_id).is_empty());
+
+    // Open in the hello, then closed by this link.
+    link.session_closed("s-b", SessionCloseReason::Closed);
+    assert_eq!(peer.next_request().await.message_type, "session.close");
+    let task_id = register_running(manager).await;
+    let frame = task_done_for("ev-h2", "s-b", &task_id, "failed", 2, None);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
+    assert!(completions_for(&mut events, &task_id).is_empty());
+}
+
+#[tokio::test]
+async fn supervisor_link_redelivery_publishes_once_after_open() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    let mut events = crate::bus::Bus::global().subscribe();
+    let task_id = register_running(manager).await;
+
+    let frame = task_done_for("ev-r1", "s-y", &task_id, "completed", 0, None);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    assert!(completions_for(&mut events, &task_id).is_empty());
+
+    link.session_opened("s-y", "/work", None);
+    assert_eq!(peer.next_request().await.message_type, "session.open");
+    let frame = task_done_for("ev-r1", "s-y", &task_id, "completed", 0, Some(true));
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Accepted
+    );
+    let published = completions_for(&mut events, &task_id);
+    assert_eq!(published.len(), 1, "{published:?}");
+    assert_eq!(published[0].status, BackgroundTaskStatus::Completed);
+    assert_eq!(published[0].exit_code, Some(0));
+    assert_eq!(published[0].session_id, "s-a");
+    assert!(published[0].notify && published[0].wake);
+    assert!(published[0].output_preview.contains("hello"));
+
+    // The same redelivery again publishes nothing.
+    let frame = task_done_for("ev-r1", "s-y", &task_id, "completed", 0, Some(true));
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Duplicate
+    );
+    assert!(completions_for(&mut events, &task_id).is_empty());
+}
+
+#[tokio::test]
+async fn supervisor_link_redelivery_for_closed_session_is_held_again() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (_link, mut peer) = connected_with(&fake, manager).await;
+    let mut events = crate::bus::Bus::global().subscribe();
+    let task_id = register_running(manager).await;
+
+    let frame = task_done_for("ev-c1", "s-x", &task_id, "completed", 0, None);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    for _ in 0..2 {
+        let frame = task_done_for("ev-c1", "s-x", &task_id, "completed", 0, Some(true));
+        assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    }
+    assert!(completions_for(&mut events, &task_id).is_empty());
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+
+    // A redelivery whose status file is gone, open session or not.
+    let frame = task_done_for("ev-c2", "s-x", "missing-task", "completed", 0, Some(true));
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::SessionGone
+    );
+    let frame = task_done_for("ev-c3", "s-a", "missing-task", "completed", 0, Some(true));
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::SessionGone
+    );
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_to_open_session_publishes_at_once() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (_link, mut peer) = connected_with(&fake, manager).await;
+    let mut events = crate::bus::Bus::global().subscribe();
+    let task_id = register_running(manager).await;
+
+    // "s-a" is open from the hello.
+    let frame = task_done_for("ev-o1", "s-a", &task_id, "completed", 0, None);
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Accepted
+    );
+    let published = completions_for(&mut events, &task_id);
+    assert_eq!(published.len(), 1, "{published:?}");
+    assert!(published[0].wake);
+    let frame = task_done_for("ev-o2", "s-a", &task_id, "completed", 0, None);
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Duplicate
+    );
+    assert!(completions_for(&mut events, &task_id).is_empty());
+}
+
 #[test]
 fn supervisor_link_task_start_omits_missing_timeout() {
     let req = TaskStartReq {
@@ -803,4 +955,133 @@ fn supervisor_link_task_start_omits_missing_timeout() {
     let line = String::from_utf8(encode_line(&frame).unwrap()).unwrap();
     assert!(!line.contains("timeout_ms"), "{line}");
     assert!(!line.contains("progress"), "{line}");
+}
+
+#[tokio::test]
+async fn supervisor_link_holds_wake_for_open_session_without_receiver() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    let mut events = crate::bus::Bus::global().subscribe();
+    let receiver = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = receiver.clone();
+    link.set_receiver_check(std::sync::Arc::new(move |_session, _wake| {
+        let flag = flag.clone();
+        Box::pin(async move { flag.load(std::sync::atomic::Ordering::SeqCst) })
+    }));
+
+    // Open, but nobody to receive the wake (as right after a reload).
+    link.session_opened("s-q", "/work/q", Some("s-parent"));
+    assert_eq!(peer.next_request().await.message_type, "session.open");
+    let task_id = register_running(manager).await;
+    let frame = task_done_for("ev-q1", "s-q", &task_id, "completed", 0, None);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    assert!(completions_for(&mut events, &task_id).is_empty());
+
+    // A client attaches: the link announces the session again, with its cwd.
+    receiver.store(true, std::sync::atomic::Ordering::SeqCst);
+    link.client_attached("s-q");
+    let open = peer.next_request().await;
+    assert_eq!(open.message_type, "session.open");
+    let body = serde_json::to_value(&open.body).expect("body");
+    assert!(body.to_string().contains("/work/q"), "{body}");
+    assert!(body.to_string().contains("s-parent"), "{body}");
+    let frame = task_done_for("ev-q1", "s-q", &task_id, "completed", 0, Some(true));
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Accepted
+    );
+    assert_eq!(completions_for(&mut events, &task_id).len(), 1);
+
+    // Attaching again with nothing held sends nothing (next frame is ours).
+    link.client_attached("s-q");
+    link.session_closed("s-q", SessionCloseReason::Closed);
+    assert_eq!(peer.next_request().await.message_type, "session.close");
+}
+
+fn task_done_flags(
+    event_id: &str,
+    session_id: &str,
+    task_id: &str,
+    wake: bool,
+    notify: bool,
+) -> Frame {
+    let payload = serde_json::json!({
+        "task_id": task_id,
+        "state": "completed",
+        "exit_code": 0,
+        "duration_ms": 42,
+        "notify": notify,
+        "tail": "hello\n",
+    });
+    let body = RequestBody::Deliver(DeliverReq {
+        event_id: event_id.to_string(),
+        session_id: session_id.to_string(),
+        kind: DeliverKind::TaskDone,
+        wake,
+        payload: payload.as_object().cloned().unwrap(),
+        redelivery: None,
+    });
+    Frame::request(format!("req-{event_id}"), &body).unwrap()
+}
+
+#[tokio::test]
+async fn supervisor_link_hold_depends_on_wake_or_notify() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (_link, mut peer) = connected_with(&fake, manager).await;
+
+    // Notify only, session not open: held.
+    let task_id = register_running(manager).await;
+    let frame = task_done_flags("ev-n1", "s-n", &task_id, false, true);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+    // The same plain delivery again (a reload lost our reply): still held.
+    let frame = task_done_flags("ev-n1", "s-n", &task_id, false, true);
+    assert_eq!(deliver_result(&mut peer, frame).await, DeliverResult::Held);
+
+    // Neither wake nor notify: nothing to hold, applied as before.
+    let task_id = register_running(manager).await;
+    let frame = task_done_flags("ev-n2", "s-n", &task_id, false, false);
+    assert_eq!(
+        deliver_result(&mut peer, frame).await,
+        DeliverResult::Accepted
+    );
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+}
+
+#[tokio::test]
+async fn supervisor_link_client_attaching_during_hold_decision_gets_resend() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    link.session_opened("s-w", "/work/w", None);
+    assert_eq!(peer.next_request().await.message_type, "session.open");
+    let link = std::sync::Arc::new(link);
+    let inside = link.clone();
+    // The client attaches while the link is still deciding (no receiver yet).
+    link.set_receiver_check(std::sync::Arc::new(move |session, _wake| {
+        let inside = inside.clone();
+        Box::pin(async move {
+            inside.client_attached(&session);
+            false
+        })
+    }));
+    let task_id = register_running(manager).await;
+    let frame = task_done_for("ev-w1", "s-w", &task_id, "completed", 0, None);
+    peer.send(&frame).await;
+    // The attach found the session marked and announced it again.
+    let mut saw_open = false;
+    let mut result = None;
+    while result.is_none() || !saw_open {
+        match peer.next().await {
+            Frame::Req(request) if request.message_type == "session.open" => saw_open = true,
+            Frame::Res(response) => {
+                let body = serde_json::to_value(response.body.expect("body")).unwrap();
+                result = Some(body["result"].as_str().unwrap_or_default().to_string());
+            }
+            other => panic!("unexpected frame {other:?}"),
+        }
+    }
+    assert_eq!(result.as_deref(), Some("held"));
 }

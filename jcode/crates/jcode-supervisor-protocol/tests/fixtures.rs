@@ -179,6 +179,36 @@ fn typed_round_trip(f: &Fixture) -> Value {
     serde_json::from_slice(&encoded).unwrap()
 }
 
+#[test]
+fn deliver_redelivery_and_held_fixtures_decode() {
+    let by_name = |name: &str| {
+        let f = fixtures().into_iter().find(|f| f.file == name).expect(name);
+        decode_line(&line(&f.value)).expect("decode")
+    };
+    let Frame::Req(req) = by_name("deliver.req.redelivery.json") else {
+        panic!("not a request");
+    };
+    let RequestBody::Deliver(deliver) = req.typed_body().expect("typed") else {
+        panic!("not a deliver request");
+    };
+    assert_eq!(deliver.redelivery, Some(true));
+    let Frame::Req(req) = by_name("deliver.req.json") else {
+        panic!("not a request");
+    };
+    let RequestBody::Deliver(deliver) = req.typed_body().expect("typed") else {
+        panic!("not a deliver request");
+    };
+    assert_eq!(deliver.redelivery, None);
+    let Frame::Res(res) = by_name("deliver.res.held.json") else {
+        panic!("not a response");
+    };
+    let typed = res.typed_body("deliver").expect("typed").expect("body");
+    let ResponseBody::Deliver(body) = typed else {
+        panic!("not a deliver response");
+    };
+    assert_eq!(body.result, jcode_supervisor_protocol::DeliverResult::Held);
+}
+
 // ---- coverage: schema, Rust list and fixtures agree ----
 
 #[test]
@@ -296,7 +326,14 @@ fn every_fixture_validates_against_schema() {
             "{}: body invalid vs {reference}: {errs:?}",
             f.file
         );
-        if let Some(variant) = &f.variant {
+        // Schema-declared variants are roles; extra fixtures (e.g.
+        // `deliver.req.redelivery.json`) are just named examples.
+        let declared = table[&f.message_type]
+            .get("variants")
+            .and_then(Value::as_array);
+        if let (Some(variant), Some(declared)) = (&f.variant, declared)
+            && declared.contains(&json!(variant))
+        {
             assert_eq!(f.value["body"]["role"], json!(variant), "{}", f.file);
         }
         checked += 1;

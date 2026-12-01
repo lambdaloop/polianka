@@ -550,4 +550,123 @@ defmodule JcodeSupervisor.ParentTest do
     |> Enum.find(fn ok -> ok or System.monotonic_time(:millisecond) > deadline end)
     |> assert()
   end
+
+  ## Held events (Rust answers `held` while the session is not live)
+
+  defp queue(ctx, ids_sessions) do
+    outbox = Path.join(ctx.root, "outbox.jsonl")
+
+    events =
+      for {id, session} <- ids_sessions do
+        %{"event_id" => id, "session_id" => session, "kind" => "task_done", "wake" => true, "payload" => %{}}
+      end
+
+    Enum.reduce(events, JcodeSupervisor.Outbox.load(outbox), &JcodeSupervisor.Outbox.push(&2, &1))
+    outbox
+  end
+
+  defp shutdown_steps, do: [["call", "server.shutdown", %{"reason" => "user_quit"}], ["exit", 0]]
+
+  test "a held event stays queued, is not resent, and goes again with redelivery on session.open", ctx do
+    outbox = queue(ctx, [{"ev1", "ses_a"}])
+
+    args =
+      script(ctx, %{
+        "1" =>
+          [
+            ["deliver_result", "held"],
+            ["wait_deliver", 1],
+            ["pause", 500],
+            ["deliver_result", "accepted"],
+            ["call", "session.open", %{"session_id" => "ses_a", "cwd" => "/tmp"}],
+            ["wait_deliver_total", 2],
+            ["call", "session.open", %{"session_id" => "ses_a", "cwd" => "/tmp"}],
+            ["pause", 300]
+          ] ++ shutdown_steps()
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:delivered, "ev1", "held"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "ev1", "accepted"}}, 3_000
+    assert_stopped(server, 0)
+
+    assert [first, again] = delivers(ctx.log)
+    refute Map.has_key?(first["body"], "redelivery")
+    assert again["body"]["redelivery"] == true and again["body"]["event_id"] == "ev1"
+    assert JcodeSupervisor.Outbox.load(outbox).events == []
+    refute File.exists?(JcodeSupervisor.Outbox.held_path(outbox))
+  end
+
+  test "held events survive a restart and go again only for the sessions a hello lists", ctx do
+    outbox = queue(ctx, [{"ev1", "ses_a"}, {"ev2", "ses_b"}, {"ev3", "ses_a"}])
+    args = script(ctx, %{"1" => [["deliver_result", "held"], ["wait_deliver", 3]] ++ shutdown_steps()})
+    server = start(ctx, args)
+    assert_stopped(server, 0)
+    box = JcodeSupervisor.Outbox.load(outbox)
+    assert Enum.map(box.events, & &1["event_id"]) == ~w(ev1 ev2 ev3)
+    assert Enum.all?(~w(ev1 ev2 ev3), &JcodeSupervisor.Outbox.held?(box, &1))
+
+    # A new supervisor: the hello lists ses_a only. ev1 is accepted, ev3 held again (not resent after that).
+    File.rm!(ctx.log)
+
+    steps =
+      [["wait_deliver", 1], ["deliver_result", "held"], ["wait_deliver", 1], ["pause", 500]] ++ shutdown_steps()
+
+    server = start(ctx, ["--sessions", "ses_a" | script(ctx, %{"1" => steps})])
+    assert_receive {:jcode_supervisor, {:delivered, "ev1", "accepted"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "ev3", "held"}}, 3_000
+    assert_stopped(server, 0)
+    assert [%{"body" => %{"held_events" => 3}}] = responses(ctx.log, "hello")
+
+    assert [{"ev1", true}, {"ev3", true}] =
+             Enum.map(delivers(ctx.log), &{&1["body"]["event_id"], &1["body"]["redelivery"]})
+
+    box = JcodeSupervisor.Outbox.load(outbox)
+    assert Enum.map(box.events, & &1["event_id"]) == ~w(ev2 ev3)
+    assert JcodeSupervisor.Outbox.held?(box, "ev2") and JcodeSupervisor.Outbox.held?(box, "ev3")
+  end
+
+  @tag :capture_log
+  test "a held event older than hold_ms is dropped", ctx do
+    outbox = queue(ctx, [{"ev1", "ses_a"}, {"ev2", "ses_b"}])
+    args = script(ctx, %{"1" => [["deliver_result", "held"], ["wait_deliver", 1], ["pause", 800]] ++ shutdown_steps()})
+    # ev2 is held from an earlier run, long ago: dropped at the hello, before the replay.
+    File.write!(JcodeSupervisor.Outbox.held_path(outbox), JSON.encode!(%{"ev2" => 0}))
+    server = start(ctx, args, hold_ms: 300)
+    assert_receive {:jcode_supervisor, {:held_dropped, "ev2", :expired}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "ev1", "held"}}, 3_000
+    assert_receive {:jcode_supervisor, {:held_dropped, "ev1", :expired}}, 3_000
+    assert_stopped(server, 0)
+    assert Enum.map(delivers(ctx.log), & &1["body"]["event_id"]) == ["ev1"]
+    assert JcodeSupervisor.Outbox.load(outbox).events == []
+  end
+
+  test "closing a session drops its held events, also those of the workers the close cascade stops", ctx do
+    outbox = queue(ctx, [{"ev_p", "ses_p"}, {"ev_w", "ses_w"}, {"ev_o", "ses_o"}])
+    t = task_body(ctx, "tw", "true", %{"session_id" => "ses_w"})
+
+    args =
+      script(ctx, %{
+        "1" =>
+          [
+            ["deliver_result", "held"],
+            ["wait_deliver", 3],
+            ["call", "task.start", t],
+            ["wait_deliver", 1],
+            ["call", "session.update", %{"session_id" => "ses_w", "spawned_by" => "ses_p"}],
+            ["call", "session.close", %{"session_id" => "ses_p", "reason" => "closed"}],
+            ["wait_stop", 1]
+          ] ++ shutdown_steps()
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:held_dropped, "ev_p", :session_closed}}, 3_000
+    assert_receive {:jcode_supervisor, {:held_dropped, "ev_w", :session_closed}}, 3_000
+    assert_receive {:jcode_supervisor, {:held_dropped, "task_done-tw", :session_closed}}, 3_000
+    assert_stopped(server, 0)
+    refute_received {:jcode_supervisor, {:held_dropped, "ev_o", _}}
+    box = JcodeSupervisor.Outbox.load(outbox)
+    assert Enum.map(box.events, & &1["event_id"]) == ["ev_o"]
+    assert JcodeSupervisor.Outbox.held?(box, "ev_o")
+  end
 end

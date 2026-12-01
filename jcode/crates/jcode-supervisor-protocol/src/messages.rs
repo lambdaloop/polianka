@@ -430,6 +430,9 @@ pub struct DeliverReq {
     pub kind: DeliverKind,
     pub wake: bool,
     pub payload: Map<String, Value>,
+    /// Set when the supervisor resends an event it was told to hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redelivery: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +441,8 @@ pub enum DeliverResult {
     Accepted,
     Duplicate,
     SessionGone,
+    /// Applied (status file final) but the wake waits until the session is open.
+    Held,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

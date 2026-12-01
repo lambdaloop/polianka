@@ -47,6 +47,15 @@ pub type StopSessionHandler = std::sync::Arc<
         + Sync,
 >;
 
+/// Server-side check whether a completion for this session would reach
+/// anyone now. Gets the session id and whether the event wakes the session.
+/// Unset means "yes" (only the open-session check applies).
+pub type ReceiverCheck = std::sync::Arc<
+    dyn Fn(String, bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+        + Send
+        + Sync,
+>;
+
 use crate::background::{
     BackgroundTaskManager, SupervisedFinalize, SupervisedTaskOutcome, SupervisedTaskState,
 };
@@ -208,7 +217,7 @@ mod link {
         ResponseBody, ServerShutdownReq, SessionCloseReq, SessionOpenReq, SessionStopRes,
         StartKind, TaskCancelReq, encode_line,
     };
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -274,6 +283,21 @@ mod link {
         /// Stops a session on the supervisor's `session.stop`. Unset means
         /// nothing is stopped (`stopped: false`).
         stop_handler: Mutex<Option<StopSessionHandler>>,
+        /// Sessions open here: the hello list plus this link's own
+        /// `session.open` minus `session.close`. A wake for a session not in
+        /// it is held by the supervisor until the session opens.
+        open_sessions: Mutex<HashSet<String>>,
+        /// Event ids of redeliveries whose completion event was published,
+        /// so a repeated redelivery cannot wake the session twice.
+        redelivered: Mutex<HashSet<String>>,
+        /// cwd and parent of each session this link announced, so a held
+        /// session can be announced again when a client attaches.
+        open_info: Mutex<HashMap<String, (String, Option<String>)>>,
+        /// Sessions with a held delivery; a client attaching to one of them
+        /// re-sends `session.open` so the supervisor redelivers.
+        held_sessions: Mutex<HashSet<String>>,
+        /// Whether a completion would reach a client or live agent now.
+        receiver_check: Mutex<Option<ReceiverCheck>>,
     }
 
     impl Inner {
@@ -408,6 +432,11 @@ mod link {
                 manager,
                 foreground: Mutex::new(HashMap::new()),
                 stop_handler: Mutex::new(None),
+                open_sessions: Mutex::new(info.sessions.iter().cloned().collect()),
+                redelivered: Mutex::new(HashSet::new()),
+                open_info: Mutex::new(HashMap::new()),
+                held_sessions: Mutex::new(HashSet::new()),
+                receiver_check: Mutex::new(None),
             });
             tokio::spawn(writer_task(Arc::clone(&inner), write_half, rx));
             tokio::spawn(reader_task(Arc::clone(&inner), read_half));
@@ -533,6 +562,19 @@ mod link {
         }
 
         pub fn session_opened(&self, session_id: &str, cwd: &str, parent: Option<&str>) {
+            self.inner
+                .open_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(session_id.to_string());
+            self.inner
+                .open_info
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    session_id.to_string(),
+                    (cwd.to_string(), parent.map(str::to_string)),
+                );
             let body = RequestBody::SessionOpen(SessionOpenReq {
                 session_id: session_id.to_string(),
                 cwd: cwd.to_string(),
@@ -548,6 +590,54 @@ mod link {
             let _ = self.inner.send(&body, Waiter::Log("session.update"));
         }
 
+        /// Installs the check that tells whether a completion would reach a
+        /// client or live agent now (see [`ReceiverCheck`]).
+        pub fn set_receiver_check(&self, check: ReceiverCheck) {
+            *self
+                .inner
+                .receiver_check
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(check);
+        }
+
+        /// A client attached to `session_id`. If a delivery for it is held,
+        /// announce the session again: the supervisor answers by redelivering.
+        pub fn client_attached(&self, session_id: &str) {
+            let held = self
+                .inner
+                .held_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(session_id);
+            if !held {
+                return;
+            }
+            let open = self
+                .inner
+                .open_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(session_id);
+            if !open {
+                // session_opened will announce it (and trigger redelivery).
+                return;
+            }
+            let (cwd, parent) = self
+                .inner
+                .open_info
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session_id)
+                .cloned()
+                .unwrap_or_default();
+            let body = RequestBody::SessionOpen(SessionOpenReq {
+                session_id: session_id.to_string(),
+                cwd,
+                parent_session_id: parent,
+            });
+            let _ = self.inner.send(&body, Waiter::Log("session.open"));
+        }
+
         /// Installs the handler that answers the supervisor's `session.stop`.
         pub fn set_stop_session_handler(&self, handler: StopSessionHandler) {
             *self
@@ -558,6 +648,21 @@ mod link {
         }
 
         pub fn session_closed(&self, session_id: &str, reason: SessionCloseReason) {
+            self.inner
+                .open_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(session_id);
+            self.inner
+                .open_info
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(session_id);
+            self.inner
+                .held_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(session_id);
             let body = RequestBody::SessionClose(SessionCloseReq {
                 session_id: session_id.to_string(),
                 reason,
@@ -893,15 +998,133 @@ mod link {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&task_id);
-        if let Some(waiter) = waiter {
-            match waiter.send(deliver) {
+        let deliver = match waiter {
+            Some(waiter) => match waiter.send(deliver) {
                 Ok(()) => return Ok(DeliverResult::Accepted),
                 // The foreground command went away without releasing its
                 // watch; fall back to the status file below.
-                Err(_) => {}
+                Err(deliver) => deliver,
+            },
+            None => deliver,
+        };
+        let notify = deliver
+            .payload
+            .get("notify")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let open = inner
+            .open_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&deliver.session_id);
+        // Open is not enough: after a reload the server restores a session
+        // before any client is back, and an external-mode wake sent then
+        // reaches nobody. Ask the server whether someone would get it.
+        // Mark the session held before asking, so a client that attaches
+        // while we decide finds the mark and triggers the redelivery.
+        let holdable = deliver.wake || notify;
+        // Only the call that set the mark may clear it: another held
+        // delivery for this session may rely on it.
+        let marked = holdable
+            && inner
+                .held_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(deliver.session_id.clone());
+        let open = open && (!holdable || has_receiver(inner, &deliver).await);
+        let result = if deliver.redelivery == Some(true) {
+            redeliver(inner, &deliver.event_id, open, &task_id, &outcome).await
+        } else if (deliver.wake || notify) && !open {
+            // Finalize now so `bg` shows the result, but keep the wake with
+            // the supervisor until the session can receive it.
+            match inner
+                .manager
+                .finalize_supervised_task_quiet(&task_id, &outcome)
+                .await
+            {
+                SupervisedFinalize::Finalized(_) => DeliverResult::Held,
+                // Finalized quietly before (a reload between the finalize
+                // and our reply): the completion was never published, so
+                // keep holding it rather than letting the supervisor drop it.
+                SupervisedFinalize::AlreadyTerminal(_) => DeliverResult::Held,
+                SupervisedFinalize::Missing => DeliverResult::SessionGone,
             }
+        } else {
+            apply_task_done(inner.manager, &task_id, &outcome).await
+        };
+        if marked && result != DeliverResult::Held {
+            inner
+                .held_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&deliver.session_id);
         }
-        Ok(apply_task_done(inner.manager, &task_id, &outcome).await)
+        Ok(result)
+    }
+
+    async fn has_receiver(inner: &Inner, deliver: &DeliverReq) -> bool {
+        let check = inner
+            .receiver_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match check {
+            Some(check) => check(deliver.session_id.clone(), deliver.wake).await,
+            None => true,
+        }
+    }
+
+    /// A held delivery sent again (`redelivery: true`): publish the
+    /// completion event once the session is open, hold it again otherwise.
+    async fn redeliver(
+        inner: &Inner,
+        event_id: &str,
+        open: bool,
+        task_id: &str,
+        outcome: &SupervisedTaskOutcome,
+    ) -> DeliverResult {
+        if !open {
+            return match inner
+                .manager
+                .finalize_supervised_task_quiet(task_id, outcome)
+                .await
+            {
+                SupervisedFinalize::Missing => DeliverResult::SessionGone,
+                _ => DeliverResult::Held,
+            };
+        }
+        // Claim the event id first so concurrent copies cannot both publish.
+        if !inner
+            .redelivered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(event_id.to_string())
+        {
+            return DeliverResult::Duplicate;
+        }
+        let published = match inner
+            .manager
+            .finalize_supervised_task(task_id, outcome)
+            .await
+        {
+            SupervisedFinalize::Finalized(_) => true,
+            SupervisedFinalize::AlreadyTerminal(_) => {
+                inner
+                    .manager
+                    .publish_supervised_completion(task_id, outcome)
+                    .await
+            }
+            SupervisedFinalize::Missing => false,
+        };
+        if !published {
+            inner
+                .redelivered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(event_id);
+            return DeliverResult::SessionGone;
+        }
+        DeliverResult::Accepted
     }
 }
 
@@ -1014,6 +1237,28 @@ pub fn session_update_req(
         spawn_mode: owned(spawn_mode),
         label: owned(label),
     }
+}
+
+/// Installs the server's receiver check on the process-wide link.
+/// No-op when unsupervised.
+pub fn set_receiver_check(check: ReceiverCheck) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.set_receiver_check(check);
+    }
+    #[cfg(not(unix))]
+    let _ = check;
+}
+
+/// A client attached to a session (see [`SupervisorLink::client_attached`]).
+/// No-op when unsupervised.
+pub fn client_attached(session_id: &str) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.client_attached(session_id);
+    }
+    #[cfg(not(unix))]
+    let _ = session_id;
 }
 
 /// Installs the server's `session.stop` handler on the process-wide link.

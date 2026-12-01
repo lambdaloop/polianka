@@ -52,6 +52,15 @@ version bump. Removing or retyping a field needs `v` 2.
 
 Background tasks: jcode Rust stays the single writer of task status files; Elixir owns the task process, the output trailer and the delivery queue (outbox).
 
+`deliver` results `accepted`, `duplicate` and `session_gone` ack the event. `held` means the session is not open in
+jcode Rust (for example right after a reload, before a client resumes it): Rust finalized the task status file but
+did not publish the completion. Elixir keeps the event queued and marked held, does not resend it on its own, and
+sends it again with `redelivery: true` when Rust sends `session.open` for that session (after the reply) and after
+every accepted `hello` that lists the session as open. A `redelivery` deliver publishes the completion if the
+session is open (`accepted`) and is answered `held` again otherwise. Held events of a closed session (also through
+the close cascade) and holds older than `JCODE_SUPERVISOR_HOLD_MS` (default 24 h) are dropped. `held_events` in
+the `hello` reply counts every queued event, held or not.
+
 `hello` has two variants (`role` = `rust` on channel A, `jcode` on channel B).
 `x-messages` in the schema maps every type to its body definitions.
 

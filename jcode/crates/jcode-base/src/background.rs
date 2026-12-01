@@ -297,6 +297,52 @@ impl BackgroundTaskManager {
         task_id: &str,
         outcome: &SupervisedTaskOutcome,
     ) -> SupervisedFinalize {
+        self.finalize_supervised_task_with(task_id, outcome, true)
+            .await
+    }
+
+    /// Like [`Self::finalize_supervised_task`] but never publishes the
+    /// completion event: the status file is final at once, and the wake is
+    /// published later by [`Self::publish_supervised_completion`] (a held
+    /// supervisor delivery for a session that is not open).
+    pub async fn finalize_supervised_task_quiet(
+        &self,
+        task_id: &str,
+        outcome: &SupervisedTaskOutcome,
+    ) -> SupervisedFinalize {
+        self.finalize_supervised_task_with(task_id, outcome, false)
+            .await
+    }
+
+    /// Publishes the completion event of a terminal supervised task, built
+    /// from its status file (notification and wake as on finalize). Returns
+    /// false when the status file is missing or still running.
+    pub async fn publish_supervised_completion(
+        &self,
+        task_id: &str,
+        outcome: &SupervisedTaskOutcome,
+    ) -> bool {
+        let status_path = self.status_path_for(task_id);
+        let Some(status) = self.read_status_file(&status_path).await else {
+            return false;
+        };
+        if status.status == BackgroundTaskStatus::Running {
+            return false;
+        }
+        let output_path = self.output_path_for(task_id);
+        let output = fs::read_to_string(&output_path).await.unwrap_or_default();
+        Bus::global().publish(BusEvent::BackgroundTaskCompleted(
+            supervised_completion_event(&status, outcome, output, output_path),
+        ));
+        true
+    }
+
+    async fn finalize_supervised_task_with(
+        &self,
+        task_id: &str,
+        outcome: &SupervisedTaskOutcome,
+        publish: bool,
+    ) -> SupervisedFinalize {
         let _status_guard = self.progress_updates.lock().await;
         let status_path = self.status_path_for(task_id);
         if !fs::try_exists(&status_path).await.unwrap_or(false) {
@@ -356,35 +402,11 @@ impl BackgroundTaskManager {
         self.write_status_file(&status_path, &status).await;
         self.settled.lock().await.insert(status_path);
 
-        let cancelled = outcome.state == SupervisedTaskState::Cancelled;
-        let output_preview = if cancelled {
-            "Cancelled by user".to_string()
-        } else {
-            let source = if output.is_empty() {
-                outcome.tail.clone().unwrap_or_default()
-            } else {
-                output
-            };
-            if source.len() > 500 {
-                format!("{}...", crate::util::truncate_str(&source, 500))
-            } else {
-                source
-            }
-        };
-        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-            task_id: status.task_id.clone(),
-            tool_name: status.tool_name.clone(),
-            display_name: status.display_name.clone(),
-            session_id: status.session_id.clone(),
-            status: final_status,
-            exit_code,
-            output_preview,
-            output_file: output_path,
-            duration_secs: duration_secs.unwrap_or_default(),
-            notify: status.notify,
-            // A user cancel reports itself but never wakes the agent.
-            wake: status.wake && !cancelled,
-        }));
+        if publish {
+            Bus::global().publish(BusEvent::BackgroundTaskCompleted(
+                supervised_completion_event(&status, outcome, output, output_path),
+            ));
+        }
 
         SupervisedFinalize::Finalized(status)
     }
@@ -1812,6 +1834,45 @@ impl BackgroundTaskManager {
 
         matches.sort_by(|a, b| a.task_id.cmp(&b.task_id));
         matches
+    }
+}
+
+/// The `BackgroundTaskCompleted` event of a terminal supervised task, from
+/// its status file and the delivered outcome.
+fn supervised_completion_event(
+    status: &TaskStatusFile,
+    outcome: &SupervisedTaskOutcome,
+    output: String,
+    output_file: PathBuf,
+) -> BackgroundTaskCompleted {
+    let cancelled = outcome.state == SupervisedTaskState::Cancelled;
+    let output_preview = if cancelled {
+        "Cancelled by user".to_string()
+    } else {
+        let source = if output.is_empty() {
+            outcome.tail.clone().unwrap_or_default()
+        } else {
+            output
+        };
+        if source.len() > 500 {
+            format!("{}...", crate::util::truncate_str(&source, 500))
+        } else {
+            source
+        }
+    };
+    BackgroundTaskCompleted {
+        task_id: status.task_id.clone(),
+        tool_name: status.tool_name.clone(),
+        display_name: status.display_name.clone(),
+        session_id: status.session_id.clone(),
+        status: status.status.clone(),
+        exit_code: status.exit_code,
+        output_preview,
+        output_file,
+        duration_secs: status.duration_secs.unwrap_or_default(),
+        notify: status.notify,
+        // A user cancel reports itself but never wakes the agent.
+        wake: status.wake && !cancelled,
     }
 }
 
