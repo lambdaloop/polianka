@@ -13,3 +13,7 @@ priv/bin/
 /_build
 /dev/
 erl_crash.dump
+# jcode (imported as jcode/): build output and local hub state, as in its own repo
+/jcode/target/
+/jcode/target-*/
+/jcode/dev/

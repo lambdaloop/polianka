@@ -7,6 +7,7 @@
 # files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
 # A failing lint stops the tests at once. Output order: the lint output and its "== lint: N s" line come after
 # the tests, because lint runs in the background and its log is printed when it has finished.
+# A diff that touches jcode/ also runs cargo check on the jcode workspace (last stage).
 # Each stage prints its wall time. POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
 set -eu
 # Check the tree this is started from: a land runs the main checkout's copy of this script with the tree as cwd.
@@ -104,3 +105,17 @@ echo "== lint: $(( lend - lint_start )) s, exit $lrc"
 
 [ "$lrc" = 0 ] || exit "$lrc"
 [ "$trc" = 0 ] || exit "$trc"
+
+# jcode/ is the Rust workspace: when the diff touches it, cargo checks the jcode package and its tests. The target dir is
+# shared between lands on node-local disk when there is one (cargo locks it, so lands queue), else jcode/target.
+if git diff --name-only main...HEAD -- jcode | grep -q .; then
+  echo "== jcode"
+  s=$(date +%s)
+  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+  if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -d "/nvme1/$(id -un)" ] && [ -w "/nvme1/$(id -un)" ]; then
+    export CARGO_TARGET_DIR="/nvme1/$(id -un)/polianka-build/jcode-landcheck-target"
+  fi
+  if (cd jcode && cargo check --offline --quiet -p jcode --all-targets) >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
+  echo "== jcode: $(( $(date +%s) - s )) s, exit $jrc"
+  if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; exit "$jrc"; fi
+fi

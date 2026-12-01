@@ -11,11 +11,13 @@ if [ "${2:-}" = "--current" ]; then cat "$B/current-version"; exit 0; fi
 SHA="$(git rev-parse --verify --quiet "${2:?sha}^{commit}")" || { echo "unknown sha: $2" >&2; exit 1; }
 git merge-base --is-ancestor "$SHA" HEAD || { echo "$SHA is not in the checked-out branch (land it first)" >&2; exit 1; }
 H="$(git rev-parse --short=9 HEAD)"
+# <repo> is the jcode workspace, polianka-elixir/jcode (it may be a subdirectory of the git repo: status, history and the version
+# count look only at that directory, so Elixir edits never block a jcode deploy; HEAD is still the repo's).
 # Refuses (exit 5, nothing built or installed) when the checkout has changed tracked files or untracked source files: the build
 # is named by HEAD, so it must be exactly what HEAD says. Checked before the build and again before install: a change made during
 # the build would otherwise ship under HEAD's name. --no-optional-locks: the check never writes the index.
 jcode_dirty() {
-  { git --no-optional-locks status --porcelain=v1 --untracked-files=no | cut -c4- | sed 's/^/  changed: /'
+  { git --no-optional-locks status --porcelain=v1 --untracked-files=no -- . | cut -c4- | sed 's/^/  changed: /'
     git --no-optional-locks ls-files -o --exclude-standard -- crates src vendor Cargo.toml Cargo.lock build.rs | sed 's/^/  untracked: /'
   } || true
 }
@@ -47,13 +49,13 @@ if [ ! -x "$B/versions/$H/jcode" ]; then
   mkdir -p "$B/versions/$H"
   # Same version math as crates/jcode-build-meta/build.rs: base semver from Cargo.toml + commits since tag v<base>.
   BASE="$(awk '/^\[/{p=($0=="[package]")} p && /^version[ ]*=/{gsub(/[" ]/,"",$0); sub(/^version=/,"",$0); print; exit}' Cargo.toml 2>/dev/null || true)"; [ -n "$BASE" ] || BASE=0.0.0
-  OFFSET="$(git rev-list --count "v$BASE..HEAD" 2>/dev/null || echo 0)"
+  OFFSET="$(git rev-list --count "v$BASE..HEAD" -- . 2>/dev/null || echo 0)"
   SEMVER="${BASE%.*}.$(( ${BASE##*.} + OFFSET ))"
   {
     printf 'version=v%s-dev (%s)\nsemver=%s\ngit_hash=%s\n' "$SEMVER" "$H" "$SEMVER" "$H"
     printf 'git_date=%s\ngit_tag=%s\n' "$(git log -1 --format=%ci)" "$(git describe --tags --always 2>/dev/null || true)"
   } > "$B/versions/$H/jcode.identity.new"
-  git log -700 '--format=%h|%ct|%D|%s' > "$B/versions/$H/jcode.changelog.new"
+  git log -700 '--format=%h|%ct|%D|%s' -- . > "$B/versions/$H/jcode.changelog.new"
   install -m 755 "$BUILT" "$B/versions/$H/jcode.new"
   mv -T "$B/versions/$H/jcode.identity.new" "$B/versions/$H/jcode.identity"
   mv -T "$B/versions/$H/jcode.changelog.new" "$B/versions/$H/jcode.changelog"
