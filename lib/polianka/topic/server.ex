@@ -12,7 +12,7 @@ defmodule Polianka.Topic.Server do
 
   alias Polianka.Commands.Parity
   alias Polianka.Topic
-  alias Polianka.Topic.{CommandLog, Effects, Ingest, NativeAnswer, Restore, Tables, Write}
+  alias Polianka.Topic.{CommandLog, Effects, Ingest, NativeAnswer, Restore, Tables, Tools, Write}
 
   # vsn 5: struct (vsn 4 was a plain map with the same keys, plus audit_next/audit_tasks once an audit ran)
   # vsn 6: `appends` (hub appends whose store call runs in a task, see Write.append/3)
@@ -96,7 +96,7 @@ defmodule Polianka.Topic.Server do
 
     try do
       {:ok,
-       %{st | tools: Polianka.Topic.Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
+       %{st | tools: Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
     catch
       {:store_unavailable, _} = e ->
         Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -113,7 +113,7 @@ defmodule Polianka.Topic.Server do
   # a struct of an older vsn lacks the newer keys: rebuild it so they take their defaults
   defp migrate(%State{} = st) do
     st = State |> struct(Map.from_struct(st))
-    %{st | vsn: @vsn, tools: st.tools || Polianka.Topic.Tools.new()}
+    %{st | vsn: @vsn, tools: st.tools || Tools.new()}
   end
 
   defp migrate(st) do
@@ -149,7 +149,7 @@ defmodule Polianka.Topic.Server do
 
   @impl true
   def handle_call({:tool, frame, sent_ms}, from, st),
-    do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
+    do: Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, from, st), do: Write.append(st, events, from)
   def handle_call({:import, events}, _from, st), do: Write.import(st, events)
@@ -295,10 +295,10 @@ defmodule Polianka.Topic.Server do
   def handle_info({:appended, _, _}, st), do: {:noreply, st}
 
   def handle_info({:io_done, ref, key, result}, st),
-    do: Polianka.Topic.Tools.io_done(ref, key, result, st.tools, st, tool_hooks()) |> tools_result()
+    do: Tools.io_done(ref, key, result, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_info({:io_timeout, ref, key}, st),
-    do: Polianka.Topic.Tools.io_timeout(ref, key, st.tools, st, tool_hooks()) |> tools_result()
+    do: Tools.io_timeout(ref, key, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_info(:resubscribe, st),
     do:
