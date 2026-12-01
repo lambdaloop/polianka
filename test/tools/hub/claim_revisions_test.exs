@@ -156,4 +156,70 @@ defmodule Polianka.Tools.Hub.ClaimRevisionsTest do
     assert listing["text"] =~ "gap 0.11"
     refute listing["text"] =~ "gap 0.10"
   end
+
+  # The reply to a queued call names the request ULID in upper case ("queued as 01M8..."), and agents
+  # copy that id into revises. The stored result id is "r_" plus the same ULID in lower case. Core must
+  # map the queued form to the stored claim, or the revision is refused after the agent was told "queued".
+  defp queued_id(text) do
+    [_, id] = Regex.run(~r/queued as (\S+)/, text)
+    id
+  end
+
+  for {label, form} <- [{"queued (upper-case ULID)", :upper}, {"stored r_ id", :stored}, {"mixed case", :mixed}] do
+    @form form
+    test "a revision naming the claim by its #{label} reaches the claim", %{tmp_dir: dir} do
+      {_store, _h} = start(dir)
+      png = Path.join(dir, "fig.png")
+      File.write!(png, <<137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0>>)
+
+      {text0, rep0} =
+        edge(dir, "hub_claim", %{
+          "text" => "gap 0.10",
+          "media" => [%{"path" => png, "caption" => "gap"}],
+          "label" => "observed"
+        })
+
+      assert %{"ok" => true} = rep0, inspect(rep0)
+      [r1] = results_created()
+      queued = queued_id(text0)
+      assert r1["id"] == "r_" <> String.downcase(queued)
+
+      given =
+        case @form do
+          :upper -> queued
+          :stored -> r1["id"]
+          :mixed -> String.slice(queued, 0, 5) <> String.downcase(String.slice(queued, 5, 21))
+        end
+
+      {_, rep} =
+        edge(dir, "hub_claim", %{
+          "text" => "gap 0.11",
+          "revises" => given,
+          "change" => "revised",
+          "reason" => "text only"
+        })
+
+      assert %{"ok" => true} = rep, inspect(rep)
+      assert [_, r2] = results_created()
+      assert r2["claim"] == "gap 0.11"
+      assert r2["claim_id"] == r1["id"]
+      assert r2["supersedes"] == r1["id"]
+      assert r2["version_kind"] == "revised"
+    end
+  end
+
+  test "a revision naming no known claim is refused by core", %{tmp_dir: dir} do
+    {_store, _h} = start(dir)
+    png = Path.join(dir, "fig.png")
+    File.write!(png, <<137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0>>)
+
+    {_, _} = edge(dir, "hub_claim", %{"text" => "gap 0.10", "media" => [%{"path" => png, "caption" => "gap"}], "label" => "observed"})
+
+    {_, rep} =
+      edge(dir, "hub_claim", %{"text" => "gap 0.11", "revises" => "01M8ZZZZZZZZZZZZZZZZZZZZZZ", "change" => "revised", "reason" => "no such claim"})
+
+    assert %{"ok" => false} = rep, inspect(rep)
+    assert rep["text"] =~ "unknown claim", inspect(rep)
+    assert length(results_created()) == 1
+  end
 end
