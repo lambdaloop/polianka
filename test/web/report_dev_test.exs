@@ -27,7 +27,8 @@ defmodule PoliankaWeb.ReportDevTest do
 
   test "commits come from this repo's git log" do
     {head, 0} = System.cmd("git", ["rev-parse", "HEAD"])
-    {base, 0} = System.cmd("git", ["rev-parse", "HEAD~2"])
+    # one commit only: a large commit in range (the jcode snapshot numstat takes ~45 s) exceeds Git's 4 s timeout
+    {base, 0} = System.cmd("git", ["rev-parse", "HEAD~1"])
     repo = File.cwd!() |> String.split("/dev/worktrees/") |> hd()
 
     w = %{
