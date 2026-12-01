@@ -21,14 +21,20 @@ defmodule JcodeSupervisor.Parent do
   Options (`start/1`, `start_link/1`): `:binary` and `:args` (required), `:root` (runtime root, default
   `JcodeSupervisor.Paths.runtime_root/0`), `:heartbeat_ms`, `:hello_timeout_ms`, `:grace_ms`, `:missed_pings`,
   `:halt` (a 1-arity function, default `System.halt/1`), `:notify` (a pid that gets `{:jcode_supervisor, event}`
-  messages), `:env` (extra environment for Rust).
+  messages), `:env` (extra environment for Rust), `:outbox` (queue file, default `Outbox.default_path/0`).
+
+  Tasks (`task.start`, `task.cancel`, `task.list`) live in `JcodeSupervisor.Tasks` and survive reloads. A finished
+  task becomes a `deliver` event: appended to the outbox, sent when Rust is connected and sent again (all unacked
+  events, oldest first) after every accepted `hello`. A `deliver` result (`accepted`, `duplicate`, `session_gone`)
+  acks the event. When Rust is gone for good every task group is stopped (TERM, KILL after 2 s) before the halt;
+  their `cancelled` events stay in the outbox for the next jcode Rust.
   """
 
   use GenServer
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.{Config, Listener, Paths, RustPort}
+  alias JcodeSupervisor.{Config, Listener, Outbox, Paths, RustPort, Tasks}
 
   defstruct [
     :binary,
@@ -50,7 +56,10 @@ defmodule JcodeSupervisor.Parent do
     :pending_ping,
     :halt,
     :notify,
+    :tasks,
+    :outbox,
     generation: 0,
+    inflight: %{},
     missed: 0,
     next_id: 1,
     shutdown: false,
@@ -88,6 +97,8 @@ defmodule JcodeSupervisor.Parent do
         listen: listen,
         listener: Listener.start_link(listen),
         halt: Keyword.get(opts, :halt, &System.halt/1),
+        tasks: start_tasks(),
+        outbox: Outbox.load(Keyword.get_lazy(opts, :outbox, &Outbox.default_path/0)),
         notify: Keyword.get(opts, :notify),
         env: Keyword.get(opts, :env, []),
         config: config
@@ -98,6 +109,11 @@ defmodule JcodeSupervisor.Parent do
     else
       {:error, reason} -> {:stop, {:setup_failed, reason}}
     end
+  end
+
+  defp start_tasks do
+    {:ok, pid} = Tasks.start_link(owner: self())
+    pid
   end
 
   defp listen_or_cleanup(socket_path, dir) do
@@ -172,11 +188,26 @@ defmodule JcodeSupervisor.Parent do
   def handle_info({:EXIT, pid, reason}, %{listener: pid} = state) when reason != :normal,
     do: stop(kill(state, :listener_died), 1, {:listener_died, reason})
 
+  def handle_info({:tasks, {:done, event}}, state) do
+    state = %{state | outbox: Outbox.push(state.outbox, event)}
+    {:noreply, if(state.conn, do: send_deliver(state, event), else: state)}
+  end
+
+  def handle_info({:tasks, {:reply, {socket, id}, result}}, state) do
+    case result do
+      {:ok, status} -> send_frame(socket, Frame.ok(id, status))
+      {:error, code, message} -> send_frame(socket, Frame.error(id, code, message))
+    end
+
+    {:noreply, state}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
     if state.port, do: kill(state, :terminate)
+    stop_tasks(state)
     RustPort.close(state.port)
     if state.dir, do: Paths.remove_server_dir(state.dir)
     :ok
@@ -237,9 +268,30 @@ defmodule JcodeSupervisor.Parent do
     Enum.each(Map.keys(state.buffers), &:gen_tcp.close/1)
     :gen_tcp.close(state.listen)
     Paths.remove_server_dir(state.dir)
+    state = stop_tasks(state)
     notify(state, {:stop, exit_code, reason})
     state.halt.(exit_code)
     {:stop, :normal, %{state | port: nil, dir: nil, sessions: %{}, buffers: %{}}}
+  end
+
+  # Ends every task and keeps their task_done events (and any not handled yet) in the outbox for the next jcode Rust.
+  defp stop_tasks(%{tasks: nil} = state), do: state
+
+  defp stop_tasks(%{tasks: pid} = state) do
+    {:ok, events} = Tasks.kill_all(pid)
+    GenServer.stop(pid)
+    outbox = Enum.reduce(drain_done() ++ events, state.outbox, &Outbox.push(&2, &1))
+    %{state | tasks: nil, outbox: outbox}
+  catch
+    :exit, _ -> %{state | tasks: nil}
+  end
+
+  defp drain_done do
+    receive do
+      {:tasks, {:done, event}} -> [event | drain_done()]
+    after
+      0 -> []
+    end
   end
 
   defp kill(%{port: nil} = state, _why), do: state
@@ -297,6 +349,10 @@ defmodule JcodeSupervisor.Parent do
   defp handle_frame(%{conn: socket, pending_ping: id} = state, socket, %Frame{kind: :res, id: id}),
     do: {:noreply, %{state | pending_ping: nil, missed: 0}}
 
+  defp handle_frame(%{conn: socket} = state, socket, %Frame{kind: kind, id: id} = f)
+       when kind in [:res, :error] and is_map_key(state.inflight, id),
+       do: {:noreply, delivered(state, id, f)}
+
   defp handle_frame(state, _socket, _frame), do: {:noreply, state}
 
   defp hello(state, socket, %Frame{id: id, body: body}) do
@@ -310,7 +366,7 @@ defmodule JcodeSupervisor.Parent do
           "server_id" => state.server_id,
           "generation" => state.generation,
           "granted" => [],
-          "held_events" => 0,
+          "held_events" => length(Outbox.events(state.outbox)),
           "heartbeat_ms" => state.config.heartbeat_ms
         }
 
@@ -339,7 +395,7 @@ defmodule JcodeSupervisor.Parent do
         }
 
         notify(state, {:hello, state.generation, body["start"]})
-        {:noreply, state}
+        {:noreply, Enum.reduce(Outbox.events(state.outbox), %{state | inflight: %{}}, &send_deliver(&2, &1))}
 
       {:error, message} ->
         Logger.warning("jcode-supervisor: hello refused: #{message}")
@@ -375,9 +431,14 @@ defmodule JcodeSupervisor.Parent do
   defp request(state, socket, %Frame{id: id, type: type, body: body}) do
     with :ok <- known(type),
          :ok <- valid(Schema.validate_body(type, :req, body)) do
-      {reply, state} = request_ok(state, type, body)
-      send_frame(socket, reply.(id))
-      {:noreply, state}
+      case request_ok(state, type, body, {socket, id}) do
+        {:noreply, state} ->
+          {:noreply, state}
+
+        {reply, state} ->
+          send_frame(socket, reply.(id))
+          {:noreply, state}
+      end
     else
       {:error, code, message} ->
         send_frame(socket, Frame.error(id, code, message))
@@ -389,7 +450,8 @@ defmodule JcodeSupervisor.Parent do
     end
   end
 
-  @requests ~w(session.open session.close server.shutdown reload.begin reload.cancel ping)
+  @requests ~w(session.open session.close server.shutdown reload.begin reload.cancel ping task.start task.cancel
+               task.list)
 
   defp known(type) when type in @requests, do: :ok
   defp known(type), do: {:error, :unknown_type, "unknown request type #{type}"}
@@ -431,6 +493,61 @@ defmodule JcodeSupervisor.Parent do
     do: {&Frame.error(&1, :not_found, "no reload with this token"), state}
 
   defp request_ok(state, "ping", _body), do: {&Frame.ok(&1, %{}), state}
+
+  defp request_ok(state, "task.start", body) do
+    case Tasks.start(state.tasks, body) do
+      {:ok, reply} -> {&Frame.ok(&1, reply), state}
+      {:error, code, message} -> {&Frame.error(&1, code, message), state}
+    end
+  end
+
+  defp request_ok(state, "task.list", body) do
+    {&Frame.ok(&1, %{"tasks" => Tasks.list(state.tasks, body)}), state}
+  end
+
+  defp request_ok(state, type, body, tag) when type == "task.cancel" do
+    case Tasks.cancel(state.tasks, body["task_id"], body["signal"] || "term", tag) do
+      :pending -> {:noreply, state}
+      {:ok, status} -> {&Frame.ok(&1, status), state}
+      {:error, code, message} -> {&Frame.error(&1, code, message), state}
+    end
+  end
+
+  defp request_ok(state, type, body, _tag), do: request_ok(state, type, body)
+
+  ## Delivery
+
+  defp send_deliver(state, event) do
+    id = "d-#{state.next_id}"
+    send_frame(state.conn, Frame.req(id, "deliver", event))
+    %{state | next_id: state.next_id + 1, inflight: Map.put(state.inflight, id, event["event_id"])}
+  end
+
+  defp delivered(state, id, frame) do
+    {event_id, inflight} = Map.pop(state.inflight, id)
+    state = %{state | inflight: inflight}
+
+    case frame do
+      %Frame{kind: :res, body: %{"result" => result}} when result in ["accepted", "duplicate", "session_gone"] ->
+        notify(state, {:delivered, event_id, result})
+        forget_task(state, event_id)
+        %{state | outbox: Outbox.ack(state.outbox, event_id)}
+
+      _ ->
+        Logger.warning("jcode-supervisor: deliver #{event_id} not acked: #{inspect(frame.body || frame.error)}")
+        state
+    end
+  end
+
+  defp forget_task(state, event_id) do
+    case Enum.find(Outbox.events(state.outbox), &(&1["event_id"] == event_id)) do
+      %{"kind" => "task_done", "payload" => %{"task_id" => task_id}} when state.tasks != nil ->
+        Tasks.forget(state.tasks, task_id)
+
+      _ ->
+        :ok
+    end
+  end
 
   defp valid(:ok), do: :ok
   defp valid({:error, errors}), do: {:error, "invalid body: #{inspect(errors)}"}

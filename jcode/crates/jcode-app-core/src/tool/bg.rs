@@ -13,6 +13,95 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+/// Maps the supervisor's `task.cancel` reply to the outcome to record: a task
+/// that had already finished keeps its real state and exit code.
+fn cancel_reply_outcome(
+    state: crate::server::supervisor_link::TaskState,
+    exit_code: Option<i64>,
+) -> (background::SupervisedTaskState, Option<i32>) {
+    use crate::server::supervisor_link::TaskState;
+    let exit_code = exit_code
+        .filter(|_| state != TaskState::Running)
+        .and_then(|code| i32::try_from(code).ok());
+    let state = match state {
+        TaskState::Completed => background::SupervisedTaskState::Completed,
+        TaskState::Failed => background::SupervisedTaskState::Failed,
+        TaskState::TimedOut => background::SupervisedTaskState::TimedOut,
+        TaskState::Running | TaskState::Cancelled => background::SupervisedTaskState::Cancelled,
+    };
+    (state, exit_code)
+}
+
+/// Cancels a task the supervisor runs. The supervisor signals the task's
+/// group (TERM, then KILL after its grace). This process writes the
+/// terminal status right away, so the later `task_done` is a duplicate.
+async fn cancel_supervised_task(
+    manager: &background::BackgroundTaskManager,
+    task_id: &str,
+    grace: Duration,
+) -> Result<ToolOutput> {
+    use crate::server::supervisor_link::{self, CancelSignal, LinkError};
+
+    let signal = grace.is_zero().then_some(CancelSignal::Kill);
+    // If the task already finished before the cancel arrived, record its real
+    // outcome instead of overwriting it as cancelled.
+    let (state, exit_code) = match supervisor_link::cancel_task(task_id, signal).await {
+        Ok(status) => cancel_reply_outcome(status.state, status.exit_code),
+        // The supervisor no longer knows the task, so nothing runs it.
+        Err(LinkError::Rejected { code, .. }) if code == "not_found" => {
+            (background::SupervisedTaskState::Cancelled, None)
+        }
+        Err(error) => {
+            return Err(anyhow::anyhow!(
+                "Could not cancel supervised task {task_id}: {error}"
+            ));
+        }
+    };
+    finish_supervised_cancel(manager, task_id, state, exit_code, grace).await
+}
+
+/// Records the outcome of a supervised cancel. The supervisor's `task_done`
+/// may finalize the status file first; that still counts as a cancel that
+/// worked. Only a missing status file is an error.
+async fn finish_supervised_cancel(
+    manager: &background::BackgroundTaskManager,
+    task_id: &str,
+    state: background::SupervisedTaskState,
+    exit_code: Option<i32>,
+    grace: Duration,
+) -> Result<ToolOutput> {
+    let outcome = background::SupervisedTaskOutcome {
+        state,
+        exit_code,
+        duration_ms: None,
+        tail: None,
+    };
+    match manager.finalize_supervised_task(task_id, &outcome).await {
+        background::SupervisedFinalize::Missing => Err(anyhow::anyhow!(
+            "Task {} not found or already completed.",
+            task_id
+        )),
+        _ if state != background::SupervisedTaskState::Cancelled => Ok(ToolOutput::new(format!(
+            "Task {} had already finished before the cancel.",
+            task_id
+        ))
+        .with_title(format!("bg cancel {}", task_id))
+        .with_metadata(json!({
+            "task_id": task_id,
+            "cancelled": false,
+            "supervised": true,
+        }))),
+        _ => Ok(ToolOutput::new(format!("Task {} cancelled.", task_id))
+            .with_title(format!("bg cancel {}", task_id))
+            .with_metadata(json!({
+                "task_id": task_id,
+                "cancelled": true,
+                "supervised": true,
+                "graceful_timeout_ms": grace.as_millis(),
+            }))),
+    }
+}
+
 fn default_watch_notify() -> bool {
     true
 }
@@ -677,6 +766,9 @@ impl Tool for BgTool {
                     .await?
                     .remove(0);
                 let grace = Duration::from_millis(params.graceful_timeout_ms.unwrap_or(400));
+                if manager.is_supervised_running(&task_id).await {
+                    return cancel_supervised_task(manager, &task_id, grace).await;
+                }
                 match manager.cancel_with_grace(&task_id, grace).await? {
                     true => Ok(ToolOutput::new(format!("Task {} cancelled.", task_id))
                         .with_title(format!("bg cancel {}", task_id))
@@ -923,6 +1015,101 @@ impl Tool for BgTool {
 mod tests {
     use super::*;
     use anyhow::{Result, anyhow};
+
+    #[test]
+    fn late_cancel_keeps_the_real_outcome_of_a_finished_task() {
+        use crate::server::supervisor_link::TaskState;
+        use background::SupervisedTaskState as S;
+        assert_eq!(
+            cancel_reply_outcome(TaskState::Completed, Some(0)),
+            (S::Completed, Some(0))
+        );
+        assert_eq!(
+            cancel_reply_outcome(TaskState::Failed, Some(3)),
+            (S::Failed, Some(3))
+        );
+        assert_eq!(
+            cancel_reply_outcome(TaskState::TimedOut, Some(124)),
+            (S::TimedOut, Some(124))
+        );
+        assert_eq!(
+            cancel_reply_outcome(TaskState::Cancelled, Some(143)),
+            (S::Cancelled, Some(143))
+        );
+        // A still-running reply carries no final exit code.
+        assert_eq!(
+            cancel_reply_outcome(TaskState::Running, Some(0)),
+            (S::Cancelled, None)
+        );
+    }
+
+    async fn running_supervised_task(manager: &background::BackgroundTaskManager) -> String {
+        let info = manager.reserve_task_info();
+        tokio::fs::write(&info.output_file, "hi\n").await.unwrap();
+        manager
+            .register_supervised_task(
+                &info,
+                "bash",
+                Some("sleep 60".to_string()),
+                "s-cancel",
+                std::process::id(),
+                &chrono::Utc::now().to_rfc3339(),
+                true,
+                true,
+                "srv-1",
+            )
+            .await;
+        info.task_id
+    }
+
+    #[tokio::test]
+    async fn supervised_cancel_succeeds_when_task_done_lands_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = background::BackgroundTaskManager::with_output_dir(dir.path().into());
+        manager.set_supervisor_id(Some("srv-1".to_string()));
+        let task_id = running_supervised_task(&manager).await;
+
+        // The supervisor's task_done finalizes the status file first.
+        let delivered = background::SupervisedTaskOutcome {
+            state: background::SupervisedTaskState::Cancelled,
+            exit_code: Some(143),
+            duration_ms: Some(10),
+            tail: None,
+        };
+        assert!(matches!(
+            manager.finalize_supervised_task(&task_id, &delivered).await,
+            background::SupervisedFinalize::Finalized(_)
+        ));
+
+        let output = finish_supervised_cancel(
+            &manager,
+            &task_id,
+            background::SupervisedTaskState::Cancelled,
+            Some(143),
+            Duration::from_millis(400),
+        )
+        .await
+        .expect("a cancel that the deliver already recorded still succeeds");
+        assert!(output.output.contains("cancelled"), "{}", output.output);
+        let status = manager.status(&task_id).await.expect("status");
+        assert_eq!(status.status, jcode_base::bus::BackgroundTaskStatus::Failed);
+        assert_eq!(status.error.as_deref(), Some("Cancelled by user"));
+    }
+
+    #[tokio::test]
+    async fn supervised_cancel_of_unknown_task_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = background::BackgroundTaskManager::with_output_dir(dir.path().into());
+        let result = finish_supervised_cancel(
+            &manager,
+            "no-such-task",
+            background::SupervisedTaskState::Cancelled,
+            None,
+            Duration::ZERO,
+        )
+        .await;
+        assert!(result.is_err());
+    }
 
     #[tokio::test]
     async fn multi_wait_metadata_tracks_only_blocking_lifetime() {

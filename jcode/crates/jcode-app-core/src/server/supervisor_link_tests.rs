@@ -449,3 +449,251 @@ async fn supervisor_link_notifications_and_shutdown() {
         "hook must not run after shutdown"
     );
 }
+
+// ---- step 6: supervised tasks ----
+
+use crate::background::BackgroundTaskManager;
+use crate::bus::BackgroundTaskStatus;
+use jcode_supervisor_protocol::{
+    DeliverKind, DeliverRes, TaskListRes, TaskStartRes as StartRes, TaskState as State,
+    TaskStatus as Status,
+};
+
+fn leaked_manager() -> &'static BackgroundTaskManager {
+    let dir = tempfile::tempdir().expect("tempdir").keep();
+    let manager: &'static BackgroundTaskManager =
+        Box::leak(Box::new(BackgroundTaskManager::with_output_dir(dir)));
+    manager.set_supervisor_id(Some("srv-1".to_string()));
+    manager
+}
+
+async fn connected_with(
+    fake: &FakeSupervisor,
+    manager: &'static BackgroundTaskManager,
+) -> (SupervisorLink, Peer) {
+    let config = fake.config(3, None);
+    let (link, peer) = tokio::join!(
+        SupervisorLink::connect_with_manager(&config, info(), no_hook(), WAIT, manager),
+        async {
+            let mut peer = fake.accept().await;
+            peer.answer_hello().await;
+            peer
+        }
+    );
+    (link.expect("connect"), peer)
+}
+
+fn task_done(event_id: &str, task_id: &str, state: &str, exit_code: i64) -> Frame {
+    let payload = serde_json::json!({
+        "task_id": task_id,
+        "state": state,
+        "exit_code": exit_code,
+        "duration_ms": 42,
+        "tail": "hello\n",
+    });
+    let body = RequestBody::Deliver(DeliverReq {
+        event_id: event_id.to_string(),
+        session_id: "s-a".to_string(),
+        kind: DeliverKind::TaskDone,
+        wake: true,
+        payload: payload.as_object().cloned().unwrap(),
+    });
+    Frame::request(format!("req-{event_id}"), &body).unwrap()
+}
+
+async fn deliver_result(peer: &mut Peer, frame: Frame) -> DeliverResult {
+    peer.send(&frame).await;
+    let response = peer.next_response().await;
+    assert!(response.ok, "deliver failed: {response:?}");
+    match response.typed_body("deliver").unwrap() {
+        Some(ResponseBody::Deliver(DeliverRes { result })) => result,
+        other => panic!("unexpected deliver response: {other:?}"),
+    }
+}
+
+async fn register_running(manager: &'static BackgroundTaskManager) -> String {
+    let info = manager.reserve_task_info();
+    tokio::fs::write(
+        &info.output_file,
+        "hello\n\n--- Command finished with exit code: 0 ---\n",
+    )
+    .await
+    .unwrap();
+    manager
+        .register_supervised_task(
+            &info,
+            "bash",
+            Some("echo hello".to_string()),
+            "s-a",
+            std::process::id(),
+            &chrono::Utc::now().to_rfc3339(),
+            true,
+            true,
+            "srv-1",
+        )
+        .await;
+    info.task_id
+}
+
+#[tokio::test]
+async fn supervisor_link_start_task_round_trip() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    assert_eq!(link.server_id(), "srv-1");
+
+    let req = TaskStartReq {
+        session_id: "s-a".to_string(),
+        task_id: "t-1".to_string(),
+        command: TaskCommand {
+            shell: "echo hi".to_string(),
+            cwd: "/tmp".to_string(),
+            env: None,
+        },
+        timeout_ms: Some(1_000),
+        notify: true,
+        wake: false,
+        progress: None,
+        files: TaskFiles {
+            status: "/tmp/t-1.status.json".to_string(),
+            output: "/tmp/t-1.output".to_string(),
+        },
+    };
+    let (result, ()) = tokio::join!(link.start_task(req), async {
+        let request = peer.next_request().await;
+        assert_eq!(request.message_type, "task.start");
+        match request.typed_body().unwrap() {
+            RequestBody::TaskStart(body) => {
+                assert_eq!(body.task_id, "t-1");
+                assert_eq!(body.command.shell, "echo hi");
+                assert_eq!(body.timeout_ms, Some(1_000));
+            }
+            other => panic!("unexpected body {other:?}"),
+        }
+        let res = ResponseBody::TaskStart(StartRes {
+            task_id: "t-1".to_string(),
+            os_pid: 4242,
+            started_at: "2026-12-01T00:00:00Z".to_string(),
+        });
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    let res = result.expect("start_task");
+    assert_eq!(res.os_pid, 4242);
+    assert_eq!(res.task_id, "t-1");
+}
+
+#[tokio::test]
+async fn supervisor_link_cancel_and_list_tasks() {
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_with(&fake, leaked_manager()).await;
+    let status = Status {
+        task_id: "t-2".to_string(),
+        session_id: Some("s-a".to_string()),
+        state: State::Cancelled,
+        exit_code: Some(143),
+        os_pid: Some(7),
+        started_at: "2026-12-01T00:00:00Z".to_string(),
+        finished_at: Some("2026-12-01T00:00:01Z".to_string()),
+        progress: None,
+    };
+    let (result, ()) = tokio::join!(link.cancel_task("t-2", Some(CancelSignal::Kill)), async {
+        let request = peer.next_request().await;
+        assert_eq!(request.message_type, "task.cancel");
+        let res = ResponseBody::TaskCancel(status.clone());
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    assert_eq!(result.expect("cancel").state, State::Cancelled);
+
+    let (result, ()) = tokio::join!(link.list_tasks(TaskListReq::default()), async {
+        let request = peer.next_request().await;
+        assert_eq!(request.message_type, "task.list");
+        let res = ResponseBody::TaskList(TaskListRes {
+            tasks: vec![status.clone()],
+        });
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    assert_eq!(result.expect("list").len(), 1);
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_finalizes_then_dedupes() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (_link, mut peer) = connected_with(&fake, manager).await;
+    let task_id = register_running(manager).await;
+
+    let result = deliver_result(&mut peer, task_done("ev-1", &task_id, "completed", 0)).await;
+    assert_eq!(result, DeliverResult::Accepted);
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+    assert_eq!(status.exit_code, Some(0));
+
+    // A redelivery (same task, new event id) finds a terminal status file.
+    let result = deliver_result(&mut peer, task_done("ev-2", &task_id, "completed", 0)).await;
+    assert_eq!(result, DeliverResult::Duplicate);
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_failed_exit_code() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (_link, mut peer) = connected_with(&fake, manager).await;
+    let task_id = register_running(manager).await;
+
+    let result = deliver_result(&mut peer, task_done("ev-3", &task_id, "failed", 3)).await;
+    assert_eq!(result, DeliverResult::Accepted);
+    let status = manager.status(&task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
+    assert_eq!(status.exit_code, Some(3));
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_without_status_file_is_session_gone() {
+    let fake = FakeSupervisor::new();
+    let (_link, mut peer) = connected_with(&fake, leaked_manager()).await;
+    let result = deliver_result(&mut peer, task_done("ev-4", "missing-task", "completed", 0)).await;
+    assert_eq!(result, DeliverResult::SessionGone);
+}
+
+#[tokio::test]
+async fn supervisor_link_deliver_feeds_foreground_watch() {
+    let fake = FakeSupervisor::new();
+    let manager = leaked_manager();
+    let (link, mut peer) = connected_with(&fake, manager).await;
+    let mut watch = link.watch_foreground("fg-1");
+
+    let result = deliver_result(&mut peer, task_done("ev-5", "fg-1", "completed", 0)).await;
+    assert_eq!(result, DeliverResult::Accepted);
+    let delivered = watch.recv_timeout(WAIT).await.expect("delivery");
+    assert_eq!(delivered.event_id, "ev-5");
+    // No status file was written for the foreground task.
+    assert!(manager.status("fg-1").await.is_none());
+}
+
+#[test]
+fn supervisor_link_task_start_omits_missing_timeout() {
+    let req = TaskStartReq {
+        session_id: "s-a".to_string(),
+        task_id: "t-3".to_string(),
+        command: TaskCommand {
+            shell: "true".to_string(),
+            cwd: "/".to_string(),
+            env: None,
+        },
+        timeout_ms: None,
+        notify: false,
+        wake: false,
+        progress: None,
+        files: TaskFiles {
+            status: "/tmp/t-3.status.json".to_string(),
+            output: "/tmp/t-3.output".to_string(),
+        },
+    };
+    let frame = Frame::request("r-1", &RequestBody::TaskStart(req)).unwrap();
+    let line = String::from_utf8(encode_line(&frame).unwrap()).unwrap();
+    assert!(!line.contains("timeout_ms"), "{line}");
+    assert!(!line.contains("progress"), "{line}");
+}

@@ -24,6 +24,7 @@ defmodule JcodeSupervisor.ParentTest do
           binary: fake(),
           args: ["--log", ctx.log | fake_args],
           root: ctx.root,
+          outbox: Path.join(ctx.root, "outbox.jsonl"),
           heartbeat_ms: 100,
           hello_timeout_ms: 2_000,
           grace_ms: 300,
@@ -231,5 +232,213 @@ defmodule JcodeSupervisor.ParentTest do
     :gen_tcp.close(s)
     Process.exit(pid, :kill)
     System.cmd("kill", ["-KILL", Integer.to_string(info.os_pid)])
+  end
+
+  ## Tasks and delivery
+
+  defp script(ctx, steps) do
+    path = Path.join(ctx.root, "script-#{System.unique_integer([:positive])}.json")
+    File.write!(path, JSON.encode!(steps))
+    ["--mode", "script", "--mode2", "script", "--script", path]
+  end
+
+  defp task_body(ctx, id, shell, extra \\ %{}) do
+    Map.merge(
+      %{
+        "session_id" => "ses_a",
+        "task_id" => id,
+        "command" => %{"shell" => shell, "cwd" => ctx.root, "env" => %{}},
+        "notify" => true,
+        "wake" => true,
+        "files" => %{"status" => Path.join(ctx.root, "#{id}.json"), "output" => Path.join(ctx.root, "#{id}.out")}
+      },
+      extra
+    )
+  end
+
+  defp responses(log, type), do: for(%{"event" => "res", "type" => ^type, "frame" => f} <- read_log(log), do: f)
+
+  defp delivers(log) do
+    for %{"event" => "deliver", "frame" => f} = e <- read_log(log) do
+      assert {:ok, frame} = JcodeProtocol.Frame.from_map(f)
+      assert :ok = JcodeProtocol.Schema.validate_message(frame)
+      Map.put(f, "gen", e["gen"])
+    end
+  end
+
+  defp assert_valid_res(frame, type) do
+    if frame["ok"] do
+      assert :ok = JcodeProtocol.Schema.validate_body(type, :res, frame["body"])
+    else
+      assert :ok = JcodeProtocol.Schema.validate(%{"$ref" => "#/$defs/ErrorCode"}, frame["error"]["code"])
+    end
+
+    frame
+  end
+
+  defp group_alive?(pgid),
+    do: match?({_, 0}, System.cmd("kill", ["-0", "--", "-#{pgid}"], stderr_to_stdout: true))
+
+  test "task.start, duplicate, timeout, cancel and list over the socket, deliver acks", ctx do
+    t1 = task_body(ctx, "t1", "echo hello")
+    t2 = task_body(ctx, "t2", "sleep 30", %{"timeout_ms" => 200})
+    t3 = task_body(ctx, "t3", "sleep 30")
+
+    args =
+      script(ctx, %{
+        "1" => [
+          ["call", "task.start", t1],
+          ["wait_deliver", 1],
+          ["call", "task.start", t1],
+          ["call", "task.start", Map.put(t1, "wake", false)],
+          ["call", "task.start", t2],
+          ["wait_deliver", 1],
+          ["call", "task.start", t3],
+          ["call", "task.list", %{"state" => "running"}],
+          ["call", "task.cancel", %{"task_id" => "t3"}],
+          ["wait_deliver", 1],
+          ["call", "task.cancel", %{"task_id" => "nope"}],
+          ["call", "task.list", %{}],
+          ["call", "task.list", %{"session_id" => "ses_other"}],
+          ["call", "server.shutdown", %{"reason" => "user_quit"}],
+          ["exit", 0]
+        ]
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-t1", "accepted"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-t2", "accepted"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-t3", "accepted"}}, 3_000
+    assert_stopped(server, 0)
+
+    [s1, s1_again, dup, s2, s3] = Enum.map(responses(ctx.log, "task.start"), &assert_valid_res(&1, "task.start"))
+    assert s1["ok"] and s1_again["body"] == s1["body"] and s1["body"]["task_id"] == "t1"
+    assert %{"ok" => false, "error" => %{"code" => "duplicate"}} = dup
+    assert s2["ok"] and s3["ok"]
+
+    [running, all, other] = Enum.map(responses(ctx.log, "task.list"), &assert_valid_res(&1, "task.list"))
+    assert [%{"task_id" => "t3", "state" => "running"}] = running["body"]["tasks"]
+
+    assert Enum.map(all["body"]["tasks"], &{&1["task_id"], &1["state"]}) ==
+             [{"t1", "completed"}, {"t2", "timed_out"}, {"t3", "cancelled"}]
+
+    assert other["body"]["tasks"] == []
+
+    [cancel, missing] = Enum.map(responses(ctx.log, "task.cancel"), &assert_valid_res(&1, "task.cancel"))
+    assert %{"task_id" => "t3", "state" => "cancelled", "finished_at" => _} = cancel["body"]
+    assert %{"ok" => false, "error" => %{"code" => "not_found"}} = missing
+
+    [d1, d2, d3] = delivers(ctx.log)
+    assert d1["body"]["event_id"] == "task_done-t1" and d1["body"]["wake"] == true
+
+    assert d1["body"]["payload"] == %{
+             "task_id" => "t1",
+             "state" => "completed",
+             "exit_code" => 0,
+             "duration_ms" => d1["body"]["payload"]["duration_ms"],
+             "notify" => true,
+             "tail" => "hello"
+           }
+
+    assert %{"state" => "timed_out", "exit_code" => 124} = d2["body"]["payload"]
+    assert %{"state" => "cancelled"} = d3["body"]["payload"]
+    assert File.read!(Path.join(ctx.root, "outbox.jsonl")) == ""
+  end
+
+  test "outbox survives a restart, replays unacked events in order after hello, keeps unacked", ctx do
+    outbox = Path.join(ctx.root, "outbox.jsonl")
+
+    events =
+      for n <- 1..3 do
+        %{"event_id" => "ev#{n}", "session_id" => "ses_a", "kind" => "task_done", "wake" => false, "payload" => %{}}
+      end
+
+    Enum.reduce(events, JcodeSupervisor.Outbox.load(outbox), &JcodeSupervisor.Outbox.push(&2, &1))
+
+    # First run answers ev1 with accepted, ev2 with an error, ev3 with session_gone.
+    args =
+      script(ctx, %{
+        "1" => [
+          ["wait_deliver", 1],
+          ["deliver_result", "error"],
+          ["wait_deliver", 1],
+          ["deliver_result", "session_gone"],
+          ["wait_deliver", 1],
+          ["call", "server.shutdown", %{"reason" => "user_quit"}],
+          ["exit", 0]
+        ]
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:delivered, "ev1", "accepted"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "ev3", "session_gone"}}, 3_000
+    assert_stopped(server, 0)
+    [hello] = responses(ctx.log, "hello")
+    assert hello["body"]["held_events"] == 3
+    assert Enum.map(delivers(ctx.log), & &1["body"]["event_id"]) == ~w(ev1 ev2 ev3)
+    assert Enum.map(JcodeSupervisor.Outbox.load(outbox).events, & &1["event_id"]) == ["ev2"]
+
+    # A new supervisor replays what is left.
+    File.rm!(ctx.log)
+
+    args =
+      script(ctx, %{"1" => [["wait_deliver", 1], ["call", "server.shutdown", %{"reason" => "user_quit"}], ["exit", 0]]})
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:delivered, "ev2", "accepted"}}, 3_000
+    assert_stopped(server, 0)
+    assert [%{"body" => %{"held_events" => 1}}] = responses(ctx.log, "hello")
+    assert JcodeSupervisor.Outbox.load(outbox).events == []
+  end
+
+  test "reload keeps tasks: the new generation gets the task_done", ctx do
+    t = task_body(ctx, "tr", "sleep 1; echo after-reload")
+
+    args =
+      script(ctx, %{
+        "1" => [["call", "task.start", t], ["reload"]],
+        "2" => [
+          ["call", "task.list", %{}],
+          ["wait_deliver", 1],
+          ["call", "server.shutdown", %{"reason" => "user_quit"}],
+          ["exit", 0]
+        ]
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:hello, 2, "reload"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-tr", "accepted"}}, 4_000
+    assert_stopped(server, 0)
+
+    [started] = responses(ctx.log, "task.start")
+    [%{"body" => %{"tasks" => [listed]}}] = responses(ctx.log, "task.list")
+    assert listed["task_id"] == "tr" and listed["os_pid"] == started["body"]["os_pid"]
+
+    assert [%{"gen" => 2, "body" => %{"payload" => %{"state" => "completed", "tail" => "after-reload"}}}] =
+             delivers(ctx.log)
+  end
+
+  test "Rust exits for good: every task group is killed before the halt, events stay queued", ctx do
+    args =
+      script(ctx, %{
+        "1" => [
+          ["call", "task.start", task_body(ctx, "k1", "sleep 30")],
+          ["call", "task.start", task_body(ctx, "k2", "trap '' TERM; sleep 30 & wait")],
+          ["exit", 3]
+        ]
+      })
+
+    t0 = System.monotonic_time(:millisecond)
+    server = start(ctx, args)
+    assert_stopped(server, 1)
+    assert System.monotonic_time(:millisecond) - t0 < 6_000
+
+    for %{"body" => %{"os_pid" => pgid}} <- responses(ctx.log, "task.start") do
+      refute group_alive?(pgid), "task group #{pgid} survived the supervisor stop"
+    end
+
+    queued = JcodeSupervisor.Outbox.load(Path.join(ctx.root, "outbox.jsonl")).events
+    assert Enum.sort(Enum.map(queued, & &1["payload"]["task_id"])) == ["k1", "k2"]
+    assert Enum.all?(queued, &(&1["payload"]["state"] == "cancelled"))
   end
 end

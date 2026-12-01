@@ -95,6 +95,41 @@ pub struct TaskStatusFile {
     /// this long with no new output bytes and no progress events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall_wake_seconds: Option<u64>,
+    /// Server id of the jcode-supervisor that runs this task's process, when
+    /// the task was started through the supervisor link. Such tasks are
+    /// finalized by the supervisor's `deliver`, not by local pid polling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_id: Option<String>,
+}
+
+/// Terminal state reported by a jcode-supervisor `deliver` of kind `task_done`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupervisedTaskState {
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+}
+
+/// Completion of a supervisor-run task, as carried by a `task_done` payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupervisedTaskOutcome {
+    pub state: SupervisedTaskState,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<u64>,
+    /// Last bytes of output, used when the output file is unreadable.
+    pub tail: Option<String>,
+}
+
+/// Result of applying a supervised completion to the task's status file.
+#[derive(Debug, Clone)]
+pub enum SupervisedFinalize {
+    /// The status file was Running and is now terminal; completion published.
+    Finalized(TaskStatusFile),
+    /// The status file was already terminal (a redelivery or a local cancel).
+    AlreadyTerminal(TaskStatusFile),
+    /// No status file exists for the task.
+    Missing,
 }
 
 fn default_true() -> bool {
