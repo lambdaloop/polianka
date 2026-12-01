@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Worktree.Changes do
 
   alias Polianka.Access.GitDirs
   alias Polianka.Persist.Raw
-  alias Polianka.Tools.Worktree.Trees
+  alias Polianka.Tools.Worktree.{Scan, Trees}
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Dirty
   alias Polianka.Worktrees.Git
@@ -263,7 +263,7 @@ defmodule Polianka.Tools.Worktree.Changes do
   @doc false
   def list_timed(ctx) do
     t0 = System.monotonic_time(:microsecond)
-    {scanned, scan_timing} = Trees.scan_timed(ctx, nil, :list)
+    {scanned, scan_timing} = Scan.scan_timed(ctx, nil, :list)
     t1 = System.monotonic_time(:microsecond)
     {stat_us, present} = :timer.tc(fn -> presence(scanned) end)
     t2 = System.monotonic_time(:microsecond)
