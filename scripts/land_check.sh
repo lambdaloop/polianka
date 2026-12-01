@@ -1,6 +1,7 @@
 #!/bin/sh
 # Land check for polianka-elixir worktrees: lint and the tests the diff can affect.
-# Usage: scripts/land_check.sh [partitions]   (run from the worktree, MIX_ENV=test)
+# Usage: scripts/land_check.sh [partitions]   (run from the worktree, MIX_ENV=test; default 16 BEAMs on a node with
+# 64 or more cores, else 8)
 # Compiles once, then runs lint and the tests at the same time, so the check takes the longer of the two, not
 # their sum. Lint always runs in full. Tests: scripts/affected_tests.py picks the test files that depend on the
 # changed modules (diff main...HEAD). A change it cannot trace (config, mix.exs, scripts, deleted or module-less
@@ -189,15 +190,22 @@ echo "$why"
 # the selector's own time (it ran during compile), then how long the check waited for it
 echo "== select tests: $(cat tmp/select.secs 2>/dev/null || echo 0) s, waited $(( $(date +%s) - s )) s, mode $mode"
 
+# Test BEAMs: the tests mostly wait on git and timers, not on CPU, so on a big node 16 BEAMs run the full suite in
+# about 110 s where 8 take about 140 s, for the same CPU time (128 cores, load 30). Smaller nodes keep 8.
+beams=${1:-}
+if [ -z "$beams" ]; then
+  if [ "$(nproc 2>/dev/null || echo 8)" -ge 64 ]; then beams=16; else beams=8; fi
+fi
+
 # The test stage runs in its own process group (setsid), so a lint failure can stop all of it.
 trc=0
 tests_start=$(date +%s)
 if [ "$mode" = full ] || [ -s tmp/affected-tests.txt ]; then
   echo "== tests"
   if [ "$mode" = full ]; then
-    setsid env TEST_SKIP_COMPILE=1 scripts/test_partitioned.sh "${1:-8}" --exclude known_failure &
+    setsid env TEST_SKIP_COMPILE=1 scripts/test_partitioned.sh "$beams" --exclude known_failure &
   else
-    setsid env TEST_SKIP_COMPILE=1 TEST_FILE_LIST=tmp/affected-tests.txt scripts/test_partitioned.sh "${1:-8}" --exclude known_failure &
+    setsid env TEST_SKIP_COMPILE=1 TEST_FILE_LIST=tmp/affected-tests.txt scripts/test_partitioned.sh "$beams" --exclude known_failure &
   fi
   tpid=$!
   echo "$tpid" >tmp/tests.pid
