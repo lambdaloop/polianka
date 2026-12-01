@@ -694,7 +694,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute has_element?(lv, ".pend")
   end
 
-  test "a row stored at the newest shown position lands above the row it pushed down, as a fresh load shows", %{conn: conn} do
+  test "a row stored at the newest shown position lands above the row it pushed down, as a fresh load shows", %{
+    conn: conn
+  } do
     on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
     {:ok, lv, _} = live(conn, "/n/n1")
     now = DateTime.utc_now() |> DateTime.to_iso8601()
