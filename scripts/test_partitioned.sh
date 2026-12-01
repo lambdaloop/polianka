@@ -19,12 +19,16 @@
 # Each batch is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped batch is printed as
 # "TIMED OUT" with the last lines of its log, instead of exiting silently.
 #
-# One automatic retry, and only for what failed:
+# A batch whose BEAM died before its tests finished (no "Finished in" line, not a timeout) is rerun whole at
+# once by its worker, beside the other batches; its first log is kept as tmp/test-part-NNNN.crash.log. Mix
+# itself crashes in startup this way ("Application mix exited: shutdown"): mix test --no-compile reloads the
+# consolidated protocols twice, and the second :code.purge kills mix's pubsub server when it is handling a
+# compile broadcast from another BEAM on the same build directory (the lint) at that moment. A compile error
+# or a crash in the code under test crashes the rerun too, and the run fails.
+#
+# One automatic retry at the end, and only for what failed:
 #   - a test that failed in a batch is rerun alone, by its file:line from ExUnit's failure list;
 #   - a batch that timed out is rerun whole, once (a hang does not name its failing test);
-#   - a batch whose BEAM died before its tests finished (no "Finished in" line) is rerun whole, once: with
-#     8 BEAMs and the lint starting on one build directory, mix itself has crashed in startup ("Application
-#     mix exited: shutdown"); a compile error or a crash in the code under test fails the rerun too;
 #   - a batch that finished with a failure but no test location (setup_all crash) is not retried and fails.
 # A failure that repeats on the retry fails the run. TEST_RETRY=0 turns the retry off.
 # Exit code is 0 only when every batch passes, or passes on its retry.
@@ -124,17 +128,26 @@ timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
 failing_locs() { grep -hoE '^ +test/[^ ]+_test\.exs:[0-9]+$' "$1" 2>/dev/null | tr -d ' ' | sort -u; }
 
 # One worker: takes the next batch by renaming it out of tmp/batches (a rename is atomic, so one worker
-# wins each batch), runs it in one BEAM and stores its exit status in tmp/results/NNNN.rc.
+# wins each batch), runs it in one BEAM and stores its exit status in tmp/results/NNNN.rc. A batch that
+# crashed before its tests finished is run once more at once (its first exit status in NNNN.crashed).
 work() {
-  local b name chunk
+  local b name chunk brc
   for b in tmp/batches/*.txt; do
     [ -e "$b" ] || continue
     name=$(basename "$b" .txt)
     mv "$b" "tmp/claimed/$name.txt" 2>/dev/null || continue
     chunk=(); [ -s "tmp/chunkargs/$name.args" ] && read -r -a chunk <"tmp/chunkargs/$name.args"
-    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test --no-compile $(cat "tmp/claimed/$name.txt") ${chunk[@]+"${chunk[@]}"} ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
-    echo $? >"tmp/results/$name.rc"
+    run_batch "$name"; brc=$?
+    if [ "$brc" != 0 ] && ! timed_out "$brc" && [ "$RETRY" = 1 ] && ! grep -q '^Finished in' "tmp/test-part-$name.log"; then
+      mv "tmp/test-part-$name.log" "tmp/test-part-$name.crash.log"
+      echo "$brc" >"tmp/results/$name.crashed"
+      run_batch "$name"; brc=$?
+    fi
+    echo "$brc" >"tmp/results/$name.rc"
   done
+}
+run_batch() {
+  ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test --no-compile $(cat "tmp/claimed/$1.txt") ${chunk[@]+"${chunk[@]}"} ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$1.log" 2>&1
 }
 pids=()
 for w in $(seq 1 "$N"); do work & pids+=($!); done
@@ -146,8 +159,14 @@ retry_args=()
 for rf in tmp/results/*.rc; do
   name=$(basename "$rf" .rc)
   rci=$(cat "$rf")
-  [ "$rci" = 0 ] && continue
   log="tmp/test-part-$name.log"
+  crashed=""
+  if [ -e "tmp/results/$name.crashed" ]; then
+    crashed=1
+    echo "CRASHED: batch $name exited $(cat "tmp/results/$name.crashed") before its tests finished and was rerun at once (exit $rci). Log: tmp/test-part-$name.crash.log. Last lines:"
+    tail -n 5 "tmp/test-part-$name.crash.log"
+  fi
+  [ "$rci" = 0 ] && continue
   if timed_out "$rci"; then
     echo "TIMED OUT: batch $name ran past ${TIMEOUT} s and was stopped. Log: $log. Last lines:"
     tail -n 5 "$log"
@@ -156,6 +175,10 @@ for rf in tmp/results/*.rc; do
     locs=$(failing_locs "$log")
     if [ -n "$locs" ]; then
       retry_args+=($locs)
+    elif [ -n "$crashed" ] && ! grep -q '^Finished in' "$log"; then
+      echo "FAILED: batch $name crashed again on its rerun (exit $rci). Log: $log. Last lines:"
+      tail -n 5 "$log"
+      rc=1
     elif ! grep -q '^Finished in' "$log"; then
       echo "CRASHED: batch $name exited $rci before its tests finished. Log: $log. Last lines:"
       tail -n 5 "$log"
