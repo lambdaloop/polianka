@@ -151,8 +151,15 @@ defmodule Polianka.EventStore.Backup do
       end
 
     with {:ok, n} <- res, :ok <- Sqlite3.execute(st.db, "DETACH DATABASE bk") do
-      # Integrity check off the writer: fsync, reopen read-only, quick_check, count.
-      task = Task.async(fn -> with :ok <- verify(b.tmp, n), do: compress(b.tmp, b.final) end)
+      # Integrity check off the writer: fsync, reopen read-only, quick_check, count. The edge_state.db copy
+      # (a VACUUM INTO inside Persist.Db, which can take seconds) runs here too: never on the writer.
+      task =
+        Task.async(fn ->
+          with :ok <- verify(b.tmp, n), :ok <- compress(b.tmp, b.final) do
+            edge_state_copy(b.final)
+          end
+        end)
+
       %{st | backup: Map.merge(b, %{phase: :verify, task: task, events: n})}
     else
       e -> fail(st, b, e)
@@ -263,7 +270,6 @@ defmodule Polianka.EventStore.Backup do
 
     case File.stat(b.final) do
       {:ok, %{size: bytes}} ->
-        edge_state_copy(b.final)
         finish(st, b, bytes)
 
       e ->
@@ -274,10 +280,19 @@ defmodule Polianka.EventStore.Backup do
   def verified(%{backup: b} = st, e), do: fail(st, b, e)
 
   # edge_state.db (Persist) rides along with every core.db snapshot as `<backups dir>/edge_state.db` (overwritten).
+  # Runs in the verify task (one backup at a time, so never two copies to the same file). A failed copy does not
+  # fail the core backup, but it is logged.
   defp edge_state_copy(final) do
-    Polianka.Persist.Db.snapshot(Path.join(Path.dirname(final), "edge_state.db"))
+    case Polianka.Persist.Db.snapshot(Path.join(Path.dirname(final), "edge_state.db")) do
+      :ok -> :ok
+      e -> Logger.warning("event store backup: edge_state.db copy failed: #{inspect(e)}")
+    end
+
+    :ok
   catch
-    _, _ -> :ok
+    kind, why ->
+      Logger.warning("event store backup: edge_state.db copy failed: #{inspect({kind, why})}")
+      :ok
   end
 
   defp finish(st, b, bytes) do
