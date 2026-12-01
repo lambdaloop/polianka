@@ -19,12 +19,14 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
   script            hello, then the steps of --script FILE (JSON {"1": [...], "2": [...], "*": [...]} by generation):
                     ["call", type, body]  ["send", type, body] (no wait)  ["wait_deliver", n]  ["deliver_result", R]
                     ["serve"]  ["exit", code]  ["reload"] (reload.begin, exit 0)  ["close"]
+                    ["wait_file", path] (answer pings until path exists)
                     Deliver requests get {"result": R} (default "accepted"); R "none" leaves them unanswered and
                     R "error" answers with an error frame. Each one is logged as "deliver".
 Unknown arguments are logged (argv) and ignored. Stdin EOF (the supervisor went away) ends the process.
 """
 import json
 import os
+import select
 import socket
 import sys
 import threading
@@ -68,7 +70,7 @@ def watch_stdin():
 
 
 threading.Thread(target=watch_stdin, daemon=True).start()
-env = {k: v for k, v in os.environ.items() if k.startswith(("JCODE_", "RELEASE_")) or k in ("ROOTDIR", "BINDIR", "EMU")}
+env = {k: v for k, v in os.environ.items() if k.startswith(("JCODE_", "RELEASE_", "POLIANKA_")) or k in ("ROOTDIR", "BINDIR", "EMU")}
 log("start", argv=sys.argv[1:], env=env, mode=mode, pid=os.getpid())
 
 
@@ -135,6 +137,16 @@ class Conn:
                 log("eof")
                 return
             self.handle(frame, pong)
+
+    def wait_file(self, path):
+        while not os.path.exists(path):
+            ready, _, _ = select.select([self.s], [], [], 0.02)
+            if ready:
+                frame = self.read()
+                if frame is None:
+                    log("eof")
+                    return
+                self.handle(frame)
 
     def close(self):
         self.f.close()
@@ -229,6 +241,8 @@ def main():
                 os._exit(0)
             elif op == "close":
                 conn.close()
+            elif op == "wait_file":
+                conn.wait_file(step[1])
         log("script_done")
         conn.serve()
         os._exit(0)

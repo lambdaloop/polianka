@@ -75,6 +75,19 @@ Only this JSON Schema subset is used: `type`, `properties`, `required`, `enum`,
 - Every `hello` body carries `role` (requests and responses). protocol.md's
   hello response example omits it; the schema requires it so the two `oneOf`
   variants are told apart without guessing.
+- Channel B is opt-in. The jcode Elixir parent connects out to the unix
+  socket in `POLIANKA_HOST_SOCK` only when that variable is set, after the
+  first Rust `hello` (so `build_id` and `rust_pid` are known). Its `hello`
+  carries `token` from `POLIANKA_HOST_TOKEN` (optional, omitted when unset),
+  `topic_id` from `POLIANKA_TOPIC_ID` and `hub_session` from
+  `POLIANKA_HUB_SESSION`. On a refused hello or a dropped connection it
+  reconnects with backoff 1, 2, 4 ... 30 s; host failures never stop jcode.
+  Events are dropped while disconnected (the next `hello` carries the current
+  sessions, then a `jcode.state` event the current state).
+  `POLIANKA_HOST_SOCK` and `POLIANKA_HOST_TOKEN` are removed from the Rust
+  server and task environments.
+- `jcode.stop` is answered only after every task and the Rust server have
+  exited; the parent then exits 0.
 - Bad lines: the Rust `decode_line` returns an error for that one line and the
   reader may skip it and continue; the Elixir `Lines` buffer returns the error
   to the caller, which decides. Oversize (over 1 MiB) is an error on both sides.

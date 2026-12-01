@@ -28,6 +28,8 @@ defmodule JcodeSupervisor.ParentTest do
           heartbeat_ms: 100,
           hello_timeout_ms: 2_000,
           grace_ms: 300,
+          # A POLIANKA_HOST_SOCK in the caller's environment must not reach these tests.
+          host_sock: nil,
           halt: fn code -> send(test, {:halted, code}) end,
           notify: test
         ],

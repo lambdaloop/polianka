@@ -354,7 +354,8 @@ defmodule Polianka.Jcode.Daemon do
     # stop and reap the old daemon first, so only that file tells them apart) is a relaunch and waits behind
     # every new session; a stopped session that is resumed counts as one too
     kind = if fresh and not Fs.exists?(Path.join(run, "sandbox.json")), do: :start, else: :relaunch
-    cmd = spawn_cmd(opts, run, p, bin)
+    # a kept server keeps its own link: no new token (nothing would read and delete its file)
+    cmd = spawn_cmd(Keyword.put(opts, :host_link, not kept), run, p, bin)
     tspec = now()
     boot(%{run: run, p: p, id: id, kind: kind, cmd: cmd, tspec: tspec}, [t0, t1, t2, t3], opts)
   end
@@ -438,14 +439,20 @@ defmodule Polianka.Jcode.Daemon do
     case spawned do
       {:spawned, tg, t4} ->
         res = launched(run, p, id)
+        # the bridge starts the server (and its supervisor, which reads and deletes the token file)
+        # before it listens; a file still there now was never read (a jcode that ignores the
+        # supervisor): remove it so the run's tasks cannot read the token
+        File.rm(Polianka.Host.token_file(run))
         log_launch_steps(run, kind, ts ++ [tspec, tg, t4, now()])
         self_test(res, opts)
 
       {:error, :gate_busy} ->
+        File.rm(Polianka.Host.token_file(run))
         Logger.error("daemon launch #{run} (#{kind}): no launch slot free in time")
         {:error, :launch_busy}
 
       {:failed, out, code} ->
+        File.rm(Polianka.Host.token_file(run))
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
@@ -507,7 +514,7 @@ defmodule Polianka.Jcode.Daemon do
     inner =
       case opts[:sandbox] do
         sb when is_map(sb) or (is_list(sb) and sb != []) ->
-          spec = sandbox_spec(sb, jcode, run, opts[:sandbox_fs])
+          spec = sandbox_spec(host_sandbox(sb), jcode, run, opts[:sandbox_fs])
           Enum.map_join(spec.argv, " ", &Procs.shq/1)
 
         _ ->
@@ -530,7 +537,7 @@ defmodule Polianka.Jcode.Daemon do
 
     with true <- opts[:respec] == true,
          true <- is_map(sb) or (is_list(sb) and sb != []) do
-      inp = sb |> Map.new() |> Map.put(:argv, [])
+      inp = sb |> host_sandbox() |> Map.new() |> Map.put(:argv, [])
       want = if opts[:sandbox_fs], do: Polianka.Sandbox.build(inp, opts[:sandbox_fs]), else: Polianka.Sandbox.build(inp)
 
       case recorded_sandbox(opts[:run]) do
@@ -649,7 +656,35 @@ defmodule Polianka.Jcode.Daemon do
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
     ] ++
       ToolHomes.tool_home_env(run) ++
-      if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd], opts[:repo])}], else: [])
+      if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", ToolHomes.git_ceiling(opts[:cwd], opts[:repo])}], else: []) ++
+      host_env(opts, run)
+  end
+
+  # The host link (step 7a, `config :polianka, :host_link` and `:jcode_supervisor`): jcode starts
+  # its Elixir supervisor and that connects back to the hub with the run's token. Off: nothing.
+  defp host_env(opts, run) do
+    case opts[:host_link] != false && Polianka.Host.launch_link(run, opts[:topic], opts[:id]) do
+      {:ok, env, _binds} -> env
+      _ -> []
+    end
+  end
+
+  # With the host link on, the sandbox must see the host socket and the supervisor release: both
+  # read-only (a unix socket connects on a read-only mount); a path under the host /tmp is hidden
+  # by the private /tmp, so it is bound again (then overlaid read-only). Off: the input is returned untouched.
+  defp host_sandbox(sb) do
+    case Polianka.Host.link_binds() do
+      nil ->
+        sb
+
+      %{sock_dir: dir, release: rel} ->
+        under_tmp = for d <- [dir, rel], d == "/tmp" or String.starts_with?(d, "/tmp/"), do: d
+
+        sb
+        |> Map.new()
+        |> Map.update(:host_rw, under_tmp, &Enum.uniq(&1 ++ under_tmp))
+        |> Map.update(:extra_ro, Enum.uniq([rel | under_tmp]), &Enum.uniq(&1 ++ [rel | under_tmp]))
+    end
   end
 
   # the repo's pixi env bin goes first, so `mix` and `elixir` resolve in the session's shell

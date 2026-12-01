@@ -23,6 +23,7 @@
   "lib/polianka/event_store/segments.ex" => [:eventlog],
   "lib/polianka/export_view.ex" => [:export],
   "lib/polianka/health.ex" => [:marker],
+  "lib/polianka/host.ex" => [:secret],
   "lib/polianka/harness/jcode/home_files.ex" => [:env, :external],
   "lib/polianka/jcode/cgroup_move.ex" => [:kernel, :manifest],
   "lib/polianka/jcode/daemon/procs.ex" => [:kernel],

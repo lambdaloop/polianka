@@ -368,8 +368,10 @@ fn hello_variants_pick_the_right_type() {
         let variant = f.variant.as_deref().unwrap();
         match f.kind.as_str() {
             "req" => match (RequestBody::from_parts("hello", body).unwrap(), variant) {
-                (RequestBody::Hello(HelloReq::Rust(_)), "rust")
-                | (RequestBody::Hello(HelloReq::Jcode(_)), "jcode") => {}
+                (RequestBody::Hello(HelloReq::Rust(_)), "rust") => {}
+                (RequestBody::Hello(HelloReq::Jcode(hello)), "jcode") => {
+                    assert_eq!(hello.token.as_deref(), Some("hk_5f1c9a"), "{}", f.file);
+                }
                 (other, _) => panic!("{}: parsed as {other:?}", f.file),
             },
             "res" => match (ResponseBody::from_parts("hello", body).unwrap(), variant) {
@@ -379,6 +381,16 @@ fn hello_variants_pick_the_right_type() {
             },
             kind => panic!("{}: unexpected kind {kind}", f.file),
         }
+    }
+
+    // The token is optional: a channel B hello without it still parses.
+    let body = json!({
+        "role": "jcode", "server_id": "srv_1", "os_pid": 1, "build_id": "b",
+        "harness_socket": "/tmp/api.sock", "sessions": []
+    });
+    match RequestBody::from_parts("hello", body.as_object().unwrap().clone()).unwrap() {
+        RequestBody::Hello(HelloReq::Jcode(hello)) => assert_eq!(hello.token, None),
+        other => panic!("parsed as {other:?}"),
     }
 }
 

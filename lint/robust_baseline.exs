@@ -59,6 +59,7 @@
   "lib/polianka/event_store/watch.ex" => %{spawn: 1},
   "lib/polianka/git_lock.ex" => %{sleep: 3, spawn: 1},
   "lib/polianka/health.ex" => %{infinity: 1, sleep: 1, spawn: 1},
+  "lib/polianka/host/listener.ex" => %{spawn: 1},
   "lib/polianka/hot_load/watch.ex" => %{spawn: 2, rescue_silent: 5},
   "lib/polianka/jcode/catalog.ex" => %{sleep: 2},
   "lib/polianka/jcode/daemon.ex" => %{sleep: 1, spawn: 1},

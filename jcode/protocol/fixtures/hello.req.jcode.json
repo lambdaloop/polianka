@@ -14,6 +14,7 @@
     "harness_socket": "/run/user/1000/jcode-srv_7k2/api.sock",
     "sessions": [
       "ses_a"
-    ]
+    ],
+    "token": "hk_5f1c9a"
   }
 }
