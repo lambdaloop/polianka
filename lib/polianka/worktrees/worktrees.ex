@@ -22,6 +22,8 @@ defmodule Polianka.Worktrees do
       {Registry, keys: :unique, name: Polianka.Worktrees.Registry},
       # the per-repo worktree snapshots (trees, owners, merged branches) that hub ops read from memory
       Polianka.Worktrees.Snapshot,
+      # the last good sandbox scope per session, reused by a land check whose scope read times out
+      Polianka.Worktrees.ScopeMemory,
       {Task.Supervisor, name: Polianka.Worktrees.Tasks},
       {DynamicSupervisor, name: Polianka.Worktrees.Repos, strategy: :one_for_one, max_restarts: 20, max_seconds: 60},
       Polianka.Worktrees.Dirty,
