@@ -79,7 +79,7 @@ defmodule Polianka.Session.Emit do
     if SinkHold.holding?(d) do
       SinkHold.enqueue(d, ev, :backlog)
     else
-      case Local.write(d.id, d.topic, [ev]) do
+      case Local.write(d.id, d.topic, [ev], Local.live_deadline()) do
         {:ok, _} ->
           %{d | published: d.published + 1}
 
