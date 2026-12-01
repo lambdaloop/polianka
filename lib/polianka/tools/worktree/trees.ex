@@ -546,8 +546,13 @@ defmodule Polianka.Tools.Worktree.Trees do
     # waiter never takes it for stale, and the release below only removes a lock that is still ours
     beat = lock_heartbeat(lock, token)
 
+    # fun gets the holder's guard: true while the lock still holds this token. A holder whose heartbeat stalled can lose
+    # the lock to a takeover (take_over_stale) while it is still running; the guard lets it refuse to move main then,
+    # so two lands never move main at once
+    held = fn -> lock_owner(lock) == token end
+
     try do
-      fun.()
+      fun.(held)
     after
       send(beat, :stop)
       release_lock(lock, token)

@@ -134,7 +134,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
       node: a[:node]
     }
 
-    Trees.with_land_lock(ctx, "merge", fn -> merge_loop(ctx, st, 0) end)
+    Trees.with_land_lock(ctx, "merge", fn _held -> merge_loop(ctx, st, 0) end)
   end
 
   defp tests_required!(into, main, tests, check) do

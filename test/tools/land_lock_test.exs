@@ -29,11 +29,28 @@ defmodule Polianka.Tools.LandLockTest do
     ctx = %{cwd: d, wt_root: d}
     lock = Path.join(Trees.dev(ctx), ".land.lock")
 
-    Trees.with_land_lock(ctx, "test", fn ->
+    Trees.with_land_lock(ctx, "test", fn _held ->
       File.write!(Path.join(lock, "owner"), "1 1 someone else\n")
     end)
 
     assert File.read!(Path.join(lock, "owner")) == "1 1 someone else\n"
+  end
+
+  # quint model stale_fixed: a holder that stalled loses the lock to a takeover and must not move main after it
+  @tag :tmp_dir
+  test "a holder whose lock was taken over has its guard fail and leaves the new holder's lock", %{tmp_dir: d} do
+    ctx = %{cwd: d, wt_root: d}
+    lock = Path.join(Trees.dev(ctx), ".land.lock")
+
+    Trees.with_land_lock(ctx, "stalled", fn held ->
+      assert held.()
+      File.rm_rf!(lock)
+      File.mkdir!(lock)
+      File.write!(Path.join(lock, "owner"), "1 1 new holder\n")
+      refute held.()
+    end)
+
+    assert File.read!(Path.join(lock, "owner")) == "1 1 new holder\n"
   end
 
   @tag :tmp_dir
@@ -46,7 +63,7 @@ defmodule Polianka.Tools.LandLockTest do
     inside = :counters.new(2, [])
 
     run = fn ->
-      Trees.with_land_lock(ctx, "test", fn ->
+      Trees.with_land_lock(ctx, "test", fn _held ->
         :counters.add(inside, 1, 1)
         :counters.put(inside, 2, max(:counters.get(inside, 2), :counters.get(inside, 1)))
         Process.sleep(500)
@@ -68,7 +85,7 @@ defmodule Polianka.Tools.LandLockTest do
 
     holder =
       Task.async(fn ->
-        Trees.with_land_lock(ctx, "holder", fn ->
+        Trees.with_land_lock(ctx, "holder", fn _held ->
           send(me, :holding)
 
           receive do
@@ -83,7 +100,7 @@ defmodule Polianka.Tools.LandLockTest do
       for i <- 1..3 do
         t =
           Task.async(fn ->
-            Trees.with_land_lock(ctx, "w#{i}", fn ->
+            Trees.with_land_lock(ctx, "w#{i}", fn _held ->
               send(me, {:in, i})
               Process.sleep(50)
             end)
