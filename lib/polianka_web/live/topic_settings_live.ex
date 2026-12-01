@@ -119,14 +119,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @impl true
   def handle_event("toggle", %{"key" => k}, s), do: {:noreply, toggle(s, k)}
 
-  def handle_event("approval_mode", %{"mode" => m}, s),
-    do:
-      {:noreply,
-       say(
-         s,
-         Pages.action(:topic_settings, [s.assigns.tid, %{"approval_mode" => m}, [idem_key: Pages.idem_key()]]),
-         "Access approval saved."
-       )}
+  def handle_event("approval_mode", %{"mode" => m}, s), do: {:noreply, save_approval_mode(s, m)}
 
   def handle_event("models", params, s) do
     r = with {:ok, m} <- SessionModels.parse_form(params), do: SessionModels.put(s.assigns.tid, m)
@@ -165,6 +158,14 @@ defmodule PoliankaWeb.TopicSettingsLive do
     on = switch_on?(settings(s.assigns.row), k)
     say(s, Pages.action(:topic_settings, [s.assigns.tid, %{k => not on}, [idem_key: Pages.idem_key()]]), "Saved.")
   end
+
+  defp save_approval_mode(s, m),
+    do:
+      say(
+        s,
+        Pages.action(:topic_settings, [s.assigns.tid, %{"approval_mode" => m}, [idem_key: Pages.idem_key()]]),
+        "Access approval saved."
+      )
 
   defp stop_delegation(s),
     do: say(s, Pages.action(:set_delegation, [s.assigns.tid, nil, [idem_key: Pages.idem_key()]]), "Delegation stopped.")

@@ -160,6 +160,7 @@ Read values with `Polianka.Config.get/2`.
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `allow_sandbox_none` | bool | `false` | global, user | roles or sessions besides the manager and roots that may run with sandbox none |
+| `approval_mode_default` | string | `"manager_all"` | global, user | approval mode of a topic with no setting: manager_all, manager_routine_lili_irreversible or human_all |
 | `blob_gc_apply` | bool | `false` | global, user | allow blob garbage collection to delete files (otherwise it only reports) |
 | `capture` | bool | `true` | global, user | run the capture server that records subcall traffic |
 | `dev_autocommit` | bool | `true` | global, user | commit a native topic's dev worktree changes automatically |
