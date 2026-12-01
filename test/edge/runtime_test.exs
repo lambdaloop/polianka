@@ -1889,6 +1889,35 @@ defmodule Polianka.Edge.RuntimeTest do
       assert :counters.get(cnt, 1) == 4
       assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}
     end
+
+    test "a switch sent while the session is connecting shows queued, then is sent once it connects", %{rt: rt} do
+      up = :counters.new(1, [])
+      Application.put_env(:polianka, :restore_model_poll_ms, 10)
+      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
+      base = :persistent_term.get({CallSession, :reply})
+
+      :persistent_term.put({CallSession, :reply}, fn b ->
+        if :counters.get(up, 1) == 1 or b[:req] not in ["set_model", "get_runtime_info", "list_models"],
+          do: base.(b),
+          else: {:error, {:not_connected, :connecting}}
+      end)
+
+      assert %{"accepted" => true, "queued" => true, "connecting" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_model",
+                 "node" => "s1",
+                 "provider" => "anthropic",
+                 "modelId" => "claude-sonnet-5-5",
+                 "level" => "high"
+               })
+
+      assert_receive {:pub, "s1", "t1", %{"type" => "session.status", "payload" => %{"status_detail" => "model queued" <> _}}},
+                     5_000
+
+      :counters.put(up, 1, 1)
+      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 15_000
+      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}, 15_000
+    end
   end
 
   describe "ops" do
