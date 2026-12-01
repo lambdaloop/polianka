@@ -1,7 +1,7 @@
 defmodule Polianka.Topic.Offload do
   @moduledoc """
   Runs work that waits on the store or reads a lot of rows away from `Topic.Server`, so the server keeps taking calls.
-  A task under `Polianka.Tasks` (a plain process where that supervisor is not running, e.g. a bare topic node).
+  A task under `Polianka.Tasks` (run inline where that supervisor is not running, e.g. a bare topic node).
   The caller decides how the answer comes back (`GenServer.reply/2` from the task, or a message to the server).
   """
 
@@ -14,7 +14,8 @@ defmodule Polianka.Topic.Offload do
         other -> {:error, other}
       end
     else
-      {:ok, spawn(fun)}
+      fun.()
+      {:ok, self()}
     end
   end
 end
