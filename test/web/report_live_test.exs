@@ -124,6 +124,32 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert html =~ "p-car" and refute_hero(html) and html =~ "/d/thumb480" and refute_milestone(html) and html =~ "body"
   end
 
+  test "a blob-less file on a claim keeps its post's node, so it can open from its path" do
+    post = %{
+      "id" => "p9",
+      "node" => "s1",
+      "takeaway" => "outline v1",
+      "text" => "x",
+      "level" => "fyi",
+      "created_at" => "2026-11-21T10:00:00Z"
+    }
+
+    att = %{
+      "post" => "p9",
+      "idx" => 0,
+      "blob" => nil,
+      "local_path" => "dev/sessions/s1/studio/outline/v1.md",
+      "kind" => "file",
+      "meta" => %{"name" => "v1.md"}
+    }
+
+    raw = raw() |> Map.update!(:posts, &(&1 ++ [post])) |> Map.update!(:attachments, &(&1 ++ [att]))
+    it = Enum.find(Model.build(raw, "s1").cl, &(&1.id == "p9"))
+    assert [doc] = it.docs
+    assert doc["node"] == "s1"
+    assert doc["local_path"] == "dev/sessions/s1/studio/outline/v1.md"
+  end
+
   defp refute_milestone(html), do: not (html =~ "Milestone")
   defp refute_hero(html), do: not (html =~ "f-hero")
 

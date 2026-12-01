@@ -112,6 +112,7 @@ defmodule PoliankaWeb.ReportLive.Model do
 
       %{
         "id" => p["id"],
+        "node" => p["node"],
         "takeaway" => Util.one(p["takeaway"]),
         "text" => String.trim(p["text"] || ""),
         "level" => p["level"],
