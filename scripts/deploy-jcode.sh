@@ -62,10 +62,14 @@ if [ ! -x "$B/versions/$H/jcode" ]; then
   mv -T "$B/versions/$H/jcode.new" "$B/versions/$H/jcode"
 fi
 # The jcode Elixir supervisor (elixir/jcode_supervisor): a mix release with bundled ERTS, installed next to the binary as
-# versions/<H>/jcode-supervisor/ (jcode finds it there and starts the server under it). Built only when mix is available (PATH,
-# else the polianka-elixir pixi env); without it jcode runs unsupervised as before. Installed atomically: tmp dir, then mv.
+# versions/<H>/jcode-supervisor/ (jcode finds it there and starts the server under it). Opt-in: only with JCODE_SUPERVISOR_INSTALL=1;
+# a plain deploy installs no supervisor (and removes one left in versions/<H>), so jcode runs unsupervised as before. To try it
+# without touching the live builds, deploy into a test dir: JCODE_BUILDS_DIR=/tmp/x/builds JCODE_SUPERVISOR_INSTALL=1 deploy-jcode.sh ...
+# Built only when mix is available (PATH, else the polianka-elixir pixi env). Installed atomically: tmp dir, then mv.
 SUP_SRC="$REPO/elixir/jcode_supervisor"
-if [ -f "$SUP_SRC/mix.exs" ] && [ ! -x "$B/versions/$H/jcode-supervisor/bin/jcode-supervisor" ]; then
+if [ "${JCODE_SUPERVISOR_INSTALL:-0}" != 1 ]; then
+  rm -rf "$B/versions/$H/jcode-supervisor"
+elif [ -f "$SUP_SRC/mix.exs" ] && [ ! -x "$B/versions/$H/jcode-supervisor/bin/jcode-supervisor" ]; then
   SUP_PATH="$PATH"
   if ! command -v mix >/dev/null 2>&1; then
     for d in "$REPO/../.pixi/envs/default/bin" "$REPO/.pixi/envs/default/bin"; do
