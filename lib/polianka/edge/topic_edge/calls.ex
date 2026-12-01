@@ -72,20 +72,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     end
   end
 
-  # a switch sent while jcode was connecting: queued, then settled with jcode's answer and its read-back
-  defp do_call_2({:settle_switch, sid, kind, res, attrs}, _f, st) do
-    case row(st, sid) do
-      nil ->
-        {:reply, :ok, st}
-
-      s ->
-        if res == :queued,
-          do: Models.settle_queued(st, s, kind),
-          else: Models.settle_done(st, s, kind, res, attrs)
-
-        {:reply, :ok, st}
-    end
-  end
+  defp do_call_2({:settle_switch, sid, kind, res, attrs}, _f, st), do: settle_switch(st, sid, kind, res, attrs)
 
   defp do_call_2({:host_who, sid}, _f, st) do
     reply =
@@ -132,6 +119,21 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   end
 
   defp do_call_2_2(msg, f, st), do: do_call_3(msg, f, st)
+
+  # a switch sent while jcode was connecting: queued, then settled with jcode's answer and its read-back
+  defp settle_switch(st, sid, kind, res, attrs) do
+    case row(st, sid) do
+      nil ->
+        {:reply, :ok, st}
+
+      s ->
+        if res == :queued,
+          do: Models.settle_queued(st, s, kind),
+          else: Models.settle_done(st, s, kind, res, attrs)
+
+        {:reply, :ok, st}
+    end
+  end
 
   # J29 (TS jcode-host deliver): a root-injected custom message, deduped by msg_id; triggerTurn false
   # goes in without a reply (jcode send_message no_reply), else it joins the turn or starts one.
