@@ -153,10 +153,18 @@ defmodule Polianka.Projection do
   end
 
   @recreates ~w(node.snapshot session.spawned session.status session.reopened)
+  # per-id lookups of the tombstones: a scan of the sessions table cost every status event ~26ms on a big topic
   defp keep_deleted(st, type) when type in @recreates do
     case Db.aux(st, :deleted_sessions) do
-      nil -> st
-      dead -> Db.delete_where(st, "sessions", &Map.has_key?(dead, &1["id"]))
+      nil ->
+        st
+
+      dead ->
+        Enum.reduce(
+          Map.keys(dead),
+          st,
+          &if(Db.exists?(&2, "sessions", &1), do: Db.delete(&2, "sessions", &1), else: &2)
+        )
     end
   end
 
@@ -345,83 +353,95 @@ defmodule Polianka.Projection do
     end
   end
 
-  defp display_status(st, s) do
+  # `now`: the nodes with an open inbox item of priority now (one inbox read per rollup, not one per session)
+  defp display_status(now, s) do
+    status = Map.get(s, "status")
+
     cond do
-      s["status"] == "waiting_ask" ->
-        "needs_you"
-
-      Db.first_eq(
-        st,
-        "inbox_items",
-        %{"node" => s["id"], "state" => "open"},
-        &((&1["priority"] || &1["floor_priority"]) == "now")
-      ) != nil ->
-        "needs_you"
-
-      Map.has_key?(@rank, s["status"]) ->
-        s["status"]
-
-      true ->
-        "idle"
+      status == "waiting_ask" -> "needs_you"
+      MapSet.member?(now, Map.get(s, "id")) -> "needs_you"
+      is_map_key(@rank, status) -> status
+      true -> "idle"
     end
   end
 
+  defp max_status(a, b), do: if(Map.fetch!(@rank, a) > Map.fetch!(@rank, b), do: a, else: b)
+
+  # the columns the rollup reads (and compares before writing): a topic's session rows are wide, copying them whole
+  # out of ETS was most of a status fold on a big topic
+  @rollup_cols ~w(id parent status cost_usd rollup_status rollup_cost attention)
+
   def rollup_topic(st, topic) do
-    sessions = Db.where_eq(st, "sessions", %{"topic" => topic})
-    ids = MapSet.new(sessions, & &1["id"])
+    sessions = Db.where_eq_cols(st, "sessions", %{"topic" => topic}, @rollup_cols)
+    ids = MapSet.new(sessions, &Map.get(&1, "id"))
     archived? = fn node -> (Db.get(st, "sessions", node) || %{})["archived_at"] != nil end
-    children = Enum.group_by(sessions, fn s -> if MapSet.member?(ids, s["parent"]), do: s["parent"], else: nil end)
+    children = Enum.group_by(sessions, fn s -> if MapSet.member?(ids, p = Map.get(s, "parent")), do: p, else: nil end)
+
+    open = Db.where_eq(st, "inbox_items", %{"state" => "open"})
+    now = for i <- open, (i["priority"] || i["floor_priority"]) == "now", into: MapSet.new(), do: i["node"]
 
     own_att =
-      st
-      |> Db.where_eq(
-        "inbox_items",
-        %{"topic" => topic, "state" => "open"},
-        &(&1["node"] == nil or not archived?.(&1["node"]))
-      )
+      open
+      |> Enum.filter(&(&1["topic"] == topic and (&1["node"] == nil or not archived?.(&1["node"]))))
       |> Enum.frequencies_by(& &1["node"])
 
-    {tst, tcost, tatt, res} = rollup_roots(st, {children, own_att})
+    {tst, tcost, tatt, res} = rollup_roots(now, {children, own_att})
 
-    st = write_rollups(st, res)
+    st = write_rollups(st, sessions, res)
 
     Db.update(st, "topics", topic, %{"rollup_status" => tst, "cost_usd" => Float.round(tcost, 6), "attention" => tatt})
   end
 
-  defp rollup_roots(st, {children, own_att} = idx) do
+  defp rollup_roots(now, {children, own_att} = idx) do
     {tst, tcost, tatt, res, _} =
       Enum.reduce(Map.get(children, nil, []), {"idle", 0.0, Map.get(own_att, nil, 0), %{}, true}, fn s,
                                                                                                      {tst, tcost, tatt,
                                                                                                       res, first} ->
-        {{sst, c, a}, res} = rollup_walk(st, idx, s, 0, res)
-        tst = if first or @rank[sst] > @rank[tst], do: sst, else: tst
+        {{sst, c, a}, res} = rollup_walk(now, idx, s, 0, res)
+        tst = if first, do: sst, else: max_status(sst, tst)
         {tst, tcost + c, tatt + a, res, false}
       end)
 
     {tst, tcost, tatt, res}
   end
 
-  defp write_rollups(st, res) do
-    Enum.reduce(res, st, fn {sid, {sst, c, a}}, st ->
-      Db.update(st, "sessions", sid, %{"rollup_status" => sst, "rollup_cost" => Float.round(c, 6), "attention" => a})
+  # `sessions` are the current rows: a rollup equal to the row is skipped without reading the row again (the same
+  # no-op `Db.update/4` would make, minus one ETS copy of the row per session)
+  defp write_rollups(st, sessions, res) do
+    Enum.reduce(sessions, st, fn s, st ->
+      id = Map.get(s, "id")
+
+      case res do
+        %{^id => {sst, c, a}} ->
+          c = Float.round(c, 6)
+
+          if Map.get(s, "rollup_status") === sst and Map.get(s, "rollup_cost") === c and Map.get(s, "attention") === a,
+            do: st,
+            else: Db.update(st, "sessions", id, %{"rollup_status" => sst, "rollup_cost" => c, "attention" => a})
+
+        _ ->
+          st
+      end
     end)
   end
 
   # Status, cost and attention of one session folded over its children (depth capped at 10).
-  defp rollup_walk(st, {children, own_att} = idx, s, depth, res) do
-    start = {display_status(st, s), (s["cost_usd"] || 0) * 1.0, Map.get(own_att, s["id"], 0), res}
+  defp rollup_walk(now, {children, own_att} = idx, s, depth, res) do
+    id = Map.get(s, "id")
+    start = {display_status(now, s), (Map.get(s, "cost_usd") || 0) * 1.0, Map.get(own_att, id, 0), res}
 
     {stt, cost, att, res} =
-      Enum.reduce_while(Map.get(children, s["id"], []), start, fn c, {stt, cost, att, res} ->
-        if depth > 10 do
-          {:halt, {stt, cost, att, res}}
-        else
-          {{cst, ccost, catt}, res} = rollup_walk(st, idx, c, depth + 1, res)
-          stt = if @rank[cst] > @rank[stt], do: cst, else: stt
-          {:cont, {stt, cost + ccost, att + catt, res}}
-        end
-      end)
+      case children do
+        %{^id => cs} when depth <= 10 ->
+          Enum.reduce(cs, start, fn c, {stt, cost, att, res} ->
+            {{cst, ccost, catt}, res} = rollup_walk(now, idx, c, depth + 1, res)
+            {max_status(cst, stt), cost + ccost, att + catt, res}
+          end)
 
-    {{stt, cost, att}, Map.put(res, s["id"], {stt, cost, att})}
+        _ ->
+          start
+      end
+
+    {{stt, cost, att}, Map.put(res, id, {stt, cost, att})}
   end
 end

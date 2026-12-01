@@ -59,6 +59,33 @@ defmodule Polianka.Projection.Store do
     |> merge(Map.get(ov, t), Map.new(eq))
   end
 
+  @doc """
+  `entries_eq/3` returning only the columns `cols` of each row (`[{key, %{col => value}}]`), so wide rows are not
+  copied out of ETS whole. Every row is expected to carry every column (rows are built by `Schema.new_row/2`): if a
+  committed row lacks one, the projection would miss it, so that case falls back to `entries_eq/3`.
+  """
+  def entries_eq_cols(%__MODULE__{tid: tid, ov: ov} = s, t, eq, cols) do
+    {push, rest} = Enum.split_with(eq, fn {_, v} -> pushable?(v) end)
+    want = Enum.uniq(cols ++ Enum.map(rest, &elem(&1, 0)))
+    vars = want |> Enum.with_index(2) |> Map.new(fn {c, i} -> {c, :"$#{i}"} end)
+    pushed = Map.new(push)
+    base = :ets.select(tid, [{{{t, :"$1"}, Map.merge(vars, pushed)}, [], [{{:"$1", vars}}]}])
+
+    if length(base) == :ets.select_count(tid, [{{{t, :_}, pushed}, [], [true]}]) do
+      keep = want ++ Map.keys(pushed)
+      ovt = for {k, r} <- Map.get(ov, t, %{}), into: %{}, do: {k, if(r == :del, do: r, else: Map.take(r, keep))}
+
+      base
+      |> Enum.filter(fn {_, r} -> Enum.all?(rest, fn {c, v} -> r[c] == v end) end)
+      |> merge(ovt, Map.new(eq))
+      |> then(fn rows ->
+        if map_size(ovt) == 0 and want == cols, do: rows, else: Enum.map(rows, fn {k, r} -> {k, Map.take(r, cols)} end)
+      end)
+    else
+      s |> entries_eq(t, eq) |> Enum.map(fn {k, r} -> {k, Map.take(r, cols)} end)
+    end
+  end
+
   defp pushable?(v), do: is_binary(v) or is_integer(v) or is_boolean(v)
 
   defp merge(base, nil, _eq), do: base
