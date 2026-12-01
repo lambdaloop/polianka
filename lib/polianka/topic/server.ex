@@ -95,8 +95,7 @@ defmodule Polianka.Topic.Server do
     Restore.follow(st)
 
     try do
-      {:ok,
-       %{st | tools: Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
+      {:ok, %{st | tools: Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
     catch
       {:store_unavailable, _} = e ->
         Logger.error("topic #{topic}: replay failed #{inspect(e)}")
