@@ -34,6 +34,7 @@ Read values with `Polianka.Config.get/2`.
 | `git_kill_grace_ms` | ms | `5000` | global, user | grace period before a git command holding the lock is killed |
 | `git_stale_lock_s` | seconds | `60` | global, user | age in seconds after which a git index lock counts as stale and is removed |
 | `jcode_bin_check_ms` | ms | `5000` | global, user | how often an idle session checks whether the jcode binary was replaced |
+| `jcode_owner_grace_ms` | ms | `600000` | global, user | how long a jcode daemon holds a session's hub tools after the node disconnects: tool calls wait for the reconnect instead of failing (jcode caps it at 600 s) |
 | `land_check_caller_ms` | ms | `120000` | global, user | timeout of a land check given by the caller |
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
 | `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |

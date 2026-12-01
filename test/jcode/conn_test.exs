@@ -25,7 +25,7 @@ defmodule Polianka.Jcode.ConnTest do
     tools = %{"enabled" => ["read"], owner_token: "spoof"}
     assert Conn.tool_config(tools, false, "t" <> String.duplicate("x", 31)) == %{"enabled" => ["read"]}
     cfg = Conn.tool_config(tools, true, "tok")
-    assert cfg["owner_token"] == "tok" and cfg["owner_grace_ms"] == 60_000
+    assert cfg["owner_token"] == "tok" and cfg["owner_grace_ms"] == 600_000
     assert Conn.tool_config(tools, true, nil) == %{"enabled" => ["read"]}
   end
 
