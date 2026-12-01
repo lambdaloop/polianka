@@ -24,6 +24,7 @@ Read values with `Polianka.Config.get/2`.
 | `catalog_refresh_ms` | ms | `4000` | global, user | how long a model catalog request waits for a refresh before answering with the cached list |
 | `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
 | `counters_window_s` | seconds | `600` | global, user | length in seconds of the sliding window the counters alarm looks at |
+| `dirty_backoff_ms` | ms | `5000` | global, user | first retry delay after a failed dirty scan of a tree (doubles per failure, up to 5 minutes) |
 | `dirty_stale_ms` | ms | `30000` | global, user | worktree dirty cache max age |
 | `doc_fetch_timeout_ms` | ms | `15000` | global, user | how long the web UI waits for a session to answer a doc fetch |
 | `edge_link_retry_max_ms` | ms | `30000` | global, user | edge link: longest delay between policy load retries |
@@ -32,6 +33,7 @@ Read values with `Polianka.Config.get/2`.
 | `fsync_dir_ms` | ms | `20000` | global, user | timeout of one directory fsync of the event store |
 | `git_default_ms` | ms | `30000` | global, user | default timeout of one git command |
 | `git_kill_grace_ms` | ms | `5000` | global, user | grace period before a git command holding the lock is killed |
+| `git_quick_death_ms` | ms | `3000` | global, user | a git runner that died within this long is run a second time, a later death is not |
 | `git_stale_lock_s` | seconds | `60` | global, user | age in seconds after which a git index lock counts as stale and is removed |
 | `jcode_bin_check_ms` | ms | `5000` | global, user | how often an idle session checks whether the jcode binary was replaced |
 | `jcode_owner_grace_ms` | ms | `600000` | global, user | how long a jcode daemon holds a session's hub tools after the node disconnects: tool calls wait for the reconnect instead of failing (jcode caps it at 600 s) |
@@ -104,6 +106,7 @@ Read values with `Polianka.Config.get/2`.
 |---|---|---|---|---|
 | `actions_call_timeout` | int | `2500` | global, user | call timeout of the actions server (tests raise it under full-suite load) |
 | `counters_threshold` | int | `20` | global, user | how many events in the counters window raise the alarm |
+| `dirty_scan_max` | int | `6` | global, user | how many `git ls-files` dirty scans run at once across all trees (the rest wait) |
 | `edge_cmd_timeout_ms` | int | `900000` | global, user | how long an edge command may run before it is killed and answered failed (the node is then free again) |
 | `janitor_keep_releases` | int | `10` | global, user | release dirs kept under var/releases |
 | `janitor_log_days` | int | `7` | global, user | var/log and var/parity entries older than this many days are deleted |

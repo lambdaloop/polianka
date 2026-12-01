@@ -19,7 +19,8 @@ defmodule Polianka.Worktrees.Repo do
   use GenServer, restart: :transient
 
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
-  @vsn 1
+  # vsn 2: trees_fails and trees_retry_at (backoff of the tree list poll)
+  @vsn 2
 
   defmodule State do
     @moduledoc false
@@ -34,6 +35,10 @@ defmodule Polianka.Worktrees.Repo do
       :checkout_timeout,
       :workers,
       :sync_ms,
+      trees_backoff_max_ms: 300_000,
+      # consecutive failures of the tree list poll, and the monotonic ms before which it is not retried
+      trees_fails: 0,
+      trees_retry_at: nil,
       tip: nil,
       ready?: false,
       # the trees of this repo (`git worktree list`, parsed), from boot, the 30 s poll and refresh_trees
@@ -60,7 +65,7 @@ defmodule Polianka.Worktrees.Repo do
 
   require Logger
 
-  alias Polianka.Worktrees.{Dirty, Git}
+  alias Polianka.Worktrees.{Dirty, Git, TreeList}
 
   @done_keep 200
 
@@ -74,7 +79,8 @@ defmodule Polianka.Worktrees.Repo do
   @impl true
   def code_change(_old, st, _extra), do: {:ok, migrate(st)}
 
-  defp migrate(%State{} = st), do: st
+  # an older struct lacks the newer keys: rebuild it from its fields so the defaults fill in
+  defp migrate(%State{} = st), do: struct(State, Map.from_struct(st))
   defp migrate(st) when is_map(st), do: struct(State, st)
 
   @impl true
@@ -91,7 +97,8 @@ defmodule Polianka.Worktrees.Repo do
       poll_ms: Keyword.get(opts, :poll_ms, 30_000),
       checkout_timeout: Keyword.get(opts, :git_timeout, Polianka.Config.get(:repo_checkout_ms)),
       workers: Keyword.get(opts, :checkout_workers, 32),
-      sync_ms: Keyword.get(opts, :sync_ms, 5_000)
+      sync_ms: Keyword.get(opts, :sync_ms, 5_000),
+      trees_backoff_max_ms: Keyword.get(opts, :trees_backoff_max_ms, 300_000)
     }
 
     {:ok, st, {:continue, :boot}}
@@ -272,7 +279,8 @@ defmodule Polianka.Worktrees.Repo do
       orphans: MapSet.to_list(st.orphans),
       pending_spawns: length(st.pending_spawns),
       serial_queued: :queue.len(elem(st.serial, 0)) + :queue.len(elem(st.serial, 1)),
-      serial_running: st.serial_running != nil
+      serial_running: st.serial_running != nil,
+      trees_fails: st.trees_fails
     }
   end
 
@@ -328,7 +336,10 @@ defmodule Polianka.Worktrees.Repo do
   defp result(:boot_list, err, st), do: boot_list_failed(st, err)
   defp result(:tip, {:ok, sha}, st) when sha != st.tip, do: maintain(%{st | tip: sha})
   defp result(:tip, _, st), do: st
-  defp result(:trees, {:ok, out}, st), do: %{st | trees: Git.parse_worktrees(out)}
+
+  defp result(:trees, {:ok, out}, st),
+    do: %{st | trees: Git.parse_worktrees(out), trees_fails: 0, trees_retry_at: nil}
+
   defp result(:trees, err, st), do: trees_failed(st, err)
   # spare build: admin add done -> checkout outside the lane
   defp result({:spare_added, path, commit}, {:ok, _}, st), do: spare_checkout(st, path, commit)
@@ -362,7 +373,7 @@ defmodule Polianka.Worktrees.Repo do
 
   defp boot_listed(st, out) do
     spares =
-      for {path, head} <- parse_worktrees(out), String.starts_with?(path, st.pool_dir <> "/spare-"), into: %{} do
+      for {path, head} <- TreeList.heads(out), String.starts_with?(path, st.pool_dir <> "/spare-"), into: %{} do
         if File.exists?(path <> ".ready"),
           do: {path, %{state: :ready, commit: head}},
           else: {path, %{state: :broken, commit: head}}
@@ -379,9 +390,14 @@ defmodule Polianka.Worktrees.Repo do
     maintain(%{st | ready?: true})
   end
 
+  # a failing list is not retried every tick: 2x, 4x, ... the poll interval, up to trees_backoff_max_ms
   defp trees_failed(st, err) do
-    Logger.error("worktrees #{st.repo}: tree list failed, keeping the last one: #{inspect(err)}")
-    st
+    fails = st.trees_fails + 1
+    wait = TreeList.backoff(fails, st.poll_ms, st.trees_backoff_max_ms)
+
+    Logger.error("worktrees #{st.repo}: tree list failed (#{fails} in a row, retry in #{wait} ms): #{inspect(err)}")
+
+    %{st | trees_fails: fails, trees_retry_at: System.monotonic_time(:millisecond) + wait}
   end
 
   defp spare_checkout(st, path, commit) do
@@ -627,7 +643,7 @@ defmodule Polianka.Worktrees.Repo do
          {:ok, true} <-
            Git.test(repo, ["merge-base", "--is-ancestor", old, new], timeout: Polianka.Config.get(:repo_admin_ms)),
          {:ok, list} <- Git.run(repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) do
-      case Enum.find(parse_worktree_branches(list), fn {_, b} -> b == main end) do
+      case Enum.find(TreeList.branches(list), fn {_, b} -> b == main end) do
         {wt, _} ->
           with {:ok, _} <- Git.run(wt, ["merge", "--ff-only", "-q", new], timeout: st.checkout_timeout), do: {:ok, new}
 
@@ -756,13 +772,12 @@ defmodule Polianka.Worktrees.Repo do
     %{st | serial_running: t.ref, tasks: Map.put(st.tasks, t.ref, tag)}
   end
 
-  # one `git worktree list` per refresh, read by the list op from the cache (never git per tree)
+  # one `git worktree list` per refresh, read by the list op from the cache (never git per tree).
+  # Never two at once (a list slower than the 30 s poll used to pile up), and none while a failure is backing off.
   defp run_trees(st) do
-    run_free(
-      st,
-      fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end,
-      :trees
-    )
+    backing_off? = st.trees_retry_at != nil and System.monotonic_time(:millisecond) < st.trees_retry_at
+    list = fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: Polianka.Config.get(:repo_admin_ms)) end
+    if :trees in Map.values(st.tasks) or backing_off?, do: st, else: run_free(st, list, :trees)
   end
 
   defp run_free(st, fun, tag) do
@@ -775,22 +790,5 @@ defmodule Polianka.Worktrees.Repo do
     st = %{st | tasks: tasks}
     st = if st.serial_running == ref, do: next_serial(%{st | serial_running: nil}), else: st
     {tag, st}
-  end
-
-  defp parse_worktrees(out) do
-    for block <- String.split(out, "\n\n", trim: true),
-        lines = String.split(block, "\n", trim: true),
-        "worktree " <> path <- Enum.take(lines, 1) do
-      head = Enum.find_value(lines, fn l -> with "HEAD " <> h <- l, do: h, else: (_ -> nil) end)
-      {path, head}
-    end
-  end
-
-  defp parse_worktree_branches(out) do
-    for block <- String.split(out, "\n\n", trim: true),
-        lines = String.split(block, "\n", trim: true),
-        "worktree " <> path <- Enum.take(lines, 1) do
-      {path, Enum.find_value(lines, fn l -> with "branch " <> b <- l, do: b, else: (_ -> nil) end)}
-    end
   end
 end

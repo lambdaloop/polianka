@@ -17,6 +17,8 @@ defmodule Polianka.Config.Schema.Limits do
      "options of the `polianka topic` commands (api module, state dir, host, wait time)"},
     {:counters_threshold, :int, 20, :limits, [:global, :user],
      "how many events in the counters window raise the alarm"},
+    {:dirty_scan_max, :int, 6, :limits, [:global, :user],
+     "how many `git ls-files` dirty scans run at once across all trees (the rest wait)"},
     {:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "largest accepted upload in bytes"},
     {:roles, :list, [], :policy, [:global, :user], "roles this node runs (hub, edge); nil runs all"},
     {:subcall, :list, [], :policy, [:global, :user],
