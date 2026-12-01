@@ -18,7 +18,15 @@ defmodule Polianka.Tools.WorktreeTest do
     git!(repo, ~w(add a.txt))
     git!(repo, ~w(commit -q -m init))
     start_supervised!(Worktrees)
-    on_exit(fn -> File.rm_rf(root) end)
+    # the session land commit gate reads the session's access bound; this file tests the land itself, so the
+    # bound is set to an empty sandbox input (commit gate passes, no sandbox)
+    Application.put_env(:polianka, :test_land_check_scope_of, fn _ -> {:ok, %{sandbox: nil, roots: []}} end)
+
+    on_exit(fn ->
+      Application.delete_env(:polianka, :test_land_check_scope_of)
+      File.rm_rf(root)
+    end)
+
     me = self()
     # git on NFS under 8-BEAM load can exceed the 10 s default: a budgeted call then replies
     # "still running" and the test races the create (the land-conflict test did)

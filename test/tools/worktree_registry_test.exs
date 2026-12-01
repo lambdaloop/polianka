@@ -21,9 +21,12 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     prev = Application.get_env(:polianka, :data_dir)
     Polianka.Config.put_test(:data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
+    # the session land commit gate reads the session's access bound; this file tests the land itself
+    Application.put_env(:polianka, :test_land_check_scope_of, fn _ -> {:ok, %{sandbox: nil, roots: []}} end)
 
     on_exit(fn ->
       if prev, do: Polianka.Config.put_test(:data_dir, prev), else: Polianka.Config.delete_test(:data_dir)
+      Application.delete_env(:polianka, :test_land_check_scope_of)
       File.rm_rf(base)
     end)
 
