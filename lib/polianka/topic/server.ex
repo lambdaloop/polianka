@@ -169,6 +169,7 @@ defmodule Polianka.Topic.Server do
 
   def handle_call({:mark_seen, node}, from, st) when is_binary(node), do: mark_seen(st, node, from)
   def handle_call({:query, "search", args}, from, st) when is_map(args), do: search(st, args, from)
+  def handle_call({:query, op, args}, from, st) when is_map(args), do: query_off(st, op, args, from)
   def handle_call({:query, op, args}, _from, st), do: {:reply, query(op, args, st), st}
 
   defp info(st) do
@@ -190,6 +191,31 @@ defmodule Polianka.Topic.Server do
     {store, name, seq} = {st.store, st.store_name, st.seq}
     offload(fn -> GenServer.reply(from, {:ok, mark_seen_rows(store, name, seq, node)}) end)
     {:noreply, st}
+  end
+
+  # A read of a projection table (sort, filter, page) is work per row, so it runs in a task over a snapshot of
+  # the state it reads (seq, projection tables without the replay aux, the command map) and the topic goes on
+  # taking writes. The answer is as of the moment of the call, the same as when the server ran it. A query that
+  # raises answers an error to its caller instead of leaving it to time out.
+  defp query_off(st, op, args, from) do
+    snap = %{
+      topic: st.topic,
+      seq: st.seq,
+      proj: %{st.proj | aux: %{}, errors: []},
+      proj_mod: st.proj_mod,
+      commands: st.commands
+    }
+
+    offload(fn -> GenServer.reply(from, query_answer(op, args, snap)) end)
+    {:noreply, st}
+  end
+
+  defp query_answer(op, args, snap) do
+    query(op, args, snap)
+  rescue
+    e ->
+      Logger.error("topic query #{inspect(op)} on #{snap.topic} raised: #{Exception.message(e)}")
+      {:error, "query_failed"}
   end
 
   # a task under Polianka.Tasks (a plain process where that supervisor is not running, e.g. a bare topic node)

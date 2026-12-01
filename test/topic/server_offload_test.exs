@@ -33,6 +33,7 @@ defmodule Polianka.Topic.ServerOffloadTest do
   defmodule SlowProj do
     @moduledoc "rows/2 takes a while, like a projection read of a big table"
     def rows(proj, table) do
+      with pid when is_pid(pid) <- :persistent_term.get({__MODULE__, :notify}, nil), do: send(pid, {:in_rows, table})
       Process.sleep(:persistent_term.get({__MODULE__, :ms}, 0))
       Polianka.Projection.rows(proj, table)
     end
@@ -75,19 +76,13 @@ defmodule Polianka.Topic.ServerOffloadTest do
       for f <- [:meta_get, :meta_put, :append], do: :persistent_term.erase({SlowStore, f})
       :persistent_term.erase({SlowStore, :notify})
       :persistent_term.erase({SlowProj, :ms})
+      :persistent_term.erase({SlowProj, :notify})
     end)
 
     {:ok, topic: topic, pid: pid}
   end
 
   defp slow(fun, v), do: :persistent_term.put({SlowStore, fun}, v)
-
-  defp hello(n), do: %{"type" => "topic.hello", "payload" => %{"host" => "edge-#{n}"}}
-
-  defp stored(topic) do
-    {:ok, l} = Polianka.EventStore.read(:offload_store, topic, 0, 10_000)
-    l
-  end
 
   # the call that waits on the store, then a call that must not
   defp info_within(topic, ms) do
@@ -110,4 +105,24 @@ defmodule Polianka.Topic.ServerOffloadTest do
 
   defp unwrap_int({:ok, v}) when is_binary(v), do: {:ok, String.to_integer(v)}
   defp unwrap_int({:ok, v}), do: {:ok, v}
+
+  test "a query that reads a big table runs off-process: the topic answers while it works", ctx do
+    :sys.replace_state(ctx.pid, fn st -> %{st | proj_mod: SlowProj} end)
+    :persistent_term.put({SlowProj, :ms}, 800)
+    :persistent_term.put({SlowProj, :notify}, self())
+    call = Task.async(fn -> Topic.call(ctx.topic, {:query, "message_status", %{}}, 5_000) end)
+    assert_receive {:in_rows, "message_status"}, 2_000
+    info_within(ctx.topic, 300)
+    assert {:ok, %{"message_status" => []}} = Task.await(call, 5_000)
+    # a bad argument is still an error answer, not a crash of the server or the caller
+    assert {:error, "invalid_args"} = Topic.call(ctx.topic, {:query, "inbox", "not a map"}, 5_000)
+    assert {:error, "not_supported"} = Topic.call(ctx.topic, {:query, "nope", %{}}, 5_000)
+  end
+
+  test "commands query answers from a snapshot of the queue", ctx do
+    {:ok, _} = Topic.call(ctx.topic, {:command, %{"node" => "s1", "op" => "rpc", "args" => %{"rpc" => %{"type" => "prompt", "message" => "hi"}}}}, 5_000)
+
+    assert {:ok, %{"commands" => [%{"node" => "s1"}]}} =
+             Topic.call(ctx.topic, {:query, "commands", %{"node" => "s1", "status" => ["all"]}}, 5_000)
+  end
 end
