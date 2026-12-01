@@ -357,7 +357,12 @@ fn replace_after_delivery_checkpoint(
             "packaged",
             "runtime_upgrade",
         ) {
-            Ok(_token) => std::process::exit(0),
+            Ok(_token) => {
+                if let Some(pid) = super::reload_state::supervisor_pid() {
+                    super::reload_state::hand_reload_marker_to(pid);
+                }
+                std::process::exit(0)
+            }
             Err(error) => Ok(std::io::Error::other(format!(
                 "supervisor reload.begin failed: {error}"
             ))),

@@ -172,6 +172,42 @@ defmodule JcodeSupervisor.ParentTest do
     assert_stopped(server, 1)
   end
 
+  test "a failed reload marks the reload marker failed with the reason, keeping request id and hash", ctx do
+    run = Path.join(ctx.root, "run")
+    File.mkdir_p!(run)
+    marker = Path.join(run, "jcode.reload")
+    File.write!(marker, ~s({"request_id":"req-1","hash":"abc","phase":"starting","pid":1,"timestamp":"t"}))
+
+    server =
+      start(ctx, ["--mode", "reload", "--mode2", "exit", "--code", "3"], env: [{"JCODE_RUNTIME_DIR", run}])
+
+    assert_receive {:jcode_supervisor, {:exited, 2, 3}}, 2_000
+    assert_stopped(server, 1)
+
+    m = JSON.decode!(File.read!(marker))
+    assert m["phase"] == "failed"
+    assert m["request_id"] == "req-1" and m["hash"] == "abc"
+    assert m["pid"] == String.to_integer(System.pid())
+    assert m["detail"] =~ "exited with status 3 before its hello"
+    refute File.exists?(marker <> ".supervisor-tmp")
+  end
+
+  test "a good reload and a plain stop leave the reload marker alone; Rust gets JCODE_SUPERVISOR_PID", ctx do
+    run = Path.join(ctx.root, "run")
+    File.mkdir_p!(run)
+    marker = Path.join(run, "jcode.reload")
+    original = ~s({"request_id":"req-2","hash":"h","phase":"starting","pid":1,"timestamp":"t"})
+    File.write!(marker, original)
+
+    server = start(ctx, ["--mode", "reload", "--mode2", "shutdown"], env: [{"JCODE_RUNTIME_DIR", run}])
+    assert_receive {:jcode_supervisor, {:hello, 2, "reload"}}, 2_000
+    assert_stopped(server, 0)
+    assert File.read!(marker) == original
+
+    starts = Enum.filter(read_log(ctx.log), &(&1["event"] == "start"))
+    assert Enum.all?(starts, &(&1["env"]["JCODE_SUPERVISOR_PID"] == System.pid()))
+  end
+
   test "reload.cancel goes back to running: a later exit 0 is not a reload", ctx do
     server = start(ctx, ["--mode", "reload_cancel", "--code", "0"])
     assert_receive {:jcode_supervisor, {:reload_begin, _}}, 2_000

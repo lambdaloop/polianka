@@ -57,7 +57,7 @@ defmodule JcodeSupervisor.Parent do
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, RustPort, Schedules, Tasks}
+  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, ReloadMarker, RustPort, Schedules, Tasks}
 
   @swarm_fields ~w(spawned_by model effort spawn_mode label)
   @session_stop_timeout_ms 5_000
@@ -312,7 +312,7 @@ defmodule JcodeSupervisor.Parent do
 
       {:error, reason} ->
         Logger.error("jcode-supervisor: cannot start #{state.binary}: #{inspect(reason)}")
-        stop(state, 1, {:spawn_failed, reason})
+        stop(if(token, do: %{state | phase: :reloading}, else: state), 1, {:spawn_failed, reason})
     end
   end
 
@@ -336,6 +336,8 @@ defmodule JcodeSupervisor.Parent do
 
   defp stop(state, exit_code, reason) do
     Logger.log(if(exit_code == 0, do: :info, else: :error), "jcode-supervisor: stopping (#{inspect(reason)})")
+    # A reload that never reached its hello: tell waiting clients why (they read the reload marker).
+    if state.phase == :reloading and state.stopping == nil, do: ReloadMarker.fail(state.binary, reason, state.env)
     state = state |> host_update(%{state: "stopping"}) |> cancel_timers() |> drop_conn()
     if state.port, do: RustPort.kill(state.os_pid)
     RustPort.close(state.port)

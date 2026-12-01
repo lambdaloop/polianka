@@ -265,6 +265,9 @@ pub(super) async fn await_reload_signal(
                     .await
                     {
                         Ok(token) => {
+                            if let Some(pid) = super::reload_state::supervisor_pid() {
+                                super::reload_state::hand_reload_marker_to(pid);
+                            }
                             super::reload_trace::record_value(
                                 &signal.request_id,
                                 "supervisor_reload_begun",

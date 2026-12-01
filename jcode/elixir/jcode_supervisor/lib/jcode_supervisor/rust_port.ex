@@ -3,7 +3,8 @@ defmodule JcodeSupervisor.RustPort do
   Starts jcode Rust through a Port (`spawn_executable`, `:exit_status`). The Port delivers `{port, {:data, _}}`
   for Rust's stdout (the caller discards it) and `{port, {:exit_status, code}}` when it exits. Rust's stderr is not
   redirected, so it goes to the supervisor's stderr. The environment is the supervisor's own plus
-  `JCODE_SUPERVISOR_SOCK`, `JCODE_GENERATION` and, on a reload only, `JCODE_RELOAD_TOKEN`; the variables the release
+  `JCODE_SUPERVISOR_SOCK`, `JCODE_GENERATION`, `JCODE_SUPERVISOR_PID` (this VM, the owner of a handed-over reload
+  marker) and, on a reload only, `JCODE_RELOAD_TOKEN`; the variables the release
   start script sets for the VM and the polianka host link variables (`POLIANKA_HOST_SOCK`, `POLIANKA_HOST_TOKEN`, `POLIANKA_HOST_TOKEN_FILE`)
   are removed.
   """
@@ -21,6 +22,7 @@ defmodule JcodeSupervisor.RustPort do
       [
         {"JCODE_SUPERVISOR_SOCK", Keyword.fetch!(opts, :socket)},
         {"JCODE_GENERATION", Integer.to_string(Keyword.fetch!(opts, :generation))},
+        {"JCODE_SUPERVISOR_PID", System.pid()},
         {"JCODE_RELOAD_TOKEN", Keyword.get(opts, :reload_token)}
       ] ++ child_env_removals() ++ Keyword.get(opts, :env, [])
 
