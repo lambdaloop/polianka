@@ -9,7 +9,16 @@ defmodule Polianka.Upgrade.TopicServerAppendsTest do
   alias Polianka.Topic.Server, as: TS
 
   test "a vsn 5 struct (no appends key) gets an empty one and keeps the rest" do
-    v5 = %TS.State{topic: "t_up_ap", store: :s, store_name: :n, proj_mod: Polianka.Projection, ingest: nil, seq: 9, vsn: 5}
+    v5 = %TS.State{
+      topic: "t_up_ap",
+      store: :s,
+      store_name: :n,
+      proj_mod: Polianka.Projection,
+      ingest: nil,
+      seq: 9,
+      vsn: 5
+    }
+
     old = v5 |> Map.from_struct() |> Map.delete(:appends) |> Map.put(:__struct__, TS.State)
     refute Map.has_key?(old, :appends)
 

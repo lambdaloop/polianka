@@ -128,7 +128,12 @@ defmodule Polianka.Topic.ServerOffloadTest do
   end
 
   test "commands query answers from a snapshot of the queue", ctx do
-    {:ok, _} = Topic.call(ctx.topic, {:command, %{"node" => "s1", "op" => "rpc", "args" => %{"rpc" => %{"type" => "prompt", "message" => "hi"}}}}, 5_000)
+    {:ok, _} =
+      Topic.call(
+        ctx.topic,
+        {:command, %{"node" => "s1", "op" => "rpc", "args" => %{"rpc" => %{"type" => "prompt", "message" => "hi"}}}},
+        5_000
+      )
 
     assert {:ok, %{"commands" => [%{"node" => "s1"}]}} =
              Topic.call(ctx.topic, {:query, "commands", %{"node" => "s1", "status" => ["all"]}}, 5_000)
