@@ -302,6 +302,20 @@ pub const MESSAGES: &[MessageSpec] = &[
         "Empty",
     ),
     req_res(
+        "session.update",
+        "A",
+        RUST_ELIXIR,
+        "SessionUpdateReq",
+        "Empty",
+    ),
+    req_res(
+        "session.stop",
+        "A",
+        ELIXIR_RUST,
+        "SessionStopReq",
+        "SessionStopRes",
+    ),
+    req_res(
         "server.shutdown",
         "A",
         RUST_ELIXIR,

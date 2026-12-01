@@ -356,15 +356,15 @@ async fn register_visible_spawned_member(
 
 /// Resolve the reasoning effort for a spawned swarm worker (#1165).
 ///
-/// The swarm tool no longer lets agents choose worker effort, so
-/// `requested_effort` only arrives from direct protocol clients (SDK). It wins
-/// when present, then the user's `agents.swarm_effort` config pin, and
-/// then a worker running the coordinator's own model inherits the coordinator's
-/// effort; otherwise workers run at the family default for their model
+/// `requested_effort` comes from the swarm tool's `effort` argument or direct
+/// protocol clients (SDK). It is validated against the worker model's allowed
+/// efforts (a disallowed value fails the spawn) and wins when present, then
+/// the user's `agents.swarm_effort` config pin, and then a worker running the
+/// coordinator's own model inherits the coordinator's effort; otherwise workers run at the family default for their model
 /// (`[provider.effort_defaults]`).
 #[path = "spawn_policy.rs"]
 mod spawn_policy;
-use spawn_policy::inherit_coordinator_selection;
+use spawn_policy::{inherit_coordinator_selection, validate_requested_spawn_effort};
 pub(super) use spawn_policy::{
     is_inherit_sentinel, resolve_swarm_spawn_effort, resolve_swarm_spawn_mode,
 };
@@ -420,8 +420,18 @@ pub(super) async fn spawn_swarm_agent(
     let spawn_model = selection.model.clone();
     let spawn_provider_key = selection.provider_key.clone();
     let spawn_route_api_method = selection.route_api_method.clone();
-    let spawn_effort = resolve_swarm_spawn_effort(
+    // An explicit effort the worker's model does not allow is an error, not a
+    // silent drop to the model default. Accepted efforts use the provider's
+    // spelling; omitted ones fall back to the config pin, then model default.
+    let validated_effort = validate_requested_spawn_effort(
+        provider_template,
+        spawn_model.as_deref(),
+        spawn_provider_key.as_deref(),
+        spawn_route_api_method.as_deref(),
         requested_effort.as_deref(),
+    )?;
+    let spawn_effort = resolve_swarm_spawn_effort(
+        validated_effort.as_deref().or(requested_effort.as_deref()),
         agents_config.swarm_effort.as_deref(),
         spawn_model.as_deref(),
         coordinator.model.as_deref(),
@@ -607,6 +617,31 @@ pub(super) async fn spawn_swarm_agent(
     // spawn `label` wins; otherwise the label is derived from the initial prompt.
     if let Some(label_text) = label.as_deref().or(initial_message.as_deref()) {
         set_member_task_label(&new_session_id, label_text, swarm_members).await;
+    }
+    // Record the applied model and effort on the worker's member record. An
+    // in-process worker reports what its provider actually runs; a visible
+    // window reports the values it was launched with.
+    let live_agent = if is_headless_fallback {
+        sessions.read().await.get(&new_session_id).cloned()
+    } else {
+        None
+    };
+    let (applied_model, applied_effort) = match live_agent {
+        Some(agent) => {
+            let agent = agent.lock().await;
+            (
+                Some(agent.provider_model()),
+                agent.provider_reasoning_effort(),
+            )
+        }
+        None => (
+            spawn_model.clone().or_else(|| coordinator.model.clone()),
+            spawn_effort.clone(),
+        ),
+    };
+    if let Some(member) = swarm_members.write().await.get_mut(&new_session_id) {
+        member.runtime.model = applied_model.filter(|model| !model.trim().is_empty());
+        member.runtime.effort = applied_effort.filter(|effort| !effort.trim().is_empty());
     }
     let swarm_state = SwarmState {
         members: Arc::clone(swarm_members),
@@ -824,7 +859,16 @@ pub(super) async fn handle_comm_spawn(
     )
     .await
     {
-        Ok(new_session_id) => PersistedSwarmMutationResponse::Spawn { new_session_id },
+        Ok(new_session_id) => {
+            let (applied_model, applied_effort) =
+                report_spawned_worker(&new_session_id, &req_session_id, spawn_mode, swarm_members)
+                    .await;
+            PersistedSwarmMutationResponse::Spawn {
+                new_session_id,
+                model: applied_model,
+                effort: applied_effort,
+            }
+        }
         Err(error) => PersistedSwarmMutationResponse::Error {
             message: format!("Failed to spawn agent: {error}"),
             retry_after_secs: None,
@@ -836,6 +880,49 @@ pub(super) async fn handle_comm_spawn(
     drop(admission_guard);
 
     finish_request(swarm_mutation_runtime, &mutation_state, response).await;
+}
+
+/// Tell jcode Elixir about a newly registered swarm worker (no-op when
+/// unsupervised) and return the applied model and effort.
+pub(super) async fn report_spawned_worker(
+    new_session_id: &str,
+    req_session_id: &str,
+    spawn_mode: Option<SwarmSpawnMode>,
+    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
+) -> (Option<String>, Option<String>) {
+    let requested_mode =
+        resolve_swarm_spawn_mode(spawn_mode, crate::config::config().agents.swarm_spawn_mode);
+    let (applied_model, applied_effort, applied_mode, applied_label) = {
+        let members = swarm_members.read().await;
+        match members.get(new_session_id) {
+            Some(member) => (
+                member.runtime.model.clone(),
+                member.runtime.effort.clone(),
+                applied_spawn_mode(requested_mode, member.is_headless),
+                member.task_label.clone(),
+            ),
+            None => (None, None, requested_mode.as_str(), None),
+        }
+    };
+    super::supervisor_link::session_update(
+        new_session_id,
+        Some(req_session_id),
+        applied_model.as_deref(),
+        applied_effort.as_deref(),
+        Some(applied_mode),
+        applied_label.as_deref(),
+    );
+    (applied_model, applied_effort)
+}
+
+/// The spawn mode a registered worker actually got: visible spawns that fell
+/// back to an in-process worker report `headless`.
+fn applied_spawn_mode(requested: SwarmSpawnMode, is_headless: bool) -> &'static str {
+    match (requested, is_headless) {
+        (SwarmSpawnMode::Inline, _) => "inline",
+        (_, true) => "headless",
+        (_, false) => "visible",
+    }
 }
 
 /// Handle `comm_list_models`: report the model routes available for spawning

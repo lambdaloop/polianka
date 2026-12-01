@@ -39,6 +39,66 @@ pub(in crate::server) fn resolve_swarm_spawn_effort(
         })
 }
 
+/// Reject an explicitly requested worker effort the spawn model does not allow,
+/// with an error naming the allowed values. `allowed` is the provider's
+/// `available_efforts()` for that model; empty means it takes no effort level.
+pub(in crate::server) fn check_requested_spawn_effort(
+    effort: &str,
+    model: &str,
+    allowed: &[&str],
+) -> anyhow::Result<String> {
+    if let Some(canonical) = allowed
+        .iter()
+        .find(|candidate| candidate.eq_ignore_ascii_case(effort))
+    {
+        return Ok((*canonical).to_string());
+    }
+    if allowed.is_empty() {
+        anyhow::bail!(
+            "Effort '{effort}' is not supported: model '{model}' does not accept a reasoning effort. Omit effort to use the model default."
+        );
+    }
+    anyhow::bail!(
+        "Effort '{effort}' is not allowed for model '{model}'. Allowed: {}. Omit effort to use agents.swarm_effort or the model default.",
+        allowed.join(", ")
+    )
+}
+
+/// Validate an explicit spawn effort against the efforts the worker's model
+/// allows. Probes a fork of the provider template switched to the spawn model
+/// (the same route the headless worker uses), so nothing is silently dropped
+/// later. Returns the provider's spelling of an accepted effort. A missing or
+/// blank request is not validated (config pin and family defaults apply).
+pub(in crate::server) fn validate_requested_spawn_effort(
+    provider_template: &Arc<dyn Provider>,
+    spawn_model: Option<&str>,
+    provider_key: Option<&str>,
+    route_api_method: Option<&str>,
+    requested_effort: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let Some(effort) = requested_effort
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
+    else {
+        return Ok(None);
+    };
+    let probe = provider_template.fork();
+    if let Some(model) = spawn_model {
+        let request = crate::provider::MultiProvider::model_switch_request_for_session_route(
+            model,
+            provider_key,
+            route_api_method,
+        );
+        if probe.set_model(&request).is_err()
+            && let Some((fallback, _)) = crate::provider::stale_credential_route_fallback(&request)
+        {
+            let _ = probe.set_model(&fallback);
+        }
+    }
+    let model = probe.model();
+    check_requested_spawn_effort(effort, &model, &probe.available_efforts()).map(Some)
+}
+
 /// Spawn mode for one swarm spawn. An explicit per-call mode wins, except
 /// `auto`: a model passing `auto` expresses no preference, so the user's
 /// configured `agents.swarm_spawn_mode` (inline by default) decides. Without
@@ -121,6 +181,23 @@ mod tests {
             resolve_swarm_spawn_effort(None, None, Some(OPUS), Some(OPUS), Some("  ")),
             Some(family_default(OPUS))
         );
+    }
+
+    #[test]
+    fn spawn_policy_rejects_effort_the_model_does_not_allow() {
+        assert!(check_requested_spawn_effort("high", OPUS, &["low", "high"]).is_ok());
+        assert_eq!(
+            check_requested_spawn_effort("HIGH", OPUS, &["low", "high"]).unwrap(),
+            "high"
+        );
+        let error = check_requested_spawn_effort("max", OPUS, &["low", "high"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("'max'") && error.contains("Allowed: low, high"));
+        let error = check_requested_spawn_effort("low", "plain", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not accept a reasoning effort"));
     }
 
     #[test]

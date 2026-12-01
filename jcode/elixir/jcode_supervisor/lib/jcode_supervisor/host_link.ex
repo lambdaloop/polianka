@@ -6,14 +6,17 @@ defmodule JcodeSupervisor.HostLink do
   It connects out to the host's unix socket and sends `hello` (`role: jcode`, with the launch token when there is
   one). After the host accepts it, the link answers `jcode.stop` (handed to the parent, which replies through
   `reply_stop/2` once every child is gone) and `work.list`, and sends `jcode.state` (on every change),
-  `session.opened` and `session.closed` events. A refused `hello`, a failed connect or a dropped connection means
+  `session.opened` and `session.closed` events. `session.opened` carries the swarm fields the parent knows
+  (`spawned_by`, `model`, `effort`, `spawn_mode`, `label`); a Rust `session.update` sends it again with the new
+  fields, so the host treats it as an upsert. `work.list` adds `sessions` (`SessionInfo`, from the `:session_info`
+  info field, filtered like `tasks` when the request names a `session_id`). A refused `hello`, a failed connect or a dropped connection means
   a new attempt after `backoff_ms`, doubling up to `backoff_max_ms`; an accepted `hello` resets the delay. Events
   are dropped while not connected: the next `hello` carries the current sessions and is followed by the current
   `jcode.state`. Nothing here ever stops jcode.
 
   Options: `:parent` (gets `{:host_link, {:stop, tag, reason}}`), `:tasks` (the `JcodeSupervisor.Tasks` server),
-  `:host` (the `Config.host/2` map), `:info` (`server_id`, `os_pid`, `rust_pid`, `build_id`, `sessions`, `state`,
-  `generation`), `:backoff_ms`, `:backoff_max_ms`, `:hello_timeout_ms`, `:notify` (a pid that gets
+  `:host` (the `Config.host/2` map), `:info` (`server_id`, `os_pid`, `rust_pid`, `build_id`, `sessions`,
+  `session_info`, `state`, `generation`), `:backoff_ms`, `:backoff_max_ms`, `:hello_timeout_ms`, `:notify` (a pid that gets
   `{:jcode_supervisor, {:host_link, event}}`).
   """
 
@@ -29,7 +32,7 @@ defmodule JcodeSupervisor.HostLink do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @doc """
-  Updates what the link reports (`:rust_pid`, `:build_id`, `:sessions`, `:state`, `:generation`). A change of
+  Updates what the link reports (`:rust_pid`, `:build_id`, `:sessions`, `:session_info`, `:state`, `:generation`). A change of
   `state` or `generation` is sent as a `jcode.state` event.
   """
   def update(link, fields), do: GenServer.cast(link, {:update, Map.new(fields)})
@@ -248,7 +251,8 @@ defmodule JcodeSupervisor.HostLink do
   defp request(state, id, "work.list", body) do
     reply =
       try do
-        Frame.ok(id, %{"tasks" => Tasks.list(state.tasks, Map.take(body, ["session_id"])), "schedules" => []})
+        tasks = Tasks.list(state.tasks, Map.take(body, ["session_id"]))
+        Frame.ok(id, %{"tasks" => tasks, "schedules" => [], "sessions" => sessions(state.info, body["session_id"])})
       catch
         :exit, _ -> Frame.error(id, :shutting_down, "tasks are stopping")
       end
@@ -256,6 +260,9 @@ defmodule JcodeSupervisor.HostLink do
     send_frame(state, reply)
     state
   end
+
+  defp sessions(info, nil), do: info[:session_info] || []
+  defp sessions(info, id), do: Enum.filter(info[:session_info] || [], &(&1["session_id"] == id))
 
   defp notify(%{notify: nil}, _event), do: :ok
   defp notify(%{notify: pid}, event), do: send(pid, {:jcode_supervisor, {:host_link, event}})

@@ -27,6 +27,8 @@ version bump. Removing or retyping a field needs `v` 2.
 | `hello` | A,B | rust->elixir (A), jcode->host (B) | req/res |
 | `session.open` | A | rust->elixir | req/res |
 | `session.close` | A | rust->elixir | req/res |
+| `session.update` | A | rust->elixir | req/res |
+| `session.stop` | A | elixir->rust | req/res |
 | `server.shutdown` | A | rust->elixir | req/res |
 | `task.start` | A | rust->elixir | req/res |
 | `task.status` | A | rust->elixir | req/res |
@@ -69,6 +71,30 @@ both suites.
 
 Only this JSON Schema subset is used: `type`, `properties`, `required`, `enum`,
 `const`, `items`, `$ref`, `oneOf` (`description` is an annotation).
+
+## Swarm tree and close cascade
+
+- `session.update` (Rust -> Elixir, reply `{}`) records swarm facts about a
+  session: `spawned_by`, `model`, `effort`, `spawn_mode`, `label`. Fields given
+  are merged into the session entry; an unknown `session_id` creates the entry.
+  `session.open` of a known session keeps its stored fields. The tree survives a
+  reload: the new generation's `hello` `sessions` list keeps the entries (and
+  their `spawned_by`) of the sessions it names.
+- `session.close` of X: Elixir finds the live sessions spawned by X, directly or
+  transitively through `spawned_by`, and sends `session.stop {session_id,
+  reason: "parent_closed"}` for each, deepest first (then by session id),
+  without waiting for the replies (a missing reply after 5 s or an error is
+  logged; `stopped: false` means the session was not live). X and those
+  sessions leave the table and every running background task of them is
+  cancelled like `task.cancel` (TERM, KILL after 2 s, `task_done` with state
+  `cancelled`). Other sessions and their tasks are untouched. A later
+  `session.close` from Rust for a session already stopped this way is
+  answered but not re-reported.
+- Channel B: `session.opened` carries the stored swarm fields. A
+  `session.update` re-emits `session.opened` with all stored fields (the host
+  treats it as an upsert). Each stopped worker gets `session.closed` with
+  `reason: "parent_closed"`. `work.list` adds `sessions` (`SessionInfo`, sorted
+  by id, filtered by `session_id` when given).
 
 ## Notes
 

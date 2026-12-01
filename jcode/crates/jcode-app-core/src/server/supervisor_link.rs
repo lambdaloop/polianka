@@ -30,9 +30,22 @@ pub const ENV_GENERATION: &str = "JCODE_GENERATION";
 pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
 
 pub use jcode_supervisor_protocol::{
-    CancelSignal, DeliverReq, DeliverResult, SessionCloseReason, ShutdownReason, TaskCommand,
-    TaskFiles, TaskListReq, TaskStartReq, TaskStartRes, TaskState, TaskStatus,
+    CancelSignal, DeliverReq, DeliverResult, SessionCloseReason, SessionStopReason,
+    SessionUpdateReq, ShutdownReason, TaskCommand, TaskFiles, TaskListReq, TaskStartReq,
+    TaskStartRes, TaskState, TaskStatus,
 };
+
+/// Server-side handler for the supervisor's `session.stop` request. Gets the
+/// session id and reason, stops the session, and resolves to whether a live
+/// session or swarm member was found and stopped.
+pub type StopSessionHandler = std::sync::Arc<
+    dyn Fn(
+            String,
+            SessionStopReason,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+        + Send
+        + Sync,
+>;
 
 use crate::background::{
     BackgroundTaskManager, SupervisedFinalize, SupervisedTaskOutcome, SupervisedTaskState,
@@ -192,8 +205,8 @@ mod link {
     use jcode_supervisor_protocol::{
         DeliverKind, DeliverRes, Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustReq,
         HelloRustRes, LineBuffer, ReloadBeginReq, ReloadCancelReq, Request, RequestBody, Response,
-        ResponseBody, ServerShutdownReq, SessionCloseReq, SessionOpenReq, StartKind, TaskCancelReq,
-        encode_line,
+        ResponseBody, ServerShutdownReq, SessionCloseReq, SessionOpenReq, SessionStopRes,
+        StartKind, TaskCancelReq, encode_line,
     };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -258,6 +271,9 @@ mod link {
         manager: &'static BackgroundTaskManager,
         /// Foreground commands waiting in-process for their `task_done`.
         foreground: Mutex<HashMap<String, oneshot::Sender<DeliverReq>>>,
+        /// Stops a session on the supervisor's `session.stop`. Unset means
+        /// nothing is stopped (`stopped: false`).
+        stop_handler: Mutex<Option<StopSessionHandler>>,
     }
 
     impl Inner {
@@ -391,6 +407,7 @@ mod link {
                 hook: Mutex::new(None),
                 manager,
                 foreground: Mutex::new(HashMap::new()),
+                stop_handler: Mutex::new(None),
             });
             tokio::spawn(writer_task(Arc::clone(&inner), write_half, rx));
             tokio::spawn(reader_task(Arc::clone(&inner), read_half));
@@ -522,6 +539,22 @@ mod link {
                 parent_session_id: parent.map(str::to_string),
             });
             let _ = self.inner.send(&body, Waiter::Log("session.open"));
+        }
+
+        /// Reports a session's swarm metadata (spawner, applied model and
+        /// effort, spawn mode, label). Fire-and-forget like `session.open`.
+        pub fn session_update(&self, update: SessionUpdateReq) {
+            let body = RequestBody::SessionUpdate(update);
+            let _ = self.inner.send(&body, Waiter::Log("session.update"));
+        }
+
+        /// Installs the handler that answers the supervisor's `session.stop`.
+        pub fn set_stop_session_handler(&self, handler: StopSessionHandler) {
+            *self
+                .inner
+                .stop_handler
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(handler);
         }
 
         pub fn session_closed(&self, session_id: &str, reason: SessionCloseReason) {
@@ -741,6 +774,10 @@ mod link {
                         // Finalizing touches files: keep it off the reader.
                         tokio::spawn(answer_deliver(Arc::clone(&inner), request));
                     }
+                    Ok(Frame::Req(request)) if request.message_type == "session.stop" => {
+                        // Stopping takes server locks: keep it off the reader.
+                        tokio::spawn(answer_session_stop(Arc::clone(&inner), request));
+                    }
                     Ok(Frame::Req(request)) => answer(&inner, &request),
                     Ok(Frame::Res(response)) => inner.deliver(response),
                     Ok(Frame::Ev(_)) => {}
@@ -783,6 +820,44 @@ mod link {
             Err((code, message)) => {
                 crate::logging::warn(&format!("Supervisor deliver rejected: {message}"));
                 Frame::response_err(request.id.clone(), code, message)
+            }
+        };
+        if let Ok(line) = encode_line(&frame) {
+            let _ = inner.tx.send(line);
+        }
+    }
+
+    async fn answer_session_stop(inner: Arc<Inner>, request: Request) {
+        let frame = match request.typed_body() {
+            Ok(RequestBody::SessionStop(stop)) => {
+                let handler = inner
+                    .stop_handler
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let stopped = match handler {
+                    Some(handler) => handler(stop.session_id.clone(), stop.reason).await,
+                    None => false,
+                };
+                crate::logging::info(&format!(
+                    "Supervisor session.stop session={} reason={:?} stopped={stopped}",
+                    stop.session_id, stop.reason
+                ));
+                Frame::response_ok(
+                    request.id.clone(),
+                    &ResponseBody::SessionStop(SessionStopRes { stopped }),
+                )
+                .unwrap_or_else(|e| {
+                    Frame::response_err(request.id.clone(), ErrorCode::Internal, e.to_string())
+                })
+            }
+            Ok(other) => Frame::response_err(
+                request.id.clone(),
+                ErrorCode::BadRequest,
+                format!("unexpected session.stop body: {other:?}"),
+            ),
+            Err(error) => {
+                Frame::response_err(request.id.clone(), ErrorCode::BadRequest, error.to_string())
             }
         };
         if let Ok(line) = encode_line(&frame) {
@@ -894,6 +969,62 @@ pub fn session_opened(session_id: &str, cwd: &str, parent: Option<&str>) {
     }
     #[cfg(not(unix))]
     let _ = (session_id, cwd, parent);
+}
+
+/// Reports a spawned session's swarm metadata to the supervisor. No-op when
+/// unsupervised.
+pub fn session_update(
+    session_id: &str,
+    spawned_by: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    spawn_mode: Option<&str>,
+    label: Option<&str>,
+) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.session_update(session_update_req(
+            session_id, spawned_by, model, effort, spawn_mode, label,
+        ));
+    }
+    #[cfg(not(unix))]
+    let _ = (session_id, spawned_by, model, effort, spawn_mode, label);
+}
+
+/// Builds a `session.update` body, dropping blank optional values.
+pub fn session_update_req(
+    session_id: &str,
+    spawned_by: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    spawn_mode: Option<&str>,
+    label: Option<&str>,
+) -> SessionUpdateReq {
+    let owned = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    SessionUpdateReq {
+        session_id: session_id.to_string(),
+        spawned_by: owned(spawned_by),
+        model: owned(model),
+        effort: owned(effort),
+        spawn_mode: owned(spawn_mode),
+        label: owned(label),
+    }
+}
+
+/// Installs the server's `session.stop` handler on the process-wide link.
+/// No-op when unsupervised.
+pub fn set_stop_session_handler(handler: StopSessionHandler) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.set_stop_session_handler(handler);
+    }
+    #[cfg(not(unix))]
+    let _ = handler;
 }
 
 pub fn session_closed(session_id: &str, reason: SessionCloseReason) {

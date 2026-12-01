@@ -1015,6 +1015,12 @@ pub enum ServerEvent {
         id: u64,
         session_id: String,
         new_session_id: String,
+        /// Model the worker runs (applied, not just requested).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Reasoning effort the worker runs at (applied, not just requested).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
 
     /// Response to comm_list_models request

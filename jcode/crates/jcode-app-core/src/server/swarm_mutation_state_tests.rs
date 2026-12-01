@@ -58,6 +58,8 @@ async fn swarm_mutation_replays_persisted_spawn_response() {
         &state,
         PersistedSwarmMutationResponse::Spawn {
             new_session_id: "child-1".to_string(),
+            model: Some("claude-opus-5-5".to_string()),
+            effort: Some("high".to_string()),
         },
     )
     .await;
@@ -75,10 +77,16 @@ async fn swarm_mutation_replays_persisted_spawn_response() {
 
     match retry_rx.recv().await.expect("replayed response") {
         ServerEvent::CommSpawnResponse {
-            id, new_session_id, ..
+            id,
+            new_session_id,
+            model,
+            effort,
+            ..
         } => {
             assert_eq!(id, 2);
             assert_eq!(new_session_id, "child-1");
+            assert_eq!(model.as_deref(), Some("claude-opus-5-5"));
+            assert_eq!(effort.as_deref(), Some("high"));
         }
         other => panic!("expected spawn replay, got {other:?}"),
     }

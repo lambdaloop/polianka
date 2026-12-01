@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "e-12",
+  "type": "session.stop",
+  "body": {
+    "session_id": "ses_w1",
+    "reason": "parent_closed"
+  }
+}

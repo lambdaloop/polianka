@@ -71,7 +71,7 @@ defmodule JcodeProtocol.FixturesTest do
     test "the message list matches protocol.md" do
       assert Schema.types() ==
                Enum.sort(~w(
-                 hello session.open session.close server.shutdown
+                 hello session.open session.close session.update session.stop server.shutdown
                  task.start task.status task.output task.wait task.cancel task.list task.progress
                  schedule.create schedule.cancel schedule.list
                  deliver reload.begin reload.cancel ping

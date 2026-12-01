@@ -22,7 +22,11 @@ fn model_facing_swarm_definition_stays_compact() {
     let tool = CommunicateTool::new();
     let mut schema = tool.parameters_schema();
     // Budget schema prose, not user-owned prompt overrides or model allowlists.
-    super::super::apply_swarm_model_policy(&mut schema, &crate::config::AgentsConfig::default());
+    super::super::apply_swarm_model_policy(
+        &mut schema,
+        &crate::config::AgentsConfig::default(),
+        &[],
+    );
     let prose_bytes = description_bytes(&schema);
     let definition_bytes = serde_json::to_vec(&json!({
         "name": tool.name(), "description": tool.description(), "parameters": schema
@@ -52,19 +56,17 @@ fn schema_still_requires_action() {
 }
 
 #[test]
-fn schema_hides_model_override_by_default_and_keeps_effort_user_configured() {
-    let schema = CommunicateTool::new().parameters_schema();
-    let props = schema["properties"]
-        .as_object()
-        .expect("swarm schema should have properties");
-
-    let mut schema = schema.clone();
-    super::super::apply_swarm_model_policy(&mut schema, &crate::config::AgentsConfig::default());
+fn schema_hides_model_override_by_default_and_offers_effort() {
+    let mut schema = CommunicateTool::new().parameters_schema();
+    super::super::apply_swarm_model_policy(
+        &mut schema,
+        &crate::config::AgentsConfig::default(),
+        &[],
+    );
     assert!(schema["properties"].get("model").is_none());
-    // Worker effort is user-configured (`agents.swarm_effort`, else the worker
-    // model family default),
-    // never chosen by the coordinating agent.
-    assert!(!props.contains_key("effort"));
+    // Unknown model efforts: a free string the server validates.
+    assert_eq!(schema["properties"]["effort"]["type"], json!("string"));
+    assert!(schema["properties"]["effort"].get("enum").is_none());
     assert!(
         schema["properties"]["action"]["enum"]
             .as_array()
@@ -74,22 +76,50 @@ fn schema_hides_model_override_by_default_and_keeps_effort_user_configured() {
 }
 
 #[test]
+fn schema_effort_enum_lists_the_coordinator_model_efforts() {
+    let efforts = vec!["low".to_string(), "medium".to_string(), "high".to_string()];
+    let schema = CommunicateTool::new()
+        .with_spawn_efforts(efforts.clone())
+        .parameters_schema();
+    // The live config may pin a worker model; check the policy directly too.
+    let mut pinned = schema.clone();
+    super::super::apply_swarm_model_policy(
+        &mut pinned,
+        &crate::config::AgentsConfig::default(),
+        &efforts,
+    );
+    assert_eq!(
+        pinned["properties"]["effort"]["enum"],
+        json!(["low", "medium", "high"])
+    );
+
+    // A pinned worker model may accept other efforts: no enum.
+    let agents = crate::config::AgentsConfig {
+        swarm_model: Some("claude-haiku-4-5".to_string()),
+        ..Default::default()
+    };
+    super::super::apply_swarm_model_policy(&mut pinned, &agents, &efforts);
+    assert!(pinned["properties"]["effort"].get("enum").is_none());
+    assert_eq!(pinned["properties"]["effort"]["type"], json!("string"));
+}
+
+#[test]
 fn schema_only_exposes_exact_allowlisted_worker_models_when_enabled() {
     let mut schema = CommunicateTool::new().parameters_schema();
     let mut agents = crate::config::AgentsConfig {
         swarm_model_allowlist: vec!["openai:gpt-5.5".to_string()],
         ..Default::default()
     };
-    super::super::apply_swarm_model_policy(&mut schema, &agents);
+    super::super::apply_swarm_model_policy(&mut schema, &agents, &[]);
     assert!(schema["properties"].get("model").is_none());
     agents.swarm_model_selection = true;
-    super::super::apply_swarm_model_policy(&mut schema, &agents);
+    super::super::apply_swarm_model_policy(&mut schema, &agents, &[]);
     assert_eq!(
         schema["properties"]["model"]["enum"],
         json!(["openai:gpt-5.5"])
     );
     agents.swarm_model_allowlist.clear();
-    super::super::apply_swarm_model_policy(&mut schema, &agents);
+    super::super::apply_swarm_model_policy(&mut schema, &agents, &[]);
     assert!(schema["properties"].get("model").is_none());
 }
 

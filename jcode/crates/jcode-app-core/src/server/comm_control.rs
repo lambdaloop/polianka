@@ -1590,6 +1590,13 @@ pub(super) async fn handle_comm_assign_next(
             .await
             {
                 Ok(spawned_session) => {
+                    super::comm_session::report_spawned_worker(
+                        &spawned_session,
+                        &req_session_id,
+                        None,
+                        swarm_members,
+                    )
+                    .await;
                     handle_comm_assign_task(
                         id,
                         req_session_id,
