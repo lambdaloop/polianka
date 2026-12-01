@@ -2790,6 +2790,10 @@ defmodule Polianka.Edge.RuntimeTest do
         end
       end
 
+      # a second close while the first runs does not stop or reap again
+      assert %{"dup" => true} = Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
+      refute_receive {:reap, _, _}, 100
+
       send(reaper, :go)
       release.(release)
       assert %{"accepted" => true, "closed" => ["m1", "w1"]} = Task.await(closing, 5_000)
