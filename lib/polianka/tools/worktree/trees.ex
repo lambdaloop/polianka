@@ -118,7 +118,8 @@ defmodule Polianka.Tools.Worktree.Trees do
       nil ->
         case Snapshot.fetch(repo, fn -> read_snapshot(repo) end) do
           {:ok, snap} -> snap
-          :error -> @empty
+          # the read failed and nothing is stored: the registry is unavailable, which is not the same as no such tree
+          :error -> Map.put(@empty, :unavailable, true)
         end
 
       snap ->
@@ -294,7 +295,19 @@ defmodule Polianka.Tools.Worktree.Trees do
   end
 
   defp not_found(ctx, name, extra \\ "") do
-    named = for w <- load(ctx), do: if(w["landed"], do: "#{w["name"]} (landed)", else: w["name"])
+    {scanned, timing} = Scan.scan_timed(ctx)
+    down = for r <- timing["repos"], r["source"] == "unavailable", do: r["repo"]
+
+    if down != [],
+      do:
+        Util.fail(
+          "registry_unavailable",
+          "the worktree registry could not be read (git worktree list failed in #{Enum.join(down, ", ")}), so #{name} may exist. Nothing was changed; try again in a moment."
+        )
+
+    named =
+      for w <- Enum.flat_map(scanned, &elem(&1, 1)), do: if(w["landed"], do: "#{w["name"]} (landed)", else: w["name"])
+
     have = if named == [], do: "none", else: Enum.join(named, ", ")
 
     hint =

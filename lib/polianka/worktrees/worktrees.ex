@@ -144,10 +144,11 @@ defmodule Polianka.Worktrees do
   Re-read a repo after a create, land or remove: the snapshot is dropped (so a read still running from before the
   change is not joined or stored), then the trees, owner files and merged branches are stored again before this
   returns, so the next hub read sees the change. The running Repo, if any, gets the new trees too. A failed git read
-  leaves no stored snapshot, so the next hub read goes to git.
+  keeps the previous stored snapshot (it is put back), so the trees stay visible until a later read succeeds.
   """
   def refresh_trees(repo) do
     repo = Path.expand(repo)
+    prev = Polianka.Worktrees.Snapshot.get(repo)
     Polianka.Worktrees.Snapshot.drop(repo)
 
     case Polianka.Tools.Worktree.Trees.rebuild(repo) do
@@ -158,6 +159,7 @@ defmodule Polianka.Worktrees do
         end
 
       :error ->
+        if prev, do: Polianka.Worktrees.Snapshot.put(repo, prev)
         :ok
     end
   end

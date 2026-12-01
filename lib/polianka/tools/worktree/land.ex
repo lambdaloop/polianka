@@ -5,6 +5,7 @@ defmodule Polianka.Tools.Worktree.Land do
 
   alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Changes
+  alias Polianka.Tools.Worktree.LandJobs
   alias Polianka.Tools.Worktree.Lifecycle
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
@@ -40,12 +41,28 @@ defmodule Polianka.Tools.Worktree.Land do
     land_clean!(w, repo, main, name)
     land_overlap!(w, repo, main, name)
 
+    # the land is recorded before it waits for the lock, so its result survives a restart (LandJobs)
+    job =
+      LandJobs.queue(ctx.topic, %{
+        "name" => name,
+        "session" => ctx.session_id,
+        "repo" => repo,
+        "branch" => w["branch"],
+        "path" => w["path"],
+        "main" => main
+      })
+
     # the rebase, the check and the move run under the land lock, in queue order: a land checks once, against the main
     # it rebased on, and no other land moves main meanwhile
     {sha, before} =
-      Trees.with_land_lock(ctx, "land #{name}", fn ->
-        land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
+      recorded(job, fn ->
+        Trees.with_land_lock(ctx, "land #{name}", fn ->
+          land_loop(ctx, job, w, repo, main, {check, ck_timeout}, 0)
+        end)
       end)
+
+    # main has the commits now: the land is landed even if the cleanup below fails
+    LandJobs.finish(job, "landed", %{"main_sha" => sha, "text" => "Landed #{name} on #{main} at #{Util.short(sha)}"})
 
     s = Util.shortstat(repo, [before, sha])
     commits = Util.count(repo, "#{before}..#{sha}")
@@ -146,11 +163,13 @@ defmodule Polianka.Tools.Worktree.Land do
   # rebase and check run in the tree, under the land lock. The move happens only if main is still where the rebase
   # started (it moves only under this lock, so this holds unless something outside the queue moved it); if it moved,
   # the rebase and the check run again (three tries at most)
-  defp land_loop(ctx, w, repo, main, {check, ck_timeout} = ck, attempt) do
+  defp land_loop(ctx, job, w, repo, main, {check, ck_timeout} = ck, attempt) do
+    job = LandJobs.running(job, attempt)
     seen = Util.gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     rebase_onto(w, repo, main)
+    job = LandJobs.set_tip(job, Util.gitok!(w["path"], ["rev-parse", "HEAD"]))
 
-    land_check(ctx, check, ck_timeout, w, main)
+    land_check(ctx, check, ck_timeout, w, main, job)
     new = Util.gitok!(w["path"], ["rev-parse", "HEAD"])
 
     case move_main(ctx, repo, main, new, seen) do
@@ -167,7 +186,7 @@ defmodule Polianka.Tools.Worktree.Land do
         {new, seen}
 
       false when attempt < 2 ->
-        land_loop(ctx, w, repo, main, ck, attempt + 1)
+        land_loop(ctx, job, w, repo, main, ck, attempt + 1)
 
       false ->
         Util.fail(
@@ -208,20 +227,37 @@ defmodule Polianka.Tools.Worktree.Land do
     end
   end
 
-  defp land_check(_ctx, nil, _ck_timeout, _w, _main), do: nil
+  defp land_check(_ctx, nil, _ck_timeout, _w, _main, _job), do: nil
 
-  defp land_check(ctx, check, ck_timeout, w, main) do
-    case LandCheck.run(ctx, check, w["path"], ck_timeout) do
+  defp land_check(ctx, check, ck_timeout, w, main, job) do
+    case LandCheck.run(ctx, check, w["path"], ck_timeout, job["gate_log"]) do
       :ok ->
         :ok
 
       {:error, why, out} ->
         Util.fail(
           "tests_failed",
-          "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\n#{Util.tail(out)}"
+          "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\nFull gate output: #{job["gate_log"]}\n#{Util.tail(out)}"
         )
     end
   end
+
+  # Runs the land and records how it ends: a failure is recorded with its code and text, then raised again. A land that
+  # is killed (a restart) records nothing here: LandJobs.recover/1 ends it on the next read.
+  defp recorded(job, fun) do
+    fun.()
+  rescue
+    e ->
+      LandJobs.finish(job, "failed", failure(e))
+      reraise e, __STACKTRACE__
+  catch
+    :exit, reason ->
+      LandJobs.finish(job, "failed", %{"code" => "error", "text" => "the land stopped: #{inspect(reason)}"})
+      exit(reason)
+  end
+
+  defp failure(%{code: code, message: msg}), do: %{"code" => to_string(code), "text" => msg}
+  defp failure(e), do: %{"code" => "error", "text" => "the land crashed: #{Exception.message(e)}"}
 
   # hub_worktree adopt: a new tree at the release checkout's HEAD that carries its uncommitted tracked diff
   # and its untracked, not-ignored files. It reads the release checkout only; nothing is reset there.

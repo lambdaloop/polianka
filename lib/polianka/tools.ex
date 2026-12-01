@@ -47,6 +47,7 @@ defmodule Polianka.Tools do
   from core on a miss. Only a blocking ask and a spawn (cross-machine) wait on core.
   """
   alias Polianka.Tools.{Defs, Id, Schema}
+  alias Polianka.Tools.Worktree.LandJobs
 
   @type ctx :: map
   @type result :: {:ok, %{required(String.t()) => term}} | {:error, String.t()}
@@ -444,7 +445,10 @@ defmodule Polianka.Tools do
   defp budgeted(ctx, req_id, fun) do
     me = self()
     ali = :erlang.alias()
-    {pid, mref} = spawn_monitor(fn -> budget_worker(ctx, me, ali, fun) end)
+
+    # the wake retries of a land are read here: the worker is a separate process that does not see this one's config overrides
+    land_wake = {Polianka.Config.get(:land_wake_tries), Polianka.Config.get(:land_wake_retry_ms)}
+    {pid, mref} = spawn_monitor(fn -> budget_worker(ctx, me, ali, fun, land_wake) end)
 
     receive do
       {^ali, r} ->
@@ -464,17 +468,52 @@ defmodule Polianka.Tools do
     end
   end
 
-  defp budget_worker(ctx, me, ali, fun) do
+  defp budget_worker(ctx, me, ali, fun, land_wake) do
     cref = Process.monitor(me)
     r = safe(fun)
+    # a land this call queued is recorded (LandJobs): it is delivered once its result reaches the session
+    job = LandJobs.take_current()
     send(ali, {ali, r})
 
     receive do
-      {^ali, :ack} -> :ok
-      {^ali, :late, handle} -> if ctx[:wake], do: safe(fn -> ctx.wake.(handle, r) end)
+      {^ali, :ack} -> deliver(job)
+      {^ali, :late, handle} -> late_wake(ctx, handle, r, job, if(job, do: land_wake, else: {1, 0}))
       {:DOWN, ^cref, _, _, _} -> :ok
     end
   end
+
+  # A late result goes by wake. For a land, a wake that fails (the session is restarting or gone) is retried; a result
+  # that still does not arrive stays undelivered and is shown at the session's next hub_worktree call.
+  defp late_wake(ctx, handle, r, job, {tries, retry_ms}) do
+    case ctx[:wake] && safe(fn -> ctx.wake.(handle, r) end) do
+      nil ->
+        :ok
+
+      {:error, _} when tries > 1 ->
+        receive do
+        after
+          retry_ms -> :ok
+        end
+
+        if delivered?(job), do: :ok, else: late_wake(ctx, handle, r, job, {tries - 1, retry_ms})
+
+      {:error, _} ->
+        :ok
+
+      _ ->
+        deliver(job)
+    end
+  end
+
+  defp deliver(nil), do: :ok
+
+  defp deliver(job) do
+    LandJobs.delivered(job)
+    :ok
+  end
+
+  defp delivered?(nil), do: true
+  defp delivered?({topic, id}), do: match?(%{"delivered" => true}, LandJobs.get(topic, id))
 
   defp budget_expired(req_id, pid, ali) do
     receive do

@@ -23,6 +23,7 @@ defmodule Polianka.Tools.Worktree do
   alias Polianka.Tools.Worktree.Changes
   alias Polianka.Tools.Worktree.GitTool
   alias Polianka.Tools.Worktree.Land
+  alias Polianka.Tools.Worktree.LandJobs
   alias Polianka.Tools.Worktree.Lifecycle
   alias Polianka.Tools.Worktree.MergeLoop
   alias Polianka.Tools.Worktree.Sweep
@@ -133,7 +134,21 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp hub_worktree(ctx, args) do
-    hub_op(to_string(args["op"] || "list"), ctx, args, ctx.session_id)
+    # a land whose result did not reach this session (its wake failed, or it ended on a restart) is shown first
+    pend = pending_for(ctx)
+
+    case hub_op(to_string(args["op"] || "list"), ctx, args, ctx.session_id) do
+      {text, details} when pend != [] ->
+        Enum.each(pend, &LandJobs.delivered({ctx.topic, &1["id"]}))
+        {LandJobs.pending_text(pend) <> text, details}
+
+      other ->
+        other
+    end
+  end
+
+  defp pending_for(ctx) do
+    if is_binary(ctx[:topic]), do: LandJobs.pending(ctx.topic, ctx.session_id), else: []
   end
 
   defp hub_op("create", ctx, args, sid), do: wt_create(ctx, args, sid)
@@ -141,6 +156,7 @@ defmodule Polianka.Tools.Worktree do
   defp hub_op("diff", ctx, args, sid), do: wt_diff(ctx, args, sid)
   defp hub_op("list", ctx, args, sid), do: wt_list(ctx, args, sid)
   defp hub_op("land", ctx, args, sid), do: wt_land(ctx, args, sid)
+  defp hub_op("land_status", ctx, args, _sid), do: wt_land_status(ctx, args)
   defp hub_op("adopt", ctx, args, sid), do: wt_adopt(ctx, args, sid)
   defp hub_op("merge", ctx, args, sid), do: wt_merge(ctx, args, sid)
   defp hub_op("sweep", ctx, args, sid), do: wt_sweep(ctx, args, sid)
@@ -148,7 +164,7 @@ defmodule Polianka.Tools.Worktree do
   defp hub_op("remove", ctx, args, sid), do: wt_remove(ctx, args, sid)
 
   defp hub_op(_op, _ctx, _args, _sid),
-    do: Util.fail("invalid_args", "op: create|commit|diff|list|land|merge|remove")
+    do: Util.fail("invalid_args", "op: create|commit|diff|list|land|land_status|merge|remove")
 
   defp wt_create(ctx, args, sid) do
     cwd = ctx[:cwd] || File.cwd!()
@@ -220,6 +236,11 @@ defmodule Polianka.Tools.Worktree do
 
     {"Landed #{name} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{Util.short(r.sha)}); say it is landed in your report.",
      Util.smap(r)}
+  end
+
+  defp wt_land_status(ctx, args) do
+    {text, rec} = LandJobs.status(ctx.topic, Util.s(args["name"]), Util.s(args["handle"]))
+    {text, Util.smap(rec)}
   end
 
   defp wt_adopt(ctx, args, sid) do
