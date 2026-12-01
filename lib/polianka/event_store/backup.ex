@@ -151,19 +151,20 @@ defmodule Polianka.EventStore.Backup do
       end
 
     with {:ok, n} <- res, :ok <- Sqlite3.execute(st.db, "DETACH DATABASE bk") do
-      # Integrity check off the writer: fsync, reopen read-only, quick_check, count. The edge_state.db copy
-      # (a VACUUM INTO inside Persist.Db, which can take seconds) runs here too: never on the writer.
-      task =
-        Task.async(fn ->
-          with :ok <- verify(b.tmp, n), :ok <- compress(b.tmp, b.final) do
-            edge_state_copy(b.final)
-          end
-        end)
-
-      %{st | backup: Map.merge(b, %{phase: :verify, task: task, events: n})}
+      %{st | backup: Map.merge(b, %{phase: :verify, task: verify_task(b, n), events: n})}
     else
       e -> fail(st, b, e)
     end
+  end
+
+  # Integrity check off the writer: fsync, reopen read-only, quick_check, count. The edge_state.db copy
+  # (a VACUUM INTO inside Persist.Db, which can take seconds) runs here too: never on the writer.
+  defp verify_task(b, n) do
+    Task.async(fn ->
+      with :ok <- verify(b.tmp, n), :ok <- compress(b.tmp, b.final) do
+        edge_state_copy(b.final)
+      end
+    end)
   end
 
   # compaction may delete rows the copy already holds: the copy then has more events than main,
@@ -290,8 +291,8 @@ defmodule Polianka.EventStore.Backup do
 
     :ok
   catch
-    kind, why ->
-      Logger.warning("event store backup: edge_state.db copy failed: #{inspect({kind, why})}")
+    kind, exit_reason ->
+      Logger.warning("event store backup: edge_state.db copy failed: #{inspect({kind, exit_reason})}")
       :ok
   end
 
