@@ -168,13 +168,14 @@ defmodule Polianka.Topic.Restore do
   def fold(ev, st), do: fold(ev, st, true)
 
   # events copied in by a merge that was undone since: only the position moves on
-  defp fold(%{"payload" => %{"merged_from" => %{"topic" => b}}} = ev, st, finalize?) do
+  @doc "`finalize?: false` (restore replay, merge import): the rollups wait for `TableSync.finish_replay/3`."
+  def fold(%{"payload" => %{"merged_from" => %{"topic" => b}}} = ev, st, finalize?) do
     if b in Process.get(:unmerged, []),
       do: %{st | seq: max(st.seq, ev["seq"] || st.seq)},
       else: fold_event(ev, st, finalize?)
   end
 
-  defp fold(ev, st, finalize?), do: fold_event(ev, st, finalize?)
+  def fold(ev, st, finalize?), do: fold_event(ev, st, finalize?)
 
   defp fold_event(ev, st, finalize?) do
     Polianka.Core.Indexes.note(st.topic, [ev])

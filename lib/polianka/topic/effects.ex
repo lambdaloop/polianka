@@ -14,12 +14,7 @@ defmodule Polianka.Topic.Effects do
       Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> st.topic, {:events, evs})
     end
 
-    # cached page reads of this topic are out of date now (PoliankaWeb.PageCache)
-    # with the batch's event types, so it can keep entries a batch of transcript-only events leaves as they were
-    if Process.whereis(Polianka.PubSub) do
-      kinds = evs |> Enum.map(&(is_map(&1) && &1["type"])) |> Enum.uniq()
-      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic, kinds})
-    end
+    broadcast_folds(st, evs)
 
     # the home row (last_event_at, attention, rollup) moves with the "topics" table: the sidebar and the home page
     # reload on its `{:table_folded, ...}` announcement (Topic.TableSync), no per-fold "topics" broadcast
@@ -27,6 +22,20 @@ defmodule Polianka.Topic.Effects do
     :ok
   rescue
     _ -> :ok
+  end
+
+  @doc "Only the page-cache invalidation of `broadcast/2` (a merge import: pages reload on `announce_all`)."
+  def broadcast_folds(_st, []), do: :ok
+
+  def broadcast_folds(st, evs) do
+    # cached page reads of this topic are out of date now (PoliankaWeb.PageCache)
+    # with the batch's event types, so it can keep entries a batch of transcript-only events leaves as they were
+    if Process.whereis(Polianka.PubSub) do
+      kinds = evs |> Enum.map(&(is_map(&1) && &1["type"])) |> Enum.uniq()
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic, kinds})
+    end
+
+    :ok
   end
 
   @doc false

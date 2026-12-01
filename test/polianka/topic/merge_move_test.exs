@@ -90,6 +90,89 @@ defmodule Polianka.Topic.MergeMoveTest do
       ids = for e <- ToolHost.events(@a), e["type"] == "post.created", do: e["payload"]["id"]
       assert Enum.sort(ids) == ["pa", "pb1", "pb2"]
     end
+
+    test "a run interrupted after an imported batch resumes without copying twice" do
+      [first, second] = Enum.filter(ToolHost.events(@b), &(&1["type"] == "post.created" and &1["node"] == "s_b_child"))
+      a_seq = ToolHost.last_seq(@a)
+
+      begun = %{
+        "type" => "topic.merged",
+        "payload" => %{"topic" => @b, "into" => @a, "phase" => "begun", "a_seq" => a_seq}
+      }
+
+      {:ok, _} = Topic.append(@b, [begun])
+      from = %{"topic" => @b, "seq" => first["seq"], "id" => first["id"]}
+      {:ok, [_]} = Topic.import(@a, [put_in(post(@a, "pb1", "s_b_child"), ["payload", "merged_from"], from)])
+
+      assert {:ok, %{"resumed" => true, "copied" => 1}} = Merge.run(@a, @b)
+      copied = for e <- ToolHost.events(@a), s = get_in(e, ["payload", "merged_from", "seq"]), do: s
+      assert Enum.sort(copied) == [first["seq"], second["seq"]]
+      assert posts(@a) == ["pa", "pb1", "pb2"]
+    end
+
+    test "copied history wakes no manager, runs no dev/ commit and launches no session" do
+      start_card = %{
+        "type" => "ask.created",
+        "node" => "s_b_child",
+        "payload" => %{"id" => "a_start", "node" => "s_b_child", "body" => "start?", "access" => %{"op" => "start"}}
+      }
+
+      answer = %{"type" => "ask.answered", "payload" => %{"ask" => "a_start", "answer" => %{"option" => "start"}}}
+      turn = %{"type" => "turn.ended", "node" => "s_b_child", "payload" => %{"node" => "s_b_child", "turn" => 1}}
+      {:ok, _} = Topic.append(@b, [start_card, answer, turn])
+      before = ToolHost.last_seq(@a)
+
+      pid = Topic.whereis(@a)
+      mfas = [{Polianka.Topic.Effects, :wake_delegated, 2}, {Polianka.Topic.Effects, :dev_touch, 2}]
+      mfas = [{Polianka.Tools.Hub, :start_card_followups, 3} | mfas]
+      for mfa <- mfas, do: :erlang.trace_pattern(mfa, true, [])
+      :erlang.trace(pid, true, [:call])
+
+      try do
+        assert {:ok, %{"copied" => 5}} = Merge.run(@a, @b)
+        refute_received {:trace, ^pid, :call, _}
+
+        # every event A gained is a copy: nothing was launched or answered on A's side
+        new = Enum.filter(ToolHost.events(@a), &(&1["seq"] > before))
+        assert new != [] and Enum.all?(new, &get_in(&1, ["payload", "merged_from", "topic"]))
+
+        # control: a live append on A does run the effects
+        {:ok, _} = Topic.append(@a, [post(@a, "pa2", "s_a_child")])
+        assert_receive {:trace, ^pid, :call, {Polianka.Topic.Effects, :wake_delegated, _}}
+      after
+        :erlang.trace(pid, false, [:call])
+        for mfa <- mfas, do: :erlang.trace_pattern(mfa, false, [])
+      end
+    end
+  end
+
+  describe "merge of a long history" do
+    setup %{tmp_dir: dir} do
+      ToolHost.boot(dir, edge: nil)
+      ToolHost.topic(@a, "s_a_root", name: "alpha")
+      ToolHost.topic(@b, "s_b_root", name: "beta")
+
+      {:big, 1200}
+      |> Polianka.Parity.events()
+      |> Enum.map(fn {t, e} -> Merge.rewrite(e, t, @b) end)
+      |> Enum.reject(&String.starts_with?(&1["type"], ["topic.", "watch."]))
+      |> Enum.map(&Map.drop(&1, ["topic", "seq"]))
+      |> Enum.chunk_every(200)
+      |> Enum.each(fn evs -> {:ok, _} = Topic.append(@b, evs) end)
+
+      :ok
+    end
+
+    test "the imported projection is the one a full finalize gives, in more than one batch" do
+      assert {:ok, %{"copied" => n}} = Merge.run(@a, @b)
+      assert n > 500
+      st = :sys.get_state(Topic.whereis(@a))
+
+      for t <- ~w(sessions topics topic_ingest asks posts),
+          do: assert(Polianka.Topic.TableSync.parity(st.proj, t) == :ok, t)
+
+      assert st.seq == ToolHost.last_seq(@a)
+    end
   end
 
   describe "move" do

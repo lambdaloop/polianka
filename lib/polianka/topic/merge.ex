@@ -124,7 +124,7 @@ defmodule Polianka.Topic.Merge do
   defp append_batch(_into, []), do: :ok
 
   defp append_batch(into, batch) do
-    with {:ok, _} <- Topic.append(into, batch, @t), do: :ok
+    with {:ok, _} <- Topic.import(into, batch, @t), do: :ok
   end
 
   # An interrupted merge resumes after the last of B's events already present in A's tail.

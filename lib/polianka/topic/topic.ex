@@ -188,6 +188,13 @@ defmodule Polianka.Topic do
   @doc "Append hub-origin events (maps with type/payload/node/takeaway/class). {:ok, [seq]}."
   def append(topic, events, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:append, events}, timeout)
 
+  @doc """
+  Append copied history (a merge's page of another topic's events): committed like `append/3`, folded like a restore
+  replay (one rollup pass per batch) and without the live effects of an append (no delegated-card wake, no dev/
+  commit, no start-card launch). {:ok, [seq]}.
+  """
+  def import(topic, events, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, {:import, events}, timeout)
+
   @doc "Projection of the topic: a handle on its read tables (no call into the server). `{:error, :no_topic}` when not running."
   def projection_state(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, :projection, timeout)
   def rows(topic, table, timeout \\ Polianka.Config.get(:topic_call_ms)), do: cached(topic, {:rows, table}, timeout)
