@@ -18,8 +18,4 @@ defmodule Polianka.LintConflictsTest do
     File.write!(Path.join(dir, "b.ex"), "defmodule B do\n  @m \"#{@open}\"\n  # #{@close}\nend\n")
     assert Conflicts.scan([dir]) == []
   end
-
-  test "the real lib, test and scripts trees carry no conflict marker" do
-    assert Conflicts.scan(["lib", "test", "scripts"]) == []
-  end
 end

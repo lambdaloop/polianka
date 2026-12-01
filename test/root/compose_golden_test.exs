@@ -6,7 +6,7 @@ defmodule Polianka.Root.ComposeGoldenTest do
 
   defp j(v), do: v |> JSON.encode!() |> JSON.decode!()
 
-  test "composeFor matches the TS reference for every case and session" do
+  test "composeFor matches the golden fixtures for every case and session" do
     inp = File.read!(Path.join(@fx, "input_compose.json")) |> JSON.decode!()
     exp = File.read!(Path.join(@fx, "expected_compose.json")) |> JSON.decode!()
     cases = Map.new(inp["compose_cases"], &{&1["name"], &1["state"]})

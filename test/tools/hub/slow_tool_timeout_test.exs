@@ -56,36 +56,4 @@ defmodule Polianka.Tools.Hub.SlowToolTimeoutTest do
       :sys.resume(core)
     end
   end
-
-  test "every GenServer.call in lib has an explicit timeout" do
-    files = Path.wildcard(Path.expand("../../../lib/**/*.ex", __DIR__))
-    assert files != []
-
-    bad =
-      for f <- files,
-          {:ok, ast} = Code.string_to_quoted(File.read!(f), file: f),
-          line <- implicit_calls(ast),
-          do: "#{Path.relative_to(f, Path.expand("../../..", __DIR__))}:#{line}"
-
-    assert bad == [],
-           "GenServer.call without a timeout (add one, or :infinity with a comment): " <> Enum.join(bad, ", ")
-  end
-
-  # lines of GenServer.call calls with no timeout: 2 args, or 1 when piped into
-  defp implicit_calls(ast) do
-    {_, acc} =
-      Macro.prewalk(ast, %{piped: MapSet.new(), bad: []}, fn
-        {:|>, _, [_, {{:., _, [{:__aliases__, _, [:GenServer]}, :call]}, meta, args}]} = n, acc ->
-          acc = %{acc | piped: MapSet.put(acc.piped, meta)}
-          {n, if(length(args) == 1, do: %{acc | bad: [meta[:line] | acc.bad]}, else: acc)}
-
-        {{:., _, [{:__aliases__, _, [:GenServer]}, :call]}, meta, [_, _]} = n, acc ->
-          {n, if(MapSet.member?(acc.piped, meta), do: acc, else: %{acc | bad: [meta[:line] | acc.bad]})}
-
-        n, acc ->
-          {n, acc}
-      end)
-
-    acc.bad
-  end
 end

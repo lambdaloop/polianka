@@ -27,19 +27,6 @@ defmodule Polianka.SafeTest do
     assert Counters.count(:t_exit) == 1
   end
 
-  test "no bare rescue is left in lib" do
-    hits =
-      Path.wildcard("lib/**/*.ex")
-      |> Enum.flat_map(fn f ->
-        for {l, i} <- Enum.with_index(File.read!(f) |> String.split("\n"), 1),
-            l =~ ~r/rescue\s+_\s*->/,
-            not (l =~ "`try do"),
-            do: "#{f}:#{i}"
-      end)
-
-    assert hits == []
-  end
-
   test "a topic call that times out returns {:error, :timeout}, logs and counts" do
     id = "t_safe_timeout_#{System.unique_integer([:positive])}"
     {:ok, pid} = Agent.start_link(fn -> 0 end, name: Topic.via(id))

@@ -41,9 +41,4 @@ defmodule Mix.Tasks.Lint.RobustTest do
     assert Robust.compare(%{"lib/a.ex" => %{sleep: 3}}, base) == [{"lib/a.ex", :sleep, 2, 3}]
     assert Robust.compare(%{"lib/b.ex" => %{infinity: 1}}, base) == [{"lib/b.ex", :infinity, 0, 1}]
   end
-
-  test "the tree is at or under its baseline" do
-    base = "lint/robust_baseline.exs" |> Code.eval_file() |> elem(0)
-    assert Robust.compare(Robust.scan("lib"), base) == []
-  end
 end

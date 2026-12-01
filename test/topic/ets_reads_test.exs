@@ -21,15 +21,30 @@ defmodule Polianka.Topic.EtsReadsTest do
         id: name
       )
 
-    # a standalone owner or heir left by a topic server of an earlier test is not ours to kill or restart
-    for m <- [Tables, Heir], pid = Process.whereis(m), do: GenServer.stop(pid, :normal)
+    # the core supervisor owns the heir and the tables as permanent children: take them out of its tree for this
+    # test (it would restart them under start_supervised!), and give them back once the test's copies are gone
+    core = Process.whereis(Polianka.Core.Supervisor)
+    for m <- [Tables, Heir], do: stop_core_child(core, m)
     start_supervised!(Heir)
     start_supervised!({Tables, nil})
     saved = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(saved, :store_name, name))
-    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, saved) end)
+
+    on_exit(fn ->
+      Application.put_env(:polianka, Polianka.Topic, saved)
+      if core && Process.alive?(core) do
+        Polianka.TestWait.until(fn -> Process.whereis(Tables) == nil and Process.whereis(Heir) == nil end, 5_000)
+        for m <- [Heir, Tables], do: Supervisor.restart_child(core, m)
+      end
+    end)
     {:ok, store: name}
   end
+
+  defp stop_core_child(nil, m) do
+    if pid = Process.whereis(m), do: GenServer.stop(pid, :normal)
+  end
+
+  defp stop_core_child(core, m), do: Supervisor.terminate_child(core, m)
 
   test "Topic.rows/slim_rows/row read the tables: equal the projection and survive a suspended server", %{store: store} do
     topic = "t_er_#{System.unique_integer([:positive])}"
