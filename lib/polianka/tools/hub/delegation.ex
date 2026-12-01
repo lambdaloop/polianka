@@ -4,8 +4,8 @@ defmodule Polianka.Tools.Hub.Delegation do
   before it answers a card.
   """
 
-  alias Polianka.Projection.Db
   alias Polianka.Broker.ManagerBounds
+  alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -683,7 +683,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp check_topic_job(_ask, _opt, _ctx),
     do: {:error, "a job inside Lili's topic access runs once: the manager may answer once or deny"}
 
-  # the broker runs an approved job, publish, upload or delete: the same answer Lili's own card would send, approver = manager
+  # runs an approved job, publish, upload or delete with the answer Lili's card would send (approver: manager)
   defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do
     c = %{"op" => "broker_answer", "ask" => id, "option" => option, "approver" => "manager", "session" => asker}
 
