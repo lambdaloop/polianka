@@ -34,6 +34,7 @@ defmodule Polianka.Tools.Hub.Ledger do
   # hub_result (root.ts toolHubResult): ledger result entry + result.created
   @doc false
   def hub_result(a, ctx) do
+    a = canonical_result_refs(a)
     claim = a["claim"]
 
     cond do
@@ -534,6 +535,26 @@ defmodule Polianka.Tools.Hub.Ledger do
         do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}),
         else: e
     end)
+  end
+
+  # Agents name a result by the request id from "queued as <ULID>" (upper case) or by the stored id
+  # "r_" plus the same ULID in lower case. Both name one result, so either form maps to the stored id.
+  @doc false
+  def canonical_result_refs(a) do
+    Enum.reduce(["claim_id", "supersedes"], a, fn key, acc ->
+      case acc[key] do
+        id when is_binary(id) -> Map.put(acc, key, canonical_result_id(id))
+        _ -> acc
+      end
+    end)
+  end
+
+  @doc false
+  def canonical_result_id(id) do
+    case Regex.run(~r/\A(?:r_)?([0-9A-Za-z]{26})\z/, String.trim(id)) do
+      [_, ulid] -> "r_" <> String.downcase(ulid)
+      _ -> id
+    end
   end
 
   # Claim versions (spec 1.3): claim_id names a claim (its first result id);
