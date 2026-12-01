@@ -10,6 +10,7 @@ defmodule Polianka.Worktrees.LandCheck do
   alias Polianka.Tools.Worktree
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
+  alias Polianka.Worktrees.ScopeMemory
 
   @doc """
   Refuses a caller-named check from anyone but the manager: the command would run outside the sandbox.
@@ -35,7 +36,7 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   defp commit_bound!(ctx, name) do
-    case safe_scope(Polianka.Config.get(:test_land_check_scope_of), ctx.session_id) do
+    case read_scope(ctx.session_id) do
       {:ok, %{sandbox: %{} = inp}} ->
         if commit_on?(inp), do: :ok, else: refuse_commit(name, "commit is off in this session's access bound")
 
@@ -44,8 +45,8 @@ defmodule Polianka.Worktrees.LandCheck do
           do: refuse_commit(name, "this session has no sandbox, so no bound to land under"),
           else: :ok
 
-      other ->
-        refuse_commit(name, "its access bound could not be read (#{inspect(other)})")
+      {:unknown, why} ->
+        refuse_commit(name, "its access bound could not be read: #{why}")
     end
   end
 
@@ -74,9 +75,7 @@ defmodule Polianka.Worktrees.LandCheck do
   end
 
   defp run_in_sandbox(ctx, cmd, dir, timeout, log, on_line) do
-    scope_of = Polianka.Config.get(:test_land_check_scope_of)
-
-    case safe_scope(scope_of, ctx.session_id) do
+    case read_scope(ctx.session_id) do
       {:ok, %{sandbox: inp}} when is_map(inp) ->
         inp = inp |> Map.new() |> Map.update(:extra_rw, [dir], &[dir | List.wrap(&1)])
 
@@ -88,10 +87,43 @@ defmodule Polianka.Worktrees.LandCheck do
       {:ok, %{sandbox: nil}} ->
         Util.run_check(cmd, dir, timeout, log, on_line)
 
-      other ->
+      {:unknown, why} ->
         if sandboxed_hub?(),
-          do: refuse("your sandbox is unknown (#{inspect(other)})"),
+          do: refuse("your sandbox is unknown: #{why}"),
           else: Util.run_check(cmd, dir, timeout, log, on_line)
+    end
+  end
+
+  # The session's scope for a land: `{:ok, scope}` with a `sandbox` key (input map or nil), else `{:unknown, why}`.
+  # A read that times out (the runtime is busy under host load) reuses the last good scope for up to 10 min, as the
+  # watches do. An error is never reused.
+  defp read_scope(sid) do
+    case safe_scope(Polianka.Config.get(:test_land_check_scope_of), sid) do
+      {:ok, %{sandbox: sb} = sc} when is_map(sb) or is_nil(sb) ->
+        ScopeMemory.put(sid, sc)
+        {:ok, sc}
+
+      {:timeout, why} ->
+        reuse_scope(sid, why)
+
+      {:error, why} when is_binary(why) ->
+        {:unknown, "the read failed with an error (#{why})"}
+
+      other ->
+        {:unknown, "the read failed with an error (#{inspect(other)})"}
+    end
+  end
+
+  defp reuse_scope(sid, why) do
+    case ScopeMemory.recent(sid) do
+      {:ok, sc} ->
+        {:ok, sc}
+
+      {:old, _age_ms} ->
+        {:unknown, "the read timed out (#{why}) and the last good scope is over 10 min old"}
+
+      :none ->
+        {:unknown, "the read timed out (#{why}) and no scope was read before to reuse"}
     end
   end
 
