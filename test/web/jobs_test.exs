@@ -284,4 +284,49 @@ defmodule PoliankaWeb.JobsTest do
     assert Jobs.job_name(%{"name" => "build"}, "bg:abc") == "build"
     assert Jobs.job_name(%{}, "bg:abc") == "bg:abc"
   end
+
+  # a land (hub_worktree land) queued or running in a session: a subagents row of kind "land"
+  defp land_row(attrs \\ %{}),
+    do:
+      Map.merge(
+        %{
+          "id" => "land:l_1",
+          "node" => "n1",
+          "kind" => "land",
+          "name" => "land wt-x",
+          "status" => "running",
+          "last_line" => "lint",
+          "started_at" => iso(@now - 42)
+        },
+        attrs
+      )
+
+  test "a running land is a job: badge, live count and calm row show its stage and elapsed time" do
+    lands = [land_row()]
+    b = Jobs.badges(@sessions, true, [], lands, @now)["n1"]
+    assert b.n == 1
+    assert b.head == "1 land running"
+    assert b.tip =~ "⧗ land wt-x — lint"
+
+    rows = Enum.map(lands, &Jobs.sub(&1, true, @now))
+    assert Jobs.live_counts(rows) == %{agents: 0, waiting: 0, tasks: 1, lands: 1, total: 1}
+
+    calm = Jobs.calm(%{watches: [], subs: rows}, @now)
+    assert [j] = calm.running
+    assert j["kind"] == "land"
+    assert j["jid"] == "land:l_1"
+    assert j["name"] == "land wt-x"
+    assert j["last_line"] == "lint"
+    assert j["elapsed_s"] == 42
+  end
+
+  test "a land row leaves the badge and the count once it is deleted (land finished)" do
+    done = [land_row(%{"deleted" => 1})]
+    assert Jobs.badges(@sessions, true, [], done, @now) == %{}
+    assert Jobs.live_counts(Enum.map(done, &Jobs.sub(&1, true, @now))).total == 0
+  end
+
+  test "a land row stops counting when its session is offline" do
+    assert Jobs.badges(@sessions, false, [], [land_row()], @now) == %{}
+  end
 end

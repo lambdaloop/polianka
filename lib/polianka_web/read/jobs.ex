@@ -166,10 +166,13 @@ defmodule PoliankaWeb.Read.Jobs do
     end)
   end
 
-  @doc "THE live count of one session's decorated sub rows (TS live_counts)."
+  @doc """
+  THE live count of one session's decorated sub rows (TS live_counts). `tasks` counts the live bg tasks and the
+  live lands (`kind` "land": a land queued or running in a worktree); `lands` is the lands alone.
+  """
   def live_counts(rows) do
     agents = Enum.filter(rows, &(&1["kind"] == "agent" and &1["live"]))
-    tasks = Enum.filter(rows, &(&1["kind"] == "task" and &1["live"]))
+    tasks = Enum.filter(rows, &(&1["kind"] in ["task", "land"] and &1["live"]))
 
     waiting = Enum.count(agents, &(s(g(&1, :status)) == "idle"))
 
@@ -178,6 +181,7 @@ defmodule PoliankaWeb.Read.Jobs do
       agents: length(agents),
       waiting: waiting,
       tasks: length(tasks),
+      lands: Enum.count(tasks, &(&1["kind"] == "land")),
       total: length(agents) - waiting + length(tasks)
     }
   end
@@ -193,41 +197,60 @@ defmodule PoliankaWeb.Read.Jobs do
   """
   def badge(watches, subs) do
     w = Enum.filter(watches, & &1["live"])
-    a = Enum.filter(subs, &(&1["kind"] == "agent" and &1["live"]))
-    t = Enum.filter(subs, &(&1["kind"] == "task" and &1["live"]))
     n = length(w) + live_counts(subs).total
 
-    if n == 0 do
-      nil
-    else
-      {ar, ai} = Enum.split_with(a, &(g(&1, :status) == "running"))
+    if n == 0, do: nil, else: badge_of(n, w, subs)
+  end
 
-      run =
-        [{w, "watch", "watches"}, {ar, "sub-agent", "sub-agents"}, {t, "bg task", "bg tasks"}]
-        |> Enum.reject(fn {l, _, _} -> l == [] end)
-        |> Enum.map_join(", ", fn {l, one, many} -> plural(length(l), one, many) end)
+  defp badge_of(n, w, subs) do
+    a = live_kind(subs, "agent")
+    t = live_kind(subs, "task")
+    ld = live_kind(subs, "land")
+    head = badge_head(w, a, t, ld)
+    lines = badge_lines(head, w, a ++ t ++ ld)
+    %{n: n, text: "⧗", tip: Enum.join(lines, "\n"), head: head}
+  end
 
-      # idle workers (waiting for a message) are live but not running: say so (Lili, 06:04)
-      head =
-        [
-          run != "" && run <> " running",
-          ai != [] && plural(length(ai), "sub-agent", "sub-agents") <> " idle"
-        ]
-        |> Enum.filter(&is_binary/1)
-        |> Enum.join(", ")
+  defp live_kind(subs, kind), do: Enum.filter(subs, &(&1["kind"] == kind and &1["live"]))
 
-      lines =
-        [head] ++
-          Enum.map(w, &"⧗ #{g(&1, :name)} — #{&1["badge_word"]}#{pct(&1)}") ++
-          Enum.map(a ++ t, &"⧗ #{job_name(&1, g(&1, :id))} — #{g(&1, :status)}")
+  # "1 watch, 2 sub-agents running, 1 land running, 1 sub-agent idle"
+  defp badge_head(w, a, t, ld) do
+    {ar, ai} = Enum.split_with(a, &(g(&1, :status) == "running"))
 
-      lines =
-        if length(lines) > @tip_lines + 1,
-          do: Enum.take(lines, @tip_lines + 1) ++ ["… +#{length(lines) - @tip_lines - 1} more"],
-          else: lines
+    run =
+      [
+        {w, "watch", "watches"},
+        {ar, "sub-agent", "sub-agents"},
+        {t, "bg task", "bg tasks"},
+        {ld, "land", "lands"}
+      ]
+      |> Enum.reject(fn {l, _, _} -> l == [] end)
+      |> Enum.map_join(", ", fn {l, one, many} -> plural(length(l), one, many) end)
 
-      %{n: n, text: "⧗", tip: Enum.join(lines, "\n"), head: head}
-    end
+    # idle workers (waiting for a message) are live but not running: say so
+    [
+      run != "" && run <> " running",
+      ai != [] && plural(length(ai), "sub-agent", "sub-agents") <> " idle"
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join(", ")
+  end
+
+  defp badge_lines(head, w, live_subs) do
+    lines =
+      [head] ++
+        Enum.map(w, &"⧗ #{g(&1, :name)} — #{&1["badge_word"]}#{pct(&1)}") ++
+        Enum.map(live_subs, &"⧗ #{job_name(&1, g(&1, :id))} — #{row_status(&1)}")
+
+    if length(lines) > @tip_lines + 1,
+      do: Enum.take(lines, @tip_lines + 1) ++ ["… +#{length(lines) - @tip_lines - 1} more"],
+      else: lines
+  end
+
+  # a land row shows its stage (queued, lint, tests, merge) where a sub-agent shows its status
+  defp row_status(r) do
+    stage = s(g(r, :last_line))
+    if r["kind"] == "land" and stage != "", do: stage, else: s(g(r, :status))
   end
 
   defp pct(w) do
@@ -494,6 +517,7 @@ defmodule PoliankaWeb.Read.Jobs do
   end
 
   defp sub_kind(%{"kind" => "task"}, _id), do: "bg"
+  defp sub_kind(%{"kind" => "land"}, _id), do: "land"
   defp sub_kind(_r, id), do: if(String.starts_with?(id, "swarm:"), do: "worker", else: "agent")
 
   defp num(p) when is_number(p), do: p
