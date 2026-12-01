@@ -57,8 +57,38 @@ defmodule Polianka.Persist.Db do
   @doc "Write every queued row now."
   def flush(name \\ __MODULE__), do: call(name, :flush)
 
-  @doc "Online copy of edge_state.db to `dest` (VACUUM INTO), for the backup job."
-  def snapshot(dest, name \\ __MODULE__), do: call(name, {:snapshot, dest})
+  @doc """
+  Online copy of edge_state.db to `dest`, for the backup job. The writer only runs `VACUUM INTO` a scratch file
+  next to the live db (local disk, one fast pass); the copy to `dest` (the backups dir, often a network file
+  system) runs in the caller, so a slow destination never holds the writer and every `put/4` waiting behind it.
+  """
+  def snapshot(dest, name \\ __MODULE__) do
+    scratch = scratch_path(dest)
+
+    try do
+      with :ok <- call(name, {:snapshot, scratch}),
+           :ok <- File.mkdir_p(Path.dirname(dest)),
+           :ok <- File.cp(scratch, dest) do
+        :ok
+      else
+        {:error, _} = e -> e
+        e -> {:error, e}
+      end
+    after
+      File.rm(scratch)
+    end
+  end
+
+  # a scratch name on the data dir's disk (the live db's), unique per caller so two copies never share a file
+  defp scratch_path(dest) do
+    dir =
+      case Polianka.Config.get(:data_dir) do
+        d when is_binary(d) -> d
+        _ -> Path.dirname(dest)
+      end
+
+    Path.join(dir, "edge_state.snapshot.#{System.unique_integer([:positive])}.tmp")
+  end
 
   defp call(name, msg) do
     if GenServer.whereis(name),
