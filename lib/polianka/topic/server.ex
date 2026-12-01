@@ -15,7 +15,8 @@ defmodule Polianka.Topic.Server do
   alias Polianka.Topic.{CommandLog, Effects, Ingest, NativeAnswer, Restore, Tables, Write}
 
   # vsn 5: struct (vsn 4 was a plain map with the same keys, plus audit_next/audit_tasks once an audit ran)
-  @vsn 5
+  # vsn 6: `appends` (hub appends whose store call runs in a task, see Write.append/3)
+  @vsn 6
 
   defmodule State do
     @moduledoc false
@@ -38,6 +39,7 @@ defmodule Polianka.Topic.Server do
       snap_sha: %{},
       deleted: false,
       audit_tasks: %{},
+      appends: %{},
       vsn: nil
     ]
   end
@@ -108,7 +110,11 @@ defmodule Polianka.Topic.Server do
     {:ok, migrate(st)}
   end
 
-  defp migrate(%State{} = st), do: %{st | vsn: @vsn, tools: st.tools || Polianka.Topic.Tools.new()}
+  # a struct of an older vsn lacks the newer keys: rebuild it so they take their defaults
+  defp migrate(%State{} = st) do
+    st = State |> struct(Map.from_struct(st))
+    %{st | vsn: @vsn, tools: st.tools || Polianka.Topic.Tools.new()}
+  end
 
   defp migrate(st) do
     State |> struct(Map.drop(st, [:conn, :ts_host, :hello, :ext_offline])) |> migrate()
@@ -145,7 +151,7 @@ defmodule Polianka.Topic.Server do
   def handle_call({:tool, frame, sent_ms}, from, st),
     do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
-  def handle_call({:append, events}, _from, st), do: Write.append(st, events)
+  def handle_call({:append, events}, from, st), do: Write.append(st, events, from)
   def handle_call({:import, events}, _from, st), do: Write.import(st, events)
 
   # shim for one release: a caller still running the code from before `projection_state` was served from the tables
@@ -218,12 +224,7 @@ defmodule Polianka.Topic.Server do
       {:error, "query_failed"}
   end
 
-  # a task under Polianka.Tasks (a plain process where that supervisor is not running, e.g. a bare topic node)
-  defp offload(fun) do
-    if Process.whereis(Polianka.Tasks),
-      do: Task.Supervisor.start_child(Polianka.Tasks, fun),
-      else: {:ok, spawn(fun)}
-  end
+  defp offload(fun), do: Polianka.Topic.Offload.start(fun)
 
   defp mark_seen_rows(store, name, seq, node) do
     k = "seen:node:" <> node
@@ -271,6 +272,7 @@ defmodule Polianka.Topic.Server do
     cond do
       ref == Process.get(:tables_ref) -> tables_down(st)
       is_map_key(st.audit_tasks, ref) -> {:noreply, NativeAnswer.audit_down(st, ref, why)}
+      Write.append_task?(st, ref) -> Write.append_down(st, ref, why)
       true -> {:noreply, st}
     end
   end
@@ -278,6 +280,7 @@ defmodule Polianka.Topic.Server do
   @impl true
   def handle_info({ref, r}, st) when is_reference(ref), do: NativeAnswer.audit_reply(st, ref, r)
   def handle_info({:DOWN, ref, :process, _pid, why}, st), do: down(ref, why, st)
+  def handle_info({:append_done, ref, result}, st), do: Write.append_done(st, ref, result)
   def handle_info({:await_timeout, id, ref}, st), do: {:noreply, CommandLog.await_timeout(st, id, ref)}
 
   def handle_info(:topics_changed, st),

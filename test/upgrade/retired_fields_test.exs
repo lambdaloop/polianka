@@ -24,7 +24,7 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
     {:ok, new} = TS.code_change(1, old, [])
 
     for k <- [:conn, :ts_host, :hello, :ext_offline], do: refute(Map.has_key?(new, k), "#{k} survived")
-    assert %TS.State{vsn: 5, topic: ^topic, seq: 41} = new
+    assert %TS.State{vsn: 6, topic: ^topic, seq: 41} = new
   end
 
   test "Topic.Server code_change is idempotent on a current state" do

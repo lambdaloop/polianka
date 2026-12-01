@@ -58,8 +58,11 @@ defmodule Polianka.Topic.Write do
   def do_append(st, events, rows \\ [])
   def do_append(st, [], _rows), do: {:ok, [], st}
 
-  def do_append(st, events, rows) do
-    case Restore.safe(Append.commit(st, events, rows)) do
+  def do_append(st, events, rows), do: after_commit(st, events, Restore.safe(Append.commit(st, events, rows)))
+
+  # what the store answered for `events`: fold them (or read the range when a foreign event came first)
+  defp after_commit(st, events, result) do
+    case result do
       {:ok, seqs} when is_list(seqs) ->
         # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
         # (a deduped status has no seq: the first stored one decides)
@@ -112,14 +115,60 @@ defmodule Polianka.Topic.Write do
     end
   end
 
-  @doc "`{:append, events}` call: hub-origin events appended in one batch."
-  def append(st, events) do
-    evs = Enum.map(events, &build(st, &1, "hub"))
+  @doc """
+  `{:append, events}` call: hub-origin events appended in one batch. The store call runs in a task, so a slow store
+  holds only this caller: the server goes on taking calls, and answers the caller (`{:append_done, ref, result}`)
+  after it folded the events. The store orders the batches; one that completes before an earlier one reads the range
+  (`after_commit/3`) and the earlier one finds its events folded.
+  """
+  def append(st, events, from) do
+    case Enum.map(events, &build(st, &1, "hub")) do
+      [] ->
+        {:reply, {:ok, []}, st}
 
-    case do_append(st, evs) do
-      {:ok, seqs, st} -> {:reply, {:ok, seqs}, st}
-      {:error, e, st} -> {:reply, {:error, e}, st}
+      evs ->
+        server = self()
+        ref = make_ref()
+        src = %{store: st.store, store_name: st.store_name, topic: st.topic}
+        job = fn -> send(server, {:append_done, ref, Restore.safe(Append.commit(src, evs, []))}) end
+
+        case Polianka.Topic.Offload.start(job) do
+          {:ok, pid} ->
+            entry = %{from: from, evs: evs, mon: Process.monitor(pid)}
+            {:noreply, %{st | appends: Map.put(st.appends, ref, entry)}}
+
+          {:error, e} ->
+            Logger.error("topic #{st.topic}: append task did not start #{inspect(e, limit: 5)}")
+            {:reply, {:error, {:error, e}}, st}
+        end
     end
+  end
+
+  @doc "The append task answered: fold, then reply to the caller that waits."
+  def append_done(st, ref, result) do
+    case Map.pop(st.appends, ref) do
+      {nil, _} ->
+        {:noreply, st}
+
+      {%{from: from, evs: evs, mon: mon}, rest} ->
+        Process.demonitor(mon, [:flush])
+
+        case after_commit(%{st | appends: rest}, evs, result) do
+          {:ok, seqs, st} -> GenServer.reply(from, {:ok, seqs}) && {:noreply, st}
+          {:error, e, st} -> GenServer.reply(from, {:error, e}) && {:noreply, st}
+        end
+    end
+  end
+
+  @doc "Is `mon` the monitor of an append task that has not answered?"
+  def append_task?(st, mon), do: Enum.any?(st.appends, fn {_, e} -> e.mon == mon end)
+
+  @doc "An append task died before it answered: its caller gets an error now, not a timeout."
+  def append_down(st, mon, why) do
+    {ref, %{from: from}} = Enum.find(st.appends, fn {_, e} -> e.mon == mon end)
+    Logger.error("topic #{st.topic}: append task died #{inspect(why, limit: 5)}")
+    GenServer.reply(from, {:error, {:append_task_down, why}})
+    {:noreply, %{st | appends: Map.delete(st.appends, ref)}}
   end
 
   @doc """

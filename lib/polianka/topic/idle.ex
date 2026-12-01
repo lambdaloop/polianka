@@ -18,6 +18,7 @@ defmodule Polianka.Topic.Idle do
       map_size(Map.get(tools, :parked, %{})) > 0 and :parked_tool,
       map_size(Map.get(tools, :parked_reqs, %{})) > 0 and :parked_tool,
       map_size(Map.get(st, :waiters, %{})) > 0 and :waiter,
+      map_size(Map.get(st, :appends, %{})) > 0 and :append_in_flight,
       Enum.any?(Map.get(st, :commands, %{}), fn {_, c} -> c["status"] not in @done end) and :open_command,
       Map.get(st, :native) != nil and native_up?(st) and :edge_link
     ]

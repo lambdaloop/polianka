@@ -5,6 +5,7 @@ defmodule Polianka.Topic.ServerOffloadTest do
   """
   use ExUnit.Case, async: false
 
+  alias Polianka.TestWait
   alias Polianka.Topic
 
   defmodule SlowStore do
@@ -84,6 +85,13 @@ defmodule Polianka.Topic.ServerOffloadTest do
 
   defp slow(fun, v), do: :persistent_term.put({SlowStore, fun}, v)
 
+  defp hello(n), do: %{"type" => "topic.hello", "payload" => %{"host" => "edge-#{n}"}}
+
+  defp stored(topic) do
+    {:ok, l} = Polianka.EventStore.read(:offload_store, topic, 0, 10_000)
+    l
+  end
+
   # the call that waits on the store, then a call that must not
   defp info_within(topic, ms) do
     t0 = System.monotonic_time(:millisecond)
@@ -124,5 +132,53 @@ defmodule Polianka.Topic.ServerOffloadTest do
 
     assert {:ok, %{"commands" => [%{"node" => "s1"}]}} =
              Topic.call(ctx.topic, {:query, "commands", %{"node" => "s1", "status" => ["all"]}}, 5_000)
+  end
+
+  test "append: a slow store does not stall the topic, the caller gets its seqs and the event is folded", ctx do
+    slow(:append, 800)
+    :persistent_term.put({SlowStore, :notify}, self())
+    call = Task.async(fn -> Topic.append(ctx.topic, [hello(1)], 5_000) end)
+    assert_receive {:in_store, :append}, 2_000
+    assert %{seq: 0} = info_within(ctx.topic, 300)
+    assert {:ok, [seq]} = Task.await(call, 5_000)
+    assert %{seq: ^seq} = info_within(ctx.topic, 300)
+    assert %{host: "edge-1"} = :sys.get_state(ctx.pid)
+    assert [%{"seq" => ^seq}] = stored(ctx.topic)
+  end
+
+  test "append: concurrent callers each get their own seq and every event is folded once", ctx do
+    slow(:append, 300)
+    calls = for n <- 1..4, do: Task.async(fn -> Topic.append(ctx.topic, [hello(n)], 5_000) end)
+    seqs = for c <- calls, do: Task.await(c, 5_000)
+    assert Enum.sort(seqs) == [{:ok, [1]}, {:ok, [2]}, {:ok, [3]}, {:ok, [4]}]
+    TestWait.until(fn -> match?({:ok, %{seq: 4}}, Topic.info(ctx.topic)) end)
+    assert length(stored(ctx.topic)) == 4
+    assert map_size(:sys.get_state(ctx.pid).appends) == 0
+  end
+
+  test "append: a store error is the caller's error and the topic goes on", ctx do
+    slow(:append, :fail)
+    assert {:error, _} = Topic.append(ctx.topic, [hello(1)], 5_000)
+    slow(:append, 0)
+    assert %{seq: 0} = info_within(ctx.topic, 300)
+    assert {:ok, [1]} = Topic.append(ctx.topic, [hello(2)], 5_000)
+  end
+
+  test "append: a task that dies answers its caller with an error, not a timeout", ctx do
+    slow(:append, :kill)
+    assert {:error, _} = Topic.append(ctx.topic, [hello(1)], 5_000)
+    assert map_size(:sys.get_state(ctx.pid).appends) == 0
+    slow(:append, 0)
+    assert {:ok, [1]} = Topic.append(ctx.topic, [hello(2)], 5_000)
+  end
+
+  test "an idle stop waits for an append that is still in flight", ctx do
+    slow(:append, 600)
+    :persistent_term.put({SlowStore, :notify}, self())
+    call = Task.async(fn -> Topic.append(ctx.topic, [hello(1)], 5_000) end)
+    assert_receive {:in_store, :append}, 2_000
+    assert {:reply, {:busy, holders}, _} = Polianka.Topic.Idle.server_stop(:sys.get_state(ctx.pid))
+    assert :append_in_flight in holders
+    assert {:ok, [_]} = Task.await(call, 5_000)
   end
 end
