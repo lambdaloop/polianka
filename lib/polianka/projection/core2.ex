@@ -6,7 +6,7 @@ defmodule Polianka.Projection.Core2 do
   @ask_status ["open", "answered", "cancelled", "superseded"]
 
   def ask_created(st, ev) do
-    a = ev["payload"]
+    a = route_into_access(ev["payload"])
     aid = a["id"]
 
     if not truthy?(aid) do
@@ -54,7 +54,7 @@ defmodule Polianka.Projection.Core2 do
       "delivered_at" => a["delivered_at"],
       "answer" => jd_if(a["answer"]),
       "created_at" => por(a["created_at"], ev["ts"]),
-      "access" => ask_access(a),
+      "access" => if(is_map(a["access"]), do: a["access"], else: nil),
       "questions" => if(is_list(qs) and qs != [], do: qs, else: nil),
       "closed_at" => nil
     }
@@ -65,10 +65,10 @@ defmodule Polianka.Projection.Core2 do
 
   # a broker card the topic's approval mode routes to the manager carries its route at the top level;
   # the inbox and hub_approve read `access.route`, so the route is copied into the access map
-  defp ask_access(a) do
-    case {a["access"], a["route"]} do
-      {acc, nil} -> if(is_map(acc), do: acc, else: nil)
-      {acc, route} -> Map.put(if(is_map(acc), do: acc, else: %{}), "route", route)
+  defp route_into_access(a) do
+    case a["route"] do
+      nil -> a
+      route -> Map.put(a, "access", Map.put(if(is_map(a["access"]), do: a["access"], else: %{}), "route", route))
     end
   end
 
