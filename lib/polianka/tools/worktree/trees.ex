@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   """
 
   alias Polianka.Persist.Raw
+  alias Polianka.Tools.Worktree.Scan
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
   alias Polianka.Worktrees.Migrate
@@ -41,117 +42,9 @@ defmodule Polianka.Tools.Worktree.Trees do
   # the repo, as hub_worktree{op:"create"} takes it) limits the scan to that one repo.
   @doc false
   def scan(ctx, only \\ nil),
-    do: ctx |> scan_timed(only) |> elem(0) |> Enum.map(fn {repo, rows, all, _legacy} -> {repo, rows, all} end)
+    do: ctx |> Scan.scan_timed(only) |> elem(0) |> Enum.map(fn {repo, rows, all, _legacy} -> {repo, rows, all} end)
 
   @empty %{trees: [], owners: %{}, merged: MapSet.new(), legacy: %{}, real: %{}, at: nil}
-
-  # hub_worktree list answers within this budget (ms from the start of its scan): a repo with no stored snapshot is read
-  # in the background, and the list waits for those reads only until the budget ends.
-  @list_budget_ms 6_000
-
-  # scan/2 plus timings (ms) for hub_worktree list: known repos (or the one repo `only` names), then per repo the
-  # snapshot and the owned rows. Mode :list never reads git in the caller (see snapshots/3); :sync does.
-  @doc false
-  def scan_timed(ctx, only \\ nil, mode \\ :sync) do
-    prefix = "polianka/wt/#{ctx.topic}/"
-    started = now_ms()
-
-    {known_us, repos} =
-      :timer.tc(fn -> if only in [nil, ""], do: known_repos(ctx), else: [resolve_repo(ctx, only)] end)
-
-    scanned =
-      for {repo, source, snap, snap_ms} <- snapshots(repos, mode, started) do
-        {rows_us, rows} = :timer.tc(fn -> owned_rows(repo, snap, prefix) end)
-
-        {{repo, rows, snap.trees, Map.get(snap, :legacy, %{})},
-         %{"repo" => Path.basename(repo), "source" => source, "snapshot_ms" => snap_ms, "rows_ms" => ms_of(rows_us)}}
-      end
-
-    {Enum.map(scanned, &elem(&1, 0)),
-     %{"known_repos_ms" => ms_of(known_us), "repos" => Enum.map(scanned, &elem(&1, 1))}}
-  end
-
-  # Each repo's snapshot with its source and the time spent getting it (ms). "stored": in memory (a stale one
-  # refreshes in the background). Sync mode: "read" when none was stored, read in the caller. List mode: "read"
-  # when the read finished within the budget, "pending" when it did not (shown with no trees), "failed" when git
-  # failed (nothing stored).
-  defp snapshots(repos, :sync, _started) do
-    for repo <- repos do
-      source = if Snapshot.get(repo), do: "stored", else: "read"
-      {us, snap} = :timer.tc(fn -> snapshot(repo) end)
-      {repo, source, snap, ms_of(us)}
-    end
-  end
-
-  defp snapshots(repos, :list, started) do
-    stored = Map.new(repos, fn repo -> {repo, Snapshot.get(repo)} end)
-
-    reads =
-      for {repo, nil} <- stored do
-        t0 = now_ms()
-
-        t =
-          Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fn ->
-            Snapshot.fetch(repo, fn -> read_snapshot(repo) end)
-          end)
-
-        {repo, t0, t}
-      end
-
-    deadline = started + @list_budget_ms
-    done = Map.new(reads, fn {repo, t0, t} -> {repo, {await(t, deadline), now_ms() - t0}} end)
-
-    for repo <- repos do
-      case {stored[repo], done[repo]} do
-        {nil, {{:ok, snap}, ms}} ->
-          {repo, "read", snap, ms}
-
-        {nil, {:pending, ms}} ->
-          {repo, "pending", @empty, ms}
-
-        {nil, {_, ms}} ->
-          {repo, "failed", @empty, ms}
-
-        {snap, _} ->
-          if stale?(snap), do: refresh_snapshot(repo)
-          {repo, "stored", snap, 0}
-      end
-    end
-  end
-
-  # the result of a read that ends by the deadline; a read still running then is left to finish (it stores its snapshot)
-  defp await(t, deadline) do
-    case Task.yield(t, max(deadline - now_ms(), 0)) || Task.shutdown(t, :brutal_kill) do
-      {:ok, {:ok, snap}} -> {:ok, snap}
-      {:ok, _} -> :error
-      {:exit, _} -> :error
-      nil -> :pending
-    end
-  end
-
-  defp owned_rows(repo, snap, prefix) do
-    real_of = Map.get(snap, :real, %{})
-
-    for t <- snap.trees, String.starts_with?(t.branch || "", prefix) do
-      name = String.replace_prefix(t.branch, prefix, "")
-      info = Map.get(snap.owners, Map.get_lazy(real_of, t.path, fn -> real(t.path) end)) || %{}
-
-      %{
-        "name" => name,
-        "path" => t.path,
-        "branch" => t.branch,
-        "repo" => repo,
-        "owner" => info["session"],
-        "purpose" => info["purpose"],
-        "created_at" => info["created"],
-        "base_commit" => nil,
-        "landed" => MapSet.member?(snap.merged, {t.branch, t.head}),
-        "prunable" => t.prunable
-      }
-    end
-  end
-
-  defp ms_of(us), do: div(us, 1000)
 
   # the admin folders of a repo's linked trees: tree path => owner map (file reads only, no git call per tree)
   @doc false
@@ -283,6 +176,13 @@ defmodule Polianka.Tools.Worktree.Trees do
 
   @doc false
   def trees_of(repo), do: snapshot(repo).trees
+
+  @doc false
+  def empty, do: @empty
+
+  # a stored snapshot that is stale is served as it is while a background read refreshes it
+  @doc false
+  def refresh_if_stale(repo, snap), do: if(stale?(snap), do: refresh_snapshot(repo))
 
   # counted from when the read finished: a read that takes longer than the ttl must not start the next one at once
   defp stale?(snap), do: now_ms() - Map.get(snap, :fresh_at, snap.at) > Polianka.Config.get(:worktree_snapshot_ms)
