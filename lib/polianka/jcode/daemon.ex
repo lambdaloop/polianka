@@ -356,21 +356,7 @@ defmodule Polianka.Jcode.Daemon do
     kind = if fresh and not Fs.exists?(Path.join(run, "sandbox.json")), do: :start, else: :relaunch
     cmd = spawn_cmd(opts, run, p, bin)
     tspec = now()
-    booted = boot(run, p, id, kind, cmd, tspec, opts[:launch_gate] || LaunchGate, opts[:gate_timeout_ms])
-
-    case booted do
-      {:ok, steps, res} ->
-        log_launch_steps(run, kind, [t0, t1, t2, t3 | steps] ++ [now()])
-        self_test(res, opts)
-
-      {:error, :gate_busy} ->
-        Logger.error("daemon launch #{run} (#{kind}): no launch slot free in time")
-        {:error, :launch_busy}
-
-      {:failed, out, code} ->
-        Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
-        {:error, {:launch_failed, code}}
-    end
+    boot(%{run: run, p: p, id: id, kind: kind, cmd: cmd, tspec: tspec}, [t0, t1, t2, t3], opts)
   end
 
   defp log_launch_steps(run, kind, [t0, t1, t2, t3, tspec, tg, t4, t5]) do
@@ -432,8 +418,8 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   # the slot is held for the spawn only (`setsid -f` returns once the process is started); the wait for its
-  # socket runs after the slot is released
-  defp boot(run, p, id, kind, cmd, tspec, gate, gate_timeout) do
+  # socket runs after the slot is released. `ts` are the launch's first step times.
+  defp boot(%{run: run, p: p, id: id, kind: kind, cmd: cmd, tspec: tspec}, ts, opts) do
     {_waited, spawned} =
       LaunchGate.run_timed(
         fn ->
@@ -444,14 +430,24 @@ defmodule Polianka.Jcode.Daemon do
             {out, code} -> {:failed, out, code}
           end
         end,
-        gate,
+        opts[:launch_gate] || LaunchGate,
         kind,
-        gate_timeout
+        opts[:gate_timeout_ms]
       )
 
     case spawned do
-      {:spawned, tg, t4} -> {:ok, [tspec, tg, t4], launched(run, p, id)}
-      other -> other
+      {:spawned, tg, t4} ->
+        res = launched(run, p, id)
+        log_launch_steps(run, kind, ts ++ [tspec, tg, t4, now()])
+        self_test(res, opts)
+
+      {:error, :gate_busy} ->
+        Logger.error("daemon launch #{run} (#{kind}): no launch slot free in time")
+        {:error, :launch_busy}
+
+      {:failed, out, code} ->
+        Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
+        {:error, {:launch_failed, code}}
     end
   end
 

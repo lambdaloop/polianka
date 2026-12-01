@@ -9,8 +9,7 @@ defmodule Polianka.Jcode.DaemonGateTest do
     for d <- ~w(run repo/w home uhome), do: File.mkdir_p!(Path.join(dir, d))
     run = Path.join(dir, "run")
     on_exit(fn -> Daemon.kill_procs(run, "KILL") && File.rm_rf(dir) end)
-    gate = :"dgate_#{System.unique_integer([:positive])}"
-    {:ok, _} = LaunchGate.start_link(name: gate, slots: 1)
+    {:ok, gate} = LaunchGate.start_link(name: false, slots: 1)
     {:ok, dir: dir, run: run, gate: gate}
   end
 

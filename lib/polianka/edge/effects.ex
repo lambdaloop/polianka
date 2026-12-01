@@ -11,7 +11,7 @@ defmodule Polianka.Edge.Effects do
 
   An effect is a call here rather than an item in a returned list because a reply or the next state often depends on
   its result (a grant id, a failed undo, a release answer). Slow work crosses as data: `defer/5` takes a job
-  (`{:busy_in, sid}`, `{:write_files, root, files}`) and a continuation `{module, fun, args}`, and the Live
+  (`{:busy_in, sid}`, `{:write_files, root, files}`, `{:close_now, groups, ids}`) and a continuation `{module, fun, args}`, and the Live
   implementation turns the job into the function `Defer` runs off the edge.
 
   The state-transforming helper modules a family also uses (`Sessions`, `Answers`, `Roots`, `Stale`, `Notes`,
