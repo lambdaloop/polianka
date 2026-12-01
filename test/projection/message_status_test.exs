@@ -185,6 +185,7 @@ defmodule Polianka.Projection.MessageStatusTest do
       {[created(), delivered()], :delivered},
       {[created(), delivered(), read()], :read},
       {[created(), ev("command.result", %{"cmd_id" => "c1", "state" => "failed"})], :failed},
+      {[created(), ev("command.result", %{"cmd_id" => "c1", "state" => "expired", "reason" => "not_resent"})], :expired},
       {[created(), ev("command.expired", %{"cmd_id" => "c1"})], :expired},
       {[user(), created()], :delivered}
     ]

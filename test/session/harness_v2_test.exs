@@ -273,6 +273,18 @@ defmodule Polianka.Session.HarnessV2Test do
     assert d2.inflight == []
   end
 
+  test "after a daemon relaunch an input accepted long ago is not sent again", %{id: id} = c do
+    boot(c)
+    now = System.system_time(:millisecond)
+    old = %{"cmd_id" => "old1", "text" => "from an hour ago", "accepted" => 1, "accepted_at" => now - 3_600_000}
+    new = %{"cmd_id" => "new1", "text" => "just accepted", "accepted" => 1, "accepted_at" => now}
+    d = %{sdata(id) | inflight: [old, new]}
+
+    relaunched = Msg.requeue_inputs(d, :launched)
+    assert ["new1"] = for(%{"cmd_id" => cid} <- :queue.to_list(relaunched.follow_ups), do: cid)
+    assert relaunched.inflight == []
+  end
+
   test "after a daemon relaunch an input the old daemon injected is not sent again", %{id: id} = c do
     boot(c)
 

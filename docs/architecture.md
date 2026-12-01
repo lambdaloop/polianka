@@ -129,7 +129,7 @@ resent by these rules, each added after an incident (see `docs/lessons.md`):
 - a steer ack must match the command id, not a client id like `steer-N` (46216ca3: every reattach resent it);
 - a resend after `session_closed` uses a fresh wire id `<cmd>~n`, because jcode silently drops a
   `duplicate: true` input (8e5e0ed0); a relaunch renews every id (3157cbe1);
-- accepted inputs older than 10 minutes are not resent (697df466, ed46b1a5); long turns are not mistaken for
+- accepted inputs older than 10 minutes are not resent but show as `expired` with Resend offered, not dropped (697df466, ed46b1a5); long turns are not mistaken for
   lost ones (a9571abf).
 
 ## 5. Sessions and jcode

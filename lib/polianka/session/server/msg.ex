@@ -177,7 +177,7 @@ defmodule Polianka.Session.Server.Msg do
   # only inputs accepted within `@accepted_ttl_ms` go out again (under a fresh id); entries marked before the
   # timestamp existed have none and count as old. A session that was in a turn when the daemon went away (`working`)
   # has no old inputs: a follow-up the daemon queued during a long turn is still waiting for it, and only the resend
-  # delivers it. Returns `{fresh, old}`.
+  # delivers it. Returns `{fresh, old}`; `expire_old/2` then shows each old input as expired, so the user can resend it.
   @accepted_ttl_ms 600_000
   defp split_old(d, inflight, how, working) do
     now = System.system_time(:millisecond)
@@ -194,7 +194,7 @@ defmodule Polianka.Session.Server.Msg do
   defp log_skipped(d, owned, unsettled, old) do
     if old != [] do
       ids = Enum.map(old, & &1["cmd_id"])
-      Logger.info("session #{d.id}: #{length(old)} inputs the daemon accepted long ago not sent again: #{inspect(ids)}")
+      Logger.warning("session #{d.id}: #{length(old)} inputs the daemon accepted long ago marked expired, not sent again: #{inspect(ids)}")
     end
 
     if owned != [] do
@@ -211,6 +211,15 @@ defmodule Polianka.Session.Server.Msg do
     end
   end
 
+  # an accepted input too old to send again is shown as expired (its bubble offers Resend), not dropped silently;
+  # the input itself is not sent
+  defp expire_old(d, old) do
+    Enum.reduce(old, d, fn
+      %{"cmd_id" => c}, acc when is_binary(c) and c != "" -> Fanout.publish(acc, Acks.expired(acc, c))
+      _m, acc -> acc
+    end)
+  end
+
   # an input the daemon accepted (`"accepted"` set by Acks.settle) is the daemon's: a reattach to the same daemon
   # (`how` is not `:launched`) leaves it in the list, in case of a `session_closed` discard, and does not send it again.
   # E1: `delivered` holds the command ids the old daemon injected into a turn (read from the event store by the connect
@@ -221,6 +230,7 @@ defmodule Polianka.Session.Server.Msg do
     {fresh, injected} = split_injected(fresh, how, delivered)
     {inflight, unsettled} = split_settleable(d, fresh)
     log_skipped(d, owned, unsettled, old)
+    d = expire_old(d, old)
     log_injected(d, injected)
 
     # the old daemon records an id as seen when it acks the message, before the accepted frame reaches us, so a
