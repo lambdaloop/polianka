@@ -107,7 +107,7 @@ defmodule Polianka.Actions.Runner do
             if(o[:env], do: [env: o.env], else: [])
 
         try do
-          {out, res} = MuonTrap.cmd("/bin/sh", ["-c", @wrapper, "pol-action", errf, exe | args], opts)
+          {out, res} = Polianka.PortCmd.cmd("/bin/sh", ["-c", @wrapper, "pol-action", errf, exe | args], opts)
           err = if cap, do: read_err(errf), else: ""
           stdout = if cap, do: read_err(errf <> ".out"), else: out
 

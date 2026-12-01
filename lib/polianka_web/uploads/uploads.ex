@@ -279,7 +279,7 @@ defmodule PoliankaWeb.Uploads do
   defp convert(exe, tmp) do
     args = @convert_limits ++ [tmp <> "[0]"] ++ @convert_ops
 
-    case MuonTrap.cmd(exe, args, stderr_to_stdout: false, timeout: 30_000) do
+    case Polianka.PortCmd.cmd(exe, args, stderr_to_stdout: false, timeout: 30_000) do
       {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
       _ -> :error
     end
