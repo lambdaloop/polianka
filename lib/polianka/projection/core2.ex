@@ -15,7 +15,7 @@ defmodule Polianka.Projection.Core2 do
       node = por(a["node"], ev["node"])
 
       st
-      |> Db.replace("asks", ask_row(a, ev, node))
+      |> Db.replace("asks", Map.merge(ask_row(a, ev, node), run_fields(a)))
       |> ask_blob_refs(a, aid)
       |> supersede_ask(a, ev["received_at"])
       |> ask_item(ev, a, node)
@@ -59,7 +59,6 @@ defmodule Polianka.Projection.Core2 do
       "closed_at" => nil
     }
 
-    row = Map.merge(row, run_fields(a))
     row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
     if sig != %{}, do: Map.put(row, "signals", sig), else: row
   end
