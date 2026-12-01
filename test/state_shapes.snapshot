@@ -38,7 +38,7 @@ Polianka.Jobs vsn=2 fields=emit,env,home,jobs,jsid,live,msg_seen,msg_sent,node,n
 Polianka.Persist.Db vsn=2 fields=db,pending,tables,timer
 Polianka.Persist.Latest.Index vsn=1 fields=files
 Polianka.ReadTiming vsn=2 fields=file,flush_ms,hid,samples
-Polianka.Root.DevRepo vsn=2 fields=debounce,max_delay,pending,repo,timer,vsn
+Polianka.Root.DevRepo vsn=3 fields=blocked_until,debounce,fails,lock_backoff,max_delay,pending,repo,reported,timer,vsn
 Polianka.Root.Server vsn=3 fields=export_t,file,flush_t,held,late_done,ledger,notices,o,obl,q,resume,resume_t,root_sid,seq,stale_at,stale_probe,sub,sub_ref,tasks,timings,topic,view,vsn,wakes,watch,wr
 Polianka.Search vsn=1 fields=backfill,db,path,store,subscribed,task,transcript_ms,ttask,want_backfill,want_sub
 Polianka.Session.Budget vsn=3 fields=counted,fails,gen,id,mons,now,roles,vsn
