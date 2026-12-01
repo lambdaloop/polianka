@@ -4,7 +4,7 @@ defmodule Polianka.Session.BusyReattachTest do
   @moduledoc "A reattach mid-turn after a release changed the tool config takes the tools back with the previous config, then applies the new one after the turn."
   use ExUnit.Case, async: false
   alias Polianka.Session.{Server, Supervisor}
-  alias Polianka.Jcode.Daemon
+  alias Polianka.Jcode.{Conn, Daemon}
   alias Polianka.Test.FakeHarness
 
   defp boot(opts) do
@@ -72,6 +72,44 @@ defmodule Polianka.Session.BusyReattachTest do
     :ok = FakeHarness.release(h)
     wait(fn -> List.last(configs(h)) == new end)
     wait(fn -> Server.read_tools(home, id) == new end)
+  end
+
+  # 22:47Z 2026-11-30: the node came back 285 s after the disconnect, past the owner grace; jcode had
+  # failed the overlay closed (prompt append dropped), so neither config matched and every hub tool
+  # call failed with "SDK tool owner disconnected" until the turn ended.
+  test "busy reattach past the owner grace rebinds with the fail-closed config, new one after the turn" do
+    {id, h} = boot(strict_tools: true)
+    home = Server.info(id).home
+    new = List.last(configs(h))
+    closed = Map.delete(new, "system_prompt_append")
+    :ok = FakeHarness.set_tools(h, closed)
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> Server.info(id).status == :working end)
+    n = length(configs(h))
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        :ok = FakeHarness.drop_clients(h)
+        wait(fn -> length(configs(h)) >= n + 2 end)
+        wait(fn -> Server.read_tools(home, id) == closed end)
+      end)
+
+    assert [^new, ^closed] = configs(h) |> Enum.drop(n) |> Enum.take(2)
+    refute log =~ "could not take the tools back"
+    wait(fn -> Server.info(id).status == :working end)
+    :ok = FakeHarness.release(h)
+    wait(fn -> List.last(configs(h)) == new end)
+    wait(fn -> Server.read_tools(home, id) == new end)
+  end
+
+  test "rebind candidates: previous config, then both without the prompt append" do
+    new = %{"custom" => [], "system_prompt_append" => "new", "owner_token" => "t"}
+    old = %{new | "system_prompt_append" => "old"}
+    closed = Map.delete(new, "system_prompt_append")
+    assert Conn.rebind_configs(old, new) == [old, closed]
+    assert Conn.rebind_configs(new, new) == [closed]
+    assert Conn.rebind_configs(nil, new) == [closed]
+    assert Conn.rebind_configs(nil, closed) == []
   end
 
   defp sends(h), do: for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)

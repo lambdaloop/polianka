@@ -204,7 +204,7 @@ defmodule Polianka.Session.ServerTest do
     [ct] = for %{"req" => "configure_tools"} = f <- FakeHarness.frames(h), do: f
     tok = ct["tools"]["owner_token"]
     assert byte_size(tok) == 32
-    assert ct["tools"]["owner_grace_ms"] == 60_000
+    assert ct["tools"]["owner_grace_ms"] == 600_000
     assert tok == Server.owner_token(home)
     [hello | _] = for %{"req" => "hello"} = f <- FakeHarness.frames(h), do: f
     assert hello["continue_on_disconnect"] == true

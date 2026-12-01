@@ -24,6 +24,8 @@ defmodule Polianka.Config.Schema.Timeouts do
      "age in seconds after which a git index lock counts as stale and is removed"},
     {:jcode_bin_check_ms, :ms, 5000, :timeouts, [:global, :user],
      "how often an idle session checks whether the jcode binary was replaced"},
+    {:jcode_owner_grace_ms, :ms, 600_000, :timeouts, [:global, :user],
+     "how long a jcode daemon holds a session's hub tools after the node disconnects: tool calls wait for the reconnect instead of failing (jcode caps it at 600 s)"},
     {:live_stall_ms, :ms, nil, :timeouts, [:global, :user],
      "time without a frame after which the session page shows the stream as stalled"},
     {:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user],

@@ -38,12 +38,12 @@ defmodule Polianka.Jcode.Conn do
   @max_version Enum.max(@versions)
   @max_line 16 * 1024 * 1024
   @send_timeout_ms 5_000
-  @grace_ms 60_000
   @client "polianka-elixir/0.2.0"
 
   def versions, do: @versions
   def max_line, do: @max_line
-  def grace_ms, do: @grace_ms
+  @doc "How long the daemon holds the tools after a disconnect (jcode caps it at 600 s)."
+  def grace_ms, do: Polianka.Config.get(:jcode_owner_grace_ms)
 
   @doc "Capabilities that turn on the owner-token path (both required)."
   def reattach_caps, do: ["session_tool_reattach", "continue_on_disconnect"]
@@ -86,7 +86,7 @@ defmodule Polianka.Jcode.Conn do
     w = %{sock: sock, buf: "", id: 0, deadline: deadline, extra: []}
     # One hello with our own name: it asks for the v2 caps and an explicit lifetime. A daemon that
     # ignores caps_wanted is on the legacy branch (no msg_ids): owner token only with both old caps.
-    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(@grace_ms))
+    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(grace_ms()))
 
     with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
       {reattach, _lifetime} = Hello.reattach(ok, reattach_caps())
@@ -178,29 +178,42 @@ defmodule Polianka.Jcode.Conn do
 
   defp busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts) do
     prev = prev_tools(opts[:prev_tools], reattach, opts[:owner_token])
+    mk = fn w -> info(w, ok, caps, reattach, jsid, sess, tools) end
 
-    if prev != nil and prev != tools do
-      case sync(w, %{req: "configure_tools", session_id: jsid, tools: prev}) do
-        {:ok, %{"ev" => "ok"}, w} ->
-          {:ok,
-           info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:sent_tools, prev) |> Map.put(:rebound_prev, true)}
+    case if(reattach, do: rebind_configs(prev, tools), else: []) do
+      # older daemon reattached mid-turn: reconfigure after turn_done (finding 2)
+      [] ->
+        {:ok, if(reattach, do: Map.put(mk.(w), :rebind_failed, "no other tool config to rebind with"), else: mk.(w))}
 
-        # not bound: the server logs it and applies the new config after turn_done
-        {:ok, ev, w} ->
-          Logger.warning("jcode conn: busy reattach rebind of #{jsid} refused: #{inspect(ev["message"] || ev)}")
+      cfgs ->
+        rebind(w, jsid, mk, cfgs)
+    end
+  end
 
-          {:ok,
-           info(w, ok, caps, reattach, jsid, sess, tools)
-           |> Map.put(:rebind_failed, "previous config refused: #{ev["message"] || ev["ev"]}")}
+  # Configs a held overlay can match, in order: the one sent last time, then the same with no
+  # prompt append. Past the owner grace jcode fails the overlay closed (drops the prompt append,
+  # keeps tools, gate and token), so neither the new nor the previous config is identical any more.
+  @doc false
+  def rebind_configs(prev, tools) do
+    closed = &Map.delete(&1, "system_prompt_append")
+    Enum.uniq(Enum.reject([prev, prev && closed.(prev), closed.(tools)], &(&1 == nil or &1 == tools)))
+  end
 
-        err ->
-          err
-      end
-    else
-      # older daemon or no config on file, reattached mid-turn: reconfigure after turn_done (finding 2)
-      why = if prev == nil, do: "no previous tool config on file", else: "previous config is the new one"
-      i = info(w, ok, caps, reattach, jsid, sess, tools)
-      {:ok, if(reattach, do: Map.put(i, :rebind_failed, why), else: i)}
+  defp rebind(w, jsid, mk, [cfg | rest]) do
+    case sync(w, %{req: "configure_tools", session_id: jsid, tools: cfg}) do
+      {:ok, %{"ev" => "ok"}, w} ->
+        {:ok, mk.(w) |> Map.put(:sent_tools, cfg) |> Map.put(:rebound_prev, true)}
+
+      {:ok, _, w} when rest != [] ->
+        rebind(w, jsid, mk, rest)
+
+      # not bound: the server logs it and applies the new config after turn_done
+      {:ok, ev, w} ->
+        Logger.warning("jcode conn: busy reattach rebind of #{jsid} refused: #{inspect(ev["message"] || ev)}")
+        {:ok, mk.(w) |> Map.put(:rebind_failed, "previous config refused: #{ev["message"] || ev["ev"]}")}
+
+      err ->
+        err
     end
   end
 
@@ -223,7 +236,7 @@ defmodule Polianka.Jcode.Conn do
     tools = Map.new(tools, fn {k, v} -> {to_string(k), v} end) |> Map.drop(["owner_token", "owner_grace_ms"])
 
     if reattach and is_binary(token),
-      do: Map.merge(tools, %{"owner_token" => token, "owner_grace_ms" => @grace_ms}),
+      do: Map.merge(tools, %{"owner_token" => token, "owner_grace_ms" => grace_ms()}),
       else: tools
   end
 
