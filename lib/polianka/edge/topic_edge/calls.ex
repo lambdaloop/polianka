@@ -72,6 +72,21 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     end
   end
 
+  # a switch sent while jcode was connecting: queued, then settled with jcode's answer and its read-back
+  defp do_call_2({:settle_switch, sid, kind, res, attrs}, _f, st) do
+    case row(st, sid) do
+      nil ->
+        {:reply, :ok, st}
+
+      s ->
+        if res == :queued,
+          do: Models.settle_queued(st, s, kind),
+          else: Models.settle_done(st, s, kind, res, attrs)
+
+        {:reply, :ok, st}
+    end
+  end
+
   defp do_call_2({:host_who, sid}, _f, st) do
     reply =
       case row(st, sid) do

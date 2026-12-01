@@ -45,7 +45,12 @@ defmodule Polianka.Edge.Runtime.Rpc do
             end
           }
 
-          Map.put(Runtime.sync_rpc_result(r, req, ctx), "session", sid)
+          res =
+            if switch_type?(r) and connecting?(m, sid),
+              do: connecting_switch(server, m, sid, r, ctx),
+              else: Runtime.sync_rpc_result(r, req, ctx)
+
+          Map.put(res, "session", sid)
         else
           # a session module without request->reply: the old fire-and-forget path
           Cmd.call_cmd(server, cmd)
@@ -84,6 +89,36 @@ defmodule Polianka.Edge.Runtime.Rpc do
   def sync_timeout(body), do: if(switch?(body), do: switch_reply_ms(), else: 2_000)
 
   defp switch?(body), do: H.kind(body) in [:set_model, :set_effort]
+
+  @doc false
+  def switch_type?(r), do: is_map(r) and r["type"] in ["set_model", "set_thinking_level"]
+
+  # A switch picked while jcode is still connecting (a fresh start can take longer than the connect wait) was
+  # answered "not applied" and dropped. A session that is not connected yet is detected up front, so the
+  # login check does not run against it; the switch is queued and sent when the connection is up.
+  @doc false
+  def connecting?(m, sid) do
+    case m.call(sid, %{req: "get_runtime_info"}, 500) do
+      {:error, {:not_connected, s}} -> s in [:connecting, :errored]
+      _ -> false
+    end
+  end
+
+  @doc false
+  def connecting_switch(server, m, sid, r, ctx) do
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      Router.call(server, {:sid, sid}, {:settle_switch, sid, r["type"], :queued, nil}, Runtime.call_ms())
+      deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
+      # every request waits for the connection, not only the switch: the availability check reads the routes first
+      req = fn body -> call_when_connected(m, sid, body, deadline, true) end
+      res = Runtime.sync_rpc_result(r, req, ctx)
+      # what jcode runs once the switch is answered (or refused): the row shows that, not the pick
+      attrs = Models.read_back(m, sid)
+      Router.call(server, {:sid, sid}, {:settle_switch, sid, r["type"], res, attrs}, Runtime.call_ms())
+    end)
+
+    %{"accepted" => true, "queued" => true, "connecting" => true, "applies" => "when the session connects"}
+  end
 
   @doc false
   def switch_reply_ms, do: Polianka.Config.get(:switch_reply_ms)
