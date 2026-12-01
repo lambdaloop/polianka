@@ -46,7 +46,7 @@ defmodule Mix.Tasks.Lint.Credo do
         {out, _} -> Mix.raise("lint.credo: git archive #{sha} failed: #{String.trim(out)}")
       end
 
-      case System.cmd("tar", ["-xf", tar, "-C", dir], stderr_to_stdout: true) do
+      case System.cmd("tar", ["-xf", tar, "-C", dir], stderr_to_stdout: true, env: []) do
         {_, 0} -> :ok
         {out, _} -> Mix.raise("lint.credo: tar failed: #{String.trim(out)}")
       end
