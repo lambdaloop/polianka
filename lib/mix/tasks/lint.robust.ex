@@ -54,8 +54,8 @@ defmodule Mix.Tasks.Lint.Robust do
 
   @doc "`%{file => %{rule => count}}` for the `.ex` files under `dir`, zero counts left out."
   def scan(dir) do
-    for file <- Path.wildcard(Path.join(dir, "**/*.ex")),
-        counts = count(File.read!(file), file),
+    for {file, src} <- Polianka.Lint.Files.read!(Path.wildcard(Path.join(dir, "**/*.ex"))),
+        counts = count(src, file),
         counts != %{},
         into: %{} do
       {file, counts}

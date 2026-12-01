@@ -20,6 +20,16 @@ defmodule Polianka.Lint.Git do
     |> Enum.filter(&File.regular?/1)
   end
 
+  @doc """
+  Every path touched since the merge base of `ref`: added, changed or deleted (working tree included, a rename as a
+  delete and an add) and untracked.
+  """
+  def touched_files(ref) do
+    {out, 0} = diff(["--name-only", "--no-renames", "-z", base(ref)])
+    {untracked, 0} = System.cmd("git", ["ls-files", "-z", "--others", "--exclude-standard"], env: [])
+    Enum.uniq(String.split(out, <<0>>, trim: true) ++ String.split(untracked, <<0>>, trim: true))
+  end
+
   @doc "Content of `path` at the merge base of `ref`, `nil` when the file did not exist."
   def show(ref, path) do
     case System.cmd("git", ["show", "#{base(ref)}:#{path}"], stderr_to_stdout: true) do

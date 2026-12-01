@@ -78,18 +78,25 @@ defmodule Mix.Tasks.Lint.Boundary do
   defp graph do
     tmp = Path.join(System.tmp_dir!(), "boundary-#{System.unique_integer([:positive])}.dot")
 
+    shell = Mix.shell()
+    # in this VM: a separate `mix xref` starts a VM and rechecks the build, 10 to 15 s on a loaded node; the quiet
+    # shell drops xref's "Generated ... dot" lines
+    Mix.shell(Mix.Shell.Quiet)
+
     try do
-      case System.cmd("mix", ["xref", "graph", "--format", "dot", "--output", tmp], stderr_to_stdout: true) do
-        {_, 0} -> tmp |> File.read!() |> parse_dot()
-        {out, _} -> Mix.raise("lint.boundary: mix xref failed: #{out}")
-      end
+      Mix.Task.rerun("xref", ["graph", "--format", "dot", "--output", tmp])
+      Mix.shell(shell)
+      tmp |> File.read!() |> parse_dot()
     after
+      Mix.shell(shell)
       File.rm(tmp)
     end
   end
 
   defp file_modules do
-    for path <- Path.wildcard("lib/**/*.ex"), into: %{}, do: {path, path |> File.read!() |> defined_modules()}
+    for {path, src} <- Polianka.Lint.Files.read!(Path.wildcard("lib/**/*.ex")),
+        into: %{},
+        do: {path, defined_modules(src)}
   end
 
   defp read_allow do

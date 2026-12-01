@@ -48,4 +48,12 @@ defmodule Polianka.Lint.GitTest do
     assert ["a.txt"] = Git.changed_files("HEAD", "*.txt")
     assert [{"a.txt", "two"}] = Git.added_lines("HEAD", "*.txt")
   end
+
+  test "touched files list a rename as a delete and an add, and untracked files" do
+    git!(["mv", "a.txt", "c.txt"])
+    File.write!("c.txt", "one\nthree\n")
+    File.write!("b.txt", "new\n")
+
+    assert Enum.sort(Git.touched_files("HEAD")) == ["a.txt", "b.txt", "c.txt"]
+  end
 end
