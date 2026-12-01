@@ -368,38 +368,82 @@ defmodule Polianka.Edge.Runtime.Stale do
       else: stale_release(st, sid, s)
   end
 
+  # the options (disk), the binary check, the stops and the reap are blocking: they run off the topic edge
+  # (Roots.io_then, one job per run dir so peers of one run share it) and the rows are changed when it reports
+  # (Restarts.io_cont {:stale_restart, sid, dir})
   defp stale_restart_attached(st, sid, s) do
+    dir = Launch.run_of(st, s)
+
+    Roots.io_then(
+      st,
+      s["topic"],
+      {:stale_restart, dir},
+      fn -> stale_relaunch_io(st, sid, s) end,
+      120_000,
+      {:stale_restart, sid, dir}
+    )
+  end
+
+  # off the topic edge: `{:fresh, peers}` when the run already moved to the current build, else the run's sessions
+  # stopped and its daemon reaped: `{:stale, dir, from, to, [{peer, session options}]}`
+  @doc false
+  def stale_relaunch_io(st, sid, s) do
     opts = Launch.session_opts(st, s)
     dir = opts[:run]
     bin = H.binary(opts[:jcode_bin])
-
-    if (st.o[:stale_bin?] || (&H.stale_binary?/2)).(dir, bin),
-      do: stale_relaunch_run(st, dir, bin),
-      else: stale_release(st, sid, s)
-  end
-
-  @doc false
-  def stale_relaunch_run(st, dir, bin) do
-    from = Builds.old_label(H.launched_binary_id(dir), bin)
-    to = Builds.label(bin)
     peers = for {p, ps} <- rows(st), ps["status"] in @live, Launch.run_of(st, ps) == dir, do: p
-    Logger.info("edge runtime: #{length(peers)} session(s) relaunching onto jcode #{to} (was #{from}, run #{dir})")
-    m = Runtime.mod(st)
 
-    Enum.each(peers, fn p ->
-      if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "jcode was updated")
-      Runtime.stop_fun(st.o).(p)
+    if (st.o[:stale_bin?] || (&H.stale_binary?/2)).(dir, bin) do
+      from = Builds.old_label(H.launched_binary_id(dir), bin)
+      to = Builds.label(bin)
+      Logger.info("edge runtime: #{length(peers)} session(s) relaunching onto jcode #{to} (was #{from}, run #{dir})")
+      m = Runtime.mod(st)
+
+      Enum.each(peers, fn p ->
+        if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "jcode was updated")
+        Runtime.stop_fun(st.o).(p)
+      end)
+
+      H.note_lost(dir, "jcode was updated")
+      (st.o[:reap] || (&H.reap/1)).(dir)
+      {:stale, dir, from, to, Enum.map(peers, &{&1, Launch.session_opts(st, row(st, &1))})}
+    else
+      {:fresh, sid, peers}
+    end
+  end
+
+  # back on the topic edge: the old run is gone, every session of it starts again (or, for a run already on the
+  # current build, only the flags queued for the relaunch are released)
+  @doc false
+  def stale_relaunched(st, sid, _dir, {:error, e}) do
+    Logger.warning("edge runtime: #{sid} stale relaunch failed: #{inspect(e, limit: 5)}; retrying")
+    Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+    st
+  end
+
+  def stale_relaunched(st, _sid, _dir, {:stale, dir, from, to, started}) do
+    Enum.reduce(started, st, fn {p, opts}, acc -> stale_start(acc, p, dir, from, to, opts) end)
+  end
+
+  def stale_relaunched(st, _sid, _dir, {:fresh, sid, peers}) do
+    st = if is_map(row(st, sid)), do: stale_release(st, sid, row(st, sid)), else: st
+
+    Enum.reduce(peers -- [sid], st, fn p, acc ->
+      case row(acc, p) do
+        %{"access_pending_restart" => true, "restart_reason" => r} = ps when r in ["stale_build", "topic_restart"] ->
+          stale_release(acc, p, ps)
+
+        _ ->
+          acc
+      end
     end)
-
-    H.note_lost(dir, "jcode was updated")
-    (st.o[:reap] || (&H.reap/1)).(dir)
-    Enum.reduce(peers, st, fn p, acc -> stale_start(acc, p, dir, from, to) end)
   end
 
   @doc false
-  def stale_start(st, p, dir, from, to) do
-    opts = Launch.session_opts(st, row(st, p))
+  def stale_start(st, p, dir, from, to), do: stale_start(st, p, dir, from, to, Launch.session_opts(st, row(st, p)))
 
+  @doc false
+  def stale_start(st, p, dir, from, to, opts) do
     st =
       Runtime.update(st, p, %{
         "access_pending_restart" => false,

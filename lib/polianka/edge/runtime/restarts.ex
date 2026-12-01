@@ -146,6 +146,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
     Stale.close_group_state(st, mine)
   end
 
+  # the stops and the reap of a stale-build relaunch finished (Stale.stale_restart/3)
+  def io_cont(st, {:stale_restart, sid, dir}, res), do: Stale.stale_relaunched(st, sid, dir, res)
+
   def io_cont(st, {:access_relaunch, sid}, {:error, e}) do
     Logger.warning("edge runtime: #{sid} access relaunch stop failed: #{inspect(e, limit: 5)}; retrying")
     Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
