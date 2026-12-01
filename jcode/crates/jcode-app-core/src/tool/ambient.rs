@@ -898,6 +898,17 @@ impl ScheduleTool {
         let mut manager = AmbientManager::new()?;
         let id = manager.schedule(request)?;
         nudge_schedule_runner();
+        // Under a supervisor its timer fires the item (best effort: the
+        // next hello resyncs the queue if this fails).
+        let queued = manager
+            .queue()
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .cloned();
+        if let Some(item) = queued {
+            crate::server::supervisor_link::create_schedule(&item).await;
+        }
 
         let when = if let Some(ref ts) = params.wake_at {
             ts.clone()
@@ -951,6 +962,9 @@ impl ScheduleTool {
             anyhow::bail!("No scheduled task found with id '{}'", id);
         };
         nudge_schedule_runner();
+        if item.target.is_direct_delivery() {
+            crate::server::supervisor_link::cancel_schedule(&item.id).await;
+        }
 
         Ok(ToolOutput::new(format!(
             "Cancelled scheduled task '{}' for {} (id: {})",

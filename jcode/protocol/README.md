@@ -105,6 +105,30 @@ Only this JSON Schema subset is used: `type`, `properties`, `required`, `enum`,
   `reason: "parent_closed"`. `work.list` adds `sessions` (`SessionInfo`, sorted
   by id, filtered by `session_id` when given).
 
+## Scheduled tasks
+
+jcode Rust stays the owner of schedule content on disk; Elixir only owns the timer.
+
+- `schedule.create {session_id, schedule_id, at, task, target, priority}` arms a timer and replies
+  `{next_fire_at}` (the `at` given). It is idempotent by `schedule_id`: the same body is a no-op,
+  a changed body cancels the old timer and arms the new one. Only `at` (RFC 3339) is supported:
+  `every`, a missing `at` or an unparsable `at` is refused with `bad_request`. An `at` in the
+  past fires at once.
+- `schedule.cancel {schedule_id}` replies `{}`, also for an unknown id (cancel is idempotent, so a
+  Rust resync never has to tell "already fired" from "never created").
+- `schedule.list {session_id?}` replies `{schedules}` from the armed timers, soonest first.
+- When a timer fires Elixir drops the schedule and queues `deliver {event_id:
+  "schedule_fired-<schedule_id>", session_id, kind: "schedule_fired", wake: false, payload:
+  {schedule_id, at}}` in the same outbox as `task_done`: sent at least once, kept across a Rust
+  reload and sent again after the next accepted `hello`. `accepted`, `duplicate` and `session_gone`
+  ack the event; `held` does not apply.
+- `session.close` (and the close cascade) does not drop a session's schedules: the schedule
+  belongs to the stored session and still fires after it is closed.
+- Timers live in the Elixir VM, so they survive a Rust reload. They are not persisted to disk: on
+  an Elixir restart they are gone, and Rust re-sends `schedule.create` for its pending schedules
+  after every `hello`.
+- Channel B: `work.list` adds `schedules` (same `Schedule` shape, filtered by `session_id`).
+
 ## Notes
 
 - Every `hello` body carries `role` (requests and responses). protocol.md's

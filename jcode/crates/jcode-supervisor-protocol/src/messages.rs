@@ -450,6 +450,21 @@ pub struct DeliverRes {
     pub result: DeliverResult,
 }
 
+/// `$defs/ScheduleFiredPayload`: the payload of a `deliver` with kind
+/// `schedule_fired`. `at` is the RFC 3339 time the schedule was due.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleFiredPayload {
+    pub schedule_id: String,
+    pub at: String,
+}
+
+impl ScheduleFiredPayload {
+    /// Parses a deliver payload; fails on a missing or mistyped field.
+    pub fn from_payload(payload: &Map<String, Value>) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(Value::Object(payload.clone()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReloadBeginReq {
     pub binary: String,

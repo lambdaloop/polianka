@@ -46,13 +46,18 @@ defmodule JcodeSupervisor.Parent do
   after the first accepted `hello` and is told about state changes and sessions. `jcode.stop` from the host takes
   the final stop path: SIGTERM to Rust, SIGKILL after `grace_ms`, every task stopped, then the reply and the halt
   with 0. A dead link is restarted; it never stops jcode.
+
+  Schedules (`schedule.create`, `schedule.cancel`, `schedule.list`) live in `JcodeSupervisor.Schedules` (timers
+  only, not on disk: Rust sends `schedule.create` for its whole queue after every `hello`) and survive reloads. A
+  due schedule becomes a `deliver` (kind `schedule_fired`) on the same outbox path as `task_done`. Closing a session
+  keeps its schedules.
   """
 
   use GenServer
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, RustPort, Tasks}
+  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, RustPort, Schedules, Tasks}
 
   @swarm_fields ~w(spawned_by model effort spawn_mode label)
   @session_stop_timeout_ms 5_000
@@ -78,6 +83,7 @@ defmodule JcodeSupervisor.Parent do
     :halt,
     :notify,
     :tasks,
+    :schedules,
     :outbox,
     :host,
     :host_link,
@@ -128,6 +134,7 @@ defmodule JcodeSupervisor.Parent do
         listener: Listener.start_link(listen),
         halt: Keyword.get(opts, :halt, &System.halt/1),
         tasks: start_tasks(),
+        schedules: start_schedules(),
         outbox: Outbox.load(Keyword.get_lazy(opts, :outbox, &Outbox.default_path/0)),
         notify: Keyword.get(opts, :notify),
         env: Keyword.get(opts, :env, []),
@@ -144,6 +151,11 @@ defmodule JcodeSupervisor.Parent do
 
   defp start_tasks do
     {:ok, pid} = Tasks.start_link(owner: self())
+    pid
+  end
+
+  defp start_schedules do
+    {:ok, pid} = Schedules.start_link(owner: self())
     pid
   end
 
@@ -220,7 +232,8 @@ defmodule JcodeSupervisor.Parent do
   def handle_info({:EXIT, pid, reason}, %{listener: pid} = state) when reason != :normal,
     do: stop(kill(state, :listener_died), 1, {:listener_died, reason})
 
-  def handle_info({:tasks, {:done, event}}, state) do
+  def handle_info({source, {kind, event}}, state)
+      when {source, kind} in [{:tasks, :done}, {:schedules, :fired}] do
     state = %{state | outbox: Outbox.push(state.outbox, event)}
     {:noreply, if(state.conn, do: send_deliver(state, event), else: state)}
   end
@@ -264,6 +277,7 @@ defmodule JcodeSupervisor.Parent do
   def terminate(_reason, state) do
     if state.port, do: kill(state, :terminate)
     stop_tasks(state)
+    stop_schedules(state)
     stop_host_link(state)
     RustPort.close(state.port)
     if state.dir, do: Paths.remove_server_dir(state.dir)
@@ -329,6 +343,7 @@ defmodule JcodeSupervisor.Parent do
     :gen_tcp.close(state.listen)
     Paths.remove_server_dir(state.dir)
     state = stop_tasks(state)
+    state = stop_schedules(state)
     state = stop_host_link(state)
     notify(state, {:stop, exit_code, reason})
     state.halt.(exit_code)
@@ -345,6 +360,24 @@ defmodule JcodeSupervisor.Parent do
     %{state | tasks: nil, outbox: outbox}
   catch
     :exit, _ -> %{state | tasks: nil}
+  end
+
+  # Pending timers go with it (Rust has the schedules on disk); a fire not handled yet still reaches the outbox.
+  defp stop_schedules(%{schedules: nil} = state), do: state
+
+  defp stop_schedules(%{schedules: pid} = state) do
+    GenServer.stop(pid)
+    %{state | schedules: nil, outbox: Enum.reduce(drain_fired(), state.outbox, &Outbox.push(&2, &1))}
+  catch
+    :exit, _ -> %{state | schedules: nil}
+  end
+
+  defp drain_fired do
+    receive do
+      {:schedules, {:fired, event}} -> [event | drain_fired()]
+    after
+      0 -> []
+    end
   end
 
   defp drain_done do
@@ -385,6 +418,7 @@ defmodule JcodeSupervisor.Parent do
       HostLink.start_link(
         parent: self(),
         tasks: state.tasks,
+        schedules: state.schedules,
         host: state.host,
         info: host_info(state),
         backoff_ms: state.config.host_backoff_ms,
@@ -601,7 +635,7 @@ defmodule JcodeSupervisor.Parent do
   end
 
   @requests ~w(session.open session.close session.update server.shutdown reload.begin reload.cancel ping task.start
-               task.cancel task.list)
+               task.cancel task.list schedule.create schedule.cancel schedule.list)
 
   # Held events go again only once Rust has the session.open answer, so its session is open by then.
   defp after_reply(state, "session.open", body), do: redeliver(state, [body["session_id"]])
@@ -681,6 +715,22 @@ defmodule JcodeSupervisor.Parent do
 
   defp request_ok(state, "task.list", body) do
     {&Frame.ok(&1, %{"tasks" => Tasks.list(state.tasks, body)}), state}
+  end
+
+  defp request_ok(state, "schedule.create", body) do
+    case Schedules.create(state.schedules, body) do
+      {:ok, reply} -> {&Frame.ok(&1, reply), state}
+      {:error, code, message} -> {&Frame.error(&1, code, message), state}
+    end
+  end
+
+  defp request_ok(state, "schedule.cancel", body) do
+    :ok = Schedules.cancel(state.schedules, body["schedule_id"])
+    {&Frame.ok(&1, %{}), state}
+  end
+
+  defp request_ok(state, "schedule.list", body) do
+    {&Frame.ok(&1, %{"schedules" => Schedules.list(state.schedules, body)}), state}
   end
 
   defp request_ok(state, type, body, tag) when type == "task.cancel" do

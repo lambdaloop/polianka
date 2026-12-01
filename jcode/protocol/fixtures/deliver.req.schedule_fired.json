@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "d-40",
+  "type": "deliver",
+  "body": {
+    "event_id": "schedule_fired-sched_0123abcd",
+    "session_id": "session_a",
+    "kind": "schedule_fired",
+    "wake": false,
+    "payload": {
+      "schedule_id": "sched_0123abcd",
+      "at": "2026-12-01T21:30:00Z"
+    }
+  }
+}

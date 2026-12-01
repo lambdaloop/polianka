@@ -209,6 +209,31 @@ fn deliver_redelivery_and_held_fixtures_decode() {
     assert_eq!(body.result, jcode_supervisor_protocol::DeliverResult::Held);
 }
 
+#[test]
+fn deliver_schedule_fired_fixture_decodes() {
+    let f = fixtures()
+        .into_iter()
+        .find(|f| f.file == "deliver.req.schedule_fired.json")
+        .expect("schedule_fired fixture");
+    let Frame::Req(req) = decode_line(&line(&f.value)).expect("decode") else {
+        panic!("not a request");
+    };
+    let RequestBody::Deliver(deliver) = req.typed_body().expect("typed") else {
+        panic!("not a deliver request");
+    };
+    assert_eq!(
+        deliver.kind,
+        jcode_supervisor_protocol::DeliverKind::ScheduleFired
+    );
+    let payload = jcode_supervisor_protocol::ScheduleFiredPayload::from_payload(&deliver.payload)
+        .expect("typed schedule_fired payload");
+    assert_eq!(payload.schedule_id, "sched_0123abcd");
+    assert_eq!(payload.at, "2026-12-01T21:30:00Z");
+    let mut missing = deliver.payload.clone();
+    missing.remove("at");
+    assert!(jcode_supervisor_protocol::ScheduleFiredPayload::from_payload(&missing).is_err());
+}
+
 // ---- coverage: schema, Rust list and fixtures agree ----
 
 #[test]

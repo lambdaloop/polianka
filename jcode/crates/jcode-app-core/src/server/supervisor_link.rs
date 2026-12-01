@@ -30,10 +30,92 @@ pub const ENV_GENERATION: &str = "JCODE_GENERATION";
 pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
 
 pub use jcode_supervisor_protocol::{
-    CancelSignal, DeliverReq, DeliverResult, SessionCloseReason, SessionStopReason,
-    SessionUpdateReq, ShutdownReason, TaskCommand, TaskFiles, TaskListReq, TaskStartReq,
-    TaskStartRes, TaskState, TaskStatus,
+    CancelSignal, DeliverReq, DeliverResult, ScheduleCreateReq, ScheduleCreateRes,
+    SessionCloseReason, SessionStopReason, SessionUpdateReq, ShutdownReason, TaskCommand,
+    TaskFiles, TaskListReq, TaskStartReq, TaskStartRes, TaskState, TaskStatus,
 };
+
+/// `schedule.create` / `schedule.cancel` timeout.
+pub const SCHEDULE_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Outcome of a `schedule_fired` delivery once the server tried to claim
+/// the schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleFireResult {
+    /// The item was claimed from the queue; its delivery is running.
+    Accepted,
+    /// No direct-delivery item with that id is queued (fired, cancelled
+    /// or delivered already): nothing to do.
+    Duplicate,
+}
+
+/// Server-side handler for `deliver` kind `schedule_fired`. Gets the
+/// schedule id, claims the queued item and starts its delivery. `Err` means
+/// the claim itself failed (queue unreadable); the supervisor keeps the
+/// event and retries.
+pub type ScheduleFireHandler = std::sync::Arc<
+    dyn Fn(
+            String,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<ScheduleFireResult, String>> + Send>,
+        > + Send
+        + Sync,
+>;
+
+/// Process-wide `schedule_fired` handler. Installed by the server before it
+/// connects, so a fire that arrives right after `hello` finds it.
+static SCHEDULE_FIRE_HANDLER: std::sync::Mutex<Option<ScheduleFireHandler>> =
+    std::sync::Mutex::new(None);
+
+/// Installs the process-wide `schedule_fired` handler (used by every link
+/// that has no handler of its own).
+pub fn set_schedule_fire_handler(handler: ScheduleFireHandler) {
+    *SCHEDULE_FIRE_HANDLER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(handler);
+}
+
+fn global_schedule_fire_handler() -> Option<ScheduleFireHandler> {
+    SCHEDULE_FIRE_HANDLER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// The `schedule.create` body for a queued item, `None` for an ambient item
+/// (those stay with the ambient cycle). Only one-shot `at` schedules exist
+/// on the Rust side.
+pub fn schedule_create_req(item: &crate::ambient::ScheduledItem) -> Option<ScheduleCreateReq> {
+    use crate::ambient::{Priority as AmbientPriority, ScheduleTarget as AmbientTarget};
+    use jcode_supervisor_protocol::{Priority, ScheduleTarget};
+    let (target, session_id) = match &item.target {
+        AmbientTarget::Ambient => return None,
+        AmbientTarget::Session { session_id } => (ScheduleTarget::Resume, session_id.clone()),
+        AmbientTarget::Spawn { parent_session_id } => {
+            (ScheduleTarget::Spawn, parent_session_id.clone())
+        }
+    };
+    let priority = match item.priority {
+        AmbientPriority::Low => Priority::Low,
+        AmbientPriority::Normal => Priority::Normal,
+        AmbientPriority::High => Priority::High,
+    };
+    Some(ScheduleCreateReq {
+        session_id,
+        schedule_id: item.id.clone(),
+        at: Some(
+            item.scheduled_for
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        ),
+        every: None,
+        task: item
+            .task_description
+            .clone()
+            .unwrap_or_else(|| item.context.clone()),
+        target,
+        priority,
+    })
+}
 
 /// Server-side handler for the supervisor's `session.stop` request. Gets the
 /// session id and reason, stops the session, and resolves to whether a live
@@ -214,8 +296,8 @@ mod link {
     use jcode_supervisor_protocol::{
         DeliverKind, DeliverRes, Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustReq,
         HelloRustRes, LineBuffer, ReloadBeginReq, ReloadCancelReq, Request, RequestBody, Response,
-        ResponseBody, ServerShutdownReq, SessionCloseReq, SessionOpenReq, SessionStopRes,
-        StartKind, TaskCancelReq, encode_line,
+        ResponseBody, ScheduleCancelReq, ScheduleFiredPayload, ServerShutdownReq, SessionCloseReq,
+        SessionOpenReq, SessionStopRes, StartKind, TaskCancelReq, encode_line,
     };
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -298,6 +380,9 @@ mod link {
         held_sessions: Mutex<HashSet<String>>,
         /// Whether a completion would reach a client or live agent now.
         receiver_check: Mutex<Option<ReceiverCheck>>,
+        /// Claims and delivers a fired schedule. Unset falls back to the
+        /// process-wide handler.
+        schedule_fire_handler: Mutex<Option<ScheduleFireHandler>>,
     }
 
     impl Inner {
@@ -437,6 +522,7 @@ mod link {
                 open_info: Mutex::new(HashMap::new()),
                 held_sessions: Mutex::new(HashSet::new()),
                 receiver_check: Mutex::new(None),
+                schedule_fire_handler: Mutex::new(None),
             });
             tokio::spawn(writer_task(Arc::clone(&inner), write_half, rx));
             tokio::spawn(reader_task(Arc::clone(&inner), read_half));
@@ -636,6 +722,68 @@ mod link {
                 parent_session_id: parent,
             });
             let _ = self.inner.send(&body, Waiter::Log("session.open"));
+        }
+
+        /// Asks the supervisor to fire `req` once at `req.at`. Idempotent by
+        /// schedule id on the supervisor side.
+        pub async fn create_schedule(
+            &self,
+            req: ScheduleCreateReq,
+        ) -> Result<ScheduleCreateRes, LinkError> {
+            let body = RequestBody::ScheduleCreate(req);
+            match expect_ok(
+                request(&self.inner, &body, SCHEDULE_REQUEST_TIMEOUT).await?,
+                "schedule.create",
+            )? {
+                Some(ResponseBody::ScheduleCreate(res)) => Ok(res),
+                other => Err(LinkError::Protocol(format!(
+                    "unexpected schedule.create response: {other:?}"
+                ))),
+            }
+        }
+
+        /// Drops a schedule on the supervisor side.
+        pub async fn cancel_schedule(&self, schedule_id: &str) -> Result<(), LinkError> {
+            let body = RequestBody::ScheduleCancel(ScheduleCancelReq {
+                schedule_id: schedule_id.to_string(),
+            });
+            expect_ok(
+                request(&self.inner, &body, SCHEDULE_REQUEST_TIMEOUT).await?,
+                "schedule.cancel",
+            )?;
+            Ok(())
+        }
+
+        /// Sends `schedule.create` for every request in order, logging
+        /// failures. Returns how many the supervisor accepted.
+        pub async fn resync_schedules(&self, reqs: Vec<ScheduleCreateReq>) -> usize {
+            let total = reqs.len();
+            let mut accepted = 0;
+            for req in reqs {
+                let id = req.schedule_id.clone();
+                match self.create_schedule(req).await {
+                    Ok(_) => accepted += 1,
+                    Err(error) => crate::logging::warn(&format!(
+                        "Supervisor schedule resync failed for {id}: {error}"
+                    )),
+                }
+            }
+            crate::logging::info(&format!(
+                "Supervisor schedule resync: {accepted}/{total} schedules registered"
+            ));
+            accepted
+        }
+
+        /// Installs this link's `schedule_fired` handler (overrides the
+        /// process-wide one). Production installs the process-wide handler
+        /// before connecting; this per-link seam is for tests.
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub fn set_schedule_fire_handler(&self, handler: ScheduleFireHandler) {
+            *self
+                .inner
+                .schedule_fire_handler
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(handler);
         }
 
         /// Installs the handler that answers the supervisor's `session.stop`.
@@ -970,6 +1118,49 @@ mod link {
         }
     }
 
+    /// `schedule_fired`: the supervisor's timer for a queued item ran out.
+    /// The handler claims the item (removes it from the queue under the
+    /// queue lock), so a repeated or late fire is `duplicate`. Without a
+    /// handler the item stays queued and the reply is `busy`: the
+    /// supervisor keeps the event and fires it again later.
+    async fn schedule_fired(
+        inner: &Inner,
+        deliver: &DeliverReq,
+    ) -> Result<DeliverResult, (ErrorCode, String)> {
+        let payload = ScheduleFiredPayload::from_payload(&deliver.payload).map_err(|e| {
+            (
+                ErrorCode::BadRequest,
+                format!("schedule_fired payload: {e}"),
+            )
+        })?;
+        let handler = inner
+            .schedule_fire_handler
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(global_schedule_fire_handler);
+        let Some(handler) = handler else {
+            return Err((
+                ErrorCode::Busy,
+                format!(
+                    "no schedule handler installed yet for {}",
+                    payload.schedule_id
+                ),
+            ));
+        };
+        let result = handler(payload.schedule_id.clone())
+            .await
+            .map_err(|e| (ErrorCode::Internal, e))?;
+        crate::logging::info(&format!(
+            "Supervisor schedule_fired event={} schedule={} due={} result={result:?}",
+            deliver.event_id, payload.schedule_id, payload.at
+        ));
+        Ok(match result {
+            ScheduleFireResult::Accepted => DeliverResult::Accepted,
+            ScheduleFireResult::Duplicate => DeliverResult::Duplicate,
+        })
+    }
+
     async fn handle_deliver(
         inner: &Inner,
         request: &Request,
@@ -984,6 +1175,9 @@ mod link {
             }
             Err(error) => return Err((ErrorCode::BadRequest, error.to_string())),
         };
+        if deliver.kind == DeliverKind::ScheduleFired {
+            return schedule_fired(inner, &deliver).await;
+        }
         if deliver.kind != DeliverKind::TaskDone {
             return Err((
                 ErrorCode::UnknownType,
@@ -1161,7 +1355,44 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
     ));
     crate::background::global().set_supervisor_id(Some(link.server_id().to_string()));
     let _ = LINK.set(link);
+    // Every accepted hello (fresh start and reload) re-registers the queued
+    // direct-delivery schedules: the supervisor's timers are the only ones
+    // that fire them while the link is up.
+    tokio::spawn(resync_schedules());
     Ok(true)
+}
+
+/// Direct-delivery items of the persisted ambient queue as `schedule.create`
+/// bodies.
+pub fn queued_schedule_reqs() -> anyhow::Result<Vec<ScheduleCreateReq>> {
+    let manager = crate::ambient::AmbientManager::new()?;
+    Ok(manager
+        .queue()
+        .items()
+        .iter()
+        .filter_map(schedule_create_req)
+        .collect())
+}
+
+#[cfg(unix)]
+async fn resync_schedules() {
+    let Some(link) = link() else {
+        return;
+    };
+    let reqs = match tokio::task::spawn_blocking(queued_schedule_reqs).await {
+        Ok(Ok(reqs)) => reqs,
+        Ok(Err(error)) => {
+            crate::logging::warn(&format!(
+                "Supervisor schedule resync: reading the queue failed: {error}"
+            ));
+            return;
+        }
+        Err(error) => {
+            crate::logging::warn(&format!("Supervisor schedule resync task failed: {error}"));
+            return;
+        }
+    };
+    link.resync_schedules(reqs).await;
 }
 
 #[cfg(not(unix))]
@@ -1337,6 +1568,51 @@ pub fn supervisor_server_id() -> Option<String> {
         return Some(link.server_id().to_string());
     }
     None
+}
+
+/// Registers a queued direct-delivery item with the supervisor. No-op for
+/// ambient items and when unsupervised. Failures are logged, never
+/// returned: the next hello resyncs the queue anyway.
+pub async fn create_schedule(item: &crate::ambient::ScheduledItem) {
+    #[cfg(unix)]
+    if let Some(link) = link()
+        && !link.is_closed()
+        && let Some(req) = schedule_create_req(item)
+    {
+        let id = req.schedule_id.clone();
+        match link.create_schedule(req).await {
+            Ok(res) => crate::logging::info(&format!(
+                "Supervisor schedule.create {id}: next fire {}",
+                res.next_fire_at
+            )),
+            Err(error) => {
+                crate::logging::warn(&format!("Supervisor schedule.create {id} failed: {error}"))
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = item;
+}
+
+/// Drops a schedule on the supervisor side. No-op when unsupervised.
+/// Failures are logged: a fire for an id no longer queued is a duplicate.
+pub async fn cancel_schedule(schedule_id: &str) {
+    #[cfg(unix)]
+    if let Some(link) = link()
+        && !link.is_closed()
+        && let Err(error) = link.cancel_schedule(schedule_id).await
+    {
+        crate::logging::warn(&format!(
+            "Supervisor schedule.cancel {schedule_id} failed: {error}"
+        ));
+    }
+    #[cfg(not(unix))]
+    let _ = schedule_id;
+}
+
+/// Whether the supervisor link is up, so its timers fire scheduled items.
+pub fn schedules_fired_by_supervisor() -> bool {
+    supervisor_server_id().is_some()
 }
 
 pub async fn start_task(req: TaskStartReq) -> Result<TaskStartRes, LinkError> {

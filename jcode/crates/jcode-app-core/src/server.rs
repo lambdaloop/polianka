@@ -841,6 +841,22 @@ impl Server {
                 build_id: self.identity.version.clone(),
                 sessions,
             };
+            // Installed before the handshake: the supervisor may fire an
+            // overdue schedule right after `hello`.
+            if let Some(ref runner) = self.ambient_runner {
+                let runner = runner.clone();
+                let provider = Arc::clone(&self.provider);
+                supervisor_link::set_schedule_fire_handler(Arc::new(move |schedule_id| {
+                    let runner = runner.clone();
+                    let provider = Arc::clone(&provider);
+                    Box::pin(async move {
+                        runner
+                            .fire_scheduled(provider, &schedule_id)
+                            .await
+                            .map_err(|e| format!("claiming schedule {schedule_id}: {e}"))
+                    })
+                }));
+            }
             if let Err(error) = supervisor_link::connect_from_env(info).await {
                 crate::logging::error(&format!("Supervisor handshake failed: {error}; exiting"));
                 eprintln!("jcode: supervisor handshake failed: {error}");

@@ -15,6 +15,9 @@ use std::time::Duration;
 #[path = "runner_live_delivery_tests.rs"]
 mod live_delivery;
 
+#[path = "runner_schedule_fire_tests.rs"]
+mod schedule_fire;
+
 struct EnvVarGuard {
     key: &'static str,
     prev: Option<std::ffi::OsString>,
