@@ -184,7 +184,7 @@ defmodule PoliankaWeb.JobSheet do
 
   # ------------------------------------------------------------------ render
 
-  @kind %{"bg" => "bg task", "watch" => "watch", "worker" => "swarm worker", "agent" => "sub-agent"}
+  @kind %{"bg" => "bg task", "watch" => "watch", "worker" => "swarm worker", "agent" => "sub-agent", "land" => "land"}
 
   def kind_label(k), do: Map.get(@kind, k, k || "job")
 
