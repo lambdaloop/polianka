@@ -2,6 +2,7 @@ defmodule Polianka.Projection.ManagerRouteAskTest do
   use ExUnit.Case, async: true
   alias Polianka.Projection
   alias Polianka.Projection.Inbox
+  alias Polianka.Tools.Hub.BrokerCards
 
   defp ev(payload) do
     %{
@@ -54,5 +55,28 @@ defmodule Polianka.Projection.ManagerRouteAskTest do
 
     assert row["access"] == nil
     refute match?({"fyi", _, "floor:A.manager_route", _}, Inbox.floor_for_ask(st, row))
+  end
+
+  test "the stored row keeps the command, cwd and paths that the manager's check reads" do
+    payload = publish_ask("a_run", %{"route" => "manager", "paths" => ["/tmp/remote.git"]})
+    row = ask_row(Projection.apply(Projection.new(), ev(payload)), "a_run")
+
+    assert row["argv"] == ["git", "push", "origin", "HEAD"]
+    assert row["cwd"] == "/tmp"
+    assert row["paths"] == ["/tmp/remote.git"]
+  end
+
+  test "the manager may answer once a routed publish inside the bounds, from the stored row" do
+    row = ask_row(Projection.apply(Projection.new(), ev(publish_ask("a_once", %{"route" => "manager"}))), "a_once")
+
+    assert {:ok, %{kind: "publish"}} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
+  end
+
+  test "a routed publish outside the bounds is refused from the stored row" do
+    forced = ["git", "push", "--force", "origin", "HEAD"]
+    payload = publish_ask("a_far", %{"route" => "manager", "argv" => forced})
+    row = ask_row(Projection.apply(Projection.new(), ev(payload)), "a_far")
+
+    assert {:error, _} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
   end
 end
