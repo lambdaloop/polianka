@@ -75,11 +75,44 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
     assert "test/heavy_test.exs --exclude known_failure" in calls(repo)
   end
 
+  test "a batch whose BEAM died before its tests finished is rerun whole, once", %{repo: repo, bin: bin} do
+    # the light file's first BEAM dies in startup, as mix did once with 8 BEAMs on one build directory
+    fake_mix!(bin, """
+    case "$*" in *light_test*) if [ ! -e "$PWD/crashed" ]; then touch "$PWD/crashed"; echo "Application mix exited: shutdown"; exit 1; fi;; esac
+    echo "Finished in 0.1 seconds"
+    """)
+
+    {out, 0} = run(repo, bin, [])
+
+    assert out =~ "CRASHED: batch"
+    assert out =~ "RETRY: rerunning 1 failed test location(s)"
+    assert out =~ "RETRY PASSED"
+    assert Enum.count(calls(repo), &(&1 =~ "test/light_test.exs")) == 2
+  end
+
+  test "a batch that finished with a failure but no test location fails without a retry", %{repo: repo, bin: bin} do
+    fake_mix!(bin, """
+    echo "Finished in 0.1 seconds"
+    case "$*" in *light_test*) exit 1;; esac
+    """)
+
+    {out, 1} = run(repo, bin, [])
+
+    assert out =~ "with no failing test location"
+    refute out =~ "RETRY"
+    assert Enum.count(calls(repo), &(&1 =~ "test/light_test.exs")) == 1
+  end
+
   defp run(repo, bin, env) do
     System.cmd("bash", [Path.join(repo, "scripts/test_partitioned.sh"), "2", "--exclude", "known_failure"],
       env: [{"PATH", bin <> ":" <> System.get_env("PATH", "")}, {"TEST_SKIP_COMPILE", "1"} | env],
       stderr_to_stdout: true
     )
+  end
+
+  # a fake mix that records its arguments like the default one, then runs body
+  defp fake_mix!(bin, body) do
+    File.write!(Path.join(bin, "mix"), "#!/bin/sh\nshift\necho \"$@\" >> \"$PWD/mix-calls.txt\"\n" <> body)
   end
 
   # every batch runs mix test --no-compile (the tree is compiled once before the batches); the rest of each call
