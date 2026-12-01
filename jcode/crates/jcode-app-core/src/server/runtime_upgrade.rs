@@ -347,6 +347,22 @@ fn replace_after_delivery_checkpoint(
     let _publication = crate::bus::Bus::global()
         .try_runtime_delivery_idle(checkpoint)
         .context("completion events are still queued or being delivered")?;
+    // Supervised: hand the candidate to the jcode Elixir supervisor, which
+    // starts it as the next generation after this process exits 0. The
+    // blocking call never logs, so it is safe under the publication fence.
+    // A refusal keeps the existing runtime, like a failed exec.
+    if super::supervisor_link::is_supervised() {
+        return match super::supervisor_link::begin_reload_blocking(
+            &prepared.path.to_string_lossy(),
+            "packaged",
+            "runtime_upgrade",
+        ) {
+            Ok(_token) => std::process::exit(0),
+            Err(error) => Ok(std::io::Error::other(format!(
+                "supervisor reload.begin failed: {error}"
+            ))),
+        };
+    }
     // The shared replace_process helper logs on failure. Logging hooks may
     // publish bus events, so use raw exec while holding the publication fence.
     use std::os::unix::process::CommandExt;

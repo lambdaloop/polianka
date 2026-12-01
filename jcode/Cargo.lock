@@ -3836,6 +3836,7 @@ dependencies = [
  "jcode-selfdev-types",
  "jcode-session-types",
  "jcode-setup-hints",
+ "jcode-supervisor-protocol",
  "jcode-swarm-core",
  "jcode-task-types",
  "jcode-tool-core",

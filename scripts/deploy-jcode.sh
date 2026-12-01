@@ -18,7 +18,7 @@ H="$(git rev-parse --short=9 HEAD)"
 # the build would otherwise ship under HEAD's name. --no-optional-locks: the check never writes the index.
 jcode_dirty() {
   { git --no-optional-locks status --porcelain=v1 --untracked-files=no -- . | cut -c4- | sed 's/^/  changed: /'
-    git --no-optional-locks ls-files -o --exclude-standard -- crates src vendor Cargo.toml Cargo.lock build.rs | sed 's/^/  untracked: /'
+    git --no-optional-locks ls-files -o --exclude-standard -- crates src vendor elixir protocol Cargo.toml Cargo.lock build.rs | sed 's/^/  untracked: /'
   } || true
 }
 jcode_refuse_if_dirty() {
@@ -60,6 +60,31 @@ if [ ! -x "$B/versions/$H/jcode" ]; then
   mv -T "$B/versions/$H/jcode.identity.new" "$B/versions/$H/jcode.identity"
   mv -T "$B/versions/$H/jcode.changelog.new" "$B/versions/$H/jcode.changelog"
   mv -T "$B/versions/$H/jcode.new" "$B/versions/$H/jcode"
+fi
+# The jcode Elixir supervisor (elixir/jcode_supervisor): a mix release with bundled ERTS, installed next to the binary as
+# versions/<H>/jcode-supervisor/ (jcode finds it there and starts the server under it). Built only when mix is available (PATH,
+# else the polianka-elixir pixi env); without it jcode runs unsupervised as before. Installed atomically: tmp dir, then mv.
+SUP_SRC="$REPO/elixir/jcode_supervisor"
+if [ -f "$SUP_SRC/mix.exs" ] && [ ! -x "$B/versions/$H/jcode-supervisor/bin/jcode-supervisor" ]; then
+  SUP_PATH="$PATH"
+  if ! command -v mix >/dev/null 2>&1; then
+    for d in "$REPO/../.pixi/envs/default/bin" "$REPO/.pixi/envs/default/bin"; do
+      if [ -x "$d/mix" ]; then SUP_PATH="$(cd "$d" && pwd):$PATH"; break; fi
+    done
+  fi
+  if PATH="$SUP_PATH" command -v mix >/dev/null 2>&1; then
+    (cd "$SUP_SRC" && PATH="$SUP_PATH" MIX_ENV=prod mix release --overwrite --quiet)
+    jcode_refuse_if_dirty
+    mkdir -p "$B/versions/$H"
+    SUP_TMP="$B/versions/$H/jcode-supervisor.new.$$"
+    rm -rf "$SUP_TMP"
+    # cp -R, not -a: -a fails copying ACLs between some filesystems; modes (the x bits) survive either way.
+    cp -R "$SUP_SRC/_build/prod/rel/jcode_supervisor" "$SUP_TMP"
+    rm -rf "$B/versions/$H/jcode-supervisor"
+    mv -T "$SUP_TMP" "$B/versions/$H/jcode-supervisor"
+  else
+    echo "note: mix not found, jcode-supervisor not built (jcode runs unsupervised)" >&2
+  fi
 fi
 mkdir -p "$B/current"; ln -s "$B/versions/$H/jcode" "$B/current/jcode.new.$$" && mv -T "$B/current/jcode.new.$$" "$B/current/jcode"
 printf '%s\n' "$H" > "$B/current-version"

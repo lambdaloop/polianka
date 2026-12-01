@@ -1,0 +1,9 @@
+#!/bin/sh
+# jcode-supervisor <rust-binary> [rust args...]
+# Starts jcode Elixir (this release, bundled ERTS) as the parent of jcode Rust. The arguments go through unchanged,
+# spaces included, as System.argv() of the release's `eval`. Exit status: 0 after a normal jcode shutdown, 1 after a
+# crash, 2 on a usage error.
+set -e
+self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+root=$(cd "$(dirname "$self")/.." && pwd)
+exec "$root/bin/jcode_supervisor" eval "JcodeSupervisor.main()" "$@"
