@@ -64,27 +64,59 @@ defmodule Polianka.Projection.Store do
   copied out of ETS whole. Every row is expected to carry every column (rows are built by `Schema.new_row/2`): if a
   committed row lacks one, the projection would miss it, so that case falls back to `entries_eq/3`.
   """
-  def entries_eq_cols(%__MODULE__{tid: tid, ov: ov} = s, t, eq, cols) do
+  # match-spec variables for the projected columns (`:"$1"` is the key)
+  @vars [
+    :"$2",
+    :"$3",
+    :"$4",
+    :"$5",
+    :"$6",
+    :"$7",
+    :"$8",
+    :"$9",
+    :"$10",
+    :"$11",
+    :"$12",
+    :"$13",
+    :"$14",
+    :"$15",
+    :"$16",
+    :"$17",
+    :"$18",
+    :"$19",
+    :"$20",
+    :"$21",
+    :"$22",
+    :"$23",
+    :"$24",
+    :"$25"
+  ]
+
+  def entries_eq_cols(%__MODULE__{tid: tid} = s, t, eq, cols) when length(cols) < length(@vars) do
     {push, rest} = Enum.split_with(eq, fn {_, v} -> pushable?(v) end)
     want = Enum.uniq(cols ++ Enum.map(rest, &elem(&1, 0)))
-    vars = want |> Enum.with_index(2) |> Map.new(fn {c, i} -> {c, :"$#{i}"} end)
+    vars = want |> Enum.zip(@vars) |> Map.new()
     pushed = Map.new(push)
     base = :ets.select(tid, [{{{t, :"$1"}, Map.merge(vars, pushed)}, [], [{{:"$1", vars}}]}])
 
-    if length(base) == :ets.select_count(tid, [{{{t, :_}, pushed}, [], [true]}]) do
-      keep = want ++ Map.keys(pushed)
-      ovt = for {k, r} <- Map.get(ov, t, %{}), into: %{}, do: {k, if(r == :del, do: r, else: Map.take(r, keep))}
-
-      base
-      |> Enum.filter(fn {_, r} -> Enum.all?(rest, fn {c, v} -> r[c] == v end) end)
-      |> merge(ovt, Map.new(eq))
-      |> then(fn rows ->
-        if map_size(ovt) == 0 and want == cols, do: rows, else: Enum.map(rows, fn {k, r} -> {k, Map.take(r, cols)} end)
-      end)
-    else
-      s |> entries_eq(t, eq) |> Enum.map(fn {k, r} -> {k, Map.take(r, cols)} end)
-    end
+    if length(base) == :ets.select_count(tid, [{{{t, :_}, pushed}, [], [true]}]),
+      do: projected(s, t, eq, base, {rest, want, cols}),
+      else: s |> entries_eq(t, eq) |> take_cols(cols)
   end
+
+  defp projected(%__MODULE__{ov: ov}, t, eq, base, {rest, want, cols}) do
+    ovt = project_overlay(Map.get(ov, t, %{}), want ++ Map.keys(eq))
+
+    base
+    |> Enum.filter(fn {_, r} -> Enum.all?(rest, fn {c, v} -> r[c] == v end) end)
+    |> merge(ovt, Map.new(eq))
+    |> take_cols(if map_size(ovt) == 0 and want == cols, do: nil, else: cols)
+  end
+
+  defp project_overlay(ovt, keep), do: Map.new(ovt, fn {k, r} -> {k, if(r == :del, do: r, else: Map.take(r, keep))} end)
+
+  defp take_cols(rows, nil), do: rows
+  defp take_cols(rows, cols), do: Enum.map(rows, fn {k, r} -> {k, Map.take(r, cols)} end)
 
   defp pushable?(v), do: is_binary(v) or is_integer(v) or is_boolean(v)
 

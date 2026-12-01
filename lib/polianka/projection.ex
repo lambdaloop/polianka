@@ -374,16 +374,8 @@ defmodule Polianka.Projection do
   def rollup_topic(st, topic) do
     sessions = Db.where_eq_cols(st, "sessions", %{"topic" => topic}, @rollup_cols)
     ids = MapSet.new(sessions, &Map.get(&1, "id"))
-    archived? = fn node -> (Db.get(st, "sessions", node) || %{})["archived_at"] != nil end
-    children = Enum.group_by(sessions, fn s -> if MapSet.member?(ids, p = Map.get(s, "parent")), do: p, else: nil end)
-
-    open = Db.where_eq(st, "inbox_items", %{"state" => "open"})
-    now = for i <- open, (i["priority"] || i["floor_priority"]) == "now", into: MapSet.new(), do: i["node"]
-
-    own_att =
-      open
-      |> Enum.filter(&(&1["topic"] == topic and (&1["node"] == nil or not archived?.(&1["node"]))))
-      |> Enum.frequencies_by(& &1["node"])
+    children = Enum.group_by(sessions, &root_or_parent(ids, Map.get(&1, "parent")))
+    {now, own_att} = open_inbox(st, topic)
 
     {tst, tcost, tatt, res} = rollup_roots(now, {children, own_att})
 
@@ -391,6 +383,23 @@ defmodule Polianka.Projection do
 
     Db.update(st, "topics", topic, %{"rollup_status" => tst, "cost_usd" => Float.round(tcost, 6), "attention" => tatt})
   end
+
+  # nodes with an open priority-now item (any topic: an inbox item may sit in another topic than its node) and the
+  # topic's open items per node, archived nodes left out
+  defp open_inbox(st, topic) do
+    open = Db.where_eq(st, "inbox_items", %{"state" => "open"})
+    now = for i <- open, (i["priority"] || i["floor_priority"]) == "now", into: MapSet.new(), do: i["node"]
+    archived? = fn node -> (Db.get(st, "sessions", node) || %{})["archived_at"] != nil end
+
+    own_att =
+      open
+      |> Enum.filter(&(&1["topic"] == topic and (&1["node"] == nil or not archived?.(&1["node"]))))
+      |> Enum.frequencies_by(& &1["node"])
+
+    {now, own_att}
+  end
+
+  defp root_or_parent(ids, p), do: if(MapSet.member?(ids, p), do: p, else: nil)
 
   defp rollup_roots(now, {children, own_att} = idx) do
     {tst, tcost, tatt, res, _} =
