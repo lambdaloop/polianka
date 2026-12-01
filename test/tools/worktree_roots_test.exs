@@ -5,6 +5,7 @@ defmodule Polianka.Tools.WorktreeRootsTest do
 
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
+  alias Polianka.Tools.Worktree.Trees
 
   setup do
     base = Path.join(System.tmp_dir!(), "wtr_#{System.unique_integer([:positive])}") |> Path.expand()
@@ -127,7 +128,7 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     init!(inner)
     on_exit(fn -> File.rm_rf(base) end)
     # outer is a repo, loose is a plain folder inside it, inner is a repo inside loose: only inner is known
-    assert Polianka.Tools.Worktree.Trees.known_repos(%{wt_root: loose}) == [inner]
+    assert Trees.known_repos(%{wt_root: loose}) == [inner]
   end
 
   test "a repo folder with a .git directory is its own checkout, and a worktree folder resolves to its main checkout" do
@@ -140,9 +141,9 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     main = Path.join(base, "main")
     wt = Path.join(base, "wtkid")
     init!(main)
-    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "side", wt], cd: main)
+    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "side", wt], cd: main, env: Polianka.SafeEnv.env())
     on_exit(fn -> File.rm_rf(base) end)
     # main has a .git directory, so it is its own checkout; wtkid has a .git file and resolves to main
-    assert Polianka.Tools.Worktree.Trees.known_repos(%{wt_root: base}) == [main]
+    assert Trees.known_repos(%{wt_root: base}) == [main]
   end
 end
