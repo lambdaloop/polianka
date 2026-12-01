@@ -82,5 +82,11 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
     )
   end
 
-  defp calls(repo), do: repo |> Path.join("mix-calls.txt") |> File.read!() |> String.split("\n", trim: true)
+  # every batch runs mix test --no-compile (the tree is compiled once before the batches); the rest of each call
+  defp calls(repo) do
+    for call <- repo |> Path.join("mix-calls.txt") |> File.read!() |> String.split("\n", trim: true) do
+      assert "--no-compile " <> rest = call
+      rest
+    end
+  end
 end

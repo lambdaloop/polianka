@@ -12,6 +12,8 @@
 # none (an exclusion of a line where no test starts matches nothing). A chunk weighs at least TEST_CHUNK_S
 # (default 15 s). TEST_SPLIT=1 turns the split on (off by default until the heavy files' rework has landed).
 # TEST_SKIP_COMPILE=1: the caller compiled already (scripts/land_check.sh compiles once before the lint).
+# The batches run mix test --no-compile: the tree is compiled once before them (here, or by the caller), and
+# the no-op compile check costs every BEAM 10 to 12 s on a loaded node (deps and sources on NFS).
 #
 # Each batch is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped batch is printed as
 # "TIMED OUT" with the last lines of its log, instead of exiting silently.
@@ -126,7 +128,7 @@ work() {
     name=$(basename "$b" .txt)
     mv "$b" "tmp/claimed/$name.txt" 2>/dev/null || continue
     chunk=(); [ -s "tmp/chunkargs/$name.args" ] && read -r -a chunk <"tmp/chunkargs/$name.args"
-    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/claimed/$name.txt") ${chunk[@]+"${chunk[@]}"} ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
+    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test --no-compile $(cat "tmp/claimed/$name.txt") ${chunk[@]+"${chunk[@]}"} ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
     echo $? >"tmp/results/$name.rc"
   done
 }
@@ -165,7 +167,7 @@ if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
     # the chunks of one file that all timed out name the file once each
     mapfile -t retry_args < <(printf '%s\n' "${retry_args[@]}" | sort -u)
     echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out batch file(s) once"
-    ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
+    ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test --no-compile "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
     rrc=$?
     grep -h "^Finished in\|tests,.*failure" tmp/test-retry.log
     if [ "$rrc" = 0 ]; then

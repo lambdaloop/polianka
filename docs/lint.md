@@ -7,7 +7,7 @@
 | step | what it stops |
 | --- | --- |
 | `format --check-formatted` | unformatted code (`.formatter.exs`, line length 120; the tree-wide format commit is in `.git-blame-ignore-revs`) |
-| `credo diff --from-git-merge-base main --strict` | new Credo issues in changed code (skipped while main has no `.credo.exs`) |
+| `lint.credo --base main --strict` | new Credo issues in changed code: `credo diff` against the merge base, read from a `git archive` export instead of a clone (skipped while main has no `.credo.exs`) |
 | `lint.size --since main` | a new or grown function over 40 lines, a module over 800 lines that grew |
 | `lint.boundary` | a new call from a core module into an edge module (allow list: `lint/boundary_allow.exs`, each entry has a reason) |
 | `lint.comments --since main` | advisory: added comments that narrate provenance (commit ids, tracker ids, dates) |

@@ -79,8 +79,9 @@ defmodule Polianka.MixProject do
 
     for {task, args} <- [
           {"format", ["--check-formatted"]},
+          # credo diff against the merge base, the base tree exported instead of cloned (lib/mix/tasks/lint.credo.ex);
           # DuplicatedCode is global and reports old pairs as new in diff mode, so it stays out of the gate
-          {"credo", ["diff", "--from-git-merge-base", base, "--strict", "--ignore-checks", "DuplicatedCode"]},
+          {"lint.credo", ["--base", base, "--strict", "--ignore-checks", "DuplicatedCode"]},
           {"lint.size", ["--since", base]},
           {"lint.boundary", []},
           {"lint.comments", ["--since", base]},
@@ -89,7 +90,7 @@ defmodule Polianka.MixProject do
           {"config.docs", ["--check"]},
           {"polianka.lint", []}
         ],
-        task != "credo" or credo? do
+        task != "lint.credo" or credo? do
       Mix.Task.run(task, args)
     end
   end
