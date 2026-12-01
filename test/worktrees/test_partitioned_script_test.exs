@@ -81,8 +81,11 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
     assert "test/heavy_test.exs --exclude known_failure" in calls(repo)
   end
 
-  test "a batch whose BEAM died before its tests finished is rerun whole, once", %{repo: repo, bin: bin} do
-    # the light file's first BEAM dies in startup, as mix did once with 8 BEAMs on one build directory
+  test "a batch whose BEAM died before its tests finished is rerun whole at once, not in the retry", %{
+    repo: repo,
+    bin: bin
+  } do
+    # the light file's first BEAM dies in startup, as mix does when a protocol purge kills its pubsub server
     fake_mix!(bin, """
     case "$*" in *light_test*) if [ ! -e "$PWD/crashed" ]; then touch "$PWD/crashed"; echo "Application mix exited: shutdown"; exit 1; fi;; esac
     echo "Finished in 0.1 seconds"
@@ -90,10 +93,35 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
 
     {out, 0} = run(repo, bin, [])
 
-    assert out =~ "CRASHED: batch"
-    assert out =~ "RETRY: rerunning 1 failed test location(s)"
-    assert out =~ "RETRY PASSED"
+    assert out =~ ~r/CRASHED: batch \d+ exited 1 before its tests finished and was rerun at once \(exit 0\)/
+    assert out =~ "Application mix exited: shutdown"
+    refute out =~ "RETRY"
     assert Enum.count(calls(repo), &(&1 =~ "test/light_test.exs")) == 2
+  end
+
+  test "a batch that crashes again on its rerun fails the run", %{repo: repo, bin: bin} do
+    fake_mix!(bin, """
+    case "$*" in *light_test*) echo "** (CompileError) boom"; exit 1;; esac
+    echo "Finished in 0.1 seconds"
+    """)
+
+    {out, 1} = run(repo, bin, [])
+
+    assert out =~ "crashed again on its rerun (exit 1)"
+    refute out =~ "RETRY"
+    assert Enum.count(calls(repo), &(&1 =~ "test/light_test.exs")) == 2
+  end
+
+  test "with the retry off a crashed batch is not rerun", %{repo: repo, bin: bin} do
+    fake_mix!(bin, """
+    case "$*" in *light_test*) exit 1;; esac
+    echo "Finished in 0.1 seconds"
+    """)
+
+    {out, 1} = run(repo, bin, [{"TEST_RETRY", "0"}])
+
+    assert out =~ "retry is off"
+    assert Enum.count(calls(repo), &(&1 =~ "test/light_test.exs")) == 1
   end
 
   test "a batch that finished with a failure but no test location fails without a retry", %{repo: repo, bin: bin} do
