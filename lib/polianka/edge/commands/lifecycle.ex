@@ -330,14 +330,19 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         # and the topic's root process stops (the next attach starts it again).
         # The stops, reaps and the process count touch processes and disk: they run off the topic edge (Defer),
         # which keeps answering meanwhile. The rows are paused and the root stopped when the job reports.
-        groups = Stale.close_now_plan(st, ids)
+        if closing_now?(st, topic) do
+          # the stops are already running: a second close does not run them again (rows stay live until that job reports)
+          {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => [], "left_procs" => 0, "dup" => true}), st}
+        else
+          groups = Stale.close_now_plan(st, ids)
 
-        job = fn ->
-          Stale.close_now_io(st, groups)
-          {:done, left_procs(st, ids)}
+          job = fn ->
+            Stale.close_now_io(st, groups)
+            {:done, left_procs(st, ids)}
+          end
+
+          Defer.run(c, st, job, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
         end
-
-        Defer.run(c, st, job, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
       else
         st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
         {ok(%{"topic" => topic, "queued" => ids}), st}
@@ -346,6 +351,9 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       {err("close_topic: topic required"), st}
     end
   end
+
+  defp closing_now?(st, topic),
+    do: Enum.any?(Map.values(st.io), &match?(%{ctx: {__MODULE__, :closed_now, [^topic | _]}}, &1))
 
   defp left_procs(st, ids),
     do: Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
