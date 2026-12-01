@@ -1911,7 +1911,8 @@ defmodule Polianka.Edge.RuntimeTest do
                  "level" => "high"
                })
 
-      assert_receive {:pub, "s1", "t1", %{"type" => "session.status", "payload" => %{"status_detail" => "model queued" <> _}}},
+      assert_receive {:pub, "s1", "t1",
+                      %{"type" => "session.status", "payload" => %{"status_detail" => "model queued" <> _}}},
                      5_000
 
       :counters.put(up, 1, 1)
