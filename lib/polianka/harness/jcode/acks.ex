@@ -82,6 +82,9 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   def result(_d, _f), do: nil
 
+  @doc "The `command.result` event (state `expired`) for an accepted input too old to send again after a relaunch: its bubble shows expired, with Resend."
+  def expired(d, cmd) when is_binary(cmd) and cmd != "", do: event(d, cmd_id(cmd), "expired", "not_resent", %{})
+
   defp event(d, cmd, state, reason, extra) do
     p = Map.merge(%{"cmd_id" => cmd, "state" => state, "reason" => reason, "node" => d.id}, extra)
     Map.merge(p, %{"ev" => "command.result", "id" => "#{cmd}:result:#{state}"})

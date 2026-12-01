@@ -85,6 +85,9 @@ defmodule Polianka.Jcode.HarnessAcksTest do
 
     assert %{"retryable" => false} =
              Acks.result(@v2, %{"ev" => "message_discarded", "client_msg_id" => "c1", "reason" => "cancelled"})
+
+    assert %{"ev" => "command.result", "cmd_id" => "c1", "state" => "expired", "reason" => "not_resent", "node" => "s1"} =
+             Acks.expired(@v2, "c1")
   end
 
   test "duplicate accepted, no id and legacy branch give nothing" do
