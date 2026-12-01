@@ -61,6 +61,7 @@ Read values with `Polianka.Config.get/2`.
 | `singleton_call_ms` | ms | `10000` | global, user | GenServer call timeout of the worktree, persist and build-slot singletons |
 | `store_call_ms` | ms | `5000` | global, user | default call timeout of the event store |
 | `store_open_retry_ms` | ms | `1000` | global, user | event store: delay between open retries |
+| `store_slow_flush_ms` | ms | `250` | global, user | event store: a group commit slower than this is written to slow.log |
 | `store_stale_ms` | ms | `30000` | global, user | event store: age after which a held open is stale |
 | `subcall_default_ms` | ms | `20000` | global, user | subcall timeout when the request names none |
 | `subcall_max_ms` | ms | `30000` | global, user | upper bound for a subcall timeout |

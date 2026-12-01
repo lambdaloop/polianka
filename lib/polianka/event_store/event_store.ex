@@ -270,7 +270,21 @@ defmodule Polianka.EventStore do
     do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
 
   @impl Polianka.EventStore.Behaviour
-  def meta_get(store, k, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:meta_get, k}, timeout)
+  def meta_get(store, k, timeout \\ Polianka.Config.get(:store_call_ms)) do
+    # a read on the read pool, so a busy writer (a long flush, a backup step) does not delay it; a store without a
+    # pool (starting, `read_pool: 0`) asks the writer. meta_put replies after its commit, so a later get sees it.
+    case :persistent_term.get({__MODULE__, store, :pool}, nil) do
+      pid when is_pid(pid) and is_integer(timeout) ->
+        case pool_read(store, "SELECT v FROM meta WHERE k = ?1", [k], timeout) do
+          {:ok, [[v | _] | _]} -> {:ok, v}
+          {:ok, _} -> {:ok, nil}
+          e -> e
+        end
+
+      _ ->
+        call(store, {:meta_get, k}, timeout)
+    end
+  end
 
   @impl Polianka.EventStore.Behaviour
   def meta_put(store, k, v, timeout \\ Polianka.Config.get(:store_call_ms)) do

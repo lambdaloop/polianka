@@ -28,6 +28,9 @@ defmodule Polianka.SlowLog do
   and only cast to this process when a call is slow, so fast calls cost one
   comparison and nothing ever waits on the file.
 
+  `note/3` adds lines of other kinds (`store_flush`: a group commit over `store_slow_flush_ms`;
+  `queue_len` and `queue_summary` from `Polianka.QueueSampler`), without counters.
+
   Options: `:dir` (default the `:data_dir` env), `:max_bytes` (5 MB),
   `:keep` (2), `:thresholds` (map of kind => ms), `:name`.
   """
@@ -97,6 +100,15 @@ defmodule Polianka.SlowLog do
       nil -> Map.new(@kinds, &{&1, 0})
       %{counters: c} -> for {k, i} <- Enum.with_index(@kinds, 1), into: %{}, do: {k, :counters.get(c, i)}
     end
+  end
+
+  @doc """
+  Write one line for a slow thing that has no telemetry event of its own (slow group commit, queue
+  sampler). `kind` is any atom, not counted in `counts/0`. A cast: never blocks, a no-op when the log
+  is not running.
+  """
+  def note(kind, ms, meta, name \\ __MODULE__) when is_atom(kind) and is_number(ms) and is_map(meta) do
+    GenServer.cast(name, {:slow, kind, ms, meta})
   end
 
   @doc "Path of the current log file."
@@ -188,7 +200,7 @@ defmodule Polianka.SlowLog do
         at: DateTime.utc_now() |> DateTime.to_iso8601(),
         kind: kind,
         ms: Float.round(ms / 1, 1),
-        threshold_ms: :persistent_term.get({__MODULE__, st.name}).th[kind],
+        threshold_ms: :persistent_term.get({__MODULE__, st.name}, %{th: %{}}).th[kind],
         meta: safe_meta(meta)
       }) <> "\n"
 
