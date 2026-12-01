@@ -12,12 +12,24 @@ defmodule Polianka.Root.DevRepo do
   use GenServer
   require Logger
 
-  @vsn 2
+  @vsn 3
 
   defmodule State do
     @moduledoc false
     @enforce_keys [:repo, :debounce, :max_delay]
-    defstruct [:repo, :debounce, :max_delay, :pending, :timer, vsn: 2]
+    # fails/blocked_until/reported: the index.lock backoff (a held lock is waited out, never removed here)
+    defstruct [
+      :repo,
+      :debounce,
+      :max_delay,
+      :pending,
+      :timer,
+      :blocked_until,
+      :reported,
+      fails: 0,
+      lock_backoff: 30_000,
+      vsn: 3
+    ]
   end
 
   @start "# >>> polianka managed (edit settings.dev_git.* instead) >>>"
@@ -213,6 +225,7 @@ defmodule Polianka.Root.DevRepo do
     {:ok,
      %State{
        repo: repo,
+       lock_backoff: opts[:lock_backoff_ms] || 30_000,
        debounce: opts[:debounce_ms] || String.to_integer(System.get_env("POLIANKA_DEV_COMMIT_DEBOUNCE_MS", "20000")),
        max_delay: opts[:max_delay_ms] || 300_000
      }}
@@ -225,6 +238,7 @@ defmodule Polianka.Root.DevRepo do
     p = %{p | cb: cb, nodes: if(node && node not in p.nodes, do: p.nodes ++ [node], else: p.nodes)}
     if st.timer, do: Process.cancel_timer(st.timer)
     wait = max(0, min(st.debounce, p.first + st.max_delay - now))
+    wait = if st.blocked_until, do: max(wait, st.blocked_until - now), else: wait
     {:noreply, %{st | pending: p, timer: Process.send_after(self(), :flush, wait)}}
   end
 
@@ -247,18 +261,27 @@ defmodule Polianka.Root.DevRepo do
 
   defp do_flush(%{pending: p} = st) do
     if st.timer, do: Process.cancel_timer(st.timer)
-    r = if File.dir?(Path.join(st.repo, "dev")), do: safe_commit(st.repo, p), else: :gone
+    dev = Path.join(st.repo, "dev")
+
+    r =
+      cond do
+        not File.dir?(dev) -> :gone
+        lock_present?(dev) -> {:error, :index_locked}
+        true -> safe_commit(st.repo, p)
+      end
 
     case r do
       {:ok, res} ->
         run_cb(p.cb, res)
-        {r, %{st | pending: nil, timer: nil}}
+        {r, st |> unblocked() |> Map.merge(%{pending: nil, timer: nil})}
 
       :clean ->
-        {r, %{st | pending: nil, timer: nil}}
+        {r, st |> unblocked() |> Map.merge(%{pending: nil, timer: nil})}
 
-      {:error, _} = e ->
-        retry_or_drop(st, p, e)
+      {:error, why} = e ->
+        if why == :index_locked or inspect(why) =~ "index.lock",
+          do: lock_blocked(st, p, e, dev),
+          else: retry_or_drop(st, p, e)
 
       dropped ->
         Logger.warning("dev repo commit for #{st.repo} gave no callback: #{inspect(dropped)}")
@@ -271,6 +294,74 @@ defmodule Polianka.Root.DevRepo do
   defp run_cb(nil, _res), do: nil
   defp run_cb(f, res) when is_function(f, 1), do: f.(res)
   defp run_cb({m, f, a}, res), do: apply(m, f, a ++ [res])
+
+  # ---------------------------------------------------------------- index.lock backoff
+  #
+  # A held or leftover dev/.git/index.lock fails every `git add`. Retrying on the debounce interval and then
+  # dropping the pending commit (the old behaviour) logged a failure per attempt and lost the commit until the
+  # next turn end. Now the commit stays pending and the repo backs off (doubling, capped), one log line per lock
+  # state change. The lock itself is never removed here: it may belong to a live git of the user.
+
+  @max_backoff 30 * 60_000
+
+  defp lock_present?(dev) do
+    case Polianka.GitLock.index_lock(dev) do
+      nil -> false
+      lock -> File.exists?(lock)
+    end
+  end
+
+  defp lock_blocked(st, p, e, dev) do
+    if st.timer, do: Process.cancel_timer(st.timer)
+    fails = st.fails + 1
+    delay = min(st.lock_backoff * Integer.pow(2, min(fails - 1, 20)), max(@max_backoff, st.lock_backoff))
+    state = lock_state(dev)
+    log_lock(st, state, fails, delay)
+
+    {e,
+     %{
+       st
+       | fails: fails,
+         reported: state,
+         blocked_until: System.monotonic_time(:millisecond) + delay,
+         timer: Process.send_after(self(), :flush, delay),
+         pending: Map.delete(p, :tries)
+     }}
+  end
+
+  defp lock_state(dev) do
+    lock = Polianka.GitLock.index_lock(dev)
+
+    case lock && File.stat(lock, time: :posix) do
+      {:ok, s} ->
+        age = System.os_time(:second) - s.mtime
+
+        kind =
+          if Polianka.GitLock.held?(lock, dev),
+            do: :held,
+            else: if(age >= Polianka.GitLock.stale_s(), do: :stale, else: :fresh)
+
+        {kind, lock, age}
+
+      _ ->
+        {:unknown, lock, 0}
+    end
+  end
+
+  defp log_lock(st, {kind, lock, age}, fails, delay) do
+    msg =
+      "dev repo commit for #{st.repo} is waiting on #{lock} (#{kind}, #{age}s old, attempt #{fails}); " <>
+        "retry in #{delay} ms, the lock is not removed automatically"
+
+    if match?({^kind, _, _}, st.reported), do: Logger.debug(msg), else: Logger.warning(msg)
+  end
+
+  defp unblocked(%{fails: 0} = st), do: st
+
+  defp unblocked(st) do
+    Logger.info("dev repo commit for #{st.repo} is no longer blocked by index.lock after #{st.fails} attempts")
+    %{st | fails: 0, blocked_until: nil, reported: nil}
+  end
 
   @max_tries 3
 
@@ -289,6 +380,6 @@ defmodule Polianka.Root.DevRepo do
   end
 
   @impl true
-  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
-  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
+  def code_change(_old, %{} = st, _extra),
+    do: {:ok, struct(State, st |> Map.delete(:__struct__) |> Map.put(:vsn, @vsn))}
 end
