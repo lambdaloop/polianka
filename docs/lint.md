@@ -6,7 +6,7 @@
 
 | step | what it stops |
 | --- | --- |
-| `format --check-formatted` | unformatted code (`.formatter.exs`, line length 120; the tree-wide format commit is in `.git-blame-ignore-revs`) |
+| `lint.format --since main` | unformatted code in the files changed since the merge base (`.formatter.exs`, line length 120; the tree-wide format commit is in `.git-blame-ignore-revs`); the whole tree when the diff touches a `.formatter.exs`, `mix.exs`, `mix.lock` or `pixi.*` |
 | `lint.credo --base main --strict` | new Credo issues in changed code: `credo diff` against the merge base, read from a `git archive` export instead of a clone (skipped while main has no `.credo.exs`) |
 | `lint.size --since main` | a new or grown function over 40 lines, a module over 800 lines that grew |
 | `lint.boundary` | a new call from a core module into an edge module (allow list: `lint/boundary_allow.exs`, each entry has a reason) |
@@ -29,7 +29,7 @@ Lowering a baseline count is always fine: run `mix lint.robust --write-baseline`
 
 ## Format
 
-The format gate is on (81de7ccc): `mix format --check-formatted` runs first in `mix lint`. Run
+The format gate is on (81de7ccc): `mix lint.format` (`mix format --check-formatted` on the changed files) runs first in `mix lint`. Run
 `mix format` before you commit. For blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`
 once per checkout. The formatter was once not idempotent in one pass (4a7cf59); if the check still
 fails right after `mix format`, run it a second time.

@@ -72,7 +72,12 @@ defmodule Mix.Tasks.Polianka.Lint do
   end
 
   @doc "Scans every .ex file under `dir`; returns `[{rule, path, line, message}]`."
-  def scan(dir), do: Path.wildcard(Path.join(dir, "**/*.ex")) |> Enum.sort() |> Enum.flat_map(&scan_file/1)
+  def scan(dir) do
+    Path.wildcard(Path.join(dir, "**/*.ex"))
+    |> Enum.sort()
+    |> Polianka.Lint.Files.read!()
+    |> Enum.flat_map(fn {path, src} -> scan_source(src, path) end)
+  end
 
   @doc "Findings for one file."
   def scan_file(path), do: path |> File.read!() |> scan_source(path)
