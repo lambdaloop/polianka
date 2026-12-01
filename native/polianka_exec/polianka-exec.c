@@ -80,10 +80,10 @@ static const uint64_t profile_rights[] = {
 };
 static const char *profile_names[] = {"rw", "nodelete", "ro", "noexec", "dev", "proc"};
 
-#define MAXP 8192
-struct prule { int kind; const char *path; };
-static struct prule prules[MAXP];
-static int nprules;
+#define MAXP 8192 /* ports; paths grow on demand (carving a crowded dir like a shared /tmp adds one per entry) */
+struct prule { int kind; const char *path; char *real; /* realpath of a --noexec path */ };
+static struct prule *prules;
+static int nprules, capprules, nuser; /* nuser: rules from argv, the only ones with a realpath */
 static int deny_ports[MAXP], ndeny, allow_ports[MAXP], nallow;
 static int verbose;
 
@@ -96,21 +96,27 @@ static void usage(void) {
 	        "  [--verbose] -- cmd [args...]\n");
 	exit(2);
 }
-static void addp(int k, const char *p) { if (nprules >= MAXP) die("too many paths"); prules[nprules++] = (struct prule){k, p}; }
+static void addp(int k, const char *p) {
+	if (nprules == capprules) {
+		capprules = capprules ? 2 * capprules : 256;
+		prules = realloc(prules, capprules * sizeof *prules);
+		if (!prules) die("out of memory for paths");
+	}
+	prules[nprules++] = (struct prule){k, p, NULL};
+}
 static int port(const char *s) {
 	char *e; long v = strtol(s, &e, 10);
 	if (*e || v < 0 || v > 65535) die("bad port");
 	return (int)v;
 }
 
-static char *realp[MAXP]; /* noexec realpaths */
 /* Is dir an ancestor-or-equal of some noexec path? (1 = equal, 2 = strict ancestor) */
 static int noexec_rel(const char *dir) {
 	size_t dl = strlen(dir);
 	int r = 0;
-	for (int k = 0; k < nprules; k++) {
-		if (prules[k].kind != P_NOEXEC || !realp[k]) continue;
-		const char *n = realp[k];
+	for (int k = 0; k < nuser; k++) {
+		if (prules[k].kind != P_NOEXEC || !prules[k].real) continue;
+		const char *n = prules[k].real;
 		if (!strcmp(n, dir)) return 1;
 		if (!strcmp(dir, "/") || (!strncmp(n, dir, dl) && n[dl] == '/')) r = 2;
 	}
@@ -127,7 +133,6 @@ static void carve_exec(const char *dir) {
 		int rel = noexec_rel(buf);
 		if (rel == 1) continue;
 		if (rel == 2) { carve_exec(buf); continue; }
-		if (nprules >= MAXP - 2) die("too many paths while carving exec grant");
 		addp(P_RO, strdup(buf));
 	}
 	closedir(d);
@@ -201,7 +206,8 @@ int main(int argc, char **argv) {
 
 	/* default runtime access: / read+exec, /dev read/write/ioctl, /proc write-file, /dev/shm rw */
 	for (int k = 0; k < nprules; k++)
-		if (prules[k].kind == P_NOEXEC) realp[k] = realpath(prules[k].path, NULL);
+		if (prules[k].kind == P_NOEXEC) prules[k].real = realpath(prules[k].path, NULL);
+	nuser = nprules;
 	if (default_ro) {
 		/* Landlock rights are inherited (additive) down the tree, so EXECUTE on "/"
 		 * would defeat --noexec. Grant read on "/" and exec on every subtree that
