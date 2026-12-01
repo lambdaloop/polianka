@@ -46,7 +46,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
           }
 
           res =
-            if switch_type?(r) and connecting?(m, sid),
+            if switch_type?(r) and connecting?(m, sid, s),
               do: connecting_switch(server, m, sid, r, ctx),
               else: Runtime.sync_rpc_result(r, req, ctx)
 
@@ -66,15 +66,23 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
     case m.call(sid, body, sync_timeout(body)) do
       {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and wait? ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          e
-        else
-          Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
-          call_when_connected(m, sid, body, deadline, any?)
-        end
+        retry_connected(e, m, sid, body, deadline, any?)
+
+      # a fresh start registers its session process a moment after its row is written: no process yet is not connected
+      {:error, {:unavailable, _}} = e when any? ->
+        retry_connected(e, m, sid, body, deadline, any?)
 
       other ->
         other
+    end
+  end
+
+  defp retry_connected(e, m, sid, body, deadline, any?) do
+    if System.monotonic_time(:millisecond) >= deadline do
+      e
+    else
+      Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
+      call_when_connected(m, sid, body, deadline, any?)
     end
   end
 
@@ -97,9 +105,11 @@ defmodule Polianka.Edge.Runtime.Rpc do
   # answered "not applied" and dropped. A session that is not connected yet is detected up front, so the
   # login check does not run against it; the switch is queued and sent when the connection is up.
   @doc false
-  def connecting?(m, sid) do
+  def connecting?(m, sid, row) do
     case m.call(sid, %{req: "get_runtime_info"}, 500) do
       {:error, {:not_connected, s}} -> s in [:connecting, :errored]
+      # no session process yet: a fresh start writes its row before the process registers
+      {:error, {:unavailable, _}} -> is_map(row) and row["status"] == "starting"
       _ -> false
     end
   end

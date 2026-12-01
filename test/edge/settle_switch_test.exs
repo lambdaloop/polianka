@@ -20,6 +20,20 @@ defmodule Polianka.Edge.SettleSwitchTest do
     def call(_sid, _body, _ms), do: {:error, :timeout}
   end
 
+  defmodule Unstarted do
+    # the session process is not registered yet: the gen_statem call exits and Session.Server.call answers unavailable
+    def call(_sid, _body, _ms), do: {:error, {:unavailable, {:noproc, {:gen_statem, :call, []}}}}
+  end
+
+  defmodule Booting do
+    # answers unavailable for two calls, then connected
+    def call(_sid, _body, _ms) do
+      n = Process.get(:booting_calls, 0)
+      Process.put(:booting_calls, n + 1)
+      if n < 2, do: {:error, {:unavailable, :noproc}}, else: {:ok, %{"routes" => []}}
+    end
+  end
+
   test "a timeout is queued, a reply is applied, any other error is a refusal" do
     assert Models.switch_outcome({:error, :timeout}) == :queued
     assert Models.switch_outcome({:ok, %{}}) == :applied
@@ -48,9 +62,32 @@ defmodule Polianka.Edge.SettleSwitchTest do
   end
 
   test "a session that is still connecting is detected, a connected or busy one is not" do
-    assert Rpc.connecting?(Connecting, "s1")
-    refute Rpc.connecting?(Connected, "s1")
-    refute Rpc.connecting?(Busy, "s1")
+    starting = %{"status" => "starting"}
+    assert Rpc.connecting?(Connecting, "s1", starting)
+    refute Rpc.connecting?(Connected, "s1", starting)
+    refute Rpc.connecting?(Busy, "s1", starting)
+  end
+
+  test "a session whose process is not registered yet counts as connecting only while its row is starting" do
+    assert Rpc.connecting?(Unstarted, "s1", %{"status" => "starting"})
+    refute Rpc.connecting?(Unstarted, "s1", %{"status" => "idle"})
+  end
+
+  test "a wait for a starting session keeps asking until its process registers, then answers" do
+    Process.put(:booting_calls, 0)
+    deadline = System.monotonic_time(:millisecond) + 5_000
+    assert {:ok, _} = Rpc.call_when_connected(Booting, "s1", %{req: "list_models"}, deadline, true)
+    assert Process.get(:booting_calls) == 3
+  end
+
+  test "without the wait flag an unregistered session still answers at once" do
+    deadline = System.monotonic_time(:millisecond) + 5_000
+    assert {:error, {:unavailable, _}} = Rpc.call_when_connected(Unstarted, "s1", %{req: "list_models"}, deadline)
+  end
+
+  test "the session server answers unavailable for an id with no running session" do
+    id = "no-such-session-#{System.unique_integer([:positive])}"
+    assert {:error, {:unavailable, _}} = Polianka.Session.Server.call(id, %{req: "get_runtime_info"}, 500)
   end
 
   test "jcode's none is off everywhere the hub shows a level" do
