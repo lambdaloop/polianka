@@ -4,7 +4,7 @@ defmodule Polianka.Edge.Effects.Live do
 
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Defer, Rpc, Sessions}
+  alias Polianka.Edge.Runtime.{Answers, Defer, Launch, Rpc, Sessions, Stale}
   alias Polianka.Harness.H
 
   @impl true
@@ -64,6 +64,18 @@ defmodule Polianka.Edge.Effects.Live do
   defp job_fun(st, {:busy_in, sid}) do
     m = Runtime.mod(st)
     fn -> {:done, Sessions.busy_in?(m, sid)} end
+  end
+
+  # a close now: the stops and reaps of each run, then how many processes are left in the runs of the closed sessions
+  defp job_fun(st, {:close_now, groups, ids}) do
+    fn ->
+      Stale.close_now_io(st, groups)
+
+      {:done,
+       Enum.reduce(ids, 0, fn id, n ->
+         n + length(H.procs(Launch.run_of(st, Polianka.Edge.Runtime.Mirror.row(st, id))))
+       end)}
+    end
   end
 
   defp job_fun(_st, {:write_files, root, files}), do: fn -> {:done, write_all(root, files)} end

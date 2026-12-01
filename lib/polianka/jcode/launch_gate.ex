@@ -36,7 +36,11 @@ defmodule Polianka.Jcode.LaunchGate do
     defstruct [:slots, :q, vsn: 3, held: %{}, rq: :queue.new(), relaunch_slots: 4]
   end
 
-  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
+  # `name: false` starts an unnamed gate (tests): its pid is then the gate argument of the other functions
+  def start_link(opts \\ []) do
+    gen = if opts[:name] == false, do: [], else: [name: opts[:name] || __MODULE__]
+    GenServer.start_link(__MODULE__, opts, gen)
+  end
 
   @doc """
   Run `fun` once a slot for `kind` (`:start` or `:relaunch`) is free; returns `{waited_ms, fun's result}`.
@@ -45,7 +49,7 @@ defmodule Polianka.Jcode.LaunchGate do
   """
   def run_timed(fun, gate \\ __MODULE__, kind \\ :start, timeout_ms \\ nil)
       when is_function(fun, 0) and kind in [:start, :relaunch] do
-    if Process.whereis(gate) do
+    if up?(gate) do
       t0 = System.monotonic_time(:millisecond)
       limit = timeout_ms || Polianka.Config.get(:launch_gate_timeout_ms) || @default_timeout_ms
 
@@ -69,6 +73,9 @@ defmodule Polianka.Jcode.LaunchGate do
       {0, fun.()}
     end
   end
+
+  defp up?(gate) when is_pid(gate), do: Process.alive?(gate)
+  defp up?(gate), do: Process.whereis(gate) != nil
 
   @doc "Run `fun` once a slot for `kind` is free. Without the gate process it runs at once."
   def run(fun, gate \\ __MODULE__, kind \\ :start), do: run_timed(fun, gate, kind) |> elem(1)

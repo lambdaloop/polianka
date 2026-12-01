@@ -19,7 +19,6 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
-  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Lease
@@ -336,12 +335,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         else
           groups = Stale.close_now_plan(st, ids)
 
-          job = fn ->
-            Stale.close_now_io(st, groups)
-            {:done, left_procs(st, ids)}
-          end
-
-          Defer.run(c, st, job, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
+          Effects.defer(c, st, {:close_now, groups, ids}, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
         end
       else
         st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
@@ -354,9 +348,6 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
   defp closing_now?(st, topic),
     do: Enum.any?(Map.values(st.io), &match?(%{ctx: {__MODULE__, :closed_now, [^topic | _]}}, &1))
-
-  defp left_procs(st, ids),
-    do: Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
 
   @doc false
   # the close-now job finished: pause the rows, stop the root, answer. A job that failed or timed out still pauses
@@ -371,7 +362,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
 
       failed ->
         Logger.warning("edge runtime: close_topic #{topic} now did not finish cleanly: #{inspect(failed, limit: 5)}")
-        {Defer.failure(failed), st}
+        {err(inspect(failed, limit: 5)), st}
     end
   end
 
