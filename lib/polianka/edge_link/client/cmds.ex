@@ -1,14 +1,13 @@
 defmodule Polianka.EdgeLink.Client.Cmds do
   @moduledoc """
   Command scheduling of `Polianka.EdgeLink.Client`: pick the next queued command that may start
-  (one at a time per node, arrival order kept) and run it in a monitored worker process.
+  (rules in `EdgeLink.CmdSched`: one at a time per node, other topics side by side) and run it in a
+  monitored worker process.
   """
   require Logger
+  alias Polianka.EdgeLink.CmdSched
 
   @max_cmds 16
-
-  defp cmd_key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global
-  defp cmd_key(_), do: :global
 
   # a hot-loaded client still holds the old state shape (nil, or one {id, pid, ref}): read it as the map
   def norm_run(%{cmd_run: run} = st) when is_map(run), do: st
@@ -28,7 +27,7 @@ defmodule Polianka.EdgeLink.Client.Cmds do
     st = norm_run(st)
     running = for {_, {_, _, k}} <- st.cmd_run, do: k
 
-    case next_cmd(:queue.to_list(st.cmd_q), running, [], MapSet.new(), false) do
+    case CmdSched.next(:queue.to_list(st.cmd_q), running, @max_cmds) do
       nil ->
         st
 
@@ -72,25 +71,6 @@ defmodule Polianka.EdgeLink.Client.Cmds do
           Process.exit(pid, :kill)
       end
     end)
-  end
-
-  # the first queued command that may start now: its node is idle, no earlier queued command has the same
-  # node (arrival order per node), and a node-less command waits for everything before it
-  defp next_cmd([], _running, _skipped, _keys, _global), do: nil
-  defp next_cmd(_q, running, _skipped, _keys, _global) when length(running) >= @max_cmds, do: nil
-
-  defp next_cmd([{_id, cmd} = item | rest], running, skipped, keys, global) do
-    key = cmd_key(cmd)
-
-    blocked =
-      global or key in running or (key == :global and (running != [] or skipped != [])) or MapSet.member?(keys, key) or
-        :global in running
-
-    if blocked do
-      next_cmd(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global)
-    else
-      {item, key, Enum.reverse(skipped) ++ rest}
-    end
   end
 
   defp handler(st),

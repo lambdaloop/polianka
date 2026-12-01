@@ -2648,8 +2648,12 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, "w1", "t1", %{"type" => "session.paused", "payload" => %{"reason" => "manager_close"}}},
                      15_000
 
-      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
-      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["m1"]
+      # each session's close runs off the topic edge: the rows are paused when its own job reports
+      Polianka.TestWait.until(fn ->
+        match?(%{"status" => "paused", "status_reason" => "manager_close"}, Runtime.sessions(rt)["w1"]) and
+          match?(%{"status" => "paused", "status_reason" => "manager_close"}, Runtime.sessions(rt)["m1"])
+      end)
+
       # the other topic is left alone
       refute_received {:stop, "w2"}
       refute_received {:reap, ^run2}
@@ -2743,6 +2747,53 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_received {:stop, "w1"}
       refute_received {:reap, ^run1}
       assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
+    end
+
+    test "closing a topic now with a slow reap does not block the topic edge, and answers when the reap is done", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+
+      {_, rt} =
+        start(c,
+          jcode_bin: f.cur,
+          root_watch_ms: 0,
+          build_poll_ms: 10,
+          reap: fn run ->
+            send(me, {:reap, run, self()})
+            receive do: (:go -> :ok), after: (5_000 -> :ok)
+          end
+        )
+
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+
+      closing = Task.async(fn -> Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true}) end)
+      assert_receive {:reap, _run, reaper}, 5_000
+      edge = TopicEdge.whereis(rt, "t1")
+
+      # the edge answers while the reap runs, and the rows are still live until the job reports
+      assert is_map(:sys.get_state(edge, 500))
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w1"]
+      assert Task.yield(closing, 0) == nil
+
+      # every reap of the close waits for :go
+      release = fn release ->
+        receive do
+          {:reap, _, pid} ->
+            send(pid, :go)
+            release.(release)
+        after
+          300 -> :ok
+        end
+      end
+
+      send(reaper, :go)
+      release.(release)
+      assert %{"accepted" => true, "closed" => ["m1", "w1"]} = Task.await(closing, 5_000)
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
     end
 
     test "closing a topic never cuts a running turn: the child stops after it ends", c do

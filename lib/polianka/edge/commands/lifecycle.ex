@@ -9,6 +9,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  require Logger
   alias Polianka.Edge.Commands.Lifecycle
   alias Polianka.Edge.Effects
   alias Polianka.Edge.Handoff
@@ -18,6 +19,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Lease
@@ -326,16 +328,42 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       if now? do
         # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed,
         # and the topic's root process stops (the next attach starts it again).
-        {st, shared} = Stale.close_now(st, ids)
-        st = Roots.stop_root(st, topic)
-        left = Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
-        {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
+        # The stops, reaps and the process count touch processes and disk: they run off the topic edge (Defer),
+        # which keeps answering meanwhile. The rows are paused and the root stopped when the job reports.
+        groups = Stale.close_now_plan(st, ids)
+
+        job = fn ->
+          Stale.close_now_io(st, groups)
+          {:done, left_procs(st, ids)}
+        end
+
+        Defer.run(c, st, job, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
       else
         st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
         {ok(%{"topic" => topic, "queued" => ids}), st}
       end
     else
       {err("close_topic: topic required"), st}
+    end
+  end
+
+  defp left_procs(st, ids),
+    do: Enum.reduce(ids, 0, fn id, n -> n + length(Effects.procs(st, Launch.run_of(st, row(st, id)))) end)
+
+  @doc false
+  # the close-now job finished: pause the rows, stop the root, answer. A job that failed or timed out still pauses
+  # the rows (the sessions were told to stop) and answers the failure.
+  def closed_now(st, res, topic, ids, groups) do
+    {st, shared} = Stale.closed_now(st, groups)
+    st = Roots.stop_root(st, topic)
+
+    case res do
+      {:done, left} ->
+        {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
+
+      failed ->
+        Logger.warning("edge runtime: close_topic #{topic} now did not finish cleanly: #{inspect(failed, limit: 5)}")
+        {Defer.failure(failed), st}
     end
   end
 

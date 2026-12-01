@@ -135,6 +135,17 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   def io_cont(st, {:settings_flushed, topic}, res), do: Polianka.Edge.Runtime.SettingsCache.flushed(st, topic, res)
 
+  # the stops and the reap of a queued close finished (Stale.close_session/2): the rows are paused either way, a
+  # failed or late stop is logged (the session's own terminate and the next resume settle what is left)
+  def io_cont(st, {:close_session, sid, mine}, res) do
+    case res do
+      {:error, e} -> Logger.warning("edge runtime: closing #{sid} did not finish cleanly: #{inspect(e, limit: 5)}")
+      _ -> :ok
+    end
+
+    Stale.close_group_state(st, mine)
+  end
+
   def io_cont(st, {:access_relaunch, sid}, {:error, e}) do
     Logger.warning("edge runtime: #{sid} access relaunch stop failed: #{inspect(e, limit: 5)}; retrying")
     Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)

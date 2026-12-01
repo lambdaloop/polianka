@@ -68,9 +68,25 @@ defmodule Polianka.Edge.Runtime.Stale do
   @doc false
   def close_session(st, sid) do
     s = row(st, sid)
+    {mine, dir, peers, mgr?} = close_session_plan(st, sid)
+
+    # the stops, the reap and the session options touch processes and disk: off the topic edge
+    # (Roots.io_then, one job per session), the rows are paused when it reports (Restarts.io_cont)
+    Roots.io_then(
+      st,
+      s["topic"],
+      {:close_session, sid},
+      fn -> close_group_io(st, mine, dir, peers, mgr?) end,
+      120_000,
+      {:close_session, sid, mine}
+    )
+  end
+
+  @doc false
+  def close_session_plan(st, sid) do
+    s = row(st, sid)
     mgr? = s["role"] in ["manager", "root"]
-    opts = Launch.session_opts(st, s)
-    dir = opts[:run]
+    dir = Launch.run_of(st, s)
     peers = for {p, ps} <- rows(st), ps["status"] in @live, Launch.run_of(st, ps) == dir, do: p
 
     mine =
@@ -79,26 +95,40 @@ defmodule Polianka.Edge.Runtime.Stale do
         else:
           Enum.filter(peers, &(row(st, &1)["topic"] == s["topic"] and row(st, &1)["role"] not in ["manager", "root"]))
 
-    close_group(st, Enum.uniq([sid | mine]), dir, peers, mgr?)
+    {Enum.uniq([sid | mine]), dir, peers, mgr?}
   end
 
   # TUI closed: every live session of the topic stops now (a running turn is interrupted: the session's terminate
   # leaves its interrupted note), grouped by run. A run is reaped when no session of another topic lives on it; a
-  # run shared with another topic is only left and reported back. Returns {st, shared_run_dirs}.
+  # run shared with another topic is only left and reported back. Three steps so the stops and reaps can run off the
+  # topic edge: the plan (state only), `close_now_io/2` (processes and disk, any process) and
+  # `closed_now/2` (the rows, back on the edge: {st, shared_run_dirs}).
   @doc false
-  def close_now(st, ids) do
+  def close_now_plan(st, ids) do
     ids
     |> Enum.group_by(fn sid -> Launch.run_of(st, row(st, sid)) end)
     |> Enum.sort()
-    |> Enum.reduce({st, []}, fn {dir, mine}, {acc, shared} ->
-      peers = for {p, ps} <- rows(acc), ps["status"] in @live, Launch.run_of(acc, ps) == dir, do: p
-      st2 = close_group(acc, mine, dir, peers, false)
-      {st2, if(Enum.all?(peers, &(&1 in mine)), do: shared, else: [dir | shared])}
+    |> Enum.map(fn {dir, mine} ->
+      peers = for {p, ps} <- rows(st), ps["status"] in @live, Launch.run_of(st, ps) == dir, do: p
+      {dir, mine, peers}
     end)
   end
 
   @doc false
-  def close_group(st, mine, dir, peers, stale_only_mgr?) do
+  def close_now_io(st, groups),
+    do: Enum.each(groups, fn {dir, mine, peers} -> close_group_io(st, mine, dir, peers, false) end)
+
+  @doc false
+  def closed_now(st, groups) do
+    Enum.reduce(groups, {st, []}, fn {dir, mine, peers}, {acc, shared} ->
+      {close_group_state(acc, mine), if(Enum.all?(peers, &(&1 in mine)), do: shared, else: [dir | shared])}
+    end)
+  end
+
+  # The blocking part of a close: what runs in the daemon is noted, the sessions stop, the daemon is reaped.
+  # Reads `st` only (a snapshot is enough), changes no row: `close_group_state/2` does that on the topic edge.
+  @doc false
+  def close_group_io(st, mine, dir, peers, stale_only_mgr?) do
     s = row(st, hd(mine))
     opts = Launch.session_opts(st, s)
     m = Runtime.mod(st)
@@ -121,7 +151,18 @@ defmodule Polianka.Edge.Runtime.Stale do
         :ok
     end
 
-    Enum.reduce(mine, st, &pause_closed/2)
+    :ok
+  end
+
+  # the rows of the closed sessions (a row that is no longer live was changed meanwhile and is left alone)
+  @doc false
+  def close_group_state(st, mine),
+    do: Enum.reduce(Enum.filter(mine, &(row(st, &1)["status"] in @live)), st, &pause_closed/2)
+
+  @doc false
+  def close_group(st, mine, dir, peers, stale_only_mgr?) do
+    close_group_io(st, mine, dir, peers, stale_only_mgr?)
+    close_group_state(st, mine)
   end
 
   defp stop_closed(st, m, p) do
