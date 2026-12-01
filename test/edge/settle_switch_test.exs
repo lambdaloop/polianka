@@ -8,6 +8,13 @@ defmodule Polianka.Edge.SettleSwitchTest do
   alias Polianka.Harness.H
   alias Polianka.Jcode.Effort
 
+  test "settle_keep: an accepted switch takes no read-back thinking, a refused one takes what jcode runs" do
+    assert Models.settle_keep("set_model", %{"accepted" => true}) == ["model"]
+    assert Models.settle_keep("set_thinking_level", %{"accepted" => true}) == []
+    assert Models.settle_keep("set_model", %{"accepted" => false, "error" => "x"}) == ["model", "thinking"]
+    assert Models.settle_keep("set_thinking_level", %{"accepted" => false}) == ["thinking"]
+  end
+
   defmodule Connecting do
     def call(_sid, _body, _ms), do: {:error, {:not_connected, :connecting}}
   end

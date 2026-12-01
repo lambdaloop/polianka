@@ -563,12 +563,13 @@ defmodule Polianka.EdgeLink.Native do
     ]
   end
 
-  # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row;
-  # "applied" re-sets the row to the level jcode runs when a repeated model_info changes nothing in the transcript
-  # The effort jcode reports is a log (session.effort, origin jcode), never the session's stored thinking:
-  # a jcode default (e.g. low for Opus 5.5) must not overwrite what the hub sent and replays on restart.
+  # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row.
+  # A change jcode made (model_change, not the silent first report) also sets the row thinking to the level it runs,
+  # so a queued effort that jcode applies later still reaches the row (jcode is the source of truth).
+  # The first report and a repeated "applied" never write thinking: a jcode default must not overwrite the stored
+  # choice before the hub's own replay of it lands.
   defp pe_model(sid, p, ev) do
-    pl = %{} |> maybe("model", p["model"])
+    pl = %{} |> maybe("model", p["model"]) |> maybe("thinking", applied_thinking(ev, p))
 
     status =
       if pl == %{},
@@ -598,6 +599,13 @@ defmodule Polianka.EdgeLink.Native do
 
     status ++ effort
   end
+
+  defp applied_thinking(%{"type" => "model_change"}, %{"silent" => true}), do: nil
+
+  defp applied_thinking(%{"type" => "model_change"}, %{"level" => level}) when is_binary(level),
+    do: Polianka.Jcode.Effort.from_wire(level)
+
+  defp applied_thinking(_ev, _p), do: nil
 
   # C37/C38: the session's run status (Session.Server emit_status via Tools.SessionStatus)
   defp pe_status(sid, s, p, ev) do

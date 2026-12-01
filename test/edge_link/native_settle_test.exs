@@ -109,13 +109,17 @@ defmodule Polianka.EdgeLink.NativeSettleTest do
     assert [%{"payload" => %{"pending_inputs_count" => 3}}] =
              evs(%{"ev" => "queue_update", "steering" => ["a"], "follow_up" => ["b", "c"]})
 
-    # the effort jcode reports is a session.effort log (origin jcode), never the stored thinking
+    # a change jcode made sets the row thinking to the level it runs, and logs it (session.effort, origin jcode)
     assert [
-             %{"type" => "session.status", "payload" => %{"model" => "claude/x"} = pl},
+             %{"type" => "session.status", "payload" => %{"model" => "claude/x", "thinking" => "high"}},
              %{"type" => "session.effort", "payload" => %{"effort" => "high", "origin" => "jcode"}}
            ] = evs(%{"ev" => "model_change", "model" => "claude/x", "level" => "high"})
 
-    refute Map.has_key?(pl, "thinking")
+    # the first report of a session (silent) never writes the thinking: a jcode default must not overwrite the choice
+    assert [%{"type" => "session.status", "payload" => %{"model" => "claude/x"} = ps}, _] =
+             evs(%{"ev" => "model_change", "silent" => true, "model" => "claude/x", "level" => "high"})
+
+    refute Map.has_key?(ps, "thinking")
 
     assert [
              %{"type" => "session.status", "payload" => %{"model" => "claude/x"} = pl2},
