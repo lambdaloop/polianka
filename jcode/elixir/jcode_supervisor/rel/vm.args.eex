@@ -1,0 +1,4 @@
+## VM flags for the jcode-supervisor release.
+## UTF-8 file names whatever the locale (the release often starts with LANG unset).
++fnu
+## No distribution, no shell: this VM only parents jcode Rust.

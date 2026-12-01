@@ -252,34 +252,73 @@ pub(super) async fn await_reload_signal(
                         "elapsed_ms": reload_started.elapsed().as_millis(),
                     }),
                 );
-                let mut cmd = ProcessCommand::new(&binary);
-                if label == "managed-cloud" {
-                    cmd.args(inherited_serve_flags(std::env::args()));
+                if super::supervisor_link::is_supervised() {
+                    // Supervised: the jcode Elixir supervisor starts the next
+                    // generation once this process exits 0. Unlink the sockets
+                    // first, as the exec path does, so the successor owns them.
+                    crate::server::cleanup_socket_pair(&socket);
+                    match super::supervisor_link::begin_reload(
+                        &binary.to_string_lossy(),
+                        &signal.hash,
+                        label,
+                    )
+                    .await
+                    {
+                        Ok(token) => {
+                            super::reload_trace::record_value(
+                                &signal.request_id,
+                                "supervisor_reload_begun",
+                                serde_json::json!({ "reload_token": token }),
+                            );
+                            crate::logging::info(&format!(
+                                "Server: supervisor accepted reload into {:?}; exiting for handover",
+                                binary
+                            ));
+                            std::process::exit(0);
+                        }
+                        Err(err) => {
+                            crate::server::write_reload_state(
+                                &signal.request_id,
+                                &signal.hash,
+                                crate::server::ReloadPhase::Failed,
+                                Some(format!("supervisor reload.begin failed: {err}")),
+                            );
+                            crate::logging::error(&format!(
+                                "Supervisor refused reload into {:?}: {}",
+                                binary, err
+                            ));
+                        }
+                    }
+                } else {
+                    let mut cmd = ProcessCommand::new(&binary);
+                    if label == "managed-cloud" {
+                        cmd.args(inherited_serve_flags(std::env::args()));
+                    }
+                    cmd.arg("serve").arg("--socket").arg(socket.as_os_str());
+                    // Auto provider detection is dominated by credential-file probes.
+                    // The replacement process is the same trusted daemon with the same
+                    // environment, so carry the already-resolved, non-secret status
+                    // snapshot across exec instead of repeating those probes while the
+                    // socket is unavailable. Provider credentials themselves are still
+                    // loaded normally when their runtimes are constructed or used.
+                    if let Ok(auth_status) =
+                        serde_json::to_string(&crate::auth::AuthStatus::check_fast())
+                    {
+                        cmd.env("JCODE_RELOAD_AUTH_STATUS", auth_status);
+                    }
+                    prepare_server_exec(&mut cmd, &socket);
+                    let err = crate::platform::replace_process(&mut cmd);
+                    crate::server::write_reload_state(
+                        &signal.request_id,
+                        &signal.hash,
+                        crate::server::ReloadPhase::Failed,
+                        Some(err.to_string()),
+                    );
+                    crate::logging::error(&format!(
+                        "Failed to exec into {} {:?}: {}",
+                        label, binary, err
+                    ));
                 }
-                cmd.arg("serve").arg("--socket").arg(socket.as_os_str());
-                // Auto provider detection is dominated by credential-file probes.
-                // The replacement process is the same trusted daemon with the same
-                // environment, so carry the already-resolved, non-secret status
-                // snapshot across exec instead of repeating those probes while the
-                // socket is unavailable. Provider credentials themselves are still
-                // loaded normally when their runtimes are constructed or used.
-                if let Ok(auth_status) =
-                    serde_json::to_string(&crate::auth::AuthStatus::check_fast())
-                {
-                    cmd.env("JCODE_RELOAD_AUTH_STATUS", auth_status);
-                }
-                prepare_server_exec(&mut cmd, &socket);
-                let err = crate::platform::replace_process(&mut cmd);
-                crate::server::write_reload_state(
-                    &signal.request_id,
-                    &signal.hash,
-                    crate::server::ReloadPhase::Failed,
-                    Some(err.to_string()),
-                );
-                crate::logging::error(&format!(
-                    "Failed to exec into {} {:?}: {}",
-                    label, binary, err
-                ));
             } else {
                 crate::server::write_reload_state(
                     &signal.request_id,

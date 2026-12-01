@@ -1328,6 +1328,20 @@ async fn spawn_server_with_lifetime(
         })
         .or_else(|| std::env::current_exe().ok())
         .ok_or_else(|| anyhow::anyhow!("Could not determine executable path for server spawn"))?;
+    // When a jcode Elixir supervisor is installed next to the binary, it
+    // becomes the server's process parent: argv is [<rust exe>, <serve args>].
+    #[cfg(unix)]
+    let supervisor = find_server_supervisor(&exe);
+    #[cfg(unix)]
+    let mut cmd = match &supervisor {
+        Some(supervisor) => {
+            let mut cmd = ProcessCommand::new(supervisor);
+            cmd.arg(&exe);
+            cmd
+        }
+        None => ProcessCommand::new(&exe),
+    };
+    #[cfg(not(unix))]
     let mut cmd = ProcessCommand::new(&exe);
     cmd.env_remove(selfdev::CLIENT_SELFDEV_ENV);
     if client_requested_selfdev {
@@ -1350,7 +1364,16 @@ async fn spawn_server_with_lifetime(
 
     #[cfg(unix)]
     {
-        let child = server::spawn_server_notify(&mut cmd).await?;
+        let child = match &supervisor {
+            Some(supervisor) => {
+                crate::logging::info(&format!(
+                    "Starting server under supervisor {}",
+                    supervisor.display()
+                ));
+                spawn_supervised_server(&mut cmd, &socket_path).await?
+            }
+            None => server::spawn_server_notify(&mut cmd).await?,
+        };
         reap_server_child(child);
         startup_profile::mark("server_ready");
     }
@@ -1401,6 +1424,132 @@ async fn spawn_server_with_lifetime(
 
     #[cfg(unix)]
     Ok(())
+}
+
+/// How long a supervised server may take to answer on its socket. The
+/// supervisor boots the BEAM before starting the Rust server, and the ready-fd
+/// pipe does not survive an Erlang port, so readiness is polled.
+#[cfg(unix)]
+const SUPERVISED_SERVER_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Locate the jcode Elixir supervisor launcher for `exe`.
+///
+/// `JCODE_NO_SUPERVISOR` (any value) disables supervision. Otherwise
+/// `JCODE_SUPERVISOR_BIN` wins when it names an executable file, else the
+/// release installed next to the binary at
+/// `<dir of canonical exe>/jcode-supervisor/bin/jcode-supervisor`.
+#[cfg(unix)]
+fn find_server_supervisor(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    supervisor_candidate(
+        std::env::var_os("JCODE_NO_SUPERVISOR").is_some(),
+        std::env::var_os("JCODE_SUPERVISOR_BIN").map(std::path::PathBuf::from),
+        exe,
+    )
+}
+
+#[cfg(unix)]
+fn supervisor_candidate(
+    disabled: bool,
+    explicit: Option<std::path::PathBuf>,
+    exe: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    if disabled {
+        return None;
+    }
+    if let Some(explicit) = explicit
+        && is_executable_file(&explicit)
+    {
+        return Some(explicit);
+    }
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let candidate = exe
+        .parent()?
+        .join("jcode-supervisor")
+        .join("bin")
+        .join("jcode-supervisor");
+    is_executable_file(&candidate).then_some(candidate)
+}
+
+#[cfg(unix)]
+fn is_executable_file(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+/// Spawn the supervisor (which starts the Rust server) in its own session and
+/// poll the server socket until it answers, failing fast if the supervisor
+/// exits first.
+#[cfg(unix)]
+async fn spawn_supervised_server(
+    cmd: &mut ProcessCommand,
+    socket_path: &std::path::Path,
+) -> Result<std::process::Child> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::sync::{Arc, Mutex};
+
+    // SAFETY: setsid is async-signal-safe and touches no parent state.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.env_remove("JCODE_READY_FD");
+    let mut child = cmd.spawn()?;
+
+    // Keep draining stderr for the daemon's whole life (see
+    // spawn_server_notify), keeping a bounded tail for startup errors.
+    let stderr_tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+    if let Some(mut stderr) = child.stderr.take() {
+        let tail = Arc::clone(&stderr_tail);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = stderr.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut tail = tail
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                tail.extend_from_slice(&buf[..n]);
+                let excess = tail.len().saturating_sub(16 * 1024);
+                tail.drain(..excess);
+            }
+        });
+    }
+
+    let start = Instant::now();
+    while start.elapsed() < SUPERVISED_SERVER_READY_TIMEOUT {
+        if server::is_server_ready(socket_path).await {
+            return Ok(child);
+        }
+        if let Some(status) = child.try_wait()? {
+            // Give the drain thread a moment to collect the final output.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let detail = String::from_utf8_lossy(
+                &stderr_tail
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .trim()
+            .to_string();
+            if detail.is_empty() {
+                anyhow::bail!("Supervised server exited before becoming ready (status: {status})");
+            }
+            anyhow::bail!(
+                "Supervised server exited before becoming ready (status: {status}). {detail}"
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    anyhow::bail!(
+        "Timed out waiting for supervised server at {} after {}s",
+        socket_path.display(),
+        SUPERVISED_SERVER_READY_TIMEOUT.as_secs()
+    );
 }
 
 /// Reap the spawned daemon when it exits.

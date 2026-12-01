@@ -103,6 +103,10 @@ impl SessionManager {
         let mut agents = self.agents.write().await;
         let removed = agents.remove(session_id);
         if removed.is_some() {
+            super::supervisor_link::session_closed(
+                session_id,
+                super::supervisor_link::SessionCloseReason::Closed,
+            );
             self.observers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -118,6 +122,10 @@ impl SessionManager {
             .is_some_and(|agent| Arc::ptr_eq(agent, expected))
         {
             agents.remove(session_id);
+            super::supervisor_link::session_closed(
+                session_id,
+                super::supervisor_link::SessionCloseReason::Closed,
+            );
             self.observers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -130,7 +138,16 @@ impl SessionManager {
 
     pub(super) async fn retain(&self, mut keep: impl FnMut(&String, &AgentHandle) -> bool) {
         let mut agents = self.agents.write().await;
-        agents.retain(|id, agent| keep(id, agent));
+        agents.retain(|id, agent| {
+            let kept = keep(id, agent);
+            if !kept {
+                super::supervisor_link::session_closed(
+                    id,
+                    super::supervisor_link::SessionCloseReason::Closed,
+                );
+            }
+            kept
+        });
         self.observers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -252,7 +269,7 @@ impl SessionReservation<'_> {
     }
 
     async fn publish_rekeyed(&self, old_id: Option<&str>, agent: AgentHandle) -> Result<()> {
-        let observer = {
+        let (observer, cwd, parent_session_id) = {
             let owner = agent
                 .try_lock()
                 .map_err(|_| anyhow::anyhow!("Cannot publish a busy runtime"))?;
@@ -262,7 +279,11 @@ impl SessionReservation<'_> {
                     self.session_id
                 );
             }
-            owner.server_turn_observer()
+            (
+                owner.server_turn_observer(),
+                owner.working_dir().unwrap_or_default().to_string(),
+                owner.session_for_history().parent_id.clone(),
+            )
         };
         let mut agents = self.manager.agents.write().await;
         let mut owners = self
@@ -297,6 +318,10 @@ impl SessionReservation<'_> {
             }
             agents.remove(old_id);
             owners.remove(old_id);
+            super::supervisor_link::session_closed(
+                old_id,
+                super::supervisor_link::SessionCloseReason::Closed,
+            );
             self.manager
                 .observers
                 .lock()
@@ -309,7 +334,14 @@ impl SessionReservation<'_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(self.session_id.clone(), observer);
         owners.insert(self.session_id.clone(), Arc::downgrade(&agent));
-        agents.insert(self.session_id.clone(), agent);
+        let newly_opened = agents.insert(self.session_id.clone(), agent).is_none();
+        if newly_opened {
+            super::supervisor_link::session_opened(
+                &self.session_id,
+                &cwd,
+                parent_session_id.as_deref(),
+            );
+        }
         Ok(())
     }
 }

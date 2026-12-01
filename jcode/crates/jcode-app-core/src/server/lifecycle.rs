@@ -214,6 +214,8 @@ async fn shutdown_temporary_server(
     socket_path: &Path,
     debug_socket_path: &Path,
 ) -> ! {
+    super::supervisor_link::shutdown(super::supervisor_link::ShutdownReason::LastWindowClosed)
+        .await;
     let _ = crate::registry::unregister_server(server_name).await;
     crate::transport::remove_socket(socket_path);
     crate::transport::remove_socket(debug_socket_path);

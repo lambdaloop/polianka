@@ -120,11 +120,13 @@ if git diff --name-only main...HEAD -- jcode | grep -q .; then
   if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; exit "$jrc"; fi
 
   # The supervisor protocol (jcode/protocol) has a Rust and an Elixir side; both test against the same schema and
-  # fixtures, so a change on one side that the other lacks fails here.
+  # fixtures, so a change on one side that the other lacks fails here. The jcode supervisor app (jcode_supervisor,
+  # built on the Elixir side) runs its tests in the same stage.
   echo "== jcode protocol"
   s=$(date +%s)
   if (cd jcode && cargo test --offline --quiet -p jcode-supervisor-protocol) >tmp/jcode-protocol.log 2>&1 &&
-     (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
+     (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1 &&
+     (cd jcode/elixir/jcode_supervisor && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
   echo "== jcode protocol: $(( $(date +%s) - s )) s, exit $prc"
   if [ "$prc" != 0 ]; then tail -60 tmp/jcode-protocol.log; exit "$prc"; fi
 fi

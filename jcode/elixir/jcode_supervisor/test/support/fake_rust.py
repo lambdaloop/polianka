@@ -1,0 +1,190 @@
+#!/usr/bin/python3
+"""Fake jcode Rust for the jcode_supervisor tests.
+
+fake_rust.py [--mode M] [--mode2 M] [--code N] [--log FILE] [--sessions a,b] [--reload-bin PATH] [other args...]
+
+Generation 1 runs --mode, later generations --mode2 (default normal). It reads JCODE_SUPERVISOR_SOCK,
+JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to --log. Modes:
+  normal            hello, answer pings, exit 0 when the socket closes
+  shutdown          hello, session.open/close, server.shutdown, exit --code (default 0)
+  nopong            hello, never answer pings
+  exit_after_hello  hello, exit --code
+  reload            hello, reload.begin (binary --reload-bin, default this script), exit 0
+  reload_cancel     hello, reload.begin, reload.cancel, exit --code
+  badtoken          hello start=reload with a wrong token, then wait
+  close             hello, close the socket, keep running
+  reconnect         hello, close the socket, connect again, hello fresh, then normal
+  nohello           never connect
+  exit              exit --code at once
+Unknown arguments are logged (argv) and ignored. Stdin EOF (the supervisor went away) ends the process.
+"""
+import json
+import os
+import socket
+import sys
+import threading
+import time
+
+args = sys.argv[1:]
+opts = {"--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None}
+i = 0
+while i < len(args):
+    if args[i] in opts and i + 1 < len(args):
+        opts[args[i]] = args[i + 1]
+        i += 2
+    else:
+        i += 1
+
+gen = int(os.environ.get("JCODE_GENERATION", "0"))
+token = os.environ.get("JCODE_RELOAD_TOKEN")
+sock_path = os.environ.get("JCODE_SUPERVISOR_SOCK")
+mode = opts["--mode"] if gen <= 1 else opts["--mode2"]
+code = int(opts["--code"])
+lock = threading.Lock()
+
+
+def log(event, **kw):
+    if not opts["--log"]:
+        return
+    kw.update(gen=gen, event=event)
+    with lock, open(opts["--log"], "a") as f:
+        f.write(json.dumps(kw) + "\n")
+
+
+def watch_stdin():
+    try:
+        while sys.stdin.buffer.read(4096):
+            pass
+    except Exception:
+        pass
+    log("stdin_eof")
+    os._exit(0)
+
+
+threading.Thread(target=watch_stdin, daemon=True).start()
+env = {k: v for k, v in os.environ.items() if k.startswith(("JCODE_", "RELEASE_")) or k in ("ROOTDIR", "BINDIR", "EMU")}
+log("start", argv=sys.argv[1:], env=env, mode=mode, pid=os.getpid())
+
+
+class Conn:
+    def __init__(self):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.connect(sock_path)
+        self.f = self.s.makefile("rb")
+        self.n = 0
+
+    def send(self, frame):
+        self.s.sendall((json.dumps(frame) + "\n").encode())
+
+    def req(self, type_, body):
+        self.n += 1
+        rid = "r-%d" % self.n
+        self.send({"v": 1, "kind": "req", "id": rid, "type": type_, "body": body})
+        return rid
+
+    def read(self):
+        line = self.f.readline()
+        return json.loads(line) if line else None
+
+    def call(self, type_, body, pong=True):
+        """Sends a request and returns its response, answering pings meanwhile."""
+        rid = self.req(type_, body)
+        while True:
+            frame = self.read()
+            if frame is None:
+                return None
+            if frame.get("kind") == "res" and frame.get("id") == rid:
+                log("res", type=type_, frame=frame)
+                return frame
+            self.handle(frame, pong)
+
+    def handle(self, frame, pong=True):
+        if frame.get("kind") == "req" and frame.get("type") == "ping":
+            log("ping", id=frame["id"])
+            if pong:
+                self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": {}})
+
+    def serve(self, pong=True):
+        while True:
+            frame = self.read()
+            if frame is None:
+                log("eof")
+                return
+            self.handle(frame, pong)
+
+    def close(self):
+        self.f.close()
+        self.s.close()
+
+
+def hello(conn, start=None, tok=None):
+    body = {
+        "role": "rust",
+        "pid": os.getpid(),
+        "build_id": "fake 0.0.0",
+        "generation": gen,
+        "start": start or ("reload" if token else "fresh"),
+        "sessions": [s for s in opts["--sessions"].split(",") if s],
+        "caps": [],
+    }
+    tok = tok if tok is not None else token
+    if tok:
+        body["reload_token"] = tok
+    return conn.call("hello", body)
+
+
+def forever():
+    while True:
+        time.sleep(3600)
+
+
+def main():
+    if mode == "exit":
+        os._exit(code)
+    if mode == "nohello":
+        forever()
+    conn = Conn()
+    if mode == "badtoken":
+        hello(conn, start="reload", tok="rl-wrong")
+        conn.serve()
+        forever()
+    res = hello(conn)
+    if mode == "normal":
+        conn.serve()
+        os._exit(0)
+    if mode == "nopong":
+        conn.serve(pong=False)
+        forever()
+    if mode == "exit_after_hello":
+        os._exit(code)
+    if mode == "shutdown":
+        conn.call("session.open", {"session_id": "ses_a", "cwd": "/tmp"})
+        conn.call("session.open", {"session_id": "ses_b", "cwd": "/tmp", "parent_session_id": "ses_a"})
+        conn.call("session.close", {"session_id": "ses_b", "reason": "closed"})
+        conn.call("server.shutdown", {"reason": "user_quit"})
+        os._exit(code)
+    if mode in ("reload", "reload_cancel"):
+        binary = opts["--reload-bin"] or os.path.realpath(__file__)
+        r = conn.call("reload.begin", {"binary": binary, "build_id": "fake 0.0.1", "reason": "test"})
+        if mode == "reload_cancel":
+            conn.call("reload.cancel", {"reload_token": r["body"]["reload_token"]})
+            os._exit(code)
+        os._exit(0)
+    if mode == "close":
+        conn.close()
+        log("closed")
+        forever()
+    if mode == "reconnect":
+        conn.close()
+        time.sleep(0.2)
+        conn = Conn()
+        hello(conn, start="fresh")
+        conn.serve()
+        os._exit(0)
+    log("unknown_mode", mode=mode)
+    os._exit(9)
+
+
+if __name__ == "__main__":
+    _ = res = None
+    main()

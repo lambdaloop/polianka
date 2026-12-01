@@ -131,6 +131,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, OnceCell, RwLock, broadcast, mpsc};
 
 mod session_manager;
+pub(crate) mod supervisor_link;
 pub(super) use session_manager::SessionManager;
 pub(super) type SessionAgents = Arc<SessionManager>;
 pub(super) type ChannelSubscriptions =
@@ -789,6 +790,21 @@ impl Server {
         }
         let registry_info = self.build_registry_info();
 
+        // Under a jcode Elixir supervisor, handshake before accepting
+        // clients. A supervised server must never run unsupervised.
+        if supervisor_link::SupervisorConfig::from_env().is_some() {
+            let sessions: Vec<String> = self.sessions.read().await.keys().cloned().collect();
+            let info = supervisor_link::HelloInfo {
+                build_id: self.identity.version.clone(),
+                sessions,
+            };
+            if let Err(error) = supervisor_link::connect_from_env(info).await {
+                crate::logging::error(&format!("Supervisor handshake failed: {error}; exiting"));
+                eprintln!("jcode: supervisor handshake failed: {error}");
+                std::process::exit(1);
+            }
+        }
+
         let runtime = self.runtime();
         let main_handle = runtime.spawn_main_accept_loop(main_listener);
         let debug_handle = runtime.spawn_debug_accept_loop(debug_listener, server_start_time);
@@ -878,6 +894,7 @@ impl Server {
                 use tokio::signal::unix::{SignalKind, signal};
                 if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
                     sigterm.recv().await;
+                    supervisor_link::shutdown(supervisor_link::ShutdownReason::Signal).await;
                     let _ = crate::registry::unregister_server(&sigterm_server_name).await;
                     lifecycle::drain_session_saves_before_exit().await;
                     std::process::exit(0);
@@ -1420,6 +1437,10 @@ impl Server {
                                     "Server idle for {} minutes with no clients. Shutting down.",
                                     idle_duration / 60
                                 ));
+                                supervisor_link::shutdown(
+                                    supervisor_link::ShutdownReason::LastWindowClosed,
+                                )
+                                .await;
                                 let _ = crate::registry::unregister_server(&idle_server_name).await;
                                 std::process::exit(EXIT_IDLE_TIMEOUT);
                             }

@@ -1,0 +1,459 @@
+defmodule JcodeSupervisor.Parent do
+  @moduledoc """
+  The one process that parents jcode Rust (protocol channel A). It owns the supervisor socket, the Port running
+  jcode Rust and all state:
+
+      starting(n) --hello fresh--> up(n) --reload.begin, exit 0--> reloading(n+1) --hello reload--> up(n+1)
+
+  and `stop` from any of them. Stop: Rust exited without an accepted `reload.begin`, a reloaded binary exited
+  before its `hello`, or no valid `hello` came within `hello_timeout_ms` of a start. Stopping drops the sessions,
+  removes the socket directory and calls the halt function with 0 after `server.shutdown` (and no kill by us),
+  else 1.
+
+  Health: a `ping` every `heartbeat_ms`; `missed_pings` unanswered pings in a row mean SIGKILL (then the crash
+  path). Socket closed while Rust lives: `grace_ms` for a reconnect (`hello` with `start: fresh` and the same
+  generation), then SIGKILL.
+
+  If the VM itself is killed (SIGKILL, or a SIGTERM that skips `terminate/2`), nothing here runs: jcode Rust sees
+  the supervisor socket close (EOF) and shuts itself down, and the per-server socket directory may be left behind
+  (a new start always uses a new server id, so a stale directory is harmless).
+
+  Options (`start/1`, `start_link/1`): `:binary` and `:args` (required), `:root` (runtime root, default
+  `JcodeSupervisor.Paths.runtime_root/0`), `:heartbeat_ms`, `:hello_timeout_ms`, `:grace_ms`, `:missed_pings`,
+  `:halt` (a 1-arity function, default `System.halt/1`), `:notify` (a pid that gets `{:jcode_supervisor, event}`
+  messages), `:env` (extra environment for Rust).
+  """
+
+  use GenServer
+  require Logger
+
+  alias JcodeProtocol.{Frame, Lines, Schema}
+  alias JcodeSupervisor.{Config, Listener, Paths, RustPort}
+
+  defstruct [
+    :binary,
+    :args,
+    :server_id,
+    :dir,
+    :socket_path,
+    :listen,
+    :listener,
+    :port,
+    :os_pid,
+    :conn,
+    :phase,
+    :reload,
+    :expect_token,
+    :hello_timer,
+    :heartbeat_ref,
+    :grace_ref,
+    :pending_ping,
+    :halt,
+    :notify,
+    generation: 0,
+    missed: 0,
+    next_id: 1,
+    shutdown: false,
+    killed: nil,
+    sessions: %{},
+    buffers: %{},
+    env: [],
+    config: %{}
+  ]
+
+  @doc "Starts the parent (not linked)."
+  def start(opts), do: GenServer.start(__MODULE__, opts)
+
+  @doc "Starts the parent, linked to the caller."
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+
+  @doc "A snapshot of the state, for tests and debugging."
+  def info(server), do: GenServer.call(server, :info)
+
+  @impl true
+  def init(opts) do
+    Process.flag(:trap_exit, true)
+    config = Config.load(opts)
+    root = Keyword.get_lazy(opts, :root, &Paths.runtime_root/0)
+    server_id = Paths.new_server_id()
+
+    with {:ok, {dir, socket_path}} <- Paths.create_server_dir(root, server_id),
+         {:ok, listen} <- listen_or_cleanup(socket_path, dir) do
+      state = %__MODULE__{
+        binary: Keyword.fetch!(opts, :binary),
+        args: Keyword.get(opts, :args, []),
+        server_id: server_id,
+        dir: dir,
+        socket_path: socket_path,
+        listen: listen,
+        listener: Listener.start_link(listen),
+        halt: Keyword.get(opts, :halt, &System.halt/1),
+        notify: Keyword.get(opts, :notify),
+        env: Keyword.get(opts, :env, []),
+        config: config
+      }
+
+      Logger.info("jcode-supervisor #{server_id}: listening on #{socket_path}")
+      {:ok, state, {:continue, {:launch, 1, nil}}}
+    else
+      {:error, reason} -> {:stop, {:setup_failed, reason}}
+    end
+  end
+
+  defp listen_or_cleanup(socket_path, dir) do
+    case Listener.listen(socket_path) do
+      {:ok, listen} ->
+        {:ok, listen}
+
+      {:error, reason} ->
+        Paths.remove_server_dir(dir)
+        {:error, {:listen, reason}}
+    end
+  end
+
+  @impl true
+  def handle_continue({:launch, generation, token}, state), do: launch(state, generation, token)
+
+  @impl true
+  def handle_call(:info, _from, state) do
+    info =
+      Map.take(state, [:server_id, :dir, :socket_path, :os_pid, :phase, :generation, :sessions, :shutdown, :missed])
+
+    {:reply, Map.merge(info, %{connected: state.conn != nil, reload: state.reload}), state}
+  end
+
+  @impl true
+  def handle_info({:accepted, socket}, state) do
+    :inet.setopts(socket, active: true)
+    {:noreply, %{state | buffers: Map.put(state.buffers, socket, Lines.new())}}
+  end
+
+  def handle_info({:tcp, socket, data}, state) do
+    case Map.fetch(state.buffers, socket) do
+      {:ok, buf} ->
+        case Lines.feed(buf, data) do
+          {:ok, frames, buf} ->
+            state = %{state | buffers: Map.put(state.buffers, socket, buf)}
+            Enum.reduce(frames, {:noreply, state}, fn frame, {:noreply, st} -> handle_frame(st, socket, frame) end)
+
+          {:error, reason} ->
+            Logger.warning("jcode-supervisor: dropping connection: #{inspect(reason)}")
+            :gen_tcp.close(socket)
+            {:noreply, closed(state, socket)}
+        end
+
+      :error ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({closed, socket}, state) when closed in [:tcp_closed, :tcp_error],
+    do: {:noreply, closed(state, socket)}
+
+  def handle_info({:tcp_error, socket, _reason}, state), do: {:noreply, closed(state, socket)}
+
+  def handle_info({port, {:data, _}}, %{port: port} = state), do: {:noreply, state}
+
+  def handle_info({port, {:exit_status, code}}, %{port: port} = state), do: rust_exited(%{state | port: nil}, code)
+
+  def handle_info({:hello_deadline, generation}, %{generation: generation, phase: phase} = state)
+      when phase in [:starting, :reloading] do
+    Logger.error("jcode-supervisor: no valid hello from generation #{generation} in time")
+    stop(kill(state, :hello_deadline), 1, :hello_deadline)
+  end
+
+  def handle_info({:heartbeat, ref}, %{heartbeat_ref: ref} = state), do: heartbeat(state)
+
+  def handle_info({:grace, ref}, %{grace_ref: ref, conn: nil, port: port} = state) when port != nil do
+    Logger.error("jcode-supervisor: no reconnect within the grace period, killing jcode Rust")
+    {:noreply, kill(%{state | grace_ref: nil}, :socket_closed)}
+  end
+
+  def handle_info({:EXIT, pid, reason}, %{listener: pid} = state) when reason != :normal,
+    do: stop(kill(state, :listener_died), 1, {:listener_died, reason})
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, state) do
+    if state.port, do: kill(state, :terminate)
+    RustPort.close(state.port)
+    if state.dir, do: Paths.remove_server_dir(state.dir)
+    :ok
+  end
+
+  ## Launch and exit
+
+  defp launch(state, generation, token) do
+    opts = [socket: state.socket_path, generation: generation, reload_token: token, env: state.env]
+
+    case RustPort.open(state.binary, state.args, opts) do
+      {:ok, port, os_pid} ->
+        Logger.info("jcode-supervisor: started jcode Rust #{state.binary} (generation #{generation}, pid #{os_pid})")
+        timer = Process.send_after(self(), {:hello_deadline, generation}, state.config.hello_timeout_ms)
+        phase = if token, do: :reloading, else: :starting
+
+        state = %{
+          state
+          | port: port,
+            os_pid: os_pid,
+            generation: generation,
+            phase: phase,
+            expect_token: token,
+            hello_timer: timer,
+            killed: nil,
+            shutdown: false
+        }
+
+        notify(state, {:started, generation, os_pid})
+        {:noreply, state}
+
+      {:error, reason} ->
+        Logger.error("jcode-supervisor: cannot start #{state.binary}: #{inspect(reason)}")
+        stop(state, 1, {:spawn_failed, reason})
+    end
+  end
+
+  defp rust_exited(state, code) do
+    notify(state, {:exited, state.generation, code})
+
+    case state do
+      %{phase: :up, reload: %{token: token, binary: binary}} when code == 0 and state.killed == nil ->
+        Logger.info("jcode-supervisor: reloading into #{binary} (generation #{state.generation + 1})")
+        state = state |> drop_conn() |> cancel_timers()
+        launch(%{state | reload: nil, binary: binary}, state.generation + 1, token)
+
+      _ ->
+        exit_code = if state.shutdown and state.killed == nil, do: 0, else: 1
+        stop(state, exit_code, {:rust_exited, code, state.phase})
+    end
+  end
+
+  defp stop(state, exit_code, reason) do
+    Logger.log(if(exit_code == 0, do: :info, else: :error), "jcode-supervisor: stopping (#{inspect(reason)})")
+    state = state |> cancel_timers() |> drop_conn()
+    if state.port, do: RustPort.kill(state.os_pid)
+    RustPort.close(state.port)
+    Enum.each(Map.keys(state.buffers), &:gen_tcp.close/1)
+    :gen_tcp.close(state.listen)
+    Paths.remove_server_dir(state.dir)
+    notify(state, {:stop, exit_code, reason})
+    state.halt.(exit_code)
+    {:stop, :normal, %{state | port: nil, dir: nil, sessions: %{}, buffers: %{}}}
+  end
+
+  defp kill(%{port: nil} = state, _why), do: state
+
+  defp kill(state, why) do
+    Logger.error("jcode-supervisor: SIGKILL jcode Rust pid #{state.os_pid} (#{why})")
+    RustPort.kill(state.os_pid)
+    notify(state, {:killed, why})
+    %{state | killed: why}
+  end
+
+  ## Connections
+
+  defp closed(state, socket) do
+    state = %{state | buffers: Map.delete(state.buffers, socket)}
+
+    if socket == state.conn do
+      Logger.warning("jcode-supervisor: jcode Rust closed the supervisor socket")
+      notify(state, :disconnected)
+      ref = make_ref()
+      if state.port, do: Process.send_after(self(), {:grace, ref}, state.config.grace_ms)
+      %{state | conn: nil, grace_ref: ref, pending_ping: nil, missed: 0}
+    else
+      state
+    end
+  end
+
+  defp drop_conn(%{conn: nil} = state), do: state
+
+  defp drop_conn(state) do
+    :gen_tcp.close(state.conn)
+    %{state | conn: nil, buffers: Map.delete(state.buffers, state.conn), pending_ping: nil, missed: 0}
+  end
+
+  defp cancel_timers(state) do
+    if state.hello_timer, do: Process.cancel_timer(state.hello_timer)
+    %{state | hello_timer: nil, heartbeat_ref: nil, grace_ref: nil}
+  end
+
+  defp send_frame(socket, frame) do
+    :gen_tcp.send(socket, Frame.encode!(frame))
+  end
+
+  ## Frames
+
+  defp handle_frame(state, socket, %Frame{kind: :req, type: "hello"} = f), do: hello(state, socket, f)
+
+  defp handle_frame(%{conn: socket} = state, socket, %Frame{kind: :req} = f), do: request(state, socket, f)
+
+  defp handle_frame(state, socket, %Frame{kind: :req, id: id}) do
+    send_frame(socket, Frame.error(id, :bad_request, "send hello first"))
+    {:noreply, state}
+  end
+
+  defp handle_frame(%{conn: socket, pending_ping: id} = state, socket, %Frame{kind: :res, id: id}),
+    do: {:noreply, %{state | pending_ping: nil, missed: 0}}
+
+  defp handle_frame(state, _socket, _frame), do: {:noreply, state}
+
+  defp hello(state, socket, %Frame{id: id, body: body}) do
+    case check_hello(state, body) do
+      :ok ->
+        state = if state.conn != socket, do: drop_conn(state), else: state
+        if state.hello_timer, do: Process.cancel_timer(state.hello_timer)
+
+        reply = %{
+          "role" => "rust",
+          "server_id" => state.server_id,
+          "generation" => state.generation,
+          "granted" => [],
+          "held_events" => 0,
+          "heartbeat_ms" => state.config.heartbeat_ms
+        }
+
+        send_frame(socket, Frame.ok(id, reply))
+        reconnect? = state.phase == :up
+        sessions = hello_sessions(state.sessions, body["sessions"])
+        ref = make_ref()
+        Process.send_after(self(), {:heartbeat, ref}, state.config.heartbeat_ms)
+
+        Logger.info(
+          "jcode-supervisor: hello from generation #{state.generation} (#{body["start"]}" <>
+            if(reconnect?, do: ", reconnect)", else: ")")
+        )
+
+        state = %{
+          state
+          | conn: socket,
+            phase: :up,
+            expect_token: nil,
+            hello_timer: nil,
+            heartbeat_ref: ref,
+            grace_ref: nil,
+            pending_ping: nil,
+            missed: 0,
+            sessions: sessions
+        }
+
+        notify(state, {:hello, state.generation, body["start"]})
+        {:noreply, state}
+
+      {:error, message} ->
+        Logger.warning("jcode-supervisor: hello refused: #{message}")
+        send_frame(socket, Frame.error(id, :bad_request, message))
+        notify(state, {:hello_refused, message})
+        {:noreply, state}
+    end
+  end
+
+  defp check_hello(state, body) do
+    with :ok <- valid(Schema.validate(%{"$ref" => "#/$defs/HelloRustReq"}, body)),
+         :ok <- same_generation(state, body["generation"]) do
+      case {body["start"], state.phase} do
+        {"fresh", phase} when phase in [:starting, :up] -> :ok
+        {"fresh", _} -> {:error, "a reload start needs start: reload and the reload token"}
+        {"reload", :reloading} -> check_token(state.expect_token, body["reload_token"])
+        {"reload", _} -> {:error, "no reload is in progress"}
+      end
+    end
+  end
+
+  defp same_generation(%{generation: n}, n), do: :ok
+  defp same_generation(%{generation: n}, got), do: {:error, "generation #{inspect(got)} does not match #{n}"}
+
+  defp check_token(token, token) when is_binary(token), do: :ok
+  defp check_token(_, nil), do: {:error, "reload_token is missing"}
+  defp check_token(_, _), do: {:error, "reload_token does not match"}
+
+  defp hello_sessions(table, ids) do
+    Map.new(ids, fn id -> {id, Map.get(table, id, %{"session_id" => id})} end)
+  end
+
+  defp request(state, socket, %Frame{id: id, type: type, body: body}) do
+    with :ok <- known(type),
+         :ok <- valid(Schema.validate_body(type, :req, body)) do
+      {reply, state} = request_ok(state, type, body)
+      send_frame(socket, reply.(id))
+      {:noreply, state}
+    else
+      {:error, code, message} ->
+        send_frame(socket, Frame.error(id, code, message))
+        {:noreply, state}
+
+      {:error, message} ->
+        send_frame(socket, Frame.error(id, :bad_request, message))
+        {:noreply, state}
+    end
+  end
+
+  @requests ~w(session.open session.close server.shutdown reload.begin reload.cancel ping)
+
+  defp known(type) when type in @requests, do: :ok
+  defp known(type), do: {:error, :unknown_type, "unknown request type #{type}"}
+
+  defp request_ok(state, "session.open", body) do
+    session = Map.take(body, ["session_id", "cwd", "parent_session_id"])
+    {&Frame.ok(&1, %{}), %{state | sessions: Map.put(state.sessions, body["session_id"], session)}}
+  end
+
+  defp request_ok(state, "session.close", body) do
+    {&Frame.ok(&1, %{}), %{state | sessions: Map.delete(state.sessions, body["session_id"])}}
+  end
+
+  defp request_ok(state, "server.shutdown", body) do
+    Logger.info("jcode-supervisor: server.shutdown (#{body["reason"]}), stopping once jcode Rust exits")
+    notify(state, {:shutdown, body["reason"]})
+    {&Frame.ok(&1, %{}), %{state | shutdown: true}}
+  end
+
+  defp request_ok(%{reload: nil} = state, "reload.begin", body) do
+    token = Paths.new_reload_token()
+    Logger.info("jcode-supervisor: reload.begin into #{body["binary"]} (#{body["reason"]})")
+    reload = %{token: token, binary: body["binary"], build_id: body["build_id"], reason: body["reason"]}
+    notify(state, {:reload_begin, token})
+    reply = %{"reload_token" => token, "deadline_ms" => state.config.hello_timeout_ms}
+    {&Frame.ok(&1, reply), %{state | reload: reload}}
+  end
+
+  defp request_ok(state, "reload.begin", _body),
+    do: {&Frame.error(&1, :busy, "a reload is already in progress"), state}
+
+  defp request_ok(%{reload: %{token: token}} = state, "reload.cancel", %{"reload_token" => token}) do
+    Logger.info("jcode-supervisor: reload.cancel")
+    notify(state, :reload_cancel)
+    {&Frame.ok(&1, %{}), %{state | reload: nil}}
+  end
+
+  defp request_ok(state, "reload.cancel", _body),
+    do: {&Frame.error(&1, :not_found, "no reload with this token"), state}
+
+  defp request_ok(state, "ping", _body), do: {&Frame.ok(&1, %{}), state}
+
+  defp valid(:ok), do: :ok
+  defp valid({:error, errors}), do: {:error, "invalid body: #{inspect(errors)}"}
+
+  ## Heartbeat
+
+  defp heartbeat(%{conn: nil} = state), do: {:noreply, %{state | heartbeat_ref: nil}}
+
+  defp heartbeat(state) do
+    missed = if state.pending_ping, do: state.missed + 1, else: 0
+
+    if missed >= state.config.missed_pings do
+      Logger.error("jcode-supervisor: #{missed} pings unanswered")
+      {:noreply, kill(%{state | heartbeat_ref: nil, missed: missed}, :missed_pings)}
+    else
+      id = "e-#{state.next_id}"
+      send_frame(state.conn, Frame.req(id, "ping", %{}))
+      ref = make_ref()
+      Process.send_after(self(), {:heartbeat, ref}, state.config.heartbeat_ms)
+      {:noreply, %{state | pending_ping: id, missed: missed, next_id: state.next_id + 1, heartbeat_ref: ref}}
+    end
+  end
+
+  defp notify(%{notify: nil}, _event), do: :ok
+  defp notify(%{notify: pid}, event), do: send(pid, {:jcode_supervisor, event})
+end

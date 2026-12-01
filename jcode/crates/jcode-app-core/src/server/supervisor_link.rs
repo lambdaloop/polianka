@@ -1,0 +1,667 @@
+//! Link from the jcode Rust server to its jcode Elixir supervisor (channel A
+//! of supervisor protocol v1, `protocol/supervisor.v1.schema.json`).
+//!
+//! The supervisor starts the server with `JCODE_SUPERVISOR_SOCK` (unix socket
+//! path), `JCODE_GENERATION` and, after a reload, `JCODE_RELOAD_TOKEN`. When
+//! `JCODE_SUPERVISOR_SOCK` is unset every function here is a no-op and the
+//! server behaves exactly as an unsupervised server.
+//!
+//! Wire handling stays off the agent loop: one reader task answers `ping`
+//! immediately and routes responses by id to their waiters, and one writer
+//! task owns the write half. Losing the supervisor after the handshake runs
+//! the disconnect hook, which drives the server's normal SIGTERM shutdown.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Hello handshake timeout. A supervised server must not run unsupervised.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// `reload.begin` timeout.
+pub const RELOAD_BEGIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Best-effort `server.shutdown` timeout.
+pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+/// After a supervisor disconnect, force the exit if graceful shutdown stalls.
+pub const DISCONNECT_FORCE_EXIT_AFTER: Duration = Duration::from_secs(4);
+
+pub const ENV_SOCK: &str = "JCODE_SUPERVISOR_SOCK";
+pub const ENV_GENERATION: &str = "JCODE_GENERATION";
+pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
+
+pub use jcode_supervisor_protocol::{SessionCloseReason, ShutdownReason};
+
+/// Supervisor settings handed over through the environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupervisorConfig {
+    pub socket: PathBuf,
+    pub generation: u64,
+    pub reload_token: Option<String>,
+}
+
+impl SupervisorConfig {
+    pub fn from_env() -> Option<Self> {
+        Self::from_values(
+            std::env::var_os(ENV_SOCK),
+            std::env::var(ENV_GENERATION).ok(),
+            std::env::var(ENV_RELOAD_TOKEN).ok(),
+        )
+    }
+
+    /// `None` when no (non-empty) socket path is given. A missing or invalid
+    /// generation counts as 0, an empty reload token as absent.
+    pub fn from_values(
+        socket: Option<std::ffi::OsString>,
+        generation: Option<String>,
+        reload_token: Option<String>,
+    ) -> Option<Self> {
+        let socket = socket.filter(|s| !s.is_empty())?;
+        let generation = generation
+            .and_then(|g| g.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let reload_token = reload_token.filter(|t| !t.trim().is_empty());
+        Some(Self {
+            socket: PathBuf::from(socket),
+            generation,
+            reload_token,
+        })
+    }
+}
+
+/// Server state reported in `hello`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelloInfo {
+    pub build_id: String,
+    pub sessions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    /// No supervisor link (unsupervised server).
+    NotSupervised,
+    /// The link is closed or closed while waiting.
+    Closed,
+    Timeout,
+    /// The supervisor answered with an error response.
+    Rejected {
+        code: String,
+        message: String,
+    },
+    Protocol(String),
+    Io(String),
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSupervised => write!(f, "server is not supervised"),
+            Self::Closed => write!(f, "supervisor link closed"),
+            Self::Timeout => write!(f, "supervisor did not answer in time"),
+            Self::Rejected { code, message } => {
+                write!(f, "supervisor rejected the request ({code}): {message}")
+            }
+            Self::Protocol(message) => write!(f, "supervisor protocol error: {message}"),
+            Self::Io(message) => write!(f, "supervisor socket error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for LinkError {}
+
+#[cfg(unix)]
+pub use link::{DisconnectHook, SupervisorLink};
+
+#[cfg(unix)]
+mod link {
+    use super::*;
+    use jcode_supervisor_protocol::{
+        Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustReq, HelloRustRes, LineBuffer,
+        ReloadBeginReq, ReloadCancelReq, Request, RequestBody, Response, ResponseBody,
+        ServerShutdownReq, SessionCloseReq, SessionOpenReq, StartKind, encode_line,
+    };
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixStream;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// Called once when the supervisor goes away after the handshake.
+    pub type DisconnectHook = Box<dyn FnOnce() + Send + 'static>;
+
+    type Reply = Result<Response, LinkError>;
+
+    enum Waiter {
+        Async(oneshot::Sender<Reply>),
+        Blocking(std::sync::mpsc::SyncSender<Reply>),
+        /// Fire-and-forget request: log an error response, drop the rest.
+        Log(&'static str),
+    }
+
+    impl Waiter {
+        fn deliver(self, reply: Reply) {
+            match self {
+                Waiter::Async(tx) => {
+                    let _ = tx.send(reply);
+                }
+                Waiter::Blocking(tx) => {
+                    let _ = tx.try_send(reply);
+                }
+                Waiter::Log(message_type) => {
+                    if let Ok(response) = reply
+                        && !response.ok
+                    {
+                        let detail = response
+                            .error
+                            .map(|e| format!("{}: {}", e.code.as_str(), e.message))
+                            .unwrap_or_default();
+                        crate::logging::warn(&format!(
+                            "Supervisor rejected {message_type}: {detail}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Waiters {
+        closed: bool,
+        map: HashMap<String, Waiter>,
+    }
+
+    struct Inner {
+        tx: mpsc::UnboundedSender<Vec<u8>>,
+        waiters: Mutex<Waiters>,
+        next_id: AtomicU64,
+        /// Set before an intentional exit so a closing socket is not treated
+        /// as a lost supervisor.
+        expect_close: AtomicBool,
+        hook: Mutex<Option<DisconnectHook>>,
+    }
+
+    impl Inner {
+        fn next_id(&self) -> String {
+            format!("r-{}", self.next_id.fetch_add(1, Ordering::Relaxed) + 1)
+        }
+
+        /// Registers `waiter` and queues `body`. Never logs.
+        fn send(&self, body: &RequestBody, waiter: Waiter) -> Result<String, LinkError> {
+            let id = self.next_id();
+            let frame =
+                Frame::request(id.clone(), body).map_err(|e| LinkError::Protocol(e.to_string()))?;
+            let line = encode_line(&frame).map_err(|e| LinkError::Protocol(e.to_string()))?;
+            {
+                let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+                if waiters.closed {
+                    return Err(LinkError::Closed);
+                }
+                waiters.map.insert(id.clone(), waiter);
+            }
+            if self.tx.send(line).is_err() {
+                self.forget(&id);
+                return Err(LinkError::Closed);
+            }
+            Ok(id)
+        }
+
+        fn forget(&self, id: &str) {
+            let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            waiters.map.remove(id);
+        }
+
+        fn deliver(&self, response: Response) {
+            let waiter = {
+                let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+                waiters.map.remove(&response.id)
+            };
+            if let Some(waiter) = waiter {
+                waiter.deliver(Ok(response));
+            }
+        }
+
+        /// Marks the link closed, fails pending waiters and runs the hook
+        /// unless the close was expected.
+        fn disconnected(&self, why: &str) {
+            let pending = {
+                let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+                if waiters.closed {
+                    return;
+                }
+                waiters.closed = true;
+                std::mem::take(&mut waiters.map)
+            };
+            for (_, waiter) in pending {
+                waiter.deliver(Err(LinkError::Closed));
+            }
+            if self.expect_close.load(Ordering::SeqCst) {
+                return;
+            }
+            let hook = self.hook.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(hook) = hook {
+                crate::logging::warn(&format!(
+                    "Supervisor link lost ({why}); shutting the server down"
+                ));
+                hook();
+            }
+        }
+
+        fn is_closed(&self) -> bool {
+            self.waiters
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .closed
+        }
+    }
+
+    /// A live, handshaken connection to the supervisor.
+    #[derive(Clone)]
+    pub struct SupervisorLink {
+        inner: Arc<Inner>,
+        hello: Arc<HelloRustRes>,
+    }
+
+    impl SupervisorLink {
+        /// Connects, sends `hello` and waits for its answer. `on_disconnect`
+        /// is armed only after a successful handshake.
+        pub async fn connect(
+            config: &SupervisorConfig,
+            info: HelloInfo,
+            on_disconnect: DisconnectHook,
+        ) -> Result<Self, LinkError> {
+            Self::connect_with_timeout(config, info, on_disconnect, HELLO_TIMEOUT).await
+        }
+
+        pub async fn connect_with_timeout(
+            config: &SupervisorConfig,
+            info: HelloInfo,
+            on_disconnect: DisconnectHook,
+            timeout: Duration,
+        ) -> Result<Self, LinkError> {
+            let stream = tokio::time::timeout(timeout, UnixStream::connect(&config.socket))
+                .await
+                .map_err(|_| LinkError::Timeout)?
+                .map_err(|e| LinkError::Io(format!("{}: {e}", config.socket.display())))?;
+            let (read_half, write_half) = stream.into_split();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let inner = Arc::new(Inner {
+                tx,
+                waiters: Mutex::new(Waiters::default()),
+                next_id: AtomicU64::new(0),
+                expect_close: AtomicBool::new(false),
+                hook: Mutex::new(None),
+            });
+            tokio::spawn(writer_task(Arc::clone(&inner), write_half, rx));
+            tokio::spawn(reader_task(Arc::clone(&inner), read_half));
+
+            let start = if config.reload_token.is_some() {
+                StartKind::Reload
+            } else {
+                StartKind::Fresh
+            };
+            let hello = RequestBody::Hello(HelloReq::Rust(HelloRustReq {
+                pid: u64::from(std::process::id()),
+                build_id: info.build_id,
+                generation: config.generation,
+                start,
+                reload_token: config.reload_token.clone(),
+                sessions: info.sessions,
+                caps: Vec::new(),
+            }));
+            let result = request(&inner, &hello, timeout).await;
+            let hello = match result.and_then(|r| expect_ok(r, "hello")) {
+                Ok(Some(ResponseBody::Hello(HelloRes::Rust(hello)))) => hello,
+                Ok(other) => {
+                    close(&inner);
+                    return Err(LinkError::Protocol(format!(
+                        "unexpected hello response: {other:?}"
+                    )));
+                }
+                Err(error) => {
+                    close(&inner);
+                    return Err(error);
+                }
+            };
+            *inner.hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_disconnect);
+            // The supervisor may have gone away between the reply and arming.
+            if inner.is_closed()
+                && let Some(hook) = inner.hook.lock().unwrap_or_else(|e| e.into_inner()).take()
+            {
+                hook();
+            }
+            Ok(Self {
+                inner,
+                hello: Arc::new(hello),
+            })
+        }
+
+        /// The supervisor's hello answer.
+        pub fn hello(&self) -> &HelloRustRes {
+            &self.hello
+        }
+
+        pub fn is_closed(&self) -> bool {
+            self.inner.is_closed()
+        }
+
+        pub fn session_opened(&self, session_id: &str, cwd: &str, parent: Option<&str>) {
+            let body = RequestBody::SessionOpen(SessionOpenReq {
+                session_id: session_id.to_string(),
+                cwd: cwd.to_string(),
+                parent_session_id: parent.map(str::to_string),
+            });
+            let _ = self.inner.send(&body, Waiter::Log("session.open"));
+        }
+
+        pub fn session_closed(&self, session_id: &str, reason: SessionCloseReason) {
+            let body = RequestBody::SessionClose(SessionCloseReq {
+                session_id: session_id.to_string(),
+                reason,
+            });
+            let _ = self.inner.send(&body, Waiter::Log("session.close"));
+        }
+
+        /// Announces an intentional exit (best effort). The socket closing
+        /// afterwards no longer runs the disconnect hook.
+        pub async fn shutdown(&self, reason: ShutdownReason) -> Result<(), LinkError> {
+            self.inner.expect_close.store(true, Ordering::SeqCst);
+            let body = RequestBody::ServerShutdown(ServerShutdownReq { reason });
+            request(&self.inner, &body, SHUTDOWN_TIMEOUT)
+                .await
+                .and_then(|r| expect_ok(r, "server.shutdown"))
+                .map(|_| ())
+        }
+
+        /// Asks the supervisor to start `binary` as the next generation.
+        /// Returns the reload token. On success the caller must exit 0.
+        pub async fn begin_reload(
+            &self,
+            binary: &str,
+            build_id: &str,
+            reason: &str,
+        ) -> Result<String, LinkError> {
+            self.begin_reload_with_timeout(binary, build_id, reason, RELOAD_BEGIN_TIMEOUT)
+                .await
+        }
+
+        pub async fn begin_reload_with_timeout(
+            &self,
+            binary: &str,
+            build_id: &str,
+            reason: &str,
+            timeout: Duration,
+        ) -> Result<String, LinkError> {
+            let body = reload_begin_body(binary, build_id, reason);
+            let response = request(&self.inner, &body, timeout).await?;
+            self.reload_token_from(response)
+        }
+
+        /// Synchronous `begin_reload` for code that may not await (it must
+        /// not run on a current-thread runtime). Never logs.
+        pub fn begin_reload_blocking(
+            &self,
+            binary: &str,
+            build_id: &str,
+            reason: &str,
+        ) -> Result<String, LinkError> {
+            let body = reload_begin_body(binary, build_id, reason);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let id = self.inner.send(&body, Waiter::Blocking(tx))?;
+            let response = match rx.recv_timeout(RELOAD_BEGIN_TIMEOUT) {
+                Ok(reply) => reply?,
+                Err(_) => {
+                    self.inner.forget(&id);
+                    return Err(LinkError::Timeout);
+                }
+            };
+            self.reload_token_from(response)
+        }
+
+        #[allow(dead_code)] // contract API: no in-tree caller aborts after reload.begin yet
+        pub fn cancel_reload(&self, reload_token: &str) {
+            let body = RequestBody::ReloadCancel(ReloadCancelReq {
+                reload_token: reload_token.to_string(),
+            });
+            let _ = self.inner.send(&body, Waiter::Log("reload.cancel"));
+        }
+
+        fn reload_token_from(&self, response: Response) -> Result<String, LinkError> {
+            match expect_ok(response, "reload.begin")? {
+                Some(ResponseBody::ReloadBegin(res)) => {
+                    // The process exits next; the supervisor closing the
+                    // socket is part of the handover, not a lost supervisor.
+                    self.inner.expect_close.store(true, Ordering::SeqCst);
+                    Ok(res.reload_token)
+                }
+                other => Err(LinkError::Protocol(format!(
+                    "unexpected reload.begin response: {other:?}"
+                ))),
+            }
+        }
+    }
+
+    fn reload_begin_body(binary: &str, build_id: &str, reason: &str) -> RequestBody {
+        RequestBody::ReloadBegin(ReloadBeginReq {
+            binary: binary.to_string(),
+            build_id: build_id.to_string(),
+            reason: reason.to_string(),
+        })
+    }
+
+    fn close(inner: &Inner) {
+        inner.expect_close.store(true, Ordering::SeqCst);
+        inner.disconnected("handshake failed");
+    }
+
+    async fn request(inner: &Inner, body: &RequestBody, timeout: Duration) -> Reply {
+        let (tx, rx) = oneshot::channel();
+        let id = inner.send(body, Waiter::Async(tx))?;
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(_)) => Err(LinkError::Closed),
+            Err(_) => {
+                inner.forget(&id);
+                Err(LinkError::Timeout)
+            }
+        }
+    }
+
+    fn expect_ok(
+        response: Response,
+        message_type: &str,
+    ) -> Result<Option<ResponseBody>, LinkError> {
+        if !response.ok {
+            let (code, message) = response
+                .error
+                .map(|e| (e.code.as_str().to_string(), e.message))
+                .unwrap_or_else(|| ("internal".to_string(), "no error body".to_string()));
+            return Err(LinkError::Rejected { code, message });
+        }
+        response
+            .typed_body(message_type)
+            .map_err(|e| LinkError::Protocol(e.to_string()))
+    }
+
+    async fn writer_task(
+        inner: Arc<Inner>,
+        mut write_half: tokio::net::unix::OwnedWriteHalf,
+        mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    ) {
+        while let Some(line) = rx.recv().await {
+            if let Err(error) = write_half.write_all(&line).await {
+                inner.disconnected(&format!("write failed: {error}"));
+                return;
+            }
+        }
+    }
+
+    async fn reader_task(inner: Arc<Inner>, mut read_half: tokio::net::unix::OwnedReadHalf) {
+        let mut buffer = LineBuffer::new();
+        let mut chunk = vec![0u8; 16 * 1024];
+        loop {
+            let n = match read_half.read(&mut chunk).await {
+                Ok(0) => {
+                    inner.disconnected("socket closed");
+                    return;
+                }
+                Ok(n) => n,
+                Err(error) => {
+                    inner.disconnected(&format!("read failed: {error}"));
+                    return;
+                }
+            };
+            buffer.push(&chunk[..n]);
+            while let Some(frame) = buffer.next_frame() {
+                match frame {
+                    Ok(Frame::Req(request)) => answer(&inner, &request),
+                    Ok(Frame::Res(response)) => inner.deliver(response),
+                    Ok(Frame::Ev(_)) => {}
+                    Err(error) => {
+                        crate::logging::warn(&format!("Supervisor sent a bad frame: {error}"))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Answers supervisor requests from the reader task without touching
+    /// any server state.
+    fn answer(inner: &Inner, request: &Request) {
+        let frame = if request.message_type == "ping" {
+            Frame::response_ok(request.id.clone(), &ResponseBody::Ping(Empty {})).unwrap_or_else(
+                |e| Frame::response_err(request.id.clone(), ErrorCode::Internal, e.to_string()),
+            )
+        } else {
+            Frame::response_err(
+                request.id.clone(),
+                ErrorCode::UnknownType,
+                format!("jcode rust does not handle {}", request.message_type),
+            )
+        };
+        if let Ok(line) = encode_line(&frame) {
+            let _ = inner.tx.send(line);
+        }
+    }
+}
+
+// ---- process-wide link ----
+
+#[cfg(unix)]
+static LINK: std::sync::OnceLock<SupervisorLink> = std::sync::OnceLock::new();
+
+/// Connects to the supervisor named in the environment, if any. Returns
+/// `Ok(false)` when unsupervised. On a lost supervisor the server gets
+/// SIGTERM (its normal graceful shutdown) and a forced exit after
+/// [`DISCONNECT_FORCE_EXIT_AFTER`].
+#[cfg(unix)]
+pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
+    let Some(config) = SupervisorConfig::from_env() else {
+        return Ok(false);
+    };
+    let hook: DisconnectHook = Box::new(|| {
+        std::thread::spawn(|| {
+            std::thread::sleep(DISCONNECT_FORCE_EXIT_AFTER);
+            std::process::exit(1);
+        });
+        // SAFETY: kill(2) on our own pid with a valid signal number.
+        unsafe {
+            libc::kill(libc::getpid(), libc::SIGTERM);
+        }
+    });
+    let link = SupervisorLink::connect(&config, info, hook).await?;
+    crate::logging::info(&format!(
+        "Supervisor link up: server_id={} generation={} socket={}",
+        link.hello().server_id,
+        config.generation,
+        config.socket.display()
+    ));
+    let _ = LINK.set(link);
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+pub async fn connect_from_env(_info: HelloInfo) -> Result<bool, LinkError> {
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn link() -> Option<&'static SupervisorLink> {
+    LINK.get()
+}
+
+pub fn is_supervised() -> bool {
+    #[cfg(unix)]
+    {
+        link().is_some()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+pub fn session_opened(session_id: &str, cwd: &str, parent: Option<&str>) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.session_opened(session_id, cwd, parent);
+    }
+    #[cfg(not(unix))]
+    let _ = (session_id, cwd, parent);
+}
+
+pub fn session_closed(session_id: &str, reason: SessionCloseReason) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.session_closed(session_id, reason);
+    }
+    #[cfg(not(unix))]
+    let _ = (session_id, reason);
+}
+
+/// Best-effort `server.shutdown` before an intentional exit.
+pub async fn shutdown(reason: ShutdownReason) {
+    #[cfg(unix)]
+    if let Some(link) = link()
+        && !link.is_closed()
+        && let Err(error) = link.shutdown(reason).await
+    {
+        crate::logging::warn(&format!("Supervisor shutdown notice failed: {error}"));
+    }
+    #[cfg(not(unix))]
+    let _ = reason;
+}
+
+pub async fn begin_reload(binary: &str, build_id: &str, reason: &str) -> Result<String, LinkError> {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        return link.begin_reload(binary, build_id, reason).await;
+    }
+    let _ = (binary, build_id, reason);
+    Err(LinkError::NotSupervised)
+}
+
+/// See [`SupervisorLink::begin_reload_blocking`]. Never logs.
+pub fn begin_reload_blocking(
+    binary: &str,
+    build_id: &str,
+    reason: &str,
+) -> Result<String, LinkError> {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        return link.begin_reload_blocking(binary, build_id, reason);
+    }
+    let _ = (binary, build_id, reason);
+    Err(LinkError::NotSupervised)
+}
+
+#[allow(dead_code)] // contract API: no in-tree caller aborts after reload.begin yet
+pub fn cancel_reload(reload_token: &str) {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        link.cancel_reload(reload_token);
+    }
+    #[cfg(not(unix))]
+    let _ = reload_token;
+}
+
+#[cfg(test)]
+#[path = "supervisor_link_tests.rs"]
+mod tests;
