@@ -348,17 +348,24 @@ defmodule Polianka.Jcode.Daemon do
     id = if kept, do: nil, else: bin_id(bin)
     ToolHomes.seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
-    # the launch (sandbox spec, then spawn until the socket answers) holds one slot of the launch gate. A run
+    # the spawn (not the sandbox spec, built before the slot is taken, and not the wait for the socket) holds one
+    # slot of the launch gate. A run
     # that booted before (a live daemon, or a sandbox.json left by one: access and stale-sandbox relaunches
     # stop and reap the old daemon first, so only that file tells them apart) is a relaunch and waits behind
     # every new session; a stopped session that is resumed counts as one too
     kind = if fresh and not Fs.exists?(Path.join(run, "sandbox.json")), do: :start, else: :relaunch
-    booted = boot(run, p, id, kind, fn -> spawn_cmd(opts, run, p, bin) end)
+    cmd = spawn_cmd(opts, run, p, bin)
+    tspec = now()
+    booted = boot(run, p, id, kind, cmd, tspec, opts[:launch_gate] || LaunchGate, opts[:gate_timeout_ms])
 
     case booted do
       {:ok, steps, res} ->
         log_launch_steps(run, kind, [t0, t1, t2, t3 | steps] ++ [now()])
         self_test(res, opts)
+
+      {:error, :gate_busy} ->
+        Logger.error("daemon launch #{run} (#{kind}): no launch slot free in time")
+        {:error, :launch_busy}
 
       {:failed, out, code} ->
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
@@ -366,14 +373,14 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  defp log_launch_steps(run, kind, [t0, t1, t2, t3, tg, ts, t4, t5]) do
+  defp log_launch_steps(run, kind, [t0, t1, t2, t3, tspec, tg, t4, t5]) do
     log_steps("#{run} (#{kind})", t5 - t0,
       ghosts_pre: t1 - t0,
       stop_old: t2 - t1,
       seed_homes: t3 - t2,
-      gate_wait: tg - t3,
-      sandbox_spec: ts - tg,
-      spawn: t4 - ts,
+      sandbox_spec: tspec - t3,
+      gate_wait: tg - tspec,
+      spawn: t4 - tg,
       wait_ready_and_post: t5 - t4
     )
   end
@@ -424,25 +431,28 @@ defmodule Polianka.Jcode.Daemon do
     launch_cmd(Keyword.put(opts, :cgroup, Procs.cgroup_for(run)), bin, p, envs, unset)
   end
 
-  defp boot(run, p, id, kind, cmd_fun) do
-    LaunchGate.run(
-      fn ->
-        tg = now()
-        cmd = cmd_fun.()
-        ts = now()
+  # the slot is held for the spawn only (`setsid -f` returns once the process is started); the wait for its
+  # socket runs after the slot is released
+  defp boot(run, p, id, kind, cmd, tspec, gate, gate_timeout) do
+    {_waited, spawned} =
+      LaunchGate.run_timed(
+        fn ->
+          tg = now()
 
-        case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
-          {_, 0} ->
-            t4 = now()
-            {:ok, [tg, ts, t4], launched(run, p, id)}
+          case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true, env: []) do
+            {_, 0} -> {:spawned, tg, now()}
+            {out, code} -> {:failed, out, code}
+          end
+        end,
+        gate,
+        kind,
+        gate_timeout
+      )
 
-          {out, code} ->
-            {:failed, out, code}
-        end
-      end,
-      LaunchGate,
-      kind
-    )
+    case spawned do
+      {:spawned, tg, t4} -> {:ok, [tspec, tg, t4], launched(run, p, id)}
+      other -> other
+    end
   end
 
   # nothing of an earlier daemon is left in this run dir
