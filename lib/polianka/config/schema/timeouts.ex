@@ -101,6 +101,8 @@ defmodule Polianka.Config.Schema.Timeouts do
     {:tables_call_ms, :ms, 5000, :timeouts, [:global, :user], "call timeout of the topic tables server"},
     {:git_default_ms, :ms, 30000, :timeouts, [:global, :user], "default timeout of one git command"},
     {:store_call_ms, :ms, 5000, :timeouts, [:global, :user], "default call timeout of the event store"},
+    {:store_slow_flush_ms, :ms, 250, :timeouts, [:global, :user],
+     "event store: a group commit slower than this is written to slow.log"},
     {:store_stale_ms, :ms, 30000, :timeouts, [:global, :user], "event store: age after which a held open is stale"},
     {:store_open_retry_ms, :ms, 1000, :timeouts, [:global, :user], "event store: delay between open retries"},
     {:topic_call_ms, :ms, 10000, :timeouts, [:global, :user], "default call timeout of a topic server"},

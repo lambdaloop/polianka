@@ -17,14 +17,23 @@ defmodule Polianka.EventStore.Commit do
     st = %{st | queue: [], qn: 0}
     t0 = System.monotonic_time(:microsecond)
     result = transact(st, batch)
-
-    :telemetry.execute(
-      [:polianka, :store, :commit],
-      %{us: System.monotonic_time(:microsecond) - t0, reqs: length(batch)},
-      %{}
-    )
-
+    us = System.monotonic_time(:microsecond) - t0
+    :telemetry.execute([:polianka, :store, :commit], %{us: us, reqs: length(batch)}, %{})
+    note_slow(us, batch, result)
     settle(st, batch, result)
+  end
+
+  # a group commit over `store_slow_flush_ms` is a line in slow.log (the `:commit` kind only starts at 500 ms)
+  defp note_slow(us, batch, result) do
+    if us / 1000 >= Polianka.Config.get(:store_slow_flush_ms) do
+      Polianka.SlowLog.note(:store_flush, us / 1000, %{
+        reqs: length(batch),
+        weight: Enum.sum_by(batch, fn {req, _} -> EventStore.request_weight(req) end),
+        result: if(match?({:ok, _, _}, result), do: :ok, else: :failed)
+      })
+    end
+
+    :ok
   end
 
   @doc "GenServer return after a flush: stop when the lease was lost, else continue."
