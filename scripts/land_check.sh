@@ -1,9 +1,12 @@
 #!/bin/sh
-# Land check for polianka-elixir worktrees: lint gates, then the tests the diff can affect.
+# Land check for polianka-elixir worktrees: lint and the tests the diff can affect.
 # Usage: scripts/land_check.sh [partitions]   (run from the worktree, MIX_ENV=test)
-# Lint always runs in full. Tests: scripts/affected_tests.py picks the test files that depend on the
-# changed modules (diff main...HEAD). A change it cannot trace (config, mix.exs, scripts, deleted or
-# module-less files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
+# Compiles once, then runs lint and the tests at the same time, so the check takes the longer of the two, not
+# their sum. Lint always runs in full. Tests: scripts/affected_tests.py picks the test files that depend on the
+# changed modules (diff main...HEAD). A change it cannot trace (config, mix.exs, scripts, deleted or module-less
+# files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
+# A failing lint stops the tests at once. Output order: the lint output and its "== lint: N s" line come after
+# the tests, because lint runs in the background and its log is printed when it has finished.
 # Each stage prints its wall time. POSIX sh: the land runner invokes this with sh (dash), which has no pipefail.
 set -eu
 # Check the tree this is started from: a land runs the main checkout's copy of this script with the tree as cwd.
@@ -19,19 +22,44 @@ fi
 # credo diff and lint.size compare with the merge base: fail loudly when there is none (shallow clone)
 git merge-base main HEAD >/dev/null || { echo "land check: no merge base with main (shallow clone?)"; exit 1; }
 
-# Runs one stage with its wall time; a failing stage stops the check with its exit code.
-stage() {
-  name=$1; shift
-  s=$(date +%s)
-  echo "== $name"
-  if "$@"; then rc=0; else rc=$?; fi
-  echo "== $name: $(( $(date +%s) - s )) s, exit $rc"
-  [ "$rc" = 0 ] || exit "$rc"
+mkdir -p tmp
+rm -f tmp/lint.rc tmp/lint.end tmp/lint.log tmp/tests.pid
+
+# Compile once, so lint and the test BEAMs never compile the same _build at the same time.
+echo "== compile"
+s=$(date +%s)
+if mix compile >tmp/compile.log 2>&1; then crc=0; else crc=$?; fi
+echo "== compile: $(( $(date +%s) - s )) s, exit $crc"
+if [ "$crc" != 0 ]; then cat tmp/compile.log; exit "$crc"; fi
+
+# Stops the test run when lint fails. setsid made the run its own session, and the session id is the run's pid.
+# A group signal is not enough: GNU timeout moves each mix test into its own process group, so it would survive.
+# A session signal reaches every process of the run. KILL follows TERM after 5 s for anything that ignored it.
+stop_tests() {
+  [ -s tmp/tests.pid ] || return 0
+  sid=$(cat tmp/tests.pid)
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -TERM -s "$sid" 2>/dev/null || true
+    sleep 5
+    pkill -KILL -s "$sid" 2>/dev/null || true
+  else
+    kill -s TERM -- "-$sid" 2>/dev/null || true
+  fi
 }
 
-stage lint mix lint
+# Lint in the background: its output goes to tmp/lint.log and is printed after the tests; its exit code and end
+# time are written when it finishes, so the stage time is lint's own, not the time we waited for it.
+# "if" keeps set -e from ending this subshell before the exit code is written.
+echo "== lint"
+lint_start=$(date +%s)
+(
+  if mix lint >tmp/lint.log 2>&1; then lrc=0; else lrc=$?; fi
+  date +%s >tmp/lint.end
+  echo "$lrc" >tmp/lint.rc
+  [ "$lrc" = 0 ] || stop_tests
+) &
+lint_pid=$!
 
-mkdir -p tmp
 echo "== select tests"
 s=$(date +%s)
 mode=full
@@ -47,10 +75,32 @@ fi
 echo "$why"
 echo "== select tests: $(( $(date +%s) - s )) s, mode $mode"
 
-if [ "$mode" = full ]; then
-  stage tests scripts/test_partitioned.sh "${1:-8}" --exclude known_failure
-elif [ -s tmp/affected-tests.txt ]; then
-  stage tests env TEST_FILE_LIST=tmp/affected-tests.txt scripts/test_partitioned.sh "${1:-8}" --exclude known_failure
+# The test stage runs in its own process group (setsid), so a lint failure can stop all of it.
+trc=0
+tests_start=$(date +%s)
+if [ "$mode" = full ] || [ -s tmp/affected-tests.txt ]; then
+  echo "== tests"
+  if [ "$mode" = full ]; then
+    setsid env TEST_SKIP_COMPILE=1 scripts/test_partitioned.sh "${1:-8}" --exclude known_failure &
+  else
+    setsid env TEST_SKIP_COMPILE=1 TEST_FILE_LIST=tmp/affected-tests.txt scripts/test_partitioned.sh "${1:-8}" --exclude known_failure &
+  fi
+  tpid=$!
+  echo "$tpid" >tmp/tests.pid
+  # Lint may have failed before the group was known: then nothing else needs to run.
+  if [ -s tmp/lint.rc ] && [ "$(cat tmp/lint.rc)" != 0 ]; then stop_tests; fi
+  if wait "$tpid"; then trc=0; else trc=$?; fi
+  echo "== tests: $(( $(date +%s) - tests_start )) s, exit $trc"
 else
   echo "== tests: none affected by this diff"
 fi
+
+# Collect lint: wait for it, print its output, and report its own time.
+wait "$lint_pid" 2>/dev/null || true
+lrc=$(cat tmp/lint.rc 2>/dev/null || echo 1)
+lend=$(cat tmp/lint.end 2>/dev/null || date +%s)
+cat tmp/lint.log
+echo "== lint: $(( lend - lint_start )) s, exit $lrc"
+
+[ "$lrc" = 0 ] || exit "$lrc"
+[ "$trc" = 0 ] || exit "$trc"
