@@ -22,6 +22,8 @@ Cards are only for the truly irreversible, and each card can be remembered:
 - Every card offers "once" and "for this topic" (a standing grant, kept until
   revoked: no 24 h expiry; see docs/access.md). A standing grant covers later matching requests silently, so a
   session that pushes ten times asks once.
+- Build spec cards and session access requests (not broad writes) go to the topic manager under the topic's
+  approval mode (`manager_all` is the default): it answers with `hub_approve`, and Lili sees a muted line, not a card.
 - Denials never page Lili by themselves: the agent gets a clear error and
   decides whether the action is needed; repeated identical asks within a grant
   window are merged into one card.

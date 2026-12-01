@@ -289,7 +289,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
   end
 
   describe "hub_access_request (still-open #1)" do
-    test "opens a Lili-only access card and session.access_proposed", %{h: h} do
+    test "opens an access card routed to the manager and session.access_proposed", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
 
       r =
@@ -302,16 +302,17 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
         )
 
       assert r["ok"], inspect(r)
-      assert r["text"] =~ "is with Lili (only she decides). End your turn now"
+      assert r["text"] =~ "is with your manager (Lili sees no card unless it is a broad write). End your turn now"
       ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
       assert ask["status"] == "open"
       assert ask["irreversible_class"] == "access"
       assert ask["access"]["op"] == "request"
+      assert ask["access"]["route"] == "manager"
       assert ask["access"]["lines_add"] == ["+ writes src/**", "+ commits"]
       assert Enum.map(ask["options"], & &1["id"]) == ~w(allow deny edit)
       assert ask["takeaway"] == "kid asks for more access: + writes src/**, + commits"
       assert "session.access_proposed" in Enum.map(events(), & &1["type"])
-      # the same request again: already with Lili
+      # the same request again: already with the manager
       r2 =
         call(
           h,
@@ -321,11 +322,12 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
           kid
         )
 
-      assert r2["text"] =~ "already covers this and is with Lili"
+      assert r2["text"] =~ "already covers this and is with your manager"
       # a wider one merges into a new card and cancels the old
       r3 = call(h, 4, "hub_access_request", %{"network" => "on", "jobs" => true, "why" => "and jobs"}, kid)
       assert r3["ok"]
       assert Db.get(proj(h), "asks", ask["id"])["status"] == "cancelled"
+      assert r3["text"] =~ "is with your manager"
 
       assert Db.get(proj(h), "asks", "a_" <> String.downcase(req(4)))["access"]["lines_add"] == [
                "+ writes src/**",
@@ -459,7 +461,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert body =~ ~s|hub_access_request {add:{network:"on"}, why:|
     kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "reviewer"})
     r = call(h, 2, "hub_access_request", %{"add" => %{"network" => "on"}, "why" => "needs example.org"}, kid)
-    assert r["ok"] and r["text"] =~ "is with Lili"
+    assert r["ok"] and r["text"] =~ "is with your manager"
   end
 
   test "a figure under a folder the session may write in is uploaded, one elsewhere is not", %{h: h, folder: folder} do
@@ -754,67 +756,47 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert inspect(refused) =~ "Lili"
   end
 
-  test "a session's access request inside Lili's topic access routes to the manager; one outside it stays Lili's", %{
-    h: h
-  } do
-    h2 = with_topic_grant(h, %{"jobs" => true})
-    kid = spawn_kid(h2, 31, %{"name" => "kid"})
-    inside = call(h2, 32, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
-    assert inside["ok"], inspect(inside)
-    id = inside["details"]["ask"]
-    assert Db.get(proj(h2), "asks", id)["access"]["route"] == "manager"
-    assert inside["text"] =~ "manager"
+  test "a session's access request goes to the manager with no topic grant; a broad write stays Lili's", %{h: h} do
+    kid = spawn_kid(h, 31, %{"name" => "kid"})
+    r = call(h, 32, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
+    assert r["ok"], inspect(r)
+    id = r["details"]["ask"]
+    assert Db.get(proj(h), "asks", id)["access"]["route"] == "manager"
+    assert r["text"] =~ "is with your manager"
+    # the manager's card is a muted line for Lili, not a card she must answer
+    assert inbox_floor(h, id) == "fyi"
 
-    outside = call(h2, 33, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
-    assert outside["ok"], inspect(outside)
-    id2 = outside["details"]["ask"]
-    refute Db.get(proj(h2), "asks", id2)["access"]["route"]
-    assert outside["text"] =~ "Lili"
+    broad = call(h, 33, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
+    assert broad["ok"], inspect(broad)
+    id2 = broad["details"]["ask"]
+    refute Db.get(proj(h), "asks", id2)["access"]["route"]
+    assert broad["text"] =~ "is with Lili"
+    refute inbox_floor(h, id2) == "fyi"
   end
 
-  test "the manager allows a routed session request with hub_approve, no delegation; an outside one is refused; no grant appears on its own",
-       %{h: h} do
-    h2 = with_topic_grant(h, %{"jobs" => true})
-    kid = spawn_kid(h2, 41, %{"name" => "kid"})
-    r = call(h2, 42, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
+  test "the manager allows a routed session request with hub_approve; a broad write is refused; no topic grant appears", %{
+    h: h
+  } do
+    kid = spawn_kid(h, 41, %{"name" => "kid"})
+    grants = length(Db.where(proj(h), "grants", fn _ -> true end))
+    r = call(h, 42, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
     id = r["details"]["ask"]
-    # the request waits for the manager: no grant row is added by the request itself
-    assert length(Db.where(proj(h2), "grants", fn _ -> true end)) == 1
 
-    ok = call(h2, 43, "hub_approve", %{"ask" => id, "option" => "allow"}, @root)
+    ok = call(h, 43, "hub_approve", %{"ask" => id, "option" => "allow"}, @root)
     assert ok["ok"], inspect(ok)
-    assert length(Db.where(proj(h2), "grants", fn _ -> true end)) == 1
+    assert length(Db.where(proj(h), "grants", fn _ -> true end)) == grants
 
-    out = call(h2, 44, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
-    id2 = out["details"]["ask"]
-    refused = call(h2, 45, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
+    broad = call(h, 44, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
+    id2 = broad["details"]["ask"]
+    refused = call(h, 45, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
     refute refused["ok"]
     assert inspect(refused) =~ "Lili"
   end
 
-  defp with_topic_grant(h, access) do
-    entry = %{
-      "id" => "pol_tg",
-      "type" => "policy",
-      "status" => "active",
-      "by" => %{"kind" => "human"},
-      "ts" => "2024-11-20T00:00:00Z",
-      "fields" => %{"role" => "grant", "d12_class" => "access", "scope" => %{"access" => access}}
-    }
-
-    {:ok, _} =
-      Polianka.Topic.append(h, [
-        %{
-          "id" => "ev_grant",
-          "type" => "ledger.appended",
-          "node" => "human",
-          "ts" => "2024-11-20T00:00:00Z",
-          "payload" => %{"kind" => "entry", "entry" => entry}
-        }
-      ])
-
-    assert Db.get(ToolHost.projection(h), "grants", "pol_tg")
-    h
+  defp inbox_floor(h, ask_id) do
+    rows = Polianka.Projection.rows(proj(h), "inbox_items")
+    [row] = Enum.filter(rows, &(&1["source_id"] == ask_id))
+    row["floor_priority"]
   end
 
   describe "slow file work parks the call instead of holding the handler" do

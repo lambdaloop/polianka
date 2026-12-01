@@ -24,15 +24,16 @@ defmodule Polianka.ApprovalModeTest do
   test "the three modes and the classes the manager decides under each" do
     assert ApprovalMode.modes() == ~w(manager_all manager_routine_lili_irreversible human_all)
 
-    for c <- ~w(jobs publish upload data_delete),
+    for c <- ~w(jobs publish upload data_delete access),
         do: assert(ApprovalMode.manager_decides?("manager_all", c))
 
     assert ApprovalMode.manager_decides?("manager_routine_lili_irreversible", "jobs")
+    assert ApprovalMode.manager_decides?("manager_routine_lili_irreversible", "access")
 
     for c <- ~w(publish upload data_delete),
         do: refute(ApprovalMode.manager_decides?("manager_routine_lili_irreversible", c))
 
-    for c <- ~w(jobs publish upload data_delete), do: refute(ApprovalMode.manager_decides?("human_all", c))
+    for c <- ~w(jobs publish upload data_delete access), do: refute(ApprovalMode.manager_decides?("human_all", c))
 
     refute ApprovalMode.manager_decides?("manager_all", nil)
     refute ApprovalMode.manager_decides?("bogus", "jobs")

@@ -1,16 +1,20 @@
 {
   "digests": [
     {
-      "sha": "0d3a0b0592379deb92ed03de9accc27c2233a2408b6df6daf97734140cb7145e",
+      "sha": "1d82b6b6e17457a75a9e0b52f719e08b389507699220de7c8111e8adfedc887b",
+      "topic": "topic_3"
+    },
+    {
+      "sha": "2d2995c9d9a49eb30e6d4dbdd3fec3e35c432ee7a3176f157caa53441eabeec5",
       "topic": "topic_1"
     },
     {
-      "sha": "164051d91eeb36574c4f4a47a8da5e2c97b9e40264e00faa222f6c66b467499c",
+      "sha": "31300ca94c65c314cd83bb194396c568775c345f8f858ede833d35efa5722fe4",
       "topic": "topic_9"
     },
     {
-      "sha": "1d82b6b6e17457a75a9e0b52f719e08b389507699220de7c8111e8adfedc887b",
-      "topic": "topic_3"
+      "sha": "3e97375f7f145fb8af1913f2e95ceb122dd3d305ef1b1af6d08bf420ac36f24d",
+      "topic": "topic_6"
     },
     {
       "sha": "6368f67a72491fb4844cca940e7d1893fc7f3f6f42471915662a7e57bd289907",
@@ -21,10 +25,6 @@
       "topic": "topic_11"
     },
     {
-      "sha": "80efe13b63c92cc056d42136b616d94733c65a633d546129911eb25a8b66c112",
-      "topic": "topic_8"
-    },
-    {
       "sha": "87f263b1a4234ab4011075037a6121be414e0f0a86b52b3d4177aadedb4bbc3a",
       "topic": "topic_10"
     },
@@ -33,16 +33,16 @@
       "topic": "topic_2"
     },
     {
-      "sha": "9a303879c98166ff3696499addd27a5a5f0042bdcef757ce2add46b5ed9a951e",
-      "topic": "topic_6"
-    },
-    {
       "sha": "9b109f61add142e922c1efd9481ec8a490efc4138740f0dd97d0dc13190d0a1e",
       "topic": "topic_7"
     },
     {
       "sha": "a7e7e289d5092f84bf365f0db7c56811b8916d49eb2f709380b033db9197565e",
       "topic": "topic_5"
+    },
+    {
+      "sha": "bfb6bddd350a36f6383dea11815ac0678f4c740c258eb2488cb528fd3b4c6338",
+      "topic": "topic_8"
     },
     {
       "sha": "eedc3312957b6508592631e0a8806fe23a8d974223a18472116bd9ecf5b4d284",

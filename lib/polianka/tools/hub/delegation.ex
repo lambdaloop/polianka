@@ -277,7 +277,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     end
   end
 
-  @doc "A card the topic's access routes to the manager (an access request or a job inside Lili's topic grant)."
+  @doc "A card the topic's access routes to the manager (an access request the approval mode lets it decide, or a job inside Lili's topic grant)."
   def manager_routed?(ask), do: ask["access"]["route"] == "manager" or ask["route"] == "manager"
 
   defp approve_target(a, ctx) do
@@ -369,7 +369,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
   defp under(%{"id" => "spec review"}), do: "as the topic manager's call"
-  defp under(%{"id" => "topic grant"}), do: "inside Lili's topic access"
+  defp under(%{"id" => "topic grant"}), do: "under the topic's approval mode"
   defp under(d) when is_map(d), do: "under delegation #{wake_text(d["id"]) || "?"}"
   defp under(_), do: "under a delegation"
 
@@ -587,8 +587,8 @@ defmodule Polianka.Tools.Hub.Delegation do
     end
   end
 
-  # a session's access request or job that Lili's topic access covers is the manager's to answer
-  # (the topic grant is its allowance; Lili sees one muted line). {:error, nil}: not such a card.
+  # a session's access request or job the topic's approval mode leaves to the manager is the manager's to answer
+  # (Lili sees one muted line). {:error, nil}: not such a card.
   defp check_topic(%{"access" => %{"op" => "topic_move"}} = ask, opt, ctx) do
     with :ok <- MoveCards.check(ask, opt, ctx), do: chk("topic_move", "Lili's topic access", "access", ask["session"])
   end
@@ -626,22 +626,21 @@ defmodule Polianka.Tools.Hub.Delegation do
     acc = ask["access"] || %{}
     sid = acc["session"] || ask["session"]
     me = Lookup.get(ctx, "sessions", sid)
-    cwd = (me && me["cwd"]) || ctx[:cwd]
 
     cond do
       me == nil ->
         {:error, "that session is gone"}
 
-      AccessRequests.topic_covers?(ctx, me, acc["current"] || %{}, acc["add"] || %{}, cwd) ->
-        chk("request", "inside Lili's topic access", "access", sid)
+      AccessRequests.manager_answers?(ctx, acc["add"] || %{}) ->
+        chk("request", "the topic's approval mode lets the manager decide access", "access", sid)
 
       true ->
-        {:error, "not inside Lili's topic access any more: leave it on her list"}
+        {:error, "a broad write (/, *, ~) is Lili's to approve: leave it on her list"}
     end
   end
 
   defp check_topic_access(_ask, _opt, _ctx),
-    do: {:error, "on an access request inside Lili's topic access the manager may answer allow or deny"}
+    do: {:error, "on an access request the topic's approval mode leaves to the manager, the manager may answer allow or deny"}
 
   # runs an approved job, publish, upload or delete with the answer Lili's card would send (approver: manager)
   defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do

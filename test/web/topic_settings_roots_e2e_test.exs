@@ -131,8 +131,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     kid = sid(1)
 
-    # before: no roots, so the request is Lili's card
-    assert text(call(2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~ "is with Lili"
+    # before: no roots, so the request goes to the manager
+    assert text(call(2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~ "is with your manager"
 
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => @topic})
     refute html =~ ~s(class="small root-row">#{folder})
@@ -195,8 +195,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
                       }
                     }}
 
-    # outside the root it stays Lili's
-    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
+    # outside the root it goes to the manager too
+    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with your manager"
   end
 
   # Runtime session module (no sessions are started here)

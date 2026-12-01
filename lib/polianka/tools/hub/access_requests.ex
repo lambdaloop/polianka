@@ -118,18 +118,24 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   end
 
   defp attach_to_open(open) do
+    {who, answerer} =
+      if open["access"]["route"] == "manager",
+        do: {"is with your manager", "its"},
+        else: {"is with Lili", "her"}
+
     ok(
       [],
-      "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
+      "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and #{who}; wait for #{answerer} answer.",
       %{"ask" => open["id"], "duplicate" => true}
     )
   end
 
-  defp request_card(a, ctx, me, {name, cur, cwd}, {missing, full, open}, why) do
+  defp request_card(a, ctx, me, {name, cur, _cwd}, {missing, full, open}, why) do
     case auto_access(ctx, me, name, cur, missing, open, why) do
       nil ->
-        # inside Lili's topic access the manager answers it (no card to her); a still-open card stays hers
-        route = if open == nil and topic_covers?(ctx, me, cur, full, cwd), do: "manager"
+        # the topic's manager answers it (no card to her) unless the merged request is a broad write
+        merged = if open, do: merge_add(open["access"]["add"] || %{}, full), else: full
+        route = if manager_answers?(ctx, merged), do: "manager"
         {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route)
         {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
 
@@ -497,7 +503,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp request_text(id, route, meanwhile) do
     who =
       if route,
-        do: "is with your manager (it fits Lili's topic access; she sees one muted line)",
+        do: "is with your manager (Lili sees no card unless it is a broad write)",
         else: "is with Lili (only she decides)"
 
     if meanwhile,
@@ -607,13 +613,12 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     |> Enum.reduce(%{}, &merge_add(&2, &1))
   end
 
-  # the request fits what Lili's topic grants allow (the union of its open topic access grants, judged
-  # like the session's own record) and asks for no broad write; then the manager may answer it
+  # a session's access request goes to the topic's manager when its approval mode lets the manager decide
+  # access and it asks for no broad write (/, *, ~): a broad write or a topic-wide grant stays Lili's
   @doc false
-  def topic_covers?(ctx, me, cur, full, cwd) do
-    topic = topic_access_now(ctx)
-    rec = Judge.running(me, merge_access(cur, topic))
-    topic != %{} and not broad_write?(full) and Judge.covered?(Judge.missing(rec, full, cwd, cur))
+  def manager_answers?(ctx, full) do
+    not broad_write?(full) and
+      Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), "access")
   end
 
   defp current_access(me) do
