@@ -71,9 +71,10 @@ defmodule Polianka.Tools.Worktree.Trees do
      %{"known_repos_ms" => ms_of(known_us), "repos" => Enum.map(scanned, &elem(&1, 1))}}
   end
 
-  # Each repo's snapshot with its source and the time spent getting it (ms). "stored": in memory (a stale one refreshes
-  # in the background). Sync mode: "read" when none was stored, read in the caller. List mode: "read" when the read
-  # finished within the budget, "pending" when it did not (shown with no trees), "failed" when git failed (nothing stored).
+  # Each repo's snapshot with its source and the time spent getting it (ms). "stored": in memory (a stale one
+  # refreshes in the background). Sync mode: "read" when none was stored, read in the caller. List mode: "read"
+  # when the read finished within the budget, "pending" when it did not (shown with no trees), "failed" when git
+  # failed (nothing stored).
   defp snapshots(repos, :sync, _started) do
     for repo <- repos do
       source = if Snapshot.get(repo), do: "stored", else: "read"

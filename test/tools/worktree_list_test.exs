@@ -5,6 +5,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
+  alias Polianka.Tools.Worktree.{Changes, Trees}
   alias Polianka.Worktrees.Git, as: WtGit
   alias Polianka.Worktrees.Snapshot
 
@@ -50,7 +51,7 @@ defmodule Polianka.Tools.WorktreeListTest do
   test "list_timed returns the same rows as list, with a timing for each phase", %{ctx: ctx} do
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "tm1"})
 
-    {rows, timing} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    {rows, timing} = Changes.list_timed(ctx)
     assert Enum.map(rows, & &1["name"]) == ["tm1"]
     assert Enum.map(Worktree.list(ctx), & &1["name"]) == ["tm1"]
 
@@ -65,17 +66,17 @@ defmodule Polianka.Tools.WorktreeListTest do
   test "list serves a stored snapshot from memory, with no git read in the caller", %{ctx: ctx} do
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "st1"})
 
-    {rows, timing} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    {rows, timing} = Changes.list_timed(ctx)
     assert [%{"source" => "stored"}] = timing["repos"]
     assert Enum.map(rows, & &1["name"]) == ["st1"]
   end
 
   test "a repo with no stored snapshot is read in the background, and the list answers within its budget", %{ctx: ctx} do
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "bg1"})
-    [repo] = Polianka.Tools.Worktree.Trees.known_repos(ctx)
+    [repo] = Trees.known_repos(ctx)
     Snapshot.drop(repo)
 
-    {elapsed_us, {rows, timing}} = :timer.tc(fn -> Polianka.Tools.Worktree.Changes.list_timed(ctx) end)
+    {elapsed_us, {rows, timing}} = :timer.tc(fn -> Changes.list_timed(ctx) end)
     assert [%{"source" => source}] = timing["repos"]
     assert source in ["read", "pending"], inspect(timing)
     assert elapsed_us < 9_000_000, "list took #{div(elapsed_us, 1000)} ms"
@@ -83,7 +84,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
     # the background read stores its snapshot, so the next list is served from memory
     Polianka.TestWait.until(fn -> Snapshot.get(repo) != nil end, 60_000)
-    {rows2, timing2} = Polianka.Tools.Worktree.Changes.list_timed(ctx)
+    {rows2, timing2} = Changes.list_timed(ctx)
     assert [%{"source" => "stored"}] = timing2["repos"]
     assert Enum.map(rows2, & &1["name"]) == ["bg1"]
   end
