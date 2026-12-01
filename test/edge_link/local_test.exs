@@ -144,6 +144,24 @@ defmodule Polianka.EdgeLinkLocalTest do
     assert_receive {:run, "n1", 2}, 2_000
   end
 
+  test "a topic command runs while another topic's command hangs, its own topic waits", %{name: name} do
+    me = self()
+
+    start_local(name, fn c ->
+      send(me, {:run, c["op"], c["topic"]})
+      if c["hang"], do: Process.sleep(1_500)
+      :ok
+    end)
+
+    until(fn -> match?({:ok, _}, cmd(name, "t1", %{"op" => "close_topic", "topic" => "a", "hang" => true})) end)
+    {:ok, _} = cmd(name, "t2", %{"op" => "topic_attach", "topic" => "a"})
+    {:ok, _} = cmd(name, "t3", %{"op" => "close_topic", "topic" => "b"})
+    assert_receive {:run, "close_topic", "a"}, 2_000
+    assert_receive {:run, "close_topic", "b"}, 500
+    refute_receive {:run, "topic_attach", "a"}, 300
+    assert_receive {:run, "topic_attach", "a"}, 3_000
+  end
+
   test "owner, edges and blob lookups come from the node's own store", %{name: name, store: store} do
     start_local(name, nil)
     until(fn -> match?({:ok, _}, cmd(name, "o1")) end)

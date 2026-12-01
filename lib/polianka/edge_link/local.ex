@@ -18,7 +18,7 @@ defmodule Polianka.EdgeLink.Local do
   use GenServer
   require Logger
   alias Polianka.{Blobs, EventStore, Topic}
-  alias Polianka.EdgeLink.{CmdLog, Core}
+  alias Polianka.EdgeLink.{CmdLog, CmdSched, Core}
 
   @vsn 2
   @max_cmds 16
@@ -221,12 +221,12 @@ defmodule Polianka.EdgeLink.Local do
     end
   end
 
-  # same rules as the link client: per node in arrival order, different nodes side by side, a command
-  # without a node waits for everything before it and holds back those after it
+  # same rules as the link client (`EdgeLink.CmdSched`): per node in arrival order, other nodes and other
+  # topics side by side, a command with neither waits for everything before it and holds back those after it
   defp run(st) do
     running = for {_, {_, k}} <- st.run, do: k
 
-    case next(st.q, running, [], MapSet.new(), false) do
+    case CmdSched.next(st.q, running, @max_cmds) do
       nil ->
         st
 
@@ -238,21 +238,6 @@ defmodule Polianka.EdgeLink.Local do
         watchdog(parent, id, pid)
         run(%{st | q: rest, run: Map.put(st.run, id, {pid, key})})
     end
-  end
-
-  defp next([], _running, _skipped, _keys, _global), do: nil
-  defp next(_q, running, _skipped, _keys, _global) when length(running) >= @max_cmds, do: nil
-
-  defp next([{_id, cmd} = item | rest], running, skipped, keys, global) do
-    key = key(cmd)
-
-    blocked =
-      global or key in running or (key == :global and (running != [] or skipped != [])) or MapSet.member?(keys, key) or
-        :global in running
-
-    if blocked,
-      do: next(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global),
-      else: {item, key, Enum.reverse(skipped) ++ rest}
   end
 
   # a handler that hangs would hold its node (and with 16 of them every command) forever: after
@@ -270,9 +255,6 @@ defmodule Polianka.EdgeLink.Local do
       end
     end)
   end
-
-  defp key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global
-  defp key(_), do: :global
 
   defp nohandler(c), do: Logger.info("edge command (no handler): #{inspect(c)}")
 
