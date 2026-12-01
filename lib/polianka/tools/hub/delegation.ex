@@ -5,6 +5,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   """
 
   alias Polianka.Projection.Db
+  alias Polianka.Broker.ManagerBounds
   alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -605,7 +606,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       opt in ~w(deny cancel reject) ->
         chk(
-          if(cls == "jobs", do: "jobs", else: "request"),
+          if(cls in ["jobs" | ManagerBounds.classes()], do: cls, else: "request"),
           "declining is always within bounds",
           cls,
           ask["session"] || ask["node"]
@@ -613,6 +614,9 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       cls == "jobs" ->
         check_topic_job(ask, opt, ctx)
+
+      cls in ManagerBounds.classes() ->
+        check_topic_broker(ask, cls, opt, ctx)
 
       (ask["access"] || %{})["op"] == "request" ->
         check_topic_access(ask, opt, ctx)
@@ -643,6 +647,25 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp check_topic_access(_ask, _opt, _ctx),
     do: {:error, "on an access request inside Lili's topic access the manager may answer allow or deny"}
 
+  # a publish, upload or delete routed to the manager: once, and only inside the code bounds (no card to Lili)
+  defp check_topic_broker(ask, cls, "once", ctx) do
+    r = %{
+      "class" => cls,
+      "argv" => ask["argv"] || [],
+      "cwd" => ask["cwd"],
+      "paths" => ask["paths"] || [],
+      "topic" => ctx.topic
+    }
+
+    case ManagerBounds.check(r) do
+      :ok -> chk(cls, "inside the code bounds (runs once)", cls, ask["session"] || ask["node"])
+      {:error, why} -> {:error, "#{why}"}
+    end
+  end
+
+  defp check_topic_broker(_ask, cls, _opt, _ctx),
+    do: {:error, "a #{cls} inside the code bounds runs once: the manager may answer once or deny"}
+
   defp check_topic_job(ask, "once", ctx) do
     r = %{
       "class" => "jobs",
@@ -660,8 +683,8 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp check_topic_job(_ask, _opt, _ctx),
     do: {:error, "a job inside Lili's topic access runs once: the manager may answer once or deny"}
 
-  # the broker runs an approved job: the same answer Lili's own card would send, approver = manager
-  defp job_answer(ctx, %{class: "jobs"}, id, option, asker) do
+  # the broker runs an approved job, publish, upload or delete: the same answer Lili's own card would send, approver = manager
+  defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do
     c = %{"op" => "broker_answer", "ask" => id, "option" => option, "approver" => "manager", "session" => asker}
 
     case edge_cmd(ctx, asker, "bro:" <> id, c) do

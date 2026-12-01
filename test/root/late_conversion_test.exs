@@ -21,6 +21,20 @@ defmodule Polianka.Root.LateConversionTest do
         o
       )
 
+  test "a card routed to the topic manager is never answered by the ten-minute timeout" do
+    p =
+      L.plan(
+        [
+          ask(%{"id" => "M1", "route" => "manager", "irreversible_class" => "publish", "auto_assume" => nil}),
+          ask(%{"id" => "M2", "route" => "manager"})
+        ],
+        now: @now
+      )
+
+    assert p.events == []
+    assert p.delivers == []
+  end
+
   test "timeout away converts old reversible asks with a recommendation" do
     p =
       L.plan(
