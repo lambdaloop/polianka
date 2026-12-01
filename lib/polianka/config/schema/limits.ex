@@ -42,7 +42,11 @@ defmodule Polianka.Config.Schema.Limits do
      "the periodic prune deletes the trees its plan lists, in place (off: dry run only, nothing is deleted; branches are kept)"},
     {:worktree_prune_idle_days, :int, 2, :limits, [:global, :user],
      "a merged, clean worktree is pruned only after its last commit and its owner session's last activity are this many days old"},
-    {:worktree_prune_every_hours, :int, 24, :limits, [:global, :user], "hours between periodic prune runs"}
+    {:worktree_prune_every_hours, :int, 24, :limits, [:global, :user], "hours between periodic prune runs"},
+    {:land_wake_retry_ms, :int, 30_000, :limits, [:global, :user],
+     "how long a finished land waits between wake retries while its session is busy or restarting"},
+    {:land_wake_tries, :int, 60, :limits, [:global, :user],
+     "wake attempts for a finished land; a result that still fails stays undelivered until the session's next hub_worktree call"}
   ]
 
   @doc "The `%Key{}` declarations of this module."

@@ -11,22 +11,37 @@ defmodule Polianka.Tools.Worktree.Util do
   @doc false
   def fail(code, msg), do: raise(Fail, code: code, message: msg)
 
+  # runs `cmd` in `dir`; with `log` (a path) the full output is kept there whatever the result (a gate log)
   @doc false
-  def run_check(cmd, dir, timeout \\ 120_000) do
-    case MuonTrap.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true, timeout: timeout) do
-      {_, 0} -> :ok
-      {out, :timeout} -> {:error, " (timed out)", out}
-      {out, code} -> {:error, " (exit #{code})", out}
-    end
+  def run_check(cmd, dir, timeout \\ 120_000, log \\ nil) do
+    {out, status} = MuonTrap.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true, timeout: timeout)
+    outcome(log, out, status)
   end
 
   @doc false
-  def run_argv([cmd | args], dir, timeout) do
-    case MuonTrap.cmd(cmd, args, cd: dir, stderr_to_stdout: true, timeout: timeout) do
-      {_, 0} -> :ok
-      {out, :timeout} -> {:error, " (timed out)", out}
-      {out, code} -> {:error, " (exit #{code})", out}
+  def run_argv([cmd | args], dir, timeout, log \\ nil) do
+    {out, status} = MuonTrap.cmd(cmd, args, cd: dir, stderr_to_stdout: true, timeout: timeout)
+    outcome(log, out, status)
+  end
+
+  # keeps the full output in `log` (when given) whatever the result, then maps the exit status
+  defp outcome(log, out, status) do
+    keep(log, out)
+
+    case status do
+      0 -> :ok
+      :timeout -> {:error, " (timed out)", out}
+      code -> {:error, " (exit #{code})", out}
     end
+  end
+
+  # a failed write leaves no log file; it never changes the land's result
+  defp keep(nil, _out), do: :ok
+
+  defp keep(log, out) do
+    _ = File.mkdir_p(Path.dirname(log))
+    _ = Polianka.Persist.Raw.write(:log, log, out)
+    :ok
   end
 
   @doc false

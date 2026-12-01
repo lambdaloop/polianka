@@ -21,7 +21,8 @@ defmodule Polianka.Persist.KindsTest do
     growth_history: {~s([{"t":1,"bytes":2}]), [%{"t" => 1, "bytes" => 2}]},
     drill_result: {~s({"ok":true,"at":"2026-01-01"}), %{"ok" => true, "at" => "2026-01-01"}},
     task_build: {~s({"state":"built"}), %{"state" => "built"}},
-    run_file: {"12345 678\n", "12345 678\n"}
+    run_file: {"12345 678\n", "12345 678\n"},
+    land_job: {~s({"id":"l_1","state":"landed"}), %{"id" => "l_1", "state" => "landed"}}
   }
 
   @db_kinds [

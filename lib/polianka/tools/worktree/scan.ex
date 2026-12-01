@@ -33,8 +33,16 @@ defmodule Polianka.Tools.Worktree.Scan do
   # was stored, so it is read here, in the caller.
   defp snapshots(repos, :sync, _started) do
     for repo <- repos do
-      source = if Snapshot.get(repo), do: "stored", else: "read"
+      stored = Snapshot.get(repo) != nil
       {us, snap} = :timer.tc(fn -> Trees.snapshot(repo) end)
+
+      source =
+        cond do
+          Map.get(snap, :unavailable) -> "unavailable"
+          stored -> "stored"
+          true -> "read"
+        end
+
       {repo, source, snap, ms_of(us)}
     end
   end

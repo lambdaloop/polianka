@@ -58,6 +58,8 @@ defmodule Polianka.Persist do
       %Kind{name: :drill_result, store: :file},
       # a task's build state in its folder (`.polianka/build.json`)
       %Kind{name: :task_build, store: :file, decode: &__MODULE__.decode_json/1, default: nil},
+      # a land's record (tools/worktree/land_jobs.ex): one JSON file per land, rewritten atomically at each step
+      %Kind{name: :land_job, store: :file, default: nil},
       # jcode daemon run-dir files (lease, bin id, pid and start time, sandbox.json, relaunch note) and the
       # event store's `.lease`: small text a restart and other programs read, bytes kept as written
       %Kind{name: :run_file, store: :file, decode: &__MODULE__.decode_binary/1, default: nil}
