@@ -15,7 +15,7 @@ no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
 | 4 One readable record | `hub_access` returns the enforced record (writable, read-only overlays, masked, network, routes). The prompt line is rendered from the same record. `hub_access_request` judges against it: covered, granted, card raised, or "use this route" with the exact call. Paths are canonical (symlink spellings) and relative entries resolve against the session cwd. | `Access.view/1`, `Access.line/1`, `Access.routes/1`, `Access.Judge`, `Access.canon/2`, `Sandbox.bind_of/4` |
 | 5 Secrets masked, jobs a route | Credentials stay masked. Cluster jobs go through the broker. A jobs grant is `host: program ...` (`login2: bsub bjobs bkill bpeek`) or `*` and runs at once with no card. `hub_watch` job checks run hub-side. The broker mounts the real /dev, so GPUs work. | `Broker.jobs_match?/3`, `Glue.jobs_grants/3`, `Watches.Core`, `Watches.Watch`, `Access.job_patterns/1` |
 | 6 Launch self-test | At launch the hub probes each writable path, /dev/shm, /proc/self, tmp and a git commit in the worktree. A failure is a hub bug reported to the manager, never to the session as "ask for access". | `Polianka.Sandbox.SelfTest`, `Jcode.Daemon.launch/1` |
-| 7 Manager asks for topic access up front | `hub_request_topic_access {add, why}` (manager only; paths, network, jobs, commit, job hosts) raises ONE card. Lili's Allow records one revocable `access` grant on the topic: the manager's allowance, not a session grant. Nothing launches or runs with it by itself: a session's access request inside it routes to the manager (`hub_access_request`, `hub_approve` allow), a job inside it routes to the manager (`hub_approve` once). Anything outside it, and publish, upload and data_delete, stays one card to Lili. | `Tools` `hub_request_topic_access`, `Tools.check_topic/3`, `Edge.Runtime.topic_grant_answered/5`, `Polianka.TopicAccess`, `Glue.topic_access_grants/2` |
+| 7 Manager asks for topic access up front | `hub_request_topic_access {add, why}` (manager only; paths, network, jobs, commit, job hosts) raises ONE card. Lili's Allow records one revocable `access` grant on the topic: the manager's allowance, not a session grant. Nothing launches or runs with it by itself: a session's access request routes to the manager (`hub_access_request`, `hub_approve` allow) when the topic's approval mode lets the manager decide access (`manager_all` and `manager_routine` do, `human_all` does not), and a job inside the topic's job grants routes to the manager (`hub_approve` once). A broad write (`/`, `*`, `~`) and publish, upload and data_delete stay one card to Lili. | `Tools` `hub_request_topic_access`, `Tools.check_topic/3`, `Edge.Runtime.topic_grant_answered/5`, `Polianka.TopicAccess`, `Glue.topic_access_grants/2` |
 
 ## Sandbox facts behind the GPU and multiprocessing fix
 
@@ -27,9 +27,12 @@ no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
 
 ## What still reaches Lili
 
-New topic bounds (one card at the first Start), grants outside the bounds (one card, kept for the topic),
-deleting or overwriting data the session did not create, publish / push / upload / deploys, and
-outside-sandbox commands with no matching grant. An unanswered cluster-jobs card goes ahead after 10 minutes.
+New topic bounds (one card at the first Start), topic-wide grant cards and project-root proposals (one card each,
+the manager cannot approve its own topic-wide grant), broad writes (`/`, `*`, `~`) from any session, deleting or
+overwriting data the session did not create, publish / push / upload / deploys, and outside-sandbox commands with no
+matching grant. Session access requests (other than broad writes) and build spec cards go to the topic manager, which
+answers with `hub_approve`; they reach Lili only as a muted line in her inbox. An unanswered cluster-jobs card goes
+ahead after 10 minutes.
 
 ## Migration
 

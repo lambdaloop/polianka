@@ -3,10 +3,12 @@ defmodule Polianka.ApprovalMode do
   Who decides a topic's gated requests (`settings.approval_mode`). The mode never widens a bound: it only
   says who answers inside the bounds.
 
-    * `manager_all` (default): the topic manager decides jobs, publish, upload and data_delete inside the code
-      bounds (`Polianka.Broker.ManagerBounds`); one `approval.delegated` row per decision, no card to Lili.
-    * `manager_routine_lili_irreversible`: the manager decides jobs; publish, upload and data_delete stay Lili's card.
-    * `human_all`: every gated request is Lili's card.
+    * `manager_all` (default): the topic manager decides jobs, publish, upload, data_delete and session access
+      requests inside the code bounds (`Polianka.Broker.ManagerBounds`; a broad write stays Lili's); one
+      `approval.delegated` row per decision, no card to Lili.
+    * `manager_routine_lili_irreversible`: the manager decides jobs and session access requests; publish, upload
+      and data_delete stay Lili's card.
+    * `human_all`: every gated request, access included, is Lili's card.
 
   Like `Polianka.ProjectRoots`, the edge reads a small JSON projection (`approval_modes.json`) written from the
   `topic.settings_changed` event. A topic with no row uses the `approval_mode_default` config key. A row that is
@@ -14,8 +16,8 @@ defmodule Polianka.ApprovalMode do
   """
 
   @modes ~w(manager_all manager_routine_lili_irreversible human_all)
-  @manager_all ~w(jobs publish upload data_delete)
-  @manager_routine ~w(jobs)
+  @manager_all ~w(jobs publish upload data_delete access)
+  @manager_routine ~w(jobs access)
 
   @doc "The known modes."
   def modes, do: @modes

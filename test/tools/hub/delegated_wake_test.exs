@@ -165,17 +165,17 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
       ask(id, "access")
       |> Map.put("access", %{"op" => "request", "route" => "manager", "session" => @kid, "add" => add, "current" => %{}})
 
-  test "a routed request inside Lili's topic grant wakes the manager with no delegation; one outside wakes nobody" do
+  test "a routed request wakes the manager with no delegation; a broad write wakes nobody" do
     p = Db.replace(proj(nil), "grants", @grant)
     assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
-    assert line =~ "inside Lili's topic access"
+    assert line =~ "under the topic's approval mode"
     assert line =~ ~s(hub_approve{ask: "a_r1", option: "allow"})
 
     assert_receive {:pushed,
                     %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
 
     assert m =~ "a_r1"
-    assert nil == Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
+    assert nil == Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"write" => ["/"]}), @now)
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 

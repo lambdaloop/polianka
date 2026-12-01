@@ -1,0 +1,74 @@
+defmodule Polianka.Projection.ManagerRouteTest do
+  # a kid's build spec card and its access card reach the topic's manager: Lili's inbox gets a muted fyi line,
+  # not a card she must answer. A spec stays Lili's when the topic turns specs_to_manager off or she reopened it.
+  use ExUnit.Case, async: true
+  alias Polianka.Projection
+  alias Polianka.Projection.Db
+
+  defp ev(type, payload) do
+    %{
+      "id" => "e_" <> Integer.to_string(System.unique_integer([:positive])),
+      "topic" => "t_1",
+      "seq" => nil,
+      "node" => "s_kid",
+      "gen" => 1,
+      "ts" => "2026-12-01T00:00:00.000Z",
+      "received_at" => "2026-12-01T00:00:00.000Z",
+      "type" => type,
+      "class" => nil,
+      "takeaway" => nil,
+      "origin" => "ext",
+      "v" => 1,
+      "payload" => payload
+    }
+  end
+
+  defp topic(settings), do: Db.replace(Projection.new(), "topics", %{"id" => "t_1", "settings" => settings})
+
+  defp ask(st, payload), do: Projection.apply(st, ev("ask.created", payload))
+
+  defp spec(id, extra \\ %{}) do
+    Map.merge(
+      %{
+        "id" => id,
+        "node" => "s_kid",
+        "status" => "open",
+        "takeaway" => "Approve build spec: Jobs sheet",
+        "irreversible_class" => "build_spec",
+        "blocking" => true,
+        "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "reject", "label" => "Reject"}]
+      },
+      extra
+    )
+  end
+
+  defp floor(st, source_id) do
+    [row] = st |> Projection.rows("inbox_items") |> Enum.filter(&(&1["source_id"] == source_id))
+    row["floor_priority"]
+  end
+
+  test "a kid's build spec goes to the topic's manager: Lili gets a muted fyi line" do
+    st = topic(%{}) |> ask(spec("a_spec1"))
+    assert floor(st, "a_spec1") == "fyi"
+  end
+
+  test "a build spec stays Lili's when the topic turns specs_to_manager off, or she reopened it" do
+    assert floor(topic(%{"specs_to_manager" => false}) |> ask(spec("a_spec2")), "a_spec2") == "soon"
+    assert floor(topic(%{}) |> ask(spec("a_spec3", %{"reopened" => true})), "a_spec3") == "soon"
+  end
+
+  test "a kid's access card routed to the manager is a muted fyi line; an unrouted one stays on Lili's list" do
+    routed =
+      spec("a_acc1", %{
+        "irreversible_class" => "access",
+        "blocking" => false,
+        "takeaway" => "kid asks for write access",
+        "access" => %{"route" => "manager", "session_name" => "kid"}
+      })
+
+    assert floor(topic(%{}) |> ask(routed), "a_acc1") == "fyi"
+
+    lili = Map.put(routed, "id", "a_acc2") |> Map.put("access", %{"session_name" => "kid"})
+    refute floor(topic(%{}) |> ask(lili), "a_acc2") == "fyi"
+  end
+end

@@ -89,12 +89,12 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert text(r) =~ "Already allowed, nothing to request: " and not (text(r) =~ "request: .")
   end
 
-  test "outside the root, network and data areas stay Lili's card", %{h: h} do
+  test "outside the root, network and data areas go to the manager, not Lili's card", %{h: h} do
     kid = spawn_kid(h, 1)
-    assert text(call(h, 2, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
+    assert text(call(h, 2, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with your manager"
 
     assert text(call(h, 3, "hub_access_request", %{"write" => ["src/**"], "network" => "on", "why" => "w"}, kid)) =~
-             "is with Lili"
+             "is with your manager"
 
     refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask"}}}, 50
   end

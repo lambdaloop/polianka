@@ -91,10 +91,22 @@ defmodule Polianka.Projection.Core2 do
     end
   end
 
+  # a build spec goes to the topic's manager (no card to Lili) unless the topic's settings turn specs_to_manager
+  # off or Lili reopened it (undo); same rule as Polianka.Tools.Hub.SpecDelegation.specs_to_manager?/1
+  defp spec_route(st, ev, a) do
+    settings = (Db.get(st, "topics", ev["topic"]) || %{})["settings"]
+    spec? = a["irreversible_class"] == "build_spec" and not truthy?(a["reopened"])
+
+    if spec? and not (is_map(settings) and settings["specs_to_manager"] == false),
+      do: "manager",
+      else: a["route"]
+  end
+
   defp ask_item(st, ev, a, node) do
     if por(a["status"], "open") == "open" do
       cls = a["irreversible_class"]
-      {tier, prot, rule, reason} = Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node}))
+      route = spec_route(st, ev, a)
+      {tier, prot, rule, reason} = Inbox.floor_for_ask(st, Map.merge(a, %{"irreversible_class" => cls, "node" => node, "route" => route}))
 
       {st, _} =
         Inbox.create_item(st, ev,
