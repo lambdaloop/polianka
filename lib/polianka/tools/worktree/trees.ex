@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   alias Polianka.Persist.Raw
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
+  alias Polianka.Worktrees.Migrate
   alias Polianka.Worktrees.Snapshot
 
   # ------------------------------------------------------------------ paths and registry
@@ -149,7 +150,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   # The repo's snapshot (trees, owner files, merged branches), read from memory. A repo never read is read now, one
   # read at a time per repo; a stale one is served at once while a background read refreshes it, so a hub op does
   # not wait on git.
-  @empty %{trees: [], owners: %{}, merged: MapSet.new(), at: nil}
+  @empty %{trees: [], owners: %{}, merged: MapSet.new(), legacy: %{}, at: nil}
 
   @doc false
   def snapshot(repo) do
@@ -188,10 +189,13 @@ defmodule Polianka.Tools.Worktree.Trees do
 
     case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
       {:ok, o} ->
+        trees = Git.parse_worktrees(o)
+
         snap = %{
-          trees: Git.parse_worktrees(o),
+          trees: trees,
           owners: owner_files(repo),
           merged: merged_tips(repo),
+          legacy: legacy_presence(trees),
           at: started
         }
 
@@ -200,6 +204,11 @@ defmodule Polianka.Tools.Worktree.Trees do
       _ ->
         :error
     end
+  end
+
+  # first-layout trees are listed read-only; their presence is read in this background read, not per list call
+  defp legacy_presence(trees) do
+    for t <- trees, Migrate.legacy?(t), into: %{}, do: {t.path, File.exists?(t.path)}
   end
 
   @doc false
