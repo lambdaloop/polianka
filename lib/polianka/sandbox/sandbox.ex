@@ -720,7 +720,9 @@ defmodule Polianka.Sandbox do
       bin ->
         all = eff.writes ++ eff.always
         data = for w <- all, w.kind == :data_write, do: w.path
-        rw = Enum.uniq(for(w <- all, w.kind != :data_write, do: w.path) ++ [tmp])
+        # the private tmp is granted by its path inside the sandbox (`tmp`): when it is mounted
+        # at /tmp its host path may not exist in there (a host tmp under /tmp is hidden)
+        rw = Enum.uniq(for(w <- all, w.kind not in [:data_write, :tmp], do: w.path) ++ [tmp])
         noexec = if eff.jobs, do: [], else: inp[:jobs_bin_dirs] || []
 
         [bin] ++
