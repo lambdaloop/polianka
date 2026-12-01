@@ -168,6 +168,41 @@ defmodule Polianka.Tools.WorktreeLandJobsTest do
     assert Agent.get(attempts, & &1) >= 2
   end
 
+  test "a land whose wake still fails after its fast tries is delivered when the session comes back", %{
+    root: root,
+    repo: repo,
+    ctx: ctx
+  } do
+    # 2 fast tries, then the slow wake (10 x retry) keeps going: the session is back on the 4th wake
+    Polianka.Config.put_test(:land_wake_tries, 2)
+    Polianka.Config.put_test(:land_wake_retry_ms, 20)
+    tree_commit(ctx, repo, "w2", "w2.txt", "w\n")
+
+    {:ok, attempts} = Agent.start_link(fn -> 0 end)
+    me = self()
+
+    wake = fn h, r ->
+      n = Agent.get_and_update(attempts, &{&1, &1 + 1})
+
+      if n < 3 do
+        {:error, "restarting"}
+      else
+        send(me, {:wake, h, r})
+        :ok
+      end
+    end
+
+    bctx =
+      Ctx.build("s1", "t1", repo, "manager", wt_root: root, budget_ms: 0, emit: fn _, _, _, _ -> :ok end, wake: wake)
+
+    assert {:ok, %{"text" => pending}} = wt(bctx, %{"op" => "land", "name" => "w2", "tests" => "t", "check" => "true"})
+    assert pending =~ "still running"
+    assert_receive {:wake, _handle, _r}, 60_000
+
+    TestWait.until(fn -> match?(%{"delivered" => true}, land_rec("w2")) end)
+    assert Agent.get(attempts, & &1) >= 4
+  end
+
   test "a repo whose trees cannot be read is unavailable, not an empty registry", %{root: root, repo: repo} do
     assert Map.get(Trees.snapshot(Path.join(root, "missing-repo")), :unavailable) == true
     assert Trees.snapshot(Path.join(root, "missing-repo")).trees == []
