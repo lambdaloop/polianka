@@ -336,7 +336,9 @@ defmodule Polianka.BrokerTest do
 
     Broker.approve(b, id, "lili", "topic24")
 
-    assert_receive {:grant, "s", %{class: "publish", pattern: "git@example.org:x/y.git", ttl_ms: 86_400_000}}
+    # grants have no expiry (until revoked)
+    assert_receive {:grant, "s", %{class: "publish", pattern: "git@example.org:x/y.git"} = gr}
+    refute Map.has_key?(gr, :ttl_ms)
 
     assert_receive {:delivered, "s", %{id: ^id}}, 5000
     assert {:run, _} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: repo, class: "publish"})
@@ -347,6 +349,8 @@ defmodule Polianka.BrokerTest do
     File.mkdir_p!(Path.join(d, "a"))
     File.mkdir_p!(Path.join(d, "b"))
     for f <- ["a/1", "b/2", "a/3"], do: File.write!(Path.join(d, f), "x")
+    # the broker resolves symlinks, and tmp/ may be a link to local disk
+    d = Polianka.TestPaths.real(d)
     w = work(ctx)
 
     {:ask, %{"id" => id}} =
@@ -381,8 +385,9 @@ defmodule Polianka.BrokerTest do
       Broker.request(b, "s", %{argv: ["sbatch", "a"], cwd: w, class: "jobs"})
 
     Broker.approve(b, id, "lili", "topic24")
-    assert_receive {:grant, "s", %{class: "jobs", pattern: "*"}}
-    assert {:run, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
+    assert_receive {:grant, "s", %{class: "jobs", pattern: "local: sbatch"}}
+    assert {:run, _} = Broker.request(b, "s", %{argv: ["sbatch", "b"], cwd: w, class: "jobs"})
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
   end
 
   @tag :bwrap
