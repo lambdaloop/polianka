@@ -5,6 +5,12 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
 
   @script Path.expand("../../scripts/test_partitioned.sh", __DIR__)
   @heavy_lines [4, 6, 8, 11, 14]
+  # the fake mix's first lines: drop the task name ("test"), append the rest of the arguments to mix-calls.txt
+  @record_args """
+  #!/bin/sh
+  shift
+  echo "$@" >> "$PWD/mix-calls.txt"
+  """
 
   setup do
     repo = Path.join(System.tmp_dir!(), "test_partitioned_#{System.unique_integer([:positive])}")
@@ -33,7 +39,7 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
 
     File.write!(Path.join(repo, "test/light_test.exs"), "defmodule LightTest do\n  use ExUnit.Case\nend\n")
     # the fake mix records the arguments of each mix test, one line per BEAM
-    File.write!(Path.join(bin, "mix"), "#!/bin/sh\nshift\necho \"$@\" >> \"$PWD/mix-calls.txt\"\n")
+    fake_mix!(bin, "")
     File.chmod!(Path.join(bin, "mix"), 0o755)
     on_exit(fn -> File.rm_rf!(repo) end)
     {:ok, repo: repo, bin: bin}
@@ -112,7 +118,7 @@ defmodule Polianka.Worktrees.TestPartitionedScriptTest do
 
   # a fake mix that records its arguments like the default one, then runs body
   defp fake_mix!(bin, body) do
-    File.write!(Path.join(bin, "mix"), "#!/bin/sh\nshift\necho \"$@\" >> \"$PWD/mix-calls.txt\"\n" <> body)
+    File.write!(Path.join(bin, "mix"), @record_args <> body)
   end
 
   # every batch runs mix test --no-compile (the tree is compiled once before the batches); the rest of each call
