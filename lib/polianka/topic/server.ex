@@ -146,6 +146,7 @@ defmodule Polianka.Topic.Server do
     do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, _from, st), do: Write.append(st, events)
+  def handle_call({:import, events}, _from, st), do: Write.import(st, events)
 
   # shim for one release: a caller still running the code from before `projection_state` was served from the tables
   # sends `:projection` here. Answer as the new path does (a handle on the ready tables).

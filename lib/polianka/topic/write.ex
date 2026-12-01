@@ -7,7 +7,7 @@ defmodule Polianka.Topic.Write do
 
   require Logger
 
-  alias Polianka.Topic.{Append, Effects, Restore}
+  alias Polianka.Topic.{Append, Effects, Restore, Tables, TableSync}
 
   def now_iso, do: DateTime.utc_now() |> DateTime.to_iso8601()
 
@@ -120,6 +120,83 @@ defmodule Polianka.Topic.Write do
       {:ok, seqs, st} -> {:reply, {:ok, seqs}, st}
       {:error, e, st} -> {:reply, {:error, e}, st}
     end
+  end
+
+  @doc """
+  `{:import, events}` call (`Polianka.Topic.Merge`): copied history appended in one batch. Folded as a restore replay
+  folds (`finalize?: false`, one rollup pass for the batch, pages reload once) and without the effects of a live
+  append: copied cards must not wake a manager, copied start-card answers must not launch sessions again.
+  Events another writer committed in between are folded with the batch and get their live effects.
+  """
+  def import(st, events) do
+    evs = Enum.map(events, &build(st, &1, "hub"))
+
+    case Restore.safe(Append.commit(st, evs, [])) do
+      {:ok, seqs} when is_list(seqs) ->
+        {:reply, {:ok, seqs}, import_fold(st, evs, seqs)}
+
+      other ->
+        {:reply, {:error, other}, st}
+    end
+  end
+
+  defp import_fold(st, evs, seqs) do
+    ints = Enum.filter(seqs, &is_integer/1)
+
+    # a foreign event landed before ours: read the whole range (as `do_append` does), else ours are the range
+    fresh =
+      case ints do
+        [first | _] when first > st.seq + 1 -> read_through(st, st.seq, Enum.max(ints), [])
+        _ -> Append.fresh(st, evs, seqs)
+      end
+
+    ids = MapSet.new(evs, & &1["id"])
+    from = st.seq
+    st = Enum.reduce(fresh, st, &Restore.fold(&1, &2, false))
+
+    st =
+      if st.seq > from,
+        do: %{st | proj: TableSync.finish_replay(st.proj, st.topic, st.seq)},
+        else: st
+
+    st = Restore.maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+    Tables.ready(st.topic, st.seq)
+    TableSync.announce_all(st.topic, st.seq)
+    Effects.broadcast_folds(st, fresh)
+
+    case Enum.reject(fresh, &MapSet.member?(ids, &1["id"])) do
+      [] ->
+        st
+
+      foreign ->
+        Effects.broadcast(st, foreign)
+        Effects.wake_delegated(st, foreign)
+        Effects.dev_touch(st, foreign)
+        followups(st, foreign)
+    end
+  end
+
+  defp read_through(st, after_seq, last, acc) do
+    case Restore.safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 250) end) do
+      {:ok, l} when is_list(l) ->
+        read_page(st, l, last, acc)
+
+      l when is_list(l) ->
+        read_page(st, l, last, acc)
+
+      # the seq stays where the read stopped: the next append's catch-up reads the rest
+      e ->
+        Logger.warning("topic #{st.topic}: import read failed #{inspect(e, limit: 5)}")
+        acc
+    end
+  end
+
+  defp read_page(_st, [], _last, acc), do: acc
+
+  defp read_page(st, l, last, acc) do
+    acc = acc ++ Enum.filter(l, &((&1["seq"] || 0) <= last))
+    top = List.last(l)["seq"] || last
+    if top >= last, do: acc, else: read_through(st, top, last, acc)
   end
 
   @doc "R43: the debounced dev/ commit landed; record dev.committed (TS root.ts devRepo.onCommit)."
