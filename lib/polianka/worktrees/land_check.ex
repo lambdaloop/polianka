@@ -66,13 +66,14 @@ defmodule Polianka.Worktrees.LandCheck do
   (mix.exs, the tests), so it runs inside that session's sandbox with `dir` writable: the binds and masks of its
   daemon, no more. The check is refused when the hub sandboxes sessions and the session's sandbox cannot be built.
   """
-  def run(ctx, cmd, dir, timeout, log \\ nil) do
+  # `on_line` (nil or a 1-arity fun) gets each line of the check's output as it arrives (stage markers, see LandJobs)
+  def run(ctx, cmd, dir, timeout, log \\ nil, on_line \\ nil) do
     if Worktree.manager?(ctx),
-      do: Util.run_check(cmd, dir, timeout, log),
-      else: run_in_sandbox(ctx, cmd, dir, timeout, log)
+      do: Util.run_check(cmd, dir, timeout, log, on_line),
+      else: run_in_sandbox(ctx, cmd, dir, timeout, log, on_line)
   end
 
-  defp run_in_sandbox(ctx, cmd, dir, timeout, log) do
+  defp run_in_sandbox(ctx, cmd, dir, timeout, log, on_line) do
     scope_of = Polianka.Config.get(:test_land_check_scope_of)
 
     case safe_scope(scope_of, ctx.session_id) do
@@ -80,17 +81,17 @@ defmodule Polianka.Worktrees.LandCheck do
         inp = inp |> Map.new() |> Map.update(:extra_rw, [dir], &[dir | List.wrap(&1)])
 
         case Polianka.Watches.Runner.sandbox_argv(inp, cmd, dir) do
-          {:ok, argv} -> Util.run_argv(argv, dir, timeout, log)
+          {:ok, argv} -> Util.run_argv(argv, dir, timeout, log, on_line)
           {:error, detail} -> refuse("your sandbox could not be built (#{detail})")
         end
 
       {:ok, %{sandbox: nil}} ->
-        Util.run_check(cmd, dir, timeout, log)
+        Util.run_check(cmd, dir, timeout, log, on_line)
 
       other ->
         if sandboxed_hub?(),
           do: refuse("your sandbox is unknown (#{inspect(other)})"),
-          else: Util.run_check(cmd, dir, timeout, log)
+          else: Util.run_check(cmd, dir, timeout, log, on_line)
     end
   end
 
