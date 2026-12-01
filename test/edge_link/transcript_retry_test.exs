@@ -19,27 +19,27 @@ defmodule Polianka.EdgeLink.TranscriptRetryTest do
   test "a write that times out twice and then lands is stored and not dropped" do
     put = sequence([{:error, :timeout}, {:error, :timeout}, :ok])
 
-    assert Transcript.retry(put, 3, 0) == :ok
+    assert Transcript.retry(put, 3) == :ok
     assert left() == []
   end
 
   test "after the attempts run out the last error is returned, so the loss can be counted" do
     put = sequence([{:error, :timeout}, {:error, :timeout}, {:error, :timeout}])
 
-    assert Transcript.retry(put, 3, 0) == {:error, :timeout}
+    assert Transcript.retry(put, 3) == {:error, :timeout}
     assert left() == []
   end
 
   test "a successful write is not retried" do
     put = sequence([{:ok, 1}, :never_called])
 
-    assert Transcript.retry(put, 3, 0) == :ok
+    assert Transcript.retry(put, 3) == :ok
     assert left() == [:never_called]
   end
 
   test "a bare failure value is reported as an error" do
     put = sequence([:bad])
 
-    assert Transcript.retry(put, 1, 0) == {:error, :bad}
+    assert Transcript.retry(put, 1) == {:error, :bad}
   end
 end
