@@ -4,9 +4,8 @@ defmodule Polianka.Tools.Hub.Delegation do
   before it answers a card.
   """
 
-  alias Polianka.Broker.ManagerBounds
   alias Polianka.Projection.Db
-  alias Polianka.Tools.Hub.{AccessRequests, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
+  alias Polianka.Tools.Hub.{AccessRequests, BrokerCards, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -606,17 +605,14 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       opt in ~w(deny cancel reject) ->
         chk(
-          if(cls in ["jobs" | ManagerBounds.classes()], do: cls, else: "request"),
+          if(cls in BrokerCards.classes(), do: cls, else: "request"),
           "declining is always within bounds",
           cls,
           ask["session"] || ask["node"]
         )
 
-      cls == "jobs" ->
-        check_topic_job(ask, opt, ctx)
-
-      cls in ManagerBounds.classes() ->
-        check_topic_broker(ask, cls, opt, ctx)
+      cls in BrokerCards.classes() ->
+        BrokerCards.check(ask, cls, opt, ctx)
 
       (ask["access"] || %{})["op"] == "request" ->
         check_topic_access(ask, opt, ctx)
@@ -646,42 +642,6 @@ defmodule Polianka.Tools.Hub.Delegation do
 
   defp check_topic_access(_ask, _opt, _ctx),
     do: {:error, "on an access request inside Lili's topic access the manager may answer allow or deny"}
-
-  # a publish, upload or delete routed to the manager: once, and only inside the code bounds (no card to Lili)
-  defp check_topic_broker(ask, cls, "once", ctx) do
-    r = %{
-      "class" => cls,
-      "argv" => ask["argv"] || [],
-      "cwd" => ask["cwd"],
-      "paths" => ask["paths"] || [],
-      "topic" => ctx.topic
-    }
-
-    case ManagerBounds.check(r) do
-      :ok -> chk(cls, "inside the code bounds (runs once)", cls, ask["session"] || ask["node"])
-      {:error, why} -> {:error, "#{why}"}
-    end
-  end
-
-  defp check_topic_broker(_ask, cls, _opt, _ctx),
-    do: {:error, "a #{cls} inside the code bounds runs once: the manager may answer once or deny"}
-
-  defp check_topic_job(ask, "once", ctx) do
-    r = %{
-      "class" => "jobs",
-      "argv" => ask["argv"] || [],
-      "cwd" => ask["cwd"],
-      "paths" => ask["paths"] || [],
-      "topic" => ctx.topic
-    }
-
-    if Polianka.Broker.granted?(Polianka.Broker.Glue.topic_access_grants(ctx.topic), r),
-      do: chk("jobs", "inside Lili's topic access (runs once)", "jobs", ask["session"] || ask["node"]),
-      else: {:error, "not inside Lili's topic access any more: the job goes to Lili"}
-  end
-
-  defp check_topic_job(_ask, _opt, _ctx),
-    do: {:error, "a job inside Lili's topic access runs once: the manager may answer once or deny"}
 
   # runs an approved job, publish, upload or delete with the answer Lili's card would send (approver: manager)
   defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do
