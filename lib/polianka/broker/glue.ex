@@ -14,6 +14,7 @@ defmodule Polianka.Broker.Glue do
   require Logger
   alias Polianka.Broker
   alias Polianka.Actions.Defaults
+  alias Polianka.ApprovalMode
   alias Polianka.Broker.Grants
   alias Polianka.Broker.ManagerBounds
 
@@ -325,6 +326,10 @@ defmodule Polianka.Broker.Glue do
   defp manager_covers?(req, topic, path) do
     cls = to_string(req["class"])
 
+    ApprovalMode.manager_decides?(ApprovalMode.for_topic(topic), cls) and bounds_cover?(req, cls, topic, path)
+  end
+
+  defp bounds_cover?(req, cls, topic, path) do
     cond do
       cls == "jobs" ->
         cover = topic_access_grants(topic, path)

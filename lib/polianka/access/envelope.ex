@@ -12,6 +12,7 @@ defmodule Polianka.Access.Envelope do
   `paths/1` reads the envelope out of a settings map. Losing a cache loses nothing: it is rebuilt
   from the next `topic.settings_changed` of the topic.
   """
+  alias Polianka.ApprovalMode
   alias Polianka.EdgeStore
   alias Polianka.ProjectRoots
 
@@ -28,6 +29,9 @@ defmodule Polianka.Access.Envelope do
 
       Map.has_key?(patch, "project_roots") and not valid_roots?(roots) ->
         {:error, "project_roots must be a list of {path, by, at} with valid absolute paths"}
+
+      Map.has_key?(patch, "approval_mode") and not ApprovalMode.valid?(patch["approval_mode"]) ->
+        {:error, "approval_mode must be one of #{Enum.join(ApprovalMode.modes(), ", ")}"}
 
       patch == %{} ->
         {:error, "patch needs one of #{Enum.join(keys, ", ")}"}
@@ -48,6 +52,7 @@ defmodule Polianka.Access.Envelope do
   def cache(db, topic, all, patch) do
     :ok = EdgeStore.kv_put(db, settings_key(topic), Map.get(all, topic, %{}))
     if is_list(patch["project_roots"]), do: ProjectRoots.record(topic, patch["project_roots"])
+    if ApprovalMode.valid?(patch["approval_mode"]), do: ApprovalMode.record(topic, patch["approval_mode"])
     :ok
   end
 end

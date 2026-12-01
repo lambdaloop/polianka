@@ -34,6 +34,7 @@ defmodule Polianka.Persist do
       %Kind{name: :broker_grants},
       # coalesce: rewritten on every edit, the last 200 ms may be lost on a crash (re-derived by a scan)
       %Kind{name: :project_roots, durability: :coalesce},
+      %Kind{name: :approval_modes, durability: :coalesce},
       %Kind{name: :broker_request, default: nil, glob: "*.json"},
       # root and actions state go through Persist.Latest (its writer commits them); a lost last 200 ms is
       # re-derived from the event log at start

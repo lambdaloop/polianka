@@ -19,7 +19,7 @@ defmodule Polianka.Edge.Commands.Access do
   # web topic_settings keys (llm_ranking, auto_approve_starts, auto_relaunch, specs_to_manager); `from` makes it undoable
   # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
   # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
-  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch project_roots specs_to_manager)
+  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch project_roots specs_to_manager approval_mode)
 
   @doc "Plan of a grant command: `{:create, attrs}`, `{:revoke, id}` or `{:error, msg}`."
   @spec grant_plan(map, String.t() | nil) :: {:create, map} | {:revoke, String.t()} | {:error, String.t()}

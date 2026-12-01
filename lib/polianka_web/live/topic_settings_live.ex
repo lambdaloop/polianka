@@ -7,6 +7,12 @@ defmodule PoliankaWeb.TopicSettingsLive do
   alias PoliankaWeb.{ConfigRows, SessionModels}
   alias PoliankaWeb.HomeLive.Pages
 
+  @approval_modes [
+    {"manager_all", "Manager decides inside the bounds"},
+    {"manager_routine_lili_irreversible", "Manager decides routine jobs, Lili decides publish, upload and delete"},
+    {"human_all", "Lili decides every request"}
+  ]
+
   @switches [
     {"auto_approve_starts", "Auto-approve session starts"},
     {"auto_relaunch", "Relaunch crashed sessions automatically"},
@@ -72,6 +78,13 @@ defmodule PoliankaWeb.TopicSettingsLive do
   defp switch_on?(set, k) when k in @default_on, do: set[k] != false
   defp switch_on?(set, k), do: set[k] == true
 
+  defp approval_mode(set) do
+    case set["approval_mode"] do
+      nil -> Polianka.ApprovalMode.default()
+      m -> if Polianka.ApprovalMode.valid?(m), do: m, else: "human_all"
+    end
+  end
+
   defp settings(nil), do: %{}
 
   defp settings(r) do
@@ -105,6 +118,15 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   @impl true
   def handle_event("toggle", %{"key" => k}, s), do: {:noreply, toggle(s, k)}
+
+  def handle_event("approval_mode", %{"mode" => m}, s),
+    do:
+      {:noreply,
+       say(
+         s,
+         Pages.action(:topic_settings, [s.assigns.tid, %{"approval_mode" => m}, [idem_key: Pages.idem_key()]]),
+         "Access approval saved."
+       )}
 
   def handle_event("models", params, s) do
     r = with {:ok, m} <- SessionModels.parse_form(params), do: SessionModels.put(s.assigns.tid, m)
@@ -239,7 +261,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
 
       <.switches_card switches={@switches} set={@set} />
-      <.access_card access_rows={@access_rows} />
+      <.access_card access_rows={@access_rows} approval_mode={@approval_mode} approval_modes={@approval_modes} />
       <.delegation_card dg={@dg} />
       <.unsup_card unsup={@unsup} />
       <.roots_card roots={@roots} root_hints={@root_hints} />
@@ -266,6 +288,8 @@ defmodule PoliankaWeb.TopicSettingsLive do
       dg: delegation_current(set),
       unsup: unsupervised(assigns[:grants]),
       access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
+      approval_mode: approval_mode(set),
+      approval_modes: @approval_modes,
       roots: Polianka.ProjectRoots.paths(set),
       root_hints:
         Polianka.ProjectRoots.suggestion(
@@ -311,11 +335,19 @@ defmodule PoliankaWeb.TopicSettingsLive do
   end
 
   attr :access_rows, :any, default: nil
+  attr :approval_mode, :string, default: "manager_all"
+  attr :approval_modes, :list, default: []
 
   defp access_card(assigns) do
     ~H"""
     <section class="card access-sec" id="access"><h2>Access for this topic</h2>
       <p class="small muted">Everything allowed here, until you revoke it. The topic manager approves session requests inside it without asking you; sessions do not get it automatically.</p>
+      <form id="approval-mode-form" class="small" phx-change="approval_mode">
+        <label for="approval-mode">Access approval</label>
+        <select id="approval-mode" name="mode">
+          <option :for={{m, label} <- @approval_modes} value={m} selected={m == @approval_mode}>{label}</option>
+        </select>
+      </form>
       <ul id="access-list">
         <li :for={r <- @access_rows} class="small access-row" id={"access-" <> to_string(r.kind) <> "-" <> Integer.to_string(:erlang.phash2(r.revoke || r.what))}>
           <span class="chip">{r.class}</span> <code>{r.what}</code>
