@@ -50,6 +50,12 @@ defmodule Polianka.Projection.Db do
 
   def where_eq(st, t, eq, pred), do: where(st, t, fn r -> Enum.all?(eq, fn {c, v} -> r[c] == v end) and pred.(r) end)
 
+  @doc "`where_eq/3` returning only the columns `cols` of each row: on a Store the rest of a wide row stays in ETS."
+  def where_eq_cols(%{tables: %Store{} = s}, t, eq, cols),
+    do: s |> Store.entries_eq_cols(t, eq, cols) |> Enum.map(&elem(&1, 1))
+
+  def where_eq_cols(st, t, eq, cols), do: st |> where_eq(t, eq) |> Enum.map(&Map.take(&1, cols))
+
   def first(st, t, pred), do: st |> all(t) |> Enum.find(pred)
 
   @doc "`first/3` over rows whose columns equal `eq` (see `where_eq/4`)."
