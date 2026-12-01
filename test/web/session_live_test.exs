@@ -694,6 +694,31 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute has_element?(lv, ".pend")
   end
 
+  test "a row stored at the newest shown position lands above the row it pushed down, as a fresh load shows", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    earlier = DateTime.utc_now() |> DateTime.add(-5, :second) |> DateTime.to_iso8601()
+    reply = %{entry_id: "42", ord: 42, kind: "assistant_text", text: "reply after the tool", ts: now}
+    :persistent_term.put({StubRead, :extra}, [reply])
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+    # a row written before the reply is stored at the reply's position (ord 42) and the reply moves to 43
+    note = %{entry_id: "41", ord: 42, kind: "assistant_text", text: "note written before the reply", ts: earlier}
+    :persistent_term.put({StubRead, :extra}, [note, %{reply | ord: 43}])
+    push_events(lv, [%{node: "n1", kind: "entry"}])
+    html = render(lv)
+    assert length(Regex.scan(~r/note written before/, html)) == 1
+    {n, _} = :binary.match(html, "note written before")
+    {r, _} = :binary.match(html, "reply after the tool")
+    assert n < r
+
+    # the stored order, as a fresh load shows it
+    {:ok, _fresh, fhtml} = live(conn, "/n/n1")
+    {fn1, _} = :binary.match(fhtml, "note written before")
+    {fr, _} = :binary.match(fhtml, "reply after the tool")
+    assert fn1 < fr
+  end
+
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "boom"}) |> render_submit(%{"as" => "send", "idem" => "k-f"})

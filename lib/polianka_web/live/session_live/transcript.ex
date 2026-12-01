@@ -48,8 +48,9 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   end
 
   # B32 (TS 0c776d3): rows are placed by their one position key (ord). A stream insert lands at the bottom, so
-  # an entry new to the page whose ord lies below the newest shown one (a late entry stored mid-session) would
-  # show out of order: the page rebuilds its newest window in ord order instead (rare; same dom ids, no dupes).
+  # an entry new to the page whose ord lies at or below the newest shown one (a late entry stored mid-session,
+  # or one stored at the newest position, which pushes the shown row down) would show out of order: the page
+  # rebuilds its newest window in ord order instead (rare; same dom ids, no dupes).
   defp out_of_order?(entries, socket) do
     top = socket.assigns.top
     ids = socket.assigns[:shown] || MapSet.new()
@@ -57,7 +58,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     is_number(top) and
       Enum.any?(entries, fn e ->
         o = g(e, :ord)
-        is_number(o) and o < top and not MapSet.member?(ids, Model.entry_key(e))
+        is_number(o) and o <= top and not MapSet.member?(ids, Model.entry_key(e))
       end)
   end
 
