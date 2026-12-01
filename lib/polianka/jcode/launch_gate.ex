@@ -5,8 +5,12 @@ defmodule Polianka.Jcode.LaunchGate do
   A jcode server needs several CPU-seconds to come up (provider detection,
   credentials). Booting 150 together on a shared host stretches every boot
   past the bridge's own readiness timeout and the sessions then fail, back off
-  and retry together again. One launch (its sandbox spec, then the spawn until
-  the socket answers) holds one slot.
+  and retry together again. One spawn (the `setsid -f` that starts the daemon, with
+  the sandbox spec already built) holds one slot, released as soon as the process
+  is started: the wait for its socket happens outside the gate.
+
+  A caller waits at most `launch_gate_timeout_ms` (default 60 s) for a slot, then
+  gets `{:error, :gate_busy}` instead of waiting forever.
 
   Two kinds wait here, each in arrival order: `:start` (a session's first
   daemon) and `:relaunch` (a run that had a daemon before: access or stale
@@ -22,6 +26,7 @@ defmodule Polianka.Jcode.LaunchGate do
 
   @default_slots 16
   @default_relaunch_slots 4
+  @default_timeout_ms 60_000
   @vsn 3
 
   defmodule State do
@@ -35,19 +40,30 @@ defmodule Polianka.Jcode.LaunchGate do
 
   @doc """
   Run `fun` once a slot for `kind` (`:start` or `:relaunch`) is free; returns `{waited_ms, fun's result}`.
-  Without the gate process it runs at once.
+  Without the gate process it runs at once. When no slot frees within `timeout_ms` (config
+  `launch_gate_timeout_ms`, default 60 s) `fun` does not run and the result is `{waited_ms, {:error, :gate_busy}}`.
   """
-  def run_timed(fun, gate \\ __MODULE__, kind \\ :start) when is_function(fun, 0) and kind in [:start, :relaunch] do
+  def run_timed(fun, gate \\ __MODULE__, kind \\ :start, timeout_ms \\ nil)
+      when is_function(fun, 0) and kind in [:start, :relaunch] do
     if Process.whereis(gate) do
       t0 = System.monotonic_time(:millisecond)
-      ref = GenServer.call(gate, {:acquire, kind}, :infinity)
-      waited = System.monotonic_time(:millisecond) - t0
-      if waited > 2000, do: Logger.warning("launch gate: a #{kind} waited #{waited} ms for a launch slot")
+      limit = timeout_ms || Polianka.Config.get(:launch_gate_timeout_ms) || @default_timeout_ms
 
-      try do
-        {waited, fun.()}
-      after
-        GenServer.cast(gate, {:release, ref})
+      case GenServer.call(gate, {:acquire, kind, limit}, limit + 5_000) do
+        ref when is_reference(ref) ->
+          waited = System.monotonic_time(:millisecond) - t0
+          if waited > 2000, do: Logger.warning("launch gate: a #{kind} waited #{waited} ms for a launch slot")
+
+          try do
+            {waited, fun.()}
+          after
+            GenServer.cast(gate, {:release, ref})
+          end
+
+        {:error, :gate_busy} = busy ->
+          waited = System.monotonic_time(:millisecond) - t0
+          Logger.warning("launch gate: a #{kind} gave up after #{waited} ms without a launch slot")
+          {waited, busy}
       end
     else
       {0, fun.()}
@@ -68,10 +84,13 @@ defmodule Polianka.Jcode.LaunchGate do
   end
 
   @impl true
-  def handle_call({:acquire, kind}, {pid, _} = from, st) do
+  def handle_call({:acquire, kind, timeout}, {pid, _} = from, st) do
     mon = Process.monitor(pid)
+    if is_integer(timeout), do: Process.send_after(self(), {:expire, mon}, timeout)
     {:noreply, st |> enqueue(kind, {mon, from}) |> grant()}
   end
+
+  def handle_call({:acquire, kind}, from, st), do: handle_call({:acquire, kind, :infinity}, from, st)
 
   # a caller from before the kinds (a hot-loaded old Daemon) is a start
   def handle_call(:acquire, from, st), do: handle_call({:acquire, :start}, from, st)
@@ -99,6 +118,22 @@ defmodule Polianka.Jcode.LaunchGate do
   def handle_info({:DOWN, mon, :process, _pid, _why}, st) do
     drop = &:queue.filter(fn {m, _} -> m != mon end, &1)
     {:noreply, %{st | q: drop.(st.q), rq: drop.(st.rq)} |> free(mon) |> grant()}
+  end
+
+  # a waiter whose slot did not come in time is told busy; a mon that is held (or gone) is left alone
+  def handle_info({:expire, mon}, st) do
+    {gone, st} =
+      Enum.reduce([:q, :rq], {[], st}, fn key, {gone, st} ->
+        {hit, keep} = st |> Map.fetch!(key) |> :queue.to_list() |> Enum.split_with(fn {m, _} -> m == mon end)
+        {gone ++ hit, Map.put(st, key, :queue.from_list(keep))}
+      end)
+
+    for {m, from} <- gone do
+      Process.demonitor(m, [:flush])
+      GenServer.reply(from, {:error, :gate_busy})
+    end
+
+    {:noreply, st}
   end
 
   def handle_info(_msg, st), do: {:noreply, st}

@@ -168,4 +168,33 @@ defmodule Polianka.Jcode.LaunchGateTest do
     assert {:ok, %LaunchGate.State{slots: 2, relaunch_slots: 2}} =
              LaunchGate.code_change(1, %{slots: 2, held: %{}, q: :queue.new()}, [])
   end
+
+  test "a waiter gets {:error, :gate_busy} after its timeout and leaves the queue", %{gate: gate} do
+    me = self()
+
+    held = fn ->
+      send(me, :held)
+      receive(do: (:go -> :ok))
+    end
+
+    holders = for _ <- 1..2, do: spawn(fn -> LaunchGate.run(held, gate) end)
+    for _ <- 1..2, do: assert_receive(:held, 1_000)
+
+    assert {waited, {:error, :gate_busy}} = LaunchGate.run_timed(fn -> flunk("must not run") end, gate, :start, 150)
+    assert waited >= 150
+    assert %{held: 2, queued: 0} = LaunchGate.state(gate)
+
+    # a later waiter still gets a freed slot (no stale entry for the timed-out one)
+    t = Task.async(fn -> LaunchGate.run_timed(fn -> :ran end, gate, :start, 5_000) end)
+    Polianka.TestWait.until(fn -> LaunchGate.state(gate).queued == 1 end)
+    send(hd(holders), :go)
+    assert {_, :ran} = Task.await(t, 2_000)
+    send(List.last(holders), :go)
+  end
+
+  test "a granted waiter is not expired by its timer", %{gate: gate} do
+    assert {_, :ok} = LaunchGate.run_timed(fn -> :ok end, gate, :start, 50)
+    Process.sleep(120)
+    assert %{held: 0, queued: 0} = LaunchGate.state(gate)
+  end
 end

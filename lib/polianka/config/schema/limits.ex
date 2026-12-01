@@ -25,6 +25,8 @@ defmodule Polianka.Config.Schema.Limits do
     {:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"},
     {:launch_relaunch_slots, :int, 4, :limits, [:global, :user],
      "most jcode daemon relaunches (access, stale sandbox, restarts) booting at once; new sessions always go first"},
+    {:launch_gate_timeout_ms, :int, 60_000, :limits, [:global, :user],
+     "how long a daemon boot waits for a launch slot before it fails as busy (the caller retries)"},
     {:janitor_log_days, :int, 7, :limits, [:global, :user],
      "var/log and var/parity entries older than this many days are deleted"},
     {:edge_cmd_timeout_ms, :int, 900_000, :limits, [:global, :user],
