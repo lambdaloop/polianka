@@ -208,17 +208,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
   def child_procs(run) do
     case Polianka.Host.connected?(run) && Polianka.Host.work(run, timeout: 5_000) do
       {:ok, tasks} ->
-        running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
-        tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
-        from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
-
-        rest =
-          for {pid, label} <- scan_child_procs(run),
-              pid not in tree,
-              not host_vm?(pid),
-              do: {pid, label}
-
-        from_tasks ++ rest
+        linked_procs(run, tasks)
 
       # not connected (refused, reconnecting, or the hub restarted and lost its tokens): the plain
       # scan, still without the supervisor's own VM. The VM is told apart by its environment, not by
@@ -227,6 +217,15 @@ defmodule Polianka.Jcode.Daemon.Procs do
       _ ->
         for {pid, label} <- scan_child_procs(run), not host_vm?(pid), do: {pid, label}
     end
+  end
+
+  # a connected run: its running tasks, then what the scan finds outside their trees and the VM
+  defp linked_procs(run, tasks) do
+    running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
+    tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
+    from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
+    rest = for {pid, label} <- scan_child_procs(run), pid not in tree, not host_vm?(pid), do: {pid, label}
+    from_tasks ++ rest
   end
 
   defp task_label(pid, t) do
