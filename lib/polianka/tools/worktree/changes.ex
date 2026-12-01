@@ -274,7 +274,7 @@ defmodule Polianka.Tools.Worktree.Changes do
           p = Map.get(present, w["path"], false)
           w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
           Map.put(w, "state", State.state_of(w))
-        end) ++ State.old_layout(repo, all)
+        end) ++ State.old_layout(repo, all, Map.get(Trees.snapshot(repo), :legacy, %{}))
       end)
 
     t3 = System.monotonic_time(:microsecond)

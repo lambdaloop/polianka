@@ -18,10 +18,14 @@ defmodule Polianka.Worktrees.State do
     end
   end
 
-  @doc "The read-only list rows of a repo's first-layout trees (never stray, never swept)."
-  def old_layout(repo, trees), do: for(t <- trees, Migrate.legacy?(t), do: row(repo, t))
+  @doc """
+  The read-only list rows of a repo's first-layout trees (never stray, never swept). `present` maps a tree path to
+  whether it exists, as the snapshot read it; a path not in it is checked on disk.
+  """
+  def old_layout(repo, trees, present \\ %{}),
+    do: for(t <- trees, Migrate.legacy?(t), do: row(repo, t, present))
 
-  defp row(repo, t) do
+  defp row(repo, t, present) do
     %{
       "name" => Path.basename(t.path),
       "path" => t.path,
@@ -33,7 +37,7 @@ defmodule Polianka.Worktrees.State do
       "base_commit" => nil,
       "landed" => false,
       "prunable" => t.prunable,
-      "present" => File.exists?(t.path),
+      "present" => Map.get_lazy(present, t.path, fn -> File.exists?(t.path) end),
       "dirty" => false,
       "state" => "old_layout"
     }
