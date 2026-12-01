@@ -213,10 +213,20 @@ defmodule Polianka.Tools.Hub.ClaimRevisionsTest do
     png = Path.join(dir, "fig.png")
     File.write!(png, <<137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0>>)
 
-    {_, _} = edge(dir, "hub_claim", %{"text" => "gap 0.10", "media" => [%{"path" => png, "caption" => "gap"}], "label" => "observed"})
+    {_, _} =
+      edge(dir, "hub_claim", %{
+        "text" => "gap 0.10",
+        "media" => [%{"path" => png, "caption" => "gap"}],
+        "label" => "observed"
+      })
 
     {_, rep} =
-      edge(dir, "hub_claim", %{"text" => "gap 0.11", "revises" => "01M8ZZZZZZZZZZZZZZZZZZZZZZ", "change" => "revised", "reason" => "no such claim"})
+      edge(dir, "hub_claim", %{
+        "text" => "gap 0.11",
+        "revises" => "01M8ZZZZZZZZZZZZZZZZZZZZZZ",
+        "change" => "revised",
+        "reason" => "no such claim"
+      })
 
     assert %{"ok" => false} = rep, inspect(rep)
     assert rep["text"] =~ "unknown claim", inspect(rep)
