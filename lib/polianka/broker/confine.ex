@@ -87,6 +87,14 @@ defmodule Polianka.Broker.Confine do
 
     File.mkdir_p!(tmp)
     kh = Path.join(tmp, "known_hosts")
+    # the real path: a home reached through a symlink into /tmp would dangle under the private /tmp,
+    # and bwrap cannot create the ~/.ssh mountpoint through it
+    home =
+      case Polianka.PathSafe.realpath(home) do
+        {:ok, real} -> real
+        :error -> home
+      end
+
     ssh = Path.join(home, ".ssh")
     _ = Raw.copy(:env, Path.join(ssh, "known_hosts"), kh)
     Raw.touch!(:env, kh)
