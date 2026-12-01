@@ -53,11 +53,17 @@ defmodule Polianka.Tools.Worktree.Trees do
 
     scanned =
       for repo <- repos do
+        source = if Snapshot.get(repo), do: "stored", else: "read"
         {snap_us, %{owners: owners, merged: merged, trees: all}} = :timer.tc(fn -> snapshot(repo) end)
         {rows_us, rows} = :timer.tc(fn -> owned_rows(repo, all, owners, merged, prefix) end)
 
         {{repo, rows, all},
-         %{"repo" => Path.basename(repo), "snapshot_ms" => ms_of(snap_us), "rows_ms" => ms_of(rows_us)}}
+         %{
+           "repo" => Path.basename(repo),
+           "source" => source,
+           "snapshot_ms" => ms_of(snap_us),
+           "rows_ms" => ms_of(rows_us)
+         }}
       end
 
     {Enum.map(scanned, &elem(&1, 0)),
@@ -196,7 +202,8 @@ defmodule Polianka.Tools.Worktree.Trees do
           owners: owner_files(repo),
           merged: merged_tips(repo),
           legacy: legacy_presence(trees),
-          at: started
+          at: started,
+          fresh_at: now_ms()
         }
 
         {:ok, snap}
@@ -214,7 +221,8 @@ defmodule Polianka.Tools.Worktree.Trees do
   @doc false
   def trees_of(repo), do: snapshot(repo).trees
 
-  defp stale?(%{at: at}), do: now_ms() - at > Polianka.Config.get(:worktree_snapshot_ms)
+  # counted from when the read finished: a read that takes longer than the ttl must not start the next one at once
+  defp stale?(snap), do: now_ms() - Map.get(snap, :fresh_at, snap.at) > Polianka.Config.get(:worktree_snapshot_ms)
   defp now_ms, do: System.monotonic_time(:millisecond)
 
   # serve the stale snapshot now and read the repo in the background; Snapshot.fetch joins a read already running

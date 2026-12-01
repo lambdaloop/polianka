@@ -41,11 +41,22 @@ defmodule Polianka.Worktrees.SnapshotTest do
     Snapshot.drop(c.repo)
     # a read older than the stale window: served now, rebuilt in the background
     old_at = System.monotonic_time(:millisecond) - 60_000
-    Snapshot.put(c.repo, %{snap | trees: [], at: old_at})
+    Snapshot.put(c.repo, %{snap | trees: [], at: old_at, fresh_at: old_at})
 
     # the stored (due) snapshot comes back at once, without git; the rebuild runs in the background
     assert Trees.snapshot(c.repo).trees == []
     TestWait.until(fn -> Trees.snapshot(c.repo).trees != [] end, 10_000)
+  end
+
+  test "a read that took longer than the window is fresh from when it finished", c do
+    snap = Trees.snapshot(c.repo)
+    Snapshot.drop(c.repo)
+    now = System.monotonic_time(:millisecond)
+    # started 60 s ago and finished just now: not due, so no read runs
+    Snapshot.put(c.repo, %{snap | trees: [:stored], at: now - 60_000, fresh_at: now})
+
+    assert {:ok, %{trees: [:stored]}} = Snapshot.fetch(c.repo, fn -> raise "no read expected" end)
+    assert Trees.snapshot(c.repo).trees == [:stored]
   end
 
   test "a write from a read that started earlier does not replace a newer snapshot", c do
