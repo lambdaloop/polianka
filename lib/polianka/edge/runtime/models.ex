@@ -452,12 +452,25 @@ defmodule Polianka.Edge.Runtime.Models do
     })
   end
 
+  # the values a settled switch writes. An accepted one takes its model from the read-back; its thinking comes from
+  # jcode's change report (pe_model), because an effort that was queued is applied later and a read-back taken now
+  # would be older than that change. A refused one takes what jcode still runs.
+  @doc false
+  def settle_keep(kind, res) do
+    cond do
+      res["accepted"] != true and kind == "set_model" -> ["model", "thinking"]
+      res["accepted"] != true -> ["thinking"]
+      kind == "set_model" -> ["model"]
+      true -> []
+    end
+  end
+
   # the reply of a switch sent while jcode was connecting: refused (or not connected in time) is said on the row;
   # what jcode reports is written to the row either way
   @doc false
   def settle_done(st, s, kind, res, attrs) do
     what = what_of(kind)
-    keep = if kind == "set_model", do: ["model", "thinking"], else: ["thinking"]
+    keep = settle_keep(kind, res)
 
     unless res["accepted"] == true and res["connecting"] != true,
       do: setting_note(st, s, what, res["error"] || "jcode did not connect in time")
