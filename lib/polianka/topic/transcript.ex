@@ -6,7 +6,6 @@ defmodule Polianka.Topic.Transcript do
   @kind "transcript_entry"
   @owner_query "SELECT topic FROM events WHERE node = ?1 ORDER BY rowid LIMIT 1"
   @attempts 3
-  @wait_ms 100
 
   @doc false
   def owner_query, do: @owner_query
@@ -35,8 +34,8 @@ defmodule Polianka.Topic.Transcript do
     end
   end
 
-  @doc "Run `put` until it returns :ok, up to `attempts` tries, doubling `wait` between them."
-  def retry(put, attempts \\ @attempts, wait \\ @wait_ms) do
+  @doc "Run `put` up to `attempts` times until it returns :ok. No pause between tries."
+  def retry(put, attempts \\ @attempts) do
     case put.() do
       :ok ->
         :ok
@@ -45,8 +44,7 @@ defmodule Polianka.Topic.Transcript do
         :ok
 
       _failed when attempts > 1 ->
-        Process.sleep(wait)
-        retry(put, attempts - 1, wait * 2)
+        retry(put, attempts - 1)
 
       {:error, _} = err ->
         err
