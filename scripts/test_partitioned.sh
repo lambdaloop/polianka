@@ -18,6 +18,14 @@ cd "$(dirname "$0")/.."
 N=${1:-8}; shift || true
 MIXARGS=("$@")
 export MIX_ENV=test
+# git from the pixi env lives on NFS: each exec loads it and its libraries over the network, 60 ms idle and
+# seconds under 8 BEAMs (worktree_land_test.exs: 564 s with it, 22 s with /usr/bin/git). Tests run git
+# thousands of times, so a local git goes first on PATH. Set here, before the BEAMs boot: the hub reads
+# PATH once at start.
+if [ -x /usr/bin/git ] && [ "$(command -v git)" != /usr/bin/git ]; then
+  fastbin="${TMPDIR:-/tmp}/polianka-test-bin"
+  mkdir -p "$fastbin" && ln -sf /usr/bin/git "$fastbin/git" && export PATH="$fastbin:$PATH"
+fi
 TIMEOUT=${TEST_BIN_TIMEOUT:-900}
 RETRY=${TEST_RETRY:-1}
 start=$(date +%s)
