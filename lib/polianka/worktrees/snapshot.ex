@@ -7,7 +7,8 @@ defmodule Polianka.Worktrees.Snapshot do
   polianka/wt branches merged into main as `{branch, tip}` pairs, and the monotonic time (ms) when the read started
   (monotonic time can be negative, so there is no zero marker).
 
-    * `fetch/3` returns the stored snapshot while it is under `worktree_snapshot_ms` old; otherwise it runs the read
+    * `fetch/3` returns the stored snapshot while it is under `worktree_snapshot_ms` old (counted from when its read
+      finished); otherwise it runs the read
       once, however many callers ask at the same time. Only a successful read is stored, and a read that `drop/1`
       overtook is answered to its callers but not stored.
     * `put/2` stores a snapshot read in the caller (the synchronous rebuild after a land). A write older than the
@@ -63,7 +64,7 @@ defmodule Polianka.Worktrees.Snapshot do
     repo = Path.expand(repo)
     snap = get(repo)
 
-    if snap && System.monotonic_time(:millisecond) - snap.at < ttl_ms,
+    if snap && System.monotonic_time(:millisecond) - Map.get(snap, :fresh_at, snap.at) < ttl_ms,
       do: {:ok, snap},
       else: join(repo, fun)
   end

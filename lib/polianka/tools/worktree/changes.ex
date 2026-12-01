@@ -291,7 +291,9 @@ defmodule Polianka.Tools.Worktree.Changes do
     Logger.info(
       "worktree list in #{timing["total_ms"]} ms: known repos #{timing["known_repos_ms"]} ms, " <>
         "scan #{timing["scan_ms"]} ms, stat #{timing["stat_ms"]} ms, merge #{timing["merge_ms"]} ms, " <>
-        "#{timing["owned"]} owned trees in #{length(scanned)} repos"
+        "#{timing["owned"]} owned trees in #{length(scanned)} repos (" <>
+        Enum.map_join(timing["repos"], ", ", &"#{&1["repo"]} #{&1["source"]} #{&1["snapshot_ms"]}+#{&1["rows_ms"]} ms") <>
+        ")"
     )
 
     {rows, timing}
