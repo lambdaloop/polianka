@@ -253,43 +253,8 @@ defmodule Polianka.EdgeLink.Native do
       es ->
         # a tool_call entry from tool_start and tool_done of one batch: keep the last
         es = es |> Enum.reverse() |> Enum.uniq_by(& &1["entry_id"]) |> Enum.reverse()
-
-        case retry_put(fn -> Transcript.put(store, store_name, topic, sid, es, nil) end) do
-          :ok ->
-            broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
-
-          {:error, e} ->
-            # the live rows stay on screen but no stored row exists: count and log the loss
-            Polianka.Counters.fallback(:transcript_dropped, {topic, sid, length(es), e})
-            Logger.error("transcript of #{sid} in #{topic} dropped #{length(es)} entries: #{inspect(e)}")
-        end
-    end
-  end
-
-  @transcript_attempts 3
-  @transcript_wait_ms 100
-
-  @doc """
-  Run a transcript write, retrying a returned failure (store read or write timeout) with a doubling
-  wait. Exceptions and exits still reach `project/4`'s isolation. Returns `:ok` or the last `{:error, _}`.
-  """
-  def retry_put(put, attempts \\ @transcript_attempts, wait \\ @transcript_wait_ms) do
-    case put.() do
-      :ok ->
-        :ok
-
-      {:ok, _} ->
-        :ok
-
-      _failed when attempts > 1 ->
-        Process.sleep(wait)
-        retry_put(put, attempts - 1, wait * 2)
-
-      {:error, _} = err ->
-        err
-
-      other ->
-        {:error, other}
+        :ok = Transcript.put_retried(store, store_name, topic, sid, es, nil)
+        broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
     end
   end
 

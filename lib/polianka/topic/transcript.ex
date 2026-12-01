@@ -1,9 +1,12 @@
 defmodule Polianka.Topic.Transcript do
   @moduledoc false
+  require Logger
   alias Polianka.EventStore.Reader
 
   @kind "transcript_entry"
   @owner_query "SELECT topic FROM events WHERE node = ?1 ORDER BY rowid LIMIT 1"
+  @attempts 3
+  @wait_ms 100
 
   @doc false
   def owner_query, do: @owner_query
@@ -18,6 +21,40 @@ defmodule Polianka.Topic.Transcript do
   end
 
   def put(_, _, _, _, _, _), do: :ok
+
+  # a store read or write timeout is transient: retry the batch, then count and log what is still lost
+  def put_retried(store, store_name, topic, node, entries, since) do
+    case retry(fn -> put(store, store_name, topic, node, entries, since) end) do
+      :ok ->
+        :ok
+
+      {:error, e} = err ->
+        Polianka.Counters.fallback(:transcript_dropped, {topic, node, length(entries), e})
+        Logger.error("transcript of #{node} in #{topic} dropped #{length(entries)} entries: #{inspect(e)}")
+        err
+    end
+  end
+
+  @doc "Run `put` until it returns :ok, up to `attempts` tries, doubling `wait` between them."
+  def retry(put, attempts \\ @attempts, wait \\ @wait_ms) do
+    case put.() do
+      :ok ->
+        :ok
+
+      {:ok, _} ->
+        :ok
+
+      _failed when attempts > 1 ->
+        Process.sleep(wait)
+        retry(put, attempts - 1, wait * 2)
+
+      {:error, _} = err ->
+        err
+
+      other ->
+        {:error, other}
+    end
+  end
 
   defp batch(entries) do
     entries
