@@ -10,7 +10,8 @@
 # single heavy file does not hold the wall: chunk j runs the file with --exclude line:L for the tests of the
 # other chunks. Only exclusions are added, so a test whose line was not found runs in every chunk rather than in
 # none (an exclusion of a line where no test starts matches nothing). A chunk weighs at least TEST_CHUNK_S
-# (default 15 s). TEST_SPLIT=1 turns the split on (off by default until the heavy files' rework has landed).
+# (default 15 s). The chunks of a file run at the same time in separate BEAMs, like separate files do, so a heavy
+# file must not share fixed paths or names between its tests. TEST_SPLIT=0 turns the split off.
 # TEST_SKIP_COMPILE=1: the caller compiled already (scripts/land_check.sh compiles once before the lint).
 # The batches run mix test --no-compile: the tree is compiled once before them (here, or by the caller), and
 # the no-op compile check costs every BEAM 10 to 12 s on a loaded node (deps and sources on NFS).
@@ -59,7 +60,7 @@ else
 fi
 nfiles=$(wc -l < tmp/test-files.txt | tr -d ' ')
 if [ "$nfiles" = 0 ]; then echo "no test files to run"; echo "wall 0 s"; exit 0; fi
-awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" -v splitting="${TEST_SPLIT:-0}" -v minchunk="${TEST_CHUNK_S:-15}" '
+awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" -v splitting="${TEST_SPLIT:-1}" -v minchunk="${TEST_CHUNK_S:-15}" '
   # the lines where the tests of a file start, into tl[1..m]
   function testlines(file,   line, ln, m) {
     m = 0; ln = 0
