@@ -167,7 +167,7 @@ defmodule Polianka.Topic.Server do
 
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 
-  def handle_call({:mark_seen, node}, _from, st) when is_binary(node), do: {:reply, {:ok, mark_seen(st, node)}, st}
+  def handle_call({:mark_seen, node}, from, st) when is_binary(node), do: mark_seen(st, node, from)
   def handle_call({:query, "search", args}, from, st) when is_map(args), do: search(st, args, from)
   def handle_call({:query, op, args}, _from, st), do: {:reply, query(op, args, st), st}
 
@@ -184,12 +184,26 @@ defmodule Polianka.Topic.Server do
   end
 
   # hub row 82 (TS last_seen node:<id>): remember how far a reader has seen a session; replies with
-  # the previous mark (nil on a first visit) and the new one
-  defp mark_seen(st, node) do
+  # the previous mark (nil on a first visit) and the new one. Two store calls, so they run off-process (the reply
+  # comes after the put: a reader sees its own mark) and a slow store never stalls the topic.
+  defp mark_seen(st, node, from) do
+    {store, name, seq} = {st.store, st.store_name, st.seq}
+    offload(fn -> GenServer.reply(from, {:ok, mark_seen_rows(store, name, seq, node)}) end)
+    {:noreply, st}
+  end
+
+  # a task under Polianka.Tasks (a plain process where that supervisor is not running, e.g. a bare topic node)
+  defp offload(fun) do
+    if Process.whereis(Polianka.Tasks),
+      do: Task.Supervisor.start_child(Polianka.Tasks, fun),
+      else: {:ok, spawn(fun)}
+  end
+
+  defp mark_seen_rows(store, name, seq, node) do
     k = "seen:node:" <> node
 
     prev =
-      case Restore.safe(fn -> st.store.meta_get(st.store_name, k) end) do
+      case Restore.safe(fn -> store.meta_get(name, k) end) do
         {:ok, v} when is_integer(v) ->
           v
 
@@ -203,8 +217,8 @@ defmodule Polianka.Topic.Server do
           nil
       end
 
-    Restore.safe(fn -> st.store.meta_put(st.store_name, k, Integer.to_string(st.seq)) end)
-    %{"prev" => prev, "seen" => st.seq}
+    Restore.safe(fn -> store.meta_put(name, k, Integer.to_string(seq)) end)
+    %{"prev" => prev, "seen" => seq}
   end
 
   # search asks another server: answer off-process so a slow index never stalls the topic
