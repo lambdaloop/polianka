@@ -5,6 +5,8 @@ defmodule Polianka.Config.Schema.Settings do
   @entries [
     {:allow_sandbox_none, :bool, false, :features, [:global, :user],
      "roles or sessions besides the manager and roots that may run with sandbox none"},
+    {:approval_mode_default, :string, "manager_all", :features, [:global, :user],
+     "approval mode of a topic with no setting: manager_all, manager_routine_lili_irreversible or human_all"},
     {:blob_gc_apply, :bool, false, :features, [:global, :user],
      "allow blob garbage collection to delete files (otherwise it only reports)"},
     {:blob_mirror_dir, :path, nil, :paths, [:global, :user], "directory mirroring blobs for backup (off when nil)"},

@@ -275,6 +275,13 @@ defmodule PoliankaWeb.PagesHubTest do
     assert_received {:archive, "t1"}
   end
 
+  test "topic settings: the access approval select shows the mode and sends a change", %{conn: conn} do
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ ~r/value="manager_all"\s+selected/
+    v |> element("#approval-mode-form") |> render_change(%{"mode" => "human_all"})
+    assert_received {:settings, "t1", %{"approval_mode" => "human_all"}}
+  end
+
   test "topic settings: build specs go to the manager by default, and the switch turns that off", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
     assert html =~ ~s(id="sw-specs_to_manager")

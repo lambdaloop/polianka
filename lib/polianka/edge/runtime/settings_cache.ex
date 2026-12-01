@@ -37,7 +37,13 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
   # the job: the newest settings of `topic` into both caches. Returns the seq it wrote.
   defp write_newest(tab, db, topic) do
     {seq, all} = mget(tab, {:settings, topic})
-    :ok = AccessEnvelope.cache(db, topic, all, %{"project_roots" => get_in(all, [topic, "project_roots"])})
+
+    :ok =
+      AccessEnvelope.cache(db, topic, all, %{
+        "project_roots" => get_in(all, [topic, "project_roots"]),
+        "approval_mode" => get_in(all, [topic, "approval_mode"])
+      })
+
     seq
   end
 
