@@ -130,6 +130,13 @@ defmodule Polianka.JobsTest do
     assert MapSet.member?(Sources.loaded_sessions(Path.join(d, "home"), &Sources.pid_alive?/1), "c1")
     # the default check wants a process of this jcode home; the test BEAM is not one, so: unknown
     assert Sources.loaded_sessions(Path.join(d, "home")) == nil
+    # a pid of another user (environ unreadable: pid 1 when not root) is not this home's jcode either
+    File.write!(Path.join([d, "home", "active_pids", "c1"]), "1")
+
+    if match?({:error, :eacces}, File.read("/proc/1/environ")),
+      do: assert(Sources.loaded_sessions(Path.join(d, "home")) == nil)
+
+    File.write!(Path.join([d, "home", "active_pids", "c1"]), System.pid())
 
     me = self()
 
