@@ -24,7 +24,7 @@ defmodule Polianka.Worktrees.LandCheckScriptTest do
     git!(tree, ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"])
     on_exit(fn -> File.rm_rf!(base) end)
 
-    {:ok, tree: tree, main: main, bin: bin}
+    {:ok, tree: tree, main: main, bin: bin, base: base}
   end
 
   test "the check runs in the tree it is started from, not in the checkout that holds the script",
@@ -81,13 +81,69 @@ defmodule Polianka.Worktrees.LandCheckScriptTest do
     assert out =~ "== jcode: stopped"
   end
 
+  # A tree's _build links into its topic's node-local build dir; the jcode stage keeps cargo's target dir there,
+  # shared between the topic's lands, and cleans the workspace crates out of it before each cargo run.
+  test "the jcode stage shares the topic's cargo target and cleans the workspace crates out of it first",
+       %{tree: tree, main: main, bin: bin, base: base} do
+    topic = Path.join(base, "builds/topic")
+    File.mkdir_p!(Path.join(topic, "tree/_build"))
+    File.ln_s!(Path.join(topic, "tree/_build"), Path.join(tree, "_build"))
+    jcode_change!(tree)
+    fake_cargo!(bin, base, 0)
+
+    {out, status} = land_check(main, tree, bin)
+
+    target = Path.join(topic, "jcode-landcheck-target")
+    assert status == 0, out
+    assert out =~ "jcode: cargo target #{target}"
+
+    assert cargo_calls(base) == [
+             "metadata none",
+             "clean --offline --quiet -p path+file:///x/jcode#1.0.0 -p path+file:///x/jcode/crates/a#a@0.1.0 #{target}",
+             "check #{target}",
+             "metadata none",
+             "clean --offline --quiet -p path+file:///x/jcode#1.0.0 -p path+file:///x/jcode/crates/a#a@0.1.0 #{target}",
+             "test #{target}"
+           ]
+  end
+
+  test "when the workspace crates cannot be cleaned out of the shared target, cargo builds in jcode/target",
+       %{tree: tree, main: main, bin: bin, base: base} do
+    File.mkdir_p!(Path.join(base, "builds/topic/tree/_build"))
+    File.ln_s!(Path.join(base, "builds/topic/tree/_build"), Path.join(tree, "_build"))
+    jcode_change!(tree)
+    fake_cargo!(bin, base, 3)
+
+    {out, status} = land_check(main, tree, bin)
+
+    assert status == 0, out
+    assert "check none" in cargo_calls(base)
+    assert "test none" in cargo_calls(base)
+  end
+
+  # LAND_CHECK_LOCAL points nowhere, so the jcode stage never touches the node's real build dirs.
   defp land_check(main, tree, bin) do
     System.cmd("sh", [Path.join(main, "scripts/land_check.sh")],
       cd: tree,
-      env: [{"PATH", bin <> ":" <> System.get_env("PATH", "")}],
+      env: [{"PATH", bin <> ":" <> System.get_env("PATH", "")}, {"LAND_CHECK_LOCAL", Path.join(tree, "no-such-dir")}],
       stderr_to_stdout: true
     )
   end
+
+  # cargo that logs each call with its target dir; `cargo clean` exits clean_rc.
+  defp fake_cargo!(bin, base, clean_rc) do
+    members = ~s("workspace_members":["path+file:///x/jcode#1.0.0","path+file:///x/jcode/crates/a#a@0.1.0"])
+
+    exe(Path.join(bin, "cargo"), """
+    case "$1" in
+      metadata) echo '{"packages":[],#{members},"resolve":null}'; echo "metadata ${CARGO_TARGET_DIR:-none}" >>#{base}/cargo.log ;;
+      clean) echo "$* ${CARGO_TARGET_DIR:-none}" >>#{base}/cargo.log; exit #{clean_rc} ;;
+      *) echo "$1 ${CARGO_TARGET_DIR:-none}" >>#{base}/cargo.log ;;
+    esac
+    """)
+  end
+
+  defp cargo_calls(base), do: base |> Path.join("cargo.log") |> File.read!() |> String.split("\n", trim: true)
 
   # The tests run 60 s unless something stops them; the marker says whether they ran to the end.
   defp slow_tests!(tree) do

@@ -40,16 +40,60 @@ stop_session() {
 }
 stop_tests() { stop_session tmp/tests.pid; }
 
-# jcode/ is the Rust workspace: when the diff touches it, cargo checks the jcode package and its tests. The target dir is
-# shared between lands on node-local disk when there is one (cargo locks it, so lands queue), else jcode/target.
+# Cargo's target dir for the jcode stage, shared between lands on node-local disk: <node-local>/polianka-build when
+# writable (LAND_CHECK_LOCAL, default /nvme1/<user>), else the topic's node-local build dir that the tree's _build links
+# into (a session's land runs in its sandbox, where only that one is writable). Empty when neither: jcode/target in
+# the tree, on NFS and cold every land.
+landcheck_target() {
+  l=${LAND_CHECK_LOCAL:-/nvme1/$(id -un)}
+  if [ -d "$l" ] && [ -w "$l" ]; then echo "$l/polianka-build/jcode-landcheck-target"; return 0; fi
+  [ -L _build ] || return 0
+  b=$(readlink -f _build) || return 0
+  t=$(dirname "$(dirname "$b")")
+  if [ -d "$t" ] && [ -w "$t" ]; then echo "$t/jcode-landcheck-target"; fi
+  return 0
+}
+
+# cargo in jcode/, in the shared target dir when there is one. Cargo judges the workspace's own crates fresh by file
+# mtime, which says nothing about another tree's files, so each run holds the dir's lock (flock) and first cleans every
+# workspace member out of it: those crates always build from this tree, and only the registry crates (keyed by
+# version) come from earlier lands. When that cleaning fails, cargo builds in jcode/target instead.
+jcargo() {
+  if [ -n "$jtarget" ]; then flock "$jtarget.lock" sh "$self" --cargo "$jtarget" "$@"; else (cd jcode && cargo "$@"); fi
+}
+
+# The locked part of jcargo (--cargo): $1 is the shared target dir, the rest are cargo's arguments.
+cargo_shared() {
+  t=$1
+  shift
+  cd jcode
+  members=$(cargo metadata --offline --no-deps --format-version 1 2>/dev/null |
+    sed -n 's/.*"workspace_members":\[\([^]]*\)\].*/\1/p' | tr ',' '\n' | sed -n 's/^"\(.*\)"$/-p \1/p')
+  # shellcheck disable=SC2086 # one -p and one package id per word
+  if [ -n "$members" ] && CARGO_TARGET_DIR=$t cargo clean --offline --quiet $members; then
+    export CARGO_TARGET_DIR="$t"
+  else
+    echo "jcode: could not clean the workspace crates out of $t, so cargo builds in jcode/target"
+  fi
+  exec cargo "$@"
+}
+if [ "${1:-}" = --cargo ]; then
+  shift
+  cargo_shared "$@"
+fi
+
+# jcode/ is the Rust workspace: when the diff touches it, cargo checks the jcode package and its tests.
 jcode_stage() {
   echo "== jcode"
   s=$(date +%s)
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
-  if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -d "/nvme1/$(id -un)" ] && [ -w "/nvme1/$(id -un)" ]; then
-    export CARGO_TARGET_DIR="/nvme1/$(id -un)/polianka-build/jcode-landcheck-target"
+  jtarget=
+  if [ -z "${CARGO_TARGET_DIR:-}" ] && command -v flock >/dev/null 2>&1; then
+    jtarget=$(landcheck_target)
+    [ -z "$jtarget" ] || mkdir -p "$jtarget" || jtarget=
   fi
-  if (cd jcode && cargo check --offline --quiet -p jcode --all-targets) >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
+  [ -z "$jtarget" ] || echo "jcode: cargo target $jtarget"
+  if jcargo check --offline --quiet -p jcode --all-targets >tmp/jcode-check.log 2>&1; then jrc=0; else jrc=$?; fi
   echo "== jcode: $(( $(date +%s) - s )) s, exit $jrc"
   if [ "$jrc" != 0 ]; then tail -60 tmp/jcode-check.log; return "$jrc"; fi
 
@@ -58,7 +102,7 @@ jcode_stage() {
   # built on the Elixir side) runs its tests in the same stage.
   echo "== jcode protocol"
   s=$(date +%s)
-  if (cd jcode && cargo test --offline --quiet -p jcode-supervisor-protocol) >tmp/jcode-protocol.log 2>&1 &&
+  if jcargo test --offline --quiet -p jcode-supervisor-protocol >tmp/jcode-protocol.log 2>&1 &&
      (cd jcode/elixir/jcode_protocol && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1 &&
      (cd jcode/elixir/jcode_supervisor && MIX_ENV=test mix test) >>tmp/jcode-protocol.log 2>&1; then prc=0; else prc=$?; fi
   echo "== jcode protocol: $(( $(date +%s) - s )) s, exit $prc"
