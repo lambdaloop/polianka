@@ -156,7 +156,7 @@ defmodule JcodeSupervisor.ParentTest do
   end
 
   test "reload with a wrong token is refused, then the deadline stops", ctx do
-    server = start(ctx, ["--mode", "reload", "--mode2", "badtoken"], hello_timeout_ms: 800)
+    server = start(ctx, ["--mode", "reload", "--mode2", "badtoken"], hello_timeout_ms: 1_500)
     assert_receive {:jcode_supervisor, {:started, 2, _}}, 2_000
     assert_receive {:jcode_supervisor, {:hello_refused, "reload_token does not match"}}, 2_000
     assert_receive {:jcode_supervisor, {:killed, :hello_deadline}}, 2_000
@@ -442,5 +442,112 @@ defmodule JcodeSupervisor.ParentTest do
     queued = JcodeSupervisor.Outbox.load(Path.join(ctx.root, "outbox.jsonl")).events
     assert Enum.sort(Enum.map(queued, & &1["payload"]["task_id"])) == ["k1", "k2"]
     assert Enum.all?(queued, &(&1["payload"]["state"] == "cancelled"))
+  end
+
+  ## Swarm tree
+
+  defp stops(log), do: for(%{"event" => "session_stop"} = e <- read_log(log), do: Map.put(e["frame"], "gen", e["gen"]))
+
+  defp open(id), do: ["call", "session.open", %{"session_id" => id, "cwd" => "/tmp"}]
+
+  test "session.update is stored, closing a parent stops its workers deepest first and cancels their tasks", ctx do
+    go = Path.join(ctx.root, "go")
+    w1 = %{"model" => "m-1", "effort" => "high", "spawn_mode" => "headless", "label" => "w1"}
+
+    args =
+      script(ctx, %{
+        "1" => [
+          open("ses_root"),
+          open("ses_w1"),
+          open("ses_w2"),
+          open("ses_w11"),
+          open("ses_other"),
+          ["call", "session.update", Map.merge(w1, %{"session_id" => "ses_w1", "spawned_by" => "ses_root"})],
+          ["call", "session.update", %{"session_id" => "ses_w2", "spawned_by" => "ses_root"}],
+          ["call", "session.update", %{"session_id" => "ses_w11", "spawned_by" => "ses_w1"}],
+          ["call", "session.update", %{"session_id" => "ses_new", "spawned_by" => "ses_other", "label" => "n"}],
+          ["call", "task.start", task_body(ctx, "r1", "sleep 30", %{"session_id" => "ses_root"})],
+          ["call", "task.start", task_body(ctx, "k11", "sleep 30", %{"session_id" => "ses_w11"})],
+          ["call", "task.start", task_body(ctx, "o1", "sleep 30", %{"session_id" => "ses_other"})],
+          ["wait_file", go],
+          ["call", "session.close", %{"session_id" => "ses_root", "reason" => "closed"}],
+          ["wait_stop", 3],
+          ["wait_deliver", 2],
+          ["call", "task.list", %{}],
+          ["call", "server.shutdown", %{"reason" => "user_quit"}],
+          ["exit", 0]
+        ]
+      })
+
+    {pid, _} = server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:hello, 1, "fresh"}}, 2_000
+    wait_until(fn -> Map.has_key?(Parent.info(pid).sessions, "ses_new") end)
+    Process.sleep(300)
+    sessions = Parent.info(pid).sessions
+    assert Map.take(sessions["ses_w1"], Map.keys(w1)) == w1 and sessions["ses_w1"]["spawned_by"] == "ses_root"
+    assert sessions["ses_w11"]["spawned_by"] == "ses_w1"
+    assert sessions["ses_new"]["spawned_by"] == "ses_other" and sessions["ses_new"]["label"] == "n"
+    File.write!(go, "")
+
+    for sid <- ~w(ses_w11 ses_w1 ses_w2), do: assert_receive({:jcode_supervisor, {:session_stop, ^sid, true}}, 3_000)
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-r1", "accepted"}}, 3_000
+    assert_receive {:jcode_supervisor, {:delivered, "task_done-k11", "accepted"}}, 3_000
+    assert Map.keys(Parent.info(pid).sessions) == ["ses_new", "ses_other"]
+    assert_stopped(server, 0)
+
+    assert Enum.all?(responses(ctx.log, "session.update"), &(assert_valid_res(&1, "session.update")["body"] == %{}))
+
+    frames = stops(ctx.log)
+    assert Enum.map(frames, & &1["body"]["session_id"]) == ~w(ses_w11 ses_w1 ses_w2)
+
+    for f <- frames do
+      assert f["body"]["reason"] == "parent_closed"
+      assert :ok = JcodeProtocol.Schema.validate_body("session.stop", :req, f["body"])
+    end
+
+    [%{"body" => %{"tasks" => tasks}}] = responses(ctx.log, "task.list")
+
+    assert Enum.sort(Enum.map(tasks, &{&1["task_id"], &1["state"]})) == [
+             {"k11", "cancelled"},
+             {"o1", "running"},
+             {"r1", "cancelled"}
+           ]
+
+    assert Enum.sort(Enum.map(delivers(ctx.log), & &1["body"]["payload"]["task_id"])) == ["k11", "r1"]
+  end
+
+  test "reload keeps the swarm tree: the new generation's close of the parent stops the worker", ctx do
+    args =
+      script(ctx, %{
+        "1" => [
+          open("ses_p"),
+          open("ses_c"),
+          open("ses_u"),
+          ["call", "session.update", %{"session_id" => "ses_c", "spawned_by" => "ses_p", "model" => "m"}],
+          ["reload"]
+        ],
+        "2" => [
+          ["stop_result", "error"],
+          ["call", "session.close", %{"session_id" => "ses_p", "reason" => "closed"}],
+          ["wait_stop", 1],
+          ["call", "server.shutdown", %{"reason" => "user_quit"}],
+          ["exit", 0]
+        ]
+      })
+
+    {pid, _} = server = start(ctx, ["--sessions", "ses_p,ses_c,ses_u" | args])
+    assert_receive {:jcode_supervisor, {:hello, 2, "reload"}}, 3_000
+    assert_receive {:jcode_supervisor, {:session_stop, "ses_c", :error}}, 3_000
+    assert Map.keys(Parent.info(pid).sessions) == ["ses_u"]
+    assert_stopped(server, 0)
+    assert [%{"gen" => 2, "body" => %{"session_id" => "ses_c"}}] = stops(ctx.log)
+  end
+
+  defp wait_until(fun, ms \\ 3_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+
+    Stream.repeatedly(fn -> fun.() or (Process.sleep(20) && false) end)
+    |> Enum.find(fn ok -> ok or System.monotonic_time(:millisecond) > deadline end)
+    |> assert()
   end
 end

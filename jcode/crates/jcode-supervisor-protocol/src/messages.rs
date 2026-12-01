@@ -132,6 +132,42 @@ pub struct SessionCloseReq {
     pub reason: SessionCloseReason,
 }
 
+/// `$defs/SessionUpdateReq`: swarm facts about a session, sent after a swarm
+/// spawn registers the worker. `spawned_by` is the coordinator session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUpdateReq {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawned_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStopReason {
+    ParentClosed,
+}
+
+/// `$defs/SessionStopReq`: Elixir asks Rust to close a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStopReq {
+    pub session_id: String,
+    pub reason: SessionStopReason,
+}
+
+/// `$defs/SessionStopRes`: `stopped` is false when the session was not live.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStopRes {
+    pub stopped: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShutdownReason {
@@ -452,6 +488,25 @@ pub struct WorkListReq {
 pub struct WorkListRes {
     pub tasks: Vec<TaskStatus>,
     pub schedules: Vec<Schedule>,
+    /// Live sessions with swarm facts. Optional for older jcodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Vec<SessionInfo>>,
+}
+
+/// `$defs/SessionInfo`: an item of `work.list` sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawned_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +526,16 @@ pub struct JcodeStateEv {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionOpenedEv {
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawned_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -543,6 +608,8 @@ body_union! {
         Hello(HelloReq) = "hello",
         SessionOpen(SessionOpenReq) = "session.open",
         SessionClose(SessionCloseReq) = "session.close",
+        SessionUpdate(SessionUpdateReq) = "session.update",
+        SessionStop(SessionStopReq) = "session.stop",
         ServerShutdown(ServerShutdownReq) = "server.shutdown",
         TaskStart(TaskStartReq) = "task.start",
         TaskStatus(TaskIdReq) = "task.status",
@@ -568,6 +635,8 @@ body_union! {
         Hello(HelloRes) = "hello",
         SessionOpen(Empty) = "session.open",
         SessionClose(Empty) = "session.close",
+        SessionUpdate(Empty) = "session.update",
+        SessionStop(SessionStopRes) = "session.stop",
         ServerShutdown(Empty) = "server.shutdown",
         TaskStart(TaskStartRes) = "task.start",
         TaskStatus(TaskStatus) = "task.status",

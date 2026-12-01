@@ -1305,3 +1305,6 @@ async fn spawn_admission_lock_serializes_per_swarm_only() {
 
 #[path = "comm_session_effort_tests.rs"]
 mod effort;
+
+#[path = "comm_session_stop_tests.rs"]
+mod stop;

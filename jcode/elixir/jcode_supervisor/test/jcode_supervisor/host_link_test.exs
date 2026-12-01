@@ -237,6 +237,50 @@ defmodule JcodeSupervisor.HostLinkTest do
     refute_receive {:host, :ev, _, _}, 200
   end
 
+  test "swarm: session.opened carries the session.update fields, work.list has sessions, the cascade closes", ctx do
+    host = host(ctx)
+    ready = Path.join(ctx.root, "ready")
+    listed = Path.join(ctx.root, "listed")
+    fields = %{"spawned_by" => "ses_r", "model" => "m-2", "effort" => "low", "spawn_mode" => "inline", "label" => "w"}
+    worker = Map.put(fields, "session_id", "ses_w")
+
+    gen1 = [
+      ["wait_file", ready],
+      ["call", "session.open", %{"session_id" => "ses_r", "cwd" => ctx.root}],
+      ["call", "session.open", %{"session_id" => "ses_w", "cwd" => ctx.root}],
+      ["call", "session.update", worker],
+      ["wait_file", listed],
+      ["call", "session.close", %{"session_id" => "ses_r", "reason" => "closed"}],
+      ["wait_stop", 1]
+    ]
+
+    start(ctx, script(ctx, %{"1" => gen1}), host_sock: ctx.sock)
+    assert_hello()
+    assert_ev("jcode.state", %{"state" => "up", "generation" => 1})
+    File.write!(ready, "")
+
+    assert_ev("session.opened", %{"session_id" => "ses_r"})
+    assert_ev("session.opened", %{"session_id" => "ses_w"})
+    assert_ev("session.opened", worker)
+
+    id = FakeHost.request(host, "work.list", %{})
+    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: body}}, 5_000
+    assert :ok = Schema.validate_body("work.list", :res, body)
+    assert body["sessions"] == [%{"session_id" => "ses_r"}, worker]
+
+    id = FakeHost.request(host, "work.list", %{"session_id" => "ses_w"})
+    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"sessions" => [^worker]}}}, 5_000
+    File.write!(listed, "")
+
+    assert_ev("session.closed", %{"session_id" => "ses_w", "reason" => "parent_closed"})
+    assert_ev("session.closed", %{"session_id" => "ses_r", "reason" => "closed"})
+    wait_log(ctx.log, "script_done")
+    refute_receive {:host, :ev, "session.closed", _}, 200
+
+    id = FakeHost.request(host, "work.list", %{})
+    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"sessions" => []}}}, 5_000
+  end
+
   test "work.list: tasks from Tasks, filtered by session, no schedules; unknown requests refused", ctx do
     host = host(ctx)
 

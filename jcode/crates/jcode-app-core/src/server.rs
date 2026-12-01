@@ -331,48 +331,17 @@ async fn reap_idle_spawned_workers(
             continue;
         }
 
-        // Ask any attached client (visible spawned window) to close itself.
-        let _ = fanout_session_event(
-            &swarm_state.members,
+        stop_session(
             &session_id,
-            ServerEvent::SessionCloseRequested {
-                reason: format!(
-                    "Idle spawned worker reaped after {}s of inactivity",
-                    idle_after.as_secs()
-                ),
-            },
-        )
-        .await;
-
-        if let Some(agent_arc) = remove_session_entry(sessions, &session_id).await {
-            remove_session_interrupt_queue(soft_interrupt_queues, &session_id).await;
-            remove_background_tool_signal(&session_id);
-            if let Ok(mut agent) = agent_arc.try_lock() {
-                agent.mark_closed();
-            }
-        }
-
-        let removed_swarm_id = {
-            let mut members = swarm_state.members.write().await;
-            members
-                .remove(&session_id)
-                .and_then(|member| member.swarm_id)
-        };
-        if let Some(ref swarm_id) = removed_swarm_id {
-            remove_session_from_swarm(
-                &session_id,
-                swarm_id,
-                &swarm_state.members,
-                &swarm_state.swarms_by_id,
-                &swarm_state.coordinators,
-                &swarm_state.plans,
-            )
-            .await;
-        }
-        remove_session_channel_subscriptions(
-            &session_id,
+            &format!(
+                "Idle spawned worker reaped after {}s of inactivity",
+                idle_after.as_secs()
+            ),
+            sessions,
+            swarm_state,
             channel_subscriptions,
             channel_subscriptions_by_session,
+            soft_interrupt_queues,
         )
         .await;
         crate::logging::info(&format!(
@@ -382,6 +351,80 @@ async fn reap_idle_spawned_workers(
         reaped += 1;
     }
     reaped
+}
+
+/// Stop one session: cancel its in-flight turn, ask attached client windows to
+/// close (`reason` is shown to them), remove the live agent and its interrupt
+/// queue and background-tool signal, mark it closed, and drop its swarm
+/// membership and channel subscriptions. Removing the session entry sends
+/// `session.close` to the supervisor. Shared by the idle-worker reaper and the
+/// supervisor's `session.stop`. Returns whether a live session or swarm member
+/// existed.
+pub(super) async fn stop_session(
+    session_id: &str,
+    reason: &str,
+    sessions: &SessionAgents,
+    swarm_state: &SwarmState,
+    channel_subscriptions: &ChannelSubscriptions,
+    channel_subscriptions_by_session: &ChannelSubscriptions,
+    soft_interrupt_queues: &SessionInterruptQueues,
+) -> bool {
+    // Cancel an in-flight turn before its handles are removed, or it keeps
+    // generating with nothing left to stop it by.
+    swarm::cancel_active_turns(session_id);
+
+    // Ask any attached client (visible spawned window) to close itself.
+    let _ = fanout_session_event(
+        &swarm_state.members,
+        session_id,
+        ServerEvent::SessionCloseRequested {
+            reason: reason.to_string(),
+        },
+    )
+    .await;
+
+    let removed_agent = remove_session_entry(sessions, session_id).await;
+    let had_agent = removed_agent.is_some();
+    if let Some(agent_arc) = removed_agent {
+        remove_session_interrupt_queue(soft_interrupt_queues, session_id).await;
+        remove_background_tool_signal(session_id);
+        if let Ok(mut agent) = agent_arc.try_lock() {
+            agent.mark_closed();
+        }
+    }
+
+    let removed_member = {
+        let mut members = swarm_state.members.write().await;
+        members.remove(session_id)
+    };
+    let had_member = removed_member.is_some();
+    if let Some(swarm_id) = removed_member.and_then(|member| member.swarm_id) {
+        remove_session_from_swarm(
+            session_id,
+            &swarm_id,
+            &swarm_state.members,
+            &swarm_state.swarms_by_id,
+            &swarm_state.coordinators,
+            &swarm_state.plans,
+        )
+        .await;
+    }
+    remove_session_channel_subscriptions(
+        session_id,
+        channel_subscriptions,
+        channel_subscriptions_by_session,
+    )
+    .await;
+    had_agent || had_member
+}
+
+/// Reason shown to attached windows when the supervisor stops a session.
+fn supervisor_stop_reason(reason: supervisor_link::SessionStopReason) -> String {
+    match reason {
+        supervisor_link::SessionStopReason::ParentClosed => {
+            "Stopped by supervisor: the spawning session closed".to_string()
+        }
+    }
 }
 
 pub(super) async fn persist_swarm_state_for(swarm_id: &str, swarm_state: &SwarmState) {
@@ -803,6 +846,32 @@ impl Server {
                 eprintln!("jcode: supervisor handshake failed: {error}");
                 std::process::exit(1);
             }
+            let sessions = Arc::clone(&self.sessions);
+            let swarm_state = self.swarm_state.clone();
+            let channel_subscriptions = Arc::clone(&self.channel_subscriptions);
+            let channel_subscriptions_by_session =
+                Arc::clone(&self.channel_subscriptions_by_session);
+            let soft_interrupt_queues = Arc::clone(&self.soft_interrupt_queues);
+            supervisor_link::set_stop_session_handler(Arc::new(move |session_id, reason| {
+                let sessions = Arc::clone(&sessions);
+                let swarm_state = swarm_state.clone();
+                let channel_subscriptions = Arc::clone(&channel_subscriptions);
+                let channel_subscriptions_by_session =
+                    Arc::clone(&channel_subscriptions_by_session);
+                let soft_interrupt_queues = Arc::clone(&soft_interrupt_queues);
+                Box::pin(async move {
+                    stop_session(
+                        &session_id,
+                        &supervisor_stop_reason(reason),
+                        &sessions,
+                        &swarm_state,
+                        &channel_subscriptions,
+                        &channel_subscriptions_by_session,
+                        &soft_interrupt_queues,
+                    )
+                    .await
+                })
+            }));
         }
 
         let runtime = self.runtime();

@@ -22,6 +22,9 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
                     ["wait_file", path] (answer pings until path exists)
                     Deliver requests get {"result": R} (default "accepted"); R "none" leaves them unanswered and
                     R "error" answers with an error frame. Each one is logged as "deliver".
+                    ["stop_result", R]: session.stop requests get {"stopped": R == "stopped"} (default "stopped",
+                    also "gone"); "none" and "error" as for deliver. Each one is logged as "session_stop".
+                    ["wait_stop", n] waits until n session.stop requests in all have come.
 Unknown arguments are logged (argv) and ignored. Stdin EOF (the supervisor went away) ends the process.
 """
 import json
@@ -49,6 +52,7 @@ mode = opts["--mode"] if gen <= 1 else opts["--mode2"]
 code = int(opts["--code"])
 lock = threading.Lock()
 deliver_result = ["accepted"]
+stop_result = ["stopped"]
 
 
 def log(event, **kw):
@@ -81,6 +85,7 @@ class Conn:
         self.f = self.s.makefile("rb")
         self.n = 0
         self.delivers = 0
+        self.stops = 0
 
     def send(self, frame):
         self.s.sendall((json.dumps(frame) + "\n").encode())
@@ -112,6 +117,15 @@ class Conn:
             log("ping", id=frame["id"])
             if pong:
                 self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": {}})
+        elif frame.get("kind") == "req" and frame.get("type") == "session.stop":
+            self.stops += 1
+            log("session_stop", frame=frame, result=stop_result[0])
+            if stop_result[0] == "error":
+                err = {"code": "internal", "message": "cannot stop"}
+                self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": False, "error": err})
+            elif stop_result[0] != "none":
+                body = {"stopped": stop_result[0] == "stopped"}
+                self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": body})
         elif frame.get("kind") == "req" and frame.get("type") == "deliver":
             self.delivers += 1
             log("deliver", frame=frame, result=deliver_result[0])
@@ -122,8 +136,15 @@ class Conn:
                 self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": {"result": deliver_result[0]}})
 
     def wait_deliver(self, n):
-        target = self.delivers + n
-        while self.delivers < target:
+        self.wait_count("delivers", n)
+
+    def wait_stop(self, n):
+        # Absolute: stops can arrive while a session.close call still waits for its response.
+        self.wait_count("stops", n - self.stops)
+
+    def wait_count(self, attr, n):
+        target = getattr(self, attr) + n
+        while getattr(self, attr) < target:
             frame = self.read()
             if frame is None:
                 log("eof")
@@ -231,6 +252,10 @@ def main():
                 conn.wait_deliver(step[1])
             elif op == "deliver_result":
                 deliver_result[0] = step[1]
+            elif op == "wait_stop":
+                conn.wait_stop(step[1])
+            elif op == "stop_result":
+                stop_result[0] = step[1]
             elif op == "serve":
                 conn.serve()
             elif op == "exit":

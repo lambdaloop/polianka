@@ -235,9 +235,9 @@ async fn spawn_assignment_session(ctx: &ToolContext, params: &CommunicateInput) 
         request_nonce: Some(fresh_spawn_request_nonce(ctx)),
         spawn_mode: params.spawn_mode.clone(),
         model: params.model.clone(),
-        // Worker effort is not agent-controlled: the server applies
-        // `agents.swarm_effort` (else the worker model family default).
-        effort: None,
+        // Explicit effort wins; omitted falls back to `agents.swarm_effort`,
+        // then the worker model's default (applied server side).
+        effort: params.effort.clone(),
         label: None,
         lane_id: None,
     };
@@ -472,11 +472,20 @@ pub struct CommunicateTool {
     /// (model-routing guidance loaded from `swarm-prompt.md`). Computed once at
     /// registry construction so `description()` can hand out a borrowed str.
     description: String,
+    /// Reasoning efforts the session's current model accepts, advertised as
+    /// the spawn `effort` enum when workers run that model. Empty = unknown.
+    spawn_efforts: Vec<String>,
 }
 
 impl CommunicateTool {
     pub fn new() -> Self {
         Self::new_for_working_dir(None)
+    }
+
+    /// Advertise `efforts` (the coordinator model's accepted efforts) for spawn.
+    pub fn with_spawn_efforts(mut self, efforts: Vec<String>) -> Self {
+        self.spawn_efforts = efforts;
+        self
     }
 
     fn new_for_working_dir(working_dir: Option<&std::path::Path>) -> Self {
@@ -488,7 +497,10 @@ impl CommunicateTool {
         } else {
             format!("{BASE_DESCRIPTION}\n\nSwarm prompt:\n{swarm_prompt}")
         };
-        Self { description }
+        Self {
+            description,
+            spawn_efforts: Vec::new(),
+        }
     }
 }
 
@@ -586,6 +598,10 @@ struct CommunicateInput {
     /// Optional model override, authorized by the user's opt-in and exact allowlist.
     #[serde(default)]
     model: Option<String>,
+    /// Optional reasoning effort for spawned workers. Must be an effort the
+    /// worker model accepts; omitted uses `agents.swarm_effort` or the model default.
+    #[serde(default)]
+    effort: Option<String>,
     /// Short human-readable label for a spawned agent shown in swarm UI.
     /// Required and nonblank for the explicit `spawn` action.
     #[serde(default)]
@@ -765,7 +781,11 @@ impl Tool for CommunicateTool {
         // required_spawn_label checks spawn's conditional requirement locally,
         // before dispatch, without repeating the action enum in schema branches.
 
-        apply_swarm_model_policy(&mut schema, &crate::config::config().agents);
+        apply_swarm_model_policy(
+            &mut schema,
+            &crate::config::config().agents,
+            &self.spawn_efforts,
+        );
         schema
     }
 
@@ -1263,22 +1283,27 @@ impl Tool for CommunicateTool {
                     request_nonce: None,
                     spawn_mode: params.spawn_mode.clone(),
                     model: params.model.clone(),
-                    // Worker effort is not agent-controlled: the server applies
-                    // `agents.swarm_effort` (else the worker model family default).
-                    effort: None,
+                    // Explicit effort wins; omitted falls back to `agents.swarm_effort`,
+                    // then the worker model's default (applied server side).
+                    effort: params.effort.clone(),
                     label: Some(label),
                     lane_id: Some(lane_id.clone()),
                 };
 
                 match send_request(request).await {
-                    Ok(ServerEvent::CommSpawnResponse { new_session_id, .. })
-                        if !new_session_id.is_empty() =>
-                    {
+                    Ok(ServerEvent::CommSpawnResponse {
+                        new_session_id,
+                        model,
+                        effort,
+                        ..
+                    }) if !new_session_id.is_empty() => {
+                        let applied_model = model.as_deref().unwrap_or("default");
+                        let applied_effort = effort.as_deref().unwrap_or("default");
                         Ok(ToolOutput::new(format!(
-                            "Spawned new agent: {new_session_id}\nLane {lane_id}: {seeded_count} todo item(s) prepopulated before startup and synced to your lane. The worker received its lane tasks automatically."
+                            "Spawned new agent: {new_session_id}\nModel: {applied_model}, effort: {applied_effort}\nLane {lane_id}: {seeded_count} todo item(s) prepopulated before startup and synced to your lane. The worker received its lane tasks automatically."
                         ))
                         .with_metadata(
-                            serde_json::json!({"session_id": new_session_id, "lane": lane_id, "seeded_todo_count": seeded_count, "lane_synced": true}),
+                            serde_json::json!({"session_id": new_session_id, "lane": lane_id, "seeded_todo_count": seeded_count, "lane_synced": true, "model": model, "effort": effort}),
                         ))
                     }
                     Ok(response) => {
@@ -1575,9 +1600,9 @@ impl Tool for CommunicateTool {
                     spawn_if_needed: params.spawn_if_needed,
                     message: params.message.clone(),
                     model: params.model.clone(),
-                    // Worker effort is not agent-controlled: the server applies
-                    // `agents.swarm_effort` (else the worker model family default).
-                    effort: None,
+                    // Explicit effort wins; omitted falls back to `agents.swarm_effort`,
+                    // then the worker model's default (applied server side).
+                    effort: params.effort.clone(),
                 };
 
                 match send_request(request).await {

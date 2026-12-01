@@ -29,6 +29,14 @@ defmodule JcodeSupervisor.Parent do
   acks the event. When Rust is gone for good every task group is stopped (TERM, KILL after 2 s) before the halt;
   their `cancelled` events stay in the outbox for the next jcode Rust.
 
+  Swarm tree: `session.update` (Rust, after a swarm spawn) stores `spawned_by`, `model`, `effort`, `spawn_mode` and
+  `label` in the session table (creating the entry when the session is unknown); a later `session.open` and a
+  reload `hello` keep them. When Rust closes X, every live session spawned by X (transitively) gets a
+  `session.stop {reason: parent_closed}` request, deepest first, and leaves the table; the running tasks of X and of
+  those sessions are cancelled (`Tasks.cancel_sessions/2`). The stop requests are not awaited: an error or no
+  answer within 5 s is logged. The host gets `session.closed` (reason `parent_closed`) for each of them at once;
+  the later Rust `session.close` of a stopped worker sends no second event.
+
   Host link (channel B, `JcodeSupervisor.HostLink`): only when `POLIANKA_HOST_SOCK` is set (or the `:host_sock`
   option; `:host_token`, `:topic_id`, `:hub_session`, `:harness_socket` override the environment too). It starts
   after the first accepted `hello` and is told about state changes and sessions. `jcode.stop` from the host takes
@@ -41,6 +49,9 @@ defmodule JcodeSupervisor.Parent do
 
   alias JcodeProtocol.{Frame, Lines, Schema}
   alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, RustPort, Tasks}
+
+  @swarm_fields ~w(spawned_by model effort spawn_mode label)
+  @session_stop_timeout_ms 5_000
 
   defstruct [
     :binary,
@@ -70,6 +81,8 @@ defmodule JcodeSupervisor.Parent do
     :stopping,
     :stop_grace_ref,
     host_stops: [],
+    stops: %{},
+    cascaded: MapSet.new(),
     generation: 0,
     inflight: %{},
     missed: 0,
@@ -217,6 +230,18 @@ defmodule JcodeSupervisor.Parent do
   end
 
   def handle_info({:host_link, {:stop, tag, reason}}, state), do: host_stop(state, tag, reason)
+
+  def handle_info({:session_stop_timeout, id}, state) do
+    case Map.pop(state.stops, id) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {session_id, stops} ->
+        Logger.warning("jcode-supervisor: session.stop #{session_id}: no answer from jcode Rust in time")
+        notify(state, {:session_stop, session_id, :timeout})
+        {:noreply, %{state | stops: stops}}
+    end
+  end
 
   def handle_info({:stop_grace, ref}, %{stop_grace_ref: ref, port: port} = state) when port != nil do
     Logger.error("jcode-supervisor: jcode Rust did not exit within the grace period after jcode.stop")
@@ -373,6 +398,7 @@ defmodule JcodeSupervisor.Parent do
       rust_pid: state.os_pid,
       build_id: state.build_id,
       sessions: Map.keys(state.sessions),
+      session_info: session_info(state.sessions),
       state: host_state(state),
       generation: state.generation
     }
@@ -465,6 +491,10 @@ defmodule JcodeSupervisor.Parent do
   defp handle_frame(%{conn: socket} = state, socket, %Frame{kind: kind, id: id} = f)
        when kind in [:res, :error] and is_map_key(state.inflight, id),
        do: {:noreply, delivered(state, id, f)}
+
+  defp handle_frame(state, _socket, %Frame{kind: kind, id: id} = f)
+       when kind in [:res, :error] and is_map_key(state.stops, id),
+       do: {:noreply, session_stopped(state, id, f)}
 
   defp handle_frame(state, _socket, _frame), do: {:noreply, state}
 
@@ -565,24 +595,42 @@ defmodule JcodeSupervisor.Parent do
     end
   end
 
-  @requests ~w(session.open session.close server.shutdown reload.begin reload.cancel ping task.start task.cancel
-               task.list)
+  @requests ~w(session.open session.close session.update server.shutdown reload.begin reload.cancel ping task.start
+               task.cancel task.list)
 
   defp known(type) when type in @requests, do: :ok
   defp known(type), do: {:error, :unknown_type, "unknown request type #{type}"}
 
   defp request_ok(state, "session.open", body) do
-    session = Map.take(body, ["session_id", "cwd", "parent_session_id"])
-    state = %{state | sessions: Map.put(state.sessions, body["session_id"], session)}
-    state = state |> host_update(%{sessions: Map.keys(state.sessions)})
-    {&Frame.ok(&1, %{}), host_event(state, "session.opened", %{"session_id" => body["session_id"]})}
+    id = body["session_id"]
+    # A session.update that came first keeps its swarm fields.
+    session = Map.merge(Map.get(state.sessions, id, %{}), Map.take(body, ["session_id", "cwd", "parent_session_id"]))
+    state = %{state | sessions: Map.put(state.sessions, id, session), cascaded: MapSet.delete(state.cascaded, id)}
+    state = host_sessions(state)
+    {&Frame.ok(&1, %{}), host_event(state, "session.opened", Map.take(session, ["session_id" | @swarm_fields]))}
+  end
+
+  defp request_ok(state, "session.update", body) do
+    id = body["session_id"]
+    session = Map.merge(Map.get(state.sessions, id, %{"session_id" => id}), Map.take(body, @swarm_fields))
+    state = host_sessions(%{state | sessions: Map.put(state.sessions, id, session)})
+    {&Frame.ok(&1, %{}), host_event(state, "session.opened", Map.take(session, ["session_id" | @swarm_fields]))}
   end
 
   defp request_ok(state, "session.close", body) do
-    state = %{state | sessions: Map.delete(state.sessions, body["session_id"])}
-    state = state |> host_update(%{sessions: Map.keys(state.sessions)})
-    closed = %{"session_id" => body["session_id"], "reason" => body["reason"]}
-    {&Frame.ok(&1, %{}), host_event(state, "session.closed", closed)}
+    id = body["session_id"]
+    descendants = descendants(state.sessions, id)
+    state = %{state | sessions: Map.drop(state.sessions, [id | descendants])}
+    if state.tasks, do: Tasks.cancel_sessions(state.tasks, [id | descendants])
+    state = Enum.reduce(descendants, state, &stop_session(&2, &1)) |> host_sessions()
+
+    if MapSet.member?(state.cascaded, id) do
+      # Already reported to the host when its spawner closed.
+      {&Frame.ok(&1, %{}), %{state | cascaded: MapSet.delete(state.cascaded, id)}}
+    else
+      closed = %{"session_id" => id, "reason" => body["reason"]}
+      {&Frame.ok(&1, %{}), host_event(state, "session.closed", closed)}
+    end
   end
 
   defp request_ok(state, "server.shutdown", body) do
@@ -634,6 +682,77 @@ defmodule JcodeSupervisor.Parent do
   end
 
   defp request_ok(state, type, body, _tag), do: request_ok(state, type, body)
+
+  ## Swarm tree
+
+  # The live sessions spawned (transitively) by `id`, deepest first (then by id).
+  defp descendants(sessions, id) do
+    sessions
+    |> levels([id], MapSet.new([id]), 1, [])
+    |> Enum.sort_by(fn {child, depth} -> {-depth, child} end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp levels(_sessions, [], _seen, _depth, acc), do: acc
+
+  defp levels(sessions, parents, seen, depth, acc) do
+    children =
+      for {child, %{"spawned_by" => by}} <- sessions,
+          by in parents,
+          not MapSet.member?(seen, child),
+          uniq: true,
+          do: child
+
+    seen = Enum.reduce(children, seen, &MapSet.put(&2, &1))
+    levels(sessions, children, seen, depth + 1, acc ++ Enum.map(children, &{&1, depth}))
+  end
+
+  defp stop_session(%{conn: nil} = state, session_id) do
+    Logger.warning("jcode-supervisor: cannot send session.stop #{session_id}: jcode Rust is not connected")
+    state = host_event(state, "session.closed", %{"session_id" => session_id, "reason" => "parent_closed"})
+    %{state | cascaded: MapSet.put(state.cascaded, session_id)}
+  end
+
+  defp stop_session(state, session_id) do
+    id = "e-#{state.next_id}"
+    Logger.info("jcode-supervisor: session.stop #{session_id} (parent_closed)")
+    send_frame(state.conn, Frame.req(id, "session.stop", %{"session_id" => session_id, "reason" => "parent_closed"}))
+    Process.send_after(self(), {:session_stop_timeout, id}, @session_stop_timeout_ms)
+    notify(state, {:session_stop_sent, session_id})
+    state = host_event(state, "session.closed", %{"session_id" => session_id, "reason" => "parent_closed"})
+
+    %{
+      state
+      | next_id: state.next_id + 1,
+        stops: Map.put(state.stops, id, session_id),
+        cascaded: MapSet.put(state.cascaded, session_id)
+    }
+  end
+
+  defp session_stopped(state, id, frame) do
+    {session_id, stops} = Map.pop(state.stops, id)
+
+    case frame do
+      %Frame{kind: :res, ok: true, body: %{"stopped" => stopped}} ->
+        notify(state, {:session_stop, session_id, stopped})
+
+      _ ->
+        Logger.warning("jcode-supervisor: session.stop #{session_id} failed: #{inspect(frame.body || frame.error)}")
+        notify(state, {:session_stop, session_id, :error})
+    end
+
+    %{state | stops: stops}
+  end
+
+  defp host_sessions(state),
+    do: host_update(state, %{sessions: Map.keys(state.sessions), session_info: session_info(state.sessions)})
+
+  defp session_info(sessions) do
+    sessions
+    |> Map.values()
+    |> Enum.sort_by(& &1["session_id"])
+    |> Enum.map(&Map.take(&1, ["session_id" | @swarm_fields]))
+  end
 
   ## Delivery
 

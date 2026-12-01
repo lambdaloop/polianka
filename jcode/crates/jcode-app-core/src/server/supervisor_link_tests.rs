@@ -3,6 +3,7 @@ use jcode_supervisor_protocol::{
     Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustRes, LineBuffer, ReloadBeginRes, Request,
     RequestBody, Response, ResponseBody, StartKind, encode_line,
 };
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -165,6 +166,8 @@ async fn supervisor_link_unsupervised_is_noop() {
     assert!(!is_supervised());
     session_opened("s-1", "/tmp", None);
     session_closed("s-1", SessionCloseReason::Closed);
+    session_update("s-1", Some("s-0"), Some("m"), Some("high"), None, None);
+    set_stop_session_handler(Arc::new(|_, _| Box::pin(async { true })));
     cancel_reload("tok");
     shutdown(ShutdownReason::Signal).await;
     assert_eq!(
@@ -448,6 +451,110 @@ async fn supervisor_link_notifications_and_shutdown() {
         hook_rx.try_recv().is_err(),
         "hook must not run after shutdown"
     );
+}
+
+#[test]
+fn session_update_req_drops_blank_fields() {
+    let req = session_update_req(
+        "w-1",
+        Some("c-1"),
+        Some(" claude-opus-4-6 "),
+        Some(""),
+        Some("headless"),
+        None,
+    );
+    assert_eq!(req.session_id, "w-1");
+    assert_eq!(req.spawned_by.as_deref(), Some("c-1"));
+    assert_eq!(req.model.as_deref(), Some("claude-opus-4-6"));
+    assert_eq!(req.effort, None);
+    assert_eq!(req.spawn_mode.as_deref(), Some("headless"));
+    assert_eq!(req.label, None);
+}
+
+#[tokio::test]
+async fn supervisor_link_sends_session_update() {
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected(&fake, no_hook()).await;
+    link.session_update(session_update_req(
+        "w-1",
+        Some("c-1"),
+        Some("claude-opus-4-6"),
+        Some("high"),
+        Some("headless"),
+        Some("parser"),
+    ));
+    let req = peer.next_request().await;
+    assert_eq!(req.message_type, "session.update");
+    let body = serde_json::Value::Object(req.body.clone());
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "session_id": "w-1",
+            "spawned_by": "c-1",
+            "model": "claude-opus-4-6",
+            "effort": "high",
+            "spawn_mode": "headless",
+            "label": "parser"
+        })
+    );
+    peer.send(&Frame::response_ok(req.id, &ResponseBody::SessionUpdate(Empty {})).unwrap())
+        .await;
+}
+
+fn stop_request(id: &str, session_id: &str) -> Frame {
+    Frame::request(
+        id,
+        &RequestBody::SessionStop(jcode_supervisor_protocol::SessionStopReq {
+            session_id: session_id.to_string(),
+            reason: SessionStopReason::ParentClosed,
+        }),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn supervisor_link_session_stop_without_handler_reports_not_stopped() {
+    let fake = FakeSupervisor::new();
+    let (_link, mut peer) = connected(&fake, no_hook()).await;
+    peer.send(&stop_request("e-1", "w-1")).await;
+    let res = peer.next_response().await;
+    assert_eq!(res.id, "e-1");
+    assert!(res.ok);
+    assert_eq!(
+        res.typed_body("session.stop").unwrap(),
+        Some(ResponseBody::SessionStop(
+            jcode_supervisor_protocol::SessionStopRes { stopped: false }
+        ))
+    );
+}
+
+#[tokio::test]
+async fn supervisor_link_session_stop_calls_handler() {
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected(&fake, no_hook()).await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    link.set_stop_session_handler(Arc::new(move |session_id: String, reason| {
+        let tx = tx.clone();
+        Box::pin(async move {
+            let known = session_id == "w-1";
+            let _ = tx.send((session_id, reason));
+            known
+        })
+    }));
+    for (id, session, expected) in [("e-1", "w-1", true), ("e-2", "nope", false)] {
+        peer.send(&stop_request(id, session)).await;
+        let res = peer.next_response().await;
+        assert_eq!(res.id, id);
+        assert_eq!(
+            res.typed_body("session.stop").unwrap(),
+            Some(ResponseBody::SessionStop(
+                jcode_supervisor_protocol::SessionStopRes { stopped: expected }
+            ))
+        );
+        let (seen, reason) = rx.recv().await.unwrap();
+        assert_eq!(seen, session);
+        assert_eq!(reason, SessionStopReason::ParentClosed);
+    }
 }
 
 // ---- step 6: supervised tasks ----

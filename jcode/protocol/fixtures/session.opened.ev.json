@@ -3,6 +3,11 @@
   "kind": "ev",
   "type": "session.opened",
   "body": {
-    "session_id": "ses_a"
+    "session_id": "ses_a",
+    "spawned_by": "ses_root",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "spawn_mode": "headless",
+    "label": "review-auth"
   }
 }

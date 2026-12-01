@@ -166,6 +166,25 @@ defmodule JcodeSupervisor.TasksTest do
     {:ok, _} = Tasks.kill_all(ctx.tasks)
   end
 
+  test "cancel_sessions cancels the running tasks of those sessions only, delivers their task_done", ctx do
+    %{"os_pid" => g1} = start!(ctx, "c1", "sleep 30", %{"session_id" => "ses_x"})
+    %{"os_pid" => g2} = start!(ctx, "c2", "trap '' TERM; sleep 30 & wait", %{"session_id" => "ses_y"})
+    %{"os_pid" => g3} = start!(ctx, "c3", "sleep 30", %{"session_id" => "ses_z"})
+    start!(ctx, "c4", "true", %{"session_id" => "ses_x"})
+    await_done("c4")
+
+    assert Enum.sort(Tasks.cancel_sessions(ctx.tasks, ["ses_x", "ses_y", "ses_none"])) == ["c1", "c2"]
+    assert %{"payload" => %{"state" => "cancelled"}} = await_done("c1")
+    assert %{"payload" => %{"state" => "cancelled"}} = await_done("c2", 8_000)
+    assert gone?(g1, 2_000) and gone?(g2, 6_000)
+    assert group_alive?(g3)
+
+    states = Map.new(Tasks.list(ctx.tasks), &{&1["task_id"], &1["state"]})
+    assert states == %{"c1" => "cancelled", "c2" => "cancelled", "c3" => "running", "c4" => "completed"}
+    assert Tasks.cancel_sessions(ctx.tasks, ["ses_x"]) == []
+    {:ok, _} = Tasks.kill_all(ctx.tasks)
+  end
+
   test "kill_all ends every group within 5 s, TERM-ignoring ones too, and delivers nothing", ctx do
     r1 = start!(ctx, "k1", "sleep 30")
     r2 = start!(ctx, "k2", "trap '' TERM; sleep 30 & wait")

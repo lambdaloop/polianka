@@ -653,7 +653,7 @@ impl Registry {
         tools
     }
 
-    pub async fn new(_provider: Arc<dyn Provider>) -> Self {
+    pub async fn new(provider: Arc<dyn Provider>) -> Self {
         let start = std::time::Instant::now();
         let skills_start = std::time::Instant::now();
         let skills = Self::shared_skills_registry();
@@ -673,6 +673,19 @@ impl Registry {
         let base_start = std::time::Instant::now();
         let mut tools_map = Self::base_tools(&skills);
         let base_ms = base_start.elapsed().as_millis();
+        // Advertise the spawn efforts the session's model accepts.
+        let spawn_efforts: Vec<String> = provider
+            .available_efforts()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        if !spawn_efforts.is_empty() {
+            Self::insert_tool(
+                &mut tools_map,
+                "swarm",
+                communicate::CommunicateTool::new().with_spawn_efforts(spawn_efforts),
+            );
+        }
 
         // Per-session tools that need provider/registry references
         let session_tools_start = std::time::Instant::now();

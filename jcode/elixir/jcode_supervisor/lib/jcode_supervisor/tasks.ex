@@ -19,6 +19,7 @@ defmodule JcodeSupervisor.Tasks do
 
   When a task ends, the owner gets `{:tasks, {:done, deliver_body}}` (a `DeliverReq` body, kind `task_done`).
   Deferred cancel replies arrive as `{:tasks, {:reply, tag, {:ok, status} | {:error, code, message}}}`.
+  `cancel_sessions/2` (a session and its swarm workers closed) cancels their running tasks the same way.
   `kill_all/1` (jcode Rust gone for good) ends every running task within about 2.5 s and returns their events.
   """
 
@@ -110,6 +111,12 @@ defmodule JcodeSupervisor.Tasks do
   """
   def cancel(server, task_id, signal, tag), do: GenServer.call(server, {:cancel, task_id, signal, tag})
 
+  @doc """
+  Cancels (TERM, KILL after 2 s, state `cancelled`) every running task of the given sessions, like `task.cancel`
+  without a reply: each one ends with the usual `{:tasks, {:done, event}}`. Returns the ids it cancelled.
+  """
+  def cancel_sessions(server, session_ids), do: GenServer.call(server, {:cancel_sessions, session_ids})
+
   @doc "`TaskStatus` maps, oldest first, filtered by `\"session_id\"` and `\"state\"` when given."
   def list(server, filter \\ %{}), do: GenServer.call(server, {:list, filter})
 
@@ -181,6 +188,18 @@ defmodule JcodeSupervisor.Tasks do
       {:ok, task} ->
         {:reply, {:ok, status(task)}, state}
     end
+  end
+
+  def handle_call({:cancel_sessions, session_ids}, _from, state) do
+    running =
+      for id <- state.order,
+          task = Map.fetch!(state.tasks, id),
+          task.state == "running" and task.session_id in session_ids,
+          do: task
+
+    if running != [], do: Logger.info("jcode-supervisor: cancelling #{length(running)} task(s) of closed sessions")
+    state = Enum.reduce(running, state, &put_task(&2, stop_task(&1, :cancelled, "term")))
+    {:reply, Enum.map(running, & &1.task_id), state}
   end
 
   def handle_call({:list, filter}, _from, state) do

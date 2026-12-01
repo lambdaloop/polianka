@@ -32,6 +32,18 @@
       "req": "#/$defs/SessionCloseReq",
       "res": "#/$defs/Empty"
     },
+    "session.update": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/SessionUpdateReq",
+      "res": "#/$defs/Empty"
+    },
+    "session.stop": {
+      "channel": "A",
+      "direction": "elixir->rust",
+      "req": "#/$defs/SessionStopReq",
+      "res": "#/$defs/SessionStopRes"
+    },
     "server.shutdown": {
       "channel": "A",
       "direction": "rust->elixir",
@@ -505,6 +517,97 @@
       "required": [
         "session_id",
         "reason"
+      ]
+    },
+    "SessionUpdateReq": {
+      "type": "object",
+      "description": "Rust -> Elixir: swarm facts about a session (sent after a swarm spawn registers the worker). Elixir keeps spawned_by to stop a session's workers when it closes.",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "spawned_by": {
+          "type": "string",
+          "description": "Session that spawned this one as a swarm worker."
+        },
+        "model": {
+          "type": "string",
+          "description": "Applied model."
+        },
+        "effort": {
+          "type": "string",
+          "description": "Applied reasoning effort."
+        },
+        "spawn_mode": {
+          "type": "string",
+          "description": "visible | headless | inline (the mode actually applied)."
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    },
+    "SessionStopReq": {
+      "type": "object",
+      "description": "Elixir -> Rust: close this session (its spawner closed). Rust cancels its turn, tells its windows and removes it.",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "parent_closed"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "reason"
+      ]
+    },
+    "SessionStopRes": {
+      "type": "object",
+      "properties": {
+        "stopped": {
+          "type": "boolean",
+          "description": "false when the session was not live."
+        }
+      },
+      "required": [
+        "stopped"
+      ]
+    },
+    "SessionInfo": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "spawned_by": {
+          "type": "string",
+          "description": "Session that spawned this one as a swarm worker."
+        },
+        "model": {
+          "type": "string",
+          "description": "Applied model."
+        },
+        "effort": {
+          "type": "string",
+          "description": "Applied reasoning effort."
+        },
+        "spawn_mode": {
+          "type": "string",
+          "description": "visible | headless | inline (the mode actually applied)."
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
       ]
     },
     "ServerShutdownReq": {
@@ -1116,6 +1219,13 @@
           "items": {
             "$ref": "#/$defs/Schedule"
           }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionInfo"
+          },
+          "description": "Live sessions with swarm facts. Optional for older jcodes."
         }
       },
       "required": [
@@ -1147,6 +1257,25 @@
       "type": "object",
       "properties": {
         "session_id": {
+          "type": "string"
+        },
+        "spawned_by": {
+          "type": "string",
+          "description": "Session that spawned this one as a swarm worker."
+        },
+        "model": {
+          "type": "string",
+          "description": "Applied model."
+        },
+        "effort": {
+          "type": "string",
+          "description": "Applied reasoning effort."
+        },
+        "spawn_mode": {
+          "type": "string",
+          "description": "visible | headless | inline (the mode actually applied)."
+        },
+        "label": {
           "type": "string"
         }
       },

@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-7",
+  "type": "session.update",
+  "body": {
+    "session_id": "ses_w1",
+    "spawned_by": "ses_a",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "spawn_mode": "headless",
+    "label": "review-auth"
+  }
+}
