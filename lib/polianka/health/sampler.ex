@@ -148,6 +148,9 @@ defmodule Polianka.Health.Sampler do
       :telemetry.execute([:polianka, :health, :sample], Map.take(r, [:queue, :memory, :reductions]), %{name: r.name})
     end
 
+    # which mailboxes were long, and when, in slow.log (stateless: no new process, hot-loads)
+    Polianka.QueueSampler.sample()
+
     Process.send_after(self(), :tick, o[:interval_ms])
     {:noreply, %{st | over: over}}
   end

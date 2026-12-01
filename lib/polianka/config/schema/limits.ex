@@ -3,6 +3,8 @@ defmodule Polianka.Config.Schema.Limits do
   alias Polianka.Config.Schema.Key
 
   @entries [
+    {:queue_sample_min, :int, 10, :limits, [:global, :user],
+     "slow.log gets a queue_len line each health tick when a topic, edge, session or writer mailbox is this long"},
     {:actions_call_timeout, :int, 2500, :limits, [:global, :user],
      "call timeout of the actions server (tests raise it under full-suite load)"},
     {:backup_hours, :list, [3], :policy, [:global, :user],

@@ -111,6 +111,7 @@ Read values with `Polianka.Config.get/2`.
 | `launch_gate_timeout_ms` | int | `60000` | global, user | how long a daemon boot waits for a launch slot before it fails as busy (the caller retries) |
 | `launch_relaunch_slots` | int | `4` | global, user | most jcode daemon relaunches (access, stale sandbox, restarts) booting at once; new sessions always go first |
 | `max_upload_bytes` | int | `209715200` | global, user | largest accepted upload in bytes |
+| `queue_sample_min` | int | `10` | global, user | slow.log gets a queue_len line each health tick when a topic, edge, session or writer mailbox is this long |
 | `worktree_prune_apply` | bool | `false` | global, user | the periodic prune deletes the trees its plan lists, in place (off: dry run only, nothing is deleted; branches are kept) |
 | `worktree_prune_enabled` | bool | `true` | global, user | run the periodic prune of merged, clean, idle polianka worktrees (writes a plan file each run) |
 | `worktree_prune_every_hours` | int | `24` | global, user | hours between periodic prune runs |
