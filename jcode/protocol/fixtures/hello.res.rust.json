@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-2",
+  "ok": true,
+  "body": {
+    "role": "rust",
+    "server_id": "srv_7k2",
+    "generation": 3,
+    "granted": [
+      "tasks",
+      "schedules",
+      "deliver"
+    ],
+    "held_events": 4,
+    "heartbeat_ms": 10000
+  }
+}

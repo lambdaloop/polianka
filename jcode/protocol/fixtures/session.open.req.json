@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-5",
+  "type": "session.open",
+  "body": {
+    "session_id": "ses_a",
+    "cwd": "/repo",
+    "parent_session_id": "ses_root"
+  }
+}

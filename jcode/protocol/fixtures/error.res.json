@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-40",
+  "ok": false,
+  "error": {
+    "code": "session_gone",
+    "message": "session ses_x is closed"
+  }
+}

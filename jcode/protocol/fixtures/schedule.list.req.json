@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-28",
+  "type": "schedule.list",
+  "body": {
+    "session_id": "ses_a"
+  }
+}

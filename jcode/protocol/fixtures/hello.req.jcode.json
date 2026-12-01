@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "e-2",
+  "type": "hello",
+  "body": {
+    "role": "jcode",
+    "server_id": "srv_7k2",
+    "os_pid": 4100,
+    "rust_pid": 4242,
+    "build_id": "jcode 1.0.164-dev (a1b2c3d)",
+    "topic_id": "t_01M7",
+    "hub_session": "jcode-elixir-research",
+    "harness_socket": "/run/user/1000/jcode-srv_7k2/api.sock",
+    "sessions": [
+      "ses_a"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "e-30",
+  "type": "deliver",
+  "body": {
+    "event_id": "ev_000193",
+    "session_id": "ses_a",
+    "kind": "task_done",
+    "wake": true,
+    "payload": {
+      "task_id": "bg_8c1e",
+      "state": "completed",
+      "exit_code": 0,
+      "duration_ms": 81234,
+      "tail": "test result: ok. 412 passed"
+    }
+  }
+}

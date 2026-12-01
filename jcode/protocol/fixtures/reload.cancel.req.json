@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-34",
+  "type": "reload.cancel",
+  "body": {
+    "reload_token": "rl-9f2c"
+  }
+}

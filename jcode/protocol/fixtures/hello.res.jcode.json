@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "e-3",
+  "ok": true,
+  "body": {
+    "role": "jcode",
+    "host_pid": 3900
+  }
+}

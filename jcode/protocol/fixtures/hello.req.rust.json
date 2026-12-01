@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-1",
+  "type": "hello",
+  "body": {
+    "role": "rust",
+    "pid": 4242,
+    "build_id": "jcode 1.0.164-dev (a1b2c3d)",
+    "generation": 3,
+    "start": "reload",
+    "reload_token": "rl-9f2c",
+    "sessions": [
+      "ses_a",
+      "ses_b"
+    ],
+    "caps": [
+      "tasks",
+      "schedules",
+      "deliver"
+    ]
+  }
+}

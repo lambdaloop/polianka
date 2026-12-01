@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-11",
+  "ok": true,
+  "body": {
+    "task_id": "bg_8c1e",
+    "os_pid": 51234,
+    "started_at": "2026-12-01T05:10:00Z"
+  }
+}

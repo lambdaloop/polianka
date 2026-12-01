@@ -1,0 +1,1168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jcode.sh/protocol/supervisor.v1.schema.json",
+  "title": "jcode supervisor protocol v1",
+  "description": "Frames between jcode Rust, jcode Elixir and the polianka host (protocol.md channels A and B). One JSON object per line. A frame validates against $defs/Frame; its body validates against x-messages[type][kind] (responses carry no type: the receiver knows it from the request id). Unknown fields are ignored. Only this JSON Schema subset is used: type, properties, required, enum, const, items, $ref, oneOf (plus description as an annotation).",
+  "$ref": "#/$defs/Frame",
+  "x-version": 1,
+  "x-max-frame-bytes": 1048576,
+  "x-extra-fixtures": [
+    "error.res.json"
+  ],
+  "x-messages": {
+    "hello": {
+      "channel": "A,B",
+      "direction": "rust->elixir (A), jcode->host (B)",
+      "req": "#/$defs/HelloReq",
+      "res": "#/$defs/HelloRes",
+      "variants": [
+        "rust",
+        "jcode"
+      ]
+    },
+    "session.open": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/SessionOpenReq",
+      "res": "#/$defs/Empty"
+    },
+    "session.close": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/SessionCloseReq",
+      "res": "#/$defs/Empty"
+    },
+    "server.shutdown": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ServerShutdownReq",
+      "res": "#/$defs/Empty"
+    },
+    "task.start": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskStartReq",
+      "res": "#/$defs/TaskStartRes"
+    },
+    "task.status": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskIdReq",
+      "res": "#/$defs/TaskStatus"
+    },
+    "task.output": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskOutputReq",
+      "res": "#/$defs/TaskOutputRes"
+    },
+    "task.wait": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskWaitReq",
+      "res": "#/$defs/TaskWaitRes"
+    },
+    "task.cancel": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskCancelReq",
+      "res": "#/$defs/TaskStatus"
+    },
+    "task.list": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/TaskListReq",
+      "res": "#/$defs/TaskListRes"
+    },
+    "task.progress": {
+      "channel": "A",
+      "direction": "elixir->rust",
+      "ev": "#/$defs/TaskProgressEv"
+    },
+    "schedule.create": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ScheduleCreateReq",
+      "res": "#/$defs/ScheduleCreateRes"
+    },
+    "schedule.cancel": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ScheduleCancelReq",
+      "res": "#/$defs/Empty"
+    },
+    "schedule.list": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ScheduleListReq",
+      "res": "#/$defs/ScheduleListRes"
+    },
+    "deliver": {
+      "channel": "A",
+      "direction": "elixir->rust",
+      "req": "#/$defs/DeliverReq",
+      "res": "#/$defs/DeliverRes"
+    },
+    "reload.begin": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ReloadBeginReq",
+      "res": "#/$defs/ReloadBeginRes"
+    },
+    "reload.cancel": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/ReloadCancelReq",
+      "res": "#/$defs/Empty"
+    },
+    "ping": {
+      "channel": "A",
+      "direction": "elixir->rust",
+      "req": "#/$defs/Empty",
+      "res": "#/$defs/Empty"
+    },
+    "jcode.stop": {
+      "channel": "B",
+      "direction": "host->jcode",
+      "req": "#/$defs/JcodeStopReq",
+      "res": "#/$defs/Empty"
+    },
+    "work.list": {
+      "channel": "B",
+      "direction": "host->jcode",
+      "req": "#/$defs/WorkListReq",
+      "res": "#/$defs/WorkListRes"
+    },
+    "jcode.state": {
+      "channel": "B",
+      "direction": "jcode->host",
+      "ev": "#/$defs/JcodeStateEv"
+    },
+    "session.opened": {
+      "channel": "B",
+      "direction": "jcode->host",
+      "ev": "#/$defs/SessionOpenedEv"
+    },
+    "session.closed": {
+      "channel": "B",
+      "direction": "jcode->host",
+      "ev": "#/$defs/SessionClosedEv"
+    }
+  },
+  "$defs": {
+    "Empty": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "description": "No fields. Unknown fields are ignored."
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "unknown_type",
+        "bad_request",
+        "session_gone",
+        "not_found",
+        "duplicate",
+        "busy",
+        "shutting_down",
+        "internal"
+      ]
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ReqFrame": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "kind": {
+          "const": "req"
+        },
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "body": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "v",
+        "kind",
+        "id",
+        "type",
+        "body"
+      ]
+    },
+    "ResOkFrame": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "kind": {
+          "const": "res"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true
+        },
+        "body": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "v",
+        "kind",
+        "id",
+        "ok",
+        "body"
+      ]
+    },
+    "ResErrFrame": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "kind": {
+          "const": "res"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "v",
+        "kind",
+        "id",
+        "ok",
+        "error"
+      ]
+    },
+    "EvFrame": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "kind": {
+          "const": "ev"
+        },
+        "type": {
+          "type": "string"
+        },
+        "body": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "v",
+        "kind",
+        "type",
+        "body"
+      ]
+    },
+    "Frame": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReqFrame"
+        },
+        {
+          "$ref": "#/$defs/ResOkFrame"
+        },
+        {
+          "$ref": "#/$defs/ResErrFrame"
+        },
+        {
+          "$ref": "#/$defs/EvFrame"
+        }
+      ]
+    },
+    "HelloRustReq": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "const": "rust"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "build_id": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "string",
+          "enum": [
+            "fresh",
+            "reload"
+          ]
+        },
+        "reload_token": {
+          "type": "string"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "caps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "pid",
+        "build_id",
+        "generation",
+        "start",
+        "sessions",
+        "caps"
+      ],
+      "description": "Channel A: jcode Rust to jcode Elixir. reload_token is required when start is reload (checked by the receiver)."
+    },
+    "HelloJcodeReq": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "const": "jcode"
+        },
+        "server_id": {
+          "type": "string"
+        },
+        "os_pid": {
+          "type": "integer"
+        },
+        "rust_pid": {
+          "type": "integer"
+        },
+        "build_id": {
+          "type": "string"
+        },
+        "topic_id": {
+          "type": "string"
+        },
+        "hub_session": {
+          "type": "string"
+        },
+        "harness_socket": {
+          "type": "string"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "server_id",
+        "os_pid",
+        "build_id",
+        "harness_socket",
+        "sessions"
+      ],
+      "description": "Channel B: jcode Elixir to the polianka host."
+    },
+    "HelloReq": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HelloRustReq"
+        },
+        {
+          "$ref": "#/$defs/HelloJcodeReq"
+        }
+      ]
+    },
+    "HelloRustRes": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "const": "rust"
+        },
+        "server_id": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "granted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held_events": {
+          "type": "integer"
+        },
+        "heartbeat_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "role",
+        "server_id",
+        "generation",
+        "granted",
+        "held_events",
+        "heartbeat_ms"
+      ]
+    },
+    "HelloJcodeRes": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "const": "jcode"
+        },
+        "host_pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "role"
+      ]
+    },
+    "HelloRes": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HelloRustRes"
+        },
+        {
+          "$ref": "#/$defs/HelloJcodeRes"
+        }
+      ]
+    },
+    "SessionOpenReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "parent_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "cwd"
+      ]
+    },
+    "SessionCloseReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "deleted",
+            "crashed"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "reason"
+      ]
+    },
+    "ServerShutdownReq": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "last_window_closed",
+            "user_quit",
+            "signal",
+            "host_stop"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "TaskState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "timed_out"
+      ]
+    },
+    "TaskProgress": {
+      "type": "object",
+      "properties": {
+        "pct": {
+          "type": "number"
+        },
+        "eta_s": {
+          "type": "integer"
+        },
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "TaskCommand": {
+      "type": "object",
+      "properties": {
+        "shell": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "shell",
+        "cwd"
+      ]
+    },
+    "TaskFiles": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "output"
+      ]
+    },
+    "TaskStartReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "command": {
+          "$ref": "#/$defs/TaskCommand"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        },
+        "notify": {
+          "type": "boolean"
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "progress": {
+          "type": "object",
+          "properties": {
+            "regex": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "regex"
+          ]
+        },
+        "files": {
+          "$ref": "#/$defs/TaskFiles"
+        }
+      },
+      "required": [
+        "session_id",
+        "task_id",
+        "command",
+        "notify",
+        "wake",
+        "files"
+      ]
+    },
+    "TaskStartRes": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "os_pid": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "os_pid",
+        "started_at"
+      ]
+    },
+    "TaskStatus": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "os_pid": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "finished_at": {
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/TaskProgress"
+        }
+      },
+      "required": [
+        "task_id",
+        "state",
+        "started_at"
+      ]
+    },
+    "TaskIdReq": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    },
+    "TaskOutputReq": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "tail_lines": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    },
+    "TaskOutputRes": {
+      "type": "object",
+      "properties": {
+        "tail": {
+          "type": "string"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "output_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tail",
+        "bytes_total",
+        "output_path"
+      ]
+    },
+    "TaskWaitReq": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        },
+        "return_on_progress": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "timeout_ms"
+      ]
+    },
+    "TaskWaitRes": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "os_pid": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "finished_at": {
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/TaskProgress"
+        },
+        "timed_out_waiting": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "state",
+        "started_at"
+      ],
+      "description": "TaskStatus plus timed_out_waiting: true when the wait ended before the task did."
+    },
+    "TaskCancelReq": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "term",
+            "kill"
+          ]
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    },
+    "TaskListReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        }
+      },
+      "required": []
+    },
+    "TaskListRes": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskStatus"
+          }
+        }
+      },
+      "required": [
+        "tasks"
+      ]
+    },
+    "TaskProgressEv": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "pct": {
+          "type": "number"
+        },
+        "eta_s": {
+          "type": "integer"
+        },
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "session_id"
+      ]
+    },
+    "ScheduleTarget": {
+      "type": "string",
+      "enum": [
+        "resume",
+        "spawn",
+        "ambient"
+      ]
+    },
+    "Priority": {
+      "type": "string",
+      "enum": [
+        "low",
+        "normal",
+        "high"
+      ]
+    },
+    "ScheduleCreateReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "description": "RFC 3339 time"
+        },
+        "every": {
+          "type": "string",
+          "description": "duration such as 30m"
+        },
+        "task": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ScheduleTarget"
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        }
+      },
+      "required": [
+        "session_id",
+        "schedule_id",
+        "task",
+        "target",
+        "priority"
+      ],
+      "description": "One of at or every is set (checked by the receiver)."
+    },
+    "ScheduleCreateRes": {
+      "type": "object",
+      "properties": {
+        "next_fire_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "next_fire_at"
+      ]
+    },
+    "Schedule": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "description": "RFC 3339 time"
+        },
+        "every": {
+          "type": "string",
+          "description": "duration such as 30m"
+        },
+        "task": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ScheduleTarget"
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        },
+        "next_fire_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "schedule_id",
+        "task",
+        "target",
+        "priority",
+        "next_fire_at"
+      ]
+    },
+    "ScheduleCancelReq": {
+      "type": "object",
+      "properties": {
+        "schedule_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schedule_id"
+      ]
+    },
+    "ScheduleListReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "ScheduleListRes": {
+      "type": "object",
+      "properties": {
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Schedule"
+          }
+        }
+      },
+      "required": [
+        "schedules"
+      ]
+    },
+    "DeliverReq": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task_done",
+            "schedule_fired",
+            "wake"
+          ]
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "event_id",
+        "session_id",
+        "kind",
+        "wake",
+        "payload"
+      ]
+    },
+    "DeliverRes": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "duplicate",
+            "session_gone"
+          ]
+        }
+      },
+      "required": [
+        "result"
+      ]
+    },
+    "ReloadBeginReq": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "build_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "build_id",
+        "reason"
+      ]
+    },
+    "ReloadBeginRes": {
+      "type": "object",
+      "properties": {
+        "reload_token": {
+          "type": "string"
+        },
+        "deadline_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reload_token",
+        "deadline_ms"
+      ]
+    },
+    "ReloadCancelReq": {
+      "type": "object",
+      "properties": {
+        "reload_token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reload_token"
+      ]
+    },
+    "JcodeStopReq": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "topic_closed",
+            "hub_stop",
+            "user"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "WorkListReq": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "WorkListRes": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskStatus"
+          }
+        },
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Schedule"
+          }
+        }
+      },
+      "required": [
+        "tasks",
+        "schedules"
+      ]
+    },
+    "JcodeStateEv": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "up",
+            "reloading",
+            "stopping"
+          ]
+        },
+        "generation": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "generation"
+      ]
+    },
+    "SessionOpenedEv": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    },
+    "SessionClosedEv": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    }
+  }
+}

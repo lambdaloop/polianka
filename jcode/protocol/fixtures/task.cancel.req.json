@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-19",
+  "type": "task.cancel",
+  "body": {
+    "task_id": "bg_8c1e",
+    "signal": "term"
+  }
+}

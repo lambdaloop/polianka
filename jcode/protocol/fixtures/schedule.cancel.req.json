@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-26",
+  "type": "schedule.cancel",
+  "body": {
+    "schedule_id": "sch_1"
+  }
+}

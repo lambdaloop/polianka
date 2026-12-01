@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-11",
+  "type": "task.start",
+  "body": {
+    "session_id": "ses_a",
+    "task_id": "bg_8c1e",
+    "command": {
+      "shell": "cargo test -p jcode",
+      "cwd": "/repo",
+      "env": {
+        "RUST_LOG": "info"
+      }
+    },
+    "timeout_ms": 3600000,
+    "notify": true,
+    "wake": true,
+    "progress": {
+      "regex": "(\\d+)/(\\d+)"
+    },
+    "files": {
+      "status": "/home/u/.jcode/bg/bg_8c1e.status.json",
+      "output": "/home/u/.jcode/bg/bg_8c1e.out"
+    }
+  }
+}

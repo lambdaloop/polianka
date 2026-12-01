@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "ev",
+  "type": "session.closed",
+  "body": {
+    "session_id": "ses_a",
+    "reason": "closed"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-24",
+  "type": "schedule.create",
+  "body": {
+    "session_id": "ses_a",
+    "schedule_id": "sch_1",
+    "every": "30m",
+    "task": "Check the nightly build",
+    "target": "resume",
+    "priority": "normal"
+  }
+}

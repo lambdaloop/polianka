@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-15",
+  "ok": true,
+  "body": {
+    "tail": "test result: ok. 412 passed",
+    "bytes_total": 81234,
+    "output_path": "/home/u/.jcode/bg/bg_8c1e.out"
+  }
+}

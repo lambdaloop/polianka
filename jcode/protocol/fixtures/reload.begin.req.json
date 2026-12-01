@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-32",
+  "type": "reload.begin",
+  "body": {
+    "binary": "/home/u/.jcode/builds/versions/a1b2c3d/jcode",
+    "build_id": "jcode 1.0.164-dev (a1b2c3d)",
+    "reason": "selfdev reload"
+  }
+}

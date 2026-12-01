@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-15",
+  "type": "task.output",
+  "body": {
+    "task_id": "bg_8c1e",
+    "tail_lines": 20
+  }
+}

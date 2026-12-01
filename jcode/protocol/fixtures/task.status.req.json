@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-13",
+  "type": "task.status",
+  "body": {
+    "task_id": "bg_8c1e"
+  }
+}

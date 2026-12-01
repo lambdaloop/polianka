@@ -157,7 +157,9 @@ defmodule Polianka.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:nimble_options, "~> 1.1"},
       {:muontrap, "~> 1.5"},
-      {:argon2_elixir, "~> 4.1"}
+      {:argon2_elixir, "~> 4.1"},
+      # the jcode supervisor protocol (jcode/protocol); dependencies point one way, polianka -> jcode
+      {:jcode_protocol, path: "jcode/elixir/jcode_protocol"}
     ]
   end
 end
