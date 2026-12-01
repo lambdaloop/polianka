@@ -277,10 +277,12 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
-  # MuonTrap's port is linked to the caller, and now and then (first run on a fresh node, NFS)
-  # the caller dies from a stray :epipe exit signal that try/rescue can't catch, although git
-  # itself is fine. Run each call in a monitored child process and retry once on such a death,
-  # but only a call that only reads: a write may already have finished when its runner died.
+  # MuonTrap.cmd acknowledges every chunk of output to its port (flow control). When git finishes just
+  # after its last chunk the port's stdin is already gone, the ack write fails with :epipe and the port
+  # sends that as an exit signal that kills the caller, although git itself was fine (first run on a fresh
+  # node, NFS: 168 a day). exec_port no longer acks small outputs (see there). What remains of such a death
+  # is caught here: each call runs in a monitored child process, and a call that only reads is retried once
+  # when it died quickly. A write may already have finished when its runner died: no retry for it.
   defp exec1(dir, args, opts), do: exec_isolated(fn -> exec_port(dir, args, opts) end, opts, attempts(args))
 
   # A spawn that moved a spare into place: create its branch, point HEAD at it (and reset when asked).
@@ -313,8 +315,13 @@ defmodule Polianka.Worktrees.Git do
   @doc false
   def attempts(args), do: if(read_only?(args), do: 3, else: 1)
 
+  # a runner that died within this long took the :epipe path (the ack right after git's last output), not a
+  # git that hung or was killed: a second try is cheap. A later death is not retried (it doubled a slow call).
+  defp quick_death_ms, do: Polianka.Config.get(:git_quick_death_ms)
+
   @doc false
   def exec_isolated(fun, opts, tries) do
+    started = System.monotonic_time(:millisecond)
     limit = Keyword.get(opts, :timeout, Polianka.Config.get(:git_default_ms)) + Polianka.GitLock.grace_ms() + 10_000
     caller = self()
 
@@ -339,18 +346,32 @@ defmodule Polianka.Worktrees.Git do
       {:DOWN, ^ref, :process, ^pid, {:git_result, r}} ->
         r
 
-      {:DOWN, ^ref, :process, ^pid, why} when tries > 1 ->
-        Logger.warning("git call died (#{inspect(why)}), retrying")
-        exec_isolated(fun, opts, tries - 1)
-
       {:DOWN, ^ref, :process, ^pid, why} ->
-        {:ok, "git call died: #{inspect(why)}", 127}
+        died(why, System.monotonic_time(:millisecond) - started, fun, opts, tries)
     after
       limit ->
         Process.exit(pid, :kill)
         {:error, :timeout}
     end
   end
+
+  defp died(why, elapsed, fun, opts, tries) do
+    died = inspect(why)
+
+    if tries > 1 and elapsed < quick_death_ms() do
+      Logger.warning("git call died (#{died}) after #{elapsed} ms, retrying once")
+      exec_isolated(fun, opts, tries - 1)
+    else
+      Logger.warning("git call died (#{died}) after #{elapsed} ms, not retried (tries left #{tries - 1})")
+      {:ok, "git call died: #{died}", 127}
+    end
+  end
+
+  # MuonTrap's flow control: the port process stops reading git's output once `@stdio_window` bytes are
+  # unacknowledged. MuonTrap.cmd acks every chunk, and that write races the end of the muontrap process
+  # (:epipe, see exec1). A window this big is never reached by git's output of the calls here, and acks go
+  # out only when half of it is in, so a normal call writes to the port only to close it.
+  @stdio_window 1_073_741_824
 
   defp exec_port(dir, args, opts) do
     timeout = Keyword.get(opts, :timeout, Polianka.Config.get(:git_default_ms))
@@ -359,11 +380,12 @@ defmodule Polianka.Worktrees.Git do
     stderr? = Keyword.get(opts, :stderr, true)
 
     try do
-      case MuonTrap.cmd("sh", ["-c", @wrapper, git(), "-C", dir | args],
+      case muontrap_cmd("sh", ["-c", @wrapper, git(), "-C", dir | args],
              timeout: timeout,
              stderr_to_stdout: stderr?,
              env: env,
-             delay_to_sigkill: grace + 2_000
+             delay_to_sigkill: grace + 2_000,
+             stdio_window: @stdio_window
            ) do
         {_out, :timeout} -> {:error, :timeout}
         {out, c} -> {:ok, out, c}
@@ -372,6 +394,55 @@ defmodule Polianka.Worktrees.Git do
       e -> {:ok, Exception.message(e), 127}
     end
   end
+
+  # What MuonTrap.cmd does (same options, same timeout and kill behaviour), except that output is acked
+  # in batches of half the window instead of per chunk.
+  defp muontrap_cmd(cmd, args, opts) do
+    options = MuonTrap.Options.validate(:cmd, cmd, args, opts)
+    timer_msg = {:timeout, make_ref()}
+    timer = Process.send_after(self(), timer_msg, Keyword.fetch!(opts, :timeout))
+
+    try do
+      port =
+        Port.open(
+          {:spawn_executable, to_charlist(MuonTrap.Port.muontrap_path())},
+          MuonTrap.Port.port_options(options, ["--capture-output"])
+        )
+
+      collect(port, [], 0, timer_msg)
+    after
+      if Process.cancel_timer(timer) == false do
+        receive do
+          ^timer_msg -> :ok
+        after
+          0 -> :ok
+        end
+      end
+    end
+  end
+
+  defp collect(port, acc, unacked, timer_msg) do
+    receive do
+      {^port, {:data, data}} ->
+        unacked = unacked + byte_size(data)
+
+        if unacked >= div(@stdio_window, 2) do
+          MuonTrap.Port.report_bytes_handled(port, unacked)
+          collect(port, [data | acc], 0, timer_msg)
+        else
+          collect(port, [data | acc], unacked, timer_msg)
+        end
+
+      {^port, {:exit_status, status}} ->
+        {output(acc), status}
+
+      ^timer_msg ->
+        Port.close(port)
+        {output(acc), :timeout}
+    end
+  end
+
+  defp output(acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 
   @doc "`git rev-parse` to a sha (trimmed)."
   def rev(dir, ref, opts \\ []) do
