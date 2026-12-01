@@ -669,4 +669,105 @@ defmodule JcodeSupervisor.ParentTest do
     assert Enum.map(box.events, & &1["event_id"]) == ["ev_o"]
     assert JcodeSupervisor.Outbox.held?(box, "ev_o")
   end
+
+  ## Schedules
+
+  defp at(ms), do: DateTime.utc_now() |> DateTime.add(ms, :millisecond) |> DateTime.to_iso8601()
+
+  defp sched(id, at, session \\ "ses_a") do
+    %{
+      "session_id" => session,
+      "schedule_id" => id,
+      "at" => at,
+      "task" => "t #{id}",
+      "target" => "resume",
+      "priority" => "normal"
+    }
+  end
+
+  test "schedule.create, list and cancel over the socket; due and past-due schedules are delivered", ctx do
+    s1 = sched("s1", at(3_000))
+    s2 = sched("s2", at(60_000), "ses_b")
+    every = sched("e", nil) |> Map.delete("at") |> Map.put("every", "30m")
+
+    args =
+      script(ctx, %{
+        "1" => [
+          ["call", "schedule.create", s1],
+          ["call", "schedule.create", s1],
+          ["call", "schedule.create", s2],
+          ["call", "schedule.create", sched("s3", at(60_000))],
+          ["call", "schedule.cancel", %{"schedule_id" => "s3"}],
+          ["call", "schedule.cancel", %{"schedule_id" => "nope"}],
+          ["call", "schedule.create", every],
+          ["call", "schedule.list", %{}],
+          ["call", "schedule.list", %{"session_id" => "ses_b"}],
+          ["call", "session.open", %{"session_id" => "ses_a", "cwd" => "/tmp"}],
+          ["call", "session.close", %{"session_id" => "ses_a", "reason" => "closed"}],
+          ["call", "schedule.create", sched("old", at(-60_000))],
+          ["wait_deliver_total", 2],
+          ["call", "schedule.list", %{}]
+          | shutdown_steps()
+        ]
+      })
+
+    server = start(ctx, args)
+    assert_receive {:jcode_supervisor, {:delivered, "schedule_fired-old", "accepted"}}, 4_000
+    assert_receive {:jcode_supervisor, {:delivered, "schedule_fired-s1", "accepted"}}, 8_000
+    assert_stopped(server, 0)
+
+    creates = Enum.map(responses(ctx.log, "schedule.create"), &assert_valid_res(&1, "schedule.create"))
+    s1_at = s1["at"]
+
+    assert [
+             %{"body" => %{"next_fire_at" => ^s1_at}},
+             %{"body" => %{"next_fire_at" => ^s1_at}},
+             %{"ok" => true},
+             %{"ok" => true},
+             %{"ok" => false, "error" => %{"code" => "bad_request"}},
+             %{"ok" => true}
+           ] = creates
+
+    assert [%{"ok" => true, "body" => %{}}, %{"ok" => true, "body" => %{}}] =
+             Enum.map(responses(ctx.log, "schedule.cancel"), &assert_valid_res(&1, "schedule.cancel"))
+
+    [all, only_b, after_fire] = Enum.map(responses(ctx.log, "schedule.list"), &assert_valid_res(&1, "schedule.list"))
+    # Closing ses_a keeps its schedule.
+    assert Enum.map(all["body"]["schedules"], & &1["schedule_id"]) == ["s1", "s2"]
+    assert [Map.put(s2, "next_fire_at", s2["at"])] == only_b["body"]["schedules"]
+    assert [%{"schedule_id" => "s2"}] = after_fire["body"]["schedules"]
+
+    assert [
+             %{"body" => %{"event_id" => "schedule_fired-old", "kind" => "schedule_fired", "wake" => false}},
+             %{"body" => %{"event_id" => "schedule_fired-s1", "session_id" => "ses_a", "payload" => payload}}
+           ] = delivers(ctx.log)
+
+    assert payload == %{"schedule_id" => "s1", "at" => s1_at}
+    assert JcodeSupervisor.Outbox.events(JcodeSupervisor.Outbox.load(Path.join(ctx.root, "outbox.jsonl"))) == []
+  end
+
+  test "a schedule due during a reload stays in the outbox and is delivered after the new hello", ctx do
+    s = sched("sr", at(1_000))
+
+    args =
+      script(ctx, %{
+        "1" => [["call", "schedule.create", s], ["reload"]],
+        "2" => [["wait_deliver", 1], ["call", "schedule.list", %{}] | shutdown_steps()]
+      }) ++ ["--delay2", "3000"]
+
+    server = start(ctx, args, hello_timeout_ms: 6_000)
+    assert_receive {:jcode_supervisor, {:exited, 1, 0}}, 3_000
+    outbox = Path.join(ctx.root, "outbox.jsonl")
+    # Fired while no jcode Rust is connected: queued on disk.
+    wait_until(fn -> File.exists?(outbox) and File.read!(outbox) =~ "schedule_fired-sr" end)
+    refute_received {:jcode_supervisor, {:hello, 2, _}}
+    assert_receive {:jcode_supervisor, {:hello, 2, "reload"}}, 6_000
+    assert_receive {:jcode_supervisor, {:delivered, "schedule_fired-sr", "accepted"}}, 3_000
+    assert_stopped(server, 0)
+
+    assert [%{"gen" => 2, "body" => %{"kind" => "schedule_fired", "payload" => %{"schedule_id" => "sr"}}}] =
+             delivers(ctx.log)
+
+    assert [%{"body" => %{"schedules" => []}}] = responses(ctx.log, "schedule.list")
+  end
 end

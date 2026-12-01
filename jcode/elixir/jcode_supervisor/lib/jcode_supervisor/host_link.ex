@@ -9,12 +9,13 @@ defmodule JcodeSupervisor.HostLink do
   `session.opened` and `session.closed` events. `session.opened` carries the swarm fields the parent knows
   (`spawned_by`, `model`, `effort`, `spawn_mode`, `label`); a Rust `session.update` sends it again with the new
   fields, so the host treats it as an upsert. `work.list` adds `sessions` (`SessionInfo`, from the `:session_info`
-  info field, filtered like `tasks` when the request names a `session_id`). A refused `hello`, a failed connect or a dropped connection means
+  info field, filtered like `tasks` when the request names a `session_id`) and `schedules` (from `Schedules`, filtered the same way). A refused `hello`, a failed connect or a dropped connection means
   a new attempt after `backoff_ms`, doubling up to `backoff_max_ms`; an accepted `hello` resets the delay. Events
   are dropped while not connected: the next `hello` carries the current sessions and is followed by the current
   `jcode.state`. Nothing here ever stops jcode.
 
   Options: `:parent` (gets `{:host_link, {:stop, tag, reason}}`), `:tasks` (the `JcodeSupervisor.Tasks` server),
+  `:schedules` (the `JcodeSupervisor.Schedules` server, for `work.list`),
   `:host` (the `Config.host/2` map), `:info` (`server_id`, `os_pid`, `rust_pid`, `build_id`, `sessions`,
   `session_info`, `state`, `generation`), `:backoff_ms`, `:backoff_max_ms`, `:hello_timeout_ms`, `:notify` (a pid that gets
   `{:jcode_supervisor, {:host_link, event}}`).
@@ -24,7 +25,7 @@ defmodule JcodeSupervisor.HostLink do
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.Tasks
+  alias JcodeSupervisor.{Schedules, Tasks}
 
   @requests ~w(jcode.stop work.list)
 
@@ -51,6 +52,7 @@ defmodule JcodeSupervisor.HostLink do
     state = %{
       parent: Keyword.fetch!(opts, :parent),
       tasks: Keyword.get(opts, :tasks),
+      schedules: Keyword.get(opts, :schedules),
       host: Keyword.fetch!(opts, :host),
       info: Map.new(Keyword.fetch!(opts, :info)),
       base: Keyword.get(opts, :backoff_ms, 1_000),
@@ -251,8 +253,11 @@ defmodule JcodeSupervisor.HostLink do
   defp request(state, id, "work.list", body) do
     reply =
       try do
-        tasks = Tasks.list(state.tasks, Map.take(body, ["session_id"]))
-        Frame.ok(id, %{"tasks" => tasks, "schedules" => [], "sessions" => sessions(state.info, body["session_id"])})
+        filter = Map.take(body, ["session_id"])
+        tasks = Tasks.list(state.tasks, filter)
+        schedules = if state.schedules, do: Schedules.list(state.schedules, filter), else: []
+        sessions = sessions(state.info, body["session_id"])
+        Frame.ok(id, %{"tasks" => tasks, "schedules" => schedules, "sessions" => sessions})
       catch
         :exit, _ -> Frame.error(id, :shutting_down, "tasks are stopping")
       end

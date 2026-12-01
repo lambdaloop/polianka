@@ -28,6 +28,85 @@ use tokio::sync::{Notify, RwLock};
 
 const MAX_IDLE_POLL_SECS: u64 = 30;
 
+/// Result of [`AmbientRunnerHandle::fire_scheduled`].
+pub(crate) use crate::server::supervisor_link::ScheduleFireResult as FireResult;
+
+/// How long past due a direct item may sit while the supervisor link is up
+/// before the local loop delivers it itself. Covers a lost `schedule.create`
+/// or an error reply to `schedule_fired` (Elixir retries only after the next
+/// hello). The claim by id keeps delivery exactly once.
+const SUPERVISOR_FALLBACK_GRACE_SECS: i64 = 90;
+
+/// Due direct items to deliver locally and the next local due time. When the
+/// supervisor fires schedules, only items more than
+/// [`SUPERVISOR_FALLBACK_GRACE_SECS`] overdue are taken (claimed by id), and the
+/// next due time is shifted by the same grace.
+fn take_local_direct_items(
+    mgr: &mut AmbientManager,
+    fired_by_supervisor: bool,
+) -> (Vec<ScheduledItem>, Option<chrono::DateTime<Utc>>) {
+    if fired_by_supervisor {
+        let grace = chrono::Duration::seconds(SUPERVISOR_FALLBACK_GRACE_SECS);
+        let cutoff = Utc::now() - grace;
+        let overdue: Vec<String> = mgr
+            .queue()
+            .items()
+            .iter()
+            .filter(|item| item.target.is_direct_delivery() && item.scheduled_for <= cutoff)
+            .map(|item| item.id.clone())
+            .collect();
+        let mut ready = Vec::new();
+        for id in overdue {
+            match mgr.cancel_schedule(&id) {
+                Ok(Some(item)) => {
+                    logging::warn(&format!(
+                        "Ambient runner: supervisor did not fire scheduled task {} within {}s; delivering locally",
+                        id, SUPERVISOR_FALLBACK_GRACE_SECS
+                    ));
+                    ready.push(item);
+                }
+                Ok(None) => {}
+                Err(e) => logging::error(&format!(
+                    "Ambient runner: failed to claim overdue scheduled task {}: {}",
+                    id, e
+                )),
+            }
+        }
+        let next_due = mgr
+            .queue()
+            .items()
+            .iter()
+            .filter(|item| item.target.is_direct_delivery())
+            .map(|item| item.scheduled_for + grace)
+            .min();
+        return (ready, next_due);
+    }
+    let ready = mgr.take_ready_direct_items();
+    let next_due = mgr
+        .queue()
+        .items()
+        .iter()
+        .filter(|item| item.target.is_direct_delivery())
+        .map(|item| item.scheduled_for)
+        .min();
+    (ready, next_due)
+}
+
+/// Removes the direct-delivery item `id` from the queue. `None` when no
+/// such item is queued; an ambient item with that id is left alone.
+fn claim_direct_item(id: &str) -> anyhow::Result<Option<ScheduledItem>> {
+    let mut manager = AmbientManager::new()?;
+    let is_direct = manager
+        .queue()
+        .items()
+        .iter()
+        .any(|item| item.id == id && item.target.is_direct_delivery());
+    if !is_direct {
+        return Ok(None);
+    }
+    manager.cancel_schedule(id)
+}
+
 /// Re-read enabled on each loop iteration, without overriding an explicit stop.
 /// Config edits take effect on the next wake, not on the config cache's cadence.
 fn ambient_allowed(status: &AmbientStatus) -> bool {
@@ -551,6 +630,41 @@ impl AmbientRunnerHandle {
         }
     }
 
+    /// Claims the queued direct-delivery item `id` for a supervisor
+    /// `schedule_fired` and starts its delivery in the background. Removing
+    /// it from the queue (under the queue lock) is the claim: a second fire,
+    /// or one racing the local loop, finds nothing and is a duplicate.
+    pub async fn fire_scheduled(
+        &self,
+        provider: Arc<dyn Provider>,
+        id: &str,
+    ) -> anyhow::Result<FireResult> {
+        let claim_id = id.to_string();
+        let claimed = tokio::task::spawn_blocking(move || claim_direct_item(&claim_id))
+            .await
+            .map_err(|e| anyhow::anyhow!("schedule claim task failed: {e}"))??;
+        let Some(item) = claimed else {
+            logging::info(&format!(
+                "Ambient runner: schedule_fired for {id}: no queued direct item (duplicate)"
+            ));
+            return Ok(FireResult::Duplicate);
+        };
+        logging::info(&format!(
+            "Ambient runner: schedule_fired claimed {} (due {})",
+            item.id, item.scheduled_for
+        ));
+        let runner = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = runner.deliver_scheduled_direct_item(&provider, &item).await {
+                logging::error(&format!(
+                    "Ambient runner: failed to deliver fired schedule {}: {}",
+                    item.id, e
+                ));
+            }
+        });
+        Ok(FireResult::Accepted)
+    }
+
     /// Start the background ambient loop. Call from a tokio::spawn.
     pub async fn run_loop(self, provider: Arc<dyn Provider>) {
         {
@@ -645,14 +759,13 @@ impl AmbientRunnerHandle {
             // Load manager to check should_run and update queue info
             let (should_run, ready_direct_items, next_direct_due) = match AmbientManager::new() {
                 Ok(mut mgr) => {
-                    let ready_direct_items = mgr.take_ready_direct_items();
-                    let next_direct_due = mgr
-                        .queue()
-                        .items()
-                        .iter()
-                        .filter(|item| item.target.is_direct_delivery())
-                        .map(|item| item.scheduled_for)
-                        .min();
+                    // While the supervisor link is up its timers fire direct
+                    // items (`schedule_fired`); the loop only takes items the
+                    // supervisor left overdue past the fallback grace.
+                    let (ready_direct_items, next_direct_due) = take_local_direct_items(
+                        &mut mgr,
+                        crate::server::supervisor_link::schedules_fired_by_supervisor(),
+                    );
                     // Update queue info for widget
                     {
                         let mut qc = self.inner.queue_count.write().await;

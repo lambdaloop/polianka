@@ -9,7 +9,8 @@
   "x-extra-fixtures": [
     "error.res.json",
     "deliver.req.redelivery.json",
-    "deliver.res.held.json"
+    "deliver.res.held.json",
+    "deliver.req.schedule_fired.json"
   ],
   "x-messages": {
     "hello": {
@@ -1302,6 +1303,23 @@
       "required": [
         "session_id"
       ]
+    },
+    "ScheduleFiredPayload": {
+      "type": "object",
+      "properties": {
+        "schedule_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "description": "RFC 3339 time the schedule was due"
+        }
+      },
+      "required": [
+        "schedule_id",
+        "at"
+      ],
+      "description": "payload of a deliver with kind schedule_fired"
     }
   }
 }

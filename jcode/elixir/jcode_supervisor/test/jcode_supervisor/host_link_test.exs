@@ -281,12 +281,15 @@ defmodule JcodeSupervisor.HostLinkTest do
     assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"sessions" => []}}}, 5_000
   end
 
-  test "work.list: tasks from Tasks, filtered by session, no schedules; unknown requests refused", ctx do
+  test "work.list: tasks and schedules, filtered by session; unknown requests refused", ctx do
     host = host(ctx)
+    due = DateTime.utc_now() |> DateTime.add(60, :second) |> DateTime.to_iso8601()
+    sched = %{"session_id" => "ses_b", "schedule_id" => "sc1", "at" => due, "task" => "x", "target" => "resume"}
 
     steps = [
       ["call", "task.start", task_body(ctx, "w1", "sleep 30")],
-      ["call", "task.start", task_body(ctx, "w2", "sleep 30", "ses_b")]
+      ["call", "task.start", task_body(ctx, "w2", "sleep 30", "ses_b")],
+      ["call", "schedule.create", Map.put(sched, "priority", "low")]
     ]
 
     start(ctx, script(ctx, %{"1" => steps}), host_sock: ctx.sock)
@@ -296,11 +299,15 @@ defmodule JcodeSupervisor.HostLinkTest do
     id = FakeHost.request(host, "work.list", %{})
     assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: body}}, 5_000
     assert :ok = Schema.validate_body("work.list", :res, body)
-    assert %{"schedules" => [], "tasks" => tasks} = body
+    assert %{"schedules" => [%{"schedule_id" => "sc1", "next_fire_at" => ^due}], "tasks" => tasks} = body
     assert tasks |> Enum.map(& &1["task_id"]) |> Enum.sort() == ["w1", "w2"]
 
     id = FakeHost.request(host, "work.list", %{"session_id" => "ses_b"})
-    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"tasks" => [%{"task_id" => "w2"}]}}}, 5_000
+    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"tasks" => [%{"task_id" => "w2"}]} = body}}, 5_000
+    assert [%{"schedule_id" => "sc1"}] = body["schedules"]
+
+    id = FakeHost.request(host, "work.list", %{"session_id" => "ses_a"})
+    assert_receive {:host, :res, %Frame{id: ^id, ok: true, body: %{"schedules" => []}}}, 5_000
 
     id = FakeHost.request(host, "task.start", %{})
     assert_receive {:host, :res, %Frame{id: ^id, ok: false, error: %{"code" => "unknown_type"}}}, 5_000

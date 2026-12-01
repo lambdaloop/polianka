@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """Fake jcode Rust for the jcode_supervisor tests.
 
-fake_rust.py [--mode M] [--mode2 M] [--code N] [--log FILE] [--sessions a,b] [--reload-bin PATH] [other args...]
+fake_rust.py [--mode M] [--mode2 M] [--delay2 MS] [--code N] [--log FILE] [--sessions a,b] [--reload-bin PATH] [other args...]
 
-Generation 1 runs --mode, later generations --mode2 (default normal). It reads JCODE_SUPERVISOR_SOCK,
+Generation 1 runs --mode, later generations --mode2 (default normal) after
+waiting --delay2 ms before they connect (default 0). It reads JCODE_SUPERVISOR_SOCK,
 JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to --log. Modes:
   normal            hello, answer pings, exit 0 when the socket closes
   shutdown          hello, session.open/close, server.shutdown, exit --code (default 0)
@@ -38,7 +39,7 @@ import threading
 import time
 
 args = sys.argv[1:]
-opts = {"--script": None, "--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None}
+opts = {"--script": None, "--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None, "--delay2": "0"}
 i = 0
 while i < len(args):
     if args[i] in opts and i + 1 < len(args):
@@ -216,6 +217,8 @@ def main():
         os._exit(code)
     if mode == "nohello":
         forever()
+    if gen > 1:
+        time.sleep(int(opts["--delay2"]) / 1000.0)
     conn = Conn()
     if mode == "badtoken":
         hello(conn, start="reload", tok="rl-wrong")

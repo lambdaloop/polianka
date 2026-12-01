@@ -1085,3 +1085,222 @@ async fn supervisor_link_client_attaching_during_hold_decision_gets_resend() {
     }
     assert_eq!(result.as_deref(), Some("held"));
 }
+
+// ---- step 8c: scheduled tasks fired by the supervisor ----
+
+use jcode_supervisor_protocol::{Priority as WirePriority, ScheduleTarget as WireTarget};
+
+fn schedule_fired(event_id: &str, schedule_id: &str) -> Frame {
+    let payload = serde_json::json!({
+        "schedule_id": schedule_id,
+        "at": "2026-12-01T21:30:00Z",
+    });
+    let body = RequestBody::Deliver(DeliverReq {
+        event_id: event_id.to_string(),
+        session_id: "s-a".to_string(),
+        kind: DeliverKind::ScheduleFired,
+        wake: true,
+        payload: payload.as_object().cloned().unwrap(),
+        redelivery: None,
+    });
+    Frame::request(format!("req-{event_id}"), &body).unwrap()
+}
+
+fn scheduled_item(
+    id: &str,
+    target: crate::ambient::ScheduleTarget,
+) -> crate::ambient::ScheduledItem {
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-01T21:30:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    crate::ambient::ScheduledItem {
+        id: id.to_string(),
+        scheduled_for: at,
+        context: "context text".to_string(),
+        priority: crate::ambient::Priority::High,
+        target,
+        created_by_session: "s-creator".to_string(),
+        created_at: at,
+        working_dir: None,
+        task_description: Some("run the report".to_string()),
+        relevant_files: Vec::new(),
+        git_branch: None,
+        additional_context: None,
+    }
+}
+
+#[test]
+fn supervisor_link_schedule_create_req_maps_targets() {
+    use crate::ambient::ScheduleTarget as Target;
+    let resume = schedule_create_req(&scheduled_item(
+        "sched_1",
+        Target::Session {
+            session_id: "s-target".to_string(),
+        },
+    ))
+    .expect("direct item");
+    assert_eq!(resume.schedule_id, "sched_1");
+    assert_eq!(resume.session_id, "s-target");
+    assert_eq!(resume.target, WireTarget::Resume);
+    assert_eq!(resume.priority, WirePriority::High);
+    assert_eq!(resume.at.as_deref(), Some("2026-12-01T21:30:00Z"));
+    assert_eq!(resume.every, None);
+    assert_eq!(resume.task, "run the report");
+
+    let mut spawn_item = scheduled_item(
+        "sched_2",
+        Target::Spawn {
+            parent_session_id: "s-parent".to_string(),
+        },
+    );
+    spawn_item.task_description = None;
+    let spawn = schedule_create_req(&spawn_item).expect("direct item");
+    assert_eq!(spawn.session_id, "s-parent");
+    assert_eq!(spawn.target, WireTarget::Spawn);
+    assert_eq!(spawn.task, "context text", "falls back to the context");
+
+    assert!(schedule_create_req(&scheduled_item("sched_3", Target::Ambient)).is_none());
+}
+
+#[tokio::test]
+async fn supervisor_link_schedule_fired_claims_once() {
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected(&fake, no_hook()).await;
+    let queued = Arc::new(std::sync::Mutex::new(vec!["sched_a".to_string()]));
+    let claims = Arc::clone(&queued);
+    link.set_schedule_fire_handler(Arc::new(move |schedule_id: String| {
+        let claims = Arc::clone(&claims);
+        Box::pin(async move {
+            let mut queued = claims.lock().unwrap();
+            match queued.iter().position(|id| *id == schedule_id) {
+                Some(index) => {
+                    queued.remove(index);
+                    Ok(ScheduleFireResult::Accepted)
+                }
+                None => Ok(ScheduleFireResult::Duplicate),
+            }
+        })
+    }));
+
+    let first = deliver_result(&mut peer, schedule_fired("ev-1", "sched_a")).await;
+    assert_eq!(first, DeliverResult::Accepted);
+    let second = deliver_result(&mut peer, schedule_fired("ev-2", "sched_a")).await;
+    assert_eq!(second, DeliverResult::Duplicate);
+    let unknown = deliver_result(&mut peer, schedule_fired("ev-3", "sched_zz")).await;
+    assert_eq!(unknown, DeliverResult::Duplicate);
+    assert!(queued.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn supervisor_link_schedule_fired_without_handler_is_busy() {
+    let fake = FakeSupervisor::new();
+    let (_link, mut peer) = connected(&fake, no_hook()).await;
+    peer.send(&schedule_fired("ev-1", "sched_a")).await;
+    let response = peer.next_response().await;
+    assert!(!response.ok, "an unclaimed fire must not be acked");
+    assert_eq!(response.error.expect("error").code, ErrorCode::Busy);
+}
+
+#[tokio::test]
+async fn supervisor_link_schedule_fired_bad_payload_is_bad_request() {
+    let fake = FakeSupervisor::new();
+    let (_link, mut peer) = connected(&fake, no_hook()).await;
+    let body = RequestBody::Deliver(DeliverReq {
+        event_id: "ev-1".to_string(),
+        session_id: "s-a".to_string(),
+        kind: DeliverKind::ScheduleFired,
+        wake: true,
+        payload: serde_json::Map::new(),
+        redelivery: None,
+    });
+    peer.send(&Frame::request("req-ev-1", &body).unwrap()).await;
+    let response = peer.next_response().await;
+    assert!(!response.ok);
+    assert_eq!(response.error.expect("error").code, ErrorCode::BadRequest);
+}
+
+#[tokio::test]
+async fn supervisor_link_resync_sends_every_direct_item() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let previous = std::env::var_os("JCODE_HOME");
+    crate::env::set_var("JCODE_HOME", temp.path());
+
+    let mut manager = crate::ambient::AmbientManager::new().expect("manager");
+    let mut direct = Vec::new();
+    for target in [
+        crate::ambient::ScheduleTarget::Session {
+            session_id: "s-a".to_string(),
+        },
+        crate::ambient::ScheduleTarget::Spawn {
+            parent_session_id: "s-b".to_string(),
+        },
+    ] {
+        direct.push(
+            manager
+                .schedule(crate::ambient::ScheduleRequest {
+                    wake_in_minutes: Some(5),
+                    wake_at: None,
+                    context: "later".to_string(),
+                    priority: crate::ambient::Priority::Normal,
+                    target,
+                    created_by_session: "s-a".to_string(),
+                    working_dir: None,
+                    task_description: None,
+                    relevant_files: Vec::new(),
+                    git_branch: None,
+                    additional_context: None,
+                })
+                .expect("schedule"),
+        );
+    }
+    manager
+        .schedule(crate::ambient::ScheduleRequest {
+            wake_in_minutes: Some(5),
+            wake_at: None,
+            context: "ambient".to_string(),
+            priority: crate::ambient::Priority::Low,
+            target: crate::ambient::ScheduleTarget::Ambient,
+            created_by_session: "s-a".to_string(),
+            working_dir: None,
+            task_description: None,
+            relevant_files: Vec::new(),
+            git_branch: None,
+            additional_context: None,
+        })
+        .expect("schedule ambient");
+    let reqs = queued_schedule_reqs().expect("queued reqs");
+    match previous {
+        Some(value) => crate::env::set_var("JCODE_HOME", value),
+        None => crate::env::remove_var("JCODE_HOME"),
+    }
+
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected(&fake, no_hook()).await;
+    let (accepted, seen) = tokio::join!(link.resync_schedules(reqs), async {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let request = peer.next_request().await;
+            assert_eq!(request.message_type, "schedule.create");
+            let RequestBody::ScheduleCreate(req) = request.typed_body().unwrap() else {
+                panic!("expected schedule.create");
+            };
+            seen.push((req.schedule_id.clone(), req.target, req.session_id.clone()));
+            let body = ResponseBody::ScheduleCreate(ScheduleCreateRes {
+                next_fire_at: req.at.clone().unwrap_or_default(),
+            });
+            peer.send(&Frame::response_ok(request.id.clone(), &body).unwrap())
+                .await;
+        }
+        seen
+    });
+    assert_eq!(accepted, 2);
+    let mut expected = vec![
+        (direct[0].clone(), WireTarget::Resume, "s-a".to_string()),
+        (direct[1].clone(), WireTarget::Spawn, "s-b".to_string()),
+    ];
+    let mut seen = seen;
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(seen, expected, "every direct item, and no ambient item");
+}
