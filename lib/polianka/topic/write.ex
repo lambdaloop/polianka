@@ -164,10 +164,10 @@ defmodule Polianka.Topic.Write do
   def append_task?(st, mon), do: Enum.any?(st.appends, fn {_, e} -> e.mon == mon end)
 
   @doc "An append task died before it answered: its caller gets an error now, not a timeout."
-  def append_down(st, mon, why) do
+  def append_down(st, mon, exit_reason) do
     {ref, %{from: from}} = Enum.find(st.appends, fn {_, e} -> e.mon == mon end)
-    Logger.error("topic #{st.topic}: append task died #{inspect(why, limit: 5)}")
-    GenServer.reply(from, {:error, {:append_task_down, why}})
+    Logger.error("topic #{st.topic}: append task died #{inspect(exit_reason, limit: 5)}")
+    GenServer.reply(from, {:error, {:append_task_down, exit_reason}})
     {:noreply, %{st | appends: Map.delete(st.appends, ref)}}
   end
 
