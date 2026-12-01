@@ -11,10 +11,12 @@ defmodule JcodeSupervisor.Config do
   | `:missed_pings` | `JCODE_SUPERVISOR_MISSED_PINGS` | 3 |
   | `:host_backoff_ms` | `JCODE_SUPERVISOR_HOST_BACKOFF_MS` | 1000 |
   | `:host_backoff_max_ms` | `JCODE_SUPERVISOR_HOST_BACKOFF_MAX_MS` | 30000 |
+  | `:hold_ms` | `JCODE_SUPERVISOR_HOLD_MS` | 86400000 |
 
   `hello_timeout_ms` is both the deadline for the first `hello` after a start and the `deadline_ms` a
   `reload.begin` reply carries. The host link reconnects after `host_backoff_ms`, doubling up to
-  `host_backoff_max_ms`.
+  `host_backoff_max_ms`. A `deliver` event that Rust answered `held` is dropped once it has been held for
+  `hold_ms`.
 
   `host/2` resolves the polianka host link (channel B), which is off unless `POLIANKA_HOST_SOCK` is set.
   """
@@ -25,7 +27,8 @@ defmodule JcodeSupervisor.Config do
     grace_ms: 5_000,
     missed_pings: 3,
     host_backoff_ms: 1_000,
-    host_backoff_max_ms: 30_000
+    host_backoff_max_ms: 30_000,
+    hold_ms: 86_400_000
   ]
 
   @doc "The defaults."

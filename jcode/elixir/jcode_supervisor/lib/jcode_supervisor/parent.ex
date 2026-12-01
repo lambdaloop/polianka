@@ -26,7 +26,11 @@ defmodule JcodeSupervisor.Parent do
   Tasks (`task.start`, `task.cancel`, `task.list`) live in `JcodeSupervisor.Tasks` and survive reloads. A finished
   task becomes a `deliver` event: appended to the outbox, sent when Rust is connected and sent again (all unacked
   events, oldest first) after every accepted `hello`. A `deliver` result (`accepted`, `duplicate`, `session_gone`)
-  acks the event. When Rust is gone for good every task group is stopped (TERM, KILL after 2 s) before the halt;
+  acks the event. `held` (the session is not live in Rust) keeps it queued and marks it held (`Outbox.hold/3`): it
+  is not replayed after a `hello` and not resent until Rust opens its session, by `session.open` or by listing it
+  in an accepted `hello`; then it goes again with `redelivery: true` (once per open; a second `held` waits for the
+  next one). Closing the session (also by the close cascade) drops its held events, and so does a hold older than
+  `hold_ms` (checked on every `hello` and heartbeat), with a log line; both forget the task. When Rust is gone for good every task group is stopped (TERM, KILL after 2 s) before the halt;
   their `cancelled` events stay in the outbox for the next jcode Rust.
 
   Swarm tree: `session.update` (Rust, after a swarm spawn) stores `spawned_by`, `model`, `effort`, `spawn_mode` and
@@ -83,6 +87,7 @@ defmodule JcodeSupervisor.Parent do
     host_stops: [],
     stops: %{},
     cascaded: MapSet.new(),
+    reopened: MapSet.new(),
     generation: 0,
     inflight: %{},
     missed: 0,
@@ -539,8 +544,8 @@ defmodule JcodeSupervisor.Parent do
         }
 
         notify(state, {:hello, state.generation, body["start"]})
-        state = state |> host_update(host_info(state)) |> start_host_link()
-        {:noreply, Enum.reduce(Outbox.events(state.outbox), %{state | inflight: %{}}, &send_deliver(&2, &1))}
+        state = state |> host_update(host_info(state)) |> start_host_link() |> expire_held()
+        {:noreply, replay(%{state | inflight: %{}, reopened: MapSet.new()}, body["sessions"])}
 
       {:error, message} ->
         Logger.warning("jcode-supervisor: hello refused: #{message}")
@@ -582,7 +587,7 @@ defmodule JcodeSupervisor.Parent do
 
         {reply, state} ->
           send_frame(socket, reply.(id))
-          {:noreply, state}
+          {:noreply, after_reply(state, type, body)}
       end
     else
       {:error, code, message} ->
@@ -597,6 +602,10 @@ defmodule JcodeSupervisor.Parent do
 
   @requests ~w(session.open session.close session.update server.shutdown reload.begin reload.cancel ping task.start
                task.cancel task.list)
+
+  # Held events go again only once Rust has the session.open answer, so its session is open by then.
+  defp after_reply(state, "session.open", body), do: redeliver(state, [body["session_id"]])
+  defp after_reply(state, _type, _body), do: state
 
   defp known(type) when type in @requests, do: :ok
   defp known(type), do: {:error, :unknown_type, "unknown request type #{type}"}
@@ -622,6 +631,7 @@ defmodule JcodeSupervisor.Parent do
     descendants = descendants(state.sessions, id)
     state = %{state | sessions: Map.drop(state.sessions, [id | descendants])}
     if state.tasks, do: Tasks.cancel_sessions(state.tasks, [id | descendants])
+    state = drop_held(state, [id | descendants])
     state = Enum.reduce(descendants, state, &stop_session(&2, &1)) |> host_sessions()
 
     if MapSet.member?(state.cascaded, id) do
@@ -756,6 +766,61 @@ defmodule JcodeSupervisor.Parent do
 
   ## Delivery
 
+  # After a hello: every event that is not held, and the held ones of the sessions Rust lists as open (redelivery).
+  defp replay(state, open_sessions) do
+    Enum.reduce(Outbox.events(state.outbox), state, fn event, st ->
+      cond do
+        not Outbox.held?(st.outbox, event["event_id"]) -> send_deliver(st, event)
+        event["session_id"] in open_sessions -> send_deliver(st, Map.put(event, "redelivery", true))
+        true -> st
+      end
+    end)
+  end
+
+  defp redeliver(%{conn: nil} = state, _session_ids), do: state
+
+  # An event still in flight when its session opens may yet come back `held` (Rust answered before the open):
+  # it is remembered in `reopened` and sent again once with that answer.
+  defp redeliver(state, session_ids) do
+    inflight = MapSet.new(Map.values(state.inflight))
+    events = Enum.filter(Outbox.events(state.outbox), &(&1["session_id"] in session_ids))
+    {busy, idle} = Enum.split_with(events, &MapSet.member?(inflight, &1["event_id"]))
+    state = %{state | reopened: Enum.reduce(busy, state.reopened, &MapSet.put(&2, &1["event_id"]))}
+
+    idle
+    |> Enum.filter(&Outbox.held?(state.outbox, &1["event_id"]))
+    |> Enum.reduce(state, &send_deliver(&2, Map.put(&1, "redelivery", true)))
+  end
+
+  defp drop_held(state, session_ids) do
+    state.outbox
+    |> Outbox.events()
+    |> Enum.filter(&(&1["session_id"] in session_ids and Outbox.held?(state.outbox, &1["event_id"])))
+    |> Enum.reduce(state, fn event, st ->
+      Logger.info("jcode-supervisor: dropping held event #{event["event_id"]}: session #{event["session_id"]} closed")
+      drop_event(st, event["event_id"], :session_closed)
+    end)
+  end
+
+  defp expire_held(state) do
+    state.outbox
+    |> Outbox.expired(System.system_time(:millisecond), state.config.hold_ms)
+    |> Enum.reduce(state, fn event, st ->
+      Logger.warning(
+        "jcode-supervisor: dropping held event #{event["event_id"]} (session #{event["session_id"]}): " <>
+          "held longer than #{st.config.hold_ms} ms"
+      )
+
+      drop_event(st, event["event_id"], :expired)
+    end)
+  end
+
+  defp drop_event(state, event_id, why) do
+    notify(state, {:held_dropped, event_id, why})
+    forget_task(state, event_id)
+    %{state | outbox: Outbox.ack(state.outbox, event_id)}
+  end
+
   defp send_deliver(state, event) do
     id = "d-#{state.next_id}"
     send_frame(state.conn, Frame.req(id, "deliver", event))
@@ -764,13 +829,23 @@ defmodule JcodeSupervisor.Parent do
 
   defp delivered(state, id, frame) do
     {event_id, inflight} = Map.pop(state.inflight, id)
-    state = %{state | inflight: inflight}
+    reopened = MapSet.member?(state.reopened, event_id)
+    state = %{state | inflight: inflight, reopened: MapSet.delete(state.reopened, event_id)}
 
     case frame do
       %Frame{kind: :res, body: %{"result" => result}} when result in ["accepted", "duplicate", "session_gone"] ->
         notify(state, {:delivered, event_id, result})
         forget_task(state, event_id)
         %{state | outbox: Outbox.ack(state.outbox, event_id)}
+
+      %Frame{kind: :res, body: %{"result" => "held"}} ->
+        notify(state, {:delivered, event_id, "held"})
+        state = %{state | outbox: Outbox.hold(state.outbox, event_id, System.system_time(:millisecond))}
+
+        case Enum.find(Outbox.events(state.outbox), &(&1["event_id"] == event_id)) do
+          event when reopened and event != nil -> send_deliver(state, Map.put(event, "redelivery", true))
+          _ -> state
+        end
 
       _ ->
         Logger.warning("jcode-supervisor: deliver #{event_id} not acked: #{inspect(frame.body || frame.error)}")
@@ -796,6 +871,7 @@ defmodule JcodeSupervisor.Parent do
   defp heartbeat(%{conn: nil} = state), do: {:noreply, %{state | heartbeat_ref: nil}}
 
   defp heartbeat(state) do
+    state = expire_held(state)
     missed = if state.pending_ping, do: state.missed + 1, else: 0
 
     if missed >= state.config.missed_pings do

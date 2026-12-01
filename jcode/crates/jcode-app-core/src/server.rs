@@ -872,6 +872,21 @@ impl Server {
                     .await
                 })
             }));
+            let members = Arc::clone(&self.swarm_state.members);
+            supervisor_link::set_receiver_check(Arc::new(move |session_id, wake| {
+                let members = Arc::clone(&members);
+                Box::pin(async move {
+                    let external = crate::config::config().server.wake_mode
+                        == crate::config::WakeMode::External
+                        || host_wake::is_host(&session_id);
+                    // An internal wake runs a turn in the session itself, no
+                    // client needed. Anything else is lost without a client.
+                    if wake && !external {
+                        return true;
+                    }
+                    state::session_has_live_receiver(&members, &session_id).await
+                })
+            }));
         }
 
         let runtime = self.runtime();

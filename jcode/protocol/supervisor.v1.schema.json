@@ -7,7 +7,9 @@
   "x-version": 1,
   "x-max-frame-bytes": 1048576,
   "x-extra-fixtures": [
-    "error.res.json"
+    "error.res.json",
+    "deliver.req.redelivery.json",
+    "deliver.res.held.json"
   ],
   "x-messages": {
     "hello": {
@@ -1109,6 +1111,9 @@
         },
         "payload": {
           "type": "object"
+        },
+        "redelivery": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1127,7 +1132,8 @@
           "enum": [
             "accepted",
             "duplicate",
-            "session_gone"
+            "session_gone",
+            "held"
           ]
         }
       },

@@ -20,6 +20,8 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
                     ["call", type, body]  ["send", type, body] (no wait)  ["wait_deliver", n]  ["deliver_result", R]
                     ["serve"]  ["exit", code]  ["reload"] (reload.begin, exit 0)  ["close"]
                     ["wait_file", path] (answer pings until path exists)
+                    ["wait_deliver_total", n] waits until n deliver requests in all have come (they can come while a
+                    call waits for its response). ["pause", ms] answers frames for ms milliseconds.
                     Deliver requests get {"result": R} (default "accepted"); R "none" leaves them unanswered and
                     R "error" answers with an error frame. Each one is logged as "deliver".
                     ["stop_result", R]: session.stop requests get {"stopped": R == "stopped"} (default "stopped",
@@ -159,6 +161,20 @@ class Conn:
                 return
             self.handle(frame, pong)
 
+    def pause(self, ms):
+        end = time.monotonic() + ms / 1000.0
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            ready, _, _ = select.select([self.s], [], [], left)
+            if ready:
+                frame = self.read()
+                if frame is None:
+                    log("eof")
+                    return
+                self.handle(frame)
+
     def wait_file(self, path):
         while not os.path.exists(path):
             ready, _, _ = select.select([self.s], [], [], 0.02)
@@ -252,6 +268,10 @@ def main():
                 conn.wait_deliver(step[1])
             elif op == "deliver_result":
                 deliver_result[0] = step[1]
+            elif op == "wait_deliver_total":
+                conn.wait_count("delivers", step[1] - conn.delivers)
+            elif op == "pause":
+                conn.pause(step[1])
             elif op == "wait_stop":
                 conn.wait_stop(step[1])
             elif op == "stop_result":

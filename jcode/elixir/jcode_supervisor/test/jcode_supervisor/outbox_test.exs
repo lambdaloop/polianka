@@ -72,4 +72,37 @@ defmodule JcodeSupervisor.OutboxTest do
     box = Outbox.ack(box, "e1")
     assert Enum.map(Outbox.events(box), & &1["event_id"]) == ~w(e2)
   end
+
+  test "held marks persist next to the queue, keep the first time, go with the ack", %{path: path} do
+    box = Enum.reduce(1..3, Outbox.load(path), &Outbox.push(&2, event(&1)))
+    refute File.exists?(Outbox.held_path(path))
+    box = box |> Outbox.hold("e1", 1_000) |> Outbox.hold("e1", 5_000) |> Outbox.hold("e3", 2_000)
+    box = Outbox.hold(box, "missing", 1_000)
+    assert box.held == %{"e1" => 1_000, "e3" => 2_000}
+    # the queue file is unchanged: plain DeliverReq bodies
+    assert path |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1) ==
+             Enum.map(1..3, &event/1)
+
+    again = Outbox.load(path)
+    assert Outbox.held?(again, "e1") and Outbox.held?(again, "e3") and not Outbox.held?(again, "e2")
+    assert Enum.map(Outbox.expired(again, 2_500, 1_000), & &1["event_id"]) == ["e1"]
+    assert Enum.map(Outbox.expired(again, 3_000, 1_000), & &1["event_id"]) == ~w(e1 e3)
+
+    again = again |> Outbox.ack("e1") |> Outbox.ack("e2")
+    assert Outbox.load(path).held == %{"e3" => 2_000}
+    Outbox.ack(again, "e3")
+    refute File.exists?(Outbox.held_path(path))
+    assert Outbox.load(path).held == %{}
+  end
+
+  @tag :capture_log
+  test "an old queue without held marks loads, stale and bad marks are ignored", %{path: path} do
+    Enum.reduce(1..2, Outbox.load(path), &Outbox.push(&2, event(&1)))
+    assert Outbox.load(path).held == %{}
+    File.write!(Outbox.held_path(path), JSON.encode!(%{"e1" => 7, "gone" => 8, "e2" => "x"}))
+    assert Outbox.load(path).held == %{"e1" => 7}
+    File.write!(Outbox.held_path(path), "{not json")
+    box = Outbox.load(path)
+    assert box.held == %{} and length(Outbox.events(box)) == 2
+  end
 end

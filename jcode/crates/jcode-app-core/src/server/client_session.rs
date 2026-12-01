@@ -464,6 +464,8 @@ async fn ensure_client_swarm_member(
             inserted = true;
         }
     }
+    // A completion held by the supervisor for this session can go now.
+    crate::server::supervisor_link::client_attached(client_session_id);
 
     if inserted && let Some(ref swarm_id_ref) = derived_swarm_id {
         let mut swarms = swarms_by_id.write().await;

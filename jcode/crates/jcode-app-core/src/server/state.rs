@@ -398,6 +398,26 @@ pub(super) async fn register_session_event_sender(
         member.event_tx = event_tx.clone();
         member.event_txs.insert(connection_id.to_string(), event_tx);
     }
+    drop(members);
+    // A completion held by the supervisor for this session can go now.
+    crate::server::supervisor_link::client_attached(session_id);
+}
+
+/// Whether a session event fanned out now would reach at least one client
+/// (same targets as [`fanout_session_event`]).
+pub(super) async fn session_has_live_receiver(
+    swarm_members: &Arc<RwLock<HashMap<String, SwarmMember>>>,
+    session_id: &str,
+) -> bool {
+    let members = swarm_members.read().await;
+    let Some(member) = members.get(session_id) else {
+        return false;
+    };
+    if member.event_txs.is_empty() {
+        !member.event_tx.is_closed()
+    } else {
+        member.event_txs.values().any(|tx| !tx.is_closed())
+    }
 }
 
 pub(super) async fn unregister_session_event_sender(
