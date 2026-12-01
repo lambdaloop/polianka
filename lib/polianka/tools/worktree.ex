@@ -199,6 +199,13 @@ defmodule Polianka.Tools.Worktree do
             "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["state"], do: " · #{w["state"]}", else: ""}#{if w["present"], do: "", else: " · missing"}"
           end)
 
+    still = for r <- timing["repos"], r["source"] in ["pending", "failed"], do: r["repo"]
+
+    text =
+      if still == [],
+        do: text,
+        else: text <> "\n(no snapshot yet, git still reading or failed: #{Enum.join(still, ", ")}; list again shortly)"
+
     {text, %{"worktrees" => xs, "timing" => timing}}
   end
 
