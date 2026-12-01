@@ -385,6 +385,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "token": {
+          "type": "string",
+          "description": "The launch token the host issued (POLIANKA_HOST_TOKEN). The host identifies the connection by it and refuses an unknown one."
         }
       },
       "required": [
@@ -395,7 +399,7 @@
         "harness_socket",
         "sessions"
       ],
-      "description": "Channel B: jcode Elixir to the polianka host."
+      "description": "Channel B: jcode Elixir to the polianka host. Sent only when POLIANKA_HOST_SOCK is set; jcode Elixir connects out and reconnects with backoff (1, 2, 4 ... 30 s)."
     },
     "HelloReq": {
       "oneOf": [

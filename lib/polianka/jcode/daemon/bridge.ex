@@ -148,8 +148,12 @@ defmodule Polianka.Jcode.Daemon.Bridge do
         do: pid
   end
 
-  @doc "True when a pid outside our daemon's processes listens on the main socket (cheap: no /proc-wide scan in the normal case)."
-  def ghost?(run, opts \\ []), do: unowned_listeners(run, opts) != []
+  @doc """
+  True when a pid outside our daemon's processes listens on the main socket (cheap: no /proc-wide
+  scan in the normal case). Never for a run whose jcode supervisor is connected over the host link:
+  that one owns its processes and is stopped through `Polianka.Host.stop/3`.
+  """
+  def ghost?(run, opts \\ []), do: not Polianka.Host.connected?(run) and unowned_listeners(run, opts) != []
 
   # Listener pids on `run`'s main socket that are not ours. The normal case (the
   # listener is the daemon we launched, or a descendant of it) costs a few reads of
@@ -221,12 +225,13 @@ defmodule Polianka.Jcode.Daemon.Bridge do
   JCODE_RUNTIME_DIR=run), e.g. a server a TUI spawned while our daemon was down.
   SIGTERM, then SIGKILL after `opts[:term_ms]` (2 s). If a ghost held the path and
   the main socket now refuses while our processes live, ours lost the path: they
-  are killed so the normal reconnect relaunches. Returns the killed pids.
+  are killed so the normal reconnect relaunches. Returns the killed pids. Nothing for a run whose
+  jcode supervisor is connected over the host link.
   """
   def kill_ghosts(run, opts \\ []) do
     main = Daemon.paths(run).main
 
-    case unowned_listeners(run, opts) do
+    case if(Polianka.Host.connected?(run), do: [], else: unowned_listeners(run, opts)) do
       [] ->
         []
 

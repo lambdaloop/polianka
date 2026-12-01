@@ -129,12 +129,25 @@ defmodule Polianka.Jcode.Daemon.Procs do
     killed
   end
 
-  @doc "Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file."
-  def reap(run) do
+  @doc """
+  Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file. When
+  the run's jcode supervisor is connected over the host link it is asked first (`jcode.stop` with
+  `reason`, up to 10 s: it cancels its tasks and stops Rust); the kill and cgroup kill stay as the
+  backstop and should then find nothing.
+  """
+  def reap(run, reason \\ :user) do
+    if Polianka.Host.connected?(run) do
+      case Polianka.Host.stop(run, reason, 10_000) do
+        :ok -> :ok
+        err -> Logger.warning("daemon reap #{run}: host stop failed (#{inspect(err)}), killing")
+      end
+    end
+
     killed = kill_procs(run, "KILL")
     kill_cgroup(run)
     p = Daemon.paths(run)
-    for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
+    for f <- [p.api, p.main, p.pid, p.bin, Polianka.Host.token_file(run)], do: File.rm(f)
+    Polianka.Host.revoke(run)
     killed
   end
 
@@ -184,8 +197,64 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
-  @doc "Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background jobs, servers."
+  # the jcode supervisor's own VM (a host-link run): plumbing, not work
+  @vm ~w(beam.smp erl_child_setup inet_gethost epmd jcode-supervisor erlexec)
+  @doc """
+  Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background
+  jobs, servers. For a run whose jcode supervisor is connected over the host link: its running
+  tasks (`work.list`) first, then the scan for what is not a task (without the tasks' process
+  trees and the supervisor's VM).
+  """
   def child_procs(run) do
+    case Polianka.Host.connected?(run) && Polianka.Host.work(run, timeout: 5_000) do
+      {:ok, tasks} ->
+        running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
+        tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
+        from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
+
+        rest =
+          for {pid, label} <- scan_child_procs(run),
+              pid not in tree,
+              not host_vm?(pid),
+              do: {pid, label}
+
+        from_tasks ++ rest
+
+      # not connected (refused, reconnecting, or the hub restarted and lost its tokens): the plain
+      # scan, still without the supervisor's own VM. The VM is told apart by its environment, not by
+      # hub memory: only it carries POLIANKA_HOST_SOCK (Rust and the tasks get it stripped), so a
+      # user's `iex` or `mix phx.server` still counts as work.
+      _ ->
+        for {pid, label} <- scan_child_procs(run), not host_vm?(pid), do: {pid, label}
+    end
+  end
+
+  defp task_label(pid, t) do
+    case File.read("/proc/#{pid}/cmdline") do
+      {:ok, cmd} when cmd != "" -> cmd_label(String.split(cmd, <<0>>, trim: true))
+      _ -> "task " <> to_string(t["task_id"])
+    end
+  end
+
+  defp vm_proc?(pid) do
+    case File.read("/proc/#{pid}/cmdline") do
+      {:ok, cmd} -> cmd |> String.split(<<0>>, trim: true) |> Enum.take(1) |> Enum.any?(&(Path.basename(&1) in @vm))
+      _ -> false
+    end
+  end
+
+  # a VM process of a host-linked jcode supervisor (its environment has POLIANKA_HOST_SOCK)
+  defp host_vm?(pid) do
+    vm_proc?(pid) and
+      case File.read("/proc/#{pid}/environ") do
+        {:ok, env} -> env |> String.split(<<0>>) |> Enum.any?(&String.starts_with?(&1, "POLIANKA_HOST_SOCK="))
+        _ -> false
+      end
+  end
+
+  defp cmd_label(args), do: Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)
+
+  defp scan_child_procs(run) do
     bridge =
       case File.read(Daemon.paths(run).pid) do
         {:ok, b} -> b |> String.split() |> List.first()
@@ -198,7 +267,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
         args = String.split(cmd, <<0>>, trim: true),
         args != [],
         not Enum.any?(args, &(Path.basename(&1) in @infra)),
-        do: {pid, Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)}
+        do: {pid, cmd_label(args)}
   rescue
     _ -> []
   end

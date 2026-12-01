@@ -317,7 +317,7 @@ defmodule JcodeSupervisor.Tasks do
           do: {k, to_string(v)}
 
     env =
-      RustPort.release_env_removals() ++
+      RustPort.child_env_removals() ++
         extra ++ [{"JCODE_TASK_COMMAND", command["shell"]}, {"JCODE_TASK_OUTPUT", output}]
 
     opts = [

@@ -46,6 +46,9 @@ neither checked nor listed as an exception.
 | `Polianka.EdgeLink.Core` | none | map, `@vsn` | OK (not run: needs store) |
 | `Polianka.Egress.Listener` | default `on_event` was `fn _ -> :ok end` (kept in cfg for the listener lifetime) | map | **fixed**: `&Listener.ignore_event/1` |
 | `Polianka.EventStore` | none | map, `@vsn` | OK (owns core.db, not run) |
+| `Polianka.Host.Listener` | none (acceptor is a spawned linked process) | map | OK (not run: unix socket). Only in the edge tree when `:host_link` is on; turning it on needs a node restart |
+| `Polianka.Host.Conn` | none (socket, line buffer, run path, pending map, timer ref) | map | OK (not run: per-connection, under `Polianka.Host.Conns`) |
+| `Polianka.Host.Registry` | none (`mons`: conn pid => {run, ref}) | map | OK (not run: named ETS tables) |
 | `Polianka.EventStore.BlobMirror` | none | map, `@vsn` | OK (tested) |
 | `Polianka.EventStore.ReadPool` / `.Worker` | none | map | OK (not run: sqlite readers) |
 | `Polianka.EventStore.Watch` | none | map | OK (tested) |

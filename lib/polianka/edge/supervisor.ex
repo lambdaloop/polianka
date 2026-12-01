@@ -39,8 +39,13 @@ defmodule Polianka.Edge.Supervisor do
     # per-session egress proxies (network-off sandboxed sessions); before the runtime, which reattaches sessions
     egress = if Keyword.get(opts, :edge, false), do: [Polianka.Egress.Supervisor], else: []
 
+    # the host link socket (step 7a): jcode supervisors connect back; before the runtime, whose
+    # reattach may reap. Only with `config :polianka, :host_link` on, else the list is unchanged.
+    host = if edge? and Polianka.Host.configured?(), do: [Polianka.Host], else: []
+
     children =
       egress ++
+        host ++
         runtime ++
         link ++
         local ++

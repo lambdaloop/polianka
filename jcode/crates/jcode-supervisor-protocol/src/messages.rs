@@ -64,7 +64,8 @@ pub struct HelloRustReq {
     pub caps: Vec<String>,
 }
 
-/// `$defs/HelloJcodeReq` without `role`.
+/// `$defs/HelloJcodeReq` without `role`. `token` is the host-issued launch
+/// token, optional so that a hello without it still parses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelloJcodeReq {
     pub server_id: String,
@@ -78,6 +79,10 @@ pub struct HelloJcodeReq {
     pub hub_session: Option<String>,
     pub harness_socket: String,
     pub sessions: Vec<String>,
+    /// The launch token the host issued (`POLIANKA_HOST_TOKEN`); the host
+    /// identifies the connection by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 /// `$defs/HelloRes`: one of two variants, picked by `role`.

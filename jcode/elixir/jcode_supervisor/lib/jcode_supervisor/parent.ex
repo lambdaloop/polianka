@@ -28,13 +28,19 @@ defmodule JcodeSupervisor.Parent do
   events, oldest first) after every accepted `hello`. A `deliver` result (`accepted`, `duplicate`, `session_gone`)
   acks the event. When Rust is gone for good every task group is stopped (TERM, KILL after 2 s) before the halt;
   their `cancelled` events stay in the outbox for the next jcode Rust.
+
+  Host link (channel B, `JcodeSupervisor.HostLink`): only when `POLIANKA_HOST_SOCK` is set (or the `:host_sock`
+  option; `:host_token`, `:topic_id`, `:hub_session`, `:harness_socket` override the environment too). It starts
+  after the first accepted `hello` and is told about state changes and sessions. `jcode.stop` from the host takes
+  the final stop path: SIGTERM to Rust, SIGKILL after `grace_ms`, every task stopped, then the reply and the halt
+  with 0. A dead link is restarted; it never stops jcode.
   """
 
   use GenServer
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.{Config, Listener, Outbox, Paths, RustPort, Tasks}
+  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, RustPort, Tasks}
 
   defstruct [
     :binary,
@@ -58,6 +64,12 @@ defmodule JcodeSupervisor.Parent do
     :notify,
     :tasks,
     :outbox,
+    :host,
+    :host_link,
+    :build_id,
+    :stopping,
+    :stop_grace_ref,
+    host_stops: [],
     generation: 0,
     inflight: %{},
     missed: 0,
@@ -101,6 +113,7 @@ defmodule JcodeSupervisor.Parent do
         outbox: Outbox.load(Keyword.get_lazy(opts, :outbox, &Outbox.default_path/0)),
         notify: Keyword.get(opts, :notify),
         env: Keyword.get(opts, :env, []),
+        host: Config.host(opts, Keyword.get(opts, :args, [])),
         config: config
       }
 
@@ -135,7 +148,8 @@ defmodule JcodeSupervisor.Parent do
     info =
       Map.take(state, [:server_id, :dir, :socket_path, :os_pid, :phase, :generation, :sessions, :shutdown, :missed])
 
-    {:reply, Map.merge(info, %{connected: state.conn != nil, reload: state.reload}), state}
+    extra = %{connected: state.conn != nil, reload: state.reload, host_link: state.host_link, stopping: state.stopping}
+    {:reply, Map.merge(info, extra), state}
   end
 
   @impl true
@@ -202,12 +216,25 @@ defmodule JcodeSupervisor.Parent do
     {:noreply, state}
   end
 
+  def handle_info({:host_link, {:stop, tag, reason}}, state), do: host_stop(state, tag, reason)
+
+  def handle_info({:stop_grace, ref}, %{stop_grace_ref: ref, port: port} = state) when port != nil do
+    Logger.error("jcode-supervisor: jcode Rust did not exit within the grace period after jcode.stop")
+    {:noreply, kill(%{state | stop_grace_ref: nil}, :jcode_stop)}
+  end
+
+  def handle_info({:EXIT, pid, reason}, %{host_link: pid} = state) do
+    Logger.warning("jcode-supervisor: host link exited (#{inspect(reason)}), restarting it")
+    {:noreply, start_host_link(%{state | host_link: nil})}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
     if state.port, do: kill(state, :terminate)
     stop_tasks(state)
+    stop_host_link(state)
     RustPort.close(state.port)
     if state.dir, do: Paths.remove_server_dir(state.dir)
     :ok
@@ -249,6 +276,9 @@ defmodule JcodeSupervisor.Parent do
     notify(state, {:exited, state.generation, code})
 
     case state do
+      %{stopping: reason} when reason != nil ->
+        stop(state, 0, {:jcode_stop, reason, code})
+
       %{phase: :up, reload: %{token: token, binary: binary}} when code == 0 and state.killed == nil ->
         Logger.info("jcode-supervisor: reloading into #{binary} (generation #{state.generation + 1})")
         state = state |> drop_conn() |> cancel_timers()
@@ -262,13 +292,14 @@ defmodule JcodeSupervisor.Parent do
 
   defp stop(state, exit_code, reason) do
     Logger.log(if(exit_code == 0, do: :info, else: :error), "jcode-supervisor: stopping (#{inspect(reason)})")
-    state = state |> cancel_timers() |> drop_conn()
+    state = state |> host_update(%{state: "stopping"}) |> cancel_timers() |> drop_conn()
     if state.port, do: RustPort.kill(state.os_pid)
     RustPort.close(state.port)
     Enum.each(Map.keys(state.buffers), &:gen_tcp.close/1)
     :gen_tcp.close(state.listen)
     Paths.remove_server_dir(state.dir)
     state = stop_tasks(state)
+    state = stop_host_link(state)
     notify(state, {:stop, exit_code, reason})
     state.halt.(exit_code)
     {:stop, :normal, %{state | port: nil, dir: nil, sessions: %{}, buffers: %{}}}
@@ -292,6 +323,88 @@ defmodule JcodeSupervisor.Parent do
     after
       0 -> []
     end
+  end
+
+  # jcode.stop from the host: the same end as server.shutdown, but we end Rust ourselves (SIGTERM, SIGKILL after
+  # grace_ms). The reply goes out from stop/3 once Rust and every task are gone.
+  defp host_stop(%{stopping: nil} = state, tag, reason) do
+    notify(state, {:jcode_stop, reason})
+    state = host_update(%{state | stopping: reason, host_stops: [tag]}, %{state: "stopping"})
+
+    if state.port do
+      Logger.info("jcode-supervisor: jcode.stop (#{reason}), SIGTERM jcode Rust pid #{state.os_pid}")
+      RustPort.term(state.os_pid)
+      ref = make_ref()
+      Process.send_after(self(), {:stop_grace, ref}, state.config.grace_ms)
+      {:noreply, %{state | stop_grace_ref: ref}}
+    else
+      stop(state, 0, {:jcode_stop, reason, nil})
+    end
+  end
+
+  defp host_stop(state, tag, _reason), do: {:noreply, %{state | host_stops: [tag | state.host_stops]}}
+
+  ## Host link
+
+  defp start_host_link(%{host: nil} = state), do: state
+  defp start_host_link(%{host_link: pid} = state) when pid != nil, do: state
+  defp start_host_link(%{stopping: s} = state) when s != nil, do: state
+
+  defp start_host_link(state) do
+    {:ok, pid} =
+      HostLink.start_link(
+        parent: self(),
+        tasks: state.tasks,
+        host: state.host,
+        info: host_info(state),
+        backoff_ms: state.config.host_backoff_ms,
+        backoff_max_ms: state.config.host_backoff_max_ms,
+        hello_timeout_ms: state.config.hello_timeout_ms,
+        notify: state.notify
+      )
+
+    %{state | host_link: pid}
+  end
+
+  defp host_info(state) do
+    %{
+      server_id: state.server_id,
+      os_pid: String.to_integer(System.pid()),
+      rust_pid: state.os_pid,
+      build_id: state.build_id,
+      sessions: Map.keys(state.sessions),
+      state: host_state(state),
+      generation: state.generation
+    }
+  end
+
+  defp host_state(%{stopping: s}) when s != nil, do: "stopping"
+  defp host_state(%{reload: r}) when r != nil, do: "reloading"
+  defp host_state(%{phase: :reloading}), do: "reloading"
+  defp host_state(_state), do: "up"
+
+  defp host_update(%{host_link: nil} = state, _fields), do: state
+
+  defp host_update(state, fields) do
+    HostLink.update(state.host_link, fields)
+    state
+  end
+
+  defp host_event(%{host_link: nil} = state, _type, _body), do: state
+
+  defp host_event(state, type, body) do
+    HostLink.event(state.host_link, type, body)
+    state
+  end
+
+  defp stop_host_link(%{host_link: nil} = state), do: state
+
+  defp stop_host_link(%{host_link: pid} = state) do
+    HostLink.reply_stop(pid, Enum.reverse(state.host_stops))
+    GenServer.stop(pid)
+    %{state | host_link: nil, host_stops: []}
+  catch
+    :exit, _ -> %{state | host_link: nil, host_stops: []}
   end
 
   defp kill(%{port: nil} = state, _why), do: state
@@ -385,6 +498,7 @@ defmodule JcodeSupervisor.Parent do
           state
           | conn: socket,
             phase: :up,
+            build_id: body["build_id"],
             expect_token: nil,
             hello_timer: nil,
             heartbeat_ref: ref,
@@ -395,6 +509,7 @@ defmodule JcodeSupervisor.Parent do
         }
 
         notify(state, {:hello, state.generation, body["start"]})
+        state = state |> host_update(host_info(state)) |> start_host_link()
         {:noreply, Enum.reduce(Outbox.events(state.outbox), %{state | inflight: %{}}, &send_deliver(&2, &1))}
 
       {:error, message} ->
@@ -458,11 +573,16 @@ defmodule JcodeSupervisor.Parent do
 
   defp request_ok(state, "session.open", body) do
     session = Map.take(body, ["session_id", "cwd", "parent_session_id"])
-    {&Frame.ok(&1, %{}), %{state | sessions: Map.put(state.sessions, body["session_id"], session)}}
+    state = %{state | sessions: Map.put(state.sessions, body["session_id"], session)}
+    state = state |> host_update(%{sessions: Map.keys(state.sessions)})
+    {&Frame.ok(&1, %{}), host_event(state, "session.opened", %{"session_id" => body["session_id"]})}
   end
 
   defp request_ok(state, "session.close", body) do
-    {&Frame.ok(&1, %{}), %{state | sessions: Map.delete(state.sessions, body["session_id"])}}
+    state = %{state | sessions: Map.delete(state.sessions, body["session_id"])}
+    state = state |> host_update(%{sessions: Map.keys(state.sessions)})
+    closed = %{"session_id" => body["session_id"], "reason" => body["reason"]}
+    {&Frame.ok(&1, %{}), host_event(state, "session.closed", closed)}
   end
 
   defp request_ok(state, "server.shutdown", body) do
@@ -477,7 +597,7 @@ defmodule JcodeSupervisor.Parent do
     reload = %{token: token, binary: body["binary"], build_id: body["build_id"], reason: body["reason"]}
     notify(state, {:reload_begin, token})
     reply = %{"reload_token" => token, "deadline_ms" => state.config.hello_timeout_ms}
-    {&Frame.ok(&1, reply), %{state | reload: reload}}
+    {&Frame.ok(&1, reply), host_update(%{state | reload: reload}, %{state: "reloading"})}
   end
 
   defp request_ok(state, "reload.begin", _body),
@@ -486,7 +606,7 @@ defmodule JcodeSupervisor.Parent do
   defp request_ok(%{reload: %{token: token}} = state, "reload.cancel", %{"reload_token" => token}) do
     Logger.info("jcode-supervisor: reload.cancel")
     notify(state, :reload_cancel)
-    {&Frame.ok(&1, %{}), %{state | reload: nil}}
+    {&Frame.ok(&1, %{}), host_update(%{state | reload: nil}, %{state: "up"})}
   end
 
   defp request_ok(state, "reload.cancel", _body),

@@ -54,6 +54,12 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
+    Polianka.Host.Listener =>
+      "listens on the host link unix socket; state is the listen socket, path and acceptor pid, no funs",
+    Polianka.Host.Conn =>
+      "one host link connection; state is the socket, a line buffer, run path, pending request map and a timer ref, no funs",
+    Polianka.Host.Registry =>
+      "owns the named host token ETS tables; state is a map of conn pid => {run, monitor ref}, no funs",
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.Persist.Latest.Index => "named registry of writer pids; state is %{file => {writer, owner}}, pids only",
     Polianka.Persist.Db =>
