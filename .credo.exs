@@ -9,6 +9,9 @@
         excluded: [~r"/_build/", ~r"/deps/", "lib/polianka/protocol/generated.ex"]
       },
       strict: true,
+      # credo skips a file whose parse takes longer than this (default 5 s), which under a loaded machine silently
+      # drops dozens of files from the analysis
+      parse_timeout: 120_000,
       color: true,
       checks: %{
         # `extra` adds to / overrides Credo defaults (an `enabled` list would REPLACE them)

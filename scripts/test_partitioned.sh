@@ -6,6 +6,11 @@
 # Each batch is one mix test BEAM. Output of batch NNNN goes to tmp/test-part-NNNN.log.
 # TEST_FILE_LIST=<file> runs only the test files listed in it (scripts/land_check.sh uses this for affected tests).
 # TEST_BATCH_S=<s> sets the batch weight (default: total weight / (3 N)).
+# A file that weighs more than one batch is split into chunks of its tests (up to N), each its own batch, so a
+# single heavy file does not hold the wall: chunk j runs the file with --exclude line:L for the tests of the
+# other chunks. Only exclusions are added, so a test whose line was not found runs in every chunk rather than in
+# none (an exclusion of a line where no test starts matches nothing). A chunk weighs at least TEST_CHUNK_S
+# (default 15 s). TEST_SPLIT=0 turns the split off.
 # TEST_SKIP_COMPILE=1: the caller compiled already (scripts/land_check.sh compiles once before the lint).
 #
 # Each batch is stopped after TEST_BIN_TIMEOUT seconds (default 900). A stopped batch is printed as
@@ -39,8 +44,8 @@ RETRY=${TEST_RETRY:-1}
 start=$(date +%s)
 [ "${TEST_SKIP_COMPILE:-0}" = 1 ] || mix compile >/dev/null || exit 1
 mkdir -p tmp
-rm -rf tmp/batches tmp/claimed tmp/results tmp/test-part-*.log tmp/test-retry.log
-mkdir -p tmp/batches tmp/claimed tmp/results
+rm -rf tmp/batches tmp/claimed tmp/results tmp/chunkargs tmp/test-part-*.log tmp/test-retry.log
+mkdir -p tmp/batches tmp/claimed tmp/results tmp/chunkargs
 if [ -n "${TEST_FILE_LIST:-}" ]; then
   # Chosen by scripts/affected_tests.py: run only these files.
   sort "$TEST_FILE_LIST" > tmp/test-files.txt
@@ -49,9 +54,18 @@ else
 fi
 nfiles=$(wc -l < tmp/test-files.txt | tr -d ' ')
 if [ "$nfiles" = 0 ]; then echo "no test files to run"; echo "wall 0 s"; exit 0; fi
-# Never more workers than files: an idle worker would start a BEAM with nothing to run.
-[ "$N" -gt "$nfiles" ] && N=$nfiles
-awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" '
+awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" -v splitting="${TEST_SPLIT:-1}" -v minchunk="${TEST_CHUNK_S:-15}" '
+  # the lines where the tests of a file start, into tl[1..m]
+  function testlines(file,   line, ln, m) {
+    m = 0; ln = 0
+    while ((getline line < file) > 0) { ln++; if (line ~ /^[ \t]*(test|property)[ (]/) tl[++m] = ln }
+    close(file)
+    return m
+  }
+  function emit(files, args,   fn) {
+    b++; fn = sprintf("tmp/batches/%04d.txt", b); printf "%s\n", files > fn; close(fn)
+    if (args != "") { fn = sprintf("tmp/chunkargs/%04d.args", b); printf "%s\n", args > fn; close(fn) }
+  }
   FNR == NR { if ($0 !~ /^#/ && NF >= 2) w[$1] = $2; next }
   { f[++c] = $0 }
   END {
@@ -65,16 +79,35 @@ awk -v n="$N" -v tgt="${TEST_BATCH_S:-0}" '
     b = 0; acc = 0; cur = ""
     for (i = 1; i <= c; i++) {
       k = idx[i]
-      if (cur != "" && acc + wt[k] > tgt) {
-        b++; fn = sprintf("tmp/batches/%04d.txt", b); printf "%s\n", cur > fn; close(fn)
-        cur = ""; acc = 0
+      if (splitting == 1 && wt[k] > tgt && n > 1) {
+        # chunks: as many as batches it weighs (each at least minchunk s, a BEAM boot is not free), at most N
+        # and at most its tests; the tests go round-robin
+        cs = (tgt > minchunk) ? tgt : minchunk
+        kk = int(wt[k] / cs); if (kk * cs < wt[k]) kk++
+        if (kk > n) kk = n
+        m = testlines(f[k])
+        if (kk > m) kk = m
+        if (kk > 1) {
+          if (cur != "") { emit(cur, ""); cur = ""; acc = 0 }
+          for (j = 1; j <= kk; j++) {
+            args = ""
+            for (t = 1; t <= m; t++) if ((t - 1) % kk + 1 != j) args = args " --exclude line:" tl[t]
+            emit(f[k], substr(args, 2))
+          }
+          printf "split %s (%.0f s, %d tests) into %d chunks\n", f[k], wt[k], m, kk > "/dev/stderr"
+          continue
+        }
       }
+      if (cur != "" && acc + wt[k] > tgt) { emit(cur, ""); cur = ""; acc = 0 }
       cur = (cur == "") ? f[k] : cur " " f[k]; acc += wt[k]
     }
-    if (cur != "") { b++; fn = sprintf("tmp/batches/%04d.txt", b); printf "%s\n", cur > fn; close(fn) }
+    if (cur != "") emit(cur, "")
     printf "batches: %d, estimated %.0f s in total, target %.0f s per batch\n", b, total, tgt > "/dev/stderr"
   }' scripts/test_timings.tsv tmp/test-files.txt 2>tmp/test-bins-estimate.txt
 cat tmp/test-bins-estimate.txt
+# Never more workers than batches: an idle worker would start a BEAM with nothing to run.
+nbatches=$(ls tmp/batches | wc -l | tr -d ' ')
+[ "$N" -gt "$nbatches" ] && N=$nbatches
 # Each BEAM starts one scheduler per core by default, so N BEAMs oversubscribe the machine (N x cores
 # threads) and timing-sensitive tests flake under load. Give each BEAM its share of the cores.
 per=$(( $(nproc) / N ))
@@ -87,12 +120,13 @@ failing_locs() { grep -hoE '^ +test/[^ ]+_test\.exs:[0-9]+$' "$1" 2>/dev/null | 
 # One worker: takes the next batch by renaming it out of tmp/batches (a rename is atomic, so one worker
 # wins each batch), runs it in one BEAM and stores its exit status in tmp/results/NNNN.rc.
 work() {
-  local b name
+  local b name chunk
   for b in tmp/batches/*.txt; do
     [ -e "$b" ] || continue
     name=$(basename "$b" .txt)
     mv "$b" "tmp/claimed/$name.txt" 2>/dev/null || continue
-    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/claimed/$name.txt") ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
+    chunk=(); [ -s "tmp/chunkargs/$name.args" ] && read -r -a chunk <"tmp/chunkargs/$name.args"
+    ERL_FLAGS="${ERL_FLAGS:-} +S $per:$per" timeout -k 10 "$TIMEOUT" mix test $(cat "tmp/claimed/$name.txt") ${chunk[@]+"${chunk[@]}"} ${MIXARGS[@]+"${MIXARGS[@]}"} >"tmp/test-part-$name.log" 2>&1
     echo $? >"tmp/results/$name.rc"
   done
 }
@@ -128,6 +162,8 @@ if [ "${#retry_args[@]}" -gt 0 ] && [ "$rc" = 0 ]; then
     echo "FAILED: ${#retry_args[@]} test location(s) failed; retry is off (TEST_RETRY=0)"
     rc=1
   else
+    # the chunks of one file that all timed out name the file once each
+    mapfile -t retry_args < <(printf '%s\n' "${retry_args[@]}" | sort -u)
     echo "RETRY: rerunning ${#retry_args[@]} failed test location(s) or timed-out batch file(s) once"
     ERL_FLAGS="${ERL_FLAGS:-} +S $(nproc):$(nproc)" timeout -k 10 "$TIMEOUT" mix test "${retry_args[@]}" ${MIXARGS[@]+"${MIXARGS[@]}"} >tmp/test-retry.log 2>&1
     rrc=$?
