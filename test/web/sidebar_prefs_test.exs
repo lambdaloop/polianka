@@ -51,7 +51,12 @@ defmodule PoliankaWeb.SidebarPrefsTest do
     assert_received {:control_done, :where_to, "t9"}
     assert SidebarPrefs.topic_view(SidebarPrefs.get(), "t9").note == "ship the editor"
 
-    # a restart reads the sentence back from the store, and the item and its editor show it
+    # the save is a background write: wait until the store holds it, then a restart reads it back
+    Polianka.TestWait.until(fn ->
+      {:ok, v} = Polianka.Topic.store().meta_get(Polianka.Topic.store_name(), "sidebar:prefs")
+      is_binary(v) and v =~ "ship the editor"
+    end)
+
     SidebarPrefs.reset_cache()
     m = menu(s.assigns.node)
     assert render_menu(m) =~ "ship the editor"
