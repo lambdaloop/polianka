@@ -2535,6 +2535,53 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:reap, ^run2}
     end
 
+    test "a stale-build relaunch with a slow reap does not block the topic edge, then starts the child", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+
+      {_, rt} =
+        start(c,
+          jcode_bin: f.cur,
+          root_watch_ms: 0,
+          build_poll_ms: 10,
+          reap: fn run ->
+            # only the child's run is slow: the manager's own reap is not what this test is about
+            if Path.basename(run) == "run-w1" do
+              send(me, {:reap, run, self()})
+              receive do: (:go -> :ok), after: (5_000 -> :ok)
+            end
+          end
+        )
+
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      probe(rt)
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:reap, _run, reaper}, 15_000
+      edge = TopicEdge.whereis(rt, "t1")
+
+      started = fn started, ms ->
+        receive do
+          {:start, o} -> o[:id] == "w1" or started.(started, ms)
+        after
+          ms -> false
+        end
+      end
+
+      # the edge answers while the reap runs (the relaunch job is off the callback), and nothing started yet
+      assert is_map(:sys.get_state(edge, 500))
+      refute started.(started, 100)
+
+      send(reaper, :go)
+      assert started.(started, 15_000)
+
+      assert_receive {:pub, "w1", "t1", %{"type" => "build.changed", "payload" => %{"from" => "old", "to" => "new"}}},
+                     15_000
+    end
+
     test "a busy child of the restarted manager waits for its turn to end, then moves", c do
       :persistent_term.put({FakeSession, :status}, :idle)
       :persistent_term.put({FakeSession, :status, "w1"}, :working)
