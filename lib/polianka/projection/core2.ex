@@ -59,8 +59,14 @@ defmodule Polianka.Projection.Core2 do
       "closed_at" => nil
     }
 
+    row = Map.merge(row, run_fields(a))
     row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
     if sig != %{}, do: Map.put(row, "signals", sig), else: row
+  end
+
+  # the command a broker card asks to run: the manager's bounds check reads it from this row
+  defp run_fields(a) do
+    a |> Map.take(["argv", "cwd", "paths"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
   end
 
   # a broker card the topic's approval mode routes to the manager carries its route at the top level;

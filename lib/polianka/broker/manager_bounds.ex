@@ -31,6 +31,7 @@ defmodule Polianka.Broker.ManagerBounds do
 
     cond do
       cls not in @classes -> {:error, "#{cls} is not a manager class"}
+      argv == [] -> {:error, "the request carries no command to check, so it stays Lili's"}
       live_touch?(req) -> {:error, "it names live data, which stays Lili's"}
       cls == "publish" -> publish_check(argv)
       cls == "upload" -> upload_check(argv)

@@ -8,6 +8,13 @@ defmodule Polianka.Broker.ManagerBoundsTest do
 
   defp refused?(r), do: match?({:error, _}, ManagerBounds.check(r))
 
+  test "a request with no command is refused for every class" do
+    for cls <- ~w(publish upload data_delete) do
+      assert {:error, why} = ManagerBounds.check(req(cls, [], %{"paths" => ["/work/repo/x"]}))
+      assert why =~ "no command"
+    end
+  end
+
   describe "publish: the pinned remote, no force, delete or mirror" do
     test "a plain push to origin is inside the bounds" do
       assert :ok = ManagerBounds.check(req("publish", ["git", "push", "origin", "main"]))
