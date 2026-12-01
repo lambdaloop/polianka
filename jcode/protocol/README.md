@@ -48,6 +48,8 @@ version bump. Removing or retyping a field needs `v` 2.
 | `session.opened` | B | jcode->host | event |
 | `session.closed` | B | jcode->host | event |
 
+Background tasks: jcode Rust stays the single writer of task status files; Elixir owns the task process, the output trailer and the delivery queue (outbox).
+
 `hello` has two variants (`role` = `rust` on channel A, `jcode` on channel B).
 `x-messages` in the schema maps every type to its body definitions.
 

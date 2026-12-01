@@ -56,7 +56,8 @@ defmodule JcodeSupervisor.RustPort do
   end
 
   # Started from the release, the VM carries RELEASE_* and the erlexec variables: keep them away from Rust.
-  defp release_env_removals do
+  @doc false
+  def release_env_removals do
     if System.get_env("RELEASE_ROOT") do
       release = for {name, _} <- System.get_env(), String.starts_with?(name, "RELEASE_"), do: name
       Enum.map(release ++ @release_vars, &{&1, nil})

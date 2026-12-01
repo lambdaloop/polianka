@@ -759,6 +759,231 @@ fn build_detached_shell_wrapper(command: &str) -> StdCommand {
     cmd
 }
 
+/// Builds the `task.start` request for a command the supervisor runs. The
+/// supervisor runs `shell` under `/bin/sh` in a new session, appends its
+/// output to `files.output` and writes the exit trailer, so the shell here
+/// only re-enters bash (commands use bash syntax) with the environment the
+/// in-process paths set.
+#[cfg(unix)]
+fn supervised_task_request(
+    command: &str,
+    login_shell: bool,
+    ctx: &ToolContext,
+    info: &crate::background::BackgroundTaskInfo,
+    timeout_ms: Option<u64>,
+    notify: bool,
+    wake: bool,
+) -> Result<crate::server::supervisor_link::TaskStartReq> {
+    use crate::server::supervisor_link::{TaskCommand, TaskFiles, TaskStartReq};
+
+    let mut env = serde_json::Map::new();
+    for (key, value) in NON_INTERACTIVE_ENV {
+        env.insert((*key).to_string(), Value::String((*value).to_string()));
+    }
+    if let Some(dir) = tool_scratch_dir() {
+        let dir = dir.to_string_lossy().into_owned();
+        env.insert("TMPDIR".to_string(), Value::String(dir.clone()));
+        env.insert("JCODE_SCRATCH_DIR".to_string(), Value::String(dir));
+    }
+    for (key, value) in cloud_command_environment(ctx.working_dir.as_deref())? {
+        env.insert(key, Value::String(value));
+    }
+    for (key, value) in crate::session_env::session_env(&ctx.session_id) {
+        env.insert(key, Value::String(value));
+    }
+    env.insert(
+        "JCODE_SESSION_ID".to_string(),
+        Value::String(ctx.session_id.clone()),
+    );
+
+    let cwd = match ctx.working_dir.as_deref() {
+        Some(dir) => dir.to_path_buf(),
+        None => std::env::current_dir()?,
+    };
+    let shell = format!(
+        "unset SSH_ASKPASS; bash {} {}",
+        if login_shell { "-lc" } else { "-c" },
+        shell_single_quote(command)
+    );
+    Ok(TaskStartReq {
+        session_id: ctx.session_id.clone(),
+        task_id: info.task_id.clone(),
+        command: TaskCommand {
+            shell,
+            cwd: cwd.to_string_lossy().into_owned(),
+            env: Some(env),
+        },
+        timeout_ms,
+        notify,
+        wake,
+        progress: None,
+        files: TaskFiles {
+            status: info.status_file.to_string_lossy().into_owned(),
+            output: info.output_file.to_string_lossy().into_owned(),
+        },
+    })
+}
+
+fn command_title(params: &BashInput) -> String {
+    params
+        .intent
+        .clone()
+        .unwrap_or_else(|| params.command.clone())
+}
+
+#[cfg(unix)]
+fn foreground_timeout_output(
+    params: &BashInput,
+    info: &crate::background::BackgroundTaskInfo,
+    display_name: &str,
+    timeout_ms: u64,
+    elapsed: Duration,
+    pid: u32,
+) -> ToolOutput {
+    let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let output = format!(
+        "Command exceeded the foreground timeout after {:.1}s and is continuing in background.\n\n\
+         Task ID: {}\n\
+         Name: {}\n\
+         Foreground time used: {:.1}s\n\
+         Output file: {}\n\
+         Status file: {}\n\n\
+         {BACKGROUND_WAIT_GUIDANCE}\n\n\
+         The command is still running; do not rerun it unless you intentionally want a second copy.",
+        timeout_ms as f64 / 1000.0,
+        info.task_id,
+        display_name,
+        elapsed.as_secs_f64(),
+        info.output_file.display(),
+        info.status_file.display(),
+    );
+    ToolOutput::new(output)
+        .with_title(command_title(params))
+        .with_metadata(json!({
+            "background": true,
+            "task_id": info.task_id,
+            "output_file": info.output_file.to_string_lossy(),
+            "status_file": info.status_file.to_string_lossy(),
+            "timeout_promoted": true,
+            "foreground_timeout_ms": timeout_ms,
+            "foreground_elapsed_ms": elapsed_ms,
+            "pid": pid,
+        }))
+}
+
+#[cfg(unix)]
+fn reload_persisted_output(
+    params: &BashInput,
+    info: &crate::background::BackgroundTaskInfo,
+    pid: u32,
+) -> ToolOutput {
+    let output = format!(
+        "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\n{BACKGROUND_WAIT_GUIDANCE}",
+        info.task_id,
+        info.output_file.display(),
+        info.status_file.display(),
+    );
+    ToolOutput::new(output)
+        .with_title(command_title(params))
+        .with_metadata(json!({
+            "background": true,
+            "task_id": info.task_id,
+            "output_file": info.output_file.to_string_lossy(),
+            "status_file": info.status_file.to_string_lossy(),
+            "reload_persisted": true,
+            "pid": pid,
+        }))
+}
+
+async fn background_started_output(
+    params: &BashInput,
+    info: &crate::background::BackgroundTaskInfo,
+    display_name: &str,
+    notify: bool,
+    wake: bool,
+) -> ToolOutput {
+    let notify_msg = if wake {
+        "The agent will be woken when the task completes."
+    } else if notify {
+        "You will be notified when the task completes."
+    } else {
+        "Notifications disabled."
+    };
+
+    let stall_msg = match params.stall_wake_seconds {
+        Some(requested) => {
+            match crate::background::global()
+                .arm_stall_watchdog(&info.task_id, requested)
+                .await
+            {
+                Some(effective) => format!(
+                    "Stall watchdog armed: you will be woken after {}s with no output or progress (resets on activity).\n",
+                    effective
+                ),
+                None => String::new(),
+            }
+        }
+        None => String::new(),
+    };
+
+    let output = format!(
+        "Command started in background as requested.\n\n\
+         Task ID: {}\n\
+         Name: {}\n\
+         Output file: {}\n\
+         Status file: {}\n\n\
+         {}\n{}\n\
+         {BACKGROUND_WAIT_GUIDANCE}",
+        info.task_id,
+        display_name,
+        info.output_file.display(),
+        info.status_file.display(),
+        notify_msg,
+        stall_msg,
+    );
+
+    ToolOutput::new(output)
+        .with_title(
+            params
+                .intent
+                .clone()
+                .unwrap_or_else(|| format!("Background: {}", params.command)),
+        )
+        .with_metadata(json!({
+            "background": true,
+            "task_id": info.task_id,
+            "display_name": display_name,
+            "output_file": info.output_file.to_string_lossy(),
+            "status_file": info.status_file.to_string_lossy(),
+        }))
+}
+
+/// Sends `task.start` and returns the task's pid. `Ok(None)` when the
+/// supervisor refused or the link is gone before the request was sent, so
+/// the command can still run in-process. Other failures (a timeout) leave
+/// it unknown whether the command started, so they are errors rather than
+/// a second copy.
+#[cfg(unix)]
+async fn start_supervised(
+    request: crate::server::supervisor_link::TaskStartReq,
+) -> Result<Option<u32>> {
+    use crate::server::supervisor_link::{self, LinkError};
+    match supervisor_link::start_task(request).await {
+        Ok(started) => Ok(Some(u32::try_from(started.os_pid).unwrap_or(0))),
+        Err(
+            error @ (LinkError::Rejected { .. } | LinkError::NotSupervised | LinkError::Closed),
+        ) => {
+            crate::logging::warn(&format!(
+                "Supervisor did not start the command, running it in-process: {error}"
+            ));
+            Ok(None)
+        }
+        Err(error) => Err(anyhow::anyhow!(
+            "Supervisor task.start failed; the command may or may not be running: {error}"
+        )),
+    }
+}
+
 fn format_command_output(mut output: String, exit_code: Option<i32>) -> String {
     if output.len() > MAX_OUTPUT_LEN {
         output = truncate_str(&output, MAX_OUTPUT_LEN).to_string();
@@ -1103,6 +1328,14 @@ impl BashTool {
         params: &BashInput,
         ctx: &ToolContext,
     ) -> Result<ToolOutput> {
+        if let Some(server_id) = crate::server::supervisor_link::supervisor_server_id()
+            && let Some(output) = self
+                .execute_supervised_foreground(params, ctx, &server_id)
+                .await?
+        {
+            return Ok(output);
+        }
+
         let timeout_ms = params.timeout.unwrap_or(DEFAULT_TIMEOUT_MS).min(600000);
         let timeout_duration = Duration::from_millis(timeout_ms);
         let started_at = Utc::now().to_rfc3339();
@@ -1168,40 +1401,14 @@ impl BashTool {
                 // the task's progress bar live.
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
 
-                let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-                let output = format!(
-                    "Command exceeded the foreground timeout after {:.1}s and is continuing in background.\n\n\
-                     Task ID: {}\n\
-                     Name: {}\n\
-                     Foreground time used: {:.1}s\n\
-                     Output file: {}\n\
-                     Status file: {}\n\n\
-                     {BACKGROUND_WAIT_GUIDANCE}\n\n\
-                     The command is still running; do not rerun it unless you intentionally want a second copy.",
-                    timeout_ms as f64 / 1000.0,
-                    info.task_id,
-                    display_name,
-                    elapsed.as_secs_f64(),
-                    info.output_file.display(),
-                    info.status_file.display(),
-                );
-                return Ok(ToolOutput::new(output)
-                    .with_title(
-                        params
-                            .intent
-                            .clone()
-                            .unwrap_or_else(|| params.command.clone()),
-                    )
-                    .with_metadata(json!({
-                        "background": true,
-                        "task_id": info.task_id,
-                        "output_file": info.output_file.to_string_lossy(),
-                        "status_file": info.status_file.to_string_lossy(),
-                        "timeout_promoted": true,
-                        "foreground_timeout_ms": timeout_ms,
-                        "foreground_elapsed_ms": elapsed_ms,
-                        "pid": pid,
-                    })));
+                return Ok(foreground_timeout_output(
+                    params,
+                    &info,
+                    &display_name,
+                    timeout_ms,
+                    elapsed,
+                    pid,
+                ));
             }
 
             // Read the signal before the stop flag: Stop sets the flag before it
@@ -1225,35 +1432,181 @@ impl BashTool {
                     )
                     .await;
                 spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
-                let output = format!(
-                    "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\n{BACKGROUND_WAIT_GUIDANCE}",
-                    info.task_id,
-                    info.output_file.display(),
-                    info.status_file.display(),
-                );
-                return Ok(ToolOutput::new(output)
-                    .with_title(
-                        params
-                            .intent
-                            .clone()
-                            .unwrap_or_else(|| params.command.clone()),
-                    )
-                    .with_metadata(json!({
-                        "background": true,
-                        "task_id": info.task_id,
-                        "output_file": info.output_file.to_string_lossy(),
-                        "status_file": info.status_file.to_string_lossy(),
-                        "reload_persisted": true,
-                        "pid": pid,
-                    })));
+                return Ok(reload_persisted_output(params, &info, pid));
             }
 
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
+    /// Runs a foreground command through the supervisor's `task.start`.
+    /// `Ok(None)` means the supervisor did not take it and the caller runs
+    /// it in-process. The delivered `task_done` ends the wait. A timeout or
+    /// reload hands the still-running task to the status file instead.
+    #[cfg(unix)]
+    async fn execute_supervised_foreground(
+        &self,
+        params: &BashInput,
+        ctx: &ToolContext,
+        server_id: &str,
+    ) -> Result<Option<ToolOutput>> {
+        use crate::server::supervisor_link;
+
+        let timeout_ms = params.timeout.unwrap_or(DEFAULT_TIMEOUT_MS).min(600000);
+        let timeout_duration = Duration::from_millis(timeout_ms);
+        let started_at = Utc::now().to_rfc3339();
+        let started = Instant::now();
+        let manager = crate::background::global();
+        let info = manager.reserve_task_info();
+        let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
+        let request = supervised_task_request(
+            &params.command,
+            true,
+            ctx,
+            &info,
+            None,
+            params.notify,
+            params.wake,
+        )?;
+        // Watch before starting so a fast task_done cannot miss us.
+        let Some(mut watch) = supervisor_link::watch_foreground(&info.task_id) else {
+            return Ok(None);
+        };
+        let Some(pid) = start_supervised(request).await? else {
+            return Ok(None);
+        };
+        let shutdown_signal = ctx.graceful_shutdown_signal.clone();
+        // Stop kills the task's process group (the supervisor starts it in its
+        // own session), and a stopped command is never promoted below.
+        let foreground_guard =
+            (pid != 0).then(|| crate::foreground_process_registry::register(&ctx.session_id, pid));
+
+        loop {
+            if let Some(delivery) = watch.recv_timeout(Duration::from_millis(100)).await {
+                let exit_code = supervisor_link::task_done_outcome(&delivery.payload)
+                    .ok()
+                    .and_then(|(_, outcome)| outcome.exit_code);
+                let output = tokio::fs::read_to_string(&info.output_file)
+                    .await
+                    .unwrap_or_default();
+                let _ = tokio::fs::remove_file(&info.output_file).await;
+                let _ = tokio::fs::remove_file(&info.status_file).await;
+                return Ok(Some(
+                    ToolOutput::new(format_command_output(output, exit_code))
+                        .with_title(command_title(params)),
+                ));
+            }
+
+            let stopped = foreground_guard
+                .as_ref()
+                .is_some_and(|guard| guard.stopped());
+            let timed_out = !stopped && started.elapsed() >= timeout_duration;
+            // Same order as the in-process path: the signal before the flag.
+            let reloading = shutdown_signal
+                .as_ref()
+                .map(|signal| signal.is_set())
+                .unwrap_or(false)
+                && !foreground_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.stopped());
+            if !timed_out && !reloading && !watch.is_closed() {
+                continue;
+            }
+
+            let elapsed = started.elapsed();
+            manager
+                .register_supervised_task(
+                    &info,
+                    "bash",
+                    Some(display_name.clone()),
+                    &ctx.session_id,
+                    pid,
+                    &started_at,
+                    params.notify,
+                    params.wake,
+                    server_id,
+                )
+                .await;
+            spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
+            // The status file exists now, so later deliveries finalize it.
+            if let Some(delivery) = watch.release() {
+                supervisor_link::apply_delivery(manager, &delivery).await;
+            }
+            return Ok(Some(if timed_out {
+                foreground_timeout_output(params, &info, &display_name, timeout_ms, elapsed, pid)
+            } else {
+                reload_persisted_output(params, &info, pid)
+            }));
+        }
+    }
+
+    /// Runs a background command through the supervisor's `task.start`.
+    /// `Ok(None)` means the supervisor did not take it.
+    #[cfg(unix)]
+    async fn execute_supervised_background(
+        &self,
+        params: &BashInput,
+        ctx: &ToolContext,
+        server_id: &str,
+    ) -> Result<Option<ToolOutput>> {
+        use crate::server::supervisor_link;
+
+        let manager = crate::background::global();
+        let info = manager.reserve_task_info();
+        let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
+        let wake = params.wake;
+        let notify = params.notify || wake;
+        let started_at = Utc::now().to_rfc3339();
+        let request = supervised_task_request(
+            &params.command,
+            false,
+            ctx,
+            &info,
+            background_timeout_ms(params.timeout),
+            notify,
+            wake,
+        )?;
+        // Until the status file exists a task_done would find nothing, so
+        // catch it in memory and apply it after registering.
+        let Some(watch) = supervisor_link::watch_foreground(&info.task_id) else {
+            return Ok(None);
+        };
+        let Some(pid) = start_supervised(request).await? else {
+            return Ok(None);
+        };
+        manager
+            .register_supervised_task(
+                &info,
+                "bash",
+                Some(display_name.clone()),
+                &ctx.session_id,
+                pid,
+                &started_at,
+                notify,
+                wake,
+                server_id,
+            )
+            .await;
+        spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
+        if let Some(delivery) = watch.release() {
+            supervisor_link::apply_delivery(manager, &delivery).await;
+        }
+        Ok(Some(
+            background_started_output(params, &info, &display_name, notify, wake).await,
+        ))
+    }
+
     /// Execute a command in the background
     async fn execute_background(&self, params: BashInput, ctx: ToolContext) -> Result<ToolOutput> {
+        #[cfg(unix)]
+        if let Some(server_id) = crate::server::supervisor_link::supervisor_server_id()
+            && let Some(output) = self
+                .execute_supervised_background(&params, &ctx, &server_id)
+                .await?
+        {
+            return Ok(output);
+        }
+
         let command = params.command.clone();
         let description = params.intent.clone();
         let display_name = summarize_background_command(description.as_deref(), &command);
@@ -1399,55 +1752,7 @@ impl BashTool {
             )
             .await;
 
-        let notify_msg = if wake {
-            "The agent will be woken when the task completes."
-        } else if notify {
-            "You will be notified when the task completes."
-        } else {
-            "Notifications disabled."
-        };
-
-        let stall_msg = match params.stall_wake_seconds {
-            Some(requested) => {
-                match crate::background::global()
-                    .arm_stall_watchdog(&info.task_id, requested)
-                    .await
-                {
-                    Some(effective) => format!(
-                        "Stall watchdog armed: you will be woken after {}s with no output or progress (resets on activity).\n",
-                        effective
-                    ),
-                    None => String::new(),
-                }
-            }
-            None => String::new(),
-        };
-
-        let output = format!(
-            "Command started in background as requested.\n\n\
-             Task ID: {}\n\
-             Name: {}\n\
-             Output file: {}\n\
-             Status file: {}\n\n\
-             {}\n{}\n\
-             {BACKGROUND_WAIT_GUIDANCE}",
-            info.task_id,
-            display_name,
-            info.output_file.display(),
-            info.status_file.display(),
-            notify_msg,
-            stall_msg,
-        );
-
-        Ok(ToolOutput::new(output)
-            .with_title(description.unwrap_or_else(|| format!("Background: {}", params.command)))
-            .with_metadata(json!({
-                "background": true,
-                "task_id": info.task_id,
-                "display_name": display_name,
-                "output_file": info.output_file.to_string_lossy(),
-                "status_file": info.status_file.to_string_lossy(),
-            })))
+        Ok(background_started_output(&params, &info, &display_name, notify, wake).await)
     }
 }
 

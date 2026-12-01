@@ -27,8 +27,9 @@ mod stall_watchdog;
 pub use model::{
     BackgroundCleanupResult, BackgroundTaskEventKind, BackgroundTaskEventRecord,
     BackgroundTaskInfo, BackgroundTaskWaitReason, BackgroundTaskWaitResult,
-    RunningBackgroundProgress, TaskResult, TaskStatusFile, format_progress_display,
-    format_progress_summary, render_progress_bar,
+    RunningBackgroundProgress, SupervisedFinalize, SupervisedTaskOutcome, SupervisedTaskState,
+    TaskResult, TaskStatusFile, format_progress_display, format_progress_summary,
+    render_progress_bar,
 };
 use model::{
     EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, progress_equivalent,
@@ -48,6 +49,10 @@ pub struct BackgroundTaskManager {
     /// Status files already seen in a terminal state by [`Self::sweep`]. A
     /// finished task never runs again, so the periodic sweep skips them.
     settled: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
+    /// Server id of the connected jcode-supervisor, when this process runs
+    /// under one. Status files carrying this id are finalized only by the
+    /// supervisor's `deliver`, never by local pid polling.
+    supervisor_id: std::sync::RwLock<Option<String>>,
     output_dir: PathBuf,
 }
 
@@ -67,6 +72,7 @@ impl BackgroundTaskManager {
             progress_updates: Arc::new(Mutex::new(())),
             stall_watchdogs: Arc::new(RwLock::new(HashMap::new())),
             settled: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            supervisor_id: std::sync::RwLock::new(None),
             output_dir,
         }
     }
@@ -94,6 +100,30 @@ impl BackgroundTaskManager {
             .collect();
         let suffix = &timestamp[timestamp.len().saturating_sub(6)..];
         format!("{suffix}{rand_part}")
+    }
+
+    /// Record the server id of the jcode-supervisor this process is linked
+    /// to (or clear it). Supervised status files with this id are skipped by
+    /// local reconciliation because the supervisor delivers their completion.
+    pub fn set_supervisor_id(&self, supervisor_id: Option<String>) {
+        if let Ok(mut current) = self.supervisor_id.write() {
+            *current = supervisor_id;
+        }
+    }
+
+    /// Server id of the linked jcode-supervisor, if any.
+    pub fn supervisor_id(&self) -> Option<String> {
+        self.supervisor_id
+            .read()
+            .ok()
+            .and_then(|current| current.clone())
+    }
+
+    fn is_own_supervisor(&self, supervisor_id: &str) -> bool {
+        self.supervisor_id
+            .read()
+            .ok()
+            .is_some_and(|current| current.as_deref() == Some(supervisor_id))
     }
 
     pub fn output_path_for(&self, task_id: &str) -> PathBuf {
@@ -160,11 +190,26 @@ impl BackgroundTaskManager {
             return status;
         }
 
+        // A task run by our own supervisor finishes through `deliver`.
+        if status
+            .supervisor_id
+            .as_deref()
+            .is_some_and(|id| self.is_own_supervisor(id))
+        {
+            return status;
+        }
+
         let Some(pid) = status.pid else {
             return status;
         };
 
-        let reaped_exit = crate::platform::try_reap_child_process(pid).ok().flatten();
+        // Supervised processes are children of the supervisor, never of
+        // this process, so there is nothing to reap.
+        let reaped_exit = if status.supervisor_id.is_some() {
+            None
+        } else {
+            crate::platform::try_reap_child_process(pid).ok().flatten()
+        };
 
         if reaped_exit.is_none() && crate::platform::is_process_running(pid) {
             return status;
@@ -173,6 +218,9 @@ impl BackgroundTaskManager {
         let output_path = self.output_path_for(&status.task_id);
         let output = fs::read_to_string(&output_path).await.unwrap_or_default();
         let exit_code = reaped_exit.or_else(|| Self::parse_exit_code_from_output(&output));
+        // A supervised task whose supervisor went away without delivering
+        // its completion: the trailer, when present, still tells the result.
+        let supervisor_gone = status.supervisor_id.is_some() && exit_code.is_none();
         let completed_at = Utc::now();
         let duration_secs = Self::status_duration_secs(&status.started_at, completed_at);
         let final_status = if matches!(exit_code, Some(0)) {
@@ -183,6 +231,7 @@ impl BackgroundTaskManager {
         let final_error = if matches!(final_status, BackgroundTaskStatus::Failed) {
             Some(match exit_code {
                 Some(code) => format!("Command exited with code {}", code),
+                None if supervisor_gone => "supervisor gone".to_string(),
                 None => "Detached command exited without a readable exit code".to_string(),
             })
         } else {
@@ -222,6 +271,122 @@ impl BackgroundTaskManager {
         }));
 
         status
+    }
+
+    /// Whether `task_id` is a running task that this process's supervisor
+    /// runs, so cancelling it goes through `task.cancel`.
+    pub async fn is_supervised_running(&self, task_id: &str) -> bool {
+        let Some(status) = self.read_status_file(&self.status_path_for(task_id)).await else {
+            return false;
+        };
+        status.status == BackgroundTaskStatus::Running
+            && status
+                .supervisor_id
+                .as_deref()
+                .is_some_and(|id| self.is_own_supervisor(id))
+    }
+
+    /// Apply a supervisor-delivered completion to a task's status file.
+    ///
+    /// The supervisor writes the output file and its exit trailer; this
+    /// process stays the only writer of status files. A file that is already
+    /// terminal (redelivery, or a local cancel won the race) is left alone so
+    /// the caller can answer `duplicate`.
+    pub async fn finalize_supervised_task(
+        &self,
+        task_id: &str,
+        outcome: &SupervisedTaskOutcome,
+    ) -> SupervisedFinalize {
+        let _status_guard = self.progress_updates.lock().await;
+        let status_path = self.status_path_for(task_id);
+        if !fs::try_exists(&status_path).await.unwrap_or(false) {
+            return SupervisedFinalize::Missing;
+        }
+        let Some(mut status) = self.read_status_file(&status_path).await else {
+            return SupervisedFinalize::Missing;
+        };
+        if status.status != BackgroundTaskStatus::Running {
+            return SupervisedFinalize::AlreadyTerminal(status);
+        }
+
+        let output_path = self.output_path_for(task_id);
+        let output = fs::read_to_string(&output_path).await.unwrap_or_default();
+        let exit_code = outcome
+            .exit_code
+            .or_else(|| Self::parse_exit_code_from_output(&output));
+        let (final_status, final_error) = match outcome.state {
+            SupervisedTaskState::Completed if matches!(exit_code, Some(0) | None) => {
+                (BackgroundTaskStatus::Completed, None)
+            }
+            SupervisedTaskState::Completed | SupervisedTaskState::Failed => (
+                BackgroundTaskStatus::Failed,
+                Some(match exit_code {
+                    Some(code) => format!("Command exited with code {code}"),
+                    None => "Command failed without a readable exit code".to_string(),
+                }),
+            ),
+            SupervisedTaskState::Cancelled => (
+                BackgroundTaskStatus::Failed,
+                Some("Cancelled by user".to_string()),
+            ),
+            SupervisedTaskState::TimedOut => (
+                BackgroundTaskStatus::Failed,
+                Some("Command timed out".to_string()),
+            ),
+        };
+        let exit_code = match outcome.state {
+            SupervisedTaskState::Completed => exit_code.or(Some(0)),
+            _ => exit_code,
+        };
+        let completed_at = Utc::now();
+        let duration_secs = outcome
+            .duration_ms
+            .map(|ms| ms as f64 / 1000.0)
+            .or_else(|| Self::status_duration_secs(&status.started_at, completed_at));
+
+        status.status = final_status.clone();
+        status.exit_code = exit_code;
+        status.error = final_error.clone();
+        status.completed_at = Some(completed_at.to_rfc3339());
+        status.duration_secs = duration_secs;
+        push_task_event(
+            &mut status,
+            terminal_event_record(final_status.clone(), exit_code, final_error.as_deref()),
+        );
+        self.write_status_file(&status_path, &status).await;
+        self.settled.lock().await.insert(status_path);
+
+        let cancelled = outcome.state == SupervisedTaskState::Cancelled;
+        let output_preview = if cancelled {
+            "Cancelled by user".to_string()
+        } else {
+            let source = if output.is_empty() {
+                outcome.tail.clone().unwrap_or_default()
+            } else {
+                output
+            };
+            if source.len() > 500 {
+                format!("{}...", crate::util::truncate_str(&source, 500))
+            } else {
+                source
+            }
+        };
+        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
+            task_id: status.task_id.clone(),
+            tool_name: status.tool_name.clone(),
+            display_name: status.display_name.clone(),
+            session_id: status.session_id.clone(),
+            status: final_status,
+            exit_code,
+            output_preview,
+            output_file: output_path,
+            duration_secs: duration_secs.unwrap_or_default(),
+            notify: status.notify,
+            // A user cancel reports itself but never wakes the agent.
+            wake: status.wake && !cancelled,
+        }));
+
+        SupervisedFinalize::Finalized(status)
     }
 
     /// True when a non-detached `Running` status file provably belongs to a
@@ -380,6 +545,65 @@ impl BackgroundTaskManager {
         notify: bool,
         wake: bool,
     ) {
+        self.register_detached_status(
+            info,
+            tool_name,
+            display_name,
+            session_id,
+            pid,
+            started_at,
+            (notify, wake),
+            None,
+        )
+        .await;
+    }
+
+    /// Register a task whose process is run by the jcode-supervisor. Its
+    /// completion arrives through [`Self::finalize_supervised_task`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Supervised task registration mirrors persisted status fields"
+    )]
+    pub async fn register_supervised_task(
+        &self,
+        info: &BackgroundTaskInfo,
+        tool_name: &str,
+        display_name: Option<String>,
+        session_id: &str,
+        pid: u32,
+        started_at: &str,
+        notify: bool,
+        wake: bool,
+        supervisor_id: &str,
+    ) {
+        self.register_detached_status(
+            info,
+            tool_name,
+            display_name,
+            session_id,
+            pid,
+            started_at,
+            (notify, wake),
+            Some(supervisor_id.to_string()),
+        )
+        .await;
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shared body of detached and supervised registration"
+    )]
+    async fn register_detached_status(
+        &self,
+        info: &BackgroundTaskInfo,
+        tool_name: &str,
+        display_name: Option<String>,
+        session_id: &str,
+        pid: u32,
+        started_at: &str,
+        (notify, wake): (bool, bool),
+        supervisor_id: Option<String>,
+    ) {
         let (notify, wake) = normalize_delivery(notify, wake);
         let status = TaskStatusFile {
             task_id: info.task_id.clone(),
@@ -403,6 +627,7 @@ impl BackgroundTaskManager {
             progress: None,
             event_history: Vec::new(),
             stall_wake_seconds: None,
+            supervisor_id,
         };
         self.write_status_file(&info.status_file, &status).await;
         self.arm_elapsed_review(tool_name, &info.task_id);
@@ -477,6 +702,7 @@ impl BackgroundTaskManager {
             progress: None,
             event_history: Vec::new(),
             stall_wake_seconds: None,
+            supervisor_id: None,
         };
         if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
             let _ = std::fs::write(&status_path, json);
@@ -555,6 +781,7 @@ impl BackgroundTaskManager {
                 progress: prior_progress,
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
+                supervisor_id: None,
             };
             push_task_event(
                 &mut final_status,
@@ -700,6 +927,7 @@ impl BackgroundTaskManager {
             progress: None,
             event_history: Vec::new(),
             stall_wake_seconds: None,
+            supervisor_id: None,
         };
         if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
             let _ = std::fs::write(&status_path, json);
@@ -786,6 +1014,7 @@ impl BackgroundTaskManager {
                 progress: prior_progress,
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
+                supervisor_id: None,
             };
             push_task_event(
                 &mut final_status,
@@ -1295,6 +1524,7 @@ impl BackgroundTaskManager {
                 progress: None,
                 event_history: Vec::new(),
                 stall_wake_seconds: None,
+                supervisor_id: None,
             };
             let event_status = final_status.status.clone();
             let event_exit_code = final_status.exit_code;
@@ -1307,22 +1537,20 @@ impl BackgroundTaskManager {
                 let _ = fs::write(&task.status_path, json).await;
             }
             let output_path = self.output_path_for(&final_status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(
-                BackgroundTaskCompleted {
-                    task_id: final_status.task_id,
-                    tool_name: final_status.tool_name,
-                    display_name: final_status.display_name,
-                    session_id: final_status.session_id,
-                    status: final_status.status,
-                    exit_code: final_status.exit_code,
-                    output_preview: "Cancelled by user".to_string(),
-                    output_file: output_path,
-                    duration_secs: final_status.duration_secs.unwrap_or_default(),
-                    notify: notify_flag,
-                    // A user cancel reports itself but never wakes the agent.
-                    wake: false,
-                },
-            ));
+            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
+                task_id: final_status.task_id,
+                tool_name: final_status.tool_name,
+                display_name: final_status.display_name,
+                session_id: final_status.session_id,
+                status: final_status.status,
+                exit_code: final_status.exit_code,
+                output_preview: "Cancelled by user".to_string(),
+                output_file: output_path,
+                duration_secs: final_status.duration_secs.unwrap_or_default(),
+                notify: notify_flag,
+                // A user cancel reports itself but never wakes the agent.
+                wake: false,
+            }));
 
             Ok(true)
         } else {
@@ -1371,22 +1599,20 @@ impl BackgroundTaskManager {
             );
             self.write_status_file(&status_path, &status).await;
             let output_path = self.output_path_for(&status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(
-                BackgroundTaskCompleted {
-                    task_id: status.task_id,
-                    tool_name: status.tool_name,
-                    display_name: status.display_name,
-                    session_id: status.session_id,
-                    status: status.status,
-                    exit_code: status.exit_code,
-                    output_preview: "Cancelled by user".to_string(),
-                    output_file: output_path,
-                    duration_secs: status.duration_secs.unwrap_or_default(),
-                    notify: status.notify,
-                    // A user cancel reports itself but never wakes the agent.
-                    wake: false,
-                },
-            ));
+            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
+                task_id: status.task_id,
+                tool_name: status.tool_name,
+                display_name: status.display_name,
+                session_id: status.session_id,
+                status: status.status,
+                exit_code: status.exit_code,
+                output_preview: "Cancelled by user".to_string(),
+                output_file: output_path,
+                duration_secs: status.duration_secs.unwrap_or_default(),
+                notify: status.notify,
+                // A user cancel reports itself but never wakes the agent.
+                wake: false,
+            }));
             Ok(true)
         }
     }
@@ -1454,6 +1680,7 @@ impl BackgroundTaskManager {
                     .map(|status| status.event_history)
                     .unwrap_or_default(),
                 stall_wake_seconds: None,
+                supervisor_id: None,
             };
             push_task_event(
                 &mut final_status,

@@ -14,7 +14,7 @@ defmodule JcodeSupervisor.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger, :crypto], mod: {JcodeSupervisor.Application, []}]
+    [extra_applications: [:logger], mod: {JcodeSupervisor.Application, []}]
   end
 
   # `bin/jcode-supervisor <rust-binary> [rust args...]` (rel/overlays/bin/jcode-supervisor) runs the release's

@@ -62,7 +62,11 @@ defmodule JcodeSupervisor.Paths do
     end
   end
 
-  defp random_hex(bytes), do: bytes |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
+  # /dev/urandom rather than :crypto: the bundled ERTS's crypto NIF needs the build host's OpenSSL, which the
+  # machine running the release may not have.
+  defp random_hex(bytes) do
+    File.open!("/dev/urandom", [:read, :binary], &IO.binread(&1, bytes)) |> Base.encode16(case: :lower)
+  end
 
   # The uid of this process: the owner of /proc/self, else `id -u`.
   defp uid do

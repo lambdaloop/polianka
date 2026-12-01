@@ -16,6 +16,11 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
   reconnect         hello, close the socket, connect again, hello fresh, then normal
   nohello           never connect
   exit              exit --code at once
+  script            hello, then the steps of --script FILE (JSON {"1": [...], "2": [...], "*": [...]} by generation):
+                    ["call", type, body]  ["send", type, body] (no wait)  ["wait_deliver", n]  ["deliver_result", R]
+                    ["serve"]  ["exit", code]  ["reload"] (reload.begin, exit 0)  ["close"]
+                    Deliver requests get {"result": R} (default "accepted"); R "none" leaves them unanswered and
+                    R "error" answers with an error frame. Each one is logged as "deliver".
 Unknown arguments are logged (argv) and ignored. Stdin EOF (the supervisor went away) ends the process.
 """
 import json
@@ -26,7 +31,7 @@ import threading
 import time
 
 args = sys.argv[1:]
-opts = {"--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None}
+opts = {"--script": None, "--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None}
 i = 0
 while i < len(args):
     if args[i] in opts and i + 1 < len(args):
@@ -41,6 +46,7 @@ sock_path = os.environ.get("JCODE_SUPERVISOR_SOCK")
 mode = opts["--mode"] if gen <= 1 else opts["--mode2"]
 code = int(opts["--code"])
 lock = threading.Lock()
+deliver_result = ["accepted"]
 
 
 def log(event, **kw):
@@ -72,6 +78,7 @@ class Conn:
         self.s.connect(sock_path)
         self.f = self.s.makefile("rb")
         self.n = 0
+        self.delivers = 0
 
     def send(self, frame):
         self.s.sendall((json.dumps(frame) + "\n").encode())
@@ -103,6 +110,23 @@ class Conn:
             log("ping", id=frame["id"])
             if pong:
                 self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": {}})
+        elif frame.get("kind") == "req" and frame.get("type") == "deliver":
+            self.delivers += 1
+            log("deliver", frame=frame, result=deliver_result[0])
+            if deliver_result[0] == "error":
+                err = {"code": "busy", "message": "try later"}
+                self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": False, "error": err})
+            elif deliver_result[0] != "none":
+                self.send({"v": 1, "kind": "res", "id": frame["id"], "ok": True, "body": {"result": deliver_result[0]}})
+
+    def wait_deliver(self, n):
+        target = self.delivers + n
+        while self.delivers < target:
+            frame = self.read()
+            if frame is None:
+                log("eof")
+                return
+            self.handle(frame)
 
     def serve(self, pong=True):
         while True:
@@ -179,6 +203,33 @@ def main():
         time.sleep(0.2)
         conn = Conn()
         hello(conn, start="fresh")
+        conn.serve()
+        os._exit(0)
+    if mode == "script":
+        with open(opts["--script"]) as f:
+            script = json.load(f)
+        for step in script.get(str(gen), script.get("*", [])):
+            op = step[0]
+            log("step", step=step)
+            if op == "call":
+                conn.call(step[1], step[2])
+            elif op == "send":
+                conn.req(step[1], step[2])
+            elif op == "wait_deliver":
+                conn.wait_deliver(step[1])
+            elif op == "deliver_result":
+                deliver_result[0] = step[1]
+            elif op == "serve":
+                conn.serve()
+            elif op == "exit":
+                os._exit(step[1])
+            elif op == "reload":
+                binary = opts["--reload-bin"] or os.path.realpath(__file__)
+                conn.call("reload.begin", {"binary": binary, "build_id": "fake 0.0.1", "reason": "test"})
+                os._exit(0)
+            elif op == "close":
+                conn.close()
+        log("script_done")
         conn.serve()
         os._exit(0)
     log("unknown_mode", mode=mode)

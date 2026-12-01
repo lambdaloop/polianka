@@ -18,6 +18,8 @@ use std::time::Duration;
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// `reload.begin` timeout.
 pub const RELOAD_BEGIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// `task.start` / `task.cancel` / `task.list` timeout.
+pub const TASK_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Best-effort `server.shutdown` timeout.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 /// After a supervisor disconnect, force the exit if graceful shutdown stalls.
@@ -27,7 +29,82 @@ pub const ENV_SOCK: &str = "JCODE_SUPERVISOR_SOCK";
 pub const ENV_GENERATION: &str = "JCODE_GENERATION";
 pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
 
-pub use jcode_supervisor_protocol::{SessionCloseReason, ShutdownReason};
+pub use jcode_supervisor_protocol::{
+    CancelSignal, DeliverReq, DeliverResult, SessionCloseReason, ShutdownReason, TaskCommand,
+    TaskFiles, TaskListReq, TaskStartReq, TaskStartRes, TaskState, TaskStatus,
+};
+
+use crate::background::{
+    BackgroundTaskManager, SupervisedFinalize, SupervisedTaskOutcome, SupervisedTaskState,
+};
+
+/// Parses a `deliver` `task_done` payload `{task_id, state, exit_code,
+/// duration_ms, tail}` into the task id and its outcome.
+pub fn task_done_outcome(
+    payload: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(String, SupervisedTaskOutcome), String> {
+    let task_id = payload
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or("task_done payload has no task_id")?
+        .to_string();
+    let state = match payload.get("state").and_then(|v| v.as_str()) {
+        Some("completed") => SupervisedTaskState::Completed,
+        Some("failed") => SupervisedTaskState::Failed,
+        Some("cancelled") => SupervisedTaskState::Cancelled,
+        Some("timed_out") => SupervisedTaskState::TimedOut,
+        other => return Err(format!("task_done payload has bad state {other:?}")),
+    };
+    let exit_code = payload
+        .get("exit_code")
+        .and_then(|v| v.as_i64())
+        .and_then(|code| i32::try_from(code).ok());
+    let duration_ms = payload.get("duration_ms").and_then(|v| v.as_u64());
+    let tail = payload
+        .get("tail")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Ok((
+        task_id,
+        SupervisedTaskOutcome {
+            state,
+            exit_code,
+            duration_ms,
+            tail,
+        },
+    ))
+}
+
+/// Applies a `task_done` delivery to the background task's status file:
+/// a terminal file means a redelivery (`duplicate`), a missing file means
+/// no session here owns the task (`session_gone`).
+pub async fn apply_task_done(
+    manager: &BackgroundTaskManager,
+    task_id: &str,
+    outcome: &SupervisedTaskOutcome,
+) -> DeliverResult {
+    match manager.finalize_supervised_task(task_id, outcome).await {
+        SupervisedFinalize::Finalized(_) => DeliverResult::Accepted,
+        SupervisedFinalize::AlreadyTerminal(_) => DeliverResult::Duplicate,
+        SupervisedFinalize::Missing => DeliverResult::SessionGone,
+    }
+}
+
+/// Applies a `task_done` delivery that a [`ForegroundWatch`] handed back
+/// after its task's status file was written.
+pub async fn apply_delivery(
+    manager: &BackgroundTaskManager,
+    deliver: &DeliverReq,
+) -> DeliverResult {
+    match task_done_outcome(&deliver.payload) {
+        Ok((task_id, outcome)) => apply_task_done(manager, &task_id, &outcome).await,
+        Err(error) => {
+            crate::logging::warn(&format!("Ignoring bad supervisor task_done: {error}"));
+            DeliverResult::Duplicate
+        }
+    }
+}
 
 /// Supervisor settings handed over through the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,15 +184,16 @@ impl std::fmt::Display for LinkError {
 impl std::error::Error for LinkError {}
 
 #[cfg(unix)]
-pub use link::{DisconnectHook, SupervisorLink};
+pub use link::{DisconnectHook, ForegroundWatch, SupervisorLink};
 
 #[cfg(unix)]
 mod link {
     use super::*;
     use jcode_supervisor_protocol::{
-        Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustReq, HelloRustRes, LineBuffer,
-        ReloadBeginReq, ReloadCancelReq, Request, RequestBody, Response, ResponseBody,
-        ServerShutdownReq, SessionCloseReq, SessionOpenReq, StartKind, encode_line,
+        DeliverKind, DeliverRes, Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustReq,
+        HelloRustRes, LineBuffer, ReloadBeginReq, ReloadCancelReq, Request, RequestBody, Response,
+        ResponseBody, ServerShutdownReq, SessionCloseReq, SessionOpenReq, StartKind, TaskCancelReq,
+        encode_line,
     };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -176,6 +254,10 @@ mod link {
         /// as a lost supervisor.
         expect_close: AtomicBool,
         hook: Mutex<Option<DisconnectHook>>,
+        /// Background task manager that `deliver` finalizes tasks in.
+        manager: &'static BackgroundTaskManager,
+        /// Foreground commands waiting in-process for their `task_done`.
+        foreground: Mutex<HashMap<String, oneshot::Sender<DeliverReq>>>,
     }
 
     impl Inner {
@@ -276,6 +358,25 @@ mod link {
             on_disconnect: DisconnectHook,
             timeout: Duration,
         ) -> Result<Self, LinkError> {
+            Self::connect_with_manager(
+                config,
+                info,
+                on_disconnect,
+                timeout,
+                crate::background::global(),
+            )
+            .await
+        }
+
+        /// Like [`Self::connect_with_timeout`], finalizing delivered tasks
+        /// in `manager` instead of the process-wide one.
+        pub async fn connect_with_manager(
+            config: &SupervisorConfig,
+            info: HelloInfo,
+            on_disconnect: DisconnectHook,
+            timeout: Duration,
+            manager: &'static BackgroundTaskManager,
+        ) -> Result<Self, LinkError> {
             let stream = tokio::time::timeout(timeout, UnixStream::connect(&config.socket))
                 .await
                 .map_err(|_| LinkError::Timeout)?
@@ -288,6 +389,8 @@ mod link {
                 next_id: AtomicU64::new(0),
                 expect_close: AtomicBool::new(false),
                 hook: Mutex::new(None),
+                manager,
+                foreground: Mutex::new(HashMap::new()),
             });
             tokio::spawn(writer_task(Arc::clone(&inner), write_half, rx));
             tokio::spawn(reader_task(Arc::clone(&inner), read_half));
@@ -340,6 +443,76 @@ mod link {
 
         pub fn is_closed(&self) -> bool {
             self.inner.is_closed()
+        }
+
+        /// The supervisor's stable server id (same across reloads).
+        pub fn server_id(&self) -> &str {
+            &self.hello.server_id
+        }
+
+        /// Asks the supervisor to run a command as a task.
+        pub async fn start_task(&self, req: TaskStartReq) -> Result<TaskStartRes, LinkError> {
+            let body = RequestBody::TaskStart(req);
+            match expect_ok(
+                request(&self.inner, &body, TASK_REQUEST_TIMEOUT).await?,
+                "task.start",
+            )? {
+                Some(ResponseBody::TaskStart(res)) => Ok(res),
+                other => Err(LinkError::Protocol(format!(
+                    "unexpected task.start response: {other:?}"
+                ))),
+            }
+        }
+
+        /// Asks the supervisor to stop a task; its `task_done` follows.
+        pub async fn cancel_task(
+            &self,
+            task_id: &str,
+            signal: Option<CancelSignal>,
+        ) -> Result<TaskStatus, LinkError> {
+            let body = RequestBody::TaskCancel(TaskCancelReq {
+                task_id: task_id.to_string(),
+                signal,
+            });
+            match expect_ok(
+                request(&self.inner, &body, TASK_REQUEST_TIMEOUT).await?,
+                "task.cancel",
+            )? {
+                Some(ResponseBody::TaskCancel(status)) => Ok(status),
+                other => Err(LinkError::Protocol(format!(
+                    "unexpected task.cancel response: {other:?}"
+                ))),
+            }
+        }
+
+        pub async fn list_tasks(&self, req: TaskListReq) -> Result<Vec<TaskStatus>, LinkError> {
+            let body = RequestBody::TaskList(req);
+            match expect_ok(
+                request(&self.inner, &body, TASK_REQUEST_TIMEOUT).await?,
+                "task.list",
+            )? {
+                Some(ResponseBody::TaskList(res)) => Ok(res.tasks),
+                other => Err(LinkError::Protocol(format!(
+                    "unexpected task.list response: {other:?}"
+                ))),
+            }
+        }
+
+        /// Routes the `task_done` of `task_id` to the returned watch instead
+        /// of the status file, for a command that runs in the foreground.
+        /// Register it before `task.start` so no delivery can be missed.
+        pub fn watch_foreground(&self, task_id: &str) -> ForegroundWatch {
+            let (tx, rx) = oneshot::channel();
+            self.inner
+                .foreground
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(task_id.to_string(), tx);
+            ForegroundWatch {
+                inner: Arc::clone(&self.inner),
+                task_id: task_id.to_string(),
+                rx: Some(rx),
+            }
         }
 
         pub fn session_opened(&self, session_id: &str, cwd: &str, parent: Option<&str>) {
@@ -446,6 +619,59 @@ mod link {
         })
     }
 
+    /// In-process receiver of a foreground task's `task_done`. Dropping it
+    /// (or [`Self::release`]) routes later deliveries to the status file.
+    pub struct ForegroundWatch {
+        inner: Arc<Inner>,
+        task_id: String,
+        rx: Option<oneshot::Receiver<DeliverReq>>,
+    }
+
+    impl ForegroundWatch {
+        /// Waits up to `wait` for the delivery. `None` on timeout or once the
+        /// link is gone (check [`Self::is_closed`]).
+        pub async fn recv_timeout(&mut self, wait: Duration) -> Option<DeliverReq> {
+            let rx = self.rx.as_mut()?;
+            match tokio::time::timeout(wait, rx).await {
+                Ok(Ok(delivery)) => {
+                    self.rx = None;
+                    Some(delivery)
+                }
+                Ok(Err(_)) => {
+                    self.rx = None;
+                    None
+                }
+                Err(_) => None,
+            }
+        }
+
+        pub fn is_closed(&self) -> bool {
+            self.rx.is_none() || self.inner.is_closed()
+        }
+
+        /// Stops routing to this watch. Returns a delivery that arrived
+        /// before the release, which the caller must still apply. Call it
+        /// only after the task's status file exists, so no delivery is lost.
+        pub fn release(mut self) -> Option<DeliverReq> {
+            self.unregister();
+            self.rx.take().and_then(|mut rx| rx.try_recv().ok())
+        }
+
+        fn unregister(&self) {
+            self.inner
+                .foreground
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.task_id);
+        }
+    }
+
+    impl Drop for ForegroundWatch {
+        fn drop(&mut self) {
+            self.unregister();
+        }
+    }
+
     fn close(inner: &Inner) {
         inner.expect_close.store(true, Ordering::SeqCst);
         inner.disconnected("handshake failed");
@@ -511,6 +737,10 @@ mod link {
             buffer.push(&chunk[..n]);
             while let Some(frame) = buffer.next_frame() {
                 match frame {
+                    Ok(Frame::Req(request)) if request.message_type == "deliver" => {
+                        // Finalizing touches files: keep it off the reader.
+                        tokio::spawn(answer_deliver(Arc::clone(&inner), request));
+                    }
                     Ok(Frame::Req(request)) => answer(&inner, &request),
                     Ok(Frame::Res(response)) => inner.deliver(response),
                     Ok(Frame::Ev(_)) => {}
@@ -539,6 +769,64 @@ mod link {
         if let Ok(line) = encode_line(&frame) {
             let _ = inner.tx.send(line);
         }
+    }
+
+    async fn answer_deliver(inner: Arc<Inner>, request: Request) {
+        let frame = match handle_deliver(&inner, &request).await {
+            Ok(result) => Frame::response_ok(
+                request.id.clone(),
+                &ResponseBody::Deliver(DeliverRes { result }),
+            )
+            .unwrap_or_else(|e| {
+                Frame::response_err(request.id.clone(), ErrorCode::Internal, e.to_string())
+            }),
+            Err((code, message)) => {
+                crate::logging::warn(&format!("Supervisor deliver rejected: {message}"));
+                Frame::response_err(request.id.clone(), code, message)
+            }
+        };
+        if let Ok(line) = encode_line(&frame) {
+            let _ = inner.tx.send(line);
+        }
+    }
+
+    async fn handle_deliver(
+        inner: &Inner,
+        request: &Request,
+    ) -> Result<DeliverResult, (ErrorCode, String)> {
+        let deliver = match request.typed_body() {
+            Ok(RequestBody::Deliver(deliver)) => deliver,
+            Ok(other) => {
+                return Err((
+                    ErrorCode::BadRequest,
+                    format!("unexpected deliver body: {other:?}"),
+                ));
+            }
+            Err(error) => return Err((ErrorCode::BadRequest, error.to_string())),
+        };
+        if deliver.kind != DeliverKind::TaskDone {
+            return Err((
+                ErrorCode::UnknownType,
+                format!("jcode rust does not handle deliver kind {:?}", deliver.kind),
+            ));
+        }
+        let (task_id, outcome) =
+            task_done_outcome(&deliver.payload).map_err(|e| (ErrorCode::BadRequest, e))?;
+
+        let waiter = inner
+            .foreground
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&task_id);
+        if let Some(waiter) = waiter {
+            match waiter.send(deliver) {
+                Ok(()) => return Ok(DeliverResult::Accepted),
+                // The foreground command went away without releasing its
+                // watch; fall back to the status file below.
+                Err(_) => {}
+            }
+        }
+        Ok(apply_task_done(inner.manager, &task_id, &outcome).await)
     }
 }
 
@@ -573,6 +861,7 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
         config.generation,
         config.socket.display()
     ));
+    crate::background::global().set_supervisor_id(Some(link.server_id().to_string()));
     let _ = LINK.set(link);
     Ok(true)
 }
@@ -660,6 +949,54 @@ pub fn cancel_reload(reload_token: &str) {
     }
     #[cfg(not(unix))]
     let _ = reload_token;
+}
+
+/// Server id of the live supervisor link, `None` when unsupervised or the
+/// link is gone. Commands run through `task.start` only while this is set.
+pub fn supervisor_server_id() -> Option<String> {
+    #[cfg(unix)]
+    if let Some(link) = link()
+        && !link.is_closed()
+    {
+        return Some(link.server_id().to_string());
+    }
+    None
+}
+
+pub async fn start_task(req: TaskStartReq) -> Result<TaskStartRes, LinkError> {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        return link.start_task(req).await;
+    }
+    let _ = req;
+    Err(LinkError::NotSupervised)
+}
+
+pub async fn cancel_task(
+    task_id: &str,
+    signal: Option<CancelSignal>,
+) -> Result<TaskStatus, LinkError> {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        return link.cancel_task(task_id, signal).await;
+    }
+    let _ = (task_id, signal);
+    Err(LinkError::NotSupervised)
+}
+
+#[allow(dead_code)] // contract API: reconciliation uses status files for now
+pub async fn list_tasks(req: TaskListReq) -> Result<Vec<TaskStatus>, LinkError> {
+    #[cfg(unix)]
+    if let Some(link) = link() {
+        return link.list_tasks(req).await;
+    }
+    let _ = req;
+    Err(LinkError::NotSupervised)
+}
+
+#[cfg(unix)]
+pub fn watch_foreground(task_id: &str) -> Option<ForegroundWatch> {
+    link().map(|link| link.watch_foreground(task_id))
 }
 
 #[cfg(test)]

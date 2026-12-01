@@ -82,7 +82,10 @@ async fn cancel_publishes_background_task_completed_event() -> Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        assert!(!remaining.is_zero(), "timed out waiting for BackgroundTaskCompleted");
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for BackgroundTaskCompleted"
+        );
         match tokio::time::timeout(remaining, rx.recv()).await {
             Ok(Ok(BusEvent::BackgroundTaskCompleted(ev))) if ev.task_id == info.task_id => {
                 assert_eq!(ev.status, BackgroundTaskStatus::Failed);
@@ -127,7 +130,10 @@ async fn cancel_detached_task_publishes_completed_without_wake() -> Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        assert!(!remaining.is_zero(), "timed out waiting for BackgroundTaskCompleted");
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for BackgroundTaskCompleted"
+        );
         match tokio::time::timeout(remaining, rx.recv()).await {
             Ok(Ok(BusEvent::BackgroundTaskCompleted(ev))) if ev.task_id == task_id => {
                 assert_eq!(ev.status, BackgroundTaskStatus::Failed);
@@ -686,6 +692,7 @@ fn running_status_fixture(task_id: &str, session_id: &str) -> TaskStatusFile {
         progress: None,
         event_history: Vec::new(),
         stall_wake_seconds: None,
+        supervisor_id: None,
     }
 }
 
@@ -1117,5 +1124,196 @@ async fn sweep_counts_tasks_and_skips_settled_files() -> Result<()> {
     std::fs::remove_file(&info.status_file)?;
     assert_eq!(manager.sweep().await, 0);
     assert!(manager.settled.lock().await.is_empty());
+    Ok(())
+}
+
+// ---- step 6: supervised tasks ----
+
+fn dead_pid() -> u32 {
+    let mut child = std::process::Command::new("true")
+        .spawn()
+        .expect("spawn true");
+    let pid = child.id();
+    child.wait().expect("wait true");
+    pid
+}
+
+fn supervised_fixture(task_id: &str, pid: u32, supervisor_id: &str) -> TaskStatusFile {
+    let mut status = running_status_fixture(task_id, "session-supervised");
+    status.tool_name = "bash".to_string();
+    status.detached = true;
+    status.pid = Some(pid);
+    status.supervisor_id = Some(supervisor_id.to_string());
+    status
+}
+
+#[test]
+fn supervisor_id_is_optional_in_status_files() {
+    let status = running_status_fixture("serde-supervisor", "s");
+    let json = serde_json::to_value(&status).unwrap();
+    assert!(
+        json.get("supervisor_id").is_none(),
+        "None is not serialized"
+    );
+    let parsed: TaskStatusFile = serde_json::from_value(json).unwrap();
+    assert_eq!(parsed.supervisor_id, None);
+
+    let supervised = supervised_fixture("serde-supervised", 1, "srv-a");
+    let json = serde_json::to_value(&supervised).unwrap();
+    assert_eq!(json["supervisor_id"], "srv-a");
+}
+
+#[tokio::test]
+async fn own_supervised_task_is_not_finalized_by_sweep() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    manager.set_supervisor_id(Some("srv-own".to_string()));
+    let task_id = "own-supervised";
+    write_status_fixture(
+        &manager,
+        &supervised_fixture(task_id, dead_pid(), "srv-own"),
+    )
+    .await;
+
+    manager.sweep().await;
+    let status = manager.status(task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Running);
+    assert!(manager.is_supervised_running(task_id).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_supervised_task_fails_with_supervisor_gone() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    manager.set_supervisor_id(Some("srv-new".to_string()));
+    let task_id = "stale-supervised";
+    write_status_fixture(
+        &manager,
+        &supervised_fixture(task_id, dead_pid(), "srv-old"),
+    )
+    .await;
+    assert!(!manager.is_supervised_running(task_id).await);
+
+    manager.sweep().await;
+    let status = manager.status(task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Failed);
+    assert_eq!(status.error.as_deref(), Some("supervisor gone"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_supervised_task_uses_output_trailer_when_present() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let task_id = "stale-supervised-trailer";
+    tokio::fs::write(
+        manager.output_path_for(task_id),
+        format!("done\n{}0 ---\n", EXIT_MARKER_PREFIX),
+    )
+    .await?;
+    write_status_fixture(
+        &manager,
+        &supervised_fixture(task_id, dead_pid(), "srv-old"),
+    )
+    .await;
+
+    let status = manager.status(task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+    assert_eq!(status.exit_code, Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_supervised_task_with_live_pid_stays_running() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let task_id = "stale-supervised-alive";
+    write_status_fixture(
+        &manager,
+        &supervised_fixture(task_id, std::process::id(), "srv-old"),
+    )
+    .await;
+
+    manager.sweep().await;
+    let status = manager.status(task_id).await.expect("status");
+    assert_eq!(status.status, BackgroundTaskStatus::Running);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finalize_supervised_task_reports_missing_finalized_and_terminal() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    manager.set_supervisor_id(Some("srv-own".to_string()));
+    let outcome = SupervisedTaskOutcome {
+        state: SupervisedTaskState::Failed,
+        exit_code: Some(2),
+        duration_ms: Some(10),
+        tail: Some("boom".to_string()),
+    };
+    assert!(matches!(
+        manager.finalize_supervised_task("nope", &outcome).await,
+        SupervisedFinalize::Missing
+    ));
+
+    let task_id = "finalize-supervised";
+    write_status_fixture(
+        &manager,
+        &supervised_fixture(task_id, dead_pid(), "srv-own"),
+    )
+    .await;
+    match manager.finalize_supervised_task(task_id, &outcome).await {
+        SupervisedFinalize::Finalized(status) => {
+            assert_eq!(status.status, BackgroundTaskStatus::Failed);
+            assert_eq!(status.exit_code, Some(2));
+        }
+        other => panic!("expected Finalized, got {other:?}"),
+    }
+    assert!(matches!(
+        manager.finalize_supervised_task(task_id, &outcome).await,
+        SupervisedFinalize::AlreadyTerminal(_)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn finalize_supervised_cancel_does_not_wake() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let mut rx = Bus::global().subscribe();
+    let task_id = "finalize-supervised-cancel";
+    let mut fixture = supervised_fixture(task_id, dead_pid(), "srv-own");
+    fixture.notify = true;
+    fixture.wake = true;
+    write_status_fixture(&manager, &fixture).await;
+    let outcome = SupervisedTaskOutcome {
+        state: SupervisedTaskState::Cancelled,
+        exit_code: None,
+        duration_ms: None,
+        tail: None,
+    };
+    assert!(matches!(
+        manager.finalize_supervised_task(task_id, &outcome).await,
+        SupervisedFinalize::Finalized(_)
+    ));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for BackgroundTaskCompleted"
+        );
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Ok(BusEvent::BackgroundTaskCompleted(ev))) if ev.task_id == task_id => {
+                assert_eq!(ev.status, BackgroundTaskStatus::Failed);
+                assert_eq!(ev.output_preview, "Cancelled by user");
+                assert!(!ev.wake, "a user cancel must not wake the agent");
+                break;
+            }
+            Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+            other => panic!("unexpected bus recv result: {other:?}"),
+        }
+    }
     Ok(())
 }
