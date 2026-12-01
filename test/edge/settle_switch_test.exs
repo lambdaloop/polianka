@@ -4,8 +4,21 @@ defmodule Polianka.Edge.SettleSwitchTest do
   use ExUnit.Case, async: true
 
   alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Harness.H
   alias Polianka.Jcode.Effort
+
+  defmodule Connecting do
+    def call(_sid, _body, _ms), do: {:error, {:not_connected, :connecting}}
+  end
+
+  defmodule Connected do
+    def call(_sid, _body, _ms), do: {:ok, %{"routes" => []}}
+  end
+
+  defmodule Busy do
+    def call(_sid, _body, _ms), do: {:error, :timeout}
+  end
 
   test "a timeout is queued, a reply is applied, any other error is a refusal" do
     assert Models.switch_outcome({:error, :timeout}) == :queued
@@ -32,6 +45,12 @@ defmodule Polianka.Edge.SettleSwitchTest do
     assert Models.readback_attrs(%{"reasoning_effort" => nil}) == %{}
     assert Models.readback_attrs(%{}) == %{}
     assert Models.readback_attrs(%{"reasoning_effort" => "high"}) == %{"thinking" => "high"}
+  end
+
+  test "a session that is still connecting is detected, a connected or busy one is not" do
+    assert Rpc.connecting?(Connecting, "s1")
+    refute Rpc.connecting?(Connected, "s1")
+    refute Rpc.connecting?(Busy, "s1")
   end
 
   test "jcode's none is off everywhere the hub shows a level" do

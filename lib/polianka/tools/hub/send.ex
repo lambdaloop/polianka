@@ -270,7 +270,7 @@ defmodule Polianka.Tools.Hub.Send do
         |> Enum.join(", ")
 
       case command(host, "switch:" <> ctx.key, cmd) do
-        {:ok, _} -> "Switch to #{what} sent: jcode applies it when idle, or at the end of its running turn."
+        {:ok, _} -> "Switch to #{what} sent to jcode: the row shows whether it applied, queued or refused it."
         other -> "Switch to #{what} NOT delivered: #{inspect(other)}."
       end
     else

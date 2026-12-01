@@ -440,6 +440,41 @@ defmodule Polianka.Edge.Runtime.Models do
     end
   end
 
+  # what jcode runs once a switch sent while it was connecting is answered: the row shows that
+  @doc false
+  def read_back(m, sid),
+    do: readback_attrs(runtime_info(m, %{"id" => sid}, System.monotonic_time(:millisecond) + @learn_wait_ms) || %{})
+
+  @doc false
+  def settle_queued(st, s, kind) do
+    Runtime.publish(st, s, "session.status", %{
+      "status_detail" => "#{what_of(kind)} queued: applies once the session connects"
+    })
+  end
+
+  # the reply of a switch sent while jcode was connecting: refused (or not connected in time) is said on the row;
+  # what jcode reports is written to the row either way
+  @doc false
+  def settle_done(st, s, kind, res, attrs) do
+    what = what_of(kind)
+    keep = if kind == "set_model", do: ["model", "thinking"], else: ["thinking"]
+
+    unless res["accepted"] == true and res["connecting"] != true,
+      do: setting_note(st, s, what, res["error"] || "jcode did not connect in time")
+
+    case Map.take(attrs || %{}, keep) do
+      %{} = a when map_size(a) > 0 ->
+        Runtime.update(st, s["id"], a)
+        Runtime.publish(st, s, "session.status", a)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp what_of("set_model"), do: "model"
+  defp what_of(_), do: "thinking"
+
   # A model / thinking choice is recorded on the session (its next start runs it) and shown on its row at once:
   # a session that is not running (stopped, idle after a restart, not started yet) answers "applies next_start"
   # instead of refusing; a live one also gets the switch now.
