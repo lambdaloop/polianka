@@ -206,7 +206,10 @@ defmodule Polianka.Session.Server.Msg do
   defp log_skipped(d, owned, unsettled, old) do
     if old != [] do
       ids = Enum.map(old, & &1["cmd_id"])
-      Logger.warning("session #{d.id}: #{length(old)} inputs the daemon accepted long ago marked expired, not sent again: #{inspect(ids)}")
+
+      Logger.warning(
+        "session #{d.id}: #{length(old)} inputs the daemon accepted long ago marked expired, not sent again: #{inspect(ids)}"
+      )
     end
 
     if owned != [] do
