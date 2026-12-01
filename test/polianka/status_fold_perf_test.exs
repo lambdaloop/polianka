@@ -38,33 +38,35 @@ defmodule Polianka.StatusFoldPerfTest do
   defp big_stream do
     a = Parity.topic_a()
     base = Parity.events(:small) |> Parity.only(a) |> Enum.map(&elem(&1, 1))
+    renumber(base ++ spawns() ++ asks() ++ marks(), a)
+  end
 
-    spawns =
-      for i <- 1..@n do
-        parent = if i <= 10, do: "s_par_root", else: sid(div(i, 10))
-        st = Enum.at(["idle", "running", "working", "complete"], rem(i, 4))
+  defp spawns do
+    for i <- 1..@n do
+      parent = if i <= 10, do: "s_par_root", else: sid(div(i, 10))
+      st = Enum.at(["idle", "running", "working", "complete"], rem(i, 4))
 
-        ev(1000 + i, sid(i), "session.spawned", %{
-          "session" => %{"id" => sid(i), "name" => "n#{i}", "parent" => parent, "status" => st, "cost_usd" => i / 100}
-        })
-      end
+      ev(1000 + i, sid(i), "session.spawned", %{
+        "session" => %{"id" => sid(i), "name" => "n#{i}", "parent" => parent, "status" => st, "cost_usd" => i / 100}
+      })
+    end
+  end
 
-    asks =
-      for i <- 1..@n, rem(i, 37) == 0 do
-        ev(10_000 + i, sid(i), "ask.created", %{
-          "id" => "a_fp#{i}",
-          "node" => sid(i),
-          "takeaway" => "ask #{i}",
-          "body" => "?",
-          "options" => ["A", "B"],
-          "status" => "open"
-        })
-      end
+  defp asks do
+    for i <- 1..@n, rem(i, 37) == 0 do
+      payload = %{"id" => "a_fp#{i}", "node" => sid(i), "takeaway" => "ask #{i}", "body" => "?", "status" => "open"}
+      ev(10_000 + i, sid(i), "ask.created", Map.put(payload, "options", ["A", "B"]))
+    end
+  end
 
+  defp marks do
     deletes = for i <- 1..@n, rem(i, 211) == 0, do: ev(20_000 + i, sid(i), "session.deleted", %{"node" => sid(i)})
     archives = for i <- 1..@n, rem(i, 307) == 0, do: ev(30_000 + i, sid(i), "session.archived", %{"node" => sid(i)})
+    deletes ++ archives
+  end
 
-    (base ++ spawns ++ asks ++ deletes ++ archives)
+  defp renumber(events, a) do
+    events
     |> Enum.with_index(1)
     |> Enum.map(fn {e, i} -> e |> Map.put("topic", a) |> Map.put("seq", i) |> Map.put("rowid", i) end)
   end
