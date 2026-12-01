@@ -1545,6 +1545,9 @@ async fn spawn_supervised_server(
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    // Don't leave a supervisor (and its server) running that nobody owns.
+    let _ = child.kill();
+    let _ = child.wait();
     anyhow::bail!(
         "Timed out waiting for supervised server at {} after {}s",
         socket_path.display(),
