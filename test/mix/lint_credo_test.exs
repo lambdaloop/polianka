@@ -7,7 +7,7 @@ defmodule Mix.Tasks.Lint.CredoTest do
   @moduletag :tmp_dir
 
   defp git!(dir, args) do
-    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [])
     String.trim(out)
   end
 
