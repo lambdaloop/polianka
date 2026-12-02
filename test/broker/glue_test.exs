@@ -1,6 +1,7 @@
 defmodule Polianka.Broker.GlueTest do
   use ExUnit.Case, async: true
   alias Polianka.Broker
+  alias Polianka.ApprovalMode
   alias Polianka.Broker.Glue
 
   @moduletag :tmp_dir
@@ -31,7 +32,7 @@ defmodule Polianka.Broker.GlueTest do
 
     tctx = %{
       session_id: "s1",
-      topic: "t1",
+      topic: "t_glue_lili",
       outbox: fn _ -> :ok end,
       broker: name,
       emit: fn type, sid, payload, take -> send(me, {:card, type, sid, payload, take}) end
@@ -45,13 +46,15 @@ defmodule Polianka.Broker.GlueTest do
       Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
 
   test "request → card → answer once → runs once (idempotent on ask id)", ctx do
+    # a topic whose mode keeps out-of-bounds jobs on Lili's card, so her answer path is exercised
+    ApprovalMode.record("t_glue_lili", "human_all")
     {b, t} = start(ctx)
 
     assert {:ok, %{"text" => "Waiting for Lili's approval" <> _, "details" => %{"id" => id, "state" => "asked"}}} =
              Polianka.Tools.call(t, "hub_run_approved", args(ctx))
 
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000
-    assert card["id"] == id and card["irreversible_class"] == "jobs" and card["topic"] == "t1"
+    assert card["id"] == id and card["irreversible_class"] == "jobs" and card["topic"] == "t_glue_lili"
     assert Enum.map(card["options"], & &1["id"]) == ["topic", "once", "deny"]
     refute_received {:exec, _}
 
