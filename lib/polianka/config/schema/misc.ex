@@ -33,7 +33,7 @@ defmodule Polianka.Config.Schema.Misc do
      "host link: run the host socket jcode supervisors connect to (needs an edge restart to change)"},
     {:host_node, :bool, false, :misc, [:deploy],
      "on-demand host node (bin/polianka-host): stops the node once no jcode is linked and no session is live"},
-    {:host_idle_ms, :int, 60_000, :misc, [:deploy],
+    {:host_idle_ms, :int, 60_000, :misc, [:global, :user],
      "host node: ms with no linked jcode and no live session before the node stops (after a 120 s boot grace)"},
     {:host_sock, :any, nil, :misc, [:global, :user],
      "path of the host link socket (default $XDG_RUNTIME_DIR/polianka-host.sock)"},
