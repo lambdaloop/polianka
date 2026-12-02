@@ -35,6 +35,17 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
   ]
 
+  # a broad write (/, *, ~) is past the manager's bounds: it may only decline the request
+  @broad_refusal "a broad write (/, *, ~)"
+
+  @refused_options [
+    %{
+      "id" => "deny",
+      "label" => "Deny",
+      "description" => "outside your bounds: the session is told no and continues without it"
+    }
+  ]
+
   @roots_options [
     %{
       "id" => "approve",
@@ -133,10 +144,12 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp request_card(a, ctx, me, {name, cur, _cwd}, {missing, full, open}, why) do
     case auto_access(ctx, me, name, cur, missing, open, why) do
       nil ->
-        # the topic's manager answers it (no card to her) unless the merged request is a broad write
+        # the topic's manager answers every access request (no card to her); a broad write (/, *, ~) is
+        # outside its bounds, so it may only decline that one, with the refusal on the card
         merged = if open, do: merge_add(open["access"]["add"] || %{}, full), else: full
-        route = if manager_answers?(ctx, merged), do: "manager"
-        {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route)
+        route = if manager_routes?(ctx), do: "manager"
+        refusal = if route && not manager_answers?(ctx, merged), do: @broad_refusal
+        {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route, refusal)
         {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
 
       res ->
@@ -396,7 +409,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   def request_options, do: @request_options
 
-  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil) do
+  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil, refusal \\ nil) do
     # a still-open request merges into the new one (TS merged_into_new_request)
     {base_add, cancel} =
       if open,
@@ -414,7 +427,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       add: base_add,
       next: merge_access(cur, base_add),
       lines: add_lines(cur, base_add),
-      meanwhile: if(is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile))
+      meanwhile: if(is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile)),
+      refusal: refusal
     }
 
     ask = request_ask(r, request_access(r, me, route))
@@ -462,6 +476,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "meanwhile" => r.meanwhile
     }
 
+    access = if r.refusal, do: Map.put(access, "refusal", r.refusal), else: access
     if route, do: Map.put(access, "route", route), else: access
   end
 
@@ -475,8 +490,9 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "kind" => "question",
       "takeaway" => "#{r.name} asks for more access: #{Enum.join(r.lines, ", ")}",
       "body" =>
-        "**#{r.name}** asks for: #{Enum.join(r.lines, " · ")}\n\nWhy: #{r.why}\n\nNow: #{Polianka.Root.Access.access_line(r.cur)}",
-      "options" => @request_options,
+        "**#{r.name}** asks for: #{Enum.join(r.lines, " · ")}\n\nWhy: #{r.why}\n\nNow: #{Polianka.Root.Access.access_line(r.cur)}" <>
+          refusal_line(r.refusal),
+      "options" => if(r.refusal, do: @refused_options, else: @request_options),
       "blocking" => r.meanwhile == nil,
       "meanwhile" => r.meanwhile || "nothing else: waiting for this",
       "allow_free_text" => false,
@@ -503,7 +519,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp request_text(id, route, meanwhile) do
     who =
       if route,
-        do: "is with your manager (Lili sees no card unless it is a broad write)",
+        do: "is with your manager (Lili sees no card)",
         else: "is with Lili (only she decides)"
 
     if meanwhile,
@@ -613,13 +629,17 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     |> Enum.reduce(%{}, &merge_add(&2, &1))
   end
 
-  # a session's access request goes to the topic's manager when its approval mode lets the manager decide
-  # access and it asks for no broad write (/, *, ~): a broad write or a topic-wide grant stays Lili's
+  # the manager may allow an access request that asks for no broad write (/, *, ~); it declines the rest
   @doc false
-  def manager_answers?(ctx, full) do
-    not broad_write?(full) and
-      Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), "access")
-  end
+  def manager_answers?(ctx, full), do: not broad_write?(full) and manager_routes?(ctx)
+
+  # the topic's approval mode lets the manager decide access: every session access request goes to it
+  @doc false
+  def manager_routes?(ctx),
+    do: Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), "access")
+
+  defp refusal_line(nil), do: ""
+  defp refusal_line(text), do: "\n\nOutside your bounds: #{text}. Decline it."
 
   defp current_access(me) do
     base = Polianka.Root.Access.template_for(Polianka.Settings.of_row(me), me["role"])

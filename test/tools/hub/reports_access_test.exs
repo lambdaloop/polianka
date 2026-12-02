@@ -302,7 +302,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
         )
 
       assert r["ok"], inspect(r)
-      assert r["text"] =~ "is with your manager (Lili sees no card unless it is a broad write). End your turn now"
+      assert r["text"] =~ "is with your manager (Lili sees no card). End your turn now"
       ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
       assert ask["status"] == "open"
       assert ask["irreversible_class"] == "access"
@@ -756,7 +756,9 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert inspect(refused) =~ "Lili"
   end
 
-  test "a session's access request goes to the manager with no topic grant; a broad write stays Lili's", %{h: h} do
+  test "a session's access request goes to the manager with no topic grant; a broad write goes to it to decline", %{
+    h: h
+  } do
     kid = spawn_kid(h, 31, %{"name" => "kid"})
     r = call(h, 32, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
     assert r["ok"], inspect(r)
@@ -769,9 +771,11 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     broad = call(h, 33, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
     assert broad["ok"], inspect(broad)
     id2 = broad["details"]["ask"]
-    refute Db.get(proj(h), "asks", id2)["access"]["route"]
-    assert broad["text"] =~ "is with Lili"
-    refute inbox_floor(h, id2) == "fyi"
+    # a broad write is past the manager's bounds: routed to it with the refusal, still no card to Lili
+    assert get_in(Db.get(proj(h), "asks", id2), ["access", "route"]) == "manager"
+    assert get_in(Db.get(proj(h), "asks", id2), ["access", "refusal"]) =~ "broad write"
+    assert broad["text"] =~ "is with your manager"
+    assert inbox_floor(h, id2) == "fyi"
   end
 
   test "the manager allows a routed session request with hub_approve; a broad write is refused; no topic grant appears",
@@ -787,11 +791,16 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert ok["ok"], inspect(ok)
     assert length(Db.where(proj(h), "grants", fn _ -> true end)) == grants
 
+    # a broad write goes to the manager too, with its refusal: the manager may only decline it, no card to Lili
     broad = call(h, 44, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
     id2 = broad["details"]["ask"]
+    row = Db.get(proj(h), "asks", id2)
+    assert get_in(row, ["access", "route"]) == "manager"
+    assert get_in(row, ["access", "refusal"]) =~ "broad write"
     refused = call(h, 45, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
     refute refused["ok"]
-    assert inspect(refused) =~ "Lili"
+    assert inspect(refused) =~ "outside your bounds"
+    assert call(h, 46, "hub_approve", %{"ask" => id2, "option" => "deny"}, @root)["ok"]
   end
 
   defp inbox_floor(h, ask_id) do

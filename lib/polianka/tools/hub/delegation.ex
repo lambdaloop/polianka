@@ -370,8 +370,12 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
   defp under(%{"id" => "spec review"}), do: "as the topic manager's call"
   defp under(%{"id" => "topic grant"}), do: "under the topic's approval mode"
+  defp under(%{"id" => "outside bounds"}), do: "outside your bounds"
   defp under(d) when is_map(d), do: "under delegation #{wake_text(d["id"]) || "?"}"
   defp under(_), do: "under a delegation"
+
+  # the refusal reason a card carries when it is past the manager's bounds (access or broker card)
+  defp refusal_of(ask), do: ask["refusal"] || get_in(ask, ["access", "refusal"])
 
   # card fields may hold maps (a structured takeaway or name): never crash String.Chars on them
   @doc false
@@ -397,8 +401,12 @@ defmodule Polianka.Tools.Hub.Delegation do
       opt = if to_string(ask["irreversible_class"]) == "jobs", do: "once", else: "allow"
 
       case check_topic(ask, opt, ctx) do
-        {:ok, _} -> {%{"id" => "topic grant"}, opt}
-        _ -> wake_option_routine(ask, ctx)
+        {:ok, _} ->
+          {%{"id" => "topic grant"}, opt}
+
+        _ ->
+          # out of the manager's bounds: the manager is woken to decline it, never to allow it
+          if refusal_of(ask), do: {%{"id" => "outside bounds"}, "deny"}, else: wake_option_routine(ask, ctx)
       end
     else
       wake_option_routine(ask, ctx)
@@ -634,8 +642,11 @@ defmodule Polianka.Tools.Hub.Delegation do
       AccessRequests.manager_answers?(ctx, acc["add"] || %{}) ->
         chk("request", "the topic's approval mode lets the manager decide access", "access", sid)
 
+      AccessRequests.manager_routes?(ctx) ->
+        {:error, "a broad write (/, *, ~) is outside your bounds: decline it, it is not granted"}
+
       true ->
-        {:error, "a broad write (/, *, ~) is Lili's to approve: leave it on her list"}
+        {:error, "the topic's approval mode leaves this access request to Lili: leave it on her list"}
     end
   end
 

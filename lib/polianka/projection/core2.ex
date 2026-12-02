@@ -63,9 +63,10 @@ defmodule Polianka.Projection.Core2 do
     if sig != %{}, do: Map.put(row, "signals", sig), else: row
   end
 
-  # the command a broker card asks to run: the manager's bounds check reads it from this row
+  # the command a broker card asks to run: the manager's bounds check reads it from this row; a card past
+  # the manager's bounds keeps its refusal reason here, so the manager's wake offers only decline
   defp run_fields(a) do
-    a |> Map.take(["argv", "cwd", "paths"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+    a |> Map.take(["argv", "cwd", "paths", "refusal"]) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
   end
 
   # a broker card the topic's approval mode routes to the manager carries its route at the top level;
