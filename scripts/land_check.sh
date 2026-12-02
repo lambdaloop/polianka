@@ -5,7 +5,8 @@
 # Compiles once, then runs lint and the tests at the same time, so the check takes the longer of the two, not
 # their sum. Lint always runs in full. Tests: scripts/affected_tests.py picks the test files that depend on the
 # changed modules (diff main...HEAD). A change it cannot trace (config, mix.exs, scripts, deleted or module-less
-# files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite.
+# files, a large diff) runs the full suite. POLIANKA_FULL_SUITE=1 forces the full suite. POLIANKA_FAST_GATE=1 (the gate
+# of a merge into main) never runs the full suite on the selector's say-so: its tests stage is skipped and says why.
 # A failing lint stops the tests at once. Output order: the lint output and its "== lint: N s" line come after
 # the tests, because lint runs in the background and its log is printed when it has finished.
 # A diff that touches jcode/ also runs cargo check on the jcode workspace and both protocol test suites, beside lint
@@ -186,6 +187,8 @@ else
   why=$(cat tmp/affected-reason.txt 2>/dev/null || true)
   [ -n "$why" ] || why="full suite: the selector failed"
 fi
+# the fast gate skips the full suite unless POLIANKA_FULL_SUITE=1 asks for it
+if [ "${POLIANKA_FAST_GATE:-0}" = 1 ] && [ "$mode" = full ] && [ "${POLIANKA_FULL_SUITE:-0}" != 1 ]; then mode=skip; fi
 echo "$why"
 # the selector's own time (it ran during compile), then how long the check waited for it
 echo "== select tests: $(cat tmp/select.secs 2>/dev/null || echo 0) s, waited $(( $(date +%s) - s )) s, mode $mode"
@@ -200,7 +203,9 @@ fi
 # The test stage runs in its own process group (setsid), so a lint failure can stop all of it.
 trc=0
 tests_start=$(date +%s)
-if [ "$mode" = full ] || [ -s tmp/affected-tests.txt ]; then
+if [ "$mode" = skip ]; then
+  echo "== tests: skipped by the fast gate (a merge runs no full suite)"
+elif [ "$mode" = full ] || [ -s tmp/affected-tests.txt ]; then
   echo "== tests"
   if [ "$mode" = full ]; then
     setsid env TEST_SKIP_COMPILE=1 scripts/test_partitioned.sh "$beams" --exclude known_failure &

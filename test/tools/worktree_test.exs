@@ -283,6 +283,53 @@ defmodule Polianka.Tools.WorktreeTest do
     assert File.read!(Path.join([root, "dev", "topics", "t1", "merges.jsonl"])) =~ "squash"
   end
 
+  test "a merge into main runs the land check on the merged result and refuses a lint failure", %{
+    repo: repo,
+    root: root
+  } do
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000)
+    File.mkdir_p!(Path.join(repo, "scripts"))
+    gate = Path.join(repo, "scripts/land_check.sh")
+
+    File.write!(
+      gate,
+      "#!/bin/sh\nif grep -rq LINT_ERROR lib 2>/dev/null; then echo 'lint: LINT_ERROR in lib'; exit 1; fi\necho 'lint ok'\n"
+    )
+
+    File.chmod!(gate, 0o755)
+    git!(repo, ~w(add scripts/land_check.sh))
+    git!(repo, ~w(commit -q -m gate))
+    before = git!(repo, ~w(rev-parse main))
+
+    git!(repo, ~w(checkout -q -b bad))
+    File.mkdir_p!(Path.join(repo, "lib"))
+    File.write!(Path.join(repo, "lib/bad.ex"), "LINT_ERROR\n")
+    git!(repo, ~w(add lib/bad.ex))
+    git!(repo, ~w(commit -q -m bad))
+    git!(repo, ~w(checkout -q main))
+
+    assert {:error, e} =
+             Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "bad", "into" => "main", "tests" => "ran it"})
+
+    assert e =~ "lint: LINT_ERROR in lib"
+    assert e =~ "main was not changed"
+    assert git!(repo, ~w(rev-parse main)) == before
+
+    git!(repo, ~w(checkout -q -b good main))
+    File.mkdir_p!(Path.join(repo, "lib"))
+    File.write!(Path.join(repo, "lib/good.ex"), "ok\n")
+    git!(repo, ~w(add lib/good.ex))
+    git!(repo, ~w(commit -q -m good))
+    git!(repo, ~w(checkout -q main))
+
+    assert {:ok, %{"text" => t}} =
+             Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "good", "into" => "main", "tests" => "ran it"})
+
+    assert t =~ "Merged good into main"
+    assert t =~ "the land check (lint and the affected tests) passed"
+    assert git!(repo, ~w(rev-parse main)) != before
+  end
+
   test "build outputs of a tree go to node-local disk and survive its removal", %{ctx: ctx, repo: repo, root: root} do
     System.put_env("PE_BUILD_LOCAL", Path.join(root, "nvme/elixir"))
     on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)

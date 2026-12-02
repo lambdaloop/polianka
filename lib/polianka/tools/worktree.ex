@@ -130,7 +130,7 @@ defmodule Polianka.Tools.Worktree do
 
     next = if r.main, do: " It is on #{r.into}: deploy it with hub_action deploy #{Util.short(r.sha)}.", else: ""
 
-    "Merged #{r.from} into #{r.into} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{where}.#{next}"
+    "Merged #{r.from} into #{r.into} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{if r.gated, do: "; the land check (lint and the affected tests) passed on the result", else: ""}#{where}.#{next}"
   end
 
   defp hub_worktree(ctx, args) do
