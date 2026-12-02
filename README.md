@@ -5,6 +5,15 @@ jcode sessions it starts. The hub stores every change as an event and serves a w
 needs you. The hub is one Elixir/OTP node. This repo also holds `jcode/`, a snapshot of the jcode Rust
 agent and its supervisor (see [jcode/README.md](jcode/README.md)).
 
+## What it looks like
+
+A session page in the web UI, at desktop width and on a 390 px phone screen. The desktop image shows the
+session pane only.
+
+![Session page at desktop width](docs/readme/session-main-pane.png)
+
+![Session page on a 390 px phone](docs/readme/session-phone.png)
+
 ## What you see
 
 - **Topics.** One topic per piece of work, opened from a folder with `pjcode`. `pjcode` attaches the jcode TUI
