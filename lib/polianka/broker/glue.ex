@@ -17,6 +17,7 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.ApprovalMode
   alias Polianka.Broker.Grants
   alias Polianka.Broker.ManagerBounds
+  alias Polianka.Boundary.Ledger
 
   @classes ~w(publish data_delete jobs upload)
 
@@ -325,10 +326,12 @@ defmodule Polianka.Broker.Glue do
           ])
 
         {:error, why} ->
+          reason = reason_text(why)
+
           spec
           |> to_manager_card(req)
-          |> Map.merge(%{"refusal" => why, "takeaway" => outside_takeaway(spec["takeaway"], why)})
-          |> Map.put("options", [%{"id" => "deny", "label" => "Deny (outside your bounds: #{why})"}])
+          |> Map.merge(%{"refusal" => reason, "takeaway" => outside_takeaway(spec["takeaway"], reason)})
+          |> Map.put("options", [%{"id" => "deny", "label" => "Deny (outside your bounds: #{reason})"}])
       end
     else
       spec
@@ -344,10 +347,20 @@ defmodule Polianka.Broker.Glue do
     })
   end
 
-  defp outside_takeaway(takeaway, why) when is_binary(takeaway) and takeaway != "",
-    do: "#{takeaway} Outside your bounds (#{why}): decline it."
+  # the card's takeaway with the refusal reason after it; both are ledger values, parsed at the boundary
+  defp outside_takeaway(takeaway, reason) do
+    case Ledger.parse_takeaway(takeaway) do
+      {:ok, text} when text != "" -> "#{text} Outside your bounds (#{reason}): decline it."
+      _ -> "Outside your bounds (#{reason}): decline it."
+    end
+  end
 
-  defp outside_takeaway(_takeaway, why), do: "Outside your bounds (#{why}): decline it."
+  defp reason_text(why) do
+    case Ledger.parse_why(why) do
+      {:ok, text} -> text
+      {:error, _} -> "outside your bounds"
+    end
+  end
 
   # :ok when the request is inside the bounds the manager may approve, else {:error, reason}
   defp bounds_check(req, cls, topic, path) do

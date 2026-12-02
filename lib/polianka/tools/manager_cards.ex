@@ -7,6 +7,7 @@ defmodule Polianka.Tools.ManagerCards do
   """
 
   alias Polianka.ApprovalMode
+  alias Polianka.Boundary.Ledger
 
   @decline_ids ~w(reject deny cancel)
 
@@ -33,12 +34,18 @@ defmodule Polianka.Tools.ManagerCards do
 
   @doc "Sends a card to the manager with its refusal reason and only its decline option."
   def decline_only(ask, why) do
+    reason =
+      case Ledger.parse_why(why) do
+        {:ok, text} -> text
+        {:error, _} -> "outside the manager's bounds"
+      end
+
     options = Enum.filter(ask["options"] || [], &(&1["id"] in @decline_ids))
 
     ask
     |> Map.put("route", "manager")
-    |> Map.put("refusal", why)
+    |> Map.put("refusal", reason)
     |> Map.put("options", options)
-    |> Map.update("body", why, &(&1 <> "\n\nOutside your bounds: #{why}. Decline it."))
+    |> Map.update("body", reason, &(&1 <> "\n\nOutside your bounds: #{reason}. Decline it."))
   end
 end
