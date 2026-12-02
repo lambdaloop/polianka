@@ -26,6 +26,9 @@ defmodule Polianka.Broker.Floor do
   @doc "The built-in floor entries."
   def default, do: @default
 
+  @doc "The floor entries in force (config `:access_floor`, else the built-in list), as written."
+  def names(opts \\ []), do: opts[:floor] || Polianka.Config.get(:access_floor) || @default
+
   @doc """
   `:ok`, or `{:floor, why}` when the request names a floor path. `opts`: `:home` (the user's home)
   and `:floor` (entries) override the config, for tests.

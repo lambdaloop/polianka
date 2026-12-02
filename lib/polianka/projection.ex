@@ -12,6 +12,7 @@ defmodule Polianka.Projection do
 
   alias Polianka.Projection.{
     Db,
+    BrokerAudit,
     Core,
     Core2,
     Ledger,
@@ -70,7 +71,8 @@ defmodule Polianka.Projection do
     "ask.created" => [{Core2, :ask_created}],
     "ask.answered" => [{Core2, :ask_answered}, {Proposals, :ask_answered}],
     "ask.cancelled" => [{Core2, :ask_cancelled}],
-    "approval.delegated" => [{Core2, :ask_delegated}],
+    "approval.delegated" => [{Core2, :ask_delegated}, {BrokerAudit, :delegated}],
+    "broker.ran" => [{BrokerAudit, :broker_ran}],
     "ui.dialog_opened" => [{Core2, :dialog_opened}],
     "ui.dialog_closed" => [{Core2, :dialog_closed}],
     "guard.decision" => [{Core2, :guard_decision}],

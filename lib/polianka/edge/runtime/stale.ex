@@ -138,6 +138,7 @@ defmodule Polianka.Edge.Runtime.Stale do
     if Enum.all?(peers, &(&1 in mine)), do: H.note_lost(dir, "its manager closed")
 
     Enum.each(mine, &stop_closed(st, m, &1))
+    Enum.each(mine, &Polianka.Broker.JobKill.session_closed(&1, broker: st.o[:broker], runner: st.o[:job_kill]))
 
     cond do
       stale_only_mgr? ->

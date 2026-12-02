@@ -61,12 +61,16 @@ defmodule Polianka.Broker do
 
   require Logger
   alias Polianka.Actions.Runner
+  alias Polianka.Broker.Audit
   alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
   alias Polianka.Broker.Creds
   alias Polianka.Broker.DeleteAudit
   alias Polianka.Broker.GrantArgs
+  alias Polianka.Broker.JobKill
+  alias Polianka.Broker.Preview
   alias Polianka.Broker.RemoteCommand
+  alias Polianka.Broker.Safeguard
 
   @timeout_ms 600_000
   @request_ms 60_000
@@ -94,10 +98,20 @@ defmodule Polianka.Broker do
     do: GenServer.call(server, {:approve, id, approver, option}, 5_000)
 
   @doc "Deny an ask; it never runs."
-  def deny(server \\ __MODULE__, id), do: GenServer.call(server, {:deny, id}, 5_000)
+  def deny(server \\ __MODULE__, id, approver \\ nil), do: GenServer.call(server, {:deny, id, approver}, 5_000)
 
   @doc "The persisted record of an id (or nil)."
   def get(server \\ __MODULE__, id), do: GenServer.call(server, {:get, id}, 5_000)
+
+  @doc """
+  Requests of a `{:session, id}` or `{:topic, id}` that submitted cluster jobs: their records carry
+  job_ids, and jobs_ended once the jobs are over.
+  """
+  def jobs(server \\ __MODULE__, {kind, id}) when kind in [:session, :topic],
+    do: GenServer.call(server, {:jobs, kind, id}, 5_000)
+
+  @doc "Record that the jobs of request `id` are over (finished or killed)."
+  def jobs_ended(server \\ __MODULE__, id), do: GenServer.call(server, {:jobs_ended, id}, 5_000)
 
   # ------------------------------------------------------------------ pure helpers
 
@@ -130,7 +144,7 @@ defmodule Polianka.Broker do
            do: ["paths: (none)"],
            else: ["paths (writable):" | Enum.map(r["paths"], &"  - #{&1}")]
          ) ++
-         if(r["reason"] != "", do: ["", "Why: #{r["reason"]}"], else: []))
+         if(r["reason"] != "", do: ["", "Why: #{r["reason"]}"], else: []) ++ Preview.lines(r))
       |> Enum.join("\n")
 
     %{
@@ -413,8 +427,21 @@ defmodule Polianka.Broker do
 
   def handle_call({:approve, id, approver}, from, st), do: on_approve(st, id, approver, "once", from)
   def handle_call({:approve, id, approver, option}, from, st), do: on_approve(st, id, approver, option, from)
-  def handle_call({:deny, id}, _from, st), do: on_deny(st, id)
+  def handle_call({:deny, id, approver}, _from, st), do: on_deny(st, id, approver)
   def handle_call({:get, id}, _from, st), do: {:reply, st.recs[id], st}
+
+  def handle_call({:jobs, kind, id}, _from, st) do
+    key = if kind == :session, do: "session", else: "topic"
+    open = for {_, %{"job_ids" => [_ | _]} = rec} <- st.recs, rec[key] == id, do: rec
+    {:reply, open, st}
+  end
+
+  def handle_call({:jobs_ended, id}, _from, st) do
+    case st.recs[id] do
+      nil -> {:reply, :ok, st}
+      rec -> {:reply, :ok, put(st, Map.put(rec, "jobs_ended", true))}
+    end
+  end
 
   defp on_checked(st, session, checked) do
     case checked do
@@ -459,13 +486,14 @@ defmodule Polianka.Broker do
     end
   end
 
-  defp on_deny(%{approving: approving} = st, id) when is_map_key(approving, id),
+  defp on_deny(%{approving: approving} = st, id, _approver) when is_map_key(approving, id),
     do: {:reply, {:error, :approving}, st}
 
-  defp on_deny(st, id) do
+  defp on_deny(st, id, approver) do
     case st.recs[id] do
       %{"state" => "asked"} = rec ->
         st.emit.("broker.denied", %{id: id, session: rec["session"], topic: rec["topic"]})
+        emit_delegated(st, Map.put(rec, "approver", approver || "unknown"), "denied")
 
         rec =
           Map.merge(rec, %{
@@ -504,12 +532,22 @@ defmodule Polianka.Broker do
   defp new_request(st, id, session, r, rec) do
     st.emit.("broker.requested", %{id: id, session: session, topic: r["topic"], class: r["class"], argv: r["argv"]})
 
-    if granted?(grants(st, session, r["topic"]), r) do
-      {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "grant"))}
-    else
-      spec = card(id, session, r)
-      {:reply, {:ask, spec}, put(st, Map.merge(rec, %{"state" => "asked", "ask" => spec}))}
+    cond do
+      granted?(grants(st, session, r["topic"]), r) ->
+        {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "grant"))}
+
+      # regenerable places are deleted at once, no card (the audit row still records it)
+      r["regenerable"] ->
+        {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "auto: regenerable"))}
+
+      true ->
+        spec = card(id, session, r)
+        {:reply, {:ask, spec}, put(st, Map.merge(rec, %{"state" => "asked", "ask" => spec}))}
     end
+  end
+
+  defp emit_delegated(st, rec, outcome, res \\ %{}) do
+    if payload = Audit.delegated(rec, outcome, res), do: st.emit.("approval.delegated", payload)
   end
 
   # `:grants` is `fn session -> .. end` or `fn session, topic -> .. end` (topic24 grants are per topic)
@@ -625,17 +663,17 @@ defmodule Polianka.Broker do
     t0 = System.monotonic_time(:millisecond)
     {extra, tmp} = Confine.publish_sandbox(rec, home)
     deleted = if rec["class"] == "data_delete", do: DeleteAudit.measure(rec["paths"])
+    safeguard = Safeguard.before(rec)
     Process.put(:broker_out, {0, []})
 
     sink = &keep_chunk/1
 
     r =
-      exec.(Confine.bwrap_argv(rec, extra), %{
-        cwd: rec["cwd"],
-        timeout_ms: timeout,
-        on_output: sink,
-        env: nil
-      })
+      if safeguard["error"] do
+        %{error: "not run, " <> safeguard["error"]}
+      else
+        exec.(Confine.bwrap_argv(rec, extra), %{cwd: rec["cwd"], timeout_ms: timeout, on_output: sink, env: nil})
+      end
 
     if tmp, do: File.rm_rf(tmp)
     {_, acc} = Process.get(:broker_out)
@@ -643,6 +681,7 @@ defmodule Polianka.Broker do
 
     %{exit: r[:code], output_tail: out_note(out, r, timeout), ms: System.monotonic_time(:millisecond) - t0}
     |> then(&if deleted, do: Map.put(&1, :deleted, deleted), else: &1)
+    |> Map.put(:safeguard, safeguard)
   end
 
   defp keep_chunk(chunk) do
@@ -684,12 +723,15 @@ defmodule Polianka.Broker do
           Map.merge(rec, %{
             "state" => "done",
             "finished_at" => now(),
+            "safeguard" => res[:safeguard] || %{},
+            "job_ids" => if(res.exit == 0, do: JobKill.job_ids(res.output_tail), else: []),
             "result" => %{"exit" => res.exit, "output_tail" => res.output_tail, "ms" => res.ms}
           })
 
         st = put(st, rec)
 
         st.emit.("broker.ran", ran_payload(id, rec, res))
+        emit_delegated(st, rec, "ran", res)
 
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))
         {:noreply, st}
@@ -713,6 +755,8 @@ defmodule Polianka.Broker do
       ms: res.ms,
       output_sha256: :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
     }
+
+    base = Map.merge(base, Audit.ran_extra(rec, res))
 
     case res[:deleted] do
       nil ->

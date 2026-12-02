@@ -105,6 +105,8 @@ Read values with `Polianka.Config.get/2`.
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `actions_call_timeout` | int | `2500` | global, user | call timeout of the actions server (tests raise it under full-suite load) |
+| `broker_jobs_max_running` | int | `50` | global, user | most cluster jobs a topic may have pending or running at once through the broker (0 = no cap) |
+| `broker_jobs_max_total` | int | `500` | global, user | most cluster jobs a topic may submit through the broker while the broker keeps its records (0 = no cap) |
 | `counters_threshold` | int | `20` | global, user | how many events in the counters window raise the alarm |
 | `dirty_scan_max` | int | `6` | global, user | how many `git ls-files` dirty scans run at once across all trees (the rest wait) |
 | `edge_cmd_timeout_ms` | int | `900000` | global, user | how long an edge command may run before it is killed and answered failed (the node is then free again) |
@@ -243,6 +245,7 @@ Read values with `Polianka.Config.get/2`.
 | `polianka_exec` | any | `nil` | global, user | Landlock wrapper binary for sandboxed sessions (default priv/bin/polianka-exec) |
 | `remote_edges` | bool | `false` | global, user | with local_edge on, still accept /ws/edge connections from remote edges |
 | `sandbox_deny_tcp` | any | `nil` | global, user | TCP ports denied inside the sandbox; [] disables the default hub ports |
+| `test_broker_ctx` | any | `nil` | test | test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
 | `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |
 | `test_disk_writer` | any | `nil` | test | test seam: fault injection for the event store's disk writer |

@@ -3,6 +3,10 @@ defmodule Polianka.Config.Schema.Limits do
   alias Polianka.Config.Schema.Key
 
   @entries [
+    {:broker_jobs_max_running, :int, 50, :limits, [:global, :user],
+     "most cluster jobs a topic may have pending or running at once through the broker (0 = no cap)"},
+    {:broker_jobs_max_total, :int, 500, :limits, [:global, :user],
+     "most cluster jobs a topic may submit through the broker while the broker keeps its records (0 = no cap)"},
     {:queue_sample_min, :int, 10, :limits, [:global, :user],
      "slow.log gets a queue_len line each health tick when a topic, edge, session or writer mailbox is this long"},
     {:actions_call_timeout, :int, 2500, :limits, [:global, :user],

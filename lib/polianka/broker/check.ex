@@ -13,8 +13,9 @@ defmodule Polianka.Broker.Check do
   def check(broker, from, roots, session, req) do
     res =
       try do
-        roots = if is_function(roots, 1), do: roots.(session), else: roots
-        validate(req, Enum.map(roots, &Path.expand/1))
+        roots = Enum.map(if(is_function(roots, 1), do: roots.(session), else: roots), &Path.expand/1)
+
+        with {:ok, r} <- validate(req, roots), do: Polianka.Broker.Enrich.run(r, session, roots, broker: broker)
       rescue
         e -> {:error, "request check failed: " <> Exception.message(e)}
       catch

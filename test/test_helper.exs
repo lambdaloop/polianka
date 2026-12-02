@@ -58,6 +58,12 @@ Application.put_env(:polianka, :actions_call_timeout, 15_000)
   ExUnit.Callbacks.on_exit(fn -> :persistent_term.erase(pk) end)
 end)
 
+# The broker treats /tmp as regenerable (a delete there needs no card) and every test dir lives there, so by default no
+# temp dir counts. A test opts a session in with `:persistent_term.put({:test_broker_ctx, session}, %{scratch: [..]})`.
+Application.put_env(:polianka, :test_broker_ctx, fn session ->
+  Map.put_new(:persistent_term.get({:test_broker_ctx, session}, %{}), :temp_dirs, [])
+end)
+
 # Never run against live data: the data dir must be a fresh temp dir and the endpoint off.
 dd = Application.get_env(:polianka, :data_dir, "")
 

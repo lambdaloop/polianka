@@ -7,6 +7,8 @@ defmodule Polianka.Config.Schema.Misc do
      "user name signed in automatically, skipping the login page (off when nil)"},
     {:test_broker_publish, :any, nil, :misc, [:test], "test seam: function replacing the broker's event publish"},
     {:test_broker_wake, :any, nil, :misc, [:test], "test seam: function replacing the broker's session wake"},
+    {:test_broker_ctx, :any, nil, :misc, [:test],
+     "test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks"},
     {:bwrap, :any, nil, :misc, [:global, :user],
      "path of the bwrap binary the sandbox runs through (default bwrap on PATH)"},
     {:convert_exe, :any, nil, :misc, [:global, :user],

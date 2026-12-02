@@ -258,13 +258,9 @@ defmodule Polianka.Broker.Glue do
 
   defp approved_reply({:error, why}, _ctx, _req), do: {:error, "refused: #{why}"}
 
-  defp approved_reply({:run, id}, _ctx, _req) do
-    {:ok,
-     %{
-       "id" => id,
-       "state" => "running",
-       "text" => "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."
-     }}
+  defp approved_reply({:run, id}, ctx, _req) do
+    text = "#{run_why(ctx, id)}; running (#{id}). You'll get one message with the outcome."
+    {:ok, %{"id" => id, "state" => "running", "text" => text}}
   end
 
   # the request that opened this ask may have timed out on its caller before the card was emitted: an attach to an ask
@@ -291,6 +287,13 @@ defmodule Polianka.Broker.Glue do
        "text" =>
          "Waiting for your manager's approval (#{spec["id"]}). Continue other work; you'll get one message with the outcome."
      }}
+  end
+
+  defp run_why(ctx, id) do
+    case Broker.get(ctx[:broker] || Broker, id) do
+      %{"approver" => "auto: regenerable"} -> "Regenerable data, no approval needed"
+      _ -> "Covered by a standing grant"
+    end
   end
 
   defp reemit_open_card(ctx, id, req) do
@@ -357,7 +360,7 @@ defmodule Polianka.Broker.Glue do
   def answer(server \\ Broker, id, approver, option) do
     case to_string(option) do
       o when o in ["once", "topic", "topic24"] -> Broker.approve(server, id, approver, o)
-      "deny" -> Broker.deny(server, id)
+      "deny" -> Broker.deny(server, id, approver)
       o -> {:error, {:bad_option, o}}
     end
   catch

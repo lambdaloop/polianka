@@ -7,9 +7,12 @@ defmodule Polianka.Broker.DeleteAudit do
 
   @cap 1_000_000
 
-  @doc "`[%{path, size, files}]` for each of `paths` (a missing path is size 0, files 0)."
+  @doc """
+  `[%{path, size, files, mtime}]` for each of `paths` (a missing path is size 0, files 0). `mtime` is the
+  newest modification time (POSIX seconds) of anything in the path, 0 when it is missing.
+  """
   def measure(paths) when is_list(paths) do
-    for p <- paths, is_binary(p), do: Map.put(count(p, %{size: 0, files: 0}), :path, p)
+    for p <- paths, is_binary(p), do: Map.put(count(p, %{size: 0, files: 0, mtime: 0}), :path, p)
   end
 
   def measure(_), do: []
@@ -17,15 +20,15 @@ defmodule Polianka.Broker.DeleteAudit do
   defp count(_path, %{files: files} = acc) when files >= @cap, do: acc
 
   defp count(path, acc) do
-    case File.lstat(path) do
-      {:ok, %{type: :directory}} ->
+    case File.lstat(path, time: :posix) do
+      {:ok, %{type: :directory, mtime: m}} ->
         case File.ls(path) do
-          {:ok, names} -> Enum.reduce(names, acc, &count(Path.join(path, &1), &2))
+          {:ok, names} -> Enum.reduce(names, %{acc | mtime: max(acc.mtime, m)}, &count(Path.join(path, &1), &2))
           _ -> acc
         end
 
-      {:ok, %{size: size}} ->
-        %{acc | size: acc.size + size, files: acc.files + 1}
+      {:ok, %{size: size, mtime: m}} ->
+        %{acc | size: acc.size + size, files: acc.files + 1, mtime: max(acc.mtime, m)}
 
       _ ->
         acc

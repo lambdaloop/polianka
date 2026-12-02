@@ -43,7 +43,7 @@ defmodule Polianka.BrokerTest do
     assert spec["irreversible_class"] == "publish"
     assert spec["takeaway"] == "Run `git push origin 'it'\"'\"'s main'`?"
 
-    assert spec["body"] ==
+    assert spec["body"] =~
              """
              Runs once, outside the session sandbox:
 
@@ -53,8 +53,12 @@ defmodule Polianka.BrokerTest do
              paths (writable):
                - #{w}
 
-             Why: ship fix\
+             Why: ship fix
+
+             Not on the hard floor (checked: ~,\
              """
+
+    assert spec["body"] =~ "Pushes branch it's main to origin"
 
     assert Polianka.Persist.get(:broker_request, Path.join([ctx.tmp_dir, "data", "broker", spec["id"] <> ".json"]))[
              "id"

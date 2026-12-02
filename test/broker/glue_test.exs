@@ -101,6 +101,25 @@ defmodule Polianka.Broker.GlueTest do
     assert_receive {:card, "ask.created", _, %{"topic" => "t2"}, _}, 2000
   end
 
+  test "a regenerable delete runs at once with its own wording and no card", ctx do
+    {b, t} = start(ctx)
+    modules = Path.join(Polianka.TestPaths.real(ctx.tmp_dir), "node_modules")
+    File.mkdir_p!(modules)
+
+    assert {:ok, %{"text" => "Regenerable data" <> _, "details" => %{"id" => id, "state" => "running"}}} =
+             Polianka.Tools.call(t, "hub_run_approved", %{
+               "argv" => ["rm", "-rf", "--", modules],
+               "class" => "data_delete",
+               "paths" => [modules],
+               "cwd" => Path.dirname(modules),
+               "reason" => "clean"
+             })
+
+    assert_receive {:exec, _}, 2000
+    refute_received {:card, _, _, _, _}
+    assert Broker.get(b, id)["approver"] == "auto: regenerable"
+  end
+
   test "deny → nothing runs", ctx do
     {b, t} = start(ctx)
     {:ok, %{"details" => %{"id" => id}}} = Polianka.Tools.call(t, "hub_run_approved", args(ctx))
