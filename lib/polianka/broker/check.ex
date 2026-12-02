@@ -69,7 +69,7 @@ defmodule Polianka.Broker.Check do
   defp floor_problem(req, argv, cwd, paths) do
     case Polianka.Broker.Floor.check(%{"argv" => argv, "cwd" => cwd, "paths" => paths, "topic" => req["topic"]}) do
       :ok -> nil
-      {:floor, reason} -> "refused: " <> reason
+      {:floor, reason} -> reason
     end
   end
 

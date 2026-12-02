@@ -13,6 +13,7 @@ defmodule Polianka.Broker.Floor do
       `~/.git-credentials`, the Hugging Face token file
     * `~` itself (its children are fine), `/`, `/etc`, `/usr`
     * every other user's home (the children of the home's parent dir)
+    * the user's group home (`/groups/<group>/home/<user>`) gets every `~` entry too
 
   A plain entry covers the path and everything below it. `~` and `/` are exact: they cover only
   the directory itself. `<dir>/*` covers every child of `<dir>` except the user's own home.
@@ -162,16 +163,48 @@ defmodule Polianka.Broker.Floor do
   defp expand_tilde(p, _home), do: p
 
   defp floor_entries(entries, home, opts) do
-    Enum.flat_map(List.wrap(entries), fn e ->
-      e = to_string(e)
+    homes = [home | group_homes(home, opts)]
 
-      if String.ends_with?(e, "/*"),
-        do: children(String.trim_trailing(e, "/*"), home),
-        else: [entry(e, home)]
-    end)
+    for h <- homes,
+        e <- List.wrap(entries),
+        e = to_string(e),
+        e_entry <- one(e, h) do
+      e_entry
+    end
     |> Kernel.++(hub_dirs(opts))
-    |> Kernel.++(siblings(home))
+    |> Kernel.++(Enum.flat_map(homes, &siblings/1))
+    |> Enum.uniq()
     |> with_real()
+  end
+
+  defp one(e, home) do
+    if String.ends_with?(e, "/*"),
+      do: children(String.trim_trailing(e, "/*"), home),
+      else: [entry(e, home)]
+  end
+
+  # the group home (`/groups/<group>/home/<user>`) is a second home on a shared cluster: it holds its own
+  # .ssh, .config and .jcode, so the home entries apply to it too. `opts[:homes]` overrides for tests.
+  defp group_homes(home, opts) do
+    case Keyword.fetch(opts, :homes) do
+      {:ok, homes} -> homes |> List.wrap() |> Enum.reject(&(&1 == home))
+      :error -> auto_group_homes(home)
+    end
+  end
+
+  defp auto_group_homes(home) do
+    key = {__MODULE__, :group_homes, home}
+
+    case :persistent_term.get(key, :none) do
+      :none ->
+        user = System.get_env("USER") || home |> Path.basename() |> String.split("@") |> hd()
+        found = for d <- Path.wildcard("/groups/*/home/" <> user), File.dir?(d), d != home, do: d
+        :persistent_term.put(key, found)
+        found
+
+      found ->
+        found
+    end
   end
 
   defp entry(e, home) do

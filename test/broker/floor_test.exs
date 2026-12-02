@@ -15,7 +15,7 @@ defmodule Polianka.Broker.FloorTest do
     %{home: home, other: other}
   end
 
-  defp check(req, home), do: Floor.check(req, home: home)
+  defp check(req, home), do: Floor.check(req, home: home, homes: [])
 
   test "a delete inside the home is above the floor", %{home: home} do
     assert :ok = check(%{"class" => "data_delete", "paths" => [Path.join(home, "projects/x")]}, home)
@@ -94,5 +94,23 @@ defmodule Polianka.Broker.FloorTest do
     req = %{"class" => "data_delete", "paths" => [Path.join(home, "projects/x")]}
     assert :ok = Floor.check(req, home: home, floor: ["/nowhere"])
     assert {:floor, _} = Floor.check(req, home: home, floor: [Path.join(home, "projects")])
+  end
+
+  @tag :tmp_dir
+  test "the group home gets the same credential entries as the home", %{tmp_dir: dir} do
+    home = Path.join(dir, "users/me") |> tap(&File.mkdir_p!/1) |> Polianka.TestPaths.real()
+    File.mkdir_p!(Path.join(dir, "groups/g/home/me"))
+    group = Polianka.TestPaths.real(Path.join(dir, "groups/g/home/me"))
+    for d <- [".ssh", ".config", ".jcode", ".gnupg", "projects"], do: File.mkdir_p!(Path.join(group, d))
+    File.mkdir_p!(Path.join(dir, "groups/g/home/other"))
+    chk = fn p -> Floor.check(%{"class" => "data_delete", "paths" => [p]}, home: home, homes: [group]) end
+
+    for d <- [".ssh", ".config", ".jcode", ".gnupg"] do
+      assert {:floor, _} = chk.(Path.join(group, d <> "/x")), d
+    end
+
+    assert {:floor, _} = chk.(group)
+    assert {:floor, _} = chk.(Path.join(dir, "groups/g/home/other/f"))
+    assert :ok = chk.(Path.join(group, "projects/x"))
   end
 end
