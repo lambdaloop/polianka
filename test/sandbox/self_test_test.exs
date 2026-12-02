@@ -131,6 +131,23 @@ defmodule Polianka.Sandbox.SelfTestTest do
       assert [%{ok: false}] = SelfTest.bind_gaps(inp, ro)
     end
 
+    test "the mount on top decides: a grant bound again over a read-only overlay is no gap", %{dir: dir} do
+      inp = %{access: %{"write" => [dir <> "/ok"], "data_write" => []}}
+
+      binds = fn last ->
+        [
+          %{op: "ro-bind", dst: "/"},
+          %{op: "bind", dst: dir},
+          %{op: "ro-bind", dst: dir <> "/ok"},
+          %{op: last, dst: dir <> "/ok"}
+        ]
+      end
+
+      sp = fn last -> Map.put(spec([dir], dir), :binds, binds.(last)) end
+      assert SelfTest.bind_gaps(inp, sp.("bind")) == []
+      assert [%{ok: false}] = SelfTest.bind_gaps(inp, sp.("ro-bind"))
+    end
+
     test "a missing folder or a relative entry is not checked", %{dir: dir} do
       inp = %{access: %{"write" => [dir <> "/missing", "rel/path"], "data_write" => []}}
       assert SelfTest.bind_gaps(inp, spec([], dir)) == []

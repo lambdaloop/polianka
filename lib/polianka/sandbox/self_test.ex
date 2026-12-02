@@ -50,7 +50,22 @@ defmodule Polianka.Sandbox.SelfTest do
     end
   end
 
-  # the innermost of the writable binds and read-only overlays holding `path` decides
+  # The mount that ends up on top of `path` decides, so a grant bound again over a read-only overlay
+  # counts as writable. The real spec lists its binds in mount order (later ones sit on top). A spec
+  # without binds (tests, legacy records) falls back to the innermost of the writable paths and
+  # read-only overlays holding the path.
+  defp bound_writable?(path, %{binds: [_ | _] = binds}) do
+    binds
+    |> Enum.filter(fn b ->
+      b[:op] in ["bind", "ro-bind"] and is_binary(b[:dst]) and Polianka.Guard.Paths.inside?(path, b[:dst])
+    end)
+    |> List.last()
+    |> case do
+      %{op: "bind"} -> true
+      _ -> false
+    end
+  end
+
   defp bound_writable?(path, spec) do
     rw = Enum.filter(spec.rw, &is_binary/1)
     ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
