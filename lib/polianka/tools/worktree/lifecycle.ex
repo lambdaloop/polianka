@@ -433,7 +433,10 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       case delete_tree(repo, w, dirty, exists) do
         :ok ->
           Util.safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
-          deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
+
+          deleted =
+            branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
+
           Polianka.Worktrees.forget_tree(repo, w["path"], if(deleted, do: w["branch"]))
 
           Trees.emit(
