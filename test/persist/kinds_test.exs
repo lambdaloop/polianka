@@ -34,7 +34,8 @@ defmodule Polianka.Persist.KindsTest do
     :actions_state,
     :session_state,
     :watch_wake,
-    :hub_settings
+    :hub_settings,
+    :access_intents
   ]
 
   test "every declared kind has a sample here" do
