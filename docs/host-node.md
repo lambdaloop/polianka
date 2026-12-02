@@ -11,7 +11,7 @@ It is **off by default**. While it is off, `bin/polianka` behaves exactly as bef
 ## How it runs
 
 - `bin/polianka-host ensure` starts it when needed and prints its node name; `stop` stops it; `status` prints
-  `up <n> linked` or `down`. Two pjcodes racing start one node (`flock` on
+  `up <n> linked` or `down` (n counts jcode runs linked to the node, not the core link). Two pjcodes racing start one node (`flock` on
   `$XDG_RUNTIME_DIR/polianka-host.lock`, else `/tmp/polianka-host-<uid>.lock`).
 - Node name `polianka-host-<uid>@127.0.0.1`, so it never clashes with the live node (`polianka@127.0.0.1`). Its own
   data dir `${XDG_STATE_HOME:-~/.local/state}/polianka/host-node` (cookie `cookie` 0600, created once; `edge.db`,
@@ -24,41 +24,41 @@ It is **off by default**. While it is off, `bin/polianka` behaves exactly as bef
 - The host node stops itself when no jcode is linked and none of its sessions is live for `host_idle_ms`
   (default 60 s, after a 120 s boot grace). The next pjcode starts it again.
 
-## Turning it on
+## Turning it on and off
 
-Hub side (the live node; needs a restart, so give the manager a heads-up first):
+Run these from the polianka-elixir checkout on the machine that runs the live node. Read the script before you run it.
 
-1. Set `remote_edges = true` (env `POLIANKA_REMOTE_EDGES=1` in the unit, or the `remote_edges` config key), so the
-   live node serves `/ws/edge` next to its in-node edge.
-2. Pair a host token whose alias is the host node's edge name (default `<hostname -s>-host`): run the pairing flow
-   (`POST /api/pair/start`, approve at `/pair/<code>`, the poll returns the token) or add it to the hosts table.
-3. Restart the live node.
+1. `scripts/host-node-enable.sh check` (the default, read-only). It exits 1 when a jcode process runs for your user,
+   or when the hub is not ready (see prerequisites). Otherwise it prints the state and exactly what enable would do.
+2. `scripts/host-node-enable.sh enable`. It runs check first, then writes `~/.config/polianka/host-node.env` (mode 0600:
+   `POLIANKA_CORE_URL` on the live port, `POLIANKA_EDGE_TOKEN_FILE` pointing at the token file), runs
+   `bin/polianka-host ensure`, restarts the live node with `scripts/restart.sh`, and checks health before and after.
+   Then it waits up to 60 s for the core to see this machine's edge (`<hostname -s>-host`) as up. If the restart or
+   the edge check fails, the env file is kept and the script exits 1: run rollback.
+3. `scripts/host-node-enable.sh rollback`. It removes the env file, stops the host node, restarts the live node and
+   checks health. Safe to run twice.
 
-Machine side:
+`scripts/restart.sh` with no argument deploys main first when main differs from the running release, so enable can
+also deploy. Live-node restarts get a heads-up first.
 
-1. Save the token to a file only you can read, e.g. `~/.config/polianka/host-node.token` (mode 0600).
-2. Create `${XDG_CONFIG_HOME:-~/.config}/polianka/host-node.env` (plain `KEY=VALUE` lines, not sourced; only
-   `POLIANKA_*` keys are read):
+Prerequisites (check refuses until both hold):
 
-   ```
-   POLIANKA_CORE_URL=ws://127.0.0.1:8452/ws/edge
-   POLIANKA_EDGE_TOKEN_FILE=/home/me/.config/polianka/host-node.token
-   # POLIANKA_EDGE=myhost-host        # default <hostname -s>-host, must equal the paired alias
-   # POLIANKA_JCODE_BIN=/path/to/jcode # default: the live unit's
-   ```
+- The live unit has `Environment=POLIANKA_REMOTE_EDGES=1`, added in a drop-in under
+  `~/.config/systemd/user/polianka-elixir.service.d/` followed by a live restart. Without it the live node does not
+  serve `/ws/edge` next to its local edge (`lib/polianka_web/edge_socket.ex:32-33`).
+- A host token saved at `~/.config/polianka/host-node.token` (mode 0600), paired with the alias
+  `<hostname -s>-host`: run the pairing flow (`POST /api/pair/start`, approve at `/pair/<code>`, the poll returns the
+  token), or add it to the hosts table.
 
-3. `bin/polianka-host ensure` once to check (`status` should say `up 0 linked`; the log is
-   `~/.local/state/polianka/host-node/daemon.log`).
+Turning it off also leaves the hub prerequisites in place. Revoke the host token and unset `POLIANKA_REMOTE_EDGES`
+at a later planned restart, only if no other remote edge uses them.
 
-Overrides for scripts and tests: `XDG_CONFIG_HOME` / `XDG_STATE_HOME` / `XDG_RUNTIME_DIR` (file, data, socket and
-lock paths), `POLIANKA_RELEASE` (release script),
-`POLIANKA_HOST_WAIT` (start wait, 30 s), `POLIANKA_HOST_RPC_TIMEOUT` (15 s).
+Scripts and test seams: `POLIANKA_HOST_JCODE_MATCH` (regex for jcode processes), `POLIANKA_HOST_RESTART` (restart
+command). Use them on a throwaway core only, never for the live node.
 
-## Turning it off
-
-Delete the env file. `bin/polianka` stops routing at once. Topics running on the host node close with it:
-`bin/polianka-host stop` (or let it idle out). On the hub, revoke the host token and set `remote_edges` back to
-false at the next planned restart if no other remote edge uses it.
+Other overrides for `bin/polianka-host` and tests: `XDG_CONFIG_HOME` / `XDG_STATE_HOME` / `XDG_RUNTIME_DIR` (file,
+data, socket and lock paths), `POLIANKA_RELEASE` (release script), `POLIANKA_HOST_WAIT` (start wait, 30 s),
+`POLIANKA_HOST_RPC_TIMEOUT` (15 s).
 
 ## What stays on the live node
 
