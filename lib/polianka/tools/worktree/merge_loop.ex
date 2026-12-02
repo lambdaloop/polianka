@@ -10,6 +10,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
   alias Polianka.Tools.Worktree.Trees
   alias Polianka.Tools.Worktree.Util
   alias Polianka.Worktrees.Git
+  alias Polianka.Worktrees.LandCheck
 
   @long 600_000
   @strategies ~w(ff merge rebase squash)
@@ -131,7 +132,8 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
       check: check,
       main: main,
       tests: tests,
-      node: a[:node]
+      node: a[:node],
+      ctx: ctx
     }
 
     Trees.with_land_lock(ctx, "merge", fn _held -> merge_loop(ctx, st, 0) end)
@@ -252,13 +254,14 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
 
   defp merge_tip(st, can_ff, before, from_sha) do
     strategy = st.strategy
-    needs_tree = strategy in ["squash", "rebase"] or (strategy == "merge" and not can_ff) or st.check != nil
+    gate? = gated?(st)
+    needs_tree = strategy in ["squash", "rebase"] or (strategy == "merge" and not can_ff) or st.check != nil or gate?
 
     if needs_tree do
       start_at =
         if strategy == "rebase" or strategy == "ff" or (strategy == "merge" and can_ff), do: from_sha, else: before
 
-      with_temp_tree(st.repo, start_at, st.check != nil, fn dir ->
+      with_temp_tree(st.repo, start_at, st.check != nil or gate?, fn dir ->
         t = merge_build(st, dir, can_ff, before, from_sha)
         merge_check(st, dir)
         t
@@ -268,17 +271,38 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     end
   end
 
-  defp merge_check(%{check: nil}, _dir), do: :ok
+  # A merge into main is gated like a land: the land check runs on the merged result before the ref moves.
+  defp gated?(st), do: st.into.branch == st.main
 
+  # The caller's check, then for a merge into main the land check on the same merged tree:
+  # scripts/land_check.sh (compile, lint and the affected tests). POLIANKA_FAST_GATE=1 keeps it
+  # off the full suite unless POLIANKA_FULL_SUITE=1.
   defp merge_check(st, dir) do
-    case Util.run_check(st.check, dir) do
+    if st.check, do: merge_run!(st, st.check, Util.run_check(st.check, dir), "check")
+    if gated?(st), do: merge_gate(st, dir)
+    :ok
+  end
+
+  defp merge_gate(st, dir) do
+    case LandCheck.resolve(nil, st.repo, dir, Polianka.Tools.Worktree.manager?(st.ctx)) do
+      {nil, _ms} ->
+        :ok
+
+      {cmd, ms} ->
+        result = LandCheck.run(st.ctx, "export POLIANKA_FAST_GATE=1; " <> cmd, dir, ms)
+        merge_run!(st, cmd, result, "land check")
+    end
+  end
+
+  defp merge_run!(st, cmd, result, what) do
+    case result do
       :ok ->
         :ok
 
       {:error, why, out} ->
         Util.fail(
           "tests_failed",
-          "check `#{st.check}` failed#{why} on the merge of #{st.from.label} into #{st.into.label}; #{st.into.label} was not changed. Fix, then merge again.\n#{Util.tail(out)}"
+          "#{what} `#{cmd}` failed#{why} on the merge of #{st.from.label} into #{st.into.label}; #{st.into.label} was not changed. Fix, then merge again.\n#{Util.tail(out)}"
         )
     end
   end
@@ -394,6 +418,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
       files: s.files,
       lines: s.ins + s.del,
       checked: st.check != nil,
+      gated: gated?(st),
       checked_out_at: where,
       main: st.into.branch == st.main
     }
