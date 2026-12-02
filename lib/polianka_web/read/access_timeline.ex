@@ -12,19 +12,24 @@ defmodule PoliankaWeb.Read.AccessTimeline do
   @spec access_timeline(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result(%{entries: [map]})
   def access_timeline(nid, opts \\ []) do
     t = Read.timeout(opts)
-    types = Enum.map_join(Timeline.types(), ",", &"'#{&1}'")
 
-    sql =
-      "SELECT rowid, ts, type, node, payload FROM events WHERE type IN (#{types}) AND (node = ?1 OR " <>
-        "json_extract(payload, '$.session') = ?1 OR json_extract(payload, '$.access.session') = ?1 OR " <>
-        "json_extract(payload, '$.ask') IN (SELECT json_extract(payload, '$.id') FROM events " <>
-        "WHERE type = 'ask.created' AND (json_extract(payload, '$.session') = ?1 OR " <>
-        "json_extract(payload, '$.access.session') = ?1))) ORDER BY rowid DESC LIMIT ?2"
-
-    with {:ok, rows} <- Read.q(sql, [nid, @limit], t) do
+    with {:ok, rows} <- Read.q(sql(), [nid, @limit], t) do
       events = for [seq, ts, type, node, payload] <- rows, do: event(seq, ts, type, node, payload)
       {:ok, %{entries: Timeline.build(events, nid)}}
     end
+  end
+
+  @doc "The query: json fields are read only from rows whose payload is valid JSON (one bad row must not fail the read)."
+  @spec sql() :: String.t()
+  def sql do
+    types = Enum.map_join(Timeline.types(), ",", &"'#{&1}'")
+    j = fn path -> "CASE WHEN json_valid(payload) THEN json_extract(payload, '#{path}') END" end
+
+    "SELECT rowid, ts, type, node, payload FROM events WHERE type IN (#{types}) AND (node = ?1 OR " <>
+      "#{j.("$.session")} = ?1 OR #{j.("$.access.session")} = ?1 OR " <>
+      "#{j.("$.ask")} IN (SELECT #{j.("$.id")} FROM events " <>
+      "WHERE type = 'ask.created' AND (#{j.("$.session")} = ?1 OR " <>
+      "#{j.("$.access.session")} = ?1))) ORDER BY rowid DESC LIMIT ?2"
   end
 
   defp event(seq, ts, type, node, payload) do
