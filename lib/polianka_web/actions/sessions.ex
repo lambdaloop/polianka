@@ -48,6 +48,7 @@ defmodule PoliankaWeb.Actions.Sessions do
       access? = to_string(ask["irreversible_class"]) == "access"
       args = if args["option"] != "edit" or not access?, do: Map.delete(args, "access"), else: args
       args = if args["access"], do: Map.put(args, "access", Access.arg(args["access"])), else: args
+      args = handler_record(ask, args)
 
       case answer_problem(ask, args, access?) do
         nil ->
@@ -61,6 +62,14 @@ defmodule PoliankaWeb.Actions.Sessions do
           problem
       end
     end
+  end
+
+  # an access or action answer carries the card's record, read here from the ask (never from the client's args), so the
+  # edge knows the class and runs the grant or action itself instead of sending the answer to the session as text
+  defp handler_record(ask, args) do
+    if to_string(ask["irreversible_class"]) in ~w(access action),
+      do: Map.put(args, "ask_record", Polianka.Topic.NativeAnswer.ask_record(ask)),
+      else: args
   end
 
   defp answer_args(_ask, %{} = m) do

@@ -151,6 +151,29 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.answer_ask(aid, "Beta", topic: c.topic), "answer_ask", %{"ask" => aid, "option" => "b"})
   end
 
+  test "an access answer from the web carries the card's record, so the edge runs the grant", c do
+    aid = "ac#{System.unique_integer([:positive])}"
+    {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
+
+    {:ok, _} =
+      Topic.append(c.topic, [
+        Fixtures.ev(c.child, "ask.created", %{
+          "id" => aid,
+          "node" => c.child,
+          "takeaway" => "Allow a write",
+          "status" => "open",
+          "irreversible_class" => "access",
+          "access" => %{"op" => "request", "add" => %{"write" => ["src/**"]}},
+          "options" => ["allow", "deny"]
+        })
+      ])
+
+    id = check(c, Actions.answer_ask(aid, "allow", topic: c.topic), "answer_ask", %{"ask" => aid, "option" => "allow"})
+    {:ok, cmd} = Topic.get_command(c.topic, id)
+    assert get_in(cmd, ["args", "ask_record", "irreversible_class"]) == "access"
+    assert get_in(cmd, ["args", "ask_record", "access", "op"]) == "request"
+  end
+
   test "question-set asks: a bare answer from the card goes to its only question, a bigger set needs answers", c do
     one = "q1#{System.unique_integer([:positive])}"
     two = "q2#{System.unique_integer([:positive])}"
