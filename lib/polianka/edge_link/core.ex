@@ -183,9 +183,9 @@ defmodule Polianka.EdgeLink.Core do
   """
   def tool_req(edge, frame, reply_to, opts \\ [])
 
-  # a read of a topic's rows from an edge whose node has no core (Polianka.Locality.topic_rows/3)
-  def tool_req(_edge, %{"tool" => "_topic_rows"} = frame, reply_to, _opts) do
-    Polianka.Bg.start("core topic rows", fn -> send(reply_to, {:edge_push, Polianka.Locality.rows_res(frame)}) end)
+  # edge-only nodes: topic rows (Locality.topic_rows/3), topic create with host = the authenticated `edge` (7b)
+  def tool_req(edge, %{"tool" => t} = frame, reply_to, opts) when t in ["_topic_rows", "_topic_create"] do
+    Polianka.Bg.start("core " <> t, fn -> Polianka.EdgeLink.TopicCreate.push(reply_to, edge, frame, opts) end)
     :ok
   end
 

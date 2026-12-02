@@ -98,5 +98,55 @@ fi
 
 # only a topic open needs the marker (it is removed again by act), but any command can be one: touch it cheaply
 mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 2>/dev/null || true
+
+# The local host node (docs/host-node.md), only with its opt-in file and only for a folder's topic verbs: the live
+# node is asked first whether it owns a topic here (`topic owner`, read-only). Only a clean "none" sends the command
+# to the host node (bin/polianka-host ensure starts it on demand); anything else stays on the live node as before.
+# `topic list` shows both, and never starts the host node. Without the file none of this runs (no extra RPC).
+HOST_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/polianka/host-node.env"
+host_route() {
+  [[ ${1:-} == topic ]] || return 1
+  local a slugs=()
+  case "${2:-}" in
+    list) (($# == 2)) || return 1; echo list; return 0 ;;
+    open) for a in "${@:3}"; do [[ $a == --headless ]] || slugs+=("$a"); done; ((${#slugs[@]} <= 1)) || return 1 ;;
+    close) (($# <= 3)) || return 1; slugs=("${@:3}") ;;
+    attach) (($# <= 4)) || return 1; slugs=("${@:3:1}") ;;
+    "") (($# == 1)) || return 1 ;;
+    new | owner | preview | merge | move | undo | rename | archive | unarchive | -*) return 1 ;;
+    *) (($# == 2)) || return 1; slugs=("$2") ;;
+  esac
+  printf 'owner%s\n' "${slugs[@]/#/$'\n'}"
+}
+host_ask() (
+  local cookie="${XDG_STATE_HOME:-$HOME/.local/state}/polianka/host-node/cookie"
+  [[ -s $cookie ]] || exit 1
+  export RELEASE_NODE="$1" RELEASE_COOKIE="$(cat "$cookie")"
+  shift
+  ask "$@"
+)
+if [[ -f $HOST_ENV ]] && route="$(host_route "$@")"; then
+  host_node="polianka-host-$(id -u)@127.0.0.1"
+  if [[ $route == list ]]; then
+    reply="$(ask "$@")" || true
+    if [[ $reply == print* ]] && hreply="$(host_ask "$host_node" "$@" 2>/dev/null)" && [[ $hreply == print* ]]; then
+      reply="print"$'\n'"$(printf '%s\n%s\n' "${reply#print}" "${hreply#print}" | awk -F'\t' 'NF && !seen[$1]++')"
+    fi
+    act "$reply"
+    exit 0
+  fi
+  mapfile -t owner_argv <<<"$route"
+  owner="$(ask topic "${owner_argv[@]}" 2>/dev/null)" || owner=""
+  # only an open may start the host node: a close or a leave heartbeat for a topic no node runs stays on the live node
+  if [[ $owner == $'print\nnone' ]] && { [[ ${2:-} != close && ${2:-} != attach ]] || [[ $("$ROOT/bin/polianka-host" status 2>/dev/null) == up* ]]; }; then
+    if node="$("$ROOT/bin/polianka-host" ensure)"; then
+      reply="$(host_ask "$node" "$@")" || true
+      act "$reply"
+      exit 0
+    fi
+    echo "polianka: the host node did not start, using the live node" >&2
+  fi
+fi
+
 reply="$(ask "$@")" || true
 act "$reply"
