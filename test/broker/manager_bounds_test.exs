@@ -26,14 +26,14 @@ defmodule Polianka.Broker.ManagerBoundsTest do
       assert refused?(req("publish", ["sh", "-c", "git push --force origin main"]))
     end
 
-    test "another remote, no remote, and non-push git commands stay Lili's" do
+    test "another remote, no remote, and non-push git commands are outside the bounds" do
       assert {:error, why} = ManagerBounds.check(req("publish", ["git", "push", "upstream", "main"]))
       assert why =~ "pinned remote"
       assert refused?(req("publish", ["git", "push"]))
       assert refused?(req("publish", ["git", "fetch", "origin"]))
     end
 
-    test "force, delete, mirror and all-refs pushes stay Lili's" do
+    test "force, delete, mirror and all-refs pushes are outside the bounds" do
       for argv <- [
             ["git", "push", "--force", "origin", "main"],
             ["git", "push", "--force-with-lease", "origin", "main"],
@@ -48,7 +48,7 @@ defmodule Polianka.Broker.ManagerBoundsTest do
       end
     end
 
-    test "a forced or deleting refspec stays Lili's" do
+    test "a forced or deleting refspec is outside the bounds" do
       assert refused?(req("publish", ["git", "push", "origin", "+main"]))
       assert refused?(req("publish", ["git", "push", "origin", ":old-branch"]))
     end
@@ -60,7 +60,7 @@ defmodule Polianka.Broker.ManagerBoundsTest do
       assert :ok = ManagerBounds.check(req("upload", ["curl", "-X", "PUT", "-T", "out.txt", "https://h/x"]))
     end
 
-    test "delete, sync, move and mirror options stay Lili's" do
+    test "delete, sync, move and mirror options are outside the bounds" do
       for argv <- [
             ["rsync", "-a", "--delete", "dir/", "host:/dir/"],
             ["rsync", "-a", "--delete-after", "dir/", "host:/dir/"],
@@ -80,12 +80,12 @@ defmodule Polianka.Broker.ManagerBoundsTest do
       assert :ok = ManagerBounds.check(req("data_delete", ["rm", "x"], %{"paths" => ["/work/repo/x"]}))
     end
 
-    test "a delete with no path stays Lili's" do
+    test "a delete with no path is outside the bounds" do
       assert refused?(req("data_delete", ["rm", "x"], %{"paths" => []}))
     end
   end
 
-  describe "live data always stays Lili's" do
+  describe "live data is always outside the bounds" do
     setup do
       Polianka.Config.put_test(:live_data_dir, "/live/data")
       :ok

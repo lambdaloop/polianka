@@ -8,11 +8,11 @@ defmodule Polianka.Broker.ManagerBounds do
     * `data_delete`: only paths the broker already holds inside the topic root (validate checks that)
 
     For every class, a request that names live data (`Config :live_data_dir`) in its cwd, paths or
-    absolute argv words stays Lili's card.
+    absolute argv words is outside these bounds.
 
-  A request outside these bounds is never routed to the manager: it keeps its card. Limitation: an
-  upload to an existing remote path (scp, hf, curl PUT) cannot be detected from the argv, so that
-  "no overwrite" is not enforced in code for those tools.
+  A request outside these bounds is routed to the manager with its refusal reason: the manager may only
+  decline it. Limitation: an upload to an existing remote path (scp, hf, curl PUT) cannot be detected
+  from the argv, so that "no overwrite" is not enforced in code for those tools.
   """
 
   alias Polianka.Broker.GrantArgs
@@ -31,8 +31,8 @@ defmodule Polianka.Broker.ManagerBounds do
 
     cond do
       cls not in @classes -> {:error, "#{cls} is not a manager class"}
-      argv == [] -> {:error, "the request carries no command to check, so it stays Lili's"}
-      live_touch?(req) -> {:error, "it names live data, which stays Lili's"}
+      argv == [] -> {:error, "the request carries no command to check"}
+      live_touch?(req) -> {:error, "it names live data"}
       cls == "publish" -> publish_check(argv)
       cls == "upload" -> upload_check(argv)
       cls == "data_delete" -> delete_check(req)
@@ -50,19 +50,19 @@ defmodule Polianka.Broker.ManagerBounds do
 
   defp push_check(args) do
     if Enum.any?(args, &push_bad?/1) do
-      {:error, "a forced, deleting, mirror or all-refs push stays Lili's"}
+      {:error, "a forced, deleting, mirror or all-refs push"}
     else
       case Enum.reject(args, &String.starts_with?(&1, "-")) do
         [@pinned_remote | refs] ->
           if Enum.any?(refs, &String.starts_with?(&1, ["+", ":"])),
-            do: {:error, "a forced or deleting refspec stays Lili's"},
+            do: {:error, "a forced or deleting refspec"},
             else: :ok
 
         [remote | _] ->
-          {:error, "a push to #{remote} is not the pinned remote #{@pinned_remote}, so it stays Lili's"}
+          {:error, "a push to #{remote} is not the pinned remote #{@pinned_remote}"}
 
         [] ->
-          {:error, "a push with no remote named stays Lili's (only #{@pinned_remote} is the manager's)"}
+          {:error, "a push with no remote named (only #{@pinned_remote} is inside the bounds)"}
       end
     end
   end
@@ -74,7 +74,7 @@ defmodule Polianka.Broker.ManagerBounds do
 
   defp upload_check(argv) do
     if Enum.any?(argv, &upload_bad?/1),
-      do: {:error, "a delete, sync, move, mirror or overwrite upload stays Lili's"},
+      do: {:error, "a delete, sync, move, mirror or overwrite upload"},
       else: :ok
   end
 
@@ -86,7 +86,7 @@ defmodule Polianka.Broker.ManagerBounds do
 
   defp delete_check(req) do
     if (req["paths"] || []) == [],
-      do: {:error, "a delete with no path stays Lili's"},
+      do: {:error, "a delete with no path"},
       else: :ok
   end
 
