@@ -729,9 +729,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
         if match?(%{"accepted" => true}, res) do
           Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         else
-          why = if is_map(res), do: inspect(res["error"] || res), else: inspect(res)
-          Logger.error("edge runtime: access grant for #{sid} (ask #{ask["id"]}) not applied: #{why}")
-          Runtime.run(st, fn -> HostDeps.manager_line(sid, "access grant for #{sid} failed to apply: #{why}") end)
+          detail = if is_map(res), do: inspect(res["error"] || res), else: inspect(res)
+          Logger.error("edge runtime: access grant for #{sid} (ask #{ask["id"]}) not applied: #{detail}")
+          Runtime.run(st, fn -> HostDeps.manager_line(sid, "access grant for #{sid} failed to apply: #{detail}") end)
         end
 
         st

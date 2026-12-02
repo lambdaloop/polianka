@@ -14,7 +14,8 @@ defmodule Polianka.Edge.AnswerHandlerRouteTest do
 
   defmodule RecSession do
     @moduledoc false
-    # a session host stand-in: the answer call exits (session not reachable), so the plain-text path is the only one left
+    # a session host stand-in: the answer call exits (session not reachable),
+    # so the plain-text path is the only one left
     def answer(_sid, _text, _ref), do: exit(:noproc)
 
     def send_message(sid, text) do
