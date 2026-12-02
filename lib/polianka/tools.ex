@@ -626,10 +626,30 @@ defmodule Polianka.Tools do
 
   defp reply_budget(ctx, _name, _args), do: ctx
 
+  # a bare "argument error" told a caller nothing (a hub_spawn with an access argument failed this
+  # way three times): an unexpected exception (not a plain raise) now names the Polianka function and line that raised
+  # it, so the report can be followed to the code
+  @doc false
+  def crash_message(%RuntimeError{} = e, _stack), do: Exception.message(e)
+
+  def crash_message(e, stack) do
+    msg = Exception.message(e)
+
+    case Enum.find(stack, fn {m, _, _, _} -> m |> Atom.to_string() |> String.starts_with?("Elixir.Polianka") end) do
+      {m, f, a, loc} ->
+        arity = if is_list(a), do: length(a), else: a
+        line = if loc[:line], do: ":#{loc[:line]}", else: ""
+        "#{msg} (in #{inspect(m)}.#{f}/#{arity}#{line})"
+
+      _ ->
+        msg
+    end
+  end
+
   defp safe(f) do
     f.()
   rescue
-    e -> {:error, Exception.message(e)}
+    e -> {:error, crash_message(e, __STACKTRACE__)}
   catch
     :exit, {:timeout, _} ->
       {:error,

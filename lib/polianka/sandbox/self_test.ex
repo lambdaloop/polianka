@@ -45,20 +45,39 @@ defmodule Polianka.Sandbox.SelfTest do
   # The innermost of the writable paths and read-only overlays holding the git dir decides.
   defp git_writable?(cwd, spec) do
     case Polianka.Sandbox.git_dirs_of(cwd, Polianka.Sandbox.real_fs()) do
-      [gd | _] ->
-        rw = Enum.filter(spec.rw, &is_binary/1)
-        ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
-        inside = fn paths -> for p <- paths, Polianka.Guard.Paths.inside?(gd, p), do: String.length(p) end
-
-        case {inside.(rw), inside.(ro)} do
-          {[], _} -> false
-          {_, []} -> true
-          {w, r} -> Enum.max(w) >= Enum.max(r)
-        end
-
-      _ ->
-        false
+      [gd | _] -> bound_writable?(gd, spec)
+      _ -> false
     end
+  end
+
+  # the innermost of the writable binds and read-only overlays holding `path` decides
+  defp bound_writable?(path, spec) do
+    rw = Enum.filter(spec.rw, &is_binary/1)
+    ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
+    inside = fn paths -> for p <- paths, Polianka.Guard.Paths.inside?(path, p), do: String.length(p) end
+
+    case {inside.(rw), inside.(ro)} do
+      {[], _} -> false
+      {_, []} -> true
+      {w, r} -> Enum.max(w) >= Enum.max(r)
+    end
+  end
+
+  @doc """
+  The invariant between a session's access record and its sandbox binds: every existing folder the access grants for
+  writing (`access["write"]`, `access["data_write"]`) must be writable in the built sandbox spec. `[%{name, ok: false,
+  error}]` for each one that is not (an ancestor bound read-only, a dropped own folder), empty when the binds match.
+  """
+  def bind_gaps(inp, spec) do
+    acc = Map.new(inp[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+
+    for p <- List.wrap(acc["write"]) ++ List.wrap(acc["data_write"]),
+        is_binary(p),
+        p = String.replace(p, ~r{/\*\*?$}, ""),
+        Path.type(p) == :absolute,
+        File.dir?(p),
+        not bound_writable?(p, spec),
+        do: %{name: "bind " <> p, ok: false, error: "the access record grants write here but the sandbox does not bind it writable"}
   end
 
   @doc "The sh script that runs `checks`; prints `ok <name>` or `fail <name>: <reason>` per check."
@@ -149,7 +168,7 @@ defmodule Polianka.Sandbox.SelfTest do
     task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true, env: []) end)
 
     case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {out, 0}} -> {:ok, parse(out)}
+      {:ok, {out, 0}} -> {:ok, parse(out) ++ bind_gaps(inp, base)}
       {:ok, {out, code}} -> {:error, "probe exited #{code}: #{String.slice(out, 0, 300)}"}
       _ -> {:error, "probe timed out"}
     end

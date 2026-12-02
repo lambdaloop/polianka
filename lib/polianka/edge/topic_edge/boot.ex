@@ -59,11 +59,26 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   defp live(st), do: trows(st) |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
 
   @doc "The edge crashed and restarted: start the topic's root (and with it the hosts) again."
-  def recover(st),
-    do:
+  def recover(st) do
+    st =
       Enum.reduce(live(st), st, fn s, st ->
         if s["role"] in ["manager", "root"], do: Roots.ensure_root(st, s), else: st
       end)
+
+    replay_intents(st)
+    st
+  end
+
+  # answered access cards whose grant never reached the root (the topic was detached or the edge restarted): applied now.
+  # Off the edge process: it reads the intent store and each replay waits for a live root.
+  defp replay_intents(st) do
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      case Polianka.Edge.Runtime.Answers.replay_intents(st) do
+        0 -> :ok
+        n -> Logger.warning("edge runtime: replayed #{n} unapplied access answers for topic #{inspect(st.topic)}")
+      end
+    end)
+  end
 
   @doc "The topic's jcode attached: the boot that waited for it runs now, or a booted topic gets its roots back."
   def attached(st) do
@@ -108,6 +123,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   end
 
   defp settle(st) do
+    replay_intents(st)
     for {_, _} = w <- st.boot_waiters, do: GenServer.reply(w, :ok)
     mput(st.mirror, {:booted, st.topic}, true)
     %{st | booted: true, boot_waiters: []}

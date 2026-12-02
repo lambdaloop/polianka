@@ -62,8 +62,15 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   defp launch_attempt(st, s, root, kids) do
     o = st.o
-    opts0 = session_opts(st, s)
     repo = topic_repo(o, st, s)
+    # a child of a folder topic works in the topic's folder: carry it on the session so every later step
+    # (sandbox root, git dirs, task card) resolves the same folder
+    s =
+      if repo[:repo] && repo[:repo] != o[:repo],
+        do: s |> Map.put("repo", repo[:repo]) |> Map.put("folder_only", not File.exists?(Path.join(repo[:repo], ".git"))),
+        else: s
+
+    opts0 = session_opts(st, s)
 
     with {:ok, cwd} <- workdir(repo, st.root, s),
          :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
@@ -195,7 +202,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def tree_session?(s, repo) do
     is_binary(repo) and s["role"] not in ["manager", "root"] and not is_binary(s["cwd"]) and
-      Polianka.Settings.launch_family(s) == "build"
+      Polianka.Settings.launch_family(s) == "build" and s["folder_only"] != true
   end
 
   @doc false
@@ -304,7 +311,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def late_sandbox(opts0, o, s, cwd) do
     s = Map.put(s, "cwd", cwd)
-    sbx = sandbox_opts(o, s, opts0, sbx_root(nil, s))
+    sbx = sandbox_opts(o, s, opts0, sbx_root(nil, s) || (is_binary(s["repo"]) && s["repo"]) || nil)
     opts = Keyword.put(opts0, :cwd, cwd)
     {if(sbx, do: Keyword.put(opts, :sandbox, Session.input(sbx)), else: opts), sbx}
   end
@@ -376,16 +383,28 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   # the daemon's sandbox (config :polianka, :sandbox): its access, the worktree as repo;
   # a manager without an access spec writes nothing (like its policy)
-  # an adopted topic's workers get worktrees of the manager's checkout (TS does the same)
+  # an adopted topic's workers get worktrees of the manager's checkout (TS does the same).
+  # A native folder topic (`polianka topic open` in a folder) has no home layout, but its manager's cwd is the
+  # topic's project folder: its workers work there too (research and audit in <folder>/dev/sessions/<name>), git
+  # checkout or not, so they never get an empty scratch folder in place of the project.
   @doc false
   def topic_repo(o, st, s) do
-    case !o[:repo] && s["role"] not in ["manager", "root"] && legacy_home_layout(st, s["topic"]) do
-      %{"cwd" => cwd} when is_binary(cwd) ->
-        if File.dir?(Path.join(cwd, ".git")), do: Keyword.put(o, :repo, cwd), else: o
-
-      _ ->
-        o
+    with true <- !o[:repo] and s["role"] not in ["manager", "root"],
+         dir when is_binary(dir) <- topic_project_dir(st, s["topic"]) do
+      Keyword.put(o, :repo, dir)
+    else
+      _ -> o
     end
+  end
+
+  # the project folder of a topic: its live manager's (or root's) cwd when that folder exists
+  @doc false
+  def topic_project_dir(st, topic) do
+    Enum.find_value(rows(st), fn {_, m} ->
+      if m["topic"] == topic and m["role"] in ["manager", "root"] and is_binary(m["cwd"]) and m["cwd"] != "" and
+           m["status"] not in ["released", "stopped"] and File.dir?(m["cwd"]),
+         do: m["cwd"]
+    end)
   end
 
   @doc false

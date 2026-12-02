@@ -17,6 +17,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
+  alias Polianka.Edge.Runtime.AccessIntents
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
@@ -124,29 +125,75 @@ defmodule Polianka.Edge.Runtime.Answers do
       else: route_text(m, s, root, ask, text, a, kids)
   end
 
-  # an access or action answer with no root that can start (its topic's jcode is not attached yet) is held and
-  # applied when a root comes up: the hold polls the edge for the topic's root until one is live or it expires
-  defp answer_or_hold(st, m, s, root, ask, text, a, kids) do
-    root = handler_root(st, s, root, ask)
-
-    if handler_kind?(ask) and not live_root?(root),
-      do: hold_answer(Map.get(st, :server), s["topic"], ask, &deliver_answer(m, s, &1, ask, text, a, kids)),
-      else: deliver_answer(m, s, root, ask, text, a, kids)
-  end
-
   @hold_poll_ms 2_000
   @hold_max_ms 24 * 60 * 60 * 1000
+
+  # an access or action answer is written down first (AccessIntents) and deleted once a root took it: an answer given
+  # while the topic is detached, or cut off by an edge restart, is replayed by replay_intents/1 instead of lost.
+  # With no root that can start (its topic's jcode is not attached yet) it is held and applied when a root comes up:
+  # the hold polls the edge for the topic's root until one is live or it expires
+  defp answer_or_hold(st, m, s, root, ask, text, a, kids) do
+    if handler_kind?(ask) do
+      AccessIntents.record(%{"ask" => ask, "text" => text, "a" => a, "topic" => s["topic"], "session" => s["id"]})
+      root = handler_root(st, s, root, ask)
+      deliver = &take_intent(deliver_answer(m, s, &1, ask, text, a, kids), ask)
+
+      if live_root?(root),
+        do: deliver.(root),
+        else: hold_answer(Map.get(st, :server), s["topic"], ask, deliver, name: {AccessIntents, ask["id"]})
+    else
+      deliver_answer(m, s, root, ask, text, a, kids)
+    end
+  end
+
+  # the root took the answer (anything but a refusal): the intent is done
+  defp take_intent(r, ask) do
+    unless r == :error or match?({:error, _}, r), do: AccessIntents.done(ask["id"])
+    r
+  end
+
+  @doc """
+  The topic edge started or its jcode attached: hand every answered-but-not-applied access card of this topic to a
+  root (held until one is live, like a fresh answer). A card whose session is gone or older than a day is dropped.
+  Returns the number of intents replayed.
+  """
+  def replay_intents(st) do
+    m = Runtime.mod(st)
+
+    Enum.count(AccessIntents.pending(st.topic), fn i ->
+      ask = i["ask"] || %{}
+      s = row(st, i["session"])
+      stale? = System.os_time(:second) - (i["at"] || 0) > div(@hold_max_ms, 1000)
+
+      cond do
+        s == nil or stale? ->
+          AccessIntents.done(ask["id"])
+          false
+
+        true ->
+          kids = routing_children(rows(st), st.topic)
+          deliver = &take_intent(deliver_answer(m, s, &1, ask, i["text"], i["a"] || %{}, kids), ask)
+          hold_answer(Map.get(st, :server), st.topic, ask, deliver, name: {AccessIntents, ask["id"]}) == :ok
+      end
+    end)
+  end
 
   @doc false
   def hold_answer(edge, topic, ask, deliver, opts \\ []) do
     poll = Keyword.get(opts, :poll_ms, @hold_poll_ms)
     max = Keyword.get(opts, :max_ms, @hold_max_ms)
+    name = Keyword.get(opts, :name)
 
     Logger.warning(
       "edge runtime: #{ask["irreversible_class"]} answer to #{ask["id"]} held: no live root for topic #{inspect(topic)} yet; it is applied when the topic's jcode attaches"
     )
 
-    Task.start(fn -> await_root(edge, topic, ask, deliver, 0, poll, max) end)
+    Task.start(fn ->
+      # one hold per card: a replay finds the live hold of the same card and leaves it be
+      if name == nil or :global.register_name(name, self()) == :yes,
+        do: await_root(edge, topic, ask, deliver, 0, poll, max)
+    end)
+
     :ok
   end
 

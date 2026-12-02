@@ -663,6 +663,56 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received :tree_made
   end
 
+  describe "children of a native folder topic (the manager's cwd is the project folder)" do
+    # the segmentation-scorer failure: workers got an empty scratch folder and could not see the project
+    defp manager_in(rt, folder) do
+      Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "manager", "cwd" => folder, "mode" => nil}))
+      recv_start("m1")
+    end
+
+    defp recv_start(sid) do
+      receive do
+        {:start, o} -> if o[:id] == sid, do: o, else: recv_start(sid)
+      after
+        5_000 -> flunk("no launch of #{sid}")
+      end
+    end
+
+    test "a research child works in <folder>/dev/sessions/<name>, a folder with no git", c do
+      folder = Path.join(c.root, "proj")
+      File.mkdir_p!(Path.join(folder, "nested-repo"))
+      File.write!(Path.join([folder, "nested-repo", "a.txt"]), "x")
+      {_, rt} = start(c)
+      manager_in(rt, folder)
+
+      Runtime.handle(rt, spawn_cmd("s3", %{"mode" => "research", "name" => "scout"}))
+      o = recv_start("s3")
+      assert o[:cwd] == Path.join([folder, "dev", "sessions", "scout"])
+      assert o[:repo] == folder
+      # the project is reachable from the child's cwd
+      assert File.read!(Path.join([o[:cwd], "..", "..", "..", "nested-repo", "a.txt"])) == "x"
+    end
+
+    test "a build child of a folder with no git gets a session folder, not a failed tree", c do
+      folder = Path.join(c.root, "plain")
+      File.mkdir_p!(folder)
+      {_, rt} = start(c, worktree: fn _, _, _ -> flunk("no tree of a folder with no git") end)
+      manager_in(rt, folder)
+
+      Runtime.handle(rt, spawn_cmd("s4", %{"mode" => "build", "name" => "builder"}))
+      o = recv_start("s4")
+      assert o[:cwd] == Path.join([folder, "dev", "sessions", "builder"])
+    end
+
+    test "a manager folder that does not exist leaves the child on its scratch folder", c do
+      {_, rt} = start(c)
+      manager_in(rt, Path.join(c.root, "gone"))
+      Runtime.handle(rt, spawn_cmd("s5", %{"mode" => "research", "name" => "scout"}))
+      o = recv_start("s5")
+      assert o[:cwd] == Path.join([c.root, "work", "s5"]) or String.contains?(o[:cwd], "/work/s5")
+    end
+  end
+
   test "a launch retried after the first one made its worktree reuses it (no :dest_exists)", c do
     repo = Path.join(c.root, "repo")
     wt = fn _repo, _dest, _br -> {:error, :dest_exists} end

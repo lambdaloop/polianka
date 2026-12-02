@@ -115,6 +115,34 @@ defmodule Polianka.Sandbox.SelfTestTest do
              msg =~ "do not tell the session"
   end
 
+  describe "bind_gaps: the access record against the sandbox binds" do
+    test "a granted folder that is bound writable is no gap", %{dir: dir} do
+      inp = %{access: %{"write" => [dir <> "/ok/**"], "data_write" => []}}
+      assert SelfTest.bind_gaps(inp, spec([dir <> "/ok"], dir)) == []
+      # an ancestor bound writable covers it too
+      assert SelfTest.bind_gaps(inp, spec([dir], dir)) == []
+    end
+
+    test "a granted folder that is not bound, or sits under a read-only overlay, is a gap", %{dir: dir} do
+      inp = %{access: %{"write" => [dir <> "/ok"], "data_write" => []}}
+      assert [%{name: n, ok: false}] = SelfTest.bind_gaps(inp, spec([], dir))
+      assert n == "bind " <> dir <> "/ok"
+      ro = Map.put(spec([dir], dir), :ro_overlays, [dir <> "/ok"])
+      assert [%{ok: false}] = SelfTest.bind_gaps(inp, ro)
+    end
+
+    test "a missing folder or a relative entry is not checked", %{dir: dir} do
+      inp = %{access: %{"write" => [dir <> "/missing", "rel/path"], "data_write" => []}}
+      assert SelfTest.bind_gaps(inp, spec([], dir)) == []
+    end
+
+    test "a gap reaches the manager line as a hub bug", %{dir: dir} do
+      inp = %{access: %{"write" => [dir <> "/ok"], "data_write" => []}}
+      msg = SelfTest.message(SelfTest.bind_gaps(inp, spec([], dir)), "scout")
+      assert msg =~ "hub bug" and msg =~ "bind " <> dir <> "/ok"
+    end
+  end
+
   test "parse tolerates odd output" do
     assert [%{ok: false, error: "unexpected probe output"}] = SelfTest.parse("garbage\n")
   end

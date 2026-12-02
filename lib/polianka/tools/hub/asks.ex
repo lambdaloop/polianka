@@ -101,7 +101,7 @@ defmodule Polianka.Tools.Hub.Asks do
     irr = a["irreversible_class"]
     open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
 
-    (class_errors(open, irr, a) ++ question_errors(a["questions"], irr))
+    (class_errors(open, irr, a) ++ question_errors(a["questions"], irr) ++ access_ask_errors(a, irr))
     |> Enum.filter(&is_binary/1)
     |> Kernel.++(ask_shape_errors(a))
     |> Kernel.++(supersede_errors(a, ctx))
@@ -136,6 +136,41 @@ defmodule Polianka.Tools.Hub.Asks do
   end
 
   defp bad_question_count?(qs), do: is_list(qs) and (qs == [] or length(qs) > max_questions())
+
+  # An answer to a question card grants nothing: Lili answers "grant read-only" and the sandbox is unchanged. Sandbox
+  # access has one door, hub_access_request, so a question that asks for it is refused with that pointer.
+  @access_verb ~r/\b(grant|give|need|needs|request|requesting|allow|enable|unlock|widen)\b[^.\n]{0,50}\b(read-only|read|write|network|commit|jobs?)\b[^.\n]{0,30}\b(access|permission|rights)\b/i
+  @access_empty ~r/\b(empty|unreadable|not readable)\b[^.\n]{0,30}\b(in my|in the) sandbox\b|\bsandbox\b[^.\n]{0,30}\b(is|looks|was) (empty|unreadable)\b|\bblocked on (read|write|network)[- ]?(only )?access\b/i
+  @access_option ~r/^(grant|allow)(_|$)|(_|^)(ro|rw)$|^repo_(read|write)\b/i
+
+  @doc false
+  def access_ask_errors(a, irr) do
+    if is_binary(irr) do
+      []
+    else
+      qs = if is_list(a["questions"]), do: Enum.filter(a["questions"], &is_map/1), else: []
+      parts = [a | qs]
+      texts = for m <- parts, k <- ~w(takeaway body question), is_binary(m[k]), do: m[k]
+      opts = for m <- parts, o <- opt_list(m), x <- opt_texts(o), do: x
+      ids = for m <- parts, o <- opt_list(m), is_map(o), is_binary(o["id"]), do: o["id"]
+
+      if Enum.any?(texts ++ opts, &(Regex.match?(@access_verb, &1) or Regex.match?(@access_empty, &1))) or
+           Enum.any?(ids, &Regex.match?(@access_option, &1)) do
+        [
+          "this asks for sandbox access, and answering a question card grants nothing: use hub_access_request " <>
+            "(write, network, commit, jobs; reading the whole filesystem needs no request). If this is a real " <>
+            "decision, not an access request, reword it without grant / read / write / access wording"
+        ]
+      else
+        []
+      end
+    end
+  end
+
+  defp opt_list(m), do: if(is_list(m["options"]), do: m["options"], else: [])
+  defp opt_texts(o) when is_binary(o), do: [o]
+  defp opt_texts(o) when is_map(o), do: for(k <- ~w(label consequence), is_binary(o[k]), do: o[k])
+  defp opt_texts(_), do: []
 
   # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
   defp ask_shape_errors(a) do

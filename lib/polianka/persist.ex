@@ -35,6 +35,8 @@ defmodule Polianka.Persist do
       # coalesce: rewritten on every edit, the last 200 ms may be lost on a crash (re-derived by a scan)
       %Kind{name: :project_roots, durability: :coalesce},
       %Kind{name: :approval_modes, durability: :coalesce},
+      # answered access/action cards whose grant the topic's root has not taken yet (Edge.Runtime.AccessIntents)
+      %Kind{name: :access_intents},
       %Kind{name: :broker_request, default: nil, glob: "*.json"},
       # root and actions state go through Persist.Latest (its writer commits them); a lost last 200 ms is
       # re-derived from the event log at start
