@@ -17,7 +17,7 @@ defmodule Polianka.Edge.Runtime.AccessIntents do
     Path.join(dir, "access_intents.json")
   end
 
-  @doc "Write the intent of card `intent[\"ask\"][\"id\"]`; `:ok` or `{:error, reason}` (logged, never raised)."
+  @doc "Write the intent of the card named by its ask id; `:ok` or `{:error, reason}` (logged, never raised)."
   def record(%{"ask" => %{"id" => id}} = intent) when is_binary(id) do
     update(fn m -> Map.put(m, id, Map.put_new(intent, "at", System.os_time(:second))) end)
   end

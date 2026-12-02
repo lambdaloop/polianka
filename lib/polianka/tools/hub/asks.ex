@@ -141,30 +141,27 @@ defmodule Polianka.Tools.Hub.Asks do
   # access has one door, hub_access_request, so a question that asks for it is refused with that pointer.
   @access_verb ~r/\b(grant|give|need|needs|request|requesting|allow|enable|unlock|widen)\b[^.\n]{0,50}\b(read-only|read|write|network|commit|jobs?)\b[^.\n]{0,30}\b(access|permission|rights)\b/i
   @access_empty ~r/\b(empty|unreadable|not readable)\b[^.\n]{0,30}\b(in my|in the) sandbox\b|\bsandbox\b[^.\n]{0,30}\b(is|looks|was) (empty|unreadable)\b|\bblocked on (read|write|network)[- ]?(only )?access\b/i
+  @access_ask_error "this asks for sandbox access, and answering a question card grants nothing: use hub_access_request " <>
+                      "(write, network, commit, jobs; reading the whole filesystem needs no request). If this is a real " <>
+                      "decision, not an access request, reword it without grant / read / write / access wording"
   @access_option ~r/^(grant|allow)(_|$)|(_|^)(ro|rw)$|^repo_(read|write)\b/i
 
   @doc false
-  def access_ask_errors(a, irr) do
-    if is_binary(irr) do
-      []
-    else
-      qs = if is_list(a["questions"]), do: Enum.filter(a["questions"], &is_map/1), else: []
-      parts = [a | qs]
-      texts = for m <- parts, k <- ~w(takeaway body question), is_binary(m[k]), do: m[k]
-      opts = for m <- parts, o <- opt_list(m), x <- opt_texts(o), do: x
-      ids = for m <- parts, o <- opt_list(m), is_map(o), is_binary(o["id"]), do: o["id"]
+  def access_ask_errors(_a, irr) when is_binary(irr), do: []
 
-      if Enum.any?(texts ++ opts, &(Regex.match?(@access_verb, &1) or Regex.match?(@access_empty, &1))) or
-           Enum.any?(ids, &Regex.match?(@access_option, &1)) do
-        [
-          "this asks for sandbox access, and answering a question card grants nothing: use hub_access_request " <>
-            "(write, network, commit, jobs; reading the whole filesystem needs no request). If this is a real " <>
-            "decision, not an access request, reword it without grant / read / write / access wording"
-        ]
-      else
-        []
-      end
-    end
+  def access_ask_errors(a, _irr) do
+    if access_ask?(a), do: [@access_ask_error], else: []
+  end
+
+  defp access_ask?(a) do
+    qs = if is_list(a["questions"]), do: Enum.filter(a["questions"], &is_map/1), else: []
+    parts = [a | qs]
+    texts = for m <- parts, k <- ~w(takeaway body question), is_binary(m[k]), do: m[k]
+    opts = for m <- parts, o <- opt_list(m), x <- opt_texts(o), do: x
+    ids = for m <- parts, o <- opt_list(m), is_map(o), is_binary(o["id"]), do: o["id"]
+
+    Enum.any?(texts ++ opts, &(Regex.match?(@access_verb, &1) or Regex.match?(@access_empty, &1))) or
+      Enum.any?(ids, &Regex.match?(@access_option, &1))
   end
 
   defp opt_list(m), do: if(is_list(m["options"]), do: m["options"], else: [])

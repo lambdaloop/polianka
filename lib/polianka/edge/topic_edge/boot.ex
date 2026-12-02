@@ -69,7 +69,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
     st
   end
 
-  # answered access cards whose grant never reached the root (the topic was detached or the edge restarted): applied now.
+  # answered access cards whose grant never reached the root (topic detached or edge restarted): applied now.
   # Off the edge process: it reads the intent store and each replay waits for a live root.
   defp replay_intents(st) do
     Task.Supervisor.start_child(Polianka.Tasks, fn ->

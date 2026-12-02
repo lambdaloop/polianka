@@ -4,7 +4,7 @@ defmodule Polianka.ToolsCrashMessageTest do
   test "an unexpected exception names the Polianka function that raised it" do
     stack =
       try do
-        :erlang.binary_to_atom(1, :utf8)
+        :erlang.atom_to_binary(1, :utf8)
       rescue
         _ -> __STACKTRACE__
       end

@@ -93,6 +93,7 @@ defmodule Polianka.Edge.AccessIntentsTest do
     refute_received {:text, _, _}
 
     # the edge restarted (nothing of the hold survives): the replay finds the intent and hands it to the new root
+    TestWait.until(fn -> is_pid(:global.whereis_name({AccessIntents, c.id})) end)
     :global.unregister_name({AccessIntents, c.id})
     root = fake_root(self())
     live_edge = spawn(fn -> FakeEdge.loop(root) end)
