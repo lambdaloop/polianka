@@ -25,6 +25,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Sessions
+  alias Polianka.Edge.Runtime.TopicFolder
   alias Polianka.Edge.TopicEdge
   # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
@@ -63,14 +64,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   defp launch_attempt(st, s, root, kids) do
     o = st.o
     repo = topic_repo(o, st, s)
-    # a child of a folder topic works in the topic's folder: carry it on the session so every later step
-    # (sandbox root, git dirs, task card) resolves the same folder
-    s =
-      if repo[:repo] && repo[:repo] != o[:repo],
-        do:
-          s |> Map.put("repo", repo[:repo]) |> Map.put("folder_only", not File.exists?(Path.join(repo[:repo], ".git"))),
-        else: s
-
+    s = TopicFolder.carry(s, repo[:repo], o[:repo])
     opts0 = session_opts(st, s)
 
     with {:ok, cwd} <- workdir(repo, st.root, s),
@@ -312,7 +306,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   @doc false
   def late_sandbox(opts0, o, s, cwd) do
     s = Map.put(s, "cwd", cwd)
-    sbx = sandbox_opts(o, s, opts0, sbx_root(nil, s) || (is_binary(s["repo"]) && s["repo"]) || nil)
+    sbx = sandbox_opts(o, s, opts0, sbx_root(nil, s) || s["repo"])
     opts = Keyword.put(opts0, :cwd, cwd)
     {if(sbx, do: Keyword.put(opts, :sandbox, Session.input(sbx)), else: opts), sbx}
   end
@@ -384,28 +378,15 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   # the daemon's sandbox (config :polianka, :sandbox): its access, the worktree as repo;
   # a manager without an access spec writes nothing (like its policy)
-  # an adopted topic's workers get worktrees of the manager's checkout (TS does the same).
-  # A native folder topic (`polianka topic open` in a folder) has no home layout, but its manager's cwd is the
-  # topic's project folder: its workers work there too (research and audit in <folder>/dev/sessions/<name>), git
-  # checkout or not, so they never get an empty scratch folder in place of the project.
+  # workers of an adopted topic get worktrees of the manager's checkout, a folder topic's its folder (TopicFolder)
   @doc false
   def topic_repo(o, st, s) do
     with true <- !o[:repo] and s["role"] not in ["manager", "root"],
-         dir when is_binary(dir) <- topic_project_dir(st, s["topic"]) do
+         dir when is_binary(dir) <- TopicFolder.dir(st, s["topic"]) do
       Keyword.put(o, :repo, dir)
     else
       _ -> o
     end
-  end
-
-  # the project folder of a topic: its live manager's (or root's) cwd when that folder exists
-  @doc false
-  def topic_project_dir(st, topic) do
-    Enum.find_value(rows(st), fn {_, m} ->
-      if m["topic"] == topic and m["role"] in ["manager", "root"] and is_binary(m["cwd"]) and m["cwd"] != "" and
-           m["status"] not in ["released", "stopped"] and File.dir?(m["cwd"]),
-         do: m["cwd"]
-    end)
   end
 
   @doc false
