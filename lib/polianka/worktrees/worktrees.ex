@@ -11,6 +11,7 @@ defmodule Polianka.Worktrees do
   use Supervisor
 
   alias Polianka.Worktrees.Repo
+  alias Polianka.Worktrees.Snapshot
 
   def start_link(opts \\ []), do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -172,7 +173,7 @@ defmodule Polianka.Worktrees do
   def forget_tree(repo, path, branch_deleted) do
     repo = Path.expand(repo)
 
-    case Polianka.Worktrees.Snapshot.get(repo) do
+    case Snapshot.get(repo) do
       nil ->
         refresh_trees(repo)
 
@@ -192,7 +193,7 @@ defmodule Polianka.Worktrees do
             fresh_at: Map.get(snap, :fresh_at, snap.at)
         }
 
-        Polianka.Worktrees.Snapshot.put(repo, patched)
+        Snapshot.put(repo, patched)
         set_repo_trees(repo, patched.trees)
     end
   end
