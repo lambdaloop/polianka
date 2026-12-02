@@ -506,7 +506,11 @@ defmodule Polianka.Tools do
       {:error, _} when job != nil ->
         late_wake_slow(ctx, handle, r, job, retry_ms, System.monotonic_time(:millisecond))
 
-      {:error, _} ->
+      {:error, why} ->
+        Logger.warning(
+          "#{handle}: its wake failed (#{inspect(why, limit: 5)}) and it has no job record; the result is dropped"
+        )
+
         :ok
 
       _ ->
@@ -625,8 +629,15 @@ defmodule Polianka.Tools do
   rescue
     e -> {:error, Exception.message(e)}
   catch
-    :exit, r -> {:error, "exit: #{inspect(r)}"}
-    k, r -> {:error, "#{k}: #{inspect(r)}"}
+    :exit, {:timeout, _} ->
+      {:error,
+       "the topic host timed out before it answered; check the result (land_status for a land) before you retry"}
+
+    :exit, _ ->
+      {:error, "the topic host is not running on this edge"}
+
+    k, r ->
+      {:error, "#{k}: #{inspect(r)}"}
   end
 
   defp norm_ok(:ok), do: :ok
