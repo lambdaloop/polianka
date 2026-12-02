@@ -156,13 +156,18 @@ defmodule Polianka.Tools.Hub.Asks do
   defp access_ask?(a) do
     qs = if is_list(a["questions"]), do: Enum.filter(a["questions"], &is_map/1), else: []
     parts = [a | qs]
-    texts = for m <- parts, k <- ~w(takeaway body question), is_binary(m[k]), do: m[k]
-    opts = for m <- parts, o <- opt_list(m), x <- opt_texts(o), do: x
-    ids = for m <- parts, o <- opt_list(m), is_map(o), is_binary(o["id"]), do: o["id"]
 
-    Enum.any?(texts ++ opts, &(Regex.match?(@access_verb, &1) or Regex.match?(@access_empty, &1))) or
-      Enum.any?(ids, &Regex.match?(@access_option, &1))
+    Enum.any?(ask_texts(parts), &(Regex.match?(@access_verb, &1) or Regex.match?(@access_empty, &1))) or
+      Enum.any?(option_ids(parts), &Regex.match?(@access_option, &1))
   end
+
+  # every sentence an asker wrote: takeaway, body, question and each option's label and consequence
+  defp ask_texts(parts) do
+    texts = for m <- parts, k <- ~w(takeaway body question), is_binary(m[k]), do: m[k]
+    texts ++ for m <- parts, o <- opt_list(m), x <- opt_texts(o), do: x
+  end
+
+  defp option_ids(parts), do: for(m <- parts, o <- opt_list(m), is_map(o), is_binary(o["id"]), do: o["id"])
 
   defp opt_list(m), do: if(is_list(m["options"]), do: m["options"], else: [])
   defp opt_texts(o) when is_binary(o), do: [o]
