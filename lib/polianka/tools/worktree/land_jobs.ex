@@ -209,6 +209,14 @@ defmodule Polianka.Tools.Worktree.LandJobs do
     :ok
   end
 
+  defp interrupted_text(%{"kind" => "merge"} = rec),
+    do:
+      "interrupted by a restart before it finished: #{rec["main"]} may not have the merge; check it with hub_worktree{op:\"list\"} before you merge again"
+
+  defp interrupted_text(rec),
+    do:
+      "interrupted by a restart before it finished; nothing was landed. Retry with hub_worktree{op:\"land\", name:\"#{rec["name"]}\", ...}"
+
   defp end_orphan(rec) do
     main_sha = rev(rec["repo"], "refs/heads/#{rec["main"]}")
     tip = rec["tip"]
@@ -224,11 +232,7 @@ defmodule Polianka.Tools.Worktree.LandJobs do
         "text" => "landed (recovered after a restart): #{rec["main"]} is at #{Util.short(main_sha)}; #{tree}"
       })
     else
-      finish(rec, "interrupted", %{
-        "code" => "interrupted",
-        "text" =>
-          "interrupted by a restart before it finished; nothing was landed. Retry with hub_worktree{op:\"land\", name:\"#{rec["name"]}\", ...}"
-      })
+      finish(rec, "interrupted", %{"code" => "interrupted", "text" => interrupted_text(rec)})
     end
   end
 
@@ -277,7 +281,9 @@ defmodule Polianka.Tools.Worktree.LandJobs do
 
   @doc "The text of undelivered results, one line each."
   def pending_text(recs) do
-    Enum.map_join(recs, "", fn r -> "[land] #{r["name"]} #{r["state"]}: #{r["text"] || r["code"]} (#{r["id"]})\n" end)
+    Enum.map_join(recs, "", fn r ->
+      "[land] #{r["name"]} #{r["state"]}: #{r["text"] || r["code"] || "no reason recorded"} (#{r["id"]})\n"
+    end)
   end
 
   @doc """

@@ -279,6 +279,135 @@ defmodule Polianka.Tools.WorktreeLandJobsTest do
     assert git!(repo, ~w(log -1 --format=%s main)) == "add k.txt"
   end
 
+  defp branch_of(path), do: git!(path, ~w(rev-parse --abbrev-ref HEAD))
+
+  defp wake_ctx(root, repo, wake),
+    do:
+      Ctx.build("s1", "t1", repo, "build",
+        wt_root: root,
+        budget_ms: 0,
+        emit: fn _, _, _, _ -> :ok end,
+        wake: wake
+      )
+
+  defp wake_probe do
+    me = self()
+
+    fn h, r ->
+      send(me, {:wake, h, r})
+      :ok
+    end
+  end
+
+  describe "every land and merge ends landed with a sha or failed with a reason" do
+    test "a merge that conflicts fails with the conflict named, on the caller's reply and on its record", %{
+      ctx: ctx,
+      repo: repo
+    } do
+      tree_commit(ctx, repo, "cf1", "a.txt", "one\n")
+      tree_commit(ctx, repo, "cf2", "a.txt", "two\n")
+
+      assert {:error, e} = wt(ctx, %{"op" => "merge", "from" => branch_of(tree_path(repo, "cf1")), "into" => "cf2"})
+      assert e =~ "conflicts"
+      assert e =~ "Nothing changed"
+
+      rec = land_rec("cf2")
+      assert rec["state"] == "failed"
+      assert rec["code"] == "conflict"
+    end
+
+    test "a merge that outlives its budget wakes the session with the conflict reason", %{
+      root: root,
+      repo: repo,
+      ctx: ctx
+    } do
+      tree_commit(ctx, repo, "cf3", "a.txt", "three\n")
+      tree_commit(ctx, repo, "cf4", "a.txt", "four\n")
+
+      assert {:ok, %{"text" => pending}} =
+               wt(wake_ctx(root, repo, wake_probe()), %{
+                 "op" => "merge",
+                 "from" => branch_of(tree_path(repo, "cf3")),
+                 "into" => "cf4"
+               })
+
+      assert pending =~ "still running"
+      assert_receive {:wake, _handle, r}, 60_000
+      assert {:error, msg} = r
+      assert msg =~ "conflicts"
+
+      TestWait.until(fn -> match?(%{"delivered" => true}, land_rec("cf4")) end)
+      assert land_rec("cf4")["code"] == "conflict"
+    end
+
+    test "a merge that outlives its budget wakes the session with its merged result", %{
+      root: root,
+      repo: repo,
+      ctx: ctx
+    } do
+      tree_commit(ctx, repo, "mt1", "b.txt", "b\n")
+      tree_commit(ctx, repo, "mt2", "c.txt", "c\n")
+
+      assert {:ok, %{"text" => pending}} =
+               wt(wake_ctx(root, repo, wake_probe()), %{
+                 "op" => "merge",
+                 "from" => branch_of(tree_path(repo, "mt1")),
+                 "into" => "mt2"
+               })
+
+      assert pending =~ "still running"
+      assert_receive {:wake, _handle, r}, 60_000
+      assert {:ok, %{"text" => text}} = r
+      assert text != ""
+
+      rec = land_rec("mt2")
+      assert rec["state"] == "landed"
+      assert is_binary(rec["text"]) and rec["text"] != ""
+    end
+
+    test "a land whose check cannot be sandboxed fails with the reason, on the caller's reply and by wake", %{
+      root: root,
+      repo: repo,
+      ctx: ctx
+    } do
+      Polianka.Config.put_test(:sandbox, true)
+      on_exit(fn -> Polianka.Config.put_test(:sandbox, nil) end)
+
+      Application.put_env(:polianka, :test_land_check_scope_of, fn _ ->
+        {:ok, %{sandbox: %{access: %{"commit" => true}}, roots: []}}
+      end)
+
+      git!(repo, ~w(config polianka.landcheck true))
+
+      tree_commit(ctx, repo, "sb1", "s.txt", "s\n")
+      tree_commit(ctx, repo, "sb2", "t.txt", "t\n")
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "sb2", "tests" => "t"})
+      assert e =~ "the land check was not run"
+      assert land_rec("sb2")["code"] == "check_sandbox"
+
+      assert {:ok, %{"text" => pending}} =
+               wt(wake_ctx(root, repo, wake_probe()), %{"op" => "land", "name" => "sb1", "tests" => "t"})
+
+      assert pending =~ "still running"
+      assert_receive {:wake, _handle, r}, 60_000
+      assert {:error, msg} = r
+      assert msg =~ "the land check was not run"
+      assert land_rec("sb1")["state"] == "failed"
+    end
+  end
+
+  test "a topic host that times out or is down answers the caller with a readable reason, not a raw exit", %{ctx: ctx} do
+    timed_out = Map.put(ctx, :worktree, fn _ -> exit({:timeout, {GenServer, :call, [self(), :tool, 5_000]}}) end)
+    assert {:error, e} = wt(timed_out, %{"op" => "list"})
+    assert e =~ "the topic host timed out before it answered"
+    refute e =~ "exit:"
+
+    down = Map.put(ctx, :worktree, fn _ -> exit(:noproc) end)
+    assert {:error, e} = wt(down, %{"op" => "list"})
+    assert e =~ "the topic host is not running on this edge"
+  end
+
   defp simulate_restart_lock(ctx) do
     lock = Path.join(Polianka.Tools.Worktree.Trees.dev(ctx), ".land.lock")
     queue = lock <> ".queue"

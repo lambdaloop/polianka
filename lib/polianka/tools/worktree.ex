@@ -48,6 +48,11 @@ defmodule Polianka.Tools.Worktree do
   def run(ctx, args) do
     args = args || %{}
     {text, details} = if args["git"], do: hub_git(ctx, Map.delete(args, "git")), else: hub_worktree(ctx, args)
+
+    # a land or merge always says what happened: an empty result would leave the caller unable to tell landed from not
+    if args["op"] in ["land", "merge"] and String.trim(to_string(text)) == "",
+      do: Util.fail("internal", "#{args["op"]} returned no result text")
+
     {:ok, %{"text" => text, "details" => details}}
   rescue
     e in Fail -> {:error, "#{e.code}: #{e.message}"}
@@ -102,24 +107,59 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp git_op_merge(ctx, args) do
-    r =
-      MergeLoop.merge(ctx, %{
-        from: Util.s(args["from"]),
-        into: Util.s(args["into"]),
-        strategy: args["strategy"],
-        message: args["message"],
-        tests: args["tests"],
-        check: args["check"],
-        repo: args["repo"],
-        node: nil
+    merge_recorded(ctx, Util.s(args["into"]), Util.s(args["from"]), fn ->
+      r =
+        MergeLoop.merge(ctx, %{
+          from: Util.s(args["from"]),
+          into: Util.s(args["into"]),
+          strategy: args["strategy"],
+          message: args["message"],
+          tests: args["tests"],
+          check: args["check"],
+          repo: args["repo"],
+          node: nil
+        })
+
+      if r.noop do
+        {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).",
+         %{"sha" => r.sha, "noop" => true}}
+      else
+        {merged_text(r), %{"sha" => r.sha, "noop" => false}}
+      end
+    end)
+  end
+
+  # A merge is recorded like a land (LandJobs, kind "merge"): a late result reaches the session by wake, or by its next
+  # hub_worktree call when the wake fails, and a restart ends a merge that was running as interrupted.
+  defp merge_recorded(ctx, into, from, fun) do
+    job =
+      LandJobs.queue(ctx.topic, %{
+        "kind" => "merge",
+        "name" => into,
+        "main" => into,
+        "branch" => from,
+        "session" => ctx.session_id
       })
 
-    if r.noop do
-      {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).",
-       %{"sha" => r.sha, "noop" => true}}
-    else
-      {merged_text(r), %{"sha" => r.sha, "noop" => false}}
-    end
+    {text, details} =
+      try do
+        fun.()
+      rescue
+        e in Fail ->
+          LandJobs.finish(job, "failed", %{"code" => to_string(e.code), "text" => e.message})
+          reraise e, __STACKTRACE__
+
+        e ->
+          LandJobs.finish(job, "failed", %{"code" => "error", "text" => "the merge crashed: #{Exception.message(e)}"})
+          reraise e, __STACKTRACE__
+      catch
+        :exit, reason ->
+          LandJobs.finish(job, "failed", %{"code" => "error", "text" => "the merge stopped: #{inspect(reason)}"})
+          exit(reason)
+      end
+
+    LandJobs.finish(job, "landed", %{"text" => text})
+    {text, details}
   end
 
   defp merged_text(r) do
@@ -264,24 +304,26 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, w["name"])
     LandCheck.caller_check!(ctx, args["check"])
 
-    r =
-      MergeLoop.merge(ctx, %{
-        from: Util.s(args["from"]),
-        into: w["name"],
-        strategy: args["strategy"],
-        message: args["message"],
-        tests: args["tests"],
-        check: args["check"],
-        repo: nil,
-        node: sid
-      })
+    merge_recorded(ctx, w["name"], Util.s(args["from"]), fn ->
+      r =
+        MergeLoop.merge(ctx, %{
+          from: Util.s(args["from"]),
+          into: w["name"],
+          strategy: args["strategy"],
+          message: args["message"],
+          tests: args["tests"],
+          check: args["check"],
+          repo: nil,
+          node: sid
+        })
 
-    if r.noop do
-      {"#{w["name"]} already contains #{r.from}: nothing to merge.", Util.smap(r)}
-    else
-      {"Merged #{r.from} into #{w["name"]} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}. Your worktree is updated#{if r.checked_out_at, do: "", else: " (ref only)"}; run your tests again, commit if needed, then land.",
-       Util.smap(r)}
-    end
+      if r.noop do
+        {"#{w["name"]} already contains #{r.from}: nothing to merge.", Util.smap(r)}
+      else
+        {"Merged #{r.from} into #{w["name"]} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}. Your worktree is updated#{if r.checked_out_at, do: "", else: " (ref only)"}; run your tests again, commit if needed, then land.",
+         Util.smap(r)}
+      end
+    end)
   end
 
   defp wt_sweep(ctx, _args, _sid) do
