@@ -407,7 +407,7 @@ defmodule Polianka.Tools.Hub.Delegation do
         _ ->
           # out of the manager's bounds: the manager is woken to decline it, never to allow it
           if refusal_of(ask),
-            do: {%{"id" => "outside bounds"}, AccessRequests.decline_id((ask["access"] || %{})["op"])},
+            do: {%{"id" => "outside bounds"}, decline_option(ask)},
             else: wake_option_routine(ask, ctx)
       end
     else
@@ -418,11 +418,17 @@ defmodule Polianka.Tools.Hub.Delegation do
   # the option the manager's wake names for a card it may answer inside its bounds
   defp wake_opt(ask) do
     cond do
-      to_string(ask["irreversible_class"]) == "jobs" -> "once"
+      to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) -> "once"
       (ask["access"] || %{})["op"] == "start" -> "start"
       (ask["access"] || %{})["op"] == "project_roots" -> "approve"
       true -> "allow"
     end
+  end
+
+  # the card's own decline option (cancel, reject or deny) that the manager's wake names
+  defp decline_option(ask) do
+    ids = for %{"id" => id} <- ask["options"] || [], do: id
+    Enum.find(~w(cancel reject deny), "deny", &(&1 in ids))
   end
 
   defp wake_option_routine(ask, ctx) do
@@ -643,6 +649,10 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       (ask["access"] || %{})["op"] in ~w(request topic_grant project_roots start settings) ->
         check_topic_access(ask, opt, ctx)
+
+      # a card past the manager's bounds (a fix diff, an action, an undone spec): only its decline option works
+      refusal_of(ask) != nil ->
+        {:error, "#{refusal_of(ask)}: the manager may only decline this card"}
 
       true ->
         {:error, nil}

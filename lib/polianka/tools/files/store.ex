@@ -311,6 +311,7 @@ defmodule Polianka.Tools.Files.Store do
         "created_at" => now(ctx)
       })
 
+    ask = Polianka.Tools.ManagerCards.route(ask, ctx)
     emit(ctx, "ask.created", ctx.session_id, ask, ask["takeaway"])
     id
   end

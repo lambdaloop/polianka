@@ -25,7 +25,7 @@ defmodule Polianka.Tools.Files.SpecReopen do
   defp do_reopen(ctx, g, rel, spec) do
     sha = spec["sha"]
     title = g["title"] || rel
-    new_id = Store.create_ask(ctx, draft(rel, title, sha))
+    new_id = Store.create_ask(ctx, undo_card(ctx, draft(rel, title, sha)))
 
     g =
       Map.merge(g, %{
@@ -51,6 +51,18 @@ defmodule Polianka.Tools.Files.SpecReopen do
     )
 
     {:ok, new_id}
+  end
+
+  # the undo goes to the topic manager, which may only reject it; with the topic's specs kept with Lili
+  # (specs_to_manager off, set by the native answer path) Lili gets the approve card as before
+  defp undo_card(ctx, draft) do
+    if Map.get(ctx, :specs_to_manager, true),
+      do:
+        Polianka.Tools.ManagerCards.decline_only(
+          draft,
+          "this spec was approved and then undone: only Lili may approve it again"
+        ),
+      else: draft
   end
 
   defp draft(rel, title, sha) do

@@ -16,7 +16,7 @@ defmodule Polianka.ApprovalMode do
   """
 
   @modes ~w(manager_all manager_routine_lili_irreversible human_all)
-  @manager_all ~w(jobs publish upload data_delete access)
+  @manager_all ~w(jobs publish upload data_delete access fix_diff action)
   @manager_routine ~w(jobs access)
 
   @doc "The known modes."

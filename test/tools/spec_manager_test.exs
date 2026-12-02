@@ -116,4 +116,28 @@ defmodule Polianka.Tools.SpecManagerTest do
     # the approved card is no longer the one the spec points to: a second undo is refused
     assert {:error, _} = SpecReopen.reopen(ctx, rel, ask["id"])
   end
+
+  test "Lili's undo card reaches the manager, whose only option is to reject it", %{ctx: ctx, dir: dir} do
+    rel = "dev/specs/widget.md"
+    ask = submitted_ask(ctx, dir, rel)
+    assert %{"outcome" => _} = Files.on_spec_answered(ctx, ask, Map.merge(@manager, %{"option" => "approve"}))
+    _ = evs()
+
+    assert {:ok, _} = SpecReopen.reopen(ctx, rel, ask["id"])
+    {_, undo} = Enum.find(evs(), fn {t, p} -> t == "ask.created" and p["reopened"] == true end)
+    assert undo["route"] == "manager"
+    assert undo["refusal"] =~ "undone"
+    assert Enum.map(undo["options"], & &1["id"]) == ["reject"]
+  end
+
+  test "the manager may reject a card Lili sent back, but not approve it", %{ctx: ctx, dir: dir} do
+    rel = "dev/specs/widget.md"
+    ask = submitted_ask(ctx, dir, rel)
+    reopened = Map.put(ask, "reopened", true)
+
+    assert %{"outcome" => o} = Files.on_spec_answered(ctx, reopened, Map.put(@manager, "option", "reject"))
+    assert o != "ignored"
+
+    assert %{"outcome" => "ignored"} = Files.on_spec_answered(ctx, reopened, Map.put(@manager, "option", "approve"))
+  end
 end

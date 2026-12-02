@@ -26,8 +26,8 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
       ask["status"] != "open" ->
         {:error, "the spec card is #{ask["status"]}"}
 
-      truthy?(ask["reopened"]) ->
-        {:error, "this spec was sent back to Lili; she decides it"}
+      truthy?(ask["reopened"]) and opt != "reject" ->
+        {:error, "this spec was undone: the manager may only reject it, not approve it"}
 
       opt not in ~w(approve reject) ->
         {:error, "a build spec takes approve or reject"}

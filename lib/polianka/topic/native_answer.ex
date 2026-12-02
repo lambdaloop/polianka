@@ -339,7 +339,11 @@ defmodule Polianka.Topic.NativeAnswer do
   end
 
   defp reopen_spec(st, cmd, owner, folder, rel, ask) do
-    {r, evs} = run_files(st, folder, owner, fn ctx -> Polianka.Tools.Files.SpecReopen.reopen(ctx, rel, ask) end)
+    {r, evs} =
+      run_files(st, folder, owner, fn ctx ->
+        Polianka.Tools.Files.SpecReopen.reopen(Map.put(ctx, :specs_to_manager, specs_on?(st)), rel, ask)
+      end)
+
     st = record_events(st, evs)
 
     case r do

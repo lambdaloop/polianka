@@ -76,6 +76,7 @@ defmodule Polianka.Actions.Cards do
       "gate" => %{"allows" => allows, "grantable" => true, "grant_scope" => scope, "classes" => [Decl.grant_class()]}
     }
 
+    ask = Polianka.Tools.ManagerCards.route(ask, %{topic: Map.get(st, :topic)})
     emit(st, "ask.created", sid, ask, ask["takeaway"])
     st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
 

@@ -97,11 +97,12 @@ defmodule Polianka.Tools.Files.SpecAnswer do
   end
 
   # Lili answers a build spec card; the topic manager does too when the spec-to-manager setting is on
-  # (the native answer sets actor and via, and specs_to_manager). A reopened card is Lili's alone.
+  # (the native answer sets actor and via, and specs_to_manager). A reopened card is Lili's, except that
+  # the manager may reject it (decline only).
   defp answerer(%{"actor" => "human"}, _ask), do: "human"
 
-  defp answerer(%{"actor" => "manager", "via" => "delegation", "specs_to_manager" => true}, ask) do
-    if ask["reopened"] == true, do: nil, else: "manager"
+  defp answerer(%{"actor" => "manager", "via" => "delegation", "specs_to_manager" => true} = ans, ask) do
+    if ask["reopened"] == true and ans["option"] != "reject", do: nil, else: "manager"
   end
 
   defp answerer(_ans, _ask), do: nil
