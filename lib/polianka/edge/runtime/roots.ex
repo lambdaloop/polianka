@@ -319,6 +319,42 @@ defmodule Polianka.Edge.Runtime.Roots do
       else: {:reply, st.hosts[topic], st}
   end
 
+  # an access or action answer needs the topic's root: a live one is handed back; a starting one is waited for;
+  # a root that is not running is started from the topic's manager row first (nil when none can start)
+  @doc false
+  def root_for_answer(st, topic, from) do
+    case live_root(st, topic) do
+      pid when is_pid(pid) ->
+        {:reply, pid, st}
+
+      nil ->
+        st = if Slow.running?(st, {:root, topic}), do: st, else: ensure_for_answer(st, topic)
+
+        if Slow.running?(st, {:root, topic}),
+          do: {:noreply, Slow.wait(st, {:root, topic}, {:root_pid, from})},
+          else: {:reply, nil, st}
+    end
+  end
+
+  defp ensure_for_answer(st, topic) do
+    manager =
+      st
+      |> rows()
+      |> Map.values()
+      |> Enum.find(&(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+
+    if manager, do: ensure_root(st, manager), else: st
+  end
+
+  defp live_root(st, topic) do
+    pid = Map.get(st.roots, topic)
+    if is_pid(pid) and Process.alive?(pid), do: pid, else: nil
+  end
+
+  # a root-start waiter gets the root's pid; a hosts waiter gets the topic's hosts as before
+  defp reply_waiter({:root_pid, from}, st, topic), do: GenServer.reply(from, live_root(st, topic))
+  defp reply_waiter(from, st, topic), do: GenServer.reply(from, st.hosts[topic])
+
   @doc false
   def io_info({:io_done, key, res}, st), do: io_finish(st, key, res)
   def io_info({:io_boot}, st), do: Runtime.boot_children(st)
@@ -371,7 +407,7 @@ defmodule Polianka.Edge.Runtime.Roots do
           st
         end
 
-      Enum.each(e.waiters, &GenServer.reply(&1, st.hosts[topic]))
+      Enum.each(e.waiters, &reply_waiter(&1, st, topic))
       st
     end
   end

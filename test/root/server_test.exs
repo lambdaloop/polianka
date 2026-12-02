@@ -457,6 +457,22 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "a handler answer with no handler wired is refused with an error, not dropped", %{dir: dir} do
+    import ExUnit.CaptureLog
+    me = self()
+    s = start(dir, deliver: deliver_to(me))
+
+    log =
+      capture_log(fn ->
+        assert {:error, :no_handler} =
+                 Server.deliver_answer(s, %{"id" => "a6", "irreversible_class" => "action"}, "yes", %{})
+      end)
+
+    assert log =~ "a6"
+    refute_receive {:delivered, _, _, _}, 200
+    GenServer.stop(s)
+  end
+
   test "the host's :extra MFA feeds the guard hooks (G32)", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me), extra: {__MODULE__, :extra_hook, [me]})

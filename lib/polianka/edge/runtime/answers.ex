@@ -21,6 +21,8 @@ defmodule Polianka.Edge.Runtime.Answers do
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
+  # an access or action answer waits this long for the topic's root to start (the root start itself has 30 s)
+  @root_wait_ms 35_000
 
   @doc false
   def safe_info(m, id),
@@ -86,7 +88,7 @@ defmodule Polianka.Edge.Runtime.Answers do
             Logger.warning("edge runtime: action answer #{a["ask"]} rejected: #{e}")
 
           _ ->
-            deliver_answer(m, s, root, ask, text, a, kids)
+            deliver_answer(m, s, handler_root(st, s, root, ask), ask, text, a, kids)
         end
       end)
     end)
@@ -117,30 +119,84 @@ defmodule Polianka.Edge.Runtime.Answers do
 
   @doc false
   def deliver_answer(m, s, root, ask, text, a, kids) do
-    begin = fn ->
-      handler? = ask["irreversible_class"] in ["access", "action"]
-      # the session may be gone (restart): an exit falls back to the root route / a message
-      case if(handler? and is_pid(root), do: :route, else: catch_exit(fn -> answer_ref(m, s["id"], text, ask) end)) do
-        :ok ->
-          :ok
-
-        # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
-        _ when is_pid(root) ->
-          Polianka.Root.Server.deliver_answer(root, ask, text, a, %{
-            children: kids,
-            manager_idle: Roots.idle?(m, s["id"])
-          })
-
-        _ ->
-          case catch_exit(fn -> m.send_message(s["id"], text) end) do
-            :error -> Logger.error("edge runtime: answer to #{ask["id"]} for #{s["id"]} lost: session not reachable")
-            r -> r
-          end
-      end
-    end
-
-    begin.()
+    if handler_kind?(ask),
+      do: route_handler(m, s, root, ask, text, a, kids),
+      else: route_text(m, s, root, ask, text, a, kids)
   end
+
+  # an access or action answer goes to the topic root's handlers only; without a live root it is refused and
+  # logged, never sent to the session as plain text (that is how an approved grant was lost before)
+  defp route_handler(m, s, root, ask, text, a, kids) do
+    if live_root?(root) do
+      route_root(m, s, root, ask, text, a, kids)
+    else
+      Logger.error(
+        "edge runtime: #{ask["irreversible_class"]} answer to #{ask["id"]} for #{s["id"]} not delivered: no live root for topic #{inspect(s["topic"])}"
+      )
+
+      {:error, :no_root}
+    end
+  end
+
+  defp route_text(m, s, root, ask, text, a, kids) do
+    case catch_exit(fn -> answer_ref(m, s["id"], text, ask) end) do
+      :ok ->
+        :ok
+
+      _ when is_pid(root) ->
+        route_root(m, s, root, ask, text, a, kids)
+
+      _ ->
+        case catch_exit(fn -> m.send_message(s["id"], text) end) do
+          :error -> Logger.error("edge runtime: answer to #{ask["id"]} for #{s["id"]} lost: session not reachable")
+          r -> r
+        end
+    end
+  end
+
+  # TS deliverAnswer: the root routes it (manager: follow-up/steer, child, held, handlers); a refusal or a root
+  # that died is logged, never silent
+  defp route_root(m, s, root, ask, text, a, kids) do
+    ctx = %{children: kids, manager_idle: Roots.idle?(m, s["id"])}
+
+    case catch_exit(fn -> Polianka.Root.Server.deliver_answer(root, ask, text, a, ctx) end) do
+      {:error, e} ->
+        Logger.error("edge runtime: root refused answer #{ask["id"]} for #{s["id"]}: #{inspect(e)}")
+        {:error, e}
+
+      :error ->
+        Logger.error("edge runtime: root for answer #{ask["id"]} for #{s["id"]} is down")
+        {:error, :root_down}
+
+      route ->
+        route
+    end
+  end
+
+  # an access or action answer needs a live root: when the topic's root is not live, the edge starts it (or waits
+  # for its start) and the answer goes to that root; nil when no root can start
+  defp handler_root(st, s, root, ask) do
+    if handler_kind?(ask) and not live_root?(root),
+      do: root_for_answer(st, s["topic"]),
+      else: root
+  end
+
+  defp root_for_answer(st, topic) do
+    case Map.get(st, :server) do
+      edge when is_pid(edge) ->
+        case catch_exit(fn -> GenServer.call(edge, {:root_for_answer, topic}, @root_wait_ms) end) do
+          pid when is_pid(pid) -> pid
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp handler_kind?(ask), do: ask["irreversible_class"] in ["access", "action"]
+
+  defp live_root?(root), do: is_pid(root) and Process.alive?(root)
 
   # bugs.md #6: the answer names its card (and the tool call the card came from), so it resolves only
   # that pending question; a host module without answer/3 (test fakes) keeps the old call

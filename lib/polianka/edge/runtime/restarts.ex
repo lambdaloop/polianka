@@ -424,7 +424,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
     cond do
       row(st, sid) == nil ->
-        Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}")
+        Logger.error("edge runtime: #{kind} answer #{ask["id"]} for unknown session #{inspect(sid)} dropped")
         st
 
       # C31: an answer for a session whose host restart waits on its turn rides the restart
@@ -716,7 +716,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         next = fresh_next(st, sid, ask, ans, next)
         st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
 
-        {_, st} =
+        {res, st} =
           Commands.run(
             "set_access",
             Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}),
@@ -724,7 +724,16 @@ defmodule Polianka.Edge.Runtime.Restarts do
           )
 
         st = Parked.release_ready(st, sid)
-        Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
+
+        # a grant that did not apply is an error and a failure line, never the success line
+        if match?(%{"accepted" => true}, res) do
+          Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
+        else
+          why = if is_map(res), do: inspect(res["error"] || res), else: inspect(res)
+          Logger.error("edge runtime: access grant for #{sid} (ask #{ask["id"]}) not applied: #{why}")
+          Runtime.run(st, fn -> HostDeps.manager_line(sid, "access grant for #{sid} failed to apply: #{why}") end)
+        end
+
         st
 
       {:allow, _, _, _} ->

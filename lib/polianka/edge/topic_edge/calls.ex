@@ -189,6 +189,9 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   # while the topic's root (and with it the hosts) is starting, the caller waits for the start instead of reading nil
   defp do_call_3_2({:hosts, topic}, from, st), do: Roots.hosts_call(st, topic, from)
 
+  # an access or action answer waits for the topic's root (started when it is not running)
+  defp do_call_3_2({:root_for_answer, topic}, from, st), do: Roots.root_for_answer(st, topic, from)
+
   # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
   # same name+parent is reused (working, "starting") instead of a new node
   defp do_call_3_2({:register_process, spec}, _f, st) do

@@ -234,34 +234,40 @@ defmodule Polianka.Root.Server.Calls do
 
     route = AskRouting.route(ask, text, ans, Map.merge(base, ctx))
 
-    st =
-      case route do
-        {:manager, t, how} ->
-          Outbox.deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
+    # a handler answer with no handler wired is refused with an error reply, never dropped as if delivered
+    if match?({:handler, _, _, _}, route) and st.o[:handler] == nil do
+      Logger.error("root #{st.topic}: #{elem(route, 1)} answer #{ask["id"]} refused: no handler wired")
+      {:reply, {:error, :no_handler}, st}
+    else
+      st =
+        case route do
+          {:manager, t, how} ->
+            Outbox.deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
 
-        {:child, sid, t} ->
-          Outbox.deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
+          {:child, sid, t} ->
+            Outbox.deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
 
-        # C31: the edge queues it on the session's after-restart inputs (no handler: kept here)
-        {:hold, sid, t} ->
-          if f = st.o[:handler],
-            do:
-              (
-                run_task(fn -> cb(f, [{:handler, :hold, Map.put(ask, "session", sid), %{"text" => t}}]) end)
-                st
-              ),
-            else: save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
+          # C31: the edge queues it on the session's after-restart inputs (no handler: kept here)
+          {:hold, sid, t} ->
+            if f = st.o[:handler],
+              do:
+                (
+                  run_task(fn -> cb(f, [{:handler, :hold, Map.put(ask, "session", sid), %{"text" => t}}]) end)
+                  st
+                ),
+              else: save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
 
-        {:unknown, sid} ->
-          Logger.info("root #{st.topic}: answer for unknown session #{sid} kept")
-          st
+          {:unknown, sid} ->
+            Logger.info("root #{st.topic}: answer for unknown session #{sid} kept")
+            st
 
-        {:handler, _, _, _} = h ->
-          if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)
-          st
-      end
+          {:handler, _, _, _} = h ->
+            if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)
+            st
+        end
 
-    {:reply, route, st}
+      {:reply, route, st}
+    end
   end
 
   def on_state(st),
