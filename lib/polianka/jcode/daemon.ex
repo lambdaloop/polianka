@@ -253,7 +253,7 @@ defmodule Polianka.Jcode.Daemon do
   defp probe_once(opts, act0) do
     run = opts[:run]
 
-    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> server_gone(run) |> pinged(opts) do
+    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> server_gone(run, opts) |> pinged(opts) do
       :up ->
         case stale_sandbox(opts) do
           nil ->
@@ -291,8 +291,11 @@ defmodule Polianka.Jcode.Daemon do
   # A bridge outlives its server (jcode exits after idling with no clients): the API socket
   # still accepts, but every client is closed at once because the main socket refuses.
   # A main socket file nobody listens on is provably gone, so launch: stop_old reaps the
-  # orphan bridge. A missing file stays :up (a bridge may still be starting its server).
-  defp server_gone(:up, run) do
+  # orphan bridge. A missing file stays :up while the bridge is young (it may still be starting its server);
+  # after `server_grace_ms` (default 30 s) it is gone too: a bridge whose eager server start failed keeps
+  # listening with no server behind it and closes every client.
+  @server_grace_ms 30_000
+  defp server_gone(:up, run, opts) do
     case :gen_tcp.connect({:local, paths(run).main}, 0, [:binary, active: false], 1000) do
       {:ok, s} ->
         :gen_tcp.close(s)
@@ -302,12 +305,42 @@ defmodule Polianka.Jcode.Daemon do
         Logger.info("daemon ensure #{run}: bridge up but its server is gone; relaunching")
         :down
 
+      {:error, :enoent} ->
+        cond do
+          bridge_age_ms(run) <= (opts[:server_grace_ms] || @server_grace_ms) ->
+            :up
+
+          # a reload removes the socket until the new server binds: its marker is fresh meanwhile
+          reloading?(run) ->
+            :up
+
+          true ->
+            Logger.info("daemon ensure #{run}: bridge up but it never started a server; relaunching")
+            :down
+        end
+
       _ ->
         :up
     end
   end
 
-  defp server_gone(other, _run), do: other
+  defp server_gone(other, _run, _opts), do: other
+
+  # how long ago the bridge was launched (its pid file is written at launch); 0 when unknown
+  defp bridge_age_ms(run) do
+    case File.stat(paths(run).pid, time: :posix) do
+      {:ok, st} -> (System.os_time(:second) - st.mtime) * 1000
+      _ -> 0
+    end
+  end
+
+  # the daemon's reload marker (JCODE_RUNTIME_DIR is the run dir) was written in the last minute
+  defp reloading?(run) do
+    case File.stat(Path.join(run, "jcode.reload"), time: :posix) do
+      {:ok, st} -> System.os_time(:second) - st.mtime < 60
+      _ -> false
+    end
+  end
 
   defp pinged(:up, opts) do
     if opts[:ping] == true, do: Polianka.Jcode.Ping.run(opts[:run], opts[:ping_ms] || 10_000), else: :up

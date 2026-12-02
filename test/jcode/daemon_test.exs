@@ -342,6 +342,26 @@ defmodule Polianka.Jcode.DaemonTest do
     assert File.read!(Path.join(run, "launches")) == "launch\nlaunch\n"
   end
 
+  test "a bridge that never started a server (no main socket) is reused while young, relaunched after the grace",
+       %{run: run} do
+    bin = fake_bin(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    bridge = pidfile_pid(run)
+    refute File.exists?(Daemon.paths(run).main)
+    # young: its server may still be starting
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :reused}
+    # launched a minute ago and still no server (its eager start failed): an orphan that closes every client
+    File.touch!(Daemon.paths(run).pid, System.os_time(:second) - 60)
+    # unless it is mid-reload (the reload removes the socket until the new server binds)
+    File.write!(Path.join(run, "jcode.reload"), "{}")
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :reused}
+    File.rm!(Path.join(run, "jcode.reload"))
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, term_ms: 300) == {:ok, :launched}
+    poll(fn -> not File.exists?("/proc/#{bridge}") end)
+    assert pidfile_pid(run) != bridge
+    assert File.read!(Path.join(run, "launches")) == "launch\nlaunch\n"
+  end
+
   test "a failing launch command is an error, not a MatchError", %{run: run} do
     assert {:error, {:launch_failed, _}} =
              Daemon.ensure(run: run, home: run, jcode_bin: "/bin/true", cwd: Path.join(run, "missing-dir"))
