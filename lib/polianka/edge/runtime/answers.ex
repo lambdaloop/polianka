@@ -188,7 +188,7 @@ defmodule Polianka.Edge.Runtime.Answers do
       "edge runtime: #{ask["irreversible_class"]} answer to #{ask["id"]} held: no live root for topic #{inspect(topic)} yet; it is applied when the topic's jcode attaches"
     )
 
-    Task.start(fn ->
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
       # one hold per card: a replay finds the live hold of the same card and leaves it be
       if name == nil or :global.register_name(name, self()) == :yes,
         do: await_root(edge, topic, ask, deliver, 0, poll, max)
@@ -210,7 +210,11 @@ defmodule Polianka.Edge.Runtime.Answers do
         {:error, :no_root}
 
       _ ->
-        Process.sleep(poll)
+        receive do
+        after
+          poll -> :ok
+        end
+
         await_root(edge, topic, ask, deliver, waited + poll, poll, max)
     end
   end
