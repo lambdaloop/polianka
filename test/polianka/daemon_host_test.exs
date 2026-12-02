@@ -138,6 +138,31 @@ defmodule Polianka.Jcode.DaemonHostTest do
     assert Host.lookup(run) == nil
   end
 
+  test "a link that drops mid-stop (reply lost): reap lets the supervisor finish instead of killing it", %{
+    dir: dir,
+    run: run,
+    sup: sup,
+    sock: sock
+  } do
+    start_host(sock)
+    Polianka.Config.put_test(:jcode_supervisor, sup)
+    {env, _, _} = launch(dir, run)
+    fake = connected(sock, token_of(env), fn _ -> :noreply end)
+    # the supervisor VM, still finishing its stop: it exits by itself 1.5 s later
+    vm = Path.join(dir, "beam.smp")
+    File.ln_s!(System.find_executable("sleep"), vm)
+    env_vm = [{~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}, {~c"RELEASE_NAME", ~c"jcode_supervisor"}]
+    port = Port.open({:spawn_executable, vm}, [:binary, :exit_status, args: ["1.5"], env: env_vm])
+
+    reaper = Task.async(fn -> Daemon.reap(run) end)
+    assert_receive {:fake, ^fake, %{type: "jcode.stop"}}, 5_000
+    Fake.close(fake)
+
+    # its own exit (status 0), not the backstop SIGKILL
+    assert_receive {^port, {:exit_status, 0}}, 5_000
+    Task.await(reaper, 10_000)
+  end
+
   test "reap without a connection is the plain kill", %{run: run, sock: sock} do
     start_host(sock)
     assert Daemon.reap(run) == []

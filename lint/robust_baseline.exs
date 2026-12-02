@@ -65,7 +65,7 @@
   "lib/polianka/jcode/daemon.ex" => %{sleep: 1, spawn: 1},
   "lib/polianka/jcode/daemon/bridge.ex" => %{sleep: 1},
   "lib/polianka/jcode/daemon/lost.ex" => %{rescue_silent: 1},
-  "lib/polianka/jcode/daemon/procs.ex" => %{sleep: 1, rescue_silent: 1},
+  "lib/polianka/jcode/daemon/procs.ex" => %{sleep: 2, rescue_silent: 1},
   "lib/polianka/jcode/daemon/tool_homes.ex" => %{rescue_silent: 1},
   "lib/polianka/jcode/launch_gate.ex" => %{infinity: 1},
   "lib/polianka/jobs/jobs.ex" => %{rescue_silent: 2},

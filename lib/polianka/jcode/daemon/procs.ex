@@ -133,13 +133,24 @@ defmodule Polianka.Jcode.Daemon.Procs do
   Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file. When
   the run's jcode supervisor is connected over the host link it is asked first (`jcode.stop` with
   `reason`, up to 10 s: it cancels its tasks and stops Rust); the kill and cgroup kill stay as the
-  backstop and should then find nothing.
+  backstop and should then find nothing. If the link drops before the reply (the supervisor's link
+  crashed while it was stopping), the reply is lost but the stop goes on: wait out the rest of the
+  10 s for the supervisor VM to finish and exit before the kill.
   """
-  def reap(run, reason \\ :user) do
+  def reap(run, reason \\ :user, timeout \\ 10_000) do
     if Polianka.Host.connected?(run) do
-      case Polianka.Host.stop(run, reason, 10_000) do
-        :ok -> :ok
-        err -> Logger.warning("daemon reap #{run}: host stop failed (#{inspect(err)}), killing")
+      deadline = System.monotonic_time(:millisecond) + timeout
+
+      case Polianka.Host.stop(run, reason, timeout) do
+        :ok ->
+          :ok
+
+        {:error, :closed} ->
+          if not await_vm_exit(run, deadline),
+            do: Logger.warning("daemon reap #{run}: host link closed mid-stop and the supervisor is still up, killing")
+
+        err ->
+          Logger.warning("daemon reap #{run}: host stop failed (#{inspect(err)}), killing")
       end
     end
 
@@ -149,6 +160,21 @@ defmodule Polianka.Jcode.Daemon.Procs do
     for f <- [p.api, p.main, p.pid, p.bin, Polianka.Host.token_file(run)], do: File.rm(f)
     Polianka.Host.revoke(run)
     killed
+  end
+
+  # true once no jcode supervisor VM of `run` is left, false at `deadline`
+  defp await_vm_exit(run, deadline) do
+    cond do
+      not Enum.any?(procs(run), &supervisor_vm?/1) ->
+        true
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(100)
+        await_vm_exit(run, deadline)
+    end
   end
 
   @doc """
