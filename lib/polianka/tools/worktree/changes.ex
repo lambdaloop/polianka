@@ -224,19 +224,33 @@ defmodule Polianka.Tools.Worktree.Changes do
     end
   end
 
+  # pathspecs per git call: a long landed list is split so it never exceeds the argv limit
+  @status_batch 500
+
   @doc """
   Uncommitted paths (porcelain, incl. untracked) among `paths` only. git's scan is limited to those paths, so a
-  release checkout with many files costs no more than the paths asked about. An empty list runs no git at all
-  (an empty pathspec would scan the whole tree).
+  release checkout with many files costs no more than the paths asked about. The paths go in batches of #{@status_batch}.
+  If a batch fails, the full scan answers instead, so a failure never reads as clean. An empty list runs no git at
+  all (an empty pathspec would scan the whole tree).
   """
   def dirty_paths(_path, []), do: []
 
   def dirty_paths(path, paths) do
-    spec = Enum.map(paths, &(":(literal)" <> &1))
+    batches = Enum.map(Enum.chunk_every(paths, @status_batch), &status_batch(path, &1))
+
+    if Enum.all?(batches, &match?({:ok, _}, &1)) do
+      batches |> Enum.flat_map(fn {:ok, list} -> list end) |> Enum.uniq()
+    else
+      dirty_files(path)
+    end
+  end
+
+  defp status_batch(path, batch) do
+    spec = Enum.map(batch, &(":(literal)" <> &1))
 
     case Git.run(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--" | spec], timeout: 60_000) do
-      {:ok, o} -> parse_porcelain(String.split(o, <<0>>), [])
-      _ -> []
+      {:ok, o} -> {:ok, parse_porcelain(String.split(o, <<0>>), [])}
+      _ -> :error
     end
   end
 

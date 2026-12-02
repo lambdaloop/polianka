@@ -188,7 +188,8 @@ defmodule Polianka.Worktrees do
             legacy: Map.delete(snap.legacy, path),
             real: Map.delete(snap.real, path),
             at: now,
-            fresh_at: now
+            # freshness is kept: a stale snapshot stays stale and is re-read in the background
+            fresh_at: Map.get(snap, :fresh_at, snap.at)
         }
 
         Polianka.Worktrees.Snapshot.put(repo, patched)

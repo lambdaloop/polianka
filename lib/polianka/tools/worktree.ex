@@ -369,11 +369,19 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, name)
     r = Lifecycle.remove(ctx, name, false, sid, args["reason"])
 
-    if r.removed do
-      {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.", Util.smap(r)}
-    else
-      {"Worktree #{name} has uncommitted work (#{Enum.join(Enum.take(r.files, 4), ", ")}); it was not removed. Commit what you want to keep (hub_worktree commit), or ask Lili to confirm deleting it.",
-       %{"removed" => false, "dirty" => true, "files" => r.files}}
+    cond do
+      r.removed ->
+        {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.", Util.smap(r)}
+
+      Map.get(r, :delete_error) ->
+        # the delete failed after the decision to remove: report the reason, do not retry
+        {"Worktree #{name} was not removed: #{r.delete_error}.", %{"removed" => false, "delete_error" => r.delete_error}}
+
+      true ->
+        files = Map.get(r, :files, [])
+
+        {"Worktree #{name} has uncommitted work (#{Enum.join(Enum.take(files, 4), ", ")}); it was not removed. Commit what you want to keep (hub_worktree commit), or ask Lili to confirm deleting it.",
+         %{"removed" => false, "dirty" => true, "files" => files}}
     end
   end
 

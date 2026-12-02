@@ -428,7 +428,7 @@ defmodule Polianka.Worktrees.Git do
 
   defp call_telemetry(dir, args, status, ms) do
     :telemetry.execute([:polianka, :git_call], %{ms: ms}, %{
-      cmd: hd(args),
+      cmd: List.first(args) || "",
       args: Enum.join(args, " "),
       dir: dir,
       status: status
