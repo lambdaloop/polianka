@@ -34,7 +34,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
 
   defp ask_id(r), do: r["details"]["ask"] || Regex.run(~r/a_[0-9a-z]+/i, r["text"]) |> hd()
 
-  test "Pace is the manager's to allow; Plan off is outside its bounds and may only be declined", %{h: h} do
+  test "Pace and Plan off are the manager's to allow", %{h: h} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "preset" => "build"})
     pace = call(h, 2, "hub_access_request", %{"add" => %{"pace" => "together"}, "why" => "focus"}, kid)
     assert pace["ok"], inspect(pace)
@@ -47,12 +47,8 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert plan["ok"], inspect(plan)
     q = row(h, ask_id(plan))
     assert get_in(q, ["access", "route"]) == "manager"
-    assert get_in(q, ["access", "refusal"]) =~ "Plan off"
-    assert ids(q) == ["deny"]
-    refused = call(h, 5, "hub_approve", %{"ask" => q["id"], "option" => "allow"}, @root)
-    refute refused["ok"]
-    assert inspect(refused) =~ "outside your bounds"
-    assert call(h, 6, "hub_approve", %{"ask" => q["id"], "option" => "deny"}, @root)["ok"]
+    refute get_in(q, ["access", "refusal"])
+    assert call(h, 5, "hub_approve", %{"ask" => q["id"], "option" => "allow"}, @root)["ok"]
   end
 
   test "a project roots card goes to the manager, which may approve in-bounds roots; a too-wide root is refused with no card",
@@ -73,7 +69,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert b["text"] =~ "too wide"
   end
 
-  test "a topic-wide grant goes to the manager; a broad write is outside its bounds and may only be declined", %{
+  test "a topic-wide grant goes to the manager; a write that names the hard floor may only be declined", %{
     h: h,
     folder: folder
   } do
@@ -98,12 +94,12 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert b["ok"], inspect(b)
     bad = row(h, ask_id(b))
     assert get_in(bad, ["access", "route"]) == "manager"
-    assert get_in(bad, ["access", "refusal"]) =~ "broad write"
+    assert get_in(bad, ["access", "refusal"]) =~ "hard floor"
     assert ids(bad) == ["deny"]
     refute call(h, 4, "hub_approve", %{"ask" => bad["id"], "option" => "allow"}, @root)["ok"]
   end
 
-  test "a start card goes to the manager; outside the topic's bounds it may only cancel", %{h: h} do
+  test "a start card goes to the manager; one that names the hard floor may only cancel", %{h: h} do
     r =
       call(
         h,
@@ -125,7 +121,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert r2["ok"], inspect(r2)
     b = start_card(h, "out")
     assert get_in(b, ["access", "route"]) == "manager"
-    assert get_in(b, ["access", "refusal"]) =~ "broad write"
+    assert get_in(b, ["access", "refusal"]) =~ "hard floor"
     assert ids(b) == ["cancel"]
     refute call(h, 4, "hub_approve", %{"ask" => b["id"], "option" => "start"}, @root)["ok"]
     assert call(h, 5, "hub_approve", %{"ask" => b["id"], "option" => "cancel"}, @root)["ok"]

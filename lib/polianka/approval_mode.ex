@@ -4,7 +4,7 @@ defmodule Polianka.ApprovalMode do
   says who answers inside the bounds.
 
     * `manager_all` (default): the topic manager decides jobs, publish, upload, data_delete and session access
-      requests inside the code bounds (`Polianka.Broker.ManagerBounds`; a broad write stays Lili's); one
+      requests above the hard floor (`Polianka.Broker.Floor`); one
       `approval.delegated` row per decision, no card to Lili.
     * `manager_routine_lili_irreversible`: the manager decides jobs and session access requests; publish, upload
       and data_delete stay Lili's card.

@@ -63,6 +63,7 @@ defmodule Polianka.Broker do
   alias Polianka.Actions.Runner
   alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
+  alias Polianka.Broker.DeleteAudit
   alias Polianka.Broker.GrantArgs
   alias Polianka.Broker.RemoteCommand
 
@@ -413,7 +414,7 @@ defmodule Polianka.Broker do
         rec =
           Map.merge(rec, %{
             "state" => "denied",
-            "result" => %{"exit" => nil, "output_tail" => "denied by Lili, not run", "ms" => nil}
+            "result" => %{"exit" => nil, "output_tail" => "denied, not run", "ms" => nil}
           })
 
         st = put(st, rec)
@@ -567,6 +568,7 @@ defmodule Polianka.Broker do
   defp run(exec, rec, timeout, home) do
     t0 = System.monotonic_time(:millisecond)
     {extra, tmp} = Confine.publish_sandbox(rec, home)
+    deleted = if rec["class"] == "data_delete", do: DeleteAudit.measure(rec["paths"])
     Process.put(:broker_out, {0, []})
 
     sink = &keep_chunk/1
@@ -584,6 +586,7 @@ defmodule Polianka.Broker do
     out = tail(acc, @cap)
 
     %{exit: r[:code], output_tail: out_note(out, r, timeout), ms: System.monotonic_time(:millisecond) - t0}
+    |> then(&if deleted, do: Map.put(&1, :deleted, deleted), else: &1)
   end
 
   defp keep_chunk(chunk) do
@@ -630,20 +633,41 @@ defmodule Polianka.Broker do
 
         st = put(st, rec)
 
-        st.emit.("broker.ran", %{
-          id: id,
-          session: rec["session"],
-          topic: rec["topic"],
-          exit: res.exit,
-          ms: res.ms,
-          output_sha256: :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
-        })
+        st.emit.("broker.ran", ran_payload(id, rec, res))
 
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))
         {:noreply, st}
 
       _ ->
         {:noreply, st}
+    end
+  end
+
+  # the audit row: who asked, who approved, why, and for a delete what it removed (no trash, no undo)
+  defp ran_payload(id, rec, res) do
+    base = %{
+      id: id,
+      session: rec["session"],
+      topic: rec["topic"],
+      class: rec["class"],
+      asker: rec["session"],
+      approver: rec["approver"],
+      reason: rec["reason"],
+      exit: res.exit,
+      ms: res.ms,
+      output_sha256: :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
+    }
+
+    case res[:deleted] do
+      nil ->
+        base
+
+      del ->
+        Map.merge(base, %{
+          deleted: del,
+          bytes: Enum.sum(for d <- del, do: d.size),
+          files: Enum.sum(for d <- del, do: d.files)
+        })
     end
   end
 

@@ -755,9 +755,10 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert call(h, 11, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)["ok"]
   end
 
-  test "a session's access request goes to the manager with no topic grant; a broad write goes to it to decline", %{
-    h: h
-  } do
+  test "a session's access request goes to the manager with no topic grant; one naming the hard floor is refused at once",
+       %{
+         h: h
+       } do
     kid = spawn_kid(h, 31, %{"name" => "kid"})
     r = call(h, 32, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
     assert r["ok"], inspect(r)
@@ -767,17 +768,13 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     # the manager's card is a muted line for Lili, not a card she must answer
     assert inbox_floor(h, id) == "fyi"
 
+    # the hard floor is refused at request time: no card for the manager, none for Lili
     broad = call(h, 33, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
-    assert broad["ok"], inspect(broad)
-    id2 = broad["details"]["ask"]
-    # a broad write is past the manager's bounds: routed to it with the refusal, still no card to Lili
-    assert get_in(Db.get(proj(h), "asks", id2), ["access", "route"]) == "manager"
-    assert get_in(Db.get(proj(h), "asks", id2), ["access", "refusal"]) =~ "broad write"
-    assert broad["text"] =~ "is with your manager"
-    assert inbox_floor(h, id2) == "fyi"
+    refute broad["ok"]
+    assert inspect(broad) =~ "hard floor"
   end
 
-  test "the manager allows a routed session request with hub_approve; a broad write is refused; no topic grant appears",
+  test "the manager allows a routed session request with hub_approve; a hard-floor write is refused; no topic grant appears",
        %{
          h: h
        } do
@@ -790,16 +787,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert ok["ok"], inspect(ok)
     assert length(Db.where(proj(h), "grants", fn _ -> true end)) == grants
 
-    # a broad write goes to the manager too, with its refusal: the manager may only decline it, no card to Lili
     broad = call(h, 44, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
-    id2 = broad["details"]["ask"]
-    row = Db.get(proj(h), "asks", id2)
-    assert get_in(row, ["access", "route"]) == "manager"
-    assert get_in(row, ["access", "refusal"]) =~ "broad write"
-    refused = call(h, 45, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
-    refute refused["ok"]
-    assert inspect(refused) =~ "outside your bounds"
-    assert call(h, 46, "hub_approve", %{"ask" => id2, "option" => "deny"}, @root)["ok"]
+    refute broad["ok"]
   end
 
   defp inbox_floor(h, ask_id) do

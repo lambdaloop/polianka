@@ -16,8 +16,6 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.Actions.Defaults
   alias Polianka.ApprovalMode
   alias Polianka.Broker.Grants
-  alias Polianka.Broker.ManagerBounds
-  alias Polianka.Boundary.Ledger
 
   @classes ~w(publish data_delete jobs upload)
 
@@ -279,7 +277,7 @@ defmodule Polianka.Broker.Glue do
        "id" => id,
        "state" => "attached",
        "text" =>
-         "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."
+         "Same request already waiting (#{id}); it runs once. Continue other work; you'll get one message with the outcome."
      }}
   end
 
@@ -290,7 +288,8 @@ defmodule Polianka.Broker.Glue do
      %{
        "id" => spec["id"],
        "state" => "asked",
-       "text" => "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."
+       "text" =>
+         "Waiting for your manager's approval (#{spec["id"]}). Continue other work; you'll get one message with the outcome."
      }}
   end
 
@@ -307,32 +306,20 @@ defmodule Polianka.Broker.Glue do
   end
 
   @doc """
-  A broker card the topic's approval mode gives the manager goes to the manager, never to Lili.
-  Inside the bounds (a job under the topic's access grants, or a publish, upload or delete the code
-  bounds accept) the manager gets once or deny. Outside them it gets deny only, with the refusal
-  reason in `refusal`: it declines, and nothing is approved past the bounds.
+  A broker card the topic's approval mode gives the manager goes to the manager, never to Lili: once or
+  deny. The only code bound is the hard floor (`Polianka.Broker.Floor`), refused when the request is made,
+  so a card that exists is one the manager may approve.
   """
-  def manager_route(spec, req, topic, path \\ Grants.path()) do
+  def manager_route(spec, req, topic, _path \\ Grants.path()) do
     cls = to_string(req["class"])
 
     if ApprovalMode.manager_decides?(ApprovalMode.for_topic(topic), cls) do
-      case bounds_check(req, cls, topic, path) do
-        :ok ->
-          spec
-          |> to_manager_card(req)
-          |> Map.put("options", [
-            %{"id" => "once", "label" => "Allow once (your manager approves it inside the topic's bounds)"},
-            %{"id" => "deny", "label" => "Deny"}
-          ])
-
-        {:error, why} ->
-          reason = reason_text(why)
-
-          spec
-          |> to_manager_card(req)
-          |> Map.merge(%{"refusal" => reason, "takeaway" => outside_takeaway(spec["takeaway"], reason)})
-          |> Map.put("options", [%{"id" => "deny", "label" => "Deny (outside your bounds: #{reason})"}])
-      end
+      spec
+      |> to_manager_card(req)
+      |> Map.put("options", [
+        %{"id" => "once", "label" => "Allow once (your manager decides; recorded in the audit)"},
+        %{"id" => "deny", "label" => "Deny"}
+      ])
     else
       spec
     end
@@ -345,39 +332,6 @@ defmodule Polianka.Broker.Glue do
       "cwd" => req["cwd"],
       "paths" => req["paths"] || []
     })
-  end
-
-  # the card's takeaway with the refusal reason after it; both are ledger values, parsed at the boundary
-  defp outside_takeaway(takeaway, reason) do
-    case Ledger.parse_takeaway(takeaway) do
-      {:ok, text} when text != "" -> "#{text} Outside your bounds (#{reason}): decline it."
-      _ -> "Outside your bounds (#{reason}): decline it."
-    end
-  end
-
-  defp reason_text(why) do
-    case Ledger.parse_why(why) do
-      {:ok, text} -> text
-      {:error, _} -> "outside your bounds"
-    end
-  end
-
-  # :ok when the request is inside the bounds the manager may approve, else {:error, reason}
-  defp bounds_check(req, cls, topic, path) do
-    cond do
-      cls == "jobs" ->
-        cover = topic_access_grants(topic, path)
-
-        if cover != [] and Broker.granted?(cover, req),
-          do: :ok,
-          else: {:error, "the job is outside the topic's access grant"}
-
-      cls in ManagerBounds.classes() ->
-        ManagerBounds.check(req)
-
-      true ->
-        {:error, "#{cls} has no manager bounds"}
-    end
   end
 
   @doc "Emit the broker card as `ask.created`."
@@ -413,7 +367,7 @@ defmodule Polianka.Broker.Glue do
   @doc "The one message a session gets with the outcome."
   def result_text(r) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
-    if r["denied"], do: "hub_run_approved #{r["id"]}: denied by Lili, not run.", else: run_text(r)
+    if r["denied"], do: "hub_run_approved #{r["id"]}: denied, not run.", else: run_text(r)
   end
 
   defp run_text(r) do

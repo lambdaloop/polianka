@@ -78,17 +78,11 @@ defmodule Polianka.Tools.Hub.Asks do
   end
 
   # an approval-class card (publish, upload, data_delete) goes to the topic manager when the topic's approval
-  # mode lets it decide that class. The code bounds still apply: a card they cannot check is declined by the
-  # manager, with the reason in `refusal`
+  # mode lets it decide that class; the hard floor is checked when the manager answers
   defp route_to_manager(%{"irreversible_class" => cls} = ask, ctx) when cls in @agent_irreversible do
-    if Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), cls) do
-      case Polianka.Broker.ManagerBounds.check(%{"class" => cls, "argv" => []}) do
-        :ok -> Map.put(ask, "route", "manager")
-        {:error, why} -> ask |> Map.put("route", "manager") |> Map.put("refusal", why)
-      end
-    else
-      ask
-    end
+    if Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), cls),
+      do: Map.put(ask, "route", "manager"),
+      else: ask
   end
 
   defp route_to_manager(ask, _ctx), do: ask

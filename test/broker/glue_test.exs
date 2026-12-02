@@ -50,7 +50,8 @@ defmodule Polianka.Broker.GlueTest do
     ApprovalMode.record("t_glue_lili", "human_all")
     {b, t} = start(ctx)
 
-    assert {:ok, %{"text" => "Waiting for Lili's approval" <> _, "details" => %{"id" => id, "state" => "asked"}}} =
+    assert {:ok,
+            %{"text" => "Waiting for your manager's approval" <> _, "details" => %{"id" => id, "state" => "asked"}}} =
              Polianka.Tools.call(t, "hub_run_approved", args(ctx))
 
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000

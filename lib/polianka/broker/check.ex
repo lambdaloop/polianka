@@ -27,12 +27,12 @@ defmodule Polianka.Broker.Check do
   @doc "Validate and normalize a request. `roots` = the session's writable roots."
   def validate(req, roots) do
     req = string_keys(req)
-    argv = Polianka.Broker.GrantArgs.unwrap(req["argv"])
-    cwd = req["cwd"]
     class = to_string(req["class"] || "")
     paths = req["paths"] || []
+    cwd = req["cwd"] || delete_cwd(class, paths)
+    argv = Polianka.Broker.GrantArgs.unwrap(delete_argv(req["argv"], class, paths))
 
-    case problem(argv, cwd, class, paths, roots) do
+    case problem(argv, cwd, class, paths, roots, req) do
       nil ->
         {:ok,
          %{
@@ -50,10 +50,28 @@ defmodule Polianka.Broker.Check do
   end
 
   # checked in this order; the first problem found is the answer
-  defp problem(argv, cwd, class, paths, roots),
+  defp problem(argv, cwd, class, paths, roots, req),
     do:
-      shape_problem(argv, cwd, class) || path_problem(cwd, class, paths, roots) ||
+      shape_problem(argv, cwd, class) || path_problem(class, paths, roots) || floor_problem(req, argv, cwd, paths) ||
         class_problem(argv, cwd, class, paths)
+
+  # a delete needs no working directory: the parent of its first path stands in for it
+  defp delete_cwd("data_delete", [p | _]) when is_binary(p), do: Path.dirname(p)
+  defp delete_cwd(_, _), do: nil
+
+  # a delete is its paths: the broker removes them itself, so the argv is only the record of it
+  defp delete_argv(argv, "data_delete", [_ | _] = paths) when argv in [nil, []] and is_list(paths),
+    do: ["rm", "-rf", "--" | Enum.filter(paths, &is_binary/1)]
+
+  defp delete_argv(argv, _class, _paths), do: argv
+
+  # the hard floor is the one bound: a request naming it is refused here, with the reason, and no card is made
+  defp floor_problem(req, argv, cwd, paths) do
+    case Polianka.Broker.Floor.check(%{"argv" => argv, "cwd" => cwd, "paths" => paths, "topic" => req["topic"]}) do
+      :ok -> nil
+      {:floor, reason} -> "refused: " <> reason
+    end
+  end
 
   defp shape_problem(argv, cwd, class) do
     cond do
@@ -71,12 +89,8 @@ defmodule Polianka.Broker.Check do
     end
   end
 
-  defp path_problem(cwd, class, paths, roots) do
+  defp path_problem(class, paths, roots) do
     cond do
-      # B3: confinement on resolved paths (a symlink in cwd must not redirect the rw bind)
-      not Enum.any?(real_roots(roots), &inside?(real(cwd), &1)) ->
-        "cwd #{cwd} is outside the session's writable roots"
-
       not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
         "paths must be absolute"
 
@@ -98,9 +112,6 @@ defmodule Polianka.Broker.Check do
     cond do
       paths == [] ->
         "data_delete needs the paths it deletes"
-
-      Enum.any?(paths, &symlink?/1) ->
-        "data_delete paths must not be symlinks: #{Enum.join(Enum.filter(paths, &symlink?/1), ", ")}"
 
       outside_targets(argv, cwd, paths) != [] ->
         "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"
@@ -130,8 +141,6 @@ defmodule Polianka.Broker.Check do
         p = Path.expand(p)
         if(p == "/", do: "/", else: Path.join(real(Path.dirname(p)), Path.basename(p)))
       )
-
-  defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
 
   @doc "rm targets (non-flag args; everything after `--`) that are not inside one of `paths`."
   def outside_targets([cmd | args], cwd, paths) do

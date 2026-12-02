@@ -18,7 +18,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     only: [
       access_add: 1,
       add_lines: 2,
-      broad_write?: 1,
       merge_add: 2,
       topic_access_titles: 1,
       unknown_access_keys: 1,
@@ -36,7 +35,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   ]
 
   # a broad write (/, *, ~) is past the manager's bounds: it may only decline the request
-  @broad_refusal "a broad write (/, *, ~)"
 
   @refused_options [
     %{
@@ -144,13 +142,20 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   defp request_card(a, ctx, me, {name, cur, _cwd}, {missing, full, open}, why) do
     case auto_access(ctx, me, name, cur, missing, open, why) do
       nil ->
-        # the topic's manager answers every access request (no card to her); a broad write (/, *, ~) is
-        # outside its bounds, so it may only decline that one, with the refusal on the card
+        # the topic's manager answers every access request (no card to Lili); one that names the hard floor
+        # may only be declined, with the refusal on the card
         merged = if open, do: merge_add(open["access"]["add"] || %{}, full), else: full
         route = if manager_routes?(ctx), do: "manager"
-        refusal = if route && not manager_answers?(ctx, merged), do: @broad_refusal
-        {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route, refusal)
-        {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
+
+        case bounds_refusal(%{"op" => "request", "add" => merged}) do
+          nil ->
+            {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route, nil)
+            {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
+
+          floor ->
+            {:error,
+             "hub_access_request: refused, #{floor}. No card was made: the hard floor is not granted to anyone (only Lili edits `access_floor` in config). Ask for the narrower path you need."}
+        end
 
       res ->
         res
@@ -632,9 +637,10 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     |> Enum.reduce(%{}, &merge_add(&2, &1))
   end
 
-  # the manager may allow an access request that asks for no broad write (/, *, ~); it declines the rest
+  # the manager may allow an access request unless it names the hard floor (it declines that one)
   @doc false
-  def manager_answers?(ctx, full), do: not broad_write?(full) and manager_routes?(ctx)
+  def manager_answers?(ctx, full),
+    do: bounds_refusal(%{"op" => "request", "add" => full}) == nil and manager_routes?(ctx)
 
   # the topic's approval mode lets the manager decide access: every session access request goes to it
   @doc false
@@ -673,26 +679,9 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   def decline_id("project_roots"), do: "reject"
   def decline_id(_), do: "deny"
 
-  # why the card is past the manager's bounds for its kind (nil: inside them)
+  # why the card is past the only bound left, the hard floor (nil: the manager may decide it)
   @doc false
-  def bounds_refusal(acc) do
-    case acc["op"] do
-      "request" ->
-        if broad_write?(acc["add"] || %{}), do: @broad_refusal
-
-      op when op in ~w(topic_grant start) ->
-        if broad_write?(acc["proposed"] || %{}), do: @broad_refusal
-
-      "project_roots" ->
-        if Enum.any?(acc["paths"] || [], &AccessDelta.broad_path?/1), do: "a broad project root (/, *, ~)"
-
-      "settings" ->
-        if get_in(acc, ["changes", "plan"]) == "off", do: "turning Plan off"
-
-      _ ->
-        "this kind of access"
-    end
-  end
+  defdelegate bounds_refusal(acc), to: Polianka.Broker.Floor, as: :access_refusal
 
   @doc false
   def where_card(ctx),
