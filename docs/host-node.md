@@ -28,33 +28,36 @@ It is **off by default**. While it is off, `bin/polianka` behaves exactly as bef
 
 Run these from the polianka-elixir checkout on the machine that runs the live node. Read the script before you run it.
 
-1. `scripts/host-node-enable.sh check` (the default, read-only). It exits 1 when a jcode process runs for your user,
-   or when the hub is not ready (see prerequisites). Otherwise it prints the state and exactly what enable would do.
-2. `scripts/host-node-enable.sh enable`. It runs check first, then writes `~/.config/polianka/host-node.env` (mode 0600:
-   `POLIANKA_CORE_URL` on the live port, `POLIANKA_EDGE_TOKEN_FILE` pointing at the token file), runs
-   `bin/polianka-host ensure`, restarts the live node with `scripts/restart.sh`, and checks health before and after.
-   Then it waits up to 60 s for the core to see this machine's edge (`<hostname -s>-host`) as up. If the restart or
-   the edge check fails, the env file is kept and the script exits 1: run rollback.
-3. `scripts/host-node-enable.sh rollback`. It removes the env file, stops the host node, restarts the live node and
-   checks health. Safe to run twice.
+1. `scripts/host-node-enable.sh check` (the default, read-only). It exits 1 when a jcode process runs for your user or
+   when the host token is missing. Otherwise it prints the state of the drop-in, the env file and the core's view of
+   this machine's edge (`<hostname -s>-host`), and exactly what enable would do.
+2. `scripts/host-node-enable.sh enable`. It runs check first, then:
+   - writes the drop-in `~/.config/systemd/user/polianka-elixir.service.d/host-node.conf` with
+     `Environment=POLIANKA_REMOTE_EDGES=1`, so the live node serves `/ws/edge` next to its local edge
+     (`lib/polianka_web/edge_socket.ex:32-33`). A different file already there is backed up first; a matching one is left alone;
+   - writes `~/.config/polianka/host-node.env` (mode 0600: `POLIANKA_CORE_URL` on the live port,
+     `POLIANKA_EDGE_TOKEN_FILE` pointing at the token file);
+   - runs `bin/polianka-host ensure`, then `systemctl --user daemon-reload`, then restarts the live node with
+     `scripts/restart.sh`;
+   - checks health before and after, then waits up to 60 s for the core to see this machine's edge as up.
+
+   If `ensure` or the daemon-reload fails, the env file and drop-in are put back and the live node is not restarted.
+   If the restart, the health check or the edge check fails afterwards, the files are kept and the script exits 1: run rollback.
+3. `scripts/host-node-enable.sh rollback`. It removes the env file, stops the host node, removes the drop-in this script
+   wrote (a different file at that path is moved aside to `.bak.<time>`), runs daemon-reload, restarts the live node and
+   checks health. `cutover.conf` and `data.conf` are not touched. Safe to run twice.
 
 `scripts/restart.sh` with no argument deploys main first when main differs from the running release, so enable can
 also deploy. Live-node restarts get a heads-up first.
 
-Prerequisites (check refuses until both hold):
+Prerequisite (check refuses until it holds): a host token saved at `~/.config/polianka/host-node.token` (mode 0600),
+paired with the alias `<hostname -s>-host`. Run the pairing flow (`POST /api/pair/start`, approve at `/pair/<code>`,
+the poll returns the token), or add it to the hosts table.
 
-- The live unit has `Environment=POLIANKA_REMOTE_EDGES=1`, added in a drop-in under
-  `~/.config/systemd/user/polianka-elixir.service.d/` followed by a live restart. Without it the live node does not
-  serve `/ws/edge` next to its local edge (`lib/polianka_web/edge_socket.ex:32-33`).
-- A host token saved at `~/.config/polianka/host-node.token` (mode 0600), paired with the alias
-  `<hostname -s>-host`: run the pairing flow (`POST /api/pair/start`, approve at `/pair/<code>`, the poll returns the
-  token), or add it to the hosts table.
-
-Turning it off also leaves the hub prerequisites in place. Revoke the host token and unset `POLIANKA_REMOTE_EDGES`
-at a later planned restart, only if no other remote edge uses them.
+Rollback keeps the token. Revoke it in the hosts table only when no host node will be used again.
 
 Scripts and test seams: `POLIANKA_HOST_JCODE_MATCH` (regex for jcode processes), `POLIANKA_HOST_RESTART` (restart
-command). Use them on a throwaway core only, never for the live node.
+command), `POLIANKA_HOST_SYSTEMCTL` (daemon-reload command). Use them on a throwaway core only, never for the live node.
 
 Other overrides for `bin/polianka-host` and tests: `XDG_CONFIG_HOME` / `XDG_STATE_HOME` / `XDG_RUNTIME_DIR` (file,
 data, socket and lock paths), `POLIANKA_RELEASE` (release script), `POLIANKA_HOST_WAIT` (start wait, 30 s),
