@@ -635,7 +635,10 @@ defmodule Polianka.Tools do
       {:error,
        "the topic host timed out before it answered; check the result (land_status for a land) before you retry"}
 
-    :exit, _ ->
+    :exit, :noproc ->
+      {:error, "the topic host is not running on this edge"}
+
+    :exit, {:noproc, _} ->
       {:error, "the topic host is not running on this edge"}
 
     k, r ->
