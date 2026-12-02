@@ -71,9 +71,11 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
       "access" => card_access(ctx, me, name, {changes, lines}, {reason, meanwhile})
     }
 
+    ask = Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
+
     ok(
       [ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
-      "Settings request #{id} (#{Enum.join(lines, ", ")}) is with Lili; wait for her answer.",
+      "Settings request #{id} (#{Enum.join(lines, ", ")}) #{Polianka.Tools.Hub.AccessRequests.where_card(ctx)}; wait for the answer.",
       %{"ask" => id}
     )
   end

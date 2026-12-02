@@ -398,7 +398,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
   defp wake_option_manager(ask, ctx) do
     if manager_routed?(ask) do
-      opt = if to_string(ask["irreversible_class"]) == "jobs", do: "once", else: "allow"
+      opt = wake_opt(ask)
 
       case check_topic(ask, opt, ctx) do
         {:ok, _} ->
@@ -406,10 +406,22 @@ defmodule Polianka.Tools.Hub.Delegation do
 
         _ ->
           # out of the manager's bounds: the manager is woken to decline it, never to allow it
-          if refusal_of(ask), do: {%{"id" => "outside bounds"}, "deny"}, else: wake_option_routine(ask, ctx)
+          if refusal_of(ask),
+            do: {%{"id" => "outside bounds"}, AccessRequests.decline_id((ask["access"] || %{})["op"])},
+            else: wake_option_routine(ask, ctx)
       end
     else
       wake_option_routine(ask, ctx)
+    end
+  end
+
+  # the option the manager's wake names for a card it may answer inside its bounds
+  defp wake_opt(ask) do
+    cond do
+      to_string(ask["irreversible_class"]) == "jobs" -> "once"
+      (ask["access"] || %{})["op"] == "start" -> "start"
+      (ask["access"] || %{})["op"] == "project_roots" -> "approve"
+      true -> "allow"
     end
   end
 
@@ -560,11 +572,18 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   # a live delegation first; else (option C) a routine card inside the topic's approved project roots
-  defp approve_check(%{"access" => %{"op" => "project_roots"}}, _opt, _ctx),
-    do: {:error, "hub_approve: project roots are Lili's to approve (she answers that card herself)"}
+  # project roots and topic-wide access are the manager's when routed to it (inside its bounds); an unrouted card stays Lili's
+  defp approve_check(%{"access" => %{"op" => "project_roots"}} = ask, opt, ctx) do
+    if manager_routed?(ask),
+      do: approve_check_topic(ask, opt, ctx),
+      else: {:error, "hub_approve: project roots are Lili's to approve (she answers that card herself)"}
+  end
 
-  defp approve_check(%{"access" => %{"op" => "topic_grant"}}, _opt, _ctx),
-    do: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
+  defp approve_check(%{"access" => %{"op" => "topic_grant"}} = ask, opt, ctx) do
+    if manager_routed?(ask),
+      do: approve_check_topic(ask, opt, ctx),
+      else: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
+  end
 
   defp approve_check(ask, opt, ctx) do
     case SpecDelegation.check(ask, opt, ctx) do
@@ -622,7 +641,7 @@ defmodule Polianka.Tools.Hub.Delegation do
       cls in BrokerCards.classes() ->
         BrokerCards.check(ask, cls, opt, ctx)
 
-      (ask["access"] || %{})["op"] == "request" ->
+      (ask["access"] || %{})["op"] in ~w(request topic_grant project_roots start settings) ->
         check_topic_access(ask, opt, ctx)
 
       true ->
@@ -630,30 +649,33 @@ defmodule Polianka.Tools.Hub.Delegation do
     end
   end
 
-  defp check_topic_access(ask, "allow", ctx) do
+  # the manager may allow an access card inside its bounds (no broad write, broad root or Plan off) and may only
+  # decline it past them; a start card has no session of its own until it runs
+  defp check_topic_access(ask, opt, ctx) when opt in ~w(allow approve start) do
     acc = ask["access"] || %{}
-    sid = acc["session"] || ask["session"]
-    me = Lookup.get(ctx, "sessions", sid)
+    sid = if acc["op"] == "start", do: nil, else: acc["session"] || ask["session"]
+    me = sid && Lookup.get(ctx, "sessions", sid)
+    refusal = AccessRequests.bounds_refusal(acc)
 
     cond do
-      me == nil ->
+      acc["op"] == "request" and me == nil ->
         {:error, "that session is gone"}
 
-      AccessRequests.manager_answers?(ctx, acc["add"] || %{}) ->
-        chk("request", "the topic's approval mode lets the manager decide access", "access", sid)
+      not AccessRequests.manager_routes?(ctx) ->
+        {:error, "the topic's approval mode leaves this access card to Lili: leave it on her list"}
 
-      AccessRequests.manager_routes?(ctx) ->
-        {:error, "a broad write (/, *, ~) is outside your bounds: decline it, it is not granted"}
+      refusal != nil ->
+        {:error, "#{refusal} is outside your bounds: decline it, it is not granted"}
 
       true ->
-        {:error, "the topic's approval mode leaves this access request to Lili: leave it on her list"}
+        chk(acc["op"] || "request", "the topic's approval mode lets the manager decide access", "access", sid)
     end
   end
 
   defp check_topic_access(_ask, _opt, _ctx),
     do:
       {:error,
-       "on an access request the topic's approval mode leaves to the manager, the manager may answer allow or deny"}
+       "on an access card the topic's approval mode leaves to the manager, the manager may allow it (allow, approve or start) or decline it"}
 
   # runs an approved job, publish, upload or delete with the answer Lili's card would send (approver: manager)
   defp job_answer(ctx, %{class: cls}, id, option, asker) when cls in ~w(jobs publish upload data_delete) do

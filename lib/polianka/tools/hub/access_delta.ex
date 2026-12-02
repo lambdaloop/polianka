@@ -98,10 +98,10 @@ defmodule Polianka.Tools.Hub.AccessDelta do
 
   # "/", "/**", "~", "*" and the like: never granted to a session through the manager
   @doc false
-  def broad_write?(add) do
-    (List.wrap(add["write"]) ++ List.wrap(add["data_write"]))
-    |> Enum.any?(&(String.trim_trailing(to_string(&1), "/") in ["", "*", "**", "/*", "/**", "~", "~/*", "~/**"]))
-  end
+  def broad_write?(add), do: Enum.any?(List.wrap(add["write"]) ++ List.wrap(add["data_write"]), &broad_path?/1)
+
+  @doc false
+  def broad_path?(p), do: String.trim_trailing(to_string(p), "/") in ["", "*", "**", "/*", "/**", "~", "~/*", "~/**"]
 
   @doc false
   def topic_access_titles(p) do

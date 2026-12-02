@@ -677,7 +677,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
            })
   end
 
-  test "hub_propose_roots: the manager's card lists the roots for Lili; children and hub_approve can't use it", %{
+  test "hub_propose_roots: the card goes to the manager, which may approve it in bounds; children can't use it", %{
     h: h,
     folder: folder
   } do
@@ -697,9 +697,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert ask["access"]["paths"] == [p]
     assert Enum.map(ask["options"], & &1["id"]) == ["approve", "reject"]
     assert ask["body"] =~ p
-    refused = call(h, 5, "hub_approve", %{"ask" => id, "option" => "approve"}, @root)
-    refute refused["ok"]
-    assert inspect(refused) =~ "Lili"
+    assert ask["access"]["route"] == "manager"
+    assert call(h, 5, "hub_approve", %{"ask" => id, "option" => "approve"}, @root)["ok"]
   end
 
   test "hub_request_topic_access: manager-only, one card, irreversible classes and relative paths refused", %{
@@ -751,9 +750,9 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert ask2["access"]["proposed"]["commit"] == true and ask2["access"]["proposed"]["jobs"] == true
     assert Db.get(proj(h), "asks", id)["status"] != "open"
 
-    refused = call(h, 11, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
-    refute refused["ok"]
-    assert inspect(refused) =~ "Lili"
+    # no broad write, so the wide card is inside the manager's bounds and it may allow it
+    assert ask2["access"]["route"] == "manager"
+    assert call(h, 11, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)["ok"]
   end
 
   test "a session's access request goes to the manager with no topic grant; a broad write goes to it to decline", %{

@@ -206,11 +206,11 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "why" => why
     }
 
-    ask = roots_ask(ctx, id, {paths, have}, why, access)
+    ask = roots_ask(ctx, id, {paths, have}, why, access) |> route_to_manager(ctx)
 
     ok(
       [ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
-      "Project roots card #{id} is with Lili (only she decides). Carry on; her answer arrives as a message.",
+      "Project roots card #{id} #{where_card(ctx)}. Carry on; her answer arrives as a message.",
       %{"ask" => id, "paths" => paths}
     )
   end
@@ -322,7 +322,10 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     proposed = merge_add(prior, add)
     lines = add_lines(cur, proposed)
     id = oid(ctx, "a")
-    ask = topic_ask(ctx, id, a["meanwhile"], {proposed, lines}, topic_grant_access(ctx, proposed, lines, cur, why))
+
+    ask =
+      topic_ask(ctx, id, a["meanwhile"], {proposed, lines}, topic_grant_access(ctx, proposed, lines, cur, why))
+      |> route_to_manager(ctx)
 
     cancel =
       if open,
@@ -331,7 +334,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
     ok(
       [ev(ctx, 0, "ask.created", ask, ask["takeaway"])] ++ cancel,
-      "Topic access card #{id} is with Lili (#{Enum.join(lines, "; ")}). One approval covers every session of the topic, jobs included. Carry on; her answer arrives as a message.",
+      "Topic access card #{id} #{where_card(ctx)} (#{Enum.join(lines, "; ")}). One approval covers every session of the topic, jobs included. Carry on; her answer arrives as a message.",
       %{"ask" => id, "lines" => lines}
     )
   end
@@ -637,6 +640,57 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   @doc false
   def manager_routes?(ctx),
     do: Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), "access")
+
+  # a card the topic's manager decides: routed to it, and past the bounds of its kind it may only decline it
+  @doc false
+  def route_to_manager(ask, ctx) do
+    if manager_routes?(ctx), do: route_manager(ask, bounds_refusal(ask["access"] || %{})), else: ask
+  end
+
+  defp route_manager(ask, nil), do: Map.put(ask, "route", "manager")
+
+  defp route_manager(ask, refusal) do
+    acc = Map.put(ask["access"] || %{}, "refusal", refusal)
+    keep = decline_id(acc["op"])
+    options = Enum.filter(ask["options"] || [], &(&1["id"] == keep))
+
+    ask
+    |> Map.put("route", "manager")
+    |> Map.put("access", acc)
+    |> Map.put("options", if(options == [], do: @refused_options, else: options))
+    |> Map.update("body", refusal_line(refusal), &(&1 <> refusal_line(refusal)))
+  end
+
+  # the option that declines a card of this kind
+  @doc false
+  def decline_id("start"), do: "cancel"
+  def decline_id("project_roots"), do: "reject"
+  def decline_id(_), do: "deny"
+
+  # why the card is past the manager's bounds for its kind (nil: inside them)
+  @doc false
+  def bounds_refusal(acc) do
+    case acc["op"] do
+      "request" ->
+        if broad_write?(acc["add"] || %{}), do: @broad_refusal
+
+      op when op in ~w(topic_grant start) ->
+        if broad_write?(acc["proposed"] || %{}), do: @broad_refusal
+
+      "project_roots" ->
+        if Enum.any?(acc["paths"] || [], &AccessDelta.broad_path?/1), do: "a broad project root (/, *, ~)"
+
+      "settings" ->
+        if get_in(acc, ["changes", "plan"]) == "off", do: "turning Plan off"
+
+      _ ->
+        "this kind of access"
+    end
+  end
+
+  @doc false
+  def where_card(ctx),
+    do: if(manager_routes?(ctx), do: "is with your manager (Lili sees no card)", else: "is with Lili")
 
   defp refusal_line(nil), do: ""
   defp refusal_line(text), do: "\n\nOutside your bounds: #{text}. Decline it."
