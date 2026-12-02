@@ -20,6 +20,7 @@ defmodule JcodeSupervisor.CLITest do
     on_exit(fn -> File.rm_rf!(root) end)
 
     env = [
+      {"JCODE_RUNTIME_DIR", root},
       {"XDG_RUNTIME_DIR", root},
       {"JCODE_SUPERVISOR_HEARTBEAT_MS", "100"},
       {"JCODE_SUPERVISOR_HELLO_TIMEOUT_MS", "1500"}

@@ -231,6 +231,21 @@ defmodule Polianka.Jcode.DaemonHostTest do
     refute Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(l) end)
   end
 
+  test "the supervisor VM of an unlinked run (host link off) is plumbing, a user's VM is work", %{dir: dir, run: run} do
+    vm = Path.join(dir, "beam.smp")
+    File.ln_s!(System.find_executable("sleep"), vm)
+    start = fn env -> Port.open({:spawn_executable, vm}, [:binary, args: ["30"], env: env]) end
+    run_env = {~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}
+    sup = start.([run_env, {~c"RELEASE_NAME", ~c"jcode_supervisor"}])
+    user = start.([run_env, {~c"RELEASE_NAME", ~c"my_app"}])
+    {:os_pid, s} = Port.info(sup, :os_pid)
+    {:os_pid, u} = Port.info(user, :os_pid)
+    on_exit(fn -> System.cmd("kill", ["-KILL", to_string(s), to_string(u)], env: []) end)
+
+    assert wait_until(fn -> Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(u) end) end)
+    refute Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(s) end)
+  end
+
   defp wait_until(f, n \\ 50) do
     cond do
       f.() -> true

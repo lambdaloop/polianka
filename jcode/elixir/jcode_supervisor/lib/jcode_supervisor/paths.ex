@@ -1,17 +1,33 @@
 defmodule JcodeSupervisor.Paths do
   @moduledoc """
-  Where the supervisor socket lives: `$XDG_RUNTIME_DIR/jcode-<server_id>/supervisor.sock`, or
-  `/tmp/jcode-<uid>/jcode-<server_id>/supervisor.sock` when `XDG_RUNTIME_DIR` is unset or empty. Both directories
-  are mode 0700.
+  Where the supervisor socket lives: `<root>/jcode-<server_id>/supervisor.sock`, where root is the first of
+  `JCODE_RUNTIME_DIR`, `XDG_RUNTIME_DIR` and `/tmp/jcode-<uid>` that is set and writable (a hub sandbox makes
+  `XDG_RUNTIME_DIR` read-only and hands jcode a writable `JCODE_RUNTIME_DIR`). Both directories are mode 0700.
   """
 
-  @doc "The runtime root: `XDG_RUNTIME_DIR`, else `/tmp/jcode-<uid>`."
+  @doc "The runtime root candidates, in order: `JCODE_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, `/tmp/jcode-<uid>`."
+  @spec runtime_roots() :: [String.t()]
+  def runtime_roots do
+    env = for var <- ["JCODE_RUNTIME_DIR", "XDG_RUNTIME_DIR"], dir = System.get_env(var), dir not in [nil, ""], do: dir
+    Enum.uniq(env ++ ["/tmp/jcode-#{uid()}"])
+  end
+
+  @doc "The preferred runtime root (the first candidate)."
   @spec runtime_root() :: String.t()
-  def runtime_root do
-    case System.get_env("XDG_RUNTIME_DIR") do
-      dir when is_binary(dir) and dir != "" -> dir
-      _ -> "/tmp/jcode-#{uid()}"
-    end
+  def runtime_root, do: hd(runtime_roots())
+
+  @doc """
+  Creates the server directory under the first root that works, trying the next on an error. Returns the last
+  error when none works.
+  """
+  @spec create_server_dir_in([String.t()], String.t()) :: {:ok, {String.t(), String.t()}} | {:error, term()}
+  def create_server_dir_in(roots, server_id) do
+    Enum.reduce_while(roots, {:error, :no_runtime_root}, fn root, _ ->
+      case create_server_dir(root, server_id) do
+        {:ok, _} = ok -> {:halt, ok}
+        {:error, reason} -> {:cont, {:error, {root, reason}}}
+      end
+    end)
   end
 
   @doc "A new server id: `srv_` and 12 lowercase hex digits."

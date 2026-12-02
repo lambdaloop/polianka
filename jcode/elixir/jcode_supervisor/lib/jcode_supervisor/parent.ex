@@ -119,10 +119,10 @@ defmodule JcodeSupervisor.Parent do
   def init(opts) do
     Process.flag(:trap_exit, true)
     config = Config.load(opts)
-    root = Keyword.get_lazy(opts, :root, &Paths.runtime_root/0)
+    roots = if root = opts[:root], do: [root], else: Paths.runtime_roots()
     server_id = Paths.new_server_id()
 
-    with {:ok, {dir, socket_path}} <- Paths.create_server_dir(root, server_id),
+    with {:ok, {dir, socket_path}} <- Paths.create_server_dir_in(roots, server_id),
          {:ok, listen} <- listen_or_cleanup(socket_path, dir) do
       state = %__MODULE__{
         binary: Keyword.fetch!(opts, :binary),
