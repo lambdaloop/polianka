@@ -224,6 +224,22 @@ defmodule Polianka.Tools.Worktree.Changes do
     end
   end
 
+  @doc """
+  Uncommitted paths (porcelain, incl. untracked) among `paths` only. git's scan is limited to those paths, so a
+  release checkout with many files costs no more than the paths asked about. An empty list runs no git at all
+  (an empty pathspec would scan the whole tree).
+  """
+  def dirty_paths(_path, []), do: []
+
+  def dirty_paths(path, paths) do
+    spec = Enum.map(paths, &(":(literal)" <> &1))
+
+    case Git.run(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--" | spec], timeout: 60_000) do
+      {:ok, o} -> parse_porcelain(String.split(o, <<0>>), [])
+      _ -> []
+    end
+  end
+
   defp parse_porcelain([], acc), do: Enum.reverse(acc)
   defp parse_porcelain([e | rest], acc) when byte_size(e) < 4, do: parse_porcelain(rest, acc)
 
