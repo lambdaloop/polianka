@@ -118,12 +118,12 @@ defmodule Polianka.TopicAccessTest do
          ctx do
       gp = Path.join(ctx.tmp_dir, "g.json")
       t = start(ctx, gp)
-      # before the grant: the job is outside the topic's bounds, so the manager gets a decline-only card with its reason
+      # before the grant: the manager still decides, with a once or deny card and no refusal
       assert {:ok, %{"details" => %{"state" => "asked"}}} = run(t, ctx, "jobs", ["sbatch", "a.sh"])
       assert_receive {:card, "ask.created", _, %{"irreversible_class" => "jobs"} = p0, _}, 2000
       assert p0["route"] == "manager"
-      assert p0["refusal"] =~ "outside the topic's access grant"
-      assert Enum.map(p0["options"], & &1["id"]) == ["deny"]
+      refute p0["refusal"]
+      assert Enum.map(p0["options"], & &1["id"]) == ["once", "deny"]
 
       # with the grant: the card goes to the manager (once or deny) and nothing runs yet
       grant!(gp, "t1", %{"jobs" => true})
@@ -147,11 +147,11 @@ defmodule Polianka.TopicAccessTest do
       Glue.answer(t.broker, id2, "manager", "deny")
       refute_receive {:exec, _}, 300
 
-      # another topic is not covered: a plain card for Lili
+      # another topic is not covered by the grant: the manager still decides, once or deny
       assert {:ok, %{"details" => %{"state" => "asked"}}} = run(%{t | topic: "t2"}, ctx, "jobs", ["sbatch", "d.sh"])
       assert_receive {:card, "ask.created", _, %{"topic" => "t2"} = p2, _}, 2000
       assert p2["route"] == "manager"
-      assert p2["refusal"] =~ "outside the topic's access grant"
+      refute p2["refusal"]
 
       # publish, upload and data_delete are never covered by it
       assert {:ok, %{"details" => %{"state" => "asked"}}} = run(t, ctx, "publish", ["git", "push", "origin", "main"])

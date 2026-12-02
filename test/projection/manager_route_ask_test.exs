@@ -72,9 +72,8 @@ defmodule Polianka.Projection.ManagerRouteAskTest do
     assert {:ok, %{kind: "publish"}} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
   end
 
-  test "a routed publish outside the bounds is refused from the stored row" do
-    forced = ["git", "push", "--force", "origin", "HEAD"]
-    payload = publish_ask("a_far", %{"route" => "manager", "argv" => forced})
+  test "a routed publish that touches the hard floor is refused from the stored row" do
+    payload = publish_ask("a_far", %{"route" => "manager", "cwd" => "/etc"})
     row = ask_row(Projection.apply(Projection.new(), ev(payload)), "a_far")
 
     assert {:error, _} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})

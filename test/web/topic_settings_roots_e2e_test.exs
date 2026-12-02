@@ -196,8 +196,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
                       }
                     }}
 
-    # outside the root it goes to the manager too
-    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with your manager"
+    # the hard floor is refused at request time, no card
+    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "hard floor"
   end
 
   # Runtime session module (no sessions are started here)

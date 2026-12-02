@@ -131,7 +131,7 @@ defmodule Polianka.AccessHolesTest do
     link = Path.join(root, "link")
     File.ln_s!(out, link)
     req = fn cwd, paths -> %{"class" => "jobs", "argv" => ["true"], "cwd" => cwd, "paths" => paths} end
-    assert {:error, _} = Polianka.Broker.validate(req.(link, []), [root])
+    assert {:ok, _} = Polianka.Broker.validate(req.(link, []), [root])
     assert {:error, _} = Polianka.Broker.validate(req.(root, [out]), [root])
     assert {:error, _} = Polianka.Broker.validate(req.(root, [Path.join(link, "f")]), [root])
   end
