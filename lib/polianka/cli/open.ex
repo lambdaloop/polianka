@@ -37,7 +37,42 @@ defmodule Polianka.CLI.Open do
     :exit, _ -> nil
   end
 
-  def create(name, kw), do: Polianka.Topic.create(name, kw)
+  @doc """
+  Create a topic whose manager runs on `kw[:host]`. On an edge-only node (a host node, step 7b) the topic
+  is created by core over the edge link (`_topic_create`, core uses the link's authenticated edge as host),
+  elsewhere in this node. `kw[:client]` overrides the link client (tests).
+  """
+  def create(name, kw) do
+    {client, kw} = Keyword.pop(kw, :client, Polianka.EdgeLink.Client)
+    roles = Polianka.Config.get(:roles) || []
+
+    if "edge" in roles and "core" not in roles,
+      do: create_remote(name, kw, client),
+      else: Polianka.Topic.create(name, kw)
+  end
+
+  @doc "`create/2` over the edge link: `{:ok, %{topic, manager}}` or `{:error, msg}`."
+  def create_remote(name, kw, client \\ Polianka.EdgeLink.Client) do
+    f = %{
+      "t" => "tool_req",
+      "req_id" => "create-" <> Polianka.EdgeLink.Ulid.generate(),
+      "tool" => "_topic_create",
+      "args" => %{"name" => name, "cwd" => kw[:cwd], "slug" => kw[:slug]}
+    }
+
+    case Polianka.EdgeLink.Client.tool_req(client, f, 30_000) do
+      {:ok, %{"ok" => true, "details" => %{"topic" => t, "manager" => m}}} when is_binary(t) ->
+        {:ok, %{topic: t, manager: m}}
+
+      {:ok, %{} = res} ->
+        {:error, "core: " <> to_string(res["text"] || "topic create failed")}
+
+      {:error, e} ->
+        {:error, "core unreachable (#{inspect(e)})"}
+    end
+  catch
+    :exit, r -> {:error, "core unreachable (#{inspect(r, limit: 5)})"}
+  end
 
   @doc "The topic's human name (its `topics` row), nil when unknown: what pjcode and the TUI show, never the id."
   def topic_name(tid) when is_binary(tid) do
@@ -108,6 +143,33 @@ defmodule Polianka.CLI.Open do
   end
 
   defp handle?(v), do: Regex.match?(@slug, v) or Regex.match?(@topic_id, v)
+
+  @doc """
+  CLI verb `polianka topic owner [slug]` (bin/pjcode, step 7b): read-only, `{:print, "live"}` when this node's
+  runtime holds a non-finished manager/root for the folder (same match as `open`; several topics also count),
+  else `{:print, "none"}`. Never creates or resumes anything. `{:error, msg}` on bad input or a busy edge.
+  """
+  def owner(slug, cwd, opts \\ []) do
+    api = opts[:api] || __MODULE__
+
+    cond do
+      not is_binary(cwd) or cwd == "" ->
+        {:error, "polianka: no working directory"}
+
+      slug != nil and not handle?(slug) ->
+        {:error, "polianka: bad topic slug #{inspect(slug)}"}
+
+      true ->
+        case find(api, slug, cwd, opts) do
+          :none -> {:print, "none"}
+          _ -> {:print, "live"}
+        end
+    end
+  rescue
+    e -> {:error, "polianka: " <> Exception.message(e)}
+  catch
+    :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
+  end
 
   @doc """
   CLI verb `polianka topic close [slug]` (pjcode close, and the watcher behind a quit TUI): close the folder's topic

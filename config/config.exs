@@ -19,4 +19,8 @@ config :phoenix, :json_library, JSON
 # jcode-supervisor binary sessions are launched under (nil: plain jcode, no link).
 config :polianka, host_link: false, jcode_supervisor: nil
 
+# Host node (step 7b): an on-demand edge node for pjcode that exits when idle (Polianka.Host.IdleExit).
+# Only bin/polianka-host turns it on (POLIANKA_HOST_NODE=1); the hub never runs as one.
+config :polianka, host_node: false, host_idle_ms: 60_000
+
 import_config "#{config_env()}.exs"

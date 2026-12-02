@@ -224,7 +224,9 @@ Read values with `Polianka.Config.get/2`.
 | `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH) |
 | `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
 | `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
+| `host_idle_ms` | int | `60000` | deploy | host node: ms with no linked jcode and no live session before the node stops (after a 120 s boot grace) |
 | `host_link` | bool | `false` | global, user | host link: run the host socket jcode supervisors connect to (needs an edge restart to change) |
+| `host_node` | bool | `false` | deploy | on-demand host node (bin/polianka-host): stops the node once no jcode is linked and no session is live |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `host_sock` | any | `nil` | global, user | path of the host link socket (default $XDG_RUNTIME_DIR/polianka-host.sock) |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |

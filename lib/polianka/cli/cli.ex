@@ -19,6 +19,7 @@ defmodule Polianka.CLI do
   `Polianka.Sessions`) with `ensure_manager(topic | nil) :: {:ok, %{socket: path}}`,
   `socket_for(session) :: {:ok, path}` and `list_topics() :: [%{id, title, state}]`.
   """
+  alias Polianka.CLI.Open
   alias Polianka.CLI.TopicOps
 
   @doc "Entry from `bin/polianka`; prints the reply."
@@ -48,32 +49,29 @@ defmodule Polianka.CLI do
   def run(["hub" | rest], _api, cwd, _env), do: Polianka.CLI.Hub.run(rest, cwd)
 
   # pjcode's picker: the topics of the caller's folder
-  def run(["topic", "list"], _api, cwd, _env), do: Polianka.CLI.Open.list_text(cwd, Polianka.Config.get(:cli_open))
+  def run(["topic", "list"], _api, cwd, _env), do: Open.list_text(cwd, Polianka.Config.get(:cli_open))
 
   # TS-free pjcode: open (or create) the topic of the caller's folder
   def run(["topic", "open" | rest], _api, cwd, env) do
     case Enum.reject(rest, &(&1 == "--headless")) do
-      [] -> Polianka.CLI.Open.run(nil, cwd, env, Polianka.Config.get(:cli_open))
-      [slug] -> Polianka.CLI.Open.run(slug, cwd, env, Polianka.Config.get(:cli_open))
+      [] -> Open.run(nil, cwd, env, Polianka.Config.get(:cli_open))
+      [slug] -> Open.run(slug, cwd, env, Polianka.Config.get(:cli_open))
       _ -> {:error, usage()}
     end
   end
 
   # close the folder's topic on purpose: its sessions stop when their turns end, reopening resumes them
-  def run(["topic", "close" | rest], _api, cwd, _env) do
-    case rest do
-      [] -> Polianka.CLI.Open.close(nil, cwd, Polianka.Config.get(:cli_open))
-      [slug] -> Polianka.CLI.Open.close(slug, cwd, Polianka.Config.get(:cli_open))
-      _ -> {:error, usage()}
-    end
-  end
+  def run(["topic", "close" | rest], _api, cwd, _env), do: one_slug(rest, &Open.close(&1, cwd, open_cfg()))
+
+  # pjcode's host node probe (step 7b): "live" when this node runs the folder's topic, else "none"; read-only
+  def run(["topic", "owner" | rest], _api, cwd, _env), do: one_slug(rest, &Open.owner(&1, cwd, open_cfg()))
 
   # the topic's jcode renews its root lease (the TUI heartbeat from bin/polianka-leave): `topic attach [slug] [pid]`
   def run(["topic", "attach" | rest], _api, cwd, _env) do
     case rest do
-      [] -> Polianka.CLI.Open.attach(nil, cwd, nil, Polianka.Config.get(:cli_open))
-      [slug] -> Polianka.CLI.Open.attach(slug, cwd, nil, Polianka.Config.get(:cli_open))
-      [slug, pid] -> Polianka.CLI.Open.attach(slug, cwd, pid, Polianka.Config.get(:cli_open))
+      [] -> Open.attach(nil, cwd, nil, Polianka.Config.get(:cli_open))
+      [slug] -> Open.attach(slug, cwd, nil, Polianka.Config.get(:cli_open))
+      [slug, pid] -> Open.attach(slug, cwd, pid, Polianka.Config.get(:cli_open))
       _ -> {:error, usage()}
     end
   end
@@ -86,6 +84,12 @@ defmodule Polianka.CLI do
   end
 
   def run(argv, api, cwd, env), do: dispatch(argv, api || Polianka.Config.get(:test_cli_sessions), cwd, env)
+
+  defp one_slug([], f), do: f.(nil)
+  defp one_slug([slug], f), do: f.(slug)
+  defp one_slug(_, _f), do: {:error, usage()}
+
+  defp open_cfg, do: Polianka.Config.get(:cli_open)
 
   defp dispatch(argv, api, cwd, env) do
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
@@ -168,7 +172,7 @@ defmodule Polianka.CLI do
 
   # a child session's TUI shows its topic's name in the footer too
   defp with_name(sid, argv) do
-    case Polianka.CLI.Open.name_env(sid) do
+    case Open.name_env(sid) do
       [] -> argv
       env -> ["env" | env] ++ argv
     end
@@ -184,5 +188,5 @@ defmodule Polianka.CLI do
 
   def usage,
     do:
-      "usage: polianka topic open [slug] | topic close [slug] | topic preview|merge|move|undo|rename|archive (see CLI.TopicOps) | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
+      "usage: polianka topic open [slug] | topic close [slug] | topic owner [slug] | topic preview|merge|move|undo|rename|archive (see CLI.TopicOps) | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end
