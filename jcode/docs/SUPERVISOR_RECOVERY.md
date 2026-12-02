@@ -23,7 +23,7 @@ it launches jcode, so the environment variable doesn't reach those sessions. Hid
     mv ~/.jcode/builds/versions/$V/jcode-supervisor ~/.jcode/builds/versions/$V/jcode-supervisor.off
 
 Then restart the jcode servers. For hub sessions, the manager runs its usual restart of the jcode hosts. To undo, move
-the directory back. Nothing is deleted.
+the directory back. Nothing is deleted. (If `JCODE_SUPERVISOR_BIN` is set somewhere, it overrides this; unset it.)
 
 ## 2. Make the fix stick across deploys
 
@@ -61,8 +61,8 @@ Each step landed as its own commit on polianka-elixir `main`. Reverting a commit
 | 6 | background commands under Elixir | 5589d88f7f |
 | 5 | Elixir as process parent and reload | d767220982 |
 
-Reverting only the default-install commit is enough to go back to opt-in. Every later step only does anything when the
-supervisor is running.
+Reverting only the default-install commit is enough to go back to opt-in. Steps 5 to 8e only act when the supervisor is
+running; 7 and 7b also need their own switch (`host_link`, `POLIANKA_HOST_NODE`).
 
 ## Leftover processes
 
@@ -81,17 +81,17 @@ replaced on the next start.
 | What | Where |
 |---|---|
 | Rust server log | `~/.jcode/logs/*.log` (search for "supervisor") |
-| Supervisor output when startup fails | printed by `jcode` itself ("server not ready ... supervisor said: ...") |
+| Supervisor output when startup fails | printed by `jcode` itself: "Supervised server exited before becoming ready (status: ...)" plus the supervisor's stderr, or "Timed out waiting for supervised server ... after 20s" |
 | Hub-launched jcode output | `<run dir>/bridge.log` |
-| Failed reload | `$JCODE_RUNTIME_DIR/jcode.reload` (phase `failed`, `detail` gives the reason) |
-| Undelivered task results and schedules | `~/.jcode/supervisor/outbox.jsonl`, `outbox.held.json` |
+| Failed reload | `jcode.reload` in `$JCODE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR` (phase `failed`, `detail` gives the reason) |
+| Undelivered task results and schedules | `$JCODE_HOME/supervisor/outbox.jsonl`, `outbox.held.json` (`~/.jcode` for your own jcode; hub sessions have their own `JCODE_HOME`) |
 | Supervisor socket | `$XDG_RUNTIME_DIR/jcode-<server id>/supervisor.sock` |
 
 ## Known failure shapes
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `jcode` says the server wasn't ready within 20 s and shows supervisor text | supervisor release broken on this machine (for example a missing system library) | section 1, then report the text |
+| `jcode` says the supervised server exited before becoming ready, or timed out after 20 s | supervisor release broken on this machine (for example a missing system library) | section 1, then report the text |
 | Every session ends at reload | new build exits before its hello, so the supervisor stops everything (by design) | check `jcode.reload` detail, then fix the build or go back with section 3 |
 | A background task's wake never arrives | it is held until the session reopens (expires after 24 h, `JCODE_SUPERVISOR_HOLD_MS`) | open the session, or check `outbox.held.json` |
 | Server killed with no reason under load | 3 missed health pings (10 s each) | raise `JCODE_SUPERVISOR_MISSED_PINGS` / `JCODE_SUPERVISOR_HEARTBEAT_MS`, then report it |
