@@ -19,3 +19,15 @@ erl_crash.dump
 /jcode/dev/
 /jcode/elixir/*/_build/
 /jcode/elixir/*/deps/
+
+# secrets: env files, keys, certificates, netrc, local secret config
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.netrc
+*.secret.exs
+secrets.json
+id_rsa
+id_ed25519
