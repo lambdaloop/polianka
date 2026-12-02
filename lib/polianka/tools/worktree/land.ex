@@ -126,8 +126,8 @@ defmodule Polianka.Tools.Worktree.Land do
   end
 
   defp landed_paths(path, main) do
-    case Git.run(path, ["diff", "--name-only", "--no-renames", main <> "...HEAD"], timeout: 60_000) do
-      {:ok, out} -> String.split(out, "\n", trim: true)
+    case Git.run(path, ["diff", "--name-only", "--no-renames", "-z", main <> "...HEAD"], timeout: 60_000) do
+      {:ok, out} -> String.split(out, <<0>>, trim: true)
       _ -> []
     end
   end

@@ -50,4 +50,11 @@ defmodule Polianka.Tools.WorktreeDirtyPathsTest do
     assert Changes.dirty_paths(repo, ["x[1].txt"]) == ["x[1].txt"]
     assert Changes.dirty_paths(repo, ["x1.txt"]) == []
   end
+
+  test "a landed list longer than one argv still reports its dirty file", %{repo: repo} do
+    File.write!(Path.join(repo, "a.txt"), "changed\n")
+    # 3000 names of 800 bytes is about 2.4 MB of arguments, more than one git call can take
+    long = for i <- 1..3000, do: "p#{i}_" <> String.duplicate("x", 790)
+    assert Changes.dirty_paths(repo, long ++ ["a.txt"]) == ["a.txt"]
+  end
 end
