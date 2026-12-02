@@ -26,6 +26,18 @@ defmodule Polianka.Edge.AnswerHandlerRouteTest do
     def sent, do: Enum.reverse(Process.get(:rec_send, []))
   end
 
+  defmodule FakeEdge do
+    @moduledoc false
+    # stands in for the edge process: answers root_for_answer with nil for the first `misses` calls, then `root`
+    def loop(root, misses) do
+      receive do
+        {:"$gen_call", from, {:root_for_answer, _topic}} ->
+          GenServer.reply(from, if(misses > 0, do: nil, else: root))
+          loop(root, max(misses - 1, 0))
+      end
+    end
+  end
+
   @access_ask %{
     "id" => "a_01m8thggsazzpyhr7nebnx97f3",
     "irreversible_class" => "access",
@@ -68,6 +80,33 @@ defmodule Polianka.Edge.AnswerHandlerRouteTest do
       ask = %{"id" => "q_1", "call_id" => "c_1"}
       assert :ok = Answers.deliver_answer(RecSession, %{"id" => "s1"}, nil, ask, "hello", %{}, %{})
       assert RecSession.sent() == [{"s1", "hello"}]
+    end
+  end
+
+  describe "hold_answer: an access answer waits for its topic's root" do
+    test "the answer is delivered once the root is live, and never sent to the session as text" do
+      test = self()
+      root = spawn(fn -> Process.sleep(:infinity) end)
+      edge = spawn(fn -> FakeEdge.loop(root, 2) end)
+      on_exit(fn -> Process.exit(edge, :kill) end)
+      deliver = fn pid -> send(test, {:delivered, pid}) end
+
+      assert :ok = Answers.hold_answer(edge, "t", @access_ask, deliver, poll_ms: 10, max_ms: 5_000)
+      assert_receive {:delivered, ^root}, 2_000
+      assert RecSession.sent() == []
+    end
+
+    test "the hold gives up after max_ms when no root comes up" do
+      test = self()
+      edge = spawn(fn -> FakeEdge.loop(nil, 0) end)
+      on_exit(fn -> Process.exit(edge, :kill) end)
+
+      capture_log(fn ->
+        Answers.hold_answer(edge, "t", @access_ask, fn _ -> send(test, :delivered) end, poll_ms: 10, max_ms: 50)
+        Process.sleep(300)
+      end)
+
+      refute_received :delivered
     end
   end
 

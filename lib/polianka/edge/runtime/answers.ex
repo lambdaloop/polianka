@@ -88,7 +88,7 @@ defmodule Polianka.Edge.Runtime.Answers do
             Logger.warning("edge runtime: action answer #{a["ask"]} rejected: #{e}")
 
           _ ->
-            deliver_answer(m, s, handler_root(st, s, root, ask), ask, text, a, kids)
+            answer_or_hold(st, m, s, root, ask, text, a, kids)
         end
       end)
     end)
@@ -122,6 +122,59 @@ defmodule Polianka.Edge.Runtime.Answers do
     if handler_kind?(ask),
       do: route_handler(m, s, root, ask, text, a, kids),
       else: route_text(m, s, root, ask, text, a, kids)
+  end
+
+  # an access or action answer with no root that can start (its topic's jcode is not attached yet) is held and
+  # applied when a root comes up: the hold polls the edge for the topic's root until one is live or it expires
+  defp answer_or_hold(st, m, s, root, ask, text, a, kids) do
+    root = handler_root(st, s, root, ask)
+
+    if handler_kind?(ask) and not live_root?(root),
+      do: hold_answer(Map.get(st, :server), s["topic"], ask, &deliver_answer(m, s, &1, ask, text, a, kids)),
+      else: deliver_answer(m, s, root, ask, text, a, kids)
+  end
+
+  @hold_poll_ms 2_000
+  @hold_max_ms 24 * 60 * 60 * 1000
+
+  @doc false
+  def hold_answer(edge, topic, ask, deliver, opts \\ []) do
+    poll = Keyword.get(opts, :poll_ms, @hold_poll_ms)
+    max = Keyword.get(opts, :max_ms, @hold_max_ms)
+
+    Logger.warning(
+      "edge runtime: #{ask["irreversible_class"]} answer to #{ask["id"]} held: no live root for topic #{inspect(topic)} yet; it is applied when the topic's jcode attaches"
+    )
+
+    Task.start(fn -> await_root(edge, topic, ask, deliver, 0, poll, max) end)
+    :ok
+  end
+
+  defp await_root(edge, topic, ask, deliver, waited, poll, max) do
+    case root_now(edge, topic) do
+      pid when is_pid(pid) ->
+        deliver.(pid)
+
+      _ when waited >= max ->
+        Logger.error(
+          "edge runtime: #{ask["irreversible_class"]} answer to #{ask["id"]} dropped: no root for topic #{inspect(topic)} in #{div(max, 1000)} s"
+        )
+
+        {:error, :no_root}
+
+      _ ->
+        Process.sleep(poll)
+        await_root(edge, topic, ask, deliver, waited + poll, poll, max)
+    end
+  end
+
+  defp root_now(edge, topic) do
+    if is_pid(edge) do
+      case catch_exit(fn -> GenServer.call(edge, {:root_for_answer, topic}, @root_wait_ms) end) do
+        pid when is_pid(pid) -> pid
+        _ -> nil
+      end
+    end
   end
 
   # an access or action answer goes to the topic root's handlers only; without a live root it is refused and
