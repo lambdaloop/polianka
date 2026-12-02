@@ -13,7 +13,7 @@ defmodule Polianka.Broker.Preview do
   `ctx`: `:git` (a `Polianka.Broker.GitState` runner), `:topic_folders` (`%{topic => folder}`),
   `:floor` (entries, for tests).
   """
-  alias Polianka.Broker.{Check, DeleteAudit, Floor, GitState, PushArgs, Remote}
+  alias Polianka.Broker.{Check, Creds, DeleteAudit, Floor, GitState, PushArgs, Remote}
 
   @listed 12
 
@@ -101,8 +101,8 @@ defmodule Polianka.Broker.Preview do
     branches = Enum.map(a.branches, &branch_name(&1, dir, git))
 
     %{
-      "remote" => remote,
-      "url" => Remote.remote_url(r["argv"], dir),
+      "remote" => Creds.strip(remote),
+      "url" => Creds.strip(Remote.remote_url(r["argv"], dir)),
       "force" => a.force?,
       "delete" => a.delete?,
       "ranges" => if(a.delete?, do: [], else: Enum.map(branches, &range(remote, &1, dir, git)))
@@ -158,7 +158,7 @@ defmodule Polianka.Broker.Preview do
 
   defp body("upload", %{"upload" => u}) do
     head =
-      "Uploads to #{u["dest"]}: #{u["files"]} files, #{DeleteAudit.human(u["size"])} (listing of the local sources, the destination is not contacted):"
+      "Uploads to #{Creds.strip(u["dest"])}: #{u["files"]} files, #{DeleteAudit.human(u["size"])} (listing of the local sources, the destination is not contacted):"
 
     [head | Enum.map(u["listing"], &"  - #{&1}")]
   end
@@ -177,7 +177,7 @@ defmodule Polianka.Broker.Preview do
         else: []
 
     [
-      "#{mode} #{Enum.join(p["branches"], ", ")} to #{p["remote"]} (#{p["url"]})"
+      "#{mode} #{Enum.join(p["branches"], ", ")} to #{Creds.strip(p["remote"])} (#{Creds.strip(p["url"])})"
       | Enum.flat_map(p["ranges"], &range_lines/1)
     ] ++ backup
   end
