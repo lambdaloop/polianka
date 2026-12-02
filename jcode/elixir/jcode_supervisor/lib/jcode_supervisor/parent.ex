@@ -90,6 +90,8 @@ defmodule JcodeSupervisor.Parent do
     :build_id,
     :stopping,
     :stop_grace_ref,
+    :host_link_started,
+    :host_restart_ms,
     host_stops: [],
     stops: %{},
     cascaded: MapSet.new(),
@@ -266,10 +268,17 @@ defmodule JcodeSupervisor.Parent do
     {:noreply, kill(%{state | stop_grace_ref: nil}, :jcode_stop)}
   end
 
+  # A crashing host link is restarted after a delay that doubles on each quick crash (host_backoff_ms up to
+  # host_backoff_max_ms), so a link that dies at once never spins; one that ran longer than the max starts over.
   def handle_info({:EXIT, pid, reason}, %{host_link: pid} = state) do
-    Logger.warning("jcode-supervisor: host link exited (#{inspect(reason)}), restarting it")
-    {:noreply, start_host_link(%{state | host_link: nil})}
+    delay = host_restart_delay(state)
+    Logger.warning("jcode-supervisor: host link exited (#{inspect(reason)}), restarting it in #{delay} ms")
+    Process.send_after(self(), :restart_host_link, delay)
+    notify(state, {:host_link_restart, delay})
+    {:noreply, %{state | host_link: nil, host_restart_ms: delay}}
   end
+
+  def handle_info(:restart_host_link, state), do: {:noreply, start_host_link(state)}
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -429,7 +438,16 @@ defmodule JcodeSupervisor.Parent do
         notify: state.notify
       )
 
-    %{state | host_link: pid}
+    %{state | host_link: pid, host_link_started: System.monotonic_time(:millisecond)}
+  end
+
+  defp host_restart_delay(%{config: config} = state) do
+    ran = System.monotonic_time(:millisecond) - (state.host_link_started || 0)
+
+    case state.host_restart_ms do
+      prev when is_integer(prev) and ran < config.host_backoff_max_ms -> min(prev * 2, config.host_backoff_max_ms)
+      _ -> config.host_backoff_ms
+    end
   end
 
   defp host_info(state) do

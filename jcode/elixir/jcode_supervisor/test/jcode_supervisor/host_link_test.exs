@@ -345,4 +345,25 @@ defmodule JcodeSupervisor.HostLinkTest do
     assert_receive {:host, :closed}, 5_000
     assert_receive {:jcode_supervisor, {:stop, 0, {:jcode_stop, "topic_closed", _}}}
   end
+
+  test "a crashing host link is restarted after a growing delay, not at once", ctx do
+    host(ctx)
+    {pid, _} = start(ctx, ["--mode", "normal"], host_sock: ctx.sock, host_backoff_ms: 300, host_backoff_max_ms: 5_000)
+    assert_hello()
+    link1 = Parent.info(pid).host_link
+    # the timer is set after the kill, so the time from the kill to the next hello is a safe lower bound
+    t0 = System.monotonic_time(:millisecond)
+    Process.exit(link1, :kill)
+    assert_receive {:jcode_supervisor, {:host_link_restart, 300}}, 2_000
+    assert_hello()
+    assert System.monotonic_time(:millisecond) - t0 >= 300
+
+    link2 = Parent.info(pid).host_link
+    assert is_pid(link2) and link2 != link1
+    t1 = System.monotonic_time(:millisecond)
+    Process.exit(link2, :kill)
+    assert_receive {:jcode_supervisor, {:host_link_restart, 600}}, 2_000
+    assert_hello()
+    assert System.monotonic_time(:millisecond) - t1 >= 600
+  end
 end
