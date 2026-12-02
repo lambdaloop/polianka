@@ -180,19 +180,13 @@ defmodule Polianka.Tools.Hub.Delegation do
       what: what,
       summary: approve_summary(chk, ask, sname),
       undo: approve_undo(chk, what, sid2, ask),
-      asker: ask["session"] || ask["node"]
+      asker: ask["session"] || ask["node"],
+      record: Polianka.Topic.NativeAnswer.ask_record(ask)
     }
   end
 
   defp approve_answer(ctx, r) do
-    cmd = %{
-      "op" => "answer_ask",
-      "session" => r.asker,
-      "topic" => ctx.topic,
-      "ask" => r.id,
-      "option" => r.option,
-      "args" => %{"actor" => "manager", "via" => "delegation"}
-    }
+    cmd = approve_command(ctx, r)
 
     with {:ok, _} <- job_answer(ctx, r.chk, r.id, r.option, r.asker),
          {:ok, how} <- answer_via(ctx, r, cmd) do
@@ -204,6 +198,20 @@ defmodule Polianka.Tools.Hub.Delegation do
     else
       {:error, e} -> {:error, "hub_approve: #{e}"}
     end
+  end
+
+  # the answer the edge gets carries the card's record, as a Lili answer does: an access or action card's handler
+  # then runs the grant instead of the answer going to the session as plain text
+  @doc false
+  def approve_command(ctx, r) do
+    %{
+      "op" => "answer_ask",
+      "session" => r.asker,
+      "topic" => ctx.topic,
+      "ask" => r.id,
+      "option" => r.option,
+      "args" => %{"actor" => "manager", "via" => "delegation", "ask_record" => r.record}
+    }
   end
 
   defp answer_via(ctx, %{chk: %{class: "build_spec"}} = r, _cmd), do: SpecDelegation.answer(ctx, r)
