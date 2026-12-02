@@ -507,10 +507,11 @@ defmodule Polianka.Tools do
         late_wake_slow(ctx, handle, r, job, retry_ms, System.monotonic_time(:millisecond))
 
       {:error, why} ->
-        Logger.warning("a late tool result's wake failed and it has no job record; the result is dropped",
-          handle: handle,
-          reason: inspect(why, limit: 5)
-        )
+        Logger.warning([
+          handle,
+          ": its wake failed and it has no job record; the result is dropped: ",
+          inspect(why, limit: 5)
+        ])
 
         :ok
 
