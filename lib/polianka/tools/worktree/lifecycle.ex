@@ -256,6 +256,22 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
           lib <- ls_dir(Path.join([src, env, "lib"])),
           do: {env, lib}
 
+    copy_libs(jobs, src, dst)
+    absolutize_all(jobs, src, dst)
+
+    ms = System.monotonic_time(:millisecond) - t0
+    Raw.write(:marker, Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    File.rm(Path.join(dst, ".polianka-seeding"))
+    Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
+    ms
+  rescue
+    e ->
+      File.rm(Path.join(dst, ".polianka-seeding"))
+      Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
+      0
+  end
+
+  defp copy_libs(jobs, src, dst) do
     for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
 
     jobs
@@ -270,17 +286,58 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
       timeout: :infinity
     )
     |> Stream.run()
+  end
 
-    ms = System.monotonic_time(:millisecond) - t0
-    Raw.write(:marker, Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
-    File.rm(Path.join(dst, ".polianka-seeding"))
-    Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
-    ms
-  rescue
-    e ->
-      File.rm(Path.join(dst, ".polianka-seeding"))
-      Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
-      0
+  defp absolutize_all(jobs, src, dst) do
+    repo = source_repo(src)
+    wt = Path.dirname(dst)
+
+    for {env, lib} <- jobs,
+        dst_lib = Path.join([dst, env, "lib", lib]),
+        match?({:ok, %File.Stat{type: :directory}}, File.lstat(dst_lib)),
+        do: absolutize_links(Path.join([src, env, "lib", lib]), dst_lib, repo, wt)
+  end
+
+  # The checkout a build source belongs to: its nearest ancestor with a mix.exs.
+  defp source_repo(src) do
+    src
+    |> Path.expand()
+    |> Stream.iterate(&Path.dirname/1)
+    |> Enum.take_while(&(&1 != "/"))
+    |> Enum.find(&File.exists?(Path.join(&1, "mix.exs")))
+  end
+
+  @doc """
+  Rewrite the relative symlinks (mix's `priv` links) of one copied lib dir to absolute ones. A relative link is
+  only right at its source depth: a lane build (`var/build/<lane>`) links 6 levels up, a worktree's `_build` is 4
+  deep, so a copied relative link dangles. A target inside the source checkout maps to the same path in the
+  worktree (its own `priv`, its `deps` link). A lane build's own app links into its lane checkout
+  (`var/wt/<lane>/priv`), which maps to the worktree's same path. Any other target keeps its resolved absolute path.
+  """
+  def absolutize_links(src_lib, dst_lib, repo, wt) do
+    for name <- ls_dir(dst_lib),
+        link = Path.join(dst_lib, name),
+        {:ok, target} <- [File.read_link(link)],
+        Path.type(target) == :relative do
+      new = worktree_target(Path.expand(target, src_lib), repo, wt)
+
+      with :ok <- File.rm(link), :ok <- Raw.symlink(:workfile, new, link) do
+        :ok
+      else
+        err -> Logger.warning("worktree: could not relink #{link} -> #{new}: #{inspect(err)}")
+      end
+    end
+  end
+
+  defp worktree_target(abs, repo, wt) do
+    if repo && String.starts_with?(abs, repo <> "/") do
+      case Path.split(Path.relative_to(abs, repo)) do
+        ["var", "wt", _lane | rest] when rest != [] -> Path.join([wt | rest])
+        parts -> Path.join([wt | parts])
+      end
+    else
+      abs
+    end
   end
 
   @doc "A fresh worktree has no dependencies: link them (and the repo's `env_links` config) from the checkout and exclude the links."

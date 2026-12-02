@@ -136,6 +136,34 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     assert File.read!(Path.join(b, "test/lib/polianka/priv/static/x.txt")) == "x"
   end
 
+  test "seeding from a lane build writes absolute priv links that resolve in the worktree", %{repo: repo, base: base} do
+    File.write!(Path.join(repo, "mix.exs"), "")
+    File.mkdir_p!(Path.join(repo, "deps/phoenix/priv/static"))
+    File.write!(Path.join(repo, "deps/phoenix/priv/static/phoenix.js"), "js")
+    # a lane build sits 6 levels below the checkout, so mix links its priv dirs 6 levels up
+    lane = Path.join(repo, "var/build/l1")
+    for lib <- ~w(phoenix polianka), do: File.mkdir_p!(Path.join([lane, "test/lib", lib, "ebin"]))
+    File.ln_s!("../../../../../../deps/phoenix/priv", Path.join(lane, "test/lib/phoenix/priv"))
+    # the app's own priv links into the lane's checkout, var/wt/<lane>/priv (5 up)
+    File.ln_s!("../../../../../wt/l1/priv", Path.join(lane, "test/lib/polianka/priv"))
+
+    wt = Path.join(base, "wt")
+    File.mkdir_p!(Path.join(wt, "priv"))
+    File.write!(Path.join(wt, "priv/own.txt"), "wt")
+    File.ln_s!(Path.join(repo, "deps"), Path.join(wt, "deps"))
+    Worktree.do_seed(lane, Path.join(wt, "_build"))
+
+    for lib <- ~w(phoenix polianka) do
+      {:ok, target} = File.read_link(Path.join([wt, "_build/test/lib", lib, "priv"]))
+      assert Path.type(target) == :absolute, "#{lib} priv link is relative: #{target}"
+    end
+
+    assert File.read_link(Path.join(wt, "_build/test/lib/phoenix/priv")) == {:ok, Path.join(wt, "deps/phoenix/priv")}
+    assert File.read!(Path.join(wt, "_build/test/lib/phoenix/priv/static/phoenix.js")) == "js"
+    # the app's own priv is the worktree's, not the checkout's
+    assert File.read!(Path.join(wt, "_build/test/lib/polianka/priv/own.txt")) == "wt"
+  end
+
   test "a worktree create replies with the tree on disk, not \"still running\", when the reply budget is short", %{
     ctx: ctx
   } do
