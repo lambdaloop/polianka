@@ -10,9 +10,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   alias Polianka.Tools.Hub.AccessDelta
   alias Polianka.Tools.Hub.AccessNoops
   alias Polianka.Tools.Hub.AccessRepair
-  alias Polianka.Tools.Hub.Lookup
-  alias Polianka.Tools.Hub.SettingsRequests
-  alias Polianka.Tools.Hub.TopicOwned
+  alias Polianka.Tools.Hub.{Lookup, SettingsRequests, TopicOwned}
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
