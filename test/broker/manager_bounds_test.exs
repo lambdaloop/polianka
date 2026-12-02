@@ -109,7 +109,7 @@ defmodule Polianka.Broker.ManagerBoundsTest do
     assert ManagerBounds.classes() == ~w(publish upload data_delete)
   end
 
-  describe "Glue.manager_route: a request inside the bounds is the manager's, outside it keeps the card" do
+  describe "Glue.manager_route: a request inside the bounds is the manager's, outside it is declined by the manager" do
     test "a publish inside the bounds is routed to the manager with once or deny" do
       spec = %{"class" => "publish", "session" => "s1", "options" => [%{"id" => "topic"}]}
       r = req("publish", ["git", "push", "origin", "main"])
@@ -120,11 +120,25 @@ defmodule Polianka.Broker.ManagerBoundsTest do
       assert Enum.map(routed["options"], & &1["id"]) == ["once", "deny"]
     end
 
-    test "a publish outside the bounds keeps Lili's card unchanged" do
+    test "a publish outside the bounds goes to the manager decline-only, with the refusal reason and no Lili card" do
       spec = %{"class" => "publish", "session" => "s1", "options" => [%{"id" => "topic"}]}
       r = req("publish", ["git", "push", "--force", "origin", "main"])
 
-      assert Glue.manager_route(spec, r, "t1", "/none/grants.json") == spec
+      routed = Glue.manager_route(spec, r, "t1", "/none/grants.json")
+      assert routed["route"] == "manager"
+      assert Enum.map(routed["options"], & &1["id"]) == ["deny"]
+      assert {:error, why} = ManagerBounds.check(r)
+      assert routed["refusal"] == why
+    end
+
+    test "a job outside the topic's access grant goes to the manager decline-only, with the refusal reason" do
+      spec = %{"class" => "jobs", "session" => "s1", "options" => [%{"id" => "once"}]}
+      r = req("jobs", ["sbatch", "job.sh"])
+
+      routed = Glue.manager_route(spec, r, "t1", "/none/grants.json")
+      assert routed["route"] == "manager"
+      assert Enum.map(routed["options"], & &1["id"]) == ["deny"]
+      assert is_binary(routed["refusal"]) and routed["refusal"] != ""
     end
   end
 end

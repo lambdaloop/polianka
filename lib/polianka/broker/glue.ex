@@ -306,40 +306,64 @@ defmodule Polianka.Broker.Glue do
   end
 
   @doc """
-  A job the topic's access grants cover is the manager's to approve: the card goes to the manager
-  (`route: "manager"`, once or deny) with its argv, cwd and paths. Sessions get no run without a card.
+  A broker card the topic's approval mode gives the manager goes to the manager, never to Lili.
+  Inside the bounds (a job under the topic's access grants, or a publish, upload or delete the code
+  bounds accept) the manager gets once or deny. Outside them it gets deny only, with the refusal
+  reason in `refusal`: it declines, and nothing is approved past the bounds.
   """
   def manager_route(spec, req, topic, path \\ Grants.path()) do
-    if manager_covers?(req, topic, path) do
-      spec
-      |> Map.merge(%{"route" => "manager", "argv" => req["argv"], "cwd" => req["cwd"], "paths" => req["paths"] || []})
-      |> Map.put("options", [
-        %{"id" => "once", "label" => "Allow once (your manager approves it inside the topic's bounds)"},
-        %{"id" => "deny", "label" => "Deny"}
-      ])
+    cls = to_string(req["class"])
+
+    if ApprovalMode.manager_decides?(ApprovalMode.for_topic(topic), cls) do
+      case bounds_check(req, cls, topic, path) do
+        :ok ->
+          spec
+          |> to_manager_card(req)
+          |> Map.put("options", [
+            %{"id" => "once", "label" => "Allow once (your manager approves it inside the topic's bounds)"},
+            %{"id" => "deny", "label" => "Deny"}
+          ])
+
+        {:error, why} ->
+          spec
+          |> to_manager_card(req)
+          |> Map.merge(%{"refusal" => why, "takeaway" => outside_takeaway(spec["takeaway"], why)})
+          |> Map.put("options", [%{"id" => "deny", "label" => "Deny (outside your bounds: #{why})"}])
+      end
     else
       spec
     end
   end
 
-  # a job inside Lili's topic access, or a publish, upload or delete inside the code bounds (no card to Lili)
-  defp manager_covers?(req, topic, path) do
-    cls = to_string(req["class"])
-
-    ApprovalMode.manager_decides?(ApprovalMode.for_topic(topic), cls) and bounds_cover?(req, cls, topic, path)
+  defp to_manager_card(spec, req) do
+    Map.merge(spec, %{
+      "route" => "manager",
+      "argv" => req["argv"],
+      "cwd" => req["cwd"],
+      "paths" => req["paths"] || []
+    })
   end
 
-  defp bounds_cover?(req, cls, topic, path) do
+  defp outside_takeaway(takeaway, why) when is_binary(takeaway) and takeaway != "",
+    do: "#{takeaway} Outside your bounds (#{why}): decline it."
+
+  defp outside_takeaway(_takeaway, why), do: "Outside your bounds (#{why}): decline it."
+
+  # :ok when the request is inside the bounds the manager may approve, else {:error, reason}
+  defp bounds_check(req, cls, topic, path) do
     cond do
       cls == "jobs" ->
         cover = topic_access_grants(topic, path)
-        cover != [] and Broker.granted?(cover, req)
+
+        if cover != [] and Broker.granted?(cover, req),
+          do: :ok,
+          else: {:error, "the job is outside the topic's access grant"}
 
       cls in ManagerBounds.classes() ->
-        ManagerBounds.check(req) == :ok
+        ManagerBounds.check(req)
 
       true ->
-        false
+        {:error, "#{cls} has no manager bounds"}
     end
   end
 
