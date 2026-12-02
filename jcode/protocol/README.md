@@ -140,6 +140,12 @@ writes the marker only when a reload fails (the new binary cannot start, exits b
 valid `hello` in time): `phase: "failed"`, its own pid, the request id and hash kept, and the reason in `detail`.
 Plain (unsupervised) jcode has no `JCODE_SUPERVISOR_PID` and behaves as before.
 
+## Default and rollback
+
+The supervisor is installed by default next to each deployed jcode build (`scripts/deploy-jcode.sh`). To run without it:
+`JCODE_NO_SUPERVISOR=1` at run time, or deploy with `JCODE_SUPERVISOR_INSTALL=0`. Plain jcode keeps background tasks and
+reload. Recovery steps: `jcode/docs/SUPERVISOR_RECOVERY.md`.
+
 ## Notes
 
 - Every `hello` body carries `role` (requests and responses). protocol.md's
