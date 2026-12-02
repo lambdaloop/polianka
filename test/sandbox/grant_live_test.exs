@@ -55,54 +55,69 @@ defmodule Polianka.GrantLiveTest do
     refute git in spec2.rw
   end
 
-  test "(c) commit: true on a polianka tree grants its admin dir, the objects and its topic's refs, not main", %{
-    dir: dir,
-    repo: repo
-  } do
+  test "(c) commit: true on a polianka tree grants its admin dir and the whole common .git, hooks and config read-only",
+       %{
+         dir: dir,
+         repo: repo
+       } do
     wt = Path.join(repo, "dev/worktrees/x")
     gd = Path.join(repo, ".git/worktrees/x")
     common = Path.join(repo, ".git")
     File.mkdir_p!(Path.join(wt, "lib"))
     File.mkdir_p!(gd)
-
-    for d <- ["objects", "refs/heads/polianka/wt/t1", "logs/refs/heads/polianka/wt/t1"],
-        do: File.mkdir_p!(Path.join(common, d))
-
     File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
     File.write!(Path.join(gd, "commondir"), "../..\n")
     File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t1/x\n")
     spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
-    assert gd in spec.rw
-    assert Path.join(common, "objects") in spec.rw
-    assert Path.join(common, "refs/heads/polianka/wt/t1") in spec.rw
-    assert Path.join(common, "logs/refs/heads/polianka/wt/t1") in spec.rw
-    # main and the rest of the shared .git stay read-only
-    refute common in spec.rw
-    refute Path.join(common, "refs/heads") in spec.rw
+    assert real(common) in spec.rw
+    assert Path.join(common, "hooks") in spec.ro_overlays
+    assert Path.join(common, "config") in spec.ro_overlays
+    # without commit nothing of the common dir is writable
+    spec2 = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"]}), :argv, []))
+    refute Enum.any?(spec2.rw, &String.starts_with?(&1, common))
   end
 
-  test "S7: a missing branch ref dir is created, and a detached HEAD still gets the objects", %{dir: dir, repo: repo} do
-    wt = Path.join(repo, "dev/worktrees/y")
-    gd = Path.join(repo, ".git/worktrees/y")
-    common = Path.join(repo, ".git")
+  test "(c) a real repo and worktree: refs, packed-refs and lock paths are all under a writable bind", %{
+    dir: dir
+  } do
+    r = Path.join(dir, "real")
+    File.mkdir_p!(r)
+    git = fn cwd, args -> {_, 0} = System.cmd("git", args, cd: cwd, stderr_to_stdout: true, env: [{"GIT_DIR", nil}]) end
+    git.(r, ~w(init -q -b main))
+    git.(r, ~w(-c user.name=t -c user.email=t@t commit -q --allow-empty -m init))
+    wt = Path.join(r, "dev/worktrees/w")
+    git.(r, ["worktree", "add", "-q", "-b", "polianka/wt/t1/w", wt])
     File.mkdir_p!(Path.join(wt, "lib"))
-    File.mkdir_p!(gd)
-    File.mkdir_p!(Path.join(common, "objects"))
-    File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
-    File.write!(Path.join(gd, "commondir"), "../..\n")
-    File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t2/x\n")
-    refute File.dir?(Path.join(common, "refs/heads/polianka/wt/t2"))
-    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
-    assert File.dir?(Path.join(common, "refs/heads/polianka/wt/t2"))
-    assert Path.join(common, "refs/heads/polianka/wt/t2") in spec.rw
-    assert Path.join(common, "logs/refs/heads/polianka/wt/t2") in spec.rw
+    File.write!(Path.join(r, ".git/packed-refs"), "# pack-refs with: peeled fully-peeled sorted \n")
 
-    # detached HEAD: no branch prefix, objects only
-    File.write!(Path.join(gd, "HEAD"), "0123456789012345678901234567890123456789\n")
     spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
-    assert gd in spec.rw
-    assert Path.join(common, "objects") in spec.rw
-    refute common in spec.rw
+
+    common = real(Path.join(r, ".git"))
+
+    writable? = fn p ->
+      Enum.any?(spec.rw, &(p == &1 or String.starts_with?(p, &1 <> "/"))) and
+        not Enum.any?(spec.ro_overlays, &(p == &1 or String.starts_with?(p, &1 <> "/")))
+    end
+
+    gd = Path.join(common, "worktrees/w")
+
+    for p <- [
+          "packed-refs",
+          "packed-refs.lock",
+          "refs/heads/polianka/wt/t1/w.lock",
+          "refs/heads/main.lock",
+          "refs/heads/polianka/wt/other/x",
+          "logs/refs/heads/main",
+          "objects/ab/new",
+          "worktrees/w/index.lock",
+          "worktrees/w/HEAD.lock"
+        ],
+        do: assert(writable?.(Path.join(common, p)), "#{p} must be writable")
+
+    assert writable?.(Path.join(real(gd), "index.lock"))
+    refute writable?.(Path.join(common, "hooks/pre-commit"))
+    refute writable?.(Path.join(common, "config"))
+    assert Path.join(common, "hooks") in spec.ro_overlays
   end
 
   test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{

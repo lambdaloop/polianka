@@ -15,7 +15,8 @@ defmodule Polianka.Sandbox.ConfigExtraRwTest do
     refute Map.has_key?(input(tmp), :extra_rw)
 
     cargo = Path.join(tmp, "cargo-home")
-    Polianka.Config.put_test(:sandbox_extra_rw, [cargo, "", 5])
+    File.mkdir_p!(cargo)
+    Polianka.Config.put_test(:sandbox_extra_rw, [cargo, "", 5, "relative/dir", Path.join(tmp, "missing")])
     assert input(tmp).extra_rw == [cargo]
   end
 end

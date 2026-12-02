@@ -31,6 +31,8 @@ defmodule Polianka.Sandbox do
 
   @dev_root_state [".git", ".polianka", "ledger.jsonl", "ledger-bodies", "topics"]
   # hub secrets that a node-launched daemon would otherwise inherit (R1)
+  # a private dir in the session's tmp: XDG_RUNTIME_DIR inside the sandbox (the host's /run/user stays unseen)
+  @xdg_runtime "xdg-runtime"
   @unset_env ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)
   @hub_ports [4369 | Enum.to_list(4370..4379)]
   @build_caches ~w(_build deps target var/build node_modules/.cache)
@@ -135,38 +137,12 @@ defmodule Polianka.Sandbox do
   end
 
   @doc """
-  What a commit in the repo at `r` may write (rule 2). A linked tree gets its own admin dir, the shared
-  objects, and the refs and reflogs of its topic's branches (`polianka/wt/<topic>/`, read from its HEAD), so
-  `main` and other topics' branches stay read-only. The main checkout keeps its whole `.git` for now.
+  What a commit in the repo at `r` may write (rule 2): the whole git dir. The main checkout gets its `.git`,
+  a linked tree its own admin dir plus the common dir (objects, every ref, `packed-refs`, `*.lock` files),
+  because git writes `packed-refs`, `refs/` locks and reflogs outside any one branch dir. Hooks and config
+  stay read-only overlays (`git_overlays/5`), as do the hub-owned tree pointers (`AdminOverlays`).
   """
-  def commit_paths_of(r, fs) do
-    if fs.dir?.(Path.join(r, ".git")) do
-      git_dirs_of(r, fs)
-    else
-      case git_dirs_of(r, fs) do
-        [gd, common | _] -> tree_commit_paths(gd, common, fs)
-        _ -> []
-      end
-    end
-  end
-
-  defp tree_commit_paths(gd, common, fs) do
-    case GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
-      prefix when is_binary(prefix) ->
-        ensure = Map.get(fs, :mkdir_p, fn _ -> :ok end)
-
-        [gd | Enum.flat_map(GitDirs.branch_dirs(common, prefix), &existing_dir(&1, fs, ensure))]
-
-      # a detached HEAD still commits objects
-      _ ->
-        [gd | Enum.flat_map([Path.join(common, "objects")], &existing_dir(&1, fs, fn _ -> :ok end))]
-    end
-  end
-
-  defp existing_dir(d, fs, ensure) do
-    ensure.(d)
-    with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
-  end
+  def commit_paths_of(r, fs), do: GitDirs.write_paths(git_dirs_of(r, fs))
 
   defp usable_git?(dotgit, fs),
     do: fs.realpath.(dotgit) != nil and Map.get(fs, :usable?, fn _ -> true end).(dotgit)
@@ -296,8 +272,7 @@ defmodule Polianka.Sandbox do
         entry: rel(r, repo),
         repo: r,
         by: :agent,
-        why:
-          "commit: #{rel(r, repo)} (its tree, the shared objects and its topic's refs; main and other topics stay read-only)"
+        why: "commit: #{rel(r, repo)} (its whole git dir; hooks and config stay read-only)"
       }
     ) ++
       for(
@@ -476,6 +451,7 @@ defmodule Polianka.Sandbox do
 
   defp plan_dirs(inp, {_rw, ro}, host_paths, tmp, mkdir, fs) do
     mkdir = if fs.realpath.(tmp) == nil, do: mkdir ++ [tmp], else: mkdir
+    mkdir = mkdir ++ [Path.join(tmp, @xdg_runtime)]
     own = for(k <- [:scratch_dir, :worktrees_dir], inp[k], do: realpath_loose(inp[k], fs)) ++ host_paths
     rebind = Enum.filter(own, fn o -> Enum.any?(ro, fn {r, _} -> inside?(o, r) and r != o end) end)
     {Enum.uniq(mkdir ++ for(o <- rebind ++ own, fs.realpath.(o) == nil, do: o)), own, rebind}
@@ -593,6 +569,7 @@ defmodule Polianka.Sandbox do
     Map.merge(Map.merge(inp[:net_env] || %{}, inp[:setenv] || %{}), %{
       "POLIANKA_SANDBOX" => profile,
       "TMPDIR" => t,
+      "XDG_RUNTIME_DIR" => "#{t}/#{@xdg_runtime}",
       "XDG_CACHE_HOME" => "#{t}/.cache",
       "npm_config_cache" => "#{t}/.cache/npm",
       "PIP_CACHE_DIR" => "#{t}/.cache/pip",
@@ -667,20 +644,28 @@ defmodule Polianka.Sandbox do
         Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d)))
     end
 
-    masks =
-      for(
-        d <- dirs,
+    masks = dir_masks(dirs, needs_x) ++ for(f <- files, do: file_mask(f, inp[:private_cookie]))
+
+    replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
+    {masks ++ keep_binds(kept, replay, under, fs) ++ replay, dirs ++ files}
+  end
+
+  defp dir_masks(dirs, needs_x) do
+    for d <- dirs,
         do: %{
           op: "tmpfs",
           dst: d,
           perms: if(needs_x.(d), do: "0111", else: "0000"),
           why: "hub secrets masked (R1, EACCES)"
         }
-      ) ++
-        for(f <- files, do: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"})
+  end
 
-    replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
-    {masks ++ keep_binds(kept, replay, under, fs) ++ replay, dirs ++ files}
+  # `~/.erlang.cookie` shows the session's own private cookie (`:private_cookie`, made by the daemon) when it
+  # exists, so erl and mix can run distributed inside the sandbox without the hub's cookie.
+  defp file_mask(f, cookie) do
+    if is_binary(cookie) and Path.basename(f) == ".erlang.cookie" and File.regular?(cookie),
+      do: %{op: "ro-bind", src: cookie, dst: f, why: "private erlang cookie (the hub's stays hidden)"},
+      else: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"}
   end
 
   # The directories and files to mask, resolved against the filesystem.

@@ -50,7 +50,14 @@ defmodule Polianka.SandboxTest do
     refute Enum.any?(s.rw, &String.contains?(&1, "/home/.jh")), "no symlinked destinations"
     refute Path.join(l.repo, "dev") in s.rw
     refute l.repo in s.rw
-    assert Enum.sort(s.mkdir) == Enum.sort([Path.join(l.base, "data/runs"), Path.join(l.base, "ptmp")])
+
+    assert Enum.sort(s.mkdir) ==
+             Enum.sort([
+               Path.join(l.base, "data/runs"),
+               Path.join(l.base, "ptmp"),
+               Path.join(l.base, "ptmp/xdg-runtime")
+             ])
+
     a = s.argv
     i = fn x -> Enum.find_index(a, &(&1 == x)) end
     assert hd(a) == "bwrap"
@@ -102,7 +109,10 @@ defmodule Polianka.SandboxTest do
     assert n.argv_sha != mk.(%{}).argv_sha
   end
 
-  test "linked worktree commits through its gitdir, the shared objects and its topic's refs only", %{l: l, mk: mk} do
+  test "linked worktree commits through its gitdir and the whole common dir, hooks and config read-only", %{
+    l: l,
+    mk: mk
+  } do
     gd = Path.join(l.base, "main/.git/worktrees/w")
     common = Path.join(l.base, "main/.git")
     File.mkdir_p!(gd)
@@ -111,12 +121,13 @@ defmodule Polianka.SandboxTest do
     File.write!(Path.join(l.repo, ".git"), "gitdir: #{gd}\n")
     File.mkdir_p!(Path.join(common, "objects"))
     File.mkdir_p!(Path.join(common, "refs/heads/polianka/wt/t1"))
+    File.mkdir_p!(Path.join(common, "hooks"))
+    File.write!(Path.join(common, "config"), "")
     s = mk.(%{access: acc(%{write: ["src/**"], commit: true})})
     assert Enum.any?(s.rw, &Polianka.Guard.Paths.inside?(gd, &1))
-    assert Path.join(common, "objects") in s.rw
-    assert Path.join(common, "refs/heads/polianka/wt/t1") in s.rw
-    refute common in s.rw
-    refute Path.join(common, "refs/heads") in s.rw
+    assert common in s.rw
+    assert Path.join(common, "hooks") in s.ro_overlays
+    assert Path.join(common, "config") in s.ro_overlays
     refute l.repo in s.rw
   end
 

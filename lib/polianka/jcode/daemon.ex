@@ -635,8 +635,10 @@ defmodule Polianka.Jcode.Daemon do
   def sandbox_spec(sb, jcode, run, fs \\ nil) do
     inp = sb |> Map.new() |> Map.put(:argv, jcode)
     for d <- inp[:host_rw] || [], do: File.mkdir_p!(d)
+    ToolHomes.ensure_private_cookie(inp[:private_cookie])
     spec = if fs, do: Polianka.Sandbox.build(inp, fs), else: Polianka.Sandbox.build(inp)
     for d <- spec.mkdir, do: File.mkdir_p!(d)
+    for d <- spec.mkdir, Path.basename(d) == "xdg-runtime", do: File.chmod!(d, 0o700)
 
     rec = %{
       schema: "polianka.daemon_sandbox/1",

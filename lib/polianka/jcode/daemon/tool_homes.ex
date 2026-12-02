@@ -10,8 +10,8 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   /tmp, also bound at its own path): MIX_HOME, HEX_HOME, REBAR_CACHE_DIR, npm_config_cache.
   Never inside a worktree (nothing to commit by accident) and never the shared ones (a
   sandboxed session cannot write them). Package caches that are shared (cargo, pip, pixi)
-  are not here and are read-only in a sandbox: list the ones a node needs writable in the
-  config key `sandbox_extra_rw`. `seed_tool_homes/2` fills the homes before launch.
+  are not here: the standard writable set (`Polianka.Sandbox.Standard`, config key
+  `sandbox_extra_rw`) makes the common ones writable. `seed_tool_homes/2` fills the homes before launch.
   """
   def tool_home_env(run) do
     t = Path.join(run, "tmp")
@@ -23,6 +23,21 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
       {"npm_config_cache", Path.join(t, ".cache/npm")}
     ]
   end
+
+  @doc """
+  The session's own erlang cookie, shown as `~/.erlang.cookie` inside its sandbox (the hub's stays masked):
+  random, made once, mode 0400 (erl refuses a cookie other users can read).
+  """
+  def ensure_private_cookie(path) when is_binary(path) do
+    if not File.exists?(path) do
+      Raw.write_atomic!(:env, path, Base.encode32(:crypto.strong_rand_bytes(20), padding: false))
+      File.chmod!(path, 0o400)
+    end
+
+    :ok
+  end
+
+  def ensure_private_cookie(_), do: :ok
 
   @doc """
   Seed the session's tool homes once (missing only): MIX_HOME is a copy of the node's

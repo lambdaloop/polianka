@@ -25,6 +25,29 @@ no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
 - `hub_run_approved` ran with an empty /dev; it now binds the real /dev (GPUs visible).
 - `priv/bin/polianka-exec` is built by `make -C native/polianka_exec` (scripts/deploy.sh runs it).
 
+## The standard writable set
+
+One config key, `sandbox_extra_rw` (`docs/config.md`, code `Polianka.Sandbox.Standard`), lists what every sandboxed
+session may write beyond its own grants: `~/.cargo`, `~/.rustup`, `~/.cache` (uv, pip, Hugging Face, rattler),
+`~/.local/share/uv`, `~/.pixi`. `~` is the session's user home, a dir that does not exist is skipped (nothing is
+created in the home), a set value replaces the list and `[]` turns it off. Inside the set, credential and tool config
+files stay read-only overlays: `~/.cargo/credentials*`, `~/.cargo/config*`, the Hugging Face `token` and
+`stored_tokens` (readable, not writable).
+
+Never writable: `~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, the hub data dir, `~/.jcode`
+(the session writes its own jcode home, a private dir under its run dir, where its `mcp.json` is seeded), and the
+home itself.
+
+Private per session: `TMPDIR`, the caches under it, and `XDG_RUNTIME_DIR` (`<run>/tmp/xdg-runtime`, mode 0700; the
+host's `/run/user` stays unseen). `~/.erlang.cookie` shows the session's own random cookie (`<run>/erlang.cookie`,
+0400) so `erl` and `mix` can run distributed inside the sandbox, and the hub's cookie stays masked.
+
+Loopback needs no grant: the default sandbox shares the host network, and under egress (`--unshare-net`) bwrap brings
+`lo` up and `NO_PROXY` exempts `localhost,127.0.0.1,::1`. Landlock only denies the hub's own ports (4369-4379).
+
+With `commit` on, the session's whole git dir is writable (the main `.git`, or a linked tree's admin dir plus the
+common dir), so refs, `packed-refs`, reflogs and `*.lock` files work. `hooks` and `config` stay read-only overlays.
+
 ## What still reaches Lili
 
 New topic bounds (one card at the first Start), topic-wide grant cards and project-root proposals (one card each,
