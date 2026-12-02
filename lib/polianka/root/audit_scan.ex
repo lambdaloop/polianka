@@ -147,7 +147,7 @@ defmodule Polianka.Root.AuditScan do
         {:ok, cur, nil}
 
       suspects ->
-        a = paths |> ask(suspects, rel, o.root_sid, o.now) |> Polianka.Tools.ManagerCards.route(%{topic: o[:topic]})
+        a = ask(paths, suspects, rel, o.root_sid, o.now)
         if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
         # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
         if n = o[:notify] do

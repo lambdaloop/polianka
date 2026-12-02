@@ -55,14 +55,6 @@ defmodule Polianka.Tools.ManagerCardsTest do
     assert ids(routed) == ["reject"]
   end
 
-  test "the tracked-code audit card goes to the manager, which may only revert it" do
-    card = Polianka.Root.Audit.card(["a.ex"], ["kid"], "dev/guards/x.patch", ["s_kid"])
-    routed = ManagerCards.route(card, %{topic: "t_audit_mgr"})
-    assert routed["route"] == "manager"
-    assert routed["refusal"] =~ "revert"
-    assert ids(routed) == ["revert"]
-  end
-
   test "a topic whose approval mode keeps these with Lili leaves the cards unrouted" do
     ApprovalMode.record("t_human", "human_all")
     assert ManagerCards.route(fix_card(), %{topic: "t_human"}) == fix_card()
@@ -71,7 +63,7 @@ defmodule Polianka.Tools.ManagerCardsTest do
 
   test "a card with no topic and other classes are left alone" do
     assert ManagerCards.route(fix_card(), %{}) == fix_card()
-    card = %{"irreversible_class" => "publish", "options" => []}
+    card = %{"irreversible_class" => "tracked_code", "options" => []}
     assert ManagerCards.route(card, %{topic: "t1"}) == card
   end
 end

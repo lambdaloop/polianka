@@ -419,7 +419,6 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp wake_opt(ask) do
     cond do
       to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) -> "once"
-      to_string(ask["irreversible_class"]) == "tracked_code" -> "revert"
       failed_start?(ask) -> "retry"
       (ask["access"] || %{})["op"] == "start" -> "start"
       (ask["access"] || %{})["op"] == "project_roots" -> "approve"
@@ -654,15 +653,6 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       cls in BrokerCards.classes() ->
         BrokerCards.check(ask, cls, opt, ctx)
-
-      # a tracked-code audit: the manager may revert the unauthorized change, never keep or move it
-      cls == "tracked_code" and opt == "revert" ->
-        chk(
-          "tracked_code",
-          "the manager may only revert an unauthorized change",
-          "review",
-          ask["session"] || ask["node"]
-        )
 
       # a failed start: the manager may retry it or stop it
       failed_start?(ask) and opt in ~w(retry stop) ->
