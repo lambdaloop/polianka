@@ -37,7 +37,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
           socket
           |> reorder_reset()
           |> apply_page(res)
-          |> then(fn sk -> Enum.reduce(sk.assigns[:pending] || [], sk, &Pending.put_pending(&2, &1)) end)
+          |> Pending.reinsert()
         else
           apply_entries(socket, page, entries, first?)
         end

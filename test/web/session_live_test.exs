@@ -1345,4 +1345,156 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert has_element?(lv, ".entry.user", "late read")
     end
   end
+
+  # out-of-order-live: a windowed transcript with ords, as Read.Nodes.transcript/2 returns it (the newest rows before
+  # a cursor), so the page's order can be checked against the stored order
+  defmodule WindowRead do
+    @moduledoc false
+    alias PoliankaWeb.SessionLiveTest.StubRead
+
+    def rows, do: :persistent_term.get({__MODULE__, :rows}, [])
+
+    def transcript("n1", opts) do
+      before = opts[:before]
+      limit = min(opts[:limit] || 100, 500)
+      eligible = rows() |> Enum.sort_by(& &1.ord) |> Enum.filter(fn r -> before == nil or r.ord < before end)
+      page = Enum.take(eligible, -limit)
+      cursor = if length(eligible) > length(page), do: hd(page).ord, else: nil
+      {:ok, %{entries: page, cursor: cursor}}
+    end
+
+    def transcript(nid, opts), do: StubRead.transcript(nid, opts)
+    def node(nid), do: StubRead.node(nid)
+    def open_asks(nid), do: StubRead.open_asks(nid)
+    def models(nid), do: StubRead.models(nid)
+    def spawn_task(nid), do: StubRead.spawn_task(nid)
+    def commands(nid), do: StubRead.commands(nid)
+    def message_status(nid, opts), do: StubRead.message_status(nid, opts)
+  end
+
+  @ooo_msg "i uploaded them! can you find their data asset ids and then create a script"
+
+  defp ooo_kind(ord), do: if(rem(ord, 20) == 0, do: "user", else: "assistant_text")
+
+  defp ooo_row(ord, kind, text, extra \\ %{}) do
+    ts = DateTime.add(~U[2026-12-02 16:00:00Z], ord, :second) |> DateTime.to_iso8601()
+    id = if kind == "user", do: "u#{ord}", else: "a#{ord}"
+    Map.merge(%{entry_id: id, ord: ord, ts: ts, kind: kind, text: text}, extra)
+  end
+
+  defp ooo_store(rows), do: :persistent_term.put({WindowRead, :rows}, WindowRead.rows() ++ rows)
+
+  defp ooo_agent(from, to), do: for(ord <- from..to, do: ooo_row(ord, "assistant_text", "reply #{ord}"))
+
+  # the entry rows of the page in DOM order (pending bubbles included)
+  defp ooo_order(lv) do
+    ~r/id="(e-[^"]+)"/
+    |> Regex.scan(render(lv), capture: :all_but_first)
+    |> List.flatten()
+    |> Enum.uniq()
+    |> Enum.filter(&String.match?(&1, ~r/^e-(a|u|pend)/))
+  end
+
+  describe "rows stored with ords keep their stored order (out-of-order-live)" do
+    setup do
+      :persistent_term.put({WindowRead, :rows}, for(ord <- 0..413, do: ooo_row(ord, ooo_kind(ord), "row #{ord}")))
+      Application.put_env(:polianka, :test_web_read, WindowRead)
+
+      on_exit(fn ->
+        Application.put_env(:polianka, :test_web_read, StubRead)
+        :persistent_term.erase({WindowRead, :rows})
+        for k <- [:cmds, :ms, :ms_evs], do: :persistent_term.erase({StubRead, k})
+      end)
+
+      :ok
+    end
+
+    test "a sent message takes its stored row's place, before the agent rows stored behind it", %{conn: conn} do
+      {:ok, lv, _} = live(conn, "/n/n1")
+      assert List.last(ooo_order(lv)) == "e-a413"
+
+      lv |> form("#composer-n1", %{"text" => @ooo_msg}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+      assert_receive {:act, :send, "n1", @ooo_msg, _}
+      assert has_element?(lv, "#e-pend-k-1")
+
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-pend-k-1"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+      refute has_element?(lv, "#e-u414")
+    end
+
+    test "a fresh mount shows the stored message once, in stored order", %{conn: conn} do
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
+      {:ok, lv, _} = live(conn, "/n/n1")
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+    end
+
+    test "a restored bubble whose row is already shown goes away, the row stays in stored order", %{conn: conn} do
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
+      :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-1", "status" => "ok"}])
+
+      put_ms([
+        ms_ev("command.created", %{"cmd_id" => "c1", "target" => "n1"}, 1),
+        ms_ev("input.delivered", %{"node" => "n1", "cmd_id" => "c1", "how" => "prompt"}, 2)
+      ])
+
+      {:ok, lv, _} = live(conn, "/n/n1")
+      render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "k-1", "text" => @ooo_msg}]})
+
+      refute has_element?(lv, "#e-pend-k-1")
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+    end
+
+    test "a stored message that arrives after the agent rows is rebuilt in stored order", %{conn: conn} do
+      {:ok, lv, _} = live(conn, "/n/n1")
+      lv |> form("#composer-n1", %{"text" => @ooo_msg}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+      assert_receive {:act, :send, "n1", @ooo_msg, _}
+      ooo_store(ooo_agent(415, 420))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})])
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+      refute has_element?(lv, "#e-pend-k-1")
+    end
+
+    test "a delivered message whose row fell out of the newest window does not reappear below the rows after a reorder",
+         %{conn: conn} do
+      {:ok, lv, _} = live(conn, "/n/n1")
+      lv |> form("#composer-n1", %{"text" => @ooo_msg}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+      assert_receive {:act, :send, "n1", @ooo_msg, _}
+      :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-1", "status" => "ok"}])
+      ms_at("c1", "steer")
+      send(lv.pid, {:pend_check, "n1", "k-1"})
+      assert has_element?(lv, "#e-pend-k-1.pend-delivered")
+
+      # the row is stored at 414; agent rows 415..514 land, so the newest window no longer holds 414
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 514))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+      assert List.last(ooo_order(lv)) == "e-a514"
+
+      # a late row lands inside the window (ords 450 and up shift by one): the page rebuilds in stored order
+      shifted = for r <- WindowRead.rows(), do: if(r.ord >= 450, do: %{r | ord: r.ord + 1}, else: r)
+
+      :persistent_term.put(
+        {WindowRead, :rows},
+        shifted ++ [ooo_row(450, "assistant_text", "late reply", %{entry_id: "a450b"})]
+      )
+
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+
+      refute has_element?(lv, "#e-pend-k-1")
+      assert List.last(ooo_order(lv)) == "e-a514"
+    end
+
+    test "a restored bubble with no command match, row already shown: one copy, in stored order", %{conn: conn} do
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
+      {:ok, lv, _} = live(conn, "/n/n1")
+      render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "k-1", "text" => @ooo_msg}]})
+
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+      refute has_element?(lv, "#e-pend-k-1")
+    end
+  end
 end
