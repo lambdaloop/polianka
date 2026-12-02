@@ -4,6 +4,7 @@ defmodule Polianka.Broker.Confine do
   request's cwd and paths writable, and the extra args and host temp dir a publish run needs for ssh.
   """
 
+  alias Polianka.Broker.GrantArgs
   alias Polianka.Persist.Raw
 
   @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
@@ -56,7 +57,7 @@ defmodule Polianka.Broker.Confine do
   # a publish runs on the hub with the hub's ssh keys inside a repo the session wrote: its own hooks and
   # transport config must not run, whatever the grant matched
   defp hardened(%{"class" => "publish", "argv" => [prog | rest] = argv}) do
-    if Polianka.Broker.GrantArgs.git_push?(argv) do
+    if GrantArgs.git_push?(argv) or GrantArgs.git_read?(argv) do
       [
         prog,
         "-c",

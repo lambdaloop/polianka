@@ -63,6 +63,7 @@ defmodule Polianka.Broker do
   alias Polianka.Actions.Runner
   alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
+  alias Polianka.Broker.Creds
   alias Polianka.Broker.DeleteAudit
   alias Polianka.Broker.GrantArgs
   alias Polianka.Broker.RemoteCommand
@@ -114,11 +115,14 @@ defmodule Polianka.Broker do
 
   @doc "The card for a validated request."
   def card(id, session, r) do
+    # the card shows the command with URL credentials and auth headers hidden; the run keeps the real argv
+    shown = shell_join(Creds.redact_argv(r["argv"]))
+
     body =
       ([
          "Runs once, outside the session sandbox:",
          "",
-         "    $ " <> shell_join(r["argv"]),
+         "    $ " <> shown,
          "",
          "cwd: #{r["cwd"]}"
        ] ++
@@ -136,7 +140,7 @@ defmodule Polianka.Broker do
       "topic" => r["topic"],
       "kind" => "question",
       "irreversible_class" => r["class"],
-      "takeaway" => trunc("Run `#{shell_join(r["argv"])}`?", 120),
+      "takeaway" => trunc("Run `#{shown}`?", 120),
       "body" => body,
       "options" => [
         %{"id" => "topic", "label" => "Allow for this topic (until you revoke it)"},
@@ -149,9 +153,17 @@ defmodule Polianka.Broker do
     }
   end
 
-  @doc "Does a standing grant cover this request? A publish grant with no pattern covers any publish."
+  @doc """
+  Does a standing grant cover this request? A publish grant with no pattern covers any publish. A read-only
+  request (git fetch|ls-remote|clone, gh views and lists, hf download, bjobs-like queries) needs no grant.
+  """
   def granted?(grants, r0) do
     r = unwrap_req(r0)
+
+    read_only?(r) or any_grant?(grants, r)
+  end
+
+  defp any_grant?(grants, r) do
     line = shell_join(r["argv"])
     key = grant_key(r)
 
@@ -166,7 +178,7 @@ defmodule Polianka.Broker do
   defp covers?("publish", p, r, _, _) when p in [nil, ""], do: push_ok?(r["argv"])
   defp covers?(_, p, _, _, _) when p in [nil, ""], do: false
   defp covers?("jobs", p, r, line, _), do: jobs_match?(to_string(p), r["argv"], line)
-  defp covers?("publish", p, r, _, key), do: push_ok?(r["argv"]) and key_match?(p, key)
+  defp covers?("publish", p, r, _, key), do: push_ok?(r["argv"]) and remote_match?(p, key)
 
   defp covers?("data_delete", p, r, _, _) do
     root = to_string(p)
@@ -175,12 +187,33 @@ defmodule Polianka.Broker do
       Check.outside_targets(r["argv"], r["cwd"], [root]) == []
   end
 
-  defp covers?("upload", p, r, _, key), do: upload_ok?(r["argv"]) and key_match?(p, key)
+  defp covers?("upload", p, r, _, key), do: upload_ok?(r["argv"]) and dest_match?(p, key)
   defp covers?(_, p, _, line, _), do: glob_match?(to_string(p), line)
 
-  defp push_ok?(argv), do: git_push?(argv) and GrantArgs.push_safe?(argv)
+  defp push_ok?(argv), do: (git_push?(argv) and GrantArgs.push_safe?(argv)) or Polianka.Broker.Gh.write?(argv)
   defp upload_ok?(argv), do: upload_tool?(argv) and GrantArgs.upload_safe?(argv)
-  defp key_match?(pattern, key), do: is_binary(key) and glob_match?(to_string(pattern), key)
+
+  # a git remote in any spelling (https or ssh, with or without user, token or `.git`) is the same remote
+  defp remote_match?(pattern, key) do
+    is_binary(key) and glob_match?(Creds.canon_remote(to_string(pattern)), Creds.canon_remote(key))
+  end
+
+  # an upload grant names a host, or a host and a path prefix (`huggingface.co/ai-hhmi` covers its repos)
+  defp dest_match?(pattern, key) do
+    pattern = Creds.strip(to_string(pattern))
+
+    is_binary(key) and
+      (glob_match?(pattern, key) or (not String.contains?(pattern, "*") and String.starts_with?(key, pattern <> "/")))
+  end
+
+  @jobs_read ~w(bjobs bpeek bqueues bacct bhosts squeue)
+
+  defp read_only?(r), do: GrantArgs.read_only?(r["argv"]) or jobs_read?(r["argv"])
+
+  defp jobs_read?(argv) do
+    {host, prog} = jobs_target(argv)
+    host != "" and prog in @jobs_read and RemoteCommand.safe?(argv)
+  end
 
   @doc """
   Where a jobs request runs and what it runs: `{host, program}`. `ssh [opts] host cmd ...` (the
@@ -199,19 +232,30 @@ defmodule Polianka.Broker do
   # ssh reads more options after the host while the next word starts with "-": no program is named then
   defp ssh_target([host, "-" <> _ | _]), do: {host |> String.split("@") |> List.last(), ""}
 
-  defp ssh_target([host | cmd]) do
-    host = host |> String.split("@") |> List.last()
+  defp ssh_target([]), do: {"", ""}
+  defp ssh_target([host | cmd]), do: {host |> String.split("@") |> List.last(), remote_prog(cmd)}
 
-    prog =
+  # the program the remote shell runs: wrappers (`env X=1`, `nohup`, `sh -c '..'`) are looked through
+  defp remote_prog([]), do: ""
+
+  defp remote_prog(cmd) do
+    words =
       case cmd do
-        [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> prog_name()
-        [] -> ""
+        [one] ->
+          case RemoteCommand.plain_words(one) do
+            {:ok, ws} -> ws
+            :error -> String.split(one, ~r/\s+/, trim: true)
+          end
+
+        many ->
+          many
       end
 
-    {host, prog}
+    case GrantArgs.unwrap(words) do
+      [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> prog_name()
+      [] -> ""
+    end
   end
-
-  defp ssh_target([]), do: {"", ""}
 
   # the program a grant names: a bare name, or a system-dir path reduced to its name. Any other path
   # stays whole, so a script the agent wrote (`/some/agent/dir/bsub`) never matches the grant "bsub"
@@ -219,6 +263,19 @@ defmodule Polianka.Broker do
 
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
   # Old topic24 patterns were a glob over the command line: still honoured
+  # the scheduler family is one capability per host: a grant naming any of them covers all of them there.
+  # A shell or wrapper program is never covered by a program list: it can run anything.
+  @jobs_family ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod sbatch squeue scancel)
+  @jobs_wrappers ~w(sh bash dash zsh ksh csh tcsh env nohup time exec xargs eval)
+
+  defp prog_granted?(progs, prog) do
+    listed = String.split(progs, ~r/\s+/, trim: true)
+
+    progs == "*" or
+      (prog not in @jobs_wrappers and
+         (prog in listed or (prog in @jobs_family and Enum.any?(listed, &(&1 in @jobs_family)))))
+  end
+
   defp jobs_match?("*", _argv, _line), do: true
 
   defp jobs_match?(p, argv, line) do
@@ -226,8 +283,7 @@ defmodule Polianka.Broker do
       [_, host, progs] ->
         {h, prog} = jobs_target(argv)
 
-        (host == "*" or host == h) and prog != "" and (progs == "*" or prog in String.split(progs, ~r/\s+/, trim: true)) and
-          RemoteCommand.safe?(argv)
+        (host == "*" or host == h) and prog != "" and prog_granted?(progs, prog) and RemoteCommand.safe?(argv)
 
       _ ->
         glob_match?(p, line) and RemoteCommand.safe?(argv)
@@ -258,8 +314,8 @@ defmodule Polianka.Broker do
       host == "" or prog == "" ->
         "*"
 
-      # a topic grant for one LSF command covers the host's LSF commands (bsub bjobs bkill bpeek ...)
-      prog in ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod) ->
+      # a topic grant for one scheduler command covers the host's scheduler commands (bsub bjobs sbatch squeue ...)
+      prog in @jobs_family ->
         hd(Polianka.Access.job_patterns(%{"job_hosts" => [host]}))
 
       true ->

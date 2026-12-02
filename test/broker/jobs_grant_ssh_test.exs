@@ -26,7 +26,7 @@ defmodule Polianka.Broker.JobsGrantSshTest do
   test "the grant is still bound to the host and the program" do
     refute granted?(["ssh", "login2", "bsub x"])
     refute granted?(["ssh", "login1", "rm -rf x"])
-    refute granted?(["ssh", "login1", "/bin/bash -c bsub"])
+    refute granted?(["ssh", "login1", "/bin/bash -c 'bsub x; rm y'"])
   end
 
   test "a remote command that chains, pipes, redirects or substitutes is not covered" do

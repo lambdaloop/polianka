@@ -12,6 +12,8 @@ defmodule Polianka.Broker.Grants do
   session. Each projected grant also carries `id` and `fields` (the attrs), the shape
   `Polianka.Actions.Server` matches its own action grants against.
   """
+  alias Polianka.Broker.Creds
+
   require Logger
 
   @doc "Default projection file."
@@ -20,10 +22,28 @@ defmodule Polianka.Broker.Grants do
     Path.join(dir, "broker_grants.json")
   end
 
-  @doc "Projection state: `%{grant_id => grant}`."
+  @doc """
+  Projection state: `%{grant_id => grant}`. A pattern stored with a credential in it (an old
+  `https://git:TOKEN@host/id` row) is read as `https://host/id`; the next write stores it that way.
+  """
   def load(path \\ path()) do
-    Polianka.Persist.get(:broker_grants, path)
+    path |> then(&Polianka.Persist.get(:broker_grants, &1)) |> sanitize()
   end
+
+  @doc "The projection with credentials removed from every grant pattern (`Creds.strip/1`)."
+  def sanitize(grants) when is_map(grants), do: Map.new(grants, fn {gid, g} -> {gid, clean_row(g)} end)
+  def sanitize(other), do: other
+
+  # every `pattern` at any depth (a row carries its pattern at the top, in `scope` and in a copy under `fields`)
+  defp clean_row(%{} = g) do
+    Map.new(g, fn
+      {"pattern", p} when is_binary(p) -> {"pattern", Creds.strip(p)}
+      {k, %{} = v} -> {k, clean_row(v)}
+      kv -> kv
+    end)
+  end
+
+  defp clean_row(other), do: other
 
   @doc """
   Rebuild the cache from core's `grants` rows (the authoritative store, filled from `grant.changed`).
@@ -76,6 +96,8 @@ defmodule Polianka.Broker.Grants do
 
   # the projection on success, `{:error, reason}` when the row could not be written (the caller decides)
   defp store(path, g) do
+    g = sanitize(g)
+
     case Polianka.Persist.put(:broker_grants, path, g) do
       :ok -> g
       {:error, _} = e -> e
@@ -176,10 +198,12 @@ defmodule Polianka.Broker.Grants do
   def created_payload(attrs) do
     c = attrs["class"] || attrs["cls"]
 
+    pattern = Creds.strip(attrs["pattern"])
+
     scope =
       Map.merge(
         attrs["scope"] || %{},
-        Map.reject(%{"class" => c, "pattern" => attrs["pattern"], "topic" => attrs["topic"]}, fn {_, v} -> v == nil end)
+        Map.reject(%{"class" => c, "pattern" => pattern, "topic" => attrs["topic"]}, fn {_, v} -> v == nil end)
       )
 
     gid = attrs["grant"] || "gr_" <> (:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false))

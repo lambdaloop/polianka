@@ -23,28 +23,113 @@ defmodule Polianka.Broker.GrantArgs do
 
   # shells whose `-c` string may wrap one plain command, and shell words that run no program
   @shells ~w(sh bash dash)
-  @builtins ~w(cd export set unset source eval exec exit alias unalias read ulimit umask trap wait type command hash return shift : .)
+  @builtins ~w(cd export set unset source eval exit alias unalias read ulimit umask trap wait type command hash return shift : .)
+
+  # `env VAR=value` and `VAR=value cmd` are dropped only for names that change nothing the grant judges
+  # (never GIT_*, SSH_*, LD_*, PATH, HOME, *_PROXY, GH_HOST, HF_ENDPOINT, ...: they run commands or redirect)
+  @safe_env ~r/\A(LC_[A-Z_]+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|CI|PYTHONUNBUFFERED|CUDA_VISIBLE_DEVICES|OMP_NUM_THREADS|MKL_NUM_THREADS|GIT_TERMINAL_PROMPT|GH_PROMPT_DISABLED|GH_NO_UPDATE_NOTIFIER|HF_HUB_ENABLE_HF_TRANSFER|HF_HUB_DISABLE_PROGRESS_BARS|TQDM_DISABLE|DEBIAN_FRONTEND)\z/
+
+  @doc "True for `NAME=value` where dropping the assignment changes nothing a grant judges."
+  def safe_assignment?(word) do
+    case String.split(word, "=", parts: 2) do
+      [name, _] -> Regex.match?(@safe_env, name)
+      _ -> false
+    end
+  end
 
   @doc """
   A plain `sh -c "<one command>"` stands for that command's words: `["sh", "-c", "scp a h:/x"]` is
-  `["scp", "a", "h:/x"]`, so it is judged, granted and run as the bare argv. A wrapper that needs a shell
-  (chaining, expansion, globs, a builtin, a leading `VAR=value`) is returned unchanged and matches no grant.
+  `["scp", "a", "h:/x"]`, so it is judged, granted and run as the bare argv. So are `env [VAR=value]... cmd`,
+  `nohup cmd`, `time [-p] cmd` and `exec cmd` (and any nesting of them), the assignments only when they are
+  harmless (`safe_assignment?/1`). A wrapper that needs a shell (chaining, expansion, globs, a builtin,
+  another `VAR=value`) is returned unchanged and matches no grant.
   """
-  def unwrap([sh, "-c", cmd] = argv) do
+  def unwrap(argv), do: unwrap(argv, 6)
+
+  defp unwrap(argv, 0), do: argv
+
+  defp unwrap(argv, n) do
+    case step(argv) do
+      ^argv -> argv
+      next -> unwrap(next, n - 1)
+    end
+  end
+
+  defp step([sh, "-c", cmd] = argv) do
     with true <- RemoteCommand.prog_name(sh) in @shells,
-         {:ok, [first | _] = words} <- RemoteCommand.plain_words(cmd),
-         false <- first in @builtins or String.contains?(first, "=") do
-      words
+         {:ok, words} <- RemoteCommand.plain_words(cmd),
+         {:ok, [first | _] = rest} <- drop_assignments(words),
+         false <- first in @builtins do
+      rest
     else
       _ -> argv
     end
   end
 
-  def unwrap(argv), do: argv
+  defp step([c | rest] = argv) when is_binary(c) do
+    case {RemoteCommand.prog_name(c), rest} do
+      {"env", _} -> env_step(argv, rest)
+      {"nohup", [w | _]} -> if String.starts_with?(w, "-"), do: argv, else: rest
+      {"exec", [w | _]} -> if String.starts_with?(w, "-"), do: argv, else: rest
+      {"time", ["-p", w | _] = r} -> if String.starts_with?(w, "-"), do: argv, else: tl(r)
+      {"time", [w | _]} -> if String.starts_with?(w, "-"), do: argv, else: rest
+      _ -> argv
+    end
+  end
+
+  defp step(argv), do: argv
+
+  defp env_step(argv, rest) do
+    rest = if match?(["--" | _], rest), do: tl(rest), else: rest
+
+    case drop_assignments(rest) do
+      {:ok, [w | _] = cmd} -> if String.starts_with?(w, "-"), do: argv, else: cmd
+      _ -> argv
+    end
+  end
+
+  # leading `NAME=value` words: all harmless and a command after them, else :error
+  defp drop_assignments(words) do
+    {assigns, cmd} = Enum.split_while(words, &Regex.match?(~r/\A[A-Za-z_][A-Za-z0-9_]*=/, &1))
+
+    if cmd != [] and Enum.all?(assigns, &safe_assignment?/1), do: {:ok, cmd}, else: :error
+  end
 
   @doc "True for `git [-C dir | -c k=v | --flag]... push ...`."
   def git_push?([c | rest]), do: RemoteCommand.prog_name(c) == "git" and git_sub(rest) == "push"
   def git_push?(_), do: false
+
+  @git_read ~w(fetch ls-remote clone)
+  @git_read_bad ~w(config template upload-pack receive-pack exec config-env)
+
+  @doc "True for a `git fetch|ls-remote|clone` that carries nothing that runs a command (it only reads the remote)."
+  def git_read?([c | rest] = argv) do
+    RemoteCommand.prog_name(c) == "git" and git_sub(rest) in @git_read and push_safe?(argv) and
+      not Enum.any?(argv, fn
+        "--" <> name -> name |> String.split("=") |> hd() |> long_bad?(@git_read_bad)
+        _ -> false
+      end)
+  end
+
+  def git_read?(_), do: false
+
+  @hf ~w(hf huggingface-cli)
+
+  @doc """
+  True when the argv (after `unwrap/1`) only reads from its remote and so needs no grant: `git fetch`,
+  `ls-remote`, `clone`, `gh` views, lists and GET api calls, `hf download`.
+  """
+  def read_only?(argv0) when is_list(argv0) do
+    argv = unwrap(argv0)
+
+    case argv do
+      [c, "download" | _] -> RemoteCommand.prog_name(c) in @hf
+      [c | _] -> git_read?(argv) or (RemoteCommand.prog_name(c) == "gh" and Polianka.Broker.Gh.read?(argv))
+      _ -> false
+    end
+  end
+
+  def read_only?(_), do: false
 
   defp git_sub([f, _ | rest]) when f in ["-C", "-c", "--git-dir", "--work-tree"], do: git_sub(rest)
   defp git_sub(["-" <> _ | rest]), do: git_sub(rest)
@@ -119,7 +204,7 @@ defmodule Polianka.Broker.GrantArgs do
   defp host_of(a) do
     cond do
       m = Regex.run(~r{^([a-z][a-z0-9+.-]*)://([^/\s]+)}i, a) ->
-        String.downcase(Enum.at(m, 1)) <> "://" <> Enum.at(m, 2)
+        String.downcase(Enum.at(m, 1)) <> "://" <> (Enum.at(m, 2) |> String.split("@") |> List.last())
 
       m = Regex.run(~r{^(?:[^@/:\s]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):(?!//)}, a) ->
         Enum.at(m, 1)
