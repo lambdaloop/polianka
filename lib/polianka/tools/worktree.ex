@@ -371,11 +371,13 @@ defmodule Polianka.Tools.Worktree do
 
     cond do
       r.removed ->
-        {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.", Util.smap(r)}
+        {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.",
+         Util.smap(r)}
 
       Map.get(r, :delete_error) ->
         # the delete failed after the decision to remove: report the reason, do not retry
-        {"Worktree #{name} was not removed: #{r.delete_error}.", %{"removed" => false, "delete_error" => r.delete_error}}
+        {"Worktree #{name} was not removed: #{r.delete_error}.",
+         %{"removed" => false, "delete_error" => r.delete_error}}
 
       true ->
         files = Map.get(r, :files, [])
