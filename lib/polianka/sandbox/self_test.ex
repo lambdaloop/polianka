@@ -54,10 +54,12 @@ defmodule Polianka.Sandbox.SelfTest do
   # counts as writable. The real spec lists its binds in mount order (later ones sit on top). A spec
   # without binds (tests, legacy records) falls back to the innermost of the writable paths and
   # read-only overlays holding the path.
+  defp inside?(path, dir), do: Polianka.Guard.Paths.inside?(path, dir)
+
   defp bound_writable?(path, %{binds: [_ | _] = binds}) do
     binds
     |> Enum.filter(fn b ->
-      b[:op] in ["bind", "ro-bind"] and is_binary(b[:dst]) and Polianka.Guard.Paths.inside?(path, b[:dst])
+      b[:op] in ["bind", "ro-bind"] and is_binary(b[:dst]) and inside?(path, b[:dst])
     end)
     |> List.last()
     |> case do
@@ -69,7 +71,7 @@ defmodule Polianka.Sandbox.SelfTest do
   defp bound_writable?(path, spec) do
     rw = Enum.filter(spec.rw, &is_binary/1)
     ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
-    inside = fn paths -> for p <- paths, Polianka.Guard.Paths.inside?(path, p), do: String.length(p) end
+    inside = fn paths -> for p <- paths, inside?(path, p), do: String.length(p) end
 
     case {inside.(rw), inside.(ro)} do
       {[], _} -> false
