@@ -488,8 +488,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
   end
 
   # after the files are gone the admin entry must go too: a tree still on disk, or an entry git keeps, is an error
-  defp finish_delete(repo, path, why) do
-    if File.exists?(path), do: {:error, "could not delete #{path}: #{why}"}, else: prune_ok(repo)
+  defp finish_delete(repo, path, detail) do
+    if File.exists?(path), do: {:error, "could not delete #{path}: #{detail}"}, else: prune_ok(repo)
   end
 
   defp prune_ok(repo) do
