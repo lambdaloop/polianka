@@ -26,9 +26,13 @@ defmodule Polianka.Root.LateConversion do
 
   @doc "TS eligibility: an open question with a recommendation, reversible, auto_assume not off, old enough, not the manager's."
   def eligible?(a, now, min_age) do
-    open_question?(a) and a["route"] != "manager" and a["auto_assume"] not in [false, 0] and
+    open_question?(a) and not approval_card?(a) and a["auto_assume"] not in [false, 0] and
       is_binary(a["session"] || a["node"]) and old_enough?(a, now, min_age) and recommended?(a)
   end
+
+  # an access, gate or manager-routed card is an approval: a timer never answers it
+  defp approval_card?(a),
+    do: is_map(a["access"]) or a["gate"] != nil or a["action"] != nil or a["route"] not in [nil, ""]
 
   defp open_question?(a) do
     a["status"] in [nil, "open"] and (a["kind"] || "question") == "question" and

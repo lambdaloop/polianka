@@ -88,12 +88,16 @@ defmodule Polianka.Root.Sweep do
   Read rows via `read` (MFA, extra args then `table` -> list), emit resolutions via `emit` (MFA, extra args then
   `type, node, payload`). Returns `{resolved_count, [%{key, line}]}` for the caller to queue.
   """
-  def run(%{read: read, emit: emit} = o, seen) do
+  def run(%{read: read} = o, seen) do
     asks = call(read, ["asks"])
     plan = plan(call(read, ["proposals"]), asks, o[:now] || System.os_time(:millisecond), seen)
     have = MapSet.new(asks || [], & &1["id"])
 
-    Enum.reduce(plan, {0, []}, fn
+    apply_plan(plan, o, have, {0, Polianka.Root.ApprovalWatch.run(o, seen, asks)})
+  end
+
+  defp apply_plan(plan, %{emit: emit} = o, have, acc) do
+    Enum.reduce(plan, acc, fn
       {:resolve, p, payload}, {n, ls} ->
         call(emit, ["session.proposal_resolved", p["node"], payload])
         {n + 1, ls}

@@ -4,7 +4,9 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
   to Lili. (Access changes keep the sandbox path in `AccessRequests`.)
   """
 
+  alias Polianka.Projection.Db
   alias Polianka.Settings
+  alias Polianka.Tools.Hub.AccessRequests
   import Polianka.Tools.Hub.Common
 
   @options [
@@ -43,8 +45,33 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
         ok([], "Your Pace and Plan already are what you asked for; nothing to request.", %{"noop" => true})
 
       true ->
-        card(a, ctx, me, cur, changes, reason)
+        card_or_open(a, ctx, me, {cur, changes}, reason)
     end
+  end
+
+  defp card_or_open(a, ctx, me, {cur, changes}, reason) do
+    case open_card(ctx, Map.new(changes)) do
+      nil -> card(a, ctx, me, cur, changes, reason)
+      open -> duplicate(ctx, open)
+    end
+  end
+
+  defp duplicate(ctx, open) do
+    ok(
+      [],
+      "Settings request #{open["id"]} already asks for this and #{AccessRequests.where_card(ctx)}; wait for the answer.",
+      %{"ask" => open["id"], "duplicate" => true}
+    )
+  end
+
+  # an identical request of this session whose card is still pending is reused, not asked again
+  defp open_card(ctx, changes) do
+    Db.first(
+      ctx.proj,
+      "asks",
+      &(&1["status"] == "open" and &1["session"] == ctx.session and &1["access"]["op"] == "settings" and
+          &1["access"]["changes"] == changes)
+    )
   end
 
   defp card(a, ctx, me, cur, changes, reason) do
@@ -71,11 +98,11 @@ defmodule Polianka.Tools.Hub.SettingsRequests do
       "access" => card_access(ctx, me, name, {changes, lines}, {reason, meanwhile})
     }
 
-    ask = Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
+    ask = AccessRequests.route_to_manager(ask, ctx)
 
     ok(
       [ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
-      "Settings request #{id} (#{Enum.join(lines, ", ")}) #{Polianka.Tools.Hub.AccessRequests.where_card(ctx)}; wait for the answer.",
+      "Settings request #{id} (#{Enum.join(lines, ", ")}) #{AccessRequests.where_card(ctx)}; wait for the answer.",
       %{"ask" => id}
     )
   end

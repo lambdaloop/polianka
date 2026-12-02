@@ -28,6 +28,11 @@ defmodule Polianka.Edge.Runtime.AccessIntents do
   def done(id) when is_binary(id), do: update(&Map.delete(&1, id))
   def done(_), do: :ok
 
+  @doc "Remember that the wake for a stale intent was sent, so it is sent once."
+  def mark_woken(id, at) when is_binary(id) do
+    update(fn m -> if Map.has_key?(m, id), do: Map.update!(m, id, &Map.put(&1, "woken_at", at)), else: m end)
+  end
+
   @doc "Intents not handed over yet for `topic`, oldest first."
   def pending(topic) do
     :access_intents

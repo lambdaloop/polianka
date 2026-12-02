@@ -26,7 +26,13 @@ Cards are only for the truly irreversible, and each card can be remembered:
   approval mode (`manager_all` is the default): it answers with `hub_approve`, and Lili sees a muted line, not a card.
 - Denials never page Lili by themselves: the agent gets a clear error and
   decides whether the action is needed; repeated identical asks within a grant
-  window are merged into one card.
+  window are merged into one card, and so are identical pending requests (same session, class, argv, cwd and paths,
+  or the same access or settings request).
+- A card for the manager never answers itself and never moves to Lili. The manager is reminded after
+  `approval_remind_first_s` (5 min) and every `approval_remind_every_s` (15 min) until it answers, the asking
+  session shows "waiting on manager", and after `approval_session_note_s` (15 min) the session gets a "still waiting"
+  message. An answer whose grant was not applied (host failure, or nothing taken within `access_apply_wake_s`)
+  wakes the session and the manager with the remedy `hub_access_request` with `repair: true`.
 
 ## What the sandbox denies by default
 

@@ -490,7 +490,7 @@ defmodule Polianka.Broker do
     Enum.find_value(st.recs, fn {_, rec} ->
       if rec["state"] in ["asked", "started"] and rec["session"] == session and
            rec["topic"] == r["topic"] and rec["class"] == r["class"] and rec["argv"] == r["argv"] and
-           rec["cwd"] == r["cwd"],
+           rec["cwd"] == r["cwd"] and rec["paths"] == r["paths"],
          do: rec
     end)
   end

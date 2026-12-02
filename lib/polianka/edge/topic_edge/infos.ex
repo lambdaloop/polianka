@@ -85,6 +85,7 @@ defmodule Polianka.Edge.TopicEdge.Infos do
     st = Cmd.timed("tick root_watch", "timer", fn -> Roots.root_watch(st) end)
     st = Cmd.timed("tick rehome_shared", "timer", fn -> Restarts.rehome_shared(st) end)
     st = Cmd.timed("tick respec_live", "timer", fn -> Restarts.respec_live(st) end)
+    Polianka.Edge.Runtime.Ops.run(st, fn -> Polianka.Edge.Runtime.AccessWake.sweep(st.topic) end)
     {:noreply, rearm_stale(st)}
   end
 

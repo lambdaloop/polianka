@@ -35,6 +35,23 @@ defmodule Polianka.Root.LateConversionTest do
     assert p.delivers == []
   end
 
+  test "an access or action card is never answered by the timeout, whatever its fields say" do
+    p =
+      L.plan(
+        [
+          ask(%{"id" => "C1", "access" => %{"op" => "request", "route" => "manager"}}),
+          ask(%{"id" => "C2", "gate" => "deploy"}),
+          ask(%{"id" => "C3", "action" => "hub_action"}),
+          ask(%{"id" => "C4", "route" => "lili", "auto_assume" => true}),
+          ask(%{"id" => "C5", "irreversible_class" => "delete", "auto_assume" => true})
+        ],
+        now: @now
+      )
+
+    assert p.events == []
+    assert p.delivers == []
+  end
+
   test "timeout away converts old reversible asks with a recommendation" do
     p =
       L.plan(

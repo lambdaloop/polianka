@@ -3,7 +3,7 @@ defmodule Polianka.Edge.AccessIntentsTest do
   # jcode attaches: an answer given while the topic was detached (or cut off by an edge restart) is never lost.
   use ExUnit.Case, async: true
 
-  alias Polianka.Edge.Runtime.{AccessIntents, Answers}
+  alias Polianka.Edge.Runtime.{AccessIntents, AccessWake, Answers}
   alias Polianka.Edge.SessionTable
   alias Polianka.EdgeStore
   alias Polianka.TestWait
@@ -75,6 +75,24 @@ defmodule Polianka.Edge.AccessIntentsTest do
     assert AccessIntents.pending("another topic") == []
     assert :ok = AccessIntents.done(c.id)
     assert AccessIntents.pending(c.topic) == []
+  end
+
+  test "a stale intent wakes the session and manager once and is marked", c do
+    me = self()
+    hooks = %{note: fn sid, t -> send(me, {:note, sid, t}) end, manager: fn sid, t -> send(me, {:manager, sid, t}) end}
+    :ok = AccessIntents.record(%{"ask" => c.ask, "text" => "x", "a" => %{}, "topic" => c.topic, "session" => "s1"})
+    [%{"at" => at}] = AccessIntents.pending(c.topic)
+
+    assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 10, bound: 60})) == []
+    assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 61, bound: 60})) == [c.id]
+    assert_received {:note, "s1", text}
+    assert text =~ "hub_access_request with repair: true"
+    assert_received {:manager, "s1", _}
+    assert [%{"woken_at" => _}] = AccessIntents.pending(c.topic)
+
+    assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 500, bound: 60})) == []
+    refute_received {:note, _, _}
+    :ok = AccessIntents.done(c.id)
   end
 
   test "an answer with no live root stays on disk and is applied by the replay once a root is live", c do

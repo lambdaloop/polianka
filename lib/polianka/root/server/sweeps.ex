@@ -70,6 +70,12 @@ defmodule Polianka.Root.Server.Sweeps do
         seen = Map.keys((st.obl || %{})["surfaced"] || %{})
         o = Map.put(o, :now, now(st))
 
+        o =
+          case st.o[:nudge] do
+            %{send: f} -> Map.put(o, :note, &cb(f, [&1, &2]))
+            _ -> o
+          end
+
         run_task(fn ->
           {_, lines} = Polianka.Root.Sweep.run(o, seen)
           kids = obligation_kids(o, st.root_sid)

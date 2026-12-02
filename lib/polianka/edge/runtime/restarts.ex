@@ -12,6 +12,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Commands
   alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, trows: 1]
+  alias Polianka.Edge.Runtime.AccessWake
   alias Polianka.Edge.Runtime.HostDeps
   require Logger
   alias Polianka.Edge.Runtime.Prompts
@@ -731,7 +732,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         else
           detail = if is_map(res), do: inspect(res["error"] || res), else: inspect(res)
           Logger.error("edge runtime: access grant for #{sid} (ask #{ask["id"]}) not applied: #{detail}")
-          Runtime.run(st, fn -> HostDeps.manager_line(sid, "access grant for #{sid} failed to apply: #{detail}") end)
+          Runtime.run(st, fn -> AccessWake.not_applied(sid, ask["id"], detail) end)
         end
 
         st

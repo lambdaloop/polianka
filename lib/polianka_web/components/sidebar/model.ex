@@ -480,8 +480,8 @@ defmodule PoliankaWeb.Sidebar.Model do
     raw = str(Data.g(s, :status))
 
     cond do
-      access_pending?(s) ->
-        {"access pending", "wait"}
+      label = held_label(s, d, st) ->
+        {label, "wait"}
 
       st == "needs_you" ->
         {"waiting on you", "wait"}
@@ -501,6 +501,15 @@ defmodule PoliankaWeb.Sidebar.Model do
       true ->
         {one_line(Data.g(s, :last_update)) || blank(Data.g(s, :outcome)) ||
            d, "take"}
+    end
+  end
+
+  # what a session is held on: its access request, or its own approval card waiting on the manager
+  defp held_label(s, d, st) do
+    cond do
+      access_pending?(s) -> "access pending"
+      d == "waiting on manager" and st not in ["needs_you", "errored", "complete"] -> d
+      true -> nil
     end
   end
 
