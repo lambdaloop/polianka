@@ -1370,7 +1370,22 @@ async fn spawn_server_with_lifetime(
                     "Starting server under supervisor {}",
                     supervisor.display()
                 ));
-                spawn_supervised_server(&mut cmd, &socket_path).await?
+                match spawn_supervised_server(&mut cmd, &socket_path).await {
+                    Ok(child) => child,
+                    // A supervisor that cannot start (a read-only runtime
+                    // dir in a sandbox, a broken release) must never block
+                    // the server: start it unsupervised, as before.
+                    Err(err) => {
+                        crate::logging::warn(&format!(
+                            "Supervisor failed, starting the server unsupervised: {err:#}"
+                        ));
+                        eprintln!(
+                            "warning: jcode supervisor failed, starting the server unsupervised: {err:#}"
+                        );
+                        let mut plain = unsupervised_command(&cmd, &exe);
+                        server::spawn_server_notify(&mut plain).await?
+                    }
+                }
             }
             None => server::spawn_server_notify(&mut cmd).await?,
         };
@@ -1478,6 +1493,25 @@ fn is_executable_file(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// The plain server command for a supervised one: same args after the Rust
+/// exe, same env changes and working dir.
+#[cfg(unix)]
+fn unsupervised_command(supervised: &ProcessCommand, exe: &std::path::Path) -> ProcessCommand {
+    let mut cmd = ProcessCommand::new(exe);
+    cmd.args(supervised.get_args().skip(1));
+    for (key, value) in supervised.get_envs() {
+        match value {
+            Some(value) => cmd.env(key, value),
+            None => cmd.env_remove(key),
+        };
+    }
+    if let Some(dir) = supervised.get_current_dir() {
+        cmd.current_dir(dir);
+    }
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd
+}
+
 /// Spawn the supervisor (which starts the Rust server) in its own session and
 /// poll the server socket until it answers, failing fast if the supervisor
 /// exits first.
@@ -1545,7 +1579,13 @@ async fn spawn_supervised_server(
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    // Don't leave a supervisor (and its server) running that nobody owns.
+    // Don't leave a supervisor (and its server) running that nobody owns. The
+    // supervisor is a setsid group leader, so kill the whole group: the Rust
+    // server must be gone before the unsupervised fallback takes the socket.
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
     let _ = child.kill();
     let _ = child.wait();
     anyhow::bail!(

@@ -499,3 +499,26 @@ fn reaped_server_child_leaves_no_zombie() {
         "daemon pid {pid} stayed in the process table after it exited"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unsupervised_command_keeps_args_env_and_dir_without_the_supervisor() {
+    let mut supervised = ProcessCommand::new("/opt/jcode-supervisor/bin/jcode-supervisor");
+    supervised
+        .arg("/opt/jcode")
+        .args(["--provider", "auto", "serve"])
+        .env("JCODE_DEFERRED_AUTH_BOOTSTRAP", "1")
+        .env_remove("JCODE_READY_FD")
+        .current_dir("/tmp");
+    let plain = unsupervised_command(&supervised, std::path::Path::new("/opt/jcode"));
+    assert_eq!(plain.get_program(), "/opt/jcode");
+    let args: Vec<_> = plain.get_args().collect();
+    assert_eq!(args, ["--provider", "auto", "serve"]);
+    let envs: Vec<_> = plain.get_envs().collect();
+    assert!(envs.contains(&(
+        std::ffi::OsStr::new("JCODE_DEFERRED_AUTH_BOOTSTRAP"),
+        Some(std::ffi::OsStr::new("1"))
+    )));
+    assert!(envs.contains(&(std::ffi::OsStr::new("JCODE_READY_FD"), None)));
+    assert_eq!(plain.get_current_dir(), Some(std::path::Path::new("/tmp")));
+}

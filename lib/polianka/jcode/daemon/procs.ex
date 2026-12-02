@@ -197,7 +197,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
-  # the jcode supervisor's own VM (a host-link run): plumbing, not work
+  # the jcode supervisor's own VM: plumbing, not work
   @vm ~w(beam.smp erl_child_setup inet_gethost epmd jcode-supervisor erlexec)
   @doc """
   Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background
@@ -210,12 +210,13 @@ defmodule Polianka.Jcode.Daemon.Procs do
       {:ok, tasks} ->
         linked_procs(run, tasks)
 
-      # not connected (refused, reconnecting, or the hub restarted and lost its tokens): the plain
-      # scan, still without the supervisor's own VM. The VM is told apart by its environment, not by
-      # hub memory: only it carries POLIANKA_HOST_SOCK (Rust and the tasks get it stripped), so a
-      # user's `iex` or `mix phx.server` still counts as work.
+      # not connected (no host link, refused, reconnecting, or the hub restarted and lost its
+      # tokens): the plain scan, still without the supervisor's own VM. The VM is told apart by its
+      # environment, not by hub memory: only it carries RELEASE_NAME=jcode_supervisor or
+      # POLIANKA_HOST_SOCK (Rust and the tasks get both stripped), so a user's `iex` or
+      # `mix phx.server` still counts as work.
       _ ->
-        for {pid, label} <- scan_child_procs(run), not host_vm?(pid), do: {pid, label}
+        for {pid, label} <- scan_child_procs(run), not supervisor_vm?(pid), do: {pid, label}
     end
   end
 
@@ -224,7 +225,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
     running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
     tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
     from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
-    rest = for {pid, label} <- scan_child_procs(run), pid not in tree, not host_vm?(pid), do: {pid, label}
+    rest = for {pid, label} <- scan_child_procs(run), pid not in tree, not supervisor_vm?(pid), do: {pid, label}
     from_tasks ++ rest
   end
 
@@ -242,11 +243,13 @@ defmodule Polianka.Jcode.Daemon.Procs do
     end
   end
 
-  # a VM process of a host-linked jcode supervisor (its environment has POLIANKA_HOST_SOCK)
-  defp host_vm?(pid) do
+  # a VM process of the jcode supervisor: its environment has RELEASE_NAME=jcode_supervisor (the
+  # release start script) or POLIANKA_HOST_SOCK (a host-linked run)
+  @vm_env ["RELEASE_NAME=jcode_supervisor", "POLIANKA_HOST_SOCK="]
+  defp supervisor_vm?(pid) do
     vm_proc?(pid) and
       case File.read("/proc/#{pid}/environ") do
-        {:ok, env} -> env |> String.split(<<0>>) |> Enum.any?(&String.starts_with?(&1, "POLIANKA_HOST_SOCK="))
+        {:ok, env} -> env |> String.split(<<0>>) |> Enum.any?(&String.starts_with?(&1, @vm_env))
         _ -> false
       end
   end
