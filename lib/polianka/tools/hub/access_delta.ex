@@ -10,7 +10,7 @@ defmodule Polianka.Tools.Hub.AccessDelta do
 
   @access_keys ~w(write data_write commit network jobs job_hosts)
 
-  @wrapper_keys ~w(access add why meanwhile session node intent reason)
+  @wrapper_keys ~w(access add why meanwhile repair session node intent reason)
 
   @doc false
   def access_add(a) do

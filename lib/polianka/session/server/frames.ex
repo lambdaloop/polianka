@@ -10,7 +10,7 @@ defmodule Polianka.Session.Server.Frames do
 
   @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
   @ask_tools ~w(polianka_ask ask_user)
-  @hold_gate "On hold, waiting for Lili. End your turn."
+  @hold_gate "On hold, waiting for your manager or Lili to resume this session. This call did not run. Continue other work. The outcome arrives as a message."
   @hold_tool "On hold. Wait for the manager to resume this session."
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
   # a too-big jcode history is not read again for this long

@@ -254,7 +254,7 @@ defmodule Polianka.Actions.Request do
       dup ->
         ok(
           st,
-          "Action #{summary} is already waiting for Lili (#{dup["id"]}). End your turn; the outcome arrives as a message.",
+          "Action #{summary} is already waiting for #{Cards.decider(dup)} (#{dup["id"]}). Continue other work. The outcome arrives as a message.",
           %{ask: dup["id"], duplicate: true},
           true
         )
@@ -316,7 +316,7 @@ defmodule Polianka.Actions.Request do
 
       ok(
         st,
-        "#{c.summary} is queued: #{live["summary"]} is running; it starts when that ends and you'll get a message at its start and its end. Continue other work or end your turn.",
+        "#{c.summary} is queued: #{live["summary"]} is running; it starts when that ends and you'll get a message at its start and its end. Continue other work.",
         %{queued: q["id"]}
       )
     end
@@ -328,7 +328,7 @@ defmodule Polianka.Actions.Request do
 
     ok(
       st,
-      "#{c.summary} is queued: the root is restarting; it starts right after and you'll get a message at its start and its end. End your turn.",
+      "#{c.summary} is queued: the root is restarting; it starts right after and you'll get a message at its start and its end. Continue other work.",
       %{queued: q["id"]}
     )
   end

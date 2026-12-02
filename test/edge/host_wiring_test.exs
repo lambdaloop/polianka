@@ -138,7 +138,7 @@ defmodule Polianka.Edge.HostWiringTest do
     assert ctx.actions
     args = %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"}
     assert {:ok, %{"text" => text, "details" => %{"ask" => ask}}} = Tools.call(ctx, "hub_action", args)
-    assert text =~ "waiting for Lili's approval"
+    assert text =~ "waiting for your manager's approval"
     assert_receive {:pub, ^w, _, %{"type" => "ask.created", "payload" => %{"id" => ^ask, "action_req" => _}}}
 
     # the web answer arrives as a command with the human actor

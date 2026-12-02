@@ -302,7 +302,10 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
         )
 
       assert r["ok"], inspect(r)
-      assert r["text"] =~ "is with your manager (Lili sees no card). End your turn now"
+
+      assert r["text"] =~
+               "is with your manager (Lili sees no card). Continue other work. The outcome arrives as a message"
+
       ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
       assert ask["status"] == "open"
       assert ask["irreversible_class"] == "access"
@@ -403,12 +406,36 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       refute Enum.any?(drain_all([]), &(is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "asked for commits"))
     end
 
+    test "repair: true re-sends the recorded access to the host, with no card and nothing widened", %{h: h} do
+      kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
+      drain([])
+      before = Db.get(proj(h), "sessions", kid)["access"]
+
+      r = call(h, 2, "hub_access_request", %{"repair" => true, "why" => "write fails although listed"}, kid)
+      assert r["ok"], inspect(r)
+      assert r["text"] =~ "Access repair sent"
+      assert r["text"] =~ "contact_parent blocked"
+      assert r["details"]["repair"] == true
+      assert Db.get(proj(h), "asks", "a_" <> String.downcase(req(2))) == nil
+      assert Db.get(proj(h), "sessions", kid)["access"] == before
+
+      sent = drain_all([])
+      cmd = Enum.find(sent, &(&1["op"] == "set_access"))
+      assert cmd, "no set_access command was sent: #{inspect(sent)}"
+      assert cmd["internal"] == true
+      assert cmd["args"]["node"] == kid
+      assert is_map(cmd["args"]["access"])
+      # the same call again is not blocked as a repeat: each repair is its own command
+      assert call(h, 3, "hub_access_request", %{"repair" => true, "why" => "still failing"}, kid)["ok"]
+    end
+
     test "TS 03b5f97: asking for commits it already has tells the manager once and stops the session on repeat", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
       drain([])
       r = call(h, 2, "hub_access_request", %{"commit" => true, "why" => "git commit: Read-only file system"}, kid)
       assert r["text"] =~ "Already allowed, nothing to request: commits: allowed"
-      assert r["text"] =~ "sandbox blocked it"
+      assert r["text"] =~ "call hub_access_request again once with repair: true"
+      refute r["text"] =~ "polianka bug"
       msgs = drain_all([])
 
       assert Enum.count(
@@ -439,18 +466,18 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
                )
 
       assert text ==
-               "[polianka access] Lili denied your access request #{ask["id"]} (+ writes src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
+               "[polianka access] The manager denied your access request #{ask["id"]} (+ writes src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
 
       msgs = drain([])
       assert Enum.any?(msgs, &(&1["session"] == kid and &1["rpc"]["message"] == text))
-      assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "Lili denied kid's access request"))
+      assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "You denied kid's access request"))
 
       assert {:allow, next, stext} =
                Hub.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
 
       assert next["write"] == ["src/**"]
       assert stext =~ "[polianka] access granted: writes: src/**"
-      assert stext =~ "(applies now). Lili allowed request #{ask["id"]}"
+      assert stext =~ "(applies now). The manager allowed request #{ask["id"]}"
       answer = %{"option" => "edit", "access" => %{"write" => ["x"]}}
       assert {:allow, %{"write" => ["x"]}, _} = Hub.access_answered(proj(h), @topic, ask, answer, "t")
     end

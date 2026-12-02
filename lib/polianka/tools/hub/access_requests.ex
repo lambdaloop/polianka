@@ -6,8 +6,10 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   alias Polianka.Access.Judge
   alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub.AccessAnswer
   alias Polianka.Tools.Hub.AccessDelta
   alias Polianka.Tools.Hub.AccessNoops
+  alias Polianka.Tools.Hub.AccessRepair
   alias Polianka.Tools.Hub.Lookup
   alias Polianka.Tools.Hub.SettingsRequests
   require Logger
@@ -74,6 +76,9 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
       root?(ctx) ->
         {:error, "hub_access_request: the manager's access is fixed (read-only): delegate the work to a session"}
+
+      a["repair"] == true ->
+        AccessRepair.run(ctx, me, current_access(me))
 
       why == "" ->
         {:error, "hub_access_request: why: one line on why the task needs it"}
@@ -531,9 +536,9 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         else: "is with Lili (only she decides)"
 
     if meanwhile,
-      do: "Access request #{id} #{who}. Continue with: #{meanwhile}. Her answer arrives as a message.",
+      do: "Access request #{id} #{who}. Continue with: #{meanwhile}. The answer arrives as a message.",
       else:
-        "Access request #{id} #{who}. End your turn now; the answer arrives as a message (if allowed, after a restart with the new access)."
+        "Access request #{id} #{who}. Continue other work. The outcome arrives as a message (if allowed, after a restart with the new access)."
   end
 
   # allowed on the session's record already, but its sandbox still runs the older access
@@ -542,7 +547,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       [],
       "Already granted, nothing to request: " <>
         Enum.join(lines, "; ") <>
-        ". Your sandbox has not picked it up yet: it restarts with the new access when your turn ends (a write before then still fails read-only, that is expected). End your turn or continue with other work.",
+        ". Your sandbox has not picked it up yet: it restarts with the new access when your turn ends (a write before then still fails read-only, that is expected). Continue other work. If it still fails after the restart, call hub_access_request again with repair: true.",
       %{"noop" => true, "covered" => lines, "pending_restart" => true}
     )
   end
@@ -562,7 +567,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         [],
         "[polianka access] " <>
           covered <>
-          " If a write still failed with \"Read-only file system\", the sandbox blocked it: that is a polianka bug, reported to the manager, not something to request. Don't request it again or work around it; continue with other work or report what is blocked.",
+          " If a write on these paths still fails with \"Read-only file system\", the sandbox is not applying it: call hub_access_request again once with repair: true (no card). If that fails too, contact_parent blocked with the exact path, the error and the time. Don't work around it.",
         %{"noop" => true, "covered" => lines, "sandbox_bug" => true, "repeated" => again, "terminate" => again}
       )
     end
@@ -697,40 +702,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   defdelegate merge_access(cur, add), to: AccessDelta
 
-  @doc """
-  Lili answered an access request card (accessrt.ts onAnswer). Returns the texts as TS:
-  `{:deny, session_text, manager_text}` or `{:allow, next_access, session_text, manager_text}`
-  (`next_access` is the edited access for "edit"). The edge runtime applies an allow (grant,
-  restart with the new profile at the turn boundary) and queues `session_text` for after the
-  restart; a deny is delivered at once (see `access_answered/5`).
-  """
-  def access_answer(ask, ans) do
-    acc = ask["access"] || %{}
-    id = ask["id"]
-    name = acc["session_name"] || acc["session"]
-    opt = ans["option"] || ans["choice"]
-    text = ans["text"]
-    lines = Enum.join(acc["lines_add"] || acc["lines"] || [], " · ")
-
-    case opt do
-      o when o in ["allow", "edit"] ->
-        next = if o == "edit" and is_map(ans["access"]), do: ans["access"], else: acc["proposed"]
-        word = if o == "edit", do: "allowed (edited)", else: "allowed"
-        line = Polianka.Root.Access.access_line(next || %{})
-
-        {:allow, next,
-         "[polianka] access granted: #{line} (applies now). Lili #{word} request #{id}; your sandbox was restarted with it at this tool call. Re-run what was blocked and continue.",
-         "[polianka access] Lili allowed #{name}'s access request #{id}: #{line}."}
-
-      _ ->
-        quote_ = if is_binary(text) and String.trim(text) != "", do: ": \"#{String.trim(text)}\"", else: ""
-        tail = if acc["meanwhile"], do: "", else: " or report what you can't do"
-
-        {:deny,
-         "[polianka access] Lili denied your access request #{id} (#{lines})#{quote_}. Don't retry it or work around it; continue without it#{tail}.",
-         "[polianka access] Lili denied #{name}'s access request #{id}."}
-    end
-  end
+  @doc "The texts for a card answer: see `Polianka.Tools.Hub.AccessAnswer.access_answer/2`."
+  defdelegate access_answer(ask, ans), to: AccessAnswer
 
   @doc """
   The `{:handler, :access, ask, ans}` route for a request card on a native topic: a deny is

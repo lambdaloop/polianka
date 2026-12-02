@@ -933,7 +933,7 @@
   {
    "name": "hub_access_request",
    "label": "Request access",
-   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. To change your own Pace or Plan, send add {pace: together|solo|tending} or add {plan: first|off} (one card; narrowing Access needs no approval). If the request fits inside the topic's access (hub_request_topic_access), your manager answers it and Lili sees one muted line; otherwise Lili decides. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, until revoked). Only she decides; end your turn unless meanwhile.",
+   "description": "Ask for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. To change your own Pace or Plan, send add {pace: together|solo|tending} or add {plan: first|off} (one card; narrowing Access needs no approval). Your manager decides (Lili sees no access card). To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, until revoked). After requesting, keep doing the work that is not blocked. If a write still fails although hub_access lists it (or an allow left nothing listed) after a restart, call again once with repair: true (no card, nothing new granted); if that fails too, contact_parent blocked with the exact path, error and time.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -943,6 +943,10 @@
      },
      "meanwhile": {
       "type": "string"
+     },
+     "repair": {
+      "type": "boolean",
+      "description": "re-apply the access already recorded for you (add is ignored); once, only after a restart"
      }
     },
     "required": [
@@ -2550,7 +2554,7 @@
   {
    "name": "hub_access",
    "label": "Show my access",
-   "description": "Read your enforced access record (the one the sandbox actually applies, the one your prompt line and hub_access_request judge by): every writable folder (with or without delete), read-only and masked paths, network, commit and jobs, and the routes for everything the sandbox cannot do itself (cluster jobs, push, upload, deploys via hub_run_approved; job watches via hub_watch). Read it before asking for access: anything it lists as writable needs no request, and a write that still fails there is a hub bug to report, not to work around.",
+   "description": "Read your enforced access record (the one the sandbox actually applies, the one your prompt line and hub_access_request judge by): every writable folder (with or without delete), read-only and masked paths, network, commit and jobs, and the routes for everything the sandbox cannot do itself (cluster jobs, push, upload, deploys via hub_run_approved; job watches via hub_watch). Read it before asking for access: anything it lists as writable needs no request, and if a write still fails there after a restart, call hub_access_request once with repair: true; if it fails again, contact_parent blocked with the exact path, the error and the time. Never work around it or stop silently.",
    "parameters": {
     "type": "object",
     "properties": {},

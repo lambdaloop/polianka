@@ -82,11 +82,15 @@ defmodule Polianka.Actions.Cards do
 
     ok(
       st,
-      "Action #{summary} is waiting for Lili's approval (#{id}; only she can approve). End your turn now; you'll get one message with the outcome.",
+      "Action #{summary} is waiting for #{decider(ask)}'s approval (#{id}; only #{decider(ask)} can approve). Continue other work. The outcome arrives as a message.",
       %{ask: id},
       true
     )
   end
+
+  @doc "Who decides this card: the manager when it was routed there, else Lili."
+  def decider(%{"route" => "manager"}), do: "your manager"
+  def decider(_ask), do: "Lili"
 
   defp card_request(sid, w, decl, values, summary, why) do
     %{

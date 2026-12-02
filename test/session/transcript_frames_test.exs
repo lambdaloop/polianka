@@ -100,7 +100,13 @@ defmodule Polianka.Session.TranscriptFramesTest do
     push(h, %{"ev" => "tool_call", "name" => "hub_status", "call_id" => "c1", "input" => %{}})
     wait(fn -> length(results(h)) == 2 end)
     [g, c] = results(h)
-    assert JSON.decode!(g["output"]) == %{"allow" => false, "reason" => "On hold, waiting for Lili. End your turn."}
+
+    assert JSON.decode!(g["output"]) == %{
+             "allow" => false,
+             "reason" =>
+               "On hold, waiting for your manager or Lili to resume this session. This call did not run. Continue other work. The outcome arrives as a message."
+           }
+
     assert c["error"] =~ "On hold"
     Server.set_held(id, false)
 
