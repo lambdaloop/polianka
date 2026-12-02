@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # Switch the on-demand host node (docs/host-node.md) on or off for the live polianka node.
 # Usage: scripts/host-node-enable.sh [check | enable | rollback]
-#   check     (default) read-only. Exit 1 when a jcode process runs for this user or the hub is not ready for
-#             the host node. Prints the state and exactly what enable would do.
-#   enable    runs the check first, then writes ~/.config/polianka/host-node.env, runs bin/polianka-host ensure,
+#   check     (default) read-only. Exit 1 when a jcode process runs for this user or the host token is missing.
+#             Prints the state of the drop-in and env file and exactly what enable would do.
+#   enable    runs the check first, then writes the drop-in $UNIT_DIR/polianka-elixir.service.d/host-node.conf
+#             (Environment=POLIANKA_REMOTE_EDGES=1; a different file there is backed up first), writes
+#             ~/.config/polianka/host-node.env, runs bin/polianka-host ensure, systemctl --user daemon-reload,
 #             restarts the live node with scripts/restart.sh, checks health before and after, then waits up to
 #             60 s for the core to see this machine's edge (<hostname -s>-host) as up.
 #             restart.sh deploys main first when main differs from the running release.
-#   rollback  removes the env file, stops the host node, restarts the live node and checks health.
+#   rollback  removes the env file and the drop-in this script wrote, stops the host node, daemon-reload,
+#             restarts the live node and checks health. Other drop-ins (cutover.conf, data.conf) are not touched.
 # Exit: 0 done, 1 refused or failed, 2 usage. Test seams (throwaway core only, never set them for the live node):
 #   POLIANKA_HOST_JCODE_MATCH  regex for jcode processes, matched on name, argv0 and args (default ^jcode|/jcode-supervisor/)
 #   POLIANKA_HOST_RESTART      restart command (default scripts/restart.sh)
+#   POLIANKA_HOST_SYSTEMCTL    command for daemon-reload (default: systemctl --user)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT=polianka-elixir
 UNIT_DIR="$HOME/.config/systemd/user"
+DROPIN_DIR="$UNIT_DIR/$UNIT.service.d"
+DROPIN="$DROPIN_DIR/host-node.conf"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/polianka"
 ENV_FILE="$CONF_DIR/host-node.env"
 TOKEN_FILE="$CONF_DIR/host-node.token"
@@ -30,8 +36,8 @@ usage() {
   cat <<'EOF'
 usage: scripts/host-node-enable.sh [check | enable | rollback]
   check     read-only: refuses while a jcode runs; prints the state and what enable would do (default)
-  enable    writes the host node env file, runs bin/polianka-host ensure, restarts the live node, health before/after
-  rollback  removes the env file, stops the host node, restarts the live node, health before/after
+  enable    writes the host node drop-in and env file, runs bin/polianka-host ensure, daemon-reload, restarts the live node, health before/after
+  rollback  removes the env file and the drop-in, stops the host node, daemon-reload, restarts the live node, health before/after
 EOF
 }
 
@@ -84,17 +90,87 @@ blockers() {
     echo "jcode still running (stop it first, then run check again):"
     sed 's/^/    /' <<<"$procs"
   fi
-  case "$(unit_env POLIANKA_REMOTE_EDGES)" in
-    1|true) ;;
-    *) echo "hub not ready: the live unit lacks Environment=POLIANKA_REMOTE_EDGES=1 (add it in a drop-in under $UNIT_DIR/$UNIT.service.d/ and restart the live node, docs/host-node.md step 1)" ;;
-  esac
   if [ ! -s "$TOKEN_FILE" ]; then
-    echo "hub not ready: no host token at $TOKEN_FILE (save the paired token there, mode 0600, docs/host-node.md step 2)"
+    echo "hub not ready: no host token at $TOKEN_FILE (save the paired token there, mode 0600; see docs/host-node.md)"
   fi
 }
 
-# write_env_text: the env file for the host node, pointing at the live node's port
-# the core's view of this machine's edge (name = <hostname -s>-host, the default in bin/polianka-host)
+# dropin_text: the drop-in this script owns (enable writes it, rollback removes it)
+dropin_text() {
+  cat <<'EOF'
+# written by scripts/host-node-enable.sh enable (docs/host-node.md); rollback removes this file
+[Service]
+Environment=POLIANKA_REMOTE_EDGES=1
+EOF
+}
+
+# dropin_state: missing | same | other, for the drop-in file this script owns
+dropin_state() {
+  if [ ! -e "$DROPIN" ]; then
+    echo missing
+  elif cmp -s "$DROPIN" <(dropin_text); then
+    echo same
+  else
+    echo other
+  fi
+}
+
+dropin_report() {
+  case "$(dropin_state)" in
+    missing) echo "absent ($DROPIN); enable writes it" ;;
+    same) echo "present and matches ($DROPIN)" ;;
+    other) echo "present but differs ($DROPIN); enable backs it up and writes the script's copy" ;;
+  esac
+}
+
+# write_dropin: writes the drop-in unless it already has this content; a different file is backed up first
+write_dropin() {
+  local state backup tmp
+  state="$(dropin_state)"
+  case "$state" in
+    same)
+      say "drop-in already in place: $DROPIN"
+      return 0
+      ;;
+    other)
+      backup="$DROPIN.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+      cp -p "$DROPIN" "$backup"
+      say "backed up a different $DROPIN to $backup"
+      ;;
+  esac
+  mkdir -p "$DROPIN_DIR"
+  tmp="$DROPIN.tmp.$$"
+  dropin_text >"$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$DROPIN"
+  say "wrote $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1)"
+}
+
+# remove_dropin: removes the drop-in this script writes; a file with other content is moved aside, not deleted
+remove_dropin() {
+  local state backup
+  state="$(dropin_state)"
+  case "$state" in
+    missing) say "drop-in already absent: $DROPIN" ;;
+    same) rm -f "$DROPIN"; say "removed $DROPIN" ;;
+    other)
+      backup="$DROPIN.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+      mv -f "$DROPIN" "$backup"
+      say "$DROPIN differs from the script's copy; moved it to $backup"
+      ;;
+  esac
+}
+
+# reload_units: systemctl --user daemon-reload, so the live unit picks up the drop-in change
+reload_units() {
+  if [ -n "${POLIANKA_HOST_SYSTEMCTL:-}" ]; then
+    "$POLIANKA_HOST_SYSTEMCTL" daemon-reload
+  else
+    systemctl --user daemon-reload
+  fi
+}
+
+# edge_state: the core's view of this machine's edge (name = <hostname -s>-host, the default in bin/polianka-host)
 edge_state() {
   local name out
   name="$(hostname -s)-host"
@@ -106,6 +182,7 @@ edge_state() {
   esac
 }
 
+# write_env_text: the env file for the host node, pointing at the live node's port
 write_env_text() {
   cat <<EOF
 # written by scripts/host-node-enable.sh enable (docs/host-node.md); rollback removes this file
@@ -121,7 +198,8 @@ check() {
   health "now" || true
   host_state="$("$HOST" status 2>/dev/null || true)"
   say "  host node:       ${host_state:-unknown}"
-  say "  core edge:        $(edge_state) ($(hostname -s)-host, as the core sees it)"
+  say "  core edge:       $(edge_state) ($(hostname -s)-host, as the core sees it)"
+  say "  drop-in:         $(dropin_report)"
   if [ -f "$ENV_FILE" ]; then
     say "  env file:        present ($ENV_FILE), keys: $(sed -n 's/^\(POLIANKA_[A-Z_]*\)=.*/\1/p' "$ENV_FILE" | tr '\n' ' ')"
   else
@@ -136,15 +214,24 @@ check() {
   fi
   say "verdict: clear to enable"
   say "enable would:"
-  say "  1. write $ENV_FILE (mode 600):"
+  say "  1. write $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1); a different file there is backed up first; skipped when it already matches"
+  say "  2. write $ENV_FILE (mode 600):"
   write_env_text | sed 's/^/       /'
-  say "  2. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
-  say "  3. restart the live node: $RESTART (deploys main first when main differs from the running release)"
-  say "  4. health check before and after"
+  say "  3. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
+  say "  4. systemctl --user daemon-reload"
+  say "  5. restart the live node: $RESTART (deploys main first when main differs from the running release)"
+  say "  6. health check before and after, then wait up to 60 s for the core to see the edge"
+}
+
+# undo_enable: puts the env file and the drop-in back as they were before enable, and stops the host node
+undo_enable() {
+  if [ "$HAD_ENV" = 1 ]; then printf '%s\n' "$PREV_ENV" >"$ENV_FILE"; else rm -f "$ENV_FILE"; fi
+  if [ "$HAD_DROPIN" = 1 ]; then printf '%s\n' "$PREV_DROPIN" >"$DROPIN"; else rm -f "$DROPIN"; fi
+  "$HOST" stop >/dev/null 2>&1 || true
 }
 
 enable() {
-  local problems prev="" had_env=0 tmp
+  local problems deadline edge tmp
   problems="$(blockers)"
   if [ -n "$problems" ]; then
     sed 's/^/  /' <<<"$problems" >&2
@@ -152,7 +239,12 @@ enable() {
   fi
   health before || die "live node is not healthy before enable; not touching it"
   mkdir -p "$CONF_DIR"
-  if [ -f "$ENV_FILE" ]; then had_env=1; prev="$(cat "$ENV_FILE")"; fi
+  HAD_ENV=0; PREV_ENV=""
+  if [ -f "$ENV_FILE" ]; then HAD_ENV=1; PREV_ENV="$(cat "$ENV_FILE")"; fi
+  HAD_DROPIN=0; PREV_DROPIN=""
+  if [ -f "$DROPIN" ]; then HAD_DROPIN=1; PREV_DROPIN="$(cat "$DROPIN")"; fi
+
+  write_dropin
   tmp="$ENV_FILE.tmp.$$"
   (umask 077; write_env_text >"$tmp")
   chmod 600 "$tmp"
@@ -160,16 +252,18 @@ enable() {
   say "wrote $ENV_FILE"
 
   if ! "$HOST" ensure; then
-    if [ "$had_env" = 1 ]; then printf '%s\n' "$prev" >"$ENV_FILE"; else rm -f "$ENV_FILE"; fi
-    "$HOST" stop >/dev/null 2>&1 || true
-    die "bin/polianka-host ensure failed: env file put back, live node not restarted"
+    undo_enable
+    die "bin/polianka-host ensure failed: env file and drop-in put back, live node not restarted"
   fi
-
+  if ! reload_units; then
+    undo_enable
+    die "systemctl --user daemon-reload failed: env file and drop-in put back, live node not restarted"
+  fi
   if ! "$RESTART"; then
-    die "live restart failed (restart.sh tried its own release rollback); the env file is kept, run: scripts/host-node-enable.sh rollback"
+    die "live restart failed (restart.sh tried its own release rollback); the env file and drop-in are kept, run: scripts/host-node-enable.sh rollback"
   fi
   health after || die "live node is not healthy after the restart; run: scripts/host-node-enable.sh rollback"
-  local deadline=$((SECONDS + 60)) edge=unknown
+  deadline=$((SECONDS + 60)); edge=unknown
   say "waiting up to 60 s for the core to see edge $(hostname -s)-host"
   while :; do
     edge="$(edge_state)"
@@ -190,6 +284,8 @@ rollback() {
   if [ -f "$ENV_FILE" ]; then rm -f "$ENV_FILE"; say "removed $ENV_FILE"; else say "env file already absent"; fi
   "$HOST" stop || say "warning: bin/polianka-host stop failed; the host node may still be up"
   say "host node: $("$HOST" status 2>/dev/null || echo unknown)"
+  remove_dropin
+  if ! reload_units; then die "systemctl --user daemon-reload failed; the drop-in is already removed, run: systemctl --user daemon-reload"; fi
   if ! "$RESTART"; then die "live restart failed (restart.sh tried its own release rollback); check with: scripts/restart.sh --check"; fi
   health after || die "live node is not healthy after the restart"
   say "rolled back"
