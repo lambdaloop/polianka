@@ -271,6 +271,40 @@ defmodule Polianka.Jcode.DaemonHostTest do
     refute Enum.any?(Daemon.child_procs(run), fn {pid, _} -> pid == to_string(s) end)
   end
 
+  test "a real launch: the node's own host vars never reach the daemon and an unread token file is removed", %{
+    dir: dir,
+    run: run,
+    sup: sup,
+    sock: sock
+  } do
+    start_host(sock)
+    Polianka.Config.put_test(:jcode_supervisor, sup)
+    # a node started from a linked shell: its own copies must not leak into the run
+    leaked = [{"POLIANKA_HOST_TOKEN", "node-secret"}, {"POLIANKA_HOST_TOKEN_FILE", "/node/token"}]
+    for {k, v} <- leaked, do: System.put_env(k, v)
+    on_exit(fn -> for {k, _} <- leaked, do: System.delete_env(k) end)
+
+    # fake jcode that records its env and never reads the token (as a jcode without the supervisor)
+    bin = Path.join(dir, "fake-jcode")
+    seen = Path.join(dir, "env.txt")
+
+    File.write!(bin, """
+    #!/bin/sh
+    env > #{seen}
+    exec python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' "$4" api-bridge
+    """)
+
+    File.chmod!(bin, 0o755)
+    assert {:ok, :launched} = Daemon.ensure(opts(dir, run) ++ [jcode_bin: bin])
+
+    env = seen |> File.read!() |> String.split("\n") |> Enum.map(&String.split(&1, "=", parts: 2))
+    m = for [k, v] <- env, into: %{}, do: {k, v}
+    assert m["POLIANKA_HOST_SOCK"] == sock
+    refute Map.has_key?(m, "POLIANKA_HOST_TOKEN")
+    assert m["POLIANKA_HOST_TOKEN_FILE"] == Host.token_file(run)
+    refute File.exists?(Host.token_file(run))
+  end
+
   defp wait_until(f, n \\ 50) do
     cond do
       f.() -> true
