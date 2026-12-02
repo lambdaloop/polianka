@@ -29,28 +29,14 @@ defmodule Polianka.Tools.Worktree.Land do
     repo = Trees.repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
     {check, ck_timeout} = LandCheck.resolve(check, repo, w["path"], Polianka.Tools.Worktree.manager?(ctx))
-
-    if tests == "" and check == nil,
-      do:
-        Util.fail(
-          "tests_required",
-          "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)"
-        )
+    require_tests!(tests, check, name)
 
     main = land_main(repo)
     land_clean!(w, repo, main, name)
     land_overlap!(w, repo, main, name)
 
     # the land is recorded before it waits for the lock, so its result survives a restart (LandJobs)
-    job =
-      LandJobs.queue(ctx.topic, %{
-        "name" => name,
-        "session" => ctx.session_id,
-        "repo" => repo,
-        "branch" => w["branch"],
-        "path" => w["path"],
-        "main" => main
-      })
+    job = LandJobs.queue(ctx.topic, queue_fields(ctx, name, w, repo, main))
 
     # the rebase, the check and the move run under the land lock, in queue order: a land checks once, against the main
     # it rebased on, and no other land moves main meanwhile
@@ -68,7 +54,30 @@ defmodule Polianka.Tools.Worktree.Land do
     commits = Util.count(repo, "#{before}..#{sha}")
     rm = Lifecycle.remove(ctx, name, false, node || w["owner"], "landed", only)
     Util.safe(fn -> Polianka.Worktrees.main_moved(repo) end)
+    landed_result(sha, main, s, commits, check, rm)
+  end
 
+  defp require_tests!(tests, check, name) do
+    if tests == "" and check == nil,
+      do:
+        Util.fail(
+          "tests_required",
+          "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)"
+        )
+  end
+
+  defp queue_fields(ctx, name, w, repo, main) do
+    %{
+      "name" => name,
+      "session" => ctx.session_id,
+      "repo" => repo,
+      "branch" => w["branch"],
+      "path" => w["path"],
+      "main" => main
+    }
+  end
+
+  defp landed_result(sha, main, s, commits, check, rm) do
     %{
       sha: sha,
       main: main,
