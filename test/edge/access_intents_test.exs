@@ -60,7 +60,7 @@ defmodule Polianka.Edge.AccessIntentsTest do
   defp st(c, edge),
     do: %{stab: c.tab, topic: c.topic, roots: %{}, io: %{}, hosts: %{}, o: [session: RecSession], server: edge}
 
-  test "record, pending and done round trip through the store", c do
+  test "an intent walks pending, delivered, then one final state and the first final state wins", c do
     intent = %{
       "ask" => c.ask,
       "text" => "allowed",
@@ -73,8 +73,34 @@ defmodule Polianka.Edge.AccessIntentsTest do
     assert [%{"ask" => %{"id" => id}, "at" => at}] = AccessIntents.pending(c.topic)
     assert id == c.id and is_integer(at)
     assert AccessIntents.pending("another topic") == []
-    assert :ok = AccessIntents.done(c.id)
+    assert AccessIntents.state(c.id) == "pending"
+    assert :ok = AccessIntents.delivered(c.id)
+    assert AccessIntents.state(c.id) == "delivered"
+    assert [_] = AccessIntents.pending(c.topic)
+
+    assert :ok = AccessIntents.settle(c.id, {:failed, "no such session"})
+    assert AccessIntents.state(c.id) == "failed"
+    assert %{"error" => "no such session", "settled_at" => at} = AccessIntents.get(c.id)
+    assert is_integer(at)
     assert AccessIntents.pending(c.topic) == []
+
+    # a late settle and a late delivered change nothing
+    assert :ok = AccessIntents.settle(c.id, :applied)
+    assert :ok = AccessIntents.delivered(c.id)
+    assert AccessIntents.state(c.id) == "failed"
+  end
+
+  test "a settled intent older than a day is pruned on the next write", c do
+    intent = %{"ask" => c.ask, "text" => "x", "a" => %{}, "topic" => c.topic, "session" => "s1"}
+    :ok = AccessIntents.record(intent)
+    :ok = AccessIntents.settle(c.id, :applied)
+    assert AccessIntents.state(c.id) == "applied"
+
+    old = Map.put(AccessIntents.get(c.id), "settled_at", System.os_time(:second) - 2 * 86_400)
+    :ok = Polianka.Persist.put(:access_intents, AccessIntents.file(), %{c.id => old})
+    :ok = AccessIntents.record(%{intent | "ask" => %{c.ask | "id" => c.id <> "_b"}})
+    assert AccessIntents.state(c.id) == nil
+    assert AccessIntents.state(c.id <> "_b") == "pending"
   end
 
   test "a stale intent wakes the session and manager once and is marked", c do
@@ -92,7 +118,7 @@ defmodule Polianka.Edge.AccessIntentsTest do
 
     assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 500, bound: 60})) == []
     refute_received {:note, _, _}
-    :ok = AccessIntents.done(c.id)
+    :ok = AccessIntents.settle(c.id, :applied)
   end
 
   test "an answer with no live root stays on disk and is applied by the replay once a root is live", c do
@@ -119,14 +145,17 @@ defmodule Polianka.Edge.AccessIntentsTest do
     assert Answers.replay_intents(st(c, live_edge)) == 1
     assert_receive {:root_got, id, "allow"}, 5_000
     assert id == c.id
-    TestWait.until(fn -> AccessIntents.pending(c.topic) == [] end)
+    # the root took it: it waits for the edge to apply the grant, which settles it
+    TestWait.until(fn -> AccessIntents.state(c.id) == "delivered" end)
   end
 
-  test "an intent whose session is gone is dropped by the replay", c do
+  test "an intent whose session is gone is settled failed by the replay", c do
     :ok =
       AccessIntents.record(%{"ask" => c.ask, "text" => "x", "a" => %{}, "topic" => c.topic, "session" => "gone"})
 
     assert Answers.replay_intents(st(c, nil)) == 0
     assert AccessIntents.pending(c.topic) == []
+    assert AccessIntents.state(c.id) == "failed"
+    assert AccessIntents.get(c.id)["error"] == "session gone"
   end
 end

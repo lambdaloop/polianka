@@ -267,7 +267,7 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
   defp cwd(nil, errs), do: {nil, errs}
 
   defp cwd(c, errs) when is_binary(c) do
-    v = c |> String.trim() |> String.trim_trailing("/")
+    v = c |> String.trim() |> String.trim_trailing("/") |> drop_dots()
 
     cond do
       v in ["", "."] ->
@@ -282,6 +282,16 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
   end
 
   defp cwd(c, errs), do: {nil, errs ++ ["cwd: a folder relative to the root folder (got #{inspect(c)})"]}
+
+  # "./sub" and "sub/./x" are "sub" and "sub/x"; an absolute path is left for the check above
+  defp drop_dots("/" <> _ = v), do: v
+
+  defp drop_dots(v) do
+    case v |> Path.split() |> Enum.reject(&(&1 == ".")) do
+      [] -> ""
+      parts -> Path.join(parts)
+    end
+  end
 
   defp bool(nil, d), do: d
   defp bool(v, _) when is_boolean(v), do: v

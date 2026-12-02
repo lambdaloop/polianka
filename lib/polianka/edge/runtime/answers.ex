@@ -17,7 +17,7 @@ defmodule Polianka.Edge.Runtime.Answers do
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.AccessIntents
+  alias Polianka.Edge.Runtime.{AccessAudit, AccessIntents}
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
@@ -128,8 +128,9 @@ defmodule Polianka.Edge.Runtime.Answers do
   @hold_poll_ms 2_000
   @hold_max_ms 24 * 60 * 60 * 1000
 
-  # an access or action answer is written down first (AccessIntents) and deleted once a root took it: an answer given
-  # while the topic is detached, or cut off by an edge restart, is replayed by replay_intents/1 instead of lost.
+  # an access or action answer is written down first (AccessIntents), marked delivered once a root took it and settled
+  # applied or failed by apply_root_handler: an answer given while the topic is detached, or cut off by an edge restart,
+  # is replayed by replay_intents/1 instead of lost.
   # With no root that can start (its topic's jcode is not attached yet) it is held and applied when a root comes up:
   # the hold polls the edge for the topic's root until one is live or it expires
   defp answer_or_hold(st, m, s, root, ask, text, a, kids) do
@@ -146,15 +147,16 @@ defmodule Polianka.Edge.Runtime.Answers do
     end
   end
 
-  # the root took the answer (anything but a refusal): the intent is done
+  # the root took the answer (anything but a refusal): the intent is delivered, its grant is applied later
   defp take_intent(r, ask) do
-    unless r == :error or match?({:error, _}, r), do: AccessIntents.done(ask["id"])
+    unless r == :error or match?({:error, _}, r), do: AccessIntents.delivered(ask["id"])
     r
   end
 
   @doc """
   The topic edge started or its jcode attached: hand every answered-but-not-applied access card of this topic to a
-  root (held until one is live, like a fresh answer). A card whose session is gone or older than a day is dropped.
+  root (held until one is live, like a fresh answer). A card whose session is gone or older than a day is settled as
+  failed and reported in the audit log.
   Returns the number of intents replayed.
   """
   def replay_intents(st) do
@@ -167,7 +169,7 @@ defmodule Polianka.Edge.Runtime.Answers do
 
       cond do
         s == nil or stale? ->
-          AccessIntents.done(ask["id"])
+          AccessAudit.failed(i["session"], ask["id"], if(s == nil, do: "session gone", else: "answer older than a day"))
           false
 
         true ->

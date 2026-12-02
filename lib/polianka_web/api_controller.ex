@@ -4,6 +4,7 @@ defmodule PoliankaWeb.ApiController do
 
   GET /api/tree, /api/topics: topic summaries. GET /api/topics/:tid: topic + sessions. GET /api/topics/:tid/feed?before=&limit=,
   /api/topics/:tid/asks?state=, /api/inbox (open asks across topics). GET /api/nodes/:nid, /api/nodes/:nid/transcript?before=&limit=,
+  /api/nodes/:nid/access_timeline (access request, card, answer, applied, bound, first EROFS),
   /n/:nid/report.json. GET/POST /api/hosts, DELETE /api/hosts/:alias (workstation tokens).
   """
   use Phoenix.Controller, formats: [:json]
@@ -42,6 +43,8 @@ defmodule PoliankaWeb.ApiController do
 
   def transcript(conn, %{"nid" => nid} = p),
     do: reply(conn, Pages.read(:transcript, [nid, opt(before: num(p["before"]), limit: int(p["limit"], 100, 500))]))
+
+  def access_timeline(conn, %{"nid" => nid}), do: reply(conn, Pages.read(:access_timeline, [nid]))
 
   def report(conn, %{"nid" => nid}) do
     case Pages.read(:report, [nid]) do

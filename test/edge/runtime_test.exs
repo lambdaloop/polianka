@@ -1992,6 +1992,33 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, "i1", "t1", %{"type" => "input.delivered", "payload" => %{"node" => "i1", "cmd" => "c9"}}}
     end
 
+    test "an explicit folder-topic manager spawn registers its folder as a project root, once", c do
+      {_, rt} = start(c)
+      dir = Path.join(c.root, "proj")
+      File.mkdir_p!(dir)
+      cmd = spawn_cmd("m1", %{"role" => "manager", "cwd" => dir, "explicit" => true})
+
+      assert %{"accepted" => true} = Runtime.handle(rt, cmd)
+
+      assert_receive {:pub, _, "t1",
+                      %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"project_roots" => roots}}}}
+
+      assert [%{"path" => ^dir, "by" => "human"}] = roots
+      assert Polianka.ProjectRoots.paths(%{"project_roots" => roots}) == [dir]
+
+      # a second explicit spawn of the same folder adds nothing
+      Runtime.handle(rt, spawn_cmd("m2", %{"role" => "manager", "cwd" => dir, "explicit" => true}))
+      refute_receive {:pub, _, "t1", %{"type" => "topic.settings_changed"}}, 200
+    end
+
+    test "a folder too wide to be a root is not registered and the spawn still goes ahead", c do
+      {_, rt} = start(c)
+      cmd = spawn_cmd("m3", %{"role" => "manager", "cwd" => System.tmp_dir!(), "explicit" => true})
+
+      assert %{"accepted" => true} = Runtime.handle(rt, cmd)
+      refute_receive {:pub, _, "t1", %{"type" => "topic.settings_changed"}}, 200
+    end
+
     test "topic_settings, set_mode and ledger ops publish their events", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("o1"))

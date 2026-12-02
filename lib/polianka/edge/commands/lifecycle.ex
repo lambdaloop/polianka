@@ -24,7 +24,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   alias Polianka.Edge.Runtime.Lease
   alias Polianka.Edge.Commands.Message
   alias Polianka.Edge.TopicEdge.Boot
-  alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.{Models, NativeRoot}
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
@@ -166,7 +166,12 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {err(e), st}
 
       {:ok, s} ->
-        st = st |> Runtime.put(s) |> Roots.ensure_root(s) |> Restarts.save_first_bounds(s, c["bounds"])
+        st =
+          st
+          |> Runtime.put(s)
+          |> Roots.ensure_root(s)
+          |> NativeRoot.register(c)
+          |> Restarts.save_first_bounds(s, c["bounds"])
 
         if s["model"],
           do:

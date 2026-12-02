@@ -297,7 +297,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
           h,
           2,
           "hub_access_request",
-          %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"},
+          %{"add" => %{"write" => ["/elsewhere/src/**"], "commit" => true}, "why" => "the fix needs edits"},
           kid
         )
 
@@ -311,9 +311,9 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert ask["irreversible_class"] == "access"
       assert ask["access"]["op"] == "request"
       assert ask["access"]["route"] == "manager"
-      assert ask["access"]["lines_add"] == ["+ writes src/**", "+ commits"]
+      assert ask["access"]["lines_add"] == ["+ writes /elsewhere/src/**", "+ commits"]
       assert Enum.map(ask["options"], & &1["id"]) == ~w(allow deny edit)
-      assert ask["takeaway"] == "kid asks for more access: + writes src/**, + commits"
+      assert ask["takeaway"] == "kid asks for more access: + writes /elsewhere/src/**, + commits"
       assert "session.access_proposed" in Enum.map(events(), & &1["type"])
       # the same request again: already with the manager
       r2 =
@@ -321,7 +321,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
           h,
           3,
           "hub_access_request",
-          %{"access" => %{"write" => ["src/**"], "commit" => true}, "why" => "again"},
+          %{"access" => %{"write" => ["/elsewhere/src/**"], "commit" => true}, "why" => "again"},
           kid
         )
 
@@ -333,14 +333,14 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert r3["text"] =~ "is with your manager"
 
       assert Db.get(proj(h), "asks", "a_" <> String.downcase(req(4)))["access"]["lines_add"] == [
-               "+ writes src/**",
+               "+ writes /elsewhere/src/**",
                "+ commits",
                "+ jobs"
              ]
 
       # a narrower one attaches to the open card: no new card
       n = length(Db.all(proj(h), "asks"))
-      r5 = call(h, 5, "hub_access_request", %{"write" => ["src/**"], "why" => "subset"}, kid)
+      r5 = call(h, 5, "hub_access_request", %{"write" => ["/elsewhere/src/**"], "why" => "subset"}, kid)
       assert r5["text"] =~ "already covers this"
       assert inspect(r5) =~ "a_" <> String.downcase(req(4))
       assert length(Db.all(proj(h), "asks")) == n
@@ -453,7 +453,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
 
     test "answers: deny is delivered to the session, allow is returned for the edge to apply", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
-      assert call(h, 2, "hub_access_request", %{"write" => ["src/**"], "why" => "edits"}, kid)["ok"]
+      assert call(h, 2, "hub_access_request", %{"write" => ["/elsewhere/src/**"], "why" => "edits"}, kid)["ok"]
       ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
 
       assert {:deny, text} =
@@ -466,7 +466,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
                )
 
       assert text ==
-               "[polianka access] The manager denied your access request #{ask["id"]} (+ writes src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
+               "[polianka access] The manager denied your access request #{ask["id"]} (+ writes /elsewhere/src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
 
       msgs = drain([])
       assert Enum.any?(msgs, &(&1["session"] == kid and &1["rpc"]["message"] == text))
@@ -475,8 +475,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert {:allow, next, stext} =
                Hub.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
 
-      assert next["write"] == ["src/**"]
-      assert stext =~ "[polianka] access granted: writes: src/**"
+      assert next["write"] == ["/elsewhere/src/**"]
+      assert stext =~ "[polianka] access granted: writes: /elsewhere/src/**"
       assert stext =~ "(applies now). The manager allowed request #{ask["id"]}"
       answer = %{"option" => "edit", "access" => %{"write" => ["x"]}}
       assert {:allow, %{"write" => ["x"]}, _} = Hub.access_answered(proj(h), @topic, ask, answer, "t")

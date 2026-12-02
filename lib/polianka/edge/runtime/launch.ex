@@ -21,9 +21,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
-  alias Polianka.Edge.Runtime.LaunchHome
-  alias Polianka.Edge.Runtime.Models
-  alias Polianka.Edge.Runtime.Parked
+  alias Polianka.Edge.Runtime.{LaunchCheck, LaunchHome, Models, Parked}
   alias Polianka.Edge.Runtime.Sessions
   alias Polianka.Edge.Runtime.TopicFolder
   alias Polianka.Edge.TopicEdge
@@ -68,8 +66,10 @@ defmodule Polianka.Edge.Runtime.Launch do
     opts0 = session_opts(st, s)
 
     with {:ok, cwd} <- workdir(repo, st.root, s),
+         :ok <- LaunchCheck.cwd(s, cwd),
          :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
          opts = launch_opts(opts0, st, s, cwd),
+         :ok <- LaunchCheck.run(s, opts),
          {:ok, _} <- started(Runtime.start_fun(o).(opts)) do
       {:ok, cwd}
     end

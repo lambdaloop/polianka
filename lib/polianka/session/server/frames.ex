@@ -325,6 +325,7 @@ defmodule Polianka.Session.Server.Frames do
     ev = if is_binary(ev["output"]), do: Map.update!(ev, "output", &Polianka.ContextRef.strip/1), else: ev
     if ToolTrack.commit_call?(ev), do: ToolTrack.note_commit(d)
     ToolTrack.spec_write_hook(d, ev)
+    Polianka.Session.AccessAlert.check(d, ev)
     {:keep_state, Fanout.fanout(%{d | tool_in: tin}, ev)}
   end
 

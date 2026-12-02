@@ -65,6 +65,7 @@ defmodule PoliankaWeb.Read do
   # Node-level reads (transcript, asks, commands, feed, media) behind `PoliankaWeb.Read`.
   defdelegate node(a1, a2 \\ []), to: PoliankaWeb.Read.Nodes
   defdelegate transcript(a1, a2 \\ []), to: PoliankaWeb.Read.Nodes
+  defdelegate access_timeline(a1, a2 \\ []), to: PoliankaWeb.Read.AccessTimeline
   defdelegate outside_pairs(a1, a2, a3), to: PoliankaWeb.Read.Nodes
   defdelegate open_asks(a1, a2 \\ []), to: PoliankaWeb.Read.Nodes
   defdelegate commands(a1, a2 \\ []), to: PoliankaWeb.Read.Nodes

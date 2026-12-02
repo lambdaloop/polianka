@@ -12,6 +12,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   alias Polianka.Tools.Hub.AccessRepair
   alias Polianka.Tools.Hub.Lookup
   alias Polianka.Tools.Hub.SettingsRequests
+  alias Polianka.Tools.Hub.TopicOwned
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
@@ -756,7 +757,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     # a still-open card merges into this one, so the merged whole must be routine, not just the new part
     whole = if open, do: merge_add(open["access"]["add"] || %{}, add), else: add
 
-    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(whole, roots, base, commit: cur["commit"] == true),
+    with {:ok, bounds} <- TopicOwned.routine(whole, ctx, roots, base, commit: cur["commit"] == true),
          {:ok, evs, %{"details" => %{"ask" => id} = det}} <-
            access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
       by = Polianka.ProjectRoots.auto_by()

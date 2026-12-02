@@ -53,6 +53,7 @@ defmodule PoliankaWeb.Router do
     get "/api/inbox", ApiController, :inbox
     get "/api/nodes/:nid", ApiController, :node
     get "/api/nodes/:nid/transcript", ApiController, :transcript
+    get "/api/nodes/:nid/access_timeline", ApiController, :access_timeline
     get "/api/topics/:tid/recovery/latest", ApiController, :recovery_latest
     post "/api/topics/:tid/recovery/apply", ApiController, :recovery_apply
     post "/api/nodes/:nid/recovery", ApiController, :recovery_row

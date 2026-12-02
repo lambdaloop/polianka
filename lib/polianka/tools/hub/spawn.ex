@@ -31,6 +31,7 @@ defmodule Polianka.Tools.Hub.Spawn do
     parent_family =
       if root?(ctx), do: nil, else: Polianka.Settings.family_of_row(Lookup.get(ctx, "sessions", ctx.session))
 
+    a = Polianka.Tools.Hub.SpawnCwd.relativize(a, spawn_root(ctx))
     plan = Polianka.Tools.Hub.SpawnPlan.resolve(a, parent_family, ctx[:actor])
 
     case spawn_refusal(a, ctx, plan) do

@@ -18,7 +18,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.{AccessAudit, Answers}
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Lease
   alias Polianka.Edge.Runtime.Parked
@@ -416,6 +416,12 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   @doc false
   def apply_root_handler(st, kind, ask, ans) do
+    st = handle_root_answer(st, kind, ask, ans)
+    if kind == :access, do: AccessAudit.applied(ask["id"])
+    st
+  end
+
+  defp handle_root_answer(st, kind, ask, ans) do
     sid = ask["session"]
     opt = to_string(ans["option"] || "") |> String.downcase()
     yes? = opt in ~w(approve approved allow yes grant ok resume retry restart)
@@ -426,6 +432,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     cond do
       row(st, sid) == nil ->
         Logger.error("edge runtime: #{kind} answer #{ask["id"]} for unknown session #{inspect(sid)} dropped")
+        AccessAudit.failed(sid, ask["id"], "unknown session")
         st
 
       # C31: an answer for a session whose host restart waits on its turn rides the restart
@@ -437,7 +444,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         access_op_answered(ask["access"]["op"], st, sid, ask, ans, c, yes?)
 
       kind == :access and yes? and is_map(ask["access"]) ->
-        internal_set_access(st, c, sid, ask["access"])
+        internal_set_access(st, c, sid, ask)
 
       kind in [:recovery, :sandbox] and yes? and not Roots.live?(st, sid) ->
         {_, st} = Commands.run("resume", c, st)
@@ -451,16 +458,19 @@ defmodule Polianka.Edge.Runtime.Restarts do
     end
   end
 
-  defp internal_set_access(st, c, sid, access) do
-    {_, st} =
+  defp internal_set_access(st, c, sid, ask) do
+    {res, st} =
       Commands.run(
         "set_access",
-        Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => access}}),
+        Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}),
         st
       )
 
+    unless match?(%{"accepted" => true}, res), do: AccessAudit.failed(sid, ask["id"], failure_detail(res))
     st
   end
+
+  defp failure_detail(res), do: if(is_map(res), do: inspect(res["error"] || res), else: inspect(res))
 
   defp deliver_answer(st, sid, ask, ans) do
     m = Runtime.mod(st)
@@ -730,7 +740,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
         if match?(%{"accepted" => true}, res) do
           Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         else
-          detail = if is_map(res), do: inspect(res["error"] || res), else: inspect(res)
+          detail = failure_detail(res)
+          AccessAudit.failed(sid, ask["id"], detail)
           Logger.error("edge runtime: access grant for #{sid} (ask #{ask["id"]}) not applied: #{detail}")
           Runtime.run(st, fn -> AccessWake.not_applied(sid, ask["id"], detail) end)
         end
