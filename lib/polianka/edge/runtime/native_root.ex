@@ -53,8 +53,8 @@ defmodule Polianka.Edge.Runtime.NativeRoot do
     end
   end
 
-  defp skipped(st, topic, cwd, why) do
-    Logger.warning("native topic #{topic}: its folder #{inspect(cwd)} is not registered as a project root: #{why}")
+  defp skipped(st, topic, cwd, reason) do
+    Logger.warning("native topic #{topic}: its folder #{inspect(cwd)} is not registered as a project root: #{reason}")
     st
   end
 end

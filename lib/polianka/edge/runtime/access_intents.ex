@@ -44,8 +44,8 @@ defmodule Polianka.Edge.Runtime.AccessIntents do
   @doc "Final state of the intent of card `id`: `:applied` or `{:failed, reason}`. The first final state wins."
   def settle(id, :applied) when is_binary(id), do: transition(id, &unsettled?/1, "applied")
 
-  def settle(id, {:failed, why}) when is_binary(id),
-    do: transition(id, &unsettled?/1, "failed", %{"error" => to_string(why)})
+  def settle(id, {:failed, reason}) when is_binary(id),
+    do: transition(id, &unsettled?/1, "failed", %{"error" => to_string(reason)})
 
   def settle(_, _), do: :ok
 

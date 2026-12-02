@@ -26,9 +26,9 @@ defmodule Polianka.Edge.Runtime.LaunchCheck do
 
   defp refuse(_, :ok), do: :ok
 
-  defp refuse(s, {:error, why}) do
-    Audit.emit("access.failed", s["id"], "launch refused: #{why}", %{"stage" => "launch"})
-    {:error, "launch refused: #{why}"}
+  defp refuse(s, {:error, reason}) do
+    Audit.emit("access.failed", s["id"], "launch refused: #{reason}", %{"stage" => "launch"})
+    {:error, "launch refused: #{reason}"}
   end
 
   defp check_cwd(cwd) when is_binary(cwd) and cwd != "" do
