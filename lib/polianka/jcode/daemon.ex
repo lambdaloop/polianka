@@ -762,7 +762,7 @@ defmodule Polianka.Jcode.Daemon do
   defdelegate edge_procs(a, b), to: Polianka.Jcode.Daemon.Procs
   defdelegate sweep(a, b), to: Polianka.Jcode.Daemon.Procs
   defdelegate sweep(a, b, c), to: Polianka.Jcode.Daemon.Procs
-  defdelegate reap(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate reap(a, reason \\ :user), to: Polianka.Jcode.Daemon.Procs
   defdelegate kill_cgroup(a), to: Polianka.Jcode.Daemon.Procs
   defdelegate missing_masks(a, b), to: Polianka.Jcode.Daemon.Procs
   defdelegate child_procs(a), to: Polianka.Jcode.Daemon.Procs

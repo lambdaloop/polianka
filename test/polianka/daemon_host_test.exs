@@ -163,6 +163,22 @@ defmodule Polianka.Jcode.DaemonHostTest do
     Task.await(reaper, 10_000)
   end
 
+  test "closing a topic stops its connected run with the reason topic_closed", %{
+    dir: dir,
+    run: run,
+    sup: sup,
+    sock: sock
+  } do
+    start_host(sock)
+    Polianka.Config.put_test(:jcode_supervisor, sup)
+    {env, _, _} = launch(dir, run)
+    fake = connected(sock, token_of(env), fn _ -> %{} end)
+
+    Polianka.Edge.Runtime.Stale.reap_closed(run)
+    assert_receive {:fake, ^fake, %{type: "jcode.stop", body: %{"reason" => "topic_closed"}}}
+    assert Host.lookup(run) == nil
+  end
+
   test "reap without a connection is the plain kill", %{run: run, sock: sock} do
     start_host(sock)
     assert Daemon.reap(run) == []

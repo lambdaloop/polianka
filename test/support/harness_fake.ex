@@ -60,6 +60,7 @@ defmodule Polianka.Test.HarnessFake do
     {:stale_binary?, 2},
     {:stale_sandbox, 1},
     {:reap, 1},
+    {:reap, 2},
     {:sweep, 3},
     {:note_lost, 2},
     {:take_lost_note, 1},

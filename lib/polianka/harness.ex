@@ -23,6 +23,7 @@ defmodule Polianka.Harness do
   @callback stale_binary?(run, bin :: String.t() | nil) :: boolean
   @callback stale_sandbox(opts :: keyword) :: term
   @callback reap(run) :: term
+  @callback reap(run, reason :: atom) :: term
   @callback sweep(root :: String.t(), keep :: [run], opts :: keyword) :: [term]
   @callback note_lost(run, why :: String.t()) :: term
   @callback take_lost_note(run) :: term
@@ -133,6 +134,7 @@ defmodule Polianka.Harness.H do
   def stale_binary?(r, b), do: impl().stale_binary?(r, b)
   def stale_sandbox(o), do: impl().stale_sandbox(o)
   def reap(r), do: impl().reap(r)
+  def reap(r, reason), do: impl().reap(r, reason)
   def sweep(root, keep, opts \\ []), do: impl().sweep(root, keep, opts)
   def note_lost(r, why), do: impl().note_lost(r, why)
   def take_lost_note(r), do: impl().take_lost_note(r)

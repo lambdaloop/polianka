@@ -145,7 +145,7 @@ defmodule Polianka.Edge.Runtime.Stale do
         replace_stale_daemon(st, s, opts)
 
       Enum.all?(peers, &(&1 in mine)) ->
-        (st.o[:reap] || (&H.reap/1)).(dir)
+        (st.o[:reap] || (&reap_closed/1)).(dir)
 
       true ->
         :ok
@@ -153,6 +153,10 @@ defmodule Polianka.Edge.Runtime.Stale do
 
     :ok
   end
+
+  # the run's jcode supervisor (host link on) is told why it stops: its topic closed
+  @doc false
+  def reap_closed(dir), do: H.reap(dir, :topic_closed)
 
   # the rows of the closed sessions (a row that is no longer live was changed meanwhile and is left alone)
   @doc false

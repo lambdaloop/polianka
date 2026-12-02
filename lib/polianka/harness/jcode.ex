@@ -23,7 +23,7 @@ defmodule Polianka.Harness.Jcode do
   @impl Polianka.Harness
   def stale_sandbox(opts), do: Daemon.stale_sandbox(opts)
   @impl Polianka.Harness
-  def reap(run), do: Daemon.reap(run)
+  def reap(run, reason \\ :user), do: Daemon.reap(run, reason)
   @impl Polianka.Harness
   def sweep(root, keep, opts), do: Daemon.sweep(root, keep, opts)
   @impl Polianka.Harness
