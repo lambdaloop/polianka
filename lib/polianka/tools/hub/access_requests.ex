@@ -647,6 +647,12 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     if manager_routes?(ctx), do: route_manager(ask, bounds_refusal(ask["access"] || %{})), else: ask
   end
 
+  # a start that failed waits for Retry or Stop: the manager may retry or stop it, whatever the bounds (nothing runs yet)
+  @doc false
+  def route_failed_start(ask, ctx) do
+    if manager_routes?(ctx), do: Map.put(ask, "route", "manager"), else: ask
+  end
+
   defp route_manager(ask, nil), do: Map.put(ask, "route", "manager")
 
   defp route_manager(ask, refusal) do

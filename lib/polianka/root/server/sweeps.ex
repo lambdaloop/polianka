@@ -139,6 +139,7 @@ defmodule Polianka.Root.Server.Sweeps do
         sessions: cb(a.sessions, []),
         suspect_sids: List.wrap(sid),
         root_sid: root,
+        topic: Map.get(st, :topic),
         now: n,
         emit: a[:emit],
         notify: a[:notify],

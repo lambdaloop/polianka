@@ -311,8 +311,11 @@ defmodule Polianka.Tools.Hub.Spawn do
       "access" => access
     }
 
-    # the manager decides a start card (past its bounds, only a cancel); a failed start stays Lili's
-    ask = if failed, do: ask, else: Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
+    # the manager decides a start card (past its bounds, only a cancel); a failed start waits for its Retry or Stop
+    ask =
+      if failed,
+        do: Polianka.Tools.Hub.AccessRequests.route_failed_start(ask, ctx),
+        else: Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
 
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
   end
@@ -665,11 +668,15 @@ defmodule Polianka.Tools.Hub.Spawn do
         "ask" => ask
       })
 
-    ok([rev, card], "#{prop["name"]} could not start (#{e}); a Retry / Stop card is with Lili.", %{
-      "proposal" => prop["id"],
-      "ask" => ask,
-      "failed" => e
-    })
+    ok(
+      [rev, card],
+      "#{prop["name"]} could not start (#{e}); a Retry / Stop card #{Polianka.Tools.Hub.AccessRequests.where_card(ctx)}.",
+      %{
+        "proposal" => prop["id"],
+        "ask" => ask,
+        "failed" => e
+      }
+    )
   end
 
   # every new session runs on jcode (pi sessions are no longer started; a pi root's children are jcode too)

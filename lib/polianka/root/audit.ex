@@ -68,7 +68,11 @@ defmodule Polianka.Root.Audit do
       paths == [] ->
         %{"outcome" => "ignored"}
 
-      ans["actor"] != "human" ->
+      ans["actor"] not in ["human", "manager"] ->
+        %{"outcome" => "ignored"}
+
+      # the manager may only revert an unauthorized change; keeping it or moving it stays Lili's
+      ans["actor"] == "manager" and opt != "revert" ->
         %{"outcome" => "ignored"}
 
       opt == "keep" ->

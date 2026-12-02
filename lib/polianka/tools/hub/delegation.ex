@@ -419,6 +419,8 @@ defmodule Polianka.Tools.Hub.Delegation do
   defp wake_opt(ask) do
     cond do
       to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) -> "once"
+      to_string(ask["irreversible_class"]) == "tracked_code" -> "revert"
+      failed_start?(ask) -> "retry"
       (ask["access"] || %{})["op"] == "start" -> "start"
       (ask["access"] || %{})["op"] == "project_roots" -> "approve"
       true -> "allow"
@@ -428,7 +430,13 @@ defmodule Polianka.Tools.Hub.Delegation do
   # the card's own decline option (cancel, reject or deny) that the manager's wake names
   defp decline_option(ask) do
     ids = for %{"id" => id} <- ask["options"] || [], do: id
-    Enum.find(~w(cancel reject deny), "deny", &(&1 in ids))
+    Enum.find(~w(cancel reject deny stop), "deny", &(&1 in ids))
+  end
+
+  # a start that failed and waits for Retry or Stop (its access card carries the failure)
+  defp failed_start?(ask) do
+    acc = ask["access"] || %{}
+    acc["op"] == "start" and not is_nil(acc["failed"])
   end
 
   defp wake_option_routine(ask, ctx) do
@@ -646,6 +654,19 @@ defmodule Polianka.Tools.Hub.Delegation do
 
       cls in BrokerCards.classes() ->
         BrokerCards.check(ask, cls, opt, ctx)
+
+      # a tracked-code audit: the manager may revert the unauthorized change, never keep or move it
+      cls == "tracked_code" and opt == "revert" ->
+        chk(
+          "tracked_code",
+          "the manager may only revert an unauthorized change",
+          "review",
+          ask["session"] || ask["node"]
+        )
+
+      # a failed start: the manager may retry it or stop it
+      failed_start?(ask) and opt in ~w(retry stop) ->
+        chk("start", "the manager may retry or stop a failed start", "access", nil)
 
       (ask["access"] || %{})["op"] in ~w(request topic_grant project_roots start settings) ->
         check_topic_access(ask, opt, ctx)

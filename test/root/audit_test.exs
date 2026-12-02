@@ -55,6 +55,16 @@ defmodule Polianka.Root.AuditTest do
     assert File.read!(Path.join(dir, "a.ex")) == "two\n"
   end
 
+  test "the manager may only revert the change: it never keeps it or moves it", %{tmp_dir: dir} do
+    c = repo(dir)
+    assert %{"outcome" => "ignored"} = Audit.on_answer(dir, c, %{"option" => "keep", "actor" => "manager"})
+    assert %{"outcome" => "ignored"} = Audit.on_answer(dir, c, %{"option" => "worktree", "actor" => "manager"})
+    assert File.read!(Path.join(dir, "a.ex")) == "two\n"
+    assert %{"outcome" => "reverted"} = Audit.on_answer(dir, c, %{"option" => "revert", "actor" => "manager"})
+    assert File.read!(Path.join(dir, "a.ex")) == "one\n"
+    refute File.exists?(Path.join(dir, "new.ex"))
+  end
+
   test "a missing patch refuses instead of checking out the paths", %{tmp_dir: dir} do
     c = repo(dir)
     File.rm!(Path.join(dir, "dev/guards/x.patch"))

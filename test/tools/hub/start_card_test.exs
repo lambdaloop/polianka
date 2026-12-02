@@ -222,11 +222,16 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     p = Projection.Db.update(p, "proposals", row["id"], %{"body" => Map.put(row["body"], "host", "ghost")})
     {:ok, evs, out} = Hub.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
     assert out["text"] =~ "Retry / Stop"
-    new = Enum.find(evs, &(&1["type"] == "ask.created"))["payload"]
+    new_ev = Enum.find(evs, &(&1["type"] == "ask.created"))
+    new = new_ev["payload"]
     assert Enum.map(new["options"], & &1["id"]) == ~w(retry stop)
+    assert new["route"] == "manager"
     assert new["access"]["proposal"] == row["id"] and is_binary(new["access"]["failed"])
     refute Enum.any?(evs, &(&1["type"] in ~w(session.spawned session.proposal_resolved)))
     assert Enum.find(evs, &(&1["type"] == "session.proposal_revised"))["payload"]["ask"] == new["id"]
+    # the card is a real event in the topic, as the spawn path writes it, so hub_approve finds it
+    {:ok, _} = Polianka.Topic.append(@topic, [Map.drop(new_ev, ["seq", "rowid", "received_at"])])
+    assert ToolHost.call(h, 12, "hub_approve", %{"ask" => new["id"], "option" => "retry"}, @root)["ok"]
   end
 
   test "start_card_followups: an answered start card yields the start events; other answers none", %{h: h} do
