@@ -95,7 +95,10 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     me = self()
     folder = Path.join(dir, "repo")
     File.mkdir_p!(folder)
-    ToolHost.topic(@topic, @root, name: "roots", host: "ws1", folder: folder)
+    # the topic's own folder is topic-owned (granted at once), so the root under test is another folder
+    own = Path.join(dir, "own")
+    File.mkdir_p!(own)
+    ToolHost.topic(@topic, @root, name: "roots", host: "ws1", folder: own)
 
     # edge: the real runtime, its publish captured
     rt = :"rt#{System.unique_integer([:positive])}"

@@ -7,6 +7,7 @@ GET /api/blob/:sha
 GET /api/hosts
 GET /api/inbox
 GET /api/nodes/:nid
+GET /api/nodes/:nid/access_timeline
 GET /api/nodes/:nid/transcript
 GET /api/search
 GET /api/table/:sha
