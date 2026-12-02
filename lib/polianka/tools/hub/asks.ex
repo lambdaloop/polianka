@@ -60,6 +60,7 @@ defmodule Polianka.Tools.Hub.Asks do
       |> then(fn x -> if is_binary(ctx[:call_id]), do: Map.put(x, "call_id", ctx[:call_id]), else: x end)
       |> Map.put_new("blocking", true)
 
+    ask = route_to_manager(ask, ctx)
     events = [ev(ctx, 0, "ask.created", ask, a["takeaway"])]
 
     events =
@@ -75,6 +76,22 @@ defmodule Polianka.Tools.Hub.Asks do
       %{"ask" => id, "blocking" => blocking}
     )
   end
+
+  # an approval-class card (publish, upload, data_delete) goes to the topic manager when the topic's approval
+  # mode lets it decide that class. The code bounds still apply: a card they cannot check is declined by the
+  # manager, with the reason in `refusal`
+  defp route_to_manager(%{"irreversible_class" => cls} = ask, ctx) when cls in @agent_irreversible do
+    if Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), cls) do
+      case Polianka.Broker.ManagerBounds.check(%{"class" => cls, "argv" => []}) do
+        :ok -> Map.put(ask, "route", "manager")
+        {:error, why} -> ask |> Map.put("route", "manager") |> Map.put("refusal", why)
+      end
+    else
+      ask
+    end
+  end
+
+  defp route_to_manager(ask, _ctx), do: ask
 
   def max_open_asks, do: 6
 

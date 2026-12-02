@@ -74,4 +74,18 @@ defmodule Polianka.Tools.Hub.AskValidationTest do
     assert {:ok, [%{"type" => "ask.created"}], _} =
              Hub.build("hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"], "recommended" => "a"}, ctx())
   end
+
+  test "an approval-class ask (publish) goes to the manager, which may only decline it" do
+    a = %{
+      "takeaway" => "push it?",
+      "irreversible_class" => "publish",
+      "options" => ["yes", "no"],
+      "recommended" => "yes",
+      "meanwhile" => "nothing else: blocked on this"
+    }
+
+    assert {:ok, [%{"type" => "ask.created", "payload" => card}], _} = Hub.build("hub_ask", a, ctx())
+    assert card["route"] == "manager"
+    assert card["refusal"] =~ "no command"
+  end
 end
