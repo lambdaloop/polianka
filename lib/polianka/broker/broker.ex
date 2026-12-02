@@ -730,7 +730,7 @@ defmodule Polianka.Broker do
 
         st = put(st, rec)
 
-        st.emit.("broker.ran", ran_payload(id, rec, res))
+        st.emit.("broker.ran", Audit.ran_payload(id, rec, res))
         emit_delegated(st, rec, "ran", res)
 
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))
@@ -738,36 +738,6 @@ defmodule Polianka.Broker do
 
       _ ->
         {:noreply, st}
-    end
-  end
-
-  # the audit row: who asked, who approved, why, and for a delete what it removed (no trash, no undo)
-  defp ran_payload(id, rec, res) do
-    base = %{
-      id: id,
-      session: rec["session"],
-      topic: rec["topic"],
-      class: rec["class"],
-      asker: rec["session"],
-      approver: rec["approver"],
-      reason: rec["reason"],
-      exit: res.exit,
-      ms: res.ms,
-      output_sha256: :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
-    }
-
-    base = Map.merge(base, Audit.ran_extra(rec, res))
-
-    case res[:deleted] do
-      nil ->
-        base
-
-      del ->
-        Map.merge(base, %{
-          deleted: del,
-          bytes: Enum.sum(for d <- del, do: d.size),
-          files: Enum.sum(for d <- del, do: d.files)
-        })
     end
   end
 
