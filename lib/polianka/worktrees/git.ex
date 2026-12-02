@@ -49,6 +49,7 @@ defmodule Polianka.Worktrees.Git do
       end
 
     :telemetry.execute([:polianka, :git], %{ms: ms}, %{cmd: hd(args), status: status})
+    call_telemetry(dir, args, status, ms)
 
     case r do
       {:error, :timeout} ->
@@ -407,10 +408,31 @@ defmodule Polianka.Worktrees.Git do
 
   @doc "Run and return `{:ok, exit_code, output}` (any code) or `{:error, :timeout | :lock_timeout}`."
   def code(dir, args, opts \\ []) do
-    case exec(dir, args, opts) do
+    t0 = System.monotonic_time(:millisecond)
+    r = exec(dir, args, opts)
+    ms = System.monotonic_time(:millisecond) - t0
+
+    status =
+      case r do
+        {:ok, _, c} -> c
+        {:error, e} -> e
+      end
+
+    call_telemetry(dir, args, status, ms)
+
+    case r do
       {:ok, out, c} -> {:ok, c, out}
       e -> e
     end
+  end
+
+  defp call_telemetry(dir, args, status, ms) do
+    :telemetry.execute([:polianka, :git_call], %{ms: ms}, %{
+      cmd: hd(args),
+      args: Enum.join(args, " "),
+      dir: dir,
+      status: status
+    })
   end
 
   @doc """

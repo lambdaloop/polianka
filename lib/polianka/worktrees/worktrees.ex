@@ -155,14 +155,57 @@ defmodule Polianka.Worktrees do
 
     case Polianka.Tools.Worktree.Trees.rebuild(repo) do
       {:ok, %{trees: trees}} ->
-        case Registry.lookup(Polianka.Worktrees.Registry, repo) do
-          [{pid, _}] -> call(pid, {:set_trees, trees}, 5_000)
-          [] -> :ok
-        end
+        set_repo_trees(repo, trees)
 
       :error ->
         if prev, do: Polianka.Worktrees.Snapshot.put(repo, prev)
         :ok
+    end
+  end
+
+  @doc """
+  After one linked tree was removed (its folder moved away and `git worktree prune` ran), store the stored snapshot
+  without that tree instead of reading git again. The other trees, their owner files, the real paths and the merged
+  branches do not change with it, so they stand. The new snapshot is stamped now, so a read that began before this
+  removal cannot replace it. Without a stored snapshot this is `refresh_trees/1`.
+  """
+  def forget_tree(repo, path, branch_deleted) do
+    repo = Path.expand(repo)
+
+    case Polianka.Worktrees.Snapshot.get(repo) do
+      nil ->
+        refresh_trees(repo)
+
+      snap ->
+        now = System.monotonic_time(:millisecond)
+        real = Map.get(snap.real, path)
+
+        patched = %{
+          snap
+          | trees: Enum.reject(snap.trees, &(&1.path == path)),
+            owners: if(real, do: Map.delete(snap.owners, real), else: snap.owners),
+            merged: forget_merged(snap.merged, branch_deleted),
+            legacy: Map.delete(snap.legacy, path),
+            real: Map.delete(snap.real, path),
+            at: now,
+            fresh_at: now
+        }
+
+        Polianka.Worktrees.Snapshot.put(repo, patched)
+        set_repo_trees(repo, patched.trees)
+    end
+  end
+
+  defp forget_merged(merged, nil), do: merged
+
+  defp forget_merged(merged, branch) do
+    merged |> Enum.reject(fn {name, _sha} -> name == branch end) |> MapSet.new()
+  end
+
+  defp set_repo_trees(repo, trees) do
+    case Registry.lookup(Polianka.Worktrees.Registry, repo) do
+      [{pid, _}] -> call(pid, {:set_trees, trees}, 5_000)
+      [] -> :ok
     end
   end
 

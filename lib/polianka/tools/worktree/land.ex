@@ -76,7 +76,8 @@ defmodule Polianka.Tools.Worktree.Land do
       lines: s.ins + s.del,
       commits: commits,
       checked: check != nil,
-      removed: rm.removed
+      removed: rm.removed,
+      delete_error: Map.get(rm, :delete_error)
     }
   end
 
@@ -109,7 +110,7 @@ defmodule Polianka.Tools.Worktree.Land do
   defp land_overlap!(w, repo, main, name) do
     if git_on_branch?(repo, main) do
       landed = landed_paths(w["path"], main)
-      overlap = Enum.filter(Changes.dirty_files(repo), &(&1 in landed))
+      overlap = Enum.filter(Changes.dirty_paths(repo, landed), &(&1 in landed))
 
       if overlap != [],
         do:

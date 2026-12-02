@@ -430,24 +430,36 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     if dirty != [] and not force do
       %{removed: false, dirty: true, files: dirty}
     else
-      if exists, do: trash_tree(repo, w, dirty), else: Git.run(repo, ["worktree", "prune"])
+      case delete_tree(repo, w, dirty, exists) do
+        :ok ->
+          Util.safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
+          deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
+          Polianka.Worktrees.forget_tree(repo, w["path"], if(deleted, do: w["branch"]))
 
-      Util.safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
-      deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
-      Polianka.Worktrees.refresh_trees(repo)
+          Trees.emit(
+            ctx,
+            node || w["owner"],
+            Trees.payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
+            "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}"
+          )
 
-      Trees.emit(
-        ctx,
-        node || w["owner"],
-        Trees.payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
-        "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}"
-      )
+          %{removed: true, branch_deleted: deleted, dirty: dirty != []}
 
-      %{removed: true, branch_deleted: deleted, dirty: dirty != []}
+        {:error, reason} ->
+          # the tree is still there (or its admin entry is): read git again so the list shows what is really on disk
+          Polianka.Worktrees.refresh_trees(repo)
+          Logger.warning("worktree #{name} not deleted: #{reason}")
+          %{removed: false, dirty: dirty != [], delete_error: reason}
+      end
     end
   end
 
-  # the tree is moved into .trash and deleted in the background; if the move fails, git removes it
+  defp delete_tree(repo, w, dirty, true), do: trash_tree(repo, w, dirty)
+
+  defp delete_tree(repo, _w, _dirty, false), do: prune_ok(repo)
+
+  # the tree is moved into .trash and deleted in the background; if the move fails, git removes it. Returns :ok, or
+  # {:error, reason} when the tree or its admin entry is still there: the caller reports it, it does not retry
   defp trash_tree(repo, w, dirty) do
     trash = Path.join(Path.dirname(w["path"]), ".trash")
     dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
@@ -455,8 +467,8 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
 
     case Raw.rename(:workfile, w["path"], dest) do
       :ok ->
-        Git.run(repo, ["worktree", "prune"])
         discard(dest)
+        prune_ok(repo)
 
       _ ->
         case Git.run(repo, ["worktree", "remove"] ++ if(dirty != [], do: ["--force"], else: []) ++ [w["path"]],
@@ -465,12 +477,27 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
           {:ok, _} ->
             :ok
 
-          _ ->
+          {:error, e} ->
             File.rm_rf(w["path"])
-            Git.run(repo, ["worktree", "prune"])
+            finish_delete(repo, w["path"], "git worktree remove failed (#{reason_of(e)})")
         end
     end
   end
+
+  # after the files are gone the admin entry must go too: a tree still on disk, or an entry git keeps, is an error
+  defp finish_delete(repo, path, why) do
+    if File.exists?(path), do: {:error, "could not delete #{path}: #{why}"}, else: prune_ok(repo)
+  end
+
+  defp prune_ok(repo) do
+    case Git.run(repo, ["worktree", "prune"]) do
+      {:ok, _} -> :ok
+      {:error, e} -> {:error, "git worktree prune failed: #{reason_of(e)}"}
+    end
+  end
+
+  defp reason_of({:exit, code, out}), do: "exit #{code}: #{Util.first_lines(out, 2)}"
+  defp reason_of(e), do: inspect(e)
 
   defp branch_safe_to_delete?(repo, w) do
     case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
