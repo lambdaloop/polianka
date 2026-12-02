@@ -77,7 +77,11 @@ defmodule Polianka.Sandbox.SelfTest do
         Path.type(p) == :absolute,
         File.dir?(p),
         not bound_writable?(p, spec),
-        do: %{name: "bind " <> p, ok: false, error: "the access record grants write here but the sandbox does not bind it writable"}
+        do: %{
+          name: "bind " <> p,
+          ok: false,
+          error: "the access record grants write here but the sandbox does not bind it writable"
+        }
   end
 
   @doc "The sh script that runs `checks`; prints `ok <name>` or `fail <name>: <reason>` per check."

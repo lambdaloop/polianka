@@ -47,14 +47,28 @@ defmodule Polianka.Edge.AccessIntentsTest do
     topic = "t_intents_#{System.unique_integer([:positive])}"
     id = "a_intent_#{System.unique_integer([:positive])}"
     :ok = SessionTable.put(pid, %{"id" => "s1", "topic" => topic, "status" => "live", "role" => "thread"})
-    ask = %{"id" => id, "irreversible_class" => "access", "access" => %{"session" => "s1", "add" => %{"write" => ["/c"]}}}
+
+    ask = %{
+      "id" => id,
+      "irreversible_class" => "access",
+      "access" => %{"session" => "s1", "add" => %{"write" => ["/c"]}}
+    }
+
     {:ok, tab: tab, topic: topic, ask: ask, id: id}
   end
 
-  defp st(c, edge), do: %{stab: c.tab, topic: c.topic, roots: %{}, io: %{}, hosts: %{}, o: [session: RecSession], server: edge}
+  defp st(c, edge),
+    do: %{stab: c.tab, topic: c.topic, roots: %{}, io: %{}, hosts: %{}, o: [session: RecSession], server: edge}
 
   test "record, pending and done round trip through the store", c do
-    intent = %{"ask" => c.ask, "text" => "allowed", "a" => %{"option" => "allow"}, "topic" => c.topic, "session" => "s1"}
+    intent = %{
+      "ask" => c.ask,
+      "text" => "allowed",
+      "a" => %{"option" => "allow"},
+      "topic" => c.topic,
+      "session" => "s1"
+    }
+
     assert :ok = AccessIntents.record(intent)
     assert [%{"ask" => %{"id" => id}, "at" => at}] = AccessIntents.pending(c.topic)
     assert id == c.id and is_integer(at)

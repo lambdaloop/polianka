@@ -25,7 +25,10 @@ defmodule Polianka.Tools.Hub.AskAccessTest do
     a = %{
       "takeaway" => "Mount the repo read-only?",
       "body" => "The repo root lists as an empty directory in my sandbox.",
-      "options" => [%{"id" => "A", "label" => "Mount the repo read-only into my sandbox"}, %{"id" => "C", "label" => "Stop"}],
+      "options" => [
+        %{"id" => "A", "label" => "Mount the repo read-only into my sandbox"},
+        %{"id" => "C", "label" => "Stop"}
+      ],
       "recommended" => "A"
     }
 
@@ -59,8 +62,17 @@ defmodule Polianka.Tools.Hub.AskAccessTest do
   end
 
   test "an ordinary decision, and a gated irreversible ask, are not refused" do
-    assert [] = Asks.access_ask_errors(%{"takeaway" => "Drop pair-r24m labels?", "body" => "Training only", "options" => ["yes", "no"]}, nil)
-    assert [] = Asks.access_ask_errors(%{"takeaway" => "Ship it?", "body" => "read the diff first", "options" => ["yes"]}, nil)
+    assert [] =
+             Asks.access_ask_errors(
+               %{"takeaway" => "Drop pair-r24m labels?", "body" => "Training only", "options" => ["yes", "no"]},
+               nil
+             )
+
+    assert [] =
+             Asks.access_ask_errors(
+               %{"takeaway" => "Ship it?", "body" => "read the diff first", "options" => ["yes"]},
+               nil
+             )
 
     # upload / publish / delete cards describe the access they gate: they are their own channel
     a = %{"takeaway" => "Upload it?", "body" => "grant write access to the bucket", "irreversible_class" => "upload"}
@@ -69,12 +81,18 @@ defmodule Polianka.Tools.Hub.AskAccessTest do
 
   test "hub_ask through the tool host is refused and opens no card" do
     r =
-      ToolHost.call(@topic, 1, "hub_ask", %{
-        "takeaway" => "Grant read-only on the repo?",
-        "body" => @blocked_body,
-        "options" => [%{"id" => "grant_ro", "label" => "Grant read-only"}, %{"id" => "no", "label" => "No"}],
-        "recommended" => "grant_ro"
-      }, @root)
+      ToolHost.call(
+        @topic,
+        1,
+        "hub_ask",
+        %{
+          "takeaway" => "Grant read-only on the repo?",
+          "body" => @blocked_body,
+          "options" => [%{"id" => "grant_ro", "label" => "Grant read-only"}, %{"id" => "no", "label" => "No"}],
+          "recommended" => "grant_ro"
+        },
+        @root
+      )
 
     refute r["ok"], inspect(r)
     assert inspect(r) =~ "hub_access_request"

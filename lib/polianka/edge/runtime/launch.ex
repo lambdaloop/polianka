@@ -67,7 +67,8 @@ defmodule Polianka.Edge.Runtime.Launch do
     # (sandbox root, git dirs, task card) resolves the same folder
     s =
       if repo[:repo] && repo[:repo] != o[:repo],
-        do: s |> Map.put("repo", repo[:repo]) |> Map.put("folder_only", not File.exists?(Path.join(repo[:repo], ".git"))),
+        do:
+          s |> Map.put("repo", repo[:repo]) |> Map.put("folder_only", not File.exists?(Path.join(repo[:repo], ".git"))),
         else: s
 
     opts0 = session_opts(st, s)

@@ -20,7 +20,13 @@ defmodule Polianka.Tools.Hub.SpawnAccessArgTest do
   defp spawn_call(n, args), do: ToolHost.call(@topic, n, "hub_spawn", args, @root)
 
   test "an absolute cwd is refused once, naming the fix" do
-    r = spawn_call(1, %{"task" => "x", "name" => "a", "access" => %{"cwd" => "/groups/x/segmentation", "write" => ["out/"]}})
+    r =
+      spawn_call(1, %{
+        "task" => "x",
+        "name" => "a",
+        "access" => %{"cwd" => "/groups/x/segmentation", "write" => ["out/"]}
+      })
+
     refute r["ok"]
     text = inspect(r)
     assert text =~ "relative"
@@ -31,11 +37,17 @@ defmodule Polianka.Tools.Hub.SpawnAccessArgTest do
     ToolHost.topic("tp_nofolder", @root, name: "t2")
 
     r =
-      ToolHost.call("tp_nofolder", 3, "hub_spawn", %{
-        "task" => "x",
-        "name" => "c",
-        "access" => %{"cwd" => "segmentation-scorer", "write" => ["/groups/x/segmentation/segmentation-scorer/out"]}
-      }, @root)
+      ToolHost.call(
+        "tp_nofolder",
+        3,
+        "hub_spawn",
+        %{
+          "task" => "x",
+          "name" => "c",
+          "access" => %{"cwd" => "segmentation-scorer", "write" => ["/groups/x/segmentation/segmentation-scorer/out"]}
+        },
+        @root
+      )
 
     refute inspect(r) =~ "argument error", inspect(r)
   end
@@ -64,7 +76,8 @@ defmodule Polianka.Tools.Hub.SpawnAccessArgTest do
 
   test "a relative cwd with absolute write paths is not an argument error" do
     args = %{
-      "task" => "Repo: segmentation-scorer. Read /groups/x/segmentation/segmentation-scorer/src and write results to /groups/x/segmentation/segmentation-scorer/out/r.csv, see /tmp/x.log",
+      "task" =>
+        "Repo: segmentation-scorer. Read /groups/x/segmentation/segmentation-scorer/src and write results to /groups/x/segmentation/segmentation-scorer/out/r.csv, see /tmp/x.log",
       "name" => "b",
       "access" => %{"cwd" => "segmentation-scorer", "write" => ["/groups/x/segmentation/segmentation-scorer/out"]}
     }

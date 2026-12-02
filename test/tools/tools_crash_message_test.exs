@@ -15,7 +15,8 @@ defmodule Polianka.ToolsCrashMessageTest do
   end
 
   test "a plain raise keeps its own message" do
-    assert Polianka.Tools.crash_message(%RuntimeError{message: "boom"}, [{Polianka.Tools, :call, 3, [line: 9]}]) == "boom"
+    assert Polianka.Tools.crash_message(%RuntimeError{message: "boom"}, [{Polianka.Tools, :call, 3, [line: 9]}]) ==
+             "boom"
   end
 
   test "a stack without a Polianka frame leaves the message alone" do
