@@ -29,8 +29,8 @@ the directory back. Nothing is deleted. (If `JCODE_SUPERVISOR_BIN` is set somewh
 
 A deploy installs the supervisor again. To deploy without it:
 
-    JCODE_SUPERVISOR_INSTALL=0 bash ~/projects/pi/polianka-elixir/scripts/deploy-jcode.sh \
-        ~/projects/pi/polianka-elixir/jcode <sha>
+    JCODE_SUPERVISOR_INSTALL=0 bash /groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/scripts/deploy-jcode.sh \
+        /groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/jcode <sha>
 
 This deploy removes any supervisor left in that version's directory. The manager's normal deploy action keeps installing
 it, so ask the manager to deploy with `JCODE_SUPERVISOR_INSTALL=0` until the problem is fixed.
@@ -47,19 +47,20 @@ Builds from before the switch have no `jcode-supervisor/` directory, so they alw
 
 ## 4. Revert the code (last resort)
 
-Each step landed as its own commit on polianka-elixir `main`. Reverting a commit and redeploying removes that step:
+Each step landed on polianka-elixir `main` as the commits listed (revert all of a step's commits, newest first, then
+redeploy):
 
 | Step | What it added | Commit on main |
 |---|---|---|
 | default install | supervisor installed by default | (the commit that added this file) |
-| 7b | local host node (off unless `POLIANKA_HOST_NODE` is set) | 739bcaad9e |
+| 7b | local host node (off unless `POLIANKA_HOST_NODE` is set) | aad0ced7, 739bcaad |
 | 8e | reload marker handover | 676655c2 |
 | 8c | schedules fire from Elixir | 7598e7a337 |
 | 8b | wakes held across reload | b5d5e8fe |
 | 8a | swarm workers in the work group | 73bb9df2 |
-| 7 | host link (off unless `host_link` is set) | 171bc859 |
+| 7 | host link (off unless `host_link` is set) | 72ff1cd1, 171bc859 |
 | 6 | background commands under Elixir | 5589d88f7f |
-| 5 | Elixir as process parent and reload | d767220982 |
+| 5 | Elixir as process parent and reload | 9600a43b, d7672209 |
 
 Reverting only the default-install commit is enough to go back to opt-in. Steps 5 to 8e only act when the supervisor is
 running; 7 and 7b also need their own switch (`host_link`, `POLIANKA_HOST_NODE`).
@@ -69,7 +70,7 @@ running; 7 and 7b also need their own switch (`host_link`, `POLIANKA_HOST_NODE`)
 A supervised jcode is one `beam.smp` process (the supervisor VM) with `jcode serve` under it. Background commands run in
 their own process groups under the VM. To find leftovers:
 
-    pgrep -af jcode_supervisor        # supervisor VMs
+    pgrep -af JcodeSupervisor.main    # supervisor VMs
     pgrep -af 'jcode serve'           # Rust servers
 
 Killing the VM is safe. Rust sees its socket close and exits, and each background command's wrapper kills its own
