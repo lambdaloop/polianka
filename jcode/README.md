@@ -1,131 +1,105 @@
-<div align="center">
+# jcode in polianka-elixir
 
-<p>
-<a href="https://trendshift.io/repositories/25042?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-25042" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/25042" alt="1jehuang/jcode | Trendshift" width="250" height="55"></a>
-</p>
+This directory is a snapshot of [jcode](https://github.com/1jehuang/jcode), the Rust coding agent, taken at upstream
+commit `e0a3dff93` and added here in `ade38b93`. It is plain files, not a submodule. Polianka builds, checks and
+deploys jcode from this copy. The standalone jcode repo is frozen: change this copy in polianka-elixir.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/jcode-mark-inverse.svg">
-  <img src="assets/brand/jcode-mark.svg" alt="jcode halftone donut logo" width="160">
-</picture>
+jcode runs without polianka. Polianka adds two optional parts: a supervisor that parents the jcode server, and a link
+from the local polianka host node to that supervisor. Without them, jcode starts its server plain, as it did before.
 
-# jcode
+## What is here
 
-<p>
-  <strong>High-performance coding agents.</strong><br>
-  Run dozens of agents in parallel without melting your machine. More agents, less RAM, no lag.
-</p>
+| Path | What |
+|---|---|
+| `src/`, `crates/` | the jcode CLI, TUI and server (Rust). `src/cli/dispatch.rs` starts the server and decides about the supervisor |
+| `crates/jcode-supervisor-protocol` | Rust side of the supervisor protocol, with fixtures |
+| `elixir/jcode_supervisor` | the supervisor: an Elixir OTP release that runs the jcode server as its child |
+| `elixir/jcode_protocol` | Elixir side of the supervisor protocol |
+| `protocol/` | `supervisor.v1.schema.json`, the source of truth for the protocol, and its README |
+| `docs/` | design notes, the upstream docs index (`docs/README.md`) and `SUPERVISOR_RECOVERY.md` |
+| `scripts/`, `packaging/`, `.github/` | build, install and CI helpers from upstream |
 
-[![Last Commit](https://img.shields.io/github/last-commit/1jehuang/jcode/master?style=flat-square&logo=github)](https://github.com/1jehuang/jcode/commits/master)
-[![GitHub Stars](https://img.shields.io/github/stars/1jehuang/jcode?style=flat-square&logo=github)](https://github.com/1jehuang/jcode/stargazers)
-[![GitHub Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2F1jehuang%2Fjcode%2Fmaster%2Fdocs%2Fbadges%2Fdownloads.json&style=flat-square&logo=github)](https://github.com/1jehuang/jcode/releases)
+Design notes: [SERVER_ARCHITECTURE.md](docs/SERVER_ARCHITECTURE.md), [SWARM_ARCHITECTURE.md](docs/SWARM_ARCHITECTURE.md),
+[SAFETY_SYSTEM.md](docs/SAFETY_SYSTEM.md), [SESSION_HIBERNATION.md](docs/SESSION_HIBERNATION.md),
+[WRAPPERS.md](docs/WRAPPERS.md), [HARNESS.md](docs/HARNESS.md), [CONTEXT_FOLDING.md](docs/CONTEXT_FOLDING.md).
 
-[![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/nBe9vGyK9a)
-[![Y Combinator](https://img.shields.io/badge/Y%20Combinator-S26-F26625?style=flat-square&logo=ycombinator&logoColor=white)](https://www.ycombinator.com/companies/jcode)
-[![X (Twitter)](https://img.shields.io/badge/follow-%401jehuang-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/1jehuang)
+Upstream's install, provider and benchmark text is not carried here. For upstream's own docs index, see
+[docs/README.md](docs/README.md).
 
-</div>
+## Supervisor
 
-<div align="center">
+The supervisor is on by default. jcode uses it when `jcode-supervisor/` sits beside the build, at
+`~/.jcode/builds/versions/<version>/jcode-supervisor/`. Under it, the server's background commands, scheduled tasks
+and swarm workers are tracked by the supervisor, and results wait in an outbox until a client can receive them.
+Reloads go through the supervisor too, and a failed supervised reload is marked with its reason.
 
-  <a href="https://github.com/1jehuang/jcode/releases/download/readme-assets/jcode-performance-demo-2026-10.mp4">
-    <img src="https://github.com/1jehuang/jcode/releases/download/readme-assets/jcode-performance-demo-2026-10-30fps.webp" alt="jcode performance demonstration" width="900">
-  </a>
+| Setting | Effect |
+|---|---|
+| nothing (default) | supervised, if `jcode-supervisor/` exists beside the build |
+| `JCODE_NO_SUPERVISOR=1` | off for a jcode you start yourself. Any value works |
+| rename `jcode-supervisor` to `jcode-supervisor.off` | off for every jcode on the machine, including hub sessions. The hub strips inherited `JCODE_*` variables, so the env var does not reach them. Reversible |
+| `JCODE_SUPERVISOR_BIN=<path>` | use this supervisor binary |
 
-  <p><em>jcode performance demonstration (1x speed)</em></p>
+If the supervised server fails to start, jcode logs a warning and starts an unsupervised server. If the supervised
+server never becomes ready, the supervisor is stopped.
 
-<a href="https://github.com/1jehuang/jcode/releases/download/readme-assets/jcode-yc-launch.mp4">
-  <img src="https://github.com/1jehuang/jcode/releases/download/readme-assets/jcode-yc-launch.webp" alt="jcode YC launch video" width="800">
-</a>
-
-</div>
-
-<div align="center">
-
-## Installation
-
-</div>
+Deploys install the supervisor. To deploy without it, from the repo root:
 
 ```bash
-# macOS & Linux
-curl -fsSL https://jcode.sh/install | bash
+JCODE_SUPERVISOR_INSTALL=0 scripts/deploy-jcode.sh <jcode dir> <sha>
 ```
 
-Want to test a maintainer's latest iteration on Linux x86_64? See
-[Linux self-dev prereleases](RELEASING.md#linux-self-dev-prereleases).
-The installer above stays on stable.
+Recovery steps, with the rename and revert commands: [docs/SUPERVISOR_RECOVERY.md](docs/SUPERVISOR_RECOVERY.md).
 
-<div align="center">
+The local polianka host node can link to the supervisor. The link is opt-in, set through the host node's env file
+(`POLIANKA_JCODE_SUPERVISOR`, see `bin/polianka-host`). It carries stop requests, the work list and events over a
+token-checked socket. See [docs/host-node.md](../docs/host-node.md).
 
-## Benches
+## Protocol
 
-</div>
+The supervisor protocol has two channels, described by one schema:
 
-### RAM per additional session (headless)
+- **Channel A:** the jcode Rust server and its Elixir parent.
+- **Channel B:** the Elixir parent and the polianka host node.
 
-| Tool | First session | Each additional session | Comparison (additional) |
-|---|---|---|---|
-| **jcode** | **71.3 MB** | **~3.3 MB** | baseline |
-| **OpenCode** | 637.1 MB | ~5.9 MB | **1.8× more RAM** |
-| **pi** | 84.0 MB | ~79.6 MB | **24.1× more RAM** |
-| **Claude Code** | 272.9 MB | ~169.3 MB | **51.3× more RAM** |
-| **Codex CLI** | 398.6 MB | ~194.1 MB | **58.8× more RAM** |
+Frames are NDJSON with `v: 1`, and three kinds: `req`, `res` and `ev`. Drift tests keep the Rust crate, the Elixir
+library and the schema in step. Details: [protocol/README.md](protocol/README.md).
 
-[Reproduce](scripts/bench_headless_memory.py).
+## Build and test
 
-### Time to first input
+From this directory:
 
-Time until typed text appears on screen, across 10 interactive launches.
+```bash
+scripts/dev_cargo.sh build --profile selfdev -p jcode --bin jcode   # binary: target/selfdev/jcode
+cargo test -p jcode-supervisor-protocol
+```
 
-| Tool | Time to first input | Comparison |
-|---|---|---|
-| **jcode** | **19.1 ms** | baseline |
-| **pi** | 596.4 ms | **31.2× slower** |
-| **Codex CLI** | 905.8 ms | **47.4× slower** |
-| **OpenCode** | 1047.9 ms | **54.9× slower** |
-| **Claude Code** | 3512.8 ms | **183.9× slower** |
+Plain `cargo build` with the same arguments also works. `elixir/jcode_supervisor` and `elixir/jcode_protocol` are
+separate mix projects, each with its own `mix.exs`.
 
-Full numbers on [jcode.sh](https://jcode.sh).
+## Installed binaries
 
-<div align="center">
+| Path | What |
+|---|---|
+| `~/.local/bin/jcode` | launcher, on `PATH` (`~/.local/bin` must come before `~/.cargo/bin`) |
+| `~/.jcode/builds/current/jcode` | source build channel: self-dev builds point here |
+| `~/.jcode/builds/stable/jcode` | stable release channel |
+| `~/.jcode/builds/versions/<version>/jcode` | immutable builds. The supervisor directory sits beside them |
 
-## Screenshots
+## Changes from upstream
 
-[Browse the interactive gallery on jcode.sh](https://jcode.sh/#screenshots).
+Commits on top of the snapshot, grouped by what they add:
 
-<table>
-  <tr>
-    <td align="center"><a href="https://jcode.sh/screenshots/inline-image-rendering.webp"><img src="https://jcode.sh/screenshots/thumbs/inline-image-rendering.webp" alt="Jcode rendering screenshots inline after reading image files" width="440" /></a><br>Inline images</td>
-    <td align="center"><a href="https://jcode.sh/screenshots/resume-menu.webp"><img src="https://jcode.sh/screenshots/thumbs/resume-menu.webp" alt="Jcode resume menu with a session list and preview" width="440" /></a><br>Resume menu</td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://jcode.sh/screenshots/latex-math-rendering.webp"><img src="https://jcode.sh/screenshots/thumbs/latex-math-rendering.webp" alt="Jcode rendering LaTeX mathematics inline" width="440" /></a><br>Inline LaTeX</td>
-    <td align="center"><a href="https://jcode.sh/screenshots/cache-cold-notification.webp"><img src="https://jcode.sh/screenshots/thumbs/cache-cold-notification.webp" alt="Jcode warning that the prompt cache went cold" width="440" /></a><br>Cache cold notification</td>
-  </tr>
-</table>
+- Snapshot, hidden config, CI and skills: `ade38b93`, `ea423bbc`.
+- Shared supervisor protocol, with schema, fixtures and drift tests: `435410f7`.
+- Supervisor as process parent, with supervised reload: `9600a43b`, `d7672209`, `676655c2`.
+- Background commands, wakes, swarm workers and scheduled tasks under the supervisor: `5589d88f`, `b5d5e8fe`,
+  `73bb9df2`, `7598e7a3`.
+- Opt-in polianka host link to the supervisor: `72ff1cd1`.
+- Supervisor installed by default, with the recovery guide and its fixes: `82727ea9`, `a3daab1c`, `7af1c11b`,
+  `e896ec58`.
 
-</div>
+## Contributing and license
 
-## Swarm
-
-Spawn two or more agents in the same repo, and they will automatically be managed by the server to allow native collaboration. When agent A edits a file that agent B has read (code shifting under its feet), the server notifies agent B. Agent B can ignore it if it is not relevant, or it can check the diff to make sure that it doesn't conflict. Each agent has messaging abilities, capable of DMing just one agent, broadcasting to all other agents hosted by the server, or just agents working in that repo. This allows you to spawn multiple sessions in the same repo, and have all conflicts automatically resolved.
-
-Agents are also able to spawn their own swarms autonomously. They have a swarm tool which allows them to spawn in their own teamates to accomplish tasks in parallel. Doing so turns the main agent into a coordinator and the spawned agents into workers. Groups of agents, their messaging channels, their completion statuses, etc are all automatically managed. This can be done headlessly or headed.
-
-
-## OAuth and Providers
-
-Supports a [wide range of providers](https://jcode.sh/docs#providers), including Claude OAuth and OpenAI Codex OAuth.
-
-## Customizability / Self-Dev
-
-Jcode is inventing a new form of customizability. One that doesn't limit you to what a plugin or extension can do. Tell your jcode agent to enter self dev mode, and it will start modifying its own source code. Jcode is optimized to iterate on itself. There is significant infrastructure around self development, which allows it to edit, build, and test its own source code, then reload its own binary and continue work in your (potentially many) sessions, fully automatically.
-
-
-<!-- Add self-dev demo thumbnail/video and fuller writeup here. -->
-
-## Other
-
-- [Token optimization](docs/HARNESS.md#token-optimization)
-- [KV cache](docs/HARNESS.md#kv-cache)
-- [Hill-climbable measurements](docs/HARNESS.md#hill-climbable-measurements)
+[LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md) are upstream's. [AGENTS.md](AGENTS.md) carries the
+frozen-repo note and the rules for agents working on jcode.
