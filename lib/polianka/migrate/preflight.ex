@@ -1,0 +1,232 @@
+defmodule Polianka.Migrate.Preflight do
+  @moduledoc """
+  Preflight of the migration window: every topic at once, all or nothing, and it changes nothing. `run/1` returns
+  `%{ok?, items}`; each item is `%{scope, check, ok?, kind, detail}` where `scope` is `"all"` or a topic id and
+  `kind` is `:hard` or `:tui` (`--ignore-tuis` downgrades only the TUI items). `wait/2` repeats the run every
+  few seconds until it is clean or the deadline passes. It never stops, signals or closes anything.
+
+  Options (all with live defaults): `live` (a `Polianka.Migrate.Live` module), `store`, `topics_dir`, `data_dir`,
+  `release_dir`, `backup_dir`, `presence_dir`, `pjcode` (path), `free_fun` (bytes free), `procs_fun` (run dir to
+  child processes), `ignore_tuis`, `now_ms`.
+  """
+  alias Polianka.Flags
+  alias Polianka.Jcode.Builds
+  alias Polianka.Migrate.Live
+  alias Polianka.Topic.Owner, as: TopicOwner
+  alias Polianka.TopicLink.{Catalog, Owner}
+  alias Polianka.TopicNode.{Flock, Holders, Paths}
+
+  @presence_ttl_ms 20_000
+  @backup_max_age_ms 6 * 3_600_000
+  @clean_states [nil, "idle", "aborted", "rolled_back"]
+
+  @doc "Run all checks once."
+  def run(opts \\ []) do
+    live = Keyword.get(opts, :live, Live)
+    topics = live.topics()
+
+    items =
+      global(opts) ++
+        presence_items(opts) ++
+        Enum.flat_map(topics, &topic_items(&1, live, opts))
+
+    items = if opts[:ignore_tuis], do: Enum.map(items, &ignore_tui/1), else: items
+    %{ok?: Enum.all?(items, & &1.ok?), items: items, topics: topics}
+  end
+
+  @doc "Repeat `run/1` every `poll_ms` (default 5 s) until clean or `wait_ms` is over; returns the last result."
+  def wait(opts, wait_ms) do
+    deadline = System.monotonic_time(:millisecond) + wait_ms
+    loop(opts, deadline)
+  end
+
+  defp loop(opts, deadline) do
+    res = run(opts)
+
+    if res.ok? or System.monotonic_time(:millisecond) >= deadline do
+      res
+    else
+      receive do
+      after
+        opts[:poll_ms] || 5_000 -> loop(opts, deadline)
+      end
+    end
+  end
+
+  @doc "The failing items as readable lines."
+  def lines(%{items: items}) do
+    for %{ok?: false} = i <- items, do: "#{i.scope}: #{i.check}: #{i.detail}"
+  end
+
+  defp ignore_tui(%{kind: :tui, ok?: false} = i), do: %{i | ok?: true, detail: i.detail <> " (ignored)"}
+  defp ignore_tui(i), do: i
+
+  defp item(scope, check, ok?, detail, kind \\ :hard),
+    do: %{scope: scope, check: check, ok?: ok?, kind: kind, detail: detail}
+
+  # -- checks that concern the whole move
+
+  defp global(opts) do
+    data = opts[:data_dir] || Polianka.Config.get(:data_dir)
+    dir = opts[:topics_dir] || System.get_env("POLIANKA_TOPICS_DIR") || Path.join(data, "topics")
+
+    [
+      window_state(opts),
+      same_fs(data, dir),
+      local_disk(dir),
+      free_space(data, opts),
+      release_pinned(opts),
+      pjcode(opts),
+      backup(opts)
+    ]
+  end
+
+  defp window_state(opts) do
+    row = Catalog.window_get(opts[:store] || Polianka.EventStore)
+    state = row && row["state"]
+    item("all", "window", state in @clean_states, "window state is #{inspect(state)}: a window already ran or is open")
+  end
+
+  defp same_fs(data, dir) do
+    case {File.stat(data), File.stat(nearest(dir))} do
+      {{:ok, a}, {:ok, b}} ->
+        same = {a.major_device, a.minor_device} == {b.major_device, b.minor_device}
+        item("all", "same filesystem", same, "#{dir} must be on the same filesystem as #{data} (blobs are hardlinked)")
+
+      _ ->
+        item("all", "same filesystem", false, "cannot stat #{data} or #{dir}")
+    end
+  end
+
+  defp local_disk(dir) do
+    case Paths.check_local_disk(nearest(dir)) do
+      :ok -> item("all", "local disk", true, "")
+      {:error, {:remote_fs, type, mount}} -> item("all", "local disk", false, "#{dir} is on #{type} (#{mount})")
+    end
+  end
+
+  defp free_space(data, opts) do
+    need = trunc(file_size(Path.join(data, "core.db")) * 1.2)
+    free = (opts[:free_fun] || (&df/1)).(data)
+
+    item(
+      "all",
+      "disk space",
+      is_integer(free) and free >= need,
+      "need #{mb(need)} MB (core.db plus 20%), #{if is_integer(free), do: mb(free), else: "?"} MB free"
+    )
+  end
+
+  defp release_pinned(opts) do
+    case opts[:release_dir] || System.get_env("RELEASE_ROOT") do
+      nil -> item("all", "release pinned", false, "no release directory known (not a release run)")
+      dir -> item("all", "release pinned", Flock.held?(Path.join(dir, ".in-use")), "#{dir} has no .in-use lock held")
+    end
+  end
+
+  defp pjcode(opts) do
+    want = Owner.pjcode_version()
+    got = pjcode_version(opts[:pjcode] || System.find_executable("pjcode"))
+
+    item(
+      "all",
+      "pjcode version",
+      is_integer(got) and got >= want,
+      "pjcode --version says #{inspect(got)}, need #{want}"
+    )
+  end
+
+  defp pjcode_version(exe) when is_binary(exe) do
+    with true <- File.regular?(exe),
+         {out, 0} <- System.cmd(exe, ["--version"], env: [], stderr_to_stdout: true),
+         [_, n] <- Regex.run(~r/pjcode\s+(\d+)/, out) do
+      String.to_integer(n)
+    else
+      _ -> nil
+    end
+  end
+
+  defp pjcode_version(_), do: nil
+
+  defp backup(opts) do
+    dir = Path.join(opts[:backup_dir] || Polianka.Config.get(:backup_dir) || "", "backups")
+    now = opts[:now_ms] || System.os_time(:millisecond)
+
+    fresh =
+      for f <- Path.wildcard(Path.join(dir, "core-*.db.zst")),
+          {:ok, st} <- [File.stat(f, time: :posix)],
+          st.size > 0,
+          now - st.mtime * 1000 <= @backup_max_age_ms,
+          do: f
+
+    item("all", "core.db backup", fresh != [], "no non-empty core backup under 6 h old in #{dir}")
+  end
+
+  # -- TUIs seen through presence files (not tied to one topic: a file is per cwd and slug)
+
+  defp presence_items(opts) do
+    dir = opts[:presence_dir] || Holders.default_presence_dir()
+    now = opts[:now_ms] || System.os_time(:millisecond)
+
+    for f <- Path.wildcard(Path.join(dir, "*/*")),
+        pid = f |> Path.extname() |> String.trim_leading("."),
+        Holders.alive?(pid),
+        Holders.presence_fresh?(dir, pid, @presence_ttl_ms, now) do
+      item("all", "open TUI", false, "pid #{pid} holds #{Path.basename(Path.dirname(f))}", :tui)
+    end
+  end
+
+  # -- per topic
+
+  defp topic_items(topic, live, opts) do
+    sessions = live.sessions(topic)
+    procs = opts[:procs_fun] || (&Polianka.Jcode.Daemon.child_procs/1)
+
+    starting = for s <- sessions, s["status"] == "starting", do: s["id"]
+
+    busy =
+      for run <- live.run_dirs(topic), {pid, cmd} <- Builds.blocking_procs(run, procs) do
+        "#{pid} #{String.slice(cmd, 0, 60)}"
+      end
+
+    [
+      item(topic, "local", TopicOwner.local?(topic), "topic is not on this node"),
+      item(
+        topic,
+        "strict_no_autostart",
+        Flags.on?(topic, :strict_no_autostart),
+        "flag strict_no_autostart is off for this topic"
+      ),
+      item(topic, "sessions starting", starting == [], "starting: " <> Enum.join(starting, ", ")),
+      item(topic, "child processes", busy == [], "blocking: " <> Enum.join(busy, "; ")),
+      item(topic, "lease", not live.attached?(topic), "a TUI holds the topic lease", :tui)
+    ]
+  end
+
+  defp nearest(path) do
+    cond do
+      File.exists?(path) -> path
+      path in ["/", "."] -> path
+      true -> nearest(Path.dirname(path))
+    end
+  end
+
+  defp file_size(path) do
+    case File.stat(path) do
+      {:ok, %{size: n}} -> n
+      _ -> 0
+    end
+  end
+
+  defp df(dir) do
+    with {out, 0} <- System.cmd("df", ["-Pk", dir], env: [], stderr_to_stdout: true),
+         [_h, line | _] <- String.split(out, "\n", trim: true),
+         [_, _, _, avail | _] <- String.split(line) do
+      String.to_integer(avail) * 1024
+    else
+      _ -> nil
+    end
+  end
+
+  defp mb(n), do: div(n, 1_048_576)
+end

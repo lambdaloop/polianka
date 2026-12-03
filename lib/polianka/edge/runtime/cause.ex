@@ -10,7 +10,7 @@ defmodule Polianka.Edge.Runtime.Cause do
 
   Kinds in use: `close_topic` (a close command, `now` or queued), `queued_close` (a queued close ran),
   `manager_close_fired` (a pending manager_close restart ran, `lease` tells whether a TUI held the lease),
-  `watchdog_relaunch` (the manager watchdog), `kill`, `complete_session`, `pause`, `holder_gone`, `unknown`.
+  `watchdog_relaunch` (the manager watchdog), `migration_window` (a window closed the topic), `kill`, `complete_session`, `pause`, `holder_gone`, `unknown`.
   """
   require Logger
 
@@ -22,9 +22,10 @@ defmodule Polianka.Edge.Runtime.Cause do
     attrs |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new() |> Map.put("kind", kind)
   end
 
-  @doc "A cause of `kind` for the command `c`: its actor and via."
+  @doc "A cause of `kind` for the command `c`: its actor and via. A command may name its own kind in `\"cause\"` (`migration_window`)."
   @spec from_command(String.t(), map, map) :: t
   def from_command(kind, c, attrs \\ %{}) do
+    kind = if is_binary(c["cause"]), do: c["cause"], else: kind
     new(kind, Map.merge(%{"actor" => c["actor"], "via" => c["via"]}, attrs))
   end
 

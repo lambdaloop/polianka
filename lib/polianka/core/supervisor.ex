@@ -67,7 +67,12 @@ defmodule Polianka.Core.Supervisor do
       Polianka.Janitor,
       Polianka.Drill,
       Polianka.Growth,
-      Polianka.Compaction
+      Polianka.Compaction,
+      # rebuilds the migration window freeze and the moved marks from the catalog after a restart
+      Supervisor.child_spec({Task, fn -> Polianka.Migrate.Freeze.restore() end},
+        id: :migrate_restore,
+        restart: :temporary
+      )
     ]
   end
 

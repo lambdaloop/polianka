@@ -9,6 +9,8 @@ cp "$here/bin/polianka-leave" "$tmp/bin/"
 cat >"$tmp/bin/polianka" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$tmp/calls"
+[[ -e "$tmp/refuse" && "\$1 \$2" == "topic attach" ]] && echo "migration window in progress since 10:00 (UTC)"
+exit 0
 EOF
 chmod +x "$tmp/bin/polianka" "$tmp/bin/polianka-leave"
 export POLIANKA_PRESENCE_TICK=0.1 POLIANKA_PRESENCE_TTL=3
@@ -65,5 +67,16 @@ sleep 1.2
 sleep 1.2
 [[ $(calls) -eq 0 ]] && ok "the new presence file then keeps the topic open" || bad "the new presence file then keeps the topic open"
 rm -f "$tmp/presence/new.1"
+
+# 6. a heartbeat refused with "migration window" stops the heartbeat for good (one refused attach, no more)
+rm -f "$tmp/calls"; : >"$tmp/refuse"
+sleep 60 & lp=$!
+: >"$tmp/presence/h.6"
+setsid -f "$tmp/bin/polianka-leave" "$lp" "$(ticks_of $lp)" "$tmp/presence" "$tmp/presence/h.6" proj "$tmp" </dev/null >/dev/null 2>&1
+sleep 1.5
+n=$(grep -c '^topic attach' "$tmp/calls" 2>/dev/null); n=${n:-0}
+kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+[[ $n -ge 1 && $n -le 2 ]] && ok "a window refusal stops the heartbeat ($n attach)" || bad "a window refusal stops the heartbeat ($n attach calls)"
+rm -f "$tmp/refuse"
 
 exit $fail

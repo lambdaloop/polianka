@@ -62,4 +62,33 @@ defmodule Polianka.Topic.OwnerTest do
     refute Owner.start_allowed?(t)
     assert Owner.start_allowed?(nil)
   end
+
+  describe "the migration window record" do
+    setup %{topic: t} do
+      on_exit(fn -> Owner.thaw_all() end)
+      %{topic: t}
+    end
+
+    test "freeze_all makes every topic non-local and frozen, thaw_all undoes it", %{topic: t} do
+      assert Owner.window() == nil
+      :ok = Owner.freeze_all(3, 1_700_000_000_000)
+      assert %{epoch: 3, since_ms: 1_700_000_000_000, sealed: false} = Owner.window()
+      refute Owner.local?(t)
+      assert Owner.frozen?(t)
+      assert Owner.writable?(t)
+      assert Owner.not_local_text() =~ "migration window in progress since"
+      :ok = Owner.seal_all()
+      refute Owner.writable?(t)
+      :ok = Owner.thaw_all()
+      assert Owner.local?(t)
+      assert Owner.writable?(t)
+      assert Owner.not_local_text() == "topic is not on this node"
+    end
+
+    test "a marked topic is not writable, a sealed window with no window is a no-op", %{topic: t} do
+      assert :ok = Owner.seal_all()
+      :ok = Owner.mark(t, :moved)
+      refute Owner.writable?(t)
+    end
+  end
 end

@@ -19,6 +19,8 @@ defmodule Polianka.Topic.Warmer do
   """
   require Logger
 
+  alias Polianka.Topic.Owner
+
   @key {__MODULE__, :state}
   @defaults [concurrency: 1, settle_ms: 1_000, settle_max_ms: 120_000, gap_ms: 100, busy_ms: 1_000, yield_max_ms: 5_000]
 
@@ -129,13 +131,18 @@ defmodule Polianka.Topic.Warmer do
     tids
     |> Task.async_stream(
       fn tid ->
-        if running?.(tid) do
-          :running
-        else
-          yield(opts)
-          r = start.(tid)
-          Process.sleep(opts[:gap_ms])
-          r
+        cond do
+          running?.(tid) ->
+            :running
+
+          not Owner.local?(tid) ->
+            :skipped
+
+          true ->
+            yield(opts)
+            r = start.(tid)
+            Process.sleep(opts[:gap_ms])
+            r
         end
       end,
       max_concurrency: opts[:concurrency],
@@ -146,6 +153,7 @@ defmodule Polianka.Topic.Warmer do
     |> Enum.map(fn r -> bump() && r end)
     |> Enum.frequencies_by(fn
       {:ok, :running} -> :already_running
+      {:ok, :skipped} -> :not_local
       {:ok, {:ok, _}} -> :started
       _ -> :failed
     end)

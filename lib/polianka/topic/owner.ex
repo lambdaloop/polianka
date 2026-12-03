@@ -22,10 +22,39 @@ defmodule Polianka.Topic.Owner do
   alias Polianka.Flags
 
   @marks {__MODULE__, :marks}
+  @window {__MODULE__, :window}
 
-  @doc "True unless the topic is marked moved or frozen on this node."
+  @doc "True unless the topic is marked moved or frozen on this node, or a migration window holds every topic."
   @spec local?(String.t() | nil) :: boolean
-  def local?(topic), do: not Map.has_key?(marks(), topic)
+  def local?(topic), do: window() == nil and not Map.has_key?(marks(), topic)
+
+  @doc "The migration window record `%{epoch, since_ms, sealed}`, or nil. While it exists no topic is local and every topic is frozen."
+  @spec window() :: %{epoch: integer, since_ms: integer, sealed: boolean} | nil
+  def window, do: :persistent_term.get(@window, nil)
+
+  @doc "Start a window: every topic stops being local (starts refused, stop and close allowed). Events still land until `seal_all/0`."
+  @spec freeze_all(integer, integer) :: :ok
+  def freeze_all(epoch, since_ms), do: :persistent_term.put(@window, %{epoch: epoch, since_ms: since_ms, sealed: false})
+
+  @doc "Refuse event writes too (after the drain): late writes are fenced out until `thaw_all/0` or the flip."
+  @spec seal_all() :: :ok
+  def seal_all do
+    case window() do
+      nil -> :ok
+      w -> :persistent_term.put(@window, %{w | sealed: true})
+    end
+  end
+
+  @doc "End the window. Per-topic marks stay."
+  @spec thaw_all() :: :ok
+  def thaw_all do
+    :persistent_term.erase(@window)
+    :ok
+  end
+
+  @doc "May events be appended to `topic` on this node? No for a moved or marked topic and for every topic of a sealed window."
+  @spec writable?(String.t() | nil) :: boolean
+  def writable?(topic), do: not Map.has_key?(marks(), topic) and not match?(%{sealed: true}, window())
 
   @doc "Mark `topic` as `:moved` or `:frozen`: it is no longer local."
   @spec mark(String.t(), :moved | :frozen) :: :ok
@@ -44,14 +73,22 @@ defmodule Polianka.Topic.Owner do
 
   @doc "True while a migration window holds the topic. Ask timers pause: the owner's clock does not run for a frozen topic (W7)."
   @spec frozen?(String.t() | nil) :: boolean
-  def frozen?(topic), do: Map.get(marks(), topic) == :frozen
+  def frozen?(topic), do: window() != nil or Map.get(marks(), topic) == :frozen
 
   @doc "The marks, `%{topic => :moved | :frozen}`."
   @spec marks() :: %{String.t() => :moved | :frozen}
   def marks, do: :persistent_term.get(@marks, %{})
 
   @doc "The reason text for a refused write or start."
-  def not_local_text, do: "topic is not on this node"
+  def not_local_text do
+    case window() do
+      %{since_ms: ms} ->
+        "migration window in progress since #{Calendar.strftime(DateTime.from_unix!(ms, :millisecond), "%H:%M")} (UTC)"
+
+      nil ->
+        "topic is not on this node"
+    end
+  end
 
   @doc "Register the lease gate of `topic`: `fun.()` is true while a TUI holds the topic. Kept once per topic and kept when called again."
   @spec put_gate(String.t() | nil, (-> boolean)) :: :ok

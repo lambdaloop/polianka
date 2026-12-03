@@ -15,7 +15,7 @@ defmodule Polianka.Topic.Writer do
   require Logger
   alias Polianka.EdgeLink.Native
   alias Polianka.{EventStore, Latency, Topic}
-  alias Polianka.Topic.Store
+  alias Polianka.Topic.{Owner, Store}
 
   @vsn 2
   @drain 50
@@ -54,7 +54,8 @@ defmodule Polianka.Topic.Writer do
   `:not_owner`, `:bad_event`, `:timeout` (deadline `timeout` ms), `{:down, why}`, `:no_writer`.
   """
   def write(topic, sid, edge, evs, timeout) do
-    case whereis(topic) || start_cell(topic) do
+    case Owner.writable?(topic) && (whereis(topic) || start_cell(topic)) do
+      false -> {:error, :not_local}
       pid when is_pid(pid) -> GenServer.call(pid, {:write, sid, edge, evs, deadline(timeout)}, timeout + 500)
       _ -> {:error, :no_writer}
     end
@@ -68,7 +69,8 @@ defmodule Polianka.Topic.Writer do
   took it, retrying every second up to `@retries` times. `:not_owner` and `:bad_event` are final.
   """
   def write_nowait(topic, sid, edge, evs) do
-    case whereis(topic) || start_cell(topic) do
+    case Owner.writable?(topic) && (whereis(topic) || start_cell(topic)) do
+      false -> {:error, :not_local}
       pid when is_pid(pid) -> GenServer.cast(pid, {:write_nowait, {:write, sid, edge, evs, 0}, 1})
       _ -> {:error, :no_writer}
     end

@@ -244,6 +244,8 @@ Read values with `Polianka.Config.get/2`.
 | `jcode_supervisor` | any | `nil` | global, user | jcode-supervisor binary sessions run under when the host link is on (off when nil) |
 | `local_edge` | bool | `false` | global, user | in-node boot: the hub runs its own edge instead of waiting for a remote one |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
+| `migration_fault` | string | `""` | global | fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none) |
+| `migration_window_enabled` | bool | `false` | global | allow `polianka migrate window|rollback` to run (off: both refuse, status and --dry-run still work) |
 | `remote_edges` | bool | `false` | global, user | with local_edge on, still accept /ws/edge connections from remote edges |
 | `test_broker_ctx` | any | `nil` | test | test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |

@@ -15,19 +15,28 @@ ttl=${POLIANKA_PRESENCE_TTL:-20}
 start_of() { local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; s="${s##*) }"; set -- $s; echo "${20}"; }
 
 n=0
+hb="$file.hb"
+refused=""
 while [[ "$(start_of "$pid")" == "$ticks" ]]; do
   if ((n % 10 == 0)); then
     touch "$file" 2>/dev/null
+    # a refusal naming the migration window ends the heartbeat for good and tells the TUI's terminal why
+    if [[ -z $refused && -s $hb ]] && grep -q 'migration window' "$hb"; then
+      refused=$(cat "$hb")
+      printf 'polianka: %s\n' "$refused" >"/proc/$pid/fd/2" 2>/dev/null || true
+    fi
     # the heartbeat: renews the topic's root lease (a topic's sessions start only while its jcode is attached).
     # Detached, so a slow edge call never stalls the presence touch.
-    (cd "$cwd" 2>/dev/null && exec timeout 10 "$here/polianka" topic attach "$slug" "$pid" >/dev/null 2>&1) &
+    if [[ -z $refused ]]; then
+      (cd "$cwd" 2>/dev/null && exec timeout 10 "$here/polianka" topic attach "$slug" "$pid" >"$hb" 2>&1) &
+    fi
   fi
   n=$((n + 1))
   sleep "$tick"
 done
 # let an in-flight heartbeat land first, so the close below is the last word on the topic's lease
 wait
-rm -f "$file"
+rm -f "$file" "$hb"
 # a `polianka` opening a topic in this folder right now has not written its presence file yet (it does so after the
 # open RPC answered): wait for it, or this watcher would close the topic that opening is about to attach to
 opening="$(dirname "$dir")/opening-$(printf '%s' "$cwd" | cksum | cut -d' ' -f1)"

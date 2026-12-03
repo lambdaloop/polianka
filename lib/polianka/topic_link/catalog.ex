@@ -13,6 +13,8 @@ defmodule Polianka.TopicLink.Catalog do
 
   @kind "topic_owner"
   @bucket "hub:owners"
+  @window_kind "migration_window"
+  @states ~w(idle preflight frozen closing draining exporting flipped smoke done rolling_back rolled_back aborted)
   @live %{"owner" => "live", "window_epoch" => 0}
 
   @doc "The owner row of `topic` (the default live row when none was written)."
@@ -60,6 +62,41 @@ defmodule Polianka.TopicLink.Catalog do
     case EventStore.entity_put(store, @kind, topic, @bucket, row) do
       {:ok, _} -> :ok
       :ok -> :ok
+      e -> {:error, e}
+    end
+  end
+
+  @doc "The migration window states."
+  def window_states, do: @states
+
+  @doc "The migration window row (state, phase, epoch, since_ms, per-topic steps), or nil when there never was a window."
+  @spec window_get(term) :: map | nil
+  def window_get(store) do
+    case Reader.entity_get(store, @window_kind, "window") do
+      %{} = row -> row
+      _ -> nil
+    end
+  end
+
+  @doc "Write the window row: `state` must be one of `window_states/0`."
+  @spec window_put(term, map) :: :ok | {:error, term}
+  def window_put(store, %{"state" => s} = row) when s in @states do
+    case EventStore.entity_put(store, @window_kind, "window", @bucket, row) do
+      {:ok, _} -> :ok
+      :ok -> :ok
+      e -> {:error, e}
+    end
+  end
+
+  @doc "Write many owner rows (`%{topic => row}`) plus, optionally, the window row in ONE store transaction."
+  @spec put_many(term, %{String.t() => map}, map | nil) :: :ok | {:error, term}
+  def put_many(store, rows, window \\ nil) do
+    ents = for {t, r} <- rows, do: {@kind, t, @bucket, r}
+    ents = if window, do: ents ++ [{@window_kind, "window", @bucket, window}], else: ents
+
+    case EventStore.entity_put_many(store, ents, 120_000) do
+      :ok -> :ok
+      {:ok, _} -> :ok
       e -> {:error, e}
     end
   end

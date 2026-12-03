@@ -11,6 +11,7 @@ defmodule Polianka.TopicLink.Owner do
   Not `Polianka.Topic.Owner`: that is the node-local predicate ("may this node start or write the topic").
   """
   alias Polianka.EdgeLink.Hub, as: EdgeHub
+  alias Polianka.Topic.Owner, as: TopicOwner
   alias Polianka.TopicLink.{Catalog, Hub}
 
   @pjcode_version 2
@@ -52,7 +53,7 @@ defmodule Polianka.TopicLink.Owner do
     opts = merged(opts)
 
     case lookup(topic, opts) do
-      %{kind: :live} -> {:live, EdgeHub.core(opts[:edge])}
+      %{kind: :live} -> live_route(topic, opts)
       %{kind: :topic_node, link: :up} -> {:topic_node, Keyword.get(opts, :hub, Hub)}
       %{kind: :topic_node} = o -> {:error, down_text(topic, o)}
     end
@@ -60,6 +61,13 @@ defmodule Polianka.TopicLink.Owner do
     e -> {:error, "topic #{topic}: owner lookup failed: " <> Exception.message(e)}
   catch
     :exit, r -> {:error, "topic #{topic}: owner lookup failed: #{inspect(r, limit: 5)}"}
+  end
+
+  defp live_route(topic, opts) do
+    case TopicOwner.window() do
+      nil -> {:live, EdgeHub.core(opts[:edge])}
+      _ -> {:error, "topic #{topic}: " <> TopicOwner.not_local_text()}
+    end
   end
 
   @doc "Why a topic node cannot be reached, and where the topic lives."
