@@ -26,13 +26,15 @@ defmodule Polianka.ApprovalModeTest do
 
     # access requests and broker cards (jobs, publish, upload, data_delete) go to the topic's manager in every
     # mode: Lili approves none of them (02:23Z rule, only the session-start card reaches her)
-    for m <- ApprovalMode.modes(), c <- ~w(jobs publish upload data_delete access),
+    for m <- ApprovalMode.modes(),
+        c <- ~w(jobs publish upload data_delete access),
         do: assert(ApprovalMode.manager_decides?(m, c))
 
     # the mode still decides the other classes
     for c <- ~w(fix_diff action), do: assert(ApprovalMode.manager_decides?("manager_all", c))
 
-    for m <- ~w(manager_routine_lili_irreversible human_all), c <- ~w(fix_diff action),
+    for m <- ~w(manager_routine_lili_irreversible human_all),
+        c <- ~w(fix_diff action),
         do: refute(ApprovalMode.manager_decides?(m, c))
 
     refute ApprovalMode.manager_decides?("manager_all", nil)
