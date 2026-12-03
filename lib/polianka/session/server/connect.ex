@@ -289,7 +289,7 @@ defmodule Polianka.Session.Server.Connect do
     # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
     case Resume.reconcile_event(d, saved, how) do
       nil -> d
-      ev -> Fanout.publish(d, ev) |> tap(fn _ -> Fanout.effort_seen(d, :reconcile, nil) end)
+      ev -> Fanout.publish(d, ev)
     end
   end
 

@@ -11,8 +11,7 @@ defmodule Polianka.Edge.Runtime.Models do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Harness.H
-  alias Polianka.Persist.Raw
-  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2]
   require Logger
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
@@ -22,79 +21,20 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   @live ~w(starting live)
-  # how long a replay waits for jcode to name its model (get_runtime_info) when the stored model is unknown
-  @learn_wait_ms 15_000
-  @reported_levels ~w(off low medium high xhigh max)
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
+  # how long a read-back or a settle waits for jcode's runtime info
+  @learn_wait_ms 15_000
 
-  # the wire effort of a session: its stored level for its model (Effort.resolve), as jcode names it. Never nil.
+  # the wire effort of a session's stored level for its model, or nil when the row holds no valid level (jcode keeps its own)
   @doc false
-  def launch_effort(s, model \\ nil),
-    do: s["thinking"] |> then(&Effort.resolve(&1, model || s["model"])) |> elem(0) |> Effort.wire()
+  def launch_effort(s, model \\ nil) do
+    level = s["thinking"]
 
-  # once per runtime root (marker file): a stored low or none came from jcode's own Opus 5.5 default leaking into the
-  # session row, not from a pick, so it is replaced by the planned effort. Picks after the marker are kept.
-  @doc false
-  def migrate_legacy_effort(st) do
-    marker = Path.join(st.root, "effort_migration_v1")
-
-    if File.exists?(marker) do
-      st
-    else
-      legacy = for({_, s} <- rows(st), s["thinking"] in ["low", "none"], do: s)
-
-      st =
-        Enum.reduce(legacy, st, fn s, st ->
-          level = Effort.planned(s["model"] || "")
-
-          Logger.warning(
-            "edge runtime: #{s["id"]} stored thinking #{s["thinking"]} replaced by #{level} (legacy leak, once)"
-          )
-
-          Runtime.publish(st, s, "session.status", %{"thinking" => level})
-          Runtime.update(st, s["id"], %{"thinking" => level})
-        end)
-
-      File.mkdir_p!(st.root)
-      Raw.write!(:marker, marker, "effort_migration_v1\n")
-      st
-    end
-  end
-
-  # once per runtime root (marker effort_migration_v2): a stored off from before the fix may belong to an always-on
-  # model (jcode runs it as low), so the off sessions of the first boot after the fix get their planned effort at replay.
-  # Offs picked after the marker are kept.
-  @doc false
-  def off_once_ids(st) do
-    marker = Path.join(st.root, "effort_migration_v2")
-
-    if File.exists?(marker) do
-      MapSet.new()
-    else
-      File.mkdir_p!(st.root)
-      Raw.write!(:marker, marker, "effort_migration_v2\n")
-      for({id, %{"thinking" => "off"}} <- rows(st), into: MapSet.new(), do: id)
-    end
-  end
-
-  # the stored effort is always a real level for its model: a missing, swarm, none or off-on-always-on value is
-  # replaced by the planned one (logged, stored and published), never sent as low or left unset
-  @doc false
-  def settle_effort(st, s) do
-    case Effort.resolve(s["thinking"], s["model"]) do
-      {_, nil} ->
-        {st, s}
-
-      {level, reason} ->
-        Logger.warning(
-          "edge runtime: #{s["id"]} thinking #{inspect(s["thinking"])} on #{s["model"]} replaced by #{level} (#{reason})"
-        )
-
-        st = if row(st, s["id"]), do: Runtime.update(st, s["id"], %{"thinking" => level}), else: st
-        Runtime.publish(st, s, "session.status", %{"thinking" => level})
-        {st, Map.put(s, "thinking", level)}
+    case Effort.check(level, model || s["model"]) do
+      :ok -> Effort.wire(level)
+      _ -> nil
     end
   end
 
@@ -102,15 +42,21 @@ defmodule Polianka.Edge.Runtime.Models do
   def spawn_effort_arg(%{"spawn" => %{"effort" => e}}), do: e
   def spawn_effort_arg(_), do: nil
 
-  # a spawn's effort: the picked level when valid for its model, else the planned level (never low by default)
+  # a spawn's effort: the picked level when valid for its model; without a pick the model's config default (never low,
+  # so jcode's own seeded default never runs). Unknown model: the row stays unset until jcode reports one.
   @doc false
-  def spawn_effort(s, nil), do: {:ok, Map.put(s, "thinking", Effort.planned(s["model"]))}
+  def spawn_effort(s, nil) do
+    case s["model"] do
+      m when is_binary(m) and m != "" -> {:ok, Map.put(s, "thinking", Effort.planned(m))}
+      _ -> {:ok, s}
+    end
+  end
 
   def spawn_effort(s, pick) do
-    case Effort.resolve(pick, s["model"]) do
-      {level, nil} -> {:ok, Map.put(s, "thinking", level)}
-      {_, :off_always_on} -> {:error, "thinking not applied: off is not available on #{s["model"]}"}
-      {_, _} -> {:error, "spawn: #{inspect(pick)} is not a thinking level (#{Enum.join(Effort.levels(), ", ")})"}
+    case Effort.check(pick, s["model"]) do
+      :ok -> {:ok, Map.put(s, "thinking", pick)}
+      {:error, :off_always_on} -> {:error, "thinking not applied: off is not available on #{s["model"]}"}
+      {:error, _} -> {:error, "spawn: #{inspect(pick)} is not a thinking level (#{Enum.join(Effort.levels(), ", ")})"}
     end
   end
 
@@ -199,8 +145,8 @@ defmodule Polianka.Edge.Runtime.Models do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     model_reqs = restore_model_reqs(st, m, sid, s, deadline)
 
-    # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
-    reqs = model_reqs ++ [H.set_effort(launch_effort(s))]
+    # a spawn and a relaunch send the stored effort when it is valid; a blank one is left to jcode
+    reqs = model_reqs ++ effort_reqs(launch_effort(s))
 
     for body <- reqs do
       res = Rpc.request_when_connected(m, sid, body, deadline)
@@ -208,6 +154,9 @@ defmodule Polianka.Edge.Runtime.Models do
       note_unapplied(st, s, body, res)
     end
   end
+
+  defp effort_reqs(nil), do: []
+  defp effort_reqs(wire), do: [H.set_effort(wire)]
 
   defp restore_model_reqs(st, m, sid, s, deadline) do
     {provider, id} = model_of(%{"model" => s["model"]})
@@ -242,104 +191,10 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def effort_note(st, s, why), do: setting_note(st, s, "effort", why)
 
-  # a reattached session (its jcode daemon kept running) gets its stored effort again: origin replay, logged.
-  # The stored level is sent as it is, and a replacement is written back. A replacement needs a model: when jcode has
-  # not reported one yet, the replay is skipped and jcode keeps the level it has, so no level is guessed.
-  @doc false
-  def replay_effort(st, s, off_once?) do
-    deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
-    model = session_model(st, s, deadline)
-    s = adopt_effort(st, s, deadline)
+  # jcode reasoning effort -> polianka level (the reverse of Effort.wire: none is off)
+  defp from_wire(effort), do: Effort.from_wire(effort)
 
-    case replay_level(s["thinking"], model, off_once?) do
-      :skip ->
-        Logger.warning(
-          "edge runtime: #{s["id"]} effort not replayed: stored #{inspect(s["thinking"])} needs a model jcode has not reported, its level is kept"
-        )
-
-        log_effort(st, Map.put(s, "model", model), nil, "replay", "skipped: model not reported")
-        :ok
-
-      {level, reason} ->
-        # a replaced stored level is written back (the row shows the level that is sent) and published
-        if reason do
-          Logger.warning(
-            "edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{model} replaced by #{level} (#{reason})"
-          )
-
-          Runtime.update(st, s["id"], %{"thinking" => level})
-          Runtime.publish(st, s, "session.status", %{"thinking" => level})
-        end
-
-        body = H.set_effort(Effort.wire(level))
-        res = Rpc.request_when_connected(Runtime.mod(st), s["id"], body, deadline)
-        log_effort(st, Map.put(s, "model", model), H.setting(body), "replay", effort_outcome(res))
-
-        if match?({:error, _}, res),
-          do: effort_note(st, s, "#{H.setting(body)} not applied: #{inspect(res, limit: 5)}"),
-          else: :ok
-    end
-  end
-
-  # what a reattached session is sent. A replacement needs the model: with no known model it is :skip, so no level is
-  # guessed (before the fix, a stored off was sent as xhigh on an unknown model and as none on sonnet, on each reattach)
-  @doc false
-  def replay_level(stored, model, off_once?) do
-    model = known_model(model)
-
-    case replace_level(stored, model, off_once?) do
-      {_level, nil} = sent -> sent
-      _replaced when model == nil -> :skip
-      replaced -> replaced
-    end
-  end
-
-  defp replace_level("off", model, true) when model != nil, do: {Effort.planned(model), :off_once}
-  defp replace_level(stored, model, _off_once?), do: Effort.resolve(stored, model)
-
-  # The model a reattached session runs: the live report, else the stored one, else (stored model unknown) jcode is asked
-  # (get_runtime_info, bounded) and the answer is stored, so the row knows its model from then on. Only a model is learned:
-  # jcode's own effort is never stored. A known stored model is never overwritten by a report.
-  @doc false
-  def session_model(st, s, deadline) do
-    m = Runtime.mod(st)
-    live_model(m, s["id"]) || known_model(s["model"]) || learn_model(st, m, s, deadline)
-  end
-
-  defp learn_model(st, m, s, deadline) do
-    with %{"model" => model} = info when is_binary(model) <- runtime_info(m, s, deadline),
-         model when model != nil <- known_model(model) do
-      spec = if is_binary(info["provider"]), do: H.model_spec(H.provider_key(info["provider"]), model), else: model
-      Logger.warning("edge runtime: #{s["id"]} model was #{inspect(s["model"])}, jcode runs #{spec}: stored")
-      Runtime.update(st, s["id"], %{"model" => spec})
-      Runtime.publish(st, s, "session.status", %{"model" => spec})
-      spec
-    else
-      _ -> nil
-    end
-  end
-
-  # A row with no effort at all (nil or blank) takes the level jcode reports, once: jcode keeps the effort of its session,
-  # so the row learns it and always knows it from then on. A stored level is never overwritten by a report. Returns the
-  # row as it is now.
-  defp adopt_effort(st, s, deadline) do
-    if s["thinking"] in [nil, ""], do: adopt_reported(st, s, deadline), else: s
-  end
-
-  defp adopt_reported(st, s, deadline) do
-    with %{"reasoning_effort" => reported} when is_binary(reported) <-
-           runtime_info(Runtime.mod(st), s, deadline),
-         level when level in @reported_levels <- from_wire(reported) do
-      Logger.warning("edge runtime: #{s["id"]} had no effort, jcode runs #{level}: stored")
-      Runtime.update(st, s["id"], %{"thinking" => level})
-      Runtime.publish(st, s, "session.status", %{"thinking" => level})
-      Map.put(s, "thinking", level)
-    else
-      _ -> s
-    end
-  end
-
-  # jcode's answer to get_runtime_info (bounded wait), nil when it has none
+  # jcode's answer to get_runtime_info (bounded wait), nil when it has none; read back for a refused switch
   defp runtime_info(m, s, deadline) do
     deadline = min(deadline, System.monotonic_time(:millisecond) + @learn_wait_ms)
 
@@ -350,9 +205,6 @@ defmodule Polianka.Edge.Runtime.Models do
       _ -> nil
     end
   end
-
-  # jcode reasoning effort -> polianka level (the reverse of Effort.wire: none is off)
-  defp from_wire(effort), do: Effort.from_wire(effort)
 
   # a model name jcode or the boot row reports (nil while unknown)
   @doc false
@@ -544,7 +396,7 @@ defmodule Polianka.Edge.Runtime.Models do
         {:ok, Map.put(r, "origin", "pick")}
 
       r["type"] == "set_model" ->
-        {level, _} = Effort.resolve(s["thinking"], model)
+        level = if Effort.check(s["thinking"], model) == :ok, do: s["thinking"]
         {:ok, Map.merge(r, %{"level" => level, "origin" => "model_switch"})}
 
       true ->

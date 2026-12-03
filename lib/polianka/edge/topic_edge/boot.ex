@@ -7,7 +7,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
   node kept running (the sessions stay attached, only its root and hosts died with it).
   """
   require Logger
-  alias Polianka.Edge.Runtime.{Launch, Lease, Models, Roots, Sessions}
+  alias Polianka.Edge.Runtime.{Launch, Lease, Roots, Sessions}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
 
@@ -113,7 +113,7 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       st
     else
       {ready, half} = Enum.split_with(live(st), &is_binary(&1["cwd"]))
-      boot_reattach(st, ready, mget(st.mirror, :off_once) || MapSet.new())
+      boot_reattach(st, ready)
       Enum.each(ready, &Roots.attached(st, &1))
       boot_tmp_sweep(st)
       # a spawn that never got its cwd: run it again (idempotent on the session id)
@@ -148,9 +148,9 @@ defmodule Polianka.Edge.TopicEdge.Boot do
     end
   end
 
-  defp boot_reattach(_st, [], _once_off), do: :ok
+  defp boot_reattach(_st, []), do: :ok
 
-  defp boot_reattach(st, ready, once_off) do
+  defp boot_reattach(st, ready) do
     o = st.o
     boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
 
@@ -159,15 +159,6 @@ defmodule Polianka.Edge.TopicEdge.Boot do
       specs = Enum.map(ready, &Launch.with_prompt(Launch.session_opts(st, &1), st, &1))
       r = Polianka.Session.Boot.reattach(specs, boot)
       Logger.info("edge runtime: reattached #{length(r.started)} sessions")
-      # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
-      ready
-      |> Task.async_stream(&Models.replay_effort(st, &1, MapSet.member?(once_off, &1["id"])),
-        max_concurrency: 5,
-        timeout: 60_000,
-        on_timeout: :kill_task,
-        ordered: false
-      )
-      |> Stream.run()
     end)
   end
 end

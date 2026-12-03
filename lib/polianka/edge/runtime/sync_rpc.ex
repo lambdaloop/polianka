@@ -136,24 +136,22 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   # a model switch always sends an effort: the picked level, else the session's stored level for the new model
   @doc false
   def after_model(base, r, req, ctx) do
-    {level, origin} =
-      case level_of(r) do
-        nil -> {elem(Effort.resolve((ctx[:stored] || %{})["thinking"], base["model"]), 0), "model_switch"}
-        l -> {l, "pick"}
-      end
+    case {level_of(r), (ctx[:stored] || %{})["thinking"]} do
+      {nil, stored} ->
+        # no pick: re-send the stored level only when it is valid for the new model, else jcode keeps its own
+        if stored && Effort.check(stored, base["model"]) == :ok,
+          do: req_thinking(req, stored, base, ctx, "model_switch", base["model"]),
+          else: base
 
-    req_thinking(req, level, base, ctx, origin, base["model"])
+      {l, _} ->
+        req_thinking(req, l, base, ctx, "pick", base["model"])
+    end
   end
 
   @doc false
-  def req_thinking(req, level, base, ctx, _origin, _model \\ nil) do
-    res = thinking_result(H.apply_thinking(req, level), base)
-
-    # a pick writes nothing: the stored row follows what jcode reports it runs (Fanout.adopt_run), so a minimal
-    # pick that jcode runs as low is stored as low once jcode reports it
-    if res["accepted"] == true and res["queued"] == true and is_function(ctx[:queued], 0), do: ctx[:queued].()
-
-    res
+  def req_thinking(req, level, base, _ctx, _origin, _model \\ nil) do
+    # a pick writes nothing: the stored row follows the settings jcode reports it runs (settings events)
+    thinking_result(H.apply_thinking(req, level), base)
   end
 
   # the reason a picked level is refused for a model (off is not available where thinking is always on)

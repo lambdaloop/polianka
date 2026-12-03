@@ -1,7 +1,7 @@
 defmodule Polianka.Jcode.Effort do
   @moduledoc """
-  The reasoning effort a session plans, sends and keeps: one table for every
-  path that sends effort (spawn, switch, restart replay, swarm helpers).
+  The reasoning effort a pick is checked against before it is sent, and the config default used by sub-calls.
+  A session's level is what jcode reports (settings events); nothing here plans or replaces one.
 
   Low is never a default. It reaches the wire only from an explicit pick.
   The shipped table is the default of config key `effort_defaults`; an override that names an unknown level falls back to it.
@@ -42,7 +42,7 @@ defmodule Polianka.Jcode.Effort do
   @doc "Thinking that cannot be turned off on this model (jcode anthropic_thinking_always_on)."
   def always_on?(model), do: Regex.match?(@always_on, base(model))
 
-  @doc "The level planned for a model from the table (never low, never off on always-on models)."
+  @doc "The config default level for a model's family (sub-call runner only); never low, never off on always-on models."
   def planned(model) do
     level =
       case family(model) do
@@ -54,18 +54,16 @@ defmodule Polianka.Jcode.Effort do
   end
 
   @doc """
-  The level a stored value sends for a model: `{level, nil}` keeps it, `{planned, reason}`
-  replaces it (reason :missing, :invalid for swarm, none or unknown, :off_always_on, or
-  :off_unknown_model: off is kept only for a known table family (Opus, Sonnet, Haiku 5.5);
-  for a blank or unknown model, off may be an always-on model's, and jcode runs it as low).
+  Whether a level can be sent for a model: `:ok`, or `{:error, reason}`. Nothing is replaced: a level that cannot be
+  sent is not sent, and jcode keeps the level it runs (reason :invalid for nil, blank, swarm, none or an unknown
+  level; :off_always_on where thinking is always on; :off_unknown_model for off outside Opus, Sonnet and Haiku 5.5).
   """
-  def resolve(stored, model) do
+  def check(level, model) do
     cond do
-      stored in [nil, ""] -> {planned(model), :missing}
-      stored not in @levels -> {planned(model), :invalid}
-      stored == "off" and always_on?(model) -> {planned(model), :off_always_on}
-      stored == "off" and family(model) == nil -> {planned(model), :off_unknown_model}
-      true -> {stored, nil}
+      level not in @levels -> {:error, :invalid}
+      level == "off" and always_on?(model) -> {:error, :off_always_on}
+      level == "off" and family(model) == nil -> {:error, :off_unknown_model}
+      true -> :ok
     end
   end
 

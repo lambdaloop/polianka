@@ -2,7 +2,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   @moduledoc """
   The synchronous calls a topic edge answers (step 10): commands, session views, host callbacks, custom delivery and process nodes.
   """
-  alias Polianka.Edge.Runtime.{Cmd, Defer, EffortResend, Launch, Models, Roots, Sessions}
+  alias Polianka.Edge.Runtime.{Cmd, Defer, Launch, Models, Roots, Sessions}
   alias Polianka.Edge.TopicEdge.Host
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.Mirror
@@ -76,7 +76,6 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   end
 
   # a pick jcode parked for its next request: a relaunch resend must not undo it
-  defp do_call_2({:queued_pick, sid}, _f, st), do: {:reply, :ok, EffortResend.queued(st, sid)}
 
   defp do_call_2({:settle_switch, sid, kind, res, attrs}, _f, st), do: settle_switch(st, sid, kind, res, attrs)
 

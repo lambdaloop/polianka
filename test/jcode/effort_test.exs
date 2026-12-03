@@ -40,20 +40,16 @@ defmodule Polianka.Jcode.EffortTest do
     refute Effort.always_on?("claude/claude-sonnet-5-5")
   end
 
-  test "resolve keeps a stored level that is a real level and replaces anything else" do
-    assert Effort.resolve("high", "claude/claude-sonnet-5-5") == {"high", nil}
-    assert Effort.resolve("low", "claude/claude-sonnet-5-5") == {"low", nil}
-    assert Effort.resolve("off", "claude/claude-haiku-5-5") == {"off", nil}
-    assert Effort.resolve(nil, "claude/claude-opus-5-5") == {"medium", :missing}
-    assert Effort.resolve("", "claude/claude-haiku-5-5") == {"xhigh", :missing}
-    assert Effort.resolve("swarm", "claude/claude-sonnet-5-5") == {"high", :invalid}
-    assert Effort.resolve("none", "claude/claude-sonnet-5-5") == {"high", :invalid}
-    assert Effort.resolve("bogus", "claude/claude-haiku-5-5") == {"xhigh", :invalid}
-    assert Effort.resolve("off", "claude/claude-opus-5-5") == {"medium", :off_always_on}
-    assert Effort.resolve("off", nil) == {"xhigh", :off_unknown_model}
-    assert Effort.resolve("off", "") == {"xhigh", :off_unknown_model}
-    assert Effort.resolve("off", "unknown") == {"xhigh", :off_unknown_model}
-    assert Effort.resolve("off", "claude/claude-haiku-5-5") == {"off", nil}
+  test "check accepts a sendable level and names why a level cannot be sent, nothing is replaced" do
+    assert Effort.check("high", "claude/claude-sonnet-5-5") == :ok
+    assert Effort.check("low", "claude/claude-sonnet-5-5") == :ok
+    assert Effort.check("off", "claude/claude-haiku-5-5") == :ok
+    assert Effort.check("off", "claude/claude-opus-5-5") == {:error, :off_always_on}
+    assert Effort.check("off", nil) == {:error, :off_unknown_model}
+    assert Effort.check(nil, "claude/claude-opus-5-5") == {:error, :invalid}
+    assert Effort.check("", "claude/claude-haiku-5-5") == {:error, :invalid}
+    assert Effort.check("swarm", "claude/claude-sonnet-5-5") == {:error, :invalid}
+    assert Effort.check("bogus", "claude/claude-haiku-5-5") == {:error, :invalid}
   end
 
   test "wire maps minimal to low and off to none, other levels as they are" do

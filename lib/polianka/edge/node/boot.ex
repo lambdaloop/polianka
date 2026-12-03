@@ -9,7 +9,6 @@ defmodule Polianka.Edge.Node.Boot do
   """
   alias Polianka.Edge.Node.{Env, LegacyRows}
   alias Polianka.Edge.Router
-  alias Polianka.Edge.Runtime.{Mirror, Models}
   alias Polianka.Edge.{SessionTable, TopicEdge}
 
   @boot_roots 4
@@ -29,10 +28,9 @@ defmodule Polianka.Edge.Node.Boot do
     run(inst, pids)
   end
 
-  # node-wide, before any edge boots: the once-only effort migrations and one edge per topic with rows
+  # node-wide, before any edge boots: legacy rows and one edge per topic with rows
   defp prepare(inst) do
-    st = Env.base_st(inst) |> Models.migrate_legacy_effort()
-    Mirror.mput(st.mirror, :off_once, Models.off_once_ids(st))
+    st = Env.base_st(inst)
     LegacyRows.migrate(st)
 
     for topic <- topics(inst), {:ok, pid} <- [Router.edge(inst, {:topic, topic})], do: pid

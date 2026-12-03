@@ -297,7 +297,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   defp same_model?(a, b), do: a == b or (is_binary(a) and is_binary(b) and model_short(a) == model_short(b))
 
   # a level Lili changed is an explicit pick. A model switch with the level left as shown sends none, so the session
-  # keeps its stored level for the new model (Effort.resolve). The picker never re-sends a level it only displayed.
+  # keeps its stored level for the new model (re-sent only when valid for it). The picker never re-sends a shown level.
   defp thinking_to_send(picked, runs, send_model, sel) do
     cond do
       picked && picked != runs -> picked

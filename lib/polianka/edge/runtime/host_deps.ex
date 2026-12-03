@@ -57,12 +57,6 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
-  @doc "Tell the session's edge a relaunched daemon (`:reconcile`) or a reported level (`:report`) was seen."
-  def effort_seen(sid, kind, level) when kind in [:reconcile, :report] do
-    if pid = rt(sid), do: GenServer.cast(pid, {:host_effort, sid, kind, level})
-    :ok
-  end
-
   @doc "Adopt the model or level jcode reports into the stored row of `sid` (a relaunch replays what jcode runs)."
   def adopt(sid, attrs) when is_binary(sid) and map_size(attrs) > 0 do
     if pid = rt(sid), do: GenServer.cast(pid, {:host_adopt, sid, attrs})

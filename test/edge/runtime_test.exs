@@ -141,6 +141,10 @@ defmodule Polianka.Edge.RuntimeTest do
     on_exit(fn -> File.rm_rf(root) end)
     me = self()
     :persistent_term.put({FakeSession, :test}, me)
+    # earlier tests leave fakes behind in persistent_term: clear them so each test sets its own
+    for k <- [{CallSession, :reply}, {CallSession, :routes}, {SharedSession, :slow}, {SharedSession, :runs}],
+        do: :persistent_term.erase(k)
+
     # never read Lili's real ~/.jcode/config.toml from tests
     Application.put_env(:polianka, :user_jcode_home, "/nonexistent/pe-test-jcode-home")
 
@@ -533,15 +537,15 @@ defmodule Polianka.Edge.RuntimeTest do
     assert File.read!(cfg) == "anthropic_reasoning_effort = \"low\"\n"
   end
 
-  test "the planned effort maps minimal to low, off to none, and a missing thinking to the table" do
+  test "a valid stored level maps minimal to low and off to none; a blank or unsendable level sends nothing" do
     assert Runtime.launch_effort(%{"thinking" => "high"}) == "high"
     assert Runtime.launch_effort(%{"thinking" => "minimal"}) == "low"
     assert Runtime.launch_effort(%{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}) == "none"
-    assert Runtime.launch_effort(%{"thinking" => "off"}) == "xhigh"
-    assert Runtime.launch_effort(%{"thinking" => "off", "model" => "claude/claude-opus-5-5"}) == "medium"
-    assert Runtime.launch_effort(%{"thinking" => ""}) == "xhigh"
-    assert Runtime.launch_effort(%{"thinking" => "", "model" => "claude/claude-opus-5-5"}) == "medium"
-    assert Runtime.launch_effort(%{}) == "xhigh"
+    assert Runtime.launch_effort(%{"thinking" => "off"}) == nil
+    assert Runtime.launch_effort(%{"thinking" => "off", "model" => "claude/claude-opus-5-5"}) == nil
+    assert Runtime.launch_effort(%{"thinking" => ""}) == nil
+    assert Runtime.launch_effort(%{"thinking" => "", "model" => "claude/claude-opus-5-5"}) == nil
+    assert Runtime.launch_effort(%{}) == nil
   end
 
   test "a model switch for a session that is not running is recorded for its next start and shown at once", c do
@@ -1615,51 +1619,6 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Enum.sort([a[:id], b[:id]]) == ["s1", "s3"]
     assert is_binary(a[:cwd]) and a[:policy][:system_prompt_append] =~ "worker"
     assert map_size(Runtime.sessions(rt2)) == 3
-    # the reattached daemon gets its stored (planned) effort again: origin replay, not what it kept
-    expect = Runtime.sessions(rt2)["s1"]["thinking"]
-    assert is_binary(expect)
-    assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: ^expect}}}, 15_000
-  end
-
-  test "a stored low from the old leak is replaced once at boot; a low picked after that is kept", c do
-    {_, rt} = start(c, boot: false)
-    Runtime.handle(rt, spawn_cmd("lg1", %{"thinking" => "low"}))
-    assert_receive {:start, _}
-    stop_supervised!(rt)
-
-    {_, rt2} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    lg1 = Runtime.sessions(rt2)["lg1"]
-    assert lg1["thinking"] == Polianka.Jcode.Effort.planned(lg1["model"])
-    refute lg1["thinking"] in ["low", "none"]
-    assert File.exists?(Path.join(c.root, "effort_migration_v1"))
-
-    Runtime.handle(rt2, spawn_cmd("lg2", %{"thinking" => "low"}))
-    assert Runtime.sessions(rt2)["lg2"]["thinking"] == "low"
-    stop_supervised!(rt2)
-
-    {_, rt3} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    assert Runtime.sessions(rt3)["lg2"]["thinking"] == "low"
-  end
-
-  test "a stored off from before the fix is replaced once at the first boot; an off picked after that is kept", c do
-    {_, rt} = start(c, boot: false)
-    Runtime.handle(rt, spawn_cmd("of1", %{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}))
-    assert_receive {:start, _}
-    wait_status(rt, "of1", "live", 300)
-    flush_fake()
-    stop_supervised!(rt)
-
-    {_, rt2} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    assert_receive {:fake, {:request, "of1", %{req: "set_reasoning_effort", effort: "high"}}}, 15_000
-    assert File.exists?(Path.join(c.root, "effort_migration_v2"))
-
-    Runtime.handle(rt2, spawn_cmd("of2", %{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}))
-    wait_status(rt2, "of2", "live", 300)
-    flush_fake()
-    stop_supervised!(rt2)
-
-    {_, _rt3} = start(c, boot_opts: [every_ms: 1, batch: 1])
-    assert_receive {:fake, {:request, "of2", %{req: "set_reasoning_effort", effort: "none"}}}, 15_000
   end
 
   test "handler returns an error map when the runtime is down" do
@@ -3199,8 +3158,23 @@ defmodule Polianka.Edge.RuntimeTest do
 
     test "a project roots card: Lili's approve saves the roots to topic settings, a manager answer or reject does not",
          c do
+      # an earlier test leaves xhigh refused in the shared fake,
+      # so this spawn names its own level and does not depend on it
+      :persistent_term.put({CallSession, :reply}, fn _ -> {:ok, %{"ev" => "ok"}} end)
+
+      # the roots file is shared by every test in the run: start t1 with
+      # no approved roots, so the patch is exactly the one path
+      Polianka.ProjectRoots.record("t1", [])
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
-      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+
+      Runtime.handle(rt, %{
+        "op" => "spawn",
+        "session" => "m1",
+        "topic" => "t1",
+        "role" => "manager",
+        "thinking" => "high"
+      })
+
       assert_receive {:start, _}
       p1 = Path.join([c.root, "pe-roots", "proj", "a"])
 

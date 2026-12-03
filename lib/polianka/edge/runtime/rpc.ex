@@ -40,7 +40,6 @@ defmodule Polianka.Edge.Runtime.Rpc do
             store: fn choice, origin ->
               Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms())
             end,
-            queued: fn -> Router.call(server, {:sid, sid}, {:queued_pick, sid}, Runtime.call_ms()) end,
             clear: fn ->
               if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported}
             end

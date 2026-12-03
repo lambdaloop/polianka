@@ -9,7 +9,6 @@ defmodule Polianka.Edge.Runtime.RootsReview do
   alias Polianka.Edge.Commands
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Roots
-  alias Polianka.Jcode.Effort
   alias Polianka.Review.Reviewer
   alias Polianka.Root.Text, as: RootText
 
@@ -45,7 +44,7 @@ defmodule Polianka.Edge.Runtime.RootsReview do
         "id" => sid,
         "name" => s["name"] || sid,
         "model" => s["model"],
-        "thinking" => s["thinking"] || Effort.planned(s["model"])
+        "thinking" => s["thinking"]
       }
 
       case Reviewer.settled(info, rec, outcome, rep, RootText.iso(System.os_time(:millisecond))) do

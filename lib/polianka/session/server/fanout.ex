@@ -58,7 +58,6 @@ defmodule Polianka.Session.Server.Fanout do
 
   def fanout(d, ev) do
     {d, ev} = Turns.turn_track(d, ev)
-    effort_report(d, ev)
     adopt_run(d, ev)
     d = context_publish(d, ev)
     n = d.published
@@ -92,16 +91,6 @@ defmodule Polianka.Session.Server.Fanout do
 
   defp adopt_level(l) when is_binary(l), do: Polianka.Jcode.Effort.from_wire(l)
   defp adopt_level(_), do: nil
-
-  # the level jcode reports with a model change or an applied request: the edge compares it with the stored one after
-  # a daemon relaunch (Edge.Runtime.EffortResend)
-  defp effort_report(d, %{"ev" => ev, "level" => level}) when ev in ["model_change", "applied"] and is_binary(level),
-    do: effort_seen(d, :report, level)
-
-  defp effort_report(_d, _ev), do: :ok
-
-  @doc false
-  def effort_seen(d, kind, level), do: HostDeps.effort_seen(d.id, kind, level)
 
   # the composer's context usage while a turn runs (turn.ended only sets it when the turn ends): a
   # token_usage that moves it publishes a throttled "context" link event -> session.status

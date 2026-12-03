@@ -47,7 +47,6 @@ defmodule Polianka.Edge.Runtime.Launch do
   defp launch_attached(st, s, first?, extra) do
     # what is to follow the launch waits in the session's queue (behind its task card), released once it is live
     st = Enum.reduce(extra, st, &Parked.park(&2, s["id"], &1))
-    {st, s} = Models.settle_effort(st, s)
     me = self()
     root = st.roots[s["topic"]]
     kids = Runtime.root_children(st, s["topic"])
