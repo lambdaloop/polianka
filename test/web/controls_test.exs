@@ -215,7 +215,7 @@ defmodule PoliankaWeb.ControlsTest do
           {:ok, %{"model" => "openai/gpt-5", "level" => "low", "queued" => true, "applies" => "next_request"}}
         )
 
-      assert q.assigns.state == :queued and html(ModelPicker, q) =~ "queued: gpt-5 low"
+      assert q.assigns.state == :queued and html(ModelPicker, q) =~ "pending: applies after the running tool returns"
       {:ok, q} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "low"}}, q)
       assert q.assigns.state == :applied
       # the session row reporting the new model confirms it
@@ -611,7 +611,7 @@ defmodule PoliankaWeb.ControlsTest do
       assert h =~ "claude-sonnet-5-5 · xhigh ▾"
       assert h =~ "Now: <b>claude-sonnet-5-5"
       assert h =~ "the session runs claude-sonnet-5-5 · xhigh, not claude-haiku-4 · xhigh"
-      refute h =~ "queued:"
+      refute h =~ "pending: applies after the running tool returns"
     end
 
     test "a queued pick shows in the chip at once while the Now line keeps what jcode runs" do
@@ -620,7 +620,7 @@ defmodule PoliankaWeb.ControlsTest do
       s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
       h = html(ModelPicker, s)
       assert h =~ "gpt-5 · high ▾"
-      assert h =~ "queued: gpt-5 high"
+      assert h =~ "pending: applies after the running tool returns"
       assert h =~ "Now: <b>claude-opus-4"
     end
 
@@ -639,10 +639,10 @@ defmodule PoliankaWeb.ControlsTest do
       s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
       s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
       h = html(ModelPicker, s)
-      assert length(Regex.scan(~r/queued: gpt-5 high/, h)) == 2
+      assert length(Regex.scan(~r/pending: applies after the running tool returns/, h)) == 2
       {:ok, s} = ModelPicker.update(%{node: %{@pick_node | model: "openai/gpt-5", thinking: "high"}}, s)
       assert s.assigns.state == :applied
-      refute html(ModelPicker, s) =~ "queued:"
+      refute html(ModelPicker, s) =~ "pending: applies after the running tool returns"
     end
 
     test "a real level mismatch still fails and says what the session runs" do

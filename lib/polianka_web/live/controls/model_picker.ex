@@ -378,18 +378,16 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   # optimistic chip: from the click until the row runs the pick, the chip shows what was picked (pending at once).
-  # A busy session holds a pick for its next request: it is labelled "queued" (queued_text/1) until the row runs it
-  # (update/2). A refusal, or another switch on the row, turns the chip back to what jcode runs.
+  # A busy session holds a pick for its next request: it is labelled "pending: applies after the running tool returns"
+  # (queued_text/1) until the row runs it (update/2). A refusal, or another switch on the row, turns the chip
+  # back to what jcode runs.
   defp shown(%{state: s} = a) when s in [:pending, :queued],
     do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
 
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
 
-  # "queued: <model> <level>" while a busy session holds the pick (cleared when the row confirms it: state :applied)
-  defp queued_text(%{state: :queued} = a) do
-    model = a.sel_model && model_short(a.sel_model)
-    "queued: " <> Enum.join(Enum.reject([model, blank_to_nil(a.sel_thinking)], &is_nil/1), " ")
-  end
+  # the busy label while a busy session holds the pick (cleared when the row confirms it: state :applied)
+  defp queued_text(%{state: :queued}), do: "pending: applies after the running tool returns"
 
   defp queued_text(_), do: nil
 
