@@ -126,6 +126,7 @@
   "lib/polianka_web/components/sidebar.ex" => %{spawn: 2, rescue_silent: 2},
   "lib/polianka_web/edge_socket.ex" => %{infinity: 1},
   "lib/polianka_web/live/card_pop.ex" => %{infinity: 1},
+  "lib/polianka_web/topic_socket.ex" => %{infinity: 1},
   "lib/polianka_web/live/inbox_live.ex" => %{rescue_silent: 2},
   "lib/polianka_web/live/report_live/components.ex" => %{infinity: 2},
   "lib/polianka_web/live/report_live/git.ex" => %{infinity: 1, sleep: 1, spawn: 1},
