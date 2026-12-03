@@ -31,18 +31,10 @@ defmodule Polianka.Session.Server.Frames do
   end
 
   def frame_out({:keep_state, d2}, ev, st),
-    do:
-      (
-        d2 = ToolTrack.boundary_check(d2, ev)
-        {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st) ++ Delivery.steer_timer(d2, ev)}
-      )
+    do: {:keep_state, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(st) ++ Delivery.steer_timer(d2, ev)}
 
   def frame_out({:next_state, s2, d2}, ev, _st),
-    do:
-      (
-        d2 = ToolTrack.boundary_check(d2, ev)
-        {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2) ++ Delivery.steer_timer(d2, ev)}
-      )
+    do: {:next_state, s2, d2, Turns.continue_timer(d2, ev) ++ Turns.stall_timer(s2) ++ Delivery.steer_timer(d2, ev)}
 
   # one clause per event kind, falling back to `reply_frame/3` (replies to our own requests)
   def frame(%{"ev" => "tool_call"} = ev, st, d), do: tool_call(ev, st, d)
@@ -70,9 +62,6 @@ defmodule Polianka.Session.Server.Frames do
   defp tool_call(%{"ev" => "tool_call", "call_id" => _, "name" => name} = ev, st, %{on_hold: true} = d)
        when name not in @ask_tools, do: hold_tool(ev, st, d)
 
-  defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when :erlang.map_get(:boundary, d) != nil,
-    do: boundary_gate(d)
-
   defp tool_call(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => _, "input" => _} = ev, st, d),
     do: gate_call(ev, st, d)
 
@@ -92,10 +81,6 @@ defmodule Polianka.Session.Server.Frames do
     H.tool_result(d, cid, "", @hold_tool)
     {:keep_state, d}
   end
-
-  # Option E: a restart for new access is due at this boundary: hold the gate (no reply); the
-  # restart ends this daemon and the resumed turn re-issues the call under the new sandbox
-  defp boundary_gate(d), do: {:keep_state, d}
 
   defp gate_call(%{"call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)

@@ -4,7 +4,7 @@ defmodule Polianka.Session.Server.Calls do
   alias Polianka.Guard
   alias Polianka.Harness.H
   alias Polianka.Session.Server
-  alias Polianka.Session.Server.{Connect, Delivery, Msg, Persist, Retry, Sends, ToolSetup, ToolTrack, Turns}
+  alias Polianka.Session.Server.{Connect, Delivery, Msg, Persist, Retry, Sends, ToolSetup, Turns}
 
   # ------------------------------------------------------------ calls
 
@@ -18,7 +18,6 @@ defmodule Polianka.Session.Server.Calls do
   def call(from, :clear_queue, st, d), do: Sends.clear_queue(from, st, d)
   def call(from, {:request, body}, st, d), do: request(from, body, st, d)
   def call(from, {:jcall, body, ref}, st, d), do: jcall(from, body, ref, st, d)
-  def call(from, {:at_tool_boundary, mfa}, st, d), do: at_tool_boundary(from, mfa, st, d)
   def call(from, {:note_relaunch, why}, st, d), do: note_relaunch(from, why, st, d)
   def call(from, {:note_human, text}, _st, d), do: {:keep_state, note_human(d, text), [{:reply, from, :ok}]}
   def call(from, :info, st, d), do: info(from, st, d)
@@ -121,12 +120,6 @@ defmodule Polianka.Session.Server.Calls do
   end
 
   defp jcall(from, _body, _ref, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
-
-  defp at_tool_boundary(from, mfa, st, d) do
-    if st in [:working, :waiting_ask] and ToolTrack.tools_in_flight(d) > 0,
-      do: {:keep_state, Map.put(d, :boundary, mfa), [{:reply, from, :pending}]},
-      else: {:keep_state_and_data, [{:reply, from, :now}]}
-  end
 
   defp note_relaunch(from, why, st, d) do
     d = Map.put(d, :relaunch, why)

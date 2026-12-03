@@ -119,9 +119,9 @@ defmodule Polianka.Edge.RuntimeTest do
     end
   end
 
-  defmodule BoundarySession do
+  defmodule BusySession do
     @moduledoc false
-    # a live session mid-tool: the access restart waits for its tool-call boundary (Option E)
+    # a live session mid-tool (always :working)
     def send_message(id, text) do
       send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}})
       :ok
@@ -130,13 +130,6 @@ defmodule Polianka.Edge.RuntimeTest do
     def request(id, body), do: CallSession.request(id, body)
     def call(id, body, t), do: CallSession.call(id, body, t)
     def info(_), do: %{status: :working}
-
-    def at_tool_boundary(id, mfa),
-      do:
-        (
-          send(:persistent_term.get({FakeSession, :test}), {:boundary, id, mfa})
-          :pending
-        )
   end
 
   setup do
@@ -3415,10 +3408,9 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:send_message, "k1", "[polianka] access granted: " <> _}}, 15_000
   end
 
-  test "Option E: an allowed request restarts at the session's next tool-call boundary, not mid-tool or at turn end",
-       c do
+  test "an allowed request restarts a busy session at once, mid-tool", c do
     :persistent_term.put({CallSession, :reply}, fn _ -> {:ok, %{}} end)
-    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.BoundarySession)
+    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.BusySession)
     Runtime.handle(rt, spawn_cmd("bd1"))
     assert_receive {:start, _}
 
@@ -3435,43 +3427,11 @@ defmodule Polianka.Edge.RuntimeTest do
     }
 
     Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
-    assert_receive {:boundary, "bd1", {m, f, a}}, 15_000
-    refute_receive {:stop, "bd1"}, 150
-    apply(m, f, a)
     assert_receive {:stop, "bd1"}, 15_000
     assert_receive {:start, _}, 15_000
     assert_receive {:fake, {:send_message, "bd1", "[polianka] access granted: " <> text}}, 15_000
     assert text =~ "your session restarted with it"
-    refute Runtime.sessions(rt)["bd1"]["access_boundary"]
-  end
-
-  test "an allowed request whose tool boundary never arrives restarts after the boundary cap", c do
-    :persistent_term.put({CallSession, :reply}, fn _ -> {:ok, %{}} end)
-
-    {_, rt} =
-      start(c, restart_poll_ms: 10, boundary_wait_ms: 50, session: Polianka.Edge.RuntimeTest.BoundarySession)
-
-    Runtime.handle(rt, spawn_cmd("bd2"))
-    assert_receive {:start, _}
-
-    ask = %{
-      "id" => "a_b2",
-      "session" => "bd2",
-      "access" => %{
-        "op" => "request",
-        "session" => "bd2",
-        "session_name" => "w",
-        "proposed" => %{"network" => "on"},
-        "lines" => ["+ network: on"]
-      }
-    }
-
-    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
-    # the session reports a tool in flight and never reaches the boundary: the cap restarts it anyway
-    assert_receive {:boundary, "bd2", _}, 15_000
-    assert_receive {:stop, "bd2"}, 15_000
-    assert_receive {:start, _}, 15_000
-    assert_receive {:fake, {:send_message, "bd2", "[polianka] access granted: " <> _}}, 15_000
+    refute Runtime.sessions(rt)["bd1"]["access_now"]
   end
 
   test "a spawned child keeps its planned access and mode (they shape its sandbox)", c do
@@ -3955,7 +3915,7 @@ defmodule Polianka.Edge.RuntimeTest do
 
   # live bug (s_01M7ZQZ…): an adopted child (own home + run dir from the retired TS hand-over) whose access request
   # core auto-allowed inside the project roots (Tools.auto_access) never got the access nor a relaunch
-  test "an adopted child's project-root auto answer sets its access and relaunches its stale daemon at the next tool call",
+  test "an adopted child's project-root auto answer sets its access and relaunches its stale daemon at once",
        c do
     me = self()
     base = Path.join(c.root, "adopted")
@@ -3981,7 +3941,7 @@ defmodule Polianka.Edge.RuntimeTest do
       start(c,
         restart_poll_ms: 10,
         root_watch_ms: 0,
-        session: Polianka.Edge.RuntimeTest.BoundarySession,
+        session: Polianka.Edge.RuntimeTest.BusySession,
         stale_fun: stale,
         reap: fn run -> send(me, {:reap, run}) end,
         legacy: [
@@ -4053,24 +4013,21 @@ defmodule Polianka.Edge.RuntimeTest do
 
     refute match?(%{"error" => _}, r), inspect(r)
     assert eventually(fn -> get_in(Runtime.sessions(rt), ["ad1", "access", "write"]) == prop["write"] end)
-    # the access restart waits for the tool-call boundary; the root watch also reports the stale sandbox
-    assert_receive {:boundary, "ad1", _}, 15_000
-    s = Runtime.sessions(rt)["ad1"]
-    assert s["access_pending_restart"] == true
-    # once the pending restart is cleared (e.g. it never ran), the respec tick still catches the mismatch
-    Runtime.replace_topic_state(rt, "t1", fn st ->
-      SessionTable.update(st.stab_pid, st.stab, "ad1", &Map.put(&1, "access_pending_restart", false))
-      st
-    end)
+    # the answered request restarts the busy child at once, into its own run dir with the new write
+    assert_receive {:stop, "ad1"}, 15_000
+    assert_receive {:reap, ^crun}, 15_000
 
-    Process.delete(:respec_seen)
-    Runtime.tick(rt)
-    assert_receive {:stale_opts, "ad1", so2}, 15_000
-    assert so2[:run] == crun
-    assert Path.join(cwd, "out") in get_in(so2, [:sandbox, :access, "write"])
-    # nobody asked for this one: it waits for idle, it never relaunches at a tool boundary mid-turn
-    refute_receive {:boundary, "ad1", _}, 300
-    refute_received {:stop, "ad1"}
+    o2 =
+      Enum.find_value(1..5, fn _ ->
+        receive do
+          {:start, x} -> if x[:id] == "ad1", do: x
+        after
+          2000 -> :none
+        end
+      end)
+
+    assert o2[:run] == crun
+    assert Path.join(cwd, "out") in get_in(o2, [:sandbox, :access, "write"])
   end
 
   test "respec tick: building a child's sandbox spec never blocks the runtime, one check at a time", c do
@@ -4195,8 +4152,7 @@ defmodule Polianka.Edge.RuntimeTest do
         root_watch_ms: 0,
         stale_fun: stale,
         reap: fn run -> send(me, {:reap, run}) end,
-        restart_wait_ms: 1,
-        boundary_wait_ms: 1
+        restart_wait_ms: 1
       )
 
     ids = for i <- 1..5, do: "busy#{i}"
