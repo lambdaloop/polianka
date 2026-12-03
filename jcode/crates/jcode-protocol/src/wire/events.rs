@@ -861,6 +861,8 @@ pub enum ServerEvent {
     /// model has no effort. `source` is `model`, `effort` or `attach`.
     #[serde(rename = "settings_state")]
     SettingsState {
+        /// the provider that serves `model` (jcode's provider name), so the hub keeps a qualified spec
+        provider: Option<String>,
         model: Option<String>,
         effort: Option<String>,
         source: String,

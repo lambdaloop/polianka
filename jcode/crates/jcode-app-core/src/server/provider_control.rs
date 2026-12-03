@@ -107,6 +107,7 @@ use deferred_operations::{
 /// The model and effort the agent runs now, sent after each applied switch.
 pub(crate) fn settings_state_event(agent: &Agent, source: &str) -> ServerEvent {
     ServerEvent::SettingsState {
+        provider: Some(agent.provider_name()),
         model: Some(agent.provider_model()),
         effort: agent.provider_reasoning_effort(),
         source: source.to_string(),

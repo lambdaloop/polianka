@@ -281,10 +281,11 @@ async fn settings_state_reports_the_effort_the_provider_applied() {
     provider.set_reasoning_effort("high").ok();
     let guard = agent.lock().await;
     let state = settings_state_event(&guard, "attach");
+    let expected_provider = guard.provider_name();
     assert!(matches!(
         state,
-        ServerEvent::SettingsState { model: Some(ref model), effort: Some(ref effort), ref source }
-            if model == &provider.model() && effort == "high" && source == "attach"
+        ServerEvent::SettingsState { provider: Some(ref p), model: Some(ref model), effort: Some(ref effort), ref source }
+            if p == &expected_provider && model == &provider.model() && effort == "high" && source == "attach"
     ));
 }
 
