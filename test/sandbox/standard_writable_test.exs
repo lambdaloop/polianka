@@ -13,7 +13,8 @@ defmodule Polianka.Sandbox.StandardWritableTest do
     tmp = String.trim(tmp)
     uh = Path.join(tmp, "uhome")
 
-    for d <- ~w(.cargo .cache/huggingface .cache/uv .ssh .gnupg .config/gh .jcode run repo/.git),
+    for d <-
+          ~w(.cargo/registry .cargo/git .cargo/bin .rustup .pixi/bin .cache/huggingface/hub .cache/uv .ssh .gnupg .config/gh .jcode run repo/.git),
         do: File.mkdir_p!(Path.join(uh, d))
 
     File.mkdir_p!(Path.join(tmp, "run"))
@@ -48,19 +49,31 @@ defmodule Polianka.Sandbox.StandardWritableTest do
   defp rw_paths(spec), do: spec.rw
   defp inside?(p, d), do: p == d or String.starts_with?(p, d <> "/")
 
-  test "the default set is writable, ~ is the user home, missing dirs are skipped", %{tmp: tmp, uh: uh} do
+  test "the default set is cache subfolders only: no tool home or dir above one is writable", %{tmp: tmp, uh: uh} do
     rw = rw_paths(spec(tmp, uh))
-    assert Path.join(uh, ".cargo") in rw
-    assert Path.join(uh, ".cache") in rw
-    refute Enum.any?(rw, &inside?(&1, Path.join(uh, ".rustup"))), "a missing dir is not created or bound"
+
+    for d <- ~w(.cargo/registry .cargo/git .cache/uv .cache/huggingface/hub),
+        do: assert(Path.join(uh, d) in rw)
+
+    # a session could replace these binaries or hooks, which Lili later runs outside the sandbox
+    for d <- ~w(.cargo .cargo/bin .cargo/config.toml .rustup .pixi .pixi/bin .local/share/uv .cache .cache/huggingface),
+        do: refute(Enum.any?(rw, &inside?(Path.join(uh, d), &1)), "#{d} must not be writable")
+
+    refute Path.join(uh, ".cache/pip") in rw, "a missing dir is not created or bound"
     refute uh in rw
   end
 
-  test "credentials and tokens inside the set stay read-only overlays", %{tmp: tmp, uh: uh} do
+  test "protected files stay read-only overlays inside a writable dir, existing or not", %{tmp: tmp, uh: uh} do
+    File.rm!(Path.join(uh, ".cargo/config.toml"))
+    Polianka.Config.put_test(:sandbox_extra_rw, ["~/.cargo", "~/.cache/huggingface"])
     s = spec(tmp, uh)
-    assert Path.join(uh, ".cargo/credentials.toml") in s.ro_overlays
-    assert Path.join(uh, ".cargo/config.toml") in s.ro_overlays
-    assert Path.join(uh, ".cache/huggingface/token") in s.ro_overlays
+
+    for rel <-
+          ~w(.cargo/credentials .cargo/credentials.toml .cargo/config .cargo/config.toml .cache/huggingface/token .cache/huggingface/stored_tokens) do
+      assert Path.join(uh, rel) in s.ro_overlays, "#{rel} must be a read-only overlay"
+    end
+
+    assert File.exists?(Path.join(uh, ".cargo/config.toml")), "an absent protected file is created so its overlay binds"
   end
 
   test "secrets and state outside the set are never writable", %{tmp: tmp, uh: uh} do

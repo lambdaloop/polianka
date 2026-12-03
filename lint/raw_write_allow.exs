@@ -36,6 +36,7 @@
   "lib/polianka/root/audit_scan.ex" => [:export],
   "lib/polianka/root/dev_repo.ex" => [:workfile],
   "lib/polianka/root/edge_cmds.ex" => [:workfile],
+  "lib/polianka/sandbox/standard.ex" => [:env],
   "lib/polianka/session/server.ex" => [:secret],
   "lib/polianka/session/server/tool_setup.ex" => [:secret],
   "lib/polianka/slow_log.ex" => [:log],

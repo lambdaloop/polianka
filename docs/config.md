@@ -154,7 +154,7 @@ Read values with `Polianka.Config.get/2`.
 | `prompts_dir` | path | `nil` | global, user | directory of the role prompt files (built-in text when missing) |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
 | `sandbox_config_dir` | path | `nil` | global, user | config directory masked inside the sandbox (holds tokens) |
-| `sandbox_extra_rw` | list | `["~/.cargo", "~/.rustup", "~/.cache", "~/.local/share/uv", "~/.pixi"]` | global, user | the standard writable set of every sandboxed session (toolchain and download caches): absolute paths or ~/..., missing dirs skipped, credential files inside stay read-only; a set value replaces the default, [] turns it off |
+| `sandbox_extra_rw` | list | `["~/.cargo/registry", "~/.cargo/git", "~/.cache/uv", "~/.cache/pip", "~/.cache/huggingface/hub", "~/.cache/rattler"]` | global, user | the standard writable set of every sandboxed session (toolchain and download caches): absolute paths or ~/..., missing dirs skipped, credential files inside stay read-only; a set value replaces the default, [] turns it off |
 | `segments_dir` | path | `(computed)` | global, user | directory of the sealed event segments kept for backup (default <backup_dir>/segments) |
 | `upload_dir` | path | `nil` | global, user | partial-upload directory (beside the blobs dir when nil) |
 | `worktree_root` | path | `nil` | global, user | directory new worktrees are created under |

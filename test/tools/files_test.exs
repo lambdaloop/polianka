@@ -158,8 +158,11 @@ defmodule Polianka.Tools.FilesTest do
     System.cmd("git", ["init", "-q"], cd: dir)
     File.write!(Path.join(dir, "fix.patch"), File.read!(Path.join(@fixtures, "small.patch")))
 
-    assert {:ok, %{"details" => %{"fix" => "F1", "ask" => ask}}} =
+    assert {:ok, %{"text" => fix_text, "details" => %{"fix" => "F1", "ask" => ask}}} =
              Files.call(ctx, "hub_fix", %{"root_cause" => "off by one", "diff_path" => "fix.patch"})
+
+    assert fix_text =~ "after the manager approves"
+    refute fix_text =~ "Lili"
 
     assert Enum.any?(evs(), fn {t, _} -> t == "ask.created" end)
     assert {:ok, %{"details" => %{"cancel_ask" => ^ask}}} = Files.call(ctx, "hub_fix", %{"op" => "withdraw"})

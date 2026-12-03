@@ -4,6 +4,7 @@ defmodule Polianka.Edge.Runtime.AccessWake do
   stay silent. `not_applied/4` (the host reported a failure) and `sweep/2` (an intent still waiting to be handed over after
   `access_apply_wake_s`) send one message that wakes the session and one that wakes its manager, naming what is missing and
   the remedy (`hub_access_request` with `repair: true`). `sweep/2` marks the intent (`woken_at`) so it speaks once.
+  `launch_refused/3` wakes only the manager: a launch refused for a bind gap never started its session.
   """
   alias Polianka.Edge.Runtime.{AccessIntents, HostDeps}
 
@@ -31,6 +32,22 @@ defmodule Polianka.Edge.Runtime.AccessWake do
     manager = o[:manager] || (&HostDeps.manager_line/2)
     note.(sid, session_text(ask_id, missing))
     manager.(sid, manager_text(sid, ask_id, missing))
+    :ok
+  end
+
+  @doc "The text for the manager about a launch refused for a bind gap: the session did not start."
+  def launch_text(sid, reason) do
+    "[polianka] launch of #{sid} was refused, so the session did not start: #{reason}. The access record grants " <>
+      "more than the sandbox binds. Fix the binds or the grant, then relaunch; you decide."
+  end
+
+  @doc """
+  Wake the manager about a launch refused for a bind gap. `o` may carry `:manager` (`fn sid, text -> :ok`) for tests;
+  it defaults to `HostDeps.manager_line/2`.
+  """
+  def launch_refused(sid, reason, o \\ %{}) do
+    manager = o[:manager] || (&HostDeps.manager_line/2)
+    manager.(sid, launch_text(sid, reason))
     :ok
   end
 

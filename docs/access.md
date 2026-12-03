@@ -28,11 +28,18 @@ no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
 ## The standard writable set
 
 One config key, `sandbox_extra_rw` (`docs/config.md`, code `Polianka.Sandbox.Standard`), lists what every sandboxed
-session may write beyond its own grants: `~/.cargo`, `~/.rustup`, `~/.cache` (uv, pip, Hugging Face, rattler),
-`~/.local/share/uv`, `~/.pixi`. `~` is the session's user home, a dir that does not exist is skipped (nothing is
-created in the home), a set value replaces the list and `[]` turns it off. Inside the set, credential and tool config
-files stay read-only overlays: `~/.cargo/credentials*`, `~/.cargo/config*`, the Hugging Face `token` and
-`stored_tokens` (readable, not writable).
+session may write beyond its own grants: only the download cache subfolders `~/.cargo/registry`, `~/.cargo/git`,
+`~/.cache/uv`, `~/.cache/pip`, `~/.cache/huggingface/hub` and `~/.cache/rattler` (the pixi package cache). Tool homes
+stay read-only: `~/.cargo` itself (so `~/.cargo/bin` and `~/.cargo/config*`), `~/.rustup`, `~/.pixi`,
+`~/.local/share/uv` and the rest of `~/.cache`, because Lili runs those binaries and hooks outside the sandbox. `~` is
+the session's user home, a dir that does not exist is skipped, a set value replaces the list and `[]` turns it off.
+Credential and tool config files (`~/.cargo/credentials*`, `~/.cargo/config*`, the Hugging Face `token` and
+`stored_tokens`) are read-only overlays whether or not they exist, so a set value that covers their dir cannot create
+them (an absent one gets an empty placeholder first).
+
+Known gap: the cache subfolders are shared by all sessions and read-only sessions can write them too. uv and pixi
+hardlink from them into venvs and envs Lili runs, and an extracted crate under `registry/src` is not re-verified, so a
+session could alter code that runs unsandboxed. Per-session cache homes are the stronger fix (follow-up).
 
 Never writable: `~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, the hub data dir, `~/.jcode`
 (the session writes its own jcode home, a private dir under its run dir, where its `mcp.json` is seeded), and the

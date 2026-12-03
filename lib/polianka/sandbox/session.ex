@@ -72,6 +72,9 @@ defmodule Polianka.Sandbox.Session do
         base
 
       paths ->
+        # missing protected files are created empty here (as own_dirs/1 creates its dirs) so the overlay binds
+        _ = Standard.placeholders(user_home)
+
         base
         |> Map.put(:extra_rw, paths)
         |> Map.put(:extra_ro, Standard.protected(user_home))

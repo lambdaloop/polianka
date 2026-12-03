@@ -33,6 +33,25 @@ defmodule Polianka.Edge.LaunchCheckTest do
     assert why =~ "does not bind writable" and why =~ repo
   end
 
+  test "a bind gap refuses the launch and wakes the manager; a bound launch wakes no one", %{dir: dir} do
+    repo = Path.join(dir, "repo")
+    inp = %{access: %{"write" => [repo <> "/**"], "data_write" => []}, cwd: repo}
+    bound = fn inp -> %{rw: [repo], effective: %{tmp: nil}, inputs: inp} end
+    unbound = fn inp -> %{rw: [], effective: %{tmp: nil}, inputs: inp} end
+    me = self()
+    o = %{manager: fn sid, text -> send(me, {:manager, sid, text}) end}
+
+    assert {:error, "launch refused: " <> why} =
+             LaunchCheck.run(%{"id" => "s1"}, [sandbox: inp], Map.put(o, :build, unbound))
+
+    assert why =~ "does not bind writable"
+    assert_received {:manager, "s1", text}
+    assert text =~ "the session did not start" and text =~ "does not bind writable"
+
+    assert LaunchCheck.run(%{"id" => "s2"}, [sandbox: inp], Map.put(o, :build, bound)) == :ok
+    refute_received {:manager, "s2", _}
+  end
+
   test "no sandbox input has nothing to bind" do
     assert LaunchCheck.binds(nil) == :ok
     assert LaunchCheck.run(%{"id" => "s1"}, cwd: "/x") == :ok

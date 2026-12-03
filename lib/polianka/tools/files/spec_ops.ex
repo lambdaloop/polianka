@@ -148,7 +148,7 @@ defmodule Polianka.Tools.Files.SpecOps do
     {:ok,
      %{
        "text" =>
-         "Ask #{r.existing_ask} for this exact spec text is still open; no second ask was created. #{if p, do: "End your turn now; her answer arrives as a message.", else: "She is away; do only unblocked work."}",
+         "Ask #{r.existing_ask} for this exact spec text is still open; no second ask was created. #{if p, do: "End your turn now; the manager's decision arrives as a message.", else: "Do only unblocked work until the decision arrives."}",
        "details" => %{"ask" => r.existing_ask, "sha" => r.sha, "noop" => "pending", "terminate" => p}
      }}
   end
@@ -176,7 +176,7 @@ defmodule Polianka.Tools.Files.SpecOps do
     {:ok,
      %{
        "text" =>
-         "Spec submitted for Lili's approval (ask #{ask_id}; #{length(r.gate_files)} files). #{if p, do: "End your turn now; her answer arrives as a message.", else: "She is away; do only unblocked work."} Tracked code stays read-only until it's approved.",
+         "Spec submitted for the manager's approval (ask #{ask_id}; #{length(r.gate_files)} files). #{if p, do: "End your turn now; the decision arrives as a message.", else: "Do only unblocked work until the decision arrives."} Tracked code stays read-only until it's approved.",
        "details" => %{"ask" => ask_id, "sha" => r.sha, "gate_files" => r.gate_files, "terminate" => p}
      }}
   end

@@ -51,6 +51,21 @@ defmodule Polianka.Tools.SpecManagerTest do
     Map.put_new(ask, "gate", %{"spec_path" => rel})
   end
 
+  test "a submitted spec waits for the manager's decision, never for Lili, also when re-submitted", %{
+    ctx: ctx,
+    dir: dir
+  } do
+    rel = "dev/specs/gadget.md"
+    good_spec(dir, rel)
+    assert {:ok, %{"text" => text}} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    assert text =~ "for the manager's approval"
+    refute text =~ "Lili"
+
+    assert {:ok, %{"text" => again}} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    assert again =~ "still open"
+    refute again =~ "Lili"
+  end
+
   @manager %{"actor" => "manager", "via" => "delegation", "specs_to_manager" => true}
 
   test "the manager approves a submitted spec when the setting is on, and the record names the manager",

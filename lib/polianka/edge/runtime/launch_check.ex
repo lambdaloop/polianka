@@ -7,17 +7,27 @@ defmodule Polianka.Edge.Runtime.LaunchCheck do
       the built sandbox (`Polianka.Sandbox.SelfTest.bind_gaps/2`), so a recorded grant is never silently read-only
 
   A violation refuses the launch with an error that names it (the launch is reported failed, not run with less access
-  than recorded) and writes an `access.failed` audit row. A launch that passes writes an `access.bound` row that the
-  access timeline shows. `launch_bind_check: false` skips the bind check only.
+  than recorded) and writes an `access.failed` audit row. A bind gap also wakes the topic manager
+  (`AccessWake.launch_refused/3`), since the session never started. A launch that passes writes an `access.bound` row
+  that the access timeline shows. `launch_bind_check: false` skips the bind check only.
   """
   alias Polianka.Access.Audit
+  alias Polianka.Edge.Runtime.AccessWake
   alias Polianka.Sandbox.SelfTest
 
-  @doc "`:ok`, or `{:error, reason}` for the launch of session row `s` with the daemon options `opts`."
-  def run(s, opts) do
-    with :ok <- refuse(s, binds(opts[:sandbox])) do
-      bound(s["id"], opts[:sandbox])
-      :ok
+  @doc """
+  `:ok`, or `{:error, reason}` for the launch of session row `s` with the daemon options `opts`. `o` holds test hooks:
+  `:build` (the sandbox builder) and `:manager` (see `AccessWake.launch_refused/3`).
+  """
+  def run(s, opts, o \\ %{}) do
+    case binds(opts[:sandbox], o[:build] || (&Polianka.Sandbox.build/1)) do
+      :ok ->
+        bound(s["id"], opts[:sandbox])
+        :ok
+
+      {:error, reason} = gap ->
+        AccessWake.launch_refused(s["id"], reason, o)
+        refuse(s, gap)
     end
   end
 

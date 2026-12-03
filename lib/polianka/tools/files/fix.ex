@@ -68,7 +68,7 @@ defmodule Polianka.Tools.Files.Fix do
       {:ok,
        %{
          "text" =>
-           "Fix #{rec["id"]} submitted (ask #{ask_id}). The root commits exactly this diff after Lili approves. #{if p, do: "End your turn now.", else: "She is away; do only unblocked work."}",
+           "Fix #{rec["id"]} submitted (ask #{ask_id}). The root commits exactly this diff after the manager approves. #{if p, do: "End your turn now.", else: "Do only unblocked work until the decision arrives."}",
          "details" => %{"fix" => rec["id"], "ask" => ask_id, "terminate" => p}
        }}
     end
