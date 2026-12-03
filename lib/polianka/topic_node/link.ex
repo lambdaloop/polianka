@@ -1,0 +1,388 @@
+defmodule Polianka.TopicNode.Link do
+  @moduledoc """
+  The topic node's link to the hub (`Polianka.TopicLink.Proto` over a `Link.Transport`).
+
+  The node owns the topic's events and the hub keeps a replica. The Link keeps it fed:
+
+    * on connect it says `hello` (proto, mode, topic, home, epochs, `schema_version`, `head_seq`, `acked_seq`,
+      release) and waits for `welcome`; `nack` `proto` stops it for good ("update: rerun pjcode"),
+      `nack` `not_home` / `stale_owner` parks it until `unpark/1`
+    * after `welcome` it replays the queued frames of `TopicNode.Outbox` (`topic_register` first), then streams the
+      events past `hub_acked_seq` in pages (`@page`), at most `@window` pages unacknowledged; `ack` `upto_seq`
+      moves `hub_acked_seq` (a `meta` row of `topic.db`, so a restart resumes where the hub is). A hub that was
+      restored from a backup acks lower and the node sends the gap again.
+    * `cmds` from the hub run on the node: each is recorded as `command.created`, applied with `apply_fun`
+      in a task, recorded as `command.result` and answered with `cmd_result`. A command id seen twice is answered
+      from the outbox memo and never applied twice; an expired command is answered `expired` unapplied.
+    * `status` goes out when it changed, at most once a second.
+    * a lost connection is retried with a backoff of 1 s doubling to 30 s.
+
+  In smoke mode (the migration window's check) it says `hello` and nothing else: it queues nothing, writes
+  nothing and applies no command (failure-audit W2/W3). The Link owns no ask timers: asks time out on the node's
+  clock in the root's sweep whether or not the hub is reachable (W7).
+
+  Options: `topic` and `home` (required), `store` (default `Topic.Store.name(topic)`), `transport` (default
+  `Transport.Ws`) with `transport_opts`, `mode` (`:normal` | `:smoke`), `release`, `window_epoch`,
+  `position_fun/0` (head and acked seq, for a smoke node without a store), `status_fun/0`, `apply_fun/1`,
+  `append_fun/1` (default `Topic.append/2`), `page`, `pump_ms`, `backoff` (`{min_ms, max_ms}`), `cmd_ms`, `name`.
+  """
+  use GenServer
+  require Logger
+
+  alias Polianka.EventStore
+  alias Polianka.EventStore.Reader
+  alias Polianka.Topic
+  alias Polianka.TopicLink.Proto
+  alias Polianka.TopicNode.Link.Transport.Ws
+  alias Polianka.TopicNode.Outbox
+
+  @page 250
+  @window 4
+  @pump_ms 500
+  @status_ms 1_000
+  @cmd_ms 60_000
+  @backoff {1_000, 30_000}
+  @call_ms 5_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  @doc "Connection phase and positions (`:down | :hello | :synced | :parked | :stopped`)."
+  def state(server \\ __MODULE__), do: GenServer.call(server, :state, @call_ms)
+
+  @doc "Leave `:parked` and connect again."
+  def unpark(server \\ __MODULE__), do: GenServer.cast(server, :unpark)
+
+  @impl true
+  def init(opts) do
+    topic = Keyword.fetch!(opts, :topic)
+
+    st = %{
+      o: opts,
+      topic: topic,
+      store: opts[:store] || Topic.Store.name(topic),
+      mode: opts[:mode] || :normal,
+      transport: opts[:transport] || Ws,
+      conn: nil,
+      phase: :down,
+      backoff: elem(opts[:backoff] || @backoff, 0),
+      acked: nil,
+      sent: 0,
+      pump_ref: nil,
+      status: nil,
+      status_at: nil,
+      cmds: MapSet.new(),
+      epoch: System.os_time(:second)
+    }
+
+    {:ok, st, {:continue, :boot}}
+  end
+
+  @impl true
+  def handle_continue(:boot, st) do
+    if st.mode == :normal, do: Outbox.push(st.store, Proto.topic_register(st.topic, st.o[:home]))
+    send(self(), :connect)
+    {:noreply, st}
+  end
+
+  @impl true
+  def handle_call(:state, _from, st),
+    do: {:reply, %{phase: st.phase, acked: st.acked, sent: st.sent, conn: st.conn}, st}
+
+  @impl true
+  def handle_cast(:unpark, %{phase: :parked} = st), do: {:noreply, connect(%{st | phase: :down})}
+  def handle_cast(:unpark, st), do: {:noreply, st}
+
+  @impl true
+  def handle_info(:connect, %{phase: :down, conn: nil} = st), do: {:noreply, connect(st)}
+  def handle_info(:pump, st), do: {:noreply, st |> pump() |> schedule_pump()}
+
+  def handle_info({:link_frame, conn, text}, %{conn: conn} = st) do
+    case Proto.decode(text) do
+      {:ok, frame} ->
+        {:noreply, frame(frame, st)}
+
+      {:error, reason} ->
+        Logger.warning("topic link #{st.topic}: dropped a bad frame: #{inspect(reason)}")
+        {:noreply, st}
+    end
+  end
+
+  def handle_info({:link_closed, conn, reason}, %{conn: conn} = st) do
+    Logger.info("topic link #{st.topic}: connection closed: #{inspect(reason)}")
+    {:noreply, disconnect(st)}
+  end
+
+  def handle_info({:cmd_done, id, status, result}, st), do: {:noreply, finish_cmd(st, id, status, result)}
+  def handle_info({:cmd_timeout, id}, st), do: {:noreply, finish_cmd(st, id, "failed", "timed out")}
+  def handle_info(_, st), do: {:noreply, st}
+
+  # ---- connection ----
+
+  defp connect(st) do
+    case st.transport.connect(st.o[:transport_opts] || [], self()) do
+      {:ok, conn} ->
+        st = %{st | conn: conn, phase: :hello}
+        send_frame(st, Proto.hello(hello_args(st)))
+        st
+
+      {:error, reason} ->
+        Logger.debug("topic link #{st.topic}: connect failed: #{inspect(reason)}")
+        retry(st)
+    end
+  end
+
+  defp disconnect(%{conn: nil} = st), do: st
+
+  defp disconnect(st) do
+    st.transport.close(st.conn)
+    retry(%{st | conn: nil, phase: :down})
+  end
+
+  defp retry(st) do
+    {_, max} = st.o[:backoff] || @backoff
+    Process.send_after(self(), :connect, st.backoff)
+    %{st | backoff: min(st.backoff * 2, max)}
+  end
+
+  defp stop_link(st, phase) do
+    if st.conn, do: st.transport.close(st.conn)
+    %{st | conn: nil, phase: phase}
+  end
+
+  defp send_frame(%{conn: nil}, _), do: {:error, :down}
+  defp send_frame(st, frame), do: st.transport.send_frame(st.conn, Proto.encode(frame))
+
+  defp hello_args(st) do
+    pos = position(st)
+
+    %{
+      mode: st.mode,
+      topic: st.topic,
+      home: st.o[:home],
+      node_epoch: st.epoch,
+      window_epoch: st.o[:window_epoch] || 0,
+      schema_version: Topic.Store.schema_version(),
+      head_seq: pos.head_seq,
+      acked_seq: pos.acked_seq,
+      release: st.o[:release]
+    }
+  end
+
+  defp position(st) do
+    case st.o[:position_fun] do
+      f when is_function(f, 0) -> f.()
+      _ -> %{head_seq: head_seq(st), acked_seq: acked_seq(st)}
+    end
+  end
+
+  defp head_seq(st) do
+    case Reader.last_seq(st.store, st.topic) do
+      n when is_integer(n) -> n
+      _ -> 0
+    end
+  end
+
+  defp acked_seq(st) do
+    case EventStore.meta_get(st.store, "hub_acked_seq") do
+      {:ok, v} when is_binary(v) -> String.to_integer(v)
+      {:ok, v} when is_integer(v) -> v
+      _ -> 0
+    end
+  end
+
+  # ---- frames from the hub ----
+
+  defp frame(%{"t" => "welcome"} = f, st) do
+    if Proto.supported?(f["proto"]) do
+      welcomed(st, f)
+    else
+      Logger.warning("topic link #{st.topic}: hub speaks proto #{inspect(f["proto"])}: update: rerun pjcode")
+      stop_link(st, :stopped)
+    end
+  end
+
+  defp frame(%{"t" => "nack", "reason" => "proto"} = f, st) do
+    Logger.warning("topic link #{st.topic}: #{f["text"] || "update: rerun pjcode"}")
+    stop_link(st, :stopped)
+  end
+
+  defp frame(%{"t" => "nack", "reason" => reason} = f, st) do
+    Logger.warning("topic link #{st.topic}: parked, hub nack #{reason}: #{f["text"]}")
+    stop_link(st, :parked)
+  end
+
+  defp frame(%{"t" => "ack"} = f, st), do: acked(st, f)
+  defp frame(%{"t" => "cmds", "cmds" => cmds}, %{mode: :normal} = st), do: Enum.reduce(cmds, st, &command/2)
+  defp frame(_ignored, st), do: st
+
+  defp welcomed(%{mode: :smoke} = st, _f), do: %{st | phase: :synced, backoff: elem(st.o[:backoff] || @backoff, 0)}
+
+  defp welcomed(st, f) do
+    # the hub's own count wins: a hub restored from a backup asks for the gap again
+    acked = if is_integer(f["acked_seq"]), do: f["acked_seq"], else: acked_seq(st)
+    if acked != acked_seq(st), do: EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(acked))
+    st = %{st | phase: :synced, acked: acked, sent: acked, backoff: elem(st.o[:backoff] || @backoff, 0)}
+    for frame <- Outbox.pending(st.store), do: send_frame(st, frame)
+    st |> pump() |> schedule_pump()
+  end
+
+  defp acked(st, f) do
+    Outbox.ack(st.store, List.wrap(f["ids"]))
+    upto = f["upto_seq"]
+
+    if is_integer(upto) and upto > (st.acked || 0) do
+      EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(upto))
+      pump(%{st | acked: upto, sent: max(st.sent, upto)})
+    else
+      st
+    end
+  end
+
+  # ---- events and status to the hub ----
+
+  defp pump(%{phase: :synced, mode: :normal} = st), do: st |> stream_events() |> send_status()
+  defp pump(st), do: st
+
+  # one timer at a time, whatever called pump/1
+  defp schedule_pump(%{phase: :synced, mode: :normal} = st) do
+    if st.pump_ref, do: Process.cancel_timer(st.pump_ref)
+    %{st | pump_ref: Process.send_after(self(), :pump, st.o[:pump_ms] || @pump_ms)}
+  end
+
+  defp schedule_pump(st), do: st
+
+  defp stream_events(st) do
+    page = st.o[:page] || @page
+
+    if st.sent - st.acked >= @window * page do
+      st
+    else
+      case EventStore.read(st.store, st.topic, st.sent, page) do
+        {:ok, [first | _] = evs} ->
+          send_frame(st, Proto.events(st.topic, first["seq"], evs))
+          stream_events(%{st | sent: List.last(evs)["seq"]})
+
+        _ ->
+          st
+      end
+    end
+  end
+
+  defp send_status(st) do
+    now = System.monotonic_time(:millisecond)
+    s = (st.o[:status_fun] && st.o[:status_fun].()) || nil
+
+    if is_map(s) and s != st.status and (st.status_at == nil or now - st.status_at >= @status_ms) do
+      send_frame(st, Proto.status(st.topic, s))
+      %{st | status: s, status_at: now}
+    else
+      st
+    end
+  end
+
+  # ---- commands from the hub ----
+
+  defp command(%{"id" => id} = c, st) do
+    cond do
+      f = Outbox.done(st.store, id) ->
+        send_frame(st, f)
+        st
+
+      MapSet.member?(st.cmds, id) ->
+        st
+
+      expired?(c) ->
+        record(st, c)
+        finish_cmd(%{st | cmds: MapSet.put(st.cmds, id)}, id, "expired", "expired before it reached the node")
+
+      true ->
+        record(st, c)
+        run_cmd(st, c)
+    end
+  end
+
+  defp command(_, st), do: st
+
+  defp expired?(%{"expires_at" => at}) when is_integer(at), do: at < System.os_time(:millisecond)
+  defp expired?(_), do: false
+
+  defp run_cmd(st, %{"id" => id} = c) do
+    me = self()
+    apply_fun = st.o[:apply_fun] || fn _ -> {:error, "this node applies no commands"} end
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      {status, result} = run(apply_fun, c["cmd"])
+      send(me, {:cmd_done, id, status, result})
+    end)
+
+    Process.send_after(self(), {:cmd_timeout, id}, st.o[:cmd_ms] || @cmd_ms)
+    %{st | cmds: MapSet.put(st.cmds, id)}
+  end
+
+  defp run(fun, cmd) do
+    case fun.(cmd) do
+      {:error, why} -> {"failed", json_safe(why)}
+      {:ok, r} -> {"delivered", json_safe(r)}
+      r -> {"delivered", json_safe(r)}
+    end
+  rescue
+    e -> {"failed", Exception.message(e)}
+  catch
+    kind, reason -> {"failed", "#{kind}: #{inspect(reason)}"}
+  end
+
+  defp finish_cmd(st, id, status, result) do
+    if MapSet.member?(st.cmds, id) do
+      append(st, [
+        %{
+          "id" => "cmdres-" <> id,
+          "type" => "command.result",
+          "node" => st.o[:home],
+          "payload" => %{"cmd_id" => id, "status" => status, "result" => result}
+        }
+      ])
+
+      frame = Proto.cmd_result(id, status, result)
+      Outbox.push(st.store, frame)
+      Outbox.mark_done(st.store, id, frame)
+      if st.phase == :synced, do: send_frame(st, frame)
+      %{st | cmds: MapSet.delete(st.cmds, id)}
+    else
+      st
+    end
+  end
+
+  defp record(st, %{"id" => id} = c) do
+    rec = %{
+      "edge" => st.o[:home],
+      "id" => id,
+      "cmd" => c["cmd"],
+      "created_ms" => c["created_ms"] || System.os_time(:millisecond),
+      "expires_at" => c["expires_at"],
+      "status" => "pending"
+    }
+
+    append(st, [%{"id" => "cmd-" <> id, "type" => "command.created", "node" => st.o[:home], "payload" => rec}])
+  end
+
+  defp append(st, events) do
+    fun = st.o[:append_fun] || (&Topic.append(st.topic, &1))
+
+    case fun.(events) do
+      {:ok, _} ->
+        :ok
+
+      other ->
+        Logger.warning("topic link #{st.topic}: could not record #{length(events)} command event(s): #{inspect(other)}")
+    end
+  end
+
+  defp json_safe(v) do
+    JSON.encode!(v)
+    v
+  rescue
+    e ->
+      Logger.debug("topic link: result is not JSON (#{Exception.message(e)}), sending inspect")
+      inspect(v)
+  end
+end

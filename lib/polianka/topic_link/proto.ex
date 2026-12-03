@@ -1,0 +1,136 @@
+defmodule Polianka.TopicLink.Proto do
+  @moduledoc """
+  The frames between a topic node (`Polianka.TopicNode.Link`) and the hub (`/ws/topic`, B4). One JSON object per
+  WebSocket text message, the frame type in `"t"`.
+
+      node -> hub   hello, events, status, cmd_result, topic_register, blob_get
+      hub  -> node  welcome, nack, ack, cmds, catalog, blob
+
+  `proto_version/0` rides in `hello`. The hub supports its own version and the one before (`supported?/1`), so a
+  node one release behind still links; a node further behind gets `nack` reason `proto` ("update: rerun pjcode").
+
+  `hello` carries what the hub needs to decide ownership and resume: `topic home mode node_epoch window_epoch
+  schema_version head_seq acked_seq catalog_version inbox_seen release`. `mode` is `normal` or `smoke`; in smoke
+  mode the hub sends no commands and the node applies nothing (failure-audit W2/W3).
+
+  Frames the node must not lose (`cmd_result`, `topic_register`) carry an `id`; the hub acknowledges them with
+  `ack` `ids`, events with `ack` `upto_seq`.
+  """
+
+  @proto 1
+
+  @nack_reasons ~w(not_home proto stale_owner unsupported)
+  @modes ~w(normal smoke)
+
+  @required %{
+    "hello" => ~w(proto mode topic home node_epoch window_epoch schema_version head_seq acked_seq release),
+    "welcome" => ~w(proto topic),
+    "nack" => ~w(reason),
+    "events" => ~w(topic from_seq events),
+    "ack" => [],
+    "status" => ~w(topic),
+    "cmds" => ~w(cmds),
+    "cmd_result" => ~w(id cmd_id status),
+    "catalog" => ~w(version),
+    "blob_get" => ~w(sha256),
+    "blob" => ~w(sha256),
+    "topic_register" => ~w(id topic home)
+  }
+
+  @doc "The protocol version this build speaks."
+  @spec proto_version() :: pos_integer
+  def proto_version, do: @proto
+
+  @doc "Does a peer speaking `version` link with this build (N and N-1)?"
+  @spec supported?(term) :: boolean
+  def supported?(version) when is_integer(version), do: version in [@proto, @proto - 1] and version >= 1
+  def supported?(_), do: false
+
+  @doc "The frame types."
+  def types, do: Map.keys(@required)
+
+  @doc "Build a `hello`. Missing counters default to 0, `mode` to `normal`."
+  def hello(%{} = a) do
+    frame("hello", %{
+      "proto" => @proto,
+      "mode" => to_string(a[:mode] || "normal"),
+      "topic" => a.topic,
+      "home" => a.home,
+      "node_epoch" => a[:node_epoch] || 0,
+      "window_epoch" => a[:window_epoch] || 0,
+      "schema_version" => a[:schema_version] || 1,
+      "head_seq" => a[:head_seq] || 0,
+      "acked_seq" => a[:acked_seq] || 0,
+      "catalog_version" => a[:catalog_version] || 0,
+      "inbox_seen" => a[:inbox_seen] || 0,
+      "release" => a[:release]
+    })
+  end
+
+  def welcome(topic, extra \\ %{}), do: frame("welcome", Map.merge(%{"proto" => @proto, "topic" => topic}, extra))
+
+  def nack(reason, text \\ nil) when reason in @nack_reasons,
+    do: frame("nack", %{"reason" => reason, "text" => text || nack_text(reason)})
+
+  def events(topic, from_seq, events),
+    do: frame("events", %{"topic" => topic, "from_seq" => from_seq, "events" => events})
+
+  @doc "Acknowledge events up to `upto_seq` and/or outbox frames by `ids`."
+  def ack(upto_seq, ids \\ []), do: frame("ack", %{"upto_seq" => upto_seq, "ids" => ids})
+
+  def status(topic, %{} = s), do: frame("status", Map.put(s, "topic", topic))
+
+  def cmds(list), do: frame("cmds", %{"cmds" => list})
+
+  def cmd_result(cmd_id, status, result \\ nil) when status in ~w(accepted delivered failed expired superseded),
+    do: frame("cmd_result", %{"id" => "res:" <> cmd_id, "cmd_id" => cmd_id, "status" => status, "result" => result})
+
+  def topic_register(topic, home, extra \\ %{}),
+    do: frame("topic_register", Map.merge(%{"id" => "reg:" <> topic, "topic" => topic, "home" => home}, extra))
+
+  def catalog(version, delta), do: frame("catalog", %{"version" => version, "delta" => delta})
+  def blob_get(sha256), do: frame("blob_get", %{"sha256" => sha256})
+  def blob(sha256, data64), do: frame("blob", %{"sha256" => sha256, "data" => data64})
+
+  defp frame(type, fields), do: Map.put(fields, "t", type)
+
+  defp nack_text("proto"), do: "update: rerun pjcode"
+  defp nack_text("not_home"), do: "this topic is not owned by this node"
+  defp nack_text("stale_owner"), do: "the hub has a newer owner for this topic"
+  defp nack_text(_), do: "unsupported"
+
+  @doc "Frame to wire text."
+  @spec encode(map) :: binary
+  def encode(%{"t" => _} = f), do: JSON.encode!(f)
+
+  @doc "Wire text to a validated frame: `{:ok, frame}` or `{:error, reason}`."
+  @spec decode(binary) :: {:ok, map} | {:error, term}
+  def decode(text) when is_binary(text) do
+    case JSON.decode(text) do
+      {:ok, %{} = f} -> validate(f)
+      {:ok, _} -> {:error, :not_a_frame}
+      {:error, _} -> {:error, :bad_json}
+    end
+  end
+
+  @doc "Check type, required keys and the closed vocabularies (`mode`, nack `reason`)."
+  @spec validate(map) :: {:ok, map} | {:error, term}
+  def validate(%{"t" => t} = f) do
+    case @required do
+      %{^t => keys} ->
+        case Enum.reject(keys, &Map.has_key?(f, &1)) do
+          [] -> vocab(f)
+          missing -> {:error, {:missing, t, missing}}
+        end
+
+      _ ->
+        {:error, {:unknown_type, t}}
+    end
+  end
+
+  def validate(_), do: {:error, :not_a_frame}
+
+  defp vocab(%{"t" => "hello", "mode" => m}) when m not in @modes, do: {:error, {:bad_mode, m}}
+  defp vocab(%{"t" => "nack", "reason" => r}) when r not in @nack_reasons, do: {:error, {:bad_reason, r}}
+  defp vocab(f), do: {:ok, f}
+end

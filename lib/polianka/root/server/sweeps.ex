@@ -7,6 +7,7 @@ defmodule Polianka.Root.Server.Sweeps do
   alias Polianka.Root.Obligations
   alias Polianka.Root.Stale
   alias Polianka.Root.Wakes
+  alias Polianka.Topic.Owner
   alias Polianka.Root.Server.{Outbox, Recovery}
   @call_ms 2_000
 
@@ -289,10 +290,12 @@ defmodule Polianka.Root.Server.Sweeps do
   def sweep(st) do
     follow_events(st)
     st = st |> Outbox.schedule_sweep() |> Outbox.subscribe() |> Outbox.resubmit_open()
-    st = overdue(st)
+    # ask timers (overdue reminders, ask conversion) stand still while a migration window freezes the topic (W7)
+    frozen = Owner.frozen?(st.topic)
+    st = if frozen, do: st, else: overdue(st)
     st = proposal_sweep(st)
     st = stale_tick(st)
-    st = late_sweep(st)
+    st = if frozen, do: st, else: late_sweep(st)
     {_, st} = Outbox.do_flush(st, false)
     st
   end

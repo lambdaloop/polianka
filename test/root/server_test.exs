@@ -1,6 +1,7 @@
 defmodule Polianka.Root.ServerTest do
   use ExUnit.Case, async: false
   alias Polianka.Root.{MgrQueue, Server}
+  alias Polianka.Topic.Owner
 
   setup_all do
     unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
@@ -510,6 +511,30 @@ defmodule Polianka.Root.ServerTest do
     assert_receive {:delivered, "mgr", text, _}, 2_000
     assert text =~ "alpha waits on you · 1h"
     refute_receive {:delivered, _, _, _}, 300
+    GenServer.stop(s)
+  end
+
+  test "W7: ask timers stand still while the topic is frozen and run again after", %{dir: dir} do
+    Owner.mark("w7", :frozen)
+    on_exit(fn -> Owner.unmark("w7") end)
+    now = 1_795_176_000_000
+    s = start(dir, topic: "w7", deliver: deliver_to(self()), now: fn -> now end, sweep_ms: 50)
+
+    :ok =
+      Server.update_obligations(
+        s,
+        &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-11-20T11:00:00.000Z", "text" => "hello"}])
+      )
+
+    :ok =
+      Server.put_view(s, %{
+        "obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}]
+      })
+
+    refute_receive {:delivered, "mgr", _, _}, 400
+    Owner.unmark("w7")
+    assert_receive {:delivered, "mgr", text, _}, 2_000
+    assert text =~ "alpha waits on you"
     GenServer.stop(s)
   end
 

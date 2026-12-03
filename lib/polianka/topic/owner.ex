@@ -42,6 +42,10 @@ defmodule Polianka.Topic.Owner do
     end
   end
 
+  @doc "True while a migration window holds the topic. Ask timers pause: the owner's clock does not run for a frozen topic (W7)."
+  @spec frozen?(String.t() | nil) :: boolean
+  def frozen?(topic), do: Map.get(marks(), topic) == :frozen
+
   @doc "The marks, `%{topic => :moved | :frozen}`."
   @spec marks() :: %{String.t() => :moved | :frozen}
   def marks, do: :persistent_term.get(@marks, %{})

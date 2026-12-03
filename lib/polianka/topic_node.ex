@@ -21,9 +21,11 @@ defmodule Polianka.TopicNode do
   use Supervisor
 
   alias Polianka.Edge.Runtime
+  alias Polianka.Edge.SessionTable
   alias Polianka.Topic
   alias Polianka.TopicNode.Boot
   alias Polianka.TopicNode.CliSocket
+  alias Polianka.TopicNode.Link
 
   @doc "Start the node. `opts` override the `:topic_node` app env (see `Boot.config/1`)."
   def start_link(opts \\ []) do
@@ -71,6 +73,33 @@ defmodule Polianka.TopicNode do
   # the runtime's own events (session.paused, ...) take the direct path to this node's writer
   def publish(sid, topic, ev), do: Polianka.Events.Sink.Local.publish_nowait(nil, sid, topic, ev)
 
+  # the hub link starts only when a hub url is configured; without one the node runs alone (the default)
+  defp link_child(children, cfg, rt) do
+    case cfg[:hub_url] do
+      nil -> children
+      url -> children ++ [{Link, link_opts(cfg, rt, url)}]
+    end
+  end
+
+  @doc false
+  def link_opts(cfg, rt, url) do
+    [
+      topic: cfg[:id],
+      home: cfg[:edge] || hostname(),
+      release: cfg[:release_sha],
+      transport_opts: [url: url],
+      apply_fun: &Runtime.handle(rt, &1),
+      status_fun: fn -> %{"sessions" => live_sessions(rt)} end
+    ]
+  end
+
+  defp live_sessions(rt) do
+    rt
+    |> SessionTable.table_for()
+    |> SessionTable.all()
+    |> Enum.count(fn {_, r} -> r["status"] == "live" end)
+  end
+
   defp hostname, do: :inet.gethostname() |> elem(1) |> to_string()
 
   defp smoke_children(cfg) do
@@ -107,6 +136,7 @@ defmodule Polianka.TopicNode do
       {nil, {Runtime, runtime_opts(cfg)}},
       {nil, {CliSocket, [cfg: cfg, runtime: rt]}}
     ]
+    |> link_child(cfg, rt)
     |> Enum.reject(fn {name, _} -> name != nil and Process.whereis(name) != nil end)
     |> Enum.map(&elem(&1, 1))
   end

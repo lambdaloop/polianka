@@ -147,7 +147,8 @@ if "topic" in roles and config_env() != :test do
     home: System.get_env("POLIANKA_JCODE_HOME"),
     repo: System.get_env("POLIANKA_REPO"),
     worktrees_dir: System.get_env("POLIANKA_WORKTREES", Path.expand("var/worktrees")),
-    release_sha: System.get_env("POLIANKA_RELEASE_SHA")
+    release_sha: System.get_env("POLIANKA_RELEASE_SHA"),
+    hub_url: System.get_env("POLIANKA_HUB_URL")
 
   config :polianka, data_dir: Path.join(topics_dir, topic_id || "_unset")
   if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)
