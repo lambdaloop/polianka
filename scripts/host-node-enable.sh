@@ -26,6 +26,9 @@
 #   POLIANKA_HOST_JCODE_MATCH  regex for jcode processes, matched on name, argv0 and args (default ^jcode|/jcode-supervisor/)
 #   POLIANKA_HOST_UNIT_DIR     the systemd user unit dir (default ~/.config/systemd/user)
 #   POLIANKA_HOST_WAIT_SECS    how long enable waits for the jcode processes to exit (default 60)
+#   POLIANKA_PRESENCE_DIR      where bin/polianka keeps the TUI presence files (default ${XDG_STATE_HOME:-~/.local/state}/polianka/attached)
+#   POLIANKA_PRESENCE_TTL      a presence file older than this many seconds counts as gone (default 20, as bin/polianka-leave)
+#   POLIANKA_HOST_SETTLE_SECS  how long enable waits after the close before it checks that no topic came back (default 15)
 #   POLIANKA_HOST_CLI          bin/polianka used for topic close (default $ROOT/bin/polianka)
 #   POLIANKA_HOST_BIN          bin/polianka-host used for ensure and stop (default $ROOT/bin/polianka-host)
 #   POLIANKA_RELEASE           release whose rpc reads the topics and the edge (default $ROOT/var/releases/current/bin/polianka)
@@ -47,6 +50,9 @@ REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
 RESTART="${POLIANKA_HOST_RESTART:-$ROOT/scripts/restart.sh}"
 JCODE_MATCH="${POLIANKA_HOST_JCODE_MATCH:-^jcode|/jcode-supervisor/}"
 QUIET_WAIT="${POLIANKA_HOST_WAIT_SECS:-60}"
+PRESENCE_DIR="${POLIANKA_PRESENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/polianka/attached}"
+PRESENCE_TTL="${POLIANKA_PRESENCE_TTL:-20}"
+SETTLE_SECS="${POLIANKA_HOST_SETTLE_SECS:-15}"
 ASSUME_YES=0
 
 say() { printf '%s\n' "$*"; }
@@ -150,15 +156,33 @@ topic_report() {
   awk -F'|' '$1 == "topic" && !seen[$2]++ { printf "      %s  folder %s  %s session(s)  (topic %s)\n", $4, $3, $5, $2 }' <<<"$1"
 }
 
+# tui_attached: one line per jcode TUI attached to a topic. bin/polianka writes a presence file per TUI (named host.pid,
+# the pid is the launcher) and bin/polianka-leave keeps it fresh every 5 s; a file older than PRESENCE_TTL is gone.
+tui_attached() {
+  local f mt pid now
+  now="$(date +%s)"
+  for f in "$PRESENCE_DIR"/*/*; do
+    [ -f "$f" ] || continue
+    mt="$(stat -c %Y "$f" 2>/dev/null)" || continue
+    [ $((now - mt)) -lt "$PRESENCE_TTL" ] || continue
+    pid="${f##*.}"
+    echo "pid $pid, folder $(readlink "/proc/$pid/cwd" 2>/dev/null || echo unknown)"
+  done
+}
+
 # blockers: one line per reason enable must not run (empty when clear)
 blockers() {
-  local anc
+  local anc tui line
   if anc="$(jcode_ancestor)"; then
     echo "this script runs inside a jcode session ($anc): closing its topic would end it. Run it from your own shell."
   fi
   if [ ! -s "$TOKEN_FILE" ]; then
     echo "hub not ready: no host token at $TOKEN_FILE (save the paired token there, mode 0600; see docs/host-node.md)"
   fi
+  tui="$(tui_attached)"
+  while IFS= read -r line; do
+    if [ -n "$line" ]; then echo "a jcode TUI is attached to a topic ($line): quit the TUI on that topic first, then run enable again"; fi
+  done <<<"$tui"
 }
 
 # dropin_text: the drop-in this script owns (enable writes it, rollback removes it)
@@ -277,16 +301,17 @@ close_topics() {
   return 0
 }
 
-# confirm_close: enable ends the sessions listed above; only --yes or a typed "close" lets it go on
+# confirm_close: enable ends the sessions listed above; only --yes or a typed "close" lets it go on. The operator quits
+# the TUI on each topic first: a TUI still attached re-attaches the topic within 5 s and relaunches its manager.
 confirm_close() {
   local answer=""
   if [ "$ASSUME_YES" = 1 ]; then
-    say "--yes given: closing without a prompt"
+    say "--yes given: closing without a prompt (you quit the TUI on each topic above first)"
     return 0
   fi
-  if [ -t 0 ]; then printf 'Type close to end these sessions and enable the host node (anything else stops here): ' >&2; fi
+  if [ -t 0 ]; then printf 'Have you quit the jcode TUI on each topic above? Type close to end these sessions and enable the host node (anything else stops here): ' >&2; fi
   IFS= read -r answer || true
-  [ "$answer" = close ] || die "not confirmed; nothing was closed (run enable --yes, or type close at the prompt)"
+  [ "$answer" = close ] || die "not confirmed; nothing was closed (quit the TUI on each topic, then run enable --yes, or type close at the prompt)"
 }
 
 # wait_quiet: polls until no jcode process of this user is left, up to QUIET_WAIT seconds; 1 and a list when some remain
@@ -308,8 +333,30 @@ wait_quiet() {
   return 1
 }
 
+# reopen_check LABEL: 0 when no topic is open and no TUI is attached; else says what is there and returns 1
+reopen_check() {
+  local text topics tui
+  if ! text="$(open_topics)"; then
+    say "  could not list the open topics ($1)"
+    return 1
+  fi
+  topics="$(count_topics "$text")"
+  if [ "$topics" -gt 0 ]; then
+    say "  open topics ($1):"
+    topic_report "$text"
+    return 1
+  fi
+  tui="$(tui_attached)"
+  if [ -n "$tui" ]; then
+    say "  a jcode TUI is attached ($1):"
+    sed 's/^/       /' <<<"$tui"
+    return 1
+  fi
+  return 0
+}
+
 check() {
-  local problems host_state text topics sessions procs
+  local problems host_state text topics sessions procs tui
   say "host node check (read-only)"
   say "  live unit:       $UNIT_DIR/$UNIT.service (port $(live_port))"
   health "now" || true
@@ -332,6 +379,13 @@ check() {
     problems="${problems}${problems:+$'\n'}could not list the open topics from the core (release rpc failed)"
     say "  open topics:     unknown (core rpc failed)"
   fi
+  tui="$(tui_attached)"
+  if [ -n "$tui" ]; then
+    say "  jcode TUI:       attached (quit it on its topic first; enable refuses):"
+    sed 's/^/       /' <<<"$tui"
+  else
+    say "  jcode TUI:       none attached"
+  fi
   procs="$(jcode_procs)"
   if [ -n "$procs" ]; then
     say "  jcode processes: $(wc -l <<<"$procs") running; enable waits up to ${QUIET_WAIT} s for them to exit after the close:"
@@ -347,16 +401,17 @@ check() {
   fi
   say "verdict: clear to enable"
   say "enable would:"
-  say "  1. ask for --yes or a typed close, with the topics above (nothing is closed without it)"
+  say "  1. ask for --yes or a typed close, after you quit the TUI on each topic above (nothing is closed without it)"
   say "  2. run bin/polianka topic close <topic id> from each topic's folder (the hub stops the sessions; no pkill)"
   say "  3. wait up to ${QUIET_WAIT} s for the jcode processes to exit; survivors stop enable and are not killed"
-  say "  4. write $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1); a different file there is backed up first; skipped when it already matches"
-  say "  5. write $ENV_FILE (mode 600):"
+  say "  4. settle ${SETTLE_SECS} s, then stop if a topic is open again or a TUI is attached (before any file is written)"
+  say "  5. write $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1); a different file there is backed up first; skipped when it already matches"
+  say "  6. write $ENV_FILE (mode 600):"
   write_env_text | sed 's/^/       /'
-  say "  6. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
-  say "  7. systemctl --user daemon-reload"
-  say "  8. restart the live node: $RESTART (deploys main first when main differs from the running release)"
-  say "  9. health check before and after, then wait up to 60 s for the core to see the edge"
+  say "  7. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
+  say "  8. systemctl --user daemon-reload"
+  say "  9. restart the live node: $RESTART (deploys main first when main differs from the running release)"
+  say "  10. health check before and after, wait up to 60 s for the core to see the edge, then stop if a topic is open again"
 }
 
 # undo_enable: puts the env file and the drop-in back as they were before enable, and stops the host node
@@ -386,6 +441,7 @@ enable() {
   procs="$(jcode_procs)"
   if [ "$topics" -gt 0 ] || [ -n "$procs" ]; then
     say "enable closes the running jcode sessions first. Closing a topic ends its sessions; they resume when the topic is opened again."
+    say "Quit the jcode TUI on each topic listed below first (enable stops while one is attached), and do not open these topics until enable finishes."
     say "open topics: $topics ($sessions session(s))"
     if [ "$topics" -gt 0 ]; then topic_report "$text"; fi
     if [ -n "$procs" ]; then
@@ -394,12 +450,20 @@ enable() {
     fi
     if [ "$topics" -gt 0 ]; then
       confirm_close
+      problems="$(blockers)"
+      if [ -n "$problems" ]; then
+        sed 's/^/  /' <<<"$problems" >&2
+        die "enable refused (see above); nothing was closed"
+      fi
       close_topics "$text"
     fi
     wait_quiet || die "jcode processes are still running; the topics were closed, nothing else was changed. Stop the rest, then run enable again."
   else
     say "no open topic and no jcode process: nothing to close"
   fi
+  say "settling ${SETTLE_SECS} s, then checking that no topic came back and no TUI is attached"
+  sleep "$SETTLE_SECS"
+  reopen_check "after the close" || die "a topic came back or a TUI attached after the close; nothing else was changed. Quit the TUI, close the topic again, then run enable again."
 
   mkdir -p "$CONF_DIR"
   HAD_ENV=0; PREV_ENV=""
@@ -436,6 +500,7 @@ enable() {
   done
   [ "$edge" = up ] || die "the core does not see edge $(hostname -s)-host as up (state: $edge); check the core log, then run: scripts/host-node-enable.sh rollback"
   say "core sees edge $(hostname -s)-host: up"
+  reopen_check "after the restart" || die "a topic came back while enable ran; the env file and drop-in are kept. Close the topic again, or run: scripts/host-node-enable.sh rollback"
   say "enabled: host node $("$HOST" status 2>/dev/null || echo unknown) (the count is jcode runs linked to the node, 0 until a jcode uses it)"
   say "note: an unused host node stops itself about 2 min after it starts (120 s boot grace, then host_idle_ms), so status says down until the next pjcode for a new folder starts it; that is normal"
 }

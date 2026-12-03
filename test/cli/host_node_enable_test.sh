@@ -21,6 +21,7 @@ trap 'kill_fakes; rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" POLIANKA_HOST_UNIT_DIR="$tmp/units"
 export POLIANKA_HOST_JCODE_MATCH='^hne-fake-jcode' POLIANKA_HOST_CLI="$tmp/bin/polianka" POLIANKA_HOST_BIN="$tmp/bin/polianka-host"
 export POLIANKA_RELEASE="$tmp/bin/rel" POLIANKA_HOST_RESTART="$tmp/bin/restart" POLIANKA_HOST_SYSTEMCTL="$tmp/bin/systemctl"
+export POLIANKA_PRESENCE_DIR="$tmp/presence" POLIANKA_HOST_SETTLE_SECS=0
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/polianka" "$tmp/units" "$tmp/bin" "$tmp/data" "$tmp/state" "$tmp/folders/alpha" "$tmp/folders/beta"
 printf 'tok\n' >"$XDG_CONFIG_HOME/polianka/host-node.token"
 printf 'cookie\n' >"$tmp/data/cookie"
@@ -36,6 +37,8 @@ if [ "${1:-}" = topic ] && [ "${2:-}" = close ]; then
   grep -v -F "topic|$id|" "$HNE_TMP/state/open" >"$HNE_TMP/state/open.new" || true
   mv -f "$HNE_TMP/state/open.new" "$HNE_TMP/state/open"
   echo "closed topic $id: stopped"
+  # a manager relaunched after the close: the topic is open again one second later (state/<id>.relaunch holds its line)
+  if [ -e "$HNE_TMP/state/$id.relaunch" ]; then ( sleep 1; cat "$HNE_TMP/state/$id.relaunch" >>"$HNE_TMP/state/open" ) >/dev/null 2>&1 & fi
 fi
 EOF
 cat >"$tmp/bin/rel" <<'EOF'
@@ -55,7 +58,10 @@ case "${1:-}" in status) echo down ;; stop) echo stopped ;; esac
 EOF
 cat >"$tmp/bin/restart" <<'EOF'
 #!/usr/bin/env bash
+# fake restart: a topic that comes back with the restart (state/reopen-on-restart holds its line)
 echo "restart" >>"$HNE_TMP/calls"
+[ -e "$HNE_TMP/state/reopen-on-restart" ] && cat "$HNE_TMP/state/reopen-on-restart" >>"$HNE_TMP/state/open"
+exit 0
 EOF
 cat >"$tmp/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
@@ -70,7 +76,7 @@ bad() { echo "FAIL: $1"; fail=1; }
 # reset: two open topics (alpha 2 sessions, beta 1 session), no fake process yet
 reset() {
   kill_fakes
-  rm -rf "$tmp/state" "$tmp/calls" "$XDG_CONFIG_HOME/polianka/host-node.env" "$tmp/units/polianka-elixir.service.d"
+  rm -rf "$tmp/state" "$tmp/calls" "$tmp/presence" "$XDG_CONFIG_HOME/polianka/host-node.env" "$tmp/units/polianka-elixir.service.d"
   mkdir -p "$tmp/state"
   printf 'topic|t_ALPHA0001|%s|alpha|2\ntopic|t_BETA00001|%s|beta|1\n' "$tmp/folders/alpha" "$tmp/folders/beta" >"$tmp/state/open"
   : >"$tmp/calls"
@@ -103,6 +109,7 @@ reset
 fake_session t_ALPHA0001 a1; fake_session t_BETA00001 b1
 out="$(timeout 60 bash "$script" enable </dev/null 2>&1)"; rc=$?
 [ "$rc" = 1 ] && grep -q 'not confirmed; nothing was closed' <<<"$out" && ok "enable without confirmation refuses" || bad "enable without confirmation: rc $rc $out"
+grep -q 'quit the TUI on each topic' <<<"$out" && ok "the confirmation says to quit the TUI first" || bad "confirmation text: $out"
 echo yes | timeout 60 bash "$script" enable >/dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] && ok "a typed word other than close refuses" || bad "typed yes accepted (rc $rc)"
 grep -q 'topic-cli' "$tmp/calls" && bad "refused enable still closed topics" || ok "refused enable closed nothing"
@@ -163,6 +170,60 @@ reset
 rm -f "$tmp/state/open"; : >"$tmp/state/open"
 out="$(timeout 120 bash "$script" enable 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -q 'nothing to close' <<<"$out" && ok "empty system enables without a prompt" || bad "empty enable rc $rc: $out"
+timeout 120 bash "$script" rollback >/dev/null 2>&1
+
+# 9. a TUI attached to a topic: the real bin/polianka-leave keeps its presence fresh (a fake launcher stands in for the TUI).
+#    check and enable refuse with nothing closed; once the TUI quits, its watcher closes the topic and enable goes on
+reset
+fake_session t_ALPHA0001 a1
+cp "$here/bin/polianka-leave" "$tmp/bin/polianka-leave"; chmod +x "$tmp/bin/polianka-leave"
+sleep 1000 & tui=$!; echo "$tui" >>"$pids"
+s="$(cat "/proc/$tui/stat")"; s="${s##*) }"; set -- $s; ticks="${20}"; set --
+pdir="$tmp/presence/key-alpha"; mkdir -p "$pdir"; pfile="$pdir/testhost.$tui"; : >"$pfile"
+( POLIANKA_PRESENCE_TICK=0.2 "$tmp/bin/polianka-leave" "$tui" "$ticks" "$pdir" "$pfile" t_ALPHA0001 "$tmp/folders/alpha" ) >/dev/null 2>&1 &
+watcher=$!; echo "$watcher" >>"$pids"
+sleep 1
+out="$(timeout 60 bash "$script" check 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'a jcode TUI is attached' <<<"$out" && grep -q 'verdict: refused' <<<"$out" && ok "check refuses while a TUI is attached" || bad "check with TUI rc $rc: $out"
+out="$(POLIANKA_HOST_WAIT_SECS=5 timeout 60 bash "$script" enable --yes 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'a jcode TUI is attached' <<<"$out" && ok "enable refuses while a TUI is attached" || bad "enable with TUI rc $rc: $out"
+grep -q 'topic-cli topic close' "$tmp/calls" && bad "a topic was closed under a live TUI" || ok "nothing was closed under a live TUI"
+[ "$(alive_fakes)" = 1 ] && ok "the session under the TUI kept running" || bad "session under TUI: $(alive_fakes)"
+[ ! -e "$(env_file)" ] && ok "no env file while a TUI is attached" || bad "env file written under a TUI"
+kill "$tui" 2>/dev/null; wait "$watcher" 2>/dev/null
+grep -q 'topic-cli topic close t_ALPHA0001' "$tmp/calls" && ok "the TUI's watcher closed its topic after the quit" || bad "watcher did not close the topic: $(cat "$tmp/calls")"
+out="$(POLIANKA_HOST_WAIT_SECS=20 timeout 120 bash "$script" enable --yes 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "enable goes on once the TUI has quit" || bad "enable after the quit rc $rc: $out"
+timeout 120 bash "$script" rollback >/dev/null 2>&1
+kill_fakes
+
+# 10. the topic comes back after the close with no TUI (its manager relaunched): enable stops after the settle, writes nothing
+reset
+fake_session t_ALPHA0001 a1
+echo "topic|t_ALPHA0001|$tmp/folders/alpha|alpha|1" >"$tmp/state/t_ALPHA0001.relaunch"
+out="$(POLIANKA_HOST_SETTLE_SECS=3 POLIANKA_HOST_WAIT_SECS=20 timeout 120 bash "$script" enable --yes 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'came back or a TUI attached after the close' <<<"$out" && ok "a topic that comes back stops enable after the settle" || bad "reopen after close rc $rc: $out"
+grep -q 'topic-cli topic close t_ALPHA0001' "$tmp/calls" && ok "the topic was closed before it came back" || bad "close call missing"
+[ ! -e "$(env_file)" ] && [ ! -e "$(dropin)" ] && ok "no env file or drop-in written when the topic came back" || bad "files written after a reopen"
+grep -q '^restart\|^host ensure' "$tmp/calls" && bad "restart or ensure ran after a reopen" || ok "no restart or ensure after a reopen"
+kill_fakes
+
+# 11. a TUI attaches while enable settles (a new open): enable stops before any file is written
+reset
+fake_session t_ALPHA0001 a1
+( sleep 2; mkdir -p "$tmp/presence/key-late"; echo x >"$tmp/presence/key-late/testhost.4242424" ) >/dev/null 2>&1 &
+out="$(POLIANKA_HOST_SETTLE_SECS=4 POLIANKA_HOST_WAIT_SECS=20 timeout 120 bash "$script" enable --yes 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'a jcode TUI is attached (after the close)' <<<"$out" && ok "a TUI that attaches during the settle stops enable" || bad "TUI during settle rc $rc: $out"
+[ ! -e "$(env_file)" ] && ok "no env file when a TUI attached during the settle" || bad "env file written during the settle"
+kill_fakes
+
+# 12. a topic that comes back with the live restart: enable exits 1 and keeps the files for rollback
+reset
+rm -f "$tmp/state/open"; : >"$tmp/state/open"
+echo "topic|t_ALPHA0001|$tmp/folders/alpha|alpha|1" >"$tmp/state/reopen-on-restart"
+out="$(timeout 120 bash "$script" enable 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'came back while enable ran' <<<"$out" && ok "a topic back after the restart fails enable" || bad "restart reopen rc $rc: $out"
+[ -e "$(env_file)" ] && ok "the env file is kept for rollback after a restart reopen" || bad "env file gone after a restart reopen"
 timeout 120 bash "$script" rollback >/dev/null 2>&1
 
 echo "---"
