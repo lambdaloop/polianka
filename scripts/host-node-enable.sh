@@ -274,6 +274,7 @@ enable() {
   [ "$edge" = up ] || die "the core does not see edge $(hostname -s)-host as up (state: $edge); check the core log, then run: scripts/host-node-enable.sh rollback"
   say "core sees edge $(hostname -s)-host: up"
   say "enabled: host node $("$HOST" status 2>/dev/null || echo unknown) (the count is jcode runs linked to the node, 0 until a jcode uses it)"
+  say "note: an unused host node stops itself about 2 min after it starts (120 s boot grace, then host_idle_ms), so status says down until the next pjcode for a new folder starts it; that is normal"
 }
 
 rollback() {

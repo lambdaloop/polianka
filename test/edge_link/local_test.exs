@@ -176,6 +176,64 @@ defmodule Polianka.EdgeLinkLocalTest do
     assert {:error, {:offline, "other"}} = Core.command("other", "z", %{}, 1_000, name)
   end
 
+  test "with remote edges on (Core runs), the hub tools see both the in-node edge and a remote one", %{store: store} do
+    alias Polianka.Tools.Hub.EdgeIo, as: EdgeIO
+    # Core keeps its own store here, so the owner check also proves the in-node edge is asked
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    core_store = :"#{store}_core"
+    dir = Path.join(System.tmp_dir!(), "pe-local-core-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    start_supervised!(
+      Elixir.Supervisor.child_spec(
+        {EventStore,
+         path: Path.join(dir, "core.db"), name: core_store, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: core_store
+      )
+    )
+
+    start_supervised!({Core, name: Core, store: core_store})
+    me = self()
+    Polianka.Config.put_test(:test_edge_id, "here")
+    on_exit(fn -> Polianka.Config.delete_test(:test_edge_id) end)
+
+    handler = fn c ->
+      send(me, {:ran, c["op"]})
+      %{"ok" => true}
+    end
+
+    start_supervised!(%{
+      id: Local,
+      start: {Local, :start_link, [[name: Local, edge: "here", command_handler: handler]]}
+    })
+
+    far =
+      spawn(fn ->
+        receive do
+          :stop -> send(me, :done)
+        end
+      end)
+
+    on_exit(fn -> send(far, :stop) end)
+    {:ok, _} = Core.register("far", far, Core)
+    until(fn -> match?(%{"far" => %{up: true}}, Core.edges(Core)) end)
+
+    # the node's own edge is answered by Local, the remote one by Core: hub_spawn checks both with edge_up
+    assert :ok = EdgeIO.edge_up("here")
+    assert :ok = EdgeIO.edge_up("far")
+    assert {:error, "host nowhere is offline since never" <> _} = EdgeIO.edge_up("nowhere")
+
+    # a session owned by the in-node edge (recorded in the node's own store, not Core's) still has a home
+    :ok = EventStore.entity_put(store, "session_owner", "s_here", "edge:here", %{"edge" => "here", "at" => 1})
+    assert EdgeIO.edge_owner("s_here") == "here"
+    assert EdgeIO.edge_owner("s_unknown") == nil
+
+    # a command for the node's own edge (a spawn) goes to Local, whose handler runs it; Core would only queue it
+    EdgeIO.edge_command("here", "spawn:probe", %{"op" => "spawn_probe"}, 5_000)
+    assert_receive {:ran, "spawn_probe"}, 5_000
+  end
+
   test "Hub.core names the local transport only while it runs", %{name: _} do
     assert Hub.core() == Core
     pid = start_local(Local, nil)

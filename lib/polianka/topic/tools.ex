@@ -185,8 +185,8 @@ defmodule Polianka.Topic.Tools do
   def await_resumes(reply, idems) do
     deadline = now_ms() + Hub.resume_ack_ms()
 
-    Enum.reduce_while(Enum.reverse(idems), reply, fn idem_key, acc ->
-      case Hub.await_ack(Hub.edge_core(), idem_key, deadline) do
+    Enum.reduce_while(Enum.reverse(idems), reply, fn {idem_key, core}, acc ->
+      case Hub.await_ack(core, idem_key, deadline) do
         :ok ->
           {:cont, acc}
 

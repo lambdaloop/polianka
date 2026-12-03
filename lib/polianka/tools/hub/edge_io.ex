@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
 
   alias Polianka.Commands.Edge, as: EdgeQueue
   alias Polianka.EdgeLink.Core, as: EdgeCore
+  alias Polianka.EdgeLink.Hub, as: EdgeHub
   alias Polianka.Tools.Hub.Lookup
   import Polianka.Tools.Hub.Common
 
@@ -20,21 +21,22 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     io(
       {:edge_cmd, host, idem_key},
       {:error, "host #{host} did not answer the command"},
-      fn -> EdgeQueue.enqueue(host, idem_key, cmd, timeout, edge_core()) end,
+      fn -> EdgeQueue.enqueue(host, idem_key, cmd, timeout, edge_core(host)) end,
       timeout + 5_000
     )
   end
 
-  # The link table is a call into the edge link; io keeps the handler free while it answers.
+  # The link table is a call into the edge link; io keeps the handler free while it answers. Hub.edges
+  # merges the in-node edge with the remote ones (with remote edges on, Core alone lacks the local edge).
   @doc false
   def edge_list do
-    io({:edge_list}, {:error, :link_unavailable}, fn -> EdgeCore.edges(edge_core()) end, 10_000)
+    io({:edge_list}, {:error, :link_unavailable}, fn -> EdgeHub.edges() end, 10_000)
   end
 
   # The home edge of a session: a call into the edge link, answered by the io task like edge_list.
   @doc false
   def edge_owner(sid) do
-    io({:edge_owner, sid}, nil, fn -> EdgeCore.owner(sid, edge_core()) end, 10_000)
+    io({:edge_owner, sid}, nil, fn -> EdgeHub.owner(sid) end, 10_000)
   end
 
   @doc false
@@ -155,7 +157,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   end
 
   @doc false
-  def edge_core(edge \\ nil), do: Polianka.EdgeLink.Hub.core(edge)
+  def edge_core(edge \\ nil), do: EdgeHub.core(edge)
 
   @doc false
   def edge_core_name do
@@ -176,19 +178,18 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     end)
   end
 
-  # a durable edge command for the session's host; no edge link -> the event alone
+  # a durable edge command for the session's host; no edge link -> the event alone. edge_core(host):
+  # the node's own edge is served by Local even while Core runs for remote edges (remote edges on).
   @doc false
-  def edge_cmd(ctx, sid, idem_key, cmd) do
-    case msg_host(ctx, sid) do
-      nil ->
-        {:ok, :recorded}
+  def edge_cmd(ctx, sid, idem_key, cmd), do: send_cmd(msg_host(ctx, sid), idem_key, cmd)
 
-      host ->
-        case EdgeQueue.enqueue(host, idem_key, cmd, 86_400_000, edge_core()) do
-          {:ok, _} -> {:ok, :sent}
-          {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
-          other -> {:error, "could not reach host #{host}: #{inspect(other)}"}
-        end
+  defp send_cmd(nil, _idem_key, _cmd), do: {:ok, :recorded}
+
+  defp send_cmd(host, idem_key, cmd) do
+    case EdgeQueue.enqueue(host, idem_key, cmd, 86_400_000, edge_core(host)) do
+      {:ok, _} -> {:ok, :sent}
+      {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
+      other -> {:error, "could not reach host #{host}: #{inspect(other)}"}
     end
   end
 
@@ -198,9 +199,12 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   # Topic.Tools): here the resume is only registered as one to wait for.
   @doc false
   def resume_cmd(ctx, sid, idem_key, cmd) do
-    case edge_cmd(ctx, sid, idem_key, cmd) do
+    host = msg_host(ctx, sid)
+
+    case send_cmd(host, idem_key, cmd) do
       {:ok, :sent} = ok ->
-        Process.put(:pk_await, [idem_key | Process.get(:pk_await, [])])
+        # the answer is awaited on the server that holds the command (Local for the node's own edge)
+        Process.put(:pk_await, [{idem_key, edge_core(host)} | Process.get(:pk_await, [])])
         ok
 
       other ->

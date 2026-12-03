@@ -150,7 +150,7 @@ defmodule Polianka.Scripts.PoliankaHostTest do
   end
 
   test "status and stop", c do
-    {"down\n", 0} = run(@host, ["status"], c)
+    {"down" <> _, 0} = run(@host, ["status"], c)
     {"down\n", 0} = run(@host, ["stop"], c)
     enable(c)
     {_, 0} = run(@host, ["ensure"], c)
@@ -158,7 +158,7 @@ defmodule Polianka.Scripts.PoliankaHostTest do
     {out, 0} = run(@host, ["stop"], c)
     assert out =~ "stopped #{c.node}"
     assert Enum.any?(calls(c), &(&1.node == c.node and &1.what == "System.stop(0)"))
-    {"down\n", 0} = run(@host, ["status"], c)
+    {"down" <> _, 0} = run(@host, ["status"], c)
   end
 
   test "without the opt-in file bin/polianka makes exactly one rpc, to the live node", c do

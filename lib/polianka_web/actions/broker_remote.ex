@@ -5,7 +5,7 @@ defmodule PoliankaWeb.Actions.BrokerRemote do
 
   def answer(ask, aid, args, approver, opts) do
     sid = ask["session"] || ask["node"]
-    edge = opts[:edge] || ask["edge"] || safe(fn -> Core.owner(sid, opts[:edge_core] || Hub.core()) end)
+    edge = opts[:edge] || ask["edge"] || safe(fn -> owner(sid, opts[:edge_core]) end)
     core = opts[:edge_core] || Hub.core(edge)
 
     if is_binary(edge) do
@@ -15,6 +15,10 @@ defmodule PoliankaWeb.Actions.BrokerRemote do
       {:error, :no_edge}
     end
   end
+
+  # Hub.owner also finds sessions of the node's own edge while Core runs for remote edges
+  defp owner(sid, nil), do: Hub.owner(sid)
+  defp owner(sid, core), do: Core.owner(sid, core)
 
   defp safe(f) do
     f.()

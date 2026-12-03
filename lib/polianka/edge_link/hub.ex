@@ -25,6 +25,17 @@ defmodule Polianka.EdgeLink.Hub do
     end
   end
 
+  @doc """
+  The home edge of `sid`: the edge server's answer, else the in-node edge's (with remote edges on,
+  `core/1` is `Core`, whose answer can miss a session owned by the node's own edge).
+  """
+  def owner(sid) do
+    case Core.owner(sid, core()) do
+      nil -> if local?() and core() != Local, do: Core.owner(sid, Local)
+      e -> e
+    end
+  end
+
   defp local?, do: Polianka.Config.get(:test_edge_core) == nil and Process.whereis(Local) != nil
   defp local_edge, do: Polianka.Jcode.Daemon.edge_id()
 end

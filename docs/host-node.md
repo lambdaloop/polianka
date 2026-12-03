@@ -22,7 +22,12 @@ It is **off by default**. While it is off, `bin/polianka` behaves exactly as bef
   command falls back to the live node with a warning. `topic list` prints the live list plus the host list when the
   host node is up (it never starts it).
 - The host node stops itself when no jcode is linked and none of its sessions is live for `host_idle_ms`
-  (default 60 s, after a 120 s boot grace). The next pjcode starts it again.
+  (default 60 s, after a 120 s boot grace). The next pjcode starts it again. So right after `enable` the node is up,
+  and about 2 minutes later `status` says `down` while nothing uses it: that is its normal resting state, not a failure.
+- jcodes of hub sessions (the live node's managers and workers, `/tmp/pe-edge/*`, `/tmp/pe-adopt/*`) belong to the
+  live node, not the host node. The live node relaunches the daemon of a live session when it dies, so `pkill jcode`
+  comes back. To stop them cleanly, stop the session or close its topic (`bin/polianka topic close <slug>`, or stop it
+  in the web UI); the hub then reaps its jcode and keeps it down.
 
 ## Turning it on and off
 
