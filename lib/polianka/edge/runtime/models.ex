@@ -63,6 +63,13 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def pin_effort(home, level), do: H.pin_effort(home, level)
 
+  # a manager's home config is never rewritten from its row: jcode starts its provider at the config's effort
+  # (often low) until the stored one is applied on restore, so the row's effort is pinned into it at launch
+  @doc false
+  def pin_manager_effort(home, s) do
+    if s["role"] in ["manager", "root"], do: pin_effort(home, launch_effort(s))
+  end
+
   @doc false
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
   # else Haiku 5.5. A parent's model is not inherited: a manager on Opus must not make every child Opus.

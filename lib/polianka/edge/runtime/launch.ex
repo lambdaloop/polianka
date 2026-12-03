@@ -330,9 +330,7 @@ defmodule Polianka.Edge.Runtime.Launch do
       end
 
     Fs.mkdir_p!(home)
-    # a manager's home config is never rewritten from its row: jcode starts its provider at the config's effort
-    # (often low) until the stored one is applied on restore, so pin the row's effort into the config here too
-    if s["role"] in ["manager", "root"], do: Models.pin_effort(home, Models.launch_effort(s))
+    Models.pin_manager_effort(home, s)
     s = if mgr && s["cwd"] == nil && is_binary(mgr["cwd"]), do: Map.put(s, "cwd", mgr["cwd"]), else: s
 
     base = [
