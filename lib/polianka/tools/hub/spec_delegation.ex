@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
   """
 
   alias Polianka.Projection.Db
+  alias Polianka.Projection.Inbox
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -44,13 +45,17 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
     end
   end
 
+  def check(%{"gate" => %{"fast" => true}} = ask, opt, ctx), do: check_fast(ask, opt, ctx)
+
+  def check(_ask, _opt, _ctx), do: {:error, nil}
+
   # the "small fix started" review card (label fix) is a spec decision too: approve it (fine as a small fix) or
   # reject it (needs a full spec). Not a build_spec to undo: approving it changes nothing, so it has no undo.
-  def check(%{"gate" => %{"fast" => true}} = ask, opt, ctx) do
+  defp check_fast(ask, opt, ctx) do
     settings = (Db.get(ctx.proj, "topics", ctx.topic) || %{})["settings"]
 
     cond do
-      not Polianka.Projection.Inbox.fast_spec?(ask) ->
+      not Inbox.fast_spec?(ask) ->
         {:error, nil}
 
       not specs_to_manager?(settings) ->
@@ -73,8 +78,6 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
         {:ok, chk, @spec_review}
     end
   end
-
-  def check(_ask, _opt, _ctx), do: {:error, nil}
 
   # a build spec answer runs the spec gate, which only the topic's command path runs (the edge does not):
   # the manager answers as Lili would, with actor manager via delegation

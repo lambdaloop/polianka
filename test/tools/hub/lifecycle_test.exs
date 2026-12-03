@@ -2,6 +2,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
   alias Polianka.Projection.Db
+  alias Polianka.Projection.Inbox
   alias Polianka.Test.ToolHost
   alias PoliankaWeb.SidebarPrefs
 
@@ -439,7 +440,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     kid = child(h)
     small_fix_card(h, "a_sf1", kid)
     proj = ToolHost.projection(h)
-    assert Polianka.Projection.Inbox.manager_routed?(Db.get(proj, "asks", "a_sf1"))
+    assert Inbox.manager_routed?(Db.get(proj, "asks", "a_sf1"))
     r = call(h, 2, "hub_approve", %{"ask" => "a_sf1", "option" => "approve"}, @root)
     assert r["ok"], inspect(r)
     refute text(r) =~ "stays Lili"
@@ -465,7 +466,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     )
 
     proj = ToolHost.projection(h)
-    refute Polianka.Projection.Inbox.manager_routed?(Db.get(proj, "asks", "a_start"))
+    refute Inbox.manager_routed?(Db.get(proj, "asks", "a_start"))
     r = call(h, 2, "hub_approve", %{"ask" => "a_start", "option" => "start"}, @root)
     refute r["ok"]
   end
