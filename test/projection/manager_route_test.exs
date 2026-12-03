@@ -134,7 +134,15 @@ defmodule Polianka.Projection.ManagerRouteTest do
     test "other review and question cards are not small-fix cards and stay Lili's" do
       plain = fast("a_f3", %{"gate" => %{"module" => "spec"}})
       other = fast("a_f4", %{"gate" => %{"module" => "files", "fast" => true}})
-      question = %{"id" => "a_f5", "node" => "s_kid", "status" => "open", "takeaway" => "Which one?", "blocking" => true}
+
+      question = %{
+        "id" => "a_f5",
+        "node" => "s_kid",
+        "status" => "open",
+        "takeaway" => "Which one?",
+        "blocking" => true
+      }
+
       st = Enum.reduce([plain, other, question], topic(%{}), &ask(&2, &1))
 
       for id <- ~w(a_f3 a_f4 a_f5) do

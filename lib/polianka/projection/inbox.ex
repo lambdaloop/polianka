@@ -46,7 +46,8 @@ defmodule Polianka.Projection.Inbox do
 
   # a build spec card is the manager's too, answered or not, unless Lili reopened it (undo) or the topic keeps
   # specs with her (those cards carry route "lili"); rows made before the route was stamped are still the manager's
-  defp spec_card?(ask), do: (ask["irreversible_class"] == "build_spec" and not truthy?(ask["reopened"])) or fast_spec?(ask)
+  defp spec_card?(ask),
+    do: (ask["irreversible_class"] == "build_spec" and not truthy?(ask["reopened"])) or fast_spec?(ask)
 
   @doc """
   The non-blocking "small fix started" review card a builder's `hub_spec submit` (label fix) opens: Fine as a small
