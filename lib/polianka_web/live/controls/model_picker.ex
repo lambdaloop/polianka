@@ -348,11 +348,21 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     end
   end
 
-  # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
-  defp shown(%{state: state} = a) when state in [:pending, :queued],
+  # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason).
+  # A queued pick (a busy session applies it at its next request) is not shown here: the chip follows the row, which
+  # is what jcode runs now, and the pick is labelled "queued" (queued_text/1) until the row confirms it.
+  defp shown(%{state: :pending} = a),
     do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
 
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
+
+  # "queued: <model> <level>" while a busy session holds the pick (cleared when the row confirms it: state :applied)
+  defp queued_text(%{state: :queued} = a) do
+    model = a.sel_model && model_short(a.sel_model)
+    "queued: " <> Enum.join(Enum.reject([model, blank_to_nil(a.sel_thinking)], &is_nil/1), " ")
+  end
+
+  defp queued_text(_), do: nil
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(v), do: v
@@ -381,7 +391,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         dom: Map.get(assigns, :dom) || get(assigns.node, :id),
         model: model,
         thinking: thinking,
-        cur_listed: assigns.cur in refs
+        cur_listed: assigns.cur in refs,
+        queued: queued_text(assigns)
       )
 
     picker(assigns)
@@ -392,7 +403,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
-        <span id={"msum-#{@dom}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
+        <span id={"msum-#{@dom}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@queued} class="mp-queued"> · {@queued}</span><span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>
@@ -413,7 +424,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             </select>
             <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
-          <.mp_state nid={@dom} state={@state} state_msg={@state_msg} />
+          <.mp_state nid={@dom} state={@state} state_msg={@state_msg} queued={@queued} />
         </.mp_wrap>
       </div>
     </details>
@@ -437,11 +448,13 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   attr :nid, :string, required: true
   attr :state, :atom, default: nil
   attr :state_msg, :any, default: nil
+  attr :queued, :any, default: nil
 
   defp mp_state(assigns) do
     ~H"""
     <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
       <span :if={@state in [:pending, :queued]} title="applying">◌</span>
+      <span :if={@queued} class="mp-queued">{@queued}</span>
       <span :if={@state == :applied}>✓</span>
       <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
     </div>
