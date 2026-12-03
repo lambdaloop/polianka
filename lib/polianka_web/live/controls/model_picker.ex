@@ -48,6 +48,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
 
   def update(assigns, socket) do
+    prev = Map.get(socket.assigns, :node)
     socket = assign(socket, assigns)
     node = socket.assigns.node
     # `cur` follows the session row (a switch made here or elsewhere), never the row seen when the list loaded
@@ -76,7 +77,15 @@ defmodule PoliankaWeb.Controls.ModelPicker do
            ),
          else: socket
 
-    {:ok, socket}
+    {:ok, end_queued(socket, prev, node)}
+  end
+
+  # the row dropped its pick mark (jcode ran the pick, or the turn ended) and did not move: the queued state ends
+  # and the chip shows the row (a row that moved was marked failed above)
+  defp end_queued(socket, prev, node) do
+    if socket.assigns.state == :queued and get(prev, :pick_queued) == true and get(node, :pick_queued) != true,
+      do: assign(socket, state: nil, state_msg: nil),
+      else: socket
   end
 
   @impl true
@@ -386,10 +395,13 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
 
-  # the busy label while a busy session holds the pick (cleared when the row confirms it: state :applied)
-  defp queued_text(%{state: :queued}), do: "pending: applies after the running tool returns"
-
+  # the busy label while a busy session holds the pick: the local pick (state :queued), or the row's pick_queued mark,
+  # which the edge sets when jcode parks the pick and clears it when jcode runs it (any client's pick shows too)
+  defp queued_text(%{state: :queued}), do: busy_label()
+  defp queued_text(%{node: node}) when is_map(node), do: if(get(node, :pick_queued) == true, do: busy_label())
   defp queued_text(_), do: nil
+
+  defp busy_label, do: "pending: applies after the running tool returns"
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(v), do: v

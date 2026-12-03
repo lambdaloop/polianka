@@ -614,6 +614,42 @@ defmodule PoliankaWeb.ControlsTest do
       refute h =~ "pending: applies after the running tool returns"
     end
 
+    test "a pick the row marks as parked shows the busy label until the row drops the mark" do
+      s = sock(ModelPicker, %{id: "mp", node: Map.put(@node, :pick_queued, true), read: Fake, actions: Fake})
+      assert html(ModelPicker, s) =~ "pending: applies after the running tool returns"
+
+      # jcode ran the pick at its request: the row drops the mark and shows what it runs
+      {:ok, s} = ModelPicker.update(%{node: @node}, s)
+      refute html(ModelPicker, s) =~ "pending: applies"
+      assert html(ModelPicker, s) =~ "claude-opus-4"
+    end
+
+    test "a queued pick ends when the row drops its mark without running it, and the chip shows the row" do
+      s =
+        picked(%{@pick_node | model: "claude-haiku-4", thinking: "xhigh"}, %{
+          "model" => "claude-sonnet-5-5",
+          "thinking" => "xhigh"
+        })
+
+      s = ModelPicker.switched(s, {:ok, %{"model" => "claude-sonnet-5-5", "level" => "xhigh", "queued" => true}})
+      assert s.assigns.state == :queued
+
+      {:ok, s} =
+        ModelPicker.update(
+          %{node: Map.put(%{@pick_node | model: "claude-haiku-4", thinking: "xhigh"}, :pick_queued, true)},
+          s
+        )
+
+      assert html(ModelPicker, s) =~ "pending: applies after the running tool returns"
+
+      # the turn ended and jcode did not run the pick: the row keeps its model and drops the mark
+      {:ok, s} = ModelPicker.update(%{node: %{@pick_node | model: "claude-haiku-4", thinking: "xhigh"}}, s)
+      assert s.assigns.state == nil
+      h = html(ModelPicker, s)
+      refute h =~ "pending: applies"
+      assert h =~ "claude-haiku-4 · xhigh"
+    end
+
     test "a queued pick shows in the chip at once while the Now line keeps what jcode runs" do
       s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
       assert html(ModelPicker, s) =~ "gpt-5 · high ▾"

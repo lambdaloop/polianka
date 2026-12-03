@@ -9,7 +9,8 @@ defmodule Polianka.Edge.Runtime.EffortResend do
     * `seen(st, sid, :report, level)` compares jcode's reported level with the stored one: equal keeps the session
       armed (jcode may still report its default next), different sends the stored level once and disarms
     * `queued(st, sid)` marks a pick jcode has parked for its next request: it cancels a resend, since the stored
-      level is then not what the user wants
+      level is then not what the user wants. The core row shows the parked pick as pending (`pick_queued`) until a
+      report clears it
 
   The stored level is never changed. Blank stored levels are never sent. After one send the session is disarmed, so a
   level jcode clamps to another one cannot loop.
@@ -34,7 +35,7 @@ defmodule Polianka.Edge.Runtime.EffortResend do
 
   def seen(st, sid, :report, level) do
     case row(st, sid) do
-      %{"pick_queued" => true} -> Runtime.update(st, sid, %{"pick_queued" => nil, "effort_armed_at" => nil})
+      %{"pick_queued" => true} = s -> unqueue(st, sid, s)
       %{"effort_armed_at" => at} = s when is_integer(at) -> report(st, s, at, level)
       _ -> st
     end
@@ -43,9 +44,22 @@ defmodule Polianka.Edge.Runtime.EffortResend do
   @doc false
   def queued(st, sid) do
     case row(st, sid) do
-      %{} -> Runtime.update(st, sid, %{"pick_queued" => true, "effort_armed_at" => nil})
-      _ -> st
+      %{} = s ->
+        st = Runtime.update(st, sid, %{"pick_queued" => true, "effort_armed_at" => nil})
+        # the core row shows the pick as pending until jcode runs it (the chip and the picker read it)
+        Runtime.publish(st, s, "session.status", %{"pick_queued" => true})
+        st
+
+      _ ->
+        st
     end
+  end
+
+  # jcode reported its level after a parked pick: the pick ran, so the mark goes from the edge and from the core row
+  defp unqueue(st, sid, s) do
+    st = Runtime.update(st, sid, %{"pick_queued" => nil, "effort_armed_at" => nil})
+    Runtime.publish(st, s, "session.status", %{"pick_queued" => nil})
+    st
   end
 
   defp report(st, s, at, level) do

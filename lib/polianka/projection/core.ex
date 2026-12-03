@@ -339,7 +339,7 @@ defmodule Polianka.Projection.Core do
 
   @activity ~w(status status_detail cost_usd context_tokens compactions pending_inputs_count)
   @status_keys ~w(status status_detail status_reason next_step pending_inputs_count cost_usd context_tokens context_window
-    compactions model thinking completed_at completed_by outcome autonomy_effective)
+    compactions model thinking completed_at completed_by outcome autonomy_effective pick_queued)
 
   def session_status(st, ev) do
     node = ev["node"]
@@ -381,12 +381,19 @@ defmodule Polianka.Projection.Core do
       end
 
     st = cost_on_status(st, ev, cur["cost_usd"])
-    f = status_fields(p, cur, at)
+    f = status_fields(p, cur, at) |> pick_mark(p)
     st = Db.update(st, "sessions", node, Map.put(f, "updated_at", at))
     new = f["status"]
 
     if truthy?(new) and new != cur["status"], do: status_changed(st, node, new, at), else: st
   end
+
+  # a parked pick ends with the turn: jcode ran it, or never will (the mark does not outlive the turn)
+  defp pick_mark(f, %{"status" => s} = p) when s in ["idle", "complete"] do
+    if Map.has_key?(p, "pick_queued"), do: f, else: Map.put(f, "pick_queued", nil)
+  end
+
+  defp pick_mark(f, _p), do: f
 
   defp status_fields(p, cur, at) do
     f = Map.take(p, @status_keys)
