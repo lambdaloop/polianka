@@ -219,15 +219,6 @@ defmodule Polianka.Session.Server do
   @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
   def set_held(id, held?) when is_boolean(held?), do: :gen_statem.cast(via(id), {:set_held, held?})
 
-  @doc """
-  Option E: apply `mfa` ({m, f, args}, applied as is) at the next tool-call boundary: at once
-  (`:now`, the caller acts) when no tool call is in flight, else after the in-flight calls return
-  or when the next gated call arrives (that gate is held: the restart re-issues it). `:pending`
-  means the session applies it. The MFA lives in the session state (no closures).
-  """
-  def at_tool_boundary(id, {m, f, a} = mfa) when is_atom(m) and is_atom(f) and is_list(a),
-    do: :gen_statem.call(via(id), {:at_tool_boundary, mfa}, 5_000)
-
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
   def owner_token(home) do
     f = Path.join(home, "polianka-owner-token")

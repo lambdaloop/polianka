@@ -516,25 +516,9 @@ defmodule Polianka.Session.ServerTest do
     assert status(id) == :idle
   end
 
-  test "Option E: at_tool_boundary is :now when idle, else fires once the in-flight tool returns", %{id: id, opts: opts} do
+  test "an SDK callback mid-turn leaves no entry in flight once its tool returns", %{id: id, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
-    me = self()
-    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired0]}) == :now
-    refute_received :fired0
-    pid = server_pid(id)
-    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "b1", "name" => "bash"})})
-    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
-    refute_receive :fired, 100
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "b1", "output" => "ok"})})
-    assert_receive :fired, 2_000
-  end
-
-  test "an SDK callback mid-turn does not hold the tool boundary until the turn ends", %{id: id, opts: opts} do
-    {:ok, _} = Supervisor.start(opts)
-    wait(fn -> status(id) == :idle end)
-    me = self()
     pid = server_pid(id)
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "toolu_1", "name" => "hub_access_request"})})
@@ -544,23 +528,8 @@ defmodule Polianka.Session.ServerTest do
       {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}})}
     )
 
-    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
-    refute_receive :fired, 100
     send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "toolu_1", "output" => "ok"})})
-    assert_receive :fired, 2_000
-    {_, d} = :sys.get_state(pid)
-    assert d.tool_in == %{}
-  end
-
-  test "an entry made only by streamed input deltas never holds the tool boundary", %{id: id, opts: opts} do
-    {:ok, _} = Supervisor.start(opts)
-    wait(fn -> status(id) == :idle end)
-    me = self()
-    pid = server_pid(id)
-    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
-    # a late delta after its tool_done (or one for a call that never started) leaves an unnamed entry
-    send(pid, {:jcode, nil, frame(%{"ev" => "tool_input_delta", "call_id" => "late", "delta" => "{"})})
-    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :now
+    wait(fn -> elem(:sys.get_state(pid), 1).tool_in == %{} end)
   end
 
   test "per-role heap caps" do

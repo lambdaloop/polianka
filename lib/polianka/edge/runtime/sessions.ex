@@ -34,14 +34,11 @@ defmodule Polianka.Edge.Runtime.Sessions do
   alias Polianka.Edge.Runtime.Stale
   @call_ms 5_000
   @live ~w(starting live)
-  # access changed on a live session: restart its daemon (new sandbox) without cutting running work.
-  # A relaunch kills the daemon's kernel and background tasks, so (access-v2-fix shape 2):
-  #   * a session that asked (access_boundary, an answered request) relaunches at its next tool-call
-  #     boundary, and only once no background task runs;
+  # access changed on a live session: restart its daemon (new sandbox).
+  #   * a session whose request was answered (access_now) restarts at once, busy or idle: it re-runs
+  #     what was cut off;
   #   * every other change (a grant it did not ask for, a stale sandbox found by the root watch, a
-  #     shared-daemon move) waits until no turn and no background task runs;
-  #   * no deadline or cap ever relaunches a session that is still busy: it keeps waiting.
-  # access_now without the boundary API (test doubles only) applies at once.
+  #     shared-daemon move) waits until no turn and no background task runs.
   # restart reasons that move a session onto the current jcode build: a stale-build relaunch waits for a quiet
   # run, a topic restart (its manager restarted or reopened) waits only for the turns on the run
   @stale_reasons ["stale_build", "topic_restart", "manager_close"]
@@ -650,20 +647,15 @@ defmodule Polianka.Edge.Runtime.Sessions do
     every = st.o[:restart_poll_ms] || 500
     s = row(st, sid)
 
-    Logger.info(
-      "edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})"
-    )
+    Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])})")
 
     cond do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
       s["restart_reason"] in @stale_reasons ->
         wait_stale_build(st, s, sid, me)
 
-      s["access_boundary"] == true and boundary_api?(m) ->
-        wait_tool_boundary(st, m, sid, me)
-
-      s["access_now"] == true and not boundary_api?(m) ->
-        Runtime.run(st, fn -> send(me, {:access_restart, sid}) end)
+      s["access_now"] == true ->
+        send(me, {:access_restart, sid})
 
       true ->
         Runtime.run(st, fn ->
@@ -690,52 +682,6 @@ defmodule Polianka.Edge.Runtime.Sessions do
       Logger.info("edge runtime: #{sid} is idle, relaunching onto the current jcode build")
       send(me, {:access_restart, sid})
     end)
-  end
-
-  defp wait_tool_boundary(st, m, sid, me) do
-    cap = st.o[:boundary_wait_ms] || 60_000
-
-    Runtime.run(st, fn ->
-      r =
-        try do
-          m.at_tool_boundary(sid, {Polianka.Edge.Runtime.Sessions, :boundary_reached, [me, sid]})
-        catch
-          k, e ->
-            Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}")
-            :now
-        end
-
-      Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
-      # a tool still running after the cap (or a call whose end never arrived): restart anyway,
-      # the session re-runs the command that was cut off
-      if r == :pending,
-        do: Process.send_after(me, {:access_boundary_hit, sid}, cap),
-        else: send(me, {:access_boundary_hit, sid})
-    end)
-  end
-
-  @doc false
-  def boundary_api?(m), do: Code.ensure_loaded?(m) and function_exported?(m, :at_tool_boundary, 2)
-
-  @doc false
-  # the session reached a tool-call boundary with an access restart pending (an MFA it holds)
-  def boundary_reached(rt, sid), do: send(rt, {:access_boundary_hit, sid})
-
-  # at a tool boundary: relaunch unless background tasks run in the daemon (they would die with it)
-  @doc false
-  def boundary_hit(st, sid) do
-    me = self()
-    m = Runtime.mod(st)
-    every = st.o[:restart_poll_ms] || 500
-
-    if row(st, sid)["access_pending_restart"] == true do
-      Runtime.run(st, fn ->
-        wait_no_background(m, sid, every)
-        send(me, {:access_restart, sid})
-      end)
-    end
-
-    st
   end
 
   @doc false

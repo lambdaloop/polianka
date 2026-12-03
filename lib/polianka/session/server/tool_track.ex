@@ -1,13 +1,9 @@
 defmodule Polianka.Session.Server.ToolTrack do
-  @moduledoc "Per-turn tool bookkeeping for a session: inputs in flight, commits, written paths, boundaries."
+  @moduledoc "Per-turn tool bookkeeping for a session: inputs in flight, commits, written paths."
 
-  require Logger
   alias Polianka.Session.Server
   alias Polianka.Session.Server.{Connect, ToolSetup}
 
-  # Option E: a pending tool-boundary action fires once the in-flight tool calls have returned
-  # (or the turn ended); a gate call while it is pending fires it too (the gate is held, see frame/3)
-  @boundary_ends ~w(turn_done turn_failed turn_stopped)
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
   @tool_in_cap 65_536
 
@@ -92,40 +88,8 @@ defmodule Polianka.Session.Server.ToolTrack do
     _ -> :ok
   end
 
-  def boundary_check(d, %{"ev" => e} = ev) do
-    gate? = e == "tool_call" and ev["name"] == "jcode_tool_gate"
-
-    if Map.get(d, :boundary) != nil and (gate? or e in @boundary_ends or (e == "tool_done" and tools_in_flight(d) == 0)),
-      do: fire_boundary(d),
-      else: d
-  end
-
-  def boundary_check(d, _), do: d
-
-  def fire_boundary(d) do
-    {m, f, a} = d.boundary
-    d = %{d | boundary: nil}
-
-    try do
-      apply(m, f, a)
-    catch
-      k, e -> Logger.warning("session #{d.id}: tool-boundary action failed: #{inspect({k, e}, limit: 10)}")
-    end
-
-    d
-  end
-
-  # tool calls started and not yet returned (the gate's own call is not one); an entry made only by
-  # streamed input deltas, without a tool_start, never blocks a boundary
-  def tools_in_flight(d),
-    do:
-      Enum.count(d.tool_in, fn {_, t} ->
-        Map.get(t, :started, false) and t.name != "jcode_tool_gate" and not Map.get(t, :sdk, false)
-      end)
-
   def note_tool(d, %{"ev" => "tool_start", "call_id" => c, "name" => n}) when is_binary(c) do
-    started = %{name: n, started: true}
-    %{d | tool_in: Map.update(d.tool_in, c, Map.put(started, :input, []), &Map.merge(&1, started))}
+    %{d | tool_in: Map.update(d.tool_in, c, %{name: n, input: []}, &Map.put(&1, :name, n))}
   end
 
   def note_tool(d, %{"ev" => "tool_input_delta", "call_id" => c, "delta" => x})
@@ -139,7 +103,7 @@ defmodule Polianka.Session.Server.ToolTrack do
   end
 
   # an SDK callback (custom tool or gate) has jcode's own call id, not the model's tool id that
-  # tool_start/tool_done carry: it never gets a tool_done, so it is marked sdk and not counted in flight
+  # tool_start/tool_done carry: it never gets a tool_done, so it is marked sdk
   def note_tool(d, %{"ev" => "tool_call", "call_id" => c, "name" => n} = ev) when is_binary(c),
     do: %{d | tool_in: Map.put(d.tool_in, c, %{name: n, input: ev["input"], sdk: true})}
 

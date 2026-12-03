@@ -110,25 +110,32 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
   # off the runtime: the new options, then the old daemon stopped (and reaped when it was its own)
   defp access_relaunch_stop(st, sid, s) do
+    t0 = now_ms()
     opts = Launch.session_opts(st, s)
-
-    Logger.info(
-      "edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})"
-    )
-
+    t1 = now_ms()
     m0 = Runtime.mod(st)
     if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
     Runtime.stop_fun(st.o).(sid)
+    t2 = now_ms()
+    own? = own_daemon?(st, s, opts)
+
     # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
-    if own_daemon?(st, s, opts) do
+    if own? do
       H.note_lost(opts[:run], "its access changed")
       (st.o[:reap] || (&H.reap/1)).(opts[:run])
     else
       if s["role"] in ["manager", "root"], do: Stale.replace_stale_daemon(st, s, opts)
     end
 
+    Logger.info(
+      "edge runtime: #{sid} relaunching for its access (own daemon: #{own?}, run #{opts[:run]}): " <>
+        "opts #{t1 - t0} ms, stop #{t2 - t1} ms, reap #{now_ms() - t2} ms"
+    )
+
     opts
   end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   @doc false
   # a continuation job finished (Roots.io_then/6): back on the runtime
@@ -716,7 +723,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   end
 
   # hub_access_request card (accessrt.ts onAnswer): allow applies the proposed (or edited) access,
-  # restarts the session's sandbox at the turn boundary and tells it after the restart; deny tells
+  # restarts the session's sandbox at once and tells it after the restart; deny tells
   # it now. The manager gets one line either way.
   @doc false
   def access_request_answered(st, sid, ask, ans, c) do
@@ -725,7 +732,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     case HubTools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         next = fresh_next(st, sid, ask, ans, next)
-        st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
+        st = Parked.park(Runtime.update(st, sid, %{"access_now" => true}), sid, stext)
 
         {res, st} =
           Commands.run(
