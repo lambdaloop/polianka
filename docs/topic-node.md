@@ -55,6 +55,35 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
 * Deferred to B6: `blob_get`/`blob` and `catalog` delta frames (the frames exist in `Proto`; the hub answers none
   yet).
 
+## Owner lookup and pjcode (architecture B5)
+
+**One routing input on the hub: `Polianka.TopicLink.Owner`.** `lookup(topic)` answers `%{kind: :live | :topic_node,
+link: :local | :up | :down, home, window_epoch, since, behind}` from the owner catalog row and the hub's link view;
+`route(topic)` turns it into `{:live, core}`, `{:topic_node, hub}` or `{:error, text}`. A topic node that is down is an
+error saying where the topic lives and since when ("topic T lives on HOME; its node is offline since ..."): there is no
+fallback to another owner, and a catalog store that cannot be read raises instead of reading as `live` (R5, R6). With
+the flag `topic_link_enabled` off every topic is `live` and nothing is read. `Commands.Native.command/4` and the
+partition banner in `Topic.CommandLog.native_up?/2` use it. Edge-scoped doors (`EdgeLink.Hub`, `Commands.Edge`,
+`edge_list`, `Topic.Idle`, broker, blobs, `_topic_create`) are about an edge machine, not a topic's owner, and are
+listed as such in `test/topic_link/owner_contract_test.exs`, which fails when a new caller of the edge doors appears
+that is in neither list.
+
+**Moved topics (W11).** On the live node `polianka topic open|attach|close` refuses a topic the catalog gives to a
+node: "topic moved to HOME, rerun pjcode (version 2)". `pjcode --version` prints the version, `polianka topic owner`
+prints `topic_node<TAB>id<TAB>home` for such a topic.
+
+**pjcode start-or-attach.** `bin/polianka` reads `$POLIANKA_TOPICS_DIR/index.json` (`{id: {slug, home, cwd}}`, written
+by the migration, B6). When it names exactly one topic for this slug and folder, `topic open` runs
+`bin/polianka-node open ID SLUG --pid $$ --cwd $PWD` (flock `node.lock`, start the node if `cli.sock` does not answer,
+`attach` then the `open` verb, which runs `CLI.Open.run` in the node and answers the TUI argv), `topic attach` is the
+presence heartbeat (`polianka-node heartbeat`, never starts a node) and `topic close` is `polianka-node leave` (never
+starts a node). A topic on another machine stops with "topic lives on HOME: ssh there" (exit 3). Without the file, or
+for any other topic, the live node answers as before, so the hub being down does not stop an open of a node topic.
+The host-node route in `bin/polianka` is deleted (D7).
+
+Not in B5: creating a **new** topic on a node (the node's `open` refuses "create topics with pjcode on the live node"),
+and `topic list` does not show node topics yet.
+
 ## Node.Boot: why `Edge.Runtime` boots with `boot: true`
 
 The spec said "no Node.Boot". The node does start `Edge.Runtime` with `boot: true`, so `Edge.Node.Boot` runs. It

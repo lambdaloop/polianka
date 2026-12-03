@@ -350,14 +350,25 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
-  def native_up?(nil), do: false
+  # `topic`: a topic a node owns is online while its node's link is up, whatever edge it names
+  def native_up?(edge, topic \\ nil)
+  def native_up?(nil, nil), do: false
 
-  def native_up?(edge) do
+  def native_up?(edge, topic) do
+    case Polianka.TopicLink.Owner.lookup(topic || "") do
+      %{kind: :topic_node, link: link} -> link == :up
+      _ -> edge_up?(edge)
+    end
+  catch
+    _, _ -> false
+  end
+
+  defp edge_up?(nil), do: false
+
+  defp edge_up?(edge) do
     case Polianka.EdgeLink.Hub.edges() do
       %{^edge => %{up: true}} -> true
       _ -> false
     end
-  catch
-    _, _ -> false
   end
 end

@@ -6,6 +6,8 @@
 #   start   start the node detached unless it answers; wait for cli.sock. Races start one node (flock node.lock).
 #   status  the node's status JSON, or "down" (exit 1).
 #   stop    ask the node to stop (daemons keep running; the next pjcode adopts them); fine when it is down.
+#   open <id> <slug> [--pid P] [--cwd DIR]  ensure, then the manager's TUI argv in `polianka` reply format.
+#   heartbeat <id> <slug> [pid]  renew a holder (never starts a node).   leave <id> <slug>  close the topic now.
 #   call <id> '<json>'  one raw request.
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
 # Environment: POLIANKA_TOPICS_DIR (default /nvme1/$USER/polianka-data/topics, never NFS), POLIANKA_RELEASE (the
@@ -42,9 +44,9 @@ wrong_machine() {
 # one JSON line out, one JSON line back; OpenBSD nc, socat as the fallback
 call() {
   if command -v nc >/dev/null 2>&1; then
-    printf '%s\n' "$1" | timeout 20 nc -U -N "$SOCK" 2>/dev/null
+    printf '%s\n' "$1" | timeout "${CALL_T:-20}" nc -U -N "$SOCK" 2>/dev/null
   else
-    printf '%s\n' "$1" | timeout 20 socat - "UNIX-CONNECT:$SOCK" 2>/dev/null
+    printf '%s\n' "$1" | timeout "${CALL_T:-20}" socat - "UNIX-CONNECT:$SOCK" 2>/dev/null
   fi
 }
 
@@ -100,6 +102,42 @@ case "$cmd" in
     ;;
   stop)
     if answers; then call '{"verb":"stop"}'; else echo down; fi
+    ;;
+  open)
+    # open <id> <slug> [--pid P] [--cwd DIR]: start or attach, then answer in `polianka` reply format (exec argv | error)
+    slug="${1:-}"; shift || true
+    pid="$$" cwd="$PWD"
+    while (($#)); do
+      case "$1" in
+        --pid) pid="$2"; shift 2 ;;
+        --cwd) cwd="$2"; shift 2 ;;
+        *) die "unknown option $1" 2 ;;
+      esac
+    done
+    start
+    call "$(jq -cn --argjson pid "$pid" '{verb:"attach",pid:$pid,kind:"tui"}')" >/dev/null
+    CALL_T=90 call "$(jq -cn --arg slug "$slug" --arg cwd "$cwd" '{verb:"open",slug:(if $slug == "" then null else $slug end),cwd:$cwd,env:($ENV | {JCODE_BIN,POLIANKA_JCODE_BIN,PE_JCODE_BIN} | with_entries(select(.value != null)))}')" |
+      jq -r 'if .ok then "exec", .exec[] else "error 1", .error end'
+    ;;
+  heartbeat)
+    # heartbeat <id> <slug> [pid]: renew the holder of a running node; never starts one (a closed topic stays closed)
+    slug="${1:-}" pid="${2:-}"
+    if answers; then
+      call "$(jq -cn --arg pid "$pid" '{verb:"attach",kind:"tui"} + (if $pid == "" then {} else {pid:($pid|tonumber)} end)')" >/dev/null
+      printf 'print\nattached topic %s\n' "${slug:-$id}"
+    else
+      printf 'print\ntopic %s has no running node\n' "${slug:-$id}"
+    fi
+    ;;
+  leave)
+    # leave <id> <slug>: close the topic now (its sessions stop, the node exits)
+    slug="${1:-}"
+    if answers; then
+      call '{"verb":"close"}' >/dev/null
+      printf 'print\nclosing topic %s: its node stops its sessions and exits\n' "${slug:-$id}"
+    else
+      printf 'print\ntopic %s has no running node\n' "${slug:-$id}"
+    fi
     ;;
   call)
     [[ $# -ge 1 ]] || die "usage: polianka-node call <id> '<json>'" 2

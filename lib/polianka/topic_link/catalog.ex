@@ -24,6 +24,36 @@ defmodule Polianka.TopicLink.Catalog do
     end
   end
 
+  @doc "Like `get/2` but a store that fails raises: routing must never read a broken store as `live` (R6)."
+  def get!(store, topic) do
+    case Reader.entity_get(store, @kind, topic) do
+      %{} = row -> row
+      nil -> @live
+      e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
+    end
+  end
+
+  @doc "Like `all/1` but a store that fails raises."
+  def all!(store) do
+    case Reader.entities(store, @kind, @bucket) do
+      rows when is_list(rows) -> Map.new(rows)
+      e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
+    end
+  end
+
+  @doc "The owner row of a topic that lives on a node: `slug` and `cwd` let the live node refuse an old pjcode."
+  @spec moved_row(String.t(), non_neg_integer, String.t() | nil, String.t() | nil) :: map
+  def moved_row(home, window_epoch, slug, cwd) do
+    %{
+      "owner" => "topic_node",
+      "home" => home,
+      "window_epoch" => window_epoch,
+      "slug" => slug,
+      "cwd" => cwd,
+      "moved_at" => System.os_time(:millisecond)
+    }
+  end
+
   @doc "Write the owner row of `topic`."
   @spec put(term, String.t(), map) :: :ok | {:error, term}
   def put(store, topic, %{} = row) do

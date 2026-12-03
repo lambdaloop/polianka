@@ -7,10 +7,13 @@
 # extension picker reads it). jcode passes JCODE_BIN (its own exe); POLIANKA_JCODE_BIN stays an alias.
 set -euo pipefail
 me="$(basename "$0")"
-usage() { echo "Usage: $me [<topic-slug>] [--headless] | $me close [<topic-slug>] | $me topics --json [--cwd DIR]" >&2; exit 2; }
+usage() { echo "Usage: $me [<topic-slug>] [--headless] | $me --version | $me close [<topic-slug>] | $me topics --json [--cwd DIR]" >&2; exit 2; }
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 POLIANKA="${PJCODE_POLIANKA:-$here/polianka}"
 if [[ -n "${JCODE_BIN:-}" ]]; then export POLIANKA_JCODE_BIN="$JCODE_BIN"; fi
+
+# the pjcode version (B6 preflight checks it: version 2 and later start or attach to a topic node, see Owner.moved_text)
+if [[ "${1:-}" == --version ]]; then echo "pjcode 2"; exit 0; fi
 
 if [[ "${1:-}" == topics ]]; then
   shift

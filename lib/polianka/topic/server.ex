@@ -183,7 +183,7 @@ defmodule Polianka.Topic.Server do
       seq: st.seq,
       host: st.host,
       # live presence: the native edge's link is up
-      online: CommandLog.native_up?(Map.get(st, :native)),
+      online: CommandLog.native_up?(Map.get(st, :native), st.topic),
       ack: Ingest.contiguous_high(st.ingest),
       commands: map_size(st.commands)
     }

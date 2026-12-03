@@ -148,6 +148,8 @@ defmodule Polianka.TopicNode.CliSocket do
     %{"ok" => true, "stopping" => true}
   end
 
+  defp verb(%{"verb" => "open", "cwd" => _} = req, _srv, ctx, _snap), do: open(req, ctx)
+
   defp verb(%{"verb" => "op", "cmd" => cmd}, _srv, ctx, _snap) when is_map(cmd) do
     cmd = cmd |> Map.put("topic", ctx.id) |> Map.put_new("actor", "cli") |> Map.put_new("via", "cli")
     Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
@@ -155,6 +157,16 @@ defmodule Polianka.TopicNode.CliSocket do
 
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
+
+  # the TUI argv of the topic's manager, as `polianka topic open` answers on the live node (never creates a topic)
+  defp open(%{"cwd" => cwd} = req, ctx) do
+    api = ctx.cfg[:open_api] || Polianka.TopicNode.OpenApi
+
+    case Polianka.CLI.Open.run(req["slug"], cwd, req["env"] || %{}, api: api) do
+      {:exec, argv} -> %{"ok" => true, "exec" => argv}
+      {:error, msg} -> %{"ok" => false, "error" => msg}
+    end
+  end
 
   defp op(ctx, op, extra) do
     Map.merge(%{"op" => op, "topic" => ctx.id, "actor" => "lili", "via" => "cli"}, extra)

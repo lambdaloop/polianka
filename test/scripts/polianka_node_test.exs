@@ -22,6 +22,9 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
   read -r l
   case "$l" in
     *ping*) echo '{"ok":true,"pong":true}' ;;
+    *'"slug":"fail"'*) echo '{"ok":false,"error":"nope"}' ;;
+    *'"verb":"open"'*) echo '{"ok":true,"exec":["env","JCODE_HOME=/h","jcode"]}' ;;
+    *'"verb":"close"'*) echo '{"ok":true,"closing":true}' ;;
     *attach*) echo '{"ok":true,"holders":1}' ;;
     *status*) echo '{"ok":true,"topic":"t"}' ;;
     *stop*) echo '{"ok":true,"stopping":true}' ;;
@@ -107,6 +110,28 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     assert {_, 0} = run(ctx.env, ["start", "t1"])
     assert {out, 0} = run(ctx.env, ["stop", "t1"])
     assert out =~ "stopping"
+  end
+
+  test "open starts or attaches, then answers the manager's TUI argv in polianka's reply format", ctx do
+    assert {"exec\nenv\nJCODE_HOME=/h\njcode\n", 0} = run(ctx.env, ["open", "t1", "proj", "--pid", "77", "--cwd", "/w"])
+    assert {"exec\n" <> _, 0} = run(ctx.env, ["open", "t1", "proj", "--pid", "78", "--cwd", "/w"])
+    assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 1
+    assert {"error 1\nnope\n", 0} = run(ctx.env, ["open", "t1", "fail", "--pid", "79", "--cwd", "/w"])
+  end
+
+  test "heartbeat and leave never start a node", ctx do
+    assert {"print\ntopic proj has no running node\n", 0} = run(ctx.env, ["heartbeat", "t1", "proj", "5"])
+    assert {"print\ntopic proj has no running node\n", 0} = run(ctx.env, ["leave", "t1", "proj"])
+    assert File.read!(ctx.log) == ""
+    assert {_, 0} = run(ctx.env, ["start", "t1"])
+    assert {"print\nattached topic proj\n", 0} = run(ctx.env, ["heartbeat", "t1", "proj", "5"])
+    assert {"print\nclosing topic proj" <> _, 0} = run(ctx.env, ["leave", "t1", "proj"])
+  end
+
+  test "open on the wrong machine stops with exit 3", ctx do
+    File.write!(Path.join(ctx.topics, "index.json"), ~s({"t1":{"slug":"x","home":"ws9","cwd":"/w"}}))
+    assert {out, 3} = run(ctx.env, ["open", "t1", "x", "--cwd", "/w"])
+    assert out =~ "ssh there"
   end
 
   test "a topic whose home is another machine stops early and starts nothing (S5)", ctx do

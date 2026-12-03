@@ -1,0 +1,104 @@
+defmodule Polianka.Scripts.PoliankaRouteTest do
+  # architecture B5: bin/polianka sends `topic open|attach|close` to a topic node when this machine's registry names
+  # the topic for this folder, and to the live node otherwise. The host-node route is gone.
+  use ExUnit.Case, async: true
+
+  @script Path.expand("bin/polianka")
+
+  setup do
+    base = Path.join(System.tmp_dir!(), "pe-route-#{System.unique_integer([:positive])}")
+    topics = Path.join(base, "topics")
+    work = Path.join(base, "work")
+    File.mkdir_p!(Path.join(base, "bin"))
+    File.mkdir_p!(topics)
+    File.mkdir_p!(work)
+    File.cp!(@script, Path.join(base, "bin/polianka"))
+    File.chmod!(Path.join(base, "bin/polianka"), 0o755)
+    log = Path.join(base, "calls.log")
+    File.write!(log, "")
+
+    exe = fn path, body ->
+      File.write!(path, "#!/usr/bin/env bash\n" <> body)
+      File.chmod!(path, 0o755)
+    end
+
+    exe.(
+      Path.join(base, "bin/polianka-node"),
+      ~s(echo "NODE $*" >>"$FAKE_LOG"\n[[ "$1" == open && "$3" == boom ]] && { echo "node says no" >&2; exit 3; }\nprintf 'print\\nfrom node\\n'\n)
+    )
+
+    exe.(Path.join(base, "bin/polianka-host"), ~s(echo "HOST $*" >>"$FAKE_LOG"\n))
+    exe.(Path.join(base, "rel"), ~s(echo "LIVE $*" >>"$FAKE_LOG"\nprintf 'print\\nfrom live\\n'\n))
+    on_exit(fn -> File.rm_rf(base) end)
+
+    env = [
+      {"POLIANKA_RELEASE", Path.join(base, "rel")},
+      {"RELEASE_COOKIE", "x"},
+      {"POLIANKA_TOPICS_DIR", topics},
+      {"FAKE_LOG", log},
+      {"XDG_CONFIG_HOME", Path.join(base, "cfg")},
+      {"XDG_STATE_HOME", Path.join(base, "state")},
+      {"POLIANKA_PRESENCE_DIR", Path.join(base, "presence")}
+    ]
+
+    {:ok, base: base, topics: topics, work: work, log: log, env: env, bin: Path.join(base, "bin/polianka")}
+  end
+
+  defp run(c, args), do: System.cmd(c.bin, args, env: c.env, cd: c.work, stderr_to_stdout: true)
+  defp calls(c), do: c.log |> File.read!() |> String.split("\n", trim: true)
+
+  defp register(c, slug \\ "proj", cwd \\ nil) do
+    File.write!(
+      Path.join(c.topics, "index.json"),
+      JSON.encode!(%{"t1" => %{"slug" => slug, "home" => "ws1", "cwd" => cwd || c.work}})
+    )
+  end
+
+  test "a registered topic goes to its node and never touches the live node", c do
+    register(c)
+    assert {"from node\n", 0} = run(c, ["topic", "open", "proj"])
+    assert [line] = calls(c)
+    assert line =~ ~r/^NODE open t1 proj --pid \d+ --cwd /
+    assert {"from node\n", 0} = run(c, ["topic", "attach", "proj", "4242"])
+    assert {"from node\n", 0} = run(c, ["topic", "close", "proj"])
+    assert Enum.drop(calls(c), 1) == ["NODE heartbeat t1 proj 4242", "NODE leave t1 proj"]
+  end
+
+  test "no registry file: the live node answers, nothing else runs", c do
+    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
+    assert [live] = calls(c)
+    assert live =~ "LIVE rpc"
+  end
+
+  test "a registry without this slug or this folder leaves the topic to the live node", c do
+    register(c, "other")
+    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
+    register(c, "proj", "/elsewhere")
+    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
+    assert Enum.all?(calls(c), &String.starts_with?(&1, "LIVE"))
+  end
+
+  test "other topic verbs stay on the live node even for a registered topic", c do
+    register(c)
+    assert {"from live\n", 0} = run(c, ["topic", "list"])
+    assert Enum.all?(calls(c), &String.starts_with?(&1, "LIVE"))
+  end
+
+  test "a node that refuses stops the open with its exit code and message", c do
+    register(c, "boom")
+    assert {out, 3} = run(c, ["topic", "open", "boom"])
+    assert out =~ "node says no"
+  end
+
+  test "the host-node route is gone: a host-node.env changes nothing and the script never names the host node", c do
+    File.mkdir_p!(Path.join(c.env |> Map.new() |> Map.fetch!("XDG_CONFIG_HOME"), "polianka"))
+    File.write!(Path.join(c.env |> Map.new() |> Map.fetch!("XDG_CONFIG_HOME"), "polianka/host-node.env"), "x=1\n")
+    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
+    refute Enum.any?(calls(c), &String.starts_with?(&1, "HOST"))
+
+    src = File.read!(@script)
+    refute src =~ "host-node"
+    refute src =~ "host_route"
+    refute src =~ "polianka-host"
+  end
+end

@@ -167,58 +167,15 @@ defmodule Polianka.Scripts.PoliankaHostTest do
     assert [%{cmd: "rpc", node: "polianka@127.0.0.1", what: "topic open x", cookie: "livecookie"}] = calls(c)
   end
 
-  test "with the file and no live owner: open, attach and close go to the host node", c do
+  test "with the opt-in file bin/polianka no longer routes to the host node: one rpc, to the live node", c do
     enable(c)
 
-    started =
-      for {args, what} <- [
-            {["topic", "open", "--headless", "x"], "topic owner x"},
-            {["topic", "attach", "x", "123"], "topic owner x"},
-            {["topic", "close"], "topic owner"},
-            {["topic", "y"], "topic owner y"}
-          ] do
-        File.rm(Path.join(c.base, "log"))
-        {out, 0} = run(@polianka, args, c)
-        assert out == "HOST #{Enum.join(args, " ")}\n"
-        cs = calls(c)
-        assert hd(cs) |> Map.take([:node, :what]) == %{node: "polianka@127.0.0.1", what: what}
-        last = List.last(cs)
-        assert last.node == c.node and last.what == Enum.join(args, " ")
-        refute Enum.any?(cs, &(&1.node == "polianka@127.0.0.1" and &1.what == Enum.join(args, " ")))
-        length(daemons(c))
-      end
-
-    # the first one started the host node, the others found it up
-    assert started == [1, 0, 0, 0]
-  end
-
-  test "with the file and a live owner (or a live node failing) the command stays on the live node", c do
-    enable(c)
-
-    for owner <- ["live", "garbage"] do
+    for args <- [["topic", "open", "x"], ["topic", "attach", "x", "123"], ["topic", "close"], ["topic", "list"]] do
       File.rm(Path.join(c.base, "log"))
-      {out, 0} = run(@polianka, ["topic", "open", "x"], c, [{"FAKE_OWNER", owner}])
-      assert out == "LIVE topic open x\n"
-
-      assert Enum.map(calls(c), &{&1.node, &1.what}) == [
-               {"polianka@127.0.0.1", "topic owner x"},
-               {"polianka@127.0.0.1", "topic open x"}
-             ]
+      {out, 0} = run(@polianka, args, c)
+      assert out =~ "LIVE"
+      assert [%{node: "polianka@127.0.0.1"}] = calls(c)
+      assert daemons(c) == []
     end
-
-    # other commands are never routed: one rpc as before
-    File.rm(Path.join(c.base, "log"))
-    {_, 0} = run(@polianka, ["topic", "new", "x"], c)
-    assert [%{node: "polianka@127.0.0.1", what: "topic new x"}] = calls(c)
-  end
-
-  test "topic list shows the host node's topics too, without starting it", c do
-    enable(c)
-    {out, 0} = run(@polianka, ["topic", "list"], c)
-    assert out == "LIVE-topic\tjcode\trunning\t2026\n"
-    assert daemons(c) == []
-    {_, 0} = run(@host, ["ensure"], c)
-    {out, 0} = run(@polianka, ["topic", "list"], c)
-    assert out == "LIVE-topic\tjcode\trunning\t2026\nHOST-topic\tjcode\trunning\t2026\n"
   end
 end

@@ -1,0 +1,46 @@
+defmodule Polianka.TopicNode.Registry do
+  @moduledoc """
+  The machine's local registry of the topics that live on topic nodes: `$POLIANKA_TOPICS_DIR/index.json`, one object
+  `{topic id => {slug, home, cwd}}`. pjcode reads it (bin/polianka, bin/polianka-node through `jq`) to find a topic's
+  node without the hub, so `open` still works with the hub down. Written atomically by the migration (B6).
+  """
+  alias Polianka.Persist.Raw
+
+  @doc "The registry file of `topics_dir`."
+  def path(topics_dir), do: Path.join(topics_dir, "index.json")
+
+  @doc ~S|`%{id => %{"slug" =>, "home" =>, "cwd" =>}}` (empty when the file is absent or unreadable).|
+  def read(topics_dir) do
+    with {:ok, text} <- File.read(path(topics_dir)),
+         {:ok, %{} = m} <- JSON.decode(text) do
+      m
+    else
+      _ -> %{}
+    end
+  end
+
+  @doc "Record where topic `id` lives."
+  def put(topics_dir, id, %{} = entry) do
+    entry = Map.take(entry, ["slug", "home", "cwd"])
+    write(topics_dir, Map.put(read(topics_dir), id, entry))
+  end
+
+  @doc "Forget topic `id` (a rollback)."
+  def delete(topics_dir, id), do: write(topics_dir, Map.delete(read(topics_dir), id))
+
+  @doc "`{id, entry}` of the topic with this slug in this folder (either nil: it must be unique), or nil."
+  def lookup(topics_dir, slug, cwd) do
+    hits =
+      for {id, e} <- read(topics_dir), slug in [nil, e["slug"]], cwd in [nil, e["cwd"]], do: {id, e}
+
+    case hits do
+      [hit] -> hit
+      _ -> nil
+    end
+  end
+
+  defp write(topics_dir, map) do
+    File.mkdir_p!(topics_dir)
+    Raw.write_atomic(:marker, path(topics_dir), JSON.encode!(map))
+  end
+end

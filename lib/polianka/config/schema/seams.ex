@@ -37,6 +37,8 @@ defmodule Polianka.Config.Schema.Seams do
      "test seam: backend recording seen reports (in memory in tests)"},
     {:test_sandbox_build_caches, :module, nil, :seams, [:test], "test seam: build cache names bound into the sandbox"},
     {:test_subagent_src, :module, nil, :seams, [:test], "test seam: data source module of the subagent page"},
+    {:test_topic_link_owner, :any, nil, :seams, [:test],
+     "test seam: keyword [enabled:, store:, hub:] for the topic owner lookup (default: the real flag, core store, hub)"},
     {:test_upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test],
      "test seam: function reporting free disk space for uploads"},
     {:test_web_actions, :module, PoliankaWeb.Actions, :seams, [:test], "test seam: actions module of the web pages"},

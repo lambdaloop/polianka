@@ -6,6 +6,10 @@ does not already own. It is the same release as the live node, started as an **e
 The hub (core) keeps the topic rows; the host node runs the managers and the jcodes, which link to it over the
 host socket (`$XDG_RUNTIME_DIR/polianka-host.sock`, else `/tmp/polianka-host-<uid>/host.sock`).
 
+**Status (architecture B5, decision D7): the host node stays off and its route is deleted.** `bin/polianka` no longer
+asks `polianka-host` anything, even when `host-node.env` exists; topics on this machine move to topic nodes
+(docs/topic-node.md). `bin/polianka-host`, `scripts/host-node-enable.sh` and `lib/polianka/host*.ex` are removed in B10.
+
 It is **off by default**. While it is off, `bin/polianka` behaves exactly as before and makes no extra RPC.
 
 ## How it runs

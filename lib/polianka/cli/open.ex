@@ -20,6 +20,7 @@ defmodule Polianka.CLI.Open do
   """
 
   alias Polianka.Edge.Runtime
+  alias Polianka.TopicLink.Owner
 
   @live ~w(starting working idle waiting blocked running waiting_ask)
   @slug ~r/^[a-z0-9][a-z0-9-]{0,39}$/
@@ -111,6 +112,7 @@ defmodule Polianka.CLI.Open do
         case find(api, slug, cwd) do
           {:ok, mgr} -> live(api, mgr, slug, false, opts)
           {:error, _} = e -> e
+          {:moved, row} -> {:error, Owner.moved_text(row)}
           :none when slug == nil -> {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
           :none -> create_open(api, slug, cwd, opts)
         end
@@ -162,6 +164,7 @@ defmodule Polianka.CLI.Open do
       true ->
         case find(api, slug, cwd) do
           :none -> {:print, "none"}
+          {:moved, r} -> {:print, "topic_node\t#{r["topic"]}\t#{r["home"]}"}
           _ -> {:print, "live"}
         end
     end
@@ -190,6 +193,7 @@ defmodule Polianka.CLI.Open do
       true ->
         case find(api, slug, cwd) do
           {:ok, %{"topic" => topic} = mgr} when is_binary(topic) -> close_topic(api, slug, topic, mgr)
+          {:moved, row} -> {:error, "polianka: " <> Owner.moved_text(row)}
           {:error, _} = e -> e
           _ -> {:error, "polianka: no topic in #{cwd} to close"}
         end
@@ -215,25 +219,24 @@ defmodule Polianka.CLI.Open do
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
-        case find(api, slug, cwd) do
-          {:ok, %{"topic" => topic} = mgr} when is_binary(topic) ->
-            case attach_op(api, mgr, pid) do
-              :ok -> {:print, "attached topic #{slug || topic}"}
-              {:error, _} = e -> e
-            end
-
-          {:error, _} = e ->
-            e
-
-          _ ->
-            {:error, "polianka: no topic in #{cwd} to attach"}
-        end
+        attached(find(api, slug, cwd), api, slug, cwd, pid)
     end
   rescue
     e -> {:error, "polianka: " <> Exception.message(e)}
   catch
     :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
   end
+
+  defp attached({:ok, %{"topic" => topic} = mgr}, api, slug, _cwd, pid) when is_binary(topic) do
+    case attach_op(api, mgr, pid) do
+      :ok -> {:print, "attached topic #{slug || topic}"}
+      {:error, _} = e -> e
+    end
+  end
+
+  defp attached({:moved, row}, _api, _slug, _cwd, _pid), do: {:error, "polianka: " <> Owner.moved_text(row)}
+  defp attached({:error, _} = e, _api, _slug, _cwd, _pid), do: e
+  defp attached(_, _api, _slug, cwd, _pid), do: {:error, "polianka: no topic in #{cwd} to attach"}
 
   # the root lease of the topic: held while its jcode is attached; a manager, child or boot starts only under it
   defp attach_op(api, mgr, pid) do
@@ -380,7 +383,17 @@ defmodule Polianka.CLI.Open do
         {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &display(api, &1))} (name one)"}
 
       true ->
-        :none
+        moved_or_none(api, slug, cwd)
+    end
+  end
+
+  # a topic a node owns has no manager here: an old pjcode must be told, not given a second topic of that name (W11)
+  defp moved_or_none(api, slug, cwd) do
+    found = if function_exported?(api, :moved, 2), do: api.moved(slug, cwd), else: Owner.moved(slug, cwd)
+
+    case found do
+      {:ok, row} -> {:moved, row}
+      _ -> :none
     end
   end
 
