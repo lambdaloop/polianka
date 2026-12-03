@@ -47,12 +47,12 @@ defmodule Polianka.CLI.OpenOwnerTest do
     assert owner("else", "/w/proj") == {:print, "none"}
   end
 
-  test "none for a manager its topic closed (paused, manager_close), so the host node may take the topic" do
+  test "live for a manager its topic closed (paused, manager_close): the open resumes it here, never a new topic" do
     closed = %{"status" => "paused", "status_reason" => "manager_close"}
     Api.put(:sessions, [mgr("a", "/w/proj", closed)])
-    assert owner(nil, "/w/proj") == {:print, "none"}
+    assert owner(nil, "/w/proj") == {:print, "live"}
     Api.put(:sessions, [mgr("a", "/w/proj", Map.put(closed, "slug", "proj"))])
-    assert owner("proj", "/w/proj") == {:print, "none"}
+    assert owner("proj", "/w/proj") == {:print, "live"}
   end
 
   test "a closed manager does not hide a live one in the same folder" do

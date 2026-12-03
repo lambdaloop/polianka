@@ -108,7 +108,7 @@ defmodule Polianka.CLI.Open do
         {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
 
       true ->
-        case find(api, slug, cwd, opts) do
+        case find(api, slug, cwd) do
           {:ok, mgr} -> live(api, mgr, slug, false, opts)
           {:error, _} = e -> e
           :none when slug == nil -> {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
@@ -160,7 +160,7 @@ defmodule Polianka.CLI.Open do
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
-        case find(api, slug, cwd, Keyword.put(opts, :owner, true)) do
+        case find(api, slug, cwd) do
           :none -> {:print, "none"}
           _ -> {:print, "live"}
         end
@@ -188,7 +188,7 @@ defmodule Polianka.CLI.Open do
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
-        case find(api, slug, cwd, opts) do
+        case find(api, slug, cwd) do
           {:ok, %{"topic" => topic} = mgr} when is_binary(topic) -> close_topic(api, slug, topic, mgr)
           {:error, _} = e -> e
           _ -> {:error, "polianka: no topic in #{cwd} to close"}
@@ -215,7 +215,7 @@ defmodule Polianka.CLI.Open do
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
-        case find(api, slug, cwd, opts) do
+        case find(api, slug, cwd) do
           {:ok, %{"topic" => topic} = mgr} when is_binary(topic) ->
             case attach_op(api, mgr, pid) do
               :ok -> {:print, "attached topic #{slug || topic}"}
@@ -354,16 +354,11 @@ defmodule Polianka.CLI.Open do
 
   defp same_dir?(_, _), do: false
 
-  # a manager its topic closed stays paused (status_reason manager_close) for a reopen:
-  # nothing runs it, so owner says none
-  defp closed_by_topic?(s), do: s["status"] == "paused" and s["status_reason"] == "manager_close"
-
-  defp find(api, slug, cwd, opts) do
+  defp find(api, slug, cwd) do
     mgrs =
       for s <- api.sessions(),
           s["role"] in ["manager", "root"],
           s["status"] not in ["complete", "killed", "dead", "released"],
-          not (opts[:owner] == true and closed_by_topic?(s)),
           do: s
 
     here = Enum.filter(mgrs, &same_dir?(&1["cwd"], cwd))
