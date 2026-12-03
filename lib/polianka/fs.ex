@@ -71,6 +71,17 @@ defmodule Polianka.Fs do
     end
   end
 
+  @doc "The modification time of `path` in POSIX seconds (`File.stat(path, time: :posix)`'s `mtime`)."
+  def mtime(path) do
+    case :prim_file.read_file_info(path(path), [{:time, :posix}]) do
+      {:ok, info} -> {:ok, elem(info, 5)}
+      other -> other
+    end
+  end
+
+  @doc "Like `File.rm/1` (a file or symlink, not a directory)."
+  def rm(path), do: :prim_file.delete(path(path))
+
   @doc "Like `File.mkdir_p/1`: no call for a directory that exists, one `make_dir` per missing level."
   def mkdir_p(path) do
     path = path(path)

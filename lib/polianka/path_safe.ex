@@ -92,7 +92,7 @@ defmodule Polianka.PathSafe do
   defp resolve([s | rest], acc, n, loose) do
     next = Path.join(acc, s)
 
-    case File.read_link(next) do
+    case Polianka.Fs.read_link(next) do
       {:ok, target} ->
         t = if String.starts_with?(target, "/"), do: target, else: Path.join(acc, target)
         {:ok, t} = normalize(t)
@@ -103,7 +103,7 @@ defmodule Polianka.PathSafe do
 
       {:error, _} ->
         cond do
-          File.exists?(next) -> resolve(rest, next, n, loose)
+          Polianka.Fs.exists?(next) -> resolve(rest, next, n, loose)
           loose -> {:ok, Path.join([next | rest])}
           true -> :error
         end

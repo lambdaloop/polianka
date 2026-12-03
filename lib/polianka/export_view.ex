@@ -5,9 +5,23 @@ defmodule Polianka.ExportView do
 
   Driven by committed appends (`EventStore.events_channel/0`): a topic is re-rendered at most
   once per `debounce_ms` after its last append. No scan at boot (§13a); `export/1` renders one
-  topic on demand. Rendering and file writes run in a task under `Polianka.Tasks` with a
-  timeout, never in this process's loop; a file is rewritten only when its content changed.
-  Off unless `config :polianka, :export_dir` is set.
+  topic on demand. Off unless `config :polianka, :export_dir` is set.
+
+  A render must never slow the tool path (hub_send, hub_approve, ...), so it is isolated:
+
+    * it runs in a task under this server's own `Task.Supervisor`, not the shared `Polianka.Tasks`
+      the tool handlers park their slow work in, and its timeout kills it with `Process.exit/2`
+      (no call into a shared supervisor);
+    * at most `@max_running` renders run at once; other dirty topics wait in a queue (a topic is
+      queued once however many appends it gets), so a burst of appends is load-shed into one render
+      per topic instead of one task per append;
+    * the task runs at low scheduler priority and does its file work through `Polianka.Fs` (the
+      BEAM's single `file_server_2` serves every File call of the VM, a render's many reads, writes
+      and renames saturated it) and without fsync (the export is regenerable);
+    * a topic whose render timed out is re-rendered with a doubled delay (up to `@max_backoff_ms`),
+      reset by its next success, so a file system that is too slow for the view is not hammered.
+
+  A file is rewritten only when its content changed.
   """
   alias Polianka.Persist.Raw
 
@@ -20,10 +34,12 @@ defmodule Polianka.ExportView do
   defmodule State do
     @moduledoc false
     @enforce_keys [:vsn, :dir, :debounce, :rows]
-    defstruct [:vsn, :dir, :debounce, :rows, timers: %{}, running: %{}, again: MapSet.new()]
+    defstruct [:vsn, :dir, :debounce, :rows, :sup, timers: %{}, running: %{}, again: MapSet.new(), queue: [], backoff: %{}]
   end
 
   @debounce_ms 2_000
+  @max_running 1
+  @max_backoff_ms 300_000
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Render one topic now; returns `{:ok, [written relpaths]}`."
@@ -38,9 +54,13 @@ defmodule Polianka.ExportView do
          Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
        do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
+    # linked: the render tasks die with this server, and the shared supervisors are never involved
+    {:ok, sup} = Task.Supervisor.start_link()
+
     {:ok,
      %State{
        vsn: @vsn,
+       sup: sup,
        dir: dir,
        debounce: Keyword.get(opts, :debounce_ms, @debounce_ms),
        rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
@@ -56,21 +76,27 @@ defmodule Polianka.ExportView do
   defp migrate(%State{} = st), do: %{st | vsn: @vsn}
   defp migrate(st) when is_map(st), do: %{struct(State, st) | vsn: @vsn}
 
+  @doc "Queue and backoff state, for tests and the debug socket."
+  def info(server \\ __MODULE__), do: GenServer.call(server, :info, 5_000)
+
   @impl true
+  def handle_call(:info, _from, st),
+    do: {:reply, %{running: Map.keys(st.running), queue: st.queue, backoff: st.backoff}, st}
+
   def handle_call({:export, topic}, from, st) do
     # The render and its timeout run off-process and the task answers the caller, so one slow export
     # neither blocks the server nor serializes exports of other topics.
     timeout = Polianka.Config.get(:render_timeout_ms)
-    {dir, rows} = {st.dir, st.rows}
+    {sup, dir, rows} = {st.sup, st.dir, st.rows}
 
     {:ok, _} =
-      Task.Supervisor.start_child(Polianka.Tasks, fn -> GenServer.reply(from, export_now(dir, topic, rows, timeout)) end)
+      Task.Supervisor.start_child(sup, fn -> GenServer.reply(from, export_now(sup, dir, topic, rows, timeout)) end)
 
     {:noreply, st}
   end
 
-  defp export_now(dir, topic, rows, timeout) do
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(dir, topic, rows) end)
+  defp export_now(sup, dir, topic, rows, timeout) do
+    task = Task.Supervisor.async_nolink(sup, fn -> render_topic(dir, topic, rows) end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, r} -> r
@@ -97,7 +123,7 @@ defmodule Polianka.ExportView do
     if Map.has_key?(st.timers, topic) do
       {:noreply, st}
     else
-      ref = Process.send_after(self(), {:render, topic}, st.debounce)
+      ref = Process.send_after(self(), {:render, topic}, max(st.debounce, Map.get(st.backoff, topic, 0)))
       {:noreply, put_in(st.timers[topic], ref)}
     end
   end
@@ -105,36 +131,62 @@ defmodule Polianka.ExportView do
   defp render(st, topic) do
     st = %{st | timers: Map.delete(st.timers, topic)}
 
-    if Map.has_key?(st.running, topic) do
-      {:noreply, %{st | again: MapSet.put(st.again, topic)}}
-    else
-      %Task{ref: ref, pid: pid} =
-        Task.Supervisor.async_nolink(Polianka.Tasks, fn -> render_topic(st.dir, topic, st.rows) end)
-
-      Process.put({:export_pid, ref}, pid)
-      Process.send_after(self(), {:render_timeout, ref}, Polianka.Config.get(:render_timeout_ms))
-      {:noreply, put_in(st.running[topic], ref)}
+    cond do
+      Map.has_key?(st.running, topic) -> {:noreply, %{st | again: MapSet.put(st.again, topic)}}
+      map_size(st.running) >= @max_running -> {:noreply, enqueue(st, topic)}
+      true -> {:noreply, start_render(st, topic)}
     end
+  end
+
+  defp enqueue(st, topic), do: if(topic in st.queue, do: st, else: %{st | queue: st.queue ++ [topic]})
+
+  defp start_render(st, topic) do
+    {dir, rows} = {st.dir, st.rows}
+
+    %Task{ref: ref, pid: pid} =
+      Task.Supervisor.async_nolink(st.sup, fn ->
+        Process.flag(:priority, :low)
+        render_topic(dir, topic, rows)
+      end)
+
+    Process.put({:export_pid, ref}, pid)
+    Process.send_after(self(), {:render_timeout, ref}, Polianka.Config.get(:render_timeout_ms))
+    put_in(st.running[topic], ref)
   end
 
   defp task_result(st, ref, result) do
     Process.delete({:export_pid, ref})
     Process.demonitor(ref, [:flush])
-    with {:error, e} <- result, do: Logger.warning("export view: #{inspect(e)}")
+
+    st =
+      case result do
+        {:error, e} ->
+          Logger.warning("export view: #{inspect(e)}")
+          st
+
+        _ ->
+          case Enum.find(st.running, fn {_, r} -> r == ref end) do
+            {topic, _} -> %{st | backoff: Map.delete(st.backoff, topic)}
+            nil -> st
+          end
+      end
+
     {:noreply, done(st, ref)}
   end
 
   defp render_timeout(st, ref) do
-    if Enum.any?(st.running, fn {_, r} -> r == ref end) do
-      Logger.warning("export view render timed out; stopping it so the topic can render again")
-      # a hung render would otherwise keep its topic "running" for ever: no later append could refresh it
-      with pid when is_pid(pid) <- Process.delete({:export_pid, ref}),
-           do: Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+    case Enum.find(st.running, fn {_, r} -> r == ref end) do
+      {topic, _} ->
+        Logger.warning("export view render timed out; stopping it so the topic can render again")
+        # a hung render would otherwise keep its topic "running" for ever: no later append could refresh it.
+        # A plain kill signal: no call into a supervisor that a busy tool path might also be using.
+        with pid when is_pid(pid) <- Process.delete({:export_pid, ref}), do: Process.exit(pid, :kill)
+        Process.demonitor(ref, [:flush])
+        delay = min(max(Map.get(st.backoff, topic, 0), st.debounce) * 2, @max_backoff_ms)
+        {:noreply, done(%{st | backoff: Map.put(st.backoff, topic, delay)}, ref)}
 
-      Process.demonitor(ref, [:flush])
-      {:noreply, done(st, ref)}
-    else
-      {:noreply, st}
+      nil ->
+        {:noreply, st}
     end
   end
 
@@ -146,21 +198,27 @@ defmodule Polianka.ExportView do
   end
 
   defp done(st, ref) do
-    case Enum.find(st.running, fn {_, r} -> r == ref end) do
-      {topic, _} ->
-        st = %{st | running: Map.delete(st.running, topic)}
+    st =
+      case Enum.find(st.running, fn {_, r} -> r == ref end) do
+        {topic, _} ->
+          st = %{st | running: Map.delete(st.running, topic)}
 
-        if MapSet.member?(st.again, topic) do
-          send(self(), {:render, topic})
-          %{st | again: MapSet.delete(st.again, topic)}
-        else
+          if MapSet.member?(st.again, topic),
+            do: enqueue(%{st | again: MapSet.delete(st.again, topic)}, topic),
+            else: st
+
+        nil ->
           st
-        end
+      end
 
-      nil ->
-        st
-    end
+    drain(st)
   end
+
+  # start queued topics while there is room, oldest first
+  defp drain(%State{queue: [topic | rest]} = st) when map_size(st.running) < @max_running,
+    do: drain(start_render(%{st | queue: rest}, topic))
+
+  defp drain(st), do: st
 
   # ------------------------------------------------------------------ rendering (pure + writes)
 
@@ -190,13 +248,13 @@ defmodule Polianka.ExportView do
         name <- list_md(dir),
         rel = Path.relative_to(Path.join(dir, name), base),
         rel not in keep,
-        do: File.rm(Path.join(dir, name))
+        do: Polianka.Fs.rm(Path.join(dir, name))
 
     :ok
   end
 
   defp list_md(dir) do
-    case File.ls(dir) do
+    case Polianka.Fs.ls(dir) do
       {:ok, names} -> Enum.filter(names, &String.ends_with?(&1, ".md"))
       _ -> []
     end
@@ -309,12 +367,12 @@ defmodule Polianka.ExportView do
       )
 
   defp write_if_changed(path, body) do
-    if File.read(path) == {:ok, body} do
+    if Polianka.Fs.read(path) == {:ok, body} do
       false
     else
-      File.mkdir_p!(Path.dirname(path))
+      Polianka.Fs.mkdir_p!(Path.dirname(path))
       # a regenerable view: temp + rename so readers never see half a file, no fsync
-      Raw.write_atomic!(:export, path, body)
+      Raw.write_replace!(:export, path, body)
       true
     end
   end
