@@ -28,7 +28,10 @@ fi
 ask() {
   local b64
   b64=$(printf '%s\n' "$@" | python3 -c 'import json,os,sys;e={k:os.environ[k] for k in ("JCODE_BIN","POLIANKA_JCODE_BIN","PE_JCODE_BIN") if os.environ.get(k)};print(json.dumps({"argv":sys.stdin.read().splitlines(),"cwd":os.getcwd(),"env":e}))' | base64 -w0)
-  "$REL" rpc "Polianka.CLI.rpc(\"$b64\")"
+  # rpc boots a fresh BEAM client per call: one scheduler and no busy-wait cut its boot from ~260 ms to ~190 ms
+  # (loopback node, median of 7). Only this client gets the flags; the node and the exec'd TUI do not.
+  ERL_FLAGS="${ERL_FLAGS:+$ERL_FLAGS }+S 1:1 +A 0 +sbwt none +sbwtdcpu none +sbwtdio none" \
+    "$REL" rpc "Polianka.CLI.rpc(\"$b64\")"
 }
 
 # act reads the reply from a variable, never from a pipe: exec'd jcode must keep the terminal's own stdin
