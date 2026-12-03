@@ -278,6 +278,15 @@ impl Agent {
                 messages_with_memory.len(),
                 tools.len()
             ));
+            // Re-apply the saved effort before every request, as the streaming
+            // path does, so a provider that drifted to its default is corrected.
+            self.apply_session_effort();
+            logging::info(&format!(
+                "Request reasoning effort: session={} model={} effort={}",
+                self.session.id,
+                self.provider.model(),
+                self.provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+            ));
             let api_start = Instant::now();
 
             // Publish status for TUI to show during Task execution

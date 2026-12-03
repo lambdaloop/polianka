@@ -99,7 +99,7 @@ pub fn restore_session_model(
         Err(err) => err,
     };
     let Some((fallback, healed)) = stale_credential_route_fallback(&request) else {
-        return Err(first_err);
+        return restore_saved_model_on_active_route(provider, model, &request, first_err);
     };
     set_model_with_auth_refresh(provider, &fallback).map_err(|fallback_err| {
         anyhow!("{first_err} (fallback to '{fallback}' also failed: {fallback_err})")
@@ -111,6 +111,37 @@ pub fn restore_session_model(
     Ok(SessionModelRestore {
         request: fallback,
         healed_route: Some(healed),
+    })
+}
+
+/// The saved route cannot be set (for example a `claude-oauth@<account>` label
+/// that no longer exists). Restore the saved model on the provider's active
+/// route instead of leaving the provider on its own default model, which made
+/// a resumed session run a different model than the one it was saved with.
+/// The session route is healed to the bare model so later resumes use it too.
+fn restore_saved_model_on_active_route(
+    provider: &dyn Provider,
+    model: &str,
+    request: &str,
+    first_err: anyhow::Error,
+) -> Result<SessionModelRestore> {
+    if request == model {
+        return Err(first_err);
+    }
+    set_model_with_auth_refresh(provider, model).map_err(|bare_err| {
+        anyhow!("{first_err} (fallback to '{model}' also failed: {bare_err})")
+    })?;
+    crate::logging::warn(&format!(
+        "Session route '{request}' is no longer usable ({first_err}); \
+         restored model '{model}' on the active route and updated the session route"
+    ));
+    Ok(SessionModelRestore {
+        request: model.to_string(),
+        healed_route: Some(HealedSessionRoute {
+            stale_request: request.to_string(),
+            provider_key: None,
+            route_api_method: None,
+        }),
     })
 }
 

@@ -61,7 +61,12 @@ impl Provider for EffortProvider {
         _: &str,
         _: Option<&str>,
     ) -> Result<EventStream> {
-        Err(anyhow::anyhow!("EffortProvider does not complete requests"))
+        Ok(Box::pin(futures::stream::iter([
+            Ok(StreamEvent::TextDelta("ok".into())),
+            Ok(StreamEvent::MessageEnd {
+                stop_reason: Some("end_turn".into()),
+            }),
+        ])))
     }
     fn name(&self) -> &str {
         "effort-test"
@@ -70,6 +75,10 @@ impl Provider for EffortProvider {
         self.model.lock().unwrap().clone()
     }
     fn set_model(&self, model: &str) -> Result<()> {
+        // An account-pinned route whose account label is gone cannot be set.
+        if model.contains('@') {
+            return Err(anyhow::anyhow!("unknown account route {model}"));
+        }
         *self.model.lock().unwrap() = model.to_string();
         Ok(())
     }
@@ -122,6 +131,34 @@ fn restore_home(previous: Option<std::ffi::OsString>) {
         Some(prev) => crate::env::set_var("JCODE_HOME", prev),
         None => crate::env::remove_var("JCODE_HOME"),
     }
+}
+
+#[tokio::test]
+async fn resumed_session_restores_saved_model_when_its_account_route_is_gone() {
+    let _guard = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous = use_temp_home(&home);
+
+    let (mut first, _) = effort_agent("claude-haiku-5-5", Some("xhigh"));
+    first.set_reasoning_effort("high").unwrap();
+    let id = first.session_id().to_string();
+    let mut saved = Session::load(&id).unwrap();
+    saved.provider_key = Some("claude".to_string());
+    saved.route_api_method = Some("claude-oauth@deleted-account".to_string());
+    saved.save().unwrap();
+
+    // The saved account label no longer exists and the provider starts on
+    // Sonnet at medium: the resumed session must still be Haiku at high.
+    let restarted = EffortProvider::new("claude-sonnet-5-5", Some("medium"));
+    let mut resumed = Agent::new(Arc::new(restarted.clone()), Registry::empty());
+    resumed.restore_session(&id).unwrap();
+
+    assert_eq!(restarted.model(), "claude-haiku-5-5");
+    assert_eq!(restarted.reasoning_effort().as_deref(), Some("high"));
+    let after = Session::load(&id).unwrap();
+    assert_eq!(after.model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(after.reasoning_effort.as_deref(), Some("high"));
+    restore_home(previous);
 }
 
 #[tokio::test]
@@ -277,4 +314,38 @@ async fn model_without_effort_control_keeps_saved_effort_for_later() {
     assert_eq!(provider.reasoning_effort().as_deref(), Some("high"));
     assert_eq!(agent.session.reasoning_effort.as_deref(), Some("high"));
     assert_eq!(back.reasoning_effort.as_deref(), Some("high"));
+}
+
+#[tokio::test]
+async fn blocking_request_reapplies_saved_effort_after_provider_drifts() {
+    let _guard = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous = use_temp_home(&home);
+
+    let (mut agent, provider) = effort_agent("claude-haiku-5-5", Some("xhigh"));
+    agent.set_reasoning_effort("high").unwrap();
+    provider.reset_effort(Some("medium"));
+    agent.run_turn(false).await.unwrap();
+
+    restore_home(previous);
+    assert_eq!(provider.reasoning_effort().as_deref(), Some("high"));
+    assert_eq!(agent.session.reasoning_effort.as_deref(), Some("high"));
+}
+
+#[tokio::test]
+async fn streaming_request_reapplies_saved_effort_after_provider_drifts() {
+    let _guard = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous = use_temp_home(&home);
+
+    let (mut agent, provider) = effort_agent("claude-haiku-5-5", Some("xhigh"));
+    agent.set_reasoning_effort("high").unwrap();
+    provider.reset_effort(Some("medium"));
+    let (tx, mut rx) = tokio_mpsc::unbounded_channel();
+    agent.run_turn_streaming_mpsc(tx).await.unwrap();
+    while rx.try_recv().is_ok() {}
+
+    restore_home(previous);
+    assert_eq!(provider.reasoning_effort().as_deref(), Some("high"));
+    assert_eq!(agent.session.reasoning_effort.as_deref(), Some("high"));
 }
