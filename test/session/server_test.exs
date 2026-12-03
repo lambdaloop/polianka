@@ -552,6 +552,17 @@ defmodule Polianka.Session.ServerTest do
     assert d.tool_in == %{}
   end
 
+  test "an entry made only by streamed input deltas never holds the tool boundary", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    me = self()
+    pid = server_pid(id)
+    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
+    # a late delta after its tool_done (or one for a call that never started) leaves an unnamed entry
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_input_delta", "call_id" => "late", "delta" => "{"})})
+    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :now
+  end
+
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)

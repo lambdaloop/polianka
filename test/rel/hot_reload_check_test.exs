@@ -18,7 +18,7 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     File.write!(Path.join(dir, "lib/polianka-0.1/ebin/Elixir.A.beam"), beam)
   end
 
-  defp fake_checkout(tmp, new_config, new_beam) do
+  defp fake_checkout(tmp, new_config, new_beam, hot_out \\ "{:ok, [loaded]}") do
     root = Path.join(tmp, "checkout")
     File.mkdir_p!(Path.join(root, "scripts"))
     File.mkdir_p!(Path.join(root, "var/data"))
@@ -60,7 +60,7 @@ defmodule Polianka.Rel.HotReloadCheckTest do
       #!/bin/sh
       case "$*" in
         *lib_dir*) echo #{old}/lib/polianka-0.1 ;;
-        *hot_load.exs*) echo "{:ok, [loaded]}" ;;
+        *hot_load.exs*) printf '%b\\n' "#{hot_out}" ;;
         *) echo "%{}" ;;
       esac
       """)
@@ -124,6 +124,19 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     assert code == 0, out
     assert File.read_link!(Path.join(rels, "current")) == other
     assert File.read_link!(Path.join(rels, "current.prev")) == Path.join(rels, "new")
+  end
+
+  @tag :tmp_dir
+  test "a node warning printed after the answer, a removed export, is logged, not fatal", %{tmp_dir: tmp} do
+    warn = "03:22:52.498 [warning] hot load: Polianka.Sandbox.Session no longer exports [polianka_exec/0]"
+    root = fake_checkout(tmp, "[{a,[1,2]},{b,[x,y]}].\n", "beam2", "{:ok, [loaded]}\\n#{warn}")
+    {out, code} = run_check(root, tmp)
+
+    assert code == 0, out
+    assert out =~ "node warning: #{warn}"
+    assert out =~ "node: {:ok, [loaded]}"
+    assert out =~ "check only: these would load live"
+    refute out =~ "unexpected answer"
   end
 
   defp run_load(root, tmp, args) do

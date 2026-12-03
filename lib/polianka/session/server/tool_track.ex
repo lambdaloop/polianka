@@ -115,12 +115,18 @@ defmodule Polianka.Session.Server.ToolTrack do
     d
   end
 
-  # tool calls started and not yet returned (the gate's own call is not one)
+  # tool calls started and not yet returned (the gate's own call is not one); an entry made only by
+  # streamed input deltas, without a tool_start, never blocks a boundary
   def tools_in_flight(d),
-    do: Enum.count(d.tool_in, fn {_, t} -> t.name != "jcode_tool_gate" and not Map.get(t, :sdk, false) end)
+    do:
+      Enum.count(d.tool_in, fn {_, t} ->
+        Map.get(t, :started, false) and t.name != "jcode_tool_gate" and not Map.get(t, :sdk, false)
+      end)
 
-  def note_tool(d, %{"ev" => "tool_start", "call_id" => c, "name" => n}) when is_binary(c),
-    do: %{d | tool_in: Map.update(d.tool_in, c, %{name: n, input: []}, &%{&1 | name: n})}
+  def note_tool(d, %{"ev" => "tool_start", "call_id" => c, "name" => n}) when is_binary(c) do
+    started = %{name: n, started: true}
+    %{d | tool_in: Map.update(d.tool_in, c, Map.put(started, :input, []), &Map.merge(&1, started))}
+  end
 
   def note_tool(d, %{"ev" => "tool_input_delta", "call_id" => c, "delta" => x})
       when is_binary(c) and c != "" and is_binary(x) do
