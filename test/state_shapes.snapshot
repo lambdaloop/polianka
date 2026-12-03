@@ -14,7 +14,7 @@ Polianka.Edge.Node.Tick vsn=3 fields=inst,st,vsn
 Polianka.Edge.Runtime.JobsFeed vsn=2 fields=jobs,sid,vsn
 Polianka.Edge.SessionTable vsn=3 fields=db,dirty,index?,lanes,ref,tab,vsn,waiters,writer
 Polianka.Edge.Tick.Server vsn=2 fields=ms,msg,target,vsn
-Polianka.Edge.TopicEdge vsn=3 fields=autonomy,boot_roots,boot_waiters,booted,builds,builds_at,builds_probing,db,ghost_swept,host_fails,hosts,inst,io,mgr_relaunch,mirror,o,rehome_probing,respec,root,root_down,root_fails,root_probing,root_slow,roots,server,stab,stab_pid,stale_waiters,topic,topic_settings,topic_stale,view_busy,vsn
+Polianka.Edge.TopicEdge vsn=4 fields=autonomy,boot_roots,boot_waiters,booted,builds,builds_at,builds_probing,db,ghost_swept,host_fails,hosts,inst,io,mgr_relaunch,mirror,o,refused,rehome_probing,respec,root,root_down,root_fails,root_probing,root_slow,roots,server,stab,stab_pid,stale_waiters,topic,topic_settings,topic_stale,unattached_boot,view_busy,vsn
 Polianka.EdgeLink.Client vsn=2 fields=acked,attempt,banner,buf,checks,cmd_q,cmd_run,connects,core_behind,count,db,down_since,drain_q,dropped,frag,last_rx,o,pending,policy,proto,pruned_at,refused,sent,sock,stall,store_err,tool_sent,tool_waits,unstored,up,vsn,waiters
 Polianka.EdgeLink.Core vsn=4 fields=blob_opts,blobs,cmd_loaded,cmds,conns,edge_info,grant_cache,policy,retry_ms,seqs,status,store,vsn
 Polianka.EdgeLink.Local vsn=2 fields=cmds,edge,handler,loaded,q,run,since,vsn
@@ -26,7 +26,7 @@ Polianka.EventStore vsn=4 fields=backup,backups,blobs_dir,boot,db,deadline,dir,d
 Polianka.EventStore.BlobMirror vsn=2 fields=done,dst,every,src,task,vsn,waiters
 Polianka.EventStore.ReadPool vsn=1 fields=backoff,busy,free,max_queue,path,qlen,queue,restarts,size,snap
 Polianka.EventStore.Watch vsn=2 fields=every,misses,store,timeout,wedged
-Polianka.ExportView vsn=2 fields=again,debounce,dir,rows,running,timers,vsn
+Polianka.ExportView vsn=3 fields=again,backoff,debounce,dir,queue,rows,running,sup,timers,vsn
 Polianka.GitLock vsn=1 fields=mons,ops,recovering
 Polianka.Growth vsn=1 fields=o,task
 Polianka.Health.Alive vsn=1 fields=every,path

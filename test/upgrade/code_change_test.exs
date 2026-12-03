@@ -124,8 +124,9 @@ defmodule Polianka.Upgrade.CodeChangeTest do
       tasks: %{},
       approving: %{}
     },
+    # v2: struct without sup, queue and backoff (v3 added them)
     Polianka.ExportView => %{
-      vsn: 1,
+      vsn: 2,
       dir: "/tmp/e",
       debounce: 1,
       rows: nil,

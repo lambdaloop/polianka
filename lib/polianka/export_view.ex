@@ -28,8 +28,9 @@ defmodule Polianka.ExportView do
   use GenServer
   require Logger
 
+  # vsn 3: queue, backoff and sup (the render task supervisor) joined the struct
   # vsn 2: struct (vsn 1 was a plain map with the same keys)
-  @vsn 2
+  @vsn 3
 
   defmodule State do
     @moduledoc false
@@ -65,13 +66,10 @@ defmodule Polianka.ExportView do
          Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
        do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
-    # linked: the render tasks die with this server, and the shared supervisors are never involved
-    {:ok, sup} = Task.Supervisor.start_link()
-
     {:ok,
      %State{
        vsn: @vsn,
-       sup: sup,
+       sup: start_sup(),
        dir: dir,
        debounce: Keyword.get(opts, :debounce_ms, @debounce_ms),
        rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
@@ -84,8 +82,18 @@ defmodule Polianka.ExportView do
   @impl true
   def code_change(_old, st, _extra), do: {:ok, migrate(st)}
 
-  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
-  defp migrate(st) when is_map(st), do: %{struct(State, st) | vsn: @vsn}
+  # Any older state (a plain map of vsn 1, a vsn 2 struct without sup, queue or backoff): struct/2 fills the
+  # missing keys with their defaults, and a sup is started when there is none, as init/1 does.
+  defp migrate(st) do
+    st = %{struct(State, st) | vsn: @vsn}
+    if is_pid(st.sup), do: st, else: %{st | sup: start_sup()}
+  end
+
+  # linked to this server: the render tasks die with it, and the shared supervisors are never involved
+  defp start_sup do
+    {:ok, sup} = Task.Supervisor.start_link()
+    sup
+  end
 
   @doc "Queue and backoff state, for tests and the debug socket."
   def info(server \\ __MODULE__), do: GenServer.call(server, :info, 5_000)
