@@ -71,4 +71,42 @@ defmodule Polianka.Projection.ManagerRouteTest do
     lili = Map.put(routed, "id", "a_acc2") |> Map.put("access", %{"session_name" => "kid"})
     refute floor(topic(%{}) |> ask(lili), "a_acc2") == "fyi"
   end
+
+  describe "the spec ask row itself (every Lili-facing list reads it, not only the inbox item)" do
+    alias Polianka.Projection.Inbox
+
+    defp row(st, id), do: Db.get(st, "asks", id)
+
+    test "a build spec row is manager-routed, open or answered, and for_lili drops it" do
+      st = topic(%{}) |> ask(spec("a_r1"))
+      assert row(st, "a_r1")["access"]["route"] == "manager"
+      assert Inbox.manager_routed?(row(st, "a_r1"))
+      assert Inbox.for_lili([row(st, "a_r1")]) == []
+
+      st = Projection.apply(st, ev("ask.answered", %{"ask" => "a_r1", "answer" => %{"option" => "approve"}}))
+      assert row(st, "a_r1")["status"] == "answered"
+      assert Inbox.for_lili([row(st, "a_r1")]) == []
+    end
+
+    test "a spec row made before the route was stamped is still the manager's" do
+      assert Inbox.manager_routed?(%{"id" => "a_old", "irreversible_class" => "build_spec", "status" => "answered"})
+    end
+
+    test "a spec stays on Lili's list when the topic turns specs_to_manager off, or she reopened it" do
+      off = topic(%{"specs_to_manager" => false}) |> ask(spec("a_r2"))
+      refute Inbox.manager_routed?(row(off, "a_r2"))
+      assert [%{"id" => "a_r2"}] = Inbox.for_lili([row(off, "a_r2")])
+
+      re = topic(%{}) |> ask(spec("a_r3", %{"reopened" => true}))
+      assert row(re, "a_r3")["reopened"] == true
+      refute Inbox.manager_routed?(row(re, "a_r3"))
+    end
+
+    test "a session-start access card is still Lili's" do
+      start = spec("a_r4", %{"irreversible_class" => "access", "access" => %{"op" => "start"}})
+      st = topic(%{}) |> ask(start)
+      refute Inbox.manager_routed?(row(st, "a_r4"))
+      assert [%{"id" => "a_r4"}] = Inbox.for_lili([row(st, "a_r4")])
+    end
+  end
 end

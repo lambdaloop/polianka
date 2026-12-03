@@ -6,7 +6,7 @@ defmodule Polianka.Projection.Core2 do
   @ask_status ["open", "answered", "cancelled", "superseded"]
 
   def ask_created(st, ev) do
-    a = route_into_access(ev["payload"])
+    a = ev["payload"] |> stamp_spec_route(st, ev) |> route_into_access()
     aid = a["id"]
 
     if not truthy?(aid) do
@@ -38,11 +38,8 @@ defmodule Polianka.Projection.Core2 do
       "evidence" => por(a["evidence"], []),
       "options" => por(a["options"], []),
       "recommended" => a["recommended"],
-      "allow_free_text" => if(a["allow_free_text"] == false, do: 0, else: 1),
-      "blocking" => if(a["blocking"] == false, do: 0, else: 1),
       "irreversible_class" => cls,
       "meanwhile" => a["meanwhile"],
-      "auto_assume" => if(a["auto_assume"] == false, do: 0, else: 1),
       "supersedes" => a["supersedes"],
       "grp" => a["group"],
       "gate" => jd_if(a["gate"]),
@@ -59,8 +56,17 @@ defmodule Polianka.Projection.Core2 do
       "closed_at" => nil
     }
 
+    row |> Map.merge(ask_flags(a)) |> put_flags(a) |> then(&if(sig != %{}, do: Map.put(&1, "signals", sig), else: &1))
+  end
+
+  # the 0/1 columns an ask leaves on unless its payload says false
+  defp ask_flags(a) do
+    for k <- ~w(allow_free_text blocking auto_assume), into: %{}, do: {k, if(a[k] == false, do: 0, else: 1)}
+  end
+
+  defp put_flags(row, a) do
     row = if truthy?(a["allow_partial"]), do: Map.put(row, "allow_partial", 1), else: row
-    if sig != %{}, do: Map.put(row, "signals", sig), else: row
+    if truthy?(a["reopened"]), do: Map.put(row, "reopened", true), else: row
   end
 
   # the command a broker card asks to run: the manager's bounds check reads it from this row; a card past
@@ -107,14 +113,23 @@ defmodule Polianka.Projection.Core2 do
   end
 
   # a build spec goes to the topic's manager (no card to Lili) unless the topic's settings turn specs_to_manager
-  # off or Lili reopened it (undo); same rule as Polianka.Tools.Hub.SpecDelegation.specs_to_manager?/1
+  # off (route "lili") or Lili reopened it (undo); same rule as Polianka.Tools.Hub.SpecDelegation.specs_to_manager?/1
   defp spec_route(st, ev, a) do
     settings = (Db.get(st, "topics", ev["topic"]) || %{})["settings"]
-    spec? = a["irreversible_class"] == "build_spec" and not truthy?(a["reopened"])
 
-    if spec? and not (is_map(settings) and settings["specs_to_manager"] == false),
-      do: "manager",
-      else: a["route"]
+    cond do
+      a["irreversible_class"] != "build_spec" or truthy?(a["reopened"]) -> a["route"]
+      is_map(settings) and settings["specs_to_manager"] == false -> "lili"
+      true -> "manager"
+    end
+  end
+
+  # the route is stamped on the ask itself, so every Lili-facing list (not only the inbox item) leaves a spec out
+  defp stamp_spec_route(a, st, ev) do
+    case spec_route(st, ev, a) do
+      nil -> a
+      route -> Map.put(a, "route", route)
+    end
   end
 
   defp ask_item(st, ev, a, node) do

@@ -30,8 +30,10 @@ defmodule Polianka.Projection.Inbox do
   An ask the topic's access routes to the manager (Lili allowed it; the manager answers it). Such an ask is
   never a card or prompt for Lili, pending or answered.
   """
-  def manager_routed?(%{} = ask),
-    do: g(ask["access"], "route") == "manager" or ask["route"] == "manager" or broker_card?(ask)
+  def manager_routed?(%{} = ask) do
+    route = g(ask["access"], "route") || ask["route"]
+    route == "manager" or (route != "lili" and (broker_card?(ask) or spec_card?(ask)))
+  end
 
   def manager_routed?(_), do: false
 
@@ -41,6 +43,10 @@ defmodule Polianka.Projection.Inbox do
     do:
       to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) and
         String.starts_with?(to_string(ask["id"]), "br")
+
+  # a build spec card is the manager's too, answered or not, unless Lili reopened it (undo) or the topic keeps
+  # specs with her (those cards carry route "lili"); rows made before the route was stamped are still the manager's
+  defp spec_card?(ask), do: ask["irreversible_class"] == "build_spec" and not truthy?(ask["reopened"])
 
   @doc "Rows without the manager-routed asks: what every Lili-facing ask list shows."
   def for_lili(rows), do: Enum.reject(List.wrap(rows), &manager_routed?/1)
