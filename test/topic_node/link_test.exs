@@ -103,6 +103,26 @@ defmodule Polianka.TopicNode.LinkTest do
     assert h["head_seq"] == 3 and h["acked_seq"] == 0 and h["schema_version"] == 1
   end
 
+  test "hello carries the hub token when one is set and none when not", c do
+    link = start_link!(c, token: "sekret")
+    {_conn, h} = hello!(link)
+    assert h["token"] == "sekret"
+  end
+
+  test "hello has no token key without a token", c do
+    link = start_link!(c)
+    {_conn, h} = hello!(link)
+    refute Map.has_key?(h, "token")
+  end
+
+  test "status carries the head seq so the hub can say how far behind its replica is", c do
+    seed(c.store, 4)
+    link = start_link!(c, status_fun: fn -> %{"sessions" => 1} end)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 4}))
+    assert_receive {:sent, ^conn, %{"t" => "status", "sessions" => 1, "head_seq" => 4}}, 1_000
+  end
+
   test "after welcome the topic_register comes first, then the events past the hub's count", c do
     seed(c.store, 5)
     link = start_link!(c)

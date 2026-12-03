@@ -32,6 +32,29 @@ No distribution, no cookie, no web endpoint. Code: `lib/polianka/topic_node.ex` 
 * The Link owns no ask timers. Asks time out on the node's clock in `Root.Server.Sweeps`, connected or not.
   While `Owner.frozen?(topic)` (a migration window) the sweep skips the ask timers (`overdue`, `late_sweep`).
 
+Set `POLIANKA_HUB_TOKEN` (config `hub_token`) to the hub's pairing token for this node's home; it goes in `hello`
+and is never logged. `bin/polianka-node` passes `POLIANKA_HUB_URL` and `POLIANKA_HUB_TOKEN` to the node. `status`
+frames carry `head_seq` so the hub can show how far its replica is behind.
+
+## Hub side (architecture B4)
+
+All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes the connection through and the
+`Polianka.TopicLink.Hub` process is not started).
+
+* `PoliankaWeb.TopicSocket` (`/ws/topic`, after `EdgeSocket` in the endpoint) parses frames and pushes replies; every
+  decision is in `TopicLink.Hub`. Checks on `hello`: proto N or N-1 (else `nack proto`, close 4003), the pairing
+  token must belong to the hello's `home` (else 4002), then `Hub.register`. Close codes: 1001 hello or idle timeout,
+  4000 bad frame, 4001 superseded, 4002 auth, 4003 proto, 4004 `not_home` or `stale_owner`.
+* `Replica` applies `events` pages contiguously to the hub's store keeping the node's `seq`; the hub's position is
+  the last seq it holds, and `ack` says it. `Catalog` keeps one owner row per topic (`live` by default,
+  `topic_node` with `home` and `window_epoch` once migrated); `decide/3` is the rule for a hello (S3).
+* `Inbox` queues commands for a topic node in the hub's store (the `_cmd` log shapes), sends the pending ones in
+  `cmds` after `welcome`, records `cmd_result`, expires overdue ones, and pauses deadlines while a window is open.
+* `Banner.text(owner_row, link_view)` is the one-line banner: `offline since <time>` with no link, `replica N events
+  behind` when linked and behind, nothing for a live-owned topic. Rendering it in the web UI is B5.
+* Deferred to B6: `blob_get`/`blob` and `catalog` delta frames (the frames exist in `Proto`; the hub answers none
+  yet).
+
 ## Node.Boot: why `Edge.Runtime` boots with `boot: true`
 
 The spec said "no Node.Boot". The node does start `Edge.Runtime` with `boot: true`, so `Edge.Node.Boot` runs. It

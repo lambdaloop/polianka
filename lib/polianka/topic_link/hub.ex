@@ -42,6 +42,9 @@ defmodule Polianka.TopicLink.Hub do
   @doc "The latest `status` frame of the node (a map, optional `head_seq`)."
   def status(hub \\ __MODULE__, topic, pid, status), do: GenServer.cast(hub, {:status, topic, pid, status})
 
+  @doc "A node's `topic_register` frame: acknowledged by id, the topic's events arrive through `events/5`."
+  def topic_register(hub \\ __MODULE__, topic, pid, id), do: GenServer.cast(hub, {:topic_register, topic, pid, id})
+
   @doc "The node's answer to a command."
   def cmd_result(hub \\ __MODULE__, topic, pid, cmd_id, {status, result}),
     do: GenServer.cast(hub, {:cmd_result, topic, pid, cmd_id, status, result})
@@ -108,6 +111,11 @@ defmodule Polianka.TopicLink.Hub do
       true -> :ok
     end
 
+    {:noreply, st}
+  end
+
+  def handle_cast({:topic_register, topic, pid, id}, st) do
+    if home?(st, topic, pid), do: push(pid, Proto.ack(position(st, topic), [id]))
     {:noreply, st}
   end
 

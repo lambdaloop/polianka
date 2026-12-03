@@ -49,23 +49,29 @@ defmodule Polianka.TopicLink.Proto do
   @doc "The frame types."
   def types, do: Map.keys(@required)
 
-  @doc "Build a `hello`. Missing counters default to 0, `mode` to `normal`."
+  @doc "Build a `hello`. Missing counters default to 0, `mode` to `normal`. An optional `token` is the hub credential."
   def hello(%{} = a) do
-    frame("hello", %{
-      "proto" => @proto,
-      "mode" => to_string(a[:mode] || "normal"),
-      "topic" => a.topic,
-      "home" => a.home,
-      "node_epoch" => a[:node_epoch] || 0,
-      "window_epoch" => a[:window_epoch] || 0,
-      "schema_version" => a[:schema_version] || 1,
-      "head_seq" => a[:head_seq] || 0,
-      "acked_seq" => a[:acked_seq] || 0,
-      "catalog_version" => a[:catalog_version] || 0,
-      "inbox_seen" => a[:inbox_seen] || 0,
-      "release" => a[:release]
-    })
+    frame(
+      "hello",
+      token(a[:token], %{
+        "proto" => @proto,
+        "mode" => to_string(a[:mode] || "normal"),
+        "topic" => a.topic,
+        "home" => a.home,
+        "node_epoch" => a[:node_epoch] || 0,
+        "window_epoch" => a[:window_epoch] || 0,
+        "schema_version" => a[:schema_version] || 1,
+        "head_seq" => a[:head_seq] || 0,
+        "acked_seq" => a[:acked_seq] || 0,
+        "catalog_version" => a[:catalog_version] || 0,
+        "inbox_seen" => a[:inbox_seen] || 0,
+        "release" => a[:release]
+      })
+    )
   end
+
+  defp token(nil, m), do: m
+  defp token(t, m), do: Map.put(m, "token", t)
 
   def welcome(topic, extra \\ %{}), do: frame("welcome", Map.merge(%{"proto" => @proto, "topic" => topic}, extra))
 

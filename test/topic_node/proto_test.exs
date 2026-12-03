@@ -15,6 +15,13 @@ defmodule Polianka.TopicLink.ProtoTest do
     assert back["window_epoch"] == 0 and back["schema_version"] == 1 and back["node_epoch"] == 7
   end
 
+  test "hello takes an optional token and validates with or without it" do
+    plain = Proto.hello(%{topic: "t", home: "h"})
+    refute Map.has_key?(plain, "token")
+    assert {:ok, %{"token" => "tk"}} = roundtrip(Proto.hello(%{topic: "t", home: "h", token: "tk"}))
+    assert {:ok, _} = roundtrip(plain)
+  end
+
   test "every builder yields a frame that validates" do
     frames = [
       Proto.hello(%{topic: "t", home: "h"}),

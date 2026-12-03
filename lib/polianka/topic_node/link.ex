@@ -164,7 +164,8 @@ defmodule Polianka.TopicNode.Link do
       schema_version: Topic.Store.schema_version(),
       head_seq: pos.head_seq,
       acked_seq: pos.acked_seq,
-      release: st.o[:release]
+      release: st.o[:release],
+      token: st.o[:token]
     }
   end
 
@@ -270,7 +271,7 @@ defmodule Polianka.TopicNode.Link do
 
   defp send_status(st) do
     now = System.monotonic_time(:millisecond)
-    s = (st.o[:status_fun] && st.o[:status_fun].()) || nil
+    s = with_head(st, (st.o[:status_fun] && st.o[:status_fun].()) || nil)
 
     if is_map(s) and s != st.status and (st.status_at == nil or now - st.status_at >= @status_ms) do
       send_frame(st, Proto.status(st.topic, s))
@@ -279,6 +280,9 @@ defmodule Polianka.TopicNode.Link do
       st
     end
   end
+
+  defp with_head(st, %{} = s), do: Map.put(s, "head_seq", position(st).head_seq)
+  defp with_head(_, s), do: s
 
   # ---- commands from the hub ----
 

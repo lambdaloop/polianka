@@ -150,7 +150,8 @@ if "topic" in roles and config_env() != :test do
     release_sha: System.get_env("POLIANKA_RELEASE_SHA"),
     release_dir: System.get_env("RELEASE_ROOT"),
     locks: System.get_env("POLIANKA_TOPIC_LOCKS") == "1",
-    hub_url: System.get_env("POLIANKA_HUB_URL")
+    hub_url: System.get_env("POLIANKA_HUB_URL"),
+    hub_token: System.get_env("POLIANKA_HUB_TOKEN")
 
   config :polianka, data_dir: Path.join(topics_dir, topic_id || "_unset")
   if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)

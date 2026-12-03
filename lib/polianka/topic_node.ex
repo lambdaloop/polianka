@@ -88,6 +88,7 @@ defmodule Polianka.TopicNode do
       topic: cfg[:id],
       home: cfg[:edge] || hostname(),
       release: cfg[:release_sha],
+      token: cfg[:hub_token],
       transport_opts: [url: url],
       apply_fun: &Runtime.handle(rt, &1),
       status_fun: fn -> %{"sessions" => live_sessions(rt)} end
