@@ -1,0 +1,83 @@
+defmodule Polianka.TopicNode.ReleasePinTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Janitor
+  alias Polianka.TopicNode.{Flock, Holders}
+
+  setup do
+    base = Path.join(System.tmp_dir!(), "pe_pin_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(base)
+    on_exit(fn -> File.rm_rf(base) end)
+    {:ok, base: base}
+  end
+
+  defp make_releases(root, names) do
+    now = System.os_time(:second)
+
+    for {n, i} <- Enum.with_index(names) do
+      d = Path.join(root, "releases/#{n}")
+      File.mkdir_p!(d)
+      File.touch!(d, now - (i + 1) * 3600)
+    end
+
+    File.ln_s!(hd(names), Path.join(root, "releases/current"))
+  end
+
+  test "the janitor prunes an old release nobody runs and keeps the one a node pins", %{base: base} do
+    root = Path.join(base, "var")
+    make_releases(root, ["r1", "r2", "r3", "r4"])
+    pinned = Path.join(root, "releases/r4")
+    File.write!(Path.join(pinned, ".in-use"), "")
+    # writing into the directory made it the newest: put its age back so keep_releases would prune it
+    File.touch!(pinned, System.os_time(:second) - 5 * 3600)
+
+    {:ok, pin} = Flock.take(Path.join(pinned, ".in-use"), mode: :shared)
+    result = Janitor.sweep(root: root, keep_releases: 1, apply: false)
+    assert Path.join(root, "releases/r3") in result.deleted
+    assert Path.join(root, "releases/r2") in result.deleted
+    refute pinned in result.deleted
+
+    Flock.release(pin)
+    Polianka.TestWait.until(fn -> not Flock.held?(Path.join(pinned, ".in-use")) end)
+    # unpinned, and a stale .in-use file alone (no lock) does not protect it
+    result = Janitor.sweep(root: root, keep_releases: 1, apply: false)
+    assert pinned in result.deleted
+  end
+
+  test "a running node holds the pin and writes its release path; it drops the pin when it ends", %{base: base} do
+    release = Path.join(base, "rel")
+    topics = Path.join(base, "topics")
+    File.mkdir_p!(Path.join(topics, "p1"))
+    File.mkdir_p!(release)
+    in_use = Path.join(release, ".in-use")
+
+    pid =
+      start_supervised!(
+        {Holders,
+         [
+           name: :pin_holders,
+           cfg: [id: "p1", topics_dir: topics, release_dir: release],
+           cli: :none,
+           holders_ms: 60_000,
+           presence_dir: nil
+         ]}
+      )
+
+    # a shared pin does not block other shared readers, an exclusive probe sees it
+    assert File.read!(Path.join([topics, "p1", "release"])) == release
+    Polianka.TestWait.until(fn -> File.exists?(in_use) end)
+    assert Flock.held?(in_use)
+    assert {:error, :busy} = Flock.take(in_use)
+
+    :ok = stop_supervised(Holders)
+    refute Process.alive?(pid)
+    Polianka.TestWait.until(fn -> match?({:ok, _}, take_and_release(in_use)) end)
+  end
+
+  defp take_and_release(path) do
+    with {:ok, lock} <- Flock.take(path) do
+      Flock.release(lock)
+      {:ok, :free}
+    end
+  end
+end

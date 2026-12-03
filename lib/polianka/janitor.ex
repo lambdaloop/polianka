@@ -66,7 +66,7 @@ defmodule Polianka.Janitor do
     |> Enum.sort_by(&elem(&1, 1), :desc)
     |> Enum.drop(keep)
     |> Enum.map(&elem(&1, 0))
-    |> Enum.reject(&(Path.expand(&1) in pinned))
+    |> Enum.reject(&(Path.expand(&1) in pinned or Polianka.TopicNode.Flock.held?(Path.join(&1, ".in-use"))))
   end
 
   defp orphan_builds(root, wt) do

@@ -63,6 +63,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "one host link connection; state is the socket, a line buffer, run path, pending request map and a timer ref, no funs",
     Polianka.TopicNode.CliSocket =>
       "topic node cli.sock listener; state is ids, paths, holder map, listen socket and acceptor pid, plus a :stop fun (&System.stop/1 or a test closure); only in a topic node tree, whose release is pinned for its life",
+    Polianka.TopicNode.Holders =>
+      "topic node holder check and release pin; state is the topic id, timer settings, an empty-check counter and the flock port, no funs; only in a topic node tree whose release is pinned for its life",
     Polianka.TopicNode.Link =>
       "topic node hub link; state keeps its start options (apply_fun/status_fun/append_fun closures, a transport module); only in a topic node tree whose release is pinned for its life, so a hot load never reaches it",
     Polianka.Host.Registry =>

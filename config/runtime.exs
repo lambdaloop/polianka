@@ -148,6 +148,8 @@ if "topic" in roles and config_env() != :test do
     repo: System.get_env("POLIANKA_REPO"),
     worktrees_dir: System.get_env("POLIANKA_WORKTREES", Path.expand("var/worktrees")),
     release_sha: System.get_env("POLIANKA_RELEASE_SHA"),
+    release_dir: System.get_env("RELEASE_ROOT"),
+    locks: System.get_env("POLIANKA_TOPIC_LOCKS") == "1",
     hub_url: System.get_env("POLIANKA_HUB_URL")
 
   config :polianka, data_dir: Path.join(topics_dir, topic_id || "_unset")

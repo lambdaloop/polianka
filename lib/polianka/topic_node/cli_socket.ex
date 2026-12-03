@@ -38,6 +38,12 @@ defmodule Polianka.TopicNode.CliSocket do
   @doc "The holders now registered: `%{pid_string => %{kind, since}}`."
   def holders(server \\ __MODULE__), do: GenServer.call(server, :holders, @call_timeout)
 
+  @doc "Drop a holder as the `detach` verb does: the last one gone closes the topic and ends the node."
+  def drop_holder(server \\ __MODULE__, pid), do: GenServer.call(server, {:holder, :del, pid}, @call_timeout)
+
+  @doc "Close the topic's sessions and end the node, as the `close` verb does."
+  def close(server \\ __MODULE__), do: GenServer.call(server, {:finish, :close}, @call_timeout)
+
   @doc "Handle one decoded request; the socket handler's whole job, callable without a socket."
   def dispatch(server \\ __MODULE__, req) when is_map(req) do
     %{ctx: ctx} = snap = GenServer.call(server, :snapshot, @call_timeout)

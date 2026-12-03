@@ -25,6 +25,7 @@ defmodule Polianka.TopicNode do
   alias Polianka.Topic
   alias Polianka.TopicNode.Boot
   alias Polianka.TopicNode.CliSocket
+  alias Polianka.TopicNode.Holders
   alias Polianka.TopicNode.Link
 
   @doc "Start the node. `opts` override the `:topic_node` app env (see `Boot.config/1`)."
@@ -134,7 +135,8 @@ defmodule Polianka.TopicNode do
       {Polianka.Sessions,
        {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}},
       {nil, {Runtime, runtime_opts(cfg)}},
-      {nil, {CliSocket, [cfg: cfg, runtime: rt]}}
+      {nil, {CliSocket, [cfg: cfg, runtime: rt]}},
+      {nil, {Holders, [cfg: cfg]}}
     ]
     |> link_child(cfg, rt)
     |> Enum.reject(fn {name, _} -> name != nil and Process.whereis(name) != nil end)

@@ -14,6 +14,7 @@ defmodule Polianka.BuildSlots do
   require Logger
 
   alias Polianka.BuildSlots.{Pool, TestCache}
+  alias Polianka.TopicNode.Slots
 
   def start_link(opts \\ []), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -50,15 +51,33 @@ defmodule Polianka.BuildSlots do
       deadline = System.monotonic_time(:millisecond) + timeout
 
       case Pool.call(pid, {:lease, ranking, owner, deadline}, timeout + 1_000) do
-        {:ok, l} -> {:ok, Map.put(l, :env, env(l.dir))}
+        {:ok, l} -> cross_node(l, pid, owner)
         e -> e
       end
     end
   end
 
+  # inside a topic node with cross-node locks on, a slot dir is also locked against other nodes
+  defp cross_node(l, pool, owner) do
+    if Slots.enabled?() do
+      case Slots.hold(Path.join(l.dir, ".polianka-slot.lock"), owner) do
+        {:ok, hold} ->
+          {:ok, l |> Map.put(:env, env(l.dir)) |> Map.put(:hold, hold)}
+
+        {:error, :busy} ->
+          Pool.call(pool, {:release, l.id, nil}, Polianka.Config.get(:singleton_call_ms))
+          {:error, :busy}
+      end
+    else
+      {:ok, Map.put(l, :env, env(l.dir))}
+    end
+  end
+
   @doc "Release a lease; `built` is the commit now in the slot (nil = unknown / failed build)."
-  def release(%{pool: pid, id: id}, built \\ nil),
-    do: Pool.call(pid, {:release, id, built}, Polianka.Config.get(:singleton_call_ms))
+  def release(%{pool: pid, id: id} = l, built \\ nil) do
+    Slots.release_hold(l[:hold])
+    Pool.call(pid, {:release, id, built}, Polianka.Config.get(:singleton_call_ms))
+  end
 
   def status(repo, toolchain) do
     with {:ok, pid} <- pool(repo, toolchain, []), do: Pool.call(pid, :status, Polianka.Config.get(:singleton_call_ms))

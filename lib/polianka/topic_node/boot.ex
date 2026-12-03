@@ -124,6 +124,7 @@ defmodule Polianka.TopicNode.Boot do
          :ok <- put_new_meta(store, "schema_version", Integer.to_string(Store.schema_version())),
          :ok <- put_new_meta(store, "topic_id", id) do
       Flags.put_local(:strict_no_autostart, id, true)
+      if cfg[:locks], do: Flags.put_local(:topic_node_locks, id, true)
       :ok
     end
   end

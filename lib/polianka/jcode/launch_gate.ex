@@ -24,6 +24,8 @@ defmodule Polianka.Jcode.LaunchGate do
   use GenServer
   require Logger
 
+  alias Polianka.TopicNode.Slots
+
   @default_slots 16
   @default_relaunch_slots 4
   @default_timeout_ms 60_000
@@ -59,7 +61,7 @@ defmodule Polianka.Jcode.LaunchGate do
           if waited > 2000, do: Logger.warning("launch gate: a #{kind} waited #{waited} ms for a launch slot")
 
           try do
-            {waited, fun.()}
+            {waited, Slots.with_slot(:launch, Polianka.Config.get(:test_launch_slots) || @default_slots, limit, fun)}
           after
             GenServer.cast(gate, {:release, ref})
           end

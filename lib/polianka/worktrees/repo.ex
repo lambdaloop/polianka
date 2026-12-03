@@ -65,6 +65,7 @@ defmodule Polianka.Worktrees.Repo do
 
   require Logger
 
+  alias Polianka.TopicNode.Slots
   alias Polianka.Worktrees.{Dirty, Git, TreeList}
 
   @done_keep 200
@@ -768,7 +769,7 @@ defmodule Polianka.Worktrees.Repo do
   end
 
   defp start_serial(st, {fun, tag}) do
-    t = Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fun)
+    t = Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fn -> Slots.with_repo_lock(st.repo, fun) end)
     %{st | serial_running: t.ref, tasks: Map.put(st.tasks, t.ref, tag)}
   end
 
