@@ -19,7 +19,7 @@ defmodule JcodeSupervisor.SchedulesTest do
   end
 
   test "a schedule fires into the owner at its time as a schedule_fired deliver body and leaves the table", %{pid: pid} do
-    due = at(150)
+    due = at(500)
     assert {:ok, %{"next_fire_at" => ^due} = res} = Schedules.create(pid, body("s1", due))
     assert :ok = Schema.validate_body("schedule.create", :res, res)
     refute_receive {:schedules, _}, 50
