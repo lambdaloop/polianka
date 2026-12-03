@@ -3441,7 +3441,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:stop, "bd1"}, 15_000
     assert_receive {:start, _}, 15_000
     assert_receive {:fake, {:send_message, "bd1", "[polianka] access granted: " <> text}}, 15_000
-    assert text =~ "(applies now)"
+    assert text =~ "your session restarted with it"
     refute Runtime.sessions(rt)["bd1"]["access_boundary"]
   end
 

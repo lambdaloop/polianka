@@ -186,9 +186,11 @@ defmodule Polianka.Broker.Floor do
       else: [entry(e, home)]
   end
 
-  # the group home (`/groups/<group>/home/<user>`) is a second home on a shared cluster: it holds its own
-  # .ssh, .config and .jcode, so the home entries apply to it too. `opts[:homes]` overrides for tests.
-  defp group_homes(home, opts) do
+  @doc """
+  The user's group homes (`/groups/<group>/home/<user>`): second homes on a shared cluster holding their
+  own .ssh, .config and .jcode, so home entries apply to them too. `opts[:homes]` overrides for tests.
+  """
+  def group_homes(home, opts \\ []) do
     case Keyword.fetch(opts, :homes) do
       {:ok, homes} -> homes |> List.wrap() |> Enum.reject(&(&1 == home))
       :error -> auto_group_homes(home)

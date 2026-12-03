@@ -523,26 +523,11 @@ defmodule Polianka.Sandbox do
   end
 
   defp render(inp, c, fs) do
-    %{binds: binds, over_tmp: over_tmp, tmp: tmp} = c
-
-    flags =
-      net_flags(@flags, inp[:net_args]) ++
-        if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
-
-    argv = [inp[:bwrap] || "bwrap" | Enum.flat_map(binds, &bind_argv/1)] ++ flags ++ ["--chdir", c.cwd]
-    t = if over_tmp, do: "/tmp", else: tmp
-    profile = profile_for(c)
-    env = sandbox_env(inp, profile, t)
-
+    binds = c.binds
+    flags = render_flags(inp)
     {binds1, hidden} = secret_masks(inp, binds, fs)
     {binds2, masked} = CredMasks.masks(inp, fs)
-    argv = argv ++ Enum.flat_map(binds1 ++ binds2, &bind_argv/1)
-
-    argv =
-      argv ++
-        Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
-        Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
-        ["--" | prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
+    argv = render_argv(inp, c, flags, binds1 ++ binds2)
 
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
 
@@ -553,6 +538,24 @@ defmodule Polianka.Sandbox do
       sha: sha,
       masked: Enum.uniq(hidden ++ masked)
     })
+  end
+
+  defp render_flags(inp) do
+    net_flags(@flags, inp[:net_args]) ++
+      if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
+  end
+
+  defp render_argv(inp, c, flags, masks) do
+    t = if c.over_tmp, do: "/tmp", else: c.tmp
+    env = sandbox_env(inp, profile_for(c), t)
+
+    [inp[:bwrap] || "bwrap" | Enum.flat_map(c.binds, &bind_argv/1)] ++
+      flags ++
+      ["--chdir", c.cwd] ++
+      Enum.flat_map(masks, &bind_argv/1) ++
+      Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
+      Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
+      ["--" | prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
   end
 
   defp profile_for(%{eff: eff, rw: rw, own: own, repo: repo, dev: dev}) do
@@ -630,21 +633,23 @@ defmodule Polianka.Sandbox do
     {dirs, files} = mask_targets(inp, home, fs)
     under = fn p -> Enum.any?(dirs, &inside?(p, &1)) end
 
-    kept =
-      (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
-        [List.first(inp[:argv] || []), inp[:repo], inp[:cwd]]
-
-    # 0111: nothing listable or readable (EACCES, not an empty folder), but the
-    # replayed/kept binds below stay reachable by their full path; 0000 when none
-    needs_x = fn d ->
-      Enum.any?(binds, &(&1.op in ["bind", "ro-bind"] and inside?(&1.dst, d))) or
-        Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d)))
-    end
-
-    masks = dir_masks(dirs, needs_x) ++ for(f <- files, do: file_mask(f, inp[:private_cookie]))
+    kept = mask_kept(inp, home)
+    masks = dir_masks(dirs, &needs_x?(&1, binds, kept, fs)) ++ for(f <- files, do: file_mask(f, inp[:private_cookie]))
 
     replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
     {masks ++ keep_binds(kept, replay, under, fs) ++ replay, dirs ++ files}
+  end
+
+  defp mask_kept(inp, home) do
+    (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
+      [List.first(inp[:argv] || []), inp[:repo], inp[:cwd]]
+  end
+
+  # 0111: nothing listable or readable (EACCES, not an empty folder), but the
+  # replayed/kept binds stay reachable by their full path; 0000 when none
+  defp needs_x?(d, binds, kept, fs) do
+    Enum.any?(binds, &(&1.op in ["bind", "ro-bind"] and inside?(&1.dst, d))) or
+      Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d)))
   end
 
   defp dir_masks(dirs, needs_x) do

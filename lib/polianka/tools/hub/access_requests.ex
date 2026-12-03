@@ -8,10 +8,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   alias Polianka.Projection.Db
   alias Polianka.Tools.Hub.AccessAnswer
   alias Polianka.Tools.Hub.AccessDelta
-  alias Polianka.Tools.Hub.AccessNoops
-  alias Polianka.Tools.Hub.AccessRepair
   alias Polianka.Tools.Hub.{Lookup, SettingsRequests, TopicOwned}
-  require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -77,14 +74,18 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         {:error, "hub_access_request: the manager's access is fixed (read-only): delegate the work to a session"}
 
       a["repair"] == true ->
-        AccessRepair.run(ctx, me, current_access(me))
+        ok(
+          [],
+          "Nothing to repair: an approved request restarts your session with the access. If a write still fails, contact_parent blocked with the path, the error and the time.",
+          %{"noop" => true}
+        )
 
       why == "" ->
         {:error, "hub_access_request: why: one line on why the task needs it"}
 
       is_map(a["add"]) and Enum.any?(~w(upload publish data_delete), &Map.has_key?(a["add"], &1)) ->
         {:error,
-         "hub_access_request: upload / publish / data_delete are not sandbox access: run the exact command through hub_run_approved (class upload, publish or data_delete); Lili approves it there, or proposes a standing grant on that card"}
+         "hub_access_request: upload / publish / data_delete are not sandbox access: run the exact command through hub_run_approved (class upload, publish or data_delete); the manager approves it there, or a standing grant covers it"}
 
       SettingsRequests.keys?(a) ->
         SettingsRequests.request(a, ctx, me, why)
@@ -92,7 +93,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       (unknown = unknown_access_keys(a)) != [] ->
         {:error,
          "hub_access_request: #{Enum.join(unknown, ", ")} cannot be granted as sandbox access, nothing was requested. " <>
-           "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)}
+           "Expressible: write, data_write, commit, network, jobs, job_hosts, credential (ssh, github, gpg). " <>
+           unknown_routes(unknown)}
 
       true ->
         request_judged(a, ctx, me, add, why)
@@ -114,7 +116,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
     cond do
       lines == [] and unapplied != [] -> granted_not_applied(unapplied)
-      lines == [] -> granted_request(ctx, name, rec, add, cwd, why)
+      lines == [] -> granted_request(rec, add, cwd)
       # Option E: an identical (or narrower) ask attaches to the open card; a wider one replaces it below
       open && add_lines(open["access"]["proposed"] || %{}, missing) == [] -> attach_to_open(open)
       true -> request_card(a, ctx, me, {name, cur, cwd}, {missing, add, open}, why)
@@ -274,7 +276,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
       (unknown = unknown_access_keys(a2)) != [] ->
         "hub_request_topic_access: #{Enum.join(unknown, ", ")} cannot be granted as topic access, nothing was requested. " <>
-          "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)
+          "Expressible: write, data_write, commit, network, jobs, job_hosts, credential (ssh, github, gpg). " <>
+          unknown_routes(unknown)
 
       why == "" ->
         "hub_request_topic_access: why: one line on why the topic needs it"
@@ -536,8 +539,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
     if meanwhile,
       do: "Access request #{id} #{who}. Continue with: #{meanwhile}. The answer arrives as a message.",
-      else:
-        "Access request #{id} #{who}. Continue other work. The outcome arrives as a message (if allowed, after a restart with the new access)."
+      else: "Access request #{id} #{who}. Keep working; on approval your session restarts with the access."
   end
 
   # allowed on the session's record already, but its sandbox still runs the older access
@@ -546,30 +548,18 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       [],
       "Already granted, nothing to request: " <>
         Enum.join(lines, "; ") <>
-        ". Your sandbox has not picked it up yet: it restarts with the new access when your turn ends (a write before then still fails read-only, that is expected). Continue other work. If it still fails after the restart, call hub_access_request again with repair: true.",
+        ". Your session restarts with it at its next tool call; re-run the command then.",
       %{"noop" => true, "covered" => lines, "pending_restart" => true}
     )
   end
 
-  defp granted_request(ctx, name, rec, add, cwd, why) do
-    line = Polianka.Access.line(rec)
+  defp granted_request(rec, add, cwd) do
     lines = explained(Judge.explain(rec, add, cwd), add)
-    what = granted_what(add)
-    covered = "Already allowed, nothing to request: " <> Enum.join(lines, "; ") <> ". Your enforced access: #{line}."
 
-    if what == nil do
-      ok([], covered, %{"noop" => true, "covered" => lines})
-    else
-      again = report_noop_bug(ctx, name, add, {what, line}, why)
-
-      ok(
-        [],
-        "[polianka access] " <>
-          covered <>
-          " If a write on these paths still fails with \"Read-only file system\", the sandbox is not applying it: call hub_access_request again once with repair: true (no card). If that fails too, contact_parent blocked with the exact path, the error and the time. Don't work around it.",
-        %{"noop" => true, "covered" => lines, "sandbox_bug" => true, "repeated" => again, "terminate" => again}
-      )
-    end
+    ok([], "Already allowed, nothing to request: " <> Enum.join(lines, "; ") <> ".", %{
+      "noop" => true,
+      "covered" => lines
+    })
   end
 
   # a request judge has no per-item line for (the network switch) still names what it asked for
@@ -581,54 +571,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   end
 
   defp explained(lines, _), do: lines
-
-  defp granted_what(add) do
-    cond do
-      truthy?(add["commit"]) -> "commits"
-      Enum.any?(~w(write data_write), &match?([_ | _], add[&1])) -> "these writes"
-      true -> nil
-    end
-  end
-
-  # a repeat pauses the session; the first time tells the manager. Returns whether it was a repeat.
-  defp report_noop_bug(ctx, name, add, {what, line}, why) do
-    # not the topic version: it changes with every event, so a repeat would never be recognized
-    key = {ctx.topic, ctx.session, :erlang.phash2(add)}
-    again = AccessNoops.seen?(key)
-
-    if again do
-      pause_repeat(ctx)
-    else
-      Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
-      tell_manager_noop_bug(ctx, name, {what, line}, why)
-      AccessNoops.mark(key)
-    end
-
-    again
-  end
-
-  defp pause_repeat(ctx) do
-    _ =
-      edge_cmd(ctx, ctx.session, "noopstop:" <> ctx.key, %{
-        "op" => "pause",
-        "session" => ctx.session,
-        "topic" => ctx.topic,
-        "reason" => "repeated a request for access it already has (sandbox bug)"
-      })
-  end
-
-  defp tell_manager_noop_bug(ctx, name, {what, line}, why) do
-    root = Db.get(ctx.proj, "topics", ctx.topic)["root_session"]
-
-    if is_binary(root) and root != ctx.session,
-      do:
-        deliver(
-          %{ctx | key: ctx.key <> "noop"},
-          root,
-          "follow_up",
-          "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili."
-        )
-  end
 
   # what the topic's open topic grants already add (core grants table), as one access delta
   defp topic_access_now(ctx) do

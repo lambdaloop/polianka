@@ -59,6 +59,16 @@ defmodule Polianka.Tools.Hub.TopicOwnedTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask"}}}, 50
   end
 
+  test "a write or credential request never makes a card for Lili, even in human_all" do
+    Polianka.ApprovalMode.record(@topic, "human_all")
+    sid = kid()
+    assert text(request(2, %{"write" => ["/elsewhere/x/**"]}, sid)) =~ "is with your manager"
+    assert text(request(3, %{"credential" => "ssh"}, sid)) =~ "is with your manager"
+    asks = ToolHost.events(@topic) |> Enum.filter(&(&1["type"] == "ask.created"))
+    assert length(asks) == 2
+    assert Enum.all?(asks, &(&1["payload"]["access"]["route"] == "manager")), inspect(asks)
+  end
+
   describe "routine/5" do
     defp ctx(grants) do
       proj = Enum.reduce(grants, Projection.new(), &Db.replace(&2, "grants", &1))

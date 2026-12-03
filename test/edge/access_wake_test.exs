@@ -16,12 +16,12 @@ defmodule Polianka.Edge.Runtime.AccessWakeTest do
     assert_received {:note, "s1", st}
     assert st =~ "was recorded but the grant was not applied"
     assert st =~ "set_access refused"
-    assert st =~ "hub_access_request with repair: true"
+    assert st =~ "call hub_access_request again"
 
     assert_received {:manager, "s1", mt}
     assert mt =~ "failed to apply"
     assert mt =~ "a_1"
-    assert mt =~ "hub_access_request with repair: true"
+    assert mt =~ "ask again with hub_access_request"
   end
 
   test "the manager text matches the manager queue's wake pattern" do

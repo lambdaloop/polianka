@@ -31,7 +31,7 @@ defmodule Polianka.Tools.Hub.AccessAnswer do
     line = Polianka.Root.Access.access_line(next || %{})
 
     {:allow, next,
-     "[polianka] access granted: #{line} (applies now). #{by} #{word} request #{id}; your sandbox was restarted with it at this tool call. Re-run what was blocked and continue.",
+     "[polianka] access granted: #{line}. #{by} #{word} request #{id}; your session restarted with it. Re-run any command that was cut off.",
      "[polianka access] #{mby} allowed #{name}'s access request #{id}: #{line}."}
   end
 
@@ -42,8 +42,7 @@ defmodule Polianka.Tools.Hub.AccessAnswer do
     quote_ = if is_binary(text) and String.trim(text) != "", do: ": \"#{String.trim(text)}\"", else: ""
     tail = if acc["meanwhile"], do: "", else: " or report what you can't do"
 
-    {:deny,
-     "[polianka access] #{by} denied your access request #{id} (#{lines})#{quote_}. Don't retry it or work around it; continue without it#{tail}.",
+    {:deny, "[polianka access] #{by} denied your access request #{id} (#{lines})#{quote_}. Continue without it#{tail}.",
      "[polianka access] #{mby} denied #{name}'s access request #{id}."}
   end
 end

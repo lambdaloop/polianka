@@ -6,7 +6,7 @@ defmodule Polianka.Access.Record do
   maps without `record_v`), so old run dirs keep working. `to_map/1` gives the string-keyed map
   the rest of the code still passes around. Fields follow the sandbox spec: `write` (rw),
   `nodelete`, `tmp`, `ro`, `masked`, `network`, `commit_dirs`, `jobs`, `job_hosts`,
-  `egress_hosts`, `source`, `argv_sha`.
+  `credentials`, `egress_hosts`, `source`, `argv_sha`.
   """
   alias Polianka.Access.Policy
 
@@ -21,6 +21,7 @@ defmodule Polianka.Access.Record do
             commit_dirs: [],
             jobs: false,
             job_hosts: [],
+            credentials: [],
             egress_hosts: [],
             data_write: [],
             host: [],
@@ -45,6 +46,7 @@ defmodule Polianka.Access.Record do
       masked: "masked",
       commit_dirs: "commit_dirs",
       job_hosts: "job_hosts",
+      credentials: "credentials",
       egress_hosts: "egress_hosts",
       data_write: "data_write",
       host: "host"
@@ -91,6 +93,7 @@ defmodule Polianka.Access.Record do
       "commit_dirs" => r.commit_dirs,
       "jobs" => r.jobs,
       "job_hosts" => r.job_hosts,
+      "credentials" => r.credentials,
       "egress_hosts" => r.egress_hosts,
       "data_write" => r.data_write
     }

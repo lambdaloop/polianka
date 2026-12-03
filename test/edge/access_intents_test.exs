@@ -112,7 +112,7 @@ defmodule Polianka.Edge.AccessIntentsTest do
     assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 10, bound: 60})) == []
     assert AccessWake.sweep(c.topic, Map.merge(hooks, %{now: at + 61, bound: 60})) == [c.id]
     assert_received {:note, "s1", text}
-    assert text =~ "hub_access_request with repair: true"
+    assert text =~ "call hub_access_request again"
     assert_received {:manager, "s1", _}
     assert [%{"woken_at" => _}] = AccessIntents.pending(c.topic)
 

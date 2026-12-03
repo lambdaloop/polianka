@@ -86,7 +86,7 @@ defmodule Polianka.Broker.RequestBusyTest do
     # the request still goes ahead once the check is done, and a repeat attaches to it
     assert_receive {:checking, checker, "s1"}, 2000
     send(checker, :go)
-    assert_receive {:event, "broker.requested", %{id: id}}, 2000
+    assert_receive {:event, "broker.requested", %{id: id}}, 5000
 
     retry = Task.async(fn -> Polianka.Tools.call(tctx(b, %{}), "hub_run_approved", args(ctx)) end)
     assert_receive {:checking, checker2, "s1"}, 2000

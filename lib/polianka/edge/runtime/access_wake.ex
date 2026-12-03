@@ -3,12 +3,12 @@ defmodule Polianka.Edge.Runtime.AccessWake do
   The wake guarantee for an access answer: an answer that was recorded but whose grant never reached the session must not
   stay silent. `not_applied/4` (the host reported a failure) and `sweep/2` (an intent still waiting to be handed over after
   `access_apply_wake_s`) send one message that wakes the session and one that wakes its manager, naming what is missing and
-  the remedy (`hub_access_request` with `repair: true`). `sweep/2` marks the intent (`woken_at`) so it speaks once.
+  the remedy (ask again with `hub_access_request`). `sweep/2` marks the intent (`woken_at`) so it speaks once.
   `launch_refused/3` wakes only the manager: a launch refused for a bind gap never started its session.
   """
   alias Polianka.Edge.Runtime.{AccessIntents, HostDeps}
 
-  @remedy "Remedy: call hub_access_request with repair: true to ask for the access again (the manager decides)."
+  @remedy "Remedy: call hub_access_request again for the same path or credential (the manager decides)."
 
   @doc "The text for the session: what is missing and what to do."
   def session_text(ask_id, missing) do
@@ -19,7 +19,7 @@ defmodule Polianka.Edge.Runtime.AccessWake do
   @doc "The text for the manager (it carries `failed` so the manager queue wakes it)."
   def manager_text(sid, ask_id, missing) do
     "[polianka] access grant for #{sid} (request #{ask_id}) failed to apply: #{missing}. The answer is recorded but the " <>
-      "session does not have the access. The session was told to use hub_access_request with repair: true; " <>
+      "session does not have the access. The session was told to ask again with hub_access_request; " <>
       "you decide the new request."
   end
 

@@ -5,7 +5,7 @@
    "def": {
     "name": "hub_run_approved",
     "label": "Run approved command",
-    "description": "Your sandbox blocks git push, deletes in data paths and job submission (sbatch etc.). For those, call this with the EXACT argv you would run (a list, no shell; use [\"sh\",\"-c\",\"...\"] only if you truly need a pipeline). Lili sees the command, cwd and paths on a card; nothing runs before she allows it (or a standing grant covers it). It then runs ONCE outside your sandbox with network and your host credentials, but only cwd and `paths` are writable, so list every file or dir it must write or delete. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message. Never retry by other means after a refusal.",
+    "description": "Run one exact command on the host, outside your sandbox, for what the sandbox cannot do (job submission, push, upload, deletes). Give the EXACT argv (a list, no shell; use [\"sh\",\"-c\",\"...\"] only for a pipeline). The manager approves, or a standing grant covers it. Deletes are previewed and logged; pushes keep backup refs. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message.",
     "parameters": {
      "type": "object",
      "properties": {
@@ -192,7 +192,7 @@
    "def": {
     "name": "hub_access",
     "label": "Show my access",
-    "description": "Read your enforced access record (the one the sandbox actually applies, the one your prompt line and hub_access_request judge by): every writable folder (with or without delete), read-only and masked paths, network, commit and jobs, and the routes for everything the sandbox cannot do itself (cluster jobs, push, upload, deploys via hub_run_approved; job watches via hub_watch). Read it before asking for access: anything it lists as writable needs no request, and if a write still fails there after a restart, call hub_access_request once with repair: true; if it fails again, contact_parent blocked with the exact path, the error and the time. Never work around it or stop silently.",
+    "description": "Show what you can write and which credentials you hold. Everything else is readable except credentials.",
     "parameters": {
      "type": "object",
      "properties": {},

@@ -33,7 +33,9 @@ defmodule Polianka.ApprovalModeTest do
     for c <- ~w(publish upload data_delete),
         do: refute(ApprovalMode.manager_decides?("manager_routine_lili_irreversible", c))
 
-    for c <- ~w(jobs publish upload data_delete access), do: refute(ApprovalMode.manager_decides?("human_all", c))
+    for c <- ~w(jobs publish upload data_delete), do: refute(ApprovalMode.manager_decides?("human_all", c))
+    # session access requests go to the manager in every mode: Lili approves none of them
+    for m <- ApprovalMode.modes(), do: assert(ApprovalMode.manager_decides?(m, "access"))
 
     refute ApprovalMode.manager_decides?("manager_all", nil)
     refute ApprovalMode.manager_decides?("bogus", "jobs")

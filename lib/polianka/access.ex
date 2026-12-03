@@ -23,7 +23,7 @@ defmodule Polianka.Access do
     * `"tmp"`: `%{"host", "inside"}` the private tmp, or nil; `"host"`: daemon-owned dirs;
     * `"ro"`: read-only overlays inside rw, `"masked"`: hidden paths;
     * declared fields: `"write"`, `"data_write"`, `"commit"`, `"network"`, `"jobs"`,
-      `"job_hosts"` (so access lines and old readers keep working);
+      `"job_hosts"`, `"credentials"` (the named credentials held, `Polianka.Sandbox.CredMasks`) (so access lines and old readers keep working);
     * `"profile"`, `"landlock"`, `"argv_sha"`, `"root"`, `"cwd"`, `"session"`;
     * `"source"`: `sandbox` | `declared` | `spawn_plan` | `none`; `"lines"` for the UI.
   """
@@ -38,6 +38,7 @@ defmodule Polianka.Access do
     "jobs" => false,
     "job_hosts" => [],
     "data_write" => [],
+    "credentials" => [],
     "notes" => nil
   }
   @glob ~r/[*?\[{]/
@@ -166,7 +167,8 @@ defmodule Polianka.Access do
       "commit" => acc["commit"] == true,
       "network" => net(acc["network"]),
       "jobs" => acc["jobs"] == true or List.wrap(acc["job_hosts"]) != [],
-      "job_hosts" => List.wrap(acc["job_hosts"])
+      "job_hosts" => List.wrap(acc["job_hosts"]),
+      "credentials" => Polianka.Sandbox.CredMasks.known(acc["credentials"])
     }
 
     r = Map.merge(decl, extra) |> Map.put("access_schema", @schema) |> Map.put("record_v", 2)

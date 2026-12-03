@@ -67,6 +67,7 @@ defmodule Polianka.Access.JudgeTest do
     assert m == %{
              "write" => ["/etc/x"],
              "data_write" => [],
+             "credentials" => [],
              "job_hosts" => ["login2"],
              "commit" => true,
              "jobs" => true,

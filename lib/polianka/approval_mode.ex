@@ -8,7 +8,9 @@ defmodule Polianka.ApprovalMode do
       `approval.delegated` row per decision, no card to Lili.
     * `manager_routine_lili_irreversible`: the manager decides jobs and session access requests; publish, upload
       and data_delete stay Lili's card.
-    * `human_all`: every gated request, access included, is Lili's card.
+    * `human_all`: every gated request except session access is Lili's card.
+
+  Session access requests (write paths, credentials) go to the manager in every mode (Lili 2026-12-03).
 
   Like `Polianka.ProjectRoots`, the edge reads a small JSON projection (`approval_modes.json`) written from the
   `topic.settings_changed` event. A topic with no row uses the `approval_mode_default` config key. A row that is
@@ -34,6 +36,7 @@ defmodule Polianka.ApprovalMode do
   end
 
   @doc "Whether the manager decides requests of class `cls` under `mode` (the code bounds still apply)."
+  def manager_decides?(_mode, "access"), do: true
   def manager_decides?("manager_all", cls), do: cls in @manager_all
   def manager_decides?("manager_routine_lili_irreversible", cls), do: cls in @manager_routine
   def manager_decides?(_mode, _cls), do: false

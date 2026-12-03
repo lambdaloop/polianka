@@ -933,24 +933,30 @@
   {
    "name": "hub_access_request",
    "label": "Request access",
-   "description": "Ask for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. To change your own Pace or Plan, send add {pace: together|solo|tending} or add {plan: first|off} (one card; narrowing Access needs no approval). Your manager decides (Lili sees no access card). To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, until revoked). After requesting, keep doing the work that is not blocked. If a write still fails although hub_access lists it (or an allow left nothing listed) after a restart, call again once with repair: true (no card, nothing new granted); if that fails too, contact_parent blocked with the exact path, error and time.",
+   "description": "Ask for write access to one more path, or for a credential (ssh, github, gpg). Give `write` (a path) or `credential` (a name), and `why`. The manager decides. On approval your session restarts within seconds with the access; re-run what was cut off. Paths you can already write, and read-only-by-design paths, are answered at once. To change your own Pace or Plan, send add {pace: together|solo|tending} or add {plan: first|off}.",
    "parameters": {
     "type": "object",
     "properties": {
-     "add": {},
+     "write": {
+      "description": "a path (or list of paths) you need to write"
+     },
+     "credential": {
+      "type": "string",
+      "enum": [
+       "ssh",
+       "github",
+       "gpg"
+      ],
+      "description": "a credential you need"
+     },
      "why": {
       "type": "string"
      },
-     "meanwhile": {
-      "type": "string"
-     },
-     "repair": {
-      "type": "boolean",
-      "description": "re-apply the access already recorded for you (add is ignored); once, only after a restart"
+     "add": {
+      "description": "optional: {pace} or {plan} to change your own settings"
      }
     },
     "required": [
-     "add",
      "why"
     ]
    }
@@ -993,7 +999,7 @@
      },
      "why": {
       "type": "string",
-      "description": "one line for Lili's card"
+      "description": "one line for the approval card"
      },
      "supersedes": {
       "type": "string",
@@ -1028,7 +1034,7 @@
   {
    "name": "hub_run_approved",
    "label": "Run approved command",
-   "description": "Your sandbox blocks git push, deletes in data paths and job submission (sbatch etc.). For those, call this with the EXACT argv you would run (a list, no shell; use [\"sh\",\"-c\",\"...\"] only if you truly need a pipeline). Lili sees the command, cwd and paths on a card; nothing runs before she allows it (or a standing grant covers it). It then runs ONCE outside your sandbox with network and your host credentials, but only cwd and `paths` are writable, so list every file or dir it must write or delete. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message. Never retry by other means after a refusal.",
+   "description": "Run one exact command on the host, outside your sandbox, for what the sandbox cannot do (job submission, push, upload, deletes). Give the EXACT argv (a list, no shell; use [\"sh\",\"-c\",\"...\"] only for a pipeline). The manager approves, or a standing grant covers it. Deletes are previewed and logged; pushes keep backup refs. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -2554,7 +2560,7 @@
   {
    "name": "hub_access",
    "label": "Show my access",
-   "description": "Read your enforced access record (the one the sandbox actually applies, the one your prompt line and hub_access_request judge by): every writable folder (with or without delete), read-only and masked paths, network, commit and jobs, and the routes for everything the sandbox cannot do itself (cluster jobs, push, upload, deploys via hub_run_approved; job watches via hub_watch). Read it before asking for access: anything it lists as writable needs no request, and if a write still fails there after a restart, call hub_access_request once with repair: true; if it fails again, contact_parent blocked with the exact path, the error and the time. Never work around it or stop silently.",
+   "description": "Show what you can write and which credentials you hold. Everything else is readable except credentials.",
    "parameters": {
     "type": "object",
     "properties": {},

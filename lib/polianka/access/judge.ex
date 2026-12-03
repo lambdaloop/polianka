@@ -5,7 +5,7 @@ defmodule Polianka.Access.Judge do
   spelling (relative to the session's cwd, a /home path that is a symlink to /groups, a glob).
 
   Pure: no file writes. `add` is the parsed request (`"write"`, `"data_write"`, `"job_hosts"`,
-  `"commit"`, `"jobs"`, `"network"`); `rec` an access record (`Access.of_row/1`).
+  `"commit"`, `"jobs"`, `"network"`, `"credentials"`); `rec` an access record (`Access.of_row/1`).
   """
   alias Polianka.Access
   alias Polianka.Access.Policy
@@ -36,22 +36,25 @@ defmodule Polianka.Access.Judge do
   def missing(rec, add, cwd, cur \\ %{}) do
     cur_w = canon_list(cur["write"] || [], cwd)
     cur_d = canon_list(cur["data_write"] || [], cwd)
-    cur_hosts = cur["job_hosts"] || []
-
-    # entries keep the spelling the session used (cards show it); only the judgement is canonical
-    keep = fn list, ok? ->
-      for e <- List.wrap(list), c = Access.canon(e, cwd) || e, not ok?.(c), do: e
-    end
 
     %{
-      "write" => keep.(add["write"], &(&1 in cur_w or Access.covers?(rec, &1, :delete))),
-      "data_write" => keep.(add["data_write"], &(&1 in cur_d or &1 in cur_w or Access.covers?(rec, &1, :write))),
-      "job_hosts" => Enum.reject(add["job_hosts"] || [], &(&1 in cur_hosts or &1 in (rec["job_hosts"] || []))),
-      "commit" => add["commit"] == true and rec["commit"] != true and cur["commit"] != true,
-      "jobs" => add["jobs"] == true and rec["jobs"] != true and cur["jobs"] != true,
-      "network" => net_missing(rec, cur, add["network"])
+      "write" => keep_missing(add["write"], cwd, &(&1 in cur_w or Access.covers?(rec, &1, :delete))),
+      "data_write" =>
+        keep_missing(add["data_write"], cwd, &(&1 in cur_d or &1 in cur_w or Access.covers?(rec, &1, :write))),
+      "job_hosts" => list_missing(rec, cur, add, "job_hosts"),
+      "commit" => flag_missing(rec, cur, add, "commit"),
+      "jobs" => flag_missing(rec, cur, add, "jobs"),
+      "network" => net_missing(rec, cur, add["network"]),
+      "credentials" => list_missing(rec, cur, add, "credentials")
     }
   end
+
+  # entries keep the spelling the session used (cards show it); only the judgement is canonical
+  defp keep_missing(list, cwd, ok?), do: for(e <- List.wrap(list), c = Access.canon(e, cwd) || e, not ok?.(c), do: e)
+
+  defp list_missing(rec, cur, add, k), do: (add[k] || []) -- ((rec[k] || []) ++ (cur[k] || []))
+
+  defp flag_missing(rec, cur, add, k), do: add[k] == true and rec[k] != true and cur[k] != true
 
   defp net_missing(_, _, nil), do: nil
 
@@ -64,7 +67,7 @@ defmodule Polianka.Access.Judge do
   def covered?(m),
     do:
       (m["write"] || []) == [] and (m["data_write"] || []) == [] and (m["job_hosts"] || []) == [] and
-        m["commit"] != true and m["jobs"] != true and m["network"] == nil
+        m["commit"] != true and m["jobs"] != true and m["network"] == nil and (m["credentials"] || []) == []
 
   @doc "One plain line per requested entry saying why the record already allows it."
   def explain(rec, add, cwd) do
@@ -75,7 +78,8 @@ defmodule Polianka.Access.Judge do
       if(add["commit"] == true, do: ["commits: allowed"], else: []) ++
       if(add["network"], do: ["network #{add["network"]}: allowed (yours is #{rec["network"]})"], else: []) ++
       if(add["jobs"] == true, do: ["jobs: allowed"], else: []) ++
-      for(h <- add["job_hosts"] || [], do: "job host #{h}: allowed")
+      for(h <- add["job_hosts"] || [], do: "job host #{h}: allowed") ++
+      for(c <- add["credentials"] || [], do: "credential #{c}: you already hold it")
   end
 
   defp why_path(rec, p) do

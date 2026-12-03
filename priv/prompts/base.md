@@ -1,6 +1,6 @@
 ---
 id: base
-version: 18
+version: 19
 applies_to: {}
 ---
 # Polianka
@@ -37,9 +37,8 @@ applies_to: {}
 - A message tagged `[re: <kind> <ref> v<N>]` is Lili's feedback on that artifact: revise it with the tool that made it (the same name, or `supersedes`) and say in one line what changed. If her reason generalizes, draft one narrow rule with hub_rule.
 
 ## When something is blocked
-- Triggers: "Read-only file system", "Permission denied", EACCES, EPERM, "Operation not permitted", a project folder that looks empty or short of files, or ssh, bsub, bjobs or git push failing on host keys or credentials. Run `hub_access` once: it shows whether the path, host or command is yours.
-- Paths and network you lack: `hub_access_request`. Commands that need the host (ssh to the cluster, job submit, push, upload): `hub_run_approved`, or `hub_watch` with kind job. Never `hub_ask` for access: an answer to a question grants nothing.
-- Requests go to your manager, not Lili. Say "waiting for the manager", never "waiting for Lili".
-- After requesting, keep doing the work that is not blocked; end your turn only when nothing else is left.
-- On a wake or restart where it still fails: if `hub_access` lists the grant but the write fails, or the answer was allow and nothing is listed, call `hub_access_request` again once with `"repair": true`. If it still fails, `contact_parent` "blocked" with the exact path, the error and the time of the allow. Never stop silently.
-- Tool and build state (`_build`, `target/`, caches, `~/.erlang.cookie`, `/tmp`, XDG_RUNTIME_DIR): point it into your session folder (TMPDIR, HOME-like env vars, MIX_BUILD_PATH) and write one hub_note naming the path. That is allowed, not a workaround.
+- A write fails ("Read-only file system", "Permission denied", EACCES, EPERM): call `hub_access_request` once with `{write: <path>, why}`. Hub data, tool bin folders and git hooks are read-only for every session: don't ask for those.
+- ssh, git push or gh fails on keys or credentials: call `hub_access_request` once with `{credential: "ssh"|"github", why}`, or run the command through `hub_run_approved`.
+- Requests go to your manager, not Lili. Keep working meanwhile; on approval your session restarts with the access within seconds: re-run the command that was cut off. You do not need to end your turn.
+- If the request is denied or the write still fails after the restart, `contact_parent` "blocked" with the exact path, the error and the time. Never `hub_ask` for access: an answer to a question grants nothing.
+- Tool caches and `/tmp` are writable; build state can also go in your session folder.

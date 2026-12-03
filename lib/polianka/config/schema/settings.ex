@@ -5,6 +5,8 @@ defmodule Polianka.Config.Schema.Settings do
   @entries [
     {:access_floor, :list, nil, :paths, [:global, :user],
      "hard floor of broker requests: paths nobody may delete, upload or run in (built-in list when nil)"},
+    {:sandbox_credentials, :map, nil, :paths, [:global, :user],
+     "named credentials hidden in the sandbox unless held: name to ~-relative paths (built-in ssh, github, gpg when nil)"},
     {:allow_sandbox_none, :bool, false, :features, [:global, :user],
      "roles or sessions besides the manager and roots that may run with sandbox none"},
     {:approval_mode_default, :string, "manager_all", :features, [:global, :user],
