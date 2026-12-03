@@ -40,5 +40,7 @@
   %{from: "lib/polianka/topic/export/commands.ex", to: "lib/polianka/edge_link/cmd_log.ex", reason: "the export folds the hub command log with the one CmdLog.fold the hub itself uses, so applied and pending cannot drift"},
   %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/edge/runtime.ex", reason: "the topic node is the edge of exactly one topic: it starts the one-topic Edge.Runtime"},
   %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/runtime.ex", reason: "cli.sock verbs are runtime commands of the node's one topic"},
-  %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/session_table.ex", reason: "status and close read the node's own session rows"}
+  %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/session_table.ex", reason: "status and close read the node's own session rows"},
+  %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/edge/session_table.ex", reason: "the node status counts its own live session rows"},
+  %{from: "lib/polianka/topic_node/link/transport/ws.ex", to: "lib/polianka/edge_link/ws.ex", reason: "the hub link speaks the same RFC 6455 client as the edge link"}
 ]
