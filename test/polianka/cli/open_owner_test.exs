@@ -47,6 +47,41 @@ defmodule Polianka.CLI.OpenOwnerTest do
     assert owner("else", "/w/proj") == {:print, "none"}
   end
 
+  test "none for a manager its topic closed (paused, manager_close), so the host node may take the topic" do
+    closed = %{"status" => "paused", "status_reason" => "manager_close"}
+    Api.put(:sessions, [mgr("a", "/w/proj", closed)])
+    assert owner(nil, "/w/proj") == {:print, "none"}
+    Api.put(:sessions, [mgr("a", "/w/proj", Map.put(closed, "slug", "proj"))])
+    assert owner("proj", "/w/proj") == {:print, "none"}
+  end
+
+  test "a closed manager does not hide a live one in the same folder" do
+    closed = %{"status" => "paused", "status_reason" => "manager_close"}
+    Api.put(:sessions, [mgr("a", "/w/proj", closed), mgr("b", "/w/proj")])
+    assert owner(nil, "/w/proj") == {:print, "live"}
+  end
+
+  test "complete and released give none, an idle manager gives live, other pause reasons stay live" do
+    Api.put(:sessions, [mgr("a", "/w/proj", %{"status" => "complete"})])
+    assert owner(nil, "/w/proj") == {:print, "none"}
+    Api.put(:sessions, [mgr("a", "/w/proj", %{"status" => "released"})])
+    assert owner(nil, "/w/proj") == {:print, "none"}
+    Api.put(:sessions, [mgr("a", "/w/proj", %{"status" => "idle"})])
+    assert owner(nil, "/w/proj") == {:print, "live"}
+    Api.put(:sessions, [mgr("a", "/w/proj", %{"status" => "paused", "status_reason" => "topic_not_running"})])
+    assert owner(nil, "/w/proj") == {:print, "live"}
+  end
+
+  test "reopen still finds a manager its topic closed: attach and open resume it, never create" do
+    closed = %{"status" => "paused", "status_reason" => "manager_close"}
+    Api.put(:sessions, [mgr("a", "/w/proj", closed)])
+    assert {:print, "attached topic " <> _} = Open.attach(nil, "/w/proj", nil, api: Api)
+    assert Enum.any?(Api.get(:handled, []), &(&1["op"] == "topic_attach"))
+    assert {:error, _} = Open.resolve(nil, "/w/proj", api: Api, wait_ms: 0)
+    assert Enum.any?(Api.get(:handled, []), &(&1["op"] == "resume" and &1["session"] == "a"))
+    assert Api.get(:created) == nil
+  end
+
   test "several topics in the folder count as live" do
     Api.put(:sessions, [mgr("a", "/w/proj", %{"slug" => "one"}), mgr("b", "/w/proj", %{"slug" => "two"})])
     assert owner(nil, "/w/proj") == {:print, "live"}

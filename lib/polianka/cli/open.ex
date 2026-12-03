@@ -160,7 +160,7 @@ defmodule Polianka.CLI.Open do
         {:error, "polianka: bad topic slug #{inspect(slug)}"}
 
       true ->
-        case find(api, slug, cwd, opts) do
+        case find(api, slug, cwd, Keyword.put(opts, :owner, true)) do
           :none -> {:print, "none"}
           _ -> {:print, "live"}
         end
@@ -354,11 +354,16 @@ defmodule Polianka.CLI.Open do
 
   defp same_dir?(_, _), do: false
 
-  defp find(api, slug, cwd, _opts) do
+  # a manager its topic closed stays paused (status_reason manager_close) for a reopen:
+  # nothing runs it, so owner says none
+  defp closed_by_topic?(s), do: s["status"] == "paused" and s["status_reason"] == "manager_close"
+
+  defp find(api, slug, cwd, opts) do
     mgrs =
       for s <- api.sessions(),
           s["role"] in ["manager", "root"],
           s["status"] not in ["complete", "killed", "dead", "released"],
+          not (opts[:owner] == true and closed_by_topic?(s)),
           do: s
 
     here = Enum.filter(mgrs, &same_dir?(&1["cwd"], cwd))
