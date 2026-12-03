@@ -67,7 +67,7 @@ defmodule Polianka.Broker.Check do
   """
   def kind(argv, paths) when argv in [nil, []], do: if(paths != [], do: "data_delete", else: "jobs")
 
-  def kind([cmd | rest] = argv, _paths) when is_binary(cmd) do
+  def kind([cmd | rest], _paths) when is_binary(cmd) do
     prog = Path.basename(cmd)
     last = rest |> Enum.reject(&String.starts_with?(&1, "-")) |> List.last()
 
