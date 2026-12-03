@@ -381,7 +381,7 @@ defmodule Polianka.Projection.Core do
       end
 
     st = cost_on_status(st, ev, cur["cost_usd"])
-    f = status_fields(p, cur, at) |> pick_mark(p)
+    f = status_fields(p, cur, at) |> pick_mark(p, cur)
     st = Db.update(st, "sessions", node, Map.put(f, "updated_at", at))
     new = f["status"]
 
@@ -389,11 +389,14 @@ defmodule Polianka.Projection.Core do
   end
 
   # a parked pick ends with the turn: jcode ran it, or never will (the mark does not outlive the turn)
-  defp pick_mark(f, %{"status" => s} = p) when s in ["idle", "complete"] do
-    if Map.has_key?(p, "pick_queued"), do: f, else: Map.put(f, "pick_queued", nil)
+  # only a row that carries the mark gets it cleared: rows without one keep their exact shape (the parity digest)
+  defp pick_mark(f, %{"status" => s} = p, cur) when s in ["idle", "complete"] do
+    if not Map.has_key?(p, "pick_queued") and truthy?(cur["pick_queued"]),
+      do: Map.put(f, "pick_queued", nil),
+      else: f
   end
 
-  defp pick_mark(f, _p), do: f
+  defp pick_mark(f, _p, _cur), do: f
 
   defp status_fields(p, cur, at) do
     f = Map.take(p, @status_keys)
