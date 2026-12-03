@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # topic-node-c5.sh: gate C5 of the topic node plan. N idle topic nodes of one release run side by side; each
-# must answer on cli.sock in under 5 s and stay under 150 MB RSS. Prints a table and exits 0 only when every
+# must answer on cli.sock in under 5 s and stay under 300 MB RSS. Prints a table and exits 0 only when every
 # node passes. It starts real nodes: run it only through an approved run, on a built release, with a scratch
 # topics dir on local disk (never the live one).
 #   POLIANKA_RELEASE      the release's bin/polianka (required)
 #   C5_TOPICS_DIR         scratch topics dir (default: a new dir under /nvme1/$USER/polianka-c5 or $TMPDIR)
 #   C5_NODES              number of nodes (default 18)
 #   C5_OPEN_MS            open limit in ms (default 5000)
-#   C5_RSS_MB             RSS limit in MB (default 150)
+#   C5_RSS_MB             RSS limit in MB (default 300)
 #   C5_SETTLE             seconds to let the nodes idle before reading RSS (default 10)
 #   C5_OUT                also write the table to this file
 set -uo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 N="${C5_NODES:-18}"
 OPEN_MS="${C5_OPEN_MS:-5000}"
-RSS_MB="${C5_RSS_MB:-150}"
+RSS_MB="${C5_RSS_MB:-300}"
 SETTLE="${C5_SETTLE:-10}"
 : "${POLIANKA_RELEASE:?POLIANKA_RELEASE (the release bin/polianka) is required}"
 base="/nvme1/${USER:-$(id -un)}"

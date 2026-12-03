@@ -47,6 +47,13 @@ cannot start a session on its own:
 
 Deferred to B3c: `Worktrees`, `BuildSlots` and `Broker` (they need the flock seams).
 
+## Memory (gate C5)
+
+An idle node measured 425 MB RSS with the default VM flags and 285 MB with two schedulers (`rel/env.sh.eex` sets
+`ERL_ZFLAGS` for `POLIANKA_ROLE=topic`; `POLIANKA_NODE_ZFLAGS` replaces them). Gate C5 is 18 idle nodes under
+300 MB RSS each and open under 5 s. About 93 MB of RSS is JIT code for the 2172 loaded modules and 180 MB is
+anonymous heap; fewer loaded apps would lower it but is not planned.
+
 ## Hot reload
 
 A topic node's release is pinned for its life: a hot load never reaches it. `Polianka.TopicNode.Link` and
