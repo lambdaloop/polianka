@@ -42,5 +42,6 @@
   %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/runtime.ex", reason: "cli.sock verbs are runtime commands of the node's one topic"},
   %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/session_table.ex", reason: "status and close read the node's own session rows"},
   %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/edge/session_table.ex", reason: "the node status counts its own live session rows"},
-  %{from: "lib/polianka/topic_node/link/transport/ws.ex", to: "lib/polianka/edge_link/ws.ex", reason: "the hub link speaks the same RFC 6455 client as the edge link"}
+  %{from: "lib/polianka/topic_node/link/transport/ws.ex", to: "lib/polianka/edge_link/ws.ex", reason: "the hub link speaks the same RFC 6455 client as the edge link"},
+  %{from: "lib/polianka/topic_node/holders.ex", to: "lib/polianka/edge/runtime/cause.ex", reason: "a node that closes itself for lack of holders records the cause event the edge runtime defines"}
 ]
