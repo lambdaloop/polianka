@@ -17,6 +17,9 @@ mod tool_streaming;
 #[path = "agent_tests/provider_switch.rs"]
 mod provider_switch;
 
+#[path = "agent_tests/session_effort.rs"]
+mod session_effort;
+
 #[path = "agent_tests/concurrency.rs"]
 mod concurrency;
 

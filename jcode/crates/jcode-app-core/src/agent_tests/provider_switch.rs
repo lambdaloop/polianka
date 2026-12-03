@@ -94,6 +94,9 @@ impl Provider for SwitchingProvider {
         *self.effort.lock().unwrap() = Some(effort.to_string());
         Ok(())
     }
+    fn available_efforts(&self) -> Vec<&'static str> {
+        vec!["none", "low", "medium", "high", "xhigh"]
+    }
     fn reasoning_replay(&self) -> ReasoningReplay {
         if self.model().starts_with("claude") {
             ReasoningReplay::AnthropicThinking

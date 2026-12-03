@@ -156,7 +156,7 @@ fn send_model_changed_result(
                 resolved_credential: None,
                 provider_oauth_email: None,
                 provider_oauth_account_label: None,
-                reasoning_effort: None,
+                reasoning_effort: agent.provider_reasoning_effort(),
             });
         }
     }
@@ -179,7 +179,7 @@ fn apply_cycle_model(
             resolved_credential: None,
             provider_oauth_email: None,
             provider_oauth_account_label: None,
-            reasoning_effort: None,
+            reasoning_effort: agent.provider_reasoning_effort(),
         });
         return;
     }

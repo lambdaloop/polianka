@@ -263,6 +263,7 @@ impl Agent {
         self.session.provider_key = Some(selection.runtime_key.stable_id());
         self.session.route_api_method = Some(selection.api_method.clone());
         self.session.model = Some(self.provider_model());
+        self.apply_session_effort();
         let event = crate::provider::ProviderStateEvent::selected_model(source, resolved_model);
         self.provider_runtime_state.apply(event);
         self.refresh_compaction_budget();
@@ -307,6 +308,7 @@ impl Agent {
             self.session.route_api_method = None;
         }
         self.session.model = Some(self.provider_model());
+        self.apply_session_effort();
         let event = crate::provider::ProviderStateEvent::selected_model(source, resolved_model);
         self.provider_runtime_state.apply(event);
         self.refresh_compaction_budget();
@@ -323,23 +325,83 @@ impl Agent {
         self.provider_runtime_state.user_selected_after(generation)
     }
 
-    pub fn restore_reasoning_effort_from_session(&mut self) {
-        if let Some(effort) = self.session.reasoning_effort.clone() {
-            if let Err(e) = self.provider.set_reasoning_effort(&effort) {
-                crate::logging::error(&format!(
-                    "Failed to restore session reasoning effort '{}': {}",
-                    effort, e
-                ));
+    /// Rank of a reasoning effort level, used to pick the nearest level a model
+    /// supports. `None` for names that are not ordered (`swarm`, `default`).
+    fn reasoning_effort_rank(effort: &str) -> Option<u8> {
+        match effort {
+            "none" | "off" | "disabled" => Some(0),
+            "minimal" | "low" => Some(1),
+            "medium" => Some(2),
+            "high" => Some(3),
+            "xhigh" => Some(4),
+            "max" => Some(5),
+            _ => None,
+        }
+    }
+
+    /// The level in `available` closest to `effort`. Ties go to the lower level.
+    fn nearest_available_effort(effort: &str, available: &[&str]) -> Option<String> {
+        if available.contains(&effort) {
+            return Some(effort.to_string());
+        }
+        let wanted = Self::reasoning_effort_rank(effort)?;
+        available
+            .iter()
+            .filter_map(|candidate| {
+                Self::reasoning_effort_rank(candidate).map(|rank| (rank, *candidate))
+            })
+            .min_by_key(|(rank, _)| (rank.abs_diff(wanted), *rank))
+            .map(|(_, candidate)| candidate.to_string())
+    }
+
+    /// Make the provider run this session's saved reasoning effort.
+    ///
+    /// The saved value is the source of truth. It is fitted to the current model
+    /// (nearest supported level), applied to the provider, and whatever the
+    /// provider ends up with is saved back. A session with no saved effort takes
+    /// the provider's effective default. A model without effort control keeps
+    /// the saved value untouched, so it returns when a model that supports effort
+    /// is selected again. Called on restore, on model and route switches, and on
+    /// a mid-request model fallback.
+    pub(crate) fn apply_session_effort(&mut self) {
+        let available = self.provider.available_efforts();
+        if available.is_empty() {
+            return;
+        }
+        let before = self.provider.reasoning_effort();
+        if let Some(saved) = self.session.reasoning_effort.clone() {
+            // A saved value is never replaced by the provider's own default. If
+            // the provider does not confirm the target, the saved value stays on
+            // the session and is applied again on the next restore or request.
+            let target = Self::nearest_available_effort(&saved, &available)
+                .unwrap_or_else(|| saved.clone());
+            let applied = if self.provider.reasoning_effort().as_deref() == Some(target.as_str())
+            {
+                true
+            } else {
+                match self.provider.set_reasoning_effort(&target) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        crate::logging::error(&format!(
+                            "Failed to apply session reasoning effort '{}' (saved '{}'): {}",
+                            target, saved, e
+                        ));
+                        false
+                    }
+                }
+            };
+            if applied
+                && self.provider.reasoning_effort().as_deref() == Some(target.as_str())
+                && target != saved
+            {
+                // The model could not take the saved level: save the nearest one.
+                self.session.reasoning_effort = Some(target);
+                self.persist_session_best_effort("reasoning effort mapped");
             }
-        } else if let Some(default) = self.provider.reasoning_effort() {
-            // No effort was ever recorded: keep the provider default on the
-            // session record too, so a restart restores this exact level instead
-            // of whatever the config default is then. `save` skips untouched
-            // sessions, which pick up the value with their first real save.
-            self.session.reasoning_effort = Some(default);
+        } else if let Some(effective) = self.provider.reasoning_effort() {
+            // No saved effort yet: adopt the provider's effective default once.
+            self.session.reasoning_effort = Some(effective);
             self.persist_session_best_effort("default reasoning effort");
-        } else {
-            self.session.reasoning_effort = None;
         }
         // Mirror the effort into the deadlock-free side-table so server handlers
         // (e.g. the swarm seed handler) can learn this session's effort without
@@ -348,6 +410,19 @@ impl Agent {
             &self.session.id,
             self.session.reasoning_effort.as_deref(),
         );
+        if self.provider.reasoning_effort() != before {
+            crate::logging::info(&format!(
+                "Reasoning effort applied: session={} model={} effort={} (was {})",
+                self.session.id,
+                self.provider.model(),
+                self.provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+                before.as_deref().unwrap_or("none"),
+            ));
+        }
+    }
+
+    pub fn restore_reasoning_effort_from_session(&mut self) {
+        self.apply_session_effort();
     }
 
     pub fn set_reasoning_effort(&mut self, effort: &str) -> Result<Option<String>> {

@@ -290,7 +290,17 @@ impl Agent {
             // and clients still believe they are on the originally requested
             // model. Compare against this after the stream so we can emit a
             // `ModelChanged` and resync the UI/context-limit.
+            // Re-apply the saved effort before every request: a provider can
+            // drift to its own default (e.g. an account route fork), and the
+            // session's saved value is the one that must run.
+            self.apply_session_effort();
             let model_at_request_start = provider.model().to_string();
+            crate::logging::info(&format!(
+                "Request reasoning effort: session={} model={} effort={}",
+                self.session.id,
+                model_at_request_start,
+                provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+            ));
             let credential_at_request_start = provider.active_resolved_credential();
             let oauth_account_label_at_request_start = provider.serving_oauth_account_label();
             let oauth_email_at_request_start =
@@ -1423,6 +1433,7 @@ impl Agent {
                     model_at_request_start, model_after_stream
                 ));
                 self.session.model = Some(self.provider_model());
+                self.apply_session_effort();
                 self.provider_runtime_state.apply(
                     crate::provider::ProviderStateEvent::RuntimeModelObserved {
                         model: model_after_stream.clone(),
