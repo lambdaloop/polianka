@@ -39,7 +39,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
        dflt_thinking: nil,
        sel_model: nil,
        sel_thinking: nil,
-       seen: nil
+       seen: nil,
+       base: nil
      )}
   end
 
@@ -60,9 +61,19 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
     # a node update that reports the model we asked for confirms the switch
     socket =
-      if socket.assigns.state in [:pending, :queued] and same_model?(get(node, :model), socket.assigns.sel_model) and
-           (is_nil(socket.assigns.sel_thinking) or get(node, :thinking) == socket.assigns.sel_thinking),
-         do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
+      if socket.assigns.state in [:pending, :queued] and runs_pick?(socket.assigns, node),
+        do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
+        else: socket
+
+    # the row moved to something else: jcode applied another switch at its request, so the pick did not run
+    socket =
+      if socket.assigns.state in [:pending, :queued] and socket.assigns.base != nil and
+           row_pair(node) != socket.assigns.base,
+         do:
+           assign(socket,
+             state: :failed,
+             state_msg: "the session runs #{row_text(node)}, not #{pick_text(socket.assigns)}"
+           ),
          else: socket
 
     {:ok, socket}
@@ -102,7 +113,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             state: :pending,
             state_msg: nil,
             sel_model: model,
-            sel_thinking: thinking || get(a.node, :thinking)
+            sel_thinking: thinking || get(a.node, :thinking),
+            base: row_pair(a.node)
           )
 
         # the host's answer says what it now runs: a refusal or another model is shown, never a silent no-op
@@ -179,10 +191,27 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     a = socket.assigns
     node = a.node
 
-    if same_model?(get(node, :model), a.sel_model) and
-         (is_nil(a.sel_thinking) or get(node, :thinking) == a.sel_thinking),
-       do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
-       else: socket
+    if runs_pick?(a, node),
+      do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
+      else: socket
+  end
+
+  # the row runs the pick: the same model and the level (a minimal pick runs as low where a provider has no minimal)
+  defp runs_pick?(a, node),
+    do:
+      same_model?(get(node, :model), a.sel_model) and
+        (is_nil(a.sel_thinking) or get(node, :thinking) == a.sel_thinking or
+           runs_as?(a.sel_thinking, get(node, :thinking)))
+
+  defp row_pair(node), do: {get(node, :model), get(node, :thinking)}
+  defp row_text(node), do: level_text(get(node, :model), get(node, :thinking))
+  defp pick_text(a), do: level_text(a.sel_model, a.sel_thinking)
+
+  defp level_text(m, l) do
+    case blank_to_nil(l) do
+      nil -> model_short(m)
+      l -> "#{model_short(m)} · #{l}"
+    end
   end
 
   # The list never blocks the page: a cached catalog (any age) shows at once, the live one replaces it when it
@@ -348,10 +377,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     end
   end
 
-  # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason).
-  # A queued pick (a busy session applies it at its next request) is not shown here: the chip follows the row, which
-  # is what jcode runs now, and the pick is labelled "queued" (queued_text/1) until the row confirms it.
-  defp shown(%{state: :pending} = a),
+  # optimistic chip: from the click until the row runs the pick, the chip shows what was picked (pending at once).
+  # A busy session holds a pick for its next request: it is labelled "queued" (queued_text/1) until the row runs it
+  # (update/2). A refusal, or another switch on the row, turns the chip back to what jcode runs.
+  defp shown(%{state: s} = a) when s in [:pending, :queued],
     do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
 
   defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
@@ -391,6 +420,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         dom: Map.get(assigns, :dom) || get(assigns.node, :id),
         model: model,
         thinking: thinking,
+        now_model: get(assigns.node, :model),
+        now_thinking: get(assigns.node, :thinking),
         cur_listed: assigns.cur in refs,
         queued: queued_text(assigns)
       )
@@ -411,7 +442,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
         <.mp_wrap :if={@loaded} form={@form} myself={@myself} id={"mpf-#{@id}"}>
-          <.mp_now nid={@dom} model={@model} thinking={@thinking} myself={@myself} />
+          <.mp_now nid={@dom} model={@now_model} thinking={@now_thinking} myself={@myself} />
           <div class="mp-row">
             <select name="model" form={@form} data-mp-model aria-label="model">
               <optgroup :for={{prov, ms} <- groups(@models)} label={prov_label(prov)}>
