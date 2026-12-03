@@ -62,6 +62,7 @@
   "lib/polianka/topic/move.ex" => [:workfile],
   "lib/polianka/topic/tables_parity.ex" => [:log],
   "lib/polianka/topic_node/boot.ex" => [:marker],
+  "lib/polianka/topic_node/registry.ex" => [:marker],
   "lib/polianka/topic_node/holders.ex" => [:marker],
   "lib/polianka/worktrees/git.ex" => [:marker],
   "lib/polianka/worktrees/prune.ex" => [:export],
