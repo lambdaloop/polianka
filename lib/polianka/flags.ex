@@ -119,6 +119,13 @@ defmodule Polianka.Flags do
 
   defp default(flag), do: match?(%{default: true}, Map.get(registry(), flag))
 
+  @doc """
+  Set `flag` for `topic` in this VM only, without recording an event. A topic node has no core
+  store to append to: it sets the flags it needs (strict_no_autostart) at boot.
+  """
+  @spec put_local(atom(), String.t(), boolean()) :: :ok
+  def put_local(flag, topic, on) when is_atom(flag) and is_binary(topic) and is_boolean(on), do: put(flag, topic, on)
+
   defp put(flag, topic, on) do
     %{default: d, topics: ts} = term(flag)
     ts = if on == d, do: MapSet.delete(ts, topic), else: MapSet.put(ts, topic)

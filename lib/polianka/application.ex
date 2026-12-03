@@ -33,8 +33,13 @@ defmodule Polianka.Application do
   # the role supervisor: the core tree and the edge tree, each only when its role is on
   defp roles_spec(roles) do
     role_children =
-      if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
-        [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
+      if "topic" in roles do
+        # a topic node: one topic's store, runtime and cli.sock; no core tree, no hub endpoint
+        [Polianka.TopicNode]
+      else
+        if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
+          [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
+      end
 
     %{
       id: Polianka.Roles,
@@ -47,8 +52,10 @@ defmodule Polianka.Application do
 
   defp pollers([]), do: []
 
-  defp pollers(_roles) do
-    [Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive, Polianka.Health.Sampler]
+  defp pollers(roles) do
+    if "topic" in roles,
+      do: [],
+      else: [Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive, Polianka.Health.Sampler]
   end
 
   defp presence(roles) do

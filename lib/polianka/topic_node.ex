@@ -1,0 +1,113 @@
+defmodule Polianka.TopicNode do
+  @moduledoc """
+  The topic node (role `topic`): one VM that owns exactly one topic on the topic's home machine.
+
+      Polianka.TopicNode                     (this supervisor, rest_for_one)
+      ├ Core.Bus                             PubSub, so session events take the direct sink to the writer
+      ├ Topic.Tables.Heir, Topic.Tables      the topic's projection tables
+      ├ Polianka.Topics                      the cell: Writer, Topic.Server on `topic.db`
+      ├ topic start task                     starts the cell once, then ends
+      ├ Egress.Supervisor, Polianka.Sessions per-session proxies and the session processes
+      ├ Edge.Runtime                         one-topic edge on `runtime.db`, reattaches live daemons
+      └ TopicNode.CliSocket                  `cli.sock`, 0600: the verbs of bin/polianka and bin/polianka-node
+
+  There is no core tree, no web endpoint and no distribution. The node never starts a jcode daemon
+  on its own (`strict_no_autostart` is on for its topic): a dead daemon is `lost` until the user resumes.
+  `Boot.prepare/1` runs first; a refusal (newer schema, remote file system) stops the VM with status 78.
+
+  In smoke mode (the migration window's check) the node is read-only: it reads the head and ack
+  positions out of `topic.db`, writes `smoke/result.json` and exits. Nothing else starts.
+  """
+  use Supervisor
+
+  alias Polianka.Edge.Runtime
+  alias Polianka.Topic
+  alias Polianka.TopicNode.Boot
+  alias Polianka.TopicNode.CliSocket
+
+  @doc "Start the node. `opts` override the `:topic_node` app env (see `Boot.config/1`)."
+  def start_link(opts \\ []) do
+    cfg = Boot.config(opts)
+
+    case Boot.prepare(cfg) do
+      :ok -> Supervisor.start_link(__MODULE__, cfg, name: Keyword.get(cfg, :name, __MODULE__))
+      {:error, reason} -> Boot.refuse(cfg, reason)
+    end
+  end
+
+  @impl true
+  def init(cfg) do
+    children = if cfg[:mode] == :smoke, do: smoke_children(cfg), else: node_children(cfg)
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 3, max_seconds: 60)
+  end
+
+  @doc "The Edge.Runtime options of this node: one topic, its own runtime.db, reattach on boot."
+  @spec runtime_opts(keyword()) :: keyword()
+  def runtime_opts(cfg) do
+    p = Boot.paths(cfg)
+
+    [
+      root: p.dir,
+      db: p.runtime_db,
+      edge: cfg[:edge] || hostname(),
+      home: cfg[:home] || Path.join(p.dir, "home"),
+      repo: cfg[:repo],
+      worktrees_dir: cfg[:worktrees_dir],
+      boot: true,
+      publish: &__MODULE__.publish/3
+    ]
+    |> Keyword.merge(Keyword.take(cfg, [:name_runtime, :session_opts, :boot_opts]) |> rename_runtime())
+    |> Enum.reject(fn {_, v} -> is_nil(v) end)
+  end
+
+  defp rename_runtime(kw),
+    do:
+      Enum.map(kw, fn
+        {:name_runtime, v} -> {:name, v}
+        kv -> kv
+      end)
+
+  @doc false
+  # the runtime's own events (session.paused, ...) take the direct path to this node's writer
+  def publish(sid, topic, ev), do: Polianka.Events.Sink.Local.publish_nowait(nil, sid, topic, ev)
+
+  defp hostname, do: :inet.gethostname() |> elem(1) |> to_string()
+
+  defp smoke_children(cfg) do
+    p = Boot.paths(cfg)
+    stop = cfg[:stop_fun] || (&System.stop/1)
+
+    [
+      Supervisor.child_spec(
+        {Task,
+         fn ->
+           code = if match?({:ok, _}, Boot.smoke(cfg, p)), do: 0, else: 1
+           stop.(code)
+         end},
+        id: :smoke,
+        restart: :temporary
+      )
+    ]
+  end
+
+  defp node_children(cfg) do
+    id = cfg[:id]
+    rt = Keyword.get(cfg, :name_runtime, Runtime)
+
+    [
+      {Polianka.PubSub, {Polianka.Core.Bus, []}},
+      {Polianka.Topic.Tables.Heir, Polianka.Topic.Tables.Heir},
+      {Polianka.Topic.Tables, Polianka.Topic.Tables},
+      {Polianka.Topics,
+       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}},
+      {nil, Supervisor.child_spec({Task, fn -> Topic.ensure_started(id) end}, id: :topic_start, restart: :temporary)},
+      {Polianka.Egress.Supervisor, Polianka.Egress.Supervisor},
+      {Polianka.Sessions,
+       {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}},
+      {nil, {Runtime, runtime_opts(cfg)}},
+      {nil, {CliSocket, [cfg: cfg, runtime: rt]}}
+    ]
+    |> Enum.reject(fn {name, _} -> name != nil and Process.whereis(name) != nil end)
+    |> Enum.map(&elem(&1, 1))
+  end
+end

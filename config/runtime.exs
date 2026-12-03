@@ -131,6 +131,31 @@ if "edge" in roles and config_env() != :test do
   if File.dir?(prompts), do: config(:polianka, prompts_dir: prompts)
 end
 
+# Topic node (role "topic"): one VM per topic on the topic's home machine, started by bin/polianka-node.
+# Its data dir is the topic's own directory under POLIANKA_TOPICS_DIR (local disk, never NFS); the
+# runtime, event store and cli.sock live there (Polianka.TopicNode). POLIANKA_TOPIC_MODE=smoke boots read-only.
+if "topic" in roles and config_env() != :test do
+  topics_dir = System.get_env("POLIANKA_TOPICS_DIR", "/nvme1/karashchukl/polianka-data/topics")
+  topic_id = System.get_env("POLIANKA_TOPIC_ID")
+
+  config :polianka, :topic_node,
+    id: topic_id,
+    topics_dir: topics_dir,
+    mode: if(System.get_env("POLIANKA_TOPIC_MODE") == "smoke", do: :smoke, else: :normal),
+    halt: true,
+    edge: System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string()),
+    home: System.get_env("POLIANKA_JCODE_HOME"),
+    repo: System.get_env("POLIANKA_REPO"),
+    worktrees_dir: System.get_env("POLIANKA_WORKTREES", Path.expand("var/worktrees")),
+    release_sha: System.get_env("POLIANKA_RELEASE_SHA")
+
+  config :polianka, data_dir: Path.join(topics_dir, topic_id || "_unset")
+  if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)
+
+  prompts = System.get_env("POLIANKA_PROMPTS_DIR") || Application.app_dir(:polianka, "priv/prompts")
+  if File.dir?(prompts), do: config(:polianka, prompts_dir: prompts)
+end
+
 # Host node (step 7b): bin/polianka-host starts an on-demand edge node for pjcode with
 # POLIANKA_HOST_NODE=1 (POLIANKA_ROLE=edge, POLIANKA_CORE_URL mode). It turns the host link on and
 # stops itself when idle (Polianka.Host.IdleExit). Unset (the live node) changes nothing.

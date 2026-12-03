@@ -1,0 +1,119 @@
+defmodule Polianka.TopicNode.CliSocketTest do
+  # B3a: cli.sock verbs of the topic node, against a real unix socket and a one-topic runtime
+  use ExUnit.Case, async: false
+  alias Polianka.Edge.Runtime
+  alias Polianka.TopicNode.{Boot, CliSocket}
+
+  # a unix socket path is limited to ~104 bytes: keep the tree short and local
+  setup do
+    base = Path.join(System.tmp_dir!(), "pe-cli-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(base, "t1"))
+    File.chmod!(Path.join(base, "t1"), 0o700)
+    on_exit(fn -> File.rm_rf(base) end)
+    unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    rt = :"cli_rt_#{System.unique_integer([:positive])}"
+    ropts = [name: rt, root: Path.join(base, "t1"), edge: "e1", boot: false, hosts: false, watch_rows: false]
+    start_supervised!({Runtime, [root_watch_ms: 0] ++ ropts}, id: rt)
+    me = self()
+
+    cfg =
+      Boot.config(
+        id: "t1",
+        topics_dir: base,
+        halt: false,
+        release_sha: "abc123",
+        close_wait_ms: 500,
+        stop_fun: fn code -> send(me, {:stopped, code}) end
+      )
+
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    name = :"cli_sock_#{System.unique_integer([:positive])}"
+    pid = start_supervised!({CliSocket, [name: name, cfg: cfg, runtime: rt]}, id: name)
+    {:ok, base: base, sock: Path.join([base, "t1", "cli.sock"]), srv: name, cfg: cfg, rt: rt, cli: pid}
+  end
+
+  defp call(sock, req) do
+    {:ok, s} = :gen_tcp.connect({:local, sock}, 0, [:binary, active: false, packet: :line], 2_000)
+    :ok = :gen_tcp.send(s, JSON.encode!(req) <> "\n")
+    {:ok, line} = :gen_tcp.recv(s, 0, 5_000)
+    :gen_tcp.close(s)
+    JSON.decode!(line)
+  end
+
+  test "the socket is 0600 and answers ping", %{sock: sock} do
+    assert File.stat!(sock).mode |> Bitwise.band(0o777) == 0o600
+    assert %{"ok" => true, "pong" => true} = call(sock, %{"verb" => "ping"})
+  end
+
+  test "status names the topic, mode, release and holders", %{sock: sock} do
+    assert %{"ok" => true, "topic" => "t1", "mode" => "normal", "release" => "abc123", "sessions" => 0} =
+             st = call(sock, %{"verb" => "status"})
+
+    assert st["os_pid"] == System.pid()
+    assert st["holders"] == %{}
+    assert st["closing"] == false
+  end
+
+  test "attach registers a holder and the topic lease", %{sock: sock, srv: srv, rt: rt} do
+    assert %{"ok" => true, "holders" => 1} = call(sock, %{"verb" => "attach", "pid" => 4242, "kind" => "tui"})
+    assert %{"4242" => %{"kind" => "tui"}} = CliSocket.holders(srv)
+    assert %{"ok" => true, "holders" => 2} = call(sock, %{"verb" => "attach", "pid" => 99, "kind" => "headless"})
+    assert %{"99" => %{"kind" => "headless"}} = CliSocket.holders(srv)
+    assert Polianka.Edge.Runtime.Lease.attached?(%{inst: rt, topic: "t1"})
+  end
+
+  test "detaching one of two holders keeps the node, the last one ends it (D2)", %{sock: sock} do
+    call(sock, %{"verb" => "attach", "pid" => 1})
+    call(sock, %{"verb" => "attach", "pid" => 2})
+    assert %{"ok" => true, "holders" => 1, "closing" => false} = call(sock, %{"verb" => "detach", "pid" => 1})
+    refute_receive {:stopped, _}, 300
+    assert %{"ok" => true, "holders" => 0, "closing" => true} = call(sock, %{"verb" => "detach", "pid" => 2})
+    assert_receive {:stopped, 0}, 5_000
+  end
+
+  test "close ends the node once no session is live", %{sock: sock} do
+    assert %{"ok" => true, "closing" => true} = call(sock, %{"verb" => "close"})
+    assert_receive {:stopped, 0}, 5_000
+  end
+
+  test "stop ends the node at once and answers first", %{sock: sock} do
+    assert %{"ok" => true, "stopping" => true} = call(sock, %{"verb" => "stop"})
+    assert_receive {:stopped, 0}, 5_000
+  end
+
+  test "op forces the node's topic onto the command", %{sock: sock} do
+    reply =
+      call(sock, %{"verb" => "op", "cmd" => %{"op" => "topic_attach", "topic" => "other", "args" => %{"pid" => "7"}}})
+
+    assert reply["ok"] == true
+    assert reply["topic"] == "t1"
+  end
+
+  test "unknown verbs and bad json get an error line", %{sock: sock} do
+    assert %{"ok" => false, "error" => "unknown verb" <> _} = call(sock, %{"verb" => "nope"})
+    assert %{"ok" => false, "error" => "bad request"} = call(sock, %{"x" => 1})
+    {:ok, s} = :gen_tcp.connect({:local, sock}, 0, [:binary, active: false, packet: :line], 2_000)
+    :gen_tcp.send(s, "not json\n")
+    assert {:ok, line} = :gen_tcp.recv(s, 0, 5_000)
+    assert %{"ok" => false, "error" => "bad json"} = JSON.decode!(line)
+  end
+
+  test "a second node on a live socket does not start; a stale socket file is replaced", %{base: base, cfg: cfg, rt: rt} do
+    assert :ignore = CliSocket.start_link(name: :cli_dup, cfg: cfg, runtime: rt)
+
+    base2 = Path.join(base, "t2")
+    File.mkdir_p!(base2)
+    File.chmod!(base2, 0o700)
+    stale = Path.join(base2, "cli.sock")
+    {:ok, ls} = :gen_tcp.listen(0, ifaddr: {:local, stale})
+    :gen_tcp.close(ls)
+    assert File.exists?(stale)
+    cfg2 = Keyword.put(cfg, :id, "t2")
+    assert {:ok, pid} = CliSocket.start_link(name: :cli_stale, cfg: cfg2, runtime: rt)
+    assert %{"ok" => true, "pong" => true} = call(stale, %{"verb" => "ping"})
+    GenServer.stop(pid)
+    refute File.exists?(stale)
+  end
+end

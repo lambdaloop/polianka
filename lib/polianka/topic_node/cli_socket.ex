@@ -1,0 +1,320 @@
+defmodule Polianka.TopicNode.CliSocket do
+  @moduledoc """
+  `cli.sock`: the topic node's local control socket (mode 0600, in the topic's directory).
+
+  One request per connection: a JSON line `{"verb": ...}`, answered by one JSON line
+  `{"ok": true, ...}` or `{"ok": false, "error": "..."}`, then the connection closes. The node has no
+  distribution, so this socket is how `bin/polianka`, `bin/polianka-node` and `pjcode` reach it.
+
+  Verbs:
+
+    * `ping`: `{"ok": true, "pong": true}`
+    * `status`: topic, os pid, release sha, mode, session counts, holders, head_seq
+    * `attach` `{"pid": P, "kind": "tui"|"headless"}`: register a holder and renew the root lease
+    * `detach` `{"pid": P}`: drop a holder; the last one gone closes the topic and ends the node (D2)
+    * `close`: close the topic's sessions, then end the node
+    * `stop`: end the node, leaving daemons running for the next `pjcode` to adopt
+    * `op` `{"cmd": {...}}`: any runtime command, with the topic forced to this node's topic
+
+  A stale socket (nothing accepts on it) is removed at start; a live one means another node owns the
+  topic and this one does not start (`:ignore`).
+  """
+  use GenServer
+  require Logger
+
+  alias Polianka.Edge.Runtime
+  alias Polianka.Edge.SessionTable
+  alias Polianka.EventStore.Reader
+  alias Polianka.Host.Listener
+  alias Polianka.Topic.Store
+  alias Polianka.TopicNode.Boot
+
+  @max_line 1_000_000
+  @live ~w(live starting)
+  @call_timeout 15_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  @doc "The holders now registered: `%{pid_string => %{kind, since}}`."
+  def holders(server \\ __MODULE__), do: GenServer.call(server, :holders, @call_timeout)
+
+  @doc "Handle one decoded request; the socket handler's whole job, callable without a socket."
+  def dispatch(server \\ __MODULE__, req) when is_map(req) do
+    %{ctx: ctx} = snap = GenServer.call(server, :snapshot, @call_timeout)
+    verb(req, server, ctx, snap)
+  end
+
+  @impl true
+  def init(opts) do
+    Process.flag(:trap_exit, true)
+    cfg = Keyword.fetch!(opts, :cfg)
+    p = Boot.paths(cfg)
+
+    st = %{
+      cfg: cfg,
+      id: cfg[:id],
+      runtime: Keyword.get(opts, :runtime, Runtime),
+      path: p.cli_sock,
+      holders: %{},
+      stop: cfg[:stop_fun] || (&System.stop/1),
+      closing: false,
+      acceptor: nil,
+      ls: nil
+    }
+
+    with :ok <- Listener.ensure_dir(Path.dirname(st.path), false),
+         :ok <- clear_stale(st.path),
+         {:ok, ls} <- listen(st.path) do
+      File.chmod(st.path, 0o600)
+      me = self()
+      {:ok, acceptor} = Task.Supervisor.start_child(Polianka.Tasks, fn -> accept_loop(ls, me) end)
+      Logger.info("topic node #{st.id}: cli.sock listening on #{st.path}")
+      Process.monitor(acceptor)
+      {:ok, %{st | ls: ls, acceptor: acceptor}}
+    else
+      {:error, reason} ->
+        Logger.error("topic node #{st.id}: cli.sock not listening on #{st.path}: #{inspect(reason)}")
+        :ignore
+    end
+  end
+
+  @impl true
+  def handle_call(:holders, _from, st), do: {:reply, st.holders, st}
+
+  def handle_call(:snapshot, _from, st) do
+    {:reply, %{ctx: ctx(st), holders: st.holders, closing: st.closing}, st}
+  end
+
+  def handle_call({:holder, :add, pid, kind}, _from, st) do
+    holders = if pid, do: Map.put_new(st.holders, pid, %{"kind" => kind, "since" => now()}), else: st.holders
+    {:reply, map_size(holders), %{st | holders: holders}}
+  end
+
+  # the last holder gone closes the topic and ends the node (D2)
+  def handle_call({:holder, :del, pid}, _from, st) do
+    holders = Map.delete(st.holders, pid)
+    last? = holders == %{} and not st.closing
+    {:reply, %{"holders" => map_size(holders), "closing" => last?}, finish(%{st | holders: holders}, last? && :close)}
+  end
+
+  def handle_call({:finish, mode}, _from, st), do: {:reply, :ok, finish(st, mode)}
+
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, reason}, %{acceptor: pid} = st), do: {:stop, {:acceptor, reason}, st}
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, st), do: {:noreply, st}
+  def handle_info({:EXIT, _pid, _reason}, st), do: {:noreply, st}
+  def handle_info(_msg, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_reason, st) do
+    if st.ls, do: :gen_tcp.close(st.ls)
+    File.rm(st.path)
+    :ok
+  end
+
+  defp ctx(st), do: %{id: st.id, runtime: st.runtime, cfg: st.cfg}
+
+  # ------------------------------------------------------------ verbs (run in the connection's task, not the server)
+
+  defp verb(%{"verb" => "ping"}, _srv, _ctx, _snap), do: %{"ok" => true, "pong" => true}
+  defp verb(%{"verb" => "status"}, _srv, ctx, snap), do: status(ctx, snap)
+
+  defp verb(%{"verb" => "attach"} = req, srv, ctx, _snap) do
+    pid = pid_of(req)
+    kind = if req["kind"] == "headless", do: "headless", else: "tui"
+    reply = Runtime.handle(ctx.runtime, op(ctx, "topic_attach", %{"args" => %{"topic" => ctx.id, "pid" => pid}}))
+    n = GenServer.call(srv, {:holder, :add, pid, kind}, @call_timeout)
+    Map.merge(%{"ok" => reply["accepted"] != false, "holders" => n}, Map.take(reply, ["error"]))
+  end
+
+  defp verb(%{"verb" => "detach"} = req, srv, _ctx, _snap) do
+    Map.put(GenServer.call(srv, {:holder, :del, pid_of(req)}, @call_timeout), "ok", true)
+  end
+
+  defp verb(%{"verb" => "close"}, srv, _ctx, _snap) do
+    GenServer.call(srv, {:finish, :close}, @call_timeout)
+    %{"ok" => true, "closing" => true}
+  end
+
+  defp verb(%{"verb" => "stop"}, srv, _ctx, _snap) do
+    GenServer.call(srv, {:finish, :stop}, @call_timeout)
+    %{"ok" => true, "stopping" => true}
+  end
+
+  defp verb(%{"verb" => "op", "cmd" => cmd}, _srv, ctx, _snap) when is_map(cmd) do
+    cmd = cmd |> Map.put("topic", ctx.id) |> Map.put_new("actor", "cli") |> Map.put_new("via", "cli")
+    Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
+  end
+
+  defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
+  defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
+
+  defp op(ctx, op, extra) do
+    Map.merge(%{"op" => op, "topic" => ctx.id, "actor" => "lili", "via" => "cli"}, extra)
+  end
+
+  defp pid_of(req) do
+    case req["pid"] do
+      nil -> nil
+      p -> to_string(p)
+    end
+  end
+
+  defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
+
+  defp live_count(ctx) do
+    ctx.runtime |> SessionTable.table_for() |> SessionTable.all() |> Enum.count(fn {_, r} -> r["status"] in @live end)
+  end
+
+  defp status(ctx, snap) do
+    rows = SessionTable.all(SessionTable.table_for(ctx.runtime))
+
+    %{
+      "ok" => true,
+      "topic" => ctx.id,
+      "os_pid" => System.pid(),
+      "release" => ctx.cfg[:release_sha],
+      "mode" => to_string(ctx.cfg[:mode]),
+      "sessions" => map_size(rows),
+      "live" => live_count(ctx),
+      "holders" => snap.holders,
+      "closing" => snap.closing,
+      "head_seq" => head_seq(ctx.id)
+    }
+  end
+
+  defp head_seq(id) do
+    case Reader.last_seq(Store.name(id), id) do
+      n when is_integer(n) -> n
+      _ -> nil
+    end
+  catch
+    kind, reason ->
+      Logger.debug("topic node #{id}: head_seq unavailable: #{inspect({kind, reason}, limit: 3)}")
+      nil
+  end
+
+  # close: close the topic's sessions off the server, wait until none is live (bounded), then end the node.
+  # stop: end the node at once.
+  defp finish(st, false), do: st
+  defp finish(st, :stop), do: end_node(%{st | closing: true})
+  defp finish(%{closing: true} = st, :close), do: st
+
+  defp finish(st, :close) do
+    ctx = ctx(st)
+    wait = st.cfg[:close_wait_ms] || 30_000
+    stop = st.stop
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      Runtime.handle(ctx.runtime, op(ctx, "close_topic", %{"now" => true, "actor" => "cli"}))
+      wait_closed(ctx, System.monotonic_time(:millisecond) + wait)
+      log_exit(ctx.id, "close")
+      stop.(0)
+    end)
+
+    %{st | closing: true}
+  end
+
+  defp pause(ms) do
+    ref = make_ref()
+    Process.send_after(self(), ref, ms)
+
+    receive do
+      ^ref -> :ok
+    end
+  end
+
+  defp wait_closed(ctx, deadline) do
+    if live_count(ctx) > 0 and System.monotonic_time(:millisecond) < deadline do
+      pause(200)
+      wait_closed(ctx, deadline)
+    end
+  end
+
+  # the stop runs in a task, so the reply of the verb that asked is on the wire first
+  defp end_node(st) do
+    stop = st.stop
+    id = st.id
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      pause(50)
+      log_exit(id, "stop")
+      stop.(0)
+    end)
+
+    st
+  end
+
+  defp log_exit(id, verb),
+    do: Logger.info("edge cause: kind=node_exit topic=#{id} os_pid=#{System.pid()} detail=cli_#{verb}")
+
+  # ------------------------------------------------------------ socket
+
+  defp accept_loop(ls, owner) do
+    case :gen_tcp.accept(ls) do
+      {:ok, sock} ->
+        {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> serve(sock, owner) end)
+        :gen_tcp.controlling_process(sock, pid)
+        accept_loop(ls, owner)
+
+      {:error, :closed} ->
+        exit(:normal)
+
+      {:error, _reason} ->
+        accept_loop(ls, owner)
+    end
+  end
+
+  defp serve(sock, owner) do
+    reply =
+      case :gen_tcp.recv(sock, 0, 5_000) do
+        {:ok, line} -> answer(line, owner)
+        {:error, reason} -> %{"ok" => false, "error" => "read: #{inspect(reason)}"}
+      end
+
+    :gen_tcp.send(sock, JSON.encode!(reply) <> "\n")
+    :gen_tcp.close(sock)
+  end
+
+  defp answer(line, owner) do
+    case JSON.decode(line) do
+      {:ok, req} when is_map(req) -> dispatch(owner, req)
+      _ -> %{"ok" => false, "error" => "bad json"}
+    end
+  catch
+    :exit, reason -> %{"ok" => false, "error" => "node busy: #{inspect(reason, limit: 3)}"}
+  end
+
+  defp listen(path) do
+    :gen_tcp.listen(0, [
+      :binary,
+      ifaddr: {:local, path},
+      active: false,
+      packet: :line,
+      packet_size: @max_line,
+      backlog: 16
+    ])
+  end
+
+  # an old socket nobody accepts on is removed; a live one is another node's
+  defp clear_stale(path) do
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        :ok
+
+      {:ok, _} ->
+        case :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 1_000) do
+          {:ok, s} ->
+            :gen_tcp.close(s)
+            {:error, :socket_in_use}
+
+          {:error, _} ->
+            File.rm(path)
+            :ok
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+end

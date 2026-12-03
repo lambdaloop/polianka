@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# polianka-node ensure|start|status|stop|call <topic-id>: the launcher of one topic node (a BEAM of the same
+# release, POLIANKA_ROLE=topic, no distribution). Its control surface is topics/<id>/cli.sock; nothing here uses rpc.
+#   ensure <id> [--pid P] [--kind tui|headless]
+#           start the node unless it answers on cli.sock, then register this holder (pjcode's whole job).
+#   start   start the node detached unless it answers; wait for cli.sock. Races start one node (flock node.lock).
+#   status  the node's status JSON, or "down" (exit 1).
+#   stop    ask the node to stop (daemons keep running; the next pjcode adopts them); fine when it is down.
+#   call <id> '<json>'  one raw request.
+# Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
+# Environment: POLIANKA_TOPICS_DIR (default /nvme1/$USER/polianka-data/topics, never NFS), POLIANKA_RELEASE (the
+# release's bin/polianka), POLIANKA_NODE_HOST (this machine's name, default `hostname`), POLIANKA_NODE_WAIT (seconds
+# to wait for cli.sock, default 5).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
+TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+HOST="${POLIANKA_NODE_HOST:-$(hostname)}"
+WAIT="${POLIANKA_NODE_WAIT:-5}"
+
+die() { echo "polianka-node: $1" >&2; exit "${2:-1}"; }
+
+cmd="${1:-}"
+id="${2:-}"
+[[ -n "$cmd" && -n "$id" ]] || die "usage: polianka-node ensure|start|status|stop|call <topic-id>" 2
+shift 2
+[[ "$id" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || die "bad topic id" 2
+
+DIR="$TOPICS/$id"
+SOCK="$DIR/cli.sock"
+LOCK="$DIR/node.lock"
+
+# S5: the registry says where the topic lives; elsewhere the answer is to go there, never to start a second node.
+wrong_machine() {
+  local idx="$TOPICS/index.json" home
+  [[ -s "$idx" ]] || return 1
+  home=$(jq -r --arg id "$id" '.[$id].home // empty' "$idx" 2>/dev/null || true)
+  [[ -n "$home" && "$home" != "$HOST" ]] || return 1
+  die "this topic lives on $home: ssh there and run pjcode" 3
+}
+
+# one JSON line out, one JSON line back; OpenBSD nc, socat as the fallback
+call() {
+  if command -v nc >/dev/null 2>&1; then
+    printf '%s\n' "$1" | timeout 20 nc -U -N "$SOCK" 2>/dev/null
+  else
+    printf '%s\n' "$1" | timeout 20 socat - "UNIX-CONNECT:$SOCK" 2>/dev/null
+  fi
+}
+
+answers() { [[ -S "$SOCK" ]] && call '{"verb":"ping"}' | grep -q '"pong":true'; }
+
+start() {
+  wrong_machine || true
+  [[ -x "$REL" ]] || die "no release at $REL (run scripts/deploy.sh)"
+  mkdir -p "$DIR"
+  chmod 700 "$DIR"
+  # the lock only serializes callers: whoever holds it checks again, then starts; the node does not inherit it
+  exec 9>>"$LOCK"
+  flock -w 30 9 || die "node.lock busy"
+  if ! answers; then
+    (
+      exec 9>&-
+      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS"
+      for v in $(compgen -e); do
+        case "$v" in POLIANKA_ROLE | POLIANKA_TOPIC_ID | POLIANKA_TOPICS_DIR | POLIANKA_JCODE_BIN | POLIANKA_JCODE_HOME | POLIANKA_REPO | POLIANKA_WORKTREES | POLIANKA_PROMPTS_DIR | POLIANKA_EDGE | POLIANKA_NODE_*) ;; POLIANKA_* | RELEASE_*) unset "$v" ;; esac
+      done
+      setsid nohup "$REL" start >>"$DIR/node.log" 2>&1 </dev/null &
+    )
+    local n=$((WAIT * 10))
+    while ((n-- > 0)); do
+      answers && break
+      sleep 0.1
+    done
+  fi
+  exec 9>&-
+  answers || die "node did not come up (see $DIR/node.log)"
+}
+
+case "$cmd" in
+  ensure)
+    pid="$$" kind=tui
+    while (($#)); do
+      case "$1" in
+        --pid) pid="$2"; shift 2 ;;
+        --kind) kind="$2"; shift 2 ;;
+        *) die "unknown option $1" 2 ;;
+      esac
+    done
+    start
+    call "$(jq -cn --argjson pid "$pid" --arg kind "$kind" '{verb:"attach",pid:$pid,kind:$kind}')"
+    ;;
+  start)
+    start
+    echo "up"
+    ;;
+  status)
+    wrong_machine || true
+    if answers; then call '{"verb":"status"}'; else echo down; exit 1; fi
+    ;;
+  stop)
+    if answers; then call '{"verb":"stop"}'; else echo down; fi
+    ;;
+  call)
+    [[ $# -ge 1 ]] || die "usage: polianka-node call <id> '<json>'" 2
+    answers || die "node is down"
+    call "$1"
+    ;;
+  *) die "unknown command $cmd" 2 ;;
+esac
