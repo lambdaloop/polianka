@@ -2003,8 +2003,9 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, _, "t1",
                       %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"project_roots" => roots}}}}
 
-      assert [%{"path" => ^dir, "by" => "human"}] = roots
-      assert Polianka.ProjectRoots.paths(%{"project_roots" => roots}) == [dir]
+      # roots is shared by the run's topic, so check only this folder's entry
+      assert [%{"path" => ^dir, "by" => "human"}] = Enum.filter(roots, &(&1["path"] == dir))
+      assert dir in Polianka.ProjectRoots.paths(%{"project_roots" => roots})
 
       # a second explicit spawn of the same folder adds nothing
       Runtime.handle(rt, spawn_cmd("m2", %{"role" => "manager", "cwd" => dir, "explicit" => true}))
@@ -2013,7 +2014,7 @@ defmodule Polianka.Edge.RuntimeTest do
 
     test "a folder too wide to be a root is not registered and the spawn still goes ahead", c do
       {_, rt} = start(c)
-      cmd = spawn_cmd("m3", %{"role" => "manager", "cwd" => System.tmp_dir!(), "explicit" => true})
+      cmd = spawn_cmd("m3", %{"role" => "manager", "cwd" => "/tmp", "explicit" => true})
 
       assert %{"accepted" => true} = Runtime.handle(rt, cmd)
       refute_receive {:pub, _, "t1", %{"type" => "topic.settings_changed"}}, 200
@@ -3205,7 +3206,7 @@ defmodule Polianka.Edge.RuntimeTest do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
-      p1 = Path.join([System.tmp_dir!(), "pe-roots", "proj", "a"])
+      p1 = Path.join([c.root, "pe-roots", "proj", "a"])
 
       ask = %{
         "id" => "a_r",
