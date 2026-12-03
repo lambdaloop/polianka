@@ -866,6 +866,28 @@ impl BridgeState {
                 }
                 frames
             }
+            // The daemon's applied model and effort (sent after every applied switch and on
+            // attach). Mirrors the state into the cache and broadcasts it as identity, so the
+            // hub stores what jcode runs, not what was asked for.
+            "settings_state" => {
+                if let Some(provider) = event["provider"].as_str() {
+                    self.note_provider(provider);
+                }
+                if let Some(model) = event["model"].as_str() {
+                    self.current_model = Some(model.to_string());
+                }
+                if event.get("effort").is_some() {
+                    self.current_effort = event["effort"].as_str().map(str::to_string);
+                }
+                vec![ServerFrame::event(ApiEvent::ModelInfo {
+                    session_id: session(self),
+                    provider: self.current_provider.clone(),
+                    model: self.current_model.clone(),
+                    reasoning_effort: self.current_effort.clone(),
+                    auth_method: self.current_credential.clone(),
+                    account_label: self.current_account.clone(),
+                })]
+            }
             "model_changed" => {
                 let id = event["id"].as_u64().unwrap_or(0);
                 let reply_to = self.take_simple(id, SimpleKind::Model);

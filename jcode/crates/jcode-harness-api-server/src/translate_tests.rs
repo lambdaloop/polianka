@@ -2944,6 +2944,36 @@ fn switching_provider_does_not_reuse_the_previous_providers_effort() {
 }
 
 #[test]
+fn settings_state_is_broadcast_as_the_applied_model_and_effort() {
+    let mut state = state_with_session();
+    state.note_models(&json!({"provider_name": "first", "reasoning_effort": "high"}));
+    let frames = state.legacy_event_to_api(&json!({
+        "type": "settings_state",
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "effort": "low",
+        "source": "model",
+    }));
+    assert!(matches!(
+        &frames[0].event,
+        ApiEvent::ModelInfo { provider, model, reasoning_effort, .. }
+        if provider.as_deref() == Some("anthropic")
+            && model.as_deref() == Some("claude-haiku-5-5")
+            && reasoning_effort.as_deref() == Some("low")
+    ));
+    // a null effort means the model has none: the cache must clear, not keep high
+    let frames = state.legacy_event_to_api(&json!({
+        "type": "settings_state", "provider": "anthropic",
+        "model": "claude-opus-5-5", "effort": null, "source": "model",
+    }));
+    assert!(matches!(
+        &frames[0].event,
+        ApiEvent::ModelInfo { reasoning_effort: None, .. }
+    ));
+    assert!(state.current_effort.is_none());
+}
+
+#[test]
 fn model_change_without_provider_preserves_known_provider() {
     let mut state = state_with_session();
     state.note_models(&json!({"provider_name": "known", "reasoning_effort": "high"}));
