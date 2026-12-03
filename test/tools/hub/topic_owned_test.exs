@@ -55,7 +55,7 @@ defmodule Polianka.Tools.Hub.TopicOwnedTest do
     sid = kid()
     assert text(request(2, %{"write" => ["/elsewhere/x/**"]}, sid)) =~ "is with your manager"
     assert text(request(3, %{"data_write" => ["/elsewhere/data/**"]}, sid)) =~ "is with your manager"
-    assert text(request(4, %{"write" => [folder <> "/**", "/etc/**"]}, sid)) =~ "hard floor"
+    assert text(request(4, %{"write" => [folder <> "/**", "/**"]}, sid)) =~ "hard floor"
     refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask"}}}, 50
   end
 
@@ -102,8 +102,9 @@ defmodule Polianka.Tools.Hub.TopicOwnedTest do
     end
 
     test "a floor path is never inside the record, even under a grant", %{folder: folder} do
-      ctx = ctx([grant("g1", %{"write" => ["/etc/**"]})])
-      assert {:error, why} = TopicOwned.routine(%{"write" => ["/etc/hosts"]}, ctx, ["/etc"], folder)
+      data = Polianka.Config.get(:data_dir)
+      ctx = ctx([grant("g1", %{"write" => [data <> "/**"]})])
+      assert {:error, why} = TopicOwned.routine(%{"write" => [data <> "/core.db"]}, ctx, [data], folder)
       assert why =~ "hard floor"
     end
   end

@@ -73,7 +73,7 @@ defmodule Polianka.Projection.ManagerRouteAskTest do
   end
 
   test "a routed publish that touches the hard floor is refused from the stored row" do
-    payload = publish_ask("a_far", %{"route" => "manager", "cwd" => "/etc"})
+    payload = publish_ask("a_far", %{"route" => "manager", "cwd" => Polianka.Config.get(:data_dir)})
     row = ask_row(Projection.apply(Projection.new(), ev(payload)), "a_far")
 
     assert {:error, _} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})

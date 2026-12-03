@@ -19,24 +19,18 @@
       },
       "cwd": {
        "type": "string",
-       "description": "absolute working dir, inside your writable roots"
+       "description": "absolute working dir"
       },
       "class": {
        "type": "string",
-       "enum": [
-        "publish",
-        "data_delete",
-        "jobs",
-        "upload"
-       ],
-       "description": "publish: git push / package releases; upload: copying data to a remote host (scp/rsync/curl -T/s3/hf upload); data_delete: rm in data paths; jobs: job submission"
+       "description": "optional and ignored: the kind (delete, push, upload, other) is read from argv"
       },
       "paths": {
        "type": "array",
        "items": {
         "type": "string"
        },
-       "description": "absolute paths the command may write or delete (for data_delete every rm target must be inside them)"
+       "description": "absolute paths the command writes or deletes (an rm's targets are read from argv when omitted)"
       },
       "reason": {
        "type": "string",
@@ -45,8 +39,7 @@
      },
      "required": [
       "argv",
-      "cwd",
-      "class"
+      "cwd"
      ]
     }
    },

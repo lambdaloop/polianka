@@ -55,7 +55,7 @@ defmodule Polianka.BrokerTest do
 
              Why: ship fix
 
-             Not on the hard floor (checked: ~,\
+             Not on the hard floor (checked: $RELEASE_ROOT/releases/COOKIE,\
              """
 
     assert spec["body"] =~ "Pushes branch it's main to origin"
@@ -70,8 +70,9 @@ defmodule Polianka.BrokerTest do
     w = work(ctx)
     assert {:error, _} = Broker.request(b, "s", %{argv: [], cwd: w, class: "publish"})
     assert {:error, _} = Broker.request(b, "s", %{argv: ["x"], cwd: "rel", class: "publish"})
-    assert {:error, _} = Broker.request(b, "s", %{argv: ["x"], cwd: "/usr", class: "publish"})
-    assert {:error, _} = Broker.request(b, "s", %{argv: ["x"], cwd: w, class: "nope"})
+    # any cwd outside the hard floor, and any class (it is read from the argv), is the manager's call
+    assert {:ask, %{"irreversible_class" => "jobs"}} =
+             Broker.request(b, "s", %{argv: ["x"], cwd: "/usr", class: "nope"})
 
     assert {:error, _} =
              Broker.request(b, "s", %{argv: ["x"], cwd: w, class: "jobs", paths: ["rel"]})
@@ -112,9 +113,7 @@ defmodule Polianka.BrokerTest do
 
     assert {:run, id} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: w, class: "publish"})
     assert_receive {:delivered, "s", %{id: ^id}}, 5000
-    # B1: a publish grant covers git push only, not an arbitrary argv
-    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
-    # no-pattern grant covers only publish
+    # the publish grant does not cover a plain command: its kind is read from the argv
     assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
     assert {:run, _} = Broker.request(b, "s", %{argv: ["sbatch", "x"], cwd: w, class: "jobs"})
   end
@@ -389,7 +388,7 @@ defmodule Polianka.BrokerTest do
       Broker.request(b, "s", %{argv: ["sbatch", "a"], cwd: w, class: "jobs"})
 
     Broker.approve(b, id, "lili", "topic24")
-    assert_receive {:grant, "s", %{class: "jobs", pattern: "local: sbatch"}}
+    assert_receive {:grant, "s", %{class: "jobs", pattern: "local: " <> _}}
     assert {:run, _} = Broker.request(b, "s", %{argv: ["sbatch", "b"], cwd: w, class: "jobs"})
     assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
   end
@@ -433,8 +432,15 @@ defmodule Polianka.BrokerTest do
     touch #{marker} && echo tmp-ok
     """
 
+    # the kind is read from argv: a `git push` gets the publish sandbox, here a stand-in git
+    # inside the cwd: the run gets a private /tmp, and tmp_dir may sit there
+    git = Path.join([Polianka.TestPaths.real(w), "bin", "git"])
+    File.mkdir_p!(Path.dirname(git))
+    File.write!(git, "#!/bin/sh\n" <> script)
+    File.chmod!(git, 0o755)
+
     {:ask, %{"id" => id}} =
-      Broker.request(b, "s", %{argv: ["sh", "-c", script], cwd: w, class: "publish"})
+      Broker.request(b, "s", %{argv: [git, "push"], cwd: w, class: "publish"})
 
     Broker.approve(b, id)
     assert_receive {:delivered, _, %{id: ^id, exit: 0, output_tail: out}}, 5000

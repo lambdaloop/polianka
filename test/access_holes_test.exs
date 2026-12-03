@@ -123,16 +123,17 @@ defmodule Polianka.AccessHolesTest do
            })
   end
 
-  # item 5 B2/B3: paths outside the writable roots and symlinked cwds are refused
+  # host commands are no longer confined to the writable roots (the hard floor is the only path limit)
   @tag :tmp_dir
-  test "broker validate resolves symlinks and confines paths", %{tmp_dir: dir} do
+  test "broker validate resolves a symlinked cwd and takes paths outside the writable roots", %{tmp_dir: dir} do
     root = Path.join(dir, "root") |> tap(&File.mkdir_p!/1)
     out = Path.join(dir, "out") |> tap(&File.mkdir_p!/1)
     link = Path.join(root, "link")
     File.ln_s!(out, link)
     req = fn cwd, paths -> %{"class" => "jobs", "argv" => ["true"], "cwd" => cwd, "paths" => paths} end
     assert {:ok, _} = Polianka.Broker.validate(req.(link, []), [root])
-    assert {:error, _} = Polianka.Broker.validate(req.(root, [out]), [root])
-    assert {:error, _} = Polianka.Broker.validate(req.(root, [Path.join(link, "f")]), [root])
+    assert {:ok, %{"cwd" => cwd}} = Polianka.Broker.validate(req.(link, []), [root])
+    assert cwd == Polianka.TestPaths.real(out)
+    assert {:ok, _} = Polianka.Broker.validate(req.(root, [out]), [root])
   end
 end

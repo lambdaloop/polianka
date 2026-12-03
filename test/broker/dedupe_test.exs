@@ -51,7 +51,7 @@ defmodule Polianka.Broker.DedupeTest do
     b = start(ctx)
     assert {:ask, %{"id" => id}} = Broker.request(b, "s1", req(ctx, %{"paths" => [ctx.tmp_dir]}))
     assert {:ask, %{"id" => id2}} = Broker.request(b, "s2", req(ctx, %{"paths" => [ctx.tmp_dir]}))
-    assert {:ask, %{"id" => id3}} = Broker.request(b, "s1", req(ctx, %{"paths" => [Path.join(ctx.tmp_dir, "b")]}))
+    assert {:ask, %{"id" => id3}} = Broker.request(b, "s1", req(ctx, %{"paths" => [Path.join(ctx.tmp_dir, "build")]}))
 
     assert {:ask, %{"id" => id4}} =
              Broker.request(b, "s1", req(ctx, %{"paths" => [ctx.tmp_dir], "argv" => ["rm", "x"]}))

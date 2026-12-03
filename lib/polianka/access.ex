@@ -485,8 +485,7 @@ defmodule Polianka.Access do
       %{
         "name" => "commands outside the sandbox",
         "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
-        "call" =>
-          "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\", class: \"jobs\"} (class: jobs, publish, upload or data_delete)",
+        "call" => "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\"} (the kind of command is read from argv)",
         "allowed_hosts" => hosts
       },
       %{

@@ -200,7 +200,7 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
                     }}
 
     # the hard floor is refused at request time, no card
-    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "hard floor"
+    assert text(call(4, "hub_access_request", %{"write" => ["/**"], "why" => "w"}, kid)) =~ "hard floor"
   end
 
   # Runtime session module (no sessions are started here)

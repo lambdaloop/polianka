@@ -1,5 +1,5 @@
 defmodule Polianka.Broker.FloorTest do
-  @moduledoc "The hard floor: the only code bound left on broker requests."
+  @moduledoc "The hard floor: hub data writes and node cookie reads, nothing else."
   use ExUnit.Case, async: true
   alias Polianka.Broker.Floor
 
@@ -7,110 +7,57 @@ defmodule Polianka.Broker.FloorTest do
 
   setup ctx do
     home = Polianka.TestPaths.real(Path.join(ctx.tmp_dir, "home"))
-    File.mkdir_p!(Path.join(home, "projects/x"))
-    File.mkdir_p!(Path.join(home, ".ssh"))
-    File.mkdir_p!(Path.join(home, ".config/gh"))
-    other = Polianka.TestPaths.real(Path.join(ctx.tmp_dir, "other"))
-    File.mkdir_p!(other)
-    %{home: home, other: other}
+    data = Path.join(ctx.tmp_dir, "data")
+    for d <- ["projects/x", ".ssh", ".config/gh"], do: File.mkdir_p!(Path.join(home, d))
+    File.mkdir_p!(data)
+    %{home: home, data: data}
   end
 
-  defp check(req, home), do: Floor.check(req, home: home, homes: [])
+  defp check(req, ctx), do: Floor.check(req, home: ctx.home, homes: [], floor: [ctx.data])
 
-  test "a delete inside the home is above the floor", %{home: home} do
-    assert :ok = check(%{"class" => "data_delete", "paths" => [Path.join(home, "projects/x")]}, home)
+  test "the home, credentials, / and system dirs are above the floor now", ctx do
+    for p <- [ctx.home, Path.join(ctx.home, ".ssh"), Path.join(ctx.home, ".config/gh"), "/", "/etc/hosts", "/usr/lib"] do
+      assert :ok = check(%{"paths" => [p]}, ctx), p
+    end
+
+    assert :ok = check(%{"argv" => ["/bin/bash", "-c", "true"], "cwd" => "/usr"}, ctx)
   end
 
-  test "outside the topic folder is fine: no topic bound any more", %{home: home} do
-    assert :ok =
-             check(
-               %{
-                 "class" => "data_delete",
-                 "paths" => [Path.join(home, "projects/x/old")],
-                 "cwd" => home <> "/projects"
-               },
-               home
-             )
-  end
-
-  test "the home itself, and only it, is on the floor", %{home: home} do
-    assert {:floor, why} = check(%{"class" => "data_delete", "paths" => [home]}, home)
+  test "the hub data dir is on the floor with everything below it", ctx do
+    assert {:floor, why} = check(%{"paths" => [Path.join(ctx.data, "core.db")]}, ctx)
     assert why =~ "hard floor"
-    assert :ok = check(%{"class" => "data_delete", "paths" => [Path.join(home, "projects")]}, home)
+    assert {:floor, _} = check(%{"argv" => ["ls"], "cwd" => ctx.data}, ctx)
+    assert {:floor, _} = check(%{"argv" => ["rm", Path.join(ctx.data, "x")]}, ctx)
   end
 
-  test "credential stores are on the floor with everything below", %{home: home} do
-    for p <- [".ssh", ".ssh/id_ed25519", ".config", ".config/gh/hosts.yml"] do
-      assert {:floor, _} = check(%{"class" => "data_delete", "paths" => [Path.join(home, p)]}, home), p
-    end
+  test "node cookies are on the floor, named as ~ or absolute", ctx do
+    assert {:floor, _} = check(%{"argv" => ["cat", "~/.erlang.cookie"]}, ctx)
+    assert {:floor, _} = check(%{"paths" => [Path.join(ctx.home, ".erlang.cookie")]}, ctx)
   end
 
-  test "system dirs and / are on the floor", %{home: home} do
-    assert {:floor, _} = check(%{"class" => "data_delete", "paths" => ["/"]}, home)
-    assert {:floor, _} = check(%{"class" => "data_delete", "paths" => ["/etc/hosts"]}, home)
-    assert {:floor, _} = check(%{"class" => "data_delete", "paths" => ["/usr/lib"]}, home)
+  test "words after ssh and URLs name remote things, not local paths", ctx do
+    assert :ok = check(%{"argv" => ["ssh", "login1", "rm", "-rf", ctx.data]}, ctx)
+    assert :ok = check(%{"argv" => ["git", "push", "https://example.org" <> ctx.data]}, ctx)
   end
 
-  test "a floor path named in argv or cwd is refused", %{home: home} do
-    assert {:floor, _} =
-             check(%{"class" => "upload", "argv" => ["rsync", "-a", Path.join(home, ".ssh") <> "/", "host:/x"]}, home)
-
-    assert {:floor, _} = check(%{"class" => "upload", "argv" => ["scp", "~/.ssh/id_rsa", "host:x"]}, home)
-    assert {:floor, _} = check(%{"class" => "jobs", "argv" => ["ls"], "cwd" => Path.join(home, ".config")}, home)
+  test "a symlink into the floor is the floor", ctx do
+    link = Path.join(ctx.home, "projects/link")
+    File.ln_s!(ctx.data, link)
+    assert {:floor, _} = check(%{"paths" => [Path.join(link, "core.db")]}, ctx)
   end
 
-  test "words after ssh and URLs name remote things, not local paths", %{home: home} do
-    assert :ok =
-             check(
-               %{"class" => "jobs", "argv" => ["ssh", "login1", "rm", "-rf", "/etc/x"], "cwd" => home <> "/projects"},
-               home
-             )
-
-    assert :ok =
-             check(
-               %{
-                 "class" => "publish",
-                 "argv" => ["git", "push", "https://example.org/etc/x.git"],
-                 "cwd" => home <> "/projects"
-               },
-               home
-             )
+  test "write scopes: inside or holding the hub dir is refused, a sibling scope is fine", ctx do
+    opts = [home: ctx.home, homes: [], floor: [ctx.data]]
+    assert {:floor, _} = Floor.check_scope([Path.join(ctx.data, "**")], opts)
+    assert {:floor, _} = Floor.check_scope([Path.join(Path.dirname(ctx.data), "**")], opts)
+    assert :ok = Floor.check_scope([Path.join(ctx.home, "**")], opts)
+    assert :ok = Floor.check_scope([Path.join(ctx.home, ".ssh")], opts)
   end
 
-  test "a symlink into the floor is the floor", %{home: home} do
-    link = Path.join(home, "projects/link")
-    File.ln_s!(Path.join(home, ".ssh"), link)
-    assert {:floor, _} = check(%{"class" => "data_delete", "paths" => [Path.join(link, "id_x")]}, home)
-  end
-
-  test "another user's home is on the floor", %{home: home, other: other} do
-    parent = Path.dirname(home)
-    File.mkdir_p!(Path.join(parent, "someone"))
-    assert {:floor, _} = check(%{"class" => "data_delete", "paths" => [Path.join(parent, "someone/x")]}, home)
-    assert other
-  end
-
-  test "the config key replaces the built-in list", %{home: home} do
-    req = %{"class" => "data_delete", "paths" => [Path.join(home, "projects/x")]}
-    assert :ok = Floor.check(req, home: home, floor: ["/nowhere"])
-    assert {:floor, _} = Floor.check(req, home: home, floor: [Path.join(home, "projects")])
-  end
-
-  @tag :tmp_dir
-  test "the group home gets the same credential entries as the home", %{tmp_dir: dir} do
-    home = Path.join(dir, "users/me") |> tap(&File.mkdir_p!/1) |> Polianka.TestPaths.real()
-    File.mkdir_p!(Path.join(dir, "groups/g/home/me"))
-    group = Polianka.TestPaths.real(Path.join(dir, "groups/g/home/me"))
-    for d <- [".ssh", ".config", ".jcode", ".gnupg", "projects"], do: File.mkdir_p!(Path.join(group, d))
-    File.mkdir_p!(Path.join(dir, "groups/g/home/other"))
-    chk = fn p -> Floor.check(%{"class" => "data_delete", "paths" => [p]}, home: home, homes: [group]) end
-
-    for d <- [".ssh", ".config", ".jcode", ".gnupg"] do
-      assert {:floor, _} = chk.(Path.join(group, d <> "/x")), d
-    end
-
-    assert {:floor, _} = chk.(group)
-    assert {:floor, _} = chk.(Path.join(dir, "groups/g/home/other/f"))
-    assert :ok = chk.(Path.join(group, "projects/x"))
+  test "group homes' cookies are on the floor too", %{tmp_dir: dir} = ctx do
+    group = Path.join(dir, "groups/g/home/me") |> tap(&File.mkdir_p!/1) |> Polianka.TestPaths.real()
+    opts = [home: ctx.home, homes: [group], floor: []]
+    assert {:floor, _} = Floor.check(%{"paths" => [Path.join(group, ".erlang.cookie")]}, opts)
+    assert :ok = Floor.check(%{"paths" => [Path.join(group, ".ssh/id_x")]}, opts)
   end
 end

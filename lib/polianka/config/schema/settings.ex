@@ -4,7 +4,7 @@ defmodule Polianka.Config.Schema.Settings do
 
   @entries [
     {:access_floor, :list, nil, :paths, [:global, :user],
-     "hard floor of broker requests: paths nobody may delete, upload or run in (built-in list when nil)"},
+     "extra hard-floor paths no host command may name and no session may be granted (the hub data dirs and node cookies are always on it)"},
     {:sandbox_credentials, :map, nil, :paths, [:global, :user],
      "named credentials hidden in the sandbox unless held: name to ~-relative paths (built-in ssh, github, gpg when nil)"},
     {:allow_sandbox_none, :bool, false, :features, [:global, :user],

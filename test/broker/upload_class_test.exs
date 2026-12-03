@@ -30,15 +30,15 @@ defmodule Polianka.Broker.UploadClassTest do
     assert Broker.upload_dest(["cp", "a", "b"]) == nil
   end
 
-  test "an upload asks with irreversible_class upload; one without a destination is refused", ctx do
+  test "an upload asks with irreversible_class upload; a copy without a remote destination is a plain command", ctx do
     b = start(ctx)
 
     assert {:ask, spec} =
              Broker.request(b, "s", %{argv: ["scp", "f", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
 
     assert spec["irreversible_class"] == "upload"
-    assert {:error, msg} = Broker.request(b, "s", %{argv: ["cp", "a", "b"], cwd: ctx.tmp_dir, class: "upload"})
-    assert msg =~ "destination"
+    assert {:ask, spec} = Broker.request(b, "s", %{argv: ["cp", "a", "b"], cwd: ctx.tmp_dir, class: "upload"})
+    assert spec["irreversible_class"] == "jobs"
   end
 
   test "a topic24 upload grant is keyed by host and covers that host only", ctx do

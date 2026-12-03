@@ -57,6 +57,8 @@ defmodule Polianka.Session.Server.Data do
             adopt_checked: nil,
             adopt_req: nil,
             bg_names: %{},
+            # unused since the access restart stopped waiting for a tool boundary; kept for the state shape
+            boundary: nil,
             busy_wait: nil,
             clean_exit: false,
             committed_seq: :none,

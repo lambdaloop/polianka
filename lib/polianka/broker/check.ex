@@ -1,12 +1,12 @@
 defmodule Polianka.Broker.Check do
   @moduledoc """
-  Request validation for `Polianka.Broker`: shape, class and path confinement on resolved paths.
+  Request validation for `Polianka.Broker`: shape, the hard floor, and the command kind read from the argv.
 
   Resolving paths (realpath per component, on every writable root) can take 10-18 s on a loaded
   NFS, so `check/5` runs in a `Polianka.Tasks` child, outside the broker process and reports back with
   `{:checked, from, session, result}`.
   """
-  @classes ~w(publish data_delete jobs upload)
+  alias Polianka.Broker.{GrantArgs, Remote}
 
   @doc false
   # Runs in a task of its own (started as an MFA, so no closure pins old code across hot loads).
@@ -25,15 +25,22 @@ defmodule Polianka.Broker.Check do
     send(broker, {:checked, from, session, res})
   end
 
-  @doc "Validate and normalize a request. `roots` = the session's writable roots."
-  def validate(req, roots) do
+  @doc """
+  Validate and normalize a request. `roots` = the session's writable roots (unused by the checks; kept for
+  the enrich step). The request's own `class` is ignored: the kind is read from the argv (`kind/2`), so a
+  session never has to pick one.
+  """
+  def validate(req, _roots) do
     req = string_keys(req)
-    class = to_string(req["class"] || "")
     paths = req["paths"] || []
+    raw = GrantArgs.unwrap(req["argv"])
+    class = kind(raw, paths)
     cwd = req["cwd"] || delete_cwd(class, paths)
-    argv = Polianka.Broker.GrantArgs.unwrap(delete_argv(req["argv"], class, paths))
+    paths = if class == "data_delete" and paths == [], do: rm_targets(raw, cwd), else: paths
+    argv = delete_argv(raw, class, paths)
 
-    case problem(argv, cwd, class, paths, roots, req) do
+    case shape_problem(argv, cwd, paths) || floor_problem(req, argv, cwd, paths) ||
+           class_problem(class, argv, cwd, paths) do
       nil ->
         {:ok,
          %{
@@ -50,11 +57,38 @@ defmodule Polianka.Broker.Check do
     end
   end
 
-  # checked in this order; the first problem found is the answer
-  defp problem(argv, cwd, class, paths, roots, req),
-    do:
-      shape_problem(argv, cwd, class) || path_problem(class, paths, roots) || floor_problem(req, argv, cwd, paths) ||
-        class_problem(argv, cwd, class, paths)
+  @upload_progs ~w(scp rsync rclone)
+
+  @doc """
+  The kind of a host command, read from its argv (and `paths`): `data_delete` (an `rm`, or no argv with
+  paths), `publish` (`git push`, `gh`), `upload` (an `hf upload`, a cloud copy, or an scp/rsync/rclone whose
+  last argument is remote), else `jobs`. The kind only picks the safeguards: delete preview and audit,
+  push backup refs, upload dry run.
+  """
+  def kind(argv, paths) when argv in [nil, []], do: if(paths != [], do: "data_delete", else: "jobs")
+
+  def kind([cmd | rest] = argv, _paths) when is_binary(cmd) do
+    prog = Path.basename(cmd)
+    last = rest |> Enum.reject(&String.starts_with?(&1, "-")) |> List.last()
+
+    cond do
+      prog in ["rm", "unlink"] -> "data_delete"
+      prog == "gh" or (prog == "git" and GrantArgs.git_push?(["git" | rest])) -> "publish"
+      upload?(prog, rest, last) -> "upload"
+      true -> "jobs"
+    end
+  end
+
+  def kind(_argv, _paths), do: "jobs"
+
+  defp upload?(prog, [sub | _], _last) when prog in ["hf", "huggingface-cli"],
+    do: sub in ["upload", "upload-large-folder"]
+
+  defp upload?(prog, _rest, last) when prog in @upload_progs and is_binary(last),
+    do: Remote.upload_dest([prog, last]) != nil
+
+  defp upload?(prog, _rest, last) when prog in ["aws", "gsutil"] and is_binary(last), do: String.contains?(last, "://")
+  defp upload?(_prog, _rest, _last), do: false
 
   # a delete needs no working directory: the parent of its first path stands in for it
   defp delete_cwd("data_delete", [p | _]) when is_binary(p), do: Path.dirname(p)
@@ -66,6 +100,20 @@ defmodule Polianka.Broker.Check do
 
   defp delete_argv(argv, _class, _paths), do: argv
 
+  # an `rm` sent without `paths`: its targets are the paths (resolved on the cwd)
+  defp rm_targets([_ | args], cwd) when is_binary(cwd) do
+    {_, targets} =
+      Enum.reduce(args, {false, []}, fn
+        "--", {false, acc} -> {true, acc}
+        "-" <> _, {false, acc} -> {false, acc}
+        a, {d, acc} -> {d, [Path.expand(a, cwd) | acc]}
+      end)
+
+    Enum.reverse(targets)
+  end
+
+  defp rm_targets(_argv, _cwd), do: []
+
   # the hard floor is the one bound: a request naming it is refused here, with the reason, and no card is made
   defp floor_problem(req, argv, cwd, paths) do
     case Polianka.Broker.Floor.check(%{"argv" => argv, "cwd" => cwd, "paths" => paths, "topic" => req["topic"]}) do
@@ -74,55 +122,34 @@ defmodule Polianka.Broker.Check do
     end
   end
 
-  defp shape_problem(argv, cwd, class) do
+  defp shape_problem(argv, cwd, paths) do
     cond do
       not (is_list(argv) and argv != [] and Enum.all?(argv, &(is_binary(&1) and &1 != ""))) ->
         "argv must be a non-empty list of strings (no shell)"
 
-      class not in @classes ->
-        "class must be one of #{Enum.join(@classes, ", ")}"
-
       not (is_binary(cwd) and abs?(cwd)) ->
         "cwd must be an absolute path"
 
-      true ->
-        nil
-    end
-  end
-
-  defp path_problem(class, paths, roots) do
-    cond do
       not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
         "paths must be absolute"
 
-      # B2: paths are bound writable, so outside data_delete they must sit in the writable roots
-      class != "data_delete" and outside_paths(paths, roots) != [] ->
-        "paths outside the session's writable roots: #{Enum.join(outside_paths(paths, roots), ", ")}"
-
       true ->
         nil
     end
   end
 
-  defp class_problem(argv, _cwd, "upload", _paths) do
-    if Polianka.Broker.Remote.upload_dest(argv) == nil,
-      do: "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"
-  end
+  # a delete's card previews exactly `paths`: an rm target outside them would go unseen
+  defp class_problem("data_delete", _argv, _cwd, []), do: "a delete needs the paths it deletes"
 
-  defp class_problem(argv, cwd, "data_delete", paths) do
+  defp class_problem("data_delete", argv, cwd, paths) do
     cond do
-      paths == [] ->
-        "data_delete needs the paths it deletes"
-
-      outside_targets(argv, cwd, paths) != [] ->
-        "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"
-
-      true ->
-        nil
+      Enum.member?(paths, "/") -> "a delete of / is refused"
+      (out = outside_targets(argv, cwd, paths)) != [] -> "rm targets outside paths: #{Enum.join(out, ", ")}"
+      true -> nil
     end
   end
 
-  defp class_problem(_argv, _cwd, _class, _paths), do: nil
+  defp class_problem(_class, _argv, _cwd, _paths), do: nil
 
   defp real(p),
     do:
@@ -131,10 +158,6 @@ defmodule Polianka.Broker.Check do
          :error -> "/nonexistent/\0"
        end)
 
-  defp outside_paths(paths, roots),
-    do: Enum.reject(paths, fn p -> Enum.any?(real_roots(roots), &inside?(real(p), &1)) end)
-
-  defp real_roots(roots), do: Enum.map(roots, &real/1)
   # data_delete removes the link itself, not its target: resolve the parent, keep the last component
   defp real_parent(p),
     do:
