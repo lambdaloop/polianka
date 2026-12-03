@@ -23,6 +23,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cause
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Mirror
@@ -451,12 +452,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   # the stop + registry side of a kill or completion
   @doc false
-  def finalize_stop(st, op, s, comp, reason) do
+  def finalize_stop(st, op, s, comp, reason, c \\ %{}) do
     sid = s["id"]
+    cause = Cause.from_command(op, c, %{"detail" => reason})
+    Cause.log(s["topic"], sid, cause)
 
     {status, type, p} =
       if op == "kill",
-        do: {"killed", "session.stopped", %{"reason" => reason || "killed"}},
+        do: {"killed", "session.stopped", %{"reason" => reason || "killed", "cause" => cause}},
         else: {"completed", "session.completed", Map.take(comp, ~w(outcome parent_completed))}
 
     st = Runtime.update(st, sid, %{"status" => status, "completing" => nil, "stopping" => true})
@@ -562,7 +565,16 @@ defmodule Polianka.Edge.Runtime.Sessions do
     s = row(st, sid)
     Runtime.stop_fun(st.o).(sid)
     st = Runtime.update(st, sid, Map.merge(%{"status" => "paused", "status_reason" => reason}, extra))
-    Runtime.publish(st, s, "session.paused", %{"reason" => reason, "actor" => c["actor"], "via" => c["via"]})
+    cause = Cause.from_command("pause", c, %{"detail" => reason})
+    Cause.log(s["topic"], sid, cause)
+
+    Runtime.publish(st, s, "session.paused", %{
+      "reason" => reason,
+      "actor" => c["actor"],
+      "via" => c["via"],
+      "cause" => cause
+    })
+
     st
   end
 

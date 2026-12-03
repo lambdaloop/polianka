@@ -13,6 +13,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, trows: 1]
   alias Polianka.Edge.Runtime.AccessWake
+  alias Polianka.Edge.Runtime.Cause
   alias Polianka.Edge.Runtime.HostDeps
   require Logger
   alias Polianka.Edge.Runtime.Prompts
@@ -59,6 +60,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
 
       %{"access_pending_restart" => true, "restart_reason" => "manager_close", "status" => s0} when s0 in @live ->
         if Stale.turns_idle?(st, sid) do
+          log_manager_close_fired(st, sid)
           Stale.close_session(st, sid)
         else
           recheck_access_restart(st, sid)
@@ -85,6 +87,13 @@ defmodule Polianka.Edge.Runtime.Restarts do
       _ ->
         st
     end
+  end
+
+  # F3: a queued manager_close fires with or without a lease; record which close queued it
+  defp log_manager_close_fired(st, sid) do
+    s = row(st, sid)
+    attrs = %{"queued" => Cause.of_row(s), "lease" => Lease.attached?(st, s["topic"])}
+    Cause.log(s["topic"], sid, Cause.new("manager_close_fired", attrs))
   end
 
   defp recheck_access_restart(st, sid) do

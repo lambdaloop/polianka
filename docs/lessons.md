@@ -180,6 +180,16 @@ fault injection on owners and disks.
 **Lesson:** boot the prod release in CI, keep lanes short-lived, and land by moving refs, not by
 editing the shared checkout.
 
+## Close that did not stick (F3, 12-03)
+
+- One `polianka topic close` (polianka-leave, 15:51:40Z) was followed by ten session closes in 100 s, each
+  with a new run dir. Chain: the TUI heartbeat `topic_attach` 3.6 s later re-attached the topic (A5), the
+  manager watchdog relaunched the manager, and a pending `manager_close` restart fires without a lease
+  (`restarts.ex:43`), which closes it again. The nine "closes" at 1 s spacing in the debug log were web
+  settings popovers (`settings_chips.ex:59`), not topics.
+- Every stop, pause and close now records its cause (`edge cause:` log line, `cause` in the event).
+  Detail: `dev/sessions/architecture-build-b/b0-audit.md`.
+
 ## What slowed diagnosis most
 
 1. No delivery logs: the journal had HTTP sends but no queue, inject or ack lines, so hops were

@@ -25,7 +25,10 @@ defmodule Polianka.Flags do
     payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
     status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2026-12-04]}
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2026-12-04]},
+    # :strict_no_autostart on = a topic's sessions start only while a TUI holds the lease: a dead daemon is `lost`, a
+    # close sticks, stale and respec restarts become suggestions (architecture B1; off until Lili says go)
+    strict_no_autostart: %{default: false, owner_step: "B1", remove_by: ~D[2027-02-28]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

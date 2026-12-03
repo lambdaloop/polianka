@@ -66,6 +66,16 @@ defmodule Polianka.Application do
   # an edge-only node has no core tree (where the Loader lives): it still reloads the files on change
   defp config_loader(roles), do: if("core" in roles, do: [], else: [Polianka.Config.Loader])
 
+  # R3: a stop of the node is written down with how long it ran (the signal's sender is not visible to the BEAM:
+  # the journal names it, see docs/lessons.md "who stopped it")
+  @impl true
+  def prep_stop(state) do
+    {ms, _} = :erlang.statistics(:wall_clock)
+    up = div(ms, 1000)
+    Logger.info("edge cause: kind=shutdown os_pid=#{System.pid()} node=#{node()} uptime_s=#{up}")
+    state
+  end
+
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()

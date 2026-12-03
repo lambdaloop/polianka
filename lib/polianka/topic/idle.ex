@@ -7,6 +7,7 @@ defmodule Polianka.Topic.Idle do
   tool call or an await waiter. Idle stop must never stop a topic with one of these.
   """
   alias Polianka.Commands.Queue
+  require Logger
 
   @done ["ok", "failed", "error", "expired", "dead"]
 
@@ -32,8 +33,13 @@ defmodule Polianka.Topic.Idle do
   """
   def server_stop(st) do
     case server_holders(st) do
-      [] -> {:stop, :normal, :stopped, st}
-      why -> {:reply, {:busy, why}, st}
+      [] ->
+        # R3: a stop writes down why (the topic cell ended because nothing held it)
+        Logger.info("edge cause: kind=holder_gone topic=#{inspect(Map.get(st, :topic))} detail=idle_stop_no_holders")
+        {:stop, :normal, :stopped, st}
+
+      why ->
+        {:reply, {:busy, why}, st}
     end
   end
 

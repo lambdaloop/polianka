@@ -18,6 +18,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cause
   alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Parked
@@ -43,7 +44,7 @@ defmodule Polianka.Edge.Runtime.Stale do
 
   # queue one live session of a closing topic: it stops when its run's turns are over
   @doc false
-  def queue_close(st, sid) do
+  def queue_close(st, sid, cause \\ nil) do
     s = row(st, sid)
     pending = s["access_pending_restart"] == true
 
@@ -51,6 +52,7 @@ defmodule Polianka.Edge.Runtime.Stale do
       Runtime.update(st, sid, %{
         "access_pending_restart" => true,
         "restart_reason" => "manager_close",
+        "close_cause" => cause || Cause.new("queued_close"),
         "access_now" => nil,
         "access_boundary" => nil
       })
@@ -133,6 +135,7 @@ defmodule Polianka.Edge.Runtime.Stale do
     opts = Launch.session_opts(st, s)
     m = Runtime.mod(st)
     Logger.info("edge runtime: closing #{length(mine)} session(s) of topic #{s["topic"]} (run #{dir})")
+    Enum.each(mine, fn p -> Cause.log(s["topic"], p, Cause.of_row(row(st, p))) end)
 
     # what runs in the daemon is written down first: the resume note names each process the reap ends
     if Enum.all?(peers, &(&1 in mine)), do: H.note_lost(dir, "its manager closed")
@@ -183,6 +186,7 @@ defmodule Polianka.Edge.Runtime.Stale do
       Runtime.update(acc, p, %{
         "status" => "paused",
         "status_reason" => "manager_close",
+        "close_cause" => nil,
         "access_pending_restart" => false,
         "restart_reason" => nil,
         "access_now" => nil,
@@ -192,7 +196,8 @@ defmodule Polianka.Edge.Runtime.Stale do
     Runtime.publish(acc, ps, "session.paused", %{
       "reason" => "manager_close",
       "actor" => "system",
-      "via" => "close_topic"
+      "via" => "close_topic",
+      "cause" => Cause.of_row(ps)
     })
 
     acc
@@ -520,6 +525,13 @@ defmodule Polianka.Edge.Runtime.Stale do
 
       true ->
         Logger.warning("edge runtime: manager #{s["id"]} of #{topic} is #{why}; relaunch #{a["n"] + 1}")
+
+        Cause.log(
+          topic,
+          s["id"],
+          Cause.new("watchdog_relaunch", %{"detail" => why, "n" => a["n"] + 1, "lease" => true})
+        )
+
         st = Map.put(st, :mgr_relaunch, Map.put(rel, topic, %{"n" => a["n"] + 1, "at" => now}))
         elem(relaunch_manager(st, s, "auto", why), 1)
     end

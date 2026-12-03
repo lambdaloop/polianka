@@ -19,6 +19,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cause
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Lease
@@ -284,7 +285,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   end
 
   defp complete_apply(st, op, c, s, comp, done, false) do
-    {status, st} = Sessions.finalize_stop(st, op, s, comp, c["reason"])
+    {status, st} = Sessions.finalize_stop(st, op, s, comp, c["reason"], c)
     {ok(%{"session" => s["id"], "status" => status, "completed" => done ++ [s["id"]]}), st}
   end
 
@@ -328,6 +329,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       ids = Lifecycle.live_ids(rows(st), topic, @live)
       st = Lease.clear(st)
       Hosts.pause_watches(st, topic, true, "topic_close")
+      # who asked is written on each row (and logged when the stop runs): the stop may run in another tick or process
+      cause = Cause.from_command("close_topic", c, %{"now" => now?})
 
       if now? do
         # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed,
@@ -339,11 +342,12 @@ defmodule Polianka.Edge.Commands.Lifecycle do
           {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => [], "left_procs" => 0, "dup" => true}), st}
         else
           groups = Stale.close_now_plan(st, ids)
+          st = Enum.reduce(ids, st, &Runtime.update(&2, &1, %{"close_cause" => cause}))
 
           Effects.defer(c, st, {:close_now, groups, ids}, {__MODULE__, :closed_now, [topic, ids, groups]}, 120_000)
         end
       else
-        st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1))
+        st = Enum.reduce(ids, st, &Stale.queue_close(&2, &1, cause))
         {ok(%{"topic" => topic, "queued" => ids}), st}
       end
     else

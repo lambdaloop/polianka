@@ -59,6 +59,12 @@ defmodule Polianka.FlagsTest do
     assert Flags.expired(flags, ~D[2026-06-01]) == [:old]
   end
 
+  test "strict_no_autostart is registered, owned by B1 and off for every topic" do
+    assert %{default: false, owner_step: "B1"} = Flags.registry().strict_no_autostart
+    refute Flags.on?("t1", :strict_no_autostart)
+    refute Flags.on?("core", :strict_no_autostart)
+  end
+
   test "no registered flag is past its remove_by date" do
     assert Flags.expired() == [], "flags past remove_by must be deleted: #{inspect(Flags.expired())}"
   end
