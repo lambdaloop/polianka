@@ -98,6 +98,24 @@ defmodule Polianka.Edge.Runtime.Ops do
   def start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
   @doc false
   def stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
+
+  # The old session's stop, bounded at `access_stop_ms` (12 s: OTP already caps each child's shutdown at 5 s). A stop
+  # still running at the bound is killed and reported as {:error, :stop_timeout}; the caller retries it. The daemon is
+  # not reaped while the old session may still be talking to it.
+  @access_stop_ms 12_000
+
+  @doc false
+  def stop_bounded(o, sid) do
+    stop = stop_fun(o)
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> stop.(sid) end)
+
+    case Task.yield(task, o[:access_stop_ms] || @access_stop_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, _} -> :ok
+      {:exit, reason} -> raise "stop of #{sid} crashed: #{inspect(reason, limit: 5)}"
+      nil -> {:error, :stop_timeout}
+    end
+  end
+
   @doc false
   def release_fun(o), do: o[:release] || (&Polianka.Session.Supervisor.finish/2)
 

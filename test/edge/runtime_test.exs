@@ -3600,6 +3600,62 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:stop, "rs1"}, 300
   end
 
+  test "a stuck stop of a relaunching session is abandoned at access_stop_ms and retried; the restart still completes",
+       c do
+    me = self()
+    stuck = :counters.new(1, [])
+
+    stale = fn opts ->
+      send(me, {:stale_check, opts[:id], opts[:respec]})
+      if opts[:id] == "rs1", do: "read-only overlays"
+    end
+
+    # the first stop of rs1 never returns (a session that does not exit); later stops return at once
+    stop = fn id ->
+      send(me, {:stop, id})
+
+      if id == "rs1" and :counters.get(stuck, 1) == 0 do
+        :counters.add(stuck, 1, 1)
+
+        receive do
+          :never -> :ok
+        after
+          30_000 -> :ok
+        end
+      end
+
+      :ok
+    end
+
+    {_, rt} =
+      start(c,
+        restart_poll_ms: 10,
+        build_poll_ms: 10,
+        access_stop_ms: 50,
+        root_watch_ms: 0,
+        session: Polianka.Edge.RuntimeTest.CallSession,
+        stale_fun: stale,
+        stop: stop,
+        reap: fn run -> send(me, {:reap, run}) end
+      )
+
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+    assert_receive {:start, _}, 15_000
+    Runtime.handle(rt, spawn_cmd("rs1"))
+    assert_receive {:start, _}, 2000
+    wait_status(rt, "rs1", "live")
+    Runtime.tick(rt)
+    assert_receive {:stale_check, "rs1", true}, 15_000
+    # the stuck attempt, abandoned at the bound: no reap while the old session may still be up
+    assert_receive {:stop, "rs1"}, 15_000
+    # the retry stops rs1 again; only then is its daemon reaped and the session started
+    assert_receive {:stop, "rs1"}, 15_000
+    assert_receive {:reap, _}, 15_000
+    assert_receive {:start, o}, 15_000
+    assert o[:id] == "rs1"
+    refute_receive {:reap, _}, 200
+  end
+
   test "a native child still in the edge default daemon is moved to its own daemon on the root watch tick", c do
     {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
     dflt = Runtime.default_run(Runtime.topic_state(rt, "t1"))

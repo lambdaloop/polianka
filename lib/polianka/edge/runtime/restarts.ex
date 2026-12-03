@@ -124,7 +124,14 @@ defmodule Polianka.Edge.Runtime.Restarts do
     t1 = now_ms()
     m0 = Runtime.mod(st)
     if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
-    Runtime.stop_fun(st.o).(sid)
+
+    case Polianka.Edge.Runtime.Ops.stop_bounded(st.o, sid) do
+      :ok -> finish_relaunch_stop(st, sid, s, opts, t0, t1)
+      {:error, _} = err -> err
+    end
+  end
+
+  defp finish_relaunch_stop(st, sid, s, opts, t0, t1) do
     t2 = now_ms()
     own? = own_daemon?(st, s, opts)
 
