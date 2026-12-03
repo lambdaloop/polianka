@@ -47,6 +47,7 @@ neither checked nor listed as an exception.
 | `Polianka.Egress.Listener` | default `on_event` was `fn _ -> :ok end` (kept in cfg for the listener lifetime) | map | **fixed**: `&Listener.ignore_event/1` |
 | `Polianka.EventStore` | none | map, `@vsn` | OK (owns core.db, not run) |
 | `Polianka.Host.Listener` | none (acceptor is a spawned linked process) | map | OK (not run: unix socket). Only in the edge tree when `:host_link` is on; turning it on needs a node restart |
+| `Polianka.TopicNode.CliSocket` | none (acceptor is a monitored Task.Supervisor child) | map, holds a `:stop` fun | OK (exception, tested by test/topic_node/cli_socket_test.exs). Only in a topic node tree (`POLIANKA_ROLE=topic`), whose release is pinned for its life, so a hot load never reaches it |
 | `Polianka.Host.Conn` | none (socket, line buffer, run path, pending map, timer ref) | map | OK (not run: per-connection, under `Polianka.Host.Conns`) |
 | `Polianka.Host.IdleExit` | none (defaults `&IdleExit.stop_node/0`, `linked_count/0`, `live_count/0`, `now_ms/0` are external) | map, code_change | OK (tested). Only in the edge tree with `:host_node` on (bin/polianka-host) |
 | `Polianka.Host.Registry` | none (`mons`: conn pid => {run, ref}) | map | OK (not run: named ETS tables) |
