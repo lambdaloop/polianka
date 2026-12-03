@@ -110,7 +110,12 @@ defmodule PoliankaWeb.InboxLive do
     asks = Map.new(Enum.flat_map(per, &elem(&1, 1)), &{&1["id"], &1})
     snames = Map.new(Enum.flat_map(per, &elem(&1, 2)), &{&1["id"], &1["name"]})
 
-    items = per |> Enum.flat_map(&elem(&1, 0)) |> visible(human) |> decorate(asks, names, snames)
+    items =
+      per
+      |> Enum.flat_map(&elem(&1, 0))
+      |> visible(human)
+      |> decorate(asks, names, snames)
+      |> Enum.reject(&manager_routed?(&1["ask"]))
 
     assigned(ts, items, asks, snames)
   end
@@ -145,25 +150,28 @@ defmodule PoliankaWeb.InboxLive do
   def sections(items, asks, snames, now \\ System.os_time(:second)) do
     by = Enum.group_by(items, & &1["type"])
 
-    answered =
-      asks
-      |> Enum.filter(
-        &(&1["status"] == "answered" and recent?(&1["closed_at"] || &1["created_at"], now) and not approval?(&1))
-      )
-      |> Enum.sort_by(&(&1["closed_at"] || ""), :desc)
-      |> Enum.map(
-        &%{id: &1["id"], take: &1["takeaway"], ans: answer_label(&1), node: &1["node"], name: snames[&1["node"]]}
-      )
-
     %{
       items: items,
       decide: by[:decide] || [],
       approve: by[:approve] || [],
       problems: problems(by[:problem] || []),
       assumed: Enum.filter(by[:assumed] || [], &recent?(&1["created_at"], now)),
-      answered: answered,
+      answered: answered(asks, snames, now),
       quiet: length(by[nil] || [])
     }
+  end
+
+  # answered decisions of the last day: not an approval or an ask the manager answered
+  defp answered(asks, snames, now) do
+    asks
+    |> Enum.filter(
+      &(&1["status"] == "answered" and recent?(&1["closed_at"] || &1["created_at"], now) and not approval?(&1) and
+          not manager_routed?(&1))
+    )
+    |> Enum.sort_by(&(&1["closed_at"] || ""), :desc)
+    |> Enum.map(
+      &%{id: &1["id"], take: &1["takeaway"], ans: answer_label(&1), node: &1["node"], name: snames[&1["node"]]}
+    )
   end
 
   @doc "Open items Lili hasn't dismissed or snoozed, most urgent first."
@@ -198,10 +206,7 @@ defmodule PoliankaWeb.InboxLive do
   def card_type(_, _), do: nil
 
   @doc "An ask the topic's approval mode sends to the manager (access.route or route is manager): no Decide card for Lili."
-  def manager_routed?(%{} = a),
-    do: (is_map(a["access"]) and a["access"]["route"] == "manager") or a["route"] == "manager"
-
-  def manager_routed?(_), do: false
+  defdelegate manager_routed?(a), to: Polianka.Projection.Inbox
 
   @doc "An approval (session start, access, roots, a run or deploy, a spec or fix review); irreversible gates stay Decide."
   def approval?(%{} = a) do

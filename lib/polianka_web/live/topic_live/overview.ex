@@ -123,6 +123,7 @@ defmodule PoliankaWeb.TopicLive.Overview do
   Waits on you: the topic's open blocking inbox items, newest first. Versions of one proposal (same session
   and kind) fold into the newest with a count of the older ones, so a superseded suggestion never shows
   next to its successor.
+  Callers drop the items of manager-routed asks first (`Polianka.Projection.Inbox.items_for_lili/2`).
   """
   def waits(items, names) do
     items
