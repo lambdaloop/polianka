@@ -1,42 +1,63 @@
 #!/usr/bin/env bash
 # Switch the on-demand host node (docs/host-node.md) on or off for the live polianka node.
-# Usage: scripts/host-node-enable.sh [check | enable | rollback]
-#   check     (default) read-only. Exit 1 when a jcode process runs for this user or the host token is missing.
-#             Prints the state of the drop-in and env file and exactly what enable would do.
-#   enable    runs the check first, then writes the drop-in $UNIT_DIR/polianka-elixir.service.d/host-node.conf
-#             (Environment=POLIANKA_REMOTE_EDGES=1; a different file there is backed up first), writes
-#             ~/.config/polianka/host-node.env, runs bin/polianka-host ensure, systemctl --user daemon-reload,
-#             restarts the live node with scripts/restart.sh, checks health before and after, then waits up to
-#             60 s for the core to see this machine's edge (<hostname -s>-host) as up.
-#             restart.sh deploys main first when main differs from the running release.
+# Usage: scripts/host-node-enable.sh [check | enable [--yes] | rollback]
+#   check     (default) read-only. Prints the state of the drop-in, env file and host node, the open topics and the
+#             jcode processes that enable would close or wait for. Exit 1 when enable would refuse: no host token,
+#             or the script runs inside a jcode session.
+#   enable    closes the running jcode sessions itself, then proceeds:
+#             1. refuses inside a jcode session (the topic that runs the script would close under it) and when the
+#                live node is not healthy; lists the open topics (folder, sessions) and the jcode processes;
+#             2. needs --yes, or a typed "close" on stdin; nothing is closed without it;
+#             3. runs `bin/polianka topic close <topic id>` from each topic's folder. The hub stops the sessions, so
+#                the live node does not relaunch them. Never pkill.
+#             4. waits up to 60 s for this user's jcode processes to exit. Survivors are listed and enable stops
+#                with exit 1. Nothing is killed.
+#             5. writes the drop-in $UNIT_DIR/polianka-elixir.service.d/host-node.conf (Environment=POLIANKA_REMOTE_EDGES=1;
+#                a different file there is backed up first), writes ~/.config/polianka/host-node.env, runs
+#                bin/polianka-host ensure, systemctl --user daemon-reload, restarts the live node with
+#                scripts/restart.sh (deploys main first when main differs from the running release), checks health
+#                before and after, then waits up to 60 s for the core to see this machine's edge (<hostname -s>-host).
 #   rollback  removes the env file and the drop-in this script wrote, stops the host node, daemon-reload,
 #             restarts the live node and checks health. Other drop-ins (cutover.conf, data.conf) are not touched.
+#             It closes nothing.
+# Run enable from your own shell, not from inside a jcode session: closing the topic that runs the script ends
+# the script too, so enable refuses when a parent process is a jcode.
 # Exit: 0 done, 1 refused or failed, 2 usage. Test seams (throwaway core only, never set them for the live node):
 #   POLIANKA_HOST_JCODE_MATCH  regex for jcode processes, matched on name, argv0 and args (default ^jcode|/jcode-supervisor/)
+#   POLIANKA_HOST_UNIT_DIR     the systemd user unit dir (default ~/.config/systemd/user)
+#   POLIANKA_HOST_WAIT_SECS    how long enable waits for the jcode processes to exit (default 60)
+#   POLIANKA_HOST_CLI          bin/polianka used for topic close (default $ROOT/bin/polianka)
+#   POLIANKA_HOST_BIN          bin/polianka-host used for ensure and stop (default $ROOT/bin/polianka-host)
+#   POLIANKA_RELEASE           release whose rpc reads the topics and the edge (default $ROOT/var/releases/current/bin/polianka)
 #   POLIANKA_HOST_RESTART      restart command (default scripts/restart.sh)
 #   POLIANKA_HOST_SYSTEMCTL    command for daemon-reload (default: systemctl --user)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT=polianka-elixir
-UNIT_DIR="$HOME/.config/systemd/user"
+UNIT_DIR="${POLIANKA_HOST_UNIT_DIR:-$HOME/.config/systemd/user}"
 DROPIN_DIR="$UNIT_DIR/$UNIT.service.d"
 DROPIN="$DROPIN_DIR/host-node.conf"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/polianka"
 ENV_FILE="$CONF_DIR/host-node.env"
 TOKEN_FILE="$CONF_DIR/host-node.token"
-HOST="$ROOT/bin/polianka-host"
+HOST="${POLIANKA_HOST_BIN:-$ROOT/bin/polianka-host}"
+CLI="${POLIANKA_HOST_CLI:-$ROOT/bin/polianka}"
+REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
 RESTART="${POLIANKA_HOST_RESTART:-$ROOT/scripts/restart.sh}"
 JCODE_MATCH="${POLIANKA_HOST_JCODE_MATCH:-^jcode|/jcode-supervisor/}"
+QUIET_WAIT="${POLIANKA_HOST_WAIT_SECS:-60}"
+ASSUME_YES=0
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'host-node-enable: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-usage: scripts/host-node-enable.sh [check | enable | rollback]
-  check     read-only: refuses while a jcode runs; prints the state and what enable would do (default)
-  enable    writes the host node drop-in and env file, runs bin/polianka-host ensure, daemon-reload, restarts the live node, health before/after
+usage: scripts/host-node-enable.sh [check | enable [--yes] | rollback]
+  check     read-only: prints the state, the open topics and the jcode processes enable would close or wait for (default)
+  enable    closes the open topics (asks for --yes or a typed close first), waits for the jcode processes to exit,
+            writes the host node drop-in and env file, runs bin/polianka-host ensure, daemon-reload, restarts the live node, health before/after
   rollback  removes the env file and the drop-in, stops the host node, daemon-reload, restarts the live node, health before/after
 EOF
 }
@@ -82,13 +103,58 @@ jcode_procs() {
   done
 }
 
+# jcode_ancestor: the first process above this script that matches JCODE_MATCH (a jcode session's shell); 1 when none
+jcode_ancestor() {
+  local pid=$PPID line ppid comm args arg0
+  while [ "${pid:-0}" -gt 1 ]; do
+    line="$(ps -o ppid=,comm=,args= -p "$pid" 2>/dev/null || true)"
+    [ -n "$line" ] || return 1
+    read -r ppid comm args <<<"$line"
+    arg0="${args%% *}"
+    arg0="${arg0##*/}"
+    if [[ $comm =~ $JCODE_MATCH || $arg0 =~ $JCODE_MATCH || $args =~ $JCODE_MATCH ]]; then
+      printf '%s %s %s\n' "$pid" "$comm" "${args:0:100}"
+      return 0
+    fi
+    pid="$ppid"
+  done
+  return 1
+}
+
+# core_rpc EXPR: evaluates EXPR on the live node through the release's rpc, with the cookie of the unit's
+# POLIANKA_DATA (as scripts/rehearsal/rpc.sh does); nonzero when the node or its cookie is missing
+core_rpc() {
+  local data
+  data="$(unit_env POLIANKA_DATA)"
+  data="${data:-$ROOT/var/data}"
+  [ -s "$data/cookie" ] || return 1
+  RELEASE_COOKIE="$(cat "$data/cookie")" timeout 20 "$REL" rpc "$1"
+}
+
+# TOPICS_EXPR: one line per open topic, "topic|<topic id>|<folder>|<slug or name>|<sessions>": a manager or root
+# that is not finished, and the count of its unfinished sessions. Read only.
+TOPICS_EXPR='live = Enum.reject(Map.values(Polianka.Edge.Runtime.sessions()), &(&1["status"] in ["complete", "killed", "dead", "released"])); for m <- live, m["role"] in ["manager", "root"], is_binary(m["topic"]), do: IO.puts(Enum.join(["topic", m["topic"], m["cwd"] || "", m["slug"] || m["name"] || m["topic"], Integer.to_string(Enum.count(live, &(&1["topic"] == m["topic"])))], "|"))'
+
+# open_topics: the topic lines above; nonzero when the core cannot be asked
+open_topics() {
+  local out
+  out="$(core_rpc "$TOPICS_EXPR")" || return 1
+  grep '^topic|' <<<"$out" || true
+}
+
+count_topics() { awk -F'|' '$1 == "topic" && !seen[$2]++ { n++ } END { print n + 0 }' <<<"$1"; }
+count_sessions() { awk -F'|' '$1 == "topic" && !seen[$2]++ { s += $5 } END { print s + 0 }' <<<"$1"; }
+
+# topic_report TEXT: the open topics for the operator, one per line
+topic_report() {
+  awk -F'|' '$1 == "topic" && !seen[$2]++ { printf "      %s  folder %s  %s session(s)  (topic %s)\n", $4, $3, $5, $2 }' <<<"$1"
+}
+
 # blockers: one line per reason enable must not run (empty when clear)
 blockers() {
-  local procs
-  procs="$(jcode_procs)"
-  if [ -n "$procs" ]; then
-    echo "jcode still running (stop it first, then run check again):"
-    sed 's/^/    /' <<<"$procs"
+  local anc
+  if anc="$(jcode_ancestor)"; then
+    echo "this script runs inside a jcode session ($anc): closing its topic would end it. Run it from your own shell."
   fi
   if [ ! -s "$TOKEN_FILE" ]; then
     echo "hub not ready: no host token at $TOKEN_FILE (save the paired token there, mode 0600; see docs/host-node.md)"
@@ -174,7 +240,7 @@ reload_units() {
 edge_state() {
   local name out
   name="$(hostname -s)-host"
-  out="$("$ROOT/scripts/rehearsal/rpc.sh" "case Map.get(Polianka.EdgeLink.Core.edges(), \"$name\") do %{up: true} -> IO.puts(\"EDGE up\"); _ -> IO.puts(\"EDGE down\") end" 2>/dev/null | tail -n 1)" || true
+  out="$(core_rpc "case Map.get(Polianka.EdgeLink.Core.edges(), \"$name\") do %{up: true} -> IO.puts(\"EDGE up\"); _ -> IO.puts(\"EDGE down\") end" 2>/dev/null | tail -n 1)" || true
   case "$out" in
     "EDGE up") echo up ;;
     "EDGE down") echo down ;;
@@ -191,8 +257,59 @@ POLIANKA_EDGE_TOKEN_FILE=$TOKEN_FILE
 EOF
 }
 
+# close_topics TEXT: bin/polianka topic close for each open topic, run from the topic's own folder (the CLI finds the
+# topic by its folder). A failed close is counted and the rest still run; the wait after it decides.
+close_topics() {
+  local tag topic cwd label n out failed=0
+  while IFS='|' read -r tag topic cwd label n; do
+    [ "$tag" = topic ] || continue
+    if [ ! -d "$cwd" ]; then
+      say "  cannot close $label ($topic): its folder $cwd is gone"
+      failed=$((failed + 1))
+    elif out="$(cd "$cwd" && "$CLI" topic close "$topic" </dev/null 2>&1)"; then
+      say "  $label ($topic): $out"
+    else
+      say "  close failed for $label ($topic): $out"
+      failed=$((failed + 1))
+    fi
+  done <<<"$1"
+  if [ "$failed" -gt 0 ]; then say "  $failed topic(s) could not be closed"; fi
+  return 0
+}
+
+# confirm_close: enable ends the sessions listed above; only --yes or a typed "close" lets it go on
+confirm_close() {
+  local answer=""
+  if [ "$ASSUME_YES" = 1 ]; then
+    say "--yes given: closing without a prompt"
+    return 0
+  fi
+  if [ -t 0 ]; then printf 'Type close to end these sessions and enable the host node (anything else stops here): ' >&2; fi
+  IFS= read -r answer || true
+  [ "$answer" = close ] || die "not confirmed; nothing was closed (run enable --yes, or type close at the prompt)"
+}
+
+# wait_quiet: polls until no jcode process of this user is left, up to QUIET_WAIT seconds; 1 and a list when some remain
+wait_quiet() {
+  local deadline procs
+  deadline=$((SECONDS + QUIET_WAIT))
+  say "waiting up to ${QUIET_WAIT} s for the jcode processes to exit"
+  while :; do
+    procs="$(jcode_procs)"
+    if [ -z "$procs" ]; then
+      say "no jcode process left"
+      return 0
+    fi
+    ((SECONDS < deadline)) || break
+    sleep 2
+  done
+  say "still running after ${QUIET_WAIT} s (not killed; stop them, then run enable again):"
+  sed 's/^/    /' <<<"$procs"
+  return 1
+}
+
 check() {
-  local problems host_state
+  local problems host_state text topics sessions procs
   say "host node check (read-only)"
   say "  live unit:       $UNIT_DIR/$UNIT.service (port $(live_port))"
   health "now" || true
@@ -206,6 +323,22 @@ check() {
     say "  env file:        absent ($ENV_FILE)"
   fi
   problems="$(blockers)"
+  if text="$(open_topics)"; then
+    topics="$(count_topics "$text")"
+    sessions="$(count_sessions "$text")"
+    say "  open topics:     $topics ($sessions session(s)); enable closes them first"
+    if [ "$topics" -gt 0 ]; then topic_report "$text"; fi
+  else
+    problems="${problems}${problems:+$'\n'}could not list the open topics from the core (release rpc failed)"
+    say "  open topics:     unknown (core rpc failed)"
+  fi
+  procs="$(jcode_procs)"
+  if [ -n "$procs" ]; then
+    say "  jcode processes: $(wc -l <<<"$procs") running; enable waits up to ${QUIET_WAIT} s for them to exit after the close:"
+    sed 's/^/       /' <<<"$procs"
+  else
+    say "  jcode processes: none"
+  fi
   if [ -n "$problems" ]; then
     say "  blockers:"
     sed 's/^/    /' <<<"$problems"
@@ -214,13 +347,16 @@ check() {
   fi
   say "verdict: clear to enable"
   say "enable would:"
-  say "  1. write $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1); a different file there is backed up first; skipped when it already matches"
-  say "  2. write $ENV_FILE (mode 600):"
+  say "  1. ask for --yes or a typed close, with the topics above (nothing is closed without it)"
+  say "  2. run bin/polianka topic close <topic id> from each topic's folder (the hub stops the sessions; no pkill)"
+  say "  3. wait up to ${QUIET_WAIT} s for the jcode processes to exit; survivors stop enable and are not killed"
+  say "  4. write $DROPIN (Environment=POLIANKA_REMOTE_EDGES=1); a different file there is backed up first; skipped when it already matches"
+  say "  5. write $ENV_FILE (mode 600):"
   write_env_text | sed 's/^/       /'
-  say "  3. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
-  say "  4. systemctl --user daemon-reload"
-  say "  5. restart the live node: $RESTART (deploys main first when main differs from the running release)"
-  say "  6. health check before and after, then wait up to 60 s for the core to see the edge"
+  say "  6. run $HOST ensure (starts node polianka-host-$(id -u)@127.0.0.1)"
+  say "  7. systemctl --user daemon-reload"
+  say "  8. restart the live node: $RESTART (deploys main first when main differs from the running release)"
+  say "  9. health check before and after, then wait up to 60 s for the core to see the edge"
 }
 
 # undo_enable: puts the env file and the drop-in back as they were before enable, and stops the host node
@@ -231,13 +367,40 @@ undo_enable() {
 }
 
 enable() {
-  local problems deadline edge tmp
+  local problems text topics sessions procs deadline edge tmp a
+  for a in "$@"; do
+    case "$a" in
+      --yes) ASSUME_YES=1 ;;
+      *) usage >&2; exit 2 ;;
+    esac
+  done
   problems="$(blockers)"
   if [ -n "$problems" ]; then
     sed 's/^/  /' <<<"$problems" >&2
     die "enable refused (see above); nothing was changed"
   fi
   health before || die "live node is not healthy before enable; not touching it"
+  text="$(open_topics)" || die "could not list the open topics from the core (release rpc failed); nothing was closed"
+  topics="$(count_topics "$text")"
+  sessions="$(count_sessions "$text")"
+  procs="$(jcode_procs)"
+  if [ "$topics" -gt 0 ] || [ -n "$procs" ]; then
+    say "enable closes the running jcode sessions first. Closing a topic ends its sessions; they resume when the topic is opened again."
+    say "open topics: $topics ($sessions session(s))"
+    if [ "$topics" -gt 0 ]; then topic_report "$text"; fi
+    if [ -n "$procs" ]; then
+      say "jcode processes now:"
+      sed 's/^/       /' <<<"$procs"
+    fi
+    if [ "$topics" -gt 0 ]; then
+      confirm_close
+      close_topics "$text"
+    fi
+    wait_quiet || die "jcode processes are still running; the topics were closed, nothing else was changed. Stop the rest, then run enable again."
+  else
+    say "no open topic and no jcode process: nothing to close"
+  fi
+
   mkdir -p "$CONF_DIR"
   HAD_ENV=0; PREV_ENV=""
   if [ -f "$ENV_FILE" ]; then HAD_ENV=1; PREV_ENV="$(cat "$ENV_FILE")"; fi
@@ -294,7 +457,7 @@ rollback() {
 
 case "${1:-check}" in
   check) check ;;
-  enable) enable ;;
+  enable) shift; enable "$@" ;;
   rollback) rollback ;;
   -h|--help) usage ;;
   *) usage >&2; exit 2 ;;

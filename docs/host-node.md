@@ -26,17 +26,28 @@ It is **off by default**. While it is off, `bin/polianka` behaves exactly as bef
   and about 2 minutes later `status` says `down` while nothing uses it: that is its normal resting state, not a failure.
 - jcodes of hub sessions (the live node's managers and workers, `/tmp/pe-edge/*`, `/tmp/pe-adopt/*`) belong to the
   live node, not the host node. The live node relaunches the daemon of a live session when it dies, so `pkill jcode`
-  comes back. To stop them cleanly, stop the session or close its topic (`bin/polianka topic close <slug>`, or stop it
-  in the web UI); the hub then reaps its jcode and keeps it down.
+  comes back. To stop them cleanly, close the topic (`bin/polianka topic close <topic id>` run from the topic's folder,
+  or stop it in the web UI); the hub then reaps its jcode and keeps it down. `enable` does this for every open topic.
 
 ## Turning it on and off
 
 Run these from the polianka-elixir checkout on the machine that runs the live node. Read the script before you run it.
 
-1. `scripts/host-node-enable.sh check` (the default, read-only). It exits 1 when a jcode process runs for your user or
-   when the host token is missing. Otherwise it prints the state of the drop-in, the env file and the core's view of
-   this machine's edge (`<hostname -s>-host`), and exactly what enable would do.
-2. `scripts/host-node-enable.sh enable`. It runs check first, then:
+1. `scripts/host-node-enable.sh check` (the default, read-only). It prints the state of the drop-in, the env file and
+   the core's view of this machine's edge (`<hostname -s>-host`), the open topics (folder and session count), the jcode
+   processes for your user, and exactly what enable would close and do. It exits 1 only when enable would refuse: the
+   host token is missing, or the script runs inside a jcode session. Running jcodes do not make it exit 1.
+2. `scripts/host-node-enable.sh enable --yes` (or `enable`, then type `close` at the prompt). Run it from your own
+   shell, never from inside a jcode session: closing the topic that runs the script ends the script too, so enable
+   refuses when a parent process is a jcode. Enable ends every running jcode session. They resume when their topics
+   reopen. Without `--yes` or the typed word it prints the open topics and the jcode processes, then closes nothing.
+   It then:
+   - closes each open topic with `bin/polianka topic close <topic id>` run from the topic's folder, and waits up to
+     60 s for this user's jcode processes to exit. Nothing is killed. A process still running after the wait is listed,
+     and enable stops with exit 1 before it writes any file. Run enable again once it has exited;
+   - if no topic is open and no jcode runs, it says so and goes on.
+
+   Then it:
    - writes the drop-in `~/.config/systemd/user/polianka-elixir.service.d/host-node.conf` with
      `Environment=POLIANKA_REMOTE_EDGES=1`, so the live node serves `/ws/edge` next to its local edge
      (`lib/polianka_web/edge_socket.ex:32-33`). A different file already there is backed up first; a matching one is left alone;
@@ -48,7 +59,7 @@ Run these from the polianka-elixir checkout on the machine that runs the live no
 
    If `ensure` or the daemon-reload fails, the env file and drop-in are put back and the live node is not restarted.
    If the restart, the health check or the edge check fails afterwards, the files are kept and the script exits 1: run rollback.
-3. `scripts/host-node-enable.sh rollback`. It removes the env file, stops the host node, removes the drop-in this script
+3. `scripts/host-node-enable.sh rollback`. It closes no topic. It removes the env file, stops the host node, removes the drop-in this script
    wrote (a different file at that path is moved aside to `.bak.<time>`), runs daemon-reload, restarts the live node and
    checks health. `cutover.conf` and `data.conf` are not touched. Safe to run twice.
 
@@ -61,8 +72,13 @@ the poll returns the token), or add it to the hosts table.
 
 Rollback keeps the token. Revoke it in the hosts table only when no host node will be used again.
 
-Scripts and test seams: `POLIANKA_HOST_JCODE_MATCH` (regex for jcode processes), `POLIANKA_HOST_RESTART` (restart
-command), `POLIANKA_HOST_SYSTEMCTL` (daemon-reload command). Use them on a throwaway core only, never for the live node.
+Scripts and test seams: `POLIANKA_HOST_JCODE_MATCH` (regex for jcode processes), `POLIANKA_HOST_UNIT_DIR` (systemd user
+unit dir), `POLIANKA_HOST_WAIT_SECS` (wait for the jcodes to exit, 60 s), `POLIANKA_HOST_CLI` (`bin/polianka` for topic
+close), `POLIANKA_HOST_BIN` (`bin/polianka-host`), `POLIANKA_HOST_RESTART` (restart command),
+`POLIANKA_HOST_SYSTEMCTL` (daemon-reload command). Use them on a throwaway core only, never for the live node.
+`test/cli/host_node_enable_test.sh` runs the enable and check paths on a throwaway core (`POLIANKA_HOST_TEST_PORT`,
+default 18452) with a temp HOME, unit dir, fake topic CLI, fake release rpc and fake jcode processes (argv0
+`hne-fake-jcode-*`). It refuses the live ports 8442 and 8452.
 
 Other overrides for `bin/polianka-host` and tests: `XDG_CONFIG_HOME` / `XDG_STATE_HOME` / `XDG_RUNTIME_DIR` (file,
 data, socket and lock paths), `POLIANKA_RELEASE` (release script), `POLIANKA_HOST_WAIT` (start wait, 30 s),
