@@ -1,0 +1,204 @@
+defmodule Polianka.TopicLink.HubTest do
+  # architecture B4: the hub end of the topic link, driven directly (the socket is a plain process here)
+  use ExUnit.Case, async: false
+  alias Polianka.EventStore
+  alias Polianka.TestWait
+  alias Polianka.TopicLink.{Catalog, Hub, Proto, Replica}
+
+  @moduletag :tmp_dir
+  @topic "h1"
+
+  setup %{tmp_dir: dir} do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    store = :"hub_store_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "hub.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+      id: store
+    )
+
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    hub = :"hub_#{System.unique_integer([:positive])}"
+    start_supervised!({Hub, name: hub, store: store}, id: hub)
+    {:ok, store: store, hub: hub}
+  end
+
+  defp hello(extra \\ %{}),
+    do:
+      Map.merge(
+        %{
+          "proto" => 1,
+          "mode" => "normal",
+          "topic" => @topic,
+          "home" => "m1",
+          "node_epoch" => 1,
+          "window_epoch" => 1,
+          "schema_version" => 1,
+          "head_seq" => 0,
+          "acked_seq" => 0,
+          "release" => "r"
+        },
+        extra
+      )
+
+  defp ev(seq),
+    do: %{
+      "id" => "e#{seq}",
+      "topic" => @topic,
+      "seq" => seq,
+      "node" => "n",
+      "ts" => "2026-12-01T10:00:00Z",
+      "type" => "post.created",
+      "payload" => %{}
+    }
+
+  # a connection process: the test itself is the socket
+  defp link!(c, extra \\ %{}) do
+    assert {:ok, [%{"t" => "welcome"} = w | rest]} = Hub.register(c.hub, @topic, self(), hello(extra))
+    {w, rest}
+  end
+
+  test "welcome carries the replica position and owner", c do
+    {:ok, 2, 2} = Replica.apply(c.store, @topic, [ev(1), ev(2)])
+    :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
+    {w, []} = link!(c)
+    assert %{"acked_seq" => 2, "owner" => "topic_node", "topic" => @topic} = w
+    assert %{up: true, home: "m1"} = Hub.link(c.hub, @topic)
+  end
+
+  test "events are applied and acked, a duplicate is acked again, a gap answers the position", c do
+    link!(c)
+    Hub.events(c.hub, @topic, self(), 1, [ev(1), ev(2)])
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
+    Hub.events(c.hub, @topic, self(), 1, [ev(1), ev(2)])
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
+    Hub.events(c.hub, @topic, self(), 5, [ev(5)])
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
+    assert Replica.position(c.store, @topic) == 2
+  end
+
+  test "a proto the hub does not speak is nacked with the update text", c do
+    assert {:nack, "proto", "update: rerun pjcode"} = Hub.register(c.hub, @topic, self(), hello(%{"proto" => 7}))
+    assert {:nack, "proto", _} = Hub.register(c.hub, @topic, self(), hello(%{"proto" => 0}))
+    assert Hub.link(c.hub, @topic) == nil
+  end
+
+  test "S3: a node of another home or an older window epoch is refused once the topic moved", c do
+    :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 2})
+    assert {:nack, "not_home", _} = Hub.register(c.hub, @topic, self(), hello(%{"home" => "m2", "window_epoch" => 2}))
+    assert {:nack, "stale_owner", _} = Hub.register(c.hub, @topic, self(), hello(%{"window_epoch" => 1}))
+    assert {:ok, _} = Hub.register(c.hub, @topic, self(), hello(%{"window_epoch" => 2}))
+  end
+
+  test "a second node of the same home replaces the first, an older epoch is refused", c do
+    first = spawn_link(fn -> receive_forever() end)
+    assert {:ok, _} = Hub.register(c.hub, @topic, first, hello(%{"node_epoch" => 3}))
+    assert {:nack, "stale_owner", _} = Hub.register(c.hub, @topic, self(), hello(%{"node_epoch" => 2}))
+    assert {:ok, _} = Hub.register(c.hub, @topic, self(), hello(%{"node_epoch" => 4}))
+    assert Hub.link(c.hub, @topic).node_epoch == 4
+    # frames of the replaced connection are ignored
+    Hub.events(c.hub, @topic, first, 1, [ev(1)])
+    assert Replica.position(c.store, @topic) == 0
+  end
+
+  test "the replaced connection is told it was superseded", c do
+    parent = self()
+
+    old =
+      spawn_link(fn ->
+        receive do
+          :superseded -> send(parent, :old_superseded)
+        end
+      end)
+
+    assert {:ok, _} = Hub.register(c.hub, @topic, old, hello(%{"node_epoch" => 1}))
+    assert {:ok, _} = Hub.register(c.hub, @topic, self(), hello(%{"node_epoch" => 2}))
+    assert_receive :old_superseded, 1_000
+  end
+
+  test "W2/W3: a smoke hello gets no commands, applies nothing and does not count as online", c do
+    :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
+    {:ok, _} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "x"})
+
+    assert {:ok, [%{"t" => "welcome"}]} =
+             Hub.register(c.hub, @topic, self(), hello(%{"mode" => "smoke", "window_epoch" => 1}))
+
+    Hub.events(c.hub, @topic, self(), 1, [ev(1)])
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 0}}, 1_000
+    assert Replica.position(c.store, @topic) == 0
+    assert Hub.link(c.hub, @topic) == nil
+    refute_received {:topic_push, %{"t" => "cmds"}}
+  end
+
+  test "a smoke hello of a topic the live node owns is not_home and changes nothing", c do
+    before_rows = Catalog.all(c.store)
+
+    assert {:nack, "not_home", _} =
+             Hub.register(c.hub, @topic, self(), hello(%{"mode" => "smoke", "window_epoch" => 0}))
+
+    assert Catalog.all(c.store) == before_rows
+  end
+
+  test "a command queued while the node is away arrives once after it reconnects, in order", c do
+    {:ok, "pending"} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "a"})
+    {:ok, "pending"} = Hub.enqueue(c.hub, @topic, "cmd-2", %{"op" => "b"})
+    {_w, [%{"t" => "cmds", "cmds" => items}]} = link!(c)
+    assert Enum.map(items, & &1["id"]) == ["cmd-1", "cmd-2"]
+    assert Enum.all?(items, &is_integer(&1["expires_at"]))
+
+    Hub.cmd_result(c.hub, @topic, self(), "cmd-1", {"delivered", %{"ok" => true}})
+    assert_receive {:topic_push, %{"t" => "ack", "ids" => ["res:cmd-1"]}}, 1_000
+    assert %{"status" => "delivered"} = Hub.command_status(c.hub, @topic, "cmd-1")
+
+    again = spawn_link(fn -> receive_forever() end)
+
+    assert {:ok, [_welcome, %{"t" => "cmds", "cmds" => [%{"id" => "cmd-2"}]}]} =
+             Hub.register(c.hub, @topic, again, hello(%{"node_epoch" => 2}))
+  end
+
+  test "a command enqueued while the node is online is pushed at once, a repeat is not", c do
+    link!(c)
+    assert {:ok, "pending"} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "a"})
+    assert_receive {:topic_push, %{"t" => "cmds", "cmds" => [%{"id" => "cmd-1"}]}}, 1_000
+    assert {:ok, "pending"} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "a"})
+    # the repeat re-pushes the still pending command, never a second record
+    assert length(Polianka.TopicLink.Inbox.pending(c.store, @topic)) == 1
+  end
+
+  test "W6: pause and resume pass to the inbox clock", c do
+    {:ok, _} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "a"}, 60_000)
+    :ok = Hub.pause(c.hub)
+    assert {:ok, [_, %{"t" => "cmds"}]} = Hub.register(c.hub, @topic, self(), hello())
+    assert {:ok, _} = EventStore.meta_get(c.store, "inbox_pause")
+    :ok = Hub.resume(c.hub)
+    assert %{"status" => "pending"} = Hub.command_status(c.hub, @topic, "cmd-1")
+  end
+
+  test "status frames show how far behind the replica is", c do
+    link!(c)
+    Hub.status(c.hub, @topic, self(), %{"head_seq" => 5, "sessions" => 1})
+    assert Hub.link(c.hub, @topic).behind == 5
+    Hub.events(c.hub, @topic, self(), 1, Enum.map(1..5, &ev/1))
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 5}}, 1_000
+    assert Hub.link(c.hub, @topic).behind == 0
+  end
+
+  test "a closed connection moves the topic to down with its home and the time", c do
+    conn = spawn(fn -> receive_forever() end)
+    assert {:ok, _} = Hub.register(c.hub, @topic, conn, hello())
+    Process.exit(conn, :kill)
+    TestWait.until(fn -> match?(%{up: false, home: "m1", since: s} when is_integer(s), Hub.link(c.hub, @topic)) end)
+  end
+
+  test "every frame the hub builds is a valid Proto frame", c do
+    {w, _} = link!(c)
+    assert {:ok, ^w} = Proto.validate(w)
+    assert {:ok, _} = Proto.decode(Proto.encode(w))
+  end
+
+  defp receive_forever do
+    receive do
+      _ -> receive_forever()
+    end
+  end
+end

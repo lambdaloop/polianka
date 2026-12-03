@@ -1,0 +1,111 @@
+defmodule Polianka.TopicLink.Catalog do
+  @moduledoc """
+  Who owns a topic, one entity per topic: kind `topic_owner`, id = topic, all under the entity topic
+  `hub:owners` (so a topic export, which copies a topic's own entities, never carries them).
+
+  Data: `%{"owner" => "live" | "topic_node", "home", "window_epoch", "node_epoch", "head_seq", "moved_at"}`.
+  No row means `owner = live`, so nothing changes until the migration writes rows.
+
+  `decide/3` is the whole rule for what a topic node's `hello` means (S3), `reconcile/4` applies its verdict.
+  """
+  alias Polianka.EventStore
+  alias Polianka.EventStore.Reader
+
+  @kind "topic_owner"
+  @bucket "hub:owners"
+  @live %{"owner" => "live", "window_epoch" => 0}
+
+  @doc "The owner row of `topic` (the default live row when none was written)."
+  @spec get(term, String.t()) :: map
+  def get(store, topic) do
+    case Reader.entity_get(store, @kind, topic) do
+      %{} = row -> row
+      _ -> @live
+    end
+  end
+
+  @doc "Write the owner row of `topic`."
+  @spec put(term, String.t(), map) :: :ok | {:error, term}
+  def put(store, topic, %{} = row) do
+    case EventStore.entity_put(store, @kind, topic, @bucket, row) do
+      {:ok, _} -> :ok
+      :ok -> :ok
+      e -> {:error, e}
+    end
+  end
+
+  @doc "Every written owner row as `%{topic => row}`."
+  @spec all(term) :: %{String.t() => map}
+  def all(store) do
+    case Reader.entities(store, @kind, @bucket) do
+      rows when is_list(rows) -> Map.new(rows)
+      _ -> %{}
+    end
+  end
+
+  @doc """
+  The verdict on a `hello` (a map with string keys) for a topic whose hub-side last seq is `last_seq`:
+  `:accept`, `{:take, row}` (the topic side is the truth, write `row`) or `{:nack, reason, text}`.
+
+  - owner `topic_node`: the same home is accepted (an older window epoch than the row's is `stale_owner`), any other
+    home is `not_home`;
+  - owner `live`: a smoke hello or a hello whose window epoch is not above the row's is `not_home`; a higher window
+    epoch with a head seq at or above the hub's is a hub restored from before the window, the topic side wins; a
+    lower head seq is the stale side, `stale_owner`.
+  """
+  @spec decide(map, map, non_neg_integer) :: :accept | {:take, map} | {:nack, String.t(), String.t()}
+  def decide(%{"owner" => "topic_node"} = row, h, _last) do
+    cond do
+      row["home"] != h["home"] ->
+        {:nack, "not_home", "this topic lives on #{row["home"]}"}
+
+      (h["window_epoch"] || 0) < (row["window_epoch"] || 0) ->
+        {:nack, "stale_owner", "this node is behind the migration window"}
+
+      true ->
+        :accept
+    end
+  end
+
+  def decide(row, h, last) do
+    cond do
+      h["mode"] == "smoke" ->
+        {:nack, "not_home", "this topic is served by the live node"}
+
+      (h["window_epoch"] || 0) <= (row["window_epoch"] || 0) ->
+        {:nack, "not_home", "this topic is served by the live node"}
+
+      (h["head_seq"] || 0) >= last ->
+        {:take, taken(h)}
+
+      true ->
+        {:nack, "stale_owner", "the hub has events this node does not"}
+    end
+  end
+
+  defp taken(h) do
+    %{
+      "owner" => "topic_node",
+      "home" => h["home"],
+      "window_epoch" => h["window_epoch"],
+      "node_epoch" => h["node_epoch"],
+      "head_seq" => h["head_seq"],
+      "moved_at" => System.os_time(:millisecond)
+    }
+  end
+
+  @doc "`decide/3` for the stored row, writing the row when the topic side wins. `:accept` or `{:nack, reason, text}`."
+  @spec reconcile(term, String.t(), map, non_neg_integer) :: :accept | {:nack, String.t(), String.t()}
+  def reconcile(store, topic, hello, last_seq) do
+    case decide(get(store, topic), hello, last_seq) do
+      {:take, row} ->
+        case put(store, topic, row) do
+          :ok -> :accept
+          {:error, _} -> {:nack, "unsupported", "the hub could not record the owner"}
+        end
+
+      verdict ->
+        verdict
+    end
+  end
+end

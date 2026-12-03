@@ -67,6 +67,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "topic node holder check and release pin; state is the topic id, timer settings, an empty-check counter and the flock port, no funs; only in a topic node tree whose release is pinned for its life",
     Polianka.TopicNode.Link =>
       "topic node hub link; state keeps its start options (apply_fun/status_fun/append_fun closures, a transport module); only in a topic node tree whose release is pinned for its life, so a hot load never reaches it",
+    Polianka.TopicLink.Hub =>
+      "hub end of the topic link; state is the store name and maps of connections (pid, monitor ref, home, epoch, last status), no funs; only started when topic_link_enabled is on, which a restart applies",
     Polianka.Host.Registry =>
       "owns the named host token ETS tables; state is a map of conn pid => {run, monitor ref}, no funs",
     Polianka.EventStore => "owns core.db; state holds no funs",

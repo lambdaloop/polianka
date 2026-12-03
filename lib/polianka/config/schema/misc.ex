@@ -52,6 +52,8 @@ defmodule Polianka.Config.Schema.Misc do
      "test seam: function replacing the topic command round trip of the B pages"},
     {:test_recovery_latest_event, :any, nil, :misc, [:test],
      "test seam: function returning a topic's latest event for recovery"},
+    {:topic_link_enabled, :bool, false, :misc, [:global],
+     "serve /ws/topic: topic nodes link here and the hub keeps their replica (off until the migration window)"},
     {:remote_edges, :bool, false, :misc, [:global, :user],
      "with local_edge on, still accept /ws/edge connections from remote edges"},
     {:sandbox_extra_rw, :list, Polianka.Sandbox.Standard.defaults(), :paths, [:global, :user],
