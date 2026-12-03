@@ -28,6 +28,7 @@ defmodule Polianka.TopicNode.CliSocket do
   alias Polianka.Host.Listener
   alias Polianka.Topic.Store
   alias Polianka.TopicNode.Boot
+  alias Polianka.TopicNode.VmInfo
 
   @max_line 1_000_000
   @live ~w(live starting)
@@ -185,7 +186,8 @@ defmodule Polianka.TopicNode.CliSocket do
       "live" => live_count(ctx),
       "holders" => snap.holders,
       "closing" => snap.closing,
-      "head_seq" => head_seq(ctx.id)
+      "head_seq" => head_seq(ctx.id),
+      "vm" => VmInfo.snapshot()
     }
   end
 

@@ -47,9 +47,12 @@ done
 sleep "$SETTLE"
 
 fail=0
+vm=""
 out="$(printf '%-8s %9s %9s %s\n' node open_ms rss_mb verdict)"
 for id in "${ids[@]}"; do
-  pid=$("$NODE" status "$id" 2>/dev/null | jq -r '.os_pid // empty')
+  st=$("$NODE" status "$id" 2>/dev/null)
+  pid=$(jq -r '.os_pid // empty' <<<"$st")
+  [[ -z "$vm" ]] && vm="vm $id: $(jq -c '.vm // empty' <<<"$st")"
   rss_kb=0
   [[ -n "$pid" && -r "/proc/$pid/status" ]] && rss_kb=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status")
   rss_mb=$(( rss_kb / 1024 ))
@@ -59,6 +62,7 @@ for id in "${ids[@]}"; do
   if (( ${open_ms[$id]} >= OPEN_MS )); then verdict="$verdict open over $OPEN_MS ms"; fail=1; fi
   out+="$(printf '%-8s %9s %9s %s\n' "$id" "${open_ms[$id]}" "$rss_mb" "$verdict")"$'\n'
 done
+out+="$vm"$'\n'
 out+="C5 $([[ $fail -eq 0 ]] && echo PASS || echo FAIL): $N nodes, open < $OPEN_MS ms, rss < $RSS_MB MB (topics dir $TOPICS)"
 echo "$out"
 [[ -n "${C5_OUT:-}" ]] && echo "$out" > "$C5_OUT"

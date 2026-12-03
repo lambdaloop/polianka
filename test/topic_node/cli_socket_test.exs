@@ -56,6 +56,17 @@ defmodule Polianka.TopicNode.CliSocketTest do
     assert st["closing"] == false
   end
 
+  test "status carries the VM memory breakdown the C5 gate reads", %{sock: sock} do
+    vm = call(sock, %{"verb" => "status"})["vm"]
+
+    assert is_number(vm["memory_mb"]["total"])
+    assert is_number(vm["memory_mb"]["code"])
+    assert vm["processes"] > 0
+    assert vm["modules_loaded"] > 0
+    assert "kernel" in vm["apps"]
+    assert is_list(vm["ets_top"])
+  end
+
   test "attach registers a holder and the topic lease", %{sock: sock, srv: srv, rt: rt} do
     assert %{"ok" => true, "holders" => 1} = call(sock, %{"verb" => "attach", "pid" => 4242, "kind" => "tui"})
     assert %{"4242" => %{"kind" => "tui"}} = CliSocket.holders(srv)
