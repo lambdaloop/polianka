@@ -4,7 +4,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   """
   require Logger
   alias Polianka.Edge.Handoff
-  alias Polianka.Edge.Runtime.{Answers, Cmd, Notes, Roots, Sessions, Stale}
+  alias Polianka.Edge.Runtime.{Answers, Cmd, EffortResend, Notes, Roots, Sessions, Stale}
   alias Polianka.Edge.TopicEdge.Host
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
@@ -21,6 +21,9 @@ defmodule Polianka.Edge.TopicEdge.Casts do
     publish(st, s, type, payload)
     {:noreply, st}
   end
+
+  # B-effort: a relaunched jcode daemon may report its default effort; the stored one is sent again, once
+  defp do_cast({:host_effort, sid, kind, level}, st), do: {:noreply, EffortResend.seen(st, sid, kind, level)}
 
   defp do_cast({:host_note, sid, text, wake?}, st) do
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do
