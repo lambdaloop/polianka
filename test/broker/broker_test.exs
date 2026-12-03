@@ -473,7 +473,7 @@ defmodule Polianka.BrokerTest do
   end
 
   @tag :bwrap
-  test "data_delete: symlinks refused, siblings of a listed file cannot be removed or renamed",
+  test "data_delete: a symlink is removed as itself, siblings of a listed file cannot be removed or renamed",
        ctx do
     b = start(ctx)
     w = work(ctx)
@@ -484,15 +484,20 @@ defmodule Polianka.BrokerTest do
     link = Path.join(d, "link")
     File.ln_s!(target, link)
 
-    assert {:error, msg} =
-             Broker.request(b, "s", %{
-               argv: ["rm", link],
-               cwd: w,
-               class: "data_delete",
-               paths: [link]
-             })
+    # data_delete asks like any delete; the link goes and its target stays
+    {:ask, %{"id" => link_id}} =
+      Broker.request(b, "s", %{
+        argv: ["rm", link],
+        cwd: w,
+        class: "data_delete",
+        paths: [link]
+      })
 
-    assert msg =~ "symlink"
+    Broker.approve(b, link_id)
+    assert_receive {:delivered, _, %{id: ^link_id}}, 5000
+    assert {:error, :enoent} = File.lstat(link)
+    assert File.read!(target) == "r"
+
     gone = Path.join(d, "gone")
     File.write!(gone, "g")
 

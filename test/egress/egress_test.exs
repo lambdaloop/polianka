@@ -296,7 +296,7 @@ defmodule Polianka.EgressTest do
 
   # --- real kernel sandbox ---------------------------------------------------
 
-  defp bwrap(sock, env_override, cmd) do
+  defp bwrap(sock, env_override, cmd, opts \\ [stderr_to_stdout: true]) do
     {args, env, prelude} = Egress.sandbox_args(%{}, sock)
     env = Enum.reject(env, fn {k, _} -> Map.has_key?(env_override, k) end) ++ Map.to_list(env_override)
     setenv = Enum.flat_map(env, fn {k, v} -> ["--setenv", k, v] end)
@@ -305,7 +305,7 @@ defmodule Polianka.EgressTest do
       ~w(--ro-bind / / --dev /dev --proc /proc --unshare-user --unshare-pid --die-with-parent) ++
         args ++ setenv ++ ["--", "sh", "-c", prelude, "polianka-egress"] ++ cmd
 
-    System.cmd("bwrap", argv, stderr_to_stdout: true)
+    System.cmd("bwrap", argv, opts)
   end
 
   @curl ~w(curl -sS --max-time 5)
@@ -317,7 +317,8 @@ defmodule Polianka.EgressTest do
     # NO_PROXY normally exempts 127.0.0.1; clear it so the test "host" goes through the proxy.
     np = %{"NO_PROXY" => "", "no_proxy" => ""}
 
-    assert {"hello-egress\n", 0} = bwrap(sock, np, @curl ++ ["http://127.0.0.1:#{port}/"])
+    # stdout and exit code only: pixi's libcurl can print a "no version information" warning on stderr
+    assert {"hello-egress\n", 0} = bwrap(sock, np, @curl ++ ["http://127.0.0.1:#{port}/"], [])
     {out, code} = bwrap(sock, np, @curl ++ ["-f", "http://127.0.0.2:#{port}/"])
     assert code != 0 and out =~ "403"
     {out, code} = bwrap(sock, np, @curl ++ ["https://example.com/"])

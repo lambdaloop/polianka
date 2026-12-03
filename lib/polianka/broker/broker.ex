@@ -26,12 +26,13 @@ defmodule Polianka.Broker do
   identical request (same session/topic + class + argv + cwd) while one is asked or running
   attaches to it (`{:attached, id}`): it runs once and every requester is delivered the result.
 
-  data_delete confinement (what bwrap actually enforces): symlinks among `paths` are refused
-  (lstat). A listed regular file is removed through its parent directory, so the parent is bound
-  rw and every other existing entry in it is re-bound read-only on itself: removing or renaming
-  those fails with EBUSY (a mountpoint). Binding the file itself rw would not help, rm would then
-  fail on the dir entry. Not enforced: new files may be created in that parent while the run
-  lasts, and symlink siblings (bwrap cannot bind a symlink on itself) stay removable.
+  data_delete confinement (what bwrap actually enforces): a symlink among `paths` is removed as
+  itself (lstat), its target is never touched. A listed regular file is removed through its
+  parent directory, so the parent is bound rw and every other existing entry in it is re-bound
+  read-only on itself: removing or renaming those fails with EBUSY (a mountpoint). Binding the
+  file itself rw would not help, rm would then fail on the dir entry. Not enforced: new files may
+  be created in that parent while the run lasts, and symlink siblings (bwrap cannot bind a
+  symlink on itself) stay removable.
 
   Publish runs get `~/.ssh` read-only from the host, a writable temp known_hosts (seeded from
   `~/.ssh/known_hosts`) via `GIT_SSH_COMMAND`, and a private tmpfs `/tmp`.
