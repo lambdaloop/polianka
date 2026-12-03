@@ -90,7 +90,14 @@ defmodule Polianka.Latency.ToolUnderRenderTest do
 
     # appends of the tool calls arrive on the real events channel in production; the pump stands in for them
     ev = Process.whereis(:load_ev)
-    spawn(fn -> loop.(loop, fn -> send(ev, {:render, @topic}); Process.sleep(25) end) end)
+
+    spawn(fn ->
+      loop.(loop, fn ->
+        send(ev, {:render, @topic})
+        Process.sleep(25)
+      end)
+    end)
+
     for _ <- 1..hammers, do: spawn(fn -> loop.(loop, fn -> File.stat(hammer_path) end) end)
     for _ <- 1..burners, do: spawn(fn -> loop.(loop, fn -> Enum.reduce(1..20_000, 0, &(&1 + &2)) end) end)
     on_exit(fn -> :atomics.put(stop, 1, 1) end)
@@ -111,11 +118,21 @@ defmodule Polianka.Latency.ToolUnderRenderTest do
             {"hub_send", fn -> call.(n + 3, "hub_send", %{"to" => "kid", "text" => "ping #{i}"}, @root) end},
             {"hub_access_request",
              fn ->
-               call.(n + 4, "hub_access_request", %{"add" => %{"write" => [Path.join(folder, "w#{i}/**")]}, "why" => "w#{i}"}, kid)
+               call.(
+                 n + 4,
+                 "hub_access_request",
+                 %{"add" => %{"write" => [Path.join(folder, "w#{i}/**")]}, "why" => "w#{i}"},
+                 kid
+               )
              end},
             {"hub_access_request_pace",
              fn ->
-               call.(n + 6, "hub_access_request", %{"add" => %{"pace" => if(rem(i, 2) == 0, do: "solo", else: "together")}, "why" => "p#{i}"}, kid)
+               call.(
+                 n + 6,
+                 "hub_access_request",
+                 %{"add" => %{"pace" => if(rem(i, 2) == 0, do: "solo", else: "together")}, "why" => "p#{i}"},
+                 kid
+               )
              end}
           ]
 
@@ -123,7 +140,12 @@ defmodule Polianka.Latency.ToolUnderRenderTest do
             Enum.reduce(steps, {acc, nil}, fn {name, f}, {acc, ask} ->
               {ms, r} = timed(f)
               assert r["ok"], inspect(r)
-              ask = if name == "hub_access_request_pace", do: r["details"]["ask"] || with([id | _] <- Regex.run(~r/a_[0-9a-z]+/i, r["text"]), do: id), else: ask
+
+              ask =
+                if name == "hub_access_request_pace",
+                  do: r["details"]["ask"] || with([id | _] <- Regex.run(~r/a_[0-9a-z]+/i, r["text"]), do: id),
+                  else: ask
+
               {Map.update(acc, name, [ms], &[ms | &1]), ask}
             end)
 
@@ -157,7 +179,9 @@ defmodule Polianka.Latency.ToolUnderRenderTest do
     }
 
     IO.puts("\nLOAD #{JSON.encode!(line)}")
-    with out when is_binary(out) <- System.get_env("LOAD_OUT"), do: File.write!(out, JSON.encode!(line) <> "\n", [:append])
+
+    with out when is_binary(out) <- System.get_env("LOAD_OUT"),
+         do: File.write!(out, JSON.encode!(line) <> "\n", [:append])
 
     assert Map.has_key?(table, "hub_approve"), "no approve ran"
     assert line.export_files > 0, "no render ran during the load"

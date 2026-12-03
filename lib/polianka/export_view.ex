@@ -34,7 +34,18 @@ defmodule Polianka.ExportView do
   defmodule State do
     @moduledoc false
     @enforce_keys [:vsn, :dir, :debounce, :rows]
-    defstruct [:vsn, :dir, :debounce, :rows, :sup, timers: %{}, running: %{}, again: MapSet.new(), queue: [], backoff: %{}]
+    defstruct [
+      :vsn,
+      :dir,
+      :debounce,
+      :rows,
+      :sup,
+      timers: %{},
+      running: %{},
+      again: MapSet.new(),
+      queue: [],
+      backoff: %{}
+    ]
   end
 
   @debounce_ms 2_000
