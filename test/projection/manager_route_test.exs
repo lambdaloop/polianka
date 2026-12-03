@@ -102,6 +102,47 @@ defmodule Polianka.Projection.ManagerRouteTest do
       refute Inbox.manager_routed?(row(re, "a_r3"))
     end
 
+    defp fast(id, extra \\ %{}) do
+      Map.merge(
+        %{
+          "id" => id,
+          "node" => "s_kid",
+          "status" => "open",
+          "takeaway" => "Small fix started: x",
+          "blocking" => false,
+          "gate" => %{"module" => "spec", "fast" => true},
+          "options" => [%{"id" => "approve", "label" => "Fine"}, %{"id" => "reject", "label" => "Needs a full spec"}]
+        },
+        extra
+      )
+    end
+
+    test "a builder's small-fix review card goes to the manager, like a build spec" do
+      st = topic(%{}) |> ask(fast("a_f1"))
+      assert row(st, "a_f1")["access"]["route"] == "manager"
+      assert Inbox.manager_routed?(row(st, "a_f1"))
+      assert Inbox.for_lili([row(st, "a_f1")]) == []
+      assert floor(st, "a_f1") == "fyi"
+    end
+
+    test "a small-fix card stays Lili's when the topic turns specs_to_manager off" do
+      st = topic(%{"specs_to_manager" => false}) |> ask(fast("a_f2"))
+      refute Inbox.manager_routed?(row(st, "a_f2"))
+      assert [%{"id" => "a_f2"}] = Inbox.for_lili([row(st, "a_f2")])
+    end
+
+    test "other review and question cards are not small-fix cards and stay Lili's" do
+      plain = fast("a_f3", %{"gate" => %{"module" => "spec"}})
+      other = fast("a_f4", %{"gate" => %{"module" => "files", "fast" => true}})
+      question = %{"id" => "a_f5", "node" => "s_kid", "status" => "open", "takeaway" => "Which one?", "blocking" => true}
+      st = Enum.reduce([plain, other, question], topic(%{}), &ask(&2, &1))
+
+      for id <- ~w(a_f3 a_f4 a_f5) do
+        refute Inbox.manager_routed?(row(st, id)), id
+        assert [%{"id" => ^id}] = Inbox.for_lili([row(st, id)])
+      end
+    end
+
     test "a session-start access card is still Lili's" do
       start = spec("a_r4", %{"irreversible_class" => "access", "access" => %{"op" => "start"}})
       st = topic(%{}) |> ask(start)

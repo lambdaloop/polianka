@@ -46,7 +46,18 @@ defmodule Polianka.Projection.Inbox do
 
   # a build spec card is the manager's too, answered or not, unless Lili reopened it (undo) or the topic keeps
   # specs with her (those cards carry route "lili"); rows made before the route was stamped are still the manager's
-  defp spec_card?(ask), do: ask["irreversible_class"] == "build_spec" and not truthy?(ask["reopened"])
+  defp spec_card?(ask), do: (ask["irreversible_class"] == "build_spec" and not truthy?(ask["reopened"])) or fast_spec?(ask)
+
+  @doc """
+  The non-blocking "small fix started" review card a builder's `hub_spec submit` (label fix) opens: Fine as a small
+  fix, or Needs a full spec. It is a spec decision, so it follows the same route as a build spec card.
+  """
+  def fast_spec?(%{} = ask) do
+    g = ask["gate"]
+    is_map(g) and g["module"] == "spec" and truthy?(g["fast"]) and ask["irreversible_class"] in [nil, ""]
+  end
+
+  def fast_spec?(_), do: false
 
   @doc "Rows without the manager-routed asks: what every Lili-facing ask list shows."
   def for_lili(rows), do: Enum.reject(List.wrap(rows), &manager_routed?/1)

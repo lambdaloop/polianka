@@ -500,7 +500,9 @@ defmodule Polianka.Topic.NativeAnswer do
   end
 
   defp manager_spec?(ask, cmd),
-    do: ask["irreversible_class"] == "build_spec" and cmd["actor"] == "manager" and cmd["via"] == "delegation"
+    do:
+      (ask["irreversible_class"] == "build_spec" or Polianka.Projection.Inbox.fast_spec?(ask)) and
+        cmd["actor"] == "manager" and cmd["via"] == "delegation"
 
   # the topic's specs_to_manager setting: on unless the topic's settings turn it off
   defp specs_on?(st) do

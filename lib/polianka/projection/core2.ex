@@ -118,7 +118,7 @@ defmodule Polianka.Projection.Core2 do
     settings = (Db.get(st, "topics", ev["topic"]) || %{})["settings"]
 
     cond do
-      a["irreversible_class"] != "build_spec" or truthy?(a["reopened"]) -> a["route"]
+      not ((a["irreversible_class"] == "build_spec" and not truthy?(a["reopened"])) or Inbox.fast_spec?(a)) -> a["route"]
       is_map(settings) and settings["specs_to_manager"] == false -> "lili"
       true -> "manager"
     end

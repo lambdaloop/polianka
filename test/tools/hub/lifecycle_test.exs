@@ -417,6 +417,35 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     assert call(h, 3, "hub_approve", %{"ask" => "br_fl1", "option" => "deny"}, @root)["ok"]
   end
 
+  # a builder's non-blocking "small fix started" card is a spec decision: the manager answers it, never a card for Lili
+  defp small_fix_card(h, id, kid) do
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => id,
+        "node" => kid,
+        "session" => kid,
+        "status" => "open",
+        "blocking" => false,
+        "gate" => %{"module" => "spec", "fast" => true},
+        "options" => [%{"id" => "approve"}, %{"id" => "reject"}]
+      },
+      kid
+    )
+  end
+
+  test "a small-fix review card is the manager's to answer, with no delegation", %{h: h} do
+    kid = child(h)
+    small_fix_card(h, "a_sf1", kid)
+    proj = ToolHost.projection(h)
+    assert Polianka.Projection.Inbox.manager_routed?(Db.get(proj, "asks", "a_sf1"))
+    r = call(h, 2, "hub_approve", %{"ask" => "a_sf1", "option" => "approve"}, @root)
+    assert r["ok"], inspect(r)
+    refute text(r) =~ "stays Lili"
+    refute text(r) =~ "no delegation is active"
+  end
+
   test "a session-start card still reaches Lili, not the manager", %{h: h} do
     kid = child(h)
 

@@ -44,6 +44,36 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
     end
   end
 
+  # the "small fix started" review card (label fix) is a spec decision too: approve it (fine as a small fix) or
+  # reject it (needs a full spec). Not a build_spec to undo: approving it changes nothing, so it has no undo.
+  def check(%{"gate" => %{"fast" => true}} = ask, opt, ctx) do
+    settings = (Db.get(ctx.proj, "topics", ctx.topic) || %{})["settings"]
+
+    cond do
+      not Polianka.Projection.Inbox.fast_spec?(ask) ->
+        {:error, nil}
+
+      not specs_to_manager?(settings) ->
+        {:error, nil}
+
+      ask["status"] != "open" ->
+        {:error, "the small-fix card is #{ask["status"]}"}
+
+      opt not in ~w(approve reject) ->
+        {:error, "a small-fix card takes approve (fine as a small fix) or reject (needs a full spec)"}
+
+      true ->
+        chk = %{
+          kind: "small_fix",
+          bounds: "small fix review",
+          class: "build_spec",
+          session: ask["session"] || ask["node"]
+        }
+
+        {:ok, chk, @spec_review}
+    end
+  end
+
   def check(_ask, _opt, _ctx), do: {:error, nil}
 
   # a build spec answer runs the spec gate, which only the topic's command path runs (the edge does not):
