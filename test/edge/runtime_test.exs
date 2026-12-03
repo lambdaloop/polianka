@@ -3445,6 +3445,35 @@ defmodule Polianka.Edge.RuntimeTest do
     refute Runtime.sessions(rt)["bd1"]["access_boundary"]
   end
 
+  test "an allowed request whose tool boundary never arrives restarts after the boundary cap", c do
+    :persistent_term.put({CallSession, :reply}, fn _ -> {:ok, %{}} end)
+
+    {_, rt} =
+      start(c, restart_poll_ms: 10, boundary_wait_ms: 50, session: Polianka.Edge.RuntimeTest.BoundarySession)
+
+    Runtime.handle(rt, spawn_cmd("bd2"))
+    assert_receive {:start, _}
+
+    ask = %{
+      "id" => "a_b2",
+      "session" => "bd2",
+      "access" => %{
+        "op" => "request",
+        "session" => "bd2",
+        "session_name" => "w",
+        "proposed" => %{"network" => "on"},
+        "lines" => ["+ network: on"]
+      }
+    }
+
+    Runtime.edge_send(rt, "t1", {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    # the session reports a tool in flight and never reaches the boundary: the cap restarts it anyway
+    assert_receive {:boundary, "bd2", _}, 15_000
+    assert_receive {:stop, "bd2"}, 15_000
+    assert_receive {:start, _}, 15_000
+    assert_receive {:fake, {:send_message, "bd2", "[polianka] access granted: " <> _}}, 15_000
+  end
+
   test "a spawned child keeps its planned access and mode (they shape its sandbox)", c do
     {_, rt} = start(c, session: Polianka.Edge.RuntimeTest.CallSession)
     Runtime.handle(rt, spawn_cmd("ka1", %{"access" => %{"write" => ["dev/out"], "network" => "on"}, "mode" => "build"}))

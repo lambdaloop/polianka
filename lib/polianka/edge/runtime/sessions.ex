@@ -693,7 +693,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   end
 
   defp wait_tool_boundary(st, m, sid, me) do
-    cap = st.o[:boundary_wait_ms] || 30 * 60_000
+    cap = st.o[:boundary_wait_ms] || 60_000
 
     Runtime.run(st, fn ->
       r =
@@ -706,9 +706,10 @@ defmodule Polianka.Edge.Runtime.Sessions do
         end
 
       Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
-      # a tool still running after the cap: fall back to waiting for idle, never cut it
+      # a tool still running after the cap (or a call whose end never arrived): restart anyway,
+      # the session re-runs the command that was cut off
       if r == :pending,
-        do: Process.send_after(me, {:access_restart_idle, sid}, cap),
+        do: Process.send_after(me, {:access_boundary_hit, sid}, cap),
         else: send(me, {:access_boundary_hit, sid})
     end)
   end
@@ -730,22 +731,6 @@ defmodule Polianka.Edge.Runtime.Sessions do
     if row(st, sid)["access_pending_restart"] == true do
       Runtime.run(st, fn ->
         wait_no_background(m, sid, every)
-        send(me, {:access_restart, sid})
-      end)
-    end
-
-    st
-  end
-
-  @doc false
-  def idle_fallback(st, sid) do
-    me = self()
-    m = Runtime.mod(st)
-    every = st.o[:restart_poll_ms] || 500
-
-    if row(st, sid)["access_pending_restart"] == true do
-      Runtime.run(st, fn ->
-        wait_idle(m, sid, every, :infinity)
         send(me, {:access_restart, sid})
       end)
     end

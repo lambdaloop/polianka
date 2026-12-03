@@ -74,7 +74,6 @@ defmodule Polianka.Edge.TopicEdge.Infos do
 
   defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, Restarts.access_restart(st, sid)}
   defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, Sessions.boundary_hit(st, sid)}
-  defp do_info_2_2({:access_restart_idle, sid}, st), do: {:noreply, Sessions.idle_fallback(st, sid)}
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
   defp do_info_2_2({:access_restart, sid, deadline}, st), do: {:noreply, Restarts.access_restart(st, sid, deadline)}
   defp do_info_2_2({:finalize_complete, sid}, st), do: {:noreply, Sessions.finalize_pending(st, sid)}

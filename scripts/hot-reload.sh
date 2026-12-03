@@ -197,7 +197,11 @@ apply=true; [ $check = 1 ] && apply=false
 new_structs=$("$NEW/bin/polianka" eval "IO.inspect(Map.new(for m <- $list, mod = String.to_atom(m), Code.ensure_loaded?(mod), function_exported?(mod, :__struct__, 0), do: {mod, mod.__struct__() |> Map.from_struct() |> Map.keys() |> Enum.sort()}), limit: :infinity, width: :infinity)" 2>/dev/null | tail -1) || true
 case "$new_structs" in %\{*) ;; *) log "struct keys of the new release unknown ($new_structs): struct check skipped"; new_structs=nil ;; esac
 ws=$watch_s; [ $check = 1 ] && ws=0
-out=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply, new_structs: $new_structs, watch_s: $ws), 0), limit: :infinity, width: :infinity)" | tail -1)
+raw=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply, new_structs: $new_structs, watch_s: $ws), 0), limit: :infinity, width: :infinity)")
+# the node's Logger lines (a removed export, say) reach this output too, in any order: they are warnings, not the answer
+while IFS= read -r l; do case "$l" in "{:ok, "*|"{:restart, "*|"") ;; *) log "node warning: $l" ;; esac; done <<< "$raw"
+out=$(printf '%s\n' "$raw" | grep -E '^\{:(ok|restart), ' | tail -1 || true)
+[ -n "$out" ] || out=$(printf '%s\n' "$raw" | tail -1)
 log "node: $out"
 case "$out" in
   "{:ok, "*) if [ $check = 1 ]; then log "check only: these would load live"; exit 0; else log "loaded live, no restart"; fi ;;
