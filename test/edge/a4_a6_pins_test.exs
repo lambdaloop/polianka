@@ -1,6 +1,8 @@
 defmodule Polianka.Edge.A4A6PinsTest do
   # architecture B0: pins today's behaviour of the two paths that start work without a human asking. Each test says
   # what it pins; B1 flips them behind the flag `strict_no_autostart` (a dead daemon becomes `lost`, a close sticks).
+  # These tests are the flag-OFF behaviour and must keep passing unchanged while the flag is off; the flag-on
+  # counterparts are in strict_p1_test.exs.
   #
   #   A4  a session whose daemon died is relaunched by the session process itself (H.ensure), with no topic lease
   #   A5  a heartbeat `topic_attach` right after `close_topic` re-attaches the topic (the manager comes back in ~5 s)
@@ -13,7 +15,7 @@ defmodule Polianka.Edge.A4A6PinsTest do
   @root Path.expand("../..", __DIR__)
 
   describe "A4 dead daemon" do
-    test "PIN: B1 flips this behind strict_no_autostart: connect calls H.ensure and never looks at the topic lease" do
+    test "PIN (flag off; strict_p1_test.exs has the flag-on side): connect calls H.ensure and never looks at the topic lease" do
       connect = File.read!(Path.join(@root, "lib/polianka/session/server/connect.ex"))
       assert connect =~ "H.ensure(", "the session process relaunches a dead daemon itself"
       refute connect =~ "Lease", "and its connect path has no lease check"
@@ -50,7 +52,8 @@ defmodule Polianka.Edge.A4A6PinsTest do
       %{rt: name}
     end
 
-    test "PIN: B1 flips this behind strict_no_autostart: a close does not stick against the next heartbeat", %{rt: rt} do
+    test "PIN (flag off; strict_p1_test.exs has the flag-on side): a close does not stick against the next heartbeat",
+         %{rt: rt} do
       attach = fn -> Runtime.handle(rt, %{"op" => "topic_attach", "topic" => "t1", "pid" => 4242}) end
 
       assert %{"attached" => true, "was_attached" => false} = attach.()
@@ -96,7 +99,8 @@ defmodule Polianka.Edge.A4A6PinsTest do
       %{st: st}
     end
 
-    test "PIN: B1 flips this: a pending manager_close restart fires with no lease", %{st: st} do
+    test "PIN (flag off; strict_p1_test.exs has the flag-on side): a pending manager_close restart fires with no lease",
+         %{st: st} do
       refute Lease.attached?(st, "t1")
       assert ^st = Restarts.access_restart(st, "m1")
       # not the lease-less recheck (a 2-tuple): the attached path ran, and a starting session is polled with a deadline

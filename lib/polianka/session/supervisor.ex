@@ -15,6 +15,7 @@ defmodule Polianka.Session.Supervisor do
   """
   use Supervisor
   alias Polianka.Session.{Budget, Server}
+  alias Polianka.Topic.Owner
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: via(opts[:id]))
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session_sup, id}}}
@@ -28,7 +29,12 @@ defmodule Polianka.Session.Supervisor do
     }
 
   @doc "Start a session under `Polianka.Sessions`."
-  def start(opts), do: DynamicSupervisor.start_child(Polianka.Sessions, {__MODULE__, opts})
+  def start(opts) do
+    # S2: a topic that moved or is frozen starts nothing on this node
+    if Owner.local?(opts[:topic]),
+      do: DynamicSupervisor.start_child(Polianka.Sessions, {__MODULE__, opts}),
+      else: {:error, :not_local}
+  end
 
   @doc "Stop a session cleanly (not counted as a restart)."
   def stop(id) do

@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "3d6d5b407b9af100"
+  def schema_hash, do: "7f26cb8382d05498"
 
   def events do
     %{
@@ -215,6 +215,11 @@ defmodule Polianka.Protocol.Generated do
       "session.reported" => %{
         class: "behavior",
         payload: "SessionReportedPayload",
+        takeaway_required: false
+      },
+      "session.restart_suggested" => %{
+        class: "control",
+        payload: "SessionLifecyclePayload",
         takeaway_required: false
       },
       "session.resumed" => %{

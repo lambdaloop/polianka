@@ -75,6 +75,7 @@ defmodule Polianka.Session.Server.Retry do
 
   def permanent_cause(%{why: {:attach_failed, _}}), do: "attach_failed"
   def permanent_cause(%{why: {:no_tool_gate, _}}), do: "no_tool_gate"
+  def permanent_cause(%{why: {:lost, _}}), do: "lost"
 
   def permanent_cause(d) do
     bin = H.binary(d.jcode_bin)

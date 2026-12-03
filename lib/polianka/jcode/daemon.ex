@@ -107,6 +107,23 @@ defmodule Polianka.Jcode.Daemon do
   dir (other OS processes), so two callers never launch twice.
   """
   def ensure(opts) do
+    if opts[:launch] == false, do: ensure_no_launch(opts), else: ensure_launching(opts)
+  end
+
+  # B1: `launch: false` (strict_no_autostart with no TUI attached) reuses a live daemon and never starts or
+  # replaces one: a daemon that is provably gone is `{:error, :daemon_down}` (the session becomes `lost`), a
+  # slow one `{:error, :daemon_unresponsive}`. No lock, no lease file, nothing is killed.
+  defp ensure_no_launch(opts) do
+    run = opts[:run]
+
+    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> server_gone(run, opts) do
+      :up -> {:ok, :reused}
+      :down -> {:error, :daemon_down}
+      :unknown -> {:error, :daemon_unresponsive}
+    end
+  end
+
+  defp ensure_launching(opts) do
     run = opts[:run]
     retries = opts[:lock_retries] || 60
 

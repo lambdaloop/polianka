@@ -8,6 +8,7 @@ defmodule Polianka.Session.Server.Connect do
   alias Polianka.Metrics
   alias Polianka.Session.Server
   alias Polianka.Session.Server.{Delivery, Fanout, History, Msg, Persist, Resume, Retry, ToolSetup, Turns}
+  alias Polianka.Topic.Owner
 
   def connect_args(d) do
     %{
@@ -64,7 +65,7 @@ defmodule Polianka.Session.Server.Connect do
 
   @doc false
   def connect(a, conn, owner) do
-    case if(Retry.sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: H.ensure(Map.to_list(a))) do
+    case if(Retry.sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: H.ensure(ensure_opts(a))) do
       {:ok, how} ->
         # the daemon is up: the handshake gets its own full window, not what the launch left over
         if is_pid(owner), do: send(owner, {:connect_step, :daemon})
@@ -96,6 +97,13 @@ defmodule Polianka.Session.Server.Connect do
     end
   catch
     kind, why -> {:error, {:daemon, {kind, why}}}
+  end
+
+  # B1 (strict_no_autostart): with no TUI attached the topic may not launch a daemon, only reuse a live one. A daemon
+  # that is gone is then `{:error, :daemon_down}`, which the session reports as `lost` (see Lifecycle.task_result).
+  defp ensure_opts(a) do
+    opts = Map.to_list(a)
+    if Owner.start_allowed?(a[:topic]), do: opts, else: Keyword.put(opts, :launch, false)
   end
 
   @delivered_read_ms 1_500

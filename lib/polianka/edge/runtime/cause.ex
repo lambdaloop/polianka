@@ -33,6 +33,10 @@ defmodule Polianka.Edge.Runtime.Cause do
   def of_row(%{"close_cause" => %{} = c}), do: c
   def of_row(_), do: new("unknown")
 
+  @doc "The cause of a pending manager_close restart firing: the close that queued it and whether a TUI held the lease."
+  @spec manager_close_fired(map, boolean) :: t
+  def manager_close_fired(row, lease?), do: new("manager_close_fired", %{"queued" => of_row(row), "lease" => lease?})
+
   @doc "The payload key published with a lifecycle event."
   @spec payload(t) :: map
   def payload(cause), do: %{"cause" => cause}

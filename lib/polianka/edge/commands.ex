@@ -6,6 +6,9 @@ defmodule Polianka.Edge.Commands do
   """
   alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review}
 
+  alias Polianka.Edge.Runtime.Util
+  alias Polianka.Topic.Owner
+
   @families [Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review]
 
   @doc "Every op a family module owns."
@@ -20,8 +23,14 @@ defmodule Polianka.Edge.Commands do
   @spec run(String.t(), map, map) :: {map, map}
   def run(op, c, st) do
     case family(op) do
-      nil -> {Polianka.Edge.Runtime.Util.err("unknown op #{inspect(op)}"), st}
-      mod -> mod.apply(Map.put(c, "op", op), st)
+      nil -> {Util.err("unknown op #{inspect(op)}"), st}
+      # S2: a moved or frozen topic takes no write here; a stop or a close still runs
+      mod -> if allowed?(op, st), do: mod.apply(Map.put(c, "op", op), st), else: refused(st)
     end
   end
+
+  @stops ~w(kill complete_session pause close_topic topic_watches)
+
+  defp allowed?(op, st), do: op in @stops or Owner.local?(Map.get(st, :topic))
+  defp refused(st), do: {Util.err(Owner.not_local_text()), st}
 end

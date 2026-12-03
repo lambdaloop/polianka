@@ -109,6 +109,12 @@ defmodule Polianka.Session.Server.Lifecycle do
       {:ok, sock, info, how, delivered} ->
         adopt_connected(d, sock, info, how, delivered)
 
+      {:error, {:daemon, {:error, :daemon_down}}} ->
+        # B1 strict_no_autostart: no TUI holds the topic, so the dead daemon is not relaunched: the session is lost
+        # and stays parked until the topic is opened again (Strict.resume_lost on the first attach)
+        Logger.info("session #{d.id}: its daemon is gone and no TUI holds the topic: lost, not relaunching")
+        {:next_state, :errored, %{d | why: {:lost, "daemon gone: open the topic to resume"}}}
+
       {:error, {:daemon, why}} ->
         daemon_failed(d, why)
 

@@ -30,6 +30,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
   alias Polianka.Edge.Runtime.Stale
+  alias Polianka.Edge.Runtime.Strict
+  alias Polianka.Topic.Owner
   @live ~w(starting live)
 
   @doc "The topic a command addresses: its own key, args, or the topic of its session."
@@ -327,7 +329,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     if is_binary(topic) do
       # the close ends the topic's root lease (no start until a jcode attaches) and pauses its watches for the close
       ids = Lifecycle.live_ids(rows(st), topic, @live)
-      st = Lease.clear(st)
+      st = Lease.close(st)
       Hosts.pause_watches(st, topic, true, "topic_close")
       # who asked is written on each row (and logged when the stop runs): the stop may run in another tick or process
       cause = Cause.from_command("close_topic", c, %{"now" => now?})
@@ -381,21 +383,32 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   defp do_topic_attach(c, st) do
     topic = Lifecycle.topic(c, rows(st), sid(c))
 
-    if is_binary(topic) do
-      {was?, st} = Lease.attach(st)
+    pid = get_in(c, ["args", "pid"])
 
-      st =
-        if was? do
-          st
-        else
-          Hosts.pause_watches(st, topic, false, "topic_close")
-          st |> Boot.attached() |> Message.replay_refused()
-        end
+    cond do
+      not is_binary(topic) ->
+        {err("topic_attach: topic required"), st}
 
-      {ok(%{"topic" => topic, "attached" => true, "was_attached" => was?}), st}
-    else
-      {err("topic_attach: topic required"), st}
+      not Owner.local?(topic) ->
+        {err(Owner.not_local_text()), st}
+
+      # strict_no_autostart: a heartbeat from the TUI that was closed (its exit closed the topic) does not reopen it
+      Lease.closed_pid?(st, pid) ->
+        {ok(%{"topic" => topic, "attached" => false, "closed" => true, "was_attached" => false}), st}
+
+      true ->
+        {was?, st} = Lease.attach(st)
+        Lease.note_pid(st, pid)
+        {ok(%{"topic" => topic, "attached" => true, "was_attached" => was?}), attached_start(st, topic, was?)}
     end
+  end
+
+  # the first attach after a lapse starts what waited for it
+  defp attached_start(st, _topic, true), do: st
+
+  defp attached_start(st, topic, false) do
+    Hosts.pause_watches(st, topic, false, "topic_close")
+    st |> Boot.attached() |> Message.replay_refused() |> Strict.resume_lost()
   end
 
   # topic_watches: archive pauses the topic's armed watches (records kept) and holds their wakes; unarchive resumes

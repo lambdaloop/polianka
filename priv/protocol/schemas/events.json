@@ -3675,6 +3675,11 @@
       "takeaway_required": false,
       "payload": "SessionLifecyclePayload"
     },
+    "session.restart_suggested": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionLifecyclePayload"
+    },
     "session.stopped": {
       "class": "control",
       "takeaway_required": false,

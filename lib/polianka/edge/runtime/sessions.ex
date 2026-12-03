@@ -20,12 +20,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
   alias Polianka.Edge.Runtime.Confirm
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.EdgeStore
+  alias Polianka.Topic.Owner
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Cause
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Lease
   alias Polianka.Edge.Runtime.Mirror
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Parked
@@ -173,9 +175,12 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def start_resume(sid, s0, st, extra) do
     # a topic whose jcode is not attached starts nothing: the session waits for its jcode to attach
-    if s0 && not Polianka.Edge.Runtime.Lease.attached?(st),
-      do: {err(Polianka.Edge.Runtime.Lease.not_running()), st},
-      else: start_resume_attached(sid, s0, st, extra)
+    cond do
+      # S2: a moved or frozen topic starts nothing here
+      s0 && not Owner.local?(st.topic) -> {err(Owner.not_local_text()), st}
+      s0 && not Lease.attached?(st) -> {err(Lease.not_running()), st}
+      true -> start_resume_attached(sid, s0, st, extra)
+    end
   end
 
   defp start_resume_attached(sid, s0, st, extra) do
@@ -188,7 +193,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
         st = Enum.reduce(extra, st, &Parked.park(&2, sid, &1))
         resume_task(st, sid, s)
 
-        st = Runtime.update(st, sid, %{"status" => "live"})
+        # an explicit (re)start answers a pending restart suggestion
+        st = Runtime.update(st, sid, %{"status" => "live", "restart_suggested" => nil})
         Runtime.publish(st, s, "session.resumed", %{"reason" => "resumed"})
         Roots.attached(st, row(st, sid))
         # a reopened or restarted manager brings its topic's children onto the current jcode build

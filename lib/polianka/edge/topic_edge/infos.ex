@@ -3,7 +3,7 @@ defmodule Polianka.Edge.TopicEdge.Infos do
   The messages a topic edge gets from its own processes (step 10): io results, exits of its root and hosts, restarts, ticks and probe results.
   """
   require Logger
-  alias Polianka.Edge.Runtime.{Cmd, Restarts, Roots, Sessions, Stale}
+  alias Polianka.Edge.Runtime.{Cmd, Restarts, Roots, Sessions, Stale, Strict}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Ops
 
@@ -157,6 +157,9 @@ defmodule Polianka.Edge.TopicEdge.Infos do
             )
 
             {:noreply, put_in(st.respec.seen[sid], System.monotonic_time(:millisecond) + 86_400_000)}
+
+          Strict.on?(s["topic"]) ->
+            {:noreply, Strict.respec(st, s, cause)}
 
           true ->
             Logger.info(

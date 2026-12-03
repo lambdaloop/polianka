@@ -5248,6 +5248,11 @@
       "payload": "SessionReportedPayload",
       "takeaway_required": false
     },
+    "session.restart_suggested": {
+      "class": "control",
+      "payload": "SessionLifecyclePayload",
+      "takeaway_required": false
+    },
     "session.resumed": {
       "class": "control",
       "payload": "SessionLifecyclePayload",

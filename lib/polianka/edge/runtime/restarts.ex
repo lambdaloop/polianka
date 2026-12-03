@@ -25,6 +25,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Stale
+  alias Polianka.Edge.Runtime.Strict
   alias Polianka.Tools.Hub, as: HubTools
   import Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
@@ -39,8 +40,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
     # a pending access restart waits for its topic's jcode: no stop and no start while the lease is not held (a close still stops)
     case row(st, sid) do
       %{"access_pending_restart" => true} = s ->
-        # a topic close is an explicit stop (it clears the lease first), so its stop still runs; no start does
-        if Lease.attached?(st, s["topic"]) or s["restart_reason"] == "manager_close",
+        # a topic close is an explicit stop (it clears the lease first), so its stop still runs; no start does.
+        # strict_no_autostart: a manager_close row that is still starting is a relaunch (the F3 loop): it waits too
+        if Lease.attached?(st, s["topic"]) or (s["restart_reason"] == "manager_close" and not strict_start?(s)),
           do: access_restart_attached(st, sid, deadline),
           else: recheck_access_restart(st, sid)
 
@@ -48,6 +50,8 @@ defmodule Polianka.Edge.Runtime.Restarts do
         access_restart_attached(st, sid, deadline)
     end
   end
+
+  defp strict_start?(s), do: s["status"] == "starting" and Strict.on?(s["topic"])
 
   defp access_restart_attached(st, sid, deadline) do
     now = System.monotonic_time(:millisecond)
@@ -58,9 +62,10 @@ defmodule Polianka.Edge.Runtime.Restarts do
         Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
         st
 
-      %{"access_pending_restart" => true, "restart_reason" => "manager_close", "status" => s0} when s0 in @live ->
+      %{"access_pending_restart" => true, "restart_reason" => "manager_close", "status" => s0} = s when s0 in @live ->
         if Stale.turns_idle?(st, sid) do
-          log_manager_close_fired(st, sid)
+          # F3: a queued manager_close fires with or without a lease: record which close queued it
+          Cause.log(s["topic"], sid, Cause.manager_close_fired(s, Lease.attached?(st, s["topic"])))
           Stale.close_session(st, sid)
         else
           recheck_access_restart(st, sid)
@@ -87,13 +92,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
       _ ->
         st
     end
-  end
-
-  # F3: a queued manager_close fires with or without a lease; record which close queued it
-  defp log_manager_close_fired(st, sid) do
-    s = row(st, sid)
-    attrs = %{"queued" => Cause.of_row(s), "lease" => Lease.attached?(st, s["topic"])}
-    Cause.log(s["topic"], sid, Cause.new("manager_close_fired", attrs))
   end
 
   defp recheck_access_restart(st, sid) do
@@ -274,9 +272,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
       with true <- is_map(s) and s["status"] in @live and s["home"] == nil and s["access_pending_restart"] != true,
            %{run: run} when is_binary(run) <- info,
            true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
-        Logger.warning("edge runtime: #{id} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
-        st = Runtime.update(st, id, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
-        restart_when_idle(st, id)
+        Strict.rehome(st, s, run)
       else
         _ -> st
       end
