@@ -168,14 +168,19 @@ defmodule Polianka.Broker.SafeguardsTest do
                })
 
       Broker.approve(b, id, "manager")
-      assert_receive {:refs_at_run, refs}, 5000
+
+      # The bound is wide on purpose: a loaded machine can stall the broker's git chain (fetch, rev-parse,
+      # update-ref, up to 3 s each), so 5 s was too tight. A hung broker still fails here. The safeguard
+      # map is checked first, so a backup error reaches the failure with its text, not as a bare timeout.
+      assert_receive {:ev, "approval.delegated", %{broker: ^id, safeguard: safeguard}}, 30_000
+      assert safeguard["error"] == nil, "the backup failed, so the push did not run: #{safeguard["error"]}"
+
+      assert_receive {:refs_at_run, refs}, 30_000
       assert [ref, sha] = String.split(refs, " ")
       assert ref =~ ~r|^refs/polianka-backup/\d{8}T\d{6}Z/main$|
       assert sha == old
 
-      assert_receive {:ev, "approval.delegated",
-                      %{broker: ^id, safeguard: %{"backups" => [%{"branch" => "main", "ref" => ^ref}]}}},
-                     5000
+      assert %{"backups" => [%{"branch" => "main", "ref" => ^ref}]} = safeguard
 
       git(repo, ["branch", "restored", ref])
       assert git(repo, ["rev-parse", "restored"]) == old
