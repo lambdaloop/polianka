@@ -104,6 +104,15 @@ use deferred_operations::{
     spawn_deferred_auth_refreshes, spawn_deferred_provider_operation,
 };
 
+/// The model and effort the agent runs now, sent after each applied switch.
+pub(crate) fn settings_state_event(agent: &Agent, source: &str) -> ServerEvent {
+    ServerEvent::SettingsState {
+        model: Some(agent.provider_model()),
+        effort: agent.provider_reasoning_effort(),
+        source: source.to_string(),
+    }
+}
+
 fn send_model_changed_result(
     id: u64,
     result: anyhow::Result<(
@@ -137,6 +146,7 @@ fn send_model_changed_result(
                 provider_oauth_account_label: agent.provider_handle().serving_oauth_account_label(),
                 reasoning_effort,
             });
+            let _ = client_event_tx.send(settings_state_event(agent, "model"));
         }
         Err(error) => {
             crate::logging::event_error(
@@ -636,7 +646,11 @@ pub(crate) fn apply_set_reasoning_effort(
         effort,
         result.is_ok()
     ));
+    let applied = result.is_ok();
     send_reasoning_effort_result(id, result, client_event_tx);
+    if applied {
+        let _ = client_event_tx.send(settings_state_event(agent, "effort"));
+    }
 }
 
 pub(super) async fn handle_set_reasoning_effort(
@@ -715,7 +729,11 @@ fn spawn_deferred_reasoning_effort_change(
             effort,
             result.is_ok()
         ));
+        let applied = result.is_ok();
         send_reasoning_effort_result(id, result, &client_event_tx);
+        if applied {
+            let _ = client_event_tx.send(settings_state_event(&agent_guard, "effort"));
+        }
         log_provider_control_completed("set_reasoning_effort", id, queued_at);
     });
 }

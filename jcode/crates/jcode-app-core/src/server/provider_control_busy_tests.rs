@@ -263,6 +263,29 @@ async fn set_reasoning_effort_does_not_wait_for_busy_agent_lock() {
             error: None,
         }) if effort == "low"
     ));
+    let state = timeout(Duration::from_secs(1), client_event_rx.recv())
+        .await
+        .expect("the applied effort is reported as settings state");
+    assert!(matches!(
+        state,
+        Some(ServerEvent::SettingsState { effort: Some(effort), source, .. })
+            if effort == "low" && source == "effort"
+    ));
+}
+
+#[tokio::test]
+async fn settings_state_reports_the_effort_the_provider_applied() {
+    let _guard = crate::storage::lock_test_env();
+    let _runtime = IsolatedRuntimeDir::new();
+    let (provider, agent, _tx, _rx) = test_agent("session_settings_state_applied").await;
+    provider.set_reasoning_effort("high").ok();
+    let guard = agent.lock().await;
+    let state = settings_state_event(&guard, "attach");
+    assert!(matches!(
+        state,
+        ServerEvent::SettingsState { model: Some(ref model), effort: Some(ref effort), ref source }
+            if model == &provider.model() && effort == "high" && source == "attach"
+    ));
 }
 
 #[tokio::test]
@@ -442,7 +465,15 @@ async fn busy_session_switch_applies_inside_the_running_turn_and_confirms_once()
     ));
     assert!(matches!(
         client_event_rx.try_recv(),
+        Ok(ServerEvent::SettingsState { model: Some(model), source, .. }) if model == "test-model-b" && source == "model"
+    ));
+    assert!(matches!(
+        client_event_rx.try_recv(),
         Ok(ServerEvent::ReasoningEffortChanged { id: 22, effort: Some(effort), error: None }) if effort == "low"
+    ));
+    assert!(matches!(
+        client_event_rx.try_recv(),
+        Ok(ServerEvent::SettingsState { effort: Some(effort), source, .. }) if effort == "low" && source == "effort"
     ));
 
     // the turn ends: the deferred fallback finds nothing left to apply, so no second confirmation

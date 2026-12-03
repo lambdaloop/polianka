@@ -1722,7 +1722,7 @@ pub(super) async fn handle_resume_session(
             // publishing this agent. Recovery/background work can start a turn
             // as soon as it is registered and hold its mutex for minutes. The
             // socket reader must not wait for that turn after sending History.
-            let (model_changed, mcp_working_dir) = {
+            let (model_changed, settings_state, mcp_working_dir) = {
                 let guard = agent.lock().await;
                 (
                     ServerEvent::ModelChanged {
@@ -1740,6 +1740,7 @@ pub(super) async fn handle_resume_session(
                             .provider_handle()
                             .serving_oauth_account_label(),
                     },
+                    super::provider_control::settings_state_event(&guard, "attach"),
                     guard.working_dir().map(PathBuf::from),
                 )
             };
@@ -2002,6 +2003,7 @@ pub(super) async fn handle_resume_session(
             // default. Measured: a route whose catalog entry carries 1000000
             // displayed 200000 after every resume.
             let _ = client_event_tx.send(model_changed);
+            let _ = client_event_tx.send(settings_state);
             // Resolve project-local MCP config against the restored session's
             // working dir captured before publication (issue #420).
             registry

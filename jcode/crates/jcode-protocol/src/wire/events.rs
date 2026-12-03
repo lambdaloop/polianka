@@ -855,6 +855,17 @@ pub enum ServerEvent {
         error: Option<String>,
     },
 
+    /// The model and effort this session runs now, as jcode applied them. Sent
+    /// after every applied model or effort switch and on attach, so a client
+    /// stores what runs (never what it asked for). `effort` is `null` when the
+    /// model has no effort. `source` is `model`, `effort` or `attach`.
+    #[serde(rename = "settings_state")]
+    SettingsState {
+        model: Option<String>,
+        effort: Option<String>,
+        source: String,
+    },
+
     /// Service tier changed (response to set_service_tier)
     #[serde(rename = "service_tier_changed")]
     ServiceTierChanged {
