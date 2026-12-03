@@ -37,5 +37,8 @@
   %{from: "lib/polianka/topic/writer.ex", to: "lib/polianka/edge_link/native.ex", reason: "the writer projects appended events into transcript entities exactly as the link ingest did"},
   %{from: "lib/polianka_web/actions/broker_remote.ex", to: "lib/polianka/edge_link/core.ex", reason: "broker answers for a remote edge are an edge command (moved out of actions.ex)"},
   %{from: "lib/polianka_web/actions/broker_remote.ex", to: "lib/polianka/edge_link/hub.ex", reason: "broker answers for a remote edge are an edge command (moved out of actions.ex)"},
-  %{from: "lib/polianka/topic/export/commands.ex", to: "lib/polianka/edge_link/cmd_log.ex", reason: "the export folds the hub command log with the one CmdLog.fold the hub itself uses, so applied and pending cannot drift"}
+  %{from: "lib/polianka/topic/export/commands.ex", to: "lib/polianka/edge_link/cmd_log.ex", reason: "the export folds the hub command log with the one CmdLog.fold the hub itself uses, so applied and pending cannot drift"},
+  %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/edge/runtime.ex", reason: "the topic node is the edge of exactly one topic: it starts the one-topic Edge.Runtime"},
+  %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/runtime.ex", reason: "cli.sock verbs are runtime commands of the node's one topic"},
+  %{from: "lib/polianka/topic_node/cli_socket.ex", to: "lib/polianka/edge/session_table.ex", reason: "status and close read the node's own session rows"}
 ]
