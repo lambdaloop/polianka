@@ -149,8 +149,10 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   def req_thinking(req, level, base, ctx, origin, model \\ nil) do
     res = thinking_result(H.apply_thinking(req, level), base)
 
-    if res["accepted"] == true and is_function(ctx[:store], 2),
-      do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level}), origin)
+    # the row keeps the level jcode runs (a minimal pick runs low on a provider without minimal), not the one asked for.
+    # A queued switch (session busy) is not stored: the row keeps what jcode runs until its next request applies it.
+    if res["accepted"] == true and res["queued"] != true and is_function(ctx[:store], 2),
+      do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level_of(res) || level}), origin)
 
     res
   end

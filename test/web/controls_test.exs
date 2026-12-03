@@ -564,6 +564,68 @@ defmodule PoliankaWeb.ControlsTest do
     end
   end
 
+  @pick_node %{id: "n_1", name: "worker-a", model: "claude-opus-4", thinking: "medium", status: "idle"}
+
+  defp picked(node, pick) do
+    s = sock(ModelPicker, %{id: "mpp", node: node, read: Fake, actions: Fake})
+    {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+    {:noreply, s} = ModelPicker.handle_event("apply", pick, s)
+    s
+  end
+
+  describe "ModelPicker switch truth" do
+    test "a minimal pick jcode runs as low is not a failure and the chip takes low" do
+      s = picked(@pick_node, %{"model" => "anthropic/claude-opus-4", "thinking" => "minimal"})
+      assert s.assigns.state == :pending
+
+      s = ModelPicker.switched(s, {:ok, %{"model" => "anthropic/claude-opus-4", "level" => "low"}})
+      assert s.assigns.state == :pending
+      assert s.assigns.sel_thinking == "low"
+    end
+
+    test "a minimal pick is applied once the row runs low" do
+      s = picked(%{@pick_node | thinking: "low"}, %{"model" => "anthropic/claude-opus-4", "thinking" => "minimal"})
+      s = ModelPicker.switched(s, {:ok, %{"model" => "anthropic/claude-opus-4", "level" => "low"}})
+      assert s.assigns.state == :applied
+    end
+
+    test "a busy session's switch stays queued until jcode answers" do
+      s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
+      s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
+      assert s.assigns.state == :queued
+    end
+
+    test "a real level mismatch still fails and says what the session runs" do
+      s = picked(@pick_node, %{"model" => "anthropic/claude-opus-4", "thinking" => "high"})
+      s = ModelPicker.switched(s, {:ok, %{"model" => "anthropic/claude-opus-4", "level" => "low"}})
+      assert s.assigns.state == :failed
+      assert s.assigns.state_msg =~ "runs thinking low, not high"
+    end
+
+    test "a model-only switch sends no level, so the session keeps its stored one" do
+      picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "medium"})
+      assert_received {:set_model, "n_1", "openai/gpt-5", nil}
+    end
+
+    test "a level Lili changes on the same model is sent as the pick" do
+      picked(@pick_node, %{"model" => "anthropic/claude-opus-4", "thinking" => "high"})
+      assert_received {:set_model, "n_1", nil, "high"}
+    end
+
+    test "reopening after the row moved shows the row's model and level, not the stale pick" do
+      s = sock(ModelPicker, %{id: "mpp", node: @pick_node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      {:ok, s} = ModelPicker.update(%{node: %{@pick_node | model: "gpt-5", thinking: "low"}}, s)
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      assert s.assigns.sel_model =~ "gpt-5"
+      assert s.assigns.sel_thinking == "low"
+
+      {:noreply, _} = ModelPicker.handle_event("apply", %{"thinking" => "low"}, s)
+      assert_received {:set_model, "n_1", nil, "low"}
+      refute_received {:set_model, "n_1", "anthropic/claude-opus-4", _}
+    end
+  end
+
   describe "AccessEditor" do
     @ask %{id: "a_1", irreversible_class: "access", fields: ~s({"access":{"write":["src/**"],"network":"hub-only"}})}
 

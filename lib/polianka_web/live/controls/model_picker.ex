@@ -38,7 +38,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
        dflt: nil,
        dflt_thinking: nil,
        sel_model: nil,
-       sel_thinking: nil
+       sel_thinking: nil,
+       seen: nil
      )}
   end
 
@@ -68,7 +69,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   @impl true
-  def handle_event("open", _p, %{assigns: %{loaded: true}} = socket), do: {:noreply, socket}
+  def handle_event("open", _p, %{assigns: %{loaded: true}} = socket), do: {:noreply, show_row(socket)}
   def handle_event("open", _p, %{assigns: %{loading: true}} = socket), do: {:noreply, socket}
   def handle_event("open", _p, socket), do: {:noreply, load_async(socket, false)}
   def handle_event("refresh", _p, socket), do: {:noreply, load_async(socket, true)}
@@ -81,29 +82,39 @@ defmodule PoliankaWeb.Controls.ModelPicker do
      )}
   end
 
-  def handle_event("apply", params, socket) do
+  def handle_event("apply", params, socket), do: {:noreply, apply_pick(socket, params)}
+
+  defp apply_pick(socket, params) do
     a = socket.assigns
     model = params["model"] || a.sel_model || a.cur
-    thinking = blank_to_nil(params["thinking"]) || a.sel_thinking || get(a.node, :thinking)
+    picked = blank_to_nil(params["thinking"])
     nid = get(a.node, :id)
     mod = actions_mod(a)
     # same model as the session runs NOW, other thinking level: a thinking switch only (a bare current id has no
     # provider to resend). Compared with the live row, not the list-load `cur`: after deepseek, Opus is a real switch.
     send_model = if same_model?(model, get(a.node, :model)), do: nil, else: model
+    thinking = thinking_to_send(picked, get(a.node, :thinking), send_model, a.sel_thinking)
 
     case safe(fn -> mod.set_model(nid, send_model, thinking) end) do
       {:ok, cmd} ->
-        socket = assign(socket, state: :pending, state_msg: nil, sel_model: model, sel_thinking: thinking)
+        socket =
+          assign(socket,
+            state: :pending,
+            state_msg: nil,
+            sel_model: model,
+            sel_thinking: thinking || get(a.node, :thinking)
+          )
+
         # the host's answer says what it now runs: a refusal or another model is shown, never a silent no-op
         socket =
           if is_binary(cmd) and function_exported?(mod, :await_cmd, 3),
             do: start_async(socket, :switch, fn -> mod.await_cmd(nid, cmd, 20_000) end),
             else: socket
 
-        {:noreply, socket}
+        socket
 
       {:error, r} ->
-        {:noreply, assign(socket, state: :failed, state_msg: err_text(r))}
+        assign(socket, state: :failed, state_msg: err_text(r))
     end
   end
 
@@ -120,38 +131,59 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   # the host's answer to set_model / set_thinking_level: `%{"model" => "prov/id", "level" => l, "clamped" => bool}`
   def switched(%{assigns: %{state: :pending} = a} = socket, res) do
     case res do
-      {:ok, %{} = d} ->
-        m = d["model"]
-        l = d["level"]
-
-        cond do
-          is_binary(m) and not same_model?(m, a.sel_model) ->
-            assign(socket, state: :failed, state_msg: "the session still runs #{model_short(m)}#{if l, do: " · #{l}"}")
-
-          is_binary(l) and is_binary(a.sel_thinking) and l != a.sel_thinking ->
-            assign(socket,
-              state: :failed,
-              state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}"
-            )
-
-          # a busy session applies it before its next request: the chip keeps the pick until the row confirms
-          d["queued"] == true ->
-            assign(socket, state: :queued)
-
-          # confirmed: the session row's update (update/2) turns :pending into :applied
-          true ->
-            socket
-        end
-
-      {:ok, _} ->
-        socket
-
-      {:error, r} ->
-        assign(socket, state: :failed, state_msg: err_text(r))
+      {:ok, %{} = d} -> replied(socket, a, d)
+      {:ok, _} -> socket
+      {:error, r} -> assign(socket, state: :failed, state_msg: err_text(r))
     end
   end
 
   def switched(socket, _), do: socket
+
+  defp replied(socket, a, d) do
+    l = d["level"]
+
+    case mismatch(a, d["model"], l) do
+      nil ->
+        # a busy session applies it before its next request: the chip keeps the pick until the row confirms
+        if d["queued"] == true do
+          assign(socket, state: :queued)
+        else
+          # applied: the chip takes the level jcode runs (minimal runs low where the provider has no minimal),
+          # then the row confirms it (here if the row already has it, else update/2 when it arrives)
+          socket |> assign(sel_thinking: l || a.sel_thinking) |> confirm_row()
+        end
+
+      msg ->
+        assign(socket, state: :failed, state_msg: msg)
+    end
+  end
+
+  # what jcode runs differs from the pick: another model, or another level (nil when it matches)
+  defp mismatch(a, m, l) do
+    cond do
+      is_binary(m) and not same_model?(m, a.sel_model) ->
+        "the session still runs #{model_short(m)}#{if l, do: " · #{l}"}"
+
+      is_binary(l) and is_binary(a.sel_thinking) and not runs_as?(a.sel_thinking, l) ->
+        "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}"
+
+      true ->
+        nil
+    end
+  end
+
+  # jcode runs `low` where a provider has no `minimal` level (lib/polianka/jcode/catalog.ex apply_thinking)
+  defp runs_as?(pick, l), do: pick == l or (pick == "minimal" and l == "low")
+
+  defp confirm_row(socket) do
+    a = socket.assigns
+    node = a.node
+
+    if same_model?(get(node, :model), a.sel_model) and
+         (is_nil(a.sel_thinking) or get(node, :thinking) == a.sel_thinking),
+       do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
+       else: socket
+  end
 
   # The list never blocks the page: a cached catalog (any age) shows at once, the live one replaces it when it
   # arrives. Before, `open` waited for the session's get_available_models answer (up to 6 s, 16 s on refresh).
@@ -204,7 +236,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
           else:
             assign(socket,
               sel_model: cur,
-              sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort)
+              sel_thinking: get(a.node, :thinking),
+              seen: {get(a.node, :model), get(a.node, :thinking)}
             )
 
       # a failed refresh behind a shown (cached) list keeps the list and says why
@@ -224,6 +257,30 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   defp blank_or(v, _), do: v
 
   defp same_model?(a, b), do: a == b or (is_binary(a) and is_binary(b) and model_short(a) == model_short(b))
+
+  # a level Lili changed is an explicit pick. A model switch with the level left as shown sends none, so the session
+  # keeps its stored level for the new model (Effort.resolve). The picker never re-sends a level it only displayed.
+  defp thinking_to_send(picked, runs, send_model, sel) do
+    cond do
+      picked && picked != runs -> picked
+      send_model != nil -> nil
+      true -> picked || sel || runs
+    end
+  end
+
+  # a reopened picker shows the session's row again when the row moved since the picker last saw it (a switch from
+  # elsewhere, a queued pick that landed, a restart), so the form never re-sends a stale model or level
+  defp show_row(socket) do
+    a = socket.assigns
+    row = {get(a.node, :model), get(a.node, :thinking)}
+
+    if a.state in [:pending, :queued] or a.seen == row do
+      socket
+    else
+      cur = match_ref(get(a.node, :model), Enum.map(a.models, &ref/1)) || get(a.node, :model)
+      assign(socket, cur: cur, sel_model: cur, sel_thinking: get(a.node, :thinking), seen: row)
+    end
+  end
 
   # the session row may carry "claude-opus-4" while the list says "anthropic/claude-opus-4"
   defp match_ref(nil, _), do: nil

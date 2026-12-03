@@ -67,7 +67,10 @@ defmodule Polianka.Edge.TopicEdge.Calls do
       s ->
         st = update(st, sid, choice)
         publish(st, s, "session.status", choice)
-        if choice["thinking"], do: Models.log_effort(st, s, Effort.wire(choice["thinking"]), origin, "ok")
+        # the effort log names the model the session runs after the switch, not the one it ran before
+        if choice["thinking"],
+          do: Models.log_effort(st, row(st, sid) || s, Effort.wire(choice["thinking"]), origin, "ok")
+
         {:reply, :ok, st}
     end
   end
