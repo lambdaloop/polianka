@@ -198,13 +198,22 @@ defmodule Polianka.Broker.Floor do
   end
 
   # The /groups glob is slow on a cold NFS (seconds under load), so one discovery runs per home per VM:
-  # concurrent first callers wait on the lock for it instead of each globbing /groups themselves.
+  # concurrent first callers wait on the lock for it instead of each globbing /groups themselves. The wait
+  # is bounded: when the lock is still held after the retries, the caller globs itself rather than block.
+  @group_home_lock_retries 200
+
   defp auto_group_homes(home) do
     key = {__MODULE__, :group_homes, home}
 
     case :persistent_term.get(key, :none) do
-      :none -> :global.trans({key, self()}, fn -> discover_group_homes(home, key) end, [node()], :infinity)
-      found -> found
+      :none ->
+        case :global.trans({key, self()}, fn -> discover_group_homes(home, key) end, [node()], @group_home_lock_retries) do
+          :aborted -> discover_group_homes(home, key)
+          found -> found
+        end
+
+      found ->
+        found
     end
   end
 
