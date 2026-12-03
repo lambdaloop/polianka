@@ -46,7 +46,7 @@ defmodule Polianka.Broker.GlueTest do
       Map.merge(%{"argv" => ["sbatch", "job.sh"], "cwd" => ctx.tmp_dir, "class" => "jobs", "reason" => "run it"}, extra)
 
   test "request → card → answer once → runs once (idempotent on ask id)", ctx do
-    # a topic whose mode keeps out-of-bounds jobs on Lili's card, so her answer path is exercised
+    # even a topic in human_all mode sends the card to its manager (Lili 2026-12-03)
     ApprovalMode.record("t_glue_lili", "human_all")
     {b, t} = start(ctx)
 
@@ -56,7 +56,8 @@ defmodule Polianka.Broker.GlueTest do
 
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000
     assert card["id"] == id and card["irreversible_class"] == "jobs" and card["topic"] == "t_glue_lili"
-    assert Enum.map(card["options"], & &1["id"]) == ["topic", "once", "deny"]
+    assert card["route"] == "manager"
+    assert Enum.map(card["options"], & &1["id"]) == ["once", "deny"]
     refute_received {:exec, _}
 
     assert {:ok, :running} = Glue.answer(b, id, "lili", "once")
@@ -69,6 +70,19 @@ defmodule Polianka.Broker.GlueTest do
     assert {:error, _} = Glue.answer(b, id, "lili", "deny")
     refute_receive {:exec, _}, 100
     assert Broker.get(b, id)["approver"] == "lili"
+  end
+
+  test "a request without a class arg (as real calls) still routes to the manager", ctx do
+    # topic with no approval-mode row and no grant: the universal case
+    {_b, t} = start(ctx)
+    t = %{t | topic: "t_no_row_no_grant"}
+    a = ctx |> args() |> Map.delete("class")
+
+    assert {:ok, %{"details" => %{"state" => "asked"}}} = Polianka.Tools.call(t, "hub_run_approved", a)
+    assert_receive {:card, "ask.created", "s1", card, _take}, 2000
+    assert card["irreversible_class"] == "jobs"
+    assert card["route"] == "manager"
+    assert Enum.map(card["options"], & &1["id"]) == ["once", "deny"]
   end
 
   test "identical pending request attaches", ctx do
@@ -134,6 +148,9 @@ defmodule Polianka.Broker.GlueTest do
 
     assert {:error, "refused: " <> _} =
              Polianka.Tools.call(t, "hub_run_approved", args(ctx, %{"cwd" => Polianka.Config.get(:data_dir)}))
+
+    # past the hard floor no card is made at all, for Lili or for the manager
+    refute_received {:card, _, _, _, _}
 
     assert {:error, "hub_run_approved: broker not running" <> _} =
              Polianka.Tools.call(%{t | broker: :no_such_broker}, "hub_run_approved", args(ctx))

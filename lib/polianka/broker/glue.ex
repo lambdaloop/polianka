@@ -14,7 +14,6 @@ defmodule Polianka.Broker.Glue do
   require Logger
   alias Polianka.Broker
   alias Polianka.Actions.Defaults
-  alias Polianka.ApprovalMode
   alias Polianka.Broker.Grants
 
   @classes ~w(publish data_delete jobs upload)
@@ -309,23 +308,19 @@ defmodule Polianka.Broker.Glue do
   end
 
   @doc """
-  A broker card the topic's approval mode gives the manager goes to the manager, never to Lili: once or
-  deny. The only code bound is the hard floor (`Polianka.Broker.Floor`), refused when the request is made,
-  so a card that exists is one the manager may approve.
+  Every broker card goes to the topic's manager, never to Lili: once or deny, in every topic and whatever its
+  approval mode or grants. The only code bound is the hard floor (`Polianka.Broker.Floor`), refused when the
+  request is made, so a card that exists is one the manager may approve. The class is not read from the
+  caller's request (`hub_run_approved` ignores a `class` argument): the card's own `irreversible_class` is the
+  class the broker read from the argv.
   """
-  def manager_route(spec, req, topic, _path \\ Grants.path()) do
-    cls = to_string(req["class"])
-
-    if ApprovalMode.manager_decides?(ApprovalMode.for_topic(topic), cls) do
-      spec
-      |> to_manager_card(req)
-      |> Map.put("options", [
-        %{"id" => "once", "label" => "Allow once (your manager decides; recorded in the audit)"},
-        %{"id" => "deny", "label" => "Deny"}
-      ])
-    else
-      spec
-    end
+  def manager_route(spec, req, _topic \\ nil, _path \\ Grants.path()) do
+    spec
+    |> to_manager_card(req)
+    |> Map.put("options", [
+      %{"id" => "once", "label" => "Allow once (your manager decides; recorded in the audit)"},
+      %{"id" => "deny", "label" => "Deny"}
+    ])
   end
 
   defp to_manager_card(spec, req) do

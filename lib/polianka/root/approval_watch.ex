@@ -32,7 +32,7 @@ defmodule Polianka.Root.ApprovalWatch do
     for a <- asks || [], a["status"] in [nil, "open"], routed?(a), is_binary(session(a)), do: a
   end
 
-  defp routed?(a), do: a["route"] == "manager" or get_in(a, ["access", "route"]) == "manager"
+  defp routed?(a), do: Polianka.Projection.Inbox.manager_routed?(a)
   defp session(a), do: a["session"] || a["node"]
 
   @doc """

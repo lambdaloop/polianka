@@ -3,14 +3,13 @@ defmodule Polianka.ApprovalMode do
   Who decides a topic's gated requests (`settings.approval_mode`). The mode never widens a bound: it only
   says who answers inside the bounds.
 
-    * `manager_all` (default): the topic manager decides jobs, publish, upload, data_delete and session access
-      requests above the hard floor (`Polianka.Broker.Floor`); one
-      `approval.delegated` row per decision, no card to Lili.
-    * `manager_routine_lili_irreversible`: the manager decides jobs and session access requests; publish, upload
-      and data_delete stay Lili's card.
-    * `human_all`: every gated request except session access is Lili's card.
+  Session access requests and broker cards (jobs, publish, upload, data_delete) are the exception: they go to
+  the topic's manager in every topic and every mode, with or without a topic grant (Lili 2026-12-03: only the
+  session-start card reaches her). Past the hard floor the manager may only decline, with a reason. The modes
+  below only still decide the other classes (fix_diff, action).
 
-  Session access requests (write paths, credentials) go to the manager in every mode (Lili 2026-12-03).
+    * `manager_all` (default): the manager also decides fix_diff and action cards.
+    * `manager_routine_lili_irreversible` and `human_all`: those stay Lili's card.
 
   Like `Polianka.ProjectRoots`, the edge reads a small JSON projection (`approval_modes.json`) written from the
   `topic.settings_changed` event. A topic with no row uses the `approval_mode_default` config key. A row that is
@@ -18,8 +17,8 @@ defmodule Polianka.ApprovalMode do
   """
 
   @modes ~w(manager_all manager_routine_lili_irreversible human_all)
-  @manager_all ~w(jobs publish upload data_delete access fix_diff action)
-  @manager_routine ~w(jobs access)
+  @always_manager ~w(jobs publish upload data_delete access)
+  @manager_all ~w(fix_diff action)
 
   @doc "The known modes."
   def modes, do: @modes
@@ -36,9 +35,8 @@ defmodule Polianka.ApprovalMode do
   end
 
   @doc "Whether the manager decides requests of class `cls` under `mode` (the code bounds still apply)."
-  def manager_decides?(_mode, "access"), do: true
+  def manager_decides?(_mode, cls) when cls in @always_manager, do: true
   def manager_decides?("manager_all", cls), do: cls in @manager_all
-  def manager_decides?("manager_routine_lili_irreversible", cls), do: cls in @manager_routine
   def manager_decides?(_mode, _cls), do: false
 
   @doc "The mode of `topic`: its projection row, else `default/0`. A row that is not a known mode is `human_all`."

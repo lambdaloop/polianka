@@ -286,7 +286,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   @doc "A card the topic's access routes to the manager (an access request the approval mode lets it decide, or a job inside Lili's topic grant)."
-  def manager_routed?(ask), do: ask["access"]["route"] == "manager" or ask["route"] == "manager"
+  def manager_routed?(ask), do: Polianka.Projection.Inbox.manager_routed?(ask)
 
   defp approve_target(a, ctx) do
     cond do

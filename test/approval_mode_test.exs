@@ -24,21 +24,20 @@ defmodule Polianka.ApprovalModeTest do
   test "the three modes and the classes the manager decides under each" do
     assert ApprovalMode.modes() == ~w(manager_all manager_routine_lili_irreversible human_all)
 
-    for c <- ~w(jobs publish upload data_delete access),
-        do: assert(ApprovalMode.manager_decides?("manager_all", c))
+    # access requests and broker cards (jobs, publish, upload, data_delete) go to the topic's manager in every
+    # mode: Lili approves none of them (02:23Z rule, only the session-start card reaches her)
+    for m <- ApprovalMode.modes(), c <- ~w(jobs publish upload data_delete access),
+        do: assert(ApprovalMode.manager_decides?(m, c))
 
-    assert ApprovalMode.manager_decides?("manager_routine_lili_irreversible", "jobs")
-    assert ApprovalMode.manager_decides?("manager_routine_lili_irreversible", "access")
+    # the mode still decides the other classes
+    for c <- ~w(fix_diff action), do: assert(ApprovalMode.manager_decides?("manager_all", c))
 
-    for c <- ~w(publish upload data_delete),
-        do: refute(ApprovalMode.manager_decides?("manager_routine_lili_irreversible", c))
-
-    for c <- ~w(jobs publish upload data_delete), do: refute(ApprovalMode.manager_decides?("human_all", c))
-    # session access requests go to the manager in every mode: Lili approves none of them
-    for m <- ApprovalMode.modes(), do: assert(ApprovalMode.manager_decides?(m, "access"))
+    for m <- ~w(manager_routine_lili_irreversible human_all), c <- ~w(fix_diff action),
+        do: refute(ApprovalMode.manager_decides?(m, c))
 
     refute ApprovalMode.manager_decides?("manager_all", nil)
-    refute ApprovalMode.manager_decides?("bogus", "jobs")
+    # a bogus mode never takes a broker card away from the manager
+    assert ApprovalMode.manager_decides?("bogus", "jobs")
   end
 
   test "a topic with no row uses the default, and a recorded row wins", %{mode_file: file} do
@@ -69,37 +68,29 @@ defmodule Polianka.ApprovalModeTest do
     for m <- ApprovalMode.modes(), do: assert(:ok == Envelope.check("t1", %{"approval_mode" => m}, keys))
   end
 
-  describe "Glue.manager_route follows the topic's approval mode" do
-    test "manager_all routes an in-bounds publish to the manager, once or deny" do
-      ApprovalMode.record("t1", "manager_all")
-      r = req("publish", ["git", "push", "origin", "main"])
+  describe "Glue.manager_route sends every broker card to the manager" do
+    for mode <- ~w(manager_all manager_routine_lili_irreversible human_all) do
+      test "#{mode}: an in-bounds publish goes to the manager, once or deny" do
+        ApprovalMode.record("t1", unquote(mode))
+        r = req("publish", ["git", "push", "origin", "main"])
 
-      routed = Glue.manager_route(publish_spec(), r, "t1", "/none/grants.json")
+        routed = Glue.manager_route(publish_spec(), r, "t1", "/none/grants.json")
+        assert routed["route"] == "manager"
+        assert Enum.map(routed["options"], & &1["id"]) == ["once", "deny"]
+      end
+    end
+
+    test "a request that names no class (hub_run_approved ignores it) still goes to the manager" do
+      r = %{"argv" => ["sbatch", "job.sh"], "cwd" => "/work/repo", "paths" => [], "class" => nil}
+      routed = Glue.manager_route(%{"irreversible_class" => "jobs", "session" => "s1"}, r, "no-row-topic")
       assert routed["route"] == "manager"
-      assert Enum.map(routed["options"], & &1["id"]) == ["once", "deny"]
-    end
-
-    test "human_all keeps the same in-bounds publish on Lili's card" do
-      ApprovalMode.record("t1", "human_all")
-      spec = publish_spec()
-      r = req("publish", ["git", "push", "origin", "main"])
-
-      assert Glue.manager_route(spec, r, "t1", "/none/grants.json") == spec
-    end
-
-    test "manager_routine_lili_irreversible keeps a publish on Lili's card" do
-      ApprovalMode.record("t1", "manager_routine_lili_irreversible")
-      spec = publish_spec()
-      r = req("publish", ["git", "push", "origin", "main"])
-
-      assert Glue.manager_route(spec, r, "t1", "/none/grants.json") == spec
     end
   end
 
-  test "the manager may not answer a publish card once the topic is human_all" do
+  test "the manager may answer a publish card in any mode" do
     ApprovalMode.record("t1", "human_all")
+    ask = %{"argv" => ["git", "push", "origin", "main"], "cwd" => "/work/repo", "paths" => [], "session" => "s1"}
 
-    assert {:error, msg} = BrokerCards.check(%{}, "publish", "once", %{topic: "t1"})
-    assert msg =~ "approval mode sends a publish to Lili"
+    assert {:ok, %{kind: "publish"}} = BrokerCards.check(ask, "publish", "once", %{topic: "t1"})
   end
 end

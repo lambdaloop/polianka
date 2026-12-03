@@ -372,6 +372,75 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     refute call(h, 3, "hub_approve", %{"ask" => "nope", "option" => "reject"}, @root)["ok"]
   end
 
+  # Lili 2026-12-03: every broker card goes to its topic's manager, with no delegation and no topic grant; past the
+  # hard floor the manager may only decline, and a session-start card is still Lili's
+  defp broker_card(h, id, kid, extra) do
+    inject(
+      h,
+      "ask.created",
+      Map.merge(
+        %{
+          "id" => id,
+          "node" => kid,
+          "session" => kid,
+          "status" => "open",
+          "irreversible_class" => "jobs",
+          "argv" => ["sbatch", "job.sh"],
+          "cwd" => "/w",
+          "options" => [%{"id" => "once"}, %{"id" => "deny"}]
+        },
+        extra
+      ),
+      kid
+    )
+  end
+
+  test "a broker card with no route, delegation or topic grant is the manager's to answer", %{h: h} do
+    kid = child(h)
+    # as an old or class-less request made it: no "route" field at all
+    broker_card(h, "br_nr1", kid, %{})
+    r = call(h, 2, "hub_approve", %{"ask" => "br_nr1", "option" => "once"}, @root)
+    assert r["ok"], inspect(r)
+    refute text(r) =~ "stays Lili"
+
+    broker_card(h, "br_nr2", kid, %{})
+    assert call(h, 3, "hub_approve", %{"ask" => "br_nr2", "option" => "deny"}, @root)["ok"]
+  end
+
+  test "a broker card past the hard floor can only be declined, and says why, not that it is Lili's", %{h: h} do
+    kid = child(h)
+    broker_card(h, "br_fl1", kid, %{"route" => "manager", "cwd" => Polianka.Config.get(:data_dir)})
+    r = call(h, 2, "hub_approve", %{"ask" => "br_fl1", "option" => "once"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "refused"
+    refute text(r) =~ "stays Lili"
+    assert call(h, 3, "hub_approve", %{"ask" => "br_fl1", "option" => "deny"}, @root)["ok"]
+  end
+
+  test "a session-start card still reaches Lili, not the manager", %{h: h} do
+    kid = child(h)
+
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => "a_start",
+        "node" => kid,
+        "session" => kid,
+        "status" => "open",
+        "irreversible_class" => "access",
+        "access" => %{"op" => "start", "session" => kid},
+        "options" => [%{"id" => "start"}, %{"id" => "cancel"}]
+      },
+      kid
+    )
+
+    proj = ToolHost.projection(h)
+    refute Polianka.Projection.Inbox.manager_routed?(Db.get(proj, "asks", "a_start"))
+    r = call(h, 2, "hub_approve", %{"ask" => "a_start", "option" => "start"}, @root)
+    refute r["ok"]
+  end
+
   test "B30: scoped delegation accepts deletes inside the session's access globs; dynamic only when sandboxed", %{h: h} do
     kid = child(h)
     proj = ToolHost.projection(h)

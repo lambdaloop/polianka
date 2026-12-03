@@ -30,8 +30,17 @@ defmodule Polianka.Projection.Inbox do
   An ask the topic's access routes to the manager (Lili allowed it; the manager answers it). Such an ask is
   never a card or prompt for Lili, pending or answered.
   """
-  def manager_routed?(%{} = ask), do: g(ask["access"], "route") == "manager" or ask["route"] == "manager"
+  def manager_routed?(%{} = ask),
+    do: g(ask["access"], "route") == "manager" or ask["route"] == "manager" or broker_card?(ask)
+
   def manager_routed?(_), do: false
+
+  # a broker card (job, publish, upload, delete) is the manager's in every topic: a card made by an edge that
+  # did not mark it (older code) is still the manager's, never Lili's
+  defp broker_card?(ask),
+    do:
+      to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) and
+        String.starts_with?(to_string(ask["id"]), "br")
 
   @doc "Rows without the manager-routed asks: what every Lili-facing ask list shows."
   def for_lili(rows), do: Enum.reject(List.wrap(rows), &manager_routed?/1)
