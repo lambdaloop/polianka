@@ -20,7 +20,7 @@ defmodule Polianka.Topic.Move do
 
   @doc "Undo the newest move that is not an undo and not undone. `{:error, :nothing_to_undo | :link_changed}`."
   def undo(tid, ctx \\ %{}) do
-    with {:ok, evs} <- Reader.of_type(Topic.store_name(), tid, "topic.root_moved", 50),
+    with {:ok, evs} <- Reader.of_type(Polianka.Topic.Store.name(tid), tid, "topic.root_moved", 50),
          %{"seq" => seq, "payload" => %{"from" => from, "to" => to}} <- target(evs),
          :ok <- link_intact(from, to),
          :ok <- File.rm(from) do

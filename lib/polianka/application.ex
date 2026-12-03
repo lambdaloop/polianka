@@ -22,7 +22,10 @@ defmodule Polianka.Application do
 
   # one_for_one branch: a crash of the index or the task supervisor restarts only itself
   defp aux_spec do
-    kids = Polianka.Persist.Db.children() ++ [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}]
+    kids =
+      Polianka.Persist.Db.children() ++
+        [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}] ++ Polianka.Topic.Stores.child_specs()
+
     opts = [strategy: :one_for_one, name: Polianka.Aux, max_restarts: 10, max_seconds: 60]
     %{id: Polianka.Aux, type: :supervisor, start: {Supervisor, :start_link, [kids, opts]}}
   end

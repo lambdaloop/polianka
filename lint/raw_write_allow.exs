@@ -7,6 +7,8 @@
   "lib/polianka/blobs.ex" => [:blob],
   "lib/polianka/blobs/derive.ex" => [:blob],
   "lib/polianka/blobs/gc.ex" => [:blob],
+  "lib/polianka/topic/export.ex" => [:export],
+  "lib/polianka/topic/export/blobs.ex" => [:blob],
   "lib/polianka/broker/confine.ex" => [:env],
   "lib/polianka/build_slots/pool.ex" => [:marker],
   "lib/polianka/commands/parity.ex" => [:log],

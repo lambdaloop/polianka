@@ -15,6 +15,7 @@ defmodule Polianka.Topic.Writer do
   require Logger
   alias Polianka.EdgeLink.Native
   alias Polianka.{EventStore, Latency, Topic}
+  alias Polianka.Topic.Store
 
   @vsn 2
   @drain 50
@@ -213,7 +214,7 @@ defmodule Polianka.Topic.Writer do
   defp append(topic, live, all) do
     left = live |> Enum.map(&elem(&1, 2)) |> Enum.min() |> Kernel.-(System.monotonic_time(:millisecond)) |> max(1)
 
-    case EventStore.append(Topic.store_name(), topic, all, left) do
+    case EventStore.append(Store.name(topic), topic, all, left) do
       {:ok, _} ->
         reply_ok(topic, live, all)
 
@@ -237,7 +238,7 @@ defmodule Polianka.Topic.Writer do
     Enum.flat_map(live, fn {from, evs, dl} ->
       left = max(dl - System.monotonic_time(:millisecond), 1)
 
-      case EventStore.append(Topic.store_name(), topic, evs, left) do
+      case EventStore.append(Store.name(topic), topic, evs, left) do
         {:ok, _} ->
           Latency.mark(:commit, evs)
           GenServer.reply(from, {:ok, Enum.map(evs, & &1["id"])})
@@ -251,7 +252,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   defp project(topic, evs) do
-    Native.project(EventStore, Topic.store_name(), topic, evs)
+    Native.project(EventStore, Store.name(topic), topic, evs)
   rescue
     e -> Logger.warning("transcript projection for #{topic} failed: #{Exception.message(e)}")
   catch

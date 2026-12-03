@@ -36,5 +36,6 @@
   %{from: "lib/polianka/core/tool_handler/tools.ex", to: "lib/polianka/edge_link/hub.ex", reason: "edge commands, owners and edges through the hub (in-node transport or remote core)"},
   %{from: "lib/polianka/topic/writer.ex", to: "lib/polianka/edge_link/native.ex", reason: "the writer projects appended events into transcript entities exactly as the link ingest did"},
   %{from: "lib/polianka_web/actions/broker_remote.ex", to: "lib/polianka/edge_link/core.ex", reason: "broker answers for a remote edge are an edge command (moved out of actions.ex)"},
-  %{from: "lib/polianka_web/actions/broker_remote.ex", to: "lib/polianka/edge_link/hub.ex", reason: "broker answers for a remote edge are an edge command (moved out of actions.ex)"}
+  %{from: "lib/polianka_web/actions/broker_remote.ex", to: "lib/polianka/edge_link/hub.ex", reason: "broker answers for a remote edge are an edge command (moved out of actions.ex)"},
+  %{from: "lib/polianka/topic/export/commands.ex", to: "lib/polianka/edge_link/cmd_log.ex", reason: "the export folds the hub command log with the one CmdLog.fold the hub itself uses, so applied and pending cannot drift"}
 ]

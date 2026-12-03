@@ -79,7 +79,7 @@ defmodule Polianka.Topic.Server do
     %State{
       topic: topic,
       store: Topic.store(),
-      store_name: Topic.store_name(),
+      store_name: Polianka.Topic.Store.name(topic),
       proj_mod: Topic.projection(),
       ingest: Ingest.new(),
       vsn: @vsn

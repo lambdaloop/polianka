@@ -99,6 +99,9 @@ defmodule Polianka.Persist.Raw do
   @doc "Like `copy/3`, raising on failure."
   def copy!(class, from, to) when is_class(class), do: bang(copy(class, from, to), "copy", from)
 
+  @doc "Hard link `from` at `to` (same filesystem; `{:error, :exdev}` otherwise)."
+  def link(class, from, to) when is_class(class), do: File.ln(from, to)
+
   @doc "Create an empty file or bump its mtime."
   def touch!(class, path) when is_class(class), do: File.touch!(path)
 

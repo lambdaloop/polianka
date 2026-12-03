@@ -9,6 +9,7 @@ defmodule Polianka.Topic.TablesParity do
   """
   alias Polianka.{Counters, Projection, Topic}
   alias Polianka.Persist.Raw
+  alias Polianka.Topic.Store
   alias Polianka.Topic.Tables
 
   @every 20
@@ -60,7 +61,7 @@ defmodule Polianka.Topic.TablesParity do
   end
 
   defp small?(topic) do
-    case Topic.store().last_seq(Topic.store_name(), topic) do
+    case Topic.store().last_seq(Store.name(topic), topic) do
       n when is_integer(n) -> n <= @max_events
       _ -> false
     end
@@ -75,7 +76,7 @@ defmodule Polianka.Topic.TablesParity do
 
   defp stored(topic, upto) do
     store = Topic.store()
-    name = Topic.store_name()
+    name = Store.name(topic)
 
     Stream.unfold(0, fn after_seq ->
       case store.read(name, topic, after_seq, @page) do
