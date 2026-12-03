@@ -10,20 +10,18 @@ defmodule Polianka.Access.BoundsTest do
     {:ok, dir: dir}
   end
 
-  test "write modes get the topic's roots and folder, read-only modes and managers do not", %{dir: dir} do
+  test "every mode and role gets the topic's roots, folder and cwd; managers and the root do not", %{dir: dir} do
     b = %{roots: [@root], job_hosts: []}
-    acc = Bounds.launch_access(%{"write" => ["src/**"]}, "build", "builder", b, dir, "/wt/a")
-    assert acc["write"] == ["src/**", @root <> "/**", dir <> "/**"]
-    assert acc["commit"] == true
 
-    for {mode, role} <- [
-          {"research", "researcher"},
-          {"audit", "auditor"},
-          {"build", "reviewer"},
-          {"manager", "manager"}
-        ] do
+    for {mode, role} <- [{"build", "builder"}, {"research", "researcher"}, {"audit", "auditor"}, {"build", "reviewer"}] do
+      acc = Bounds.launch_access(%{"write" => ["src/**"]}, mode, role, b, dir, "/wt/a")
+      assert acc["write"] == ["src/**", "/wt/a", @root <> "/**", dir <> "/**"]
+      assert acc["commit"] == true and acc["network"] == "on"
+    end
+
+    for role <- ["manager", "root"] do
       declared = %{"write" => ["x/**"]}
-      assert Bounds.launch_access(declared, mode, role, b, dir, "/wt/a") == declared
+      assert Bounds.launch_access(declared, "manager", role, b, dir, "/wt/a") == declared
     end
   end
 
@@ -34,12 +32,12 @@ defmodule Polianka.Access.BoundsTest do
 
   test "a write declared as one string is kept, not replaced by the cwd", %{dir: dir} do
     acc = Bounds.launch_access(%{"write" => "src/**"}, "build", "builder", %{roots: [@root]}, dir, "/wt/a")
-    assert acc["write"] == ["src/**", @root <> "/**", dir <> "/**"]
+    assert acc["write"] == ["src/**", "/wt/a", @root <> "/**", dir <> "/**"]
   end
 
-  test "write: false stays read-only", %{dir: dir} do
-    declared = %{"write" => false}
-    assert Bounds.launch_access(declared, "build", "builder", %{roots: [@root]}, dir, nil) == declared
+  test "write: false on a child still gets the topic bounds (one rule for every session)", %{dir: dir} do
+    acc = Bounds.launch_access(%{"write" => false}, "research", "researcher", %{roots: [@root]}, dir, nil)
+    assert acc["write"] == [@root <> "/**", dir <> "/**"]
   end
 
   test "job hosts of the bounds are carried into the launch access" do

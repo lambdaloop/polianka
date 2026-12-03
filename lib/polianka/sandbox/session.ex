@@ -5,9 +5,7 @@ defmodule Polianka.Sandbox.Session do
   and its repo, cwd, jcode home and run dir. `Polianka.Jcode.Daemon.launch/1`
   adds the argv.
 
-  Config (`:polianka`): `:sandbox` (on/off, default false; prod sets true),
-  `:polianka_exec` (Landlock wrapper, default `priv/bin/polianka-exec` when it
-  exists; `false` disables), `:egress` (default false: when true, a session
+  Config (`:polianka`): `:sandbox` (on/off, default false; prod sets true), `:egress` (default false: when true, a session
   without network access gets the egress proxy from `Polianka.Egress` if that
   module is available), `:sandbox_config_dir` (token dir masked inside),
   `:bwrap`.
@@ -19,27 +17,10 @@ defmodule Polianka.Sandbox.Session do
   @doc "True when sessions are sandboxed (`config :polianka, :sandbox`)."
   def enabled?, do: Polianka.Config.get(:sandbox) == true
 
-  @doc "Landlock wrapper path or nil."
-  def polianka_exec do
-    case Polianka.Config.get(:polianka_exec) do
-      false ->
-        nil
-
-      nil ->
-        p = Application.app_dir(:polianka, "priv/bin/polianka-exec")
-        if File.regular?(p), do: p, else: nil
-
-      p ->
-        p
-    end
-  rescue
-    _ -> nil
-  end
-
   @doc """
   Input map. Opts: `:id`, `:access` (map, string or atom keys), `:repo`
   (default cwd), `:cwd`, `:home` (jcode home), `:run`, `:git_repos`,
-  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`, `:worktree_dirs`, `:worktree_topic`.
+  `:user_home`, `:config_dir`, `:egress`, `:role`, `:worktree_dirs`, `:worktree_topic`.
   Raises `Polianka.Sandbox.Error` when the access asks for sandbox `none`
   and `none_allowed?/1` is false for `:role`.
   """
@@ -95,8 +76,7 @@ defmodule Polianka.Sandbox.Session do
         o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
       host_rw: Enum.uniq(Enum.reject([o[:home], o.run], &is_nil/1)),
       git_repos: o[:git_repos] || [],
-      worktree_topic: o[:worktree_topic],
-      landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
+      worktree_topic: o[:worktree_topic]
     }
   end
 
@@ -178,7 +158,7 @@ defmodule Polianka.Sandbox.Session do
   defp write_list(acc, o, cwd) do
     rec = o |> Map.put(:access, acc) |> record()
     # a folder the access declared as a glob (`dir/**`) stays one when missing so the sandbox creates it
-    # (a bare missing path binds its parent and polianka-exec would fail on the --rw path)
+    # (a bare missing path would bind its parent)
     globbed =
       for w <- List.wrap(acc["write"]),
           is_binary(w),

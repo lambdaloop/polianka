@@ -25,8 +25,6 @@ export POLIANKA_ROLE POLIANKA_PORT POLIANKA_DATA PE_ROOT="$ROOT" POLIANKA_USERS_
 # rel/env.sh.eex reads the same 0600 cookie file; export it too so older releases can be stopped
 if [ ! -s "$POLIANKA_DATA/cookie" ]; then mkdir -p "$POLIANKA_DATA"; (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$POLIANKA_DATA/cookie"); fi
 export RELEASE_COOKIE="$(cat "$POLIANKA_DATA/cookie")"
-# Landlock wrapper used by sandboxed sessions (priv/bin is not in git)
-make -s -C native/polianka_exec
 src_fp=$(pe_src_fp)   # before the build: a tree that changes meanwhile then mismatches, which only costs the fast path
 MIX_ENV=prod mix release --overwrite --quiet
 # A change that landed during the build would be in the release under HEAD's name: refuse before anything is copied.

@@ -222,7 +222,7 @@ defmodule Polianka.Jcode.Daemon.Procs do
         do: String.replace(m, ~r{/releases/[^/]+/}, "/releases/*/")
   end
 
-  @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
+  @infra ~w(api-bridge serve bwrap socat polianka-egress)
   # the jcode supervisor's own VM: plumbing, not work
   @vm ~w(beam.smp erl_child_setup inet_gethost epmd jcode-supervisor erlexec)
   @doc """

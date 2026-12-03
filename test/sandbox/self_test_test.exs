@@ -164,10 +164,9 @@ defmodule Polianka.Sandbox.SelfTestTest do
     assert [%{ok: false, error: "unexpected probe output"}] = SelfTest.parse("garbage\n")
   end
 
-  # the end-to-end check: the same probe through the real bwrap + Landlock argv of a session
+  # the end-to-end check: the same probe through the real bwrap argv of a session
   @tag :bwrap
   test "a real session sandbox passes its own launch probe", %{dir: dir} do
-    exec = Path.expand("../../priv/bin/polianka-exec", __DIR__)
     repo = Path.join(dir, "repo")
     home = Path.join(dir, "home")
     for d <- [repo, home, Path.join(home, ".config/polianka"), Path.join(dir, "ptmp")], do: File.mkdir_p!(d)
@@ -180,8 +179,7 @@ defmodule Polianka.Sandbox.SelfTestTest do
       private_tmp: Path.join(dir, "ptmp"),
       home: home,
       config_dir: Path.join(home, ".config/polianka"),
-      host_rw: [],
-      landlock: (File.exists?(exec) && exec) || nil
+      host_rw: []
     }
 
     assert {:ok, results} = SelfTest.run(inp)

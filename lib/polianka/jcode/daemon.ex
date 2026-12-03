@@ -559,7 +559,7 @@ defmodule Polianka.Jcode.Daemon do
 
   @doc """
   Why the live daemon of `opts[:run]` must not be reused for `opts[:sandbox]`, or nil.
-  Compared: the writable binds, read-only overlays, masks and landlock recorded in
+  Compared: the writable binds, read-only overlays and masks recorded in
   `<run>/sandbox.json` against the spec the session's current access builds now (the
   argv is not compared: a new jcode binary alone is not a sandbox change). Only with
   `opts[:respec]` (the session owns the run dir) and only a daemon recorded for this
@@ -601,9 +601,6 @@ defmodule Polianka.Jcode.Daemon do
 
       (miss = Procs.missing_masks(rec["masked"], want.masked)) != [] ->
         "masks #{inspect(miss)}"
-
-      rec["landlock"] == true != want.landlock ->
-        "landlock"
 
       true ->
         nil

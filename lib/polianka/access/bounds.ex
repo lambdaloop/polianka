@@ -1,63 +1,43 @@
 defmodule Polianka.Access.Bounds do
   @moduledoc """
   A topic's access bounds: everything Lili has granted the topic (approved project roots, its
-  folder, and job hosts granted for it). Sessions of a write-capable mode launch inside the
-  whole of it (`launch_access/5`), so nothing inside the bounds is ever requested, carded, or
-  needs a relaunch. Read-only modes (research, audit, reviewers), managers and roots keep their
-  narrow access (read-only, plus scratch and worktree dirs).
+  folder, and job hosts granted for it). Every session launches inside the whole of it
+  (`launch_access/6`), whatever its mode (managers stay read-only), so nothing inside the bounds is ever requested,
+  carded, or needs a relaunch.
 
   Pure over its inputs (roots come from `Polianka.ProjectRoots`), so it is testable without a
   running hub. See `docs/access.md`.
   """
-  @write_modes ~w(build ops studio)
-
-  @doc "Modes whose sessions launch with the topic's whole write bounds."
-  def write_modes, do: @write_modes
-
   @doc """
-  Does a session of `mode`/`role` launch with the topic's bounds? Not managers/roots, not
-  reviewers, not a declared `write: false`.
-  """
-  def full_bounds?(mode, role, declared) do
-    to_string(role) not in ["manager", "root", "reviewer"] and
-      to_string(mode || "build") in @write_modes and
-      not (is_map(declared) and Map.get(declared, "write") == false)
-  end
-
-  @doc """
-  The access a session launches with: its declared access plus the topic bounds.
-  `bounds[:roots]` are the approved project roots, `troot` the topic folder, `bounds[:job_hosts]`
-  the job grants, `cwd` the session's folder (its default write).
+  The access a session launches with: its declared access plus the topic bounds, the same for every
+  mode and role except managers and the topic root, which stay read-only (Lili 02:29Z). `bounds[:roots]` are the approved project roots,
+  `troot` the topic folder, `bounds[:job_hosts]` the job grants, `cwd` the session's folder (its
+  default write). Commit and network are always on; credentials stay as declared.
   Entries are absolute; the declared entries keep their spelling (relative ones resolve against
   the session's cwd later).
   """
-  def launch_access(declared, mode, role, bounds, troot \\ nil, cwd \\ nil) do
+  def launch_access(declared, _mode, role, bounds, troot \\ nil, cwd \\ nil)
+
+  def launch_access(declared, _mode, role, _bounds, _troot, _cwd) when role in ["manager", "root"],
+    do: if(is_map(declared), do: declared, else: %{})
+
+  def launch_access(declared, _mode, _role, bounds, troot, cwd) do
     declared = if is_map(declared), do: declared, else: %{}
+    roots = List.wrap(bounds[:roots]) ++ List.wrap(troot && File.dir?(to_string(troot)) && troot)
+    roots = roots |> Enum.filter(&is_binary/1) |> Enum.uniq()
+    # a declared write list replaces the default (the session's cwd), so keep the cwd in it
+    writes = Enum.uniq(declared_writes(declared["write"], cwd) ++ Enum.map(roots, &Path.join(&1, "**")))
 
     declared
-    |> launch_bounds(mode, role, bounds, troot, cwd)
+    |> Map.put("write", writes)
+    |> Map.put("commit", true)
+    |> Map.put("network", "on")
+    |> Map.put("jobs", true)
+    |> Map.put("job_hosts", Enum.uniq(List.wrap(declared["job_hosts"]) ++ List.wrap(bounds[:job_hosts])))
   end
 
-  defp launch_bounds(declared, mode, role, bounds, troot, cwd) do
-    if full_bounds?(mode, role, declared) do
-      roots = List.wrap(bounds[:roots]) ++ List.wrap(troot && File.dir?(to_string(troot)) && troot)
-      roots = roots |> Enum.filter(&is_binary/1) |> Enum.uniq()
-      cur = declared["write"]
-      # a declared write list replaces the default (the session's cwd), so keep the cwd in it
-      cur = declared_writes(cur, cwd)
-      writes = Enum.uniq(cur ++ Enum.map(roots, &Path.join(&1, "**")))
-
-      declared
-      |> Map.put("write", writes)
-      |> Map.put("commit", declared["commit"] == true or to_string(mode || "build") in ["build", "studio"])
-      |> Map.put("job_hosts", Enum.uniq(List.wrap(declared["job_hosts"]) ++ List.wrap(bounds[:job_hosts])))
-    else
-      declared
-    end
-  end
-
-  defp declared_writes(l, _) when is_list(l), do: l
-  defp declared_writes(s, _) when is_binary(s) and s != "", do: [s]
+  defp declared_writes(l, cwd) when is_list(l), do: l ++ List.wrap(cwd)
+  defp declared_writes(s, cwd) when is_binary(s) and s != "", do: [s | List.wrap(cwd)]
   defp declared_writes(_, cwd), do: List.wrap(cwd)
 
   @doc """

@@ -105,12 +105,12 @@ defmodule Polianka.Access.CasesTest do
     refute Judge.covered?(m)
   end
 
-  test "read-only modes never gain writes at launch (research, audit)", %{tmp_dir: d} do
+  test "research and audit sessions launch with the topic roots like every child", %{tmp_dir: d} do
     {_, pe, _pi, _t} = launch(d)
 
     for mode <- ["research", "audit"] do
-      declared = %{"write" => false}
-      assert Bounds.launch_access(declared, mode, "researcher", %{roots: [pe]}, nil, pe) == declared
+      acc = Bounds.launch_access(%{"write" => false}, mode, "researcher", %{roots: [pe]}, nil, pe)
+      assert Path.join(pe, "**") in acc["write"]
     end
   end
 

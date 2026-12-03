@@ -111,16 +111,6 @@ defmodule Polianka.Sandbox.SecretsTest do
     end
   end
 
-  test "landlock denies epmd and the pinned dist range", %{b: b} do
-    s = Sandbox.build(inp(b, %{landlock: "/x/polianka-exec"}))
-    ports = for [f, p] <- Enum.chunk_every(s.argv, 2, 1), f == "--deny-tcp-connect", do: p
-    assert "4369" in ports
-    for p <- 4370..4379, do: assert(to_string(p) in ports)
-    vm = File.read!(Path.expand("../../rel/vm.args.eex", __DIR__))
-    assert vm =~ "inet_dist_listen_min 4370" and vm =~ "inet_dist_listen_max 4379"
-    assert Sandbox.build(inp(b, %{landlock: "/x/pe", deny_tcp: []})).argv |> Enum.member?("--deny-tcp-connect") == false
-  end
-
   test "env.sh chmods the cookie on every boot" do
     sh = File.read!(Path.expand("../../rel/env.sh.eex", __DIR__))
     [_, after_create] = String.split(sh, "fi\n", parts: 2)

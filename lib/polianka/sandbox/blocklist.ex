@@ -2,7 +2,7 @@ defmodule Polianka.Sandbox.Blocklist do
   @moduledoc """
   Live-state blocklist (access review option D): the one list of paths and
   ports no session may touch, enforced by the sandbox (bwrap masks and
-  read-only overlays, Landlock `--deny-tcp-connect`), the egress proxy and
+  read-only overlays), the egress proxy and
   the broker (`run_approved` refuses requests touching it). Spawn lint calls
   `check/1`.
 
@@ -19,8 +19,8 @@ defmodule Polianka.Sandbox.Blocklist do
       `~/.jcode/builds/shared-server` symlink.
 
   Ports: none by default. Sessions may read the live hub website (8442, the
-  tailnet URL, 8452) for UI checks (Lili, 05:29). The epmd/dist ports stay
-  denied by `Polianka.Sandbox.deny_tcp/1`, so the node itself is unreachable.
+  tailnet URL, 8452) for UI checks (Lili, 05:29). The node itself needs its
+  cookie, which stays masked.
   `ports: [...]` in the config turns a port block back on.
 
   Config `config :polianka, :blocklist, deny: [...], read_only: [...],

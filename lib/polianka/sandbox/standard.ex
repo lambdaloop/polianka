@@ -10,8 +10,7 @@ defmodule Polianka.Sandbox.Standard do
   `~/.cache` stay read-only. A session must not replace a binary or a hook that Lili runs outside the sandbox.
 
   `~` is the session's user home. Only absolute paths count, and a dir that does not exist is skipped (a
-  session never litters the home with cache dirs the user does not use, and `polianka-exec` refuses a
-  missing `--rw`).
+  session never litters the home with cache dirs the user does not use).
 
   Writable does not mean every file in it: `protected/1` lists the credential and hook-like files that sit
   inside a writable dir (`~/.cargo/credentials*`, `~/.cargo/config*`, Hugging Face tokens). They stay

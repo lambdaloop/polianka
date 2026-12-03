@@ -124,14 +124,6 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert Enum.any?(s.rw, &String.starts_with?(Path.join(l.data, "x"), &1))
   end
 
-  test "landlock denies the dist ports; the live hub website stays reachable", %{mk: mk} do
-    a = mk.(%{landlock: "/bin/polianka-exec"}).argv
-    ports = for [f, p] <- Enum.chunk_every(a, 2, 1), f == "--deny-tcp-connect", do: p
-    assert "4369" in ports
-    refute "8442" in ports
-    refute "8452" in ports
-  end
-
   test "write=[repo/**] with live state inside: everything writable", %{l: l, mk: mk} do
     live = Path.join(l.repo, "var/data")
     File.mkdir_p!(live)

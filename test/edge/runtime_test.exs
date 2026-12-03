@@ -3943,11 +3943,9 @@ defmodule Polianka.Edge.RuntimeTest do
     end
 
     Application.put_env(:polianka, :sandbox, true)
-    Application.put_env(:polianka, :polianka_exec, false)
 
     on_exit(fn ->
       Application.delete_env(:polianka, :sandbox)
-      Application.delete_env(:polianka, :polianka_exec)
     end)
 
     {_, rt} =

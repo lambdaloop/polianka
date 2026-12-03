@@ -63,11 +63,9 @@ defmodule Polianka.TopicAccessTest do
 
     build = Bounds.launch_access(%{"write" => ["src/**"]}, "build", "builder", with_g, nil, "/wt/a")
     refute "/w/**" in List.wrap(build["write"])
-    # no job or network reach from the grant; build mode's own commit default is not the grant's
-    refute build["jobs"] == true or build["network"] == "on"
 
-    # the manager, root and reviewers are untouched
-    for {mode, role} <- [{"manager", "manager"}, {"build", "reviewer"}] do
+    # the manager and root are untouched
+    for {mode, role} <- [{"manager", "manager"}, {"manager", "root"}] do
       declared = %{"write" => ["x/**"]}
       assert Bounds.launch_access(declared, mode, role, with_g) == declared
     end

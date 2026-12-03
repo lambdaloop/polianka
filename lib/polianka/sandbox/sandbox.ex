@@ -34,7 +34,6 @@ defmodule Polianka.Sandbox do
   # a private dir in the session's tmp: XDG_RUNTIME_DIR inside the sandbox (the host's /run/user stays unseen)
   @xdg_runtime "xdg-runtime"
   @unset_env ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)
-  @hub_ports [4369 | Enum.to_list(4370..4379)]
   @build_caches ~w(_build deps target var/build node_modules/.cache)
   @flags ~w(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --share-net)
 
@@ -376,8 +375,7 @@ defmodule Polianka.Sandbox do
     all = eff.writes ++ eff.always
     rw = for p <- eff.writable, do: {p, Enum.find_value(all, "access", &(&1.path == p && &1.why))}
     host_paths = for a <- eff.always, a.kind == :host, do: a.path
-    # every path the Landlock prefix gets as --rw/--nodelete, not only the maximal ones in `rw`:
-    # polianka-exec exits with ENOENT on a missing one (a nested dev/specs grant in a fresh worktree)
+    # every granted path, not only the maximal ones in `rw` (a nested dev/specs grant in a fresh worktree)
     mkdir = for p <- Enum.uniq(Enum.map(all, & &1.path)), fs.realpath.(p) == nil, p not in host_paths, do: p
     commit_dirs = for w <- eff.writes, w.kind == :commit, do: w.path
     commit_repos = if acc["commit"], do: Enum.uniq(for(w <- eff.writes, w.kind == :commit, do: w.repo)), else: []
@@ -525,7 +523,7 @@ defmodule Polianka.Sandbox do
   end
 
   defp render(inp, c, fs) do
-    %{eff: eff, binds: binds, over_tmp: over_tmp, tmp: tmp} = c
+    %{binds: binds, over_tmp: over_tmp, tmp: tmp} = c
 
     flags =
       net_flags(@flags, inp[:net_args]) ++
@@ -544,7 +542,7 @@ defmodule Polianka.Sandbox do
       argv ++
         Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
         Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
-        ["--" | landlock_argv(inp, eff, t) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
+        ["--" | prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
 
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
 
@@ -599,7 +597,7 @@ defmodule Polianka.Sandbox do
       mkdir: mkdir,
       skipped: skipped,
       masked: r.masked,
-      landlock: inp[:landlock] != nil,
+      landlock: false,
       effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
       inputs: %{repo: repo, dev: dev, cwd: cwd, access: acc}
     }
@@ -623,8 +621,7 @@ defmodule Polianka.Sandbox do
   `/dev/null`. Afterwards every
   earlier bind whose target lies inside a masked directory is replayed (the
   session's own home, run dir, private tmp and their read-only overlays), and
-  the `:mask_keep` paths (default `~/.jcode/builds`, plus the command and the
-  Landlock binary) plus repo and cwd are bound back read-only. Returns
+  the `:mask_keep` paths (default `~/.jcode/builds`, plus the command) plus repo and cwd are bound back read-only. Returns
   `{binds, masked_paths}`.
   """
   def secret_masks(inp, binds, fs \\ real_fs()) do
@@ -635,7 +632,7 @@ defmodule Polianka.Sandbox do
 
     kept =
       (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
-        [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
+        [List.first(inp[:argv] || []), inp[:repo], inp[:cwd]]
 
     # 0111: nothing listable or readable (EACCES, not an empty folder), but the
     # replayed/kept binds below stay reachable by their full path; 0000 when none
@@ -701,45 +698,6 @@ defmodule Polianka.Sandbox do
         else: []
 
     [rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ socks
-  end
-
-  @doc """
-  `polianka-exec` prefix (Landlock) when `:landlock` (the binary path) is set:
-  data_write paths get `--nodelete` (create and append, never delete or
-  overwrite), every other writable path `--rw`; without jobs access the
-  `:jobs_bin_dirs` get `--noexec`. Empty when Landlock is off.
-  """
-  def landlock_argv(inp, eff, tmp) do
-    case inp[:landlock] do
-      nil ->
-        []
-
-      bin ->
-        all = eff.writes ++ eff.always
-        data = for w <- all, w.kind == :data_write, do: w.path
-        # the private tmp is granted by its path inside the sandbox (`tmp`): when it is mounted
-        # at /tmp its host path may not exist in there (a host tmp under /tmp is hidden)
-        rw = Enum.uniq(for(w <- all, w.kind not in [:data_write, :tmp], do: w.path) ++ [tmp])
-        noexec = if eff.jobs, do: [], else: inp[:jobs_bin_dirs] || []
-
-        [bin] ++
-          Enum.flat_map(rw, &["--rw", &1]) ++
-          Enum.flat_map(Enum.uniq(data) -- rw, &["--nodelete", &1]) ++
-          Enum.flat_map(noexec, &["--noexec", &1]) ++
-          Enum.flat_map(deny_tcp(inp), &["--deny-tcp-connect", to_string(&1)]) ++ ["--"]
-    end
-  end
-
-  @doc """
-  TCP ports a sandbox may not connect to (R1): epmd (4369) and the hub's
-  pinned distribution range (rel/vm.args.eex, 4370-4379), plus any ports in
-  `Polianka.Sandbox.Blocklist.ports/0` (none by default: the live hub website
-  is readable). `:deny_tcp` or
-  `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
-  """
-  def deny_tcp(inp) do
-    inp[:deny_tcp] || Polianka.Config.get(:sandbox_deny_tcp) ||
-      Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
   end
 
   @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."

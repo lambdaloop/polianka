@@ -70,18 +70,6 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
     assert File.dir?(Path.join(run, "tmp"))
   end
 
-  test "landlock prefix and credential masks are recorded", %{dir: dir, run: run} do
-    File.mkdir_p!(Path.join(dir, "uhome/.ssh"))
-    s = sb(dir, %{landlock: "/x/polianka-exec"})
-    spec = Daemon.sandbox_spec(s, ["/bin/jc", "api-bridge"], run)
-    assert Path.join(dir, "uhome/.ssh") in spec.masked
-    assert spec.landlock
-    i = Enum.find_index(spec.argv, &(&1 == "/x/polianka-exec"))
-    assert Enum.at(spec.argv, i - 1) == "--"
-    rec = JSON.decode!(File.read!(Path.join(run, "sandbox.json")))
-    assert rec["masked"] == spec.masked and rec["landlock"] == true
-  end
-
   test "input: access maps to writes, network off leaves host net unless egress is on and available",
        %{dir: dir} do
     i = sb(dir)
