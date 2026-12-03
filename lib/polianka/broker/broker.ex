@@ -385,6 +385,8 @@ defmodule Polianka.Broker do
       approving: %{}
     }
 
+    # the group-home discovery runs here, at start, not inside the first request's check
+    Polianka.Broker.Floor.warm()
     {:ok, recover(st)}
   end
 
