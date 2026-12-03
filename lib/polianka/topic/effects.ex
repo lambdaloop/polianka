@@ -102,7 +102,7 @@ defmodule Polianka.Topic.Effects do
     with true <- Map.get(st, :native) != nil and Polianka.Config.get(:dev_autocommit),
          {reason, node} <- dev_trigger(fresh),
          f when is_binary(f) <- topic_folder(st),
-         true <- File.dir?(Path.join(f, "dev")) do
+         true <- Polianka.Fs.dir?(Path.join(f, "dev")) do
       Polianka.Root.DevRepo.touch(f, reason, node, {__MODULE__, :dev_committed, [self()]})
     end
 

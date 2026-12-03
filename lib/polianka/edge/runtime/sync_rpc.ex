@@ -154,6 +154,8 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
     if res["accepted"] == true and res["queued"] != true and is_function(ctx[:store], 2),
       do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level_of(res) || level}), origin)
 
+    if res["accepted"] == true and res["queued"] == true and is_function(ctx[:queued], 0), do: ctx[:queued].()
+
     res
   end
 

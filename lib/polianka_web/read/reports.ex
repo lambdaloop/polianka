@@ -96,6 +96,7 @@ defmodule PoliankaWeb.Read.Reports do
       asks:
         tb
         |> rows_of("asks")
+        |> Polianka.Projection.Inbox.for_lili()
         |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
         |> Enum.map(&Nodes.slim_ask/1),
       intents: mine(tb, "intents", "node", nid),

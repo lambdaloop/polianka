@@ -197,7 +197,7 @@ defmodule PoliankaWeb.Read.PagesB do
   def snapshot(tabs) do
     ss = Map.get(tabs, "sessions", [])
     rs = Map.get(tabs, "results", [])
-    open = Enum.count(Map.get(tabs, "asks", []), &(&1["status"] == "open"))
+    open = tabs |> Map.get("asks", []) |> Polianka.Projection.Inbox.for_lili() |> Enum.count(&(&1["status"] == "open"))
     rev = Enum.filter(rs, &(&1["key"] in [true, 1] and &1["status"] in ["accepted", "rejected"]))
     rej = if rev == [], do: nil, else: Float.round(Enum.count(rev, &(&1["status"] == "rejected")) / length(rev), 3)
     cost = ss |> Enum.map(&(&1["cost_usd"] || 0)) |> Enum.filter(&is_number/1) |> Enum.sum()

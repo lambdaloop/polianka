@@ -12,6 +12,7 @@ defmodule PoliankaWeb.Read.Timeline do
   `select/3` is pure; `load/4` reads through `PoliankaWeb.Components.Data`.
   """
   import PoliankaWeb.Components.Data, only: [g: 2]
+  alias Polianka.Projection.Inbox
   alias PoliankaWeb.Components.Data
 
   @decided_max 20
@@ -19,7 +20,8 @@ defmodule PoliankaWeb.Read.Timeline do
   @doc "Topic asks (any state, any order) → `%{open: [ask], decided: [ask]}` for page `nid`."
   @spec select([map], String.t(), boolean) :: %{open: [map], decided: [map]}
   def select(asks, nid, root?) do
-    asks = asks |> List.wrap() |> dedupe()
+    # an ask the manager answers is never a card or a decided line on a page Lili reads
+    asks = asks |> List.wrap() |> Inbox.for_lili() |> dedupe()
     # non-root lists come from open_asks(nid), already scoped to the page (rows may lack node)
     mine? = fn a -> g(a, :node) in [nil, ""] or to_string(g(a, :node)) == nid or to_string(g(a, :session)) == nid end
     scoped = if root?, do: asks, else: Enum.filter(asks, mine?)
@@ -268,7 +270,7 @@ defmodule PoliankaWeb.Read.Timeline do
       nid,
       root?,
       %{
-        asks: if(root?, do: tab.("asks"), else: []),
+        asks: if(root?, do: Inbox.for_lili(tab.("asks")), else: []),
         grants: tab.("grants"),
         sessions: sessions,
         reports: reports,

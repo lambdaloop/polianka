@@ -57,6 +57,12 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
+  @doc "Tell the session's edge a relaunched daemon (`:reconcile`) or a reported level (`:report`) was seen."
+  def effort_seen(sid, kind, level) when kind in [:reconcile, :report] do
+    if pid = rt(sid), do: GenServer.cast(pid, {:host_effort, sid, kind, level})
+    :ok
+  end
+
   @doc "Deliver a note to `sid`; `wake?` false only reaches a busy session (as a soft steer)."
   def note(sid, text, wake?) do
     if pid = rt(sid), do: GenServer.cast(pid, {:host_note, sid, text, wake?})

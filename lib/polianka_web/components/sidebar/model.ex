@@ -100,7 +100,7 @@ defmodule PoliankaWeb.Sidebar.Model do
         ],
         {:ok, l} when is_list(l) <- [Pages.read(:table, [tid, tb])],
         r <- l,
-        not (tb == "posts" and Data.g(r, :result_id) not in [nil, ""]),
+        counts?(tb, r),
         v = Data.g(r, key) || Data.g(r, :session),
         reduce: %{} do
       acc ->
@@ -119,6 +119,11 @@ defmodule PoliankaWeb.Sidebar.Model do
         Map.update(acc, to_string(v), stamp, &(stamp ++ &1))
     end
   end
+
+  # a result's own post and an ask the manager answers are no output of the session for Lili
+  defp counts?("posts", r), do: Data.g(r, :result_id) in [nil, ""]
+  defp counts?("asks", r), do: not Polianka.Projection.Inbox.manager_routed?(r)
+  defp counts?(_, _), do: true
 
   defp str(nil), do: ""
   defp str(v) when is_binary(v), do: v

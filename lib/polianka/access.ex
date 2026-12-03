@@ -260,7 +260,7 @@ defmodule Polianka.Access do
 
   @doc "The record in `<run>/sandbox.json`, or nil (legacy files without `access`: from rw/tmp)."
   def read(run) when is_binary(run) do
-    with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")), {:ok, %{} = m} <- JSON.decode(bin) do
+    with {:ok, bin} <- Polianka.Fs.read(Path.join(run, "sandbox.json")), {:ok, %{} = m} <- JSON.decode(bin) do
       case m["access"] do
         %{} = a -> if record?(a), do: a
         _ -> legacy(m, run)

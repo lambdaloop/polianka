@@ -215,7 +215,7 @@ defmodule PoliankaWeb.ControlsTest do
           {:ok, %{"model" => "openai/gpt-5", "level" => "low", "queued" => true, "applies" => "next_request"}}
         )
 
-      assert q.assigns.state == :queued and html(ModelPicker, q) =~ "gpt-5 · low"
+      assert q.assigns.state == :queued and html(ModelPicker, q) =~ "pending: applies after the running tool returns"
       {:ok, q} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "low"}}, q)
       assert q.assigns.state == :applied
       # the session row reporting the new model confirms it
@@ -593,6 +593,56 @@ defmodule PoliankaWeb.ControlsTest do
       s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
       s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
       assert s.assigns.state == :queued
+    end
+
+    test "a queued pick the row never runs clears its marker and says what jcode runs" do
+      # the bug: a thinking pick on a busy session logged the old model (haiku); jcode ran sonnet from its next request
+      s =
+        picked(%{@pick_node | model: "claude-haiku-4", thinking: "xhigh"}, %{
+          "model" => "claude-haiku-4",
+          "thinking" => "xhigh"
+        })
+
+      s = ModelPicker.switched(s, {:ok, %{"model" => "claude-haiku-4", "level" => "xhigh", "queued" => true}})
+      assert s.assigns.state == :queued
+      {:ok, s} = ModelPicker.update(%{node: %{@pick_node | model: "claude-sonnet-5-5", thinking: "xhigh"}}, s)
+      h = html(ModelPicker, s)
+      assert s.assigns.state == :failed
+      assert h =~ "claude-sonnet-5-5 · xhigh ▾"
+      assert h =~ "Now: <b>claude-sonnet-5-5"
+      assert h =~ "the session runs claude-sonnet-5-5 · xhigh, not claude-haiku-4 · xhigh"
+      refute h =~ "pending: applies after the running tool returns"
+    end
+
+    test "a queued pick shows in the chip at once while the Now line keeps what jcode runs" do
+      s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
+      assert html(ModelPicker, s) =~ "gpt-5 · high ▾"
+      s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
+      h = html(ModelPicker, s)
+      assert h =~ "gpt-5 · high ▾"
+      assert h =~ "pending: applies after the running tool returns"
+      assert h =~ "Now: <b>claude-opus-4"
+    end
+
+    test "a queued minimal pick clears when the row runs it as low" do
+      s = picked(@pick_node, %{"model" => "anthropic/claude-opus-4", "thinking" => "minimal"})
+
+      s =
+        ModelPicker.switched(s, {:ok, %{"model" => "anthropic/claude-opus-4", "level" => "minimal", "queued" => true}})
+
+      assert s.assigns.state == :queued
+      {:ok, s} = ModelPicker.update(%{node: %{@pick_node | thinking: "low"}}, s)
+      assert s.assigns.state == :applied
+    end
+
+    test "a queued pick shows as queued in the chip and the picker until jcode applies it" do
+      s = picked(@pick_node, %{"model" => "openai/gpt-5", "thinking" => "high"})
+      s = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "high", "queued" => true}})
+      h = html(ModelPicker, s)
+      assert length(Regex.scan(~r/pending: applies after the running tool returns/, h)) == 2
+      {:ok, s} = ModelPicker.update(%{node: %{@pick_node | model: "openai/gpt-5", thinking: "high"}}, s)
+      assert s.assigns.state == :applied
+      refute html(ModelPicker, s) =~ "pending: applies after the running tool returns"
     end
 
     test "a real level mismatch still fails and says what the session runs" do

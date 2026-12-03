@@ -139,7 +139,7 @@ defmodule Mix.Tasks.Polianka.Lint do
   @file_writes ~w(write write! rename rename! cp cp! cp_r cp_r! touch touch! ln_s ln write_stream)a
   @prim_writes ~w(write write! rename write_atomic write_sync)a
   @old_helpers ~w(write_file write_file! write_plain write_plain! append append! rename rename!)a
-  @raw_fns ~w(write write! write_atomic write_atomic! write_sync append append! rename rename! copy copy! touch! symlink
+  @raw_fns ~w(write write! write_atomic write_atomic! write_replace write_replace! write_sync append append! rename rename! copy copy! touch! symlink
               open_write open_write!)a
 
   # :file.write_file / :file.rename / :file.open for writing, :prim_file.*

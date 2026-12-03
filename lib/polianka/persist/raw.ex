@@ -49,6 +49,28 @@ defmodule Polianka.Persist.Raw do
   def write_atomic(class, path, data, verify \\ nil) when is_class(class),
     do: Fsync.write_atomic(path, IO.iodata_to_binary(data), verify)
 
+  @doc """
+  Replace `path` with `data` through a temp file and a rename, so readers never see half a file, but
+  with no fsync and no `file_server_2` call. For regenerable views (exports) only: a crash may lose
+  the new content, never leave a torn file. The directory must exist.
+  """
+  @spec write_replace(atom(), Path.t(), iodata()) :: :ok | {:error, term()}
+  def write_replace(class, path, data) when is_class(class) do
+    tmp = path <> ".tmp#{System.unique_integer([:positive])}"
+
+    with :ok <- Fs.write(tmp, data),
+         :ok <- Fs.rename(tmp, path) do
+      :ok
+    else
+      e ->
+        Fs.rm(tmp)
+        e
+    end
+  end
+
+  @doc "Like `write_replace/3`, raising on failure."
+  def write_replace!(class, path, data) when is_class(class), do: bang(write_replace(class, path, data), "write", path)
+
   @doc "Like `write_atomic/3`, raising on failure."
   def write_atomic!(class, path, data) when is_class(class), do: bang(write_atomic(class, path, data), "write", path)
 

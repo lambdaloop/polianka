@@ -23,7 +23,7 @@ defmodule Polianka.Access.Bounds do
 
   def launch_access(declared, _mode, _role, bounds, troot, cwd) do
     declared = if is_map(declared), do: declared, else: %{}
-    roots = List.wrap(bounds[:roots]) ++ List.wrap(troot && File.dir?(to_string(troot)) && troot)
+    roots = List.wrap(bounds[:roots]) ++ List.wrap(troot && Polianka.Fs.dir?(to_string(troot)) && troot)
     roots = roots |> Enum.filter(&is_binary/1) |> Enum.uniq()
     # a declared write list replaces the default (the session's cwd), so keep the cwd in it
     writes = Enum.uniq(declared_writes(declared["write"], cwd) ++ Enum.map(roots, &Path.join(&1, "**")))

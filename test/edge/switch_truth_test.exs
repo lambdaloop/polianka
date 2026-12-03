@@ -3,13 +3,22 @@ defmodule Polianka.Edge.SwitchTruthTest do
   # is busy) is not stored at all: the row keeps what jcode runs until its next request applies the pick.
   use ExUnit.Case, async: true
 
-  alias Polianka.Edge.Runtime.SyncRpc
+  alias Polianka.Edge.Runtime.{EffortResend, Mirror, SyncRpc}
   alias Polianka.Edge.SessionTable
   alias Polianka.Edge.TopicEdge.Calls
   alias Polianka.EdgeStore
   alias Polianka.Jcode.Effort
 
   @model "anthropic/claude-haiku-5-5"
+
+  # the session module of the edge: what the edge sends to jcode goes to the test that registered the session id
+  defmodule FakeSession do
+    @moduledoc false
+    def request(sid, body) do
+      send(:persistent_term.get({__MODULE__, sid}), {:requested, sid, body})
+      {:ok, %{}}
+    end
+  end
 
   defp recorder, do: fn fields, origin -> send(self(), {:store, fields, origin}) end
 
@@ -109,6 +118,64 @@ defmodule Polianka.Edge.SwitchTruthTest do
       assert payload["model"] == "anthropic/claude-sonnet-5-5"
       assert payload["effort"] == "high"
       assert payload["origin"] == "pick"
+    end
+
+    test "a relaunched daemon that reports another level gets the stored one again, once", %{st: st} do
+      :persistent_term.put({FakeSession, "s1"}, self())
+      st = %{st | o: Map.put(st.o, :session, FakeSession)}
+
+      st = EffortResend.seen(st, "s1", :reconcile, nil)
+      st = EffortResend.seen(st, "s1", :report, "medium")
+
+      assert_receive {:requested, "s1", body}, 2000
+      assert Polianka.Harness.H.setting(body) == "xhigh"
+      assert_receive {:event, "s1", "t1", %{"type" => "session.effort", "payload" => %{"origin" => "reconcile"}}}, 2000
+
+      # a level jcode clamps to something else is reported again: no second send
+      EffortResend.seen(st, "s1", :report, "high")
+      refute_receive {:requested, _, _}, 200
+      assert Mirror.row(st, "s1")["thinking"] == "xhigh"
+    end
+
+    test "reports that already match keep the session armed for the one that does not", %{st: st} do
+      :persistent_term.put({FakeSession, "s1"}, self())
+      st = %{st | o: Map.put(st.o, :session, FakeSession)}
+
+      st = EffortResend.seen(st, "s1", :reconcile, nil)
+      st = EffortResend.seen(st, "s1", :report, "xhigh")
+      refute_receive {:requested, _, _}, 200
+
+      EffortResend.seen(st, "s1", :report, "medium")
+      assert_receive {:requested, "s1", _}, 2000
+    end
+
+    test "a queued pick cancels the resend and the next report clears the mark", %{st: st} do
+      :persistent_term.put({FakeSession, "s1"}, self())
+      st = %{st | o: Map.put(st.o, :session, FakeSession)}
+
+      st = EffortResend.queued(st, "s1")
+      st = EffortResend.seen(st, "s1", :reconcile, nil)
+      st = EffortResend.seen(st, "s1", :report, "medium")
+      refute_receive {:requested, _, _}, 200
+      assert Mirror.row(st, "s1")["pick_queued"] == nil
+
+      # the mark is gone: a later reconcile resends again
+      st = EffortResend.seen(st, "s1", :reconcile, nil)
+      EffortResend.seen(st, "s1", :report, "medium")
+      assert_receive {:requested, "s1", _}, 2000
+    end
+
+    test "a blank stored level is never sent, and a report without a relaunch does nothing", %{st: st} do
+      :persistent_term.put({FakeSession, "s1"}, self())
+      st = %{st | o: Map.put(st.o, :session, FakeSession)}
+
+      EffortResend.seen(st, "s1", :report, "medium")
+      refute_receive {:requested, _, _}, 200
+
+      {:ok, _} = SessionTable.merge(st.stab_pid, "s1", %{"thinking" => ""})
+      st = EffortResend.seen(st, "s1", :reconcile, nil)
+      EffortResend.seen(st, "s1", :report, "medium")
+      refute_receive {:requested, _, _}, 200
     end
   end
 end

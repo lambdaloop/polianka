@@ -3,6 +3,7 @@ defmodule Polianka.Session.Server.Fanout do
 
   require Logger
   import Polianka.Session.Server.Base
+  alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Metrics
   alias Polianka.Session.Server
   alias Polianka.Session.Server.{ToolSetup, Turns}
@@ -47,7 +48,7 @@ defmodule Polianka.Session.Server.Fanout do
   def emit_ask_card(d, cid, ev) do
     if Polianka.Locality.local?(Polianka.Edge.Runtime) do
       card = ask_card(d, cid, ev)
-      Polianka.Edge.Runtime.HostDeps.emit("ask.created", d.id, card, card["takeaway"])
+      HostDeps.emit("ask.created", d.id, card, card["takeaway"])
     end
   rescue
     e -> Logger.warning("session #{d.id}: ask card not emitted: #{Exception.message(e)}")
@@ -57,6 +58,7 @@ defmodule Polianka.Session.Server.Fanout do
 
   def fanout(d, ev) do
     {d, ev} = Turns.turn_track(d, ev)
+    effort_report(d, ev)
     d = context_publish(d, ev)
     n = d.published
     d = publish(d, ev)
@@ -72,6 +74,16 @@ defmodule Polianka.Session.Server.Fanout do
 
     d
   end
+
+  # the level jcode reports with a model change or an applied request: the edge compares it with the stored one after
+  # a daemon relaunch (Edge.Runtime.EffortResend)
+  defp effort_report(d, %{"ev" => ev, "level" => level}) when ev in ["model_change", "applied"] and is_binary(level),
+    do: effort_seen(d, :report, level)
+
+  defp effort_report(_d, _ev), do: :ok
+
+  @doc false
+  def effort_seen(d, kind, level), do: HostDeps.effort_seen(d.id, kind, level)
 
   # the composer's context usage while a turn runs (turn.ended only sets it when the turn ends): a
   # token_usage that moves it publishes a throttled "context" link event -> session.status

@@ -26,8 +26,26 @@ defmodule Polianka.Projection.Inbox do
   def session_status(_st, nil), do: nil
   def session_status(st, sid), do: g(Db.get(st, "sessions", sid), "status")
 
-  # a card the topic's access routes to the manager (Lili allowed it; the manager answers it)
-  defp manager_routed?(ask), do: g(ask["access"], "route") == "manager" or ask["route"] == "manager"
+  @doc """
+  An ask the topic's access routes to the manager (Lili allowed it; the manager answers it). Such an ask is
+  never a card or prompt for Lili, pending or answered.
+  """
+  def manager_routed?(%{} = ask), do: g(ask["access"], "route") == "manager" or ask["route"] == "manager"
+  def manager_routed?(_), do: false
+
+  @doc "Rows without the manager-routed asks: what every Lili-facing ask list shows."
+  def for_lili(rows), do: Enum.reject(List.wrap(rows), &manager_routed?/1)
+
+  @doc "Inbox items without those of a manager-routed ask in `asks` (the asks of the same topic)."
+  def items_for_lili(items, asks) do
+    routed = for a <- asks, manager_routed?(a), into: MapSet.new(), do: a["id"]
+    Enum.reject(items, &routed_item?(&1, routed))
+  end
+
+  defp routed_item?(%{"source_type" => t, "source_id" => id}, routed) when t in ["ask", "dialog"],
+    do: MapSet.member?(routed, id)
+
+  defp routed_item?(_, _), do: false
 
   def floor_for_ask(st, ask) do
     cls = ask["irreversible_class"]

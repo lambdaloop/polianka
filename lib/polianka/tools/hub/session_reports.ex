@@ -237,7 +237,7 @@ defmodule Polianka.Tools.Hub.SessionReports do
   defp report_file(ctx, scratch) do
     folder = Db.get(ctx.proj, "topics", ctx.topic)["folder"]
 
-    with true <- is_binary(folder) and folder != "" and File.dir?(folder),
+    with true <- is_binary(folder) and folder != "" and Polianka.Fs.dir?(folder),
          true <- is_binary(scratch) and not String.starts_with?(scratch, "/"),
          {:ok, dir} <- Polianka.PathSafe.normalize(scratch, folder),
          {:ok, base} <- Polianka.PathSafe.normalize(folder),
@@ -255,11 +255,11 @@ defmodule Polianka.Tools.Hub.SessionReports do
 
   # the scratch folder is the session's own: a symlink in it (or on the way) must not lead the hub's read and
   # write of report.json outside the topic folder
-  defp symlink?(path), do: match?({:ok, _}, File.read_link(path))
+  defp symlink?(path), do: match?({:ok, _}, Polianka.Fs.read_link(path))
 
   # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
   defp read_hand_report(path) do
-    with {:ok, b} <- File.read(path),
+    with {:ok, b} <- Polianka.Fs.read(path),
          {:ok, %{} = rj} <- JSON.decode(b),
          false <- Map.has_key?(rj, "derived_from"),
          do: rj,
@@ -272,7 +272,7 @@ defmodule Polianka.Tools.Hub.SessionReports do
   defp fresh_hand(hand, _, nil), do: hand
 
   defp fresh_hand(hand, path, snap) do
-    with {:ok, %{mtime: mt}} <- File.stat(path, time: :posix),
+    with {:ok, mt} <- Polianka.Fs.mtime(path),
          {:ok, at, _} <- DateTime.from_iso8601(to_string(snap["at"])),
          true <- DateTime.to_unix(at) >= mt do
       nil
@@ -282,7 +282,7 @@ defmodule Polianka.Tools.Hub.SessionReports do
   end
 
   defp write_report(path, rj) do
-    File.mkdir_p(Path.dirname(path))
+    Polianka.Fs.mkdir_p(Path.dirname(path))
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
 
     with :ok <- Raw.write(:export, tmp, JSON.encode!(rj)),

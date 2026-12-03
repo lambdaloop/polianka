@@ -4,6 +4,7 @@ defmodule PoliankaWeb.TopicLive do
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
   import PoliankaWeb.Components.Data, only: [g: 2]
+  alias Polianka.Projection.Inbox
   alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, Threads, ThreadThemes}
@@ -88,13 +89,9 @@ defmodule PoliankaWeb.TopicLive do
         ledger_themes = Threads.themes(raw[:themes] || [])
         ThreadThemes.ensure(tid, sessions, mgr, ledger_themes, opts)
 
-        inbox =
-          case Pages.read(:table, [tid, "inbox_items"]) do
-            {:ok, r} when is_list(r) -> r
-            _ -> []
-          end
-
+        inbox = Inbox.items_for_lili(table_rows(tid, "inbox_items"), table_rows(tid, "asks"))
         raw = raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox) |> Map.put(:auto_themes, ThreadThemes.themes(tid))
+
         ov = Overview.build(raw)
         ov = if is_list(ov[:threads]), do: Map.update!(ov, :threads, &ThreadDesc.attach(&1, tid)), else: ov
         ThreadDesc.put_ov(tid, ov)
@@ -102,6 +99,13 @@ defmodule PoliankaWeb.TopicLive do
 
       _ ->
         nil
+    end
+  end
+
+  defp table_rows(tid, table) do
+    case Pages.read(:table, [tid, table]) do
+      {:ok, r} when is_list(r) -> r
+      _ -> []
     end
   end
 
