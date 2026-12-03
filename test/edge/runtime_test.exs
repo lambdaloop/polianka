@@ -1804,6 +1804,9 @@ defmodule Polianka.Edge.RuntimeTest do
 
       assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-opus-4-7"}}
 
+      # jcode reports the model and level it applied; the stored row follows that report (a pick writes nothing)
+      Polianka.Edge.Runtime.HostDeps.adopt("s1", %{"model" => "anthropic/claude-opus-4-7", "thinking" => "high"})
+
       # a login that landed after the session started: auth reload makes it available
       :persistent_term.put({CallSession, :routes}, [
         %{"provider" => "openai", "model" => "gpt-5.5", "available" => true}

@@ -59,6 +59,7 @@ defmodule Polianka.Session.Server.Fanout do
   def fanout(d, ev) do
     {d, ev} = Turns.turn_track(d, ev)
     effort_report(d, ev)
+    adopt_run(d, ev)
     d = context_publish(d, ev)
     n = d.published
     d = publish(d, ev)
@@ -74,6 +75,23 @@ defmodule Polianka.Session.Server.Fanout do
 
     d
   end
+
+  # jcode's own applied model and level (a change, a thinking-only change or an applied request; never the silent first
+  # report of a spawn) go into the edge's stored row, so a relaunch replays what jcode runs (model-effort-one-truth)
+  @doc false
+  def adopt_run(d, %{"ev" => ev} = e) when ev in ["model_change", "applied"] do
+    if e["silent"] == true do
+      :ok
+    else
+      attrs = Map.reject(%{"model" => e["model"], "thinking" => adopt_level(e["level"])}, fn {_, v} -> is_nil(v) end)
+      HostDeps.adopt(d.id, attrs)
+    end
+  end
+
+  def adopt_run(_d, _ev), do: :ok
+
+  defp adopt_level(l) when is_binary(l), do: Polianka.Jcode.Effort.from_wire(l)
+  defp adopt_level(_), do: nil
 
   # the level jcode reports with a model change or an applied request: the edge compares it with the stored one after
   # a daemon relaunch (Edge.Runtime.EffortResend)

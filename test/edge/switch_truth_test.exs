@@ -5,9 +5,10 @@ defmodule Polianka.Edge.SwitchTruthTest do
 
   alias Polianka.Edge.Runtime.{EffortResend, Mirror, SyncRpc}
   alias Polianka.Edge.SessionTable
-  alias Polianka.Edge.TopicEdge.Calls
+  alias Polianka.Edge.TopicEdge.{Calls, Casts}
   alias Polianka.EdgeStore
   alias Polianka.Jcode.Effort
+  alias Polianka.Session.Server.Fanout
 
   @model "anthropic/claude-haiku-5-5"
 
@@ -26,7 +27,7 @@ defmodule Polianka.Edge.SwitchTruthTest do
     SyncRpc.req_thinking(fn _ -> req_reply end, level, %{"model" => @model}, %{store: store}, "pick", @model)
   end
 
-  test "a minimal pick that jcode runs as low is stored as low, with the level jcode applied" do
+  test "a minimal pick that jcode runs as low reports low and writes nothing to the row" do
     # jcode (Anthropic) refuses minimal: the set falls back to low and answers ok
     anthropic = fn
       %{req: "set_reasoning_effort", effort: "minimal"} -> {:error, "unsupported effort minimal"}
@@ -37,14 +38,14 @@ defmodule Polianka.Edge.SwitchTruthTest do
 
     assert res["accepted"] == true
     assert res["level"] == "low"
-    assert_received {:store, %{"model" => @model, "thinking" => "low"}, "pick"}
+    refute_received {:store, _, _}
   end
 
-  test "an accepted pick is stored as the level it asked for" do
+  test "an accepted pick writes nothing to the stored row; jcode's report sets it" do
     res = thinking({:ok, %{}}, "high")
 
     assert res["level"] == "high"
-    assert_received {:store, %{"thinking" => "high"}, "pick"}
+    refute_received {:store, _, _}
   end
 
   test "a pick that waits for a busy session is answered queued and is not stored" do
@@ -82,7 +83,7 @@ defmodule Polianka.Edge.SwitchTruthTest do
     res = SyncRpc.after_model(%{"model" => @model}, %{}, req, ctx)
 
     assert res["level"] == elem(Effort.resolve("xhigh", @model), 0)
-    assert_received {:store, %{"model" => @model}, "model_switch"}
+    refute_received {:store, _, _}
   end
 
   describe "a pick through the topic edge" do
@@ -176,6 +177,37 @@ defmodule Polianka.Edge.SwitchTruthTest do
       st = EffortResend.seen(st, "s1", :reconcile, nil)
       EffortResend.seen(st, "s1", :report, "medium")
       refute_receive {:requested, _, _}, 200
+    end
+
+    test "a model or level jcode reports is adopted into the stored row, so a relaunch replays it", %{st: st} do
+      {:ok, _} = Registry.register(Polianka.Registry, {:edge_rt_sid, "s1"}, nil)
+
+      Fanout.adopt_run(%{id: "s1"}, %{"ev" => "model_change", "level" => "high"})
+      assert_received {:"$gen_cast", {:host_adopt, "s1", %{"thinking" => "high"}}}
+
+      Fanout.adopt_run(%{id: "s1"}, %{"ev" => "applied", "model" => "anthropic/claude-sonnet-5-5", "level" => "none"})
+
+      assert_received {:"$gen_cast",
+                       {:host_adopt, "s1", %{"model" => "anthropic/claude-sonnet-5-5", "thinking" => "off"}}}
+
+      {:noreply, st} =
+        Casts.cast({:host_adopt, "s1", %{"model" => "anthropic/claude-sonnet-5-5", "thinking" => "off"}}, st)
+
+      assert Mirror.row(st, "s1")["model"] == "anthropic/claude-sonnet-5-5"
+      assert Mirror.row(st, "s1")["thinking"] == "off"
+    end
+
+    test "jcode's silent first report of a spawn is not adopted" do
+      {:ok, _} = Registry.register(Polianka.Registry, {:edge_rt_sid, "s1"}, nil)
+
+      Fanout.adopt_run(%{id: "s1"}, %{
+        "ev" => "model_change",
+        "silent" => true,
+        "model" => "anthropic/claude-opus-5-5",
+        "level" => "medium"
+      })
+
+      refute_received {:"$gen_cast", {:host_adopt, _, _}}
     end
   end
 end

@@ -25,6 +25,11 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   # B-effort: a relaunched jcode daemon may report its default effort; the stored one is sent again, once
   defp do_cast({:host_effort, sid, kind, level}, st), do: {:noreply, EffortResend.seen(st, sid, kind, level)}
 
+  # jcode reported its own model or level (Fanout.adopt_run): the stored row takes it, so a restart replays what runs
+  defp do_cast({:host_adopt, sid, attrs}, st) do
+    if row(st, sid), do: {:noreply, update(st, sid, attrs)}, else: {:noreply, st}
+  end
+
   defp do_cast({:host_note, sid, text, wake?}, st) do
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do
       {:noreply, Sessions.hold_input(st, sid, text, true)}

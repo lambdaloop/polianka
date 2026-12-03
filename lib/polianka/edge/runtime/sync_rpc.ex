@@ -146,14 +146,11 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   end
 
   @doc false
-  def req_thinking(req, level, base, ctx, origin, model \\ nil) do
+  def req_thinking(req, level, base, ctx, _origin, _model \\ nil) do
     res = thinking_result(H.apply_thinking(req, level), base)
 
-    # the row keeps the level jcode runs (a minimal pick runs low on a provider without minimal), not the one asked for.
-    # A queued switch (session busy) is not stored: the row keeps what jcode runs until its next request applies it.
-    if res["accepted"] == true and res["queued"] != true and is_function(ctx[:store], 2),
-      do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level_of(res) || level}), origin)
-
+    # a pick writes nothing: the stored row follows what jcode reports it runs (Fanout.adopt_run), so a minimal
+    # pick that jcode runs as low is stored as low once jcode reports it
     if res["accepted"] == true and res["queued"] == true and is_function(ctx[:queued], 0), do: ctx[:queued].()
 
     res

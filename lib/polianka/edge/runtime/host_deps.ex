@@ -63,6 +63,14 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
+  @doc "Adopt the model or level jcode reports into the stored row of `sid` (a relaunch replays what jcode runs)."
+  def adopt(sid, attrs) when is_binary(sid) and map_size(attrs) > 0 do
+    if pid = rt(sid), do: GenServer.cast(pid, {:host_adopt, sid, attrs})
+    :ok
+  end
+
+  def adopt(_sid, _attrs), do: :ok
+
   @doc "Deliver a note to `sid`; `wake?` false only reaches a busy session (as a soft steer)."
   def note(sid, text, wake?) do
     if pid = rt(sid), do: GenServer.cast(pid, {:host_note, sid, text, wake?})
