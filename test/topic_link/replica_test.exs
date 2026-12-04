@@ -45,6 +45,27 @@ defmodule Polianka.TopicLink.ReplicaTest do
     assert_receive {:appended, "r_ann", [%{"seq" => 1, "id" => "er_ann1"}, %{"seq" => 2, "payload" => %{"i" => 2}}]}
   end
 
+  test "the hub makes the transcript of replicated session events, as the hub's writer did before the migration",
+       %{store: s} do
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    start_supervised!(Polianka.TopicLink.Transcribe)
+    sid = "s_tr1"
+
+    evs = [
+      %{ev(1, "r_tr") | "type" => "user", "payload" => %{"sid" => sid, "text" => "hello", "actor" => "human"}},
+      %{ev(2, "r_tr") | "type" => "thinking", "payload" => %{"sid" => sid, "text" => "hmm"}},
+      %{ev(3, "r_tr") | "type" => "text_done", "payload" => %{"sid" => sid, "text" => "**hi**"}}
+    ]
+
+    assert {:ok, 3, 3} = Replica.apply(s, "r_tr", evs)
+    kinds = fn -> Reader.entities(s, "transcript_entry", sid) |> Enum.map(&elem(&1, 1)["kind"]) |> Enum.sort() end
+    Polianka.TestWait.until(fn -> kinds.() == ["assistant_text", "thinking", "user"] end)
+
+    # idempotent: a backfill over the same events adds nothing
+    assert Polianka.TopicLink.Transcribe.backfill(s, "r_tr", 1) == 3
+    assert length(kinds.()) == 3
+  end
+
   test "a frame sent twice applies once and reports the same position", %{store: s} do
     assert {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
     assert {:ok, 2, 0} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))

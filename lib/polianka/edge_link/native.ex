@@ -245,6 +245,22 @@ defmodule Polianka.EdgeLink.Native do
     end)
   end
 
+  @doc """
+  The transcript step of `project/4` only: the hub's copy of a node-owned topic (`TopicLink.Transcribe`). The
+  node makes the protocol events and the compaction refresh itself, they reach the hub as events.
+  """
+  def project_transcript(store, store_name, topic, evs) do
+    evs
+    |> Enum.group_by(fn ev -> is_map(ev["payload"]) && ev["payload"]["sid"] end)
+    |> Enum.each(fn
+      {sid, list} when is_binary(sid) ->
+        isolated(topic, sid, :transcript, fn -> put_transcript(store, store_name, topic, sid, list) end)
+
+      _ ->
+        :ok
+    end)
+  end
+
   defp put_transcript(store, store_name, topic, sid, list) do
     case Enum.flat_map(list, &entries/1) do
       [] ->
