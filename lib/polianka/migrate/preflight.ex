@@ -25,6 +25,7 @@ defmodule Polianka.Migrate.Preflight do
   def run(opts \\ []) do
     live = Keyword.get(opts, :live, Live)
     topics = live.topics()
+    opts = Keyword.put(opts, :job_index, job_index(topics, opts))
 
     items =
       global(opts) ++
@@ -246,13 +247,45 @@ defmodule Polianka.Migrate.Preflight do
   end
 
   # Cluster jobs (bsub through the broker) that are still open. Closing sessions does not end them, so the
-  # window leaves them running; they are only listed here so nobody is surprised.
+  # window leaves them running; they are only listed here so nobody is surprised. The note must never break or
+  # slow the preflight: every topic is read in one bounded task, and anything that goes wrong (a record of an
+  # odd shape, a busy broker) becomes a "jobs: unknown" note.
+  @jobs_budget_ms 5_000
+
+  defp job_index(topics, opts) do
+    fun = opts[:jobs_fun] || (&open_jobs/1)
+    budget = opts[:jobs_budget_ms] || @jobs_budget_ms
+
+    task =
+      Task.async(fn ->
+        for t <- topics, into: %{} do
+          {t, safe(fun, t)}
+        end
+      end)
+
+    case Task.yield(task, budget) || Task.shutdown(task, :brutal_kill) do
+      {:ok, index} -> index
+      _ -> Map.new(topics, &{&1, :unknown})
+    end
+  end
+
+  defp safe(fun, topic) do
+    case fun.(topic) do
+      list when is_list(list) -> {:ok, list}
+      _ -> :unknown
+    end
+  catch
+    kind, reason ->
+      Logger.warning("migration preflight: job list of #{topic} unreadable: #{inspect({kind, reason})}")
+      :unknown
+  end
+
   defp job_notes(topic, opts) do
-    case (opts[:jobs_fun] || (&open_jobs/1)).(topic) do
-      [] ->
+    case Map.get(opts[:job_index] || %{}, topic, {:ok, []}) do
+      {:ok, []} ->
         []
 
-      jobs ->
+      {:ok, jobs} ->
         [
           item(
             topic,
@@ -262,18 +295,36 @@ defmodule Polianka.Migrate.Preflight do
             :note
           )
         ]
+
+      :unknown ->
+        [
+          item(
+            topic,
+            "open cluster jobs",
+            true,
+            "jobs: unknown (the broker could not be read), the window does not touch them",
+            :note
+          )
+        ]
     end
   end
 
   @doc false
-  def open_jobs(topic) do
-    for j <- Polianka.Broker.jobs({:topic, topic}),
-        not j["jobs_ended"],
-        [_ | _] = ids <- [j["job_ids"]],
-        do: "#{Enum.join(ids, ",")} (#{j["id"]})"
-  catch
-    :exit, _ -> []
+  def open_jobs(topic, server \\ Polianka.Broker) do
+    case Polianka.Broker.jobs(server, {:topic, topic}) do
+      list when is_list(list) ->
+        for %{} = j <- list,
+            j["jobs_ended"] in [nil, false],
+            [_ | _] = ids <- [j["job_ids"]],
+            do: "#{Enum.map_join(ids, ",", &show/1)} (#{show(j["id"])})"
+
+      _ ->
+        raise "broker answered something else than a job list"
+    end
   end
+
+  defp show(v) when is_binary(v) or is_integer(v), do: to_string(v)
+  defp show(v), do: inspect(v)
 
   defp nearest(path) do
     cond do

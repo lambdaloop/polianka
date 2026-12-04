@@ -132,6 +132,7 @@ defmodule Polianka.Migrate.FakeLive do
 
     [
       node_bin: nb,
+      jobs_fun: fn _ -> [] end,
       host: "testhost",
       find_fun: fn _ -> "/usr/bin/true" end,
       hub_fun: fn -> %{enabled: true, hub: true} end,

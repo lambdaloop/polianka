@@ -88,6 +88,69 @@ defmodule Polianka.Migrate.PreflightTest do
     assert FakeLive.calls() == []
   end
 
+  describe "job notes can neither crash nor stall the preflight" do
+    defmodule FakeBroker do
+      @moduledoc false
+      use GenServer
+      def start_link(reply), do: GenServer.start_link(__MODULE__, reply)
+      @impl true
+      def init(reply), do: {:ok, reply}
+      @impl true
+      def handle_call({:jobs, _, _}, _from, :hang), do: {:noreply, :hang}
+      def handle_call({:jobs, _, _}, _from, reply), do: {:reply, reply, reply}
+    end
+
+    # what the broker really holds: records without a jobs_ended key, ended ones, odd leftovers
+    @real [
+      %{"id" => "r1", "topic" => "a", "job_ids" => ["77", "78"]},
+      %{"id" => "r2", "topic" => "a", "job_ids" => ["5"], "jobs_ended" => true},
+      %{"id" => "r3", "topic" => "a", "job_ids" => ["6"], "jobs_ended" => false},
+      %{"id" => "r4", "topic" => "a", "job_ids" => [%{"x" => 1}, 9]},
+      %{"id" => "r5", "topic" => "a", "job_ids" => []},
+      %{"id" => "r6", "topic" => "a"},
+      :junk,
+      nil
+    ]
+
+    test "records without jobs_ended are open jobs, ended ones are not, odd shapes do not raise" do
+      {:ok, b} = FakeBroker.start_link(@real)
+
+      assert Preflight.open_jobs("a", b) == [
+               "77,78 (r1)",
+               "6 (r3)",
+               ~s[%{"x" => 1},9 (r4)]
+             ]
+    end
+
+    test "an answer that is not a list raises, and the preflight turns it into an unknown note", %{opts: opts} do
+      {:ok, b} = FakeBroker.start_link(:nonsense)
+      assert_raise RuntimeError, fn -> Preflight.open_jobs("a", b) end
+      res = Preflight.run(Keyword.put(opts, :jobs_fun, &Preflight.open_jobs(&1, b)))
+      assert res.ok?
+      assert Enum.any?(Preflight.notes(res), &(&1 =~ "a: open cluster jobs: jobs: unknown"))
+    end
+
+    test "a busy broker costs the budget once, not once per topic", %{opts: opts} do
+      {:ok, b} = FakeBroker.start_link(:hang)
+      opts = opts |> Keyword.put(:jobs_fun, &Preflight.open_jobs(&1, b)) |> Keyword.put(:jobs_budget_ms, 200)
+      {us, res} = :timer.tc(fn -> Preflight.run(opts) end)
+      assert res.ok?
+      assert us < 3_000_000
+      assert length(Preflight.notes(res)) == 2
+      assert Enum.all?(Preflight.notes(res), &(&1 =~ "jobs: unknown"))
+    end
+
+    test "a jobs function that raises, exits or throws is an unknown note, the rest of the preflight is intact", %{
+      opts: opts
+    } do
+      for bad <- [fn _ -> raise "boom" end, fn _ -> exit(:noproc) end, fn _ -> throw(:up) end, fn _ -> :ok end] do
+        res = Preflight.run(Keyword.put(opts, :jobs_fun, bad))
+        assert res.ok?
+        assert length(Preflight.notes(res)) == 2
+      end
+    end
+  end
+
   test "a busy child process is listed against its topic and nothing is stopped", %{opts: opts} do
     FakeLive.update(&put_in(&1, [:topics, "a", :runs], ["/run/a"]))
     opts = Keyword.put(opts, :procs_fun, fn "/run/a" -> [{"4242", "sleep 1000"}] end)
