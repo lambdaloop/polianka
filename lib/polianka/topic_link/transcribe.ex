@@ -3,7 +3,7 @@ defmodule Polianka.TopicLink.Transcribe do
   Hub-side transcript of node-owned topics. A topic node writes its sessions' `transcript_entry` entities into its
   own `topic.db`; the link replicates events only. Before the migration the hub's `Topic.Writer` projected them
   (`EdgeLink.Native.project`), so the hub's session pages (`/s/<sid>`, search) read them. This process does the
-  transcript step of that projection for events the replica applied (`Native.project_transcript/4`), one batch
+  transcript step of that projection for events the replica applied (`Native.put_transcript/5`), one batch
   after the other, so a session's entries keep their order. Protocol events are not made here: the node appends
   them as events and they replicate.
 
@@ -94,11 +94,20 @@ defmodule Polianka.TopicLink.Transcribe do
     {:reply, :ok, st}
   end
 
+  # the transcript step of `Native.project/4` per session; a failed session does not stop the others
   defp project(store, topic, evs) do
-    Native.project_transcript(EventStore, store, topic, evs)
+    for {sid, list} <- Enum.group_by(evs, &(is_map(&1["payload"]) && &1["payload"]["sid"])),
+        is_binary(sid),
+        do: put(store, topic, sid, list)
+
+    :ok
+  end
+
+  defp put(store, topic, sid, list) do
+    Native.put_transcript(EventStore, store, topic, sid, list)
   rescue
-    e -> Logger.error("transcript of #{topic} failed: " <> Exception.format(:error, e, __STACKTRACE__))
+    e -> Logger.error("transcript of #{sid} in #{topic} failed: " <> Exception.format(:error, e, __STACKTRACE__))
   catch
-    :exit, e -> Logger.error("transcript of #{topic} failed: #{inspect(e)}")
+    :exit, e -> Logger.error("transcript of #{sid} in #{topic} failed: #{inspect(e)}")
   end
 end

@@ -52,6 +52,11 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
   web command, already in `_cmd:t:<topic>`) is not stored twice: ids are unique per store, so the copy has a hole
   at that seq, as before the migration. `Replica.first_divergence` skips holes. `Catalog` keeps one owner row per topic (`live` by default,
   `topic_node` with `home` and `window_epoch` once migrated); `decide/3` is the rule for a hello (S3).
+* `Transcribe` makes the hub's `transcript_entry` entities (the session page, search, attention and reports read
+  them) from what `Replica` applied: the transcript step of `EdgeLink.Native.project`, which the hub's
+  `Topic.Writer` ran before the migration. The node's own entities stay in its `topic.db`; protocol events are
+  not made twice (the node appends them). `Transcribe.backfill(topic, from_seq)` re-projects the hub's copy
+  (idempotent) after a gap, e.g. for events replicated by a release without it.
 * `Inbox` queues commands for a topic node in the hub's store (the `_cmd` log shapes), sends the pending ones in
   `cmds` after `welcome`, records `cmd_result`, expires overdue ones, and pauses deadlines while a window is open.
 * `Banner.text(owner_row, link_view)` is the one-line banner: `offline since <time>` with no link, `replica N events
