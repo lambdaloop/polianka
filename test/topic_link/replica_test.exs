@@ -71,7 +71,11 @@ defmodule Polianka.TopicLink.ReplicaTest do
     # the hub appended its own event at seq 3 (plain EventStore.append), the node numbered another one 3
     defp stray_at_3(s) do
       {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
-      assert {:ok, [3]} = EventStore.append(s, "r1", [%{"id" => "hubev", "type" => "command.created", "node" => "hub", "payload" => %{}}])
+
+      assert {:ok, [3]} =
+               EventStore.append(s, "r1", [
+                 %{"id" => "hubev", "type" => "command.created", "node" => "hub", "payload" => %{}}
+               ])
     end
 
     test "a node event at a taken seq is a divergence, not a silent refusal", %{store: s} do
@@ -93,6 +97,16 @@ defmodule Polianka.TopicLink.ReplicaTest do
       assert {:ok, 4, 2} = Replica.apply(s, "r1", Enum.map(3..4, &ev/1))
       assert {:ok, evs} = Reader.read(s, "r1", 0, 10)
       assert Enum.map(evs, & &1["id"]) == ["er11", "er12", "er13", "er14"]
+    end
+
+    test "heal hands back every stray, also past the store's page of 1000", %{store: s} do
+      {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
+      evs = for i <- 1..1_200, do: %{"id" => "hub#{i}", "type" => "command.created", "node" => "hub", "payload" => %{}}
+      {:ok, _} = EventStore.append(s, "r1", evs)
+
+      assert {:ok, strays} = Replica.heal(s, "r1", 3)
+      assert Enum.map(strays, & &1["id"]) == Enum.map(1..1_200, &"hub#{&1}")
+      assert Replica.position(s, "r1") == 2
     end
   end
 end

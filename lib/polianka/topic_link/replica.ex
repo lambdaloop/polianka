@@ -113,11 +113,28 @@ defmodule Polianka.TopicLink.Replica do
   """
   @spec heal(term, String.t(), non_neg_integer) :: {:ok, [map]} | {:error, term}
   def heal(store, topic, from_seq) do
-    with {:ok, strays} <- EventStore.read(store, topic, from_seq - 1, @max_strays + 1),
+    with {:ok, strays} <- read_all(store, topic, from_seq - 1, []),
          true <- length(strays) <= @max_strays || {:error, :too_many_strays},
          {:ok, _n} <- EventStore.quarantine(store, topic, from_seq, stray_topic(topic)) do
       {:ok,
        Enum.map(strays, &Map.take(&1, ~w(id type payload node gen ts received_at class takeaway origin v ext_seq)))}
+    end
+  end
+
+  # `EventStore.read/4` caps a page (1_000): page on until the log ends or there are too many to move
+  defp read_all(store, topic, after_seq, acc) do
+    case EventStore.read(store, topic, after_seq, @max_strays + 1) do
+      {:ok, []} ->
+        {:ok, acc}
+
+      {:ok, rows} when length(acc) + length(rows) > @max_strays ->
+        {:ok, acc ++ rows}
+
+      {:ok, rows} ->
+        read_all(store, topic, List.last(rows)["seq"], acc ++ rows)
+
+      other ->
+        other
     end
   end
 
