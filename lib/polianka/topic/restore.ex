@@ -212,7 +212,7 @@ defmodule Polianka.Topic.Restore do
     f.()
   rescue
     e ->
-      Logger.error("topic store call raised: #{Exception.message(e)}")
+      Logger.error("topic store call raised: " <> Exception.format(:error, e, __STACKTRACE__))
       {:error, e}
   catch
     :exit, r ->
