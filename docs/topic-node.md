@@ -69,9 +69,18 @@ hub events from that seq go to the hidden topic `_stray:<topic>` and come back t
 plus one visible note (`kind: link_repaired`). Nothing is dropped and each id exists once. `/health`
 (`topic_link`, warnings) and the topic page (`#link-note`) show a parked or repaired link.
 
-Un-park steps for a link parked by a node older than this fix: (1) hot-reload the hub (`scripts/hot-reload.sh`),
-(2) start the node again on the new release (`pjcode` open, or restart the node), (3) on its first `events` frame
-the hub heals; check `/health` `topic_link` has no `refused` and the hub and node `last_seq` are equal.
+A hub copy that is *ahead* of the node's head at `hello` (hub-side events the node never numbered) is healed at
+once from `head_seq + 1`: those events move to `_stray:<topic>` and are re-appended by the node (append is idempotent
+on the event id, so nothing doubles). A copy that differs *below* the node's head (the node resumed at a position
+past the difference) is repaired by hand with `Hub.heal_from(topic, seq)` (rpc on the hub), seq = first differing
+row, found by comparing ids of hub and node.
+
+Un-park steps for a link parked by a node older than this fix: (1) deploy the hub (`scripts/restart.sh` when
+`hot-reload.sh --check` asks for it), (2) stop the node's open sqlite handles of `topic.db` (a stray reader makes
+the node retry "store locked") and start the node again on the new release (`pjcode` open, or
+`bin/polianka-node start <id>`), (3) the hub heals on `hello` (ahead) or on the first conflicting `events` frame,
+or by `Hub.heal_from/2`; check `/health` `topic_link` has no `refused`, `healed` shows the repair, and hub and node
+`last_seq` are equal with the same ids.
 
 ## Owner lookup and pjcode (architecture B5)
 

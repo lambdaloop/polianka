@@ -79,6 +79,14 @@ defmodule Polianka.TopicLink.Hub do
     :exit, reason -> {:error, {:topic_node_down, "the topic link is not available: #{inspect(reason)}"}}
   end
 
+  @doc """
+  Operator repair: the hub's copy of `topic` holds events at and above `from_seq` that are not the node's. They move to
+  `_stray:<topic>`, the node resumes from below them and gets them back as its own events, plus a visible note
+  (the same repair a conflicting `events` frame triggers). `{:error, :node_down}` when the node is not linked.
+  """
+  def heal_from(hub \\ __MODULE__, topic, from_seq) when is_integer(from_seq) and from_seq > 0,
+    do: GenServer.call(hub, {:heal_from, topic, from_seq}, @call_timeout)
+
   @doc "The inbox record of a command (`nil` when unknown)."
   def command_status(hub \\ __MODULE__, topic, idem_key),
     do: GenServer.call(hub, {:command_status, topic, idem_key}, @call_timeout)
@@ -177,6 +185,13 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
+  def handle_call({:heal_from, topic, seq}, _from, st) do
+    case st.conns[topic] do
+      %{pid: pid} -> {:reply, :ok, heal(st, topic, pid, seq)}
+      nil -> {:reply, {:error, :node_down}, st}
+    end
+  end
+
   def handle_call({:command_status, topic, key}, _from, st), do: {:reply, Inbox.status(st.store, topic, key), st}
 
   def handle_call(:links, _from, st), do: {:reply, link_view(st), st}
@@ -238,6 +253,19 @@ defmodule Polianka.TopicLink.Hub do
 
       _ ->
         {:noreply, st}
+    end
+  end
+
+  def handle_info({:strays, topic, pid, {seq, strays}}, st) do
+    if match?(%{pid: ^pid}, st.conns[topic]) do
+      Logger.error(
+        "topic link #{topic}: the hub was ahead of the node: #{length(strays)} hub events from seq #{seq} moved"
+      )
+
+      st = send_events(st, topic, pid, strays ++ [heal_note(topic, seq, length(strays))])
+      {:noreply, put_in(st.healed[topic], %{at: now(), from_seq: seq, moved: length(strays), position: seq - 1})}
+    else
+      {:noreply, st}
     end
   end
 
@@ -303,7 +331,7 @@ defmodule Polianka.TopicLink.Hub do
           st
       end
 
-    pos = position(st, topic)
+    {pos, ahead} = trim_ahead(st.store, topic, h, position(st, topic))
     ref = Process.monitor(pid)
 
     conn = %{
@@ -324,8 +352,29 @@ defmodule Polianka.TopicLink.Hub do
         refused: Map.delete(st.refused, topic)
     }
 
+    if ahead, do: send(self(), {:strays, topic, pid, ahead})
     {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
   end
+
+  # the hub holds events above the node's head (it wrote them itself): the node would never be sent below its acked
+  # seq, so they are moved out of the way now and handed back as the node's own events once the node is welcomed
+  defp trim_ahead(store, topic, %{"mode" => "normal", "head_seq" => head}, pos)
+       when is_integer(head) and is_integer(pos) and pos > head do
+    case Replica.heal(store, topic, head + 1) do
+      {:ok, strays} ->
+        with server when is_pid(server) <- Polianka.Topic.whereis(topic), do: Process.exit(server, :kill)
+        {Replica.position(store, topic), {head + 1, strays}}
+
+      {:error, reason} ->
+        Logger.error(
+          "topic link #{topic}: the hub is ahead of the node (#{pos} > #{head}) and could not repair: #{inspect(reason)}"
+        )
+
+        {pos, nil}
+    end
+  end
+
+  defp trim_ahead(_store, _topic, _h, pos), do: {pos, nil}
 
   defp welcome(st, topic, pos) do
     %{"acked_seq" => pos, "catalog_version" => 0, "owner" => Catalog.get(st.store, topic)["owner"]}

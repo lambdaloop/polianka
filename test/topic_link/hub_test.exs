@@ -61,7 +61,7 @@ defmodule Polianka.TopicLink.HubTest do
   test "welcome carries the replica position and owner", c do
     {:ok, 2, 2} = Replica.apply(c.store, @topic, [ev(1), ev(2)])
     :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
-    {w, []} = link!(c)
+    {w, []} = link!(c, %{"head_seq" => 2})
     assert %{"acked_seq" => 2, "owner" => "topic_node", "topic" => @topic} = w
     assert %{up: true, home: "m1"} = Hub.link(c.hub, @topic)
   end
@@ -236,6 +236,36 @@ defmodule Polianka.TopicLink.HubTest do
       Hub.events(c.hub, @topic, self(), 1, [ev(1)])
       assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 1}}, 1_000
       assert %{refused: nil} = Hub.link(c.hub, @topic)
+    end
+
+    test "a node that comes back below the hub's position gets the hub's tail handed back", c do
+      {:ok, 2, 2} = Replica.apply(c.store, @topic, [ev(1), ev(2)])
+      hub_event(c)
+      :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
+
+      {w, _} = link!(c, %{"head_seq" => 2, "acked_seq" => 2})
+      assert %{"acked_seq" => 2} = w
+      assert_receive {:topic_push, %{"t" => "append", "events" => [%{"id" => "hubev"}, note]}}, 1_000
+      assert %{"takeaway" => "link repaired" <> _} = note
+      assert Replica.position(c.store, @topic) == 2
+      assert {:ok, [%{"id" => "stray~hubev"}]} = EventStore.read(c.store, Replica.stray_topic(@topic), 0, 10)
+
+      # the node numbers them under its own seqs and streams them back
+      Hub.events(c.hub, @topic, self(), 3, [ev(3), ev(4)])
+      assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 4}}, 1_000
+    end
+
+    test "heal_from repairs a copy that differs below the node's head, and says so when the node is down", c do
+      assert {:error, :node_down} = Hub.heal_from(c.hub, @topic, 2)
+      {:ok, 3, 3} = Replica.apply(c.store, @topic, [ev(1), ev(2), ev(3)])
+      :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
+      link!(c, %{"head_seq" => 3, "acked_seq" => 3})
+      refute_receive {:topic_push, %{"t" => "append"}}, 100
+
+      assert :ok = Hub.heal_from(c.hub, @topic, 2)
+      assert_receive {:topic_push, %{"t" => "welcome", "resync" => true, "acked_seq" => 1}}, 1_000
+      assert_receive {:topic_push, %{"t" => "append", "events" => [%{"id" => "e2"}, %{"id" => "e3"}, _note]}}, 1_000
+      assert %{healed: %{from_seq: 2, moved: 2}} = Hub.link(c.hub, @topic)
     end
   end
 
