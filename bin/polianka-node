@@ -10,6 +10,8 @@
 #   open <id> <slug> [--pid P] [--cwd DIR]  ensure, then the manager's TUI argv in `polianka` reply format.
 #   create <slug> [--pid P] [--cwd DIR]  a new topic: mint its id, register it in index.json, then open it.
 #   heartbeat <id> <slug> [pid]  renew a holder (never starts a node).   leave <id> <slug>  close the topic now.
+#   topic-op <id> rename <id> <name> | undo rename <id> <hash> | preview rename-undo <id>  rename on the node, then
+#           set the registry slug to the new name.
 #   call <id> '<json>'  one raw request.
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
 # Environment: POLIANKA_TOPICS_DIR (default /nvme1/$USER/polianka-data/topics, never NFS), POLIANKA_RELEASE (the
@@ -227,6 +229,35 @@ case "$cmd" in
     else
       printf 'print\ntopic %s has no running node\n' "${slug:-$id}"
     fi
+    ;;
+  topic-op)
+    # topic-op <id> rename <id> <name> | undo rename <id> <hash> | preview rename-undo <id>: the rename ops of
+    # CLI.TopicOps run on the topic's node (its events live in its topic.db). A rename or undo that lands also sets the
+    # registry slug (index.json, under create.lock) to the topic's new name; a name another entry has is refused first.
+    wrong_machine || true
+    case "${1:-} ${2:-}" in
+      "rename $id" | "undo rename" | "preview rename-undo") ;;
+      *) die "usage: polianka-node topic-op <id> rename <id> <name> | undo rename <id> <hash> | preview rename-undo <id>" 2 ;;
+    esac
+    idx="$TOPICS/index.json"
+    [[ -s "$idx" ]] && jq -e --arg id "$id" 'has($id)' "$idx" >/dev/null || die "topic $id is not in $idx"
+    if [[ $1 == rename ]]; then
+      want="$(printf '%s' "$3" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9-' '-' | tr -s '-' | sed 's/^-*//; s/-*$//' | cut -c1-40)"
+      other="$(jq -r --arg id "$id" --arg s "$want" '[to_entries[] | select(.key != $id and .value.slug == $s) | .key] | .[0] // empty' "$idx")"
+      [[ -z $other ]] || { printf 'error 1\ntopic: the name %s is taken by %s\n' "$want" "$other"; exit 0; }
+    fi
+    start
+    reply="$(CALL_T=60 call "$(jq -cn '{verb:"topic_op",args:$ARGS.positional}' --args "$@")")" || reply=""
+    [[ -n "$reply" ]] || reply='{"ok":false,"error":"the topic node gave no answer"}'
+    printf '%s' "$reply" | jq -e '.ok' >/dev/null || { printf '%s' "$reply" | jq -r '"error 1", .error'; exit 0; }
+    name="$(printf '%s' "$reply" | jq -r '.print | fromjson | .name // empty')"
+    if [[ $1 != preview && -n $name ]]; then
+      exec 8>>"$TOPICS/create.lock"
+      flock -w 30 8 || die "create.lock busy"
+      jq --arg id "$id" --arg s "$name" '.[$id].slug = $s' "$idx" >"$idx.tmp.$$" && mv "$idx.tmp.$$" "$idx"
+      exec 8>&-
+    fi
+    printf '%s' "$reply" | jq -r '"print", .print'
     ;;
   call)
     [[ $# -ge 1 ]] || die "usage: polianka-node call <id> '<json>'" 2

@@ -78,4 +78,14 @@ defmodule Polianka.CLI.OpenMovedTest do
     assert {:error, "polianka: creating topic proj: create refused in test"} = Open.run("proj", "/work", %{}, opts)
     assert {"proj", _} = Api.get(:created)
   end
+
+  # the picker lists moved topics from the node registry by their registry slug: the paused live row of a moved topic
+  # would add a second row of the same display name
+  test "the live list leaves out moved topics", %{opts: opts} do
+    moved = %{"id" => "s_1", "role" => "manager", "status" => "paused", "cwd" => "/work", "topic" => "t_moved"}
+    here = %{"id" => "s_2", "role" => "manager", "status" => "running", "cwd" => "/work", "topic" => "t_here"}
+    Api.put(:sessions, [moved, here])
+    Api.put({:moved_topic, "t_moved"}, {:ok, @row})
+    assert [%{topic: "t_here"}] = Open.list("/work", opts)
+  end
 end

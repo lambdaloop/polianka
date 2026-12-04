@@ -102,6 +102,29 @@ defmodule Polianka.TopicNode.CliSocketTest do
     assert reply["topic"] == "t1"
   end
 
+  defmodule Actions do
+    def rename_topic(tid, name), do: {:ok, %{"topic" => tid, "name" => name}}
+  end
+
+  test "topic_op runs the rename ops of the node's own topic only", %{sock: sock} do
+    old = Application.get_env(:polianka, :test_web_actions)
+    Application.put_env(:polianka, :test_web_actions, Actions)
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:polianka, :test_web_actions, old),
+        else: Application.delete_env(:polianka, :test_web_actions)
+    end)
+
+    assert %{"ok" => true, "print" => p} = call(sock, %{"verb" => "topic_op", "args" => ["rename", "t1", "pi"]})
+    assert %{"name" => "pi", "topic" => "t1"} = JSON.decode!(p)
+
+    assert %{"ok" => false, "error" => "topic_op: only rename ops of topic t1"} =
+             call(sock, %{"verb" => "topic_op", "args" => ["rename", "t2", "pi"]})
+
+    assert %{"ok" => false} = call(sock, %{"verb" => "topic_op", "args" => ["archive", "t1"]})
+  end
+
   test "unknown verbs and bad json get an error line", %{sock: sock} do
     assert %{"ok" => false, "error" => "unknown verb" <> _} = call(sock, %{"verb" => "nope"})
     assert %{"ok" => false, "error" => "bad request"} = call(sock, %{"x" => 1})

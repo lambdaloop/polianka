@@ -128,7 +128,13 @@ defmodule Polianka.CLI.TopicDiscoveryParityTest do
     bin = Path.expand("bin/pjcode")
 
     {out, 0} =
-      System.cmd("bash", [bin, "topics", "--json", "--cwd", tmp], env: [{"PJCODE_POLIANKA", fake}, {"FAKE_LIST", tsv}])
+      System.cmd("bash", [bin, "topics", "--json", "--cwd", tmp],
+        env: [
+          {"PJCODE_POLIANKA", fake},
+          {"FAKE_LIST", tsv},
+          {"POLIANKA_TOPICS_DIR", Path.join(tmp, "no-topics")}
+        ]
+      )
 
     rows = JSON.decode!(out)
 

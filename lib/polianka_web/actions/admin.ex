@@ -324,7 +324,7 @@ defmodule PoliankaWeb.Actions.Admin do
     with {:ok, ts} <- Read.table(tid, "topics", opts),
          %{} = row <- Enum.find(ts, &(&1["id"] == tid)) || {:error, :not_found},
          {:ok, events} <-
-           Reader.of_type(Topic.store_name(), tid, "topic.renamed", @undo_window, Read.timeout(opts)) do
+           Reader.of_type(Topic.Store.name(tid), tid, "topic.renamed", @undo_window, Read.timeout(opts)) do
       case Ops.rename_undo_plan(tid, row["name"], events) do
         {:ok, plan} -> {:ok, %{"plan" => plan, "hash" => Ops.plan_hash(plan)}}
         {:error, _} = err -> err

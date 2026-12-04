@@ -109,15 +109,22 @@ mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 
 TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
 node_route() {
   [[ ${1:-} == topic && -s "$TOPICS/index.json" && "$(tr -d ' \t\r\n' <"$TOPICS/index.json")" != '{}' ]] || return 1
-  local verb="${2:-}" slug="${3:-}" id out rc=0
-  case "$verb" in open | attach | close) ;; *) return 1 ;; esac
+  local verb="${2:-}" slug="${3:-}" id="" own="" out rc=0 hit tcwd=""
+  case "$verb" in
+    open | attach | close) ;;
+    rename | undo | preview) topic_op_route "${@:2}"; return 1 ;;
+    *) return 1 ;;
+  esac
   [[ $slug != -* ]] || slug=""
-  id="$(jq -r --arg s "$slug" --arg c "$PWD" '[to_entries[] | select(($s == "" or .value.slug == $s) and .value.cwd == $c)] | if length == 1 then .[0].key else empty end' "$TOPICS/index.json" 2>/dev/null)" || return 1
-  if [[ -z $id ]]; then
+  # the registry entry for this name here (bin/polianka-index route: the deepest folder holding $PWD, a unique name
+  # anywhere, or slug@id from the picker)
+  hit="$(python3 "$ROOT/bin/polianka-index" route "$TOPICS/index.json" "$slug" "$PWD" 2>/dev/null)" || return 1
+  if [[ -n $hit ]]; then
+    IFS=$'\t' read -r id tcwd slug <<<"$hit"
+  else
     # the registry has no entry for this name and folder (the picker shows the topic's display name, the registry
     # its slug): ask the live node. "topic_node <id> <home>" routes to that node; a name no node holds is new on a
     # node only when the live node says it holds none either (any other answer, or none, leaves it to the live path)
-    local own
     own="$(ask topic owner ${slug:+"$slug"} 2>/dev/null)" || own=""
     if [[ $own == $'print\ntopic_node\t'* ]]; then
       id="${own#$'print\ntopic_node\t'}"
@@ -133,10 +140,30 @@ node_route() {
     exit 0
   fi
   case "$verb" in
-    open) out="$("$ROOT/bin/polianka-node" open "$id" "$slug" --pid "$$" --cwd "$PWD" 2>&1)" || rc=$? ;;
+    open) out="$("$ROOT/bin/polianka-node" open "$id" "$slug" --pid "$$" --cwd "${tcwd:-$PWD}" 2>&1)" || rc=$? ;;
     attach) out="$("$ROOT/bin/polianka-node" heartbeat "$id" "$slug" "${4:-}" 2>&1)" || rc=$? ;;
     close) out="$("$ROOT/bin/polianka-node" leave "$id" "$slug" 2>&1)" || rc=$? ;;
   esac
+  if ((rc != 0)); then rm -f "$(opening_marker)"; printf '%s\n' "$out" >&2; exit "$rc"; fi
+  act "$out"
+  exit 0
+}
+
+# `topic rename <t> <name>`, `topic undo rename <t> <hash>`, `topic preview rename-undo <t>` of a registered topic
+# (<t> its id or registry slug) run on its node, which also sets the registry slug (polianka-node topic-op); any other
+# topic goes to the live node
+topic_op_route() {
+  local t id out rc=0
+  case "$1 ${2:-}" in
+    "rename "*) t="${2:-}" ;;
+    "undo rename" | "preview rename-undo") t="${3:-}" ;;
+    *) return 0 ;;
+  esac
+  id="$(jq -r --arg t "$t" 'if has($t) then $t else ([to_entries[] | select(.value.slug == $t) | .key] | if length == 1 then .[0] else empty end) end' "$TOPICS/index.json" 2>/dev/null)" || return 0
+  [[ -n $id ]] || return 0
+  local args=("$@")
+  case "$1" in rename) args[1]="$id" ;; *) args[2]="$id" ;; esac
+  out="$("$ROOT/bin/polianka-node" topic-op "$id" "${args[@]}" 2>&1)" || rc=$?
   if ((rc != 0)); then rm -f "$(opening_marker)"; printf '%s\n' "$out" >&2; exit "$rc"; fi
   act "$out"
   exit 0

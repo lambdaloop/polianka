@@ -313,7 +313,8 @@ defmodule Polianka.CLI.Open do
 
   @doc """
   The topics of a folder for pjcode's picker (like jcode's bare `/topic`): Elixir managers whose
-  `cwd` is the folder. Newest first: `[%{slug, topic, status, updated, host}]`.
+  `cwd` is the folder, except topics moved to a topic node (pjcode reads those from the node registry).
+  Newest first: `[%{slug, topic, status, updated, host}]`.
   """
   def list(cwd, opts \\ []) do
     api = opts[:api] || __MODULE__
@@ -323,6 +324,8 @@ defmodule Polianka.CLI.Open do
           s["role"] in ["manager", "root"],
           same_dir?(s["cwd"], cwd),
           s["status"] not in ["complete", "killed", "dead", "released"],
+          # a moved topic's paused manager row stays here: pjcode lists that topic from the node registry (index.json)
+          not match?({:moved, _}, moved_mgr(api, s)),
           do: s
 
     elixir =

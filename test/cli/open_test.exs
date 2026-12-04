@@ -190,7 +190,7 @@ defmodule Polianka.CLI.OpenTest do
     {out, code} =
       System.cmd("bash", ["test/cli/pjcode_picker_test.sh"],
         stderr_to_stdout: true,
-        env: [{"TMPDIR", System.tmp_dir!()}]
+        env: [{"TMPDIR", System.tmp_dir!()}, {"POLIANKA_TOPICS_DIR", Path.join(System.tmp_dir!(), "no-topics")}]
       )
 
     assert code == 0, out

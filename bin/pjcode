@@ -15,6 +15,18 @@ if [[ -n "${JCODE_BIN:-}" ]]; then export POLIANKA_JCODE_BIN="$JCODE_BIN"; fi
 # the pjcode version (B6 preflight checks it: version 2 and later start or attach to a topic node, see Owner.moved_text)
 if [[ "${1:-}" == --version ]]; then echo "pjcode 2"; exit 0; fi
 
+# the picker's rows: every topic of the node registry (bin/polianka-index rows: this folder's topic first), then the
+# live node's topics of this folder whose name the registry does not have (moved topics are not in its list)
+TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+listing() {
+  local live reg=""
+  live="$("$POLIANKA" topic list)" || return 1
+  if [[ -s "$TOPICS/index.json" ]] && command -v python3 >/dev/null 2>&1; then
+    reg="$(python3 "$here/polianka-index" rows "$TOPICS/index.json" "$PWD")" || return 1
+  fi
+  printf '%s\n%s\n' "$reg" "$live" | awk -F'\t' 'NF && !seen[$1]++'
+}
+
 if [[ "${1:-}" == topics ]]; then
   shift
   json=0 tcwd="$PWD"
@@ -27,7 +39,7 @@ if [[ "${1:-}" == topics ]]; then
     shift
   done
   ((json)) || usage
-  listing="$(cd "$tcwd" && "$POLIANKA" topic list)" || exit 1
+  listing="$(cd "$tcwd" && listing)" || exit 1
   printf '%s\n' "$listing" | TCWD="$(cd "$tcwd" && pwd)" python3 -c '
 import json, os, sys
 rows = []
@@ -72,7 +84,7 @@ pick() {
   [[ -r $tin && -w $tout ]] || { echo "$me: no topic named and no terminal to pick one; run: $me <topic-slug>" >&2; exit 2; }
   # a failed list must stop here: showing "(none yet)" would invite creating a second copy of a topic that exists
   local listing
-  listing="$("$POLIANKA" topic list)" || exit 1
+  listing="$(listing)" || exit 1
   mapfile -t rows < <(printf '%s\n' "$listing" | grep -v "^$" || true)
   def="$(slugify "$(basename "$PWD")")"
   # With a real terminal: arrow keys + fuzzy filter (bin/pjcode-pick). Otherwise (no python3, input that is

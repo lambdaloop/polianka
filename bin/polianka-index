@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""polianka-index route|rows: read the topic-node registry (index.json, written by the migration and by
+`polianka-node create|topic-op`), never write it. One rule for bin/polianka (which node opens a name here) and
+bin/pjcode (what its picker lists).
+
+  route <index.json> <slug|""> <pwd>   prints "<id>\t<cwd>\t<slug>" of the topic to open, nothing when the registry has none:
+      a name: the entry of that slug whose folder is pwd or holds pwd (the deepest such folder), else the only entry
+      of that slug anywhere (the picker lists every registered topic).
+      no name: the entry of the deepest folder that is pwd or holds pwd, where a folder that holds other topics'
+      folders counts only when pwd is that folder itself (a folder under ~/pi never opens the pi topic); several
+      entries of that folder: nothing (name one).
+  rows <index.json> <pwd>   picker rows "slug\tnode\tstatus\tupdated" of every registered topic: the one `route`
+      opens with no name first, then those of folders at or under pwd, then the rest, newest first. A slug two
+      entries share is shown as slug@<id> (so no two rows have the same name; route resolves it by id).
+"""
+import datetime
+import json
+import os
+import sys
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    if not isinstance(data, dict):
+        raise SystemExit(f"polianka-index: {path} is not a JSON object")
+    return [(k, v) for k, v in data.items() if isinstance(v, dict)]
+
+
+def holds(folder, pwd):
+    return isinstance(folder, str) and isinstance(pwd, str) and (pwd == folder or pwd.startswith(folder.rstrip("/") + "/"))
+
+
+def container(folder, entries):
+    return any(holds(folder, v.get("cwd")) and v.get("cwd") != folder for _, v in entries)
+
+
+def deepest(cands):
+    if not cands:
+        return []
+    n = max(len(v["cwd"]) for _, v in cands)
+    return [(k, v) for k, v in cands if len(v["cwd"]) == n]
+
+
+def route(entries, slug, pwd):
+    if slug:
+        if "@" in slug:
+            s, _, tid = slug.partition("@")
+            hit = [(k, v) for k, v in entries if k == tid and v.get("slug") == s]
+            return hit[0] if hit else None
+        named = [(k, v) for k, v in entries if v.get("slug") == slug]
+        up = deepest([(k, v) for k, v in named if holds(v.get("cwd"), pwd)])
+        if len(up) == 1:
+            return up[0]
+        return named[0] if len(named) == 1 else None
+    up = [
+        (k, v)
+        for k, v in entries
+        if holds(v.get("cwd"), pwd) and (v["cwd"] == pwd or not container(v["cwd"], entries))
+    ]
+    up = deepest(up)
+    return up[0] if len(up) == 1 else None
+
+
+def updated(topics, tid):
+    best = 0
+    for f in ("topic.db", "topic.db-wal"):
+        try:
+            best = max(best, os.stat(os.path.join(topics, tid, f)).st_mtime)
+        except OSError:
+            pass
+    return datetime.datetime.fromtimestamp(best).isoformat(timespec="seconds") if best else ""
+
+
+def rows(entries, pwd, topics):
+    counts = {}
+    for _, v in entries:
+        counts[v.get("slug")] = counts.get(v.get("slug"), 0) + 1
+    first = route(entries, "", pwd)
+    out = []
+    for k, v in entries:
+        s = v.get("slug") or k
+        name = s if counts.get(v.get("slug"), 0) <= 1 else f"{s}@{k}"
+        status = "running" if os.path.exists(os.path.join(topics, k, "cli.sock")) else "closed"
+        rank = 0 if first and k == first[0] else (1 if holds(pwd, v.get("cwd")) else 2)
+        out.append((rank, updated(topics, k), name, status))
+    out.sort(key=lambda r: r[1], reverse=True)
+    out.sort(key=lambda r: r[0])
+    return "\n".join(f"{name}\tnode\t{status}\t{up}" for _, up, name, status in out)
+
+
+def main(argv):
+    if len(argv) == 4 and argv[0] == "route":
+        hit = route(load(argv[1]), argv[2], os.path.normpath(argv[3]))
+        if hit:
+            print(f"{hit[0]}\t{hit[1].get('cwd') or ''}\t{hit[1].get('slug') or ''}")
+        return 0
+    if len(argv) == 3 and argv[0] == "rows":
+        text = rows(load(argv[1]), os.path.normpath(argv[2]), os.path.dirname(os.path.abspath(argv[1])))
+        if text:
+            print(text)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

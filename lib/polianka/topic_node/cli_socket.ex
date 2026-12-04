@@ -155,6 +155,8 @@ defmodule Polianka.TopicNode.CliSocket do
     Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
   end
 
+  defp verb(%{"verb" => "topic_op", "args" => args}, _srv, ctx, _snap) when is_list(args), do: topic_op(args, ctx)
+
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
 
@@ -165,6 +167,27 @@ defmodule Polianka.TopicNode.CliSocket do
     case Polianka.CLI.Open.run(req["slug"], cwd, req["env"] || %{}, api: api) do
       {:exec, argv} -> %{"ok" => true, "exec" => argv}
       {:error, msg} -> %{"ok" => false, "error" => msg}
+    end
+  end
+
+  # `polianka topic rename|undo rename|preview rename-undo` of this node's own topic (bin/polianka-node rename),
+  # run here because the topic's events live in this node's topic.db
+  defp topic_op(args, ctx) do
+    ok? =
+      case args do
+        ["rename", tid, _name] -> tid == ctx.id
+        ["undo", "rename", tid, _hash] -> tid == ctx.id
+        ["preview", "rename-undo", tid] -> tid == ctx.id
+        _ -> false
+      end
+
+    if ok? do
+      case Polianka.CLI.TopicOps.run(args) do
+        {:print, text} -> %{"ok" => true, "print" => text}
+        {:error, msg} -> %{"ok" => false, "error" => msg}
+      end
+    else
+      %{"ok" => false, "error" => "topic_op: only rename ops of topic #{ctx.id}"}
     end
   end
 

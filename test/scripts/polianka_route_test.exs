@@ -14,6 +14,7 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     File.mkdir_p!(work)
     File.cp!(@script, Path.join(base, "bin/polianka"))
     File.chmod!(Path.join(base, "bin/polianka"), 0o755)
+    File.cp!(Path.expand("bin/polianka-index"), Path.join(base, "bin/polianka-index"))
     log = Path.join(base, "calls.log")
     File.write!(log, "")
 
@@ -87,9 +88,78 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
   test "a registry without this slug or this folder leaves the topic to the live node", c do
     register(c, "other")
     assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
-    register(c, "proj", "/elsewhere")
-    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
     assert Enum.all?(calls(c), &String.starts_with?(&1, "LIVE"))
+  end
+
+  defp register_all(c, entries),
+    do: File.write!(Path.join(c.topics, "index.json"), JSON.encode!(Map.new(entries)))
+
+  test "a registered name opens from any folder, on its own folder (the picker lists every registered topic)", c do
+    register(c, "proj", "/elsewhere")
+    assert {"from node\n", 0} = run(c, ["topic", "open", "proj"])
+    assert [line] = calls(c)
+    assert line =~ ~r{^NODE open t1 proj --pid \d+ --cwd /elsewhere$}
+  end
+
+  test "the deepest registered folder holding this one wins, a folder holding other topics only matches itself", c do
+    sub = Path.join(c.work, "jcode")
+    File.mkdir_p!(Path.join(sub, "src"))
+    File.mkdir_p!(Path.join(c.work, "other"))
+
+    register_all(c, [
+      {"tp", %{"slug" => "pi", "home" => "ws1", "cwd" => c.work}},
+      {"tj", %{"slug" => "polianka", "home" => "ws1", "cwd" => sub}}
+    ])
+
+    assert {"from node\n", 0} = System.cmd(c.bin, ["topic", "open"], env: c.env, cd: Path.join(sub, "src"))
+    assert List.last(calls(c)) =~ ~r{^NODE open tj polianka --pid \d+ --cwd #{sub}$}
+    assert {"from node\n", 0} = System.cmd(c.bin, ["topic", "open"], env: c.env, cd: c.work)
+    assert List.last(calls(c)) =~ ~r{^NODE open tp pi }
+    # a folder under the pi topic's folder with no topic of its own never opens the pi topic
+    assert {"from live\n", 0} = System.cmd(c.bin, ["topic", "open"], env: c.env, cd: Path.join(c.work, "other"))
+    assert List.last(calls(c)) =~ "LIVE rpc"
+  end
+
+  test "a slug two entries share opens by the picker's slug@id", c do
+    register_all(c, [
+      {"ta", %{"slug" => "x", "home" => "ws1", "cwd" => "/a"}},
+      {"tb", %{"slug" => "x", "home" => "ws1", "cwd" => "/b"}}
+    ])
+
+    assert {"from node\n", 0} = run(c, ["topic", "open", "x@tb"])
+    assert [line] = calls(c)
+    assert line =~ ~r{^NODE open tb x --pid \d+ --cwd /b$}
+  end
+
+  test "the picker rows list every registered topic, this folder's first, shared slugs as slug@id", c do
+    register_all(c, [
+      {"ta", %{"slug" => "x", "home" => "ws1", "cwd" => "/a"}},
+      {"tb", %{"slug" => "x", "home" => "ws1", "cwd" => "/b"}},
+      {"tc", %{"slug" => "here", "home" => "ws1", "cwd" => c.work}}
+    ])
+
+    {out, 0} =
+      System.cmd("python3", [Path.join(c.base, "bin/polianka-index"), "rows", Path.join(c.topics, "index.json"), c.work])
+
+    slugs = out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t")))
+    assert hd(slugs) == "here"
+    assert Enum.sort(slugs) == ["here", "x@ta", "x@tb"]
+  end
+
+  test "rename ops of a registered topic (by id or slug) run on its node, others on the live node", c do
+    register(c, "jcode")
+    assert {"from node\n", 0} = run(c, ["topic", "rename", "jcode", "polianka"])
+    assert {"from node\n", 0} = run(c, ["topic", "preview", "rename-undo", "t1"])
+    assert {"from node\n", 0} = run(c, ["topic", "undo", "rename", "jcode", "h1"])
+    assert {"from live\n", 0} = run(c, ["topic", "rename", "t_other", "x"])
+
+    assert calls(c) |> Enum.take(3) == [
+             "NODE topic-op t1 rename t1 polianka",
+             "NODE topic-op t1 preview rename-undo t1",
+             "NODE topic-op t1 undo rename t1 h1"
+           ]
+
+    assert List.last(calls(c)) =~ "LIVE rpc"
   end
 
   test "a topic the registry knows by another slug goes to the node the live node names", c do
