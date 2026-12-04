@@ -7,7 +7,7 @@ defmodule Polianka.CLI.OpenMovedTest do
   defmodule Api do
     def put(k, v), do: :persistent_term.put({__MODULE__, k}, v)
     def get(k, d \\ nil), do: :persistent_term.get({__MODULE__, k}, d)
-    def sessions, do: []
+    def sessions, do: get(:sessions, [])
 
     def handle(c),
       do:
@@ -26,12 +26,14 @@ defmodule Polianka.CLI.OpenMovedTest do
         )
 
     def moved(_slug, _cwd), do: get(:moved, :none)
+    def moved_topic(t), do: get({:moved_topic, t}, :none)
+    def topic_name(_), do: "polianka"
   end
 
   @row %{"topic" => "t_moved", "home" => "m1", "slug" => "proj", "cwd" => "/work"}
 
   setup do
-    for k <- [:handled, :created, :moved], do: :persistent_term.erase({Api, k})
+    for k <- [:handled, :created, :moved, :sessions, {:moved_topic, "t_moved"}], do: :persistent_term.erase({Api, k})
     %{opts: [api: Api, wait_ms: 0]}
   end
 
@@ -49,6 +51,26 @@ defmodule Polianka.CLI.OpenMovedTest do
   test "owner tells a new pjcode where the topic lives", %{opts: opts} do
     Api.put(:moved, {:ok, @row})
     assert {:print, "topic_node\tt_moved\tm1"} = Open.owner("proj", "/work", opts)
+  end
+
+  # the window pauses the live manager rows of a moved topic and leaves them: the picker lists the topic by its
+  # display name ("polianka") while the registry knows its slug ("jcode"), so the folder match finds the paused row
+  test "a paused live manager of a moved topic answers moved, never attaches on the live node", %{opts: opts} do
+    mgr = %{"id" => "s_1", "role" => "manager", "status" => "paused", "cwd" => "/work", "topic" => "t_moved"}
+    Api.put(:sessions, [mgr])
+    Api.put({:moved_topic, "t_moved"}, {:ok, @row})
+
+    assert {:print, "topic_node\tt_moved\tm1"} = Open.owner("polianka", "/work", opts)
+    assert {:print, "topic_node\tt_moved\tm1"} = Open.owner(nil, "/work", opts)
+    assert {:error, "polianka: topic moved to m1" <> _} = Open.attach("polianka", "/work", "42", opts)
+    assert {:error, "polianka: topic moved to m1" <> _} = Open.run("polianka", "/work", %{}, opts)
+    assert Api.get(:handled) == nil
+  end
+
+  test "a live manager of a topic no node owns is still opened live", %{opts: opts} do
+    mgr = %{"id" => "s_1", "role" => "manager", "status" => "paused", "cwd" => "/work", "topic" => "t_moved"}
+    Api.put(:sessions, [mgr])
+    assert {:print, "live"} = Open.owner("polianka", "/work", opts)
   end
 
   test "a slug no node owns is created as before", %{opts: opts} do

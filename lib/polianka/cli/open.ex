@@ -377,7 +377,7 @@ defmodule Polianka.CLI.Open do
 
     cond do
       match?([_], here) ->
-        {:ok, hd(here)}
+        moved_mgr(api, hd(here))
 
       here != [] ->
         {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &display(api, &1))} (name one)"}
@@ -394,6 +394,19 @@ defmodule Polianka.CLI.Open do
     case found do
       {:ok, row} -> {:moved, row}
       _ -> :none
+    end
+  end
+
+  # a manager row of a moved topic stays (paused) on the live node after the window: the topic lives on its node
+  defp moved_mgr(api, mgr) do
+    found =
+      if function_exported?(api, :moved_topic, 1),
+        do: api.moved_topic(mgr["topic"]),
+        else: Owner.moved_topic(mgr["topic"])
+
+    case found do
+      {:ok, row} -> {:moved, row}
+      _ -> {:ok, mgr}
     end
   end
 

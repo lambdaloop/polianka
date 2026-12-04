@@ -92,6 +92,18 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     assert Enum.all?(calls(c), &String.starts_with?(&1, "LIVE"))
   end
 
+  test "a topic the registry knows by another slug goes to the node the live node names", c do
+    # the picker lists a moved topic by its display name; only the live node maps that name to the topic id
+    register(c, "jcode")
+    reply = [{"FAKE_REPLY", "print\\ntopic_node\\tt1\\tws1\\n"}]
+    assert {"from node\n", 0} = run(c, ["topic", "open", "polianka"], reply)
+    assert [owner, node] = calls(c)
+    assert owner =~ "LIVE rpc"
+    assert node =~ ~r/^NODE open t1 polianka --pid \d+ --cwd /
+    assert {"from node\n", 0} = run(c, ["topic", "attach", "polianka", "4242"], reply)
+    assert List.last(calls(c)) == "NODE heartbeat t1 polianka 4242"
+  end
+
   test "other topic verbs stay on the live node even for a registered topic", c do
     register(c)
     assert {"from live\n", 0} = run(c, ["topic", "list"])

@@ -114,10 +114,19 @@ node_route() {
   [[ $slug != -* ]] || slug=""
   id="$(jq -r --arg s "$slug" --arg c "$PWD" '[to_entries[] | select(($s == "" or .value.slug == $s) and .value.cwd == $c)] | if length == 1 then .[0].key else empty end' "$TOPICS/index.json" 2>/dev/null)" || return 1
   if [[ -z $id ]]; then
-    # a name no node holds: it is new on a node only when the live node says it holds none either (an answer that is
-    # not exactly "none", or no answer, leaves it to the live path: never a guess)
+    # the registry has no entry for this name and folder (the picker shows the topic's display name, the registry
+    # its slug): ask the live node. "topic_node <id> <home>" routes to that node; a name no node holds is new on a
+    # node only when the live node says it holds none either (any other answer, or none, leaves it to the live path)
+    local own
+    own="$(ask topic owner ${slug:+"$slug"} 2>/dev/null)" || own=""
+    if [[ $own == $'print\ntopic_node\t'* ]]; then
+      id="${own#$'print\ntopic_node\t'}"
+      id="${id%%$'\t'*}"
+    fi
+  fi
+  if [[ -z $id ]]; then
     [[ $verb == open && $slug =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || return 1
-    [[ "$(ask topic owner "$slug" 2>/dev/null)" == $'print\nnone' ]] || return 1
+    [[ $own == $'print\nnone' ]] || return 1
     out="$("$ROOT/bin/polianka-node" create "$slug" --pid "$$" --cwd "$PWD" 2>&1)" || rc=$?
     if ((rc != 0)); then rm -f "$(opening_marker)"; printf '%s\n' "$out" >&2; exit "$rc"; fi
     act "$out"

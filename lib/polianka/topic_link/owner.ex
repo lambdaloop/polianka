@@ -86,6 +86,21 @@ defmodule Polianka.TopicLink.Owner do
     if enabled?(opts), do: find_moved(Catalog.all!(store(opts)), slug, cwd), else: :none
   end
 
+  @doc """
+  The owner row of `topic` (with `"topic"`) when a node owns it, else `:none`. The live node keeps the session rows of
+  a moved topic (paused by the window), so a manager found by folder must still be checked here.
+  """
+  def moved_topic(topic, opts \\ []) do
+    opts = merged(opts)
+
+    with true <- is_binary(topic) and enabled?(opts),
+         %{"owner" => "topic_node"} = row <- Catalog.get!(store(opts), topic) do
+      {:ok, Map.put(row, "topic", topic)}
+    else
+      _ -> :none
+    end
+  end
+
   defp find_moved(rows, slug, cwd) do
     hits =
       for {topic, %{"owner" => "topic_node"} = r} <- rows,
