@@ -45,5 +45,8 @@
   %{from: "lib/polianka/topic_node/link/transport/ws.ex", to: "lib/polianka/edge_link/ws.ex", reason: "the hub link speaks the same RFC 6455 client as the edge link"},
   %{from: "lib/polianka/topic_node/holders.ex", to: "lib/polianka/edge/runtime/cause.ex", reason: "a node that closes itself for lack of holders records the cause event the edge runtime defines"},
   %{from: "lib/polianka/topic_link/inbox.ex", to: "lib/polianka/edge_link/cmd_log.ex", reason: "the hub inbox keeps topic commands in the same command log records as edge commands, so the node and export read one shape"},
-  %{from: "lib/polianka/topic_link/owner.ex", to: "lib/polianka/edge_link/hub.ex", reason: "a topic the catalog still gives to the live node is routed to the edge core exactly as before"}
+  %{from: "lib/polianka/topic_link/owner.ex", to: "lib/polianka/edge_link/hub.ex", reason: "a topic the catalog still gives to the live node is routed to the edge core exactly as before"},
+  %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/broker/broker.ex", reason: "the node runs the broker for hub_run_approved (4050eb5a)"},
+  %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/broker/glue.ex", reason: "the node builds the broker options (4050eb5a)"},
+  %{from: "lib/polianka/topic_node.ex", to: "lib/polianka/worktrees/worktrees.ex", reason: "the node runs worktree lanes for hub_worktree (4050eb5a)"}
 ]
