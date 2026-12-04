@@ -179,6 +179,57 @@ defmodule Polianka.Edge.Runtime.Models do
   defp effort_reqs(nil), do: []
   defp effort_reqs(wire), do: [H.set_effort(wire)]
 
+  # Every connect that is not a launch (a reattach to a reused daemon, a daemon relaunched under a live session, a
+  # manager reopened after its topic was closed) checks what jcode runs against the row: jcode restores its own saved
+  # session (or its config default), and that need not be the pick (2026-12-04: the manager's pick, sonnet high, came
+  # back as haiku xhigh after a topic close, and the next request adopted haiku into the row). `want` is the row as it
+  # was when the connect was reported, before any request of the new connection could be adopted into it. What
+  # differs is sent again; a pick made meanwhile (a new picked_at on the row) wins.
+  @doc false
+  def reassert(st, m, sid, want, origin \\ "reconnect") do
+    deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
+    have = readback_attrs(runtime_info(m, %{"id" => sid}, deadline) || %{})
+    s = Map.merge(row(st, sid) || %{"id" => sid}, want)
+    model_reqs = if same_model?(want["model"], have["model"]), do: [], else: restore_model_reqs(st, m, sid, s, deadline)
+    wire = launch_effort(s)
+
+    effort_reqs =
+      if wire != nil and (model_reqs != [] or from_wire(wire) != have["thinking"]), do: [H.set_effort(wire)], else: []
+
+    reqs = model_reqs ++ effort_reqs
+
+    if reqs != [],
+      do:
+        Logger.info(
+          "session #{sid}: jcode runs #{have["model"]} #{have["thinking"]} after a connect, the row says #{want["model"]} #{want["thinking"]}: sending the row's"
+        )
+
+    for body <- reqs do
+      res = Rpc.request_when_connected(m, sid, body, deadline, fn -> row_pick(st, sid) == want["picked_at"] end)
+      if H.kind(body) == :set_effort, do: log_effort(st, s, H.setting(body), origin, effort_outcome(res))
+      note_unapplied(st, s, body, res)
+    end
+
+    :ok
+  end
+
+  # the same model whatever the spelling (claude/x, anthropic/x, claude:x, x); an unknown wanted model is never sent
+  defp same_model?(want, have) do
+    case known_model(want) do
+      nil -> true
+      w -> model_id(w) == model_id(have)
+    end
+  end
+
+  defp model_id(m) when is_binary(m), do: m |> String.split(["/", ":"]) |> List.last()
+  defp model_id(_), do: nil
+
+  defp row_pick(st, sid), do: (row(st, sid) || %{})["picked_at"]
+
+  # the row fields of a pick plus its mark: a reconnect check that started before it gives way to it
+  @doc false
+  def picked(choice), do: Map.put(choice, "picked_at", System.system_time(:microsecond))
+
   defp restore_model_reqs(st, m, sid, s, deadline) do
     {provider, id} = model_of(%{"model" => s["model"]})
     # a stored or configured model is checked against the live catalog (a short name is resolved there)
@@ -326,7 +377,7 @@ defmodule Polianka.Edge.Runtime.Models do
   def settle_queued(st, s, kind, r \\ nil) do
     st =
       with %{} <- r, {:ok, r} <- choice_for(s, r), choice when choice != %{} <- pick_attrs(r) do
-        st = Runtime.update(st, s["id"], choice)
+        st = Runtime.update(st, s["id"], picked(choice))
         Runtime.publish(st, s, "session.status", choice)
         st
       else
@@ -395,7 +446,7 @@ defmodule Polianka.Edge.Runtime.Models do
 
         case row(st, sid) do
           %{"status" => stt} = s when stt not in @live and choice != %{} ->
-            st = Runtime.update(st, sid, choice)
+            st = Runtime.update(st, sid, picked(choice))
             Runtime.publish(st, s, "session.status", choice)
 
             {ok(
@@ -408,7 +459,7 @@ defmodule Polianka.Edge.Runtime.Models do
              ), st}
 
           %{} when choice != %{} ->
-            live.(Runtime.update(st, sid, choice), r)
+            live.(Runtime.update(st, sid, picked(choice)), r)
 
           _ ->
             live.(st, r)

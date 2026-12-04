@@ -2,7 +2,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   @moduledoc """
   The synchronous calls a topic edge answers (step 10): commands, session views, host callbacks, custom delivery and process nodes.
   """
-  alias Polianka.Edge.Runtime.{Cmd, Defer, Launch, Models, Roots, Sessions}
+  alias Polianka.Edge.Runtime.{Cmd, Defer, Launch, Models, Roots, Rpc, Sessions}
   alias Polianka.Edge.TopicEdge.Host
   alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.Mirror
@@ -35,8 +35,19 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     end
   end
 
-  # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
-  defp do_call({:live_session, cmd}, _f, st), do: {:reply, live_session_reply(st, cmd), st}
+  # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. A switch marks
+  # the row before it goes out, so a reconnect check of the row that started earlier never sends its older values after it
+  defp do_call({:live_session, cmd}, _f, st) do
+    case live_session_reply(st, cmd) do
+      {:ok, sid, _m, _s} = ok ->
+        if Rpc.switch_type?(Roots.sync_rpc(cmd)),
+          do: {:reply, ok, update(st, sid, Models.picked(%{}))},
+          else: {:reply, ok, st}
+
+      other ->
+        {:reply, other, st}
+    end
+  end
 
   defp do_call(msg, f, st), do: do_call_2(msg, f, st)
 

@@ -1977,6 +1977,130 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:sent, %{req: "set_model", model: "claude:claude-opus-5-5"}}
       refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
     end
+
+    test "a reconnect to a jcode that restored another model and effort sends the row's pick again" do
+      me = self()
+
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-haiku-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}
+      ])
+
+      # jcode came back (a reused daemon after a topic close) running its own saved haiku xhigh
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "get_runtime_info"} ->
+          {:ok,
+           %{
+             "ev" => "runtime_info",
+             "provider" => "claude",
+             "model" => "claude-haiku-5-5",
+             "reasoning_effort" => "xhigh",
+             "routes" => :persistent_term.get({CallSession, :routes})
+           }}
+
+        %{req: "list_models"} ->
+          {:ok, %{"ev" => "models", "models" => ["claude-haiku-5-5", "claude-sonnet-5-5"]}}
+
+        %{req: r} = b when r in ["set_model", "set_reasoning_effort"] ->
+          send(me, {:sent, b})
+          {:ok, %{"ev" => "ok"}}
+
+        _ ->
+          {:ok, %{"ev" => "ok"}}
+      end)
+
+      HostDeps.adopt("s1", %{"status" => "live", "model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"})
+      HostDeps.connected("s1", :reused)
+
+      assert_receive {:sent, %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 5_000
+      assert_receive {:sent, %{req: "set_reasoning_effort", effort: "high"}}, 5_000
+    end
+
+    test "a reconnect to a jcode already on the row's model and effort sends nothing" do
+      me = self()
+
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "get_runtime_info"} = b ->
+          send(me, {:asked, b})
+
+          {:ok,
+           %{
+             "ev" => "runtime_info",
+             "provider" => "anthropic",
+             "model" => "claude-opus-4-7",
+             "reasoning_effort" => "high"
+           }}
+
+        %{req: r} = b when r in ["set_model", "set_reasoning_effort"] ->
+          send(me, {:sent, b})
+          {:ok, %{"ev" => "ok"}}
+
+        _ ->
+          {:ok, %{"ev" => "ok"}}
+      end)
+
+      HostDeps.adopt("s1", %{"status" => "live", "model" => "claude/claude-opus-4-7", "thinking" => "high"})
+      HostDeps.connected("s1", :reused)
+      assert_receive {:asked, _}, 5_000
+      Process.sleep(200)
+      refute_received {:sent, _}
+    end
+
+    test "a pick made while a reconnect check runs wins over the row the check read", %{rt: rt} do
+      me = self()
+      gate = :counters.new(1, [])
+
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-haiku-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-opus-4-7", "available" => true}
+      ])
+
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "get_runtime_info"} = b ->
+          send(me, {:asked, b})
+          # hold the check until the pick below is in
+          for _ <- 1..200, :counters.get(gate, 1) == 0, do: Process.sleep(10)
+
+          {:ok,
+           %{
+             "ev" => "runtime_info",
+             "provider" => "claude",
+             "model" => "claude-haiku-5-5",
+             "reasoning_effort" => "xhigh",
+             "routes" => :persistent_term.get({CallSession, :routes})
+           }}
+
+        %{req: "list_models"} ->
+          {:ok, %{"ev" => "models", "models" => ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-4-7"]}}
+
+        %{req: r} = b when r in ["set_model", "set_reasoning_effort"] ->
+          send(me, {:sent, b})
+          {:ok, %{"ev" => "ok"}}
+
+        _ ->
+          {:ok, %{"ev" => "ok"}}
+      end)
+
+      HostDeps.adopt("s1", %{"status" => "live", "model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"})
+      HostDeps.connected("s1", :reused)
+      assert_receive {:asked, _}, 5_000
+
+      assert %{"accepted" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_model",
+                 "node" => "s1",
+                 "provider" => "anthropic",
+                 "modelId" => "claude-opus-4-7",
+                 "level" => "medium"
+               })
+
+      assert_receive {:sent, %{req: "set_model", model: "claude:claude-opus-4-7"}}, 5_000
+      :counters.put(gate, 1, 1)
+      Process.sleep(500)
+      refute_received {:sent, %{req: "set_model", model: "claude:claude-sonnet-5-5"}}
+      refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
+    end
   end
 
   describe "ops" do

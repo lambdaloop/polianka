@@ -3,6 +3,7 @@ defmodule Polianka.Session.Server.Connect do
 
   require Logger
   import Polianka.Session.Server.Base
+  alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Harness.H
   alias Polianka.Harness.Jcode.Acks
   alias Polianka.Metrics
@@ -222,6 +223,8 @@ defmodule Polianka.Session.Server.Connect do
   def settle_steers(d, _how), do: d
 
   def connected(d, info, how, delivered \\ MapSet.new()) do
+    # first, so the edge reads the session row before this connection's first request can be adopted into it
+    HostDeps.connected(d.id, how)
     d = Delivery.reply_waiters(d, :ok)
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
     was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
