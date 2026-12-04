@@ -168,22 +168,7 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
-  def handle_call({:forward, topic, events, timeout}, from, st) do
-    case st.conns[topic] do
-      %{pid: pid, caps: caps} ->
-        if "append" in caps do
-          id = "fwd_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-          push(pid, Proto.append(id, events))
-          timer = Process.send_after(self(), {:fwd_timeout, id}, timeout)
-          {:noreply, put_in(st.fwd[id], %{from: from, topic: topic, pid: pid, timer: timer})}
-        else
-          {:reply, :no_cap, st}
-        end
-
-      nil ->
-        {:reply, {:error, {:topic_node_down, down_text(st, topic)}}, st}
-    end
-  end
+  def handle_call({:forward, topic, events, timeout}, from, st), do: forward(st, topic, events, timeout, from)
 
   def handle_call({:heal_from, topic, seq}, _from, st) do
     case st.conns[topic] do
@@ -320,23 +305,36 @@ defmodule Polianka.TopicLink.Hub do
   end
 
   defp attach(st, topic, pid, h) do
-    st =
-      case st.conns[topic] do
-        %{pid: old, ref: ref} ->
-          Process.demonitor(ref, [:flush])
-          if old != pid, do: send(old, :superseded)
-          fail_forwards(st, topic, old)
-
-        nil ->
-          st
-      end
-
+    st = supersede(st, topic, pid)
     {pos, ahead} = trim_ahead(st.store, topic, h, position(st, topic))
-    ref = Process.monitor(pid)
 
-    conn = %{
+    st = %{
+      st
+      | conns: Map.put(st.conns, topic, new_conn(pid, h)),
+        down: Map.delete(st.down, topic),
+        refused: Map.delete(st.refused, topic)
+    }
+
+    if ahead, do: send(self(), {:strays, topic, pid, ahead})
+    {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
+  end
+
+  defp supersede(st, topic, pid) do
+    case st.conns[topic] do
+      %{pid: old, ref: ref} ->
+        Process.demonitor(ref, [:flush])
+        if old != pid, do: send(old, :superseded)
+        fail_forwards(st, topic, old)
+
+      nil ->
+        st
+    end
+  end
+
+  defp new_conn(pid, h) do
+    %{
       pid: pid,
-      ref: ref,
+      ref: Process.monitor(pid),
       home: h["home"],
       node_epoch: h["node_epoch"],
       schema_version: h["schema_version"],
@@ -344,16 +342,24 @@ defmodule Polianka.TopicLink.Hub do
       since: now(),
       status: %{}
     }
+  end
 
-    st = %{
-      st
-      | conns: Map.put(st.conns, topic, conn),
-        down: Map.delete(st.down, topic),
-        refused: Map.delete(st.refused, topic)
-    }
+  # the hub writes into the node-owned topic through the node: one `append` frame, the answer comes as `appended`
+  defp forward(st, topic, events, timeout, from) do
+    case st.conns[topic] do
+      %{pid: pid, caps: caps} ->
+        if "append" in caps do
+          id = "fwd_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+          push(pid, Proto.append(id, events))
+          timer = Process.send_after(self(), {:fwd_timeout, id}, timeout)
+          {:noreply, put_in(st.fwd[id], %{from: from, topic: topic, pid: pid, timer: timer})}
+        else
+          {:reply, :no_cap, st}
+        end
 
-    if ahead, do: send(self(), {:strays, topic, pid, ahead})
-    {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
+      nil ->
+        {:reply, {:error, {:topic_node_down, down_text(st, topic)}}, st}
+    end
   end
 
   # the hub holds events above the node's head (it wrote them itself): the node would never be sent below its acked
