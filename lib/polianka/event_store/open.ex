@@ -7,7 +7,7 @@ defmodule Polianka.EventStore.Open do
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore
-  alias Polianka.EventStore.{Disk, Insert, ReadPool, Sql}
+  alias Polianka.EventStore.{Disk, Insert, LockHolders, ReadPool, Sql}
 
   @heartbeat_ms 5_000
 
@@ -105,15 +105,23 @@ defmodule Polianka.EventStore.Open do
         if db, do: Sqlite3.close(db)
         if msg != st.last_msg, do: Logger.warning("event store #{st.path}: #{msg}; retrying")
         retry_or_give_up(st, msg)
+
+      # a stray of ours held the lock and is gone now: try again at once
+      {:stopped, msg, db} ->
+        if db, do: Sqlite3.close(db)
+        Logger.warning("event store #{st.path}: #{msg}")
+        step(%{st | last_msg: msg})
+
+      # a holder we may not stop: waiting until the deadline would not help
+      {:give_up, msg, db} ->
+        if db, do: Sqlite3.close(db)
+        give_up(st, msg)
     end
   end
 
   defp retry_or_give_up(st, msg) do
     if EventStore.now_ms() >= st.deadline do
-      Logger.error("event store #{st.path}: #{msg}; giving up")
-      why = {:locked, msg}
-      Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, why}) end)
-      {:stop, why, %{st | pending: []}}
+      give_up(st, msg)
     else
       Process.send_after(
         self(),
@@ -123,6 +131,13 @@ defmodule Polianka.EventStore.Open do
 
       {:noreply, %{st | last_msg: msg}}
     end
+  end
+
+  defp give_up(st, msg) do
+    Logger.error("event store #{st.path}: #{msg}; giving up")
+    why = {:locked, msg}
+    Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, why}) end)
+    {:stop, why, %{st | pending: []}}
   end
 
   defp ready(st) do
@@ -205,7 +220,55 @@ defmodule Polianka.EventStore.Open do
       end
     else
       {:ok, other} -> {:retry, "journal_mode is #{inspect(other)}", db}
-      {:error, e} -> {:retry, "store locked by #{lease_file_holder(st)} (#{e})", db}
+      {:error, e} -> locked(st, e, db)
+    end
+  end
+
+  # "database is locked": another OS process holds a POSIX lock on the file (docs/read-pool.md). Name it from
+  # /proc/locks. For a topic.db: stop it when it is a stray of ours (store_stop_strays), give up at once when it is
+  # not ours to stop, and wait (retry) only for a node that is still exiting or when the holder cannot be seen.
+  # Only a topic node's topic.db: other stores (the hub's core.db) name the holder and keep retrying as before.
+  defp locked(st, e, db) do
+    case LockHolders.holders(st.path) do
+      [_ | _] = hs ->
+        if Path.basename(st.path) == "topic.db",
+          do: locked_by(st, hs, e, db),
+          else: {:retry, "store locked by #{Enum.map_join(hs, "; ", &LockHolders.describe/1)} (#{e})", db}
+
+      _ ->
+        {:retry, "store locked by #{lease_file_holder(st)} (#{e})", db}
+    end
+  end
+
+  defp locked_by(st, hs, e, db) do
+    named = Enum.map_join(hs, "; ", &LockHolders.describe/1)
+    classes = Enum.map(hs, &LockHolders.classify/1)
+
+    cond do
+      Enum.any?(classes, &(&1 in [:other, :jcode])) ->
+        {:give_up, "store locked by #{named} (#{e})", db}
+
+      :stray in classes and Polianka.Config.get(:store_stop_strays) != true ->
+        {:give_up, "store locked by #{named}; store_stop_strays is off: stop it yourself (#{e})", db}
+
+      :stray in classes ->
+        stop_strays(st, Enum.filter(hs, &(LockHolders.classify(&1) == :stray)), named, e, db)
+
+      true ->
+        {:retry, "store locked by #{named} (#{e})", db}
+    end
+  end
+
+  defp stop_strays(st, strays, named, e, db) do
+    results = Enum.map(strays, &{&1, LockHolders.stop(&1, path: st.path)})
+
+    case Enum.reject(results, fn {_, r} -> r == :stopped end) do
+      [] ->
+        {:stopped, "stopped our stray lock holder #{Enum.map_join(strays, "; ", &LockHolders.describe/1)}", db}
+
+      left ->
+        why = Enum.map_join(left, "; ", fn {h, r} -> "#{h.pid}: #{inspect(r)}" end)
+        {:give_up, "store locked by #{named}; could not stop it (#{why}) (#{e})", db}
     end
   end
 

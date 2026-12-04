@@ -152,6 +152,34 @@ defmodule Polianka.Migrate.PreflightTest do
     end
   end
 
+  test "an outside holder of a topic.db blocks and is named, the topic's own node does not", %{opts: opts} do
+    db = Path.join([Preflight.topics_dir(opts), "z", "topic.db"])
+    File.mkdir_p!(Path.dirname(db))
+    File.write!(db, "")
+    File.write!(db <> ".lease", JSON.encode!(%{host: "h", os_pid: "111", since: "x"}))
+
+    kernel = %{
+      pid: 2_983_098,
+      type: "READ",
+      uid: 1,
+      ppid: 2_980_673,
+      cmd: "/tmp/.venv/bin/python -u /tmp/.cache/jcode/ipython/ipython_driver.py",
+      parent_cmd: "uv run python",
+      age_s: 50_000
+    }
+
+    node = %{kernel | pid: 111, cmd: "/rel/erts/bin/beam.smp -- -root /rel/polianka", parent_cmd: "sh"}
+
+    res = Preflight.run(Keyword.put(opts, :holders_fun, fn ^db -> [node, kernel] end))
+    assert [{"all", "topic.db holders"}] = failing(res)
+    assert [line] = Enum.filter(Preflight.lines(res), &(&1 =~ "topic.db holders"))
+    assert line =~ "z: pid 2983098 (python -u ipython_driver.py, up 13h53m"
+    assert line =~ "stop it with: kill 2983098"
+    refute line =~ "pid 111"
+
+    assert Preflight.run(Keyword.put(opts, :holders_fun, fn ^db -> [node] end)).ok?
+  end
+
   test "a busy child process is listed against its topic and nothing is stopped", %{opts: opts} do
     FakeLive.update(&put_in(&1, [:topics, "a", :runs], ["/run/a"]))
     opts = Keyword.put(opts, :procs_fun, fn "/run/a" -> [{"4242", "sleep 1000"}] end)

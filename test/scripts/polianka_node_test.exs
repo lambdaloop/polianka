@@ -13,6 +13,10 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
   echo "${POLIANKA_HUB_URL:-}|${POLIANKA_HUB_TOKEN:-}|${POLIANKA_NODE_HOST:-}|${POLIANKA_JCODE_HOME:-}|${POLIANKA_EVIL:-}|$PWD" >>"$FAKE_LOG.env"
   [[ $1 == start ]] || exit 2
   d="$POLIANKA_TOPICS_DIR/$POLIANKA_TOPIC_ID"
+  if [[ $POLIANKA_TOPIC_ID == locked* ]]; then
+    echo "[warning] event store $d/topic.db: store locked by pid 77 (sqlite3 topic.db, up 5s): a sqlite3 shell; stop it with: kill 77 (database is locked); retrying"
+    exit 1
+  fi
   sleep 0.3
   rm -f "$d/cli.sock"
   exec socat "UNIX-LISTEN:$d/cli.sock,fork,mode=600" "EXEC:$(dirname "$0")/respond.sh"
@@ -108,6 +112,19 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
       assert [url, _, _, home, _, _] = env_line(ctx)
       assert {url, home} == {"ws://file/ws/topic", "/caller"}
     end
+  end
+
+  test "a node that cannot open its topic.db: the error names the lock holder of this boot", ctx do
+    dir = Path.join(ctx.topics, "locked1")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "node.log"), "[warning] event store x/topic.db: store locked by pid 1 (old boot)\n")
+    env = List.keystore(ctx.env, "POLIANKA_NODE_WAIT", 0, {"POLIANKA_NODE_WAIT", "1"})
+
+    assert {out, code} = run(env, ["start", "locked1"])
+    assert code != 0
+    assert out =~ "node did not come up"
+    assert out =~ "store locked by pid 77 (sqlite3 topic.db, up 5s): a sqlite3 shell; stop it with: kill 77"
+    refute out =~ "pid 1 (old boot)"
   end
 
   test "ensure starts the node when it is down and registers the holder", ctx do

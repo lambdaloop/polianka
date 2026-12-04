@@ -86,6 +86,8 @@ start() {
   # the lock only serializes callers: whoever holds it checks again, then starts; the node does not inherit it
   exec 9>>"$LOCK"
   flock -w 30 9 || die "node.lock busy"
+  local off=0
+  [[ -f "$DIR/node.log" ]] && off=$(stat -c %s "$DIR/node.log" 2>/dev/null || echo 0)
   if ! answers; then
     (
       exec 9>&-
@@ -107,7 +109,15 @@ start() {
     done
   fi
   exec 9>&-
-  answers || die "node did not come up (see $DIR/node.log)"
+  answers || die "node did not come up (see $DIR/node.log)$(lock_line "$off")"
+}
+
+# the event store's last word on a topic.db lock in this boot's part of node.log (who holds it, how to stop it)
+lock_line() {
+  local l
+  l=$(tail -c "+$(($1 + 1))" "$DIR/node.log" 2>/dev/null | grep -E 'event store .*(store locked by|stopped our stray)' | tail -n 1) || true
+  [[ -n "$l" ]] && printf '\n%s' "$l"
+  return 0
 }
 
 # the open/create body: attach a holder, then ask the node for the manager's TUI argv (an error reply is printed in

@@ -61,8 +61,15 @@ defmodule Polianka.Migrate.Rollback do
   @doc "The last seq `topic.db` holds, read-only; nil when the file is missing or unreadable."
   def head(o, topic) do
     case Sqlite3.open(Path.join([o.topics_dir, topic, "topic.db"]), mode: :readonly) do
-      {:ok, db} -> read_head(db, topic)
-      _ -> nil
+      {:ok, db} ->
+        try do
+          read_head(db, topic)
+        after
+          Sqlite3.close(db)
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -71,7 +78,5 @@ defmodule Polianka.Migrate.Rollback do
       {:ok, [[n]]} -> n
       _ -> nil
     end
-  after
-    Sqlite3.close(db)
   end
 end

@@ -13,6 +13,7 @@ skipped by default; open asks and sessions that never ended are left out so the 
 shows no stale cards or ghost live sessions. Original timestamps are kept.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -36,13 +37,17 @@ TOPIC = "__TOPIC__"
 MANAGER = "__MANAGER__"
 
 
+@contextlib.contextmanager
 def connect_ro(path):
     p = Path(path).resolve(strict=True)
     if re.search(r"/var/trial-[^/]*/", str(p)):
         sys.exit(f"refusing to open a trial database: {p}")
     conn = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        yield conn
+    finally:
+        conn.close()
 
 
 def collect_ids(v, acc, key=None):
@@ -74,8 +79,8 @@ def new_id(old, stamp):
 
 
 def export(seed_db, src, stamp, all_types=False):
-    conn = connect_ro(seed_db)
-    rows = conn.execute("SELECT * FROM events WHERE topic=? ORDER BY rowid", (src,)).fetchall()
+    with connect_ro(seed_db) as conn:
+        rows = conn.execute("SELECT * FROM events WHERE topic=? ORDER BY rowid", (src,)).fetchall()
     roots = {json.loads(payload_text(r["payload"])).get("topic", {}).get("root_session") for r in rows if r["type"] == "topic.hello"} - {None}
     evs = [dict(r) | {"payload": json.loads(payload_text(r["payload"]))} for r in rows]
     if not all_types:

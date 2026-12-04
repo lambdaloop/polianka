@@ -7,9 +7,10 @@ defmodule Polianka.Migrate.Preflight do
 
   Options (all with live defaults): `live` (a `Polianka.Migrate.Live` module), `store`, `topics_dir`, `data_dir`,
   `release_dir`, `backup_dir`, `presence_dir`, `pjcode` (path), `node_bin` (path; the node checks of `NodeCheck` take more), `free_fun` (bytes free), `procs_fun` (run dir to
-  child processes), `ignore_tuis`, `now_ms`.
+  child processes), `holders_fun` (topic.db path to `LockHolders` holders), `ignore_tuis`, `now_ms`.
   """
   require Logger
+  alias Polianka.EventStore.LockHolders
   alias Polianka.Flags
   alias Polianka.Jcode.{Builds, Daemon}
   alias Polianka.Migrate.{Live, NodeCheck}
@@ -94,7 +95,8 @@ defmodule Polianka.Migrate.Preflight do
       free_space(data, opts),
       release_pinned(opts),
       pjcode(opts),
-      backup(opts)
+      backup(opts),
+      topic_db_holders(dir, opts)
     ] ++ NodeCheck.items(opts, dir)
   end
 
@@ -201,6 +203,14 @@ defmodule Polianka.Migrate.Preflight do
           do: f
 
     item("all", "core.db backup", fresh != [], "no non-empty core backup under 6 h old in #{dir}")
+  end
+
+  # Another OS process with a connection on a topic.db (an agent kernel, a sqlite3 shell) keeps that topic's node
+  # from opening its store: name them before the window starts. The topic's own node (its lease pid) is fine.
+  defp topic_db_holders(dir, opts) do
+    held = LockHolders.foreign(dir, Keyword.take(opts, [:holders_fun, :locks, :proc]))
+    detail = Enum.map_join(held, "; ", fn {t, h} -> "#{t}: #{LockHolders.describe(h)}" end)
+    item("all", "topic.db holders", held == [], "topic.db held by " <> detail)
   end
 
   # -- TUIs seen through presence files (not tied to one topic: a file is per cwd and slug)

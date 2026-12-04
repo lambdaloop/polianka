@@ -105,6 +105,13 @@ def main():
     if "polianka-data" in os.path.realpath(a.db) and not os.path.realpath(a.db).count("/backups/"):
         sys.exit("refusing to open the live core.db: copy a backup snapshot first")
     c = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
+    try:
+        report(a, c)
+    finally:
+        c.close()
+
+
+def report(a, c):
     until = iso(a.until) if a.until else iso(c.execute("select max(received_at) from events").fetchone()[0])
     since = until - timedelta(hours=a.hours)
     sw = lambda s: s.isoformat().replace("+00:00", "Z")

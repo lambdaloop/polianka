@@ -242,6 +242,7 @@ Read values with `Polianka.Config.get/2`.
 | `migration_fault` | string | `""` | global | fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none) |
 | `migration_window_enabled` | bool | `false` | global | allow `polianka migrate window|rollback` to run (off: both refuse, status and --dry-run still work) |
 | `remote_edges` | bool | `false` | global, user | let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1) |
+| `store_stop_strays` | bool | `true` | global, user | event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock |
 | `test_broker_ctx` | any | `nil` | test | test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
 | `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |

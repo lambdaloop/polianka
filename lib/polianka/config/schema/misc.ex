@@ -24,6 +24,8 @@ defmodule Polianka.Config.Schema.Misc do
     {:topic_node, :any, nil, :misc, [:deploy], "topic node settings (id, edge, hub url) from config/runtime.exs"},
     {:test_hub_state_db, :any, nil, :misc, [:test],
      "test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db)"},
+    {:store_stop_strays, :bool, true, :misc, [:global, :user],
+     "event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock"},
     {:ext_hosts, :map, %{}, :misc, [:global, :user], "token to alias map of the external hosts allowed to connect"},
     {:ffmpeg, :string, "ffmpeg", :misc, [:global, :user],
      "ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH)"},

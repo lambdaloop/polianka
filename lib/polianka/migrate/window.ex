@@ -16,6 +16,7 @@ defmodule Polianka.Migrate.Window do
   Options: `store`, `live` (module), `journal` (opts for `Journal.open/2`), `epoch`, `close_ms` (60 s per topic),
   `drain_ms` (30 s per topic), `poll_ms`, `preflight` (opts for `Preflight`), `wait_ms`, `later_fun`.
   """
+  alias Polianka.EventStore.LockHolders
   alias Polianka.Migrate.{Export, Fault, Flip, Freeze, Journal, Live, Preflight, Rollback, RollbackUse, Smoke}
   alias Polianka.Topic.Owner
   alias Polianka.TopicLink.Catalog
@@ -260,6 +261,20 @@ defmodule Polianka.Migrate.Window do
     note(ctx, "done", :thaw, nil, "unfreezing")
     Freeze.thaw(ctx.store)
     table(ctx)
+    held(ctx)
+  end
+
+  # Last check: nothing but each topic's own node holds its topic.db. The data steps are done, so a holder is
+  # reported (journal and summary), never rolled back.
+  defp held(ctx) do
+    o = Export.opts(ctx)
+
+    lines =
+      for {t, h} <- LockHolders.foreign(o.topics_dir, holders_fun: ctx.o[:holders_fun]),
+          do: "#{t}: #{LockHolders.describe(h)}"
+
+    for l <- lines, do: Journal.event(ctx.j, :done, nil, "topic.db held by " <> l)
+    if lines == [], do: :ok, else: put(ctx, "done", %{"held" => lines})
   end
 
   defp table(ctx) do
@@ -428,7 +443,8 @@ defmodule Polianka.Migrate.Window do
       state: row["state"],
       topics: row["topics"] || %{},
       window_ms: System.os_time(:millisecond) - (row["since_ms"] || 0),
-      frozen?: Owner.window() != nil
+      frozen?: Owner.window() != nil,
+      held: row["held"] || []
     }
   end
 end

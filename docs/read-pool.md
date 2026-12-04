@@ -83,6 +83,29 @@ WAL a reader never blocks the writer: appends keep committing during the copy
 (measured below), no paging needed. Cost: checkpoints cannot pass the snapshot's
 read mark, so the WAL grows for the duration of the copy and is checkpointed after.
 
+## Readers outside the store
+
+The store opens `topic.db` with the `unix-excl` VFS and needs an exclusive
+lock. Any other process with the file open holds a POSIX read lock and the
+node cannot start (universal-fish, 12-04: an agent ipython kernel kept a
+`mode=ro` connection for 14 hours). Rules:
+
+- Outside readers (scripts, export, verify, inventory, agent kernels) open
+  read-only and close in the same function: `after`/`Sqlite3.close` in
+  Elixir, `contextlib.closing(...)` or `try/finally` in Python.
+  `test/lint/readonly_opens_test.exs` checks lib/ and scripts/.
+- For a quick look at a live file prefer `?mode=ro&immutable=1` (no lock
+  taken, ignores the WAL) or a copy.
+- When the node still finds the file locked it reads `/proc/locks`
+  (`Polianka.EventStore.LockHolders`) and names the holder (pid, command,
+  age, parent) in node.log and in the `bin/polianka-node` error. It stops a
+  stray of ours (agent kernel, sqlite3 shell, a `scripts/*.py`, same uid)
+  with SIGTERM unless `store_stop_strays` is off. It never stops a live
+  jcode or someone else's process: it gives up at once and says who to stop.
+  Another polianka node is waited for as before.
+- Migration preflight blocks on a `topic.db` held by anything other than
+  its own node, and the window names any holder left after thaw.
+
 ## Measurements
 
 See test output of `test/event_store/read_pool_test.exs` (numbers in the lane report).

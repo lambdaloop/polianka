@@ -131,6 +131,29 @@ defmodule Polianka.Migrate.WindowBTest do
     assert %{"phase_ms" => %{"export" => _, "flip" => _, "smoke" => _}} = Catalog.window_get(c.store)
   end
 
+  test "a topic.db held after thaw is named in the journal and summary, the window stays done", c do
+    a_db = Path.join([c.topics, "a", "topic.db"])
+
+    kernel = %{
+      pid: 4_242_424,
+      type: "READ",
+      uid: 1,
+      ppid: 1,
+      cmd: "/x/bin/python -u /x/ipython/ipython_driver.py",
+      parent_cmd: "uv",
+      age_s: 90
+    }
+
+    opts = Keyword.put(c.opts, :holders_fun, fn db -> if db == a_db, do: [kernel], else: [] end)
+    assert {:ok, %{state: "done", held: [line]}} = Window.run(opts)
+    assert line =~ "a: pid 4242424 (python -u ipython_driver.py, up 1m30s"
+    assert owners(c.store) == %{"a" => "topic_node", "b" => "topic_node"}
+
+    lines = Journal.read(1, dir: Path.join(c.dir, "migration"))
+    assert Enum.any?(lines, &(&1["phase"] == "done" and &1["msg"] =~ "topic.db held by a: pid 4242424"))
+    assert %{"state" => "done", "held" => [_]} = Catalog.window_get(c.store)
+  end
+
   test "one topic failing to export undoes everything: no dir, no owner, no inbox entry, thawed", c do
     enable("topic:export:b=fail")
     assert {:error, {:export_failed, [{"b", {:fault, "topic:export:b"}}]}} = Window.run(c.opts)
