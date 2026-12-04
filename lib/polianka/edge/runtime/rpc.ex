@@ -117,7 +117,8 @@ defmodule Polianka.Edge.Runtime.Rpc do
   @doc false
   def connecting_switch(server, m, sid, r, ctx) do
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
-      Router.call(server, {:sid, sid}, {:settle_switch, sid, r["type"], :queued, nil}, Runtime.call_ms())
+      # queued: the pick goes on the row now (the launch restore reads it), jcode's answer settles it below
+      Router.call(server, {:sid, sid}, {:settle_switch, sid, r["type"], :queued, r}, Runtime.call_ms())
       deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
       # every request waits for the connection, not only the switch: the availability check reads the routes first
       req = fn body -> call_when_connected(m, sid, body, deadline, true) end
@@ -219,29 +220,34 @@ defmodule Polianka.Edge.Runtime.Rpc do
     res
   end
 
+  # `go?` is asked before every attempt: false ends the wait with :superseded (the launch restore gives way to a pick)
   @doc false
-  def request_when_connected(m, sid, body, deadline) do
-    r =
-      try do
-        m.request(sid, body)
-      catch
-        k, e -> {:error, {k, e}}
-      end
+  def request_when_connected(m, sid, body, deadline, go? \\ fn -> true end) do
+    if go?.() do
+      r =
+        try do
+          m.request(sid, body)
+        catch
+          k, e -> {:error, {k, e}}
+        end
 
-    case r do
-      {:error, {:not_connected, _}} = e -> retry_request(m, sid, body, deadline, e)
-      {:error, {:exit, {:noproc, _}}} = e -> retry_request(m, sid, body, deadline, e)
-      r -> r
+      case r do
+        {:error, {:not_connected, _}} = e -> retry_request(m, sid, body, deadline, e, go?)
+        {:error, {:exit, {:noproc, _}}} = e -> retry_request(m, sid, body, deadline, e, go?)
+        r -> r
+      end
+    else
+      :superseded
     end
   end
 
   @doc false
-  def retry_request(m, sid, body, deadline, e) do
+  def retry_request(m, sid, body, deadline, e, go? \\ fn -> true end) do
     if System.monotonic_time(:millisecond) >= deadline do
       e
     else
       Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
-      request_when_connected(m, sid, body, deadline)
+      request_when_connected(m, sid, body, deadline, go?)
     end
   end
 end

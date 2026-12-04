@@ -1924,6 +1924,59 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 15_000
       assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}, 15_000
     end
+
+    # effort-probe 2026-12-04: a pick reached jcode, then the spawn's restore sent its stale opus high 50 ms later
+    test "a pick made while a spawn is still connecting is what jcode runs, the spawn's model never follows it", %{
+      rt: rt
+    } do
+      up = :counters.new(1, [])
+      me = self()
+      Application.put_env(:polianka, :restore_model_poll_ms, 10)
+      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
+
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}
+      ])
+
+      base = :persistent_term.get({CallSession, :reply})
+
+      :persistent_term.put({CallSession, :reply}, fn b ->
+        cond do
+          :counters.get(up, 1) == 0 ->
+            {:error, {:not_connected, :connecting}}
+
+          b[:req] == "list_models" ->
+            {:ok, %{"ev" => "models", "models" => ["claude-opus-5-5", "claude-sonnet-5-5"]}}
+
+          true ->
+            if b[:req] in ["set_model", "set_reasoning_effort"], do: send(me, {:sent, b})
+            base.(b)
+        end
+      end)
+
+      Runtime.handle(rt, spawn_cmd("p1", %{"model" => "claude-opus-5-5", "thinking" => "high"}))
+
+      assert %{"accepted" => true, "connecting" => true} =
+               Runtime.handle(rt, %{
+                 "op" => "set_model",
+                 "node" => "p1",
+                 "provider" => "anthropic",
+                 "modelId" => "claude-sonnet-5-5",
+                 "level" => "medium"
+               })
+
+      Process.sleep(100)
+      :counters.put(up, 1, 1)
+
+      assert_receive {:sent, %{req: "set_model", model: first}}, 15_000
+      assert first == "claude:claude-sonnet-5-5"
+      assert_receive {:sent, %{req: "set_reasoning_effort", effort: "medium"}}, 15_000
+      # the restore has run out by now (each attempt polls every 10 ms)
+      Process.sleep(500)
+      refute_received {:sent, %{req: "set_model", model: "claude:claude-opus-5-5"}}
+      refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
+    end
   end
 
   describe "ops" do

@@ -133,7 +133,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
       s ->
         if res == :queued,
-          do: Models.settle_queued(st, s, kind),
+          do: Models.settle_queued(st, s, kind, attrs),
           else: Models.settle_done(st, s, kind, res, attrs)
 
         {:reply, :ok, st}

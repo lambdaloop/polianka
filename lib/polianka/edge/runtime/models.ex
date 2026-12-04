@@ -147,18 +147,32 @@ defmodule Polianka.Edge.Runtime.Models do
   # raw requests until then, so each request waits for the connection (a refusal used to be dropped
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
+  # A pick made while the session starts is recorded on the row and sent by its own path, which also waits for the
+  # connection: the restore reads the row when it begins and, before each attempt, gives way when the row's model or
+  # thinking changed since (a stale spawn value sent after the pick used to override it).
   @doc false
-  def restore_model(st, m, sid, s, origin) do
+  def restore_model(st, m, sid, s0, origin) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
+    s = Map.merge(s0, reject_nil(row(st, sid) || %{}))
     model_reqs = restore_model_reqs(st, m, sid, s, deadline)
 
     # a spawn and a relaunch send the stored effort when it is valid; a blank one is left to jcode
     reqs = model_reqs ++ effort_reqs(launch_effort(s))
 
     for body <- reqs do
-      res = Rpc.request_when_connected(m, sid, body, deadline)
+      res = Rpc.request_when_connected(m, sid, body, deadline, fn -> not picked_since?(st, sid, s, body) end)
       if H.kind(body) == :set_effort, do: log_effort(st, s, H.setting(body), origin, effort_outcome(res))
       note_unapplied(st, s, body, res)
+    end
+  end
+
+  # the row's setting this restore request carries differs from the one it was built from: a pick came in meanwhile
+  defp picked_since?(st, sid, s, body) do
+    key = if H.kind(body) == :set_model, do: "model", else: "thinking"
+
+    case row(st, sid) do
+      %{} = now -> Map.has_key?(now, key) and now[key] != s[key]
+      _ -> false
     end
   end
 
@@ -186,6 +200,7 @@ defmodule Polianka.Edge.Runtime.Models do
 
   defp note_unapplied(_st, _s, _body, :ok), do: :ok
   defp note_unapplied(_st, _s, _body, {:ok, _}), do: :ok
+  defp note_unapplied(_st, _s, _body, :superseded), do: :ok
 
   defp note_unapplied(st, s, body, other) do
     note = "#{H.setting(body)} not applied: #{inspect(other, limit: 5)}"
@@ -239,6 +254,7 @@ defmodule Polianka.Edge.Runtime.Models do
   end
 
   @doc false
+  def effort_outcome(:superseded), do: "superseded by a pick"
   def effort_outcome({:error, e}), do: "error: #{inspect(e, limit: 5)}"
   def effort_outcome(_), do: "ok"
 
@@ -304,12 +320,28 @@ defmodule Polianka.Edge.Runtime.Models do
   def read_back(m, sid),
     do: readback_attrs(runtime_info(m, %{"id" => sid}, System.monotonic_time(:millisecond) + @learn_wait_ms) || %{})
 
+  # a queued pick is recorded on the row at once, as a pick to a running session is: a launch restore that starts or
+  # retries meanwhile reads the row and gives way to it, and a relaunch runs it (settle_done writes what jcode runs)
   @doc false
-  def settle_queued(st, s, kind) do
+  def settle_queued(st, s, kind, r \\ nil) do
+    st =
+      with %{} <- r, {:ok, r} <- choice_for(s, r), choice when choice != %{} <- pick_attrs(r) do
+        st = Runtime.update(st, s["id"], choice)
+        Runtime.publish(st, s, "session.status", choice)
+        st
+      else
+        _ -> st
+      end
+
     Runtime.publish(st, s, "session.status", %{
       "status_detail" => "#{what_of(kind)} queued: applies once the session connects"
     })
   end
+
+  # the row fields a pick sets: its model (a model switch) and its level
+  @doc false
+  def pick_attrs(r),
+    do: reject_nil(%{"model" => (r["type"] == "set_model" && model_choice(r)) || nil, "thinking" => level_of(r)})
 
   # the values a settled switch writes. An accepted one takes its model from the read-back; its thinking comes from
   # jcode's change report (pe_model), because an effort that was queued is applied later and a read-back taken now
@@ -359,8 +391,7 @@ defmodule Polianka.Edge.Runtime.Models do
         {err(e), st}
 
       {:ok, r} ->
-        choice =
-          reject_nil(%{"model" => (r["type"] == "set_model" && model_choice(r)) || nil, "thinking" => level_of(r)})
+        choice = pick_attrs(r)
 
         case row(st, sid) do
           %{"status" => stt} = s when stt not in @live and choice != %{} ->
