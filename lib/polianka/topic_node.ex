@@ -88,12 +88,26 @@ defmodule Polianka.TopicNode do
       topic: cfg[:id],
       home: cfg[:node_host] || cfg[:edge] || hostname(),
       release: cfg[:release_sha],
+      window_epoch: export_epoch(cfg),
       token: cfg[:hub_token],
       transport_opts: [url: url],
       apply_fun: &Runtime.handle(rt, &1),
       status_fun: fn -> %{"sessions" => live_sessions(rt)} end
     ]
   end
+
+  # the migration window that moved this topic here wrote its epoch to export.json; a topic created here has none
+  defp export_epoch(cfg) do
+    path = Path.join(Boot.paths(cfg).dir, "export.json")
+
+    case File.read(path) do
+      {:error, :enoent} -> 0
+      {:ok, text} -> parse_epoch!(JSON.decode(text), path)
+    end
+  end
+
+  defp parse_epoch!({:ok, %{"epoch" => e}}, _) when is_integer(e) and e >= 0, do: e
+  defp parse_epoch!(other, path), do: raise(ArgumentError, "bad #{path}: #{inspect(other)}")
 
   defp live_sessions(rt) do
     rt

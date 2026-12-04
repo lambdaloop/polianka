@@ -126,5 +126,16 @@ defmodule Polianka.TopicNode.BootTest do
              Enum.find(specs, &(&1.id == Polianka.TopicNode.Link))
 
     assert opts[:topic] == "tl"
+    assert opts[:window_epoch] == 0
+  end
+
+  test "a migrated node says the window epoch of its export in hello", %{tmp_dir: dir} do
+    # the hub nacks stale_owner when the hello epoch is below the catalog row's, so a moved topic never linked
+    File.mkdir_p!(Path.join(dir, "tl"))
+    File.write!(Path.join([dir, "tl", "export.json"]), ~s({"epoch":2,"topics":[]}))
+    cfg = [id: "tl", topics_dir: dir, hub_url: "ws://127.0.0.1:1/ws/topic", hub_token: "t"]
+    assert {:ok, {_, specs}} = TopicNode.init(cfg)
+    %{start: {_, _, [opts]}} = Enum.find(specs, &(&1.id == Polianka.TopicNode.Link))
+    assert opts[:window_epoch] == 2
   end
 end
