@@ -116,4 +116,15 @@ defmodule Polianka.TopicNode.BootTest do
       refute Process.whereis(TopicNode)
     end
   end
+
+  test "a node with a hub url gets a valid hub link child spec", %{tmp_dir: dir} do
+    # the link entry once skipped the {name, spec} wrapper, so the bare options became the child and boot crashed
+    cfg = [id: "tl", topics_dir: dir, hub_url: "ws://127.0.0.1:1/ws/topic", hub_token: "t"]
+    assert {:ok, {_, specs}} = TopicNode.init(cfg)
+
+    assert %{id: Polianka.TopicNode.Link, start: {Polianka.TopicNode.Link, :start_link, [opts]}} =
+             Enum.find(specs, &(&1.id == Polianka.TopicNode.Link))
+
+    assert opts[:topic] == "tl"
+  end
 end

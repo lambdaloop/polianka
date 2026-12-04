@@ -78,7 +78,7 @@ defmodule Polianka.TopicNode do
   defp link_child(children, cfg, rt) do
     case cfg[:hub_url] do
       nil -> children
-      url -> children ++ [{Link, link_opts(cfg, rt, url)}]
+      url -> children ++ [{nil, {Link, link_opts(cfg, rt, url)}}]
     end
   end
 
