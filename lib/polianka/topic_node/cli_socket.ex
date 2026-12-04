@@ -184,7 +184,7 @@ defmodule Polianka.TopicNode.CliSocket do
     {out, _} = Code.eval_string(File.read!(req["script"]), binding)
     pinned = apply? and match?({:ok, _}, out) and is_binary(req["release"]) and pin(ctx, req["release"])
     Logger.info("topic node #{ctx.id}: hot load: #{inspect(out, limit: 50)}, pinned: #{inspect(pinned)}")
-    %{"ok" => true, "result" => inspect(out, limit: :infinity, width: :infinity), "pinned" => pinned}
+    %{"ok" => true, "result" => inspect(out, limit: 100_000, width: 200), "pinned" => pinned}
   rescue
     e ->
       Logger.error("topic node #{ctx.id}: hot load raised: " <> Exception.format(:error, e, __STACKTRACE__))
