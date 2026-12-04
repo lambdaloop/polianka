@@ -1,6 +1,7 @@
 defmodule Polianka.Migrate.PreflightTest do
   use ExUnit.Case, async: false
 
+  alias Polianka.Jcode.Daemon
   alias Polianka.Migrate.{FakeLive, Preflight}
   alias Polianka.TopicLink.Catalog
 
@@ -159,6 +160,61 @@ defmodule Polianka.Migrate.PreflightTest do
     assert [{"a", "child processes"}] = failing(res)
     assert Enum.any?(Preflight.lines(res), &(&1 =~ "4242 sleep 1000"))
     assert FakeLive.calls() == []
+  end
+
+  describe "one /proc walk serves every run dir" do
+    setup do
+      run = "/tmp/pe-pf-run-#{System.unique_integer([:positive])}"
+
+      port =
+        Port.open({:spawn_executable, System.find_executable("sleep")},
+          args: ["31"],
+          env: [{~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}]
+        )
+
+      {:os_pid, ospid} = Port.info(port, :os_pid)
+      on_exit(fn -> System.cmd("kill", [to_string(ospid)], env: [], stderr_to_stdout: true) end)
+      %{run: run, ospid: to_string(ospid)}
+    end
+
+    test "procs_by_run groups the pids by run dir and agrees with procs/1", %{run: run, ospid: ospid} do
+      index = Daemon.procs_by_run([run, "/tmp/pe-pf-none"])
+      assert index == %{run => [ospid], "/tmp/pe-pf-none" => []}
+      assert Daemon.procs(run) == [ospid]
+    end
+
+    test "the preflight lists the child found by the shared scan", %{opts: opts, run: run, ospid: ospid} do
+      FakeLive.update(&put_in(&1, [:topics, "a", :runs], [run]))
+      scanned = self()
+
+      opts =
+        opts
+        |> Keyword.delete(:procs_fun)
+        |> Keyword.put(:procs_by_run_fun, fn runs ->
+          send(scanned, {:scanned, runs})
+          Daemon.procs_by_run(runs)
+        end)
+
+      res = Preflight.run(opts)
+      assert [{"a", "child processes"}] = failing(res)
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "#{ospid} /usr/bin/sleep 31"))
+      assert_received {:scanned, [^run]}
+      refute_received {:scanned, _}
+    end
+
+    test "a failed shared scan falls back to a scan per run dir, never to 'no children'", %{
+      opts: opts,
+      run: run,
+      ospid: ospid
+    } do
+      FakeLive.update(&put_in(&1, [:topics, "a", :runs], [run]))
+
+      opts =
+        opts |> Keyword.delete(:procs_fun) |> Keyword.put(:procs_by_run_fun, fn _ -> raise "no /proc" end)
+
+      res = Preflight.run(opts)
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "#{ospid} /usr/bin/sleep 31"))
+    end
   end
 
   test "a session still starting blocks", %{opts: opts} do

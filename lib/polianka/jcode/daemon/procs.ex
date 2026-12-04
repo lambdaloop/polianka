@@ -44,6 +44,25 @@ defmodule Polianka.Jcode.Daemon.Procs do
         do: pid
   end
 
+  @doc """
+  The processes of every run in `runs` from ONE walk of /proc: `%{run => [pid]}`. `procs/1` walks /proc for a
+  single run, which costs seconds on a busy machine, so a caller that asks about many runs (the migration
+  preflight) scans once and hands each run its pids to `child_procs/2`.
+  """
+  def procs_by_run(runs) do
+    want = MapSet.new(runs, &("JCODE_RUNTIME_DIR=" <> &1))
+    empty = Map.new(runs, &{&1, []})
+
+    for pid <- File.ls!("/proc"),
+        String.match?(pid, ~r/^\d+$/),
+        {:ok, env} <- [File.read("/proc/#{pid}/environ")],
+        hit <- String.split(env, <<0>>),
+        MapSet.member?(want, hit),
+        reduce: empty do
+      acc -> Map.update!(acc, String.replace_prefix(hit, "JCODE_RUNTIME_DIR=", ""), &[pid | &1])
+    end
+  end
+
   def main_state(sock) do
     case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false], 1000) do
       {:ok, s} ->
@@ -231,10 +250,10 @@ defmodule Polianka.Jcode.Daemon.Procs do
   tasks (`work.list`) first, then the scan for what is not a task (without the tasks' process
   trees and the supervisor's VM).
   """
-  def child_procs(run) do
+  def child_procs(run, pids \\ nil) do
     case Polianka.Host.connected?(run) && Polianka.Host.work(run, timeout: 5_000) do
       {:ok, tasks} ->
-        linked_procs(run, tasks)
+        linked_procs(run, tasks, pids)
 
       # not connected (no host link, refused, reconnecting, or the hub restarted and lost its
       # tokens): the plain scan, still without the supervisor's own VM. The VM is told apart by its
@@ -242,16 +261,16 @@ defmodule Polianka.Jcode.Daemon.Procs do
       # POLIANKA_HOST_SOCK (Rust and the tasks get both stripped), so a user's `iex` or
       # `mix phx.server` still counts as work.
       _ ->
-        for {pid, label} <- scan_child_procs(run), not supervisor_vm?(pid), do: {pid, label}
+        for {pid, label} <- scan_child_procs(run, pids), not supervisor_vm?(pid), do: {pid, label}
     end
   end
 
   # a connected run: its running tasks, then what the scan finds outside their trees and the VM
-  defp linked_procs(run, tasks) do
+  defp linked_procs(run, tasks, pids) do
     running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
     tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
     from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
-    rest = for {pid, label} <- scan_child_procs(run), pid not in tree, not supervisor_vm?(pid), do: {pid, label}
+    rest = for {pid, label} <- scan_child_procs(run, pids), pid not in tree, not supervisor_vm?(pid), do: {pid, label}
     from_tasks ++ rest
   end
 
@@ -282,14 +301,14 @@ defmodule Polianka.Jcode.Daemon.Procs do
 
   defp cmd_label(args), do: Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)
 
-  defp scan_child_procs(run) do
+  defp scan_child_procs(run, pids) do
     bridge =
       case File.read(Daemon.paths(run).pid) do
         {:ok, b} -> b |> String.split() |> List.first()
         _ -> nil
       end
 
-    for pid <- procs(run),
+    for pid <- pids || procs(run),
         pid != bridge,
         {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
         args = String.split(cmd, <<0>>, trim: true),

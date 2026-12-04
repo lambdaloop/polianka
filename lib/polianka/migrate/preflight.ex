@@ -11,7 +11,7 @@ defmodule Polianka.Migrate.Preflight do
   """
   require Logger
   alias Polianka.Flags
-  alias Polianka.Jcode.Builds
+  alias Polianka.Jcode.{Builds, Daemon}
   alias Polianka.Migrate.{Live, NodeCheck}
   alias Polianka.Topic.Owner, as: TopicOwner
   alias Polianka.TopicLink.{Catalog, Owner}
@@ -25,7 +25,11 @@ defmodule Polianka.Migrate.Preflight do
   def run(opts \\ []) do
     live = Keyword.get(opts, :live, Live)
     topics = live.topics()
-    opts = Keyword.put(opts, :job_index, job_index(topics, opts))
+
+    opts =
+      opts
+      |> Keyword.put(:job_index, job_index(topics, opts))
+      |> Keyword.put(:proc_index, proc_index(topics, live, opts))
 
     items =
       global(opts) ++
@@ -215,9 +219,31 @@ defmodule Polianka.Migrate.Preflight do
 
   # -- per topic
 
+  # One walk of /proc for every run dir of every topic (a walk per run dir took 4 to 33 s each on the live
+  # machine). If the walk fails the index is nil and each run dir is scanned on its own, as before: a failed
+  # scan must never turn into "no child processes".
+  defp proc_index(topics, live, opts) do
+    if opts[:procs_fun] do
+      nil
+    else
+      runs = topics |> Enum.flat_map(&live.run_dirs/1) |> Enum.uniq()
+      (opts[:procs_by_run_fun] || (&Daemon.procs_by_run/1)).(runs)
+    end
+  catch
+    kind, reason ->
+      Logger.warning(
+        "migration preflight: one-pass process scan failed, scanning per run dir: #{inspect({kind, reason})}"
+      )
+
+      nil
+  end
+
+  defp indexed_procs(nil), do: &Daemon.child_procs/1
+  defp indexed_procs(index), do: fn run -> Daemon.child_procs(run, Map.get(index, run, [])) end
+
   defp topic_items(topic, live, opts) do
     sessions = live.sessions(topic)
-    procs = opts[:procs_fun] || (&Polianka.Jcode.Daemon.child_procs/1)
+    procs = opts[:procs_fun] || indexed_procs(opts[:proc_index])
 
     starting = for s <- sessions, s["status"] == "starting", do: s["id"]
 

@@ -782,6 +782,8 @@ defmodule Polianka.Jcode.Daemon do
   defdelegate kill_cgroup(a), to: Polianka.Jcode.Daemon.Procs
   defdelegate missing_masks(a, b), to: Polianka.Jcode.Daemon.Procs
   defdelegate child_procs(a), to: Polianka.Jcode.Daemon.Procs
+  defdelegate child_procs(a, b), to: Polianka.Jcode.Daemon.Procs
+  defdelegate procs_by_run(a), to: Polianka.Jcode.Daemon.Procs
   defdelegate note_lost(a, b), to: Polianka.Jcode.Daemon.Lost
   defdelegate take_lost_note(a), to: Polianka.Jcode.Daemon.Lost
   defdelegate lost_text(a), to: Polianka.Jcode.Daemon.Lost
