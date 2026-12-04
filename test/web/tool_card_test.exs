@@ -119,4 +119,10 @@ defmodule PoliankaWeb.ToolCardTest do
              nid: c.root
            ) =~ "data-pop"
   end
+
+  test "a start ask whose proposal is only an id string does not crash the card" do
+    ask = fn p -> %{"irreversible_class" => "access", "access" => %{"op" => "start", "proposal" => p}} end
+    refute PoliankaWeb.ToolCardController.start_ask?(ask.("p_01m831b7wp46r9gd6y6d7sv0s6"), "s1")
+    assert PoliankaWeb.ToolCardController.start_ask?(ask.(%{"session" => "s1"}), "s1")
+  end
 end

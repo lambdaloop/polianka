@@ -206,19 +206,24 @@ defmodule PoliankaWeb.ToolCardController do
   defp start_ask(tid, sid) do
     case Read.table(tid, "asks") do
       {:ok, l} when is_list(l) ->
-        l
-        |> Enum.filter(fn r ->
-          ac = dec(r["access"])
-
-          to_string(r["irreversible_class"]) == "access" and is_map(ac) and ac["op"] == "start" and
-            (ac["session"] == sid or r["session"] == sid or get_in(ac, ["proposal", "session"]) == sid)
-        end)
-        |> List.last()
+        l |> Enum.filter(&start_ask?(&1, sid)) |> List.last()
 
       _ ->
         nil
     end
   end
+
+  @doc false
+  def start_ask?(r, sid) do
+    ac = dec(r["access"])
+
+    to_string(r["irreversible_class"]) == "access" and is_map(ac) and ac["op"] == "start" and
+      (ac["session"] == sid or r["session"] == sid or proposal_session(ac["proposal"]) == sid)
+  end
+
+  # a proposal is a map with its session, or only its id (a string)
+  defp proposal_session(%{"session" => s}), do: s
+  defp proposal_session(_), do: nil
 
   defp dec(%{} = m), do: m
 
