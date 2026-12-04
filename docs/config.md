@@ -207,6 +207,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_land_check_scope_of` | fun | `&Polianka.Edge.Runtime.HostDeps.scope_of/1` | test | test seam: function giving the scope (sandbox input) of the session whose land check runs |
 | `test_launch_slots` | module | `nil` | test | test seam: number of concurrent jcode daemon boots allowed (default 16) |
 | `test_native_command_sender` | module | `nil` | test | test seam: function sending native commands from a topic |
+| `test_node_apply` | fun | `nil` | test | test seam: function applying a hub command on a topic node (default Polianka.Edge.Runtime.handle/1) |
 | `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | test seam: actions module of the A pages |
 | `test_pages_a_command` | module | `nil` | test | test seam: function sending commands from the A pages |
 | `test_pages_c_actions` | module | `nil` | test | test seam: actions module of the C pages |
