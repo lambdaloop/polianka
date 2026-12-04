@@ -148,4 +148,49 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     assert {"up\n", 0} = run(ctx.env, ["start", "t1"])
     assert {"up\n", 0} = run(ctx.env, ["start", "t2"])
   end
+
+  describe "smoke" do
+    setup ctx do
+      base = Path.dirname(ctx.topics)
+      rel = Path.join(base, "rel-smoke")
+
+      File.write!(rel, """
+      #!/usr/bin/env bash
+      echo "$POLIANKA_ROLE|$POLIANKA_TOPIC_MODE|${POLIANKA_COOKIE_LEAK:-}" >>"$FAKE_LOG"
+      [[ -n "${FAKE_FAIL:-}" ]] && exit 1
+      d="$POLIANKA_TOPICS_DIR/$POLIANKA_TOPIC_ID"
+      mkdir -p "$d/smoke"
+      echo '{"head_seq":3,"schema_version":1}' >"$d/smoke/result.json"
+      """)
+
+      File.chmod!(rel, 0o755)
+      File.mkdir_p!(Path.join(ctx.topics, "t1"))
+      File.write!(Path.join([ctx.topics, "t1", "topic.db"]), "x")
+      {:ok, smoke_env: List.keystore(ctx.env, "POLIANKA_RELEASE", 0, {"POLIANKA_RELEASE", rel})}
+    end
+
+    test "a topic with no topic.db is refused", ctx do
+      File.rm!(Path.join([ctx.topics, "t1", "topic.db"]))
+      assert {out, 1} = run(ctx.smoke_env, ["smoke", "t1"])
+      assert out =~ "no topic.db"
+    end
+
+    test "boots once in smoke mode with the node's environment and prints the result", ctx do
+      assert {out, 0} = run(ctx.smoke_env, ["smoke", "t1"])
+      assert JSON.decode!(String.trim(out)) == %{"head_seq" => 3, "schema_version" => 1}
+      assert [line] = ctx.log |> File.read!() |> String.split("\n", trim: true)
+      assert line == "topic|smoke|"
+    end
+
+    test "a failing boot is an error", ctx do
+      assert {out, 1} = run([{"FAKE_FAIL", "1"} | ctx.smoke_env], ["smoke", "t1"])
+      assert out =~ "smoke boot of t1 failed"
+    end
+
+    test "it never boots over a running node", ctx do
+      assert {_, 0} = run(ctx.env, ["start", "t1"])
+      assert {out, 1} = run(ctx.smoke_env, ["smoke", "t1"])
+      assert out =~ "a node of t1 is running"
+    end
+  end
 end

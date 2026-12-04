@@ -121,7 +121,7 @@ defmodule Polianka.Migrate.WindowATest do
   end
 
   test "the unbuilt later phases abort the window", %{opts: opts, store: store} do
-    assert {:error, :not_built} = Window.run(Keyword.delete(opts, :later_fun))
+    assert {:error, :boom} = Window.run(Keyword.put(opts, :later_fun, fn _ -> {:error, :boom} end))
     assert %{"state" => "aborted"} = Catalog.window_get(store)
     assert Owner.window() == nil
   end
@@ -132,7 +132,7 @@ defmodule Polianka.Migrate.WindowATest do
   end
 
   test "the epoch grows with every window", %{opts: opts} do
-    assert {:error, :not_built} = Window.run(Keyword.delete(opts, :later_fun))
+    assert {:error, :boom} = Window.run(Keyword.put(opts, :later_fun, fn _ -> {:error, :boom} end))
     assert {:ok, %{epoch: 2}} = Window.run(opts)
   end
 
@@ -155,15 +155,18 @@ defmodule Polianka.Migrate.WindowATest do
     assert {:error, {:cannot_resume, "done"}} = Window.resume(opts)
   end
 
-  test "rollback before any flip aborts and thaws, later states are not its job", %{opts: opts, store: store} do
+  test "rollback before any flip aborts and thaws, a finished window is the rollback after use", %{
+    opts: opts,
+    store: store
+  } do
     assert {:ok, _} = Window.run(opts)
     assert :ok = Window.rollback(opts)
     assert %{"state" => "aborted", "reason" => reason} = Catalog.window_get(store)
     assert reason =~ "operator_rollback"
     assert Owner.window() == nil
 
-    :ok = Catalog.window_put(store, %{"state" => "flipped", "epoch" => 9})
-    assert {:error, {:cannot_rollback, "flipped"}} = Window.rollback(opts)
+    :ok = Catalog.window_put(store, %{"state" => "done", "epoch" => 9})
+    assert {:error, {:cannot_rollback, "done"}} = Window.rollback(opts)
   end
 
   test "dry run reads and writes nothing", %{opts: opts, store: store} do

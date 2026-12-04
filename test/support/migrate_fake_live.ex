@@ -17,6 +17,7 @@ defmodule Polianka.Migrate.FakeLive do
         end),
       outbox: opts[:outbox] || 0,
       attached: MapSet.new(opts[:attached] || []),
+      runtime_db: opts[:runtime_db],
       calls: []
     }
 
@@ -64,6 +65,17 @@ defmodule Polianka.Migrate.FakeLive do
 
   @impl true
   def outbox_pending, do: Agent.get(@name, & &1.outbox)
+
+  @impl true
+  def topic_meta(topic), do: %{"slug" => topic, "cwd" => "/work/" <> topic}
+
+  @impl true
+  def runtime_snapshot(dest) do
+    case Agent.get(@name, & &1.runtime_db) do
+      nil -> dest |> Polianka.EdgeStore.open() |> Polianka.EdgeStore.close()
+      src -> File.cp(src, dest)
+    end
+  end
 
   @flag {Polianka.Flags, :strict_no_autostart}
 
@@ -114,5 +126,47 @@ defmodule Polianka.Migrate.FakeLive do
       )
 
     {spec, name}
+  end
+
+  @doc """
+  A small hub for the data-plane tests: events for topics `a` (3) and `b` (2) in `store`, a `_cmd:e1` slice with one
+  applied and one pending command per topic, and a runtime.db under `dir` with the session rows of both topics, a
+  policy row, settings of `a` and one applied command. Returns `%{heads: %{"a" => 3, "b" => 2}, runtime_db: path}`.
+  """
+  def hub_fixture(dir, store) do
+    for {t, n} <- [{"a", 3}, {"b", 2}], i <- 1..n do
+      ev = %{"id" => "#{t}-#{i}", "type" => "post.created", "node" => "n1", "payload" => %{"id" => "p#{t}#{i}"}}
+      {:ok, _} = Polianka.EventStore.append(store, t, [ev])
+    end
+
+    for {id, t} <- [{"c-pending-a", "a"}, {"c-pending-b", "b"}] do
+      rec = %{
+        "edge" => "e1",
+        "id" => id,
+        "cmd" => %{"op" => "x", "topic" => t},
+        "created_ms" => 10,
+        "expires_at" => 9_999_999_999_999,
+        "status" => "pending"
+      }
+
+      {:ok, _} = Polianka.EdgeLink.CmdLog.create(store, rec)
+    end
+
+    rt = Path.join(dir, "live-runtime.db")
+    db = Polianka.EdgeStore.open(rt)
+
+    :ok =
+      Polianka.EdgeStore.kv_put_many(db, [
+        {"s:m1", %{"topic" => "a", "role" => "manager", "cwd" => "/work/a"}},
+        {"s:w1", %{"topic" => "a", "role" => "worker"}},
+        {"s:m2", %{"topic" => "b", "role" => "manager", "cwd" => "/work/b"}},
+        {"session_index", ["m1", "w1", "m2"]},
+        {"policy", %{"p" => 1}},
+        {"topic_settings:a", %{"x" => 1}}
+      ])
+
+    :ok = Polianka.EdgeStore.applied_put(db, "ap1", %{"topic" => "a", "status" => "ok"})
+    Polianka.EdgeStore.close(db)
+    %{heads: %{"a" => 3, "b" => 2}, runtime_db: rt}
   end
 end

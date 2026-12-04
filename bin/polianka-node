@@ -4,6 +4,7 @@
 #   ensure <id> [--pid P] [--kind tui|headless]
 #           start the node unless it answers on cli.sock, then register this holder (pjcode's whole job).
 #   start   start the node detached unless it answers; wait for cli.sock. Races start one node (flock node.lock).
+#   smoke   boot once in read-only smoke mode and print smoke/result.json (the migration window's check).
 #   status  the node's status JSON, or "down" (exit 1).
 #   stop    ask the node to stop (daemons keep running; the next pjcode adopts them); fine when it is down.
 #   open <id> <slug> [--pid P] [--cwd DIR]  ensure, then the manager's TUI argv in `polianka` reply format.
@@ -52,6 +53,14 @@ call() {
 
 answers() { [[ -S "$SOCK" ]] && call '{"verb":"ping"}' | grep -q '"pong":true'; }
 
+# a node gets only the environment it is meant to have: every other POLIANKA_* and RELEASE_* variable is dropped
+scrub_env() {
+  local v
+  for v in $(compgen -e); do
+    case "$v" in POLIANKA_ROLE | POLIANKA_TOPIC_ID | POLIANKA_TOPICS_DIR | POLIANKA_JCODE_BIN | POLIANKA_JCODE_HOME | POLIANKA_REPO | POLIANKA_WORKTREES | POLIANKA_PROMPTS_DIR | POLIANKA_EDGE | POLIANKA_TOPIC_LOCKS | POLIANKA_HUB_URL | POLIANKA_HUB_TOKEN | POLIANKA_NODE_*) ;; POLIANKA_* | RELEASE_*) unset "$v" ;; esac
+  done
+}
+
 start() {
   wrong_machine || true
   [[ -x "$REL" ]] || die "no release at $REL (run scripts/deploy.sh)"
@@ -64,9 +73,7 @@ start() {
     (
       exec 9>&-
       export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS"
-      for v in $(compgen -e); do
-        case "$v" in POLIANKA_ROLE | POLIANKA_TOPIC_ID | POLIANKA_TOPICS_DIR | POLIANKA_JCODE_BIN | POLIANKA_JCODE_HOME | POLIANKA_REPO | POLIANKA_WORKTREES | POLIANKA_PROMPTS_DIR | POLIANKA_EDGE | POLIANKA_TOPIC_LOCKS | POLIANKA_HUB_URL | POLIANKA_HUB_TOKEN | POLIANKA_NODE_*) ;; POLIANKA_* | RELEASE_*) unset "$v" ;; esac
-      done
+      scrub_env
       setsid nohup "$REL" start >>"$DIR/node.log" 2>&1 </dev/null &
     )
     local n=$((WAIT * 10))
@@ -95,6 +102,23 @@ case "$cmd" in
   start)
     start
     echo "up"
+    ;;
+  smoke)
+    # smoke <id>: boot the node once in read-only smoke mode (no sweep, no session, no append), print its
+    # smoke/result.json. The window's check; refused while a node answers, never leaves a node behind.
+    wrong_machine || true
+    [[ -x "$REL" ]] || die "no release at $REL"
+    answers && die "a node of $id is running: smoke boots only a topic with no node"
+    [[ -f "$DIR/topic.db" ]] || die "no topic.db in $DIR: nothing to boot"
+    rm -f "$DIR/smoke/result.json"
+    (
+      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS"
+      scrub_env
+      export POLIANKA_TOPIC_MODE=smoke
+      exec timeout "${POLIANKA_SMOKE_WAIT:-60}" "$REL" start >>"$DIR/node.log" 2>&1 </dev/null
+    ) || die "smoke boot of $id failed (see $DIR/node.log)"
+    [[ -s "$DIR/smoke/result.json" ]] || die "smoke boot of $id wrote no result"
+    cat "$DIR/smoke/result.json"
     ;;
   status)
     wrong_machine || true

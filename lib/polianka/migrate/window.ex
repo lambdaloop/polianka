@@ -1,8 +1,9 @@
 defmodule Polianka.Migrate.Window do
   @moduledoc """
-  The migration window, phases 1 to 4 (preflight, freeze, close, drain) and the abort path. Phases 5 to 8
-  (export, flip, smoke, thaw) are `later_fun` hooks and answer `{:error, :not_built}` until they exist, which
-  aborts the window and thaws.
+  The migration window: preflight, freeze, close, drain, then export, flip, smoke boot and thaw, and the abort
+  path. A failure before the flip deletes this epoch's export; a failure after it gives every owner back to `live`
+  (`Rollback.unwind/3`) while the hub is still frozen, then thaws. `later_fun` replaces the data plane (export to
+  thaw) in tests of the control plane.
 
   Order matters: the whole hub is frozen BEFORE any session is closed (a closed topic can not come back), the
   closes go through `Live.close/1` (the supervisor stop path with cause `migration_window`, never a kill), the
@@ -15,14 +16,24 @@ defmodule Polianka.Migrate.Window do
   Options: `store`, `live` (module), `journal` (opts for `Journal.open/2`), `epoch`, `close_ms` (60 s per topic),
   `drain_ms` (30 s per topic), `poll_ms`, `preflight` (opts for `Preflight`), `wait_ms`, `later_fun`.
   """
-  alias Polianka.Migrate.{Fault, Freeze, Journal, Live, Preflight}
+  alias Polianka.Migrate.{Export, Fault, Flip, Freeze, Journal, Live, Preflight, Rollback, Smoke}
   alias Polianka.Topic.Owner
   alias Polianka.TopicLink.Catalog
 
   @open ~w(frozen closing draining exporting flipped smoke rolling_back)
   @before_flip ~w(preflight frozen closing draining)
-  @steps [:freeze, :close, :drain, :later]
-  @resume_from %{"preflight" => :freeze, "frozen" => :close, "closing" => :close, "draining" => :drain}
+  @steps [:freeze, :close, :drain]
+  @data_steps [:export, :flip, :smoke, :thaw]
+  @resume_from %{
+    "preflight" => :freeze,
+    "frozen" => :close,
+    "closing" => :close,
+    "draining" => :drain,
+    "exporting" => :export,
+    "flipped" => :smoke,
+    "smoke" => :smoke
+  }
+  @data_states ~w(exporting flipped smoke)
 
   @doc "Run a whole window. `{:ok, summary}` or `{:error, reason}` (the window is then aborted and thawed)."
   def run(opts) do
@@ -43,7 +54,7 @@ defmodule Polianka.Migrate.Window do
         ctx = ctx(opts, epoch)
         Freeze.restore(store)
         note(ctx, s, :resume, nil, "resuming from #{s}")
-        go(ctx, Enum.drop_while(@steps, &(&1 != @resume_from[s])))
+        go(ctx, Enum.drop_while(steps(ctx), &(&1 != @resume_from[s])))
 
       %{"state" => s} ->
         {:error, {:cannot_resume, s}}
@@ -63,6 +74,15 @@ defmodule Polianka.Migrate.Window do
         Freeze.restore(store)
         abort(ctx, :operator_rollback)
         :ok
+
+      %{"state" => s, "epoch" => epoch} = row when s in @data_states ->
+        ctx = ctx(opts, epoch)
+        Freeze.restore(store)
+
+        with :ok <- Rollback.unwind(Export.opts(ctx), s, heads(row)) do
+          if s == "exporting", do: abort(ctx, :operator_rollback)
+          :ok
+        end
 
       %{"state" => s} ->
         {:error, {:cannot_rollback, s}}
@@ -118,7 +138,7 @@ defmodule Polianka.Migrate.Window do
              "since_ms" => System.os_time(:millisecond)
            }),
          :ok <- Fault.hit("after:preflight") do
-      go(ctx, @steps)
+      go(ctx, steps(ctx))
     else
       {:error, reason} -> abort(ctx, reason)
     end
@@ -142,13 +162,18 @@ defmodule Polianka.Migrate.Window do
 
     case result do
       :ok -> {:ok, summary(ctx)}
-      {:error, reason} -> abort(ctx, reason)
+      {:error, reason} -> fail(ctx, reason)
     end
   end
 
+  defp steps(ctx), do: @steps ++ if(ctx.o[:later_fun], do: [:later], else: @data_steps)
+
   defp run_step(ctx, step) do
+    t0 = System.monotonic_time(:millisecond)
+
     with :ok <- Fault.hit("before:#{step}"),
          :ok <- apply_step(ctx, step),
+         :ok <- phase_ms(ctx, step, System.monotonic_time(:millisecond) - t0),
          :ok <- Fault.hit("after:#{step}") do
       Journal.sync(ctx.j)
       {:cont, :ok}
@@ -160,7 +185,90 @@ defmodule Polianka.Migrate.Window do
   defp apply_step(ctx, :freeze), do: freeze(ctx)
   defp apply_step(ctx, :close), do: close(ctx)
   defp apply_step(ctx, :drain), do: drain(ctx)
+  defp apply_step(ctx, :export), do: export(ctx)
+  defp apply_step(ctx, :flip), do: flip(ctx)
+  defp apply_step(ctx, :smoke), do: smoke(ctx)
+  defp apply_step(ctx, :thaw), do: thaw(ctx)
   defp apply_step(ctx, :later), do: (ctx.o[:later_fun] || fn _ -> {:error, :not_built} end).(ctx)
+
+  defp export(ctx) do
+    o = Export.opts(ctx)
+    put(ctx, "exporting", %{"phase" => "export"})
+
+    with {:ok, entries} <- Export.run(o, ctx.live.topics()) do
+      steps = Map.new(entries, fn {t, e} -> {t, %{"step" => "exported", "events" => e["events"]}} end)
+      put(ctx, "exporting", %{"topics" => steps})
+
+      for {t, e} <- entries,
+          do:
+            Journal.event(ctx.j, :export, t, "exported #{e["events"]} events", %{
+              "events" => e["events"],
+              "blobs" => e["blobs"]
+            })
+
+      note(ctx, "exporting", :export, nil, "#{map_size(entries)} topic(s) exported and verified")
+    end
+  end
+
+  defp flip(ctx) do
+    topics = ctx.live.topics()
+
+    with :ok <- Flip.run(Export.opts(ctx), topics),
+         do: note(ctx, "flipped", :flip, nil, "owners flipped to their topic nodes (#{length(topics)} topic(s))")
+  end
+
+  defp smoke(ctx) do
+    put(ctx, "smoke", %{"phase" => "smoke"})
+
+    with :ok <- Smoke.run(Export.opts(ctx), ctx.live.topics(), heads(Catalog.window_get(ctx.store))),
+         do: note(ctx, "smoke", :smoke, nil, "smoke boot ok")
+  end
+
+  defp thaw(ctx) do
+    note(ctx, "done", :thaw, nil, "unfreezing")
+    Freeze.thaw(ctx.store)
+    table(ctx)
+  end
+
+  defp table(ctx) do
+    row = Catalog.window_get(ctx.store) || %{}
+    ms = System.os_time(:millisecond) - (row["since_ms"] || 0)
+
+    for {t, v} <- row["topics"] || %{},
+        do: Journal.event(ctx.j, :done, t, "events=#{v["events"]} head_seq=#{v["head_seq"]}", v)
+
+    Journal.event(ctx.j, :done, nil, "window #{ctx.epoch} done in #{div(ms, 1000)} s", %{
+      "window_ms" => ms,
+      "phase_ms" => row["phase_ms"]
+    })
+  end
+
+  defp phase_ms(ctx, step, ms) do
+    row = Catalog.window_get(ctx.store) || %{}
+
+    Catalog.window_put(
+      ctx.store,
+      Map.update(row, "phase_ms", %{to_string(step) => ms}, &Map.put(&1, to_string(step), ms))
+    )
+  end
+
+  defp heads(row), do: Map.new((row || %{})["topics"] || %{}, fn {t, v} -> {t, v["head_seq"]} end)
+
+  # a failed phase: undo what it left (export before the flip, owners after it), then abort and thaw
+  defp fail(ctx, reason) do
+    row = Catalog.window_get(ctx.store) || %{}
+
+    if ctx.o[:keep] && match?({:smoke_failed, _}, reason) do
+      put(ctx, "smoke", %{"reason" => inspect(reason)})
+      Journal.event(ctx.j, :smoke, nil, "failed at smoke, kept frozen: #{inspect(reason)}")
+      Journal.sync(ctx.j)
+      {:error, reason}
+    else
+      undone = Rollback.unwind(Export.opts(ctx), row["state"], heads(row))
+      Journal.event(ctx.j, :abort, nil, "undo: #{inspect(undone)}")
+      abort(ctx, reason)
+    end
+  end
 
   defp freeze(ctx) do
     row = Catalog.window_get(ctx.store) || %{}
@@ -273,7 +381,7 @@ defmodule Polianka.Migrate.Window do
   end
 
   defp merge_topics(old, nil), do: old
-  defp merge_topics(old, new), do: Map.merge(old || %{}, new)
+  defp merge_topics(old, new), do: Map.merge(old || %{}, new, fn _t, a, b -> Map.merge(a, b) end)
 
   defp note(ctx, state, phase, topic, msg, kv \\ %{}) do
     put(ctx, state, %{})

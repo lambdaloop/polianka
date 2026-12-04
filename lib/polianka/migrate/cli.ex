@@ -21,6 +21,7 @@ defmodule Polianka.Migrate.CLI do
     ignore_tuis: :boolean,
     time_budget: :string,
     resume: :boolean,
+    keep: :boolean,
     json: :boolean
   ]
 
@@ -119,6 +120,7 @@ defmodule Polianka.Migrate.CLI do
     |> Keyword.put(:preflight, pre)
     |> Keyword.put(:wait_ms, o[:wait] && duration_ms(o[:wait]))
     |> Keyword.put(:time_budget_ms, o[:time_budget] && duration_ms(o[:time_budget]))
+    |> Keyword.put(:keep, o[:keep] == true)
   end
 
   @doc "A duration such as 90, 30s, 10m or 2h in milliseconds."

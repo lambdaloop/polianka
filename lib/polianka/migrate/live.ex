@@ -4,10 +4,11 @@ defmodule Polianka.Migrate.Live do
   against a fake in tests. The default implementation reads the live edge runtime and the hub store and changes
   nothing except the one close command.
   """
+  alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Lease
   alias Polianka.EdgeLink.Client
-  alias Polianka.EventStore.Reader
+  alias Polianka.EventStore.{Reader, Sql}
   alias Polianka.Topic.{Inventory, Owner}
 
   @callback topics() :: [String.t()]
@@ -18,6 +19,8 @@ defmodule Polianka.Migrate.Live do
   @callback attach_refused?(String.t()) :: boolean
   @callback head_seq(String.t()) :: non_neg_integer
   @callback outbox_pending() :: non_neg_integer
+  @callback topic_meta(String.t()) :: map
+  @callback runtime_snapshot(Path.t()) :: :ok | {:ok, term} | {:error, term}
 
   @behaviour __MODULE__
 
@@ -72,6 +75,20 @@ defmodule Polianka.Migrate.Live do
 
   @impl true
   def head_seq(topic), do: Reader.last_seq(@store, topic)
+
+  @doc "The slug and folder of a topic, from its manager (or root) session row: what pjcode finds it by."
+  @impl true
+  def topic_meta(topic) do
+    rows = Enum.filter(sessions(topic), &(&1["role"] in ["manager", "root"]))
+    row = Enum.find(rows, &(&1["status"] not in ["complete", "killed", "dead", "released"])) || List.first(rows) || %{}
+    %{"slug" => row["slug"] || row["name"] || topic, "cwd" => row["cwd"]}
+  end
+
+  @doc "A consistent copy of the runtime's `runtime.db` at `dest` (`VACUUM INTO` through the node's own handle: the file is exclusive)."
+  @impl true
+  def runtime_snapshot(dest) do
+    with {:ok, _} <- Sql.all(Env.get(@server).db, "VACUUM INTO ?1", [dest]), do: :ok
+  end
 
   @doc "Edge events not yet acked by the hub (0 when no edge link client runs: the in-node edge writes straight to the store)."
   @impl true

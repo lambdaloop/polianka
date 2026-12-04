@@ -1,8 +1,8 @@
 # Migration window (architecture B6)
 
 The migration window moves every topic from the live node to its own topic node in one step. This page is the
-runbook for the part that exists today: preflight, freeze, close, drain and seal. The data plane (export, flip, smoke
-boot, unfreeze) lands in the next slice and the window stops with `not_built` until then, which aborts and thaws.
+runbook for the window and for the rollback of a window that was not used yet. The rollback after use is the next slice
+(`rollback` on a window that reached `done` answers `cannot_rollback`).
 
 Nothing here runs by itself. The window needs `migration_window_enabled = true` in the node config (default false).
 `status` and `window --dry-run` always work and change nothing.
@@ -29,7 +29,19 @@ lines. If the script is killed the window keeps its state in the catalog and `--
 | freeze | one global server-side freeze: every start, attach, renew, spawn and restart is refused; stop, close and kill still run | abort and thaw |
 | close | `close_topic` per topic with cause `migration_window` through the normal stop path, never a kill | abort and thaw when a session does not stop within 60 s |
 | drain | edge outbox acked and the topic head stable over two reads 250 ms apart; the head seq of each topic is recorded; then the window is sealed so topic writes are refused | abort and thaw |
-| export, flip, smoke, unfreeze | next slice | `not_built` abort |
+| export | snapshot of the hub store (the pre-flip backup) and of `runtime.db`; each topic is exported into a staging dir, 4 at a time inside `--time-budget` (default 45 min), verified (event digest, boundary parser, portable projection hash, counts, blobs); blobs are hardlinked, nothing is rewritten; only when every topic passed are the dirs renamed to `<topics dir>/<id>`, the pending `_cmd:<edge>` commands re-enqueued in the hub inbox with their original ids; rows with no topic fail the phase (`unassigned.json`) | delete this epoch's dirs, supersede the re-enqueued commands, abort and thaw |
+| flip | one catalog transaction: every owner row `topic_node` (home, epoch, slug, folder) together with the window row `flipped`; then the `:moved` marks and the registry `index.json` | nothing changed, thaw |
+| smoke | `bin/polianka-node smoke <id>` per topic (4 at once): read-only boot, head equals the drained head and the hub replica, schema is current, `topic.db` byte-identical before and after | give every owner back (below), abort and thaw; `--keep` leaves the hub frozen and the topics moved instead |
+| thaw | window row `done`, hub thawed, inbox deadlines extended by the window length, journal table (per topic events and head, seconds per phase, total window time) | |
+
+## Rollback
+
+`rollback` on a window in state `exporting`, `flipped` or `smoke` (and the automatic undo of a failed phase) deletes
+this epoch's export. After the flip it first checks that every `topic.db` still ends at the head recorded at the drain
+(nothing was appended), then ONE catalog transaction gives every owner back to `live` with the window row
+`rolled_back`; the marks, the registry entries and the dirs go, and the hub thaws. A topic whose `topic.db` moved on
+answers `{:used, ids}` and changes nothing: that is the rollback after use. A directory under the topics dir is only
+ever deleted when its `export.json` carries this window's epoch.
 
 Preflight checks: hub reachable, every topic local, `strict_no_autostart` on, topics dir on the same filesystem as the
 data dir and on a local disk, free space of 120% of core.db, release pinned, `pjcode --version` at least 2, a core.db

@@ -61,6 +61,12 @@ defmodule Polianka.Migrate.Preflight do
   defp ignore_tui(%{kind: :tui, ok?: false} = i), do: %{i | ok?: true, detail: i.detail <> " (ignored)"}
   defp ignore_tui(i), do: i
 
+  @doc "Where the topic dirs go: `topics_dir`, else POLIANKA_TOPICS_DIR, else `<data dir>/topics`."
+  def topics_dir(opts) do
+    opts[:topics_dir] || System.get_env("POLIANKA_TOPICS_DIR") ||
+      Path.join(opts[:data_dir] || Polianka.Config.get(:data_dir), "topics")
+  end
+
   defp item(scope, check, ok?, detail, kind \\ :hard),
     do: %{scope: scope, check: check, ok?: ok?, kind: kind, detail: detail}
 
@@ -68,7 +74,7 @@ defmodule Polianka.Migrate.Preflight do
 
   defp global(opts) do
     data = opts[:data_dir] || Polianka.Config.get(:data_dir)
-    dir = opts[:topics_dir] || System.get_env("POLIANKA_TOPICS_DIR") || Path.join(data, "topics")
+    dir = topics_dir(opts)
 
     [
       window_state(opts),
@@ -196,6 +202,12 @@ defmodule Polianka.Migrate.Preflight do
         "strict_no_autostart",
         Flags.on?(topic, :strict_no_autostart),
         "flag strict_no_autostart is off for this topic"
+      ),
+      item(
+        topic,
+        "topic dir free",
+        not File.exists?(Path.join(topics_dir(opts), topic)),
+        "#{topics_dir(opts)}/#{topic} exists"
       ),
       item(topic, "sessions starting", starting == [], "starting: " <> Enum.join(starting, ", ")),
       item(topic, "child processes", busy == [], "blocking: " <> Enum.join(busy, "; ")),

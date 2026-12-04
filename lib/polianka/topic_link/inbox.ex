@@ -118,7 +118,7 @@ defmodule Polianka.TopicLink.Inbox do
       case recs do
         %{^cmd_id => %{"status" => "pending"}} ->
           ev = %{
-            "id" => "cmdres-" <> cmd_id,
+            "id" => "cmdres-" <> key(topic) <> ":" <> cmd_id,
             "type" => "command.result",
             "node" => key(topic),
             "payload" => %{"cmd_id" => cmd_id, "status" => status, "result" => result}
@@ -142,12 +142,25 @@ defmodule Polianka.TopicLink.Inbox do
       new = Enum.reject(recs, &Map.has_key?(have, &1["id"]))
 
       Enum.reduce_while(new, {:ok, 0}, fn rec, {:ok, n} ->
-        case CmdLog.create(store, Map.merge(rec, %{"edge" => key(topic), "status" => "pending"})) do
+        case EventStore.append(store, CmdLog.topic(key(topic)), [imported(topic, rec)]) do
           {:ok, _} -> {:cont, {:ok, n + 1}}
           e -> {:halt, {:error, e}}
         end
       end)
     end
+  end
+
+  # the event id carries the inbox key: the original `command.created` of the same command (in `_cmd:<edge>`) has
+  # the id `cmd-<id>` already, and a store keeps one event per id
+  defp imported(topic, rec) do
+    rec = Map.merge(rec, %{"edge" => key(topic), "status" => "pending"})
+
+    %{
+      "id" => "cmd-" <> key(topic) <> ":" <> rec["id"],
+      "type" => "command.created",
+      "node" => key(topic),
+      "payload" => rec
+    }
   end
 
   defp view(store, %{"status" => "pending", "expires_at" => at} = rec, now),
