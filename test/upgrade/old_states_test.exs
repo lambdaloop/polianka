@@ -127,6 +127,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
 
   test "TopicLink.Hub v1: the live hub keeps answering after the hot load, and an old conn takes the legacy write" do
     alias Polianka.TopicLink.Hub
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"old_link_hub_#{System.unique_integer([:positive])}"
     pid = start_supervised!({Hub, [name: name]})
     old = Map.drop(:sys.get_state(pid), [:fwd, :refused, :healed])

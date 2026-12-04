@@ -3,6 +3,7 @@ defmodule Polianka.TopicLink.HealthTest do
   alias Polianka.TopicLink.{Health, Hub}
 
   setup do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"health_hub_#{System.unique_integer([:positive])}"
     pid = start_supervised!({Hub, [name: name]})
     {:ok, hub: name, pid: pid}
