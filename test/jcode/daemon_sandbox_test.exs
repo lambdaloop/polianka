@@ -41,6 +41,30 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
     refute File.exists?(Path.join(run, "sandbox.json"))
   end
 
+  test "a sandbox with hundreds of read-only binds still launches: the script goes to a file", %{
+    dir: dir,
+    run: run
+  } do
+    # each worktree of a big repo adds binds; quoted twice inside `sh -c` the command passed
+    # the kernel's 128 KiB per-argument cap and the launch exited 7 (E2BIG) without output
+    ro =
+      for i <- 1..600 do
+        d = Path.join(dir, "repo/w/.git/worktrees/" <> String.duplicate("w", 150) <> "-#{i}")
+        File.mkdir_p!(d)
+        d
+      end
+
+    p = Daemon.paths(run)
+    cmd = Daemon.launch_cmd([run: run, sandbox: sb(dir, %{extra_ro: ro})], "/bin/jc", p, "A=1", "")
+    assert byte_size(cmd) < 16_384
+    script = Path.join(run, "launch.sh")
+    assert cmd =~ "setsid -f sh '#{script}'"
+    body = File.read!(script)
+    assert body =~ "echo $$ > '#{p.pid}'; exec 'bwrap'"
+    assert body =~ List.last(ro)
+    assert {_, 0} = System.cmd("sh", ["-n", script], env: [])
+  end
+
   test "sandboxed launch execs bwrap around jcode, makes its dirs and records sandbox.json", %{
     dir: dir,
     run: run
