@@ -29,22 +29,8 @@ defmodule Polianka.Edge.TopicEdge.Casts do
     if row(st, sid), do: {:noreply, update(st, sid, attrs)}, else: {:noreply, st}
   end
 
-  # a session connected: what jcode restored (its saved session or its config default) is checked against the row as it
-  # is now, before any request of the new connection is adopted into it (casts arrive in order). A starting session is
-  # left to its launch restore.
-  defp do_cast({:host_connected, sid, _how}, st) do
-    case row(st, sid) do
-      %{"status" => s} = r when s != "starting" ->
-        want = Map.take(r, ["model", "thinking", "picked_at"])
-        m = mod(st)
-        Task.Supervisor.start_child(Polianka.Tasks, fn -> Models.reassert(st, m, sid, want) end)
-
-      _ ->
-        :ok
-    end
-
-    {:noreply, st}
-  end
+  # a session connected: its model and effort are checked against the row before the connection's first adopt
+  defp do_cast({:host_connected, sid, _how}, st), do: {:noreply, Models.on_connected(st, mod(st), sid)}
 
   defp do_cast({:host_note, sid, text, wake?}, st) do
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do

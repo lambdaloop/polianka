@@ -179,6 +179,23 @@ defmodule Polianka.Edge.Runtime.Models do
   defp effort_reqs(nil), do: []
   defp effort_reqs(wire), do: [H.set_effort(wire)]
 
+  # a session connected (Session.Server -> HostDeps.connected): the row is read now, in the edge, before any request of
+  # the new connection is adopted into it (casts arrive in order); the check runs in a task. A starting session is left
+  # to its launch restore. Returns `st` unchanged.
+  @doc false
+  def on_connected(st, m, sid) do
+    case row(st, sid) do
+      %{"status" => s} = r when s != "starting" ->
+        want = Map.take(r, ["model", "thinking", "picked_at"])
+        Task.Supervisor.start_child(Polianka.Tasks, fn -> reassert(st, m, sid, want) end)
+
+      _ ->
+        :ok
+    end
+
+    st
+  end
+
   # Every connect that is not a launch (a reattach to a reused daemon, a daemon relaunched under a live session, a
   # manager reopened after its topic was closed) checks what jcode runs against the row: jcode restores its own saved
   # session (or its config default), and that need not be the pick (2026-12-04: the manager's pick, sonnet high, came
