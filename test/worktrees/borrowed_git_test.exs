@@ -40,5 +40,5 @@ defmodule Polianka.Worktrees.BorrowedGitTest do
     assert err.code == "not_a_git_repo"
   end
 
-  defp git!(dir, args), do: {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+  defp git!(dir, args), do: {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [{"GIT_DIR", nil}])
 end
