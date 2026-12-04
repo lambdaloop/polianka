@@ -73,7 +73,9 @@ A hub copy that is *ahead* of the node's head at `hello` (hub-side events the no
 once from `head_seq + 1`: those events move to `_stray:<topic>` and are re-appended by the node (append is idempotent
 on the event id, so nothing doubles). A copy that differs *below* the node's head (the node resumed at a position
 past the difference) is repaired by hand with `Hub.heal_from(topic, seq)` (rpc on the hub), seq = first differing
-row, found by comparing ids of hub and node.
+row, found by comparing ids of hub and node. A seq the hub has no row at is expected where the node's event id
+already exists in another hub topic (the node's `cmd-<id>` `command.created` equals the original in `_cmd:<edge>`, a store
+keeps one event per id): compare ignoring those seqs.
 
 Un-park steps for a link parked by a node older than this fix: (1) deploy the hub (`scripts/restart.sh` when
 `hot-reload.sh --check` asks for it), (2) stop the node's open sqlite handles of `topic.db` (a stray reader makes
