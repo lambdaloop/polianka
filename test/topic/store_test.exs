@@ -54,7 +54,7 @@ defmodule Polianka.Topic.StoreTest do
     assert Store.schema_version() == 1
   end
 
-  test "per-topic call sites resolve through Store.name, the three cross-topic ones keep the core store" do
+  test "per-topic call sites resolve through Store.name, the writer has no core-store call left" do
     root = Path.expand("../../lib/polianka/topic", __DIR__)
 
     for f <- ~w(server.ex tables_parity.ex move.ex) do
@@ -62,7 +62,7 @@ defmodule Polianka.Topic.StoreTest do
     end
 
     writer = File.read!(Path.join(root, "writer.ex"))
-    assert length(Regex.scan(~r/Topic\.store_name\(\)/, writer)) == 3
+    assert length(Regex.scan(~r/Topic\.store_name\(\)/, writer)) == 0
     assert writer =~ "Store.name("
   end
 end
