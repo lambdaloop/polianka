@@ -75,6 +75,7 @@ defmodule Polianka.Topic.WriterTest do
     dir = Path.join(System.tmp_dir!(), "pe_writer_file_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     file = :"writer_test_file_#{System.unique_integer([:positive])}"
+
     start_supervised!(
       Supervisor.child_spec(
         {EventStore, path: Path.join(dir, "topic.db"), name: file, segment_ms: :off, disk_ms: :off, backup_hour: :off},
