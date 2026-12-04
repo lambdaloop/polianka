@@ -110,12 +110,43 @@ defmodule PoliankaWeb.TopicSocket.Conn do
     {:ok, st}
   end
 
+  # a blob a node session attached: kept in the hub's store (hashing and file write here, not in the Hub process)
+  defp live("blob_put", %{"id" => id, "sha256" => sha} = f, st) do
+    case keep_blob(sha, f) do
+      :ok ->
+        {:push, [txt(Proto.ack(nil, [id]))], st}
+
+      {:drop, why} ->
+        Logger.error("topic link #{st.topic}: blob #{sha} dropped: #{why}")
+        {:push, [txt(Proto.ack(nil, [id]))], st}
+
+      {:error, e} ->
+        Logger.error("topic link #{st.topic}: blob #{sha} not kept, the node sends it again: #{inspect(e)}")
+        {:ok, st}
+    end
+  end
+
   defp live("topic_register", %{"id" => id}, st) do
     Hub.topic_register(st.hub, st.topic, self(), id)
     {:ok, st}
   end
 
   defp live(_, _, st), do: close(4000, "bad_frame", st)
+
+  defp keep_blob(sha, f) do
+    with data when is_binary(data) <- f["data"] || {:drop, "no data"},
+         {:ok, bytes} <- Base.decode64(data) |> ok_or({:drop, "bad base64"}),
+         true <- Base.encode16(:crypto.hash(:sha256, bytes), case: :lower) == sha || {:drop, "sha256 mismatch"},
+         {:ok, ^sha} <- blob_put(bytes, f["mime"]) do
+      :ok
+    end
+  end
+
+  defp blob_put(bytes, mime),
+    do: Polianka.Blobs.put(bytes, store: Polianka.Config.get(:test_blob_store), origin: "topic_node", mime: mime)
+
+  defp ok_or({:ok, _} = ok, _), do: ok
+  defp ok_or(_, err), do: err
 
   defp register(f, st) do
     case Hub.register(st.hub, f["topic"], self(), f) do

@@ -252,6 +252,39 @@ defmodule Polianka.TopicNode.LinkTest do
     end
   end
 
+  describe "blobs" do
+    test "a blob attached while the link is down is kept on the node and reaches a hub that takes blobs", c do
+      link = start_link!(c)
+      {conn, _} = hello!(link)
+      assert {:ok, sha} = Link.put_blob(link, "figure bytes", mime: "image/png")
+      assert {:ok, "figure bytes"} = Polianka.Blobs.get(sha, store: c.store)
+      id = "blob:" <> sha
+
+      # an older hub (no "blobs" in the welcome) gets nothing, the frame stays queued
+      hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
+      refute_receive {:sent, ^conn, %{"t" => "blob_put"}}, 150
+      assert [%{"id" => ^id}] = Enum.filter(Outbox.pending(c.store), &(&1["t"] == "blob_put"))
+
+      send(link, {:link_closed, conn, :gone})
+      {conn2, _} = hello!(link)
+      hub(link, conn2, Proto.welcome(@topic, %{"acked_seq" => 0, "blobs" => true}))
+      assert_receive {:sent, ^conn2, %{"t" => "blob_put", "id" => ^id, "mime" => "image/png", "data" => data}}, 1_000
+      assert Base.decode64!(data) == "figure bytes"
+
+      hub(link, conn2, Proto.ack(nil, [id]))
+      Polianka.TestWait.until(fn -> not Enum.any?(Outbox.pending(c.store), &(&1["id"] == id)) end)
+    end
+
+    test "while linked a new blob goes out at once", c do
+      link = start_link!(c)
+      {conn, _} = hello!(link)
+      hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "blobs" => true}))
+      assert %{phase: :synced} = Link.state(link)
+      {:ok, sha} = Link.put_blob(link, "plot")
+      assert_receive {:sent, ^conn, %{"t" => "blob_put", "sha256" => ^sha, "data" => _}}, 1_000
+    end
+  end
+
   test "the hub appends through the node: the node numbers the events and answers with the seqs", c do
     seed(c.store, 2)
     link = start_link!(c)

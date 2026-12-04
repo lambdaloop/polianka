@@ -33,6 +33,7 @@ defmodule Polianka.TopicNode.Link do
   use GenServer
   require Logger
 
+  alias Polianka.Blobs
   alias Polianka.Events.LiveOut
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
@@ -50,6 +51,8 @@ defmodule Polianka.TopicNode.Link do
   @call_ms 5_000
   @unpark_ms 30_000
   @live_max 65_536
+  # the hub's /ws/topic takes frames up to 16 MiB: base64 of this fits
+  @blob_max 11 * 1_048_576
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -58,6 +61,19 @@ defmodule Polianka.TopicNode.Link do
 
   @doc "Leave `:parked` and connect again."
   def unpark(server \\ __MODULE__), do: GenServer.cast(server, :unpark)
+
+  @doc """
+  Keep `bytes` in the topic's own blob store and queue them for the hub (`blob_put`). The caller does the hashing
+  and the file write; the Link only queues the id. `{:ok, sha256}` or the store's error.
+  """
+  def put_blob(server \\ __MODULE__, bytes, opts \\ []) when is_binary(bytes) do
+    store = GenServer.call(server, :store, @call_ms)
+
+    with {:ok, sha} <- Blobs.put(bytes, store: store, origin: "topic_node", mime: opts[:mime]) do
+      GenServer.cast(server, {:blob_put, sha, opts[:mime]})
+      {:ok, sha}
+    end
+  end
 
   @impl true
   def init(opts) do
@@ -95,12 +111,22 @@ defmodule Polianka.TopicNode.Link do
   end
 
   @impl true
+  def handle_call(:store, _from, st), do: {:reply, st.store, st}
+
   def handle_call(:state, _from, st),
     do: {:reply, %{phase: st.phase, acked: st.acked, sent: st.sent, conn: st.conn, nack: st.nack}, st}
 
   @impl true
   def handle_cast(:unpark, %{phase: :parked} = st), do: {:noreply, connect(%{st | phase: :down})}
   def handle_cast(:unpark, st), do: {:noreply, st}
+
+  def handle_cast({:blob_put, sha, mime}, %{mode: :normal} = st) do
+    frame = if mime, do: Map.put(Proto.blob_put(sha), "mime", mime), else: Proto.blob_put(sha)
+    if Outbox.push(st.store, frame) and st.phase == :synced, do: send_queued(st, frame)
+    {:noreply, st}
+  end
+
+  def handle_cast({:blob_put, _sha, _mime}, st), do: {:noreply, st}
 
   @impl true
   def handle_info(:connect, %{phase: :down, conn: nil} = st), do: {:noreply, connect(st)}
@@ -263,7 +289,28 @@ defmodule Polianka.TopicNode.Link do
     e -> Logger.debug("topic link #{st.topic}: live event not sent: #{Exception.message(e)}")
   end
 
-  defp welcomed(st, f), do: do_welcomed(Map.put(st, :live, f["live"] == true and st.mode == :normal), f)
+  defp welcomed(st, f) do
+    st = Map.merge(st, %{live: f["live"] == true and st.mode == :normal, blobs: f["blobs"] == true})
+    do_welcomed(st, f)
+  end
+
+  # a queued blob goes out with its bytes, and only to a hub that takes blobs (it stays queued for a newer one)
+  defp send_queued(st, %{"t" => "blob_put", "sha256" => sha, "id" => id} = frame) do
+    with true <- Map.get(st, :blobs, false),
+         {:ok, bytes} <- Blobs.get(sha, store: st.store),
+         true <- byte_size(bytes) <= @blob_max || {:too_big, byte_size(bytes)} do
+      send_frame(st, Map.put(frame, "data", Base.encode64(bytes)))
+    else
+      false ->
+        :ok
+
+      other ->
+        Logger.warning("topic link #{st.topic}: blob #{sha} not sent to the hub: #{inspect(other)}")
+        Outbox.ack(st.store, [id])
+    end
+  end
+
+  defp send_queued(st, frame), do: send_frame(st, frame)
 
   defp do_welcomed(%{mode: :smoke} = st, _f), do: %{st | phase: :synced, backoff: elem(st.o[:backoff] || @backoff, 0)}
 
@@ -277,7 +324,7 @@ defmodule Polianka.TopicNode.Link do
     acked = if is_integer(f["acked_seq"]), do: f["acked_seq"], else: acked_seq(st)
     if acked != acked_seq(st), do: EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(acked))
     st = %{st | phase: :synced, acked: acked, sent: acked, backoff: elem(st.o[:backoff] || @backoff, 0)}
-    for frame <- Outbox.pending(st.store), do: send_frame(st, frame)
+    for frame <- Outbox.pending(st.store), do: send_queued(st, frame)
     st |> pump() |> schedule_pump()
   end
 

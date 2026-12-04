@@ -103,6 +103,15 @@ on `"node:<sid>"` as `{:stream, sid, ev}`, the shape the page already reads. Nev
 when the link is down, busy (500 queued) or the frame is over 64 KB: the stored `text_done` and tool rows are the
 truth. Takes a hub deploy and a node restart (rerun pjcode).
 
+## Attachments (blobs)
+
+A figure a node session attaches (`hub_post`, `Tools.Attachments`) is kept in the node's own blob store
+(`TopicNode.Link.put_blob/3`) and queued in the outbox as `blob_put` `blob:<sha256>`. The link sends it with the
+bytes (base64, up to 11 MiB, the hub takes 16 MiB frames) when the `welcome` says `"blobs" => true`; the hub checks
+the sha256, keeps it in its blob store and acks the id. A hub error leaves it queued for the next reconnect; bad data
+or a blob over the limit is dropped with an error in the log. Before this the node tried the hub's `EventStore`
+(not running there) and posted the figure without bytes ("hub blob store refused the bytes").
+
 ## Owner lookup and pjcode (architecture B5)
 
 **One routing input on the hub: `Polianka.TopicLink.Owner`.** `lookup(topic)` answers `%{kind: :live | :topic_node,

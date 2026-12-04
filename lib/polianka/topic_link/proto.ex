@@ -3,7 +3,7 @@ defmodule Polianka.TopicLink.Proto do
   The frames between a topic node (`Polianka.TopicNode.Link`) and the hub (`/ws/topic`, B4). One JSON object per
   WebSocket text message, the frame type in `"t"`.
 
-      node -> hub   hello, events, status, cmd_result, topic_register, blob_get, appended, live
+      node -> hub   hello, events, status, cmd_result, topic_register, blob_get, appended, live, blob_put
       hub  -> node  welcome, nack, ack, cmds, catalog, blob, append
 
   `proto_version/0` rides in `hello`. The hub supports its own version and the one before (`supported?/1`), so a
@@ -21,6 +21,11 @@ defmodule Polianka.TopicLink.Proto do
   `live` (node -> hub, only when the `welcome` says `"live" => true`, an older hub would close the link on it) carries
   the in-flight text and tool events of a session, `sid` and `ev` (the `{:stream, sid, ev}` shape the session page
   reads). It is never stored, never acked and may be dropped: the stored events are the truth.
+
+  `blob_put` (node -> hub, only when the `welcome` says `"blobs" => true`) hands the hub a blob a node session
+  attached (`hub_post` figures), `id` `"blob:" <> sha256`, bytes base64 in `data`. The node keeps the blob in its own
+  store and queues the frame in its outbox, so a blob attached while the link is down reaches the hub on reconnect;
+  the hub acknowledges the id once the blob is kept (or can never be: bad data).
 
   Frames the node must not lose (`cmd_result`, `topic_register`) carry an `id`; the hub acknowledges them with
   `ack` `ids`, events with `ack` `upto_seq`.
@@ -46,7 +51,8 @@ defmodule Polianka.TopicLink.Proto do
     "topic_register" => ~w(id topic home),
     "append" => ~w(id events),
     "appended" => ~w(id),
-    "live" => ~w(sid ev)
+    "live" => ~w(sid ev),
+    "blob_put" => ~w(id sha256)
   }
 
   @doc "The protocol version this build speaks."
@@ -117,6 +123,9 @@ defmodule Polianka.TopicLink.Proto do
 
   @doc "Node -> hub: a live (never stored) text or tool event of session `sid`."
   def live(sid, %{} = ev), do: frame("live", %{"sid" => sid, "ev" => ev})
+
+  @doc "Node -> hub: the blob `sha256` (the outbox keeps it without `data`; the link adds the bytes when it sends)."
+  def blob_put(sha256), do: frame("blob_put", %{"id" => "blob:" <> sha256, "sha256" => sha256})
 
   def blob(sha256, data64), do: frame("blob", %{"sha256" => sha256, "data" => data64})
 

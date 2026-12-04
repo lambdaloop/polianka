@@ -173,6 +173,27 @@ defmodule PoliankaWeb.TopicSocketTest do
     assert {:closed, 4000, "bad_frame"} = recv_j(s)
   end
 
+  test "a blob from the node is kept in the hub's store and acked, a bad one is acked and dropped", %{
+    port: port,
+    store: store
+  } do
+    Polianka.Config.put_test(:test_blob_store, store)
+    on_exit(fn -> Polianka.Config.delete_test(:test_blob_store) end)
+    s = raw(port)
+    send_j(s, hello())
+    assert %{"t" => "welcome", "blobs" => true} = recv_j(s)
+
+    sha = Base.encode16(:crypto.hash(:sha256, "png bytes"), case: :lower)
+    send_j(s, Map.put(Proto.blob_put(sha), "data", Base.encode64("png bytes")))
+    assert %{"t" => "ack", "ids" => ["blob:" <> ^sha]} = recv_j(s)
+    assert {:ok, "png bytes"} = Polianka.Blobs.get(sha, store: store)
+
+    bad = String.duplicate("0", 64)
+    send_j(s, Map.put(Proto.blob_put(bad), "data", Base.encode64("other")))
+    assert %{"t" => "ack", "ids" => ["blob:" <> ^bad]} = recv_j(s)
+    refute Polianka.Blobs.exists?(bad, store: store)
+  end
+
   test "events flow through the socket and are acked", %{port: port, store: store} do
     s = raw(port)
     send_j(s, hello())

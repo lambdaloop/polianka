@@ -383,7 +383,7 @@ defmodule Polianka.TopicLink.Hub do
   defp trim_ahead(_store, _topic, _h, pos), do: {pos, nil}
 
   defp welcome(st, topic, pos) do
-    %{"acked_seq" => pos, "catalog_version" => 0, "owner" => Catalog.get(st.store, topic)["owner"], "live" => true}
+    %{"acked_seq" => pos, "catalog_version" => 0, "owner" => Catalog.get(st.store, topic)["owner"], "live" => true, "blobs" => true}
   end
 
   # --- events and commands
