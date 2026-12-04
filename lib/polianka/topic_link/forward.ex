@@ -71,7 +71,9 @@ defmodule Polianka.TopicLink.Forward do
     match?(%{"owner" => "topic_node"}, Catalog.get!(EventStore, topic))
   rescue
     # an unreadable catalog must not stop every append of the hub: the routing code reads it strictly
-    _ -> false
+    e ->
+      Logger.error("topic #{topic}: owner row unreadable, treating the topic as hub-owned: #{Exception.message(e)}")
+      false
   end
 
   defp lookup(topic) do

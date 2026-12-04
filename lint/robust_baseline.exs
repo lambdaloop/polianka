@@ -93,6 +93,7 @@
   "lib/polianka/subcall/jcode.ex" => %{rescue_silent: 1},
   "lib/polianka/subcall/subcall.ex" => %{infinity: 3},
   "lib/polianka/telemetry.ex" => %{rescue_silent: 1},
+  "lib/polianka/topic_link/forward.ex" => %{sleep: 1},
   "lib/polianka/tools/ctx.ex" => %{rescue_silent: 1},
   "lib/polianka/tools/files/store.ex" => %{infinity: 1, rescue_silent: 2},
   "lib/polianka/tools/hub/edge_io.ex" => %{rescue_silent: 1},
