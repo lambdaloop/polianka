@@ -381,4 +381,19 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   def shq(s), do: "'" <> String.replace(to_string(s), "'", "'\\''") <> "'"
+
+  # Linux caps one exec argument at 128 KiB (MAX_ARG_STRLEN): a bwrap argv with
+  # hundreds of overlays, quoted twice inside `sh -c '...'`, exceeds it and the
+  # exec fails with E2BIG (exit 7, no output). A large script goes to
+  # `<run>/launch.sh` instead, so the command line stays small.
+  @inline_script_max 16_384
+  @doc "The `sh` invocation of a daemon launch script: inline when small, else from `<run>/launch.sh`."
+  def launch_script(run, script) when byte_size(script) <= @inline_script_max or run == nil,
+    do: "sh -c " <> shq(script)
+
+  def launch_script(run, script) do
+    path = Path.join(run, "launch.sh")
+    Polianka.Persist.put_bytes!(:run_file, path, script <> "\n")
+    "sh " <> shq(path)
+  end
 end
