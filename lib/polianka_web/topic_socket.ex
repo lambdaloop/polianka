@@ -111,8 +111,17 @@ defmodule PoliankaWeb.TopicSocket.Conn do
   end
 
   # a blob a node session attached: kept in the hub's store (hashing and file write here, not in the Hub process)
-  defp live("blob_put", %{"id" => id, "sha256" => sha} = f, st) do
-    case keep_blob(sha, f) do
+  defp live("blob_put", %{"id" => id, "sha256" => sha} = f, st), do: blob_reply(keep_blob(sha, f), id, sha, st)
+
+  defp live("topic_register", %{"id" => id}, st) do
+    Hub.topic_register(st.hub, st.topic, self(), id)
+    {:ok, st}
+  end
+
+  defp live(_, _, st), do: close(4000, "bad_frame", st)
+
+  defp blob_reply(kept, id, sha, st) do
+    case kept do
       :ok ->
         {:push, [txt(Proto.ack(nil, [id]))], st}
 
@@ -125,13 +134,6 @@ defmodule PoliankaWeb.TopicSocket.Conn do
         {:ok, st}
     end
   end
-
-  defp live("topic_register", %{"id" => id}, st) do
-    Hub.topic_register(st.hub, st.topic, self(), id)
-    {:ok, st}
-  end
-
-  defp live(_, _, st), do: close(4000, "bad_frame", st)
 
   defp keep_blob(sha, f) do
     with data when is_binary(data) <- f["data"] || {:drop, "no data"},
