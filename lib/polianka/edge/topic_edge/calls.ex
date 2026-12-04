@@ -35,8 +35,8 @@ defmodule Polianka.Edge.TopicEdge.Calls do
     end
   end
 
-  # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. A switch marks
-  # the row before it goes out, so a reconnect check of the row that started earlier never sends its older values after it
+  # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. A switch
+  # marks the row before it goes out, so a reconnect check that read the row earlier never sends older values after it
   defp do_call({:live_session, cmd}, _f, st) do
     case live_session_reply(st, cmd) do
       {:ok, sid, _m, _s} = ok ->
