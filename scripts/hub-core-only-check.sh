@@ -2,7 +2,8 @@
 # hub-core-only-check.sh: before the hub's unit drops the edge role (POLIANKA_ROLE=core), boot the release with
 # role core on a scratch data dir and a free loopback port and check what the live hub needs from it:
 #   1. /health answers ok with roles exactly ["core"] (no edge),
-#   2. /ws/topic is served: a smoke-mode hello with a scratch pairing token gets a welcome.
+#   2. /ws/topic is served: a smoke-mode hello with a scratch pairing token passes auth and gets the topic link's
+#      verdict (welcome, or nack not_home for this topic the scratch hub has no owner row for). A bad token closes.
 # Nothing live is touched: own data dir, HOME, cwd, topics dir, no distribution (no node name, no epmd), the
 # hosts db pointed at nothing. Exits 0 when both pass, 1 when a check fails, 2 on a usage error.
 #   POLIANKA_RELEASE   the release's bin/polianka (default: <repo>/var/releases/current/bin/polianka)
@@ -129,8 +130,11 @@ PY
 )"
 
 t="$(jq -r '.t // empty' <<<"$ws" 2>/dev/null)"
+reason="$(jq -r '.reason // empty' <<<"$ws" 2>/dev/null)"
 if [[ "$t" == welcome ]]; then
   echo "ok   ws/topic: smoke hello -> welcome"
+elif [[ "$t" == nack && "$reason" == not_home ]]; then
+  echo "ok   ws/topic: smoke hello -> nack not_home (authenticated, owner verdict given)"
 else
   echo "FAIL ws/topic: $(jq -r '.error // empty' <<<"$ws" 2>/dev/null || true) ${ws:0:200}"
   fail=1

@@ -1,6 +1,7 @@
 defmodule Polianka.Scripts.HubCoreOnlyCheckTest do
   # scripts/hub-core-only-check.sh against a fake release (python, no BEAM): it serves /health with the roles of
-  # POLIANKA_ROLE and answers a /ws/topic hello with welcome when the token is the scratch one.
+  # POLIANKA_ROLE and answers a /ws/topic hello like the hub (nack not_home, or welcome with FAKE_REPLY=welcome) when the token is the
+  # scratch one.
   use ExUnit.Case, async: true
 
   @script Path.expand("scripts/hub-core-only-check.sh")
@@ -35,7 +36,10 @@ defmodule Polianka.Scripts.HubCoreOnlyCheckTest do
           m = self.rfile.read(4)
           hello = json.loads(bytes(b ^ m[i % 4] for i, b in enumerate(self.rfile.read(n))))
           if hello.get("token") == token and hello.get("mode") == "smoke":
-              p = json.dumps({"t": "welcome", "proto": 1, "topic": hello["topic"]}).encode()
+              if os.environ.get("FAKE_REPLY") == "welcome":
+                  p = json.dumps({"t": "welcome", "proto": 1, "topic": hello["topic"]}).encode()
+              else:
+                  p = json.dumps({"t": "nack", "reason": "not_home", "text": "this topic is served by the live node"}).encode()
               self.request.sendall(bytes([0x81, len(p)]) + p)
           else:
               p = struct.pack(">H", 4002) + b"auth"
@@ -77,7 +81,7 @@ defmodule Polianka.Scripts.HubCoreOnlyCheckTest do
   test "role core on scratch data: health and the topic link pass", %{env: env, log: log, base: base} do
     assert {out, 0} = run(env)
     assert out =~ ~s(ok   health: ok true, roles ["core"])
-    assert out =~ "ok   ws/topic: smoke hello -> welcome"
+    assert out =~ "ok   ws/topic: smoke hello -> nack not_home"
 
     [boot] = log |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
     assert %{"POLIANKA_ROLE" => "core", "POLIANKA_TOPIC_LINK" => "1", "RELEASE_DISTRIBUTION" => "none"} = boot
@@ -90,6 +94,11 @@ defmodule Polianka.Scripts.HubCoreOnlyCheckTest do
     assert boot["POLIANKA_TOPICS_DIR"] == Path.join(scratch, "topics")
     # the scratch dir and the booted node are gone afterwards
     refute File.exists?(scratch)
+  end
+
+  test "a welcome passes the topic link check too", %{env: env} do
+    assert {out, 0} = run(env, [{"FAKE_REPLY", "welcome"}])
+    assert out =~ "ok   ws/topic: smoke hello -> welcome"
   end
 
   test "a node that still reports the edge role fails the check", %{env: env} do
