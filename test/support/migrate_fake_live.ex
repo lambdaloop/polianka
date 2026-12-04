@@ -120,7 +120,7 @@ defmodule Polianka.Migrate.FakeLive do
       data_dir: data,
       topics_dir: Path.join(dir, "topics"),
       release_dir: rel,
-      backup_dir: Path.join(dir, "bk"),
+      backup_dir: backups,
       presence_dir: Path.join(dir, "presence"),
       pjcode: pj,
       free_fun: fn _ -> 10_000_000_000 end,

@@ -25,13 +25,21 @@ defmodule Polianka.Migrate.CLI do
     json: :boolean
   ]
 
-  @doc "Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid}`."
+  @doc """
+  Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid, release_dir, pjcode}`. The last two name the release the
+  script keeps pinned and the checkout's `bin/pjcode`, which the preflight checks instead of guessing from the node's
+  environment.
+  """
   def main(b64) do
     %{"argv" => argv} = req = b64 |> Base.decode64!() |> JSON.decode!()
-    {lines, code} = run(argv, req["env"] || %{}, pid: req["pid"])
+    {lines, code} = run(argv, req["env"] || %{}, pid: req["pid"], preflight: preflight_opts(req))
     Enum.each(lines, &IO.puts/1)
     IO.puts("@@exit #{code}")
   end
+
+  @doc false
+  def preflight_opts(req),
+    do: for({k, key} <- [release_dir: "release_dir", pjcode: "pjcode"], v = req[key], v not in [nil, ""], do: {k, v})
 
   @doc "Run one command. Options: `pid` (the caller's OS pid), `proc_root`, and anything `Window` takes."
   @spec run([String.t()], map, keyword) :: {[String.t()], non_neg_integer}

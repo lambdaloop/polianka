@@ -155,7 +155,7 @@ defmodule Polianka.Migrate.Preflight do
   defp pjcode_version(_), do: nil
 
   defp backup(opts) do
-    dir = Path.join(opts[:backup_dir] || Polianka.Config.get(:backup_dir) || "", "backups")
+    dir = opts[:backup_dir] || Polianka.Config.get(:backup_dir) || ""
     now = opts[:now_ms] || System.os_time(:millisecond)
 
     fresh =

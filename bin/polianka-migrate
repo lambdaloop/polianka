@@ -24,8 +24,19 @@ if [[ -z "${RELEASE_COOKIE:-}" ]]; then
   export RELEASE_COOKIE="$(cat "$data/cookie")"
 fi
 
+# the release this script runs stays pinned (shared flock on .in-use, held until the script exits) and the checkout's
+# pjcode is the one whose version the preflight reads
+relroot="$(dirname "$(dirname "$(readlink -f "$REL")")")"
+rel_dir=""
+if [[ -d "$relroot" ]] && ( : >>"$relroot/.in-use" ) 2>/dev/null; then
+  exec 9>>"$relroot/.in-use"
+  flock -s 9 && rel_dir=$relroot
+fi
+pjcode="$ROOT/bin/pjcode"
+[[ -x "$pjcode" ]] || pjcode=""
+
 # the caller's markers and pid travel with the request: the node refuses a run that comes from inside a topic
-b64=$(printf '%s\n' "$@" | python3 -c 'import json,os,sys;k=("POLIANKA_TOPIC","POLIANKA_SESSION","POLIANKA_JCODE_MANAGER_TOPIC","JCODE_SESSION_ID");print(json.dumps({"argv":sys.stdin.read().splitlines(),"env":{x:os.environ[x] for x in k if os.environ.get(x)},"pid":os.getppid()}))' | base64 -w0)
+b64=$(printf '%s\n' "$@" | REL_DIR="$rel_dir" PJCODE="$pjcode" python3 -c 'import json,os,sys;k=("POLIANKA_TOPIC","POLIANKA_SESSION","POLIANKA_JCODE_MANAGER_TOPIC","JCODE_SESSION_ID");print(json.dumps({"argv":sys.stdin.read().splitlines(),"env":{x:os.environ[x] for x in k if os.environ.get(x)},"pid":os.getppid(),"release_dir":os.environ["REL_DIR"],"pjcode":os.environ["PJCODE"]}))' | base64 -w0)
 
 code=1
 # lines stream through; the node's last line is the exit marker

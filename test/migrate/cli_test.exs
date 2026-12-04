@@ -128,6 +128,12 @@ defmodule Polianka.Migrate.CLITest do
     assert out =~ "@@exit 0"
   end
 
+  test "the release directory and pjcode path of the script reach the preflight options" do
+    req = %{"release_dir" => "/rel", "pjcode" => "/co/bin/pjcode"}
+    assert CLI.preflight_opts(req) == [release_dir: "/rel", pjcode: "/co/bin/pjcode"]
+    assert CLI.preflight_opts(%{"release_dir" => "", "pjcode" => nil}) == []
+  end
+
   test "an unknown command prints usage and exits 2", %{opts: opts} do
     assert {[text], 2} = CLI.run(["frobnicate"], %{}, opts)
     assert text =~ "usage: polianka migrate"
