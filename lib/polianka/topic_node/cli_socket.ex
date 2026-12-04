@@ -15,6 +15,9 @@ defmodule Polianka.TopicNode.CliSocket do
     * `close`: close the topic's sessions, then end the node
     * `stop`: end the node, leaving daemons running for the next `pjcode` to adopt
     * `op` `{"cmd": {...}}`: any runtime command, with the topic forced to this node's topic
+    * `hot_load` `{"script", "new_ebin", "mods", "apply", "new_structs", "release"}`: run scripts/hot_load.exs in
+      this node (scripts/node-hot-load.sh sends it), answer `{"ok": true, "result": "{:ok, loaded}" | "{:restart, why}"}`;
+      a load that went through also pins `release` (`Polianka.TopicNode.Holders.pin_release/3`)
 
   A stale socket (nothing accepts on it) is removed at start; a live one means another node owns the
   topic and this one does not start (`:ignore`).
@@ -28,6 +31,7 @@ defmodule Polianka.TopicNode.CliSocket do
   alias Polianka.Host.Listener
   alias Polianka.Topic.Store
   alias Polianka.TopicNode.Boot
+  alias Polianka.TopicNode.Holders
   alias Polianka.TopicNode.VmInfo
 
   @max_line 1_000_000
@@ -157,8 +161,50 @@ defmodule Polianka.TopicNode.CliSocket do
 
   defp verb(%{"verb" => "topic_op", "args" => args}, _srv, ctx, _snap) when is_list(args), do: topic_op(args, ctx)
 
+  defp verb(%{"verb" => "hot_load", "script" => s, "new_ebin" => e, "mods" => m} = req, _srv, ctx, _snap)
+       when is_binary(s) and is_binary(e) and is_list(m),
+       do: hot_load(req, ctx)
+
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
+
+  # The hub's hot load, run in this node: the same script and decision (scripts/hot_load.exs), no post-load watch.
+  # `new_structs` comes as JSON `{"Elixir.Mod": ["key", ...]}` (null = unknown).
+  defp hot_load(req, ctx) do
+    apply? = req["apply"] == true
+
+    binding = [
+      new_ebin: String.to_charlist(req["new_ebin"]),
+      mods: req["mods"],
+      apply: apply?,
+      new_structs: new_structs(req["new_structs"]),
+      watch_s: 0
+    ]
+
+    {out, _} = Code.eval_string(File.read!(req["script"]), binding)
+    pinned = apply? and match?({:ok, _}, out) and is_binary(req["release"]) and pin(ctx, req["release"])
+    Logger.info("topic node #{ctx.id}: hot load: #{inspect(out, limit: 50)}, pinned: #{inspect(pinned)}")
+    %{"ok" => true, "result" => inspect(out, limit: :infinity, width: :infinity), "pinned" => pinned}
+  rescue
+    e ->
+      Logger.error("topic node #{ctx.id}: hot load raised: " <> Exception.format(:error, e, __STACKTRACE__))
+      %{"ok" => false, "error" => Exception.message(e)}
+  end
+
+  # module and key names of our own new release (from scripts/node-hot-load.sh): a new key has no atom here yet
+  # credo:disable-for-lines:2 Credo.Check.Warning.UnsafeToAtom
+  defp new_structs(m) when is_map(m),
+    do: Map.new(m, fn {mod, keys} -> {String.to_atom(mod), Enum.map(keys, &String.to_atom/1)} end)
+
+  defp new_structs(_), do: nil
+
+  defp pin(ctx, release) do
+    Holders.pin_release(ctx.cfg[:holders] || Holders, release, ctx.cfg[:topics_dir])
+  catch
+    :exit, reason ->
+      Logger.warning("topic node #{ctx.id}: release #{release} not pinned: #{inspect(reason, limit: 3)}")
+      false
+  end
 
   # the TUI argv of the topic's manager, as `polianka topic open` answers on the live node (never creates a topic)
   defp open(%{"cwd" => cwd} = req, ctx) do

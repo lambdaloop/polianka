@@ -187,5 +187,13 @@ anonymous heap; fewer loaded apps would lower it but is not planned.
 
 ## Hot reload
 
-A topic node's release is pinned for its life: a hot load never reaches it. `Polianka.TopicNode.Link` and
-`CliSocket` are listed in `docs/hot-load-audit.md`.
+`scripts/hot-reload.sh` reaches the running topic nodes too, before it loads the hub: `scripts/node-hot-load.sh NEW`
+asks every node that answers on its `cli.sock` (verb `hot_load`) to run the hub's own `scripts/hot_load.exs` for
+the modules that differ between NEW and the release the node runs (`topics/<id>/release`). Same refusals as on
+the hub (supervisors, a changed `@vsn`, old code still running); no post-load watch. A load that went through
+pins NEW as well (`Holders.pin_release/3`): the marker names NEW, the boot release stays locked (its ERTS and
+deps still run). A node that needs a restart (deps, runtime config, ERTS, or a refused module) is only logged in
+`var/hot-reload.log` and keeps running: its sessions belong to a user's pjcode, so it is never restarted from
+there; `bin/polianka-node stop <id>` and the next pjcode start it on `current`. A node started on a release
+without the verb says so in the log ("no hot_load verb yet") and needs that one restart.
+`Polianka.TopicNode.Link` and `CliSocket` are listed in `docs/hot-load-audit.md`.

@@ -39,7 +39,8 @@ survives the node stopping) when a live load is not safe. The decision is pure c
 
 Every decision and its reason goes to `var/hot-reload.log`. `--check` builds and compares only;
 `--no-restart` prints why a restart is needed and exits 3; `--dry-run-watch FILE` replays a watch verdict over
-a log file without touching the node.
+a log file without touching the node. Before the hub, it loads the running topic nodes through
+`scripts/node-hot-load.sh` (`docs/topic-node.md`, "Hot reload"); a node that needs a restart is logged, never restarted.
 
 A node restart does not abort turns: jcode daemons are detached and sessions reattach (see
 `docs/architecture.md` §5). It does cost about a minute of a degraded UI while topics boot (4 at a time)

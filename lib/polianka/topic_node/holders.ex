@@ -9,7 +9,9 @@ defmodule Polianka.TopicNode.Holders do
   This timer can only stop the node: it never starts a session, a topic or a node.
 
   The release pin: while the node runs it holds a shared lock on `<release>/.in-use` and writes the
-  release directory to `topics/<id>/release`, so `Polianka.Janitor` leaves that release alone.
+  release directory to `topics/<id>/release`, so `Polianka.Janitor` leaves that release alone. A hot load
+  into the node (cli.sock `hot_load`) pins the new release as well (`pin_release/3`): the marker then names
+  the release whose modules run, and the lock on the boot release stays (its ERTS and deps still run).
   """
   use GenServer
   require Logger
@@ -81,6 +83,11 @@ defmodule Polianka.TopicNode.Holders do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
+  @doc "Pin one more release (after a hot load): true when its `.in-use` lock is held and the marker names it."
+  @spec pin_release(GenServer.server(), Path.t(), Path.t() | nil) :: boolean()
+  def pin_release(server \\ __MODULE__, release, topics_dir),
+    do: GenServer.call(server, {:pin_release, release, topics_dir}, 10_000)
+
   @impl true
   def init(opts) do
     cfg = Keyword.get(opts, :cfg, [])
@@ -98,6 +105,15 @@ defmodule Polianka.TopicNode.Holders do
 
     schedule(st)
     {:ok, st}
+  end
+
+  @impl true
+  # the extra pins live under a key added on first use, so the state of a running node keeps its shape
+  def handle_call({:pin_release, release, topics_dir}, _from, st) do
+    case pin(release, topics_dir, st.id) do
+      nil -> {:reply, false, st}
+      port -> {:reply, true, Map.update(st, :pins, [port], &[port | &1])}
+    end
   end
 
   @impl true

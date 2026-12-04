@@ -162,28 +162,15 @@ if [ $check = 1 ]; then  # --check leaves current and current.prev alone
   if [ -n "$PREV0" ]; then ln -sfn "$PREV0" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current.prev"; else rm -f "$ROOT/var/releases/current.prev"; fi
 fi
 
-restart_reasons=()
-# sys.config term with every list sorted: the compile-env list order varies between builds
-# byte-equal files need no erl boot (about 1 s each); otherwise ONE boot compares both normalised terms
-same_config() {
-  cmp -s "$1" "$2" && return 0
-  erl -noshell -eval 'N=fun F(L) when is_list(L)->lists:sort([F(X)||X<-L]);F(T) when is_tuple(T)->list_to_tuple([F(X)||X<-tuple_to_list(T)]);F(M) when is_map(M)->maps:map(fun(_,V)->F(V) end,M);F(X)->X end,Rd=fun(F)->{ok,[T]}=file:consult(F),N(T) end,[A,B]=init:get_plain_arguments(),case Rd(A)=:=Rd(B) of true->halt(0);false->halt(1) end.' -extra "$1" "$2"
-}
-deps() { ls "$1/lib" | grep -v '^polianka-' | sort; }
-if [ "$(deps "$OLD")" != "$(deps "$NEW")" ]; then restart_reasons+=("dependencies changed"); fi
-for f in sys.config runtime.exs vm.args env.sh; do
-  o=$(ls "$OLD"/releases/*/"$f" 2>/dev/null | head -1) n=$(ls "$NEW"/releases/*/"$f" 2>/dev/null | head -1)
-  if [ "$f" = sys.config ]; then same_config "$o" "$n" && continue; elif cmp -s "$o" "$n"; then continue; fi
-  restart_reasons+=("releases/$f changed")
-done
-if [ "$(ls -d "$OLD"/erts-* | xargs -n1 basename)" != "$(ls -d "$NEW"/erts-* | xargs -n1 basename)" ]; then restart_reasons+=("ERTS changed"); fi
+. "$ROOT/scripts/release-diff.sh"
+# topic nodes first: each answers for itself and is never restarted from here (scripts/node-hot-load.sh)
+nodes_args=(); [ $check = 1 ] && nodes_args=(--check)
+POLIANKA_TOPICS_DIR=${POLIANKA_TOPICS_DIR:-$(unit_env POLIANKA_TOPICS_DIR)} HOT_RELOAD_LOG="$HR_LOG" \
+  scripts/node-hot-load.sh "${nodes_args[@]}" "$NEW" >/dev/null || log "topic nodes: node-hot-load.sh failed ($?)"
 
+mapfile -t restart_reasons < <(pe_restart_reasons "$OLD" "$NEW")
 old_ebin="$OLD/lib/$(app_dir "$OLD")/ebin" new_ebin="$NEW/lib/$(app_dir "$NEW")/ebin"
-mods=()
-for b in "$new_ebin"/*.beam; do
-  m=$(basename "$b" .beam)
-  cmp -s "$b" "$old_ebin/$m.beam" || mods+=("$m")
-done
+mapfile -t mods < <(pe_changed_mods "$OLD" "$NEW")
 priv_changed=$(diff -rq "$OLD/lib/$(app_dir "$OLD")/priv" "$NEW/lib/$(app_dir "$NEW")/priv" >/dev/null 2>&1 && echo no || echo yes)
 log "changed modules (${#mods[@]}): ${mods[*]:-none}; priv changed: $priv_changed"
 

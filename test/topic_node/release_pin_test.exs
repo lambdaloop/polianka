@@ -74,6 +74,20 @@ defmodule Polianka.TopicNode.ReleasePinTest do
     Polianka.TestWait.until(fn -> match?({:ok, _}, take_and_release(in_use)) end)
   end
 
+  test "a hot load pins the new release too: the marker names it, both releases stay locked", %{base: base} do
+    [old, new] = for n <- ["old", "new"], do: Path.join(base, n)
+    topics = Path.join(base, "topics")
+    File.mkdir_p!(Path.join(topics, "p1"))
+    Enum.each([old, new], &File.mkdir_p!/1)
+    opts = [name: :pin2, cfg: [id: "p1", topics_dir: topics, release_dir: old], cli: :none, holders_ms: 60_000]
+    start_supervised!({Holders, opts ++ [presence_dir: nil]})
+
+    assert Holders.pin_release(:pin2, new, topics)
+    assert File.read!(Path.join([topics, "p1", "release"])) == new
+    Polianka.TestWait.until(fn -> Flock.held?(Path.join(new, ".in-use")) end)
+    assert Flock.held?(Path.join(old, ".in-use"))
+  end
+
   defp take_and_release(path) do
     with {:ok, lock} <- Flock.take(path) do
       Flock.release(lock)

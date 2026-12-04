@@ -150,4 +150,59 @@ defmodule Polianka.TopicNode.CliSocketTest do
     GenServer.stop(pid)
     refute File.exists?(stale)
   end
+
+  describe "hot_load" do
+    test "runs the hub's hot load script in the node and answers its result", %{sock: sock} do
+      ebin = :code.lib_dir(:polianka) |> Path.join("ebin")
+      script = Path.expand("scripts/hot_load.exs")
+      req = %{"verb" => "hot_load", "script" => script, "new_ebin" => ebin, "mods" => [], "apply" => false}
+      assert %{"ok" => true, "result" => "{:ok, []}", "pinned" => false} = call(sock, req)
+    end
+
+    test "passes mods and struct keys to the script, and a load that went through pins the release", ctx do
+      %{sock: sock, base: base, srv: srv, cfg: cfg, rt: rt} = ctx
+      rel = Path.join(base, "rel2")
+      File.mkdir_p!(rel)
+
+      holders = [
+        name: :hl_holders,
+        cfg: [id: "t1", topics_dir: base],
+        cli: :none,
+        holders_ms: 60_000,
+        presence_dir: nil
+      ]
+
+      start_supervised!({Polianka.TopicNode.Holders, holders})
+      stop_supervised!(srv)
+      cfg = Keyword.put(cfg, :holders, :hl_holders)
+      start_supervised!({CliSocket, [name: :hl_cli, cfg: cfg, runtime: rt]}, id: :hl_cli)
+
+      script = Path.join(base, "fake_load.exs")
+      File.write!(script, "{:ok, {binding()[:mods], binding()[:new_structs], binding()[:watch_s]}}")
+      structs = %{"Elixir.Polianka.TopicNode.Holders" => ["b", "a"]}
+
+      req = %{
+        "verb" => "hot_load",
+        "script" => script,
+        "new_ebin" => "/x",
+        "mods" => ["M1"],
+        "apply" => true,
+        "new_structs" => structs,
+        "release" => rel
+      }
+
+      assert %{"ok" => true, "pinned" => true, "result" => result} = call(sock, req)
+      assert result == ~s|{:ok, {["M1"], %{Polianka.TopicNode.Holders => [:b, :a]}, 0}}|
+      assert File.read!(Path.join([base, "t1", "release"])) == rel
+      assert Polianka.TopicNode.Flock.held?(Path.join(rel, ".in-use"))
+    end
+
+    test "a script that raises answers an error, the node keeps serving", %{sock: sock, base: base} do
+      script = Path.join(base, "bad.exs")
+      File.write!(script, ~s|raise "boom"|)
+      req = %{"verb" => "hot_load", "script" => script, "new_ebin" => "/x", "mods" => []}
+      assert %{"ok" => false, "error" => "boom"} = call(sock, req)
+      assert %{"ok" => true, "pong" => true} = call(sock, %{"verb" => "ping"})
+    end
+  end
 end
