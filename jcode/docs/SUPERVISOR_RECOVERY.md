@@ -53,7 +53,7 @@ redeploy):
 | Step | What it added | Commit on main |
 |---|---|---|
 | default install | supervisor installed by default | (the commit that added this file) |
-| 7b | local host node (off unless `POLIANKA_HOST_NODE` is set) | aad0ced7, 739bcaad |
+| 7b | local host node (removed in B10) | aad0ced7, 739bcaad |
 | 8e | reload marker handover | 676655c2 |
 | 8c | schedules fire from Elixir | 7598e7a337 |
 | 8b | wakes held across reload | b5d5e8fe |
@@ -63,7 +63,7 @@ redeploy):
 | 5 | Elixir as process parent and reload | 9600a43b, d7672209 |
 
 Reverting only the default-install commit is enough to go back to opt-in. Steps 5 to 8e only act when the supervisor is
-running; 7 and 7b also need their own switch (`host_link`, `POLIANKA_HOST_NODE`).
+running; 7 also needs its own switch (`host_link`). 7b was removed in B10.
 
 ## Leftover processes
 

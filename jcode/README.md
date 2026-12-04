@@ -51,9 +51,8 @@ JCODE_SUPERVISOR_INSTALL=0 scripts/deploy-jcode.sh <jcode dir> <sha>
 
 Recovery steps, with the rename and revert commands: [docs/SUPERVISOR_RECOVERY.md](docs/SUPERVISOR_RECOVERY.md).
 
-The local polianka host node can link to the supervisor. The link is opt-in, set through the host node's env file
-(`POLIANKA_JCODE_SUPERVISOR`, see `bin/polianka-host`). It carries stop requests, the work list and events over a
-token-checked socket. See [docs/host-node.md](../docs/host-node.md).
+Polianka no longer runs a host link to the supervisor: the local host node and the host link were removed (B10,
+docs/topic-node.md). Sessions run under topic nodes.
 
 ## Protocol
 

@@ -53,7 +53,6 @@ neither checked nor listed as an exception.
 | `Polianka.TopicLink.Hub` | none | map (store, connections, down, smokes) | OK (exception, tested by test/topic_link/hub_test.exs). New process, started only with `topic_link_enabled` on (default off), so a hot load starts nothing |
 | `Polianka.TopicLink.Transcribe` | none | empty map | OK (exception, tested by test/topic_link/replica_test.exs). Started lazily by `Transcribe.cast/3` under `Polianka.Core.Supervisor`, so a hot load needs no restart |
 | `Polianka.Host.Conn` | none (socket, line buffer, run path, pending map, timer ref) | map | OK (not run: per-connection, under `Polianka.Host.Conns`) |
-| `Polianka.Host.IdleExit` | none (defaults `&IdleExit.stop_node/0`, `linked_count/0`, `live_count/0`, `now_ms/0` are external) | map, code_change | OK (tested). Only in the edge tree with `:host_node` on (bin/polianka-host) |
 | `Polianka.Host.Registry` | none (`mons`: conn pid => {run, ref}) | map | OK (not run: named ETS tables) |
 | `Polianka.EventStore.BlobMirror` | none | map, `@vsn` | OK (tested) |
 | `Polianka.EventStore.ReadPool` / `.Worker` | none | map | OK (not run: sqlite readers) |

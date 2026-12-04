@@ -10,7 +10,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
   or lists the module as an exception with the reason (see docs/hot-load-audit.md).
   """
   use ExUnit.Case, async: false
-  alias Polianka.Host.IdleExit
 
   @lib Path.expand("../../lib", __DIR__)
 
@@ -157,8 +156,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.Actions.Server, [repo: tmp("actions")]},
       {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
       {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
-      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]},
-      {IdleExit, [tick_ms: 60_000]}
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
     ]
 
     for {mod, arg} <- cases, do: assert_no_local_funs(mod, init_state(mod, arg))
@@ -172,11 +170,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
           &Polianka.Broker.ok2/2,
           &Polianka.Broker.none1/1,
           &Polianka.Session.Budget.now/0,
-          &Polianka.ExportView.topic_rows/2,
-          &IdleExit.stop_node/0,
-          &IdleExit.linked_count/0,
-          &IdleExit.live_count/0,
-          &IdleExit.now_ms/0
+          &Polianka.ExportView.topic_rows/2
         ],
         do: assert(Function.info(f, :type) == {:type, :external})
   end
@@ -202,8 +196,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
         Polianka.Root.Server,
         Polianka.Watches.Watch,
         Polianka.Watches.Hub,
-        Polianka.Config.Loader,
-        IdleExit
+        Polianka.Config.Loader
       ])
 
     found =

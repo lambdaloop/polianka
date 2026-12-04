@@ -168,35 +168,3 @@ if "topic" in roles and config_env() != :test do
   prompts = System.get_env("POLIANKA_PROMPTS_DIR") || Application.app_dir(:polianka, "priv/prompts")
   if File.dir?(prompts), do: config(:polianka, prompts_dir: prompts)
 end
-
-# Host node (step 7b): bin/polianka-host starts an on-demand edge node for pjcode with
-# POLIANKA_HOST_NODE=1 (POLIANKA_ROLE=edge, POLIANKA_CORE_URL mode). It turns the host link on and
-# stops itself when idle (Polianka.Host.IdleExit). Unset (the live node) changes nothing.
-if System.get_env("POLIANKA_HOST_NODE") in ["1", "true"] do
-  # the jcode-supervisor next to the deployed jcode (versions/<H>/jcode-supervisor), else nil = no link
-  deployed_supervisor = fn ->
-    jcode = System.get_env("JCODE_BIN") || Path.expand("~/.jcode/builds/current/jcode")
-
-    # follow the symlink chain (builds/current/jcode -> versions/<H>/jcode), at most 10 hops
-    real =
-      Enum.reduce_while(1..10, jcode, fn _, p ->
-        case :file.read_link_all(String.to_charlist(p)) do
-          {:ok, target} -> {:cont, Path.expand(to_string(target), Path.dirname(p))}
-          _ -> {:halt, p}
-        end
-      end)
-
-    dir = Path.join(Path.dirname(real), "jcode-supervisor")
-
-    Enum.find([Path.join(dir, "bin/jcode-supervisor"), dir], fn p ->
-      match?({:ok, %File.Stat{type: :regular, mode: m}} when Bitwise.band(m, 0o111) != 0, File.stat(p))
-    end)
-  end
-
-  config :polianka,
-    host_node: true,
-    host_link: true,
-    jcode_supervisor: System.get_env("POLIANKA_JCODE_SUPERVISOR") || deployed_supervisor.()
-
-  if ms = System.get_env("POLIANKA_HOST_IDLE_MS"), do: config(:polianka, host_idle_ms: String.to_integer(ms))
-end
