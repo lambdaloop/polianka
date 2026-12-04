@@ -9,8 +9,8 @@ bin/pjcode (what its picker lists).
       no name: the entry of the deepest folder that is pwd or holds pwd, where a folder that holds other topics'
       folders counts only when pwd is that folder itself (a folder under ~/pi never opens the pi topic); several
       entries of that folder: nothing (name one).
-  rows <index.json> <pwd>   picker rows "slug\tnode\tstatus\tupdated" of every registered topic: the one `route`
-      opens with no name first, then those of folders at or under pwd, then the rest, newest first. A slug two
+  rows <index.json> <pwd>   picker rows "slug\tnode\tstatus\tupdated" of this folder's topics: the one `route`
+      opens with no name first, then those of folders at or under pwd, newest first (others open by name). A slug two
       entries share is shown as slug@<id> (so no two rows have the same name; route resolves it by id).
 """
 import datetime
@@ -86,6 +86,8 @@ def rows(entries, pwd, topics):
         name = s if counts.get(v.get("slug"), 0) <= 1 else f"{s}@{k}"
         status = "running" if os.path.exists(os.path.join(topics, k, "cli.sock")) else "closed"
         rank = 0 if first and k == first[0] else (1 if holds(pwd, v.get("cwd")) else 2)
+        if rank == 2:
+            continue
         out.append((rank, updated(topics, k), name, status))
     out.sort(key=lambda r: r[1], reverse=True)
     out.sort(key=lambda r: r[0])

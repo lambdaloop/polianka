@@ -374,7 +374,8 @@ defmodule Polianka.CLI.Open do
         do:
           Enum.filter(
             here,
-            &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug)
+            &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug or
+                named_slug(api, &1) == slug)
           ),
         else: here
 
@@ -411,6 +412,12 @@ defmodule Polianka.CLI.Open do
       {:ok, row} -> {:moved, row}
       _ -> {:ok, mgr}
     end
+  end
+
+  # the slug of the topic's current name: after a rename the manager row keeps its old slug
+  defp named_slug(api, mgr) do
+    named = if function_exported?(api, :topic_name, 1), do: api.topic_name(mgr["topic"])
+    if is_binary(named) and named != "", do: slugify(named)
   end
 
   defp display(api, mgr) do

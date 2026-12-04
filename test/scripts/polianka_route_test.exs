@@ -94,7 +94,8 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
   defp register_all(c, entries),
     do: File.write!(Path.join(c.topics, "index.json"), JSON.encode!(Map.new(entries)))
 
-  test "a registered name opens from any folder, on its own folder (the picker lists every registered topic)", c do
+  test "a registered name opens from any folder, on its own folder (the picker lists only this folder's, others open by name)",
+       c do
     register(c, "proj", "/elsewhere")
     assert {"from node\n", 0} = run(c, ["topic", "open", "proj"])
     assert [line] = calls(c)
@@ -131,10 +132,11 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     assert line =~ ~r{^NODE open tb x --pid \d+ --cwd /b$}
   end
 
-  test "the picker rows list every registered topic, this folder's first, shared slugs as slug@id", c do
+  test "the picker rows list this folder's topics only, its own first, shared slugs as slug@id", c do
     register_all(c, [
-      {"ta", %{"slug" => "x", "home" => "ws1", "cwd" => "/a"}},
-      {"tb", %{"slug" => "x", "home" => "ws1", "cwd" => "/b"}},
+      {"ta", %{"slug" => "x", "home" => "ws1", "cwd" => Path.join(c.work, "a")}},
+      {"tb", %{"slug" => "x", "home" => "ws1", "cwd" => Path.join(c.work, "b")}},
+      {"tz", %{"slug" => "elsewhere", "home" => "ws1", "cwd" => "/z"}},
       {"tc", %{"slug" => "here", "home" => "ws1", "cwd" => c.work}}
     ])
 

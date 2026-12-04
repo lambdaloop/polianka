@@ -111,7 +111,8 @@ def main():
         shown = matches()
         sel = min(sel, max(len(shown) - 1, 0))
         top = min(max(top, sel - window + 1), sel) if shown else 0
-        out_lines = [f"Topics in {os.getcwd()}  (up/down, type to filter, Enter opens, Enter on new text creates)"]
+        # every line fits the terminal: a wrapped line makes the redraw climb too few lines and the picker repeats
+        out_lines = [f"Topics in {os.getcwd()}  (up/down, type to filter, Enter opens, Enter on new text creates)"[: cols - 1]]
         if shown:
             for n in range(top, min(len(shown), top + window)):
                 idx, r = shown[n]

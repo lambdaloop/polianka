@@ -88,4 +88,21 @@ defmodule Polianka.CLI.OpenMovedTest do
     Api.put({:moved_topic, "t_moved"}, {:ok, @row})
     assert [%{topic: "t_here"}] = Open.list("/work", opts)
   end
+
+  # a topic node's manager row keeps the slug it was opened with ("jcode") after a rename to "polianka": the new
+  # name must still find it, not create a second topic
+  test "a renamed topic is found by its new name while its manager row keeps the old slug", %{opts: opts} do
+    mgr = %{
+      "id" => "s_1",
+      "role" => "manager",
+      "status" => "running",
+      "cwd" => "/work",
+      "topic" => "t_1",
+      "slug" => "jcode"
+    }
+
+    Api.put(:sessions, [mgr])
+    assert {:print, "live"} = Open.owner("polianka", "/work", opts)
+    assert {:print, "live"} = Open.owner("jcode", "/work", opts)
+  end
 end

@@ -39,6 +39,7 @@ defmodule Polianka.TopicNode.OpenApi do
     end
   end
 
-  def topic_name(_), do: nil
+  # the topic's own name (a rename changes it, not the manager row's slug), so `open <new name>` finds it
+  defdelegate topic_name(tid), to: Polianka.CLI.Open
   def moved(_slug, _cwd), do: :none
 end
