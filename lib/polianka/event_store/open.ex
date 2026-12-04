@@ -199,28 +199,31 @@ defmodule Polianka.EventStore.Open do
       Enum.each(Sql.schema(), &Sql.exec!(db, &1))
       Sql.migrate!(db)
       {:ok, lease} = Sql.all(db, "SELECT host, os_pid, boot, since, heartbeat_ms FROM lease")
-
-      case lease do
-        [[h, p, b, since, hb]] when b != st.boot ->
-          case takeover?(st, h, p, hb) do
-            {true, why} ->
-              if hb > 0, do: Logger.warning("event store #{st.path}: taking over lease of #{h} pid #{p} (#{why})")
-              take_lease(st, db)
-
-            false ->
-              Sqlite3.execute(db, "ROLLBACK")
-
-              {:retry,
-               "store leased by #{h} pid #{p} since #{since} (heartbeat #{div(EventStore.now_ms() - hb, 1000)} s ago)",
-               db}
-          end
-
-        _ ->
-          take_lease(st, db)
-      end
+      check_lease(st, lease, db)
     else
       {:ok, other} -> {:retry, "journal_mode is #{inspect(other)}", db}
       {:error, e} -> locked(st, e, db)
+    end
+  end
+
+  defp check_lease(st, lease, db) do
+    case lease do
+      [[h, p, b, since, hb]] when b != st.boot ->
+        case takeover?(st, h, p, hb) do
+          {true, why} ->
+            if hb > 0, do: Logger.warning("event store #{st.path}: taking over lease of #{h} pid #{p} (#{why})")
+            take_lease(st, db)
+
+          false ->
+            Sqlite3.execute(db, "ROLLBACK")
+
+            {:retry,
+             "store leased by #{h} pid #{p} since #{since} (heartbeat #{div(EventStore.now_ms() - hb, 1000)} s ago)",
+             db}
+        end
+
+      _ ->
+        take_lease(st, db)
     end
   end
 
@@ -273,7 +276,8 @@ defmodule Polianka.EventStore.Open do
   end
 
   # We already hold the SQLite lock here, so a live holder in another OS process is
-  # not writing (a holder in this VM shares our process lock: the lease decides); the lease decides whether it may come back.
+  # not writing (a holder in this VM shares our process lock: the lease decides);
+  # the lease decides whether it may come back.
   defp takeover?(st, h, p, hb) do
     owner = :global.whereis_name({EventStore, st.path})
 

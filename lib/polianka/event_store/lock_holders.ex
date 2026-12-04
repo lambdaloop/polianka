@@ -38,15 +38,21 @@ defmodule Polianka.EventStore.LockHolders do
       me = to_string(opts[:self] || System.pid())
 
       text
-      |> String.split("\n", trim: true)
-      |> Enum.flat_map(&parse_line/1)
-      |> Enum.filter(fn {_type, _pid, d, i} -> i == ino and same_dev?(d, dev) end)
-      |> Enum.reject(fn {_type, pid, _, _} -> pid == me or pid in ["-1", "0"] end)
-      |> Enum.uniq_by(fn {_type, pid, _, _} -> pid end)
+      |> matching(ino, dev, me)
       |> Enum.map(fn {type, pid, _, _} -> info(String.to_integer(pid), type, proc) end)
     else
       _ -> :unknown
     end
+  end
+
+  # the /proc/locks entries on this inode and device, one per pid, without `me`
+  defp matching(text, ino, dev, me) do
+    text
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(&parse_line/1)
+    |> Enum.filter(fn {_type, _pid, d, i} -> i == ino and same_dev?(d, dev) end)
+    |> Enum.reject(fn {_type, pid, _, _} -> pid == me or pid in ["-1", "0"] end)
+    |> Enum.uniq_by(fn {_type, pid, _, _} -> pid end)
   end
 
   @doc """

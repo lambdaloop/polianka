@@ -36,7 +36,7 @@ defmodule Polianka.EventStore.OpenHolderTest do
     port = Port.open({:spawn_executable, py}, [:binary, :exit_status, args: [script, Path.join(dir, "topic.db")]])
     assert_receive {^port, {:data, "ready" <> _}}, 10_000
     {:os_pid, pid} = Port.info(port, :os_pid)
-    on_exit(fn -> System.cmd("kill", ["-TERM", to_string(pid)], stderr_to_stdout: true) end)
+    on_exit(fn -> System.cmd("kill", ["-TERM", to_string(pid)], stderr_to_stdout: true, env: []) end)
     {port, pid}
   end
 
