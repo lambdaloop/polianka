@@ -63,7 +63,9 @@ defmodule Polianka.Scripts.PoliankaHostTest do
       {"RELEASE_COOKIE", "livecookie"},
       {"FAKE_LOG", Path.join(base, "log")},
       {"FAKE_UP", Path.join(base, "up")},
-      {"FAKE_OWNER", "none"}
+      {"FAKE_OWNER", "none"},
+      # never this machine's real topic registry: with it, `topic open x` would create a real topic node
+      {"POLIANKA_TOPICS_DIR", Path.join(base, "topics")}
     ]
 
     %{base: base, env: env, node: "polianka-host-#{uid()}@127.0.0.1"}
