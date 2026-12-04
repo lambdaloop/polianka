@@ -135,6 +135,22 @@ defmodule Polianka.Session.Server.Fanout do
     end
   end
 
+  # A turn another client started on the daemon (a TUI) sends no prompt through us, and its first events
+  # are often text, not a tool: the row turns working on its first turn activity, once per turn
+  def emit_working(d) do
+    case Map.get(d, :last_status) do
+      {"working", _} -> d
+      _ -> put_status(d, {"working", "thinking"}, true)
+    end
+  end
+
+  # jcode reports idle while the row still shows a foreign turn: the row goes idle once (frames.ex foreign turn end)
+  def emit_idle(d) do
+    alias Polianka.Tools.SessionStatus
+    sd = SessionStatus.compute(%{"status" => "idle"}, %{"autonomy" => if(Map.get(d, :on_hold) == true, do: "hold")})
+    if Map.get(d, :last_status) == sd, do: d, else: put_status(d, sd)
+  end
+
   # turn_start: this status opens a new turn (the user event), so a declared-done flag no longer holds
   def put_status(d, {st, det} = sd, turn_start \\ false) do
     n = Map.get(d, :status_seq, 0) + 1

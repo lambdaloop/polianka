@@ -23,13 +23,14 @@ defmodule Polianka.Session.Server.History do
         d
 
       Map.get(d, :foreign_turn) == true ->
-        Map.put(d, :foreign_last, now())
+        d |> Map.put(:foreign_last, now()) |> Fanout.emit_working()
 
       true ->
         d
         |> Map.put(:foreign_turn, true)
         |> Map.put(:foreign_turn_at, before_now())
         |> Map.put(:foreign_last, now())
+        |> Fanout.emit_working()
         |> request_history()
     end
   end

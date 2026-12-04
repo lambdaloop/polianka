@@ -284,7 +284,13 @@ defmodule Polianka.Session.Server.Frames do
 
   # jcode says the session is idle: a foreign turn that never sent turn_done is over, queued messages go
   defp session_status(%{"status" => "idle"} = ev, :idle, d) when :erlang.map_get(:foreign_turn, d) == true do
-    Delivery.kick_follow_up(d |> Map.put(:foreign_turn, false) |> History.request_history() |> Fanout.fanout(ev))
+    Delivery.kick_follow_up(
+      d
+      |> Map.put(:foreign_turn, false)
+      |> History.request_history()
+      |> Fanout.emit_idle()
+      |> Fanout.fanout(ev)
+    )
   end
 
   defp session_status(ev, st, d), do: reply_frame(ev, st, d)
