@@ -209,6 +209,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # (Tables was nil, Latest.Index the bare file map)
     Polianka.BuildSlots.TestCache => %{},
     Polianka.Topic.Tables => nil,
+    # vsn 1 held no fwd, refused or healed maps and its conns had no caps
+    Polianka.TopicLink.Hub => %{store: Polianka.EventStore, conns: %{}, down: %{}, smokes: %{}},
     Polianka.Persist.Latest.Index => %{"/tmp/f" => {self(), self()}},
     PoliankaWeb.PageCache => %{vsn: nil, dirty: %{}},
     PoliankaWeb.PageWarmer => %{},
