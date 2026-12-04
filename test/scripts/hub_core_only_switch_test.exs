@@ -99,7 +99,7 @@ defmodule Polianka.Scripts.HubCoreOnlySwitchTest do
       ])
 
     {:os_pid, pid} = Port.info(port, :os_pid)
-    on_exit(fn -> System.cmd("kill", ["#{pid}"], stderr_to_stdout: true) end)
+    on_exit(fn -> System.cmd("kill", ["#{pid}"], env: [], stderr_to_stdout: true) end)
 
     receive do
       {^port, {:data, d}} -> d |> String.trim() |> String.to_integer()
@@ -136,7 +136,7 @@ defmodule Polianka.Scripts.HubCoreOnlySwitchTest do
 
   test "switches: check on the new release, unit backed up and replaced, drop-ins kept, restart, roles core", c do
     {out, 0} = switch(c, ["HEAD"])
-    {sha, 0} = System.cmd("git", ["rev-parse", "HEAD"])
+    {sha, 0} = System.cmd("git", ["rev-parse", "HEAD"], env: [])
     sha = String.trim(sha)
     assert unit(c) == @new_unit
     assert [bak] = baks(c)
