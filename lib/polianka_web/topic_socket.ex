@@ -125,8 +125,8 @@ defmodule PoliankaWeb.TopicSocket.Conn do
       :ok ->
         {:push, [txt(Proto.ack(nil, [id]))], st}
 
-      {:drop, why} ->
-        Logger.error("topic link #{st.topic}: blob #{sha} dropped: #{why}")
+      {:drop, reason} ->
+        Logger.error("topic link #{st.topic}: blob #{sha} dropped: #{reason}")
         {:push, [txt(Proto.ack(nil, [id]))], st}
 
       {:error, e} ->
