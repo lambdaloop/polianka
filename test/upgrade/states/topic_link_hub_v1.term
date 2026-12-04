@@ -1,0 +1,17 @@
+# the Hub state before `fwd`, `refused`, `healed` and `caps` (270b31db)
+%{
+  store: Polianka.EventStore,
+  conns: %{
+    "t_old" => %{
+      pid: :old_pid,
+      ref: :old_ref,
+      home: "ws1",
+      node_epoch: 1,
+      schema_version: 1,
+      since: 1,
+      status: %{}
+    }
+  },
+  down: %{"t_down" => %{home: "ws1", since: 2}},
+  smokes: %{}
+}

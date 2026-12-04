@@ -34,6 +34,9 @@ defmodule Polianka.TopicLink.Hub do
 
   @call_timeout 15_000
 
+  # vsn 2: `fwd`, `refused` and `healed` in the state, `caps` in every conn
+  @vsn 2
+
   # --- API
 
   def start_link(opts \\ []) do
@@ -96,9 +99,7 @@ defmodule Polianka.TopicLink.Hub do
 
   @impl true
   def init(opts) do
-    # the owner cache of the core store's append guard (`Forward`) lives and dies with the hub
-    if :ets.whereis(Forward.table()) == :undefined,
-      do: :ets.new(Forward.table(), [:named_table, :public, :set, read_concurrency: true])
+    ensure_table()
 
     {:ok,
      %{
@@ -110,6 +111,30 @@ defmodule Polianka.TopicLink.Hub do
        refused: %{},
        healed: %{}
      }}
+  end
+
+  # a hot load keeps the running hub: its state gains the new keys, and a conn that predates `caps` has none (its node
+  # cannot take an `append` frame, so the guard writes as before until that node restarts)
+  @impl true
+  def code_change(_old, st, _extra) do
+    ensure_table()
+
+    st =
+      st
+      |> Map.put_new(:fwd, %{})
+      |> Map.put_new(:refused, %{})
+      |> Map.put_new(:healed, %{})
+      |> Map.update!(:conns, fn conns -> Map.new(conns, fn {t, c} -> {t, Map.put_new(c, :caps, [])} end) end)
+
+    {:ok, st}
+  end
+
+  # the owner cache of the core store's append guard (`Forward`) lives and dies with the hub
+  defp ensure_table do
+    if :ets.whereis(Forward.table()) == :undefined,
+      do: :ets.new(Forward.table(), [:named_table, :public, :set, read_concurrency: true])
+
+    :ok
   end
 
   @impl true

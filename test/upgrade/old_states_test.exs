@@ -115,4 +115,28 @@ defmodule Polianka.Upgrade.OldStatesTest do
     assert {:ok, bare} = Polianka.Actions.Server.code_change(1, %{deps: cur.deps}, [])
     for k <- [:runs, :queued, :cards, :tasks, :held], do: assert(Map.has_key?(bare, k))
   end
+
+  test "TopicLink.Hub v1: the state gains fwd, refused and healed, a conn without caps gets none, the table exists" do
+    alias Polianka.TopicLink.{Forward, Hub}
+    {:ok, st} = Hub.code_change(1, state("topic_link_hub_v1.term"), [])
+    assert %{fwd: %{}, refused: %{}, healed: %{}} = st
+    assert st.conns["t_old"].caps == [] and st.conns["t_old"].home == "ws1" and st.down["t_down"].since == 2
+    assert :ets.whereis(Forward.table()) != :undefined
+    assert {:ok, ^st} = Hub.code_change(2, st, [])
+  end
+
+  test "TopicLink.Hub v1: the live hub keeps answering after the hot load, and an old conn takes the legacy write" do
+    alias Polianka.TopicLink.Hub
+    name = :"old_link_hub_#{System.unique_integer([:positive])}"
+    pid = start_supervised!({Hub, [name: name]})
+    old = Map.drop(:sys.get_state(pid), [:fwd, :refused, :healed])
+    :ok = :sys.suspend(pid)
+    :sys.replace_state(pid, fn _ -> state("topic_link_hub_v1.term") |> Map.put(:store, old.store) end)
+    :ok = :sys.change_code(pid, Hub, 1, [])
+    :ok = :sys.resume(pid)
+
+    assert %{"t_down" => %{up: false}} = Hub.links(name)
+    assert Hub.forward(name, "t_old", [%{"id" => "e1"}], 1_000) == :no_cap
+    assert Process.alive?(pid)
+  end
 end
