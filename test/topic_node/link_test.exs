@@ -168,6 +168,31 @@ defmodule Polianka.TopicNode.LinkTest do
     assert {:ok, "1"} = EventStore.meta_get(c.store, "hub_acked_seq")
   end
 
+  # live 12-04: one frame the hub could not take (a gap) left the window full of frames it dropped; the node ignored
+  # the hub's ack of its old position and the replica stalled until the link dropped
+  test "an ack with gap rewinds the stream to the hub's seq, a plain lower ack does not", c do
+    seed(c.store, 6)
+    link = start_link!(c, page: 1)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
+
+    for s <- 1..4, do: assert_receive({:sent, ^conn, %{"t" => "events", "from_seq" => ^s}}, 1_000)
+    refute_receive {:sent, ^conn, %{"t" => "events"}}, 150
+    assert %{acked: 0, sent: 4} = Link.state(link)
+
+    hub(link, conn, Proto.ack(0))
+    refute_receive {:sent, ^conn, %{"t" => "events"}}, 150
+
+    hub(link, conn, Proto.gap(0))
+    assert_receive {:sent, ^conn, %{"t" => "events", "from_seq" => 1}}, 1_000
+
+    hub(link, conn, Proto.ack(3))
+    hub(link, conn, Proto.gap(3))
+    assert_receive {:sent, ^conn, %{"t" => "events", "from_seq" => 4}}, 1_000
+    assert %{acked: 3} = Link.state(link)
+    assert {:ok, "3"} = EventStore.meta_get(c.store, "hub_acked_seq")
+  end
+
   test "a proto nack stops the link for good", c do
     link = start_link!(c)
     {conn, _} = hello!(link)

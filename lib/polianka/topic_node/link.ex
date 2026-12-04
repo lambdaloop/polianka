@@ -10,7 +10,8 @@ defmodule Polianka.TopicNode.Link do
     * after `welcome` it replays the queued frames of `TopicNode.Outbox` (`topic_register` first), then streams the
       events past `hub_acked_seq` in pages (`@page`), at most `@window` pages unacknowledged; `ack` `upto_seq`
       moves `hub_acked_seq` (a `meta` row of `topic.db`, so a restart resumes where the hub is). A hub that was
-      restored from a backup acks lower and the node sends the gap again.
+      restored from a backup acks lower and the node sends the gap again; an `ack` with `gap` (a frame skipped past the
+      hub's replica) rewinds the stream to its `upto_seq`.
     * `cmds` from the hub run on the node: each is recorded as `command.created`, applied with `apply_fun`
       in a task, recorded as `command.result` and answered with `cmd_result`. A command id seen twice is answered
       from the outbox memo and never applied twice; an expired command is answered `expired` unapplied.
@@ -331,12 +332,23 @@ defmodule Polianka.TopicNode.Link do
   defp acked(st, f) do
     Outbox.ack(st.store, List.wrap(f["ids"]))
     upto = f["upto_seq"]
+    gap? = f["gap"] == true
 
-    if is_integer(upto) and upto > (st.acked || 0) do
-      EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(upto))
-      pump(%{st | acked: upto, sent: max(st.sent, upto)})
-    else
-      st
+    cond do
+      not is_integer(upto) ->
+        st
+
+      upto > (st.acked || 0) ->
+        EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(upto))
+        pump(%{st | acked: upto, sent: if(gap?, do: upto, else: max(st.sent, upto))})
+
+      # the hub holds `upto` and could not take what came after: send again from there (without this the window
+      # stays full of frames the hub dropped and the replica stalls until the link drops)
+      gap? and upto == st.acked and upto < st.sent ->
+        pump(%{st | sent: upto})
+
+      true ->
+        st
     end
   end
 

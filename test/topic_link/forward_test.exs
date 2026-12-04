@@ -41,6 +41,22 @@ defmodule Polianka.TopicLink.ForwardTest do
              Forward.guard(Polianka.EventStore, "t4", [%{"id" => "x", "type" => "note"}], 200)
   end
 
+  # live 12-04: a replica stalled behind the node turned each forwarded write into `{:error, {:replica_behind, ...}}`;
+  # the command log retried and appended the same `command.result` seven times, though the node had stored the first
+  test "a replica still behind at the deadline: the node's seqs are the answer, logged, not an error" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert Forward.await_replica("t5", [7, 8], 60, fn "t5" -> 3 end) == {:ok, [7, 8]}
+      end)
+
+    assert log =~ "the node stored seq 8, the hub's replica is still behind"
+  end
+
+  test "a replica that holds the seqs answers at once" do
+    {us, res} = :timer.tc(fn -> Forward.await_replica("t6", [4], 5_000, fn _ -> 4 end) end)
+    assert res == {:ok, [4]} and us < 1_000_000
+  end
+
   test "invalidate without the table is fine" do
     :ets.delete(Forward.table())
     assert Forward.invalidate() == :ok

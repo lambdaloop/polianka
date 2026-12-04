@@ -69,11 +69,19 @@ defmodule Polianka.TopicLink.HubTest do
   test "events are applied and acked, a duplicate is acked again, a gap answers the position", c do
     link!(c)
     Hub.events(c.hub, @topic, self(), 1, [ev(1), ev(2)])
-    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
+    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2} = a}, 1_000
+    refute a["gap"]
     Hub.events(c.hub, @topic, self(), 1, [ev(1), ev(2)])
     assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
-    Hub.events(c.hub, @topic, self(), 5, [ev(5)])
-    assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2}}, 1_000
+
+    # live 12-04: a gap was acked like a duplicate, the node ignored it and the replica stalled until the link dropped
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        Hub.events(c.hub, @topic, self(), 5, [ev(5)])
+        assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 2, "gap" => true}}, 1_000
+      end)
+
+    assert log =~ "events from seq 5 skip the replica at 2"
     assert Replica.position(c.store, @topic) == 2
   end
 

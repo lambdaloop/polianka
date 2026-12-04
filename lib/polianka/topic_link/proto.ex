@@ -103,6 +103,12 @@ defmodule Polianka.TopicLink.Proto do
   @doc "Acknowledge events up to `upto_seq` and/or outbox frames by `ids`."
   def ack(upto_seq, ids \\ []), do: frame("ack", %{"upto_seq" => upto_seq, "ids" => ids})
 
+  @doc """
+  An `ack` with `gap`: the hub could not take a frame that starts past its replica, it holds events up to `upto_seq`
+  and the node sends again from there. A node that predates it reads a plain `ack` (and ignores it, as before).
+  """
+  def gap(upto_seq), do: frame("ack", %{"upto_seq" => upto_seq, "ids" => [], "gap" => true})
+
   def status(topic, %{} = s), do: frame("status", Map.put(s, "topic", topic))
 
   def cmds(list), do: frame("cmds", %{"cmds" => list})

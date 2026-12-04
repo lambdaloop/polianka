@@ -401,7 +401,9 @@ defmodule Polianka.TopicLink.Hub do
         if n > 0, do: %{st | refused: Map.delete(st.refused, topic)}, else: st
 
       {:gap, pos} ->
-        push(pid, Proto.ack(pos))
+        # a frame skipped past the replica (one before it was lost): the node rewinds to `pos`, or the replica stalls
+        Logger.warning("topic link #{topic}: events from seq #{from_seq} skip the replica at #{pos}, resend asked")
+        push(pid, Proto.gap(pos))
         st
 
       {:error, {:diverged, seq}} ->

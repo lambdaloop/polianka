@@ -8,7 +8,8 @@ defmodule Polianka.TopicLink.Forward do
   `EventStore.append/4` and `append_with_entities/5` of the core store call `guard/4` first. For a topic the owner
   catalog gives to a node it answers `{:forwarded, result}`: the events went to the node over its link (`append`
   frame), the node appended them, and the call returned once the hub's copy holds them (so the seqs it returns are
-  the node's, and the caller folds them as it folds any append). For every other topic it answers `:local`.
+  the node's, and the caller folds them as it folds any append); a copy still behind after the timeout is logged and
+  the call still answers the node's seqs, so no caller writes the same events twice. For every other topic it answers `:local`.
 
   A node that is not linked answers `{:error, {:topic_node_down, text}}`: there is no fallback to writing locally.
   A node that predates the `append` frame (no capability in its `hello`) gets the old direct write and a loud log
@@ -116,17 +117,30 @@ defmodule Polianka.TopicLink.Forward do
     ArgumentError -> :local
   end
 
-  # the node answered with its seqs: the call returns when the replica holds them, so the caller can read its own write
-  defp await_replica(topic, seqs, timeout) do
+  # The node answered with its seqs: the call returns when the replica holds them, so the caller can read its own
+  # write. A replica still behind at the deadline is not a failed write: the node stored the events (it is the truth)
+  # and the replica follows. An error here made callers retry and append the same result again (seven copies of one
+  # `command.result` on 12-04).
+  @doc false
+  def await_replica(topic, seqs, timeout, last_seq \\ &Reader.last_seq(EventStore, &1)) do
     case seqs |> Enum.filter(&is_integer/1) |> Enum.max(fn -> 0 end) do
-      0 -> {:ok, seqs}
-      top -> if wait_for(topic, top, now() + timeout), do: {:ok, seqs}, else: {:error, {:replica_behind, topic, top}}
+      0 ->
+        {:ok, seqs}
+
+      top ->
+        unless wait_for(topic, top, now() + timeout, last_seq),
+          do:
+            Logger.warning(
+              "topic #{topic}: the node stored seq #{top}, the hub's replica is still behind after #{timeout} ms"
+            )
+
+        {:ok, seqs}
     end
   end
 
-  defp wait_for(topic, top, deadline) do
+  defp wait_for(topic, top, deadline, last_seq) do
     cond do
-      match?(n when is_integer(n) and n >= top, Reader.last_seq(EventStore, topic)) ->
+      match?(n when is_integer(n) and n >= top, last_seq.(topic)) ->
         true
 
       now() >= deadline ->
@@ -134,7 +148,7 @@ defmodule Polianka.TopicLink.Forward do
 
       true ->
         Process.sleep(@wait_ms)
-        wait_for(topic, top, deadline)
+        wait_for(topic, top, deadline, last_seq)
     end
   end
 
