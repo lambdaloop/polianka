@@ -22,7 +22,7 @@ defmodule Polianka.Config.Schema.Misc do
     {:edge_link, :any, nil, :misc, [:deploy], "edge link settings (token, url) from config/runtime.exs"},
     {:edge_runtime, :any, nil, :misc, [:deploy], "edge runtime settings from config/runtime.exs"},
     {:topic_node, :any, nil, :misc, [:deploy], "topic node settings (id, edge, hub url) from config/runtime.exs"},
-    {:hub_state_db, :any, nil, :misc, [:test],
+    {:test_hub_state_db, :any, nil, :misc, [:test],
      "test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db)"},
     {:ext_hosts, :map, %{}, :misc, [:global, :user], "token to alias map of the external hosts allowed to connect"},
     {:ffmpeg, :string, "ffmpeg", :misc, [:global, :user],

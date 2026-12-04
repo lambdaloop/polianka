@@ -565,8 +565,8 @@ defmodule Polianka.Session.ServerTest do
     row = %{key: key, v: 1, body: JSON.encode!(%{"id" => id, "jsid" => jsid, "turns" => 7}), updated_ms: 1}
     {:ok, 1} = HubSessions.seed([row], hub)
     db = Path.join(hub, "edge_state.db")
-    :ok = Polianka.Config.put_runtime(:hub_state_db, db)
-    on_exit(fn -> Application.delete_env(:polianka, :hub_state_db) end)
+    :ok = Polianka.Config.put_runtime(:test_hub_state_db, db)
+    on_exit(fn -> Application.delete_env(:polianka, :test_hub_state_db) end)
   end
 
   test "a node session with no row of its own attaches the hub-era jcode session", %{

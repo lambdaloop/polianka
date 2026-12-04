@@ -21,9 +21,9 @@ defmodule Polianka.TopicNode.HubSessions do
 
   @table "k_session_state"
 
-  @doc "The hub's `edge_state.db` as this node sees it: `:hub_state_db`, else `<topics_dir>/../edge_state.db` on a topic node, else nil."
+  @doc "The hub's `edge_state.db` as this node sees it: `:test_hub_state_db`, else `<topics_dir>/../edge_state.db` on a topic node, else nil."
   def hub_db do
-    case Polianka.Config.get(:hub_state_db) do
+    case Polianka.Config.get(:test_hub_state_db) do
       p when is_binary(p) ->
         p
 

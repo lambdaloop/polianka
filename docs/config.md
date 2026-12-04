@@ -241,7 +241,6 @@ Read values with `Polianka.Config.get/2`.
 | `host_node` | bool | `false` | deploy | on-demand host node (bin/polianka-host): stops the node once no jcode is linked and no session is live |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `host_sock` | any | `nil` | global, user | path of the host link socket (default $XDG_RUNTIME_DIR/polianka-host.sock) |
-| `hub_state_db` | any | `nil` | test | test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db) |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
 | `jcode_supervisor` | any | `nil` | global, user | jcode-supervisor binary sessions run under when the host link is on (off when nil) |
 | `local_edge` | bool | `false` | global, user | in-node boot: the hub runs its own edge instead of waiting for a remote one |
@@ -256,6 +255,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_edge_id` | any | `nil` | test | test seam: edge id the jcode daemon reports |
 | `test_fsync_sync_bin` | any | `nil` | test | test seam: binary run instead of the directory fsync |
 | `test_home_topic_edge` | any | `nil` | test | test seam: edge a native topic from the home page starts on |
+| `test_hub_state_db` | any | `nil` | test | test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db) |
 | `test_pages_c_events` | any | `nil` | test | test seam: function reading events for the C pages |
 | `test_pages_c_store_info` | any | `nil` | test | test seam: store info shown by the C pages |
 | `test_pages_c_users` | any | `nil` | test | test seam: user list shown by the C pages |
