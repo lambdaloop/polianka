@@ -15,12 +15,22 @@ defmodule Polianka.TopicLink.Hub do
     epoch is `stale_owner`.
   - a `smoke` hello is read-only: no commands are sent, events are acked at the hub's current position and applied
     to nothing, it does not count as online and never replaces a normal connection.
+  - a frame of events that does not fit the replica is handled by `heal/5` when the hub's copy diverged from the
+    node's log (an id at a seq the hub already holds is not the node's): the hub's events from there are moved to the
+    hidden topic `_stray:<topic>`, the node is re-welcomed (`resync`) with the position below them and is sent the
+    strays (and a visible note) as events of its own through the `append` frame. Any other refusal is a `nack`
+    `unsupported`, remembered in `links/1` as `refused`.
+  - `forward/4` is how the rest of the hub writes into a node-owned topic (`Polianka.TopicLink.Forward`): the events
+    go to the node in an `append` frame and the node's `appended` answer returns the seqs.
   - `welcome` carries `acked_seq` (the replica position, the node resends from there) and, for a normal
     connection, is followed by a `cmds` frame with every command still pending, in the order they were queued.
   """
   use GenServer
 
-  alias Polianka.TopicLink.{Catalog, Inbox, Proto, Replica}
+  alias Polianka.EventStore
+  alias Polianka.TopicLink.{Catalog, Forward, Inbox, Proto, Replica}
+
+  require Logger
 
   @call_timeout 15_000
 
@@ -53,6 +63,19 @@ defmodule Polianka.TopicLink.Hub do
   def enqueue(hub \\ __MODULE__, topic, idem_key, cmd, ttl_ms \\ 600_000),
     do: GenServer.call(hub, {:enqueue, topic, idem_key, cmd, ttl_ms}, @call_timeout)
 
+  @doc "The node's answer (`appended`) to an `append` frame it was sent."
+  def appended(hub \\ __MODULE__, topic, pid, id, frame), do: GenServer.cast(hub, {:appended, topic, pid, id, frame})
+
+  @doc """
+  Have the node of `topic` append `events` (hub -> node `append` frame). `{:ok, seqs}` (a seq is `nil` for an event
+  the node already had), `{:error, reason}`, or `:no_cap` for a node that does not know the frame.
+  """
+  def forward(hub \\ __MODULE__, topic, events, timeout \\ 10_000) do
+    GenServer.call(hub, {:forward, topic, events, timeout}, timeout + 1_000)
+  catch
+    :exit, reason -> {:error, {:topic_node_down, "the topic link is not available: #{inspect(reason)}"}}
+  end
+
   @doc "The inbox record of a command (`nil` when unknown)."
   def command_status(hub \\ __MODULE__, topic, idem_key),
     do: GenServer.call(hub, {:command_status, topic, idem_key}, @call_timeout)
@@ -72,7 +95,22 @@ defmodule Polianka.TopicLink.Hub do
   # --- server
 
   @impl true
-  def init(opts), do: {:ok, %{store: opts[:store] || Polianka.EventStore, conns: %{}, down: %{}, smokes: %{}}}
+  def init(opts) do
+    # the owner cache of the core store's append guard (`Forward`) lives and dies with the hub
+    if :ets.whereis(Forward.table()) == :undefined,
+      do: :ets.new(Forward.table(), [:named_table, :public, :set, read_concurrency: true])
+
+    {:ok,
+     %{
+       store: opts[:store] || Polianka.EventStore,
+       conns: %{},
+       down: %{},
+       smokes: %{},
+       fwd: %{},
+       refused: %{},
+       healed: %{}
+     }}
+  end
 
   @impl true
   def handle_call({:register, topic, pid, h}, _from, st) do
@@ -97,6 +135,23 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
+  def handle_call({:forward, topic, events, timeout}, from, st) do
+    case st.conns[topic] do
+      %{pid: pid, caps: caps} ->
+        if "append" in caps do
+          id = "fwd_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+          push(pid, Proto.append(id, events))
+          timer = Process.send_after(self(), {:fwd_timeout, id}, timeout)
+          {:noreply, put_in(st.fwd[id], %{from: from, topic: topic, pid: pid, timer: timer})}
+        else
+          {:reply, :no_cap, st}
+        end
+
+      nil ->
+        {:reply, {:error, {:topic_node_down, down_text(st, topic)}}, st}
+    end
+  end
+
   def handle_call({:command_status, topic, key}, _from, st), do: {:reply, Inbox.status(st.store, topic, key), st}
 
   def handle_call(:links, _from, st), do: {:reply, link_view(st), st}
@@ -106,17 +161,34 @@ defmodule Polianka.TopicLink.Hub do
   @impl true
   def handle_cast({:events, topic, pid, from_seq, evs}, st) do
     cond do
-      smoke?(st, topic, pid) -> push(pid, Proto.ack(position(st, topic)))
-      home?(st, topic, pid) -> apply_events(st, topic, pid, from_seq, evs)
-      true -> :ok
-    end
+      smoke?(st, topic, pid) ->
+        push(pid, Proto.ack(position(st, topic)))
+        st
 
-    {:noreply, st}
+      home?(st, topic, pid) ->
+        apply_events(st, topic, pid, from_seq, evs)
+
+      true ->
+        st
+    end
+    |> then(&{:noreply, &1})
   end
 
   def handle_cast({:topic_register, topic, pid, id}, st) do
     if home?(st, topic, pid), do: push(pid, Proto.ack(position(st, topic), [id]))
     {:noreply, st}
+  end
+
+  def handle_cast({:appended, topic, pid, id, frame}, st) do
+    case Map.pop(st.fwd, id) do
+      {%{topic: ^topic, pid: ^pid} = f, fwd} ->
+        Process.cancel_timer(f.timer)
+        if f.from, do: GenServer.reply(f.from, appended_result(frame))
+        {:noreply, %{st | fwd: fwd}}
+
+      _ ->
+        {:noreply, st}
+    end
   end
 
   def handle_cast({:status, topic, pid, status}, st) do
@@ -133,9 +205,22 @@ defmodule Polianka.TopicLink.Hub do
   end
 
   @impl true
+  def handle_info({:fwd_timeout, id}, st) do
+    case Map.pop(st.fwd, id) do
+      {%{from: from, topic: topic}, fwd} ->
+        if from, do: GenServer.reply(from, {:error, {:topic_node_timeout, topic}})
+        {:noreply, %{st | fwd: fwd}}
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
   def handle_info({:DOWN, ref, :process, _pid, _why}, st) do
     case Enum.find(st.conns, fn {_t, c} -> c.ref == ref end) do
       {topic, c} ->
+        st = fail_forwards(st, topic, c.pid)
+
         {:noreply,
          %{st | conns: Map.delete(st.conns, topic), down: Map.put(st.down, topic, %{since: now(), home: c.home})}}
 
@@ -182,10 +267,16 @@ defmodule Polianka.TopicLink.Hub do
   end
 
   defp attach(st, topic, pid, h) do
-    with %{pid: old, ref: ref} <- st.conns[topic] do
-      Process.demonitor(ref, [:flush])
-      if old != pid, do: send(old, :superseded)
-    end
+    st =
+      case st.conns[topic] do
+        %{pid: old, ref: ref} ->
+          Process.demonitor(ref, [:flush])
+          if old != pid, do: send(old, :superseded)
+          fail_forwards(st, topic, old)
+
+        nil ->
+          st
+      end
 
     pos = position(st, topic)
     ref = Process.monitor(pid)
@@ -196,11 +287,18 @@ defmodule Polianka.TopicLink.Hub do
       home: h["home"],
       node_epoch: h["node_epoch"],
       schema_version: h["schema_version"],
+      caps: List.wrap(h["caps"]),
       since: now(),
       status: %{}
     }
 
-    st = %{st | conns: Map.put(st.conns, topic, conn), down: Map.delete(st.down, topic)}
+    st = %{
+      st
+      | conns: Map.put(st.conns, topic, conn),
+        down: Map.delete(st.down, topic),
+        refused: Map.delete(st.refused, topic)
+    }
+
     {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
   end
 
@@ -212,10 +310,101 @@ defmodule Polianka.TopicLink.Hub do
 
   defp apply_events(st, topic, pid, from_seq, evs) do
     case Replica.apply(st.store, topic, evs) do
-      {:ok, pos, _n} -> push(pid, Proto.ack(pos))
-      {:gap, pos} -> push(pid, Proto.ack(pos))
-      {:error, reason} -> push(pid, Proto.nack("unsupported", "events refused: #{inspect(reason)} (from #{from_seq})"))
+      {:ok, pos, n} ->
+        push(pid, Proto.ack(pos))
+        if n > 0, do: %{st | refused: Map.delete(st.refused, topic)}, else: st
+
+      {:gap, pos} ->
+        push(pid, Proto.ack(pos))
+        st
+
+      {:error, {:diverged, seq}} ->
+        heal(st, topic, pid, seq)
+
+      {:error, reason} ->
+        refuse(st, topic, pid, "events refused: #{inspect(reason)} (from #{from_seq})")
     end
+  end
+
+  defp refuse(st, topic, pid, text) do
+    Logger.error("topic link #{topic}: #{text}")
+    push(pid, Proto.nack("unsupported", text))
+    put_in(st.refused[topic], %{reason: "unsupported", text: text, at: now()})
+  end
+
+  # the hub's copy holds an event at `seq` that is not the node's: move the hub's events from there into
+  # `_stray:<topic>`, re-welcome the node at the position below them and hand it the strays plus a note, so nothing
+  # the hub wrote is lost and nothing of the node's is skipped
+  defp heal(st, topic, pid, seq) do
+    case Replica.heal(st.store, topic, seq) do
+      {:ok, strays} ->
+        # the hub's Topic.Server folded the strays in: its supervisor restarts it from the repaired log
+        with server when is_pid(server) <- Polianka.Topic.whereis(topic), do: Process.exit(server, :kill)
+
+        pos = position(st, topic)
+        note = heal_note(topic, seq, length(strays))
+        Logger.error("topic link #{topic}: healed a diverged copy from seq #{seq}: #{length(strays)} hub events moved")
+        push(pid, Proto.welcome(topic, Map.put(welcome(st, topic, pos), "resync", true)))
+        st = send_events(st, topic, pid, strays ++ [note])
+        put_in(st.healed[topic], %{at: now(), from_seq: seq, moved: length(strays), position: pos})
+
+      {:error, reason} ->
+        refuse(st, topic, pid, "diverged from seq #{seq} and could not be repaired: #{inspect(reason)}")
+    end
+  end
+
+  defp heal_note(topic, seq, n) do
+    text = "link repaired: #{n} hub-side events of #{topic} from seq #{seq} conflicted with the node's log"
+
+    %{
+      "id" => EventStore.new_id(),
+      "type" => "post.created",
+      "node" => "hub",
+      "ts" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "takeaway" => text,
+      "payload" => %{
+        "post" => %{
+          "id" => "P_heal_" <> EventStore.new_id(),
+          "node" => "hub",
+          "takeaway" => text,
+          "text" =>
+            text <>
+              ". They were kept (moved to #{Replica.stray_topic(topic)}) and re-sent to the node as its own events.",
+          "level" => "fyi",
+          "kind" => "link_repaired",
+          "links" => %{},
+          "attachments" => []
+        }
+      }
+    }
+  end
+
+  # fire and forget: the node appends them under its own seqs (a node that is not linked any more never gets them)
+  defp send_events(st, topic, pid, events) do
+    id = "heal_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    push(pid, Proto.append(id, events))
+    timer = Process.send_after(self(), {:fwd_timeout, id}, 60_000)
+    put_in(st.fwd[id], %{from: nil, topic: topic, pid: pid, timer: timer})
+  end
+
+  defp appended_result(%{"error" => err}), do: {:error, {:node_refused, err}}
+  defp appended_result(%{"seqs" => seqs}) when is_list(seqs), do: {:ok, seqs}
+  defp appended_result(other), do: {:error, {:node_refused, inspect(other)}}
+
+  defp fail_forwards(st, topic, pid) do
+    {dead, fwd} = Map.split_with(st.fwd, fn {_id, f} -> f.topic == topic and f.pid == pid end)
+
+    Enum.each(dead, fn {_id, f} ->
+      Process.cancel_timer(f.timer)
+      if f.from, do: GenServer.reply(f.from, {:error, {:topic_node_down, down_text(st, topic)}})
+    end)
+
+    %{st | fwd: fwd}
+  end
+
+  defp down_text(st, topic) do
+    d = st.down[topic] || %{}
+    Polianka.TopicLink.Owner.down_text(topic, %{home: d[:home], since: d[:since]})
   end
 
   defp push_cmds(st, topic) do
@@ -244,7 +433,10 @@ defmodule Polianka.TopicLink.Hub do
 
   defp link_view(st) do
     up = Map.new(st.conns, fn {t, c} -> {t, view(st, t, c, true)} end)
-    down = Map.new(st.down, fn {t, d} -> {t, %{up: false, since: d.since, home: d.home, behind: nil}} end)
+
+    down =
+      Map.new(st.down, fn {t, d} -> {t, extras(st, t, %{up: false, since: d.since, home: d.home, behind: nil})} end)
+
     Map.merge(down, up)
   end
 
@@ -252,14 +444,21 @@ defmodule Polianka.TopicLink.Hub do
     head = c.status["head_seq"]
     pos = position(st, topic)
 
-    %{
+    extras(st, topic, %{
       up: up,
       since: c.since,
       home: c.home,
       node_epoch: c.node_epoch,
       schema_version: c.schema_version,
       behind: if(is_integer(head) and is_integer(pos), do: max(head - pos, 0))
-    }
+    })
+  end
+
+  # `refused`: the hub's last refusal of the node's events (the node parks its link on it); `healed`: the last repair
+  defp extras(st, topic, view) do
+    view
+    |> Map.put(:refused, st.refused[topic])
+    |> Map.put(:healed, st.healed[topic])
   end
 
   defp smoke?(st, _topic, pid), do: Map.has_key?(st.smokes, pid_key(pid))

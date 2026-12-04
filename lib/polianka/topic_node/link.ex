@@ -14,6 +14,10 @@ defmodule Polianka.TopicNode.Link do
     * `cmds` from the hub run on the node: each is recorded as `command.created`, applied with `apply_fun`
       in a task, recorded as `command.result` and answered with `cmd_result`. A command id seen twice is answered
       from the outbox memo and never applied twice; an expired command is answered `expired` unapplied.
+    * `append` from the hub (capability `append` in `hello`): the hub never numbers an event of this topic, it sends
+      the events here, the node appends them (idempotent by id) and answers `appended` with the seqs.
+    * a `welcome` while linked is a resync: the hub repaired its copy and the node resumes from its `acked_seq`;
+      `nack` `unsupported` (the hub could not take the events) parks the link and tries again after `unpark_ms`.
     * `status` goes out when it changed, at most once a second.
     * a lost connection is retried with a backoff of 1 s doubling to 30 s.
 
@@ -43,6 +47,7 @@ defmodule Polianka.TopicNode.Link do
   @cmd_ms 60_000
   @backoff {1_000, 30_000}
   @call_ms 5_000
+  @unpark_ms 30_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -71,6 +76,7 @@ defmodule Polianka.TopicNode.Link do
       status: nil,
       status_at: nil,
       cmds: MapSet.new(),
+      nack: nil,
       epoch: System.os_time(:second)
     }
 
@@ -86,7 +92,7 @@ defmodule Polianka.TopicNode.Link do
 
   @impl true
   def handle_call(:state, _from, st),
-    do: {:reply, %{phase: st.phase, acked: st.acked, sent: st.sent, conn: st.conn}, st}
+    do: {:reply, %{phase: st.phase, acked: st.acked, sent: st.sent, conn: st.conn, nack: st.nack}, st}
 
   @impl true
   def handle_cast(:unpark, %{phase: :parked} = st), do: {:noreply, connect(%{st | phase: :down})}
@@ -111,6 +117,14 @@ defmodule Polianka.TopicNode.Link do
     Logger.info("topic link #{st.topic}: connection closed: #{inspect(reason)}")
     {:noreply, disconnect(st)}
   end
+
+  def handle_info({:append_done, id, result}, st) do
+    send_frame(st, Proto.appended(id, result))
+    {:noreply, st}
+  end
+
+  def handle_info(:unpark_try, %{phase: :parked} = st), do: {:noreply, connect(%{st | phase: :down})}
+  def handle_info(:unpark_try, st), do: {:noreply, st}
 
   def handle_info({:cmd_done, id, status, result}, st), do: {:noreply, finish_cmd(st, id, status, result)}
   def handle_info({:cmd_timeout, id}, st), do: {:noreply, finish_cmd(st, id, "failed", "timed out")}
@@ -165,7 +179,8 @@ defmodule Polianka.TopicNode.Link do
       head_seq: pos.head_seq,
       acked_seq: pos.acked_seq,
       release: st.o[:release],
-      token: st.o[:token]
+      token: st.o[:token],
+      caps: ["append"]
     }
   end
 
@@ -209,7 +224,22 @@ defmodule Polianka.TopicNode.Link do
 
   defp frame(%{"t" => "nack", "reason" => reason} = f, st) do
     Logger.warning("topic link #{st.topic}: parked, hub nack #{reason}: #{f["text"]}")
-    stop_link(st, :parked)
+    st = stop_link(st, :parked)
+    # a refusal that is the hub's trouble (not "you are not the owner") is tried again: the hub may have healed
+    if reason == "unsupported", do: Process.send_after(self(), :unpark_try, st.o[:unpark_ms] || @unpark_ms)
+    %{st | nack: %{"reason" => reason, "text" => f["text"], "at" => System.os_time(:millisecond)}}
+  end
+
+  # the hub writes into this topic through the node: the node numbers the events, the hub's copy follows
+  defp frame(%{"t" => "append", "id" => id, "events" => evs}, %{mode: :normal} = st) when is_list(evs) do
+    me = self()
+    fun = st.o[:append_fun] || (&Topic.append(st.topic, &1))
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      send(me, {:append_done, id, append_result(fun, evs)})
+    end)
+
+    st
   end
 
   defp frame(%{"t" => "ack"} = f, st), do: acked(st, f)
@@ -217,6 +247,11 @@ defmodule Polianka.TopicNode.Link do
   defp frame(_ignored, st), do: st
 
   defp welcomed(%{mode: :smoke} = st, _f), do: %{st | phase: :synced, backoff: elem(st.o[:backoff] || @backoff, 0)}
+
+  defp welcomed(%{phase: :synced} = st, %{"resync" => true} = f) do
+    Logger.warning("topic link #{st.topic}: the hub repaired its copy, resuming from seq #{inspect(f["acked_seq"])}")
+    welcomed(%{st | phase: :hello}, f)
+  end
 
   defp welcomed(st, f) do
     # the hub's own count wins: a hub restored from a backup asks for the gap again
@@ -379,6 +414,17 @@ defmodule Polianka.TopicNode.Link do
       other ->
         Logger.warning("topic link #{st.topic}: could not record #{length(events)} command event(s): #{inspect(other)}")
     end
+  end
+
+  defp append_result(fun, evs) do
+    case fun.(evs) do
+      {:ok, seqs} when is_list(seqs) -> %{"seqs" => Enum.map(seqs, &if(is_integer(&1), do: &1, else: nil))}
+      other -> %{"error" => inspect(other, limit: 5)}
+    end
+  rescue
+    e -> %{"error" => Exception.message(e)}
+  catch
+    kind, reason -> %{"error" => "#{kind}: #{inspect(reason, limit: 5)}"}
   end
 
   defp json_safe(v) do

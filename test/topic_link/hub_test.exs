@@ -201,4 +201,66 @@ defmodule Polianka.TopicLink.HubTest do
       _ -> receive_forever()
     end
   end
+
+  describe "a hub-side event at a seq the node numbered" do
+    defp hub_event(c) do
+      assert {:ok, [3]} =
+               EventStore.append(c.store, @topic, [
+                 %{"id" => "hubev", "type" => "command.created", "node" => "hub", "payload" => %{}}
+               ])
+    end
+
+    test "the hub heals the copy, re-welcomes the node and hands it the strays and a note", c do
+      link!(c)
+      {:ok, 2, 2} = Replica.apply(c.store, @topic, [ev(1), ev(2)])
+      hub_event(c)
+
+      Hub.events(c.hub, @topic, self(), 3, [ev(3), ev(4)])
+      assert_receive {:topic_push, %{"t" => "welcome", "resync" => true, "acked_seq" => 2}}, 1_000
+      assert_receive {:topic_push, %{"t" => "append", "events" => [%{"id" => "hubev"}, note]}}, 1_000
+      assert %{"type" => "post.created", "takeaway" => "link repaired" <> _} = note
+      assert Replica.position(c.store, @topic) == 2
+      assert %{healed: %{from_seq: 3, moved: 1}} = Hub.link(c.hub, @topic)
+
+      # the node resends from the new position and the link carries on
+      Hub.events(c.hub, @topic, self(), 3, [ev(3), ev(4)])
+      assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 4}}, 1_000
+      assert Replica.position(c.store, @topic) == 4
+    end
+
+    test "a refusal the hub cannot heal is shown on the link and answered with a nack", c do
+      link!(c)
+      Hub.events(c.hub, @topic, self(), 1, [Map.put(ev(1), "topic", "other")])
+      assert_receive {:topic_push, %{"t" => "nack", "reason" => "unsupported"}}, 1_000
+      assert %{refused: %{reason: _, at: _}} = Hub.link(c.hub, @topic)
+      Hub.events(c.hub, @topic, self(), 1, [ev(1)])
+      assert_receive {:topic_push, %{"t" => "ack", "upto_seq" => 1}}, 1_000
+      assert %{refused: nil} = Hub.link(c.hub, @topic)
+    end
+  end
+
+  describe "forward (the hub's own append to a node-owned topic goes through the node)" do
+    test "the node appends under its own seq and the hub waits for the answer", c do
+      link!(c, %{"caps" => ["append"]})
+      task = Task.async(fn -> Hub.forward(c.hub, @topic, [%{"id" => "x1"}], 2_000) end)
+      assert_receive {:topic_push, %{"t" => "append", "id" => id, "events" => [%{"id" => "x1"}]}}, 1_000
+      Hub.appended(c.hub, @topic, self(), id, %{"seqs" => [7]})
+      assert {:ok, [7]} = Task.await(task)
+    end
+
+    test "a node that refuses, a node without the capability and no node at all", c do
+      assert {:error, {:topic_node_down, _}} = Hub.forward(c.hub, @topic, [%{"id" => "x1"}], 500)
+      link!(c)
+      assert Hub.forward(c.hub, @topic, [%{"id" => "x1"}], 500) == :no_cap
+    end
+
+    test "the node going away fails the pending forward at once", c do
+      conn = spawn(fn -> receive_forever() end)
+      assert {:ok, _} = Hub.register(c.hub, @topic, conn, hello(%{"caps" => ["append"]}))
+      task = Task.async(fn -> Hub.forward(c.hub, @topic, [%{"id" => "x1"}], 5_000) end)
+      Process.sleep(100)
+      Process.exit(conn, :kill)
+      assert {:error, {:topic_node_down, _}} = Task.await(task)
+    end
+  end
 end

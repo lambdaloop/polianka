@@ -190,6 +190,23 @@ defmodule Polianka.EventStore.Commit do
          do: {:ok, :ok, seqs, ids}
   end
 
+  # Move the events of `topic` from `from_seq` up into the topic `into`, their ids prefixed with `stray~` (an id is
+  # unique store-wide, and the originals are re-sent from elsewhere under the same id). The writer's last-seq cache of
+  # both topics is dropped and a checkpoint at or above `from_seq` goes with them.
+  defp apply_req(st, {:quarantine, topic, from_seq, into}, seqs, ids) do
+    with {:ok, [[n]]} <-
+           Sql.all(st.db, "SELECT count(*) FROM events WHERE topic = ?1 AND seq >= ?2", [topic, from_seq]),
+         {:ok, _} <-
+           Sql.all(
+             st.db,
+             "UPDATE events SET topic = ?3, id = 'stray~' || id WHERE topic = ?1 AND seq >= ?2",
+             [topic, from_seq, into]
+           ),
+         {:ok, _} <- Sql.all(st.db, "DELETE FROM checkpoints WHERE topic = ?1 AND seq >= ?2", [topic, from_seq]) do
+      {:ok, {:ok, n}, Map.drop(seqs, [topic, into]), ids}
+    end
+  end
+
   defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
     with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
   end

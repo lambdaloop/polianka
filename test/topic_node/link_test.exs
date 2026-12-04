@@ -78,7 +78,8 @@ defmodule Polianka.TopicNode.LinkTest do
         backoff: {20, 80},
         pump_ms: 30,
         append_fun: fn evs -> EventStore.append(c.store, @topic, Enum.map(evs, &stamp/1), 10_000) end
-      ] ++ extra
+      ]
+      |> Keyword.merge(extra)
 
     start_supervised!({Link, opts}, id: name)
     name
@@ -184,6 +185,57 @@ defmodule Polianka.TopicNode.LinkTest do
     refute_receive {:connect, _}, 250
     Link.unpark(link)
     assert_receive {:connected, _}, 1_000
+  end
+
+  test "an unsupported nack (the hub could not take the events) parks the link and tries again by itself", c do
+    seed(c.store, 2)
+    link = start_link!(c, unpark_ms: 100)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.nack("unsupported", "events refused: seq_conflict"))
+    assert_receive {:closed, ^conn}, 1_000
+    assert %{phase: :parked, nack: %{"reason" => "unsupported", "text" => "events refused" <> _}} = Link.state(link)
+    assert_receive {:connected, _}, 1_000
+  end
+
+  test "a welcome while linked is a resync: the node resumes from the hub's position", c do
+    seed(c.store, 5)
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 5}))
+    assert %{phase: :synced, acked: 5} = Link.state(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 3, "resync" => true}))
+    assert_receive {:sent, ^conn, %{"t" => "events", "from_seq" => 4, "events" => evs}}, 1_000
+    assert Enum.map(evs, & &1["seq"]) == [4, 5]
+    assert %{phase: :synced, acked: 3} = Link.state(link)
+  end
+
+  test "the hub appends through the node: the node numbers the events and answers with the seqs", c do
+    seed(c.store, 2)
+    link = start_link!(c)
+    {conn, h} = hello!(link)
+    assert h["caps"] == ["append"]
+
+    hub(
+      link,
+      conn,
+      Proto.append("a1", [%{"id" => "hubev", "type" => "command.created", "node" => "hub", "payload" => %{}}])
+    )
+
+    assert_receive {:sent, ^conn, %{"t" => "appended", "id" => "a1", "seqs" => [3]}}, 1_000
+    assert {:ok, [%{"id" => "hubev", "seq" => 3}]} = EventStore.read(c.store, @topic, 2, 10)
+  end
+
+  test "an append the node cannot take is answered with the error", c do
+    link = start_link!(c, append_fun: fn _ -> {:error, :boom} end)
+    {conn, _} = hello!(link)
+
+    hub(
+      link,
+      conn,
+      Proto.append("a2", [%{"id" => "x", "type" => "command.created", "node" => "hub", "payload" => %{}}])
+    )
+
+    assert_receive {:sent, ^conn, %{"t" => "appended", "id" => "a2", "error" => "{:error, :boom}"}}, 1_000
   end
 
   test "a lost connection is retried with a backoff", c do

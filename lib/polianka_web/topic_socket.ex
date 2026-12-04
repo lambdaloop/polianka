@@ -99,6 +99,11 @@ defmodule PoliankaWeb.TopicSocket.Conn do
     {:ok, st}
   end
 
+  defp live("appended", %{"id" => id} = f, st) do
+    Hub.appended(st.hub, st.topic, self(), id, Map.drop(f, ["t", "id"]))
+    {:ok, st}
+  end
+
   defp live("topic_register", %{"id" => id}, st) do
     Hub.topic_register(st.hub, st.topic, self(), id)
     {:ok, st}

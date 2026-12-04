@@ -3,8 +3,8 @@ defmodule Polianka.TopicLink.Proto do
   The frames between a topic node (`Polianka.TopicNode.Link`) and the hub (`/ws/topic`, B4). One JSON object per
   WebSocket text message, the frame type in `"t"`.
 
-      node -> hub   hello, events, status, cmd_result, topic_register, blob_get
-      hub  -> node  welcome, nack, ack, cmds, catalog, blob
+      node -> hub   hello, events, status, cmd_result, topic_register, blob_get, appended
+      hub  -> node  welcome, nack, ack, cmds, catalog, blob, append
 
   `proto_version/0` rides in `hello`. The hub supports its own version and the one before (`supported?/1`), so a
   node one release behind still links; a node further behind gets `nack` reason `proto` ("update: rerun pjcode").
@@ -12,6 +12,11 @@ defmodule Polianka.TopicLink.Proto do
   `hello` carries what the hub needs to decide ownership and resume: `topic home mode node_epoch window_epoch
   schema_version head_seq acked_seq catalog_version inbox_seen release`. `mode` is `normal` or `smoke`; in smoke
   mode the hub sends no commands and the node applies nothing (failure-audit W2/W3).
+
+  `append` (hub -> node, capability `append` in the hello's `caps`) is how the hub writes into a topic the node owns:
+  the hub never gives a seq to an event of such a topic, the node appends the events (idempotent by id) and answers
+  `appended` with their seqs; the events come back through `events` like any other. A `welcome` may arrive again
+  while linked (`resync`): the hub repaired its copy and `acked_seq` is where the node resumes.
 
   Frames the node must not lose (`cmd_result`, `topic_register`) carry an `id`; the hub acknowledges them with
   `ack` `ids`, events with `ack` `upto_seq`.
@@ -34,7 +39,9 @@ defmodule Polianka.TopicLink.Proto do
     "catalog" => ~w(version),
     "blob_get" => ~w(sha256),
     "blob" => ~w(sha256),
-    "topic_register" => ~w(id topic home)
+    "topic_register" => ~w(id topic home),
+    "append" => ~w(id events),
+    "appended" => ~w(id)
   }
 
   @doc "The protocol version this build speaks."
@@ -65,7 +72,8 @@ defmodule Polianka.TopicLink.Proto do
         "acked_seq" => a[:acked_seq] || 0,
         "catalog_version" => a[:catalog_version] || 0,
         "inbox_seen" => a[:inbox_seen] || 0,
-        "release" => a[:release]
+        "release" => a[:release],
+        "caps" => a[:caps] || []
       })
     )
   end
@@ -96,6 +104,12 @@ defmodule Polianka.TopicLink.Proto do
 
   def catalog(version, delta), do: frame("catalog", %{"version" => version, "delta" => delta})
   def blob_get(sha256), do: frame("blob_get", %{"sha256" => sha256})
+  @doc "Hub -> node: append these events (string-keyed, ids set) to the topic the node owns."
+  def append(id, events), do: frame("append", %{"id" => id, "events" => events})
+
+  @doc "Node -> hub: the answer to `append`: `%{\"seqs\" => [...]}` or `%{\"error\" => text}`."
+  def appended(id, %{} = result), do: frame("appended", Map.put(result, "id", id))
+
   def blob(sha256, data64), do: frame("blob", %{"sha256" => sha256, "data" => data64})
 
   defp frame(type, fields), do: Map.put(fields, "t", type)

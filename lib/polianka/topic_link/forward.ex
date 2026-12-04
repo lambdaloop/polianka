@@ -1,0 +1,140 @@
+defmodule Polianka.TopicLink.Forward do
+  @moduledoc """
+  The one rule for who numbers the events of a topic a topic node owns: the node. The hub never gives a seq to an
+  event of such a topic, because its copy is the node's own log replayed (`Replica`): a seq the hub took would be a
+  seq the node's next event also has, and the two logs differ for good (`{:seq_conflict, ...}`, a parked link, or
+  worse, the node's event silently skipped as "already there").
+
+  `EventStore.append/4` and `append_with_entities/5` of the core store call `guard/4` first. For a topic the owner
+  catalog gives to a node it answers `{:forwarded, result}`: the events went to the node over its link (`append`
+  frame), the node appended them, and the call returned once the hub's copy holds them (so the seqs it returns are
+  the node's, and the caller folds them as it folds any append). For every other topic it answers `:local`.
+
+  A node that is not linked answers `{:error, {:topic_node_down, text}}`: there is no fallback to writing locally.
+  A node that predates the `append` frame (no capability in its `hello`) gets the old direct write and a loud log
+  line, until it is restarted onto a build that has the frame.
+
+  The owner lookup is cached for `@ttl_ms` per topic in an ETS table the Hub owns; `Catalog.put/3` and `put_many/3`
+  drop it.
+  """
+  require Logger
+
+  alias Polianka.EventStore
+  alias Polianka.EventStore.Reader
+  alias Polianka.TopicLink.{Catalog, Hub, Owner}
+
+  @table :polianka_topic_owned
+  @ttl_ms 1_000
+  @wait_ms 20
+
+  @doc "The ETS table (created by the Hub)."
+  def table, do: @table
+
+  @doc """
+  `:local` when the hub may write `topic` itself, `{:forwarded, {:ok, seqs} | {:error, reason}}` when it went to the
+  topic's node. Only the default core store is guarded: a node's own store is its own.
+  """
+  @spec guard(term, String.t(), [map], timeout) :: :local | {:forwarded, {:ok, [term]} | {:error, term}}
+  def guard(store, topic, events, timeout) do
+    if store == EventStore and Owner.enabled?() and node_owned?(topic) do
+      forward(topic, events, timeout)
+    else
+      :local
+    end
+  end
+
+  @doc "Does a topic node own `topic` (cached, flag off: false)?"
+  @spec node_owned?(String.t()) :: boolean
+  def node_owned?(topic) do
+    now = System.monotonic_time(:millisecond)
+
+    case lookup(topic) do
+      {:ok, owned, at} when now - at < @ttl_ms ->
+        owned
+
+      _ ->
+        owned = read_owner(topic)
+        put(topic, owned, now)
+        owned
+    end
+  end
+
+  @doc "Forget the cached owners (the catalog changed)."
+  def invalidate do
+    if :ets.whereis(@table) != :undefined, do: :ets.delete_all_objects(@table)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp read_owner(topic) do
+    match?(%{"owner" => "topic_node"}, Catalog.get!(EventStore, topic))
+  rescue
+    # an unreadable catalog must not stop every append of the hub: the routing code reads it strictly
+    _ -> false
+  end
+
+  defp lookup(topic) do
+    case :ets.lookup(@table, topic) do
+      [{_, owned, at}] -> {:ok, owned, at}
+      _ -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  defp put(topic, owned, at) do
+    :ets.insert(@table, {topic, owned, at})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp forward(topic, events, timeout) do
+    events = EventStore.stamp_ids(events)
+
+    case Hub.forward(topic, events, timeout) do
+      {:ok, seqs} -> {:forwarded, await_replica(topic, seqs, timeout)}
+      {:error, _} = e -> {:forwarded, e}
+      :no_cap -> legacy(topic)
+    end
+  end
+
+  # the node predates the `append` frame: write as before, loudly (the race that parks the link stays until the
+  # node is restarted)
+  defp legacy(topic) do
+    if :ets.insert_new(@table, {{:warned, topic}, true, System.monotonic_time(:millisecond)}) do
+      Logger.error(
+        "topic #{topic}: its node cannot take events from the hub (no `append` capability): " <>
+          "the hub writes them itself, which can park the link; restart the node on a current build"
+      )
+    end
+
+    :local
+  rescue
+    ArgumentError -> :local
+  end
+
+  # the node answered with its seqs: the call returns when the replica holds them, so the caller can read its own write
+  defp await_replica(topic, seqs, timeout) do
+    case seqs |> Enum.filter(&is_integer/1) |> Enum.max(fn -> 0 end) do
+      0 -> {:ok, seqs}
+      top -> if wait_for(topic, top, now() + timeout), do: {:ok, seqs}, else: {:error, {:replica_behind, topic, top}}
+    end
+  end
+
+  defp wait_for(topic, top, deadline) do
+    cond do
+      match?(n when is_integer(n) and n >= top, Reader.last_seq(EventStore, topic)) ->
+        true
+
+      now() >= deadline ->
+        false
+
+      true ->
+        Process.sleep(@wait_ms)
+        wait_for(topic, top, deadline)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

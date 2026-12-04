@@ -59,7 +59,10 @@ defmodule Polianka.TopicLink.Catalog do
   @doc "Write the owner row of `topic`."
   @spec put(term, String.t(), map) :: :ok | {:error, term}
   def put(store, topic, %{} = row) do
-    case EventStore.entity_put(store, @kind, topic, @bucket, row) do
+    res = EventStore.entity_put(store, @kind, topic, @bucket, row)
+    Polianka.TopicLink.Forward.invalidate()
+
+    case res do
       {:ok, _} -> :ok
       :ok -> :ok
       e -> {:error, e}
@@ -94,7 +97,10 @@ defmodule Polianka.TopicLink.Catalog do
     ents = for {t, r} <- rows, do: {@kind, t, @bucket, r}
     ents = if window, do: ents ++ [{@window_kind, "window", @bucket, window}], else: ents
 
-    case EventStore.entity_put_many(store, ents, 120_000) do
+    res = EventStore.entity_put_many(store, ents, 120_000)
+    Polianka.TopicLink.Forward.invalidate()
+
+    case res do
       :ok -> :ok
       {:ok, _} -> :ok
       e -> {:error, e}

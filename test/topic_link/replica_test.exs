@@ -66,4 +66,33 @@ defmodule Polianka.TopicLink.ReplicaTest do
     assert {:ok, 1, 1} = Replica.apply(s, "r1", [Map.merge(ev(1), %{"rowid" => 99_999, "enc" => nil})])
     assert Replica.position(s, "r1") == 1
   end
+
+  describe "a hub-side event at the node's seq (the 846356 incident)" do
+    # the hub appended its own event at seq 3 (plain EventStore.append), the node numbered another one 3
+    defp stray_at_3(s) do
+      {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
+      assert {:ok, [3]} = EventStore.append(s, "r1", [%{"id" => "hubev", "type" => "command.created", "node" => "hub", "payload" => %{}}])
+    end
+
+    test "a node event at a taken seq is a divergence, not a silent refusal", %{store: s} do
+      stray_at_3(s)
+      assert {:error, {:diverged, 3}} = Replica.apply(s, "r1", Enum.map(3..4, &ev/1))
+      assert Replica.position(s, "r1") == 3
+    end
+
+    test "the same event at that seq is only a duplicate", %{store: s} do
+      {:ok, 3, 3} = Replica.apply(s, "r1", Enum.map(1..3, &ev/1))
+      assert {:ok, 3, 0} = Replica.apply(s, "r1", Enum.map(2..3, &ev/1))
+    end
+
+    test "heal moves the hub's events out, returns them, and the node's frame then applies", %{store: s} do
+      stray_at_3(s)
+      assert {:ok, [%{"id" => "hubev", "type" => "command.created"}]} = Replica.heal(s, "r1", 3)
+      assert Replica.position(s, "r1") == 2
+      assert {:ok, [%{"id" => "stray~hubev", "seq" => 3}]} = Reader.read(s, Replica.stray_topic("r1"), 0, 10)
+      assert {:ok, 4, 2} = Replica.apply(s, "r1", Enum.map(3..4, &ev/1))
+      assert {:ok, evs} = Reader.read(s, "r1", 0, 10)
+      assert Enum.map(evs, & &1["id"]) == ["er11", "er12", "er13", "er14"]
+    end
+  end
 end

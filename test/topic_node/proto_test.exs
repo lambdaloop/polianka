@@ -35,11 +35,18 @@ defmodule Polianka.TopicLink.ProtoTest do
       Proto.catalog(3, []),
       Proto.blob_get("ab"),
       Proto.blob("ab", "AAAA"),
-      Proto.topic_register("t", "h")
+      Proto.topic_register("t", "h"),
+      Proto.append("a1", [%{"id" => "x"}]),
+      Proto.appended("a1", %{"seqs" => [3]})
     ]
 
     assert Enum.sort(Enum.map(frames, & &1["t"])) == Enum.sort(Proto.types())
     for f <- frames, do: assert({:ok, _} = roundtrip(f))
+  end
+
+  test "hello carries the capabilities of the node, none by default" do
+    assert {:ok, %{"caps" => ["append"]}} = roundtrip(Proto.hello(%{topic: "t", home: "h", caps: ["append"]}))
+    assert {:ok, %{"caps" => []}} = roundtrip(Proto.hello(%{topic: "t", home: "h"}))
   end
 
   test "validation names what is wrong" do

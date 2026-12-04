@@ -33,6 +33,7 @@ defmodule Polianka.Health do
       worktree_prune: Polianka.Worktrees.Prune.status(),
       commands_stuck: Stuck.report(),
       queues: Sampler.report(),
+      topic_link: Polianka.TopicLink.Health.report(),
       warnings: warnings()
     }
   end
@@ -54,7 +55,7 @@ defmodule Polianka.Health do
       Polianka.Jcode.Builds.warnings() ++
       Polianka.Growth.warnings(Polianka.Growth.report()) ++
       Polianka.Drill.warnings(Polianka.BackupStatus.report()) ++
-      Stuck.warnings() ++ Sampler.warnings()
+      Stuck.warnings() ++ Sampler.warnings() ++ Polianka.TopicLink.Health.warnings()
   end
 
   defp count(sup) do

@@ -11,6 +11,13 @@ defmodule Polianka.TopicLink.Replica do
   Rules, as in `Polianka.EdgeLink.Core`: events at or below the position are duplicates and are re-acked, a frame
   that starts above `position + 1` is a gap (nothing is applied, the reply is the position so the node resends from
   there), and the Topic.Server of the topic catches up on its own when events appear in the store.
+
+  A duplicate is a duplicate only when it is the same event: an event at or below the position whose id differs
+  from the hub's row at that seq means the two logs diverged (something other than the node numbered an event of
+  the topic). `apply/3` answers `{:error, {:diverged, seq}}` before it applies anything above it, and a seq
+  conflict while writing is turned into the same answer when the frame shows a difference. `heal/3` repairs the
+  copy: the hub's events from the first differing seq are moved out of the topic (`EventStore.quarantine/5`, into
+  `stray_topic/1`) and returned, so the position falls to just below it and the node resends from there.
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
@@ -35,7 +42,8 @@ defmodule Polianka.TopicLink.Replica do
           {:ok, non_neg_integer, non_neg_integer} | {:gap, non_neg_integer} | {:error, term}
   def apply(store, topic, events) when is_list(events) do
     with pos when is_integer(pos) <- position(store, topic),
-         :ok <- same_topic(events, topic) do
+         :ok <- same_topic(events, topic),
+         :ok <- same_history(store, topic, events, pos) do
       fresh = events |> Enum.filter(&(is_integer(&1["seq"]) and &1["seq"] > pos)) |> Enum.sort_by(& &1["seq"])
 
       case {fresh, run(fresh, pos + 1)} do
@@ -43,6 +51,73 @@ defmodule Polianka.TopicLink.Replica do
         {_, []} -> {:gap, pos}
         {_, run} -> write(store, topic, run)
       end
+    end
+  end
+
+  @doc "The hidden topic the hub's own events of a node-owned topic are moved to by `heal/3`."
+  def stray_topic(topic), do: "_stray:" <> topic
+
+  @doc """
+  The lowest seq of `events` (a node's frame) at which the hub holds a different event (another id), or `nil`.
+  A seq the hub has no row at is not a difference.
+  """
+  @spec first_divergence(term, String.t(), [map]) :: non_neg_integer | nil
+  def first_divergence(store, topic, events) do
+    theirs = for e <- events, is_map(e), is_integer(e["seq"]), is_binary(e["id"]), into: %{}, do: {e["seq"], e["id"]}
+
+    if map_size(theirs) == 0 do
+      nil
+    else
+      {lo, hi} = theirs |> Map.keys() |> Enum.min_max()
+      diverged_in(store, topic, theirs, lo - 1, hi)
+    end
+  end
+
+  defp diverged_in(store, topic, theirs, after_seq, hi) do
+    case EventStore.read(store, topic, after_seq, 1_000) do
+      {:ok, []} ->
+        nil
+
+      {:ok, rows} ->
+        case Enum.find(rows, &(&1["seq"] <= hi and Map.has_key?(theirs, &1["seq"]) and theirs[&1["seq"]] != &1["id"])) do
+          %{"seq" => seq} ->
+            seq
+
+          nil ->
+            if List.last(rows)["seq"] >= hi,
+              do: nil,
+              else: diverged_in(store, topic, theirs, List.last(rows)["seq"], hi)
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # the events at or below the position must be the node's own: a different id at the same seq is a divergence
+  defp same_history(store, topic, events, pos) do
+    old = Enum.filter(events, &(is_map(&1) and is_integer(&1["seq"]) and &1["seq"] <= pos))
+
+    case first_divergence(store, topic, old) do
+      nil -> :ok
+      seq -> {:error, {:diverged, seq}}
+    end
+  end
+
+  @max_strays 5_000
+
+  @doc """
+  Repair the hub's copy of `topic` after `{:diverged, from_seq}`: move the hub's events at and above `from_seq` into
+  `stray_topic/1` and return them (`{:ok, strays}`, as maps ready to be appended by the node: id, type, payload,
+  node, gen, ts, class, takeaway, origin, v). Refuses (`{:error, :too_many_strays}`) when there are more than #{@max_strays}.
+  """
+  @spec heal(term, String.t(), non_neg_integer) :: {:ok, [map]} | {:error, term}
+  def heal(store, topic, from_seq) do
+    with {:ok, strays} <- EventStore.read(store, topic, from_seq - 1, @max_strays + 1),
+         true <- length(strays) <= @max_strays || {:error, :too_many_strays},
+         {:ok, _n} <- EventStore.quarantine(store, topic, from_seq, stray_topic(topic)) do
+      {:ok,
+       Enum.map(strays, &Map.take(&1, ~w(id type payload node gen ts received_at class takeaway origin v ext_seq)))}
     end
   end
 
@@ -55,11 +130,20 @@ defmodule Polianka.TopicLink.Replica do
   defp run(events, next),
     do: Enum.take_while(Enum.with_index(events, next), fn {e, n} -> e["seq"] == n end) |> Enum.map(&elem(&1, 0))
 
+  # a seq that is taken: when the frame shows a different id at one of the hub's seqs, that is a divergence to heal
+  defp diverged_or(error, store, topic, run) do
+    case first_divergence(store, topic, run) do
+      nil -> error
+      seq -> {:error, {:diverged, seq}}
+    end
+  end
+
   defp write(store, topic, run) do
     evs = Enum.map(run, &(&1 |> Map.drop(["rowid", "enc"]) |> Map.put("topic", topic)))
 
     case EventStore.append_raw(store, evs, [], @timeout) do
       {:ok, _} -> {:ok, List.last(run)["seq"], length(run)}
+      {:error, {:seq_conflict, _, _, _}} = e -> diverged_or(e, store, topic, run)
       {:error, _} = e -> e
       other -> {:error, other}
     end

@@ -101,6 +101,13 @@ defmodule Polianka.EventStore do
   @impl Polianka.EventStore.Behaviour
   def append(store, topic, events, timeout) when is_binary(topic) and is_list(events) do
     # Validate and encode in the caller: one bad event must not fail a group commit shared with others.
+    case Polianka.TopicLink.Forward.guard(store, topic, events, timeout) do
+      {:forwarded, res} -> res
+      :local -> append_local(store, topic, events, timeout)
+    end
+  end
+
+  defp append_local(store, topic, events, timeout) do
     with {:ok, evs} <- encode_events(events, false) do
       res = call(store, {:append, topic, evs}, timeout)
       with {:ok, seqs} <- res, do: announce(store, topic, events, evs, seqs)
@@ -117,6 +124,22 @@ defmodule Polianka.EventStore do
   def append_with_entities(store, topic, events, [], timeout), do: append(store, topic, events, timeout)
 
   def append_with_entities(store, topic, events, rows, timeout) when is_binary(topic) and is_list(events) do
+    case Polianka.TopicLink.Forward.guard(store, topic, events, timeout) do
+      # the node numbers the events; the rows of the hub's own projection are not part of the node's log
+      {:forwarded, {:ok, _} = res} -> if put_rows(store, rows, timeout) == :ok, do: res, else: {:error, :rows_failed}
+      {:forwarded, err} -> err
+      :local -> append_entities_local(store, topic, events, rows, timeout)
+    end
+  end
+
+  defp put_rows(store, rows, timeout) do
+    case encode_rows(rows) do
+      {:ok, rows} -> call(store, {:entities, rows}, timeout)
+      e -> e
+    end
+  end
+
+  defp append_entities_local(store, topic, events, rows, timeout) do
     with {:ok, evs} <- encode_events(events, false),
          {:ok, rows} <- encode_rows(rows) do
       res = call(store, {:append_ent, topic, evs, rows}, timeout)
@@ -190,6 +213,15 @@ defmodule Polianka.EventStore do
       call(store, {:raw, evs, meta, opts[:renumber] == true}, timeout)
     end
   end
+
+  @doc """
+  Move the events of `topic` from `from_seq` up into the topic `into` (ids prefixed `stray~`, the writer's seq cache
+  and the topic's checkpoints from there on dropped), as one request. `{:ok, moved}`. Used by the topic link to set
+  aside what the hub wrote into a topic its node owns (`Polianka.TopicLink.Replica.heal/4`); nothing is deleted.
+  """
+  def quarantine(store, topic, from_seq, into, timeout \\ 60_000)
+      when is_binary(topic) and is_integer(from_seq) and is_binary(into),
+      do: call(store, {:quarantine, topic, from_seq, into}, timeout)
 
   defp encode_events(events, raw?) do
     Enum.reduce_while(events, {:ok, []}, fn ev, {:ok, acc} ->
@@ -461,7 +493,7 @@ defmodule Polianka.EventStore do
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
 
-  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows],
+  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows, :quarantine],
     do: enqueue(req, from, request_weight(req), st)
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
