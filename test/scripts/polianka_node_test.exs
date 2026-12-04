@@ -46,9 +46,10 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     File.write!(log, "")
 
     on_exit(fn ->
-      # the fake node is a socat child: stop whatever still listens under this base
-      System.cmd("pkill", ["-f", "UNIX-LISTEN:" <> topics], env: [{"RELEASE_COOKIE", nil}])
+      # the dir goes first: a fake node still in its startup sleep then cannot bind and exits; the one already
+      # listening (a socat child) is stopped by name
       File.rm_rf(base)
+      System.cmd("pkill", ["-f", "UNIX-LISTEN:" <> topics], env: [{"RELEASE_COOKIE", nil}])
     end)
 
     env = [
@@ -56,6 +57,8 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
       {"POLIANKA_RELEASE", rel},
       {"POLIANKA_NODE_HOST", "ws1"},
       {"POLIANKA_NODE_WAIT", "10"},
+      # no user scope per fake node: the test kills its fakes itself
+      {"POLIANKA_NODE_NO_SCOPE", "1"},
       {"FAKE_LOG", log},
       {"POLIANKA_COOKIE_LEAK", "must-not-reach-the-node"},
       {"POLIANKA_DATA", "/live/data"}

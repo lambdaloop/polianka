@@ -92,7 +92,13 @@ start() {
       export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_NODE_HOST="$HOST"
       scrub_env
       cd "$DIR"
-      setsid nohup "$REL" start >>"$DIR/node.log" 2>&1 </dev/null &
+      # under the user manager when there is one (as the hub's service is): the node and its jcode daemons then
+      # outlive the login session that started them, and each daemon gets its own cgroup leaf
+      local scope=()
+      if [[ -z ${POLIANKA_NODE_NO_SCOPE:-} ]] && systemd-run --user --scope --quiet --collect true >/dev/null 2>&1; then
+        scope=(systemd-run --user --scope --quiet --collect --unit "polianka-node-$id-$$")
+      fi
+      setsid nohup "${scope[@]}" "$REL" start >>"$DIR/node.log" 2>&1 </dev/null &
     )
     local n=$((WAIT * 10))
     while ((n-- > 0)); do

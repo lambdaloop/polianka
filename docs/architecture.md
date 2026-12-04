@@ -139,7 +139,10 @@ resent by these rules, each added after an incident (see `docs/lessons.md`):
   connect, gate...).
 - `Jcode.Daemon` launches `jcode api-bridge` inside the sandbox with a private `JCODE_HOME` per session and
   inherited `JCODE_*`, `POLIANKA_*`, `RELEASE_*` variables unset. Each daemon moves into its own cgroup leaf
-  (`user@<uid>.service/polianka-jcode/jcode-<hash>`), so a unit restart never walks the daemons.
+  (`user@<uid>.service/polianka-jcode/jcode-<hash>`), so a unit restart never walks the daemons. That needs
+  the BEAM itself under the user manager: `bin/polianka-node start` runs a topic node in a
+  `systemd-run --user --scope` when that works (`POLIANKA_NODE_NO_SCOPE=1` turns it off), otherwise the node
+  stays in the login session's scope and logs "no user-manager cgroup".
 - jcode daemons are detached (setsid, `KillMode=process`), so a node restart keeps turns running; after a
   restart `Node.Boot` starts the topic edges (4 at a time) and `Session.Boot` reattaches sessions (5 per
   100 ms, after an orphan-daemon sweep).
