@@ -46,7 +46,11 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
   token must belong to the hello's `home` (else 4002), then `Hub.register`. Close codes: 1001 hello or idle timeout,
   4000 bad frame, 4001 superseded, 4002 auth, 4003 proto, 4004 `not_home` or `stale_owner`.
 * `Replica` applies `events` pages contiguously to the hub's store keeping the node's `seq`; the hub's position is
-  the last seq it holds, and `ack` says it. `Catalog` keeps one owner row per topic (`live` by default,
+  the last seq it holds, and `ack` says it. Applied events are announced on the store's events channel
+  (`EventStore.announce_stored/2`), so the hub's `Topic.Server` and the pages follow the node without the hub
+  writing. A node event whose id the hub already holds in another topic (the node's `cmd-topic:c_...` echo of a
+  web command, already in `_cmd:t:<topic>`) is not stored twice: ids are unique per store, so the copy has a hole
+  at that seq, as before the migration. `Replica.first_divergence` skips holes. `Catalog` keeps one owner row per topic (`live` by default,
   `topic_node` with `home` and `window_epoch` once migrated); `decide/3` is the rule for a hello (S3).
 * `Inbox` queues commands for a topic node in the hub's store (the `_cmd` log shapes), sends the pending ones in
   `cmds` after `welcome`, records `cmd_result`, expires overdue ones, and pauses deadlines while a window is open.
