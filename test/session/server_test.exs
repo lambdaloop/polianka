@@ -6,6 +6,7 @@ defmodule Polianka.Session.ServerTest do
   alias Polianka.Session.Server.Data
   alias Polianka.Jcode.Daemon
   alias Polianka.Test.FakeHarness
+  alias Polianka.TopicNode.HubSessions
 
   setup do
     id = "st-#{System.unique_integer([:positive])}"
@@ -554,6 +555,55 @@ defmodule Polianka.Session.ServerTest do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     refute state(home)["jsid"] == "session_gone_2"
+  end
+
+  # a topic node's first boot: no row of its own, the hub-era one is in the hub's edge_state.db (universal-fish, 12-04)
+  defp hub_era(dir, id, jsid) do
+    hub = Path.join(dir, "hub")
+    File.mkdir_p!(hub)
+    key = Path.join(hub, "home/polianka-session.#{id}.json")
+    row = %{key: key, v: 1, body: JSON.encode!(%{"id" => id, "jsid" => jsid, "turns" => 7}), updated_ms: 1}
+    {:ok, 1} = HubSessions.seed([row], hub)
+    db = Path.join(hub, "edge_state.db")
+    :ok = Polianka.Config.put_runtime(:hub_state_db, db)
+    on_exit(fn -> Application.delete_env(:polianka, :hub_state_db) end)
+  end
+
+  test "a node session with no row of its own attaches the hub-era jcode session", %{
+    id: id,
+    h: h,
+    home: home,
+    opts: opts
+  } do
+    hub_era(Path.dirname(home), id, "session_hub_ok")
+    # the node's jcode home holds the hub-era session file (same home path as on the hub)
+    File.mkdir_p!(Path.join(home, "sessions"))
+    File.write!(Path.join(home, "sessions/session_hub_ok.json"), "{}")
+    :sys.replace_state(h, &put_in(&1.sessions["session_hub_ok"], %{status: "idle", turn: 0}))
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    assert %{"jsid" => "session_hub_ok"} = state(home)
+    refute Enum.any?(FakeHarness.frames(h), &(&1["req"] == "create_session"))
+  end
+
+  test "a hub-era jcode session the node's jcode lacks parks the session, never a fresh one", %{
+    id: id,
+    h: h,
+    home: home,
+    opts: opts
+  } do
+    hub_era(Path.dirname(home), id, "session_hub_gone")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        {:ok, _} = Supervisor.start(opts)
+        wait(fn -> status(id) == :errored end)
+      end)
+
+    assert Server.info(id).errored =~ "attach_failed"
+    assert state(home)["jsid"] == "session_hub_gone"
+    assert log =~ "session_hub_gone" and log =~ "no fresh session"
+    refute Enum.any?(FakeHarness.frames(h), &(&1["req"] == "create_session"))
   end
 
   test "a session never takes another session's jcode session from a shared home", %{id: id, home: home, opts: opts} do

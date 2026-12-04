@@ -5,6 +5,7 @@ defmodule Polianka.Session.Server.Persist do
   alias Polianka.EdgeLink.Native.Turn
   alias Polianka.Harness.Jcode.Acks
   alias Polianka.Session.Server.{Data, Msg}
+  alias Polianka.TopicNode.HubSessions
 
   # One file per session: workers of an adopted topic share the manager's home
   # (and daemon), so a per-home file would hand them the manager's jcode session.
@@ -24,8 +25,29 @@ defmodule Polianka.Session.Server.Persist do
         case read_json(legacy_file(d)) do
           %{"id" => id} = m when id == d.id -> m
           %{} = m when not is_map_key(m, "id") and d.adopted -> m
-          _ -> nil
+          _ -> hub_era(d)
         end
+    end
+  end
+
+  # a topic node with no row for this session: the hub-era row (a topic moved before the export carried it),
+  # never a fresh jcode session in its place. A hub-era jcode session whose file is gone is named here; the
+  # attach then fails and the session parks (Lifecycle), it is not swapped.
+  defp hub_era(d) do
+    case HubSessions.import(d.id, state_file(d)) do
+      %{"jsid" => jsid} = m when is_binary(jsid) and is_binary(d.home) ->
+        file = Path.join([d.home, "sessions", jsid <> ".json"])
+
+        if not File.exists?(file),
+          do:
+            Logger.error(
+              "session #{d.id}: hub-era jcode session #{jsid} has no file #{file}: it parks, no fresh session"
+            )
+
+        m
+
+      m ->
+        m
     end
   end
 

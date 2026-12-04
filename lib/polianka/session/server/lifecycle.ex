@@ -6,6 +6,7 @@ defmodule Polianka.Session.Server.Lifecycle do
   alias Polianka.Harness.H
   alias Polianka.Metrics
   alias Polianka.Session.Server.{Connect, Delivery, Fanout, Persist, Retry}
+  alias Polianka.TopicNode.HubSessions
 
   @max_daemon_starts 3
 
@@ -128,13 +129,29 @@ defmodule Polianka.Session.Server.Lifecycle do
         {:next_state, :errored, %{d | why: {:attach_failed, d.jsid}}}
 
       {:error, :unknown_session} ->
-        # jcode lost the session (fresh daemon home): start over, report the turn lost
-        Persist.write_state(%{d | jsid: nil})
-        {:repeat_state, %{d | jsid: nil}}
+        if HubSessions.hub_era?(d.id, Persist.state_file(d), d.jsid),
+          do: hub_era_gone(d),
+          else: start_over(d)
 
       {:error, why} ->
         Retry.connect_errored(d, {:connect_failed, why})
     end
+  end
+
+  # a topic node's hub-era jcode session (moved with the topic) is never swapped for a fresh one: park, named
+  defp hub_era_gone(d) do
+    Logger.error(
+      "session #{d.id}: hub-era jcode session #{d.jsid} is unknown to this node's jcode " <>
+        "(#{Path.join([d.home || "?", "sessions", "#{d.jsid}.json"])}): parking, no fresh session"
+    )
+
+    {:next_state, :errored, %{d | why: {:attach_failed, d.jsid}}}
+  end
+
+  # jcode lost the session (fresh daemon home): start over, report the turn lost
+  defp start_over(d) do
+    Persist.write_state(%{d | jsid: nil})
+    {:repeat_state, %{d | jsid: nil}}
   end
 
   # the adopt call can time out or find the conn gone: that is a failed connect (retried), not a crash

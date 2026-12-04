@@ -4,7 +4,8 @@ defmodule Polianka.Migrate.Export do
 
   A snapshot of the hub store (`EventStore.snapshot/3`, the pre-flip backup too) and of the live `runtime.db` are
   taken once. Each topic is exported from the snapshot into a staging directory (up to 4 at a time, inside the
-  time budget): `topic.db` (`Topic.Export`), `runtime.db` (`RuntimeRows`), hardlinked blobs, then verified
+  time budget): `topic.db` (`Topic.Export`), `runtime.db` (`RuntimeRows`), the sessions' state rows from the
+  hub's `edge_state.db` into the topic's own (`TopicNode.HubSessions`), hardlinked blobs, then verified
   (`Topic.Export.Verify`). Only when every topic passed are the staging directories renamed to
   `<topics dir>/<id>` and the pending `_cmd:<edge>` commands re-enqueued in the hub inbox with their original ids.
   Run dirs and worktrees are not touched and no path is rewritten.
@@ -12,7 +13,8 @@ defmodule Polianka.Migrate.Export do
   `cleanup/2` undoes a run: re-enqueued commands are answered `superseded`, and a topic dir is deleted only if its
   `export.json` carries this epoch (a directory of anything else is never removed).
 
-  Options: `store`, `epoch`, `topics_dir`, `data_dir`, `blobs_dir`, `work_dir`, `budget_ms`, `parallel`, `live`.
+  Options: `store`, `epoch`, `topics_dir`, `data_dir`, `blobs_dir`, `work_dir`, `budget_ms`, `parallel`, `live`,
+  `edge_state_db` (default `<data_dir>/edge_state.db`).
   """
   alias Polianka.EventStore
   alias Polianka.Migrate.{Fault, Preflight, RuntimeRows}
@@ -20,6 +22,7 @@ defmodule Polianka.Migrate.Export do
   alias Polianka.Topic.Export, as: TopicExport
   alias Polianka.Topic.Export.Verify
   alias Polianka.TopicLink.Inbox
+  alias Polianka.TopicNode.HubSessions
 
   @doc "The option map every data-plane phase takes, from a `Window` context (the `preflight` options carry the dirs)."
   def opts(ctx) do
@@ -144,13 +147,28 @@ defmodule Polianka.Migrate.Export do
          {:ok, %{topics: [entry]}} <-
            TopicExport.run(snap, out, topics: [id], blobs_dir: o.blobs_dir, epoch: o.epoch),
          %{ok?: true} <- Verify.run(out, topic: id),
-         {:ok, rows} <- RuntimeRows.write(scan.topics[id], Path.join([out, "topics", id])) do
-      {:ok, Map.put(entry, "runtime", rows)}
+         {:ok, rows} <- RuntimeRows.write(scan.topics[id], Path.join([out, "topics", id])),
+         {:ok, n} <- session_state(o, scan.topics[id], Path.join([out, "topics", id])) do
+      {:ok, Map.put(entry, "runtime", Map.put(rows, :session_state, n))}
     else
       %{ok?: false, failures: f} -> {:error, {:verify, f}}
       {:error, _} = e -> e
     end
   end
+
+  # the topic's sessions' state rows (jcode session id, harness epoch and seq) go with it, so its node attaches the
+  # hub-era jcode sessions instead of starting fresh ones (universal-fish, 12-04)
+  defp session_state(o, %{pairs: pairs}, dir) do
+    sids = for {"s:" <> sid, _} <- pairs, do: sid
+
+    case HubSessions.rows(o[:edge_state_db] || Path.join(o.data_dir, "edge_state.db"), sids) do
+      {:ok, []} -> {:ok, 0}
+      {:ok, rows} -> HubSessions.seed(rows, dir)
+      {:error, e} -> {:error, {:session_state, e}}
+    end
+  end
+
+  defp session_state(_o, _scan, _dir), do: {:ok, 0}
 
   defp place(o, topics, stage) do
     File.mkdir_p!(o.topics_dir)

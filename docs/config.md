@@ -241,6 +241,7 @@ Read values with `Polianka.Config.get/2`.
 | `host_node` | bool | `false` | deploy | on-demand host node (bin/polianka-host): stops the node once no jcode is linked and no session is live |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `host_sock` | any | `nil` | global, user | path of the host link socket (default $XDG_RUNTIME_DIR/polianka-host.sock) |
+| `hub_state_db` | any | `nil` | test | test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db) |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
 | `jcode_supervisor` | any | `nil` | global, user | jcode-supervisor binary sessions run under when the host link is on (off when nil) |
 | `local_edge` | bool | `false` | global, user | in-node boot: the hub runs its own edge instead of waiting for a remote one |
