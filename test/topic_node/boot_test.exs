@@ -138,4 +138,14 @@ defmodule Polianka.TopicNode.BootTest do
     %{start: {_, _, [opts]}} = Enum.find(specs, &(&1.id == Polianka.TopicNode.Link))
     assert opts[:window_epoch] == 2
   end
+
+  test "a node runs the machine services its tools need, the broker keeping requests in the topic dir",
+       %{tmp_dir: dir} do
+    # without them hub_run_approved said "broker not running on this edge" and spawn into a worktree crashed
+    cfg = [id: "tm", topics_dir: dir]
+    kids = TopicNode.machine_children(cfg)
+    assert Enum.map(kids, &elem(&1, 0)) == [Polianka.Worktrees, Polianka.BuildSlots, Polianka.Broker]
+    {Polianka.Broker, {Polianka.Broker, opts}} = List.last(kids)
+    assert opts[:data_dir] == Path.join(dir, "tm")
+  end
 end

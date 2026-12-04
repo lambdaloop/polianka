@@ -135,6 +135,30 @@ defmodule Polianka.TopicNode do
     ]
   end
 
+  @doc """
+  The per-machine services an edge runs (Edge.Supervisor), started before the runtime: its spawns and
+  hub_worktree need the worktree lanes, land checks the build slots, hub_run_approved the broker (its
+  request files in the topic dir). Repo and slot locks are cross-node (TopicNode.Slots), so these share
+  the machine with the hub's and other nodes' copies. `config :polianka, :broker, false` leaves the broker out.
+  """
+  @spec machine_children(keyword()) :: [{atom(), Supervisor.child_spec() | {module(), term()}}]
+  def machine_children(cfg) do
+    broker =
+      if Polianka.Config.get(:broker) == false,
+        do: [],
+        else: [{Polianka.Broker, {Polianka.Broker, Polianka.Broker.Glue.broker_opts(data_dir: Boot.paths(cfg).dir)}}]
+
+    [{Polianka.Worktrees, Polianka.Worktrees}, {Polianka.BuildSlots, {Polianka.BuildSlots, build_slots_opts()}}] ++
+      broker
+  end
+
+  defp build_slots_opts do
+    case Polianka.Config.get(:cache_dir) do
+      nil -> []
+      cache -> [cache_dir: cache]
+    end
+  end
+
   defp node_children(cfg) do
     id = cfg[:id]
     rt = Keyword.get(cfg, :name_runtime, Runtime)
@@ -153,6 +177,8 @@ defmodule Polianka.TopicNode do
       {nil, {CliSocket, [cfg: cfg, runtime: rt]}},
       {nil, {Holders, [cfg: cfg]}}
     ]
+    |> List.insert_at(7, machine_children(cfg))
+    |> List.flatten()
     |> link_child(cfg, rt)
     |> Enum.reject(fn {name, _} -> name != nil and Process.whereis(name) != nil end)
     |> Enum.map(&elem(&1, 1))
