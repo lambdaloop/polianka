@@ -25,6 +25,10 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     File.mkdir_p!(Path.join(root, "var/releases"))
     File.write!(Path.join(root, "var/data/cookie"), "c")
     File.cp!(@script, Path.join(root, "scripts/hot-reload.sh"))
+
+    for s <- ~w(release-diff.sh node-hot-load.sh),
+        do: File.cp!(Path.join(Path.dirname(@script), s), Path.join(root, "scripts/" <> s))
+
     File.write!(Path.join(root, "scripts/hot_load.exs"), "")
 
     old = Path.join(root, "var/releases/old")
@@ -75,7 +79,13 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     File.chmod!(Path.join(root, "scripts/hot-reload.sh"), 0o755)
 
     System.cmd("bash", [Path.join(root, "scripts/hot-reload.sh"), "--check"],
-      env: [{"HOME", tmp}, {"HOT_RELOAD_LOG", Path.join(tmp, "hr.log")}, {"PE_LOCK_HELD", "1"}, {"RELEASE_COOKIE", nil}],
+      env: [
+        {"HOME", tmp},
+        {"HOT_RELOAD_LOG", Path.join(tmp, "hr.log")},
+        {"PE_LOCK_HELD", "1"},
+        {"RELEASE_COOKIE", nil},
+        {"POLIANKA_TOPICS_DIR", Path.join(tmp, "topics")}
+      ],
       stderr_to_stdout: true
     )
   end
@@ -143,7 +153,13 @@ defmodule Polianka.Rel.HotReloadCheckTest do
     File.chmod!(Path.join(root, "scripts/hot-reload.sh"), 0o755)
 
     System.cmd("bash", [Path.join(root, "scripts/hot-reload.sh"), "--no-restart", "--watch-seconds", "0" | args],
-      env: [{"HOME", tmp}, {"HOT_RELOAD_LOG", Path.join(tmp, "hr.log")}, {"PE_LOCK_HELD", "1"}, {"RELEASE_COOKIE", nil}],
+      env: [
+        {"HOME", tmp},
+        {"HOT_RELOAD_LOG", Path.join(tmp, "hr.log")},
+        {"PE_LOCK_HELD", "1"},
+        {"RELEASE_COOKIE", nil},
+        {"POLIANKA_TOPICS_DIR", Path.join(tmp, "topics")}
+      ],
       stderr_to_stdout: true
     )
   end
