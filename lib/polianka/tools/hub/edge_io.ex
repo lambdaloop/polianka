@@ -17,6 +17,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   # A command to a host's edge link can take as long as its timeout (a spawn: minutes). It runs in
   # the io task, so the topic keeps serving other sessions meanwhile; a retry joins the wait.
   @doc false
+  def edge_command(:node, idem_key, cmd, timeout), do: node_cmd(idem_key, cmd, timeout)
+
   def edge_command(host, idem_key, cmd, timeout) do
     io(
       {:edge_cmd, host, idem_key},
@@ -71,6 +73,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     row = Lookup.get(ctx, "sessions", sid)
 
     cond do
+      topic_node?() -> :node
       is_binary(row["host"]) and row["host"] != "" -> row["host"]
       not Polianka.Locality.local?(edge_core_name()) -> nil
       is_binary(o = edge_owner(sid)) -> o
@@ -132,6 +135,9 @@ defmodule Polianka.Tools.Hub.EdgeIo do
       is_binary(a["host"]) and a["host"] != "" ->
         a["host"]
 
+      topic_node?() ->
+        :node
+
       is_binary(ctx[:edge]) ->
         ctx[:edge]
 
@@ -147,6 +153,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   end
 
   @doc false
+  def edge_up(:node), do: :ok
+
   def edge_up(host) do
     case edge_list() do
       %{^host => %{up: true}} -> :ok
@@ -184,6 +192,13 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   def edge_cmd(ctx, sid, idem_key, cmd), do: send_cmd(msg_host(ctx, sid), idem_key, cmd)
 
   defp send_cmd(nil, _idem_key, _cmd), do: {:ok, :recorded}
+
+  defp send_cmd(:node, idem_key, cmd) do
+    case node_cmd(idem_key, cmd, 60_000) do
+      {:ok, _} -> {:ok, :node}
+      {:error, e} -> {:error, "could not apply on this topic node: #{inspect(e)}"}
+    end
+  end
 
   defp send_cmd(host, idem_key, cmd) do
     case EdgeQueue.enqueue(host, idem_key, cmd, 86_400_000, edge_core(host)) do
@@ -239,5 +254,31 @@ defmodule Polianka.Tools.Hub.EdgeIo do
       {:error, :timeout} ->
         :pending
     end
+  end
+
+  # A topic node (role "topic") has no edge link: its sessions run under its own Edge.Runtime, so
+  # hub commands (spawn, message, stop) go straight to that runtime, the same way the node's hub
+  # link applies commands from the hub. `:node` stands for "this node" wherever a host goes.
+  @doc false
+  def topic_node?, do: "topic" in (Polianka.Config.get(:roles) || [])
+
+  defp node_cmd(idem_key, cmd, timeout) do
+    io(
+      {:node_cmd, idem_key},
+      {:error, "this topic node did not answer the command"},
+      fn -> node_apply(cmd) end,
+      timeout
+    )
+  end
+
+  defp node_apply(cmd) do
+    apply_fun = Polianka.Config.get(:test_node_apply) || (&Polianka.Edge.Runtime.handle/1)
+
+    case apply_fun.(cmd) do
+      %{"accepted" => false} = r -> {:error, r["error"] || "refused"}
+      r -> {:ok, r}
+    end
+  catch
+    :exit, e -> {:error, "runtime: #{inspect(e, limit: 5)}"}
   end
 end

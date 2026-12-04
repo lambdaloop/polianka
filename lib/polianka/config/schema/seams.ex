@@ -23,6 +23,8 @@ defmodule Polianka.Config.Schema.Seams do
      "test seam: number of concurrent jcode daemon boots allowed (default 16)"},
     {:test_native_command_sender, :module, nil, :seams, [:test],
      "test seam: function sending native commands from a topic"},
+    {:test_node_apply, :fun, nil, :seams, [:test],
+     "test seam: function applying a hub command on a topic node (default Polianka.Edge.Runtime.handle/1)"},
     {:test_pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test],
      "test seam: actions module of the A pages"},
     {:test_pages_a_command, :module, nil, :seams, [:test], "test seam: function sending commands from the A pages"},

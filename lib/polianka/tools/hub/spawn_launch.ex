@@ -72,7 +72,8 @@ defmodule Polianka.Tools.Hub.SpawnLaunch do
       "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))
     }
 
-    if host, do: Map.put(p, "host", host), else: p
+    # :node = this topic node runs it (no edge host to record)
+    if is_binary(host), do: Map.put(p, "host", host), else: p
   end
 
   @doc false

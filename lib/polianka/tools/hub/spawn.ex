@@ -700,13 +700,14 @@ defmodule Polianka.Tools.Hub.Spawn do
 
         ok(
           evs,
-          "Spawned #{name} (#{sid})#{host && " on #{host}"}.",
+          "Spawned #{name} (#{sid})#{is_binary(host) && " on #{host}"}.",
           %{"session" => sid, "name" => name, "launch" => true}
-          |> then(&if(host, do: Map.put(&1, "host", host), else: &1))
+          |> then(&if(is_binary(host), do: Map.put(&1, "host", host), else: &1))
         )
 
       {:error, e} ->
-        {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
+        {:error,
+         "hub_spawn: could not route to #{if is_binary(host), do: "host #{host}", else: "this topic node"}: #{inspect(e)}"}
     end
   end
 
