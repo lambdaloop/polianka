@@ -86,7 +86,7 @@ defmodule Polianka.TopicNode do
   def link_opts(cfg, rt, url) do
     [
       topic: cfg[:id],
-      home: cfg[:edge] || hostname(),
+      home: cfg[:node_host] || cfg[:edge] || hostname(),
       release: cfg[:release_sha],
       token: cfg[:hub_token],
       transport_opts: [url: url],

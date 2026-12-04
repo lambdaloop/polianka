@@ -6,13 +6,13 @@ defmodule Polianka.Migrate.Preflight do
   few seconds until it is clean or the deadline passes. It never stops, signals or closes anything.
 
   Options (all with live defaults): `live` (a `Polianka.Migrate.Live` module), `store`, `topics_dir`, `data_dir`,
-  `release_dir`, `backup_dir`, `presence_dir`, `pjcode` (path), `free_fun` (bytes free), `procs_fun` (run dir to
+  `release_dir`, `backup_dir`, `presence_dir`, `pjcode` (path), `node_bin` (path; the node checks of `NodeCheck` take more), `free_fun` (bytes free), `procs_fun` (run dir to
   child processes), `ignore_tuis`, `now_ms`.
   """
   require Logger
   alias Polianka.Flags
   alias Polianka.Jcode.Builds
-  alias Polianka.Migrate.Live
+  alias Polianka.Migrate.{Live, NodeCheck}
   alias Polianka.Topic.Owner, as: TopicOwner
   alias Polianka.TopicLink.{Catalog, Owner}
   alias Polianka.TopicNode.{Flock, Holders, Paths}
@@ -85,7 +85,7 @@ defmodule Polianka.Migrate.Preflight do
       release_pinned(opts),
       pjcode(opts),
       backup(opts)
-    ]
+    ] ++ NodeCheck.items(opts, dir)
   end
 
   defp window_state(opts) do

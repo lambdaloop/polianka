@@ -134,6 +134,27 @@ defmodule Polianka.Migrate.CLITest do
     assert CLI.preflight_opts(%{"release_dir" => "", "pjcode" => nil}) == []
   end
 
+  test "the node launcher path of the script reaches the preflight options (the smoke boots run it)" do
+    assert CLI.preflight_opts(%{"node_bin" => "/co/bin/polianka-node"}) == [node_bin: "/co/bin/polianka-node"]
+  end
+
+  test "node-setup --dry-run goes to NodeSetup and changes nothing", %{opts: opts, dir: dir} do
+    setup = [
+      topics_dir: Path.join(dir, "setup-topics"),
+      host: "m1",
+      url: "ws://127.0.0.1:1/ws/topic",
+      runtime: [edge: "m1", home: "/h"],
+      jcode_bin: "/bin/jcode",
+      token_ok_fun: fn _, _ -> :error end,
+      mint_fun: fn _, _ -> flunk("minted") end,
+      enable_fun: fn -> flunk("enabled") end
+    ]
+
+    assert {[head | _], 0} = CLI.run(["node-setup", "--dry-run"], %{}, [node_setup: setup] ++ opts)
+    assert head =~ "node-setup (dry run)"
+    refute File.exists?(Path.join(dir, "setup-topics"))
+  end
+
   test "an unknown command prints usage and exits 2", %{opts: opts} do
     assert {[text], 2} = CLI.run(["frobnicate"], %{}, opts)
     assert text =~ "usage: polianka migrate"

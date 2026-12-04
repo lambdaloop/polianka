@@ -71,6 +71,13 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     assert Enum.drop(calls(c), 1) == ["NODE heartbeat t1 proj 4242", "NODE leave t1 proj"]
   end
 
+  test "an empty registry ({}) is no registry: the live node answers", c do
+    File.write!(Path.join(c.topics, "index.json"), "{}")
+    assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
+    assert [live] = calls(c)
+    assert live =~ "LIVE rpc"
+  end
+
   test "no registry file: the live node answers, nothing else runs", c do
     assert {"from live\n", 0} = run(c, ["topic", "open", "proj"])
     assert [live] = calls(c)

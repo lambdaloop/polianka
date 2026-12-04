@@ -1,6 +1,6 @@
 defmodule Polianka.Migrate.CLI do
   @moduledoc """
-  `polianka migrate window|rollback|status`, run in the live node through `bin/polianka-migrate`
+  `polianka migrate window|rollback|status|node-setup`, run in the live node through `bin/polianka-migrate`
   (`rpc Polianka.Migrate.CLI.main(b64)`). `run/3` returns `{lines, code}` and never touches the terminal, so the
   tests call it directly; `main/1` prints the lines and a final `@@exit <code>` marker the script turns into the
   exit status.
@@ -10,7 +10,7 @@ defmodule Polianka.Migrate.CLI do
   `rollback` also refuse while `migration_window_enabled` is off; `status` and `window --dry-run` always work
   and change nothing.
   """
-  alias Polianka.Migrate.{Preflight, Window}
+  alias Polianka.Migrate.{NodeSetup, Preflight, Window}
 
   @env_markers ~w(POLIANKA_TOPIC POLIANKA_SESSION POLIANKA_JCODE_MANAGER_TOPIC JCODE_SESSION_ID)
   @inside_text "polianka migrate: refused, run it from a plain shell, not from a topic"
@@ -26,9 +26,9 @@ defmodule Polianka.Migrate.CLI do
   ]
 
   @doc """
-  Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid, release_dir, pjcode}`. The last two name the release the
-  script keeps pinned and the checkout's `bin/pjcode`, which the preflight checks instead of guessing from the node's
-  environment.
+  Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid, release_dir, pjcode, node_bin}`. The last three name the release the
+  script keeps pinned, the checkout's `bin/pjcode` (whose version the preflight reads) and its `bin/polianka-node`
+  (which the smoke boots run): the node's own environment has none of them.
   """
   def main(b64) do
     %{"argv" => argv} = req = b64 |> Base.decode64!() |> JSON.decode!()
@@ -39,7 +39,13 @@ defmodule Polianka.Migrate.CLI do
 
   @doc false
   def preflight_opts(req),
-    do: for({k, key} <- [release_dir: "release_dir", pjcode: "pjcode"], v = req[key], v not in [nil, ""], do: {k, v})
+    do:
+      for(
+        {k, key} <- [release_dir: "release_dir", pjcode: "pjcode", node_bin: "node_bin"],
+        v = req[key],
+        v not in [nil, ""],
+        do: {k, v}
+      )
 
   @doc "Run one command. Options: `pid` (the caller's OS pid), `proc_root`, and anything `Window` takes."
   @spec run([String.t()], map, keyword) :: {[String.t()], non_neg_integer}
@@ -50,6 +56,10 @@ defmodule Polianka.Migrate.CLI do
   end
 
   defp command(["status"], o, opts), do: status(o, opts)
+
+  defp command(["node-setup"], o, opts),
+    do: NodeSetup.run(Keyword.put(opts[:node_setup] || [], :dry_run, o[:dry_run] == true))
+
   defp command(["window"], o, opts), do: if(o[:dry_run], do: dry_run(opts), else: guarded(fn -> window(o, opts) end))
 
   defp command(["rollback"], o, opts),
@@ -58,7 +68,7 @@ defmodule Polianka.Migrate.CLI do
   defp command(_, _o, _opts),
     do:
       {[
-         "usage: polianka migrate window [--dry-run] [--wait DUR] [--ignore-tuis] [--time-budget DUR] [--resume] | rollback [--dry-run] | status [--json]"
+         "usage: polianka migrate window [--dry-run] [--wait DUR] [--ignore-tuis] [--time-budget DUR] [--resume] | rollback [--dry-run] | status [--json] | node-setup [--dry-run]"
        ], 2}
 
   defp guarded(fun),

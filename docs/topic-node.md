@@ -97,6 +97,15 @@ learns the topic from the node's first hello: no owner row, no hub events and a 
 (`Catalog.reconcile/4`); a topic with hub history and no row stays live and a node hello for it gets `not_home`.
 Not built: web creation, `topic list` of node topics.
 
+**Node settings and the hub link (`node.env`).** `bin/polianka-migrate node-setup` writes `$POLIANKA_TOPICS_DIR/node.env`
+(0600). `bin/polianka-node` reads it as data before it starts or smoke-boots a node: listed keys only
+(`POLIANKA_HUB_URL`, `POLIANKA_HUB_TOKEN`, `POLIANKA_NODE_HOST`, `POLIANKA_JCODE_HOME`, `POLIANKA_JCODE_BIN`,
+`POLIANKA_WORKTREES`, `POLIANKA_REPO`, `POLIANKA_EDGE`, `POLIANKA_PROMPTS_DIR`), never run as shell, a variable already
+in the caller's environment wins. The node starts in its own folder (the worktrees default is relative to the working
+directory) and `POLIANKA_NODE_HOST` is exported, so the hello's `home` is the same name the catalog and the registry use
+(the full host name, not the short edge name). The hub side needs `topic_link_enabled`: the unit sets
+`POLIANKA_TOPIC_LINK=1` and `node-setup` switches it on in a running node.
+
 ## Node.Boot: why `Edge.Runtime` boots with `boot: true`
 
 The spec said "no Node.Boot". The node does start `Edge.Runtime` with `boot: true`, so `Edge.Node.Boot` runs. It

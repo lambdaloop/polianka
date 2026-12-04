@@ -39,6 +39,14 @@ defmodule Polianka.TopicNode.Registry do
     end
   end
 
+  # An empty registry is no file: bin/polianka takes the node route only while the file exists.
+  defp write(topics_dir, map) when map_size(map) == 0 do
+    case File.rm(path(topics_dir)) do
+      r when r in [:ok, {:error, :enoent}] -> :ok
+      err -> err
+    end
+  end
+
   defp write(topics_dir, map) do
     File.mkdir_p!(topics_dir)
     Raw.write_atomic(:marker, path(topics_dir), JSON.encode!(map))

@@ -36,7 +36,7 @@ defmodule Polianka.Migrate.Export do
       work_dir: ctx.o[:work_dir] || Path.join([data, "migration", to_string(ctx.epoch)]),
       budget_ms: ctx.o[:time_budget_ms] || 2_700_000,
       parallel: ctx.o[:parallel] || 4,
-      node_bin: ctx.o[:node_bin],
+      node_bin: ctx.o[:node_bin] || pf[:node_bin],
       smoke_fun: ctx.o[:smoke_fun],
       node_fun: ctx.o[:node_fun],
       host: ctx.o[:host],

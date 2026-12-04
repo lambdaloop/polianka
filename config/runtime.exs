@@ -88,6 +88,10 @@ if "core" in roles do
       else: [http: [ip: ip, port: port]]
 
   config :polianka, PoliankaWeb.Endpoint, [server: true, secret_key_base: secret] ++ listen
+
+  # The hub side of the topic-node link (`/ws/topic`, TopicLink.Hub); `polianka-migrate node-setup` turns it on in a
+  # running node, this keeps it on across a restart.
+  if System.get_env("POLIANKA_TOPIC_LINK") in ["1", "true"], do: config(:polianka, topic_link_enabled: true)
 end
 
 # Edge link (spec §9): an edge connects to core's /ws/edge with the host pairing token.
@@ -148,6 +152,7 @@ if "topic" in roles and config_env() != :test do
     mode: if(System.get_env("POLIANKA_TOPIC_MODE") == "smoke", do: :smoke, else: :normal),
     halt: true,
     edge: System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string()),
+    node_host: System.get_env("POLIANKA_NODE_HOST"),
     home: System.get_env("POLIANKA_JCODE_HOME"),
     repo: System.get_env("POLIANKA_REPO"),
     worktrees_dir: System.get_env("POLIANKA_WORKTREES", Path.expand("var/worktrees")),

@@ -108,7 +108,7 @@ mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 
 # the live node does not hold either (`topic owner` says none) is created on a node (polianka-node create).
 TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
 node_route() {
-  [[ ${1:-} == topic && -s "$TOPICS/index.json" ]] || return 1
+  [[ ${1:-} == topic && -s "$TOPICS/index.json" && "$(tr -d ' \t\r\n' <"$TOPICS/index.json")" != '{}' ]] || return 1
   local verb="${2:-}" slug="${3:-}" id out rc=0
   case "$verb" in open | attach | close) ;; *) return 1 ;; esac
   [[ $slug != -* ]] || slug=""

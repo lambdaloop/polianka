@@ -9,6 +9,7 @@ Nothing here runs by itself. The window needs `migration_window_enabled = true` 
 ## Running it
 
 ```
+bin/polianka-migrate node-setup [--dry-run]
 bin/polianka-migrate status [--json]
 bin/polianka-migrate window --dry-run [--wait 10m] [--ignore-tuis]
 bin/polianka-migrate window [--wait 10m] [--ignore-tuis] [--time-budget 45m] [--resume]
@@ -19,6 +20,23 @@ Run it from a plain shell, never from a topic: the command refuses (exit 2) when
 `POLIANKA_SESSION`, `POLIANKA_JCODE_MANAGER_TOPIC` or `JCODE_SESSION_ID` is set, or when a parent process is a jcode
 or a topic node. The script runs `Polianka.Migrate.CLI.main/1` in the live node through rpc and streams the journal
 lines. If the script is killed the window keeps its state in the catalog and `--resume` continues it.
+
+## Once before the first window: `node-setup`
+
+`bin/polianka-migrate node-setup` prepares this machine for topic nodes and moves no topic. In the live node it turns
+the hub side of the topic link on (`topic_link_enabled`, and starts the `TopicLink.Hub` child that a boot with the flag
+off does not have), mints the host token for this machine's name unless the file already holds a valid one, and writes
+`<topics dir>/node.env` (0600): `POLIANKA_HUB_URL`, `POLIANKA_HUB_TOKEN`, `POLIANKA_NODE_HOST` (the name the catalog
+will use), and the jcode home, binary, worktrees folder, repo and edge name of the live runtime, so a node runs
+sessions the way the live node did. `bin/polianka-node` reads that file as data (listed keys only, never run, the
+caller's environment wins). Run it again at any time, a valid token is kept; `--dry-run` lists the steps and settings.
+The flag does not survive a restart unless the unit has `POLIANKA_TOPIC_LINK=1` (the unit file sets it; it takes
+effect at the next unit install and restart).
+
+The preflight then checks it: the launcher `bin/polianka-node` is executable (the script passes its own path, the
+node's environment has no PATH to it), the tools it needs exist (jq, flock, timeout, setsid, nc or socat), `node.env`
+is complete with the right machine name and an existing jcode home, and the hub link is on, the Hub runs and the token
+is valid for this machine.
 
 ## Phases
 

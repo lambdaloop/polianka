@@ -19,6 +19,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
 TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+
+# $TOPICS/node.env (written once by `polianka-migrate node-setup`): KEY=VALUE lines for the few settings a node needs
+# (hub link, jcode home and binary, worktrees). Read as data, never sourced; a variable already in the environment wins.
+load_node_env() {
+  local f="$TOPICS/node.env" k v
+  [[ -r "$f" ]] || return 0
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do
+    case "$k" in
+      POLIANKA_HUB_URL | POLIANKA_HUB_TOKEN | POLIANKA_NODE_HOST | POLIANKA_JCODE_HOME | POLIANKA_JCODE_BIN | POLIANKA_WORKTREES | POLIANKA_REPO | POLIANKA_EDGE | POLIANKA_PROMPTS_DIR)
+        [[ -n "${!k:-}" ]] || export "$k=$v" ;;
+    esac
+  done <"$f"
+}
+load_node_env
 HOST="${POLIANKA_NODE_HOST:-$(hostname)}"
 WAIT="${POLIANKA_NODE_WAIT:-5}"
 
@@ -73,8 +87,9 @@ start() {
   if ! answers; then
     (
       exec 9>&-
-      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS"
+      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_NODE_HOST="$HOST"
       scrub_env
+      cd "$DIR"
       setsid nohup "$REL" start >>"$DIR/node.log" 2>&1 </dev/null &
     )
     local n=$((WAIT * 10))
@@ -159,8 +174,9 @@ case "$cmd" in
     [[ -f "$DIR/topic.db" ]] || die "no topic.db in $DIR: nothing to boot"
     rm -f "$DIR/smoke/result.json"
     (
-      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS"
+      export POLIANKA_ROLE=topic POLIANKA_TOPIC_ID="$id" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_NODE_HOST="$HOST"
       scrub_env
+      cd "$DIR"
       export POLIANKA_TOPIC_MODE=smoke
       exec timeout "${POLIANKA_SMOKE_WAIT:-60}" "$REL" start >>"$DIR/node.log" 2>&1 </dev/null
     ) || die "smoke boot of $id failed (see $DIR/node.log)"

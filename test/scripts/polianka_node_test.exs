@@ -10,6 +10,7 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
   @fake ~S"""
   #!/usr/bin/env bash
   echo "$POLIANKA_ROLE|$POLIANKA_TOPIC_ID|$POLIANKA_TOPICS_DIR|${POLIANKA_COOKIE_LEAK:-}" >>"$FAKE_LOG"
+  echo "${POLIANKA_HUB_URL:-}|${POLIANKA_HUB_TOKEN:-}|${POLIANKA_NODE_HOST:-}|${POLIANKA_JCODE_HOME:-}|${POLIANKA_EVIL:-}|$PWD" >>"$FAKE_LOG.env"
   [[ $1 == start ]] || exit 2
   d="$POLIANKA_TOPICS_DIR/$POLIANKA_TOPIC_ID"
   sleep 0.3
@@ -78,6 +79,32 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     assert File.stat!(Path.join(ctx.topics, "t1")).mode |> Bitwise.band(0o777) == 0o700
     [line] = ctx.log |> File.read!() |> String.split("\n", trim: true)
     assert line == "topic|t1|#{ctx.topics}|"
+  end
+
+  describe "node.env" do
+    defp env_line(ctx), do: ctx.log |> Kernel.<>(".env") |> File.read!() |> String.trim() |> String.split("|")
+
+    test "its settings reach the node, it starts in its own folder, the machine name is exported", ctx do
+      File.write!(
+        Path.join(ctx.topics, "node.env"),
+        "POLIANKA_HUB_URL=ws://hub/ws/topic\nPOLIANKA_HUB_TOKEN=tok\nPOLIANKA_JCODE_HOME=/jh\nPOLIANKA_EVIL=x\n$(touch #{ctx.topics}/pwned)\n"
+      )
+
+      assert {"up\n", 0} = run(ctx.env, ["start", "t1"])
+      # POLIANKA_EVIL is not on the list, the command text is data and never run
+      assert [url, token, host, home, evil, pwd] = env_line(ctx)
+      assert {url, token, host, home, evil} == {"ws://hub/ws/topic", "tok", "ws1", "/jh", ""}
+      assert pwd == Path.join(ctx.topics, "t1")
+      refute File.exists?(Path.join(ctx.topics, "pwned"))
+    end
+
+    test "the caller's environment wins over the file", ctx do
+      File.write!(Path.join(ctx.topics, "node.env"), "POLIANKA_HUB_URL=ws://file/ws/topic\nPOLIANKA_JCODE_HOME=/file\n")
+      env = [{"POLIANKA_JCODE_HOME", "/caller"} | ctx.env]
+      assert {"up\n", 0} = run(env, ["start", "t1"])
+      assert [url, _, _, home, _, _] = env_line(ctx)
+      assert {url, home} == {"ws://file/ws/topic", "/caller"}
+    end
   end
 
   test "ensure starts the node when it is down and registers the holder", ctx do

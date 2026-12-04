@@ -32,6 +32,48 @@ defmodule Polianka.Migrate.PreflightTest do
     assert FakeLive.calls() == []
   end
 
+  describe "what a smoke boot and a node need" do
+    test "a launcher that is not executable blocks", %{opts: opts, dir: dir} do
+      File.chmod!(opts[:node_bin], 0o644)
+      assert [{"all", "node launcher"}] = failing(Preflight.run(opts))
+      assert [{"all", "node launcher"}] = failing(Preflight.run(Keyword.put(opts, :node_bin, Path.join(dir, "nope"))))
+      assert [{"all", "node launcher"}] = failing(Preflight.run(Keyword.delete(opts, :node_bin)))
+    end
+
+    test "a missing tool blocks and is named", %{opts: opts} do
+      opts = Keyword.put(opts, :find_fun, fn name -> if name == "jq", do: nil, else: "/usr/bin/" <> name end)
+      res = Preflight.run(opts)
+      assert [{"all", "node tools"}] = failing(res)
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "jq"))
+    end
+
+    test "no node.env, a wrong machine name or a missing jcode home block", %{opts: opts, dir: dir} do
+      env = Path.join([dir, "topics", "node.env"])
+      good = File.read!(env)
+
+      File.rm!(env)
+      assert {"all", "node environment"} in failing(Preflight.run(opts))
+
+      File.write!(env, String.replace(good, "NODE_HOST=testhost", "NODE_HOST=other"))
+      res = Preflight.run(opts)
+      assert [{"all", "node environment"}] = failing(res)
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "the catalog will say testhost"))
+
+      File.write!(env, String.replace(good, "jhome", "no-such-home"))
+      assert [{"all", "node environment"}] = failing(Preflight.run(opts))
+    end
+
+    test "a hub link that is off, not running or without a valid token blocks", %{opts: opts} do
+      off = Keyword.put(opts, :hub_fun, fn -> %{enabled: false, hub: false} end)
+      res = Preflight.run(off)
+      assert [{"all", "hub link"}] = failing(res)
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "topic_link_enabled is off"))
+      assert Enum.any?(Preflight.lines(res), &(&1 =~ "TopicLink.Hub is not running"))
+
+      assert [{"all", "hub link"}] = failing(Preflight.run(Keyword.put(opts, :token_ok_fun, fn _, _ -> :error end)))
+    end
+  end
+
   test "a busy child process is listed against its topic and nothing is stopped", %{opts: opts} do
     FakeLive.update(&put_in(&1, [:topics, "a", :runs], ["/run/a"]))
     opts = Keyword.put(opts, :procs_fun, fn "/run/a" -> [{"4242", "sleep 1000"}] end)

@@ -20,6 +20,15 @@ defmodule Polianka.TopicNode.RegistryTest do
     assert Map.keys(Registry.read(dir)) == ["t2"]
   end
 
+  test "deleting the last entry removes the file, so no route is left behind", %{tmp_dir: dir} do
+    :ok = Registry.put(dir, "t1", %{"slug" => "alpha", "home" => "m1", "cwd" => "/work"})
+    assert File.exists?(Registry.path(dir))
+    :ok = Registry.delete(dir, "t1")
+    refute File.exists?(Registry.path(dir))
+    assert Registry.read(dir) == %{}
+    assert :ok = Registry.delete(dir, "t1")
+  end
+
   test "the file is plain JSON the bash side reads with jq", %{tmp_dir: dir} do
     :ok = Registry.put(dir, "t1", %{"slug" => "alpha", "home" => "m1", "cwd" => "/work"})
     assert {:ok, %{"t1" => %{"cwd" => "/work"}}} = dir |> Registry.path() |> File.read!() |> JSON.decode()

@@ -116,9 +116,28 @@ defmodule Polianka.Migrate.FakeLive do
     File.write!(pj, "#!/bin/sh\necho pjcode 2\n")
     File.chmod!(pj, 0o755)
 
+    topics = Path.join(dir, "topics")
+    File.mkdir_p!(topics)
+    nb = Path.join(dir, "polianka-node")
+    File.write!(nb, "#!/bin/sh\nexit 0\n")
+    File.chmod!(nb, 0o755)
+    jhome = Path.join(dir, "jhome")
+    File.mkdir_p!(jhome)
+
+    File.write!(
+      Path.join(topics, "node.env"),
+      "POLIANKA_HUB_URL=ws://127.0.0.1:1/ws/topic\nPOLIANKA_HUB_TOKEN=tok\nPOLIANKA_NODE_HOST=testhost\n" <>
+        "POLIANKA_JCODE_HOME=#{jhome}\nPOLIANKA_JCODE_BIN=#{nb}\n"
+    )
+
     [
+      node_bin: nb,
+      host: "testhost",
+      find_fun: fn _ -> "/usr/bin/true" end,
+      hub_fun: fn -> %{enabled: true, hub: true} end,
+      token_ok_fun: fn _, _ -> {:ok, "testhost"} end,
       data_dir: data,
-      topics_dir: Path.join(dir, "topics"),
+      topics_dir: topics,
       release_dir: rel,
       backup_dir: backups,
       presence_dir: Path.join(dir, "presence"),

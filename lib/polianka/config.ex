@@ -48,6 +48,13 @@ defmodule Polianka.Config do
   @spec module_opts(module) :: keyword
   def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod) || []
 
+  @doc "Set a `:global` key in the running node's app env (live operations such as `polianka-migrate node-setup`). Not persisted: a restart reads the config again."
+  @spec put_runtime(atom, term) :: :ok
+  def put_runtime(key, value) when is_atom(key) do
+    schema!(key)
+    Application.put_env(:polianka, key, value)
+  end
+
   @doc "Process-local override for tests, seen by this process, its `$callers` and its `$ancestors` (so
   `start_supervised` children and linked servers see it). Erased when the ExUnit test ends. Returns `:ok`."
   @spec put_test(atom, term) :: :ok
