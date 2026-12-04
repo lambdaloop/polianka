@@ -102,7 +102,7 @@ defmodule Polianka.Migrate.CLI do
     res = Window.dry_run(wopts([], opts))
     fails = Preflight.lines(res)
     head = "dry run: #{length(res.topics)} topic(s), #{length(fails)} blocking item(s); nothing was changed"
-    {[head | fails], if(res.ok?, do: 0, else: 1)}
+    {[head | fails] ++ Enum.map(Preflight.notes(res), &("note: " <> &1)), if(res.ok?, do: 0, else: 1)}
   end
 
   defp window(o, opts) do

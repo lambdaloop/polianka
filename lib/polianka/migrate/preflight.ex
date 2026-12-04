@@ -59,6 +59,11 @@ defmodule Polianka.Migrate.Preflight do
     for %{ok?: false} = i <- items, do: "#{i.scope}: #{i.check}: #{i.detail}"
   end
 
+  @doc "Facts the operator should see that do not block: the cluster jobs the window leaves running."
+  def notes(%{items: items}) do
+    for %{kind: :note} = i <- items, do: "#{i.scope}: #{i.check}: #{i.detail}"
+  end
+
   defp ignore_tui(%{kind: :tui, ok?: false} = i), do: %{i | ok?: true, detail: i.detail <> " (ignored)"}
   defp ignore_tui(i), do: i
 
@@ -237,7 +242,37 @@ defmodule Polianka.Migrate.Preflight do
       item(topic, "sessions starting", starting == [], "starting: " <> Enum.join(starting, ", ")),
       item(topic, "child processes", busy == [], "blocking: " <> Enum.join(busy, "; ")),
       item(topic, "lease", not live.attached?(topic), "a TUI holds the topic lease", :tui)
-    ]
+    ] ++ job_notes(topic, opts)
+  end
+
+  # Cluster jobs (bsub through the broker) that are still open. Closing sessions does not end them, so the
+  # window leaves them running; they are only listed here so nobody is surprised.
+  defp job_notes(topic, opts) do
+    case (opts[:jobs_fun] || (&open_jobs/1)).(topic) do
+      [] ->
+        []
+
+      jobs ->
+        [
+          item(
+            topic,
+            "open cluster jobs",
+            true,
+            "still running, the window does not touch them: " <> Enum.join(jobs, "; "),
+            :note
+          )
+        ]
+    end
+  end
+
+  @doc false
+  def open_jobs(topic) do
+    for j <- Polianka.Broker.jobs({:topic, topic}),
+        not j["jobs_ended"],
+        [_ | _] = ids <- [j["job_ids"]],
+        do: "#{Enum.join(ids, ",")} (#{j["id"]})"
+  catch
+    :exit, _ -> []
   end
 
   defp nearest(path) do

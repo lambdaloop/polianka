@@ -74,6 +74,20 @@ defmodule Polianka.Migrate.PreflightTest do
     end
   end
 
+  test "open cluster jobs are listed as a note, they do not block and nothing kills them", %{opts: opts} do
+    jobs = fn
+      "a" -> ["77 (req1)"]
+      _ -> []
+    end
+
+    res = Preflight.run(Keyword.put(opts, :jobs_fun, jobs))
+    assert res.ok?
+    assert Preflight.lines(res) == []
+    assert [note] = Preflight.notes(res)
+    assert note =~ "a: open cluster jobs: still running, the window does not touch them: 77 (req1)"
+    assert FakeLive.calls() == []
+  end
+
   test "a busy child process is listed against its topic and nothing is stopped", %{opts: opts} do
     FakeLive.update(&put_in(&1, [:topics, "a", :runs], ["/run/a"]))
     opts = Keyword.put(opts, :procs_fun, fn "/run/a" -> [{"4242", "sleep 1000"}] end)

@@ -157,6 +157,8 @@ defmodule Polianka.Migrate.Window do
     po = Keyword.merge(ctx.o[:preflight] || [], live: ctx.live, store: ctx.store)
     res = if ctx.o[:wait_ms], do: Preflight.wait(po, ctx.o[:wait_ms]), else: Preflight.run(po)
 
+    for n <- Preflight.notes(res), do: Journal.event(ctx.j, :preflight, nil, "note: " <> n)
+
     if res.ok? do
       Journal.event(ctx.j, :preflight, nil, "preflight clean: #{length(res.topics)} topic(s)")
     else
