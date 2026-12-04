@@ -56,10 +56,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
-    Polianka.Host.Listener =>
-      "listens on the host link unix socket; state is the listen socket, path and acceptor pid, no funs",
-    Polianka.Host.Conn =>
-      "one host link connection; state is the socket, a line buffer, run path, pending request map and a timer ref, no funs",
     Polianka.TopicNode.CliSocket =>
       "topic node cli.sock listener; state is ids, paths, holder map, listen socket and acceptor pid, plus a :stop fun (&System.stop/1 or a test closure); only in a topic node tree, whose release is pinned for its life",
     Polianka.TopicNode.Holders =>
@@ -70,8 +66,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "hub end of the topic link; state is the store name and maps of connections (pid, monitor ref, home, epoch, last status), no funs; only started when topic_link_enabled is on, which a restart applies",
     Polianka.TopicLink.Transcribe =>
       "hub transcript projection of replicated node events; state is an empty map, no funs; started lazily under the core supervisor, so a hot load starts it on first use",
-    Polianka.Host.Registry =>
-      "owns the named host token ETS tables; state is a map of conn pid => {run, monitor ref}, no funs",
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.Persist.Latest.Index => "named registry of writer pids; state is %{file => {writer, owner}}, pids only",
     Polianka.Persist.Db =>

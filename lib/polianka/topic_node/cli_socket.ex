@@ -28,7 +28,6 @@ defmodule Polianka.TopicNode.CliSocket do
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.SessionTable
   alias Polianka.EventStore.Reader
-  alias Polianka.Host.Listener
   alias Polianka.Topic.Store
   alias Polianka.TopicNode.Boot
   alias Polianka.TopicNode.Holders
@@ -73,7 +72,7 @@ defmodule Polianka.TopicNode.CliSocket do
       ls: nil
     }
 
-    with :ok <- Listener.ensure_dir(Path.dirname(st.path), false),
+    with :ok <- ensure_dir(Path.dirname(st.path)),
          :ok <- clear_stale(st.path),
          {:ok, ls} <- listen(st.path) do
       File.chmod(st.path, 0o600)
@@ -383,6 +382,24 @@ defmodule Polianka.TopicNode.CliSocket do
       packet_size: @max_line,
       backlog: 16
     ])
+  end
+
+  # the socket directory: this user's, with no group or other access
+  defp ensure_dir(dir) do
+    case File.stat(dir) do
+      {:ok, %File.Stat{type: :directory, uid: uid, mode: mode}} ->
+        cond do
+          uid != File.stat!("/proc/self").uid -> {:error, {:dir_not_owned, dir, uid}}
+          Bitwise.band(mode, 0o077) != 0 -> {:error, {:dir_mode, dir, Integer.to_string(Bitwise.band(mode, 0o777), 8)}}
+          true -> :ok
+        end
+
+      {:ok, %File.Stat{type: type}} ->
+        {:error, {:not_a_dir, dir, type}}
+
+      {:error, reason} ->
+        {:error, {:dir, dir, reason}}
+    end
   end
 
   # an old socket nobody accepts on is removed; a live one is another node's

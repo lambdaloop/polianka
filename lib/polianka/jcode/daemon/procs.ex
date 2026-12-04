@@ -149,51 +149,14 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   @doc """
-  Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file. When
-  the run's jcode supervisor is connected over the host link it is asked first (`jcode.stop` with
-  `reason`, up to 10 s: it cancels its tasks and stops Rust); the kill and cgroup kill stay as the
-  backstop and should then find nothing. If the link drops before the reply (the supervisor's link
-  crashed while it was stopping), the reply is lost but the stop goes on: wait out the rest of the
-  10 s for the supervisor VM to finish and exit before the kill.
+  Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file.
   """
-  def reap(run, reason \\ :user, timeout \\ 10_000) do
-    if Polianka.Host.connected?(run) do
-      deadline = System.monotonic_time(:millisecond) + timeout
-
-      case Polianka.Host.stop(run, reason, timeout) do
-        :ok ->
-          :ok
-
-        {:error, :closed} ->
-          if not await_vm_exit(run, deadline),
-            do: Logger.warning("daemon reap #{run}: host link closed mid-stop and the supervisor is still up, killing")
-
-        err ->
-          Logger.warning("daemon reap #{run}: host stop failed (#{inspect(err)}), killing")
-      end
-    end
-
+  def reap(run, _reason \\ :user, _timeout \\ 10_000) do
     killed = kill_procs(run, "KILL")
     kill_cgroup(run)
     p = Daemon.paths(run)
-    for f <- [p.api, p.main, p.pid, p.bin, Polianka.Host.token_file(run)], do: File.rm(f)
-    Polianka.Host.revoke(run)
+    for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     killed
-  end
-
-  # true once no jcode supervisor VM of `run` is left, false at `deadline`
-  defp await_vm_exit(run, deadline) do
-    cond do
-      not Enum.any?(procs(run), &supervisor_vm?/1) ->
-        true
-
-      System.monotonic_time(:millisecond) >= deadline ->
-        false
-
-      true ->
-        Process.sleep(100)
-        await_vm_exit(run, deadline)
-    end
   end
 
   @doc """
@@ -246,39 +209,12 @@ defmodule Polianka.Jcode.Daemon.Procs do
   @vm ~w(beam.smp erl_child_setup inet_gethost epmd jcode-supervisor erlexec)
   @doc """
   Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background
-  jobs, servers. For a run whose jcode supervisor is connected over the host link: its running
-  tasks (`work.list`) first, then the scan for what is not a task (without the tasks' process
-  trees and the supervisor's VM).
+  jobs, servers. A jcode supervisor's own VM is left out; it is told apart by its environment
+  (RELEASE_NAME=jcode_supervisor, which Rust and the tasks get stripped), so a user's `iex` or
+  `mix phx.server` still counts as work.
   """
   def child_procs(run, pids \\ nil) do
-    case Polianka.Host.connected?(run) && Polianka.Host.work(run, timeout: 5_000) do
-      {:ok, tasks} ->
-        linked_procs(run, tasks, pids)
-
-      # not connected (no host link, refused, reconnecting, or the hub restarted and lost its
-      # tokens): the plain scan, still without the supervisor's own VM. The VM is told apart by its
-      # environment, not by hub memory: only it carries RELEASE_NAME=jcode_supervisor or
-      # POLIANKA_HOST_SOCK (Rust and the tasks get both stripped), so a user's `iex` or
-      # `mix phx.server` still counts as work.
-      _ ->
-        for {pid, label} <- scan_child_procs(run, pids), not supervisor_vm?(pid), do: {pid, label}
-    end
-  end
-
-  # a connected run: its running tasks, then what the scan finds outside their trees and the VM
-  defp linked_procs(run, tasks, pids) do
-    running = for %{"state" => "running", "os_pid" => pid} = t <- tasks, is_integer(pid), do: {to_string(pid), t}
-    tree = Enum.flat_map(running, fn {pid, _} -> [pid | Bridge.descendants(pid, "/proc", 0)] end)
-    from_tasks = for {pid, t} <- running, do: {pid, task_label(pid, t)}
-    rest = for {pid, label} <- scan_child_procs(run, pids), pid not in tree, not supervisor_vm?(pid), do: {pid, label}
-    from_tasks ++ rest
-  end
-
-  defp task_label(pid, t) do
-    case File.read("/proc/#{pid}/cmdline") do
-      {:ok, cmd} when cmd != "" -> cmd_label(String.split(cmd, <<0>>, trim: true))
-      _ -> "task " <> to_string(t["task_id"])
-    end
+    for {pid, label} <- scan_child_procs(run, pids), not supervisor_vm?(pid), do: {pid, label}
   end
 
   defp vm_proc?(pid) do
@@ -289,8 +225,8 @@ defmodule Polianka.Jcode.Daemon.Procs do
   end
 
   # a VM process of the jcode supervisor: its environment has RELEASE_NAME=jcode_supervisor (the
-  # release start script) or POLIANKA_HOST_SOCK (a host-linked run)
-  @vm_env ["RELEASE_NAME=jcode_supervisor", "POLIANKA_HOST_SOCK="]
+  # release start script)
+  @vm_env ["RELEASE_NAME=jcode_supervisor"]
   defp supervisor_vm?(pid) do
     vm_proc?(pid) and
       case File.read("/proc/#{pid}/environ") do

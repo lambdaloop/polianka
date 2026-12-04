@@ -236,11 +236,8 @@ Read values with `Polianka.Config.get/2`.
 | `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH) |
 | `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
 | `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
-| `host_link` | bool | `false` | global, user | host link: run the host socket jcode supervisors connect to (needs an edge restart to change) |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
-| `host_sock` | any | `nil` | global, user | path of the host link socket (default $XDG_RUNTIME_DIR/polianka-host.sock) |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
-| `jcode_supervisor` | any | `nil` | global, user | jcode-supervisor binary sessions run under when the host link is on (off when nil) |
 | `local_edge` | bool | `false` | global, user | in-node boot: the hub runs its own edge instead of waiting for a remote one |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
 | `migration_fault` | string | `""` | global | fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none) |

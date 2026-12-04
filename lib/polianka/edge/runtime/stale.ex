@@ -161,7 +161,7 @@ defmodule Polianka.Edge.Runtime.Stale do
     :ok
   end
 
-  # the run's jcode supervisor (host link on) is told why it stops: its topic closed
+  # a closed topic's run is reaped with the reason :topic_closed
   @doc false
   def reap_closed(dir), do: H.reap(dir, :topic_closed)
 

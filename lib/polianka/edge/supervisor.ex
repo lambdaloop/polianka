@@ -25,11 +25,10 @@ defmodule Polianka.Edge.Supervisor do
     link = link(edge?, runtime)
     local = local(edge?, runtime, link)
 
-    {egress, host, machine} = machine_services(edge?)
+    {egress, machine} = machine_services(edge?)
 
     children =
       egress ++
-        host ++
         runtime ++
         link ++
         local ++
@@ -42,16 +41,14 @@ defmodule Polianka.Edge.Supervisor do
   end
 
   # Per-session egress proxies (network-off sandboxed sessions) start before the runtime, which reattaches
-  # sessions. The host link socket (step 7a) also starts before the runtime, whose reattach may reap; it
-  # is there only with `config :polianka, :host_link` on, else the list is unchanged. Per-machine services
-  # (§7): spare worktree pools and warm build slots. All of them only with role edge.
-  defp machine_services(false), do: {[], [], []}
+  # sessions. Per-machine services (§7): spare worktree pools and warm build slots. All of them only with
+  # role edge.
+  defp machine_services(false), do: {[], []}
 
   defp machine_services(true) do
     cache = Polianka.Config.get(:cache_dir)
     machine = [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}] ++ broker()
-    host = if Polianka.Host.configured?(), do: [Polianka.Host], else: []
-    {[Polianka.Egress.Supervisor], host, machine}
+    {[Polianka.Egress.Supervisor], machine}
   end
 
   defp link(true, runtime) do

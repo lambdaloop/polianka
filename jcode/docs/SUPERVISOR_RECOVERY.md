@@ -58,12 +58,12 @@ redeploy):
 | 8c | schedules fire from Elixir | 7598e7a337 |
 | 8b | wakes held across reload | b5d5e8fe |
 | 8a | swarm workers in the work group | 73bb9df2 |
-| 7 | host link (off unless `host_link` is set) | 72ff1cd1, 171bc859 |
+| 7 | host link (removed in B10) | 72ff1cd1, 171bc859 |
 | 6 | background commands under Elixir | 5589d88f7f |
 | 5 | Elixir as process parent and reload | 9600a43b, d7672209 |
 
 Reverting only the default-install commit is enough to go back to opt-in. Steps 5 to 8e only act when the supervisor is
-running; 7 also needs its own switch (`host_link`). 7b was removed in B10.
+running. 7 and 7b were removed in B10.
 
 ## Leftover processes
 

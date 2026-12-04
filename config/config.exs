@@ -14,9 +14,4 @@ config :polianka, PoliankaWeb.Endpoint,
 config :logger, :default_formatter, format: "$time $metadata[$level] $message\n"
 config :phoenix, :json_library, JSON
 
-# Host link (step 7): jcode Elixir supervisors connect back to the hub over a local socket.
-# Off by default; turning it on needs an edge (node) restart. `jcode_supervisor` is the
-# jcode-supervisor binary sessions are launched under (nil: plain jcode, no link).
-config :polianka, host_link: false, jcode_supervisor: nil
-
 import_config "#{config_env()}.exs"
