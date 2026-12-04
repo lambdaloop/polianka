@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime.TmpCleanup do
          {:ok, %File.Stat{type: :directory}} <- File.lstat(tmp),
          {:ok, tmp_real} <- realpath(tmp),
          true <- tmp_real == Path.join(run_real, "tmp") || {:skip, :outside_run} do
-      case File.rm_rf(tmp_real) do
+      case rm_rf(tmp_real) do
         {:ok, _} -> {:ok, tmp_real}
         {:error, why, f} -> {:skip, {:rm_failed, why, f}}
       end
@@ -67,6 +67,28 @@ defmodule Polianka.Edge.Runtime.TmpCleanup do
   end
 
   def clean(_), do: {:skip, :no_run}
+
+  # a read-only dir inside (a killed test's chmod 0555, a tool's cache) makes rm_rf fail with
+  # :eexist; the tree is ours, so give its dirs back owner write and try once more
+  defp rm_rf(tmp) do
+    with {:error, _, _} <- File.rm_rf(tmp) do
+      writable_dirs(tmp)
+      File.rm_rf(tmp)
+    end
+  end
+
+  defp writable_dirs(dir) do
+    case File.lstat(dir) do
+      {:ok, %File.Stat{type: :directory, mode: mode}} ->
+        _ = File.chmod(dir, Bitwise.bor(Bitwise.band(mode, 0o7777), 0o700))
+        for f <- File.ls!(dir), do: writable_dirs(Path.join(dir, f))
+
+      _ ->
+        :ok
+    end
+  rescue
+    File.Error -> :ok
+  end
 
   defp sane_run(run_real) do
     home = System.user_home() && Path.expand(System.user_home())

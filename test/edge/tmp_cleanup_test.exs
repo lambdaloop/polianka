@@ -23,6 +23,18 @@ defmodule Polianka.Edge.TmpCleanupTest do
     assert TmpCleanup.clean(run) == :absent
   end
 
+  test "a read-only dir inside the tmp (a killed test's chmod 0555) does not keep the tmp", %{root: root} do
+    if System.get_env("USER") == "root", do: flunk("root ignores modes")
+    nd = Path.join([root, "run", "tmp", "pe-beam-1", "nodel"])
+    File.mkdir_p!(nd)
+    File.write!(Path.join(nd, ".probe"), "")
+    File.chmod!(nd, 0o555)
+    on_exit(fn -> File.chmod(nd, 0o755) end)
+
+    assert {:ok, _} = TmpCleanup.clean(Path.join(root, "run"))
+    refute File.exists?(Path.join([root, "run", "tmp"]))
+  end
+
   test "a tmp that is a symlink out of the run dir is never followed", %{root: root} do
     run = Path.join(root, "run")
     victim = Path.join(root, "victim")
