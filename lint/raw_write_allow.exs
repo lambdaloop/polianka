@@ -63,6 +63,7 @@
   "lib/polianka/topic/tables_parity.ex" => [:log],
   "lib/polianka/migrate/export.ex" => [:export],
   "lib/polianka/migrate/journal.ex" => [:log],
+  "lib/polianka/migrate/node_setup.ex" => [:marker],
   "lib/polianka/migrate/rollback.ex" => [:export],
   "lib/polianka/topic_node/boot.ex" => [:marker],
   "lib/polianka/topic_node/registry.ex" => [:marker],
