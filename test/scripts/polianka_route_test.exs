@@ -28,7 +28,12 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     )
 
     exe.(Path.join(base, "bin/polianka-host"), ~s(echo "HOST $*" >>"$FAKE_LOG"\n))
-    exe.(Path.join(base, "rel"), ~s(echo "LIVE $*" >>"$FAKE_LOG"\nprintf 'print\\nfrom live\\n'\n))
+
+    exe.(
+      Path.join(base, "rel"),
+      ~s(echo "LIVE $*" >>"$FAKE_LOG"\n[[ -n "${FAKE_RC:-}" ]] && exit "$FAKE_RC"\nprintf '%b' "${FAKE_REPLY:-print\\nfrom live\\n}"\n)
+    )
+
     on_exit(fn -> File.rm_rf(base) end)
 
     env = [
@@ -44,7 +49,9 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     {:ok, base: base, topics: topics, work: work, log: log, env: env, bin: Path.join(base, "bin/polianka")}
   end
 
-  defp run(c, args), do: System.cmd(c.bin, args, env: c.env, cd: c.work, stderr_to_stdout: true)
+  defp run(c, args, extra \\ []),
+    do: System.cmd(c.bin, args, env: extra ++ c.env, cd: c.work, stderr_to_stdout: true)
+
   defp calls(c), do: c.log |> File.read!() |> String.split("\n", trim: true)
 
   defp register(c, slug \\ "proj", cwd \\ nil) do
@@ -100,5 +107,39 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     refute src =~ "host-node"
     refute src =~ "host_route"
     refute src =~ "polianka-host"
+  end
+
+  describe "a new name" do
+    test "that the live node does not hold either is created on a node", c do
+      register(c, "other", "/elsewhere")
+      assert {"from node\n", 0} = run(c, ["topic", "open", "fresh"], [{"FAKE_REPLY", "print\\nnone\\n"}])
+      assert [owner, create] = calls(c)
+      assert owner =~ "LIVE rpc"
+      assert create =~ ~r/^NODE create fresh --pid \d+ --cwd /
+    end
+
+    test "that the live node holds is the live node's", c do
+      register(c, "other", "/elsewhere")
+      assert {"from live\n", 0} = run(c, ["topic", "open", "fresh"])
+      refute Enum.any?(calls(c), &String.starts_with?(&1, "NODE"))
+    end
+
+    test "is never created on a node when the live node cannot answer (no fallback)", c do
+      register(c, "other", "/elsewhere")
+      assert {_, 1} = run(c, ["topic", "open", "fresh"], [{"FAKE_RC", "1"}])
+      refute Enum.any?(calls(c), &String.starts_with?(&1, "NODE"))
+    end
+
+    test "is left to the live node when no topic lives on a node at all", c do
+      assert {"none\n", 0} = run(c, ["topic", "open", "fresh"], [{"FAKE_REPLY", "print\\nnone\\n"}])
+      assert [live] = calls(c)
+      assert live =~ "LIVE rpc"
+    end
+
+    test "with a bad slug is not asked about", c do
+      register(c, "other", "/elsewhere")
+      assert {_, _} = run(c, ["topic", "open", "Bad_Slug"], [{"FAKE_REPLY", "print\\nnone\\n"}])
+      refute Enum.any?(calls(c), &String.starts_with?(&1, "NODE"))
+    end
   end
 end

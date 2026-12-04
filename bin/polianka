@@ -104,7 +104,8 @@ mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 
 
 # Topics that live on topic nodes (docs/topic-node.md): `topic open|attach|close <slug>` goes to the node of a topic this
 # machine's registry (index.json, written by the migration) names for this folder, so it works with the hub down.
-# Without that file, and for any other topic, nothing here runs and the live node answers as before.
+# Without that file, and for any other topic, nothing here runs and the live node answers as before. A new name that
+# the live node does not hold either (`topic owner` says none) is created on a node (polianka-node create).
 TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
 node_route() {
   [[ ${1:-} == topic && -s "$TOPICS/index.json" ]] || return 1
@@ -112,7 +113,16 @@ node_route() {
   case "$verb" in open | attach | close) ;; *) return 1 ;; esac
   [[ $slug != -* ]] || slug=""
   id="$(jq -r --arg s "$slug" --arg c "$PWD" '[to_entries[] | select(($s == "" or .value.slug == $s) and .value.cwd == $c)] | if length == 1 then .[0].key else empty end' "$TOPICS/index.json" 2>/dev/null)" || return 1
-  [[ -n $id ]] || return 1
+  if [[ -z $id ]]; then
+    # a name no node holds: it is new on a node only when the live node says it holds none either (an answer that is
+    # not exactly "none", or no answer, leaves it to the live path: never a guess)
+    [[ $verb == open && $slug =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || return 1
+    [[ "$(ask topic owner "$slug" 2>/dev/null)" == $'print\nnone' ]] || return 1
+    out="$("$ROOT/bin/polianka-node" create "$slug" --pid "$$" --cwd "$PWD" 2>&1)" || rc=$?
+    if ((rc != 0)); then rm -f "$(opening_marker)"; printf '%s\n' "$out" >&2; exit "$rc"; fi
+    act "$out"
+    exit 0
+  fi
   case "$verb" in
     open) out="$("$ROOT/bin/polianka-node" open "$id" "$slug" --pid "$$" --cwd "$PWD" 2>&1)" || rc=$? ;;
     attach) out="$("$ROOT/bin/polianka-node" heartbeat "$id" "$slug" "${4:-}" 2>&1)" || rc=$? ;;

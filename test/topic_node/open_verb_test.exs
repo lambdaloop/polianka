@@ -1,5 +1,5 @@
 defmodule Polianka.TopicNode.OpenVerbTest do
-  # architecture B5: the cli.sock `open` verb answers the manager's TUI argv and never creates a topic
+  # the cli.sock `open` verb answers the manager's TUI argv (creation is covered by open_create_test.exs)
   use ExUnit.Case, async: false
   alias Polianka.TopicNode.{Boot, CliSocket, OpenApi}
 
@@ -57,9 +57,9 @@ defmodule Polianka.TopicNode.OpenVerbTest do
     assert e =~ "no create"
   end
 
-  test "the node's own backend refuses to create and never asks the hub" do
-    assert {:error, text} = OpenApi.create("x", [])
-    assert text =~ "pjcode on the live node"
+  test "the node's own backend creates nothing without a topic id and never asks the hub" do
+    assert {:error, text} = OpenApi.create("x", sessions_fun: fn -> [] end)
+    assert text =~ "no topic id"
     assert OpenApi.moved("x", "/y") == :none
   end
 end

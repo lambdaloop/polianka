@@ -161,10 +161,19 @@ defmodule Polianka.TopicLink.Catalog do
     }
   end
 
+  # a topic created on a node: no owner row, nothing of it on the hub, a normal hello: the node side is the truth
+  defp verdict(store, topic, hello, last_seq) do
+    unseen? = last_seq == 0 and hello["mode"] != "smoke" and Reader.entity_get(store, @kind, topic) == nil
+
+    if unseen?,
+      do: {:take, moved_row(hello["home"], hello["window_epoch"] || 0, nil, nil)},
+      else: decide(get(store, topic), hello, last_seq)
+  end
+
   @doc "`decide/3` for the stored row, writing the row when the topic side wins. `:accept` or `{:nack, reason, text}`."
   @spec reconcile(term, String.t(), map, non_neg_integer) :: :accept | {:nack, String.t(), String.t()}
   def reconcile(store, topic, hello, last_seq) do
-    case decide(get(store, topic), hello, last_seq) do
+    case verdict(store, topic, hello, last_seq) do
       {:take, row} ->
         case put(store, topic, row) do
           :ok -> :accept

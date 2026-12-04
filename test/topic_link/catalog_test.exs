@@ -43,7 +43,21 @@ defmodule Polianka.TopicLink.CatalogTest do
 
   test "a topic still owned by the live node refuses a smoke hello and an old window epoch", %{store: s} do
     assert {:nack, "not_home", _} = Catalog.reconcile(s, "c1", hello(%{"mode" => "smoke"}), 0)
-    assert {:nack, "not_home", _} = Catalog.reconcile(s, "c1", hello(%{"window_epoch" => 0}), 0)
+    assert {:nack, "not_home", _} = Catalog.reconcile(s, "c1", hello(%{"window_epoch" => 0}), 5)
+  end
+
+  test "a topic the hub has never seen is taken by the first normal hello (created on a node)", %{store: s} do
+    assert :accept = Catalog.reconcile(s, "n1", hello(%{"window_epoch" => 0, "head_seq" => 2}), 0)
+    assert %{"owner" => "topic_node", "home" => "h1"} = Catalog.get(s, "n1")
+    assert :accept = Catalog.reconcile(s, "n1", hello(%{"window_epoch" => 0}), 2)
+    assert {:nack, "not_home", _} = Catalog.reconcile(s, "n1", hello(%{"home" => "h2", "window_epoch" => 0}), 2)
+  end
+
+  test "an unseen topic is not taken by a smoke hello and a topic with an owner row keeps its owner", %{store: s} do
+    assert {:nack, "not_home", _} = Catalog.reconcile(s, "n2", hello(%{"mode" => "smoke", "window_epoch" => 0}), 0)
+    assert %{"owner" => "live"} = Catalog.get(s, "n2")
+    :ok = Catalog.put(s, "n3", %{"owner" => "live", "window_epoch" => 3})
+    assert {:nack, "not_home", _} = Catalog.reconcile(s, "n3", hello(%{"window_epoch" => 0}), 0)
   end
 
   test "once moved: same home accepted, other home not_home, older window epoch stale_owner", %{store: s} do

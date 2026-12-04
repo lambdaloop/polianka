@@ -81,8 +81,21 @@ starts a node). A topic on another machine stops with "topic lives on HOME: ssh 
 for any other topic, the live node answers as before, so the hub being down does not stop an open of a node topic.
 The host-node route in `bin/polianka` is deleted (D7).
 
-Not in B5: creating a **new** topic on a node (the node's `open` refuses "create topics with pjcode on the live node"),
-and `topic list` does not show node topics yet.
+`topic list` does not show node topics yet.
+
+## A new topic on a node (architecture B5b)
+
+When the registry file exists and holds no topic for this slug and folder, `topic open NAME` asks the live node once
+(`topic owner NAME`, 3 s). Only the answer `none` creates the topic on a node: `bin/polianka-node create NAME --pid $$
+--cwd $PWD` takes `$POLIANKA_TOPICS_DIR/create.lock`, re-reads the registry, mints the id `<slug>-<6 hex>`, writes
+`{slug, home, cwd}` into `index.json` (tmp file and rename), then runs the normal `open` path. The node's `OpenApi.create`
+calls `Topic.create` with the launcher's id: it appends `topic.hello` and the manager's spawn, hands the spawn to the
+node's own runtime and refuses when the node already holds a session of that topic. If the open fails before the topic
+has a `topic.db`, the registry entry is removed again (and `index.json` with it when it was the only entry, which makes
+the route inert). Any other answer from the live node, or none, takes the live path: no fallback to a node. The hub
+learns the topic from the node's first hello: no owner row, no hub events and a normal hello make the node the owner
+(`Catalog.reconcile/4`); a topic with hub history and no row stays live and a node hello for it gets `not_home`.
+Not built: web creation, `topic list` of node topics.
 
 ## Node.Boot: why `Edge.Runtime` boots with `boot: true`
 

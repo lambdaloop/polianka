@@ -192,6 +192,14 @@ defmodule Polianka.TopicLink.E2eTest do
     assert hash(c.hubstore) == hash(c.node)
   end
 
+  test "a topic created on a node (the hub never saw it) becomes node-owned and replicates", c do
+    seed(c.node, 1, 4)
+    start_link!(c, window_epoch: 0)
+    TestWait.until(fn -> Replica.position(c.hubstore, @topic) == 4 end)
+    assert %{"owner" => "topic_node", "home" => "m1"} = Catalog.get(c.hubstore, @topic)
+    assert hash(c.hubstore) == hash(c.node)
+  end
+
   test "a command queued before the node connects is applied once and answered", c do
     {:ok, "pending"} = Hub.enqueue(c.hub, @topic, "cmd-1", %{"op" => "say"})
     start_link!(c)

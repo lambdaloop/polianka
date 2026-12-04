@@ -193,4 +193,43 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
       assert out =~ "a node of t1 is running"
     end
   end
+
+  describe "create (a new topic on a node)" do
+    defp registry(ctx), do: ctx.topics |> Path.join("index.json") |> File.read!() |> JSON.decode!()
+
+    test "mints an id, registers slug, home and folder, starts that node and opens the topic", ctx do
+      assert {"exec\nenv\nJCODE_HOME=/h\njcode\n", 0} = run(ctx.env, ["create", "proj", "--pid", "77", "--cwd", "/w"])
+      assert [{id, %{"slug" => "proj", "home" => "ws1", "cwd" => "/w"}}] = Map.to_list(registry(ctx))
+      assert id =~ ~r/^proj-[0-9a-f]{6}$/
+      assert [line] = ctx.log |> File.read!() |> String.split("\n", trim: true)
+      assert line == "topic|#{id}|#{ctx.topics}|"
+    end
+
+    test "the same folder and name twice is one topic and one node", ctx do
+      assert {_, 0} = run(ctx.env, ["create", "proj", "--cwd", "/w"])
+      assert {_, 0} = run(ctx.env, ["create", "proj", "--cwd", "/w"])
+      assert [_] = Map.keys(registry(ctx))
+      assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 1
+      assert {_, 0} = run(ctx.env, ["create", "proj", "--cwd", "/other"])
+      assert [_, _] = Map.keys(registry(ctx))
+    end
+
+    test "parallel creates of one folder and name make one registry entry", ctx do
+      tasks = for _ <- 1..4, do: Task.async(fn -> run(ctx.env, ["create", "proj", "--cwd", "/w"]) end)
+      assert Enum.all?(Task.await_many(tasks, 30_000), &match?({"exec\n" <> _, 0}, &1))
+      assert [_] = Map.keys(registry(ctx))
+      assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 1
+    end
+
+    test "an open that fails before the topic exists takes its registry entry out again", ctx do
+      File.write!(Path.join(ctx.topics, "index.json"), ~s({"t9":{"slug":"x","home":"ws1","cwd":"/w"}}))
+      assert {"error 1\nnope\n", 0} = run(ctx.env, ["create", "fail", "--cwd", "/w"])
+      assert Map.keys(registry(ctx)) == ["t9"]
+    end
+
+    test "the only entry going away removes the registry, so the live node serves everything again", ctx do
+      assert {"error 1\nnope\n", 0} = run(ctx.env, ["create", "fail", "--cwd", "/w"])
+      refute File.exists?(Path.join(ctx.topics, "index.json"))
+    end
+  end
 end

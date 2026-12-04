@@ -8,6 +8,7 @@
 #   status  the node's status JSON, or "down" (exit 1).
 #   stop    ask the node to stop (daemons keep running; the next pjcode adopts them); fine when it is down.
 #   open <id> <slug> [--pid P] [--cwd DIR]  ensure, then the manager's TUI argv in `polianka` reply format.
+#   create <slug> [--pid P] [--cwd DIR]  a new topic: mint its id, register it in index.json, then open it.
 #   heartbeat <id> <slug> [pid]  renew a holder (never starts a node).   leave <id> <slug>  close the topic now.
 #   call <id> '<json>'  one raw request.
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
@@ -86,6 +87,52 @@ start() {
   answers || die "node did not come up (see $DIR/node.log)"
 }
 
+# the open/create body: attach a holder, then ask the node for the manager's TUI argv (an error reply is printed in
+# `polianka` reply format and sets opened=0, success sets opened=1)
+open_topic() {
+  local pid="$$" cwd="$PWD" reply
+  opened=0
+  while (($#)); do
+    case "$1" in
+      --pid) pid="$2"; shift 2 ;;
+      --cwd) cwd="$2"; shift 2 ;;
+      *) die "unknown option $1" 2 ;;
+    esac
+  done
+  start
+  call "$(jq -cn --argjson pid "$pid" '{verb:"attach",pid:$pid,kind:"tui"}')" >/dev/null
+  reply="$(CALL_T=90 call "$(jq -cn --arg slug "$slug" --arg cwd "$cwd" '{verb:"open",slug:(if $slug == "" then null else $slug end),cwd:$cwd,env:($ENV | {JCODE_BIN,POLIANKA_JCODE_BIN,PE_JCODE_BIN} | with_entries(select(.value != null)))}')")" || reply=""
+  [[ -n "$reply" ]] || reply='{"ok":false,"error":"the topic node gave no answer"}'
+  printf '%s' "$reply" | jq -r 'if .ok then "exec", .exec[] else "error 1", .error end'
+  printf '%s' "$reply" | jq -e '.ok' >/dev/null && opened=1 || true
+}
+
+# create: the id of the registry entry for this slug and folder, minted and written when there is none
+register_topic() {
+  local idx="$TOPICS/index.json" found
+  mkdir -p "$TOPICS"
+  exec 8>>"$TOPICS/create.lock"
+  flock -w 30 8 || die "create.lock busy"
+  [[ -s "$idx" ]] || echo '{}' >"$idx"
+  found="$(jq -r --arg s "$slug" --arg c "$cwd" '[to_entries[] | select(.value.slug == $s and .value.cwd == $c)] | .[0].key // empty' "$idx")"
+  if [[ -z "$found" ]]; then
+    found="$slug-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+    jq --arg id "$found" --arg s "$slug" --arg c "$cwd" --arg h "$HOST" '. + {($id): {slug: $s, home: $h, cwd: $c}}' "$idx" >"$idx.tmp.$$" && mv "$idx.tmp.$$" "$idx"
+  fi
+  exec 8>&-
+  echo "$found"
+}
+
+unregister_topic() {
+  local idx="$TOPICS/index.json"
+  exec 8>>"$TOPICS/create.lock"
+  flock -w 30 8 || return 0
+  jq --arg id "$id" 'del(.[$id])' "$idx" >"$idx.tmp.$$" && mv "$idx.tmp.$$" "$idx"
+  # no topic left on a node: no registry, so bin/polianka routes everything to the live node again
+  [[ "$(jq -c . "$idx")" != '{}' ]] || rm -f "$idx"
+  exec 8>&-
+}
+
 case "$cmd" in
   ensure)
     pid="$$" kind=tui
@@ -130,18 +177,20 @@ case "$cmd" in
   open)
     # open <id> <slug> [--pid P] [--cwd DIR]: start or attach, then answer in `polianka` reply format (exec argv | error)
     slug="${1:-}"; shift || true
-    pid="$$" cwd="$PWD"
-    while (($#)); do
-      case "$1" in
-        --pid) pid="$2"; shift 2 ;;
-        --cwd) cwd="$2"; shift 2 ;;
-        *) die "unknown option $1" 2 ;;
-      esac
-    done
-    start
-    call "$(jq -cn --argjson pid "$pid" '{verb:"attach",pid:$pid,kind:"tui"}')" >/dev/null
-    CALL_T=90 call "$(jq -cn --arg slug "$slug" --arg cwd "$cwd" '{verb:"open",slug:(if $slug == "" then null else $slug end),cwd:$cwd,env:($ENV | {JCODE_BIN,POLIANKA_JCODE_BIN,PE_JCODE_BIN} | with_entries(select(.value != null)))}')" |
-      jq -r 'if .ok then "exec", .exec[] else "error 1", .error end'
+    open_topic "$@"
+    ;;
+  create)
+    # create <slug> [--pid P] [--cwd DIR]: a NEW topic on this machine's node. Mints the id under create.lock (the same
+    # folder and name twice is one entry), registers it in index.json, then opens it like `open`. A failure before the
+    # topic has a topic.db takes the registry entry out again.
+    slug="$id"
+    cwd="$PWD"
+    for ((i = 1; i < $#; i++)); do [[ "${!i}" == --cwd ]] && { j=$((i + 1)); cwd="${!j}"; }; done
+    id="$(register_topic)"
+    DIR="$TOPICS/$id" SOCK="$TOPICS/$id/cli.sock" LOCK="$TOPICS/$id/node.lock"
+    opened=0
+    trap '((opened)) || [[ -f "$DIR/topic.db" ]] || unregister_topic' EXIT
+    open_topic "$@"
     ;;
   heartbeat)
     # heartbeat <id> <slug> [pid]: renew the holder of a running node; never starts one (a closed topic stays closed)
