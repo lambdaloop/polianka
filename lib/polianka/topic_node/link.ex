@@ -33,9 +33,9 @@ defmodule Polianka.TopicNode.Link do
   use GenServer
   require Logger
 
+  alias Polianka.Events.LiveOut
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
-  alias Polianka.Events.LiveOut
   alias Polianka.Topic
   alias Polianka.TopicLink.Proto
   alias Polianka.TopicNode.Link.Transport.Ws

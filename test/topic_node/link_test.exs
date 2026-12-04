@@ -1,6 +1,7 @@
 defmodule Polianka.TopicNode.LinkTest do
   # architecture B3b: the node's link to the hub, driven through a fake transport (no hub exists yet)
   use ExUnit.Case, async: false
+  alias Polianka.Events.LiveOut
   alias Polianka.EventStore
   alias Polianka.TopicLink.Proto
   alias Polianka.TopicNode.{Link, Outbox}
@@ -215,7 +216,7 @@ defmodule Polianka.TopicNode.LinkTest do
       {conn, _} = hello!(link)
       hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
       assert %{phase: :synced} = Link.state(link)
-      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "early"})
+      LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "early"})
       refute_receive {:sent, ^conn, %{"t" => "live"}}, 100
     end
 
@@ -224,11 +225,11 @@ defmodule Polianka.TopicNode.LinkTest do
       {conn, _} = hello!(link)
       hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "live" => true}))
       assert %{phase: :synced} = Link.state(link)
-      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "hel"})
-      Polianka.Events.LiveOut.relay("s1", %{"ev" => "tool_done", "call_id" => "c1"})
-      Polianka.Events.LiveOut.relay("s1", %{"ev" => "status", "x" => 1})
+      LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "hel"})
+      LiveOut.relay("s1", %{"ev" => "tool_done", "call_id" => "c1"})
+      LiveOut.relay("s1", %{"ev" => "status", "x" => 1})
 
-      Polianka.Events.LiveOut.relay("s1", %{
+      LiveOut.relay("s1", %{
         "ev" => "tool_done",
         "call_id" => "c2",
         "out" => String.duplicate("x", 70_000)
@@ -246,7 +247,7 @@ defmodule Polianka.TopicNode.LinkTest do
       send(link, {:link_closed, conn, :gone})
       {conn2, _} = hello!(link)
       hub(link, conn2, Proto.welcome(@topic, %{"acked_seq" => 0}))
-      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "x"})
+      LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "x"})
       refute_receive {:sent, ^conn2, %{"t" => "live"}}, 150
     end
   end
