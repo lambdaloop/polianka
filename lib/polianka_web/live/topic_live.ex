@@ -11,6 +11,7 @@ defmodule PoliankaWeb.TopicLive do
 
   @page 50
   @ov_tick_ms 120_000
+  @link_tick_ms 10_000
   @ov_tables ~w(results ledger_entries ledger_status_log reports worktrees sessions inbox_items proposals asks)
 
   @impl true
@@ -37,6 +38,7 @@ defmodule PoliankaWeb.TopicLive do
     if connected?(socket) do
       Pages.subscribe("topic:" <> tid)
       Process.send_after(self(), :ov_tick, @ov_tick_ms)
+      Process.send_after(self(), :link_tick, 0)
     end
 
     socket =
@@ -57,7 +59,8 @@ defmodule PoliankaWeb.TopicLive do
        page_title: title(socket.assigns.topic, tid),
        online: online?(tid, g(socket.assigns.topic, :topic)),
        stale: stale_of(socket.assigns.topic),
-       flash_msg: nil
+       flash_msg: nil,
+       link_note: nil
      )}
   end
 
@@ -188,6 +191,13 @@ defmodule PoliankaWeb.TopicLive do
   def handle_info(:ov_tick, socket) do
     Process.send_after(self(), :ov_tick, @ov_tick_ms)
     {:noreply, if(socket.assigns[:ov_pending], do: socket, else: load_ov(socket))}
+  end
+
+  # the topic link of a node-owned topic: a parked link or a repaired copy says so on the page, not only in /health
+  def handle_info(:link_tick, socket) do
+    Process.send_after(self(), :link_tick, @link_tick_ms)
+    note = Polianka.TopicLink.Health.note(socket.assigns.tid)
+    {:noreply, if(note == socket.assigns[:link_note], do: socket, else: assign(socket, :link_note, note))}
   end
 
   def handle_info({:thread_desc, name, text}, socket), do: handle_info({:thread_desc, name, text, nil}, socket)
@@ -483,6 +493,7 @@ defmodule PoliankaWeb.TopicLive do
         tabs={PoliankaWeb.SessionLive.sess_tabs(true, @tid, g(@topic, :manager), true, :overview)} />
       <div class="ov-pills small"><.head_pills t={g(@topic, :topic) || %{}} online={@online == true} manager={manager_row(@topic)} stale={@stale} /></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
+      <p :if={assigns[:link_note]} class={"banner small link-#{elem(@link_note, 0)}"} id="link-note">{elem(@link_note, 1)}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
       <p :if={!@ov && @ov_pending} class="small muted" id="ov-loading">Loading threads…</p>
       <.threads_section :if={ths = (@ov || !@ov_pending) && threads_of(@ov, @topic)} ths={ths} ov={@ov} ov_pending={@ov_pending} topic={@topic} folds={@folds} />

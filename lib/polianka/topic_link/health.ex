@@ -24,6 +24,24 @@ defmodule Polianka.TopicLink.Health do
         do: %{topic: r.topic, warning: "topic link parked: the hub refused the node's events: #{r.text}"}
   end
 
+  @doc """
+  What the topic page says about the link of `topic`: `{:parked, text}` while the hub refuses the node's events,
+  `{:healed, text}` once it repaired a diverged copy, `nil` otherwise (or when the link is off).
+  """
+  def note(topic, hub \\ Hub) do
+    case links(hub)[topic] do
+      %{refused: %{text: text}} ->
+        {:parked, "Topic link parked: the hub refused the node's events (#{text}). The node retries on its own."}
+
+      %{healed: %{from_seq: seq, moved: n}} ->
+        {:healed,
+         "Topic link repaired: the hub copy diverged at seq #{seq}, #{n} hub-written events were moved back to the node."}
+
+      _ ->
+        nil
+    end
+  end
+
   defp links(hub) do
     Hub.links(hub)
   catch

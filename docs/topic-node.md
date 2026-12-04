@@ -55,6 +55,24 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
 * Deferred to B6: `blob_get`/`blob` and `catalog` delta frames (the frames exist in `Proto`; the hub answers none
   yet).
 
+## One writer per topic, divergence and un-parking
+
+A topic whose owner row is `topic_node` is written only by its node. On the hub, `EventStore.append/4` and
+`append_with_entities/5` call `TopicLink.Forward.guard/4`: the events go to the node as an `append` frame (the
+node answers `appended`), the hub copy gets them back through the replica, and a node that is down answers
+`{:error, {:topic_node_down, text}}` instead of taking a local seq. Only `append_raw` (the replica, import,
+segments) writes the hub copy directly. A node without the `append` cap gets a legacy local write and a loud log.
+
+If the hub copy has a different event id at a seq than the node (the `{:seq_conflict, topic, seq, seq}` park of
+2026-12-04), `Replica` returns `{:diverged, seq}` and `Hub.heal` re-welcomes the node with `resync: true`. The
+hub events from that seq go to the hidden topic `_stray:<topic>` and come back to the node as `append` frames
+plus one visible note (`kind: link_repaired`). Nothing is dropped and each id exists once. `/health`
+(`topic_link`, warnings) and the topic page (`#link-note`) show a parked or repaired link.
+
+Un-park steps for a link parked by a node older than this fix: (1) hot-reload the hub (`scripts/hot-reload.sh`),
+(2) start the node again on the new release (`pjcode` open, or restart the node), (3) on its first `events` frame
+the hub heals; check `/health` `topic_link` has no `refused` and the hub and node `last_seq` are equal.
+
 ## Owner lookup and pjcode (architecture B5)
 
 **One routing input on the hub: `Polianka.TopicLink.Owner`.** `lookup(topic)` answers `%{kind: :live | :topic_node,
