@@ -62,7 +62,7 @@ defmodule Polianka.Topic.StoreTest do
     end
 
     writer = File.read!(Path.join(root, "writer.ex"))
-    assert length(Regex.scan(~r/Topic\.store_name\(\)/, writer)) == 0
+    refute writer =~ "Topic.store_name()"
     assert writer =~ "Store.name("
   end
 end
