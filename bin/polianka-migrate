@@ -24,14 +24,10 @@ if [[ -z "${RELEASE_COOKIE:-}" ]]; then
   export RELEASE_COOKIE="$(cat "$data/cookie")"
 fi
 
-# the release this script runs stays pinned (shared flock on .in-use, held until the script exits) and the checkout's
-# pjcode is the one whose version the preflight reads
-relroot="$(dirname "$(dirname "$(readlink -f "$REL")")")"
-rel_dir=""
-if [[ -d "$relroot" ]] && ( : >>"$relroot/.in-use" ) 2>/dev/null; then
-  exec 9>>"$relroot/.in-use"
-  flock -s 9 && rel_dir=$relroot
-fi
+# the release this script runs is the one the node pins (shared flock on its .in-use, taken by the preflight in the
+# node) and the checkout's pjcode is the one whose version the preflight reads
+rel_dir="$(dirname "$(dirname "$(readlink -f "$REL")")")"
+[[ -d "$rel_dir" ]] || rel_dir=""
 pjcode="$ROOT/bin/pjcode"
 [[ -x "$pjcode" ]] || pjcode=""
 

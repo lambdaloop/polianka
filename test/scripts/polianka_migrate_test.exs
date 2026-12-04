@@ -56,14 +56,13 @@ defmodule Polianka.Scripts.PoliankaMigrateTest do
     assert is_integer(req["pid"])
   end
 
-  test "the request names the pinned release and the checkout's pjcode, and the pin is held while it runs", c do
+  test "the request names the release it runs from and the checkout's pjcode", c do
     rel = Path.join(c.base, "relroot")
     File.mkdir_p!(Path.join(rel, "bin"))
 
     File.write!(Path.join(rel, "bin/polianka"), """
     #!/usr/bin/env bash
     printf '%s\\n' "$*" >"$FAKE_LOG"
-    flock -n -x "$(dirname "$0")/../.in-use" true && echo "pin: free" || echo "pin: held"
     echo "@@exit 0"
     """)
 
@@ -71,12 +70,10 @@ defmodule Polianka.Scripts.PoliankaMigrateTest do
     File.write!(Path.join(c.base, "bin/pjcode"), "#!/usr/bin/env bash\necho pjcode 2\n")
     File.chmod!(Path.join(c.base, "bin/pjcode"), 0o755)
     env = [{"POLIANKA_RELEASE", Path.join(rel, "bin/polianka")}, {"RELEASE_COOKIE", "x"}, {"FAKE_LOG", c.log}]
-    assert {"pin: held\n", 0} = System.cmd(c.bin, ["window", "--dry-run"], env: env, stderr_to_stdout: true)
+    assert {_, 0} = System.cmd(c.bin, ["window", "--dry-run"], env: env, stderr_to_stdout: true)
     req = request(c)
     assert req["release_dir"] == rel
     assert req["pjcode"] == Path.join(c.base, "bin/pjcode")
-    # released again once the script has exited
-    assert {_, 0} = System.cmd("flock", ["-n", "-x", Path.join(rel, ".in-use"), "true"], env: [])
   end
 
   test "no release at the given path is an error", c do

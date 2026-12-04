@@ -9,6 +9,7 @@ defmodule Polianka.Migrate.Preflight do
   `release_dir`, `backup_dir`, `presence_dir`, `pjcode` (path), `free_fun` (bytes free), `procs_fun` (run dir to
   child processes), `ignore_tuis`, `now_ms`.
   """
+  require Logger
   alias Polianka.Flags
   alias Polianka.Jcode.Builds
   alias Polianka.Migrate.Live
@@ -126,8 +127,32 @@ defmodule Polianka.Migrate.Preflight do
   defp release_pinned(opts) do
     case opts[:release_dir] || System.get_env("RELEASE_ROOT") do
       nil -> item("all", "release pinned", false, "no release directory known (not a release run)")
-      dir -> item("all", "release pinned", Flock.held?(Path.join(dir, ".in-use")), "#{dir} has no .in-use lock held")
+      dir -> item("all", "release pinned", pin(dir), "could not take a shared lock on #{dir}/.in-use")
     end
+  end
+
+  # The pin is a shared flock on the release's `.in-use`, taken here once per process and kept until that process ends:
+  # in a window that is the whole run, so the janitor leaves the release the nodes start from alone.
+  defp pin(dir) do
+    path = Path.join(dir, ".in-use")
+    key = {__MODULE__, :pin, path}
+
+    with nil <- Process.get(key),
+         {:ok, port} <- take_pin(path) do
+      Process.put(key, port)
+      true
+    else
+      port when is_port(port) -> true
+      _ -> false
+    end
+  end
+
+  defp take_pin(path) do
+    Flock.take(path, mode: :shared, wait_ms: 2_000)
+  rescue
+    e ->
+      Logger.warning("migration preflight: cannot pin #{path}: #{Exception.message(e)}")
+      {:error, e}
   end
 
   defp pjcode(opts) do

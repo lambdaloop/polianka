@@ -73,11 +73,23 @@ defmodule Polianka.Migrate.PreflightTest do
     File.write!(Path.join(opts[:data_dir], "core.db"), String.duplicate("x", 1000))
     assert [{"all", "disk space"}] = failing(Preflight.run(Keyword.put(opts, :free_fun, fn _ -> 1 end)))
 
-    assert [{"all", "release pinned"}] =
-             failing(Preflight.run(Keyword.put(opts, :release_dir, Path.join(dir, "other-release"))))
+    blocked = Path.join(dir, "not-a-release")
+    File.write!(blocked, "a file where a release directory should be")
+    assert [{"all", "release pinned"}] = failing(Preflight.run(Keyword.put(opts, :release_dir, blocked)))
 
     File.rm_rf!(Path.join(dir, "bk"))
     assert [{"all", "core.db backup"}] = failing(Preflight.run(opts))
+  end
+
+  test "the preflight takes the release pin itself and keeps it for the life of the process", %{opts: opts, dir: dir} do
+    fresh = Path.join(dir, "fresh-release")
+    refute File.exists?(Path.join(fresh, ".in-use"))
+    assert Preflight.run(Keyword.put(opts, :release_dir, fresh)).ok?
+    assert File.exists?(Path.join(fresh, ".in-use"))
+    # held now: nobody can take it exclusively (the janitor skips this release)
+    assert Polianka.TopicNode.Flock.held?(Path.join(fresh, ".in-use"))
+    # a second run in the same process reuses the pin
+    assert Preflight.run(Keyword.put(opts, :release_dir, fresh)).ok?
   end
 
   test "the topic must be on the same filesystem as the data dir", %{opts: opts} do
