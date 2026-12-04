@@ -105,15 +105,18 @@ defmodule Polianka.TopicLink.ReplicaTest do
       {:ok, 4, 2} = Replica.apply(s, "r1", Enum.map(3..4, &ev/1))
       {:ok, [5]} = EventStore.append(s, "r1", [%{"id" => "hub2", "type" => "command.created", "node" => "hub"}])
 
-      assert {:ok, [%{"id" => "er13"}, %{"id" => "er14"}, %{"id" => "hub2"}]} = Replica.heal(s, "r1", 3)
+      # the node numbered the first stray under its own seq too: the same id comes round again
+      {:ok, [6]} = EventStore.append(s, "r1", [%{"id" => "hubev", "type" => "command.created", "node" => "hub"}])
+
+      assert {:ok, [%{"id" => "er13"}, %{"id" => "er14"}, %{"id" => "hub2"}, %{"id" => "hubev"}]} =
+               Replica.heal(s, "r1", 3)
+
       assert {:ok, evs} = Reader.read(s, Replica.stray_topic("r1"), 0, 10)
 
-      assert Enum.map(evs, &{&1["seq"], &1["id"]}) == [
-               {3, "stray~hubev"},
-               {4, "stray~er13"},
-               {5, "stray~er14"},
-               {6, "stray~hub2"}
-             ]
+      assert [{3, "stray~hubev"}, {4, "stray~er13"}, {5, "stray~er14"}, {6, "stray~hub2"}, {7, again}] =
+               Enum.map(evs, &{&1["seq"], &1["id"]})
+
+      assert again =~ ~r/^stray~hubev~\d+$/
     end
 
     test "heal hands back every stray, also past the store's page of 1000", %{store: s} do

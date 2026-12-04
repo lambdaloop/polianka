@@ -203,7 +203,7 @@ defmodule Polianka.EventStore.Commit do
   end
 
   # Move the events of `topic` from `from_seq` up into the topic `into`, their ids prefixed with `stray~` (an id is
-  # unique store-wide, and the originals are re-sent from elsewhere under the same id). They keep their seq unless
+  # unique store-wide, and the originals are re-sent from elsewhere under the same id; moved a second time: `~rowid` more). They keep their seq unless
   # `into` already holds seqs from an earlier move: then they go above them (a topic's seq is unique). The writer's
   # last-seq cache of both topics is dropped and a checkpoint at or above `from_seq` goes with them.
   defp quarantine(st, topic, from_seq, into) do
@@ -213,7 +213,12 @@ defmodule Polianka.EventStore.Commit do
          {:ok, _} <-
            Sql.all(
              st.db,
-             "UPDATE events SET topic = ?3, id = 'stray~' || id, seq = seq + ?4 WHERE topic = ?1 AND seq >= ?2",
+             """
+             UPDATE events SET topic = ?3, seq = seq + ?4,
+               id = 'stray~' || id || CASE WHEN EXISTS (SELECT 1 FROM events o WHERE o.id = 'stray~' || events.id)
+                                           THEN '~' || rowid ELSE '' END
+             WHERE topic = ?1 AND seq >= ?2
+             """,
              [topic, from_seq, into, max(top - from_seq + 1, 0)]
            ),
          {:ok, _} <- Sql.all(st.db, "DELETE FROM checkpoints WHERE topic = ?1 AND seq >= ?2", [topic, from_seq]) do
