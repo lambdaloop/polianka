@@ -9,8 +9,7 @@ defmodule Polianka.Edge.Supervisor do
   """
   use Supervisor
   alias Polianka.Edge.Runtime
-  alias Polianka.EdgeLink.{Client, Local}
-  alias Polianka.Harness.H
+  alias Polianka.EdgeLink.Client
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -23,7 +22,6 @@ defmodule Polianka.Edge.Supervisor do
     runtime = if edge? and is_list(rt_cfg), do: [{Runtime, rt_cfg}], else: []
 
     link = link(edge?, runtime)
-    local = local(edge?, runtime, link)
 
     {egress, machine} = machine_services(edge?)
 
@@ -31,7 +29,6 @@ defmodule Polianka.Edge.Supervisor do
       egress ++
         runtime ++
         link ++
-        local ++
         machine ++
         [
           {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
@@ -63,15 +60,6 @@ defmodule Polianka.Edge.Supervisor do
   end
 
   defp link(_edge?, _runtime), do: []
-
-  # in-node edge: commands, blobs and owner lookups are answered by the core's own stores, no link processes
-  defp local(true, runtime, []), do: if(Polianka.Config.get(:local_edge), do: [{Local, local_opts(runtime)}], else: [])
-  defp local(_edge?, _runtime, _link), do: []
-
-  defp local_opts(runtime) do
-    base = [edge: H.edge_id()]
-    if runtime != [], do: [command_handler: Runtime.handler()] ++ base, else: base
-  end
 
   # approval broker (docs/approvals.md §2), edge role only; deps from Actions.Defaults
   defp broker do

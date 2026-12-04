@@ -41,21 +41,18 @@ defmodule Polianka.Events.Sink do
 
   def direct?(_), do: false
 
-  @doc "This node runs core and its own edge without `EdgeLink.Client`/`EdgeLink.Core` (`Polianka.EdgeLink.Local` is up)."
-  def in_node?, do: Process.whereis(Polianka.EdgeLink.Local) != nil
-
   defp topic_node?, do: "topic" in (Polianka.Config.get(:roles) || [])
 
   @doc """
   Publish an event of the edge runtime or the broker (no session `Emit`): over the link client when one runs,
-  else straight to the local store in an in-node boot or on a topic node, else nothing.
+  else straight to the local store on a topic node, else nothing.
   """
   def edge_publish(link, sid, topic, ev, mod \\ nil) do
     cond do
       mod != nil -> if is_pid(link) or Process.whereis(link), do: mod.publish_nowait(link, sid, topic, ev)
       is_pid(link) or Process.whereis(link) -> Remote.publish_nowait(link, sid, topic, ev)
       # a topic node has no link either: its own writer owns the topic (the broker's events once vanished here)
-      (in_node?() or topic_node?()) and is_binary(topic) -> Local.publish_nowait(nil, sid, topic, ev)
+      topic_node?() and is_binary(topic) -> Local.publish_nowait(nil, sid, topic, ev)
       true -> :ok
     end
   end

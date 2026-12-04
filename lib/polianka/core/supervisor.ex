@@ -55,7 +55,7 @@ defmodule Polianka.Core.Supervisor do
       # the heir holds the topic tables while their owner restarts, so it comes first
       Polianka.Topic.Tables.Heir,
       Polianka.Topic.Tables,
-      if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core),
+      Polianka.EdgeLink.Core,
       if(Polianka.Config.get(:topic_link_enabled), do: Polianka.TopicLink.Hub)
     ]
   end

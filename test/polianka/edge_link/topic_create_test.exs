@@ -3,7 +3,6 @@ defmodule Polianka.EdgeLink.TopicCreateTest do
   alias Polianka.EdgeLink.Core
 
   setup do
-    Polianka.Config.put_test(:local_edge, true)
     Polianka.Config.put_test(:remote_edges, true)
     test = self()
 
@@ -45,8 +44,7 @@ defmodule Polianka.EdgeLink.TopicCreateTest do
     refute_received {:create, _, _}
   end
 
-  test "refused on a core-only node unless remote_edges is literally on", %{create: create, edges: edges} do
-    Polianka.Config.put_test(:local_edge, false)
+  test "refused unless remote_edges is literally on", %{create: create, edges: edges} do
     Polianka.Config.put_test(:remote_edges, nil)
     res = push("ws1-host", frame(), create: create, edges: edges)
     assert %{"ok" => false, "text" => "_topic_create refused" <> _} = res

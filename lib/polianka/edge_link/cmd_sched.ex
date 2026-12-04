@@ -1,7 +1,7 @@
 defmodule Polianka.EdgeLink.CmdSched do
   @moduledoc """
-  Which queued edge command may start next. One pure function for both transports
-  (`EdgeLink.Client` over the socket, `EdgeLink.Local` in the node), so they cannot drift apart.
+  Which queued edge command may start next. One pure function, used by
+  `EdgeLink.Client` (the edge side of the socket).
 
   A command has one key:
 

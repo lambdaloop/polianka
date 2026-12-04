@@ -17,7 +17,6 @@ Polianka.Edge.Tick.Server vsn=2 fields=ms,msg,target,vsn
 Polianka.Edge.TopicEdge vsn=4 fields=autonomy,boot_roots,boot_waiters,booted,builds,builds_at,builds_probing,db,ghost_swept,host_fails,hosts,inst,io,mgr_relaunch,mirror,o,refused,rehome_probing,respec,root,root_down,root_fails,root_probing,root_slow,roots,server,stab,stab_pid,stale_waiters,topic,topic_settings,topic_stale,unattached_boot,view_busy,vsn
 Polianka.EdgeLink.Client vsn=2 fields=acked,attempt,banner,buf,checks,cmd_q,cmd_run,connects,core_behind,count,db,down_since,drain_q,dropped,frag,last_rx,o,pending,policy,proto,pruned_at,refused,sent,sock,stall,store_err,tool_sent,tool_waits,unstored,up,vsn,waiters
 Polianka.EdgeLink.Core vsn=4 fields=blob_opts,blobs,cmd_loaded,cmds,conns,edge_info,grant_cache,policy,retry_ms,seqs,status,store,vsn
-Polianka.EdgeLink.Local vsn=2 fields=cmds,edge,handler,loaded,q,run,since,vsn
 Polianka.Egress.Conn vsn=2 fields=-
 Polianka.Egress.Listener vsn=3 fields=acceptor,cfg,conns,denied,deny_window,grants,ls,max,sock
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port

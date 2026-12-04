@@ -39,8 +39,7 @@ port 8442, with tailnet HTTPS through `tailscale serve`. The node has two roles 
 - **edge** owns the processes on a machine: jcode daemons and their session servers, the sandbox, git
   worktrees, the broker and the egress proxy.
 
-The roles talk through `Polianka.EdgeLink`. On one machine the link is in-node (`EdgeLink.Local`). A remote
-edge connects by websocket to `/ws/edge` (`EdgeLink.Client`).
+The roles talk through `Polianka.EdgeLink`: an edge connects by websocket to `/ws/edge` (`EdgeLink.Client`).
 
 Each topic runs in its own processes (`Topic.Cell` on core, `TopicEdge` on edge), so a slow topic does not
 hold up another. jcode daemons are detached from the node, so a node restart leaves running turns alone.

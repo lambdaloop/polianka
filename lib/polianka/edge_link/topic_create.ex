@@ -4,9 +4,8 @@ defmodule Polianka.EdgeLink.TopicCreate do
   manager runs on that edge (`Polianka.CLI.Open.create/2`).
 
   The host is always the link's authenticated edge (`Polianka.EdgeLink.Core.tool_req/4`'s `edge`),
-  never a value from the frame. Refused unless `:remote_edges` is literally `true` (stricter than
-  `PoliankaWeb.EdgeSocket.enabled?/0`, which also admits a core-only node) and that edge is paired and up in
-  `Polianka.EdgeLink.Core.edges/1`.
+  never a value from the frame. Refused unless `:remote_edges` is literally `true` (`/ws/edge` itself is
+  always served) and that edge is paired and up in `Polianka.EdgeLink.Core.edges/1`.
 
   Opts (tests): `:create` (`(name, kw) -> {:ok, %{topic, manager}} | {:error, term}`, default
   `Polianka.Topic.create/2`), `:edges` (status map instead of asking `:core`), `:core`.
@@ -61,7 +60,7 @@ defmodule Polianka.EdgeLink.TopicCreate do
     end
   end
 
-  # literally `remote_edges: true` (POLIANKA_REMOTE_EDGES=1), stricter than EdgeSocket.enabled?/0
+  # literally `remote_edges: true` (POLIANKA_REMOTE_EDGES=1)
   defp remote_edges?, do: Polianka.Config.get(:remote_edges) == true
 
   defp up?(edge, opts) do

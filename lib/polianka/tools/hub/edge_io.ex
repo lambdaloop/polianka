@@ -28,8 +28,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     )
   end
 
-  # The link table is a call into the edge link; io keeps the handler free while it answers. Hub.edges
-  # merges the in-node edge with the remote ones (with remote edges on, Core alone lacks the local edge).
+  # The link table is a call into the edge link; io keeps the handler free while it answers.
   @doc false
   def edge_list do
     io({:edge_list}, {:error, :link_unavailable}, fn -> EdgeHub.edges() end, 10_000)

@@ -19,7 +19,7 @@ defmodule Polianka.Commands.Edge do
   def await(idem_key, timeout, core), do: Polianka.Commands.await(nil, idem_key, timeout, status: &status(&1, core))
 
   # `core` is a server `EdgeLink.Core` answers for (pid or name) or a module that answers the 4/1-arity calls itself
-  # (`EdgeLink.Local`, a test fake)
+  # (a test fake)
   defp call(core, :command, [_, _, _, _] = args) do
     if module?(core, :command, 4), do: apply(core, :command, args), else: apply(Core, :command, args ++ [core])
   end

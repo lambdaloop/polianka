@@ -232,7 +232,6 @@ defmodule Polianka.Upgrade.CodeChangeTest do
       pending: %{},
       down_since: 0
     },
-    Polianka.EdgeLink.Local => %{vsn: 1, edge: "e1", handler: nil, cmds: %{}, loaded: true, q: [], run: %{}, since: 0},
     Polianka.Session.Budget => %{
       vsn: 2,
       id: "s1",

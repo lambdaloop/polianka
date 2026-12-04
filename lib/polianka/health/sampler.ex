@@ -20,7 +20,6 @@ defmodule Polianka.Health.Sampler do
   @shared [
     Polianka.EdgeLink.Client,
     Polianka.EdgeLink.Core,
-    Polianka.EdgeLink.Local,
     Polianka.EventStore,
     Polianka.Edge.Runtime,
     Polianka.Roles

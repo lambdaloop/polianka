@@ -112,7 +112,7 @@ defmodule Polianka.Migrate.Live do
     end
   end
 
-  @doc "Edge events not yet acked by the hub (0 when no edge link client runs: the in-node edge writes straight to the store)."
+  @doc "Edge events not yet acked by the hub (0 when no edge link client runs)."
   @impl true
   def outbox_pending do
     case Process.whereis(Client) do

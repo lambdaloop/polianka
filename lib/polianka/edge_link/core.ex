@@ -10,8 +10,7 @@ defmodule Polianka.EdgeLink.Core do
     crash between the append and the seq write only costs a re-ack, never a duplicate.
   * Order: core's own per-topic seq from the store, never edge clocks.
   * Ownership: entity `session_owner/<sid>`; the first edge to send for a session claims it, a
-    different edge gets a `nack` (the seq still advances so the outbox drains) until
-    `transfer/2` moves the session.
+    different edge gets a `nack` (the seq still advances so the outbox drains).
   * Commands (core -> edge, §9 Lili's commands): `command.created` events on the topic
     `_cmd:<edge>` (`Polianka.EdgeLink.CmdLog`), sent in a `cmds` frame and resent on every
     (re)connect until the edge appends `command.result`. The edge dedupes by command id, so
@@ -58,7 +57,6 @@ defmodule Polianka.EdgeLink.Core do
   def command(edge, idem_key, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:command, edge, idem_key, cmd, ttl_ms})
   def command_status(idem_key, core \\ __MODULE__), do: call(core, {:command_status, idem_key})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
-  def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
 
   def owner(sid, core \\ __MODULE__) do
     case mirror(core) do
@@ -292,7 +290,6 @@ defmodule Polianka.EdgeLink.Core do
   def handle_call({:command_status, idem_key}, _f, st), do: {:reply, st.cmds[idem_key], st}
   def handle_call({:check, _edge, f}, _f, st), do: call_check(f, st)
   def handle_call({:policy, p}, _f, st), do: call_put_policy(p, st)
-  def handle_call({:transfer, sid, edge}, _f, st), do: {:reply, set_owner(st, sid, edge), st}
   def handle_call({:owner, sid}, _f, st), do: {:reply, owner_of(st, sid), st}
   def handle_call(:edges, _f, st), do: {:reply, st.status, st}
   def handle_call({:blob_source, sha}, _f, st), do: call_blob_source(sha, st)

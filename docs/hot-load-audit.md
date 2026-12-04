@@ -86,7 +86,6 @@ neither checked nor listed as an exception.
 | `Polianka.Topic.Cell` | none | supervisor, `rest_for_one`, `@vsn 1`; replaces `Topic.Supervisor`. `:temporary` under `Polianka.Topics` | OK. Running old `Topic.Supervisor` cells keep working until their topic stops; the node restart makes every cell a `Topic.Cell` |
 | `Polianka.Topic.Cell.Idle` | none (state: map topic/cell/last/idle_ms/gc) | map | OK. Read-only except the flag-gated stop; only started with a new cell, so existing cells get it after the node restart |
 | `Polianka.Topic.Writer` | none | map (topic, owners set, queue, nowait refs), `@vsn 1` | OK. `:permanent` child of `Topic.Cell` (before `Topic.Server`); cells started before the deploy lack it until the node restart (`Sink.Local` then gets `:no_writer`, but the direct path is only on after that restart) |
-| `Polianka.EdgeLink.Local` | none (`:command_handler` is `&Runtime.handle/1`, external) | map (edge, commands, running pids), `@vsn 1` | OK. Child of `Edge.Supervisor` when `:local_edge` is set (node restart); the exactly-once record is an entity in core.db |
 | `Polianka.Topic.Idle` | none | pure functions | OK |
 | `Polianka.Health.Sampler` | none (state: opts keyword list and `%{name => since_ms}` map) | map | OK. Child added by `Supervisor.start_child` on hot deploy; read-only |
 | `Polianka.Worktrees.Dirty` | none | map | OK |

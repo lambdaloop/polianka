@@ -575,10 +575,7 @@ defmodule Polianka.EdgeLinkTest do
     %{"t" => "welcome"} = recv_j(s2)
     send_j(s2, %{"t" => "evs", "items" => [%{"seq" => 1, "sid" => "s1", "topic" => "t1", "ev" => ev(2)}]})
     assert %{"t" => "ack", "seq" => 1, "nacks" => [%{"reason" => "not_owner"}]} = recv_j(s2)
-    :ok = Core.transfer("s1", "edge2", ctx.core)
-    send_j(s2, %{"t" => "evs", "items" => [%{"seq" => 2, "sid" => "s1", "topic" => "t1", "ev" => ev(3)}]})
-    assert %{"t" => "ack", "seq" => 2, "nacks" => []} = recv_j(s2)
-    assert Enum.map(events(ctx, "t1"), & &1["payload"]["n"]) == [1, 3]
+    assert Enum.map(events(ctx, "t1"), & &1["payload"]["n"]) == [1]
   end
 
   test "policy snapshot persisted; fresh check needs core", ctx do
