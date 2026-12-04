@@ -270,8 +270,8 @@ defmodule Polianka.EventStore.Open do
         {:stopped, "stopped our stray lock holder #{Enum.map_join(strays, "; ", &LockHolders.describe/1)}", db}
 
       left ->
-        why = Enum.map_join(left, "; ", fn {h, r} -> "#{h.pid}: #{inspect(r)}" end)
-        {:give_up, "store locked by #{named}; could not stop it (#{why}) (#{e})", db}
+        failed = Enum.map_join(left, "; ", fn {h, r} -> "#{h.pid}: #{inspect(r)}" end)
+        {:give_up, "store locked by #{named}; could not stop it (#{failed}) (#{e})", db}
     end
   end
 
