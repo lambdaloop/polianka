@@ -13,6 +13,8 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   @view_refresh_ms 2_000
 
   @doc false
+  # a session connected: its model and effort are checked against the row before the connection's first adopt
+  def cast({:host_connected, sid, _how}, st), do: {:noreply, Models.on_connected(st, mod(st), sid)}
   def cast(msg, st), do: do_cast(msg, st)
 
   defp do_cast({:host_publish, sid, type, payload, takeaway}, st) do
@@ -28,9 +30,6 @@ defmodule Polianka.Edge.TopicEdge.Casts do
   defp do_cast({:host_adopt, sid, attrs}, st) do
     if row(st, sid), do: {:noreply, update(st, sid, attrs)}, else: {:noreply, st}
   end
-
-  # a session connected: its model and effort are checked against the row before the connection's first adopt
-  defp do_cast({:host_connected, sid, _how}, st), do: {:noreply, Models.on_connected(st, mod(st), sid)}
 
   defp do_cast({:host_note, sid, text, wake?}, st) do
     if Roots.live?(st, sid) and Sessions.held?(st, sid) and wake? do
