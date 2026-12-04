@@ -103,7 +103,16 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   defp reorder_reset(socket) do
     socket
     |> stream(:entries, [], reset: true)
-    |> assign(cursor: nil, empty: true, top: nil, shown: MapSet.new(), row_cmds: %{}, calls: %{}, older_n: 0, more: false)
+    |> assign(
+      cursor: nil,
+      empty: true,
+      top: nil,
+      shown: MapSet.new(),
+      row_cmds: %{},
+      calls: %{},
+      older_n: 0,
+      more: false
+    )
   end
 
   defp apply_entries(socket, page, entries, first?) do
@@ -119,6 +128,16 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
     ThinkSum.ensure_all(entries)
     socket = assign(socket, cache_us: Model.cache_track(socket.assigns.cache_us, entries))
+
+    socket
+    |> track_tops(entries)
+    |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
+    |> Pending.clear_pending(entries, moved?)
+    |> then(fn s -> if first?, do: assign(s, card_lo: Model.card_lo(entries, g(page, :cursor))), else: s end)
+  end
+
+  # the newest stored ord shown (top) and the newest committed assistant message (atop)
+  defp track_tops(socket, entries) do
     top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
     top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
     # newest committed assistant message: once it lies past where the live draft began, the draft is a duplicate
@@ -128,11 +147,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
 
     atop = Enum.max([atop, socket.assigns[:atop]] |> Enum.reject(&is_nil/1), fn -> nil end)
 
-    socket
-    |> assign(empty: socket.assigns.empty and entries == [], top: top, atop: atop)
-    |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
-    |> Pending.clear_pending(entries, moved?)
-    |> then(fn s -> if first?, do: assign(s, card_lo: Model.card_lo(entries, g(page, :cursor))), else: s end)
+    assign(socket, empty: socket.assigns.empty and entries == [], top: top, atop: atop)
   end
 
   # A tool call and its result are one row (keyed by call id, like the Python hub): the call carries
