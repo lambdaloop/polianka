@@ -113,6 +113,23 @@ defmodule Polianka.Session.DirectEventsTest do
     assert h
   end
 
+  test "on a topic node each text chunk goes to the link once (twice doubled the hub page's text)", %{id: id} = c do
+    boot(c)
+    :ok = Polianka.Events.LiveOut.register()
+    on_exit(fn -> :persistent_term.erase(:polianka_live_out) end)
+    :ok = Server.send_message(id, "hi", cmd_id: "d1b")
+    wait(fn -> types(c) == ~w(text_done turn_done) end)
+    assert live_text(id) == "hello"
+  end
+
+  defp live_text(id) do
+    receive do
+      {:live, ^id, %{"ev" => "text_delta", "text" => t}} -> t <> live_text(id)
+    after
+      200 -> ""
+    end
+  end
+
   test "store down mid-turn: reading pauses, every event lands once and in order after it is back",
        %{id: id, store: store, db: db, h: h} = c do
     boot(c)

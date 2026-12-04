@@ -46,10 +46,11 @@ defmodule Polianka.Events.Sink.Local do
   end
 
   @doc """
-  The `"node"` stamped on the session's events: the machine's name. On a topic node that is its `:topic_node` edge
-  (the host), not `node()`, which is `nonode@nohost` there; the daemons' POLIANKA_EDGE marker stays `Daemon.edge_id/0`.
+  The `"node"` stamped on the session's events, also the identity the writer checks the session owner row against:
+  `Daemon.edge_id/0` (`nonode@nohost` on a topic node). Do not rename it: rows claimed under the old name refuse the
+  session's events (`not_owner`), which dropped them on 2026-12-04.
   """
-  def event_node, do: (Polianka.Config.get(:topic_node) || [])[:edge] || Daemon.edge_id()
+  def event_node, do: Daemon.edge_id()
 
   @doc "True when the store answers now (the backlog retry probes with it)."
   def ready?(topic), do: Writer.ready?(topic)
