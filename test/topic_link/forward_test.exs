@@ -30,6 +30,17 @@ defmodule Polianka.TopicLink.ForwardTest do
     refute Forward.node_owned?("t3")
   end
 
+  # live 2026-12-04: `Hub.forward/3` bound the topic to the hub argument, so every hub write into a node-owned
+  # topic raised FunctionClauseError in GenServer.whereis/1 instead of reaching the node
+  test "a node-owned topic goes to the hub process by its name (no hub running: node down, not a raise)" do
+    Polianka.Config.put_test(:topic_link_enabled, true)
+    on_exit(fn -> Polianka.Config.delete_test(:topic_link_enabled) end)
+    :ets.insert(Forward.table(), {"t4", true, System.monotonic_time(:millisecond)})
+
+    assert {:forwarded, {:error, {:topic_node_down, _}}} =
+             Forward.guard(Polianka.EventStore, "t4", [%{"id" => "x", "type" => "note"}], 200)
+  end
+
   test "invalidate without the table is fine" do
     :ets.delete(Forward.table())
     assert Forward.invalidate() == :ok

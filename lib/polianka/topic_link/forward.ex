@@ -94,7 +94,7 @@ defmodule Polianka.TopicLink.Forward do
   defp forward(topic, events, timeout) do
     events = EventStore.stamp_ids(events)
 
-    case Hub.forward(topic, events, timeout) do
+    case Hub.forward(Hub, topic, events, timeout) do
       {:ok, seqs} -> {:forwarded, await_replica(topic, seqs, timeout)}
       {:error, _} = e -> {:forwarded, e}
       :no_cap -> legacy(topic)
