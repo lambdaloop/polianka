@@ -104,6 +104,12 @@ defmodule PoliankaWeb.TopicSocket.Conn do
     {:ok, st}
   end
 
+  # in-flight text and tool events of a session the node runs: straight to the pages, the hub process is not involved
+  defp live("live", %{"sid" => sid, "ev" => %{} = ev}, st) when is_binary(sid) do
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> sid, {:stream, sid, ev})
+    {:ok, st}
+  end
+
   defp live("topic_register", %{"id" => id}, st) do
     Hub.topic_register(st.hub, st.topic, self(), id)
     {:ok, st}

@@ -72,6 +72,8 @@ defmodule Polianka.Session.Server.Fanout do
     if not relayed and Polianka.Locality.core_pubsub?(),
       do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
 
+    # on a topic node the page is on the hub: the link carries the live tool events there
+    Polianka.Events.LiveOut.relay(d.id, ev)
     d
   end
 

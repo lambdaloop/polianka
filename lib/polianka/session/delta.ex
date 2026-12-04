@@ -25,11 +25,9 @@ defmodule Polianka.Session.Delta do
         d
 
       t ->
-        Phoenix.PubSub.broadcast(
-          Polianka.PubSub,
-          "node:" <> d.id,
-          {:stream, d.id, %{"ev" => "text_delta", "text" => t}}
-        )
+        ev = %{"ev" => "text_delta", "text" => t}
+        Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
+        Polianka.Events.LiveOut.relay(d.id, ev)
 
         Map.put(d, :delta, "")
     end

@@ -84,6 +84,16 @@ the node retry "store locked") and start the node again on the new release (`pjc
 or by `Hub.heal_from/2`; check `/health` `topic_link` has no `refused`, `healed` shows the repair, and hub and node
 `last_seq` are equal with the same ids.
 
+## Live text and tool events
+
+A session on a node publishes its in-flight text deltas and tool events on the node's PubSub, which no page
+reads: the session page runs on the hub. `Events.LiveOut.relay/2` (called by `Session.Delta.flush/1` and
+`Session.Server.Fanout.fanout/2`) hands them to the node's `TopicNode.Link`, which sends a `live` frame when the
+hub's `welcome` said `"live" => true` (an older hub closes the link on unknown frames). `TopicSocket` broadcasts it
+on `"node:<sid>"` as `{:stream, sid, ev}`, the shape the page already reads. Never stored, never acked, dropped
+when the link is down, busy (500 queued) or the frame is over 64 KB: the stored `text_done` and tool rows are the
+truth. Takes a hub deploy and a node restart (rerun pjcode).
+
 ## Owner lookup and pjcode (architecture B5)
 
 **One routing input on the hub: `Polianka.TopicLink.Owner`.** `lookup(topic)` answers `%{kind: :live | :topic_node,

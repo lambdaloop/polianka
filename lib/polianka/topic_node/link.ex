@@ -35,6 +35,7 @@ defmodule Polianka.TopicNode.Link do
 
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
+  alias Polianka.Events.LiveOut
   alias Polianka.Topic
   alias Polianka.TopicLink.Proto
   alias Polianka.TopicNode.Link.Transport.Ws
@@ -48,6 +49,7 @@ defmodule Polianka.TopicNode.Link do
   @backoff {1_000, 30_000}
   @call_ms 5_000
   @unpark_ms 30_000
+  @live_max 65_536
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -77,9 +79,11 @@ defmodule Polianka.TopicNode.Link do
       status_at: nil,
       cmds: MapSet.new(),
       nack: nil,
-      epoch: System.os_time(:second)
+      epoch: System.os_time(:second),
+      live: false
     }
 
+    LiveOut.register()
     {:ok, st, {:continue, :boot}}
   end
 
@@ -116,6 +120,12 @@ defmodule Polianka.TopicNode.Link do
   def handle_info({:link_closed, conn, reason}, %{conn: conn} = st) do
     Logger.info("topic link #{st.topic}: connection closed: #{inspect(reason)}")
     {:noreply, disconnect(st)}
+  end
+
+  # a live event of a session (never stored): sent when the hub said it takes them, dropped otherwise
+  def handle_info({:live, sid, ev}, %{phase: :synced} = st) do
+    if Map.get(st, :live, false), do: send_live(st, sid, ev)
+    {:noreply, st}
   end
 
   def handle_info({:append_done, id, result}, st) do
@@ -246,14 +256,23 @@ defmodule Polianka.TopicNode.Link do
   defp frame(%{"t" => "cmds", "cmds" => cmds}, %{mode: :normal} = st), do: Enum.reduce(cmds, st, &command/2)
   defp frame(_ignored, st), do: st
 
-  defp welcomed(%{mode: :smoke} = st, _f), do: %{st | phase: :synced, backoff: elem(st.o[:backoff] || @backoff, 0)}
+  defp send_live(st, sid, ev) do
+    text = Proto.encode(Proto.live(sid, ev))
+    if byte_size(text) <= @live_max, do: st.transport.send_frame(st.conn, text)
+  rescue
+    e -> Logger.debug("topic link #{st.topic}: live event not sent: #{Exception.message(e)}")
+  end
 
-  defp welcomed(%{phase: :synced} = st, %{"resync" => true} = f) do
+  defp welcomed(st, f), do: do_welcomed(Map.put(st, :live, f["live"] == true and st.mode == :normal), f)
+
+  defp do_welcomed(%{mode: :smoke} = st, _f), do: %{st | phase: :synced, backoff: elem(st.o[:backoff] || @backoff, 0)}
+
+  defp do_welcomed(%{phase: :synced} = st, %{"resync" => true} = f) do
     Logger.warning("topic link #{st.topic}: the hub repaired its copy, resuming from seq #{inspect(f["acked_seq"])}")
     welcomed(%{st | phase: :hello}, f)
   end
 
-  defp welcomed(st, f) do
+  defp do_welcomed(st, f) do
     # the hub's own count wins: a hub restored from a backup asks for the gap again
     acked = if is_integer(f["acked_seq"]), do: f["acked_seq"], else: acked_seq(st)
     if acked != acked_seq(st), do: EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(acked))

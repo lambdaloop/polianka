@@ -209,6 +209,48 @@ defmodule Polianka.TopicNode.LinkTest do
     assert %{phase: :synced, acked: 3} = Link.state(link)
   end
 
+  describe "live events" do
+    test "a hub that does not say live in its welcome gets no live frames", c do
+      link = start_link!(c)
+      {conn, _} = hello!(link)
+      hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
+      assert %{phase: :synced} = Link.state(link)
+      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "early"})
+      refute_receive {:sent, ^conn, %{"t" => "live"}}, 100
+    end
+
+    test "with live in the welcome the events go out, other event kinds and big ones do not", c do
+      link = start_link!(c)
+      {conn, _} = hello!(link)
+      hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "live" => true}))
+      assert %{phase: :synced} = Link.state(link)
+      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "hel"})
+      Polianka.Events.LiveOut.relay("s1", %{"ev" => "tool_done", "call_id" => "c1"})
+      Polianka.Events.LiveOut.relay("s1", %{"ev" => "status", "x" => 1})
+
+      Polianka.Events.LiveOut.relay("s1", %{
+        "ev" => "tool_done",
+        "call_id" => "c2",
+        "out" => String.duplicate("x", 70_000)
+      })
+
+      assert_receive {:sent, ^conn, %{"t" => "live", "sid" => "s1", "ev" => %{"text" => "hel"}}}, 1_000
+      assert_receive {:sent, ^conn, %{"t" => "live", "ev" => %{"call_id" => "c1"}}}, 1_000
+      refute_receive {:sent, ^conn, %{"t" => "live"}}, 150
+    end
+
+    test "after a reconnect the hub has to say live again", c do
+      link = start_link!(c)
+      {conn, _} = hello!(link)
+      hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "live" => true}))
+      send(link, {:link_closed, conn, :gone})
+      {conn2, _} = hello!(link)
+      hub(link, conn2, Proto.welcome(@topic, %{"acked_seq" => 0}))
+      Polianka.Events.LiveOut.relay("s1", %{"ev" => "text_delta", "text" => "x"})
+      refute_receive {:sent, ^conn2, %{"t" => "live"}}, 150
+    end
+  end
+
   test "the hub appends through the node: the node numbers the events and answers with the seqs", c do
     seed(c.store, 2)
     link = start_link!(c)

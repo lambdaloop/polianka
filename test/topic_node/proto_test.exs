@@ -37,7 +37,8 @@ defmodule Polianka.TopicLink.ProtoTest do
       Proto.blob("ab", "AAAA"),
       Proto.topic_register("t", "h"),
       Proto.append("a1", [%{"id" => "x"}]),
-      Proto.appended("a1", %{"seqs" => [3]})
+      Proto.appended("a1", %{"seqs" => [3]}),
+      Proto.live("s1", %{"ev" => "text_delta", "text" => "hi"})
     ]
 
     assert Enum.sort(Enum.map(frames, & &1["t"])) == Enum.sort(Proto.types())

@@ -158,6 +158,21 @@ defmodule PoliankaWeb.TopicSocketTest do
     assert {:closed, 4001, "superseded"} = recv_j(a)
   end
 
+  test "the welcome says the hub takes live frames, and a live frame reaches the page's PubSub topic", %{port: port} do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "node:s9")
+    s = raw(port)
+    send_j(s, hello())
+    assert %{"t" => "welcome", "live" => true} = recv_j(s)
+
+    ev = %{"ev" => "text_delta", "text" => "hel"}
+    send_j(s, Proto.live("s9", ev))
+    assert_receive {:stream, "s9", ^ev}, 1_000
+
+    # a malformed live frame closes the link like any bad frame
+    send_j(s, %{"t" => "live", "sid" => 5, "ev" => %{}})
+    assert {:closed, 4000, "bad_frame"} = recv_j(s)
+  end
+
   test "events flow through the socket and are acked", %{port: port, store: store} do
     s = raw(port)
     send_j(s, hello())
