@@ -91,7 +91,7 @@ defmodule Polianka.Topic.ExportTest do
 
   defp rows(db, sql), do: Verify.rows(db, sql, [])
 
-  test "exports user topics only, rows verbatim, no checkpoints", %{copy: copy, out: out} do
+  test "exports user topics only, rows verbatim, no legacy checkpoint", %{copy: copy, out: out} do
     assert {:ok, %{topics: topics, failed: []}} = Export.run(copy, out, epoch: 7, at: "2026-12-03T00:00:00Z")
     assert Enum.map(topics, & &1["topic"]) == ["t_a", "t_b"]
     refute File.exists?(Path.join([out, "topics", "_cmd:e1"]))
@@ -112,6 +112,40 @@ defmodule Polianka.Topic.ExportTest do
 
     man = out |> Path.join("export.json") |> File.read!() |> JSON.decode!()
     assert man["epoch"] == 7 and man["schema_version"] == Store.schema_version()
+  end
+
+  test "transcripts of the topic's sessions and its projection checkpoints come along", %{copy: copy, out: out} do
+    {:ok, db} = Sqlite3.open(copy)
+    Sql.exec!(db, "UPDATE events SET node = 'sess_a' WHERE id = 'e2'")
+    Sql.exec!(db, "UPDATE events SET node = 'sess_b' WHERE id = 'e4'")
+
+    for {id, node} <- [{"sess_a:0", "sess_a"}, {"sess_a:1", "sess_a"}, {"sess_b:0", "sess_b"}, {"x:0", "other"}] do
+      Sql.exec!(
+        db,
+        "INSERT INTO entities (kind, id, topic, data, updated_ms) VALUES ('transcript_entry', '#{id}', '#{node}', '{}', 1)"
+      )
+    end
+
+    for key <- ["ckpt2:t_a", "ingest:t_a", "unmerged:t_a", "ckpt2:t_b"] do
+      Sql.exec!(db, "INSERT INTO checkpoints (topic, seq, term, updated_ms) VALUES ('#{key}', 2, x'01', 1)")
+    end
+
+    Sqlite3.close(db)
+    assert {:ok, %{failed: []}} = Export.run(copy, out, epoch: 1)
+    a = open(out, "t_a")
+
+    assert rows(a, "SELECT id, topic FROM entities WHERE kind = 'transcript_entry' ORDER BY id") == [
+             ["sess_a:0", "sess_a"],
+             ["sess_a:1", "sess_a"]
+           ]
+
+    assert rows(a, "SELECT topic, seq FROM checkpoints ORDER BY topic") == [
+             ["ckpt2:t_a", 2],
+             ["ingest:t_a", 2],
+             ["unmerged:t_a", 2]
+           ]
+
+    Sqlite3.close(a)
   end
 
   test "event rowids and payload bytes are kept as in the source", %{copy: copy, out: out} do

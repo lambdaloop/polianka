@@ -4,7 +4,10 @@ defmodule Polianka.Topic.Export do
 
   Rows are copied verbatim with `INSERT .. SELECT` from the attached copy: event rowids, seqs, ids and
   payload bytes stay as they are, entities of the topic come along, and no path is rewritten (run dirs and
-  worktrees do not move, failure-audit W8). Checkpoints are not exported: the node rebuilds its projection.
+  worktrees do not move, failure-audit W8). The transcript entries of the topic's sessions come along too
+  (their `topic` column is the session node, not the topic). The topic's projection and ingest checkpoints are
+  copied, so the node's first boot resumes from them instead of replaying the whole history; the legacy v1
+  checkpoint is left out.
   Blob files the events reference are hardlinked (`Export.Blobs`). The hub's command log is split by topic
   (`Export.Commands`). `export.json` is written last: a topic dir without it is a failed export.
 
@@ -143,6 +146,21 @@ defmodule Polianka.Topic.Export do
       "INSERT INTO main.entities (kind, id, topic, data, updated_ms) SELECT kind, id, topic, data, updated_ms FROM src.entities WHERE topic = ?1",
       [id]
     )
+
+    # a transcript entry is keyed by its session node: take those of every node that wrote to the topic
+    {:ok, _} =
+      Sql.all(
+        dst,
+        "INSERT OR IGNORE INTO main.entities (kind, id, topic, data, updated_ms) SELECT kind, id, topic, data, updated_ms FROM src.entities WHERE kind = 'transcript_entry' AND topic IN (SELECT DISTINCT node FROM src.events WHERE topic = ?1 AND node IS NOT NULL)",
+        [id]
+      )
+
+    {:ok, _} =
+      Sql.all(
+        dst,
+        "INSERT INTO main.checkpoints SELECT * FROM src.checkpoints WHERE topic IN ('ckpt2:' || ?1, 'ingest:' || ?1, 'unmerged:' || ?1)",
+        [id]
+      )
   end
 
   defp has_enc?(src), do: ["enc"] in Verify.rows(src, "SELECT name FROM pragma_table_info('events')", [])
