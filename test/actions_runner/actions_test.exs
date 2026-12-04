@@ -235,6 +235,17 @@ defmodule Polianka.ActionsRunnerTest do
     assert wait_note("s1", ~r/Lili rejected/) =~ "\"not now\""
   end
 
+  test "the topic's manager approves a card only under its delegation; the note names the manager", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "echo mgr"}})
+    s = start(dir)
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    assert {:error, :not_human} = Server.answer(s, a, %{"by" => "manager", "via" => "agent", "option" => "approve"})
+    :ok = Server.answer(s, a, %{"by" => "manager", "via" => "delegation", "option" => "approve"})
+    assert_receive {:note, "s1", "[polianka action] the manager approved " <> rest, false}
+    assert rest =~ "running now"
+    wait_note("s1", ~r/✓ done/)
+  end
+
   test "card answered after the declaration changed does not run", %{tmp_dir: dir} do
     hub(dir, %{"x" => %{"run" => "echo one"}})
     s = start(dir)

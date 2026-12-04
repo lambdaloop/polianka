@@ -1,6 +1,7 @@
 defmodule Polianka.Tools.ManagerCardsTest do
-  # A fix diff and an action card have no bound that lets the manager approve them, so the topic's
-  # manager gets the card with its refusal and its decline option only. Lili gets no card for them.
+  # A fix diff has no bound that lets the manager approve it, so the topic's manager gets the card with its
+  # refusal and its decline option only. An action card goes to the manager with approve and decline, no refusal.
+  # Lili gets no card for either.
   use ExUnit.Case, async: false
 
   alias Polianka.ApprovalMode
@@ -48,11 +49,16 @@ defmodule Polianka.Tools.ManagerCardsTest do
     assert ids(routed) == ["reject"]
   end
 
-  test "an action card goes to the manager, which may only reject it" do
+  test "an action card goes to the manager with approve and decline, and no refusal" do
     routed = ManagerCards.route(action_card(), %{topic: "t1"})
     assert routed["route"] == "manager"
-    assert routed["refusal"] =~ "standing grant"
-    assert ids(routed) == ["reject"]
+    refute Map.has_key?(routed, "refusal")
+    assert ids(routed) == ["approve", "reject"]
+  end
+
+  test "an action card's standing-grant options are not offered to the manager" do
+    ask = %{action_card() | "options" => [%{"id" => "approve"}, %{"id" => "grant_topic"}, %{"id" => "reject"}]}
+    assert ids(ManagerCards.route(ask, %{topic: "t1"})) == ["approve", "reject"]
   end
 
   test "a topic whose approval mode keeps these with Lili leaves the cards unrouted" do

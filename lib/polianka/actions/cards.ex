@@ -133,23 +133,24 @@ defmodule Polianka.Actions.Cards do
     opt = to_string(ans["option"] || "")
     sid = req["session"] || ask["session"]
     w = who(st, sid) || %{name: req["session_name"], mode: req["mode"], manager: false}
+    by = ans["by"]
 
     if opt == "reject" do
       note(
         st,
         sid,
-        "[polianka action] Lili rejected #{req["summary"]}#{if ans["text"], do: ": \"#{ans["text"]}\""}. It did not run. Don't re-request it or work around it; report what is blocked."
+        "[polianka action] #{approver(by)} rejected #{req["summary"]}#{if ans["text"], do: ": \"#{ans["text"]}\""}. It did not run. Don't re-request it or work around it; report what is blocked."
       )
 
-      manager_line(st, sid, "[polianka action] Lili rejected #{req["summary"]} for #{w.name}.")
+      manager_line(st, sid, "[polianka action] #{approver(by)} rejected #{req["summary"]} for #{w.name}.")
       st
     else
-      approve(st, ask, req, opt, sid, w)
+      approve(st, ask, req, opt, {sid, w, by})
     end
   end
 
   # the answer approved the run: check the declaration still matches what the card showed
-  defp approve(st, ask, req, opt, sid, w) do
+  defp approve(st, ask, req, opt, {sid, w, by}) do
     reqs = [%{"sid" => sid, "name" => w.name, "ask" => ask["id"]}]
     fail = fn why -> Runs.not_run(st, reqs, req["summary"], why, sid) end
     decl = read(st).actions[req["name"]]
@@ -158,36 +159,49 @@ defmodule Polianka.Actions.Cards do
       decl == nil -> fail.("the declaration is gone or invalid in .pi/hub.json")
       Decl.decl_hash(decl) != req["decl_hash"] -> fail.("its declaration changed after the card was shown")
       not Decl.mode_allowed?(decl, w.mode) -> fail.("it is not available to #{w.mode || "this session"} any more")
-      true -> approve_valid(st, {ask, req, opt, sid, w}, decl, reqs, fail)
+      true -> approve_valid(st, {ask, req, opt, sid, w, by}, decl, reqs, fail)
     end
   end
 
-  defp approve_valid(st, {ask, req, opt, sid, w}, decl, reqs, fail) do
+  defp approve_valid(st, {ask, req, opt, sid, w, by}, decl, reqs, fail) do
     case Decl.validate_args(decl, req["args"]) do
       {:error, es} -> fail.(Enum.join(es, "; "))
-      {:ok, values} -> approved(st, {ask, req, opt, sid, w}, decl, values, reqs)
+      {:ok, values} -> approved(st, {ask, req, opt, sid, w, by}, decl, values, reqs)
     end
   end
 
-  defp approved(st, {ask, req, opt, sid, w}, decl, values, reqs) do
+  defp approved(st, {ask, req, opt, sid, w, by}, decl, values, reqs) do
     {wh, all?} = Grants.grant_opt(opt) || {nil, false}
+    grant_id = grant_for(st, decl, values, {opt, wh, all?}, {ask, sid, w})
+    ctx = {ask, req, sid, w, approval_how(by, opt, wh)}
+    dispatch(st, ctx, decl, values, {opt, wh, all?, grant_id}, reqs)
+  end
 
-    grant_id =
-      cond do
-        opt == "approve_grant" -> Grants.create_grant(st, decl, values, w.mode, ask["id"], nil, nil)
-        wh -> Grants.create_grant(st, decl, values, w.mode, ask["id"], wh, sid, all?)
-        true -> nil
-      end
+  # the grant the answer asked for: a session grant (approve_grant) or one for the topic (wh option)
+  defp grant_for(st, decl, values, {opt, wh, all?}, {ask, sid, w}) do
+    cond do
+      opt == "approve_grant" -> Grants.create_grant(st, decl, values, w.mode, ask["id"], nil, nil)
+      wh -> Grants.create_grant(st, decl, values, w.mode, ask["id"], wh, sid, all?)
+      true -> nil
+    end
+  end
 
-    how = if opt == "approve_grant" or wh, do: "Lili (+grant)", else: "Lili"
+  defp approval_how("manager", _opt, _wh), do: "manager"
+
+  defp approval_how(_by, opt, wh) do
+    if opt == "approve_grant" or wh, do: "Lili (+grant)", else: "Lili"
+  end
+
+  # run now, join the live run of the same args, queue behind another run, or wait while the runner is held
+  defp dispatch(st, ctx, decl, values, grant, reqs) do
+    {_ask, _req, sid, _w, _how} = ctx
     live = live_run(st, decl.name)
-    ctx = {ask, req, sid, w, how}
 
     cond do
       live && live["args"] == values -> join_live_run(st, live, hd(reqs), sid)
       live -> enqueue_behind(st, ctx, decl, values, live)
       st.held -> enqueue_behind(st, ctx, decl, values, Runs.hold())
-      true -> start_approved(st, ctx, decl, values, {opt, wh, all?, grant_id})
+      true -> start_approved(st, ctx, decl, values, grant)
     end
   end
 
@@ -209,6 +223,10 @@ defmodule Polianka.Actions.Cards do
     st
   end
 
+  # who approved: the topic's manager under its delegation, or Lili
+  defp approver("manager"), do: "the manager"
+  defp approver(_), do: "Lili"
+
   defp start_approved(st, {ask, req, sid, _w, how}, decl, values, {opt, wh, all?, grant_id}) do
     {run, st} = Runs.start(st, sid, decl, values, how, ask["id"], nil)
     extra = Grants.grant_note(opt, wh, all?, grant_id, decl, values)
@@ -216,7 +234,7 @@ defmodule Polianka.Actions.Cards do
     note(
       st,
       sid,
-      "[polianka action] Lili approved #{req["summary"]}#{extra}; it is running now (#{run["id"]}). You'll get one more message when it ends.",
+      "[polianka action] #{approver(how)} approved #{req["summary"]}#{extra}; it is running now (#{run["id"]}). You'll get one more message when it ends.",
       false
     )
 

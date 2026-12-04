@@ -4,8 +4,9 @@ defmodule Polianka.Tools.Hub.Delegation do
   before it answers a card.
   """
 
-  alias Polianka.Projection.Db
+  alias Polianka.Projection.{Db, Inbox}
   alias Polianka.Tools.Hub.{AccessRequests, BrokerCards, DeleteTarget, Lookup, MoveCards, NamedHost, SpecDelegation}
+  alias Polianka.Tools.Hub.ActionCards
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
 
@@ -192,7 +193,7 @@ defmodule Polianka.Tools.Hub.Delegation do
          {:ok, how} <- answer_via(ctx, r, cmd) do
       ok(
         approve_events(ctx, r, how),
-        "#{String.capitalize(r.what)} #{r.summary} #{under(r.d)} (#{r.chk.bounds}). Lili sees one muted line and can undo it.",
+        "#{String.capitalize(r.what)} #{r.summary} #{under(r.d)} (#{r.chk.bounds}). Lili sees one muted line#{if r.undo, do: " and can undo it", else: ""}.",
         %{"ask" => r.id, "option" => r.option, "delegated_by" => r.d["id"], "undo" => r.undo}
       )
     else
@@ -284,9 +285,6 @@ defmodule Polianka.Tools.Hub.Delegation do
         SpecDelegation.undo(chk, ask)
     end
   end
-
-  @doc "A card the topic's access routes to the manager (an access request the approval mode lets it decide, or a job inside Lili's topic grant)."
-  def manager_routed?(ask), do: Polianka.Projection.Inbox.manager_routed?(ask)
 
   defp approve_target(a, ctx) do
     cond do
@@ -405,10 +403,10 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   defp wake_option_manager(ask, ctx) do
-    if manager_routed?(ask) do
+    if Inbox.manager_routed?(ask) do
       opt = wake_opt(ask)
 
-      case check_topic(ask, opt, ctx) do
+      case check_card(ask, opt, ctx) do
         {:ok, _} ->
           {%{"id" => "topic grant"}, opt}
 
@@ -429,7 +427,7 @@ defmodule Polianka.Tools.Hub.Delegation do
       to_string(ask["irreversible_class"]) in ~w(jobs publish upload data_delete) -> "once"
       failed_start?(ask) -> "retry"
       (ask["access"] || %{})["op"] == "start" -> "start"
-      (ask["access"] || %{})["op"] == "project_roots" -> "approve"
+      to_string(ask["irreversible_class"]) == "action" or (ask["access"] || %{})["op"] == "project_roots" -> "approve"
       true -> "allow"
     end
   end
@@ -595,13 +593,13 @@ defmodule Polianka.Tools.Hub.Delegation do
   # a live delegation first; else (option C) a routine card inside the topic's approved project roots
   # project roots and topic-wide access are the manager's when routed to it (inside its bounds); an unrouted card stays Lili's
   defp approve_check(%{"access" => %{"op" => "project_roots"}} = ask, opt, ctx) do
-    if manager_routed?(ask),
+    if Inbox.manager_routed?(ask),
       do: approve_check_topic(ask, opt, ctx),
       else: {:error, "hub_approve: project roots are Lili's to approve (she answers that card herself)"}
   end
 
   defp approve_check(%{"access" => %{"op" => "topic_grant"}} = ask, opt, ctx) do
-    if manager_routed?(ask),
+    if Inbox.manager_routed?(ask),
       do: approve_check_topic(ask, opt, ctx),
       else: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
   end
@@ -614,12 +612,15 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   defp approve_check_topic(ask, opt, ctx) do
-    case check_topic(ask, opt, ctx) do
+    case check_card(ask, opt, ctx) do
       {:ok, chk} -> {:ok, chk, %{"id" => "topic grant"}}
       {:error, nil} -> approve_check_routine(ask, opt, ctx)
       {:error, why} -> {:error, why}
     end
   end
+
+  defp check_card(%{"irreversible_class" => "action"} = ask, opt, ctx), do: ActionCards.check(ask, opt, ctx)
+  defp check_card(ask, opt, ctx), do: check_topic(ask, opt, ctx)
 
   defp approve_check_routine(ask, opt, ctx) do
     case check_delegated(ask, opt, active_delegation(ctx), ctx) do
@@ -635,8 +636,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     end
   end
 
-  # a session's access request or job the topic's approval mode leaves to the manager is the manager's to answer
-  # (Lili sees one muted line). {:error, nil}: not such a card.
+  # a request, job or action card the approval mode leaves to the manager; {:error, nil}: not such a card.
   defp check_topic(%{"access" => %{"op" => "topic_move"}} = ask, opt, ctx) do
     with :ok <- MoveCards.check(ask, opt, ctx), do: chk("topic_move", "Lili's topic access", "access", ask["session"])
   end
@@ -645,7 +645,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     cls = to_string(ask["irreversible_class"] || "")
 
     cond do
-      not manager_routed?(ask) ->
+      not Inbox.manager_routed?(ask) ->
         {:error, nil}
 
       ask["status"] != "open" ->
@@ -669,7 +669,7 @@ defmodule Polianka.Tools.Hub.Delegation do
       (ask["access"] || %{})["op"] in ~w(request topic_grant project_roots start settings) ->
         check_topic_access(ask, opt, ctx)
 
-      # a card past the manager's bounds (a fix diff, an action, an undone spec): only its decline option works
+      # a card past the manager's bounds (a fix diff, an undone spec): only its decline option works
       refusal_of(ask) != nil ->
         {:error, "#{refusal_of(ask)}: the manager may only decline this card"}
 
@@ -726,7 +726,7 @@ defmodule Polianka.Tools.Hub.Delegation do
 
   # routine = an access request/start card whose access stays inside the approved roots (writes,
   # commit; no data areas, network or jobs). Irreversible classes (upload, publish, data_delete),
-  # spec approval and action cards (an action without a grant) stay Lili's. {:error, nil}: roots
+  # spec approval stays Lili's, and so do action cards the approval mode keeps from the manager. {:error, nil}: roots
   # do not apply here (the delegation's refusal is shown).
   defp check_rooted(ask, opt, ctx) do
     {roots, base} = AccessRequests.topic_roots(ctx)

@@ -517,4 +517,30 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     inject(h, "sandbox.changed", %{"node" => kid, "state" => "on"}, kid)
     assert call(h, 6, "hub_approve", %{"ask" => "ask_c", "option" => "approve"}, @root)["ok"]
   end
+
+  test "the manager may approve a declared action card of its own topic, never a standing grant", %{h: h} do
+    kid = child(h)
+
+    inject(
+      h,
+      "ask.created",
+      %{
+        "id" => "ask_act",
+        "node" => kid,
+        "session" => kid,
+        "irreversible_class" => "action",
+        "route" => "manager",
+        "gate" => %{"fingerprint" => "fa", "classes" => ["action"], "targets" => ["deploy"]},
+        "options" => [%{"id" => "approve"}, %{"id" => "reject"}],
+        "takeaway" => "run deploy"
+      },
+      kid
+    )
+
+    refute call(h, 8, "hub_approve", %{"ask" => "ask_act", "option" => "grant_topic"}, @root)["ok"]
+    r = call(h, 9, "hub_approve", %{"ask" => "ask_act", "option" => "approve"}, @root)
+    assert r["ok"], inspect(r)
+    refute text(r) =~ "may only decline", inspect(r)
+    refute text(r) =~ "standing grant covers", inspect(r)
+  end
 end
