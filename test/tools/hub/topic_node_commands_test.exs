@@ -66,4 +66,10 @@ defmodule Polianka.Tools.Hub.TopicNodeCommandsTest do
     assert r["text"] =~ "no room"
     assert_receive {:applied, %{"op" => "spawn"}}
   end
+
+  test "broker events on a topic node land in the topic's own store" do
+    # no link client and no EdgeLink.Local: Sink.edge_publish dropped them, so approvals never showed up
+    Polianka.Broker.Glue.publish(@root, @topic, "grant.changed", %{"op" => "revoked", "grant" => "g1"})
+    Polianka.TestWait.until(fn -> "grant.changed" in ToolHost.types(@topic) end)
+  end
 end
