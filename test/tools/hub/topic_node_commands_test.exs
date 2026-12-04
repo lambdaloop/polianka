@@ -43,6 +43,7 @@ defmodule Polianka.Tools.Hub.TopicNodeCommandsTest do
     assert r["ok"], inspect(r)
     refute r["text"] =~ "offline"
     refute r["text"] =~ " on "
+    assert r["text"] =~ ~r/^Spawned kid \(s_[a-z0-9]+\)\.$/
     kid = "s_" <> String.downcase(ToolHost.req(1))
     assert_receive {:applied, %{"op" => "spawn", "session" => ^kid, "topic" => @topic}}
 

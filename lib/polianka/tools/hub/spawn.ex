@@ -700,7 +700,7 @@ defmodule Polianka.Tools.Hub.Spawn do
 
         ok(
           evs,
-          "Spawned #{name} (#{sid})#{is_binary(host) && " on #{host}"}.",
+          "Spawned #{name} (#{sid})#{if is_binary(host), do: " on #{host}"}.",
           %{"session" => sid, "name" => name, "launch" => true}
           |> then(&if(is_binary(host), do: Map.put(&1, "host", host), else: &1))
         )
