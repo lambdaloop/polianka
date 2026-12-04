@@ -69,6 +69,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "topic node hub link; state keeps its start options (apply_fun/status_fun/append_fun closures, a transport module); only in a topic node tree whose release is pinned for its life, so a hot load never reaches it",
     Polianka.TopicLink.Hub =>
       "hub end of the topic link; state is the store name and maps of connections (pid, monitor ref, home, epoch, last status), no funs; only started when topic_link_enabled is on, which a restart applies",
+    Polianka.TopicLink.Transcribe =>
+      "hub transcript projection of replicated node events; state is an empty map, no funs; started lazily under the core supervisor, so a hot load starts it on first use",
     Polianka.Host.Registry =>
       "owns the named host token ETS tables; state is a map of conn pid => {run, monitor ref}, no funs",
     Polianka.EventStore => "owns core.db; state holds no funs",
