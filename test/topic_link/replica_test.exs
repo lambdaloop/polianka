@@ -38,6 +38,13 @@ defmodule Polianka.TopicLink.ReplicaTest do
     assert Enum.map(evs, & &1["seq"]) == [1, 2, 3]
   end
 
+  test "stored events are announced, so the hub's topic server and pages follow the node", %{store: s} do
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, EventStore.events_channel())
+    assert {:ok, 2, 2} = Replica.apply(s, "r_ann", Enum.map(1..2, &ev(&1, "r_ann")))
+    assert_receive {:appended, "r_ann", [%{"seq" => 1, "id" => "er_ann1"}, %{"seq" => 2, "payload" => %{"i" => 2}}]}
+  end
+
   test "a frame sent twice applies once and reports the same position", %{store: s} do
     assert {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
     assert {:ok, 2, 0} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))

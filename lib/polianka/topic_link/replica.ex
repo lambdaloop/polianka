@@ -10,7 +10,8 @@ defmodule Polianka.TopicLink.Replica do
 
   Rules, as in `Polianka.EdgeLink.Core`: events at or below the position are duplicates and are re-acked, a frame
   that starts above `position + 1` is a gap (nothing is applied, the reply is the position so the node resends from
-  there), and the Topic.Server of the topic catches up on its own when events appear in the store.
+  there). Stored events are announced on `EventStore.events_channel/0` like any append, so the topic's Topic.Server,
+  pages and search follow the node live.
 
   A duplicate is a duplicate only when it is the same event: an event at or below the position whose id differs
   from the hub's row at that seq means the two logs diverged (something other than the node numbered an event of
@@ -159,10 +160,18 @@ defmodule Polianka.TopicLink.Replica do
     evs = Enum.map(run, &(&1 |> Map.drop(["rowid", "enc"]) |> Map.put("topic", topic)))
 
     case EventStore.append_raw(store, evs, [], @timeout) do
-      {:ok, _} -> {:ok, List.last(run)["seq"], length(run)}
-      {:error, {:seq_conflict, _, _, _}} = e -> diverged_or(e, store, topic, run)
-      {:error, _} = e -> e
-      other -> {:error, other}
+      {:ok, _} ->
+        EventStore.announce_stored(topic, evs)
+        {:ok, List.last(run)["seq"], length(run)}
+
+      {:error, {:seq_conflict, _, _, _}} = e ->
+        diverged_or(e, store, topic, run)
+
+      {:error, _} = e ->
+        e
+
+      other ->
+        {:error, other}
     end
   end
 end

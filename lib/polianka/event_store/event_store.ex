@@ -53,6 +53,7 @@ defmodule Polianka.EventStore do
   """
   use GenServer
   @behaviour Polianka.EventStore.Behaviour
+  require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Open, Commit, Ticks, Bounded}
 
@@ -162,6 +163,17 @@ defmodule Polianka.EventStore do
   """
   def events_channel, do: @events_channel
 
+  @doc """
+  Announce events another path stored with their own seq (the topic link's replica of a node-owned topic) on
+  `events_channel/0`, as `append/4` does for its own: without it the hub's Topic.Server, pages and search see a
+  node's events only when the hub writes something itself. `events` carry `"seq"` and `"id"`. Announced whichever
+  store holds them: the replica is the only writer of such a topic.
+  """
+  def announce_stored(topic, events) do
+    full = for e <- events, is_integer(e["seq"]), do: e
+    announce(__MODULE__, topic, full, full, Enum.map(full, & &1["seq"]))
+  end
+
   defp announce(store, topic, events, evs, seqs) do
     if store == __MODULE__ and Process.whereis(Polianka.PubSub) do
       full =
@@ -185,7 +197,9 @@ defmodule Polianka.EventStore do
 
     :ok
   rescue
-    _ -> :ok
+    e ->
+      Logger.error("store announce of #{topic} failed: " <> Exception.format(:error, e, __STACKTRACE__))
+      :ok
   end
 
   @doc """
