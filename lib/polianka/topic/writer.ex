@@ -118,7 +118,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   def handle_call(:probe, _from, st) do
-    reply = with {:ok, _} <- EventStore.meta_get(Topic.store_name(), "sink_probe", 800), do: :ok
+    reply = with {:ok, _} <- EventStore.meta_get(Store.name(st.topic), "sink_probe", 800), do: :ok
     {:reply, if(reply == :ok, do: :ok, else: :down), st}
   end
 
@@ -300,7 +300,7 @@ defmodule Polianka.Topic.Writer do
   end
 
   defp lookup_or_claim(st, sid, edge) do
-    case EventStore.entity_get(Topic.store_name(), "session_owner", sid) do
+    case EventStore.entity_get(Store.name(st.topic), "session_owner", sid) do
       %{"edge" => ^edge} ->
         {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
 
@@ -319,7 +319,7 @@ defmodule Polianka.Topic.Writer do
   defp claim(st, sid, edge) do
     row = %{"edge" => edge, "at" => System.os_time(:millisecond)}
 
-    case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, row) do
+    case EventStore.entity_put(Store.name(st.topic), "session_owner", sid, "edge:" <> edge, row) do
       ok when ok == :ok or elem(ok, 0) == :ok ->
         {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
 

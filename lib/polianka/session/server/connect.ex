@@ -119,7 +119,7 @@ defmodule Polianka.Session.Server.Connect do
     wanted = MapSet.new(cmds)
 
     case Polianka.EventStore.Reader.of_type(
-           Polianka.Topic.store_name(),
+           Polianka.Topic.Store.name(topic),
            topic,
            "input.delivered",
            @delivered_limit,

@@ -70,6 +70,33 @@ defmodule Polianka.Topic.WriterTest do
     assert {:error, :not_owner} = Writer.write(t, "xfer1", "edge-a", [ev(2)], 2_000)
   end
 
+  test "a topic on its own topic.db claims session owners there, with no core store running" do
+    t = "wr_file_#{System.unique_integer([:positive])}"
+    dir = Path.join(System.tmp_dir!(), "pe_writer_file_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    file = :"writer_test_file_#{System.unique_integer([:positive])}"
+    start_supervised!(
+      Supervisor.child_spec(
+        {EventStore, path: Path.join(dir, "topic.db"), name: file, segment_ms: :off, disk_ms: :off, backup_hour: :off},
+        id: file
+      )
+    )
+
+    :ok = Polianka.Topic.Store.put_file(t, file)
+    prev = Application.get_env(:polianka, Polianka.Topic)
+    # a topic node runs no core store: the old lookup in Topic.store_name() exited with :noproc
+    Application.put_env(:polianka, Polianka.Topic, Keyword.put(prev, :store_name, :no_core_store))
+
+    on_exit(fn ->
+      Application.put_env(:polianka, Polianka.Topic, prev)
+      Polianka.Topic.Store.put_core(t)
+    end)
+
+    assert {:ok, _} = Writer.write(t, "fs1", "edge-a", [ev(1)], 2_000)
+    assert %{"edge" => "edge-a"} = EventStore.entity_get(file, "session_owner", "fs1")
+    assert {:error, :not_owner} = Writer.write(t, "fs1", "edge-b", [ev(2)], 2_000)
+  end
+
   test "one writer blocked for 2 s does not slow the 29 others (I11: p99 under 300 ms)" do
     n = System.unique_integer([:positive])
     tids = for i <- 1..30, do: "wr_l#{n}_#{i}"
