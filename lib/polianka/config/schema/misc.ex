@@ -21,6 +21,7 @@ defmodule Polianka.Config.Schema.Misc do
     {:test_edge_id, :any, nil, :misc, [:test], "test seam: edge id the jcode daemon reports"},
     {:edge_link, :any, nil, :misc, [:deploy], "edge link settings (token, url) from config/runtime.exs"},
     {:edge_runtime, :any, nil, :misc, [:deploy], "edge runtime settings from config/runtime.exs"},
+    {:topic_node, :any, nil, :misc, [:deploy], "topic node settings (id, edge, hub url) from config/runtime.exs"},
     {:ext_hosts, :map, %{}, :misc, [:global, :user], "token to alias map of the external hosts allowed to connect"},
     {:ffmpeg, :string, "ffmpeg", :misc, [:global, :user],
      "ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH)"},

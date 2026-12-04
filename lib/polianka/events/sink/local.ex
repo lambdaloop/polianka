@@ -49,7 +49,7 @@ defmodule Polianka.Events.Sink.Local do
   The `"node"` stamped on the session's events: the machine's name. On a topic node that is its `:topic_node` edge
   (the host), not `node()`, which is `nonode@nohost` there; the daemons' POLIANKA_EDGE marker stays `Daemon.edge_id/0`.
   """
-  def event_node, do: (Application.get_env(:polianka, :topic_node) || [])[:edge] || Daemon.edge_id()
+  def event_node, do: (Polianka.Config.get(:topic_node) || [])[:edge] || Daemon.edge_id()
 
   @doc "True when the store answers now (the backlog retry probes with it)."
   def ready?(topic), do: Writer.ready?(topic)

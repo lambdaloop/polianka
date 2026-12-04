@@ -265,6 +265,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_topic_folder_delay_ms` | any | `nil` | test | test seam: ms a tool context's topic folder lookup sleeps (a slow disk) |
 | `test_unread_baseline` | any | `nil` | test | test seam: fixed unread baseline timestamp |
 | `topic_link_enabled` | bool | `false` | global | serve /ws/topic: topic nodes link here and the hub keeps their replica (off until the migration window) |
+| `topic_node` | any | `nil` | deploy | topic node settings (id, edge, hub url) from config/runtime.exs |
 | `user_jcode_home` | any | `nil` | global, user | the user's own jcode home, read for models and auth (default ~/.jcode) |
 | `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | base URL used in view-only links |
 | `watch_guards` | any | `nil` | global, user | guard settings of the watch commands by guard name |
