@@ -147,9 +147,11 @@ defmodule PoliankaWeb.SessionLive do
           <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
             <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>
+          <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite">
+            <.pend_entry :for={p <- Pending.visible(@pending, @row_cmds)} p={p} />
+          </div>
           <Panels.tail s={@s} nid={@nid} dead={assigns[:dead]} empty={@empty and not @more} />
           <Panels.partial nid={@nid} live={assigns[:live]} stalled={assigns[:live_stalled] || false} rows={assigns[:streams][:live] || []} />
-          <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite"></div>
           <Panels.cmdq nid={@nid} cmds={Model.open_cmds(@cmds)} />
           <Panels.asks :if={!@root and @asks != []} nid={@nid} asks={@asks} />
           <.live_component module={PoliankaWeb.Controls.SessionCards} id="sx" nid={@nid} tid={@tid} root={@root} rev={length(@asks)} />

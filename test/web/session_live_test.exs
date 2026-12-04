@@ -263,10 +263,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute_receive {:act, :send, _, _, _}, 50
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "user", text: "do it"}])
     push_events(lv, [%{node: "n1", kind: "entry"}])
-    # seamless: the delivered row takes over the pending bubble's DOM node (no second bubble, no blink)
-    refute has_element?(lv, "#e-pend-k-1.pend")
-    assert has_element?(lv, "#e-pend-k-1.entry.user", "do it")
-    refute has_element?(lv, "#e-5")
+    # the stored row replaces the bubble: one message, shown once, under the row's own id
+    refute has_element?(lv, "#e-pend-k-1")
+    assert has_element?(lv, "#e-5.entry.user", "do it")
     refute render(lv) =~ "sending…"
   end
 
@@ -283,7 +282,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "#e-pend-k-q.pend-queued", "queued")
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", kind: "user", text: "wait for me"}])
     push_events(lv, [%{node: "n1", kind: "entry"}])
-    assert has_element?(lv, "#e-pend-k-q.entry.user", "read")
+    assert has_element?(lv, "#e-6.entry.user", "read")
+    refute has_element?(lv, "#e-pend-k-q")
     # reload: the browser hands back its unseen sends; their hub commands say where each one is
     :persistent_term.put({StubRead, :cmds}, [
       %{"id" => "c7", "idem_key" => "r-q", "delivered" => %{"how" => "queued"}},
@@ -469,7 +469,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
     :persistent_term.put({StubRead, :extra}, running ++ [result, %{entry_id: "11", kind: "user", text: "steer me"}])
     push_events(lv, [%{node: "n1", kind: "entry"}])
-    assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
+    assert has_element?(lv, "#e-11.entry.user", "read")
+    refute has_element?(lv, "#e-pend-k-long")
     refute render(lv) =~ "not confirmed"
   end
 
@@ -514,8 +515,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     ])
 
     push_events(lv, [%{node: "n1", kind: "entry"}])
-    assert has_element?(lv, "#e-8") and has_element?(lv, "#e-pend-k-hh.entry.user")
-    refute has_element?(lv, "#e-9")
+    assert has_element?(lv, "#e-8") and has_element?(lv, "#e-9.entry.user")
     refute has_element?(lv, ".pend")
   end
 
@@ -603,7 +603,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     user = %{entry_id: "11", kind: "user", text: "steer me", ts: now}
     :persistent_term.put({StubRead, :extra}, [user])
     push_events(lv, [%{node: "n1", kind: "entry"}])
-    assert has_element?(lv, "#e-pend-k-s.entry.user")
+    assert has_element?(lv, "#e-11.entry.user")
+    refute has_element?(lv, "#e-pend-k-s")
     # the agent's reply and an edit note row land after the steer
     reply = %{entry_id: "12", kind: "assistant_text", text: "ok", ts: now}
     note = %{entry_id: "13", kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e1"}}}
@@ -611,7 +612,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     push_events(lv, [%{node: "n1", kind: "entry"}])
     html = render(lv)
     assert length(Regex.scan(~r/steer me/, html)) == 1
-    refute has_element?(lv, "#e-11")
+    refute has_element?(lv, "#e-pend-k-s")
   end
 
   test "a steer row that lands after the reply and note shows once, at its own place", %{conn: conn} do
@@ -1219,7 +1220,8 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
       :persistent_term.put({StubRead, :extra}, [%{entry_id: "11", kind: "user", text: "steer me"}])
       push_events(lv, [%{node: "n1", kind: "entry"}])
-      assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
+      assert has_element?(lv, "#e-11.entry.user", "read")
+      refute has_element?(lv, "#e-pend-k-long")
       refute render(lv) =~ "not confirmed"
     end
 
@@ -1420,8 +1422,8 @@ defmodule PoliankaWeb.SessionLiveTest do
       ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
       push_events(lv, [%{node: "n1", kind: "entry"}])
 
-      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-pend-k-1"] ++ for(ord <- 415..420, do: "e-a#{ord}")
-      refute has_element?(lv, "#e-u414")
+      assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
+      refute has_element?(lv, "#e-pend-k-1")
     end
 
     test "a fresh mount shows the stored message once, in stored order", %{conn: conn} do
@@ -1495,6 +1497,49 @@ defmodule PoliankaWeb.SessionLiveTest do
 
       assert Enum.take(ooo_order(lv), -8) == ["e-a413", "e-u414"] ++ for(ord <- 415..420, do: "e-a#{ord}")
       refute has_element?(lv, "#e-pend-k-1")
+    end
+
+    test "a sent message stays once and in place after switching away and back, loading older rows and a refresh",
+         %{conn: conn} do
+      {:ok, lv, _} = live(conn, "/n/n1")
+      lv |> form("#composer-n1", %{"text" => @ooo_msg}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+      assert_receive {:act, :send, "n1", @ooo_msg, _}
+      ooo_store([ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++ ooo_agent(415, 420))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+      assert has_element?(lv, "#e-u414")
+
+      # more agent rows push 414 out of the first paint; switch away and back in the same LiveView
+      ooo_store(ooo_agent(421, 470))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+      render_patch(lv, "/n/n2")
+      render_patch(lv, "/n/n1")
+      refute has_element?(lv, "#e-u414")
+
+      render_hook(lv, "load_older", %{})
+      ooo_store(ooo_agent(471, 475))
+      push_events(lv, [%{node: "n1", kind: "entry"}])
+
+      order = ooo_order(lv)
+      assert Enum.count(order, &(&1 == "e-u414")) == 1
+      refute Enum.any?(order, &String.starts_with?(&1, "e-pend"))
+      assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
+      i = Enum.find_index(order, &(&1 == "e-u414"))
+      assert Enum.at(order, i - 1) == "e-a413" and Enum.at(order, i + 1) == "e-a415"
+      assert List.last(order) == "e-a475"
+    end
+
+    test "a stored replay of the same command is shown once", %{conn: conn} do
+      ooo_store(
+        [ooo_row(414, "user", @ooo_msg, %{body: %{cmd_id: "c1"}})] ++
+          ooo_agent(415, 417) ++
+          [ooo_row(418, "user", @ooo_msg, %{entry_id: "u418", body: %{cmd_id: "c1"}})] ++ ooo_agent(419, 420)
+      )
+
+      {:ok, lv, _} = live(conn, "/n/n1")
+      order = ooo_order(lv)
+      assert "e-u414" in order
+      refute "e-u418" in order
+      assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
     end
   end
 end

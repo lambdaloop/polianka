@@ -1,6 +1,6 @@
 defmodule PoliankaWeb.SessionLive.Pending do
   @moduledoc """
-  Pending composer bubbles: sending, resend, restore after reload, adoption by the confirming user row.
+  Pending composer bubbles: sending, resend, restore after reload, dropped once their stored row is on the page.
   """
   use Phoenix.Component
   import Phoenix.LiveView
@@ -9,9 +9,6 @@ defmodule PoliankaWeb.SessionLive.Pending do
   alias PoliankaWeb.SessionLive.MsgStatus
   alias PoliankaWeb.SessionLive.Transcript
   import PoliankaWeb.Components.Data, only: [g: 2]
-  import PoliankaWeb.SessionLive.Components, only: [entry_dom_id: 1]
-
-  @max_dom 1000
 
   # the session's queued/sent commands (the composer's queue); a bubble's state is its projected
   # message_status row (MsgStatus), one per message whatever the command's status
@@ -91,7 +88,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
     end
   end
 
-  def clear_pending(socket, entries) do
+  # moved?: rows new to the page landed below. A delivered or read message is stored before them, so its bubble
+  # (the container sits below the transcript) would show it after rows written later: it goes, its row is in
+  # the transcript where it is stored (or above the loaded window).
+  def clear_pending(socket, entries, moved? \\ false) do
     # a stored row is the bubble's message when it carries the bubble's command id (Model.row_is_bubble?)
     users = for e <- entries, to_string(g(e, :kind)) == "user", do: e
     socket = remember_shown(socket, users)
@@ -99,18 +99,20 @@ defmodule PoliankaWeb.SessionLive.Pending do
     pend = socket.assigns[:pending] || []
 
     {gone, pending} =
-      Enum.split_with(pend, fn p -> Enum.any?(users, &Model.row_is_bubble?(p, &1)) end)
+      Enum.split_with(pend, fn p ->
+        Enum.any?(users, &Model.row_is_bubble?(p, &1)) or
+          (moved? and (Map.get(p, :state) in [:delivered, :read] or MsgStatus.state(socket, p) in [:delivered, :read]))
+      end)
 
     drop(socket, pending, gone)
   end
 
-  # after a rebuild of the page in stored order (transcript.ex) the bubbles still in flight go back to the bottom.
+  # after a rebuild of the page in stored order (transcript.ex) the bubbles still in flight stay in their container.
   # A delivered or read bubble still pending here has no matching row in the rebuilt page (its row lies outside the
   # newest window or does not match by command id), so it is dropped, not re-placed below the newer rows.
   def reinsert(socket) do
     {done, live} = Enum.split_with(socket.assigns[:pending] || [], &(Map.get(&1, :state) in [:delivered, :read]))
-    socket = drop(socket, live, done)
-    Enum.reduce(live, socket, &put_pending(&2, &1))
+    drop(socket, live, done)
   end
 
   # a bubble the hub reports delivered or read is the message whose row the page already shows, by command id or
@@ -141,73 +143,22 @@ defmodule PoliankaWeb.SessionLive.Pending do
   end
 
   defp drop(socket, pending, gone) do
-    adopted = Map.values(socket.assigns[:pend_alias] || %{})
-
-    socket =
-      gone
-      |> Enum.reject(&(Model.pend_dom(&1.idem) in adopted))
-      |> Enum.reduce(assign(socket, pending: pending), &stream_delete_by_dom_id(&2, :entries, Model.pend_dom(&1.idem)))
+    socket = assign(socket, pending: pending)
 
     if gone != [],
       do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(gone, & &1.idem)}),
       else: socket
   end
 
-  # Seamless pending -> delivered: the pending bubble is a stream row ("e-pend-<idem>"); the user row
-  # that confirms it takes over that DOM id, so LiveView patches the same node in place (only the
-  # status mark changes: "sending…" -> the time) instead of removing one bubble and adding another.
-  # The alias (real row dom id -> pending dom id) keeps later re-inserts of that row on the same node.
-  # Only a row new to the page is adopted, and only by a send made from this page (it has :at): a row
-  # already shown (a refresh re-reads the last page) or a bubble restored from the browser after a reload
-  # would move an old message onto the bottom bubble, so it showed twice, out of order. Those bubbles are
-  # just cleared (clear_pending) and the row stays where it is.
-  def adopt_pending(entries, socket, before) do
-    pend = socket.assigns[:pending] || []
-    alias0 = socket.assigns[:pend_alias] || %{}
-
-    # a bubble keeps its place only while it is still the newest row: rows shown after it (the agent kept
-    # working before it took the steer in) or landing in this batch ahead of the user row put the stored
-    # position below them, so the bubble is dropped and the row shows where it is stored
-    vis0 = socket.assigns[:vis_n] || 0
-    vis1 = vis0 + Enum.count(entries, &Model.new_row?(&1, before))
-    socket = assign(socket, vis_n: vis1)
-
-    {out, {alias1, _used, extra, _tail}} =
-      Enum.map_reduce(entries, {alias0, MapSet.new(), [], false}, fn e, {al, used, extra, tail} ->
-        nat = entry_dom_id(e)
-        kind = to_string(g(e, :kind))
-        tail2 = tail or Model.new_row?(e, before)
-
-        cond do
-          kind != "user" -> {e, {al, used, extra, tail2}}
-          d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra, tail}}
-          MapSet.member?(before, Model.entry_key(e)) -> {e, {al, used, extra, tail}}
-          true -> adopt_row(e, nat, {pend, vis0}, {al, used, extra, tail})
-        end
-      end)
-
-    socket = Enum.reduce(extra, assign(socket, pend_alias: alias1), &stream_delete_by_dom_id(&2, :entries, &1))
-    {out, socket}
-  end
-
-  defp adopt_row(e, nat, {pend, vis0}, {al, used, extra, tail}) do
-    hits =
-      Enum.filter(pend, fn p ->
-        is_integer(p[:at]) and not tail and vis0 <= (p[:vis_n] || 0) and not MapSet.member?(used, p.idem) and
-          Model.row_is_bubble?(p, e)
-      end)
-
-    case hits do
-      [] ->
-        {e, {al, used, extra, tail}}
-
-      [h | rest] ->
-        # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
-        used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
-
-        {Map.put(e, :_dom, Model.pend_dom(h.idem)),
-         {Map.put(al, nat, Model.pend_dom(h.idem)), used, extra ++ Enum.map(rest, &Model.pend_dom(&1.idem)), tail}}
-    end
+  # Bubbles are not transcript rows: they render from @pending in their own container below the transcript
+  # (session_live.ex), keyed by idem. A stored row always keeps its own DOM id, so a row can never be shown under
+  # a bubble's id (the old adoption alias put an already shown row at the bottom a second time). A bubble whose
+  # command already has a row on the page is never rendered (visible/2), so a message shows once at any moment.
+  def visible(pending, row_cmds) do
+    for p <- pending || [],
+        is_binary(p[:text]) and p[:text] != "",
+        not (is_binary(p[:cid]) and Map.has_key?(row_cmds || %{}, Model.base_cmd(p.cid))),
+        do: p
   end
 
   # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
@@ -247,17 +198,9 @@ defmodule PoliankaWeb.SessionLive.Pending do
     pend =
       if Enum.any?(pend, &(&1.idem == item.idem)),
         do: Enum.map(pend, &if(&1.idem == item.idem, do: Map.merge(&1, item), else: &1)),
-        else: pend ++ [Map.put_new(item, :vis_n, socket.assigns[:vis_n] || 0)]
+        else: pend ++ [item]
 
-    socket = assign(socket, pending: pend)
-
-    case Enum.find(pend, &(&1.idem == item.idem)) do
-      %{text: t} = p when is_binary(t) and t != "" ->
-        stream_insert(socket, :entries, Model.pend_row(p), limit: -@max_dom)
-
-      _ ->
-        socket
-    end
+    assign(socket, pending: pend)
   end
 
   # no row for a send the page made: the command never reached the log, Resend sends it again

@@ -96,10 +96,10 @@
       if (this.onkeydown) this.el.removeEventListener("keydown", this.onkeydown);
     },
     // show the sent text at once: clear the composer, rotate the idem key (a second message typed while
-    // this one is in flight must not reuse it), and add a ghost bubble that the server's own pending
-    // bubble (same id) patches over
+    // this one is in flight must not reuse it), and add a ghost bubble to the pending container (below the
+    // transcript, never inside its stream) that the server's own pending bubble (same id) patches over
     optimistic: function (idem, text) {
-      var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("transcript-" + nid), gid = "e-pend-" + String(idem).replace(/[^A-Za-z0-9_-]/g, "_");
+      var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("pending-" + nid), gid = "e-pend-" + String(idem).replace(/[^A-Za-z0-9_-]/g, "_");
       this.ta.value = ""; this.grow();
       try { localStorage.removeItem(this.el.dataset.draft); } catch (e) {}
       this.idem.value = rid(); sessionStorage.setItem("idem:" + this.el.dataset.draft, this.idem.value);

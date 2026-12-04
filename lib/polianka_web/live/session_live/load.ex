@@ -28,6 +28,10 @@ defmodule PoliankaWeb.SessionLive.Load do
       top: nil,
       tx_error: nil,
       pending: [],
+      # per page: what is on it (a switch to another session starts from nothing, nothing carries over)
+      shown: MapSet.new(),
+      row_cmds: %{},
+      shown_users: [],
       partial: nil,
       live: nil,
       live_ms: 0,

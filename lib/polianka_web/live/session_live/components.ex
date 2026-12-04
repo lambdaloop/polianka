@@ -55,6 +55,18 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
+  attr :p, :map, required: true
+
+  @doc "A pending composer bubble (not a transcript row): DOM id e-pend-<idem>, the same id as the browser's ghost."
+  def pend_entry(assigns) do
+    row = PoliankaWeb.SessionLive.Model.pend_row(assigns.p)
+    assigns = assign(assigns, row: row, id: row._dom, text: row.text)
+
+    ~H"""
+    <.pend_bubble e={@row} id={@id} text={@text} />
+    """
+  end
+
   attr :e, :any, default: nil
   attr :id, :any, default: nil
   attr :text, :any, default: nil

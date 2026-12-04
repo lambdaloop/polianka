@@ -87,7 +87,6 @@ defmodule PoliankaWeb.SessionLive.Composer do
 
     socket
     |> assign(pending: pend)
-    |> stream_delete_by_dom_id(:entries, Model.pend_dom(idem))
     |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})
   end
 
@@ -126,7 +125,6 @@ defmodule PoliankaWeb.SessionLive.Composer do
     case Data.act(:clear_queue, [socket.assigns.nid]) do
       {:ok, _} ->
         idems = Enum.map(q, & &1.idem)
-        socket = Enum.reduce(idems, socket, &stream_delete_by_dom_id(&2, :entries, Model.pend_dom(&1)))
 
         socket
         |> assign(pending: Enum.reject(socket.assigns.pending, &(&1.idem in idems)))
