@@ -190,6 +190,18 @@ editing the shared checkout.
 - Every stop, pause and close now records its cause (`edge cause:` log line, `cause` in the event).
   Detail: `dev/sessions/architecture-build-b/b0-audit.md`.
 
+## One role per BEAM (B9-B10, 12-04)
+
+- The hub ran `core,edge` long after every session had moved to topic nodes: the edge half hosted nothing but
+  kept the in-node link, the host link and the host node alive, about 3 900 lines with their own bug classes.
+  B9 set the unit to `POLIANKA_ROLE=core` (back out: one drop-in, `docs/migration-window.md`), B10 deleted
+  `EdgeLink.Local`, `Polianka.Host.*`, `bin/polianka-host` and the `local_edge`/`host_link`/`host_node` config.
+- A config block guarded by the role mix hid a second setting: `remote_edges` was set inside the
+  `local_edge` block, so going core-only would have silently refused `topic.create` from remote edges.
+
+**Lesson:** when a role or path loses its last user, delete it in the same week, and read every block a
+removed guard encloses.
+
 ## What slowed diagnosis most
 
 1. No delivery logs: the journal had HTTP sends but no queue, inject or ack lines, so hops were

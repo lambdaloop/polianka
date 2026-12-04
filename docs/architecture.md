@@ -12,9 +12,9 @@ https via tailscale serve) with two roles, `core` and `edge` (`Polianka.Roles`):
 - **edge** owns the processes on this machine: jcode daemons and their session servers, the sandbox, git
   worktrees, the broker (commands outside the sandbox), the egress proxy.
 
-The two talk through `Polianka.EdgeLink`. In the normal single-machine setup the link is in-node
-(`EdgeLink.Local`); a remote edge uses `EdgeLink.Client` (websocket to `/ws/edge`, durable outbox in
-`edge.db`). Lint (`mix lint.boundary`) stops a core module calling into an edge module; the exceptions are
+The two talk through `Polianka.EdgeLink`: an edge uses `EdgeLink.Client` (websocket to `/ws/edge`, durable
+outbox in `edge.db`). The in-node link (`EdgeLink.Local`) and the host link (`Polianka.Host`) are gone (B10); the
+hub runs `POLIANKA_ROLE=core` only (B9) and each topic runs in its own topic node (`docs/topic-node.md`). Lint (`mix lint.boundary`) stops a core module calling into an edge module; the exceptions are
 listed with reasons in `lint/boundary_allow.exs`.
 
 Main rule: **everything of one topic runs in that topic's own processes** (`Topic.Cell` on core,
@@ -45,12 +45,12 @@ jcode daemon <──socket──> Session.Server ──events──> Topic.Write
 
 `Core.Supervisor` (`one_for_one` 5/60): `Config.Loader`, `EventStore` (+ `ReadPool`), `BlobMirror`,
 `EventStore.Watch`, flags, `Core.Bus` (`ExportView`, `Search`, `Capture`), `Core.Indexes` (which topic owns a
-session, result, ask...), `Topic.Tables.Heir` + `Topic.Tables`, `EdgeLink.Core` (when the edge socket is on),
+session, result, ask...), `Topic.Tables.Heir` + `Topic.Tables`, `EdgeLink.Core`,
 `Topics` (dynamic supervisor of topic cells), `Topic.Warmer`, `Janitor`, `Drill`, `Growth`, `Compaction`,
 `PoliankaWeb.Supervisor` (Endpoint).
 
 `Edge.Supervisor`: `Egress.Supervisor`, `Edge.Runtime` (the name of the `Edge.Node` supervisor),
-`EdgeLink.Local` or `EdgeLink.Client`, `Worktrees`, `BuildSlots`, `Broker`, `Sessions` (dynamic supervisor of
+`EdgeLink.Client`, `Worktrees`, `BuildSlots`, `Broker`, `Sessions` (dynamic supervisor of
 `Session.Supervisor`s).
 
 `Edge.Node` (`rest_for_one`): `Node.Env` (`runtime.db`), `SessionTable` (the only writer of session rows,

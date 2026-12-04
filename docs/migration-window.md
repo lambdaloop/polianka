@@ -142,4 +142,6 @@ release first with `scripts/hub-core-only-check.sh`: it boots it with role core 
 loopback port and passes when `/health` lists only `core` and a `/ws/topic` smoke hello gets a `welcome`.
 
 Back out: a drop-in `~/.config/systemd/user/polianka-elixir.service.d/role.conf` with `[Service]` and
-`Environment=POLIANKA_ROLE=core,edge`, `systemctl --user daemon-reload`, restart. The data does not change either way.
+`Environment=POLIANKA_ROLE=core,edge`, `systemctl --user daemon-reload`, restart. The data does not change either way. After B10
+the back-out brings back the hub's machine services (worktrees, build slots, broker, egress) but no in-node session
+link (`EdgeLink.Local` is deleted): sessions run on topic nodes only.
