@@ -83,3 +83,23 @@ It never sends a kill signal. A test greps `lib/polianka/migrate/` for `kill`, `
 While a window is open, web commands to a live-owned topic fail fast with "migration window in progress since HH:MM
 (UTC)" instead of waiting, and a TUI heartbeat that gets this answer stops itself and prints it
 (`bin/polianka-leave`).
+
+## Rehearsal on copies
+
+`scripts/migrate-rehearsal.sh` runs the whole window, every fault point and the rollback after use on COPIES of the
+data, in a test BEAM (`test/migrate/rehearsal_test.exs`, tag `real_copy`, never part of the normal suite). Inputs are
+two snapshots taken inside the live node (`mix polianka.snapshot DEST` for the hub store, `Live.runtime_snapshot/1`
+through rpc for `runtime.db`): the harness never opens a live file, refuses any path under the live data dir, sets
+every session row of the COPY to `complete` with no run dir (so nothing can reach a real daemon) and closes nothing.
+
+```
+scripts/migrate-rehearsal.sh prepare DIR CORE_SNAPSHOT RUNTIME_SNAPSHOT [LIVE_BLOBS]
+REHEARSAL_RELEASE=<scratch release bin/polianka> REHEARSAL_NODE_BIN=bin/polianka-node \
+  scripts/migrate-rehearsal.sh run DIR OUT      # detached; OUT/table.md, OUT/done
+scripts/migrate-rehearsal.sh status OUT
+```
+
+Cases: 1 preflight and the TUI check, 2 a clean window (totals equal the inventory of the copy, every topic verified,
+window time and seconds per phase), 3 use of the nodes simulated then the rollback after use, 4 a fault at every
+point of the window (kill, then resume or roll back, never mixed owners) and a failing topic export, 5 a time budget
+that runs out. `REHEARSAL_CASES=1,2` runs some, `REHEARSAL_FIXTURE=1` builds a small copy to try the harness.
