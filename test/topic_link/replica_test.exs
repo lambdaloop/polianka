@@ -99,6 +99,23 @@ defmodule Polianka.TopicLink.ReplicaTest do
       assert Enum.map(evs, & &1["id"]) == ["er11", "er12", "er13", "er14"]
     end
 
+    test "a second heal into the same stray topic goes above the first one's seqs", %{store: s} do
+      stray_at_3(s)
+      assert {:ok, [_]} = Replica.heal(s, "r1", 3)
+      {:ok, 4, 2} = Replica.apply(s, "r1", Enum.map(3..4, &ev/1))
+      {:ok, [5]} = EventStore.append(s, "r1", [%{"id" => "hub2", "type" => "command.created", "node" => "hub"}])
+
+      assert {:ok, [%{"id" => "er13"}, %{"id" => "er14"}, %{"id" => "hub2"}]} = Replica.heal(s, "r1", 3)
+      assert {:ok, evs} = Reader.read(s, Replica.stray_topic("r1"), 0, 10)
+
+      assert Enum.map(evs, &{&1["seq"], &1["id"]}) == [
+               {3, "stray~hubev"},
+               {4, "stray~er13"},
+               {5, "stray~er14"},
+               {6, "stray~hub2"}
+             ]
+    end
+
     test "heal hands back every stray, also past the store's page of 1000", %{store: s} do
       {:ok, 2, 2} = Replica.apply(s, "r1", Enum.map(1..2, &ev/1))
       evs = for i <- 1..1_200, do: %{"id" => "hub#{i}", "type" => "command.created", "node" => "hub", "payload" => %{}}
