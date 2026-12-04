@@ -226,9 +226,8 @@ defmodule Polianka.Tools.Files.Store do
             nil
 
           t ->
-            case File.read_link(t) do
-              _ -> resolve(t)
-            end
+            # a folder under a home whose .git borrows a dotfiles repo is not a project repo
+            if Polianka.Tools.Worktree.Trees.borrowed_git?(t), do: nil, else: resolve(t)
         end
 
       _ ->

@@ -64,6 +64,11 @@ defmodule Polianka.Tools.Worktree.GitTool do
         _ -> {base, args}
       end
 
+    # git would walk up from a folder that is no repo and find whatever sits above it (a dotfiles repo on the
+    # home folder): only a folder inside a project repo is read
+    unless Trees.main_checkout(dir),
+      do: Util.fail("not_a_git_repo", "#{dir} is not inside a git repo of its own; pass -C <dir inside the repo>")
+
     args =
       case args do
         [sub | rest] when sub in ~w(diff show log whatchanged) -> [sub, "--no-ext-diff", "--no-textconv" | rest]

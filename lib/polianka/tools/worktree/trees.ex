@@ -353,25 +353,27 @@ defmodule Polianka.Tools.Worktree.Trees do
   # ------------------------------------------------------------------ repo resolution
 
   # the main checkout of the repo containing `dir` (a worktree resolves to its main checkout,
-  # so the spare pool, keyed by the main checkout, is shared)
+  # so the spare pool, keyed by the main checkout, is shared). A work tree whose `.git` is a symlink to another
+  # checkout's git dir (a dotfiles repo on the home folder) is not a project repo: nil, so a topic folder under
+  # the home folder is never taken for that dotfiles repo
   @doc false
   def main_checkout(dir) do
-    case Git.run(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], timeout: 10_000) do
+    case Git.run(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], timeout: 10_000) do
       {:ok, out} ->
-        cd = String.trim(out)
-        if Path.basename(cd) == ".git", do: Path.dirname(cd), else: toplevel(dir)
+        case String.split(out, "\n", trim: true) do
+          [cd, top] -> if borrowed_git?(top), do: nil, else: checkout_from(cd, top)
+          _ -> nil
+        end
 
       _ ->
         nil
     end
   end
 
-  defp toplevel(dir) do
-    case Git.run(dir, ["rev-parse", "--show-toplevel"], timeout: 10_000) do
-      {:ok, out} -> String.trim(out)
-      _ -> nil
-    end
-  end
+  defp checkout_from(cd, top), do: if(Path.basename(cd) == ".git", do: Path.dirname(cd), else: top)
+
+  @doc "True when `top/.git` is a symlink: the folder borrows another checkout's git dir."
+  def borrowed_git?(top), do: match?({:ok, %File.Stat{type: :symlink}}, File.lstat(Path.join(top, ".git")))
 
   @doc false
   def real(p), do: p |> Path.expand() |> realpath()
@@ -746,7 +748,7 @@ defmodule Polianka.Tools.Worktree.Trees do
   # a folder whose .git is a directory is its own main checkout: no git call. known_repos runs once per
   # hub_worktree list over every project root and its repos, and each git call costs seconds under load
   defp checkout_of(dir) do
-    if File.dir?(Path.join(dir, ".git")), do: dir, else: main_checkout(dir)
+    if File.dir?(Path.join(dir, ".git")) and not borrowed_git?(dir), do: dir, else: main_checkout(dir)
   end
 
   defp repo_kids(dir) do
