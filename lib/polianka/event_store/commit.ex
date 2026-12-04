@@ -190,11 +190,23 @@ defmodule Polianka.EventStore.Commit do
          do: {:ok, :ok, seqs, ids}
   end
 
+  defp apply_req(st, {:quarantine, topic, from_seq, into}, seqs, ids) do
+    with {:ok, n} <- quarantine(st, topic, from_seq, into), do: {:ok, {:ok, n}, Map.drop(seqs, [topic, into]), ids}
+  end
+
+  defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
+    with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
+  end
+
+  defp apply_req(st, {:blob, r}, seqs, ids) do
+    with :ok <- Sql.run(st.db, st.stmts.blob, blob_params(r)), do: {:ok, :ok, seqs, ids}
+  end
+
   # Move the events of `topic` from `from_seq` up into the topic `into`, their ids prefixed with `stray~` (an id is
   # unique store-wide, and the originals are re-sent from elsewhere under the same id). They keep their seq unless
   # `into` already holds seqs from an earlier move: then they go above them (a topic's seq is unique). The writer's
   # last-seq cache of both topics is dropped and a checkpoint at or above `from_seq` goes with them.
-  defp apply_req(st, {:quarantine, topic, from_seq, into}, seqs, ids) do
+  defp quarantine(st, topic, from_seq, into) do
     with {:ok, [[n]]} <-
            Sql.all(st.db, "SELECT count(*) FROM events WHERE topic = ?1 AND seq >= ?2", [topic, from_seq]),
          {:ok, [[top]]} <- Sql.all(st.db, "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1", [into]),
@@ -205,16 +217,8 @@ defmodule Polianka.EventStore.Commit do
              [topic, from_seq, into, max(top - from_seq + 1, 0)]
            ),
          {:ok, _} <- Sql.all(st.db, "DELETE FROM checkpoints WHERE topic = ?1 AND seq >= ?2", [topic, from_seq]) do
-      {:ok, {:ok, n}, Map.drop(seqs, [topic, into]), ids}
+      {:ok, n}
     end
-  end
-
-  defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
-    with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
-  end
-
-  defp apply_req(st, {:blob, r}, seqs, ids) do
-    with :ok <- Sql.run(st.db, st.stmts.blob, blob_params(r)), do: {:ok, :ok, seqs, ids}
   end
 
   defp write_entities(st, rows) do
