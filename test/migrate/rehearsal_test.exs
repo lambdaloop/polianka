@@ -113,6 +113,8 @@ defmodule Polianka.Migrate.RehearsalTest do
     topics = RehearsalLive.topics()
     FakeLive.flag(topics)
 
+    # a rerun finds the symlink of the last run here: remove it first, `preflight_opts` writes a plain file there
+    File.rm(Path.join([dir, "data", "core.db"]))
     pf = FakeLive.preflight_opts(dir)
     File.rm(Path.join(pf[:data_dir], "core.db"))
     File.ln_s!(core, Path.join(pf[:data_dir], "core.db"))

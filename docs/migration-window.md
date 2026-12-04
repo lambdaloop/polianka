@@ -103,3 +103,14 @@ Cases: 1 preflight and the TUI check, 2 a clean window (totals equal the invento
 window time and seconds per phase), 3 use of the nodes simulated then the rollback after use, 4 a fault at every
 point of the window (kill, then resume or roll back, never mixed owners) and a failing topic export, 5 a time budget
 that runs out. `REHEARSAL_CASES=1,2` runs some, `REHEARSAL_FIXTURE=1` builds a small copy to try the harness.
+
+### Measured on a copy of the live data (2026-12-04)
+
+Full copy: 17 topics, 1,659,311 events, 2.3 GB of blobs copied (the harness copies, the real window hardlinks).
+Clean window 1606 s (about 26.8 min): freeze 0.0 s, close 0.0 s, drain 4.3 s, export 1597.0 s, flip 0.1 s, smoke
+4.7 s, thaw 0.0 s. The largest topic alone has 835,536 events. Export is 99% of the window and scales with events.
+The default `--time-budget` of 45 min is about 1.7x the measured export: raise it to 60 min if the data grows by
+more than half before the window. Reduced copy (the 3 largest topics emptied in the copy, 14 topics, 435,618
+events): clean window 34.8 s, rollback after use 1.1 s, a kill at each of the 13 window points always ended all-live
+or all-moved, a failing topic export removed every new dir, an exhausted time budget aborted before the flip.
+The runtime snapshot is taken with VACUUM INTO inside the node: read-only but concurrent with its writer.
