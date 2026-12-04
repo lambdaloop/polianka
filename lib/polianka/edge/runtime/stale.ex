@@ -143,7 +143,8 @@ defmodule Polianka.Edge.Runtime.Stale do
     if Enum.all?(peers, &(&1 in mine)), do: H.note_lost(dir, "its manager closed")
 
     Enum.each(mine, &stop_closed(st, m, &1))
-    Enum.each(mine, &Polianka.Broker.JobKill.session_closed(&1, broker: st.o[:broker], runner: st.o[:job_kill]))
+    # cluster jobs (bsub) are not bkilled here: they run on the cluster past the close. Their broker records stay open,
+    # so they still count against the topic caps (JobsCap), and only an explicit kill (JobKill.session_closed/2) ends them.
 
     cond do
       stale_only_mgr? ->

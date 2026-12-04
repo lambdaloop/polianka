@@ -54,7 +54,18 @@ defmodule Polianka.Broker.JobsTest do
     assert Broker.jobs(b, {:session, "other"}) == []
   end
 
-  test "closing the session bkills its open jobs once", %{b: b, work: w} do
+  test "closing the session leaves its cluster jobs open and counted against the total cap", %{b: b, work: w} do
+    id = submitted(b, w)
+    # a close does not call JobKill: the record stays open and still lists the session's job
+    assert [%{"id" => ^id, "job_ids" => ["77"]} = rec] = Broker.jobs(b, {:session, "s"})
+    refute Map.get(rec, "jobs_ended")
+    # a reopened session submitting again on the same topic is refused by the total cap
+    req = %{"class" => "jobs", "argv" => ["bsub", "x"], "topic" => "t1"}
+    assert {:error, msg} = JobsCap.check(req, broker: b, max_total: 1)
+    assert msg =~ "refused"
+  end
+
+  test "an explicit kill bkills the session's open jobs once", %{b: b, work: w} do
     submitted(b, w)
     me = self()
 
@@ -68,7 +79,7 @@ defmodule Polianka.Broker.JobsTest do
     assert JobKill.session_closed("s", broker: b, runner: runner) == []
   end
 
-  test "a failing bkill leaves the jobs open for the next close", %{b: b, work: w} do
+  test "a failing bkill leaves the jobs open for the next explicit kill", %{b: b, work: w} do
     submitted(b, w)
     assert JobKill.session_closed("s", broker: b, runner: fn _ -> {"cluster down", 255} end) == []
     assert JobKill.session_closed("s", broker: b, runner: fn _ -> {"", 0} end) == ["77"]

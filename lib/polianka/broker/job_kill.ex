@@ -1,8 +1,9 @@
 defmodule Polianka.Broker.JobKill do
   @moduledoc """
   Cluster jobs a session submitted through the broker (class `jobs`, `bsub`): their ids are read from
-  the output (`Job <123> is submitted ...`) and kept on the request record, so the hub can `bkill`
-  them when the session closes and count them against the per-topic caps (`Polianka.Broker.JobsCap`).
+  the output (`Job <123> is submitted ...`) and kept on the request record, so they can be listed per
+  session and counted against the per-topic caps (`Polianka.Broker.JobsCap`). A session's close does not
+  kill them: they run on the cluster past it. Only `session_closed/2` (an explicit kill) runs `bkill`.
 
   A runner is `fn argv -> {output, exit_code} end` (default: run the program, 20 s limit); tests pass
   a fake. A job submitted over `ssh <host> bsub ...` is killed with `ssh <host> bkill ...`.
@@ -32,8 +33,8 @@ defmodule Polianka.Broker.JobKill do
   defp remote(host, cmd), do: ["ssh", host | cmd]
 
   @doc """
-  Kill the open jobs of `session`. Returns the killed ids. `opts`: `:broker` (server) and `:runner`.
-  A failing `bkill` leaves the ids open (a later close tries again).
+  Explicit kill of the open jobs of `session`. A session close does not call this. Returns the killed ids.
+  `opts`: `:broker` (server) and `:runner`. A failing `bkill` leaves the ids open (a later kill tries again).
   """
   def session_closed(session, opts \\ []) do
     server = opts[:broker] || Broker
