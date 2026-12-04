@@ -5,7 +5,8 @@ After=network-online.target
 [Service]
 Type=exec
 WorkingDirectory=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir
-Environment=POLIANKA_ROLE=core,edge
+# core only: sessions run on topic nodes, the hub hosts none (back out: docs/migration-window.md)
+Environment=POLIANKA_ROLE=core
 Environment=POLIANKA_PORT=8452
 # the hub side of the topic-node link stays on across a restart (docs/topic-node.md)
 Environment=POLIANKA_TOPIC_LINK=1

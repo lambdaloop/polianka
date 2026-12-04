@@ -132,3 +132,14 @@ more than half before the window. Reduced copy (the 3 largest topics emptied in 
 events): clean window 34.8 s, rollback after use 1.1 s, a kill at each of the 13 window points always ended all-live
 or all-moved, a failing topic export removed every new dir, an exhausted time budget aborted before the flip.
 The runtime snapshot is taken with VACUUM INTO inside the node: read-only but concurrent with its writer.
+
+## The hub without the edge role
+
+Once every topic runs on its topic node the hub hosts no session: `rel/polianka-elixir.service` runs it with
+`POLIANKA_ROLE=core` (before: `core,edge`). The live unit is a copy of that file: install it with
+`cp rel/polianka-elixir.service ~/.config/systemd/user/ && systemctl --user daemon-reload`, then restart. Check the
+release first with `scripts/hub-core-only-check.sh`: it boots it with role core on a scratch data dir and a free
+loopback port and passes when `/health` lists only `core` and a `/ws/topic` smoke hello gets a `welcome`.
+
+Back out: a drop-in `~/.config/systemd/user/polianka-elixir.service.d/role.conf` with `[Service]` and
+`Environment=POLIANKA_ROLE=core,edge`, `systemctl --user daemon-reload`, restart. The data does not change either way.
