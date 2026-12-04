@@ -30,7 +30,7 @@ defmodule Polianka.Events.Sink.Local do
   def publish_durable(target, sid, topic, ev), do: publish(target, sid, topic, ev)
   @impl true
   def publish_nowait(_target, sid, topic, ev) do
-    case Writer.write_nowait(topic, sid, Daemon.edge_id(), [ev]) do
+    case Writer.write_nowait(topic, sid, event_node(), [ev]) do
       :ok -> {:ok, :queued}
       e -> e
     end
@@ -42,8 +42,14 @@ defmodule Polianka.Events.Sink.Local do
   @doc "Append `evs` (EventStore shape) of session `sid`; `{:ok, ids}` | `{:error, reason}`."
   def write(sid, topic, evs, deadline \\ @deadline) do
     Enum.each(evs, &Latency.start(&1["id"]))
-    Writer.write(topic, sid, Daemon.edge_id(), evs, deadline)
+    Writer.write(topic, sid, event_node(), evs, deadline)
   end
+
+  @doc """
+  The `"node"` stamped on the session's events: the machine's name. On a topic node that is its `:topic_node` edge
+  (the host), not `node()`, which is `nonode@nohost` there; the daemons' POLIANKA_EDGE marker stays `Daemon.edge_id/0`.
+  """
+  def event_node, do: (Application.get_env(:polianka, :topic_node) || [])[:edge] || Daemon.edge_id()
 
   @doc "True when the store answers now (the backlog retry probes with it)."
   def ready?(topic), do: Writer.ready?(topic)
