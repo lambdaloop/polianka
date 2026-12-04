@@ -1,7 +1,7 @@
 defmodule Polianka.Scripts.HubCoreOnlyCheckTest do
   # scripts/hub-core-only-check.sh against a fake release (python, no BEAM): it serves /health with the roles of
-  # POLIANKA_ROLE and answers a /ws/topic hello like the hub (nack not_home, or welcome with FAKE_REPLY=welcome) when the token is the
-  # scratch one.
+  # POLIANKA_ROLE and answers a /ws/topic hello like the hub (nack not_home, or welcome with
+  # FAKE_REPLY=welcome) when the token is the scratch one.
   use ExUnit.Case, async: true
 
   @script Path.expand("scripts/hub-core-only-check.sh")
