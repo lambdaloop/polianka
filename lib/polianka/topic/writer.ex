@@ -304,7 +304,9 @@ defmodule Polianka.Topic.Writer do
       %{"edge" => ^edge} ->
         {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
 
-      %{"edge" => _} ->
+      %{"edge" => owner} ->
+        # a refused event is lost for the store: counted, so a wrong writer name shows in /health counters
+        Polianka.Counters.fallback(:event_not_owner, {st.topic, sid, edge, owner})
         {:error, :not_owner}
 
       nil ->

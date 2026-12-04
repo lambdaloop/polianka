@@ -42,7 +42,10 @@ defmodule Polianka.Topic.WriterTest do
   test "a second session cannot write to a session owned by another edge" do
     t = "wr_#{System.unique_integer([:positive])}"
     assert {:ok, _} = Writer.write(t, "own1", "edge-a", [ev(1)], 2_000)
+    Polianka.Counters.ensure()
+    before = Polianka.Counters.count(:event_not_owner)
     assert {:error, :not_owner} = Writer.write(t, "own1", "edge-b", [ev(2)], 2_000)
+    assert Polianka.Counters.count(:event_not_owner) == before + 1
   end
 
   test "B228: writers of two topics racing for one fresh session: exactly one edge claims it" do
