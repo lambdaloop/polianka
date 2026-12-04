@@ -41,17 +41,28 @@ defmodule Polianka.Migrate.Smoke do
   defp same(a, b, what), do: {:error, {what, a, b}}
 
   defp node(o, id) do
-    bin = o[:node_bin] || System.get_env("POLIANKA_NODE_BIN") || System.find_executable("polianka-node")
-
-    with true <- is_binary(bin) || {:error, :no_polianka_node},
-         {out, 0} <-
-           System.cmd(bin, ["smoke", id], env: [{"POLIANKA_TOPICS_DIR", o.topics_dir}], stderr_to_stdout: true),
+    with {:ok, out} <- node_cmd(o, ["smoke", id]),
          {:ok, %{} = res} <- JSON.decode(String.trim(out)) do
       {:ok, res}
     else
       {:error, _} = e -> e
-      {out, code} when is_integer(code) -> {:error, {:node_exit, code, String.slice(out, -300, 300)}}
       other -> {:error, {:bad_result, other}}
+    end
+  end
+
+  @doc "Run `bin/polianka-node <args>`: `{:ok, output}` or `{:error, {exit code, output}}`. `o.node_fun` stands in for it in tests."
+  def node_cmd(%{node_fun: fun}, args) when is_function(fun, 1), do: fun.(args)
+
+  def node_cmd(o, args) do
+    case o[:node_bin] || System.get_env("POLIANKA_NODE_BIN") || System.find_executable("polianka-node") do
+      nil ->
+        {:error, :no_polianka_node}
+
+      bin ->
+        case System.cmd(bin, args, env: [{"POLIANKA_TOPICS_DIR", o.topics_dir}], stderr_to_stdout: true) do
+          {out, 0} -> {:ok, out}
+          {out, code} -> {:error, {code, String.slice(out, -300, 300)}}
+        end
     end
   end
 

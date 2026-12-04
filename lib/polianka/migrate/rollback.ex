@@ -12,6 +12,7 @@ defmodule Polianka.Migrate.Rollback do
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.Sql
   alias Polianka.Migrate.{Export, Freeze}
+  alias Polianka.Persist.Raw
   alias Polianka.Topic.Owner
   alias Polianka.TopicLink.Catalog
   alias Polianka.TopicNode.Registry
@@ -32,7 +33,8 @@ defmodule Polianka.Migrate.Rollback do
 
   def unwind(_o, _state, _heads), do: :ok
 
-  defp flip_back(o, topics) do
+  @doc false
+  def flip_back(o, topics, used? \\ false) do
     rows = Map.new(topics, &{&1, %{"owner" => "live", "window_epoch" => o.epoch}})
     window = (Catalog.window_get(o.store) || %{}) |> Map.put("state", "rolled_back") |> Map.put("epoch", o.epoch)
 
@@ -42,13 +44,22 @@ defmodule Polianka.Migrate.Rollback do
         Registry.delete(o.topics_dir, t)
       end
 
-      Export.cleanup(o, topics)
+      if used?, do: Enum.each(topics, &put_aside(o, &1)), else: Export.cleanup(o, topics)
       Freeze.thaw(o.store)
     end
   end
 
-  # the last seq a topic.db holds, read-only; nil when the file is missing or unreadable
-  defp head(o, topic) do
+  # a topic dir that held a running node is never deleted: it moves to `<id>.used-<epoch>` (and a later window can
+  # start again)
+  defp put_aside(o, topic) do
+    dir = Path.join(o.topics_dir, topic)
+    target = "#{dir}.used-#{o.epoch}"
+    target = if File.exists?(target), do: "#{target}-#{System.os_time(:second)}", else: target
+    if File.dir?(dir), do: Raw.rename(:export, dir, target)
+  end
+
+  @doc "The last seq `topic.db` holds, read-only; nil when the file is missing or unreadable."
+  def head(o, topic) do
     case Sqlite3.open(Path.join([o.topics_dir, topic, "topic.db"]), mode: :readonly) do
       {:ok, db} -> read_head(db, topic)
       _ -> nil

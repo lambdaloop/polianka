@@ -70,6 +70,21 @@ defmodule Polianka.Migrate.FakeLive do
   def topic_meta(topic), do: %{"slug" => topic, "cwd" => "/work/" <> topic}
 
   @impl true
+  def restore_rows(topic, rows) do
+    Agent.update(@name, &%{&1 | calls: [{:restore_rows, topic, rows} | &1.calls]})
+
+    with path when is_binary(path) <- Agent.get(@name, & &1.runtime_db) do
+      db = Polianka.EdgeStore.open(path)
+      pairs = for r <- rows.sessions, do: {"s:" <> r["id"], r}
+      :ok = Polianka.EdgeStore.kv_put_many(db, pairs ++ rows.pairs)
+      for {id, body} <- rows.applied, do: Polianka.EdgeStore.applied_put(db, id, body)
+      Polianka.EdgeStore.close(db)
+    end
+
+    :ok
+  end
+
+  @impl true
   def runtime_snapshot(dest) do
     case Agent.get(@name, & &1.runtime_db) do
       nil -> dest |> Polianka.EdgeStore.open() |> Polianka.EdgeStore.close()

@@ -38,7 +38,11 @@ defmodule Polianka.Migrate.Export do
       parallel: ctx.o[:parallel] || 4,
       node_bin: ctx.o[:node_bin],
       smoke_fun: ctx.o[:smoke_fun],
-      host: ctx.o[:host]
+      node_fun: ctx.o[:node_fun],
+      host: ctx.o[:host],
+      poll_ms: ctx.o[:poll_ms] || 500,
+      stop_ms: ctx.o[:stop_ms] || 120_000,
+      ack_ms: ctx.o[:ack_ms] || 30_000
     }
   end
 

@@ -16,7 +16,7 @@ defmodule Polianka.Migrate.Window do
   Options: `store`, `live` (module), `journal` (opts for `Journal.open/2`), `epoch`, `close_ms` (60 s per topic),
   `drain_ms` (30 s per topic), `poll_ms`, `preflight` (opts for `Preflight`), `wait_ms`, `later_fun`.
   """
-  alias Polianka.Migrate.{Export, Fault, Flip, Freeze, Journal, Live, Preflight, Rollback, Smoke}
+  alias Polianka.Migrate.{Export, Fault, Flip, Freeze, Journal, Live, Preflight, Rollback, RollbackUse, Smoke}
   alias Polianka.Topic.Owner
   alias Polianka.TopicLink.Catalog
 
@@ -34,6 +34,7 @@ defmodule Polianka.Migrate.Window do
     "smoke" => :smoke
   }
   @data_states ~w(exporting flipped smoke)
+  @use_steps [:r_freeze, :r_stop, :r_catch_up, :r_restore, :r_flip]
 
   @doc "Run a whole window. `{:ok, summary}` or `{:error, reason}` (the window is then aborted and thawed)."
   def run(opts) do
@@ -83,6 +84,14 @@ defmodule Polianka.Migrate.Window do
           if s == "exporting", do: abort(ctx, :operator_rollback)
           :ok
         end
+
+      %{"state" => s, "epoch" => epoch} when s in ["done", "rolling_back"] ->
+        ctx = ctx(opts, epoch)
+        Freeze.restore(store)
+        rollback_use(ctx)
+
+      %{"state" => "rolled_back"} ->
+        :ok
 
       %{"state" => s} ->
         {:error, {:cannot_rollback, s}}
@@ -166,6 +175,22 @@ defmodule Polianka.Migrate.Window do
     end
   end
 
+  # the window ran and its nodes were used: take back what only they hold (RollbackUse), a step at a time
+  defp rollback_use(ctx) do
+    Journal.event(ctx.j, :rollback, nil, "rollback after use starts")
+
+    case Enum.reduce_while(@use_steps, :ok, fn step, :ok -> run_step(ctx, step) end) do
+      :ok ->
+        Journal.event(ctx.j, :rollback, nil, "rolled back: every topic is live again")
+        Journal.sync(ctx.j)
+
+      {:error, reason} ->
+        Journal.event(ctx.j, :rollback, nil, "rollback stopped, run it again: #{inspect(reason)}")
+        Journal.sync(ctx.j)
+        {:error, reason}
+    end
+  end
+
   defp steps(ctx), do: @steps ++ if(ctx.o[:later_fun], do: [:later], else: @data_steps)
 
   defp run_step(ctx, step) do
@@ -189,6 +214,11 @@ defmodule Polianka.Migrate.Window do
   defp apply_step(ctx, :flip), do: flip(ctx)
   defp apply_step(ctx, :smoke), do: smoke(ctx)
   defp apply_step(ctx, :thaw), do: thaw(ctx)
+  defp apply_step(ctx, :r_freeze), do: RollbackUse.freeze(ctx)
+  defp apply_step(ctx, :r_stop), do: RollbackUse.stop(ctx)
+  defp apply_step(ctx, :r_catch_up), do: RollbackUse.catch_up(ctx)
+  defp apply_step(ctx, :r_restore), do: RollbackUse.restore(ctx)
+  defp apply_step(ctx, :r_flip), do: RollbackUse.flip(ctx)
   defp apply_step(ctx, :later), do: (ctx.o[:later_fun] || fn _ -> {:error, :not_built} end).(ctx)
 
   defp export(ctx) do

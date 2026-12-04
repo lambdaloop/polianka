@@ -14,11 +14,11 @@ defmodule Polianka.Migrate.Freeze do
 
   @active ~w(frozen closing draining exporting flipped smoke rolling_back)
 
-  @doc "Freeze every topic and stop the inbox clock. `row` is the window row to record."
-  def freeze(store, epoch, row \\ %{}) do
+  @doc "Freeze every topic and stop the inbox clock. `row` is the window row to record, `state` its state."
+  def freeze(store, epoch, row \\ %{}, state \\ "frozen") do
     since = row["since_ms"] || System.os_time(:millisecond)
 
-    with :ok <- Catalog.window_put(store, Map.merge(row, %{"state" => "frozen", "epoch" => epoch, "since_ms" => since})) do
+    with :ok <- Catalog.window_put(store, Map.merge(row, %{"state" => state, "epoch" => epoch, "since_ms" => since})) do
       Owner.freeze_all(epoch, since)
       Inbox.pause(store)
       :ok

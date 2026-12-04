@@ -1,8 +1,7 @@
 # Migration window (architecture B6)
 
 The migration window moves every topic from the live node to its own topic node in one step. This page is the
-runbook for the window and for the rollback of a window that was not used yet. The rollback after use is the next slice
-(`rollback` on a window that reached `done` answers `cannot_rollback`).
+runbook for the window and for its rollback, before and after the topic nodes were used.
 
 Nothing here runs by itself. The window needs `migration_window_enabled = true` in the node config (default false).
 `status` and `window --dry-run` always work and change nothing.
@@ -36,18 +35,28 @@ lines. If the script is killed the window keeps its state in the catalog and `--
 
 ## Rollback
 
-`rollback` on a window in state `exporting`, `flipped` or `smoke` (and the automatic undo of a failed phase) deletes
-this epoch's export. After the flip it first checks that every `topic.db` still ends at the head recorded at the drain
+`rollback` picks its path from the catalog row.
+
+**Before any use** (state `exporting`, `flipped` or `smoke`, and the automatic undo of a failed phase): this epoch's
+export is deleted. After the flip it first checks that every `topic.db` still ends at the head recorded at the drain
 (nothing was appended), then ONE catalog transaction gives every owner back to `live` with the window row
 `rolled_back`; the marks, the registry entries and the dirs go, and the hub thaws. A topic whose `topic.db` moved on
-answers `{:used, ids}` and changes nothing: that is the rollback after use. A directory under the topics dir is only
-ever deleted when its `export.json` carries this window's epoch.
+answers `{:used, ids}` and changes nothing.
 
-Preflight checks: hub reachable, every topic local, `strict_no_autostart` on, topics dir on the same filesystem as the
-data dir and on a local disk, free space of 120% of core.db, release pinned, `pjcode --version` at least 2, a core.db
-backup younger than 6 h, no session starting, no child process of a session still running in its run dir, no live TUI
-(fresh presence file of a live pid, or a lease). `--wait` rechecks every 5 s. `--ignore-tuis` downgrades only the TUI
-items: they are closed by the window anyway.
+**After use** (state `done` or `rolling_back`): the steps are `r_freeze`, `r_stop`, `r_catch_up`, `r_restore`,
+`r_flip`, each with a catalog row `rolling_back`, fault points `before:`/`after:` and journal lines, and each can be
+run again after a crash or a failure (the hub stays frozen until it finishes).
+
+| Step | What happens |
+|---|---|
+| r_freeze | the hub is frozen again, the inbox clock stops |
+| r_stop | every node is asked to stop through its cli.sock (`bin/polianka-node stop`, never a signal) and must answer `down`; daemons keep running and the next pjcode adopts them |
+| r_catch_up | the hub replica must hold every event of every `topic.db`: it waits `ack_ms` (30 s) for the link, then reads what is missing from `topic.db` itself (same replica path: order and event ids kept) |
+| r_restore | blobs the nodes created are checked (sha256 of the stored bytes: a corrupt or missing one fails the rollback) and hardlinked into the hub blobs dir with an index row; each topic's session rows, settings, autonomy slice and applied commands go back to the live runtime; commands still waiting in the inbox keep their ids and are listed in the journal; topic dirs the window did not move (a topic made on a node while offline) are listed and kept |
+| r_flip | ONE catalog transaction: every owner `live`, window row `rolled_back`; marks and registry entries removed; each topic dir renamed to `<id>.used-<epoch>` (never deleted, and the next window can start); the hub thaws |
+
+A directory under the topics dir is only ever deleted when its `export.json` carries this window's epoch, and never
+after use.
 
 ## State and journal
 

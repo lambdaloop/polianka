@@ -7,7 +7,9 @@ defmodule Polianka.Migrate.Live do
   alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Lease
+  alias Polianka.Edge.SessionTable
   alias Polianka.EdgeLink.Client
+  alias Polianka.EdgeStore
   alias Polianka.EventStore.{Reader, Sql}
   alias Polianka.Topic.{Inventory, Owner}
 
@@ -21,6 +23,7 @@ defmodule Polianka.Migrate.Live do
   @callback outbox_pending() :: non_neg_integer
   @callback topic_meta(String.t()) :: map
   @callback runtime_snapshot(Path.t()) :: :ok | {:ok, term} | {:error, term}
+  @callback restore_rows(String.t(), map) :: :ok | {:error, term}
 
   @behaviour __MODULE__
 
@@ -88,6 +91,25 @@ defmodule Polianka.Migrate.Live do
   @impl true
   def runtime_snapshot(dest) do
     with {:ok, _} <- Sql.all(Env.get(@server).db, "VACUUM INTO ?1", [dest]), do: :ok
+  end
+
+  @doc """
+  Give a topic's runtime rows back to the live runtime (rollback after use): session rows through the session
+  table (ETS and runtime.db), settings, autonomy and applied commands straight into runtime.db. A runtime that
+  keeps settings in memory reads them again at its next start.
+  """
+  @impl true
+  def restore_rows(_topic, %{sessions: sessions, pairs: pairs, applied: applied}) do
+    table = SessionTable.table_for(@server)
+    db = Env.get(@server).db
+
+    with :ok <-
+           Enum.find_value(sessions, :ok, fn row ->
+             if(SessionTable.put(table, row) == :ok, do: nil, else: {:error, :put})
+           end),
+         :ok <- EdgeStore.kv_put_many(db, pairs) do
+      Enum.each(applied, fn {id, body} -> EdgeStore.applied_put(db, id, body) end)
+    end
   end
 
   @doc "Edge events not yet acked by the hub (0 when no edge link client runs: the in-node edge writes straight to the store)."

@@ -165,8 +165,8 @@ defmodule Polianka.Migrate.WindowATest do
     assert reason =~ "operator_rollback"
     assert Owner.window() == nil
 
-    :ok = Catalog.window_put(store, %{"state" => "done", "epoch" => 9})
-    assert {:error, {:cannot_rollback, "done"}} = Window.rollback(opts)
+    :ok = Catalog.window_put(store, %{"state" => "idle", "epoch" => 9})
+    assert {:error, {:cannot_rollback, "idle"}} = Window.rollback(opts)
   end
 
   test "dry run reads and writes nothing", %{opts: opts, store: store} do
