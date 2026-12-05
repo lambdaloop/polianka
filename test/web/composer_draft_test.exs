@@ -46,7 +46,7 @@ defmodule PoliankaWeb.ComposerDraftTest do
 
       node ->
         path = Path.join(Assets.static_dir(), "app.js")
-        assert {_, 0} = System.cmd(node, ["--check", path], stderr_to_stdout: true)
+        assert {_, 0} = System.cmd(node, ["--check", path], stderr_to_stdout: true, env: [])
     end
   end
 end
