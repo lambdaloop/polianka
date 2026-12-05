@@ -51,7 +51,7 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     end
   end
 
-  defp proj(delegation, settings \\ %{}) do
+  defp proj(delegation, settings \\ %{}, host \\ "ws1") do
     ev = fn n, type, node, p ->
       %{
         "id" => "e#{n}",
@@ -72,15 +72,15 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
           "id" => @topic,
           "name" => "dw",
           "root_session" => @root,
-          "host" => "ws1",
+          "host" => host,
           "settings" => Map.merge(%{"delegation" => delegation}, settings)
         }
       }),
       ev.(2, "session.spawned", @root, %{
-        "session" => %{"id" => @root, "name" => "manager", "host" => "ws1", "role" => "manager"}
+        "session" => %{"id" => @root, "name" => "manager", "host" => host, "role" => "manager"}
       }),
       ev.(3, "session.spawned", @kid, %{
-        "session" => %{"id" => @kid, "name" => "kid", "parent" => @root, "host" => "ws1"}
+        "session" => %{"id" => @kid, "name" => "kid", "parent" => @root, "host" => host}
       })
     ]
     |> Enum.reduce(Projection.new(), &Projection.apply(&2, &1))
@@ -124,6 +124,19 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     assert m =~ ~s(hub_approve{ask: "a_1", option: "approve"})
     # the same card does not wake twice
     Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "a card with no host connected is not counted as woken" do
+    assert {:error, :no_host} = Hub.wake_for_delegated_card(proj(@d, %{}, nil), @topic, ask("a_6", "build_spec"), @now)
+
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "a message to a session with no host is queued, not delivered" do
+    ctx = %{proj: proj(@d, %{}, nil), topic: @topic, key: "k_nohost", edge: nil}
+    assert {:ok, :queued_no_host} = Hub.EdgeIo.deliver(ctx, @kid, "follow_up", "x")
+
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 

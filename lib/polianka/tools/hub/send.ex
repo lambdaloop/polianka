@@ -8,6 +8,7 @@ defmodule Polianka.Tools.Hub.Send do
   alias Polianka.Tools.Hub.{Lifecycle, Lookup, SessionReports}
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
+  alias Polianka.Tools.Hub.DeliverRetry
 
   @levels ~w(off minimal low medium high xhigh)
 
@@ -49,10 +50,10 @@ defmodule Polianka.Tools.Hub.Send do
         # sub-manager parent gets done/blocked as a follow_up, fyi stays a card on the hub
         routed =
           cond do
-            reason == "message" -> deliver(ctx, parent, "steer", msg)
+            reason == "message" -> deliver_or_retry(ctx, parent, "steer", msg)
             SessionReports.root_report(ctx, parent, me, reason, body, a.next) -> {:ok, :queued}
             reason == "fyi" -> {:ok, :recorded}
-            true -> deliver(ctx, parent, "follow_up", msg)
+            true -> deliver_or_retry(ctx, parent, "follow_up", msg)
           end
 
         info = %{parent: parent, pname: pname, reason: reason, body: body, turn_kind: a.turn_kind}
@@ -127,7 +128,7 @@ defmodule Polianka.Tools.Hub.Send do
     # a model / thinking switch goes first: the message then runs on the new model
     sw = if switch_requested?(a), do: hub_send_switch_deliver(ctx, to, a), else: nil
 
-    case deliver(ctx, to["id"], as, msg) do
+    case deliver_or_retry(ctx, to["id"], as, msg) do
       {:ok, how} ->
         ok(
           [
@@ -149,6 +150,24 @@ defmodule Polianka.Tools.Hub.Send do
     end
   end
 
+  # no host connected: the message is not delivered yet, so start the retry (30, 60, 120 s)
+  defp deliver_or_retry(ctx, sid, as, msg) do
+    case deliver(ctx, sid, as, msg) do
+      {:ok, :queued_no_host} = queued ->
+        DeliverRetry.start(ctx, sid, as, msg)
+        queued
+
+      other ->
+        other
+    end
+  end
+
+  defp delivered_note(to, :queued_no_host, _as) do
+    name = to["name"] || to["id"]
+
+    "Not delivered yet: #{name} has no host connected. The hub retries it at 30 s, 60 s and 120 s. Don't wait or poll; continue or end your turn."
+  end
+
   defp delivered_note(to, how, as) do
     name = to["name"] || to["id"]
 
@@ -164,7 +183,12 @@ defmodule Polianka.Tools.Hub.Send do
     end
   end
 
-  defp parent_routed(ctx, me, routed, %{parent: parent, pname: pname, reason: reason, body: body, turn_kind: turn_kind}) do
+  defp parent_routed(
+         ctx,
+         me,
+         routed,
+         %{parent: parent, pname: pname, reason: reason, body: body, turn_kind: turn_kind} = info
+       ) do
     p = %{
       "node" => parent,
       "from" => ctx.session,
@@ -175,6 +199,9 @@ defmodule Polianka.Tools.Hub.Send do
     }
 
     case routed do
+      {:ok, :queued_no_host} ->
+        queued_routed(ctx, me, p, info)
+
       {:ok, _} when reason == "message" ->
         ok(
           [ev(ctx, 0, "input.received", p, body)],
@@ -195,6 +222,17 @@ defmodule Polianka.Tools.Hub.Send do
       {:error, e} ->
         {:error, "contact_parent: #{e}"}
     end
+  end
+
+  # no host yet: the report is still recorded (the manager sees it on its next wake); the delivery is retried
+  defp queued_routed(ctx, me, p, %{parent: parent, pname: pname, reason: reason, body: body}) do
+    extra = if reason == "message", do: [], else: SessionReports.report_events(ctx, me, reason, body, 1)
+
+    ok(
+      [ev(ctx, 0, "input.received", p, body) | extra],
+      "Not delivered yet: #{pname} has no host connected. The hub retries it. Don't wait or poll; continue other work or end your turn.",
+      %{"to" => parent, "reason" => reason, "routed_to" => pname, "delivered" => "queued_no_host"}
+    )
   end
 
   # hub_send model / thinking (descendants only): the same rpc the web picker sends, delivered before the text.

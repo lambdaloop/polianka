@@ -45,7 +45,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     host = msg_host(ctx, sid)
 
     if host == nil do
-      {:ok, :recorded}
+      # no host connected: not delivered; the caller retries (DeliverRetry) instead of counting it as sent
+      {:ok, :queued_no_host}
     else
       # actor "agent": a session's message is never Lili's input (no input.received, no naming relay)
       cmd = %{
