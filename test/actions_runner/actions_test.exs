@@ -446,6 +446,47 @@ defmodule Polianka.ActionsRunnerTest do
     wait_note("s1", ~r/deploy ext ✓ done/)
   end
 
+  test "the manager's identical request runs at once and supersedes its own open card", %{tmp_dir: dir} do
+    hub(dir, %{
+      "deploy" => %{
+        "run" => "echo deploy {target}",
+        "args" => %{"target" => %{"enum" => ["ext"]}},
+        "modes" => ["build", "manager"]
+      }
+    })
+
+    # the manager session first asks as a plain session (its card stays open), then its topic manager role is on
+    {:ok, flag} = Agent.start_link(fn -> false end)
+
+    who = fn
+      "mgr" ->
+        if Agent.get(flag, & &1),
+          do: %{name: "manager", mode: nil, manager: true},
+          else: %{name: "mgr-as-worker", mode: "build"}
+
+      "s1" ->
+        %{name: "worker-1", mode: "build"}
+
+      _ ->
+        nil
+    end
+
+    s = start(dir, %{who: who})
+    req = %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"}
+
+    assert {:ok, %{details: %{"ask" => a}}} = Server.request(s, "mgr", req)
+    assert_receive {:ev, "ask.created", _, _, _}
+
+    Agent.update(flag, fn _ -> true end)
+    assert {:ok, %{details: d}} = Server.request(s, "mgr", req)
+    refute Map.has_key?(d, "duplicate")
+    refute Map.has_key?(d, "ask")
+    assert d["approved_by"] == "manager"
+    assert_receive {:ev, "ask.cancelled", "mgr", %{"ask" => ^a, "reason" => reason}, _}
+    assert reason =~ "superseded: the manager ran it directly"
+    assert wait_note("mgr", ~r/deploy ext ✓ done/) =~ "deploy ext"
+  end
+
   test "same args join the live run; other args queue and drain", %{tmp_dir: dir} do
     hub(dir, %{
       "slow" => %{
