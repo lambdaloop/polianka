@@ -187,6 +187,12 @@ defmodule Polianka.EdgeLink.Core do
     :ok
   end
 
+  # a topic's declared hub release action (hot-reload, restart, deploy) runs here, with core's node name and cookie
+  def tool_req(edge, %{"tool" => "_hub_run"} = frame, reply_to, opts) do
+    Polianka.Bg.start("core _hub_run", fn -> Polianka.EdgeLink.HubRun.push(reply_to, edge, frame, opts) end)
+    :ok
+  end
+
   def tool_req(edge, frame, reply_to, opts) do
     run = fn ->
       res =

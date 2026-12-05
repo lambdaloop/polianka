@@ -15,7 +15,7 @@ defmodule Polianka.Actions.Job do
     res =
       try do
         Polianka.Actions.Runner.run(decl, values, %{
-          exec: opts.exec,
+          exec: Polianka.Actions.HubRelease.exec_for(decl, values, opts.exec),
           sleep: opts.sleep,
           now: opts.now,
           log: sink,

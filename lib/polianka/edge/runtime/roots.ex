@@ -204,6 +204,7 @@ defmodule Polianka.Edge.Runtime.Roots do
         st
 
       true ->
+        st = ensure_hosts(st, s)
         job = root_job(st, s)
         {_, st} = Slow.run_io(st, {:root, topic}, job, @root_start_ms, ctx: s["id"])
         st
