@@ -314,4 +314,19 @@ defmodule Polianka.Tools.Hub.Common do
   rescue
     e in ArgumentError -> {:error, "#{tool}: #{Exception.message(e)}"}
   end
+
+  # The card may be a store event this topic has not folded yet (a foreign writer's append, no pubsub): the first
+  # miss runs the catch-up off the host (EdgeIo.io) and the build runs again on the caught-up projection; a miss
+  # after that is a real unknown ask.
+  @doc false
+  def find_ask(ctx, id) do
+    case Db.get(ctx.proj, "asks", id) do
+      nil ->
+        Polianka.Tools.Hub.EdgeIo.io({:catch_up, id}, :error, fn -> Polianka.Topic.catch_up(ctx.topic) end)
+        Db.get(ctx.proj, "asks", id) || {:error, "hub_approve: unknown ask #{id}"}
+
+      ask ->
+        ask
+    end
+  end
 end
