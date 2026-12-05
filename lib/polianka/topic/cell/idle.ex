@@ -3,7 +3,7 @@ defmodule Polianka.Topic.Cell.Idle do
   Idle watcher of a topic cell (step 20), last child of `Topic.Cell`. Read-only except for the stop.
 
     * heap compaction is the server's own `hibernate_after` (`:hibernate_after_ms`, 60 s, set where the server starts);
-    * with flag `:topic_idle_stop` on, after `:topic_idle_stop_ms` (30 min) idle, no holder
+    * after `:topic_idle_stop_ms` (30 min) idle, no holder
       (`Topic.Idle`) and a fresh checkpoint, it asks the server to stop (`:idle_stop`) and ends the cell.
       The next read or event starts the topic again from its checkpoint.
   """
@@ -73,11 +73,11 @@ defmodule Polianka.Topic.Cell.Idle do
   end
 
   defp idle(st, t) do
-    if st.idle_ms >= t.stop and Polianka.Flags.on?(st.topic, :topic_idle_stop), do: try_stop(st), else: st
+    if st.idle_ms >= t.stop, do: try_stop(st), else: st
   end
 
   # the server stops itself (checkpoint in terminate) only when nothing holds it; the cell ends with it
-  # (auto_shutdown). The explicit end stays for cells started before that (their supervisor kept the old flags)
+  # (auto_shutdown). The explicit end stays for cells started before that (their supervisor was started before that)
   defp try_stop(st) do
     with [] <- Idle.external_holders(st.topic),
          :stopped <- call_stop(st.topic) do

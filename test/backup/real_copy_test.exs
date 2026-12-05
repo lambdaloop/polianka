@@ -1,7 +1,7 @@
 defmodule Polianka.RealCopyTest do
   @moduledoc """
   Step 22 proof on a COPY of the live `core.db` (never the live file), standing in for the soak:
-  growth and replay parity with the storage flags off and on, a round trip of every event type of the
+  growth and replay parity, a round trip of every event type of the
   replay fixture, the restore drill, compaction with vacuum, and the lean search schema.
   Excluded by default. Run with
 
@@ -11,7 +11,7 @@ defmodule Polianka.RealCopyTest do
   (or `--only part:growth` etc.). Every figure is printed as a `REALCOPY|name|json` line.
   """
   use ExUnit.Case, async: false
-  alias Polianka.{Compaction, Drill, EventStore, Flags, Parity, Projection}
+  alias Polianka.{Compaction, Drill, EventStore, Parity, Projection}
   alias Polianka.EventStore.{Reader, Segments}
 
   @moduletag :real_copy
@@ -38,11 +38,6 @@ defmodule Polianka.RealCopyTest do
 
     EventStore.await_ready(s, 600_000)
     s
-  end
-
-  defp flags(on?) do
-    for f <- [:status_dedupe, :payload_zstd, :compaction],
-        do: :persistent_term.put({Flags, f}, %{default: on?, topics: MapSet.new()})
   end
 
   defp stop(s), do: GenServer.stop(s, :normal, 120_000)
@@ -84,7 +79,6 @@ defmodule Polianka.RealCopyTest do
   end
 
   setup do
-    on_exit(fn -> flags(true) end)
     File.mkdir_p!(work())
     :ok
   end
@@ -92,17 +86,14 @@ defmodule Polianka.RealCopyTest do
   # ---------------------------------------------------------------- growth + replay parity
 
   @tag part: :growth
-  test "growth per 1000 events and replay parity, flags off vs on" do
+  test "growth per 1000 events and replay parity" do
     src_path = Path.join(fresh("growth_src"), "src.db")
     File.cp!(copy_db(), src_path)
     src = start(src_path)
-    flags(true)
-    off_dir = fresh("growth_off")
     on_dir = fresh("growth_on")
-    off = start(Path.join(off_dir, "core.db"))
     on = start(Path.join(on_dir, "core.db"))
 
-    # one pass: fold the source, append each event to both stores (same-topic runs of up to 200 per call)
+    # one pass: fold the source, append each event to the store (same-topic runs of up to 200 per call)
     Process.put(:src, Projection.new())
     Process.put(:buf, {nil, []})
     Process.put(:n, 0)
@@ -114,9 +105,6 @@ defmodule Polianka.RealCopyTest do
 
         {t, evs} ->
           evs = Enum.reverse(evs)
-          flags(false)
-          {:ok, _} = EventStore.append(off, t, evs, 120_000)
-          flags(true)
           {:ok, _} = EventStore.append(on, t, evs, 120_000)
           Process.put(:buf, {nil, []})
       end
@@ -138,20 +126,14 @@ defmodule Polianka.RealCopyTest do
     src_dump = Projection.dump(Process.get(:src))
     Process.delete(:src)
 
-    flags(false)
-    off_dump = fold_store(off)
-    flags(true)
     on_dump = fold_store(on)
 
-    {:ok, [[off_n]]} = EventStore.pool_read(off, "SELECT count(*) FROM events", [], 60_000)
     {:ok, [[on_n]]} = EventStore.pool_read(on, "SELECT count(*) FROM events", [], 60_000)
     {:ok, [[on_z]]} = EventStore.pool_read(on, "SELECT count(*) FROM events WHERE enc = 'z'", [], 60_000)
     stop(src)
-    stop(off)
     stop(on)
 
-    size = fn d -> File.stat!(Path.join(d, "core.db")).size end
-    {so, sn} = {size.(off_dir), size.(on_dir)}
+    sn = File.stat!(Path.join(on_dir, "core.db")).size
 
     # rowid-derived columns cannot match: the replay store hands out fresh rowids (the source has gaps)
     # and dedupe shifts them again, so those keys are scrubbed from every side
@@ -160,14 +142,14 @@ defmodule Polianka.RealCopyTest do
     end
 
     c = fn d -> d |> scrub.() |> Parity.canonical_json() end
-    # build_gates stamps wall-clock time (it differs between two folds of the same stream, flags off included),
-    # cost_samples and topic_ingest count status/ingest rows, so dropping duplicate statuses changes them by design
-    {wall, by_design} = {["build_gates"], ["build_gates", "cost_samples", "topic_ingest"]}
-    same_canon_off = c.(Map.drop(off_dump, wall)) == c.(Map.drop(src_dump, wall))
+
+    # build_gates stamps wall-clock time, cost_samples and topic_ingest count status/ingest rows,
+    # so dropping duplicate statuses changes them by design
+    by_design = ["build_gates", "cost_samples", "topic_ingest"]
     same_canon_on = c.(Map.drop(on_dump, by_design)) == c.(Map.drop(src_dump, by_design))
 
     gates_diff =
-      Enum.zip(scrub.(off_dump)["build_gates"], scrub.(src_dump)["build_gates"])
+      Enum.zip(scrub.(on_dump)["build_gates"], scrub.(src_dump)["build_gates"])
       |> Enum.find(fn {a, b} -> a != b end)
       |> then(fn
         nil -> nil
@@ -179,27 +161,18 @@ defmodule Polianka.RealCopyTest do
           c.(%{t => rows}) != c.(%{t => Map.get(src_dump, t)}),
           do: "#{t}: on #{length(rows)} rows, source #{length(Map.get(src_dump, t))}"
 
-    differing_off =
-      for {t, rows} <- scrub.(off_dump),
-          c.(%{t => rows}) != c.(%{t => Map.get(src_dump, t)}),
-          do: "#{t}: off #{length(rows)} rows, source #{length(Map.get(src_dump, t))}"
-
     out("growth", %{
       input_events: n,
-      off: %{events: off_n, bytes: so, bytes_per_1000: div(so * 1000, n)},
-      on: %{events: on_n, compressed_rows: on_z, bytes: sn, bytes_per_1000: div(sn * 1000, n)},
-      events_skipped_by_dedupe: off_n - on_n,
-      growth_reduction_pct: Float.round((1 - sn / so) * 100, 1),
-      projection_off_equals_source_scrubbed: same_canon_off,
+      stored_events: on_n,
+      compressed_rows: on_z,
+      bytes: sn,
+      bytes_per_1000: div(sn * 1000, n),
       projection_on_equals_source_scrubbed: same_canon_on,
       tables_differing_on: differing,
-      tables_differing_off: differing_off,
       build_gates_differing_keys: gates_diff
     })
 
-    assert same_canon_off
     assert same_canon_on
-    assert sn <= so * 0.6, "growth only #{Float.round((1 - sn / so) * 100, 1)}% lower"
   end
 
   # ---------------------------------------------------------------- round trip of every event type
@@ -210,9 +183,8 @@ defmodule Polianka.RealCopyTest do
     lines = fixture ++ type_samples()
     types = lines |> Enum.map(& &1["type"]) |> Enum.uniq() |> Enum.sort()
 
-    for {variant, pad?} <- [plain: false, padded: true], on? <- [false, true] do
-      flags(on?)
-      dir = fresh("rt_#{variant}_#{on?}")
+    for {variant, pad?} <- [plain: false, padded: true] do
+      dir = fresh("rt_#{variant}")
       s = start(Path.join(dir, "core.db"))
 
       evs =
@@ -222,7 +194,7 @@ defmodule Polianka.RealCopyTest do
           p =
             if pad?, do: Map.put(l["payload"], "_pad", String.duplicate("round trip padding ", 80)), else: l["payload"]
 
-          # a node of its own per event: the dedupe flag must not drop any of them here
+          # a node of its own per event: dedupe must not drop any of them here
           {l["topic"], %{"type" => l["type"], "ts" => l["ts"], "node" => "rt#{i}", "payload" => p}}
         end)
 
@@ -242,7 +214,6 @@ defmodule Polianka.RealCopyTest do
 
       out("roundtrip", %{
         variant: variant,
-        flags_on: on?,
         events: length(evs),
         types: length(types),
         mismatches: length(bad),
@@ -402,7 +373,6 @@ defmodule Polianka.RealCopyTest do
   test "compaction and reencode on the copy keep the replay equal and give the pages back" do
     path = Path.join(fresh("comp"), "core.db")
     File.cp!(System.get_env("REALCOPY_VAC") || copy_db(), path)
-    flags(true)
     s = start(path)
     seg = Path.join(fresh("comp_seg"), "segments")
     reader = fn sql, params -> EventStore.pool_read(s, sql, params, 120_000) end
@@ -418,11 +388,10 @@ defmodule Polianka.RealCopyTest do
     {:ok, [[av]]} = EventStore.pool_read(s, "PRAGMA auto_vacuum", [], 60_000)
     {:ok, [[pc0]]} = EventStore.pool_read(s, "PRAGMA page_count", [], 60_000)
 
-    dry = Compaction.run(s, seg, false)
     t0 = System.monotonic_time(:millisecond)
-    applied = Compaction.run(s, seg, true)
+    applied = Compaction.run(s, seg)
     ms = System.monotonic_time(:millisecond) - t0
-    again = Compaction.run(s, seg, true)
+    again = Compaction.run(s, seg)
 
     {:ok, [[n1]]} = EventStore.pool_read(s, "SELECT count(*) FROM events", [], 60_000)
     {:ok, [[free]]} = EventStore.pool_read(s, "PRAGMA freelist_count", [], 60_000)
@@ -440,7 +409,6 @@ defmodule Polianka.RealCopyTest do
       auto_vacuum_before: av,
       events_before: n0,
       events_after: n1,
-      dry_run: dry,
       applied: applied,
       apply_ms: ms,
       second_pass: again,
@@ -456,7 +424,7 @@ defmodule Polianka.RealCopyTest do
     })
 
     assert c.(before_fold) == c.(after_fold)
-    assert applied.deleted == dry.candidates
+    assert applied.deleted == applied.candidates
     assert again.deleted == 0
     assert free == 0
   end

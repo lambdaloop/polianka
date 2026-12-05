@@ -4,15 +4,13 @@ defmodule Polianka.Blobs.GcZstdTest do
   looked unreferenced to GC because the sha regex ran over the compressed bytes.
   """
   use ExUnit.Case, async: false
-  alias Polianka.{Blobs.Gc, EventStore, Flags}
+  alias Polianka.{Blobs.Gc, EventStore}
 
   @moduletag :tmp_dir
   @topic "t_gcz"
   @sha String.duplicate("ab", 32)
 
   setup %{tmp_dir: dir} do
-    :persistent_term.put({Flags, :payload_zstd}, %{default: true, topics: MapSet.new()})
-
     {:ok, s} =
       EventStore.start_link(
         path: Path.join(dir, "core.db"),

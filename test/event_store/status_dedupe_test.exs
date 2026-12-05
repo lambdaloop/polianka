@@ -1,6 +1,6 @@
 defmodule Polianka.EventStore.StatusDedupeTest do
   use ExUnit.Case, async: false
-  alias Polianka.{EventStore, Flags, Parity, Projection}
+  alias Polianka.{EventStore, Parity, Projection}
   alias Polianka.EventStore.Reader
   alias Polianka.Topic.Append
 
@@ -42,6 +42,15 @@ defmodule Polianka.EventStore.StatusDedupeTest do
     for t <- [@ta, @tb], do: {t, elem(Reader.read(store, t, 0, 100_000), 1)}
   end
 
+  # the same events with the repeats left out: what the store holds after dedupe
+  defp load_without_repeats(store, pairs) do
+    for {{t, e}, i} <- Enum.with_index(pairs), not match?("e_dup_" <> _, e["id"]) do
+      {:ok, _} = EventStore.append(store, t, [Map.put(e, "id", "e_#{i}")])
+    end
+
+    for t <- [@ta, @tb], do: {t, elem(Reader.read(store, t, 0, 100_000), 1)}
+  end
+
   defp fold(evs_by_topic) do
     evs_by_topic
     |> Enum.flat_map(&elem(&1, 1))
@@ -60,31 +69,22 @@ defmodule Polianka.EventStore.StatusDedupeTest do
   defp strip(l) when is_list(l), do: l |> Enum.map(&strip/1) |> Enum.sort_by(&Jason.encode!/1)
   defp strip(x), do: x
 
-  setup do
-    # the shipped default is on; these tests start from off and flip it per topic
-    :persistent_term.put({Flags, :status_dedupe}, %{default: false, topics: MapSet.new()})
-    on_exit(fn -> :persistent_term.put({Flags, :status_dedupe}, %{default: true, topics: MapSet.new()}) end)
-    :ok
-  end
-
-  test "flag off stores duplicates, flag on drops them, folded state is equal", %{tmp_dir: dir} do
+  test "a repeat of a node's status is not stored, folded state equals the log without repeats", %{tmp_dir: dir} do
     pairs = {:big, 500} |> Parity.events() |> remap() |> doubled()
     dups = Enum.count(pairs, fn {_, e} -> match?("e_dup_" <> _, e["id"]) and is_binary(e["node"]) end)
     assert dups > 20
 
-    off = load(start(dir, "off.db"), pairs)
-    s_on = start(dir, "on.db")
-    for t <- [@ta, @tb], do: :ok = Flags.set(:status_dedupe, t, true, s_on)
-    on = load(s_on, pairs)
+    base = load_without_repeats(start(dir, "base.db"), pairs)
+    on = load(start(dir, "on.db"), pairs)
 
     n = fn l -> l |> Enum.map(&length(elem(&1, 1))) |> Enum.sum() end
-    assert n.(off) - n.(on) == dups
-    assert norm(fold(off)) == norm(fold(on))
+    assert n.(on) == length(pairs) - dups
+    assert n.(base) == n.(on)
+    assert norm(fold(base)) == norm(fold(on))
   end
 
   test "an event of the same node in between keeps the next equal status", %{tmp_dir: dir} do
     s = start(dir, "x.db")
-    :ok = Flags.set(:status_dedupe, @ta, true, s)
 
     st = fn id, p ->
       %{"id" => id, "node" => "n1", "type" => "session.status", "payload" => %{"node" => "n1", "status" => p}}
@@ -103,7 +103,6 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
   test "a dropped repeat has no seq and the topic fold never sees it", %{tmp_dir: dir} do
     s = start(dir, "marker.db")
-    :ok = Flags.set(:status_dedupe, @ta, true, s)
     assert {:ok, [1]} = EventStore.append(s, @ta, [status("a", "n1", "running")])
     assert {:ok, [:deduped, 2]} = EventStore.append(s, @ta, [status("b", "n1", "running"), status("c", "n2", "idle")])
 
@@ -115,7 +114,6 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
   test "a failed batch keeps the seq and status caches: later seqs stay contiguous with the store", %{tmp_dir: dir} do
     s = start(dir, "failed.db")
-    :ok = Flags.set(:status_dedupe, @ta, true, s)
     assert {:ok, [1]} = EventStore.append(s, @ta, [status("a", "n1", "running")])
 
     Application.put_env(:polianka, :test_disk_writer, fn -> {:error, :injected_disk_failure} end)
@@ -131,7 +129,6 @@ defmodule Polianka.EventStore.StatusDedupeTest do
 
   test "replaying the stored log gives the state the live fold had, deduped or not", %{tmp_dir: dir} do
     s = start(dir, "replay.db")
-    :ok = Flags.set(:status_dedupe, @ta, true, s)
     evs = [status("a", "n1", "running"), status("b", "n1", "running"), status("c", "n1", "idle")]
 
     live =

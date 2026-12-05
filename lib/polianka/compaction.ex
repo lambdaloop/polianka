@@ -1,11 +1,10 @@
 defmodule Polianka.Compaction do
   @moduledoc """
   Periodic storage compaction (spec 22). Every `:every_ms` it plans the superseded rows
-  (`Polianka.EventStore.Compact.plan/4`) on a read connection in a task. The `:compaction` flag is on
-  by default (guards: covered by an exported segment, below the topic checkpoint, newest row per key
-  kept). With it off (operator rollback `Flags.set(:compaction, "core", false)`) it only logs what it
-  would delete. With it on, it deletes the rows through the writer in batches of 500, re-encodes old
-  rows when :payload_zstd is on, then returns the freed pages in bounded `incremental_vacuum` steps.
+  (`Polianka.EventStore.Compact.plan/4`) on a read connection in a task. The guards: covered by an
+  exported segment, below the topic checkpoint, newest row per key kept. It deletes the rows through the
+  writer in batches of 500, re-encodes old rows with zstd (`Polianka.EventStore.Reencode`), then returns
+  the freed pages in bounded `incremental_vacuum` steps.
   """
   use GenServer
 
@@ -18,12 +17,11 @@ defmodule Polianka.Compaction do
     defstruct [:o, task: nil]
   end
 
-  alias Polianka.{EventStore, Flags}
+  alias Polianka.EventStore
   alias Polianka.EventStore.{Compact, Reencode}
   require Logger
 
   @every 6 * 3_600_000
-  @flag_topic "core"
   @max_batches 200
   @vacuum_pages 2_000
   @max_vacuum_steps 500
@@ -65,16 +63,16 @@ defmodule Polianka.Compaction do
     o = st.o
     store = o[:store] || EventStore
     dir = o[:segments_dir] || Polianka.Config.get(:segments_dir)
-    Task.Supervisor.async_nolink(Polianka.Tasks, fn -> run(store, dir, Flags.on?(@flag_topic, :compaction)) end)
+    Task.Supervisor.async_nolink(Polianka.Tasks, fn -> run(store, dir) end)
   end
 
-  @doc "One pass. `apply?` false only counts. `%{dry_run, candidates, deleted}`."
-  def run(store, dir, apply?) do
+  @doc "One pass: deletes the superseded rows. `%{candidates, deleted, reencoded}`."
+  def run(store, dir) do
     read = fn sql, params -> EventStore.pool_read(store, sql, params, 60_000) end
-    ctx = %{store: store, read: read, cov: Compact.covered(dir), apply?: apply?}
-    acc = pass(ctx, %{dry_run: not apply?, candidates: 0, deleted: 0}, 0, 0)
-    reencoded = if(apply?, do: reencode(store, read, 0, 0), else: 0)
-    if apply? and acc.deleted + reencoded > 0, do: vacuum(store, read, 0)
+    ctx = %{store: store, read: read, cov: Compact.covered(dir)}
+    acc = pass(ctx, %{candidates: 0, deleted: 0}, 0, 0)
+    reencoded = reencode(store, read, 0, 0)
+    if acc.deleted + reencoded > 0, do: vacuum(store, read, 0)
     Map.put(acc, :reencoded, reencoded)
   end
 
@@ -91,7 +89,7 @@ defmodule Polianka.Compaction do
     end
   end
 
-  @doc "Compress old plain rows of topics with :payload_zstd on, batch by batch. Returns the row count."
+  @doc "Compress old plain rows (zstd) batch by batch. Returns the row count."
   def reencode(store, read, after_rowid, total) do
     case Reencode.plan(read, after_rowid) do
       {:ok, _ids, nil} ->
@@ -111,8 +109,7 @@ defmodule Polianka.Compaction do
   defp pass(ctx, acc, after_rowid, n) do
     case Compact.plan(ctx.read, ctx.cov, after_rowid) do
       {:ok, [_ | _] = ids} ->
-        acc = %{acc | candidates: acc.candidates + length(ids)}
-        acc = if ctx.apply?, do: delete(ctx.store, ids, acc), else: acc
+        acc = delete(ctx.store, ids, %{acc | candidates: acc.candidates + length(ids)})
         pass(ctx, acc, List.last(ids), n + 1)
 
       _ ->

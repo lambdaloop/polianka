@@ -98,7 +98,7 @@ Read values with `Polianka.Config.get/2`.
 | `hibernate_after_ms` | ms | `60000` | global, test | idle time before a topic or session server hibernates |
 | `parity_ms` | ms | `10000` | global, test | command log parity tick |
 | `topic_catch_up_s` | seconds | `15` | global, user | seconds between a topic server's checks of the store head for events whose pubsub copy it missed |
-| `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops (flag topic_idle_stop) |
+| `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops |
 | `topic_idle_tick_ms` | ms | `5000` | global, test | topic cell idle check tick |
 | `warm_recent_ms` | ms | `86400000` | global, test | boot warmer only warms topics written within this window |
 

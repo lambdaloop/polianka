@@ -1,10 +1,9 @@
 defmodule Polianka.EventStore.Reencode do
   @moduledoc """
-  Background re-encode of old rows to `enc = 'z'` (spec 22, `:payload_zstd`). `plan/3` lists plain rows
+  Background re-encode of old rows to `enc = 'z'` (spec 22). `plan/3` lists plain rows
   over 1 KB on a read connection, `apply/2` runs in the writer and compresses them, one batch per
-  writer request (`@batch` rows). Rows of topics where the flag is off, and types some SQL reads as
-  text (`Insert.plain_types/0`), are left alone. A row is only rewritten while `enc IS NULL`, so a
-  repeat run is a no-op.
+  writer request (`@batch` rows). Types some SQL reads as text (`Insert.plain_types/0`) are left
+  alone. A row is only rewritten while `enc IS NULL`, so a repeat run is a no-op.
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.{Insert, Sql}
@@ -20,11 +19,7 @@ defmodule Polianka.EventStore.Reencode do
       "SELECT rowid, topic, type FROM events WHERE rowid > ?1 AND enc IS NULL AND length(payload) > ?2 ORDER BY rowid LIMIT ?3"
 
     with {:ok, rows} <- read.(sql, [after_rowid, @min, @batch]) do
-      ids =
-        for [id, topic, type] <- rows,
-            type not in Insert.plain_types(),
-            Polianka.Flags.on?(topic, :payload_zstd),
-            do: id
+      ids = for [id, _topic, type] <- rows, type not in Insert.plain_types(), do: id
 
       {:ok, ids, rows |> List.last() |> then(&(&1 && hd(&1)))}
     end

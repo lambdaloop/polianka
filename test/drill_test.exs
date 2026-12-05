@@ -88,7 +88,7 @@ defmodule Polianka.DrillTest do
     {:ok, %{file: file}} = EventStore.backup_now(s)
     {:ok, _} = EventStore.append(s, "t1", [snap.(5)])
     {:ok, _} = EventStore.export_segments(s)
-    assert %{deleted: 3} = Polianka.Compaction.run(s, EventStore.info(s).segments_dir, true)
+    assert %{deleted: 3} = Polianka.Compaction.run(s, EventStore.info(s).segments_dir)
     live = fn sql, p -> Reader.q(s, sql, p, 5_000) end
 
     res =

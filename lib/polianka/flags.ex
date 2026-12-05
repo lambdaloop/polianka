@@ -7,8 +7,8 @@ defmodule Polianka.Flags do
   `_flags` topic so a restart (`load/0`) knows the state again.
 
   Every flag a step introduces is listed in `@flags` with its owner step and the date it must be gone by (the
-  convention is one week after the step is live; the remaining flags are rollback switches for steps 20 and 22,
-  default on since 2026-11-27, to be deleted with their old paths on the date).
+  convention is one week after the step is live). A flag past that date fails `test/flags_test.exs`: delete it
+  and keep the path it turned on.
   """
   alias Polianka.EventStore
 
@@ -16,16 +16,7 @@ defmodule Polianka.Flags do
   @store EventStore
 
   # [{flag, %{default: bool, owner_step: "NN", remove_by: ~D[...]}}]; later steps add entries here
-  # :compaction on = applies the storage compaction; off = dry run (logs what it would delete).
-  # Rollback without a deploy: Flags.set(:compaction, "core", false) (the flag topic is "core")
   @flags [
-    compaction: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
-    # :status_dedupe on = EventStore skips a session.status equal to the node's previous status (step 22)
-    # :payload_zstd on = EventStore stores payloads over 256 B as zstd blobs, column enc = 'z' (step 22)
-    payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
-    status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2026-12-04]},
-    # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2026-12-04]},
     # :strict_no_autostart on = a topic's sessions start only while a TUI holds the lease: a dead daemon is `lost`, a
     # close sticks, stale and respec restarts become suggestions (architecture B1; off until Lili says go)
     strict_no_autostart: %{default: false, owner_step: "B1", remove_by: ~D[2027-02-28]},

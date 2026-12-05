@@ -31,11 +31,9 @@ defmodule Polianka.Topic.IdleTest do
     Application.put_env(:polianka, :topic_idle_tick_ms, 20)
     Application.put_env(:polianka, :hibernate_after_ms, 60)
     Application.put_env(:polianka, :topic_idle_stop_ms, 200)
-    :persistent_term.put({Polianka.Flags, :topic_idle_stop}, %{default: true, topics: MapSet.new()})
 
     on_exit(fn ->
       for k <- [:topic_idle_tick_ms, :hibernate_after_ms, :topic_idle_stop_ms], do: Application.delete_env(:polianka, k)
-      :persistent_term.erase({Polianka.Flags, :topic_idle_stop})
     end)
 
     {:ok, t: "idle_#{System.unique_integer([:positive])}"}
@@ -75,13 +73,6 @@ defmodule Polianka.Topic.IdleTest do
     assert Idle.external_holders(t) == [:subscriber]
     Phoenix.PubSub.unsubscribe(Polianka.PubSub, "topic:" <> t)
     assert eventually(fn -> Topic.whereis(t) == nil end)
-  end
-
-  test "with the flag off nothing stops", %{t: t} do
-    :persistent_term.put({Polianka.Flags, :topic_idle_stop}, %{default: false, topics: MapSet.new()})
-    seed(t)
-    pid = Topic.whereis(t)
-    refute eventually(fn -> Topic.whereis(t) != pid end, 25)
   end
 
   test "server holders: parked tool, waiter, unfinished command" do

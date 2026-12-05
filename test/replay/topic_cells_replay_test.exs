@@ -3,7 +3,7 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
   Step 20 proof on real data (`@tag :replay`, `mix test --only replay test/replay/topic_cells_replay_test.exs`).
 
   Opens a BYTE COPY of core.db (`POLIANKA_CORE_DB_COPY`, default /tmp/pe-core-copy/core.db, a path to a file that is not the live one),
-  starts the busiest topics, lets them hibernate and idle-stop (flag `:topic_idle_stop` on), starts them
+  starts the busiest topics, lets them hibernate and idle-stop, starts them
   again on demand and checks the folded rows are identical after every stop/start cycle (parity 0 diffs).
   Prints memory of the running cells, of the hibernated ones and after the stop.
   """
@@ -50,11 +50,6 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
     Polianka.Config.put_test(:hibernate_after_ms, 200)
     Polianka.Config.put_test(:topic_idle_stop_ms, 1_000)
 
-    :persistent_term.put({Polianka.Flags, :topic_idle_stop}, %{
-      default: true,
-      topics: MapSet.new()
-    })
-
     on_exit(fn ->
       if prev,
         do: Application.put_env(:polianka, Polianka.Topic, prev),
@@ -62,8 +57,6 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
 
       for k <- [:topic_idle_tick_ms, :hibernate_after_ms, :topic_idle_stop_ms],
           do: Application.delete_env(:polianka, k)
-
-      :persistent_term.erase({Polianka.Flags, :topic_idle_stop})
     end)
 
     :ok

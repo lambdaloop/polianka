@@ -1,6 +1,6 @@
 defmodule Polianka.EventStore.CompactionTest do
   use ExUnit.Case, async: false
-  alias Polianka.{Compaction, EventStore, Flags}
+  alias Polianka.{Compaction, EventStore}
   alias Polianka.EventStore.Compact
 
   @moduletag :tmp_dir
@@ -41,19 +41,13 @@ defmodule Polianka.EventStore.CompactionTest do
     assert Polianka.Protocol.Supersedes.key("node.snapshot") == :node
   end
 
-  test "dry run counts but deletes nothing", %{tmp_dir: dir} do
+  test "deletes only exported, below-checkpoint, superseded rows", %{tmp_dir: dir} do
     {s, seg} = setup_store(dir)
-    assert %{dry_run: true, candidates: 6, deleted: 0} = Compaction.run(s, seg, false)
-    assert count(s, "node.snapshot") == 9
-  end
-
-  test "apply deletes only exported, below-checkpoint, superseded rows", %{tmp_dir: dir} do
-    {s, seg} = setup_store(dir)
-    assert %{dry_run: false, candidates: 6, deleted: 6} = Compaction.run(s, seg, true)
+    assert %{candidates: 6, deleted: 6} = Compaction.run(s, seg)
     assert count(s, "node.snapshot") == 3
     assert count(s, "a.x") == 1
     # a second pass finds nothing
-    assert %{candidates: 0, deleted: 0} = Compaction.run(s, seg, true)
+    assert %{candidates: 0, deleted: 0} = Compaction.run(s, seg)
   end
 
   test "the writer re-checks the guards on a stale or wrong plan", %{tmp_dir: dir} do
@@ -70,16 +64,6 @@ defmodule Polianka.EventStore.CompactionTest do
     assert Compact.covered(Path.join(dir, "nowhere")) == nil
     read = fn sql, params -> EventStore.pool_read(s, sql, params, 5_000) end
     assert {:ok, []} = Compact.plan(read, nil)
-  end
-
-  test "the step 22 flags default on, each can be turned off per topic" do
-    reg = Flags.registry()
-    assert for(f <- [:compaction, :payload_zstd, :status_dedupe], do: reg[f].default) == [true, true, true]
-    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new()})
-    assert Flags.on?("core", :compaction)
-    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new(["core"])})
-    refute Flags.on?("core", :compaction)
-    :persistent_term.put({Flags, :compaction}, %{default: true, topics: MapSet.new()})
   end
 
   test "apply then vacuum frees the pages when auto_vacuum is incremental", %{tmp_dir: dir} do
@@ -115,7 +99,7 @@ defmodule Polianka.EventStore.CompactionTest do
     end
 
     before = size.()
-    assert %{deleted: 39} = Compaction.run(s, EventStore.info(s).segments_dir, true)
+    assert %{deleted: 39} = Compaction.run(s, EventStore.info(s).segments_dir)
     assert free.() == 0 and size.() < before
   end
 end

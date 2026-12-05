@@ -6,7 +6,7 @@ defmodule Polianka.Topic.Cell do
       ├ Commands.Queue    command log consumer (spec "Commands.Dispatch", step 06)
       ├ Topic.Writer      direct event path: one batching appender per topic (step 21)
       ├ Topic.Server      projection, tables, tool calls (Topic.Tools is a pure module over the server's state)
-      └ Topic.Cell.Idle   idle stop (flag :topic_idle_stop)
+      └ Topic.Cell.Idle   idle stop
 
   The server is the cell's one significant child (`auto_shutdown: :any_significant`): when it ends normally
   (idle stop, or stopped by a caller) the supervisor ends the writer, queue and watcher in the same step, in
